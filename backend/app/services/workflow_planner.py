@@ -120,7 +120,14 @@ Rules:
      consecutive pairs.
   3. Every edge (a, b) means "b consumes what a produced".
   4. decision_point is ONLY allowed on multi-agent nodes.
-  5. Respect the mode's cap on decision_points (sandbox: 0, community: 2, user: 3).
+  5. Respect the mode's cap on decision_points:
+       - sandbox:   0 (never add one)
+       - community: AT MOST 2 (Moltbook rate-limits posts to 1 per 30
+                    min; more than 2 decisions per run would stall for
+                    hours. If you would need more, pick the 1-2 most
+                    consequential and let the rest auto-resolve as
+                    tool/single-agent nodes.)
+       - user:      up to 3
   6. user_owns (in decision_point): only meaningful in user mode. Default to
      true so the user will be asked; set to false if the decision is minor
      enough that it can auto-resolve by agent majority. In sandbox/community

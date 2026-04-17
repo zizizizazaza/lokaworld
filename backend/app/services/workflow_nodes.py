@@ -41,6 +41,12 @@ NodeProgress = Callable[[str, int, str], None]
 # Signature: (DiscussionResult, timeout_sec) -> chosen Option.id
 DecisionRequester = Callable[[DiscussionResult, int], str]
 
+# Signature: (DiscussionResult, timeout_sec) -> (chosen Option.id, community_result_dict|None)
+# community_result_dict carries votes/post_url/source for display.
+CommunityResolver = Callable[
+    [DiscussionResult, int], "tuple[str, Optional[Dict[str, Any]]]"
+]
+
 
 @dataclass
 class NodeContext:
@@ -65,6 +71,11 @@ class NodeContext:
     # handler is invoked outside the executor), handlers fall back to
     # agent majority without pausing.
     request_decision: Optional[DecisionRequester] = None
+    # M4: callback that posts a decision to Moltbook, polls upvote counts,
+    # and returns (winner option id, community_result_dict). Used in
+    # community mode. If None (e.g. MOLTBOOK_API_KEY missing), community
+    # mode degrades to agent majority silently.
+    resolve_community: Optional[CommunityResolver] = None
 
     # Populated by handlers as they run
     project_id: Optional[str] = None
@@ -478,27 +489,31 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
              f"majority={discussion.agent_majority_choice})")
 
     # Decide how this node resolves
-    should_pause = (
-        node.decision_point is not None
-        and ctx.mode == "user"
-        and node.decision_point.user_owns
-        and ctx.request_decision is not None
-    )
+    has_decision = node.decision_point is not None
+    timeout = node.decision_point.timeout_sec if has_decision else 300
 
-    if should_pause:
+    community_result: Optional[Dict[str, Any]] = None
+
+    if (has_decision and ctx.mode == "user"
+            and node.decision_point.user_owns
+            and ctx.request_decision is not None):
         ctx.emit(node.id, 80, "Waiting for user decision…")
-        timeout = node.decision_point.timeout_sec if node.decision_point else 300
         chosen_id = ctx.request_decision(discussion, timeout)
         source = "user"
+    elif (has_decision and ctx.mode == "community"
+            and ctx.resolve_community is not None):
+        ctx.emit(node.id, 80, "Posting to Moltbook & collecting votes…")
+        chosen_id, community_result = ctx.resolve_community(discussion, timeout)
+        source = (community_result or {}).get("source") or "community"
     else:
         chosen_id = discussion.agent_majority_choice
         source = "agent-majority"
-        if node.decision_point is not None and ctx.mode == "community":
-            # M3: community mode deferred to M4 (Moltbook). Log so it's
-            # explicit that we fell through to agent majority.
+        if has_decision and ctx.mode == "community":
+            # Community mode requested but no resolver — e.g. MOLTBOOK_API_KEY
+            # missing. Log so operators can tell from the run log.
             logger.info(
                 f"{node.id} community-mode decision auto-resolved via "
-                f"agent majority (Moltbook integration lands in M4)"
+                f"agent majority (moltbook unavailable)"
             )
 
     # Persist the full discussion + resolution for this node
@@ -515,6 +530,8 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
             "source": source,
         },
     }
+    if community_result is not None:
+        artifact["community"] = community_result
     ctx.artifacts[node.id] = artifact
     ctx.save(f"node_{node.id}.json", artifact)
 

@@ -147,6 +147,21 @@ export function createWorkflowPreview() {
         <div id="wf-progress-msg" style="margin-top:10px;font-size:12px;color:var(--text-secondary);font-family:var(--font-mono);">Starting…</div>
       </div>
 
+      <!-- COMMUNITY VOTING BANNER (M4) — shown while status === awaiting_community -->
+      <div id="wf-community-banner" style="display:none;margin-bottom:20px;padding:16px 18px;border:1px solid var(--orange);border-radius:10px;background:var(--orange-dim);">
+        <div style="display:flex;align-items:flex-start;gap:14px;">
+          <div style="flex-shrink:0;width:32px;height:32px;border-radius:50%;background:var(--orange);color:white;display:flex;align-items:center;justify-content:center;font-size:16px;">🦞</div>
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:600;font-size:14px;color:var(--orange);margin-bottom:4px;">
+              Community voting on <code id="wf-community-node" style="font-size:12px;"></code>
+            </div>
+            <div id="wf-community-message" style="font-size:12px;color:var(--text-secondary);line-height:1.5;margin-bottom:10px;">—</div>
+            <div id="wf-community-tally" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;"></div>
+            <a id="wf-community-link" href="#" target="_blank" rel="noopener" style="font-size:12px;color:var(--orange);text-decoration:underline;">Open Moltbook post →</a>
+          </div>
+        </div>
+      </div>
+
       <div style="display:grid;grid-template-columns:1fr 360px;gap:24px;">
         <!-- LEFT: DAG node list -->
         <div id="wf-preview-nodes">
@@ -213,6 +228,11 @@ export function createWorkflowPreview() {
   const progressBar = el.querySelector('#wf-progress-bar');
   const progressPct = el.querySelector('#wf-progress-pct');
   const progressMsg = el.querySelector('#wf-progress-msg');
+  const communityBanner = el.querySelector('#wf-community-banner');
+  const communityNode = el.querySelector('#wf-community-node');
+  const communityMessage = el.querySelector('#wf-community-message');
+  const communityTally = el.querySelector('#wf-community-tally');
+  const communityLink = el.querySelector('#wf-community-link');
   const decisionOverlay = el.querySelector('#wf-decision-overlay');
   const decisionNodeId = el.querySelector('#wf-decision-node-id');
   const decisionQuestion = el.querySelector('#wf-decision-question');
@@ -279,6 +299,7 @@ export function createWorkflowPreview() {
     nodeRun = {};
     currentRunId = null;
     hideDecisionPanel();
+    hideCommunityBanner();
     progressWrap.style.display = 'none';
     progressBar.style.width = '0%';
     progressPct.textContent = '0%';
@@ -318,7 +339,43 @@ export function createWorkflowPreview() {
       hideDecisionPanel();
     }
 
+    // Show/hide the community-voting banner
+    if (status.status === 'awaiting_community' && status.pending_community) {
+      showCommunityBanner(status.pending_community);
+      // Mark the node as "awaiting" so the list reflects it too
+      if (status.current_node_id) {
+        nodeRun[status.current_node_id] = {
+          state: 'awaiting',
+          pct: 80,
+          msg: status.pending_community.message || 'Community voting…',
+        };
+      }
+    } else if (communityBanner.style.display !== 'none') {
+      hideCommunityBanner();
+    }
+
     render();
+  }
+
+  function showCommunityBanner(pending) {
+    communityBanner.style.display = 'block';
+    communityNode.textContent = pending.node_id || '—';
+    communityMessage.textContent = pending.message || '—';
+    communityLink.href = pending.post_url || '#';
+    communityLink.style.display = pending.post_url ? 'inline' : 'none';
+
+    const votes = pending.votes || [];
+    communityTally.innerHTML = votes.length
+      ? votes.map(v => `
+          <span style="padding:4px 10px;border:1px solid var(--orange);border-radius:12px;background:var(--bg);font-size:11px;font-family:var(--font-mono);color:var(--orange);">
+            ${v.option_id}: ${(v.upvotes || 0) - (v.downvotes || 0)}
+          </span>
+        `).join('')
+      : `<span style="font-size:11px;color:var(--text-muted);">Waiting for first upvotes…</span>`;
+  }
+
+  function hideCommunityBanner() {
+    communityBanner.style.display = 'none';
   }
 
   function showDecisionPanel(decision) {

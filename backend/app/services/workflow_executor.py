@@ -33,6 +33,8 @@ from typing import Any, Dict, List, Optional
 
 from ..models.workflow import WorkflowDAG, WorkflowNode
 from ..utils.logger import get_logger
+from .moltbook_client import MoltbookNotConfiguredError
+from .moltbook_resolver import resolve_community_decision
 from .multi_agent_discussion import DiscussionResult
 from .workflow_nodes import NodeContext, dispatch_node
 
@@ -46,7 +48,7 @@ logger = get_logger("mirofish.workflow_executor")
 class _RunState:
     run_id: str
     workflow_id: str
-    # queued | running | awaiting_decision | completed | failed
+    # queued | running | awaiting_decision | awaiting_community | completed | failed
     status: str = "queued"
     current_node_id: Optional[str] = None
     current_node_pct: int = 0
@@ -61,8 +63,13 @@ class _RunState:
     # Present only while status == "awaiting_decision". Holds the
     # DiscussionResult.to_dict() payload for the frontend to display.
     pending_decision: Optional[Dict[str, Any]] = None
+    # Present only while status == "awaiting_community". Carries post_url,
+    # live vote tally, and remaining time so the frontend shows a
+    # sensible "voting in progress" banner.
+    pending_community: Optional[Dict[str, Any]] = None
     # Every decision that's been resolved in this run, for audit. Each
-    # entry: {node_id, question, choice, source: "user"|"sandbox", votes...}
+    # entry: {node_id, question, choice, source, votes...}. Community-
+    # resolved decisions additionally carry "community" with votes.
     resolved_decisions: List[Dict[str, Any]] = field(default_factory=list)
 
     def overall_progress(self, total_nodes: int) -> int:
@@ -119,6 +126,7 @@ def _write_status(state: _RunState, total_nodes: int) -> None:
         "finished_at": state.finished_at,
         "error": state.error,
         "pending_decision": state.pending_decision,
+        "pending_community": state.pending_community,
         "resolved_decisions": state.resolved_decisions,
     }
     path = _run_status_path(state.run_id)
@@ -203,6 +211,77 @@ def resolve_decision(run_id: str, node_id: str, choice: str) -> bool:
         event = _RESUME_EVENTS.setdefault(run_id, threading.Event())
     event.set()
     return True
+
+
+# ---------------------------------------- M4: community-mode resolver wrapper
+
+
+def _resolve_community(
+    run_id: str, total_nodes: int,
+    discussion: DiscussionResult, timeout_sec: int,
+):
+    """Run the Moltbook resolver while exposing its live state via the
+    run status file (pending_community). This lets the frontend show
+    a banner with the Moltbook post URL and a live vote tally.
+
+    Returns (winner_option_id, community_result_dict_or_None).
+    """
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+        if state is None:
+            raise RuntimeError(f"community: run {run_id} not in registry")
+
+    state.status = "awaiting_community"
+    state.pending_community = {
+        "node_id": discussion.node_id,
+        "question": discussion.question,
+        "status": "posting",
+        "post_url": "",
+        "post_id": "",
+        "votes": [],
+        "timeout_sec": timeout_sec,
+        "elapsed_sec": 0,
+        "message": "Posting decision to Moltbook…",
+    }
+    state.current_message = f"Community voting on {discussion.node_id}…"
+    _write_status(state, total_nodes)
+
+    # Progress callback lets the resolver push live tallies into
+    # pending_community. The resolver's own 0..100 pct is ignored —
+    # the frontend derives visual progress from elapsed/timeout instead.
+    def on_community(_pct: int, msg: str) -> None:
+        if state.pending_community is None:
+            return
+        state.pending_community["message"] = msg
+        state.current_message = msg
+        _write_status(state, total_nodes)
+
+    result = resolve_community_decision(
+        discussion,
+        run_id=run_id,
+        timeout_sec=timeout_sec,
+        emit=on_community,
+    )
+
+    # Record the full result and clear the pending-community banner
+    state.resolved_decisions.append({
+        "node_id": discussion.node_id,
+        "question": discussion.question,
+        "choice": result.winner_option_id,
+        "source": result.source,
+        "agent_majority_choice": discussion.agent_majority_choice,
+        "vote_counts": discussion.vote_counts,
+        "community": result.to_dict(),
+    })
+    state.pending_community = None
+    state.status = "running"
+    state.current_message = (
+        f"Community resolved {discussion.node_id} = "
+        f"{result.winner_option_id} ({result.source})"
+    )
+    _write_status(state, total_nodes)
+
+    return result.winner_option_id, result.to_dict()
 
 
 def read_run_status(run_id: str) -> Optional[Dict[str, Any]]:
@@ -331,6 +410,18 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     def request_decision(discussion: DiscussionResult, timeout_sec: int) -> str:
         return pause_for_decision(run_id, total, discussion, timeout_sec)
 
+    def resolve_community(discussion: DiscussionResult, timeout_sec: int):
+        """M4: post to Moltbook, poll votes, return (winner_id, result_dict).
+        Also flips run status to awaiting_community while voting is open so
+        the frontend can show a banner + live tally."""
+        try:
+            # Attach a live-tally callback so the status file updates while
+            # the resolver is polling upvotes.
+            return _resolve_community(run_id, total, discussion, timeout_sec)
+        except MoltbookNotConfiguredError as e:
+            logger.warning(f"run {run_id} community mode unavailable: {e}")
+            return discussion.agent_majority_choice, None
+
     ctx = NodeContext(
         run_dir=tmp_dir,
         requirement=dag.question,
@@ -341,6 +432,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         progress=on_progress,
         poll_interval=poll_interval,
         request_decision=request_decision,
+        resolve_community=resolve_community,
     )
 
     # Apply per-node decision-owner overrides. We mutate the node specs
