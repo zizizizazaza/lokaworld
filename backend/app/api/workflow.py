@@ -1,0 +1,133 @@
+"""
+Workflow planning endpoints (M1).
+
+Routes (mounted at /api/workflow):
+    POST /api/workflow/plan      — Manager Agent plans a DAG for a question
+    POST /api/workflow/refine    — apply a user instruction to an existing DAG
+    GET  /api/workflow/<id>      — retrieve a cached DAG (if we've planned it
+                                    in this process)
+
+M1 deliberately does not include /run — execution is M2.
+
+DAGs are cached in-process by workflow_id so the frontend's "refine"
+step doesn't need to round-trip the full DAG. A production deployment
+would use redis/sqlite; for a single-process self-hosted tool the
+in-memory dict is fine and expires on restart.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Dict
+
+from flask import jsonify, request
+from pydantic import ValidationError
+
+from . import workflow_bp
+from ..models.workflow import WorkflowDAG
+from ..services.workflow_planner import plan_workflow, refine_workflow
+from ..utils.logger import get_logger
+
+logger = get_logger("mirofish.api.workflow")
+
+_DAG_CACHE: Dict[str, WorkflowDAG] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+@workflow_bp.route("/plan", methods=["POST"])
+def workflow_plan():
+    """
+    Body (JSON):
+      question:     str, required
+      mode:         "sandbox" | "community" | "user"   (default "sandbox")
+      agent_count:  int in [10, 10000]                 (default 2000)
+      max_rounds:   int in [5, 500]                    (default 40)
+
+    Returns:
+      { success: true, data: { ...dag, total_est_minutes } }
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        question = (body.get("question") or "").strip()
+        if not question:
+            return jsonify({"success": False,
+                            "error": "question is required"}), 400
+
+        mode = body.get("mode") or "sandbox"
+        if mode not in ("sandbox", "community", "user"):
+            return jsonify({"success": False,
+                            "error": f"invalid mode: {mode}"}), 400
+
+        agent_count = int(body.get("agent_count") or 2000)
+        max_rounds = int(body.get("max_rounds") or 40)
+
+        dag = plan_workflow(
+            question=question, mode=mode,
+            agent_count=agent_count, max_rounds=max_rounds,
+        )
+
+        with _CACHE_LOCK:
+            _DAG_CACHE[dag.workflow_id] = dag
+
+        return jsonify({"success": True, "data": dag.to_public_dict()})
+    except ValidationError as e:
+        logger.warning(f"plan validation failed: {e}")
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"plan failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/refine", methods=["POST"])
+def workflow_refine():
+    """
+    Apply a user's free-text instruction to an existing DAG.
+
+    Body (JSON):
+      workflow_id:  str, required — returned by /plan
+      instruction:  str, required — e.g. "skip the ontology step and
+                    run simulation directly from the question"
+
+    Returns:
+      { success: true, data: { dag: {...}, diff: ["added: ...", ...] } }
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        workflow_id = (body.get("workflow_id") or "").strip()
+        instruction = (body.get("instruction") or "").strip()
+        if not workflow_id or not instruction:
+            return jsonify({
+                "success": False,
+                "error": "workflow_id and instruction are required",
+            }), 400
+
+        with _CACHE_LOCK:
+            dag = _DAG_CACHE.get(workflow_id)
+        if dag is None:
+            return jsonify({
+                "success": False,
+                "error": "workflow not found — re-plan or POST full DAG",
+            }), 404
+
+        new_dag, diff = refine_workflow(dag, instruction)
+
+        with _CACHE_LOCK:
+            _DAG_CACHE[new_dag.workflow_id] = new_dag
+
+        return jsonify({"success": True, "data": {
+            "dag": new_dag.to_public_dict(),
+            "diff": diff,
+        }})
+    except Exception as e:
+        logger.error(f"refine failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/<workflow_id>", methods=["GET"])
+def workflow_get(workflow_id: str):
+    """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
+    with _CACHE_LOCK:
+        dag = _DAG_CACHE.get(workflow_id)
+    if dag is None:
+        return jsonify({"success": False, "error": "not found"}), 404
+    return jsonify({"success": True, "data": dag.to_public_dict()})

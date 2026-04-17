@@ -6,6 +6,8 @@ import { createInput } from './screens/input.js';
 import { createAgents } from './screens/agents.js';
 import { createAnalytics } from './screens/analytics.js';
 import { createReport } from './screens/report.js';
+import { createWorkflowInput } from './screens/workflow-input.js';
+import { createWorkflowPreview } from './screens/workflow-preview.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -65,7 +67,9 @@ function goToScreen(index) {
     }
   }
 
-  if (index === 0) {
+  // Hide navbar on landing (0) and on the workflow-planner screens (5, 6)
+  // which have their own self-contained back/edit controls.
+  if (index === 0 || index >= 5) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
@@ -79,7 +83,22 @@ function init() {
   const analytics = createAnalytics(() => goToScreen(4));
   const report    = createReport();
 
-  screens.push(landing, input, agents, analytics, report);
+  // M1 — workflow planner (Manager Agent). Lives at screens 5 (input) and
+  // 6 (preview). Reached via the "Build Custom Workflow" landing CTA;
+  // preserved outside the demo navbar so the existing 5-step flow is
+  // untouched.
+  const workflowPreview = createWorkflowPreview();
+  const workflowInput   = createWorkflowInput((dag) => {
+    workflowPreview._setDag(dag);
+    goToScreen(6);
+  });
+
+  screens.push(landing, input, agents, analytics, report, workflowInput, workflowPreview);
+
+  // Wire workflow-screen navigation events
+  window.addEventListener('loka:open-workflow', () => goToScreen(5));
+  window.addEventListener('loka:workflow-back', () => goToScreen(0));
+  window.addEventListener('loka:workflow-back-to-input', () => goToScreen(5));
 
   setTimeout(() => {
     const restartBtn = report.querySelector('#btn-restart');

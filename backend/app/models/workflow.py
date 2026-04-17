@@ -1,0 +1,124 @@
+"""
+Workflow DAG models — the Manager Agent's output format.
+
+A WorkflowDAG is a Manager Agent's plan for how to answer a specific
+question. Nodes represent discrete stages (single-agent, multi-agent
+discussion, or a call into an existing service like ontology/graph/
+simulation). Edges encode dependency order.
+
+Decision points sit on multi-agent nodes: when a multi-agent discussion
+produces 2-5 candidate options, the node's resolver (determined by the
+run mode — sandbox / community / user) picks one.
+
+M1 scope: schema + planner only. Execution is M2.
+"""
+
+from __future__ import annotations
+
+from typing import List, Literal, Optional, Tuple
+from pydantic import BaseModel, Field, field_validator
+
+
+# Tools the Manager Agent can reference. These map to existing services
+# in backend/app/services/. When M2 builds the executor, each tool id
+# becomes a function dispatch.
+AVAILABLE_TOOLS = [
+    "stakeholder_expansion",    # stakeholder_expander.py
+    "ontology_generation",      # ontology_generator.py
+    "graph_construction",       # graph_builder.py
+    "entity_extraction",        # zep_entity_reader.py
+    "profile_generation",       # oasis_profile_generator.py
+    "simulation_run",           # simulation_runner.py (OASIS)
+    "chart_aggregation",        # chart_aggregator.py
+    "report_generation",        # report_agent.py
+]
+
+RunMode = Literal["sandbox", "community", "user"]
+NodeType = Literal["single-agent", "multi-agent", "tool"]
+
+
+class DecisionPoint(BaseModel):
+    """A point in the workflow where the resolver (sandbox/community/user)
+    picks one of the multi-agent's candidate options.
+
+    Only attached to multi-agent nodes — tool nodes have no options to
+    vote on; single-agent nodes produce a single output.
+    """
+    question: str = Field(..., description="Plain-language question the "
+                          "voters will see, e.g. 'Which stakeholder set "
+                          "best covers the scenario?'")
+    max_options: int = Field(5, ge=2, le=5)
+    timeout_sec: int = Field(300, ge=60, le=86400,
+                             description="How long to wait for community "
+                             "votes before falling back to agent majority. "
+                             "Default 5 minutes.")
+
+
+class WorkflowNode(BaseModel):
+    id: str = Field(..., pattern=r"^[a-z0-9_]+$")
+    name: str = Field(..., max_length=80)
+    description: str = Field(..., max_length=300)
+    type: NodeType
+    tool: Optional[str] = Field(
+        None,
+        description="Required when type='tool'; must be one of AVAILABLE_TOOLS.",
+    )
+    inputs: List[str] = Field(default_factory=list)
+    produces: List[str] = Field(default_factory=list)
+    decision_point: Optional[DecisionPoint] = None
+    est_minutes: int = Field(3, ge=1, le=120)
+
+    @field_validator("tool")
+    @classmethod
+    def _tool_must_be_known(cls, v):
+        if v is not None and v not in AVAILABLE_TOOLS:
+            raise ValueError(
+                f"unknown tool '{v}'. Valid tools: {AVAILABLE_TOOLS}"
+            )
+        return v
+
+
+class WorkflowDAG(BaseModel):
+    workflow_id: str
+    question: str
+    mode: RunMode
+    agent_count: int = Field(..., ge=10, le=10000)
+    max_rounds: int = Field(..., ge=5, le=500)
+    nodes: List[WorkflowNode]
+    edges: List[Tuple[str, str]] = Field(
+        default_factory=list,
+        description="(from_id, to_id) dependency pairs. Used to order "
+                    "execution. For a purely linear workflow this is "
+                    "just consecutive pairs of nodes.",
+    )
+
+    @property
+    def total_est_minutes(self) -> int:
+        """Sum of node est_minutes. Decision-point wait time isn't
+        included — it's out-of-band (community/user waits)."""
+        return sum(n.est_minutes for n in self.nodes)
+
+    @field_validator("nodes")
+    @classmethod
+    def _node_ids_unique(cls, v):
+        ids = [n.id for n in v]
+        if len(ids) != len(set(ids)):
+            raise ValueError("node ids must be unique")
+        return v
+
+    @field_validator("edges")
+    @classmethod
+    def _edges_reference_nodes(cls, v, info):
+        node_ids = {n.id for n in info.data.get("nodes", [])}
+        for a, b in v:
+            if a not in node_ids or b not in node_ids:
+                raise ValueError(
+                    f"edge ({a}, {b}) references unknown node"
+                )
+        return v
+
+    def to_public_dict(self) -> dict:
+        """Serialize for the frontend. Includes computed total_est_minutes."""
+        d = self.model_dump()
+        d["total_est_minutes"] = self.total_est_minutes
+        return d

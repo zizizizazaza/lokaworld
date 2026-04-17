@@ -1,0 +1,331 @@
+"""
+Manager Agent — plans and refines a WorkflowDAG for a user's question.
+
+M1 scope: plan + refine only. Execution is M2.
+
+Design:
+  - plan_workflow:   question + mode + agent_count + max_rounds → DAG
+  - refine_workflow: DAG + user instruction (free text) → modified DAG + diff
+
+The Manager Agent runs on qwen-plus (the project's default LLM). Output
+is strictly JSON; invalid JSON triggers up to MAX_RETRIES retries with a
+repair hint appended to the next prompt.
+
+The prompt gives the model a description of each available tool and a
+few-shot "default" DAG so it has something to fall back to when the
+question is fuzzy.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any, Dict, List, Tuple
+
+from pydantic import ValidationError
+
+from ..models.workflow import (
+    AVAILABLE_TOOLS,
+    DecisionPoint,
+    RunMode,
+    WorkflowDAG,
+    WorkflowNode,
+)
+from ..utils.llm_client import LLMClient
+from ..utils.logger import get_logger
+
+logger = get_logger("mirofish.workflow_planner")
+
+MAX_PLAN_RETRIES = 3
+
+
+# Human-readable tool descriptions shown to the Manager Agent so it knows
+# when to use each one. Keep these concise — the model's context budget
+# matters less than whether it picks the right tool.
+TOOL_DOCS: Dict[str, str] = {
+    "stakeholder_expansion": "Expand the question into a list of relevant "
+        "stakeholder groups (e.g. 'fans', 'local vendors', 'airlines'). "
+        "Usually the first step for any question involving multiple actors.",
+    "ontology_generation": "Build a domain ontology (entity types, "
+        "relations, attributes) that structures the knowledge graph.",
+    "graph_construction": "Populate a Zep knowledge graph from the "
+        "ontology and source documents. Produces graph_id.",
+    "entity_extraction": "Extract concrete named entities from the "
+        "populated graph. Produces a flat entity list.",
+    "profile_generation": "Generate OASIS agent profiles (persona, goals, "
+        "behaviors) from the entity list. One profile per simulated agent.",
+    "simulation_run": "Run the OASIS multi-agent social-media simulation "
+        "for N rounds. Produces actions.jsonl.",
+    "chart_aggregation": "Aggregate the simulation actions into analytical "
+        "charts (heatmap, sentiment, industry flows, etc.).",
+    "report_generation": "Generate the final markdown report using a "
+        "reflection-based Report Agent.",
+}
+
+
+# The Manager Agent's base system prompt. The schema section is filled in
+# at call time from pydantic so it stays in sync with the actual model.
+def _build_system_prompt(mode: RunMode, agent_count: int, max_rounds: int) -> str:
+    tool_list = "\n".join(f"  - {k}: {v}" for k, v in TOOL_DOCS.items())
+    return f"""You are Loka's Manager Agent. Given a user question, you produce a
+WorkflowDAG — a plan for answering that question with multi-agent simulation.
+
+Available tools (each corresponds to a node with type="tool"):
+{tool_list}
+
+Node types:
+  - "tool": wraps one of the tools above. Set the `tool` field.
+  - "single-agent": one LLM call (e.g. summarizing, extracting intent).
+  - "multi-agent": multiple agents discuss and produce 2-5 candidate options.
+    ONLY multi-agent nodes may have a decision_point.
+
+Run mode: "{mode}"
+  - sandbox: no human/community involvement. Don't add decision_points.
+  - community: at most 2 decision_points — community votes resolve them.
+  - user: up to 3 decision_points — user picks which to participate in.
+
+Agent population: {agent_count} (for simulation_run)
+Simulation rounds: {max_rounds} (for simulation_run)
+
+Output STRICT JSON matching this schema:
+{{
+  "question": "...",
+  "mode": "{mode}",
+  "agent_count": {agent_count},
+  "max_rounds": {max_rounds},
+  "nodes": [
+    {{
+      "id": "snake_case_id",
+      "name": "Short title",
+      "description": "What this node does (<=300 chars)",
+      "type": "tool" | "single-agent" | "multi-agent",
+      "tool": "ontology_generation" | ... | null,
+      "inputs": ["thing_from_earlier_node"],
+      "produces": ["thing_later_nodes_can_use"],
+      "decision_point": null | {{
+        "question": "Which option best ...?",
+        "max_options": 5,
+        "timeout_sec": 300
+      }},
+      "est_minutes": 3
+    }}
+  ],
+  "edges": [["node_a_id", "node_b_id"], ...]
+}}
+
+Rules:
+  1. Use snake_case node ids.
+  2. Edges must reference existing node ids. A linear pipeline is just
+     consecutive pairs.
+  3. Every edge (a, b) means "b consumes what a produced".
+  4. decision_point is ONLY allowed on multi-agent nodes.
+  5. Respect the mode's cap on decision_points (sandbox: 0, community: 2, user: 3).
+  6. Keep names <= 80 chars, descriptions <= 300 chars.
+  7. The default linear DAG for complex multi-stakeholder questions is:
+     stakeholders → ontology → graph → entities → profiles → simulation → charts → report
+     You may skip steps or reorder if the question doesn't need them.
+  8. Emit ONLY the JSON object, no prose before or after."""
+
+
+def _default_linear_dag(question: str, mode: RunMode,
+                         agent_count: int, max_rounds: int) -> Dict[str, Any]:
+    """Fallback DAG when the Manager Agent keeps producing invalid JSON.
+    Mirrors the existing pipeline_runner stages so behavior doesn't
+    regress. Also used in the system prompt as a grounding example."""
+    return {
+        "question": question,
+        "mode": mode,
+        "agent_count": agent_count,
+        "max_rounds": max_rounds,
+        "nodes": [
+            {"id": "stakeholders", "name": "Stakeholder expansion",
+             "description": "Identify the groups of actors relevant to the question.",
+             "type": "tool", "tool": "stakeholder_expansion",
+             "inputs": ["question"], "produces": ["stakeholders"],
+             "decision_point": None, "est_minutes": 2},
+            {"id": "ontology", "name": "Ontology generation",
+             "description": "Derive the entity types and relations that structure the domain.",
+             "type": "tool", "tool": "ontology_generation",
+             "inputs": ["stakeholders"], "produces": ["ontology"],
+             "decision_point": None, "est_minutes": 3},
+            {"id": "graph", "name": "Knowledge graph construction",
+             "description": "Populate the Zep knowledge graph from the ontology.",
+             "type": "tool", "tool": "graph_construction",
+             "inputs": ["ontology"], "produces": ["graph_id"],
+             "decision_point": None, "est_minutes": 5},
+            {"id": "entities", "name": "Entity extraction",
+             "description": "Pull concrete entities out of the populated graph.",
+             "type": "tool", "tool": "entity_extraction",
+             "inputs": ["graph_id"], "produces": ["entities"],
+             "decision_point": None, "est_minutes": 2},
+            {"id": "profiles", "name": "Agent profile generation",
+             "description": f"Create {agent_count} OASIS agent profiles from entities.",
+             "type": "tool", "tool": "profile_generation",
+             "inputs": ["entities"], "produces": ["profiles"],
+             "decision_point": None, "est_minutes": 5},
+            {"id": "simulation", "name": "Simulation run",
+             "description": f"Run {max_rounds} rounds of OASIS multi-agent simulation.",
+             "type": "tool", "tool": "simulation_run",
+             "inputs": ["profiles"], "produces": ["actions"],
+             "decision_point": None, "est_minutes": 15},
+            {"id": "charts", "name": "Chart aggregation",
+             "description": "Aggregate simulation actions into analytical charts.",
+             "type": "tool", "tool": "chart_aggregation",
+             "inputs": ["actions"], "produces": ["charts"],
+             "decision_point": None, "est_minutes": 1},
+            {"id": "report", "name": "Report generation",
+             "description": "Produce the final markdown report.",
+             "type": "tool", "tool": "report_generation",
+             "inputs": ["actions", "charts"], "produces": ["report"],
+             "decision_point": None, "est_minutes": 3},
+        ],
+        "edges": [
+            ["stakeholders", "ontology"],
+            ["ontology", "graph"],
+            ["graph", "entities"],
+            ["entities", "profiles"],
+            ["profiles", "simulation"],
+            ["simulation", "charts"],
+            ["charts", "report"],
+        ],
+    }
+
+
+def _new_workflow_id() -> str:
+    return "wf_" + uuid.uuid4().hex[:12]
+
+
+def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
+    """Coerce the raw LLM output dict into a WorkflowDAG, raising
+    ValidationError if it's malformed."""
+    payload = dict(raw)
+    payload["workflow_id"] = workflow_id
+    return WorkflowDAG.model_validate(payload)
+
+
+def plan_workflow(
+    question: str,
+    mode: RunMode = "sandbox",
+    agent_count: int = 2000,
+    max_rounds: int = 40,
+    *,
+    llm: LLMClient | None = None,
+) -> WorkflowDAG:
+    """Ask the Manager Agent to plan a workflow for `question`.
+
+    Retries on invalid JSON or schema-validation failure. If all retries
+    fail, falls back to the default linear DAG so the caller always gets
+    something runnable.
+    """
+    client = llm or LLMClient()
+    system = _build_system_prompt(mode, agent_count, max_rounds)
+    user = f"Question: {question.strip()}\n\nProduce the WorkflowDAG JSON now."
+
+    workflow_id = _new_workflow_id()
+    last_error: str | None = None
+
+    for attempt in range(1, MAX_PLAN_RETRIES + 1):
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        if last_error:
+            messages.append({
+                "role": "user",
+                "content": f"Your previous output failed validation: {last_error}\n"
+                           f"Please output corrected JSON only.",
+            })
+        try:
+            raw = client.chat_json(messages=messages, temperature=0.4,
+                                    max_tokens=4096)
+            dag = _parse_and_validate(raw, workflow_id)
+            logger.info(f"planned workflow {workflow_id} on attempt {attempt} "
+                        f"({len(dag.nodes)} nodes, est {dag.total_est_minutes}m)")
+            return dag
+        except (ValueError, ValidationError) as e:
+            last_error = str(e)[:500]
+            logger.warning(
+                f"plan attempt {attempt}/{MAX_PLAN_RETRIES} failed: {last_error}"
+            )
+
+    logger.error(f"all {MAX_PLAN_RETRIES} plan attempts failed; using default DAG")
+    default = _default_linear_dag(question, mode, agent_count, max_rounds)
+    return _parse_and_validate(default, workflow_id)
+
+
+def refine_workflow(
+    dag: WorkflowDAG,
+    instruction: str,
+    *,
+    llm: LLMClient | None = None,
+) -> Tuple[WorkflowDAG, List[str]]:
+    """Apply a user's free-text instruction to an existing DAG.
+
+    Returns (new_dag, diff_lines) where diff_lines is a human-readable
+    summary of what changed — computed by comparing node ids before/after,
+    not produced by the LLM (to avoid hallucination).
+    """
+    client = llm or LLMClient()
+    mode = dag.mode
+
+    system = _build_system_prompt(mode, dag.agent_count, dag.max_rounds)
+    user = (
+        f"Existing workflow (JSON):\n{dag.model_dump_json(indent=2)}\n\n"
+        f"User instruction: {instruction.strip()}\n\n"
+        f"Apply the instruction and output the full updated WorkflowDAG JSON. "
+        f"Keep existing node ids where possible; only change what the "
+        f"instruction asks for. Output JSON only."
+    )
+
+    last_error: str | None = None
+    for attempt in range(1, MAX_PLAN_RETRIES + 1):
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        if last_error:
+            messages.append({
+                "role": "user",
+                "content": f"Your previous output failed validation: {last_error}\n"
+                           f"Please output corrected JSON only.",
+            })
+        try:
+            raw = client.chat_json(messages=messages, temperature=0.3,
+                                    max_tokens=4096)
+            new_dag = _parse_and_validate(raw, dag.workflow_id)
+            diff = _diff_dags(dag, new_dag)
+            logger.info(f"refined workflow {dag.workflow_id} on attempt {attempt} "
+                        f"({len(diff)} changes)")
+            return new_dag, diff
+        except (ValueError, ValidationError) as e:
+            last_error = str(e)[:500]
+            logger.warning(
+                f"refine attempt {attempt}/{MAX_PLAN_RETRIES} failed: {last_error}"
+            )
+
+    raise RuntimeError(
+        f"refine_workflow failed after {MAX_PLAN_RETRIES} attempts: {last_error}"
+    )
+
+
+def _diff_dags(old: WorkflowDAG, new: WorkflowDAG) -> List[str]:
+    """Produce a short, human-readable summary of changes between two DAGs.
+    Intentionally simple — precise diffing can come later."""
+    old_ids = {n.id for n in old.nodes}
+    new_ids = {n.id for n in new.nodes}
+    added = new_ids - old_ids
+    removed = old_ids - new_ids
+    kept = old_ids & new_ids
+
+    diff: List[str] = []
+    for nid in sorted(removed):
+        diff.append(f"removed: {nid}")
+    for nid in sorted(added):
+        node = next(n for n in new.nodes if n.id == nid)
+        diff.append(f"added: {nid} ({node.name})")
+    for nid in sorted(kept):
+        o = next(n for n in old.nodes if n.id == nid)
+        n = next(n for n in new.nodes if n.id == nid)
+        if o.model_dump() != n.model_dump():
+            diff.append(f"modified: {nid}")
+    return diff
