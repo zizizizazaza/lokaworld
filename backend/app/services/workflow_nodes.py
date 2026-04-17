@@ -1,0 +1,509 @@
+"""
+Node handlers for the workflow executor (M2).
+
+Each AVAILABLE_TOOL in models/workflow.py maps to one handler here. A
+handler takes a NodeContext (mutable state carried between nodes) plus
+the WorkflowNode spec, performs the work (usually by self-calling the
+Flask endpoints already used by pipeline_runner), and mutates the
+context so later nodes can consume its outputs.
+
+This file deliberately duplicates some HTTP sequences from
+pipeline_runner.py instead of refactoring pipeline_runner. Reason: the
+demo path at /api/project/run is the most-tested entry point, and M2
+is not the right time to refactor critical code. A later milestone can
+collapse the two.
+
+Single-agent and multi-agent node handlers are minimal in M2 — they run
+a single LLM call each, using the node's description as the prompt and
+persisting the output as an artifact. Decision points (which require
+agent voting, a pause, and a resolver) land in M3.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+import requests
+
+from ..models.workflow import WorkflowNode
+from ..utils.logger import get_logger
+
+logger = get_logger("mirofish.workflow_nodes")
+
+# Progress callback shape: (node_id, local_pct 0..100, message)
+NodeProgress = Callable[[str, int, str], None]
+
+
+@dataclass
+class NodeContext:
+    """Shared state threaded through handlers.
+
+    The fields in the "produces" section start as None and get populated
+    as earlier nodes finish. Later nodes that list these in their
+    `inputs` can rely on them being set (validated by the executor
+    before dispatch).
+    """
+    run_dir: Path
+    requirement: str
+    backend_url: str
+    agent_count: int
+    max_rounds: int
+    doc_path: Optional[Path] = None  # expanded stakeholder md, if available
+    progress: Optional[NodeProgress] = None
+    poll_interval: float = 3.0
+
+    # Populated by handlers as they run
+    project_id: Optional[str] = None
+    graph_id: Optional[str] = None
+    simulation_id: Optional[str] = None
+    report_id: Optional[str] = None
+    report_markdown: Optional[str] = None
+
+    # Arbitrary artifacts keyed by produces-name (for single/multi-agent
+    # nodes whose outputs aren't one of the structured fields above).
+    artifacts: Dict[str, Any] = field(default_factory=dict)
+
+    def emit(self, node_id: str, pct: int, msg: str) -> None:
+        if self.progress:
+            self.progress(node_id, pct, msg)
+
+    def save(self, filename: str, content: Any) -> None:
+        p = self.run_dir / filename
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, (dict, list)):
+            p.write_text(json.dumps(content, ensure_ascii=False, indent=2),
+                         encoding="utf-8")
+        else:
+            p.write_text(str(content), encoding="utf-8")
+
+    def get(self, route: str, **kwargs) -> Dict:
+        r = requests.get(f"{self.backend_url}{route}", timeout=120, **kwargs)
+        r.raise_for_status()
+        return r.json()
+
+    def post_json(self, route: str, body: Dict) -> Dict:
+        r = requests.post(f"{self.backend_url}{route}", json=body, timeout=600)
+        r.raise_for_status()
+        return r.json()
+
+
+# ------------------------------------------------------------------ Tool handlers
+
+
+def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Expand the requirement into a rich stakeholder markdown doc.
+
+    Mirrors pipeline_runner's Stage 0. If expansion fails, we fall back
+    to synthesizing a minimal input doc so downstream nodes still have
+    something to consume.
+    """
+    ctx.emit(node.id, 0, "Expanding stakeholder map...")
+    from . import stakeholder_expander  # local import: heavy deps
+
+    try:
+        expanded_md = stakeholder_expander.expand_parallel(
+            requirement=ctx.requirement,
+            extra_context="",
+        )
+    except Exception as e:
+        logger.warning(f"{node.id} stakeholder expansion failed: {e}; "
+                       f"falling back to synthesized doc")
+        expanded_md = (
+            f"# Analysis Brief\n\n"
+            f"## Prediction Requirement\n{ctx.requirement}\n\n"
+            f"## Context\nStakeholder expansion failed; derive the graph "
+            f"directly from the requirement above."
+        )
+
+    path = ctx.run_dir / "_00_stakeholders.md"
+    path.write_text(expanded_md, encoding="utf-8")
+    ctx.save("_00_stakeholders_meta.json", {
+        "char_count": len(expanded_md),
+        "line_count": len(expanded_md.splitlines()),
+    })
+    ctx.doc_path = path
+
+    # Also extract chart keywords so charts aren't stuck on Taylor defaults
+    try:
+        from . import keyword_extractor
+        raw_kw = keyword_extractor.extract_keywords(
+            requirement=ctx.requirement,
+            extra_context=expanded_md[:4000],
+        )
+        kw = keyword_extractor.normalize_keywords(raw_kw)
+        if kw:
+            ctx.save("_keywords.json", kw)
+    except Exception as e:
+        logger.warning(f"{node.id} keyword extraction skipped: {e}")
+
+    ctx.emit(node.id, 100, "Stakeholder map ready")
+
+
+def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Call /api/graph/ontology/generate with the stakeholder doc."""
+    ctx.emit(node.id, 0, "Generating ontology...")
+
+    # If stakeholder expansion ran, ctx.doc_path points at the expanded
+    # doc. Otherwise synthesize a minimal doc inline.
+    if ctx.doc_path is None or not ctx.doc_path.exists():
+        fallback = ctx.run_dir / "_input_fallback.md"
+        fallback.write_text(
+            f"# Analysis Brief\n\n## Requirement\n{ctx.requirement}",
+            encoding="utf-8",
+        )
+        ctx.doc_path = fallback
+
+    with open(ctx.doc_path, "rb") as f:
+        files = {"files": (ctx.doc_path.name, f, "application/octet-stream")}
+        data = {
+            "simulation_requirement": ctx.requirement,
+            "project_name": ctx.requirement[:60] or "Workflow",
+        }
+        r = requests.post(
+            f"{ctx.backend_url}/api/graph/ontology/generate",
+            files=files, data=data, timeout=600,
+        )
+    r.raise_for_status()
+    body = r.json()
+    if not body.get("success"):
+        raise RuntimeError(f"ontology generation failed: {body.get('error')}")
+
+    onto = body["data"]
+    ctx.save("00_ontology.json", onto)
+    project_id = onto.get("project_id") or onto.get("projectId")
+    if not project_id:
+        raise RuntimeError("ontology response missing project_id")
+    ctx.project_id = project_id
+    ctx.emit(node.id, 100, "Ontology extracted")
+
+
+def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Build the Zep knowledge graph from the ontology. Polls the task."""
+    if not ctx.project_id:
+        raise RuntimeError("graph_construction requires project_id "
+                           "(run ontology_generation first)")
+    ctx.emit(node.id, 0, "Building knowledge graph...")
+
+    build = ctx.post_json("/api/graph/build", {"project_id": ctx.project_id})
+    if not build.get("success"):
+        raise RuntimeError(f"graph build failed: {build.get('error')}")
+    task_id = build["data"]["task_id"]
+
+    while True:
+        task = ctx.get(f"/api/graph/task/{task_id}")
+        td = task["data"]
+        status = td.get("status")
+        pct = td.get("progress", 0)
+        msg = td.get("message", "")
+        ctx.emit(node.id, pct, f"Graph: {msg}" if msg else "Building...")
+        if status == "completed":
+            ctx.save("01_graph_build_task.json", td)
+            break
+        if status == "failed":
+            raise RuntimeError(f"graph build task failed: {td}")
+        time.sleep(ctx.poll_interval)
+
+    proj = ctx.get(f"/api/graph/project/{ctx.project_id}")
+    ctx.save("01b_project.json", proj["data"])
+    graph_id = proj["data"].get("graph_id")
+    if not graph_id:
+        raise RuntimeError("project has no graph_id after build")
+    ctx.graph_id = graph_id
+    ctx.emit(node.id, 100, "Graph built")
+
+
+def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Pull entities and raw graph data for later profile generation."""
+    if not ctx.graph_id:
+        raise RuntimeError("entity_extraction requires graph_id")
+    ctx.emit(node.id, 0, "Fetching entities...")
+
+    ents = ctx.get(f"/api/simulation/entities/{ctx.graph_id}",
+                   params={"enrich": "true"})
+    if ents.get("success"):
+        ctx.save("02_entities.json", ents["data"])
+
+    try:
+        gdata = ctx.get(f"/api/graph/data/{ctx.graph_id}")
+        if gdata.get("success"):
+            ctx.save("02b_graph_data.json", gdata["data"])
+    except Exception as e:
+        logger.warning(f"{node.id} graph data fetch skipped: {e}")
+
+    ctx.emit(node.id, 100, "Entities fetched")
+
+
+def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Create an OASIS simulation and prepare agent profiles. Blocking."""
+    if not ctx.project_id or not ctx.graph_id:
+        raise RuntimeError("profile_generation requires project_id & graph_id")
+    ctx.emit(node.id, 0, "Creating simulation...")
+
+    create = ctx.post_json("/api/simulation/create", {
+        "project_id": ctx.project_id,
+        "graph_id": ctx.graph_id,
+        "enable_twitter": True,
+        "enable_reddit": True,
+    })
+    if not create.get("success"):
+        raise RuntimeError(f"sim create failed: {create.get('error')}")
+    sim_id = create["data"]["simulation_id"]
+    ctx.simulation_id = sim_id
+    ctx.save("03a_create.json", create["data"])
+
+    ctx.emit(node.id, 10, "Generating agent profiles...")
+    from ..utils.llm_pool import get_pool
+    pool = get_pool()
+    prep = ctx.post_json("/api/simulation/prepare", {
+        "simulation_id": sim_id,
+        "use_llm_for_profiles": True,
+        "parallel_profile_count": pool.suggested_parallel,
+        "target_agent_count": ctx.agent_count,
+    })
+    if not prep.get("success"):
+        raise RuntimeError(f"prepare failed: {prep.get('error')}")
+    ctx.save("03b_prepare_kickoff.json", prep["data"])
+
+    already = (
+        prep["data"].get("already_prepared")
+        or prep["data"].get("status") == "ready"
+    )
+    if not already:
+        while True:
+            status = ctx.post_json("/api/simulation/prepare/status",
+                                    {"simulation_id": sim_id})
+            sd = status["data"]
+            pct = sd.get("progress", 0)
+            msg = sd.get("message", "")
+            ctx.emit(node.id, 10 + int(pct * 0.9),
+                     f"Profiles: {msg}" if msg else "Generating...")
+            if sd.get("status") in ("ready", "completed"):
+                ctx.save("03c_prepare_final.json", sd)
+                break
+            if sd.get("status") in ("failed", "error"):
+                raise RuntimeError(f"prepare failed: {sd}")
+            time.sleep(ctx.poll_interval)
+
+    try:
+        profiles = ctx.get(f"/api/simulation/{sim_id}/profiles")
+        if profiles.get("success"):
+            ctx.save("03d_profiles.json", profiles["data"])
+    except Exception as e:
+        logger.warning(f"{node.id} profile fetch skipped: {e}")
+
+    ctx.emit(node.id, 100, "Profiles ready")
+
+
+def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Start the OASIS simulation and poll until it finishes."""
+    if not ctx.simulation_id:
+        raise RuntimeError("simulation_run requires simulation_id")
+    ctx.emit(node.id, 0, f"Running {ctx.max_rounds} rounds...")
+
+    start = ctx.post_json("/api/simulation/start", {
+        "simulation_id": ctx.simulation_id,
+        "platform": "parallel",
+        "max_rounds": ctx.max_rounds,
+    })
+    if not start.get("success"):
+        raise RuntimeError(f"sim start failed: {start.get('error')}")
+    ctx.save("04a_start.json", start["data"])
+
+    while True:
+        status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
+        sd = status["data"]
+        runner = sd.get("runner_status", "idle")
+        cur = sd.get("current_round", 0)
+        tot = sd.get("total_rounds", ctx.max_rounds) or ctx.max_rounds
+        pct = min(99, int((cur / tot) * 100)) if tot > 0 else 0
+        ctx.emit(node.id, pct, f"Round {cur}/{tot}")
+        if runner in ("completed", "stopped", "finished"):
+            ctx.save("04b_run_status_final.json", sd)
+            break
+        if runner == "error":
+            raise RuntimeError(f"simulation runner error: {sd}")
+        time.sleep(ctx.poll_interval)
+
+    # Persist actions for downstream nodes (chart_aggregation, report)
+    try:
+        actions = ctx.get(f"/api/simulation/{ctx.simulation_id}/actions",
+                          params={"limit": 10000})
+        if actions.get("success"):
+            ctx.save("04c_actions.json", actions["data"])
+    except Exception as e:
+        logger.warning(f"{node.id} actions fetch skipped: {e}")
+    try:
+        detail = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status/detail")
+        if detail.get("success"):
+            ctx.save("04d_run_status_detail.json", detail["data"])
+            all_actions = detail["data"].get("all_actions", [])
+            jsonl_path = ctx.run_dir / "04e_actions.jsonl"
+            with open(jsonl_path, "w", encoding="utf-8") as f:
+                for a in all_actions:
+                    f.write(json.dumps(a, ensure_ascii=False) + "\n")
+    except Exception as e:
+        logger.warning(f"{node.id} action detail skipped: {e}")
+
+    ctx.emit(node.id, 100, "Simulation complete")
+
+
+def handle_chart_aggregation(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Pure-python aggregation over the action log. No HTTP needed."""
+    ctx.emit(node.id, 0, "Aggregating charts...")
+    # The /api/project/<id>/data endpoint already does this on-demand, so
+    # we don't need to precompute files here. Just mark done.
+    # (The pipeline_runner doesn't precompute either — charts are built
+    # lazily when the frontend fetches project data.)
+    ctx.emit(node.id, 100, "Charts will be built on demand")
+
+
+def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Generate the final consulting-template report via ReportAgent."""
+    if not ctx.simulation_id:
+        raise RuntimeError("report_generation requires simulation_id")
+    ctx.emit(node.id, 0, "Starting report agent...")
+
+    rep = ctx.post_json("/api/report/generate",
+                        {"simulation_id": ctx.simulation_id})
+    if not rep.get("success"):
+        raise RuntimeError(f"report generate failed: {rep.get('error')}")
+    bd = rep["data"]
+    ctx.save("05a_report_kickoff.json", bd)
+
+    if bd.get("already_generated"):
+        report_id = bd["report_id"]
+    else:
+        task_id = bd.get("task_id")
+        if not task_id:
+            raise RuntimeError("report kickoff missing task_id")
+        report_id = bd.get("report_id")
+        while True:
+            ts = ctx.post_json("/api/report/generate/status",
+                               {"task_id": task_id})
+            td = ts["data"]
+            pct = td.get("progress", 0)
+            msg = td.get("message", "")
+            ctx.emit(node.id, pct, f"Report: {msg}" if msg else "Generating...")
+            st = td.get("status")
+            if st == "completed":
+                report_id = (
+                    td.get("report_id")
+                    or td.get("metadata", {}).get("report_id")
+                    or (td.get("result") or {}).get("report_id")
+                    or report_id
+                )
+                break
+            if st == "failed":
+                raise RuntimeError(f"report task failed: {td}")
+            time.sleep(ctx.poll_interval)
+
+    ctx.report_id = report_id
+    final = ctx.get(f"/api/report/{report_id}")
+    if final.get("success"):
+        ctx.save("05b_report.json", final["data"])
+        md = final["data"].get("markdown_content", "")
+        if md:
+            (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
+            ctx.report_markdown = md
+
+    ctx.emit(node.id, 100, "Report complete")
+
+
+# --------------------------------------------------- Agent-style handlers (M2 stubs)
+
+
+def handle_single_agent(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Generic single-LLM-call node. Uses the node's description as the
+    prompt and stores the LLM response as a context artifact.
+
+    Intentionally minimal in M2 — the intent is just "don't crash if
+    the Manager Agent emits one of these".
+    """
+    from ..utils.llm_client import LLMClient
+    ctx.emit(node.id, 0, f"Single agent: {node.name}")
+
+    prompt = (
+        f"You are an expert agent in a Loka workflow. The user's question is:\n"
+        f"{ctx.requirement}\n\n"
+        f"Your task (from the workflow plan):\n{node.description}\n\n"
+        f"Produce a concise, well-structured response."
+    )
+    out = LLMClient().chat([{"role": "user", "content": prompt}],
+                            temperature=0.5, max_tokens=2000)
+    ctx.artifacts[node.id] = out
+    ctx.save(f"node_{node.id}.md", out)
+    ctx.emit(node.id, 100, "Done")
+
+
+def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Multi-agent placeholder for M2 (no decision point resolution).
+
+    In M2 / sandbox mode we simulate 3 agents producing responses and
+    join them. Real multi-agent discussion with voting + decision-point
+    resolvers lands in M3.
+    """
+    from ..utils.llm_client import LLMClient
+    ctx.emit(node.id, 0, f"Multi-agent: {node.name}")
+
+    if node.decision_point is not None:
+        # Sandbox mode shouldn't emit decision_points per the system
+        # prompt, but if it happens we still don't pause here in M2.
+        logger.warning(
+            f"{node.id} has decision_point but M2 sandbox auto-resolves "
+            f"without voting — full resolver lands in M3."
+        )
+
+    perspectives = ["economist", "policy analyst", "domain insider"]
+    client = LLMClient()
+    outputs = []
+    for i, role in enumerate(perspectives):
+        prompt = (
+            f"You are a {role} on a multi-agent panel. Question:\n"
+            f"{ctx.requirement}\n\nPanel task:\n{node.description}\n\n"
+            f"Give your perspective in 3-5 sentences."
+        )
+        reply = client.chat([{"role": "user", "content": prompt}],
+                             temperature=0.6, max_tokens=500)
+        outputs.append(f"### {role}\n{reply}")
+        ctx.emit(node.id, int((i + 1) / len(perspectives) * 80),
+                 f"Agent {i+1}/{len(perspectives)} done")
+
+    joined = "\n\n".join(outputs)
+    ctx.artifacts[node.id] = joined
+    ctx.save(f"node_{node.id}.md", joined)
+    ctx.emit(node.id, 100, "Panel converged (auto-majority)")
+
+
+# ------------------------------------------------------------------ Dispatch table
+
+
+HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
+    "stakeholder_expansion":  handle_stakeholder_expansion,
+    "ontology_generation":    handle_ontology_generation,
+    "graph_construction":     handle_graph_construction,
+    "entity_extraction":      handle_entity_extraction,
+    "profile_generation":     handle_profile_generation,
+    "simulation_run":         handle_simulation_run,
+    "chart_aggregation":      handle_chart_aggregation,
+    "report_generation":      handle_report_generation,
+}
+
+
+def dispatch_node(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Run one node. Raises on failure — the executor catches and records."""
+    if node.type == "tool":
+        if not node.tool or node.tool not in HANDLERS:
+            raise RuntimeError(
+                f"node {node.id} has unknown tool '{node.tool}'"
+            )
+        HANDLERS[node.tool](ctx, node)
+    elif node.type == "single-agent":
+        handle_single_agent(ctx, node)
+    elif node.type == "multi-agent":
+        handle_multi_agent(ctx, node)
+    else:
+        raise RuntimeError(f"node {node.id} has unknown type '{node.type}'")

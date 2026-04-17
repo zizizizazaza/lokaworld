@@ -56,3 +56,49 @@ export async function refineWorkflow({ workflowId, instruction }) {
   if (!body.success) throw new Error(body.error || 'refineWorkflow failed');
   return body.data;
 }
+
+/**
+ * Start executing a planned workflow.
+ * @param {string} workflowId
+ * @returns {Promise<{run_id: string, workflow_id: string, node_count: number}>}
+ */
+export async function runWorkflow(workflowId) {
+  const res = await fetch('/api/workflow/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workflow_id: workflowId }),
+  });
+  if (!res.ok) throw new Error(`runWorkflow ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'runWorkflow failed');
+  return body.data;
+}
+
+/**
+ * Poll a workflow run until it reaches a terminal state.
+ * Mirrors pollPipeline() in project_client.js.
+ *
+ * @param {string} runId
+ * @param {(status: object) => void} onUpdate
+ * @param {object} [opts]
+ * @param {number} [opts.intervalMs=2000]
+ * @param {AbortSignal} [opts.signal]
+ */
+export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {}) {
+  while (true) {
+    if (signal && signal.aborted) throw new Error('aborted');
+    const res = await fetch(`/api/workflow/run/${runId}/status`);
+    if (!res.ok) throw new Error(`pollRun ${res.status}`);
+    const body = await res.json();
+    if (!body.success) throw new Error(body.error || 'status failed');
+    const status = body.data;
+    onUpdate && onUpdate(status);
+    if (status.status === 'completed') return status;
+    if (status.status === 'failed') {
+      const err = new Error(status.error || 'workflow failed');
+      err.nodeId = status.current_node_id;
+      throw err;
+    }
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+}

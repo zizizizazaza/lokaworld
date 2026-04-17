@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from . import workflow_bp
 from ..models.workflow import WorkflowDAG
 from ..services.workflow_planner import plan_workflow, refine_workflow
+from ..services.workflow_executor import start_run, read_run_status
 from ..utils.logger import get_logger
 
 logger = get_logger("mirofish.api.workflow")
@@ -131,3 +132,61 @@ def workflow_get(workflow_id: str):
     if dag is None:
         return jsonify({"success": False, "error": "not found"}), 404
     return jsonify({"success": True, "data": dag.to_public_dict()})
+
+
+# ------------------------------------------------------------------- M2: execution
+
+
+@workflow_bp.route("/run", methods=["POST"])
+def workflow_run():
+    """
+    Start execution of a previously-planned workflow.
+
+    Body (JSON):
+      workflow_id: str, required — must have been returned by /plan
+                    (or /refine) and still be in the in-process cache
+
+    Returns immediately with a run_id; poll /run/<run_id>/status for progress.
+
+    M2 supports sandbox mode end-to-end. Community and user modes run
+    but any decision_points are auto-resolved by the multi-agent
+    handler (no pause) — full pause/resume arrives in M3.
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        workflow_id = (body.get("workflow_id") or "").strip()
+        if not workflow_id:
+            return jsonify({"success": False,
+                            "error": "workflow_id is required"}), 400
+
+        with _CACHE_LOCK:
+            dag = _DAG_CACHE.get(workflow_id)
+        if dag is None:
+            return jsonify({
+                "success": False,
+                "error": "workflow not found — re-run /plan first",
+            }), 404
+
+        run_id = start_run(dag)
+        logger.info(f"started run {run_id} for workflow {workflow_id}")
+        return jsonify({"success": True, "data": {
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "node_count": len(dag.nodes),
+        }})
+    except Exception as e:
+        logger.error(f"run failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/run/<run_id>/status", methods=["GET"])
+def workflow_run_status(run_id: str):
+    """Poll the current status of a workflow run.
+
+    The response includes the overall 0..100 progress as well as per-node
+    details (which nodes have completed, which is currently executing).
+    """
+    status = read_run_status(run_id)
+    if status is None:
+        return jsonify({"success": False, "error": "run not found"}), 404
+    return jsonify({"success": True, "data": status})

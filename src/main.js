@@ -100,6 +100,16 @@ function init() {
   window.addEventListener('loka:workflow-back', () => goToScreen(0));
   window.addEventListener('loka:workflow-back-to-input', () => goToScreen(5));
 
+  // When a workflow run completes, hydrate the demo screens with the
+  // resulting project id — reusing the same agents/analytics/report
+  // screens the demo path uses (the executor moves the run dir to the
+  // same uploads/projects/<id>/ location).
+  window.addEventListener('loka:workflow-completed', (e) => {
+    const projectId = e.detail && e.detail.projectId;
+    if (!projectId) return;
+    loadProjectIntoAllScreens(projectId);
+  });
+
   setTimeout(() => {
     const restartBtn = report.querySelector('#btn-restart');
     if (restartBtn) restartBtn.addEventListener('click', () => {
