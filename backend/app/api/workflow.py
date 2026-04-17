@@ -26,7 +26,11 @@ from pydantic import ValidationError
 from . import workflow_bp
 from ..models.workflow import WorkflowDAG
 from ..services.workflow_planner import plan_workflow, refine_workflow
-from ..services.workflow_executor import start_run, read_run_status
+from ..services.workflow_executor import (
+    start_run,
+    read_run_status,
+    resolve_decision,
+)
 from ..utils.logger import get_logger
 
 logger = get_logger("mirofish.api.workflow")
@@ -143,14 +147,18 @@ def workflow_run():
     Start execution of a previously-planned workflow.
 
     Body (JSON):
-      workflow_id: str, required — must have been returned by /plan
+      workflow_id:  str, required — must have been returned by /plan
                     (or /refine) and still be in the in-process cache
+      decision_owner_overrides: object, optional — {node_id: bool}
+                    map of per-decision ownership overrides (user mode
+                    only). Lets the user opt in/out of individual
+                    decision points without re-planning the DAG.
 
-    Returns immediately with a run_id; poll /run/<run_id>/status for progress.
+    Returns immediately with a run_id; poll /run/<run_id>/status.
 
-    M2 supports sandbox mode end-to-end. Community and user modes run
-    but any decision_points are auto-resolved by the multi-agent
-    handler (no pause) — full pause/resume arrives in M3.
+    As of M3, user mode pauses at decision points where user_owns=True.
+    Sandbox and community modes auto-resolve via agent majority.
+    (Community-mode Moltbook posting lands in M4.)
     """
     try:
         body = request.get_json(silent=True) or {}
@@ -158,6 +166,13 @@ def workflow_run():
         if not workflow_id:
             return jsonify({"success": False,
                             "error": "workflow_id is required"}), 400
+
+        overrides = body.get("decision_owner_overrides") or {}
+        if not isinstance(overrides, dict):
+            return jsonify({
+                "success": False,
+                "error": "decision_owner_overrides must be an object",
+            }), 400
 
         with _CACHE_LOCK:
             dag = _DAG_CACHE.get(workflow_id)
@@ -167,8 +182,9 @@ def workflow_run():
                 "error": "workflow not found — re-run /plan first",
             }), 404
 
-        run_id = start_run(dag)
-        logger.info(f"started run {run_id} for workflow {workflow_id}")
+        run_id = start_run(dag, decision_owner_overrides=overrides)
+        logger.info(f"started run {run_id} for workflow {workflow_id} "
+                    f"(overrides={len(overrides)})")
         return jsonify({"success": True, "data": {
             "run_id": run_id,
             "workflow_id": workflow_id,
@@ -185,8 +201,62 @@ def workflow_run_status(run_id: str):
 
     The response includes the overall 0..100 progress as well as per-node
     details (which nodes have completed, which is currently executing).
+    If status == "awaiting_decision", `pending_decision` is populated
+    with the options + agent votes for the frontend to show.
     """
     status = read_run_status(run_id)
     if status is None:
         return jsonify({"success": False, "error": "run not found"}), 404
     return jsonify({"success": True, "data": status})
+
+
+# ------------------------------------------------------------------- M3: decisions
+
+
+@workflow_bp.route("/run/<run_id>/decision", methods=["GET"])
+def workflow_run_decision_get(run_id: str):
+    """Fetch the current pending decision (if any).
+
+    Thin wrapper over the status endpoint — returns just the decision
+    payload so the frontend's decision panel doesn't have to parse
+    around run-state fields.
+    """
+    status = read_run_status(run_id)
+    if status is None:
+        return jsonify({"success": False, "error": "run not found"}), 404
+    if status.get("status") != "awaiting_decision":
+        return jsonify({"success": True, "data": None})
+    return jsonify({"success": True, "data": status.get("pending_decision")})
+
+
+@workflow_bp.route("/run/<run_id>/decision", methods=["POST"])
+def workflow_run_decision_post(run_id: str):
+    """Resolve the current pending decision with the user's choice.
+
+    Body (JSON):
+      node_id: str, required — must match the pending decision's node
+      choice:  str, required — one of the option ids (A, B, C, ...)
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        node_id = (body.get("node_id") or "").strip()
+        choice = (body.get("choice") or "").strip().upper()
+        if not node_id or not choice:
+            return jsonify({
+                "success": False,
+                "error": "node_id and choice are required",
+            }), 400
+
+        ok = resolve_decision(run_id, node_id, choice)
+        if not ok:
+            return jsonify({
+                "success": False,
+                "error": "no matching pending decision — run may have "
+                         "moved on, timed out, or never paused here",
+            }), 409
+        return jsonify({"success": True, "data": {
+            "run_id": run_id, "node_id": node_id, "choice": choice,
+        }})
+    except Exception as e:
+        logger.error(f"decision resolve failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500

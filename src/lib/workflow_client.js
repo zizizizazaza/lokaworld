@@ -60,13 +60,19 @@ export async function refineWorkflow({ workflowId, instruction }) {
 /**
  * Start executing a planned workflow.
  * @param {string} workflowId
+ * @param {object} [opts]
+ * @param {Record<string, boolean>} [opts.decisionOwnerOverrides]
+ *   Map of node_id -> user_owns. Only applied in user mode.
  * @returns {Promise<{run_id: string, workflow_id: string, node_count: number}>}
  */
-export async function runWorkflow(workflowId) {
+export async function runWorkflow(workflowId, { decisionOwnerOverrides = {} } = {}) {
   const res = await fetch('/api/workflow/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workflow_id: workflowId }),
+    body: JSON.stringify({
+      workflow_id: workflowId,
+      decision_owner_overrides: decisionOwnerOverrides,
+    }),
   });
   if (!res.ok) throw new Error(`runWorkflow ${res.status}`);
   const body = await res.json();
@@ -77,6 +83,10 @@ export async function runWorkflow(workflowId) {
 /**
  * Poll a workflow run until it reaches a terminal state.
  * Mirrors pollPipeline() in project_client.js.
+ *
+ * The status callback fires on every poll tick (not just changes), so
+ * the caller can detect transitions into awaiting_decision and surface
+ * a decision panel without the poll loop having to know about it.
  *
  * @param {string} runId
  * @param {(status: object) => void} onUpdate
@@ -101,4 +111,22 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
     }
     await new Promise(r => setTimeout(r, intervalMs));
   }
+}
+
+/**
+ * Submit the user's chosen option for a paused run.
+ * @param {string} runId
+ * @param {string} nodeId
+ * @param {string} choice   One of the option ids ("A", "B", ...)
+ */
+export async function resolveDecision(runId, nodeId, choice) {
+  const res = await fetch(`/api/workflow/run/${runId}/decision`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ node_id: nodeId, choice }),
+  });
+  if (!res.ok) throw new Error(`resolveDecision ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'resolveDecision failed');
+  return body.data;
 }

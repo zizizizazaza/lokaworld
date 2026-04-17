@@ -105,7 +105,8 @@ Output STRICT JSON matching this schema:
       "decision_point": null | {{
         "question": "Which option best ...?",
         "max_options": 5,
-        "timeout_sec": 300
+        "timeout_sec": 300,
+        "user_owns": true
       }},
       "est_minutes": 3
     }}
@@ -120,11 +121,15 @@ Rules:
   3. Every edge (a, b) means "b consumes what a produced".
   4. decision_point is ONLY allowed on multi-agent nodes.
   5. Respect the mode's cap on decision_points (sandbox: 0, community: 2, user: 3).
-  6. Keep names <= 80 chars, descriptions <= 300 chars.
-  7. The default linear DAG for complex multi-stakeholder questions is:
+  6. user_owns (in decision_point): only meaningful in user mode. Default to
+     true so the user will be asked; set to false if the decision is minor
+     enough that it can auto-resolve by agent majority. In sandbox/community
+     modes this flag is ignored.
+  7. Keep names <= 80 chars, descriptions <= 300 chars.
+  8. The default linear DAG for complex multi-stakeholder questions is:
      stakeholders → ontology → graph → entities → profiles → simulation → charts → report
      You may skip steps or reorder if the question doesn't need them.
-  8. Emit ONLY the JSON object, no prose before or after."""
+  9. Emit ONLY the JSON object, no prose before or after."""
 
 
 def _default_linear_dag(question: str, mode: RunMode,

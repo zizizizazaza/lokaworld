@@ -31,11 +31,15 @@ import requests
 
 from ..models.workflow import WorkflowNode
 from ..utils.logger import get_logger
+from .multi_agent_discussion import DiscussionResult, run_discussion
 
 logger = get_logger("mirofish.workflow_nodes")
 
 # Progress callback shape: (node_id, local_pct 0..100, message)
 NodeProgress = Callable[[str, int, str], None]
+
+# Signature: (DiscussionResult, timeout_sec) -> chosen Option.id
+DecisionRequester = Callable[[DiscussionResult, int], str]
 
 
 @dataclass
@@ -52,9 +56,15 @@ class NodeContext:
     backend_url: str
     agent_count: int
     max_rounds: int
+    mode: str = "sandbox"            # sandbox | community | user
     doc_path: Optional[Path] = None  # expanded stakeholder md, if available
     progress: Optional[NodeProgress] = None
     poll_interval: float = 3.0
+    # M3: callback the executor provides so the multi-agent handler can
+    # pause the run and wait for a user decision. If None (e.g. the
+    # handler is invoked outside the executor), handlers fall back to
+    # agent majority without pausing.
+    request_decision: Optional[DecisionRequester] = None
 
     # Populated by handlers as they run
     project_id: Optional[str] = None
@@ -440,42 +450,76 @@ def handle_single_agent(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Multi-agent placeholder for M2 (no decision point resolution).
+    """Multi-agent discussion with optional decision-point pause (M3).
 
-    In M2 / sandbox mode we simulate 3 agents producing responses and
-    join them. Real multi-agent discussion with voting + decision-point
-    resolvers lands in M3.
+    Flow:
+      1. Run a discussion (generate 2-5 options, each agent votes)
+      2. If the node has a decision_point AND the mode requires a pause:
+         - user mode + decision_point.user_owns == True → pause for user
+         - community mode → would pause for Moltbook (deferred to M4;
+           in M3 we treat community like sandbox: agent majority wins)
+         - sandbox mode → agent majority, no pause
+      3. Persist the full discussion + chosen option as an artifact so
+         downstream nodes / the report can reference it
     """
-    from ..utils.llm_client import LLMClient
     ctx.emit(node.id, 0, f"Multi-agent: {node.name}")
 
-    if node.decision_point is not None:
-        # Sandbox mode shouldn't emit decision_points per the system
-        # prompt, but if it happens we still don't pause here in M2.
-        logger.warning(
-            f"{node.id} has decision_point but M2 sandbox auto-resolves "
-            f"without voting — full resolver lands in M3."
-        )
+    max_options = node.decision_point.max_options if node.decision_point else 5
 
-    perspectives = ["economist", "policy analyst", "domain insider"]
-    client = LLMClient()
-    outputs = []
-    for i, role in enumerate(perspectives):
-        prompt = (
-            f"You are a {role} on a multi-agent panel. Question:\n"
-            f"{ctx.requirement}\n\nPanel task:\n{node.description}\n\n"
-            f"Give your perspective in 3-5 sentences."
-        )
-        reply = client.chat([{"role": "user", "content": prompt}],
-                             temperature=0.6, max_tokens=500)
-        outputs.append(f"### {role}\n{reply}")
-        ctx.emit(node.id, int((i + 1) / len(perspectives) * 80),
-                 f"Agent {i+1}/{len(perspectives)} done")
+    ctx.emit(node.id, 10, "Generating candidate options…")
+    discussion = run_discussion(
+        node_id=node.id,
+        question=ctx.requirement,
+        node_task=node.description,
+        max_options=max_options,
+    )
+    ctx.emit(node.id, 70,
+             f"Agents voted ({len(discussion.agent_votes)} votes, "
+             f"majority={discussion.agent_majority_choice})")
 
-    joined = "\n\n".join(outputs)
-    ctx.artifacts[node.id] = joined
-    ctx.save(f"node_{node.id}.md", joined)
-    ctx.emit(node.id, 100, "Panel converged (auto-majority)")
+    # Decide how this node resolves
+    should_pause = (
+        node.decision_point is not None
+        and ctx.mode == "user"
+        and node.decision_point.user_owns
+        and ctx.request_decision is not None
+    )
+
+    if should_pause:
+        ctx.emit(node.id, 80, "Waiting for user decision…")
+        timeout = node.decision_point.timeout_sec if node.decision_point else 300
+        chosen_id = ctx.request_decision(discussion, timeout)
+        source = "user"
+    else:
+        chosen_id = discussion.agent_majority_choice
+        source = "agent-majority"
+        if node.decision_point is not None and ctx.mode == "community":
+            # M3: community mode deferred to M4 (Moltbook). Log so it's
+            # explicit that we fell through to agent majority.
+            logger.info(
+                f"{node.id} community-mode decision auto-resolved via "
+                f"agent majority (Moltbook integration lands in M4)"
+            )
+
+    # Persist the full discussion + resolution for this node
+    chosen_option = next(
+        (o for o in discussion.options if o.id == chosen_id),
+        discussion.options[0],
+    )
+    artifact = {
+        **discussion.to_dict(),
+        "chosen": {
+            "id": chosen_option.id,
+            "name": chosen_option.name,
+            "rationale": chosen_option.rationale,
+            "source": source,
+        },
+    }
+    ctx.artifacts[node.id] = artifact
+    ctx.save(f"node_{node.id}.json", artifact)
+
+    ctx.emit(node.id, 100,
+             f"Resolved: {chosen_option.name} (via {source})")
 
 
 # ------------------------------------------------------------------ Dispatch table

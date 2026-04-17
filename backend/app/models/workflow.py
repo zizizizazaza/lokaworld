@@ -52,6 +52,14 @@ class DecisionPoint(BaseModel):
                              description="How long to wait for community "
                              "votes before falling back to agent majority. "
                              "Default 5 minutes.")
+    user_owns: bool = Field(
+        True,
+        description="Only meaningful in user mode: if True, the run pauses "
+                    "and waits for the user to pick. If False, the decision "
+                    "auto-resolves by agent majority (useful when the user "
+                    "wants to own *some* decisions but not all). In "
+                    "sandbox/community modes this field is ignored.",
+    )
 
 
 class WorkflowNode(BaseModel):

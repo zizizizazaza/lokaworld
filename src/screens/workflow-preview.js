@@ -8,7 +8,7 @@
 // The hosting main.js calls `_setDag(dag)` whenever a new DAG arrives —
 // either from the initial plan or after a refine call.
 
-import { refineWorkflow, runWorkflow, pollRun } from '../lib/workflow_client.js';
+import { refineWorkflow, runWorkflow, pollRun, resolveDecision } from '../lib/workflow_client.js';
 
 const NODE_TYPE_BADGE = {
   'tool':         { label: 'Tool',        color: 'blue' },
@@ -25,8 +25,30 @@ function renderDecisionBadge(decision) {
   `;
 }
 
-// Node run-state values: 'pending' | 'running' | 'done' | 'failed'
-function renderNode(node, index, runState = {}) {
+// User-mode: checkbox that lets the user opt in/out of owning a decision.
+// Ownership state is kept client-side as a map { [node_id]: bool } and
+// sent to /run as decision_owner_overrides. Default = what the DAG says.
+function renderOwnerToggle(node, ownerState, isUserMode) {
+  if (!node.decision_point || !isUserMode) return '';
+  const owned = ownerState[node.id] !== undefined
+    ? ownerState[node.id]
+    : (node.decision_point.user_owns !== false);
+  return `
+    <label class="wf-owner-toggle" data-node-id="${node.id}" style="
+      display:inline-flex;align-items:center;gap:6px;margin-left:8px;
+      padding:2px 8px;border:1px solid ${owned ? 'var(--purple)' : 'var(--border)'};
+      border-radius:12px;background:${owned ? 'var(--purple-dim)' : 'transparent'};
+      font-size:11px;color:${owned ? 'var(--purple)' : 'var(--text-secondary)'};
+      cursor:pointer;user-select:none;
+    ">
+      <input type="checkbox" ${owned ? 'checked' : ''} style="margin:0;" />
+      I decide
+    </label>
+  `;
+}
+
+// Node run-state values: 'pending' | 'running' | 'done' | 'failed' | 'awaiting'
+function renderNode(node, index, runState = {}, ownerState = {}, isUserMode = false) {
   const type = NODE_TYPE_BADGE[node.type] || NODE_TYPE_BADGE['tool'];
   const toolTag = node.tool
     ? `<code style="font-size:11px;background:var(--bg-subtle);padding:2px 6px;border-radius:4px;">${node.tool}</code>`
@@ -37,12 +59,16 @@ function renderNode(node, index, runState = {}) {
   const msg   = runState.msg || '';
 
   const stateColor = {
-    pending: { bg: 'var(--blue-dim)', fg: 'var(--blue)', ring: 'var(--border)' },
-    running: { bg: 'var(--orange-dim)', fg: 'var(--orange)', ring: 'var(--orange)' },
-    done:    { bg: 'var(--green-dim)', fg: 'var(--green)', ring: 'var(--green)' },
-    failed:  { bg: '#fee', fg: '#c00', ring: '#c00' },
+    pending:  { bg: 'var(--blue-dim)', fg: 'var(--blue)', ring: 'var(--border)' },
+    running:  { bg: 'var(--orange-dim)', fg: 'var(--orange)', ring: 'var(--orange)' },
+    awaiting: { bg: 'var(--purple-dim)', fg: 'var(--purple)', ring: 'var(--purple)' },
+    done:     { bg: 'var(--green-dim)', fg: 'var(--green)', ring: 'var(--green)' },
+    failed:   { bg: '#fee', fg: '#c00', ring: '#c00' },
   }[state];
-  const stateIcon = { pending: String(index + 1), running: '●', done: '✓', failed: '✗' }[state];
+  const stateIcon = {
+    pending: String(index + 1), running: '●',
+    awaiting: '?', done: '✓', failed: '✗',
+  }[state];
 
   return `
     <div class="wf-node" data-node-id="${node.id}" style="
@@ -60,6 +86,7 @@ function renderNode(node, index, runState = {}) {
           <span class="badge badge--${type.color}">${type.label}</span>
           ${toolTag}
           ${renderDecisionBadge(node.decision_point)}
+          ${renderOwnerToggle(node, ownerState, isUserMode)}
         </div>
         <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;line-height:1.5;">${node.description}</div>
         ${node.inputs?.length || node.produces?.length ? `
@@ -126,6 +153,26 @@ export function createWorkflowPreview() {
           <div style="padding:40px;text-align:center;color:var(--text-muted);">No workflow yet.</div>
         </div>
 
+        <!-- DECISION PANEL OVERLAY (shown when run status === awaiting_decision) -->
+        <div id="wf-decision-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:1000;align-items:center;justify-content:center;padding:24px;">
+          <div style="max-width:720px;width:100%;max-height:85vh;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,0.35);">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+              <span class="badge badge--purple">Decision</span>
+              <span style="font-size:11px;color:var(--text-secondary);font-family:var(--font-mono);" id="wf-decision-node-id">—</span>
+            </div>
+            <h3 id="wf-decision-question" style="font-size:20px;font-weight:700;margin:0 0 16px 0;line-height:1.35;">—</h3>
+            <div id="wf-decision-options" style="display:flex;flex-direction:column;gap:10px;"></div>
+            <div style="margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div id="wf-decision-hint" style="font-size:11px;color:var(--text-muted);">Pick one option to continue.</div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn--ghost btn--sm" id="wf-decision-majority">Use agent majority</button>
+                <button class="btn btn--primary btn--sm" id="wf-decision-submit" disabled>Submit</button>
+              </div>
+            </div>
+            <div id="wf-decision-error" style="display:none;margin-top:12px;padding:8px;background:#fee;border:1px solid #fcc;border-radius:6px;font-size:11px;color:#900;"></div>
+          </div>
+        </div>
+
         <!-- RIGHT: Refine panel -->
         <div style="position:sticky;top:24px;align-self:start;">
           <div style="border:1px solid var(--border);border-radius:10px;padding:16px;background:var(--bg-subtle);">
@@ -166,6 +213,14 @@ export function createWorkflowPreview() {
   const progressBar = el.querySelector('#wf-progress-bar');
   const progressPct = el.querySelector('#wf-progress-pct');
   const progressMsg = el.querySelector('#wf-progress-msg');
+  const decisionOverlay = el.querySelector('#wf-decision-overlay');
+  const decisionNodeId = el.querySelector('#wf-decision-node-id');
+  const decisionQuestion = el.querySelector('#wf-decision-question');
+  const decisionOptions = el.querySelector('#wf-decision-options');
+  const decisionHint = el.querySelector('#wf-decision-hint');
+  const decisionMajorityBtn = el.querySelector('#wf-decision-majority');
+  const decisionSubmitBtn = el.querySelector('#wf-decision-submit');
+  const decisionError = el.querySelector('#wf-decision-error');
 
   // Current DAG (mutable via _setDag / refine)
   let currentDag = null;
@@ -173,6 +228,15 @@ export function createWorkflowPreview() {
   let nodeRun = {};
   // True while a run is in flight — disables refine + re-run
   let isRunning = false;
+  // Per-node user-ownership overrides (only relevant in user mode).
+  // Start empty; checkbox initial values come from the DAG's user_owns.
+  let ownerState = {};
+  // Current run id (so decision submits know where to send)
+  let currentRunId = null;
+  // Currently-selected option in the decision panel (set by click)
+  let selectedOption = null;
+  // Latest pending decision payload shown in the panel
+  let currentDecision = null;
 
   function render() {
     if (!currentDag) {
@@ -190,13 +254,31 @@ export function createWorkflowPreview() {
       · <span class="mono">${currentDag.agent_count.toLocaleString()}</span> agents
       · <span class="mono">${currentDag.max_rounds}</span> rounds
     `;
+    const isUserMode = currentDag.mode === 'user';
     nodesEl.innerHTML = currentDag.nodes
-      .map((n, i) => renderNode(n, i, nodeRun[n.id] || { state: 'pending' }))
+      .map((n, i) => renderNode(
+        n, i,
+        nodeRun[n.id] || { state: 'pending' },
+        ownerState,
+        isUserMode,
+      ))
       .join('');
+
+    // Wire checkbox handlers (re-bound on every render since HTML was replaced)
+    nodesEl.querySelectorAll('.wf-owner-toggle').forEach(lbl => {
+      const nodeId = lbl.dataset.nodeId;
+      const cb = lbl.querySelector('input[type=checkbox]');
+      cb.addEventListener('change', () => {
+        ownerState[nodeId] = cb.checked;
+        render();
+      });
+    });
   }
 
   function resetRunState() {
     nodeRun = {};
+    currentRunId = null;
+    hideDecisionPanel();
     progressWrap.style.display = 'none';
     progressBar.style.width = '0%';
     progressPct.textContent = '0%';
@@ -215,8 +297,12 @@ export function createWorkflowPreview() {
     });
     // Mark the currently-executing one
     if (status.current_node_id) {
+      let state;
+      if (status.status === 'failed') state = 'failed';
+      else if (status.status === 'awaiting_decision') state = 'awaiting';
+      else state = 'running';
       nodeRun[status.current_node_id] = {
-        state: status.status === 'failed' ? 'failed' : 'running',
+        state,
         pct: status.current_node_pct || 0,
         msg: status.message || '',
       };
@@ -224,11 +310,109 @@ export function createWorkflowPreview() {
     progressBar.style.width = `${status.progress || 0}%`;
     progressPct.textContent = `${status.progress || 0}%`;
     progressMsg.textContent = status.message || '';
+
+    // Show/hide the decision overlay based on status
+    if (status.status === 'awaiting_decision' && status.pending_decision) {
+      showDecisionPanel(status.pending_decision);
+    } else if (decisionOverlay.style.display !== 'none') {
+      hideDecisionPanel();
+    }
+
     render();
   }
 
+  function showDecisionPanel(decision) {
+    currentDecision = decision;
+    selectedOption = null;
+    decisionError.style.display = 'none';
+    decisionNodeId.textContent = decision.node_id;
+    decisionQuestion.textContent = decision.question;
+
+    const voteCounts = decision.vote_counts || {};
+    const votes = decision.agent_votes || [];
+    const agentMajority = decision.agent_majority_choice;
+
+    decisionOptions.innerHTML = (decision.options || []).map(opt => {
+      const count = voteCounts[opt.id] || 0;
+      const voters = votes.filter(v => v.choice === opt.id);
+      const isMajority = opt.id === agentMajority;
+      return `
+        <div class="wf-option" data-opt-id="${opt.id}" style="
+          padding:14px 16px;border:1.5px solid var(--border);border-radius:10px;
+          background:var(--bg-subtle);cursor:pointer;transition:all 150ms;
+        ">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+            <span style="font-family:var(--font-mono);font-weight:700;font-size:13px;color:var(--purple);width:22px;">${opt.id}</span>
+            <span style="font-weight:600;font-size:14px;flex:1;">${opt.name}</span>
+            <span class="mono" style="font-size:11px;color:var(--text-secondary);">
+              ${count} agent ${count === 1 ? 'vote' : 'votes'}${isMajority ? ' · majority' : ''}
+            </span>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.5;margin-left:32px;">
+            ${opt.rationale}
+          </div>
+          ${voters.length ? `
+            <div style="margin-top:10px;margin-left:32px;display:flex;flex-direction:column;gap:4px;">
+              ${voters.map(v => `
+                <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">
+                  <span style="color:var(--blue);">${v.agent_id}</span>: ${v.rationale}
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+
+    decisionOverlay.style.display = 'flex';
+    decisionSubmitBtn.disabled = true;
+
+    // Wire option clicks
+    decisionOptions.querySelectorAll('.wf-option').forEach(card => {
+      card.addEventListener('click', () => {
+        selectedOption = card.dataset.optId;
+        decisionOptions.querySelectorAll('.wf-option').forEach(c => {
+          const active = c === card;
+          c.style.borderColor = active ? 'var(--purple)' : 'var(--border)';
+          c.style.background  = active ? 'var(--purple-dim)' : 'var(--bg-subtle)';
+        });
+        decisionSubmitBtn.disabled = false;
+      });
+    });
+  }
+
+  function hideDecisionPanel() {
+    decisionOverlay.style.display = 'none';
+    currentDecision = null;
+    selectedOption = null;
+  }
+
+  async function submitChoice(choice) {
+    if (!currentRunId || !currentDecision) return;
+    decisionSubmitBtn.disabled = true;
+    decisionMajorityBtn.disabled = true;
+    decisionError.style.display = 'none';
+    try {
+      await resolveDecision(currentRunId, currentDecision.node_id, choice);
+      hideDecisionPanel();
+    } catch (err) {
+      decisionError.style.display = 'block';
+      decisionError.textContent = `Submit failed: ${err.message}`;
+      decisionSubmitBtn.disabled = !selectedOption;
+      decisionMajorityBtn.disabled = false;
+    }
+  }
+
+  decisionSubmitBtn.addEventListener('click', () => {
+    if (selectedOption) submitChoice(selectedOption);
+  });
+  decisionMajorityBtn.addEventListener('click', () => {
+    if (currentDecision) submitChoice(currentDecision.agent_majority_choice);
+  });
+
   el._setDag = (dag) => {
     currentDag = dag;
+    ownerState = {};  // reset per new DAG so defaults kick in
     resetRunState();
     refineDiff.style.display = 'none';
     render();
@@ -250,7 +434,16 @@ export function createWorkflowPreview() {
     progressWrap.style.display = 'block';
 
     try {
-      const { run_id } = await runWorkflow(currentDag.workflow_id);
+      // Build decision_owner_overrides from the user's checkboxes.
+      // Only include entries where the user explicitly toggled (so the
+      // DAG's default user_owns stands for untouched entries).
+      const overrides = {};
+      Object.keys(ownerState).forEach(k => { overrides[k] = ownerState[k]; });
+
+      const { run_id } = await runWorkflow(currentDag.workflow_id, {
+        decisionOwnerOverrides: overrides,
+      });
+      currentRunId = run_id;
       const final = await pollRun(run_id, applyStatus, { intervalMs: 2000 });
 
       // On success, offer navigation to the project data view

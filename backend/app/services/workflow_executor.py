@@ -29,10 +29,11 @@ import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from ..models.workflow import WorkflowDAG, WorkflowNode
 from ..utils.logger import get_logger
+from .multi_agent_discussion import DiscussionResult
 from .workflow_nodes import NodeContext, dispatch_node
 
 logger = get_logger("mirofish.workflow_executor")
@@ -45,7 +46,8 @@ logger = get_logger("mirofish.workflow_executor")
 class _RunState:
     run_id: str
     workflow_id: str
-    status: str = "queued"          # queued | running | completed | failed
+    # queued | running | awaiting_decision | completed | failed
+    status: str = "queued"
     current_node_id: Optional[str] = None
     current_node_pct: int = 0
     current_message: str = ""
@@ -56,6 +58,12 @@ class _RunState:
     started_at: float = 0.0
     finished_at: Optional[float] = None
     error: Optional[str] = None
+    # Present only while status == "awaiting_decision". Holds the
+    # DiscussionResult.to_dict() payload for the frontend to display.
+    pending_decision: Optional[Dict[str, Any]] = None
+    # Every decision that's been resolved in this run, for audit. Each
+    # entry: {node_id, question, choice, source: "user"|"sandbox", votes...}
+    resolved_decisions: List[Dict[str, Any]] = field(default_factory=list)
 
     def overall_progress(self, total_nodes: int) -> int:
         if total_nodes <= 0:
@@ -73,6 +81,13 @@ class _RunState:
 # the in-memory dict won't be consistent across workers.
 _RUNS: Dict[str, _RunState] = {}
 _RUNS_LOCK = threading.Lock()
+
+# M3: one Event per run that awaits the user's decision. Workflow thread
+# blocks on event.wait(); the /decision POST handler sets it.
+_RESUME_EVENTS: Dict[str, threading.Event] = {}
+# node_id -> resolved choice (Option.id) for the current pending decision.
+# Cleared after the executor consumes it.
+_RESOLUTIONS: Dict[str, Dict[str, str]] = {}
 
 
 def _uploads_dir() -> Path:
@@ -103,10 +118,91 @@ def _write_status(state: _RunState, total_nodes: int) -> None:
         "started_at": state.started_at,
         "finished_at": state.finished_at,
         "error": state.error,
+        "pending_decision": state.pending_decision,
+        "resolved_decisions": state.resolved_decisions,
     }
     path = _run_status_path(state.run_id)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                     encoding="utf-8")
+
+
+# ----------------------------------------------------- M3: pause/resume helpers
+
+
+def pause_for_decision(
+    run_id: str,
+    total_nodes: int,
+    discussion: DiscussionResult,
+    timeout_sec: int,
+) -> str:
+    """Block the workflow thread until the user posts a resolution.
+
+    Persists `discussion.to_dict()` into the run's pending_decision so
+    the frontend can show options + agent votes. Returns the chosen
+    Option.id; on timeout, falls back to the agent majority.
+    """
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+        if state is None:
+            raise RuntimeError(f"pause: run {run_id} not in registry")
+        event = _RESUME_EVENTS.setdefault(run_id, threading.Event())
+        _RESOLUTIONS.setdefault(run_id, {})
+        event.clear()
+
+    state.status = "awaiting_decision"
+    state.pending_decision = discussion.to_dict()
+    state.current_message = f"Waiting for decision on {discussion.node_id}…"
+    _write_status(state, total_nodes)
+    logger.info(f"run {run_id} pausing at node {discussion.node_id} "
+                f"(options={[o.id for o in discussion.options]})")
+
+    resolved = event.wait(timeout=timeout_sec)
+
+    with _RUNS_LOCK:
+        choice = _RESOLUTIONS.get(run_id, {}).pop(discussion.node_id, None)
+        source = "user"
+
+    if not resolved or choice is None:
+        choice = discussion.agent_majority_choice
+        source = "timeout-fallback"
+        logger.warning(f"run {run_id} node {discussion.node_id} timed out; "
+                       f"using agent majority {choice}")
+
+    # Record resolution + clear pending state
+    state.resolved_decisions.append({
+        "node_id": discussion.node_id,
+        "question": discussion.question,
+        "choice": choice,
+        "source": source,
+        "agent_majority_choice": discussion.agent_majority_choice,
+        "vote_counts": discussion.vote_counts,
+    })
+    state.pending_decision = None
+    state.status = "running"
+    state.current_message = f"Resolved {discussion.node_id} = {choice} ({source})"
+    _write_status(state, total_nodes)
+    logger.info(f"run {run_id} resumed with choice={choice} source={source}")
+
+    return choice
+
+
+def resolve_decision(run_id: str, node_id: str, choice: str) -> bool:
+    """Record a user's pick for the current pending decision. Returns
+    True if the run was actually awaiting this node's decision."""
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+        if state is None or state.status != "awaiting_decision":
+            return False
+        pd = state.pending_decision or {}
+        if pd.get("node_id") != node_id:
+            return False
+        valid_ids = [o["id"] for o in pd.get("options", [])]
+        if choice not in valid_ids:
+            return False
+        _RESOLUTIONS.setdefault(run_id, {})[node_id] = choice
+        event = _RESUME_EVENTS.setdefault(run_id, threading.Event())
+    event.set()
+    return True
 
 
 def read_run_status(run_id: str) -> Optional[Dict[str, Any]]:
@@ -169,10 +265,17 @@ def _new_run_id() -> str:
 
 
 def start_run(dag: WorkflowDAG, *,
+              decision_owner_overrides: Optional[Dict[str, bool]] = None,
               backend_url: str = "http://127.0.0.1:5001",
               poll_interval: float = 3.0) -> str:
     """Kick off a workflow run in a background daemon thread. Returns
-    the run_id immediately; the caller polls /run/<id>/status."""
+    the run_id immediately; the caller polls /run/<id>/status.
+
+    decision_owner_overrides maps node_id -> user_owns (True/False) and
+    lets the user opt in/out of individual decision points at run time
+    without re-planning the DAG. Only applied in user mode; ignored
+    otherwise.
+    """
     run_id = _new_run_id()
     state = _RunState(
         run_id=run_id,
@@ -188,7 +291,8 @@ def start_run(dag: WorkflowDAG, *,
 
     thread = threading.Thread(
         target=_run_worker,
-        args=(run_id, dag, backend_url, poll_interval),
+        args=(run_id, dag, backend_url, poll_interval,
+              decision_owner_overrides or {}),
         daemon=True,
     )
     thread.start()
@@ -196,7 +300,8 @@ def start_run(dag: WorkflowDAG, *,
 
 
 def _run_worker(run_id: str, dag: WorkflowDAG,
-                backend_url: str, poll_interval: float) -> None:
+                backend_url: str, poll_interval: float,
+                decision_owner_overrides: Dict[str, bool]) -> None:
     """Background thread body — actually executes the DAG."""
     with _RUNS_LOCK:
         state = _RUNS[run_id]
@@ -223,15 +328,33 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         state.current_message = msg
         _write_status(state, total)
 
+    def request_decision(discussion: DiscussionResult, timeout_sec: int) -> str:
+        return pause_for_decision(run_id, total, discussion, timeout_sec)
+
     ctx = NodeContext(
         run_dir=tmp_dir,
         requirement=dag.question,
         backend_url=backend_url,
         agent_count=dag.agent_count,
         max_rounds=dag.max_rounds,
+        mode=dag.mode,
         progress=on_progress,
         poll_interval=poll_interval,
+        request_decision=request_decision,
     )
+
+    # Apply per-node decision-owner overrides. We mutate the node specs
+    # in-place because this DAG instance is scoped to this run — not the
+    # cached one in api/workflow.py (Pydantic models default to deep
+    # copies on validation, but start_run receives whatever the caller
+    # passes). To be safe, clone the nodes before mutating.
+    if decision_owner_overrides and dag.mode == "user":
+        for node in ordered:
+            if (node.decision_point is not None
+                    and node.id in decision_owner_overrides):
+                node.decision_point.user_owns = bool(
+                    decision_owner_overrides[node.id]
+                )
 
     state.status = "running"
     _write_status(state, total)
@@ -285,3 +408,8 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.finished_at = time.time()
     _write_status(state, total)
     logger.info(f"run {run_id} completed -> project {project_id}")
+
+    # Clean up the resume event (the run is done, no future decisions)
+    with _RUNS_LOCK:
+        _RESUME_EVENTS.pop(run_id, None)
+        _RESOLUTIONS.pop(run_id, None)
