@@ -61,7 +61,6 @@ export function createLanding(onStart) {
         </div>
         <div class="landing__cta anim-fade-up delay-4">
           <button class="btn btn--primary btn--lg" id="btn-start-prediction">Start Prediction →</button>
-          <button class="btn btn--secondary btn--lg" id="btn-build-workflow">Build Custom Workflow</button>
           <button class="btn btn--secondary btn--lg" id="btn-scroll-down">Learn More ↓</button>
         </div>
       </div>
@@ -263,12 +262,6 @@ export function createLanding(onStart) {
   }, 200);
 
   el.querySelector('#btn-start-prediction').addEventListener('click', onStart);
-  const buildBtn = el.querySelector('#btn-build-workflow');
-  if (buildBtn) {
-    buildBtn.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('loka:open-workflow'));
-    });
-  }
   el.querySelector('#btn-scroll-down').addEventListener('click', () => {
     el.querySelector('#section-what').scrollIntoView({ behavior: 'smooth' });
   });

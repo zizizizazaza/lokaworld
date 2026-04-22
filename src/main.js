@@ -1,13 +1,26 @@
 // Loka — Main Application Router
+//
+// Route: landing → input (scenario, step 1/2) → plan (workflow + participation,
+// step 2/2) → agents / analytics / report (run visualizations).
+//
+// The plan screen owns:
+//  - calling /api/workflow/plan (Manager Agent)
+//  - rendering the DAG + participation-mode picker
+//  - starting /api/workflow/run
+//  - showing the decision card overlay on awaiting_decision
+//  - showing the Moltbook community banner on awaiting_community
+//
+// On completion plan dispatches `loka:navigate-to-report` with the
+// project_id so the data-driven screens (agents/analytics/report) can
+// hydrate from /api/project/<id>/data.
 
 import './style.css';
 import { createLanding } from './screens/landing.js';
 import { createInput } from './screens/input.js';
+import { createPlan } from './screens/plan.js';
 import { createAgents } from './screens/agents.js';
 import { createAnalytics } from './screens/analytics.js';
 import { createReport } from './screens/report.js';
-import { createWorkflowInput } from './screens/workflow-input.js';
-import { createWorkflowPreview } from './screens/workflow-preview.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -25,11 +38,13 @@ navbar.innerHTML = `
     <div class="navbar__step-line"></div>
     <button class="navbar__step" data-screen="1"><span class="navbar__step-dot"></span> Scenario</button>
     <div class="navbar__step-line"></div>
-    <button class="navbar__step" data-screen="2"><span class="navbar__step-dot"></span> Simulation</button>
+    <button class="navbar__step" data-screen="2"><span class="navbar__step-dot"></span> Plan</button>
     <div class="navbar__step-line"></div>
-    <button class="navbar__step" data-screen="3"><span class="navbar__step-dot"></span> Analytics</button>
+    <button class="navbar__step" data-screen="3"><span class="navbar__step-dot"></span> Simulation</button>
     <div class="navbar__step-line"></div>
-    <button class="navbar__step" data-screen="4"><span class="navbar__step-dot"></span> Report</button>
+    <button class="navbar__step" data-screen="4"><span class="navbar__step-dot"></span> Analytics</button>
+    <div class="navbar__step-line"></div>
+    <button class="navbar__step" data-screen="5"><span class="navbar__step-dot"></span> Report</button>
   </div>
   <div class="navbar__actions">
     <button class="btn btn--ghost btn--sm" style="font-family: var(--font-mono); font-size: 11px;">v1.0</button>
@@ -67,9 +82,7 @@ function goToScreen(index) {
     }
   }
 
-  // Hide navbar on landing (0) and on the workflow-planner screens (5, 6)
-  // which have their own self-contained back/edit controls.
-  if (index === 0 || index >= 5) {
+  if (index === 0) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
@@ -77,38 +90,20 @@ function goToScreen(index) {
 }
 
 function init() {
+  // Create screens in order. Plan is created before input because
+  // input's onSubmit needs a reference to plan's _setScenario.
   const landing   = createLanding(() => goToScreen(1));
-  const input     = createInput(() => goToScreen(2));
-  const agents    = createAgents(() => goToScreen(3));
-  const analytics = createAnalytics(() => goToScreen(4));
+  const plan      = createPlan({ onBack: () => goToScreen(1) });
+  const input     = createInput((scenario) => {
+    if (plan._setScenario) plan._setScenario(scenario);
+    goToScreen(2);
+  });
+  const agents    = createAgents(() => goToScreen(4));
+  const analytics = createAnalytics(() => goToScreen(5));
   const report    = createReport();
 
-  // M1 — workflow planner (Manager Agent). Lives at screens 5 (input) and
-  // 6 (preview). Reached via the "Build Custom Workflow" landing CTA;
-  // preserved outside the demo navbar so the existing 5-step flow is
-  // untouched.
-  const workflowPreview = createWorkflowPreview();
-  const workflowInput   = createWorkflowInput((dag) => {
-    workflowPreview._setDag(dag);
-    goToScreen(6);
-  });
-
-  screens.push(landing, input, agents, analytics, report, workflowInput, workflowPreview);
-
-  // Wire workflow-screen navigation events
-  window.addEventListener('loka:open-workflow', () => goToScreen(5));
-  window.addEventListener('loka:workflow-back', () => goToScreen(0));
-  window.addEventListener('loka:workflow-back-to-input', () => goToScreen(5));
-
-  // When a workflow run completes, hydrate the demo screens with the
-  // resulting project id — reusing the same agents/analytics/report
-  // screens the demo path uses (the executor moves the run dir to the
-  // same uploads/projects/<id>/ location).
-  window.addEventListener('loka:workflow-completed', (e) => {
-    const projectId = e.detail && e.detail.projectId;
-    if (!projectId) return;
-    loadProjectIntoAllScreens(projectId);
-  });
+  // Keep array order matching navbar indices (0..5).
+  screens.push(landing, input, plan, agents, analytics, report);
 
   setTimeout(() => {
     const restartBtn = report.querySelector('#btn-restart');
@@ -118,9 +113,9 @@ function init() {
     });
   }, 100);
 
-  // Real-mode input screen dispatches this event after the pipeline
-  // completes. Hydrate every data-driven screen and jump to agents so
-  // the user walks through the full visualization of THEIR data.
+  // When a workflow run completes, plan.js dispatches this event so the
+  // data-driven screens (agents / analytics / report) hydrate from the
+  // new project_id and the user walks through them.
   function loadProjectIntoAllScreens(projectId) {
     if (!projectId) return;
     screens.forEach(s => s._animated = false);
@@ -132,22 +127,20 @@ function init() {
   window.addEventListener('loka:navigate-to-report', (e) => {
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
-    // Start at the agents screen (index 2) — the user walks through
-    // agents → analytics → report.
-    goToScreen(2);
+    // Agents screen is 3 now (was 2). Walk agents → analytics → report.
+    goToScreen(3);
   });
 
-  // If the page loads with #agents?project=xxx / #analytics?project=xxx /
-  // #report?project=xxx already in the URL, hydrate and jump.
+  // Deep-link hash: #agents?project=xxx / #analytics?project=xxx / #report?project=xxx
   if (window.location.hash) {
-    const hashScreens = { '#agents': 2, '#analytics': 3, '#report': 4 };
+    const hashScreens = { '#agents': 3, '#analytics': 4, '#report': 5 };
     const screenKey = Object.keys(hashScreens).find(k => window.location.hash.startsWith(k));
     const m = window.location.hash.match(/project=([^&]+)/);
     if (m && m[1]) {
       const pid = decodeURIComponent(m[1]);
       setTimeout(() => {
         loadProjectIntoAllScreens(pid);
-        goToScreen(hashScreens[screenKey] ?? 4);
+        goToScreen(hashScreens[screenKey] ?? 5);
       }, 150);
     }
   }
