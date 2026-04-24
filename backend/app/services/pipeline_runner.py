@@ -15,6 +15,7 @@ that already exist.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -100,7 +101,7 @@ def run_full_pipeline(
     project_name: str,
     output_dir: Path,
     progress_callback: ProgressCallback,
-    backend_url: str = "http://127.0.0.1:5001",
+    backend_url: Optional[str] = None,
     max_rounds: int = 30,
     poll_interval: float = 3.0,
 ) -> PipelineResult:
@@ -110,9 +111,15 @@ def run_full_pipeline(
     progress_callback is invoked as (stage, percent, message) where percent
     is 0..100 across the entire pipeline (not just the current stage).
 
+    backend_url defaults to http://127.0.0.1:$PORT (read from env). On
+    Render $PORT is 10000; locally 5001. Override only for testing.
+
     Raises no exceptions — all failures are captured into result.error so
     the caller can surface them via the status endpoint.
     """
+    if backend_url is None:
+        port = os.environ.get('PORT') or os.environ.get('FLASK_PORT') or '5001'
+        backend_url = f"http://127.0.0.1:{port}"
     sess = PipelineSession(backend_url, output_dir, progress_callback, poll_interval)
     result = PipelineResult(project_id="pending")
 

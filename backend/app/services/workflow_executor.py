@@ -23,6 +23,7 @@ auto-resolve without pausing.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import uuid
@@ -30,6 +31,17 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+
+def _self_url() -> str:
+    """Localhost URL for self-calls (handler → its own Flask).
+
+    Reads PORT (Render / generic PaaS) or FLASK_PORT (legacy local).
+    Re-evaluated on each call so env changes are picked up. Bind is
+    always 127.0.0.1 — same container, no network hop.
+    """
+    port = os.environ.get('PORT') or os.environ.get('FLASK_PORT') or '5001'
+    return f"http://127.0.0.1:{port}"
 
 from ..models.workflow import WorkflowDAG, WorkflowNode
 from ..utils.logger import get_logger
@@ -345,7 +357,7 @@ def _new_run_id() -> str:
 
 def start_run(dag: WorkflowDAG, *,
               decision_owner_overrides: Optional[Dict[str, bool]] = None,
-              backend_url: str = "http://127.0.0.1:5001",
+              backend_url: Optional[str] = None,
               poll_interval: float = 3.0) -> str:
     """Kick off a workflow run in a background daemon thread. Returns
     the run_id immediately; the caller polls /run/<id>/status.
@@ -354,7 +366,13 @@ def start_run(dag: WorkflowDAG, *,
     lets the user opt in/out of individual decision points at run time
     without re-planning the DAG. Only applied in user mode; ignored
     otherwise.
+
+    backend_url: handlers self-call this URL for /api/* endpoints.
+    Defaults to http://127.0.0.1:$PORT (read from env at call time).
+    On Render $PORT is 10000; locally 5001.
     """
+    if backend_url is None:
+        backend_url = _self_url()
     run_id = _new_run_id()
     state = _RunState(
         run_id=run_id,
