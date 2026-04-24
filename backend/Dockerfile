@@ -25,12 +25,41 @@ COPY locales/ /app/locales/
 ENV PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     FLASK_HOST=0.0.0.0 \
-    FLASK_PORT=5001
+    PORT=5001
 
 EXPOSE 5001
 
 # uploads/ holds per-project state; mount it as a volume in compose so
-# user data survives container restarts.
+# user data survives container restarts. On Render this is bound to a
+# Persistent Disk (see render.yaml).
 VOLUME ["/app/backend/uploads"]
 
-CMD ["python", "/app/backend/run.py"]
+WORKDIR /app/backend
+
+# Production WSGI server.
+#
+# Why these flags:
+#   --workers 1                  workflow_executor uses in-process dicts
+#                                (_RUNS / _DAG_CACHE / _RESUME_EVENTS) so
+#                                multiple workers would split state.
+#   --worker-class gthread       allows the executor's daemon threads to
+#                                keep running while gunicorn handles HTTP.
+#   --threads 8                  concurrent request handling.
+#   --timeout 600                long-running endpoints (e.g. workflow
+#                                kickoff) need >30s default.
+#   --graceful-timeout 600       give the executor's background threads
+#                                time to checkpoint on SIGTERM.
+#   --access-logfile -           log to stdout for Render / docker logs.
+#
+# On Render, $PORT is injected (usually 10000); locally it falls back
+# to 5001 so docker-compose still works.
+CMD gunicorn \
+      --bind 0.0.0.0:${PORT:-5001} \
+      --workers 1 \
+      --worker-class gthread \
+      --threads 8 \
+      --timeout 600 \
+      --graceful-timeout 600 \
+      --access-logfile - \
+      --error-logfile - \
+      "app:create_app()"

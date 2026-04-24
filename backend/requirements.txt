@@ -9,6 +9,11 @@
 flask>=3.0.0
 flask-cors>=6.0.0
 
+# 生产 WSGI 服务器（Render / 任何云平台部署用；本地 dev 仍可用 flask run）
+# 1 worker + gthread 是必须的：workflow_executor 用进程内 dict 持
+# 状态（_RUNS / _DAG_CACHE / _RESUME_EVENTS），多 worker 会让状态分裂
+gunicorn>=21.2.0
+
 # ============= LLM 相关 =============
 # OpenAI SDK（统一使用 OpenAI 格式调用 LLM）
 openai>=1.0.0

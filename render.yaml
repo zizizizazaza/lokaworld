@@ -1,0 +1,70 @@
+# Render IaC blueprint for Loka backend.
+#
+# Usage:
+#   1. Push this file to repo root.
+#   2. In Render dashboard: New → Blueprint → select this repo.
+#   3. Render reads this file and provisions everything.
+#   4. Set the secret env vars in dashboard (sync: false items below).
+#
+# Free tier limitations:
+#   - 512 MB RAM (won't fit OASIS at 2000 agents — keep TARGET_AGENT_COUNT
+#     low for free-tier demos).
+#   - Sleeps after 15 min idle; first request after sleep waits ~30 s.
+#   - 1 GB persistent disk.
+#
+# Upgrade path: change `plan: free` → `plan: starter` ($7/mo, no sleep,
+# 512 MB) or `plan: standard` ($25/mo, 2 GB RAM — needed for full OASIS).
+
+services:
+  - type: web
+    name: loka-backend
+    runtime: docker
+    repo: https://github.com/LAW1223/lokafish
+    branch: main
+    rootDir: .                        # build context = repo root (Dockerfile copies locales/ from root)
+    dockerfilePath: ./backend/Dockerfile
+    plan: free                        # change to starter / standard for production
+    region: oregon                    # singapore / frankfurt also available
+    healthCheckPath: /health
+    autoDeploy: true                  # deploy on every push to main
+
+    # Secrets — set these in Render dashboard after first deploy.
+    # Marked sync:false so they aren't overwritten by this file.
+    envVars:
+      - key: LLM_API_KEY
+        sync: false                   # set in dashboard: sk-Nh0Lmtq... (Praka)
+      - key: LLM_BASE_URL
+        value: https://praka.ai/v1
+      - key: LLM_MODEL_NAME
+        value: qwen3-max
+      - key: ZEP_API_KEY
+        sync: false                   # set in dashboard
+      - key: MOLTBOOK_API_KEY
+        sync: false                   # set in dashboard
+
+      # Flask / runtime
+      - key: FLASK_DEBUG
+        value: "false"
+      - key: FLASK_HOST
+        value: 0.0.0.0
+      - key: PYTHONUNBUFFERED
+        value: "1"
+
+      # Demo-friendly defaults — tweak after upgrading plan
+      - key: OASIS_DEFAULT_MAX_ROUNDS
+        value: "40"
+      - key: TARGET_AGENT_COUNT
+        value: "500"
+      - key: REPORT_AGENT_MAX_TOOL_CALLS
+        value: "5"
+      - key: REPORT_AGENT_MAX_REFLECTION_ROUNDS
+        value: "2"
+      - key: REPORT_AGENT_TEMPERATURE
+        value: "0.5"
+
+    # Persistent disk for uploads/projects/* (run state + final reports).
+    # Without this, every redeploy wipes all in-flight workflow state.
+    disk:
+      name: loka-uploads
+      mountPath: /app/backend/uploads
+      sizeGB: 1                       # free tier max; bump to 10+ for real usage
