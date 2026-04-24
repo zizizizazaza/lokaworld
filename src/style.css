@@ -4773,6 +4773,7 @@ button { font-family: var(--font-sans); cursor: pointer; border: none; outline: 
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+}
 
 .report-chat__context {
   padding: 10px 12px;
@@ -4867,6 +4868,7 @@ button { font-family: var(--font-sans); cursor: pointer; border: none; outline: 
   flex: 1;
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
+}
 
 /* — Input/Plan run-mode toggle + run button + preview button — */
 .input-screen__mode-row {
@@ -4970,6 +4972,7 @@ button { font-family: var(--font-sans); cursor: pointer; border: none; outline: 
   text-transform: uppercase;
   font-family: var(--font-mono);
   color: var(--text-muted);
+}
 
 /* — Participation mode card badge — */
 .participation-mode-card__badge {
