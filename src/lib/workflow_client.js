@@ -63,16 +63,24 @@ export async function refineWorkflow({ workflowId, instruction }) {
  * @param {object} [opts]
  * @param {Record<string, boolean>} [opts.decisionOwnerOverrides]
  *   Map of node_id -> user_owns. Only applied in user mode.
+ * @param {object} [opts.dag]
+ *   Optional full WorkflowDAG to send alongside workflow_id. Backend
+ *   uses it as a fallback when its in-process _DAG_CACHE has been
+ *   wiped (e.g. after a redeploy). Recommended: always pass the DAG
+ *   the frontend has cached so Start Run never hits a 404.
  * @returns {Promise<{run_id: string, workflow_id: string, node_count: number}>}
  */
-export async function runWorkflow(workflowId, { decisionOwnerOverrides = {} } = {}) {
+export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag = null } = {}) {
+  const payload = {
+    workflow_id: workflowId,
+    decision_owner_overrides: decisionOwnerOverrides,
+  };
+  if (dag) payload.dag = dag;
+
   const res = await fetch('/api/workflow/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      workflow_id: workflowId,
-      decision_owner_overrides: decisionOwnerOverrides,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`runWorkflow ${res.status}`);
   const body = await res.json();

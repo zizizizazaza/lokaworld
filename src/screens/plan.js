@@ -634,8 +634,12 @@ export function createPlan({ onBack } = {}) {
     const overrides = buildOverridesForDag(currentDag, cfg);
 
     try {
+      // 把整个 DAG 也一起发过去：后端 _DAG_CACHE 是进程内字典，
+      // redeploy / worker 重启后会清空；带上 DAG 让后端能 rehydrate，
+      // 用户不需要刷新页面重新 plan。
       const { run_id } = await runWorkflow(currentDag.workflow_id, {
         decisionOwnerOverrides: overrides,
+        dag: currentDag,
       });
       currentRunId = run_id;
       const final = await pollRun(run_id, applyRunStatus, { intervalMs: 2000 });

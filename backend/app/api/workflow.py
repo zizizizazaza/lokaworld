@@ -147,8 +147,14 @@ def workflow_run():
     Start execution of a previously-planned workflow.
 
     Body (JSON):
-      workflow_id:  str, required — must have been returned by /plan
-                    (or /refine) and still be in the in-process cache
+      workflow_id:  str, required
+      dag:          object, optional — full WorkflowDAG from /plan. If
+                    provided, used as a fallback when the server's
+                    in-process _DAG_CACHE doesn't have workflow_id
+                    (e.g. after a redeploy / worker restart). The
+                    frontend keeps a localStorage copy of the last
+                    planned DAG and should send it here to avoid the
+                    "workflow not found, re-plan" dead-end.
       decision_owner_overrides: object, optional — {node_id: bool}
                     map of per-decision ownership overrides (user mode
                     only). Lets the user opt in/out of individual
@@ -174,13 +180,33 @@ def workflow_run():
                 "error": "decision_owner_overrides must be an object",
             }), 400
 
+        # Try cache first; fall back to caller-provided dag body.
         with _CACHE_LOCK:
             dag = _DAG_CACHE.get(workflow_id)
         if dag is None:
-            return jsonify({
-                "success": False,
-                "error": "workflow not found — re-run /plan first",
-            }), 404
+            raw_dag = body.get("dag")
+            if raw_dag:
+                try:
+                    dag = WorkflowDAG.model_validate(raw_dag)
+                    # Re-seed cache so downstream calls (refine / future
+                    # runs of same workflow) hit cache.
+                    with _CACHE_LOCK:
+                        _DAG_CACHE[dag.workflow_id] = dag
+                    logger.info(
+                        f"workflow {workflow_id} rehydrated from request body "
+                        f"(cache miss after worker restart)"
+                    )
+                except ValidationError as e:
+                    return jsonify({
+                        "success": False,
+                        "error": f"dag body failed validation: {e}",
+                    }), 400
+            else:
+                return jsonify({
+                    "success": False,
+                    "error": "workflow not found — re-run /plan first, "
+                             "or include the full 'dag' in request body",
+                }), 404
 
         run_id = start_run(dag, decision_owner_overrides=overrides)
         logger.info(f"started run {run_id} for workflow {workflow_id} "
