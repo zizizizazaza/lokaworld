@@ -10,10 +10,13 @@
 #   - 512 MB RAM (won't fit OASIS at 2000 agents — keep TARGET_AGENT_COUNT
 #     low for free-tier demos).
 #   - Sleeps after 15 min idle; first request after sleep waits ~30 s.
-#   - 1 GB persistent disk.
+#   - NO persistent disk (free tier doesn't support disks). Everything
+#     in /app/backend/uploads is wiped on every redeploy and on every
+#     wake-from-sleep. Demo only — completed reports won't survive.
 #
 # Upgrade path: change `plan: free` → `plan: starter` ($7/mo, no sleep,
-# 512 MB) or `plan: standard` ($25/mo, 2 GB RAM — needed for full OASIS).
+# disk support unlocked) or `plan: standard` ($25/mo, 2 GB RAM — needed
+# for full OASIS). Then uncomment the `disk:` block at the bottom.
 
 services:
   - type: web
@@ -62,9 +65,11 @@ services:
       - key: REPORT_AGENT_TEMPERATURE
         value: "0.5"
 
-    # Persistent disk for uploads/projects/* (run state + final reports).
-    # Without this, every redeploy wipes all in-flight workflow state.
-    disk:
-      name: loka-uploads
-      mountPath: /app/backend/uploads
-      sizeGB: 1                       # free tier max; bump to 10+ for real usage
+    # Persistent disk — DISABLED for free tier (Render free doesn't allow disks).
+    # Uncomment after upgrading to Starter / Standard plan to persist
+    # uploads/projects/* across redeploys (run state + final reports).
+    #
+    # disk:
+    #   name: loka-uploads
+    #   mountPath: /app/backend/uploads
+    #   sizeGB: 1                     # bump to 10+ for real usage
