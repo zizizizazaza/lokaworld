@@ -1,0 +1,29 @@
+# Tell Vercel to only see the Vite frontend. Without this, Vercel's
+# auto-detection follows backend/requirements.txt and tries to
+# `uv pip install` all the Python deps (camel-ai → tiktoken → pyo3),
+# which fails because Vercel's runtime is Python 3.14 and pyo3 0.20
+# caps at 3.12.
+#
+# Backend lives on Render; nothing in these paths needs to be shipped
+# to Vercel's build machine.
+
+backend/
+docs/
+scripts/
+locales/
+MiroFish-main/
+
+# Docker / Render / CI artifacts (never used by Vite build)
+Dockerfile.frontend
+docker-compose.yml
+render.yaml
+.dockerignore
+deploy/
+
+# Local configs that shouldn't be in Vercel's view
+.env
+.env.local
+.env.*.local
+
+# Dev-only tooling
+.impeccable.md
