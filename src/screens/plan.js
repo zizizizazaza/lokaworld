@@ -66,7 +66,7 @@ export function createPlan({ onBack } = {}) {
           </button>
         </div>
 
-        <!-- Generating animation -->
+        <!-- Generating animation: pulse + label + progress + streaming thought trace -->
         <div class="plan-gen plan-gen--idle" id="plan-gen">
           <div class="plan-gen__head">
             <div class="plan-gen__pulse"></div>
@@ -77,6 +77,7 @@ export function createPlan({ onBack } = {}) {
               <div class="plan-gen__progress-bar" id="plan-gen-bar"></div>
             </div>
           </div>
+          <ul class="plan-gen__trace" id="plan-gen-trace"></ul>
         </div>
 
         <!-- Two-column layout -->
@@ -171,6 +172,7 @@ export function createPlan({ onBack } = {}) {
   const genEl             = el.querySelector('#plan-gen');
   const genLabel          = el.querySelector('#plan-gen-label');
   const genBar            = el.querySelector('#plan-gen-bar');
+  const genTrace          = el.querySelector('#plan-gen-trace');
   const stepsEl           = el.querySelector('#plan-steps');
   const metaSummaryEl     = el.querySelector('#plan-meta-summary');
   const participationMount = el.querySelector('#participation-mount');
@@ -208,16 +210,39 @@ export function createPlan({ onBack } = {}) {
   backBtn.addEventListener('click', () => { onBack?.(); });
 
   // ---------- Plan generation / refinement ----------
+
+  // Default skeleton count when we don't yet know how many nodes the
+  // Manager Agent will produce. Picked to match the typical default DAG
+  // (stakeholders → ontology → graph → entities → profiles → simulation
+  // → charts → report = 8 nodes). The skeleton list is replaced wholesale
+  // once the real DAG arrives — count mismatch is harmless.
+  const SKELETON_NODE_COUNT = 8;
+
+  // In-flight animation timer ids — cleared on cancel / new scenario.
+  let _planGenTimers = [];
+  function clearGenTimers() {
+    _planGenTimers.forEach((t) => clearTimeout(t));
+    _planGenTimers = [];
+  }
+
   async function generatePlan(scenario) {
     currentScenario = scenario;
     titleEl.textContent = 'Generating plan…';
-    genEl.classList.remove('plan-gen--idle');
-    genLabel.textContent = 'Manager Agent planning';
-    genBar.style.width = '30%';
+    genEl.classList.remove('plan-gen--idle', 'plan-gen--done');
+    genEl.style.display = '';
+    genLabel.textContent = 'Reading scenario';
+    genBar.style.width = '0%';
+    if (genTrace) genTrace.innerHTML = '';
     refineWrap.hidden = true;
     runBlock.hidden = true;
-    stepsEl.innerHTML = '<li class="plan-step-skeleton" style="padding:20px;color:var(--text-muted);">Calling Manager Agent…</li>';
 
+    // 1) 立刻渲染骨架行（让左列不空），让用户看到"plan 正在被填进来"
+    renderPlanSkeletons(SKELETON_NODE_COUNT);
+
+    // 2) 启动思考流动画（与 LLM 调用并行）
+    runGenerationAnimation(scenario);
+
+    // 3) 真正调后端
     try {
       const cfg = getConfig();
       const dag = await planWorkflow({
@@ -228,20 +253,243 @@ export function createPlan({ onBack } = {}) {
       });
       currentDag = dag;
       setCurrentDag(dag);
-      genBar.style.width = '100%';
-      setTimeout(() => { genEl.classList.add('plan-gen--done'); }, 300);
 
+      // LLM 回来了，停动画 + 平滑切到真实节点
+      finishGenerationAnimation();
       titleEl.textContent = scenario.length > 80 ? scenario.slice(0, 80) + '…' : scenario;
       renderPlan();
       refineWrap.hidden = false;
       runBlock.hidden = false;
       updateRunHint(cfg);
     } catch (err) {
+      clearGenTimers();
       titleEl.textContent = 'Planning failed';
       genLabel.textContent = `Error: ${err.message}`;
       genBar.style.width = '100%';
       stepsEl.innerHTML = '';
     }
+  }
+
+  // ── 骨架行 + 思考流（参考 peter-jim/lokafish:loka-participation 的 plan.js）
+  // 因为我们的 planWorkflow 是异步、节点结构未知，所以骨架按默认数量
+  // 占位，思考流在 LLM 等待期间持续滚动；LLM 一回来就立即收尾、
+  // 把骨架替换成真实节点列表。
+
+  function renderPlanSkeletons(count) {
+    stepsEl.innerHTML = '';
+    for (let i = 0; i < count; i++) {
+      const li = document.createElement('li');
+      const isActive = (i === 0);
+      li.className = isActive
+        ? 'plan-step plan-step--skeleton plan-step--skeleton-active'
+        : 'plan-step plan-step--skeleton';
+      li.dataset.skeletonN = String(i + 1);
+      li.innerHTML = `
+        <div class="plan-step__lead">
+          <div class="plan-step__num plan-step__num--skeleton">
+            ${isActive ? '<span class="plan-step__spinner"></span>' : (i + 1)}
+          </div>
+        </div>
+        <div class="plan-step__body">
+          <div class="skeleton skeleton--title"></div>
+          <div class="skeleton skeleton--line skeleton--line-a"></div>
+          <div class="skeleton skeleton--line skeleton--line-b"></div>
+        </div>
+        <div class="skeleton skeleton--time"></div>
+      `;
+      stepsEl.appendChild(li);
+    }
+  }
+
+  function runGenerationAnimation(scenario) {
+    clearGenTimers();
+    if (genTrace) genTrace.innerHTML = '';
+    genBar.style.width = '0%';
+
+    const bits = deriveScenarioBits(scenario);
+    const stream = buildThoughtStream(bits);
+
+    stream.forEach((s) => {
+      _planGenTimers.push(setTimeout(() => {
+        if (s.label) genLabel.textContent = s.label;
+        if (typeof s.pct === 'number') genBar.style.width = `${s.pct}%`;
+
+        if (genTrace && s.text) {
+          const li = document.createElement('li');
+          li.className = 'plan-gen__trace-item';
+          li.innerHTML = `
+            <span class="plan-gen__trace-dot"></span>
+            <span class="plan-gen__trace-text">${escapeHtml(s.text)}</span>
+          `;
+          genTrace.appendChild(li);
+          requestAnimationFrame(() => li.classList.add('is-visible'));
+          genTrace.scrollTop = genTrace.scrollHeight;
+          // 老的 trace 行变暗，让最新 2-3 条更突出
+          const items = genTrace.querySelectorAll('.plan-gen__trace-item');
+          items.forEach((n, idx) => {
+            n.classList.toggle('is-settled', idx < items.length - 2);
+          });
+        }
+
+        // 推进当前 active 骨架行（如果还没到真实节点回来）
+        if (typeof s.advanceSkeleton === 'number') {
+          advanceActiveSkeleton(s.advanceSkeleton);
+        }
+      }, s.at));
+    });
+
+    // 兜底：如果 LLM 还没回来动画就跑完了，进入"等大模型最后回来"循环
+    const totalDuration = stream.length ? stream[stream.length - 1].at + 800 : 0;
+    _planGenTimers.push(setTimeout(() => {
+      if (genEl.classList.contains('plan-gen--done')) return;
+      // 进入"持续等待"循环，每 2 秒插一条
+      const waitMessages = [
+        'Cross-checking against prior cases…',
+        'Verifying ontology coverage…',
+        'Tightening dependency edges…',
+        'Almost ready — finalising estimates…',
+        'Validating decision-point placement…',
+      ];
+      let i = 0;
+      const tick = () => {
+        if (genEl.classList.contains('plan-gen--done')) return;
+        if (genTrace) {
+          const li = document.createElement('li');
+          li.className = 'plan-gen__trace-item';
+          li.innerHTML = `
+            <span class="plan-gen__trace-dot"></span>
+            <span class="plan-gen__trace-text">${waitMessages[i % waitMessages.length]}</span>
+          `;
+          genTrace.appendChild(li);
+          requestAnimationFrame(() => li.classList.add('is-visible'));
+          genTrace.scrollTop = genTrace.scrollHeight;
+          const items = genTrace.querySelectorAll('.plan-gen__trace-item');
+          items.forEach((n, idx) => {
+            n.classList.toggle('is-settled', idx < items.length - 2);
+          });
+        }
+        // 进度条慢慢爬到 95% 但不到 100，留给真实回来时收尾
+        const cur = parseInt(genBar.style.width || '0', 10);
+        if (cur < 95) genBar.style.width = `${Math.min(95, cur + 2)}%`;
+        i++;
+        _planGenTimers.push(setTimeout(tick, 1800));
+      };
+      tick();
+    }, totalDuration));
+  }
+
+  function advanceActiveSkeleton(targetIndex) {
+    const rows = stepsEl.querySelectorAll('.plan-step--skeleton');
+    rows.forEach((row, idx) => {
+      const isActive = idx === targetIndex;
+      row.classList.toggle('plan-step--skeleton-active', isActive);
+      const numEl = row.querySelector('.plan-step__num');
+      if (numEl) {
+        numEl.innerHTML = isActive
+          ? '<span class="plan-step__spinner"></span>'
+          : String(idx + 1);
+      }
+    });
+  }
+
+  function finishGenerationAnimation() {
+    clearGenTimers();
+    genBar.style.width = '100%';
+    genLabel.textContent = 'Plan ready';
+    setTimeout(() => {
+      genEl.classList.add('plan-gen--done');
+      setTimeout(() => { genEl.style.display = 'none'; }, 350);
+    }, 250);
+  }
+
+  // 抽取 scenario 里的关键词，让 trace 能反映用户输入而不是泛泛
+  function deriveScenarioBits(scenario) {
+    const raw = String(scenario || '').trim();
+    const firstPhrase = raw.split(/[.。!?？\n]/)[0].slice(0, 80).trim();
+    // 提取 nouns/named entities：英文 3+ 字母 词 OR CJK 2+ 字
+    const tokens = raw.match(/[A-Za-z][A-Za-z0-9'-]{2,}|[一-鿿]{2,}/g) || [];
+    const stop = new Set([
+      'the','and','for','with','into','from','that','this','about',
+      'have','will','should','could','when','what','where','which',
+      '如何','怎么','怎样','我们','他们','是否','可以','应该','影响','分析',
+    ]);
+    const seen = new Set();
+    const keywords = [];
+    for (const t of tokens) {
+      const k = t.toLowerCase();
+      if (stop.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      keywords.push(t);
+      if (keywords.length >= 6) break;
+    }
+    return {
+      firstPhrase: firstPhrase || raw.slice(0, 60),
+      keywords: keywords.length ? keywords : [raw.slice(0, 20) || 'this scenario'],
+      kw1: keywords[0] || 'this scenario',
+      kw2: keywords[1] || keywords[0] || 'context',
+      kw3: keywords[2] || keywords[1] || keywords[0] || 'related actors',
+      kwList: keywords.slice(0, 3).join(', ') || 'the input',
+    };
+  }
+
+  function buildThoughtStream(bits) {
+    const { firstPhrase, kw1, kw2, kw3, kwList } = bits;
+    const phases = [
+      { label: 'Reading scenario', pct: 5, thoughts: [
+        `Parsing prompt: "${truncate(firstPhrase, 50)}"`,
+        `Key concepts: ${kwList}`,
+        `Tagging tone, domain, time horizon`,
+        `Locking in primary focus: ${kw1}`,
+      ]},
+      { label: 'Expanding stakeholders', pct: 25, thoughts: [
+        `Fanning out from ${kw1} to adjacent actors`,
+        `Mapping who is affected directly vs. indirectly`,
+        `Grouping into coalitions: ${kw2}, ${kw3}`,
+      ]},
+      { label: 'Designing ontology', pct: 50, thoughts: [
+        `Picking entity types relevant to ${kw1}`,
+        `Proposing relations: influences, depends-on, blocks`,
+        `Cross-checking against prior similar cases`,
+      ]},
+      { label: 'Selecting tools', pct: 70, thoughts: [
+        `Choosing which agents to deploy`,
+        `Estimating runtime per node`,
+        `Routing decision points by participation mode`,
+      ]},
+      { label: 'Composing workflow', pct: 88, thoughts: [
+        `Wiring node dependencies`,
+        `Sanity-checking the DAG`,
+        `Almost ready…`,
+      ]},
+    ];
+
+    // 把 phases 平铺成 timeline 事件流。每个 phase 占大约 1.4-1.8 秒。
+    const PHASE_DURATION = 1500;
+    const events = [];
+    let t = 0;
+    phases.forEach((phase, phaseIdx) => {
+      events.push({ at: t, label: phase.label, pct: phase.pct,
+                    advanceSkeleton: Math.min(phaseIdx + 1, SKELETON_NODE_COUNT - 1) });
+      const perThought = PHASE_DURATION / phase.thoughts.length;
+      phase.thoughts.forEach((text, i) => {
+        events.push({ at: t + perThought * i + 200, text });
+      });
+      t += PHASE_DURATION;
+    });
+    return events;
+  }
+
+  function truncate(s, n) {
+    s = String(s || '');
+    return s.length > n ? s.slice(0, n - 1) + '…' : s;
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   refineBtn.addEventListener('click', async () => {
