@@ -4719,3 +4719,274 @@ button { font-family: var(--font-sans); cursor: pointer; border: none; outline: 
 .participation__modes {
   grid-template-columns: repeat(3, 1fr) !important;
 }
+
+/* ───────────────────────────────────────────────────────────────
+   ROUTE-A FOLLOW-UP — analytics-in-report + input/plan polish
+   from peter-jim/lokafish:loka-participation
+   ─────────────────────────────────────────────────────────────── */
+
+/* — Report 嵌入 analytics section + chat context chip — */
+.report-section--analytics .analytics-screen__grid {
+  margin: 0;
+  max-width: 100%;
+}
+@media (max-width: 900px) {
+  .report-section--analytics .analytics-screen__grid {
+    grid-template-columns: 1fr;
+  }
+}
+.analytics-panel {
+  padding: var(--space-md);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  animation: fadeUp 0.3s ease both;
+}
+.analytics-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: var(--space-md);
+}
+.analytics-panel canvas { width: 100%; display: block; }
+
+/* ---- Report ---- */
+.report-screen.active {
+  display: flex !important;
+  min-height: 100vh;
+  padding: 60px var(--space-xl) var(--space-xl);
+  justify-content: center;
+  background: var(--bg-secondary);
+}
+.report-container {
+  max-width: 720px;
+  width: 100%;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2xl);
+  box-shadow: var(--shadow-md);
+}
+.report-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+
+.report-chat__context {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--blue-dim) 0%, rgba(35,131,226,0.02) 100%);
+  border-left: 3px solid var(--blue);
+  animation: reportChatContextIn 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+@keyframes reportChatContextIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.report-chat__context-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.report-chat__context-icon {
+  flex-shrink: 0;
+}
+.report-chat__context-label {
+  flex: 1;
+}
+.report-chat__context-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: rgba(35,131,226,0.7);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.report-chat__context-clear:hover {
+  background: rgba(35,131,226,0.15);
+  color: var(--blue);
+}
+.report-chat__context-chart {
+  font-size: 11px;
+  color: rgba(35,131,226,0.8);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.report-chat__context-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+  margin-top: 1px;
+}
+.report-chat__context-summary {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin-top: 4px;
+}
+
+/* Small chip on a user message bubble, showing which chart point they
+ * were asking about when they sent this message. */
+.report-chat__msg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.22);
+  color: rgba(255,255,255,0.95);
+  font-size: 10px;
+  letter-spacing: -0.005em;
+  max-width: 100%;
+}
+.report-chat__msg-badge svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.report-chat__msg-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.report-chat__input input {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+
+/* — Input/Plan run-mode toggle + run button + preview button — */
+.input-screen__mode-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.input-mode-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 11px 14px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  font-size: inherit;
+  cursor: pointer;
+  transition: all 150ms ease;
+  text-align: left;
+}
+.input-mode-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.input-mode-btn.active {
+  background: #fff;
+  border-color: var(--blue);
+  color: var(--text-primary);
+  box-shadow: 0 1px 6px rgba(35, 131, 226, 0.1);
+}
+.input-mode-btn__label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.input-mode-btn__sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+.input-mode-btn.active .input-mode-btn__sub { color: var(--blue); }
+.input-screen__mode-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 20px;
+  min-height: 16px;
+}
+
+/* ─── RUN BUTTON ─── */
+.input-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
+  padding: 14px 32px !important;
+  border-radius: 8px !important;
+  background: var(--blue) !important;
+  color: #fff !important;
+  box-shadow: 0 1px 3px rgba(35, 131, 226, 0.3),
+              0 4px 14px rgba(35, 131, 226, 0.18);
+  transition: all 180ms cubic-bezier(0.25, 0.1, 0.25, 1) !important;
+}
+.input-run-btn:hover {
+  background: #1a70cc !important;
+  box-shadow: 0 2px 6px rgba(35, 131, 226, 0.35),
+              0 8px 22px rgba(35, 131, 226, 0.22) !important;
+  transform: translateY(-1px);
+}
+.input-run-btn:active {
+  transform: translateY(0) !important;
+  box-shadow: 0 1px 4px rgba(35, 131, 226, 0.25) !important;
+}
+.input-run-btn svg { flex-shrink: 0; transition: transform 180ms ease; }
+.input-run-btn:hover svg { transform: translateX(3px); }
+
+/* Preview button */
+.input-preview-btn {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--blue);
+  border-color: var(--blue-dim);
+}
+.input-preview-btn:hover {
+  background: var(--blue-dim);
+  border-color: var(--blue);
+}
+
+/* ─── SIDEBAR SCENARIO CARDS ─── */
+.input-screen__sidebar-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+
+/* — Participation mode card badge — */
+.participation-mode-card__badge {
+  display: none;
+}
+/* Breathe between mode cards and the footer row */
+.participation__modes {
+  margin-bottom: 12px;
+}
+/* Tighten the participation component's internal header gap */
+.participation__header {
+  margin-bottom: 8px;
+}
+/* Tighten the mode card internal spacing now that badge is gone */
+.participation-mode-card__top {
+  margin-bottom: 8px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   SIMULATION — STAGE TRACKER + DECISION GATE + COMMUNITY VOTE
