@@ -708,12 +708,25 @@ export function createPlan({ onBack } = {}) {
       detail: { status, dag: currentDag, runId: currentRunId },
     }));
 
-    // entity_extraction 一完成 → 真实 graphData 就绪 → 拉过来广播
-    // agents 屏会收到 loka:run-graph-ready 事件，把 canvas 从 Taylor mock
-    // 切到真实图谱
+    // 轮询 graph 端点：从 graph_construction 开始尝试 (可能 404，因为
+    // 文件还没写)，每个 status tick 都试一次，到 entity_extraction 完成
+    // 后再多拉一次（拿最终版），之后停。
+    // 后端如果是增量写 02b_graph_data.json，这里每次拉到的节点数会涨；
+    // agents.js 收到事件后会智能合并，已可见节点不会闪。
     const done = new Set(status.nodes_done || []);
-    if (done.has('entity_extraction') && !_pushedArtifacts.has('graph') && currentRunId) {
-      _pushedArtifacts.add('graph');
+    const cur  = status.current_node_id;
+    const shouldPoll = currentRunId && (
+      done.has('graph_construction') ||
+      cur === 'entity_extraction' ||
+      done.has('entity_extraction')
+    );
+    const finalPulled = _pushedArtifacts.has('graph-final');
+
+    if (shouldPoll && !finalPulled) {
+      // entity_extraction 完成后再 fetch 一次就停
+      if (done.has('entity_extraction')) {
+        _pushedArtifacts.add('graph-final');
+      }
       fetchRunGraph(currentRunId)
         .then((graph) => {
           if (graph) {

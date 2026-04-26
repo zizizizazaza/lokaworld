@@ -975,29 +975,50 @@ export function createAgents(onComplete) {
     runPanel.querySelector('#arp-msg').style.color = '#dc2626';
   });
 
-  // ─── Live graph swap ──────────────────────────────────────────────────
-  // entity_extraction 节点完成后 plan.js 会拉真实 graphData 并广播这个
-  // 事件。我们把 customGraphData 换成真实数据，然后强制 KG canvas 重建
-  // —— 用户在跑 workflow 中途就能看到自己 scenario 的真实图谱替代
-  // Taylor Swift mock。
+  // ─── Live graph swap (增量) ────────────────────────────────────────────
+  // plan.js 在 entity_extraction 期间 + 完成后会反复广播此事件。
+  // 我们做"增量更新"：
+  //   1. 节点数 == 上次 → 不重建（避免无意义闪烁）
+  //   2. 节点数变多 → 重建，但 visibleCount 不归零，让已可见的节点
+  //      停在原地，新节点从下一帧开始浮现
+  //   3. 第一次 swap (从 mock 切真实) → 完整重建 + 重启 reveal 动画
+  let _liveGraphLastNodeCount = 0;
+
   window.addEventListener('loka:run-graph-ready', (e) => {
     const graph = (e.detail || {}).graph;
     if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return;
-    customGraphData = graph;
-    if (el._rebuildKG) {
-      el._rebuildKG();
+
+    const newCount = graph.nodes.length;
+    const isFirstSwap = _liveGraphLastNodeCount === 0;
+    const grew = newCount > _liveGraphLastNodeCount;
+
+    if (!grew && !isFirstSwap) {
+      // 节点数没变，不必重建
+      return;
     }
-    // 在 live progress 浮窗里也提示一下
+
+    customGraphData = graph;
+
+    // 保留当前 visibleCount —— rebuildKG 会重置为 0，我们之后强行抬上来
+    // 让已经可见的节点不消失，让下一帧从新位置开始 reveal
+    if (el._rebuildKG) {
+      el._rebuildKG({ preserveVisibleCount: !isFirstSwap });
+    }
+
+    _liveGraphLastNodeCount = newCount;
+
     if (runPanel) {
       const msgEl = runPanel.querySelector('#arp-msg');
       if (msgEl) {
-        const orig = msgEl.textContent;
-        msgEl.textContent = `Graph swapped to live data (${graph.nodes.length} nodes)`;
+        msgEl.textContent = isFirstSwap
+          ? `Live graph: ${newCount} entities so far…`
+          : `+${newCount - (_liveGraphLastNodeCount - (newCount - _liveGraphLastNodeCount))} new entities (${newCount} total)`;
+        // 实际上面那行算式有点绕，简化一下
+        msgEl.textContent = isFirstSwap
+          ? `Live graph: ${newCount} entities`
+          : `Graph grew to ${newCount} entities`;
         msgEl.style.color = 'var(--green, #10b981)';
-        setTimeout(() => {
-          msgEl.style.color = '';
-          // 让下一次 loka:run-progress 自然覆盖回去
-        }, 2500);
+        setTimeout(() => { msgEl.style.color = ''; }, 2000);
       }
     }
   });
@@ -1050,18 +1071,30 @@ async function setupKG(el, modal) {
   let nodes = [], edges = [], nodeMap = {};
   let visibleCount = 0;
 
-  function rebuildGraph() {
+  function rebuildGraph(opts = {}) {
+    const { preserveVisibleCount = false } = opts;
     // Prefer the real Zep graph if a project has been loaded; otherwise
     // fall back to the procedural mock so demo mode still looks alive.
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     const data = fromCustom && fromCustom.nodes.length
       ? fromCustom
       : generateDenseKG(W, H);
+
+    // 增量更新模式：保留之前已经"显形"的节点数，让 reveal 动画从那里继续
+    // 这样已经看到的节点不会闪、新节点从下一帧开始浮现
+    const prevVisible = visibleCount;
+
     nodes = data.nodes;
     edges = data.edges;
     nodeMap = {};
     nodes.forEach(n => nodeMap[n.id] = n);
-    visibleCount = 0;
+
+    if (preserveVisibleCount) {
+      visibleCount = Math.min(prevVisible, nodes.length);
+    } else {
+      visibleCount = 0;
+    }
+
     const nc = el.querySelector('#kg-node-count');
     const ec = el.querySelector('#kg-edge-count');
     if (nc) nc.textContent = nodes.length + ' nodes';

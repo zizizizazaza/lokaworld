@@ -238,16 +238,62 @@ def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Pull entities and raw graph data for later profile generation."""
+    """Pull entities and raw graph data for later profile generation.
+
+    Writes 02b_graph_data.json incrementally so the frontend's live KG
+    canvas can show entities appearing in batches (instead of all-at-once
+    at the end of the node). Two phases:
+
+    1. Get the entities list, then write a "stub" graph_data with just
+       nodes (no edges) in chunks. After each chunk, save and emit
+       progress — frontend polling /api/workflow/run/<id>/graph will
+       see the cumulative graph grow.
+    2. Get the full graph_data (with edges) from Zep; overwrite
+       02b_graph_data.json with the final version.
+    """
     if not ctx.graph_id:
         raise RuntimeError("entity_extraction requires graph_id")
-    ctx.emit(node.id, 0, "Fetching entities...")
+    ctx.emit(node.id, 5, "Fetching entities list...")
 
     ents = ctx.get(f"/api/simulation/entities/{ctx.graph_id}",
                    params={"enrich": "true"})
     if ents.get("success"):
         ctx.save("02_entities.json", ents["data"])
 
+    entity_list = ((ents.get("data") or {}).get("entities") or [])
+    total = len(entity_list)
+
+    if total == 0:
+        ctx.emit(node.id, 50, "No entities returned; skipping stub graph")
+    else:
+        # ── Phase 1: incremental stub graph (nodes only) ──
+        # 切片大小：~8 个批次。最少 3 个一批，避免太小的图被切碎。
+        chunk_size = max(3, (total + 7) // 8)
+        cumulative_nodes = []
+        for i in range(0, total, chunk_size):
+            chunk = entity_list[i:i + chunk_size]
+            for e in chunk:
+                node_id = e.get("uuid") or e.get("name") or f"e_{i}"
+                cumulative_nodes.append({
+                    "id": node_id,
+                    "name": e.get("name") or node_id,
+                    "labels": e.get("labels") or ["Entity"],
+                    "summary": (e.get("summary") or "")[:200],
+                })
+            ctx.save("02b_graph_data.json", {
+                "nodes": cumulative_nodes,
+                "edges": [],
+                "_partial": True,  # marker so frontend can know it's not final
+            })
+            done_count = i + len(chunk)
+            pct = 10 + int(done_count / total * 65)
+            ctx.emit(node.id, pct,
+                     f"Extracted {done_count}/{total} entities")
+            # 给前端 polling 一个窗口能拉到这批写入
+            time.sleep(0.4)
+
+    # ── Phase 2: full graph_data with edges ──
+    ctx.emit(node.id, 80, "Loading edges from Zep...")
     try:
         gdata = ctx.get(f"/api/graph/data/{ctx.graph_id}")
         if gdata.get("success"):
@@ -255,7 +301,7 @@ def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} graph data fetch skipped: {e}")
 
-    ctx.emit(node.id, 100, "Entities fetched")
+    ctx.emit(node.id, 100, "Entities + edges complete")
 
 
 def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
