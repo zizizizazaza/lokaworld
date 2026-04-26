@@ -197,6 +197,25 @@ export function createPlan({ onBack } = {}) {
   const decisionSlot      = el.querySelector('#decision-slot');
   const backBtn           = el.querySelector('#btn-edit-question');
 
+  // ---------- Hoist overlays to body so they display over any active screen ----
+  // .screen has display:none when inactive, which hides everything inside
+  // (even position:fixed children). Move these two to body so they keep
+  // working when user navigates to agents/report screens during a run.
+  if (decisionOverlay && decisionOverlay.parentNode !== document.body) {
+    document.body.appendChild(decisionOverlay);
+  }
+  if (communityBanner && communityBanner.parentNode !== document.body) {
+    // Banner was inline inside .plan-run; give it fixed positioning so
+    // it floats over whichever screen is active.
+    communityBanner.style.position = 'fixed';
+    communityBanner.style.bottom = '20px';
+    communityBanner.style.right = '20px';
+    communityBanner.style.maxWidth = '420px';
+    communityBanner.style.zIndex = '999';
+    communityBanner.style.marginTop = '0';
+    document.body.appendChild(communityBanner);
+  }
+
   // ---------- Participation mode component ----------
   const participationEl = createParticipationMode({
     onChange: (cfg) => {
@@ -624,36 +643,49 @@ export function createPlan({ onBack } = {}) {
     isRunning = true;
     runBtn.disabled = true;
     runBtn.textContent = 'Running…';
-    progressEl.style.display = 'block';
+    // 不再在 plan 屏显示进度条 —— 见 agents 屏的 live progress 面板
+    progressEl.style.display = 'none';
     progressErr.style.display = 'none';
-    progressBar.style.width = '0%';
-    progressPct.textContent = '0%';
-    progressMsg.textContent = 'Starting…';
 
     const cfg = getConfig();
     const overrides = buildOverridesForDag(currentDag, cfg);
 
     try {
-      // 把整个 DAG 也一起发过去：后端 _DAG_CACHE 是进程内字典，
-      // redeploy / worker 重启后会清空；带上 DAG 让后端能 rehydrate，
-      // 用户不需要刷新页面重新 plan。
       const { run_id } = await runWorkflow(currentDag.workflow_id, {
         decisionOwnerOverrides: overrides,
         dag: currentDag,
       });
       currentRunId = run_id;
-      const final = await pollRun(run_id, applyRunStatus, { intervalMs: 2000 });
-      if (final.project_id) {
-        progressMsg.textContent = '✓ Complete — opening report…';
-        window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
-          detail: { projectId: final.project_id },
-        }));
-      } else {
-        progressMsg.textContent = '✓ Complete';
-      }
-      runBtn.textContent = 'Run again';
-      runBtn.disabled = false;
-      isRunning = false;
+
+      // 立刻通知 main.js 跳到 agents 屏，让用户在 simulation 屏看进度
+      // dag 一并传过去，agents 屏的 live progress 需要它来标节点名
+      window.dispatchEvent(new CustomEvent('loka:run-started', {
+        detail: { runId: run_id, dag: currentDag },
+      }));
+
+      // 在后台 poll，不 await —— 用户已经被切走了
+      pollRun(run_id, applyRunStatus, { intervalMs: 2000 })
+        .then((final) => {
+          if (final.project_id) {
+            window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
+              detail: { projectId: final.project_id },
+            }));
+          }
+          runBtn.textContent = 'Run again';
+          runBtn.disabled = false;
+          isRunning = false;
+          window.dispatchEvent(new CustomEvent('loka:run-completed', {
+            detail: { runId: run_id, status: final },
+          }));
+        })
+        .catch((err) => {
+          runBtn.textContent = 'Retry';
+          runBtn.disabled = false;
+          isRunning = false;
+          window.dispatchEvent(new CustomEvent('loka:run-failed', {
+            detail: { runId: run_id, error: err.message },
+          }));
+        });
     } catch (err) {
       progressErr.style.display = 'block';
       progressErr.textContent = `Run failed: ${err.message}`;
@@ -665,6 +697,12 @@ export function createPlan({ onBack } = {}) {
 
   // ---------- Status application during a run ----------
   function applyRunStatus(status) {
+    // 即使 plan 屏不在前台，也广播状态供 agents 屏的 live progress 消费
+    window.dispatchEvent(new CustomEvent('loka:run-progress', {
+      detail: { status, dag: currentDag, runId: currentRunId },
+    }));
+
+    // 下面这部分继续更新 plan 屏自己的 DOM（兜底：用户从 agents 切回 plan 时能看到）
     progressBar.style.width = `${status.progress || 0}%`;
     progressPct.textContent = `${status.progress || 0}%`;
     progressMsg.textContent = status.message || '';

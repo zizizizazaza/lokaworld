@@ -125,6 +125,17 @@ function init() {
     goToScreen(3);
   });
 
+  // When user clicks Start Run on plan, jump immediately to agents screen
+  // so the user can watch live progress while the workflow runs.
+  // The polling continues in plan.js's background; status updates flow
+  // to agents via loka:run-progress events.
+  window.addEventListener('loka:run-started', (e) => {
+    if (agents._setActiveRun) {
+      agents._setActiveRun(e.detail.runId, e.detail.dag);
+    }
+    goToScreen(3);  // simulation / agents screen
+  });
+
   // Deep-link hash: #agents?project=xxx / #analytics?project=xxx / #report?project=xxx
   // analytics is no longer a standalone screen — both #analytics and #report land
   // on the report screen (analytics is an embedded section there).

@@ -861,6 +861,120 @@ export function createAgents(onComplete) {
     }
   };
 
+  // ─── Live workflow run panel ────────────────────────────────────────────
+  // Floating top-right panel that appears when user starts a run from plan.
+  // Mirrors plan.js's polling status so the user can watch the workflow
+  // progress while sitting on the agents (simulation) screen.
+  //
+  // Driven by window events:
+  //   loka:run-started   → setActiveRun(runId, dag) + show panel
+  //   loka:run-progress  → update node statuses + progress bar + message
+  //   loka:run-completed → mark complete; auto-hide after 4s
+  //   loka:run-failed    → mark failed; keep visible
+  let activeDag = null;
+  let runPanel = null;
+
+  function ensureRunPanel() {
+    if (runPanel) return runPanel;
+    runPanel = document.createElement('div');
+    runPanel.id = 'agents-run-panel';
+    runPanel.style.cssText = `
+      position: fixed; top: 80px; right: 20px;
+      width: 360px; max-height: 75vh;
+      background: var(--bg-primary, #fff);
+      border: 1px solid var(--border, #e5e7eb);
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+      z-index: 900;
+      display: none; flex-direction: column;
+      font-family: var(--font-sans, -apple-system, sans-serif);
+      overflow: hidden;
+    `;
+    runPanel.innerHTML = `
+      <div style="padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg-secondary, #f9fafb);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--blue, #2563eb);">
+            ● Live · Workflow
+          </div>
+          <div class="mono" id="arp-pct" style="font-size:13px;font-weight:600;color:var(--blue, #2563eb);">0%</div>
+        </div>
+        <div style="height:4px;background:var(--border, #e5e7eb);border-radius:2px;overflow:hidden;">
+          <div id="arp-bar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--blue, #2563eb),#60a5fa);transition:width 400ms ease;"></div>
+        </div>
+        <div id="arp-msg" style="margin-top:8px;font-size:11px;color:var(--text-secondary, #6b7280);font-family:var(--font-mono, monospace);min-height:14px;">Starting…</div>
+      </div>
+      <ul id="arp-nodes" style="list-style:none;padding:8px 0;margin:0;overflow-y:auto;flex:1;"></ul>
+    `;
+    document.body.appendChild(runPanel);
+    return runPanel;
+  }
+
+  function renderRunNodes(status) {
+    if (!activeDag) return;
+    const ul = runPanel.querySelector('#arp-nodes');
+    const done = new Set(status.nodes_done || []);
+    const failed = new Set(status.nodes_failed || []);
+    const current = status.current_node_id;
+    const isAwaiting = status.status === 'awaiting_decision' || status.status === 'awaiting_community';
+
+    ul.innerHTML = activeDag.nodes.map((n, i) => {
+      let icon = String(i + 1);
+      let color = 'var(--text-muted, #9ca3af)';
+      let bg = 'transparent';
+      if (done.has(n.id)) { icon = '✓'; color = 'var(--green, #10b981)'; }
+      else if (failed.has(n.id)) { icon = '✗'; color = '#dc2626'; }
+      else if (n.id === current) {
+        if (isAwaiting) { icon = '?'; color = 'var(--orange, #f59e0b)'; bg = 'rgba(245,158,11,0.06)'; }
+        else { icon = '●'; color = 'var(--blue, #2563eb)'; bg = 'rgba(37,99,235,0.04)'; }
+      }
+      const isCurrent = n.id === current;
+      return `
+        <li style="display:flex;align-items:center;gap:10px;padding:8px 16px;background:${bg};${isCurrent ? 'border-left:3px solid ' + color + ';' : 'border-left:3px solid transparent;'}">
+          <span style="display:inline-flex;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,0.04);color:${color};align-items:center;justify-content:center;font-size:11px;font-weight:700;font-family:var(--font-mono, monospace);flex-shrink:0;">${icon}</span>
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:12px;font-weight:${isCurrent ? '600' : '500'};color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${n.name}</div>
+            ${isCurrent && status.message ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;font-family:var(--font-mono, monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${status.message}</div>` : ''}
+          </div>
+          <span class="mono" style="font-size:10px;color:var(--text-muted);flex-shrink:0;">~${n.est_minutes || '?'}m</span>
+        </li>
+      `;
+    }).join('');
+  }
+
+  el._setActiveRun = (runId, dag) => {
+    activeDag = dag;
+    const panel = ensureRunPanel();
+    panel.style.display = 'flex';
+    panel.querySelector('#arp-pct').textContent = '0%';
+    panel.querySelector('#arp-bar').style.width = '0%';
+    panel.querySelector('#arp-msg').textContent = 'Starting…';
+    renderRunNodes({ nodes_done: [], nodes_failed: [], current_node_id: null });
+  };
+
+  window.addEventListener('loka:run-progress', (e) => {
+    const { status, dag } = e.detail || {};
+    if (dag) activeDag = dag;
+    if (!runPanel || !status) return;
+    runPanel.querySelector('#arp-pct').textContent = `${status.progress || 0}%`;
+    runPanel.querySelector('#arp-bar').style.width = `${status.progress || 0}%`;
+    runPanel.querySelector('#arp-msg').textContent = status.message || '';
+    renderRunNodes(status);
+  });
+
+  window.addEventListener('loka:run-completed', () => {
+    if (!runPanel) return;
+    runPanel.querySelector('#arp-msg').textContent = '✓ Complete — opening report…';
+    runPanel.querySelector('#arp-bar').style.width = '100%';
+    runPanel.querySelector('#arp-pct').textContent = '100%';
+    setTimeout(() => { if (runPanel) runPanel.style.display = 'none'; }, 4000);
+  });
+
+  window.addEventListener('loka:run-failed', (e) => {
+    if (!runPanel) return;
+    runPanel.querySelector('#arp-msg').textContent = `✗ ${(e.detail || {}).error || 'Run failed'}`;
+    runPanel.querySelector('#arp-msg').style.color = '#dc2626';
+  });
+
   return el;
 }
 
