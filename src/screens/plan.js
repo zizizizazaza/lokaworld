@@ -708,23 +708,26 @@ export function createPlan({ onBack } = {}) {
       detail: { status, dag: currentDag, runId: currentRunId },
     }));
 
-    // 轮询 graph 端点：从 graph_construction 开始尝试 (可能 404，因为
-    // 文件还没写)，每个 status tick 都试一次，到 entity_extraction 完成
-    // 后再多拉一次（拿最终版），之后停。
-    // 后端如果是增量写 02b_graph_data.json，这里每次拉到的节点数会涨；
-    // agents.js 收到事件后会智能合并，已可见节点不会闪。
+    // 轮询 graph 端点：触发条件取决于 DAG 走的是完整路径还是 lite 路径。
+    //   - 完整路径（含 graph_construction + entity_extraction）：
+    //     entity_extraction 完成时写 02b_graph_data.json
+    //   - lite 路径（默认；跳过 Zep 重度调用）：
+    //     profile_generation 完成时合成 02b_graph_data.json from profiles
+    // 两条路径都让 profile_generation 之前 / 期间 / 之后持续 poll。
     const done = new Set(status.nodes_done || []);
     const cur  = status.current_node_id;
     const shouldPoll = currentRunId && (
       done.has('graph_construction') ||
+      done.has('entity_extraction') ||
       cur === 'entity_extraction' ||
-      done.has('entity_extraction')
+      cur === 'profile_generation' ||
+      done.has('profile_generation')
     );
     const finalPulled = _pushedArtifacts.has('graph-final');
 
     if (shouldPoll && !finalPulled) {
-      // entity_extraction 完成后再 fetch 一次就停
-      if (done.has('entity_extraction')) {
+      // 终态（profile_generation 完成）后再拉一次拿最终合成版，然后停
+      if (done.has('profile_generation') || done.has('entity_extraction')) {
         _pushedArtifacts.add('graph-final');
       }
       fetchRunGraph(currentRunId)

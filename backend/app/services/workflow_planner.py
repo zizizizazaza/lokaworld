@@ -135,7 +135,11 @@ Rules:
      modes this flag is ignored.
   7. Keep names <= 80 chars, descriptions <= 300 chars.
   8. The default linear DAG for complex multi-stakeholder questions is:
-     stakeholders → ontology → graph → entities → profiles → simulation → charts → report
+     stakeholders → ontology → profiles → simulation → charts → report
+     (6 nodes; graph_construction + entity_extraction tools are OPTIONAL
+     and only useful when the user explicitly wants a deep Zep-backed
+     knowledge graph. Skipping them halves Zep API usage and avoids
+     the most common failure point.)
      You may skip steps or reorder if the question doesn't need them.
   9. Emit ONLY the JSON object, no prose before or after."""
 
@@ -161,20 +165,10 @@ def _default_linear_dag(question: str, mode: RunMode,
              "type": "tool", "tool": "ontology_generation",
              "inputs": ["stakeholders"], "produces": ["ontology"],
              "decision_point": None, "est_minutes": 3},
-            {"id": "graph", "name": "Knowledge graph construction",
-             "description": "Populate the Zep knowledge graph from the ontology.",
-             "type": "tool", "tool": "graph_construction",
-             "inputs": ["ontology"], "produces": ["graph_id"],
-             "decision_point": None, "est_minutes": 5},
-            {"id": "entities", "name": "Entity extraction",
-             "description": "Pull concrete entities out of the populated graph.",
-             "type": "tool", "tool": "entity_extraction",
-             "inputs": ["graph_id"], "produces": ["entities"],
-             "decision_point": None, "est_minutes": 2},
             {"id": "profiles", "name": "Agent profile generation",
-             "description": f"Create {agent_count} OASIS agent profiles from entities.",
+             "description": f"Create {agent_count} OASIS agent profiles directly from the ontology + stakeholder map (no Zep graph required).",
              "type": "tool", "tool": "profile_generation",
-             "inputs": ["entities"], "produces": ["profiles"],
+             "inputs": ["ontology"], "produces": ["profiles"],
              "decision_point": None, "est_minutes": 5},
             {"id": "simulation", "name": "Simulation run",
              "description": f"Run {max_rounds} rounds of OASIS multi-agent simulation.",
@@ -194,9 +188,7 @@ def _default_linear_dag(question: str, mode: RunMode,
         ],
         "edges": [
             ["stakeholders", "ontology"],
-            ["ontology", "graph"],
-            ["graph", "entities"],
-            ["entities", "profiles"],
+            ["ontology", "profiles"],
             ["profiles", "simulation"],
             ["simulation", "charts"],
             ["charts", "report"],

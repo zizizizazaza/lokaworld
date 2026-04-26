@@ -208,13 +208,16 @@ def create_simulation():
                 "error": t('api.projectNotFound', id=project_id)
             }), 404
         
-        graph_id = data.get('graph_id') or project.graph_id
+        # graph_id is OPTIONAL (lite path workflows skip Zep entirely).
+        # When absent, downstream profile generation falls back to LLM-only
+        # mode (oasis_profile_generator already handles graph_id=None).
+        graph_id = data.get('graph_id') or project.graph_id or ""
         if not graph_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.graphNotBuilt')
-            }), 400
-        
+            logger.info(
+                f"create_simulation: project {project_id} has no graph_id "
+                f"— running lite path (no Zep enrichment)"
+            )
+
         manager = SimulationManager()
         state = manager.create_simulation(
             project_id=project_id,

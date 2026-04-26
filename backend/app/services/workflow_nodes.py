@@ -305,17 +305,35 @@ def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
 
 
 def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Create an OASIS simulation and prepare agent profiles. Blocking."""
-    if not ctx.project_id or not ctx.graph_id:
-        raise RuntimeError("profile_generation requires project_id & graph_id")
+    """Create an OASIS simulation and prepare agent profiles. Blocking.
+
+    graph_id is OPTIONAL. When the default DAG skips graph_construction +
+    entity_extraction (the lite path that avoids heavy Zep usage),
+    profile generation runs LLM-only without Zep enrichment. The
+    underlying oasis_profile_generator already handles graph_id=None
+    gracefully (skips graph search, uses ontology + stakeholder text
+    only).
+
+    After profiles are generated, also synthesizes a minimal
+    02b_graph_data.json from the profile names so the frontend's live
+    KG canvas can still swap from Taylor mock to scenario-relevant
+    nodes.
+    """
+    if not ctx.project_id:
+        raise RuntimeError("profile_generation requires project_id "
+                           "(run ontology_generation first)")
     ctx.emit(node.id, 0, "Creating simulation...")
 
-    create = ctx.post_json("/api/simulation/create", {
+    create_body = {
         "project_id": ctx.project_id,
-        "graph_id": ctx.graph_id,
         "enable_twitter": True,
         "enable_reddit": True,
-    })
+    }
+    # graph_id only attached if available (lite path skips it)
+    if ctx.graph_id:
+        create_body["graph_id"] = ctx.graph_id
+
+    create = ctx.post_json("/api/simulation/create", create_body)
     if not create.get("success"):
         raise RuntimeError(f"sim create failed: {create.get('error')}")
     sim_id = create["data"]["simulation_id"]
@@ -346,7 +364,7 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             sd = status["data"]
             pct = sd.get("progress", 0)
             msg = sd.get("message", "")
-            ctx.emit(node.id, 10 + int(pct * 0.9),
+            ctx.emit(node.id, 10 + int(pct * 0.85),
                      f"Profiles: {msg}" if msg else "Generating...")
             if sd.get("status") in ("ready", "completed"):
                 ctx.save("03c_prepare_final.json", sd)
@@ -355,14 +373,82 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 raise RuntimeError(f"prepare failed: {sd}")
             time.sleep(ctx.poll_interval)
 
+    profiles_data = None
     try:
         profiles = ctx.get(f"/api/simulation/{sim_id}/profiles")
         if profiles.get("success"):
-            ctx.save("03d_profiles.json", profiles["data"])
+            profiles_data = profiles["data"]
+            ctx.save("03d_profiles.json", profiles_data)
     except Exception as e:
         logger.warning(f"{node.id} profile fetch skipped: {e}")
 
+    # ── Synthesize a minimal graph_data so canvas can still swap ──
+    # Lite path (no entity_extraction) means 02b_graph_data.json was
+    # never written. Build one from the profile names so the agents-screen
+    # canvas can switch from Taylor mock to scenario-relevant nodes.
+    # Skip if entity_extraction already wrote a real one (full path).
+    if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
+        ctx.emit(node.id, 96, "Building canvas graph from profiles...")
+        synth = _synthesize_graph_from_profiles(profiles_data,
+                                                 max_nodes=60)
+        if synth and synth.get("nodes"):
+            ctx.save("02b_graph_data.json", synth)
+
     ctx.emit(node.id, 100, "Profiles ready")
+
+
+def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60) -> dict:
+    """Build a {nodes, edges} graph_data from a profiles JSON payload.
+
+    Used by the lite path when entity_extraction is skipped — the
+    frontend's canvas KG swap mechanism reads 02b_graph_data.json and
+    the user expects to see SOMETHING relevant to their scenario, not
+    the Taylor mock.
+
+    Strategy: each profile becomes a node labeled by its agent type;
+    edges connect agents within the same group (limited to keep the
+    canvas clean).
+    """
+    if not isinstance(profiles_data, dict):
+        return {"nodes": [], "edges": []}
+
+    raw_profiles = (profiles_data.get("profiles")
+                    or profiles_data.get("agents")
+                    or profiles_data.get("data")
+                    or [])
+    if not isinstance(raw_profiles, list) or not raw_profiles:
+        return {"nodes": [], "edges": []}
+
+    # Cap nodes for canvas readability
+    profiles = raw_profiles[:max_nodes]
+    nodes = []
+    by_type = {}
+    for i, p in enumerate(profiles):
+        if not isinstance(p, dict):
+            continue
+        name = (p.get("name") or p.get("display_name")
+                or p.get("agent_name") or f"agent_{i}")
+        agent_type = (p.get("type") or p.get("agent_type")
+                      or p.get("category") or "Agent")
+        nid = str(p.get("id") or p.get("uuid") or f"p{i}")
+        nodes.append({
+            "id": nid,
+            "name": name,
+            "labels": [agent_type, "Entity"],
+            "summary": (p.get("summary") or p.get("bio") or "")[:200],
+        })
+        by_type.setdefault(agent_type, []).append(nid)
+
+    # Light edges: chain agents within same type (avoid quadratic blowup)
+    edges = []
+    for type_name, ids in by_type.items():
+        for i in range(len(ids) - 1):
+            edges.append({
+                "from": ids[i], "to": ids[i + 1],
+                "label": "same_group",
+            })
+
+    return {"nodes": nodes, "edges": edges, "_synthesized": True}
 
 
 def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
