@@ -122,6 +122,24 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
 }
 
 /**
+ * Fetch the run's graph data (02b_graph_data.json) once the
+ * entity_extraction node has produced it. Used by the live progress
+ * UI on the agents screen to swap the canvas from Taylor-Swift mock
+ * to real graph mid-run. Returns null on 404 (not ready yet).
+ *
+ * @param {string} runId
+ * @returns {Promise<object|null>}
+ */
+export async function fetchRunGraph(runId) {
+  const res = await fetch(`/api/workflow/run/${runId}/graph`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`fetchRunGraph ${res.status}`);
+  const body = await res.json();
+  if (!body.success) return null;
+  return body.data;
+}
+
+/**
  * Submit the user's chosen option for a paused run.
  * @param {string} runId
  * @param {string} nodeId

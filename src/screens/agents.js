@@ -975,6 +975,33 @@ export function createAgents(onComplete) {
     runPanel.querySelector('#arp-msg').style.color = '#dc2626';
   });
 
+  // ─── Live graph swap ──────────────────────────────────────────────────
+  // entity_extraction 节点完成后 plan.js 会拉真实 graphData 并广播这个
+  // 事件。我们把 customGraphData 换成真实数据，然后强制 KG canvas 重建
+  // —— 用户在跑 workflow 中途就能看到自己 scenario 的真实图谱替代
+  // Taylor Swift mock。
+  window.addEventListener('loka:run-graph-ready', (e) => {
+    const graph = (e.detail || {}).graph;
+    if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return;
+    customGraphData = graph;
+    if (el._rebuildKG) {
+      el._rebuildKG();
+    }
+    // 在 live progress 浮窗里也提示一下
+    if (runPanel) {
+      const msgEl = runPanel.querySelector('#arp-msg');
+      if (msgEl) {
+        const orig = msgEl.textContent;
+        msgEl.textContent = `Graph swapped to live data (${graph.nodes.length} nodes)`;
+        msgEl.style.color = 'var(--green, #10b981)';
+        setTimeout(() => {
+          msgEl.style.color = '';
+          // 让下一次 loka:run-progress 自然覆盖回去
+        }, 2500);
+      }
+    }
+  });
+
   return el;
 }
 

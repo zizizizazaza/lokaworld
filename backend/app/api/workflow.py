@@ -236,6 +236,68 @@ def workflow_run_status(run_id: str):
     return jsonify({"success": True, "data": status})
 
 
+# ----------------------------------------- Mid-run artifact serving (live render)
+
+import json as _json  # local import to avoid touching top-level imports
+from pathlib import Path as _Path
+
+
+def _read_run_artifact(run_id: str, filename: str):
+    """Try to find a run's intermediate artifact JSON. Looks in:
+      1. uploads/projects/_run_<id>/  (run still in progress)
+      2. uploads/projects/<project_id>/  (run completed; need project_id from status)
+    Returns parsed JSON dict, or None if not found.
+    """
+    uploads = _Path(__file__).resolve().parents[2] / "uploads" / "projects"
+
+    # 1) in-progress tmp dir
+    tmp_path = uploads / f"_run_{run_id}" / filename
+    if tmp_path.exists():
+        try:
+            return _json.loads(tmp_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    # 2) completed project dir — look up project_id from status file
+    status = read_run_status(run_id)
+    project_id = (status or {}).get("project_id")
+    if project_id:
+        proj_path = uploads / project_id / filename
+        if proj_path.exists():
+            try:
+                return _json.loads(proj_path.read_text(encoding="utf-8"))
+            except Exception:
+                return None
+
+    return None
+
+
+@workflow_bp.route("/run/<run_id>/graph", methods=["GET"])
+def workflow_run_graph(run_id: str):
+    """Return the run's graph data (02b_graph_data.json) as soon as the
+    entity_extraction node has produced it. Used by the frontend to
+    swap the agents-screen canvas KG from Taylor-Swift mock to the
+    real ontology-derived graph mid-run, without waiting for the whole
+    workflow to finish.
+
+    Returns 200 with {"data": <graphData>} when available, else 404.
+    """
+    data = _read_run_artifact(run_id, "02b_graph_data.json")
+    if data is None:
+        return jsonify({"success": False, "error": "graph not ready yet"}), 404
+    return jsonify({"success": True, "data": data})
+
+
+@workflow_bp.route("/run/<run_id>/entities", methods=["GET"])
+def workflow_run_entities(run_id: str):
+    """Same idea — return 02_entities.json once entity_extraction is done.
+    Useful for sidebar lists on the simulation screen."""
+    data = _read_run_artifact(run_id, "02_entities.json")
+    if data is None:
+        return jsonify({"success": False, "error": "entities not ready yet"}), 404
+    return jsonify({"success": True, "data": data})
+
+
 # ------------------------------------------------------------------- M3: decisions
 
 

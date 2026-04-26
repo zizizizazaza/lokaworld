@@ -27,6 +27,7 @@ import {
   runWorkflow,
   pollRun,
   resolveDecision,
+  fetchRunGraph,
 } from '../lib/workflow_client.js';
 import { createParticipationMode } from '../components/participation-mode.js';
 import { createDecisionCard } from '../components/decision-card.js';
@@ -646,6 +647,8 @@ export function createPlan({ onBack } = {}) {
     // 不再在 plan 屏显示进度条 —— 见 agents 屏的 live progress 面板
     progressEl.style.display = 'none';
     progressErr.style.display = 'none';
+    // 重置中间产物推送追踪 —— 第二次跑要重新 fetch
+    _pushedArtifacts.clear();
 
     const cfg = getConfig();
     const overrides = buildOverridesForDag(currentDag, cfg);
@@ -696,11 +699,31 @@ export function createPlan({ onBack } = {}) {
   });
 
   // ---------- Status application during a run ----------
+  // 跟踪：哪些"中间产物"已经向 agents 屏 push 过（避免重复 fetch）
+  const _pushedArtifacts = new Set();
+
   function applyRunStatus(status) {
     // 即使 plan 屏不在前台，也广播状态供 agents 屏的 live progress 消费
     window.dispatchEvent(new CustomEvent('loka:run-progress', {
       detail: { status, dag: currentDag, runId: currentRunId },
     }));
+
+    // entity_extraction 一完成 → 真实 graphData 就绪 → 拉过来广播
+    // agents 屏会收到 loka:run-graph-ready 事件，把 canvas 从 Taylor mock
+    // 切到真实图谱
+    const done = new Set(status.nodes_done || []);
+    if (done.has('entity_extraction') && !_pushedArtifacts.has('graph') && currentRunId) {
+      _pushedArtifacts.add('graph');
+      fetchRunGraph(currentRunId)
+        .then((graph) => {
+          if (graph) {
+            window.dispatchEvent(new CustomEvent('loka:run-graph-ready', {
+              detail: { runId: currentRunId, graph },
+            }));
+          }
+        })
+        .catch((err) => console.warn('fetchRunGraph failed:', err));
+    }
 
     // 下面这部分继续更新 plan 屏自己的 DOM（兜底：用户从 agents 切回 plan 时能看到）
     progressBar.style.width = `${status.progress || 0}%`;
