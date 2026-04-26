@@ -728,13 +728,38 @@ function hydrateInlineCharts(paperEl, analytics) {
       <canvas class="inline-chart__canvas"></canvas>
     `;
     const canvas = div.querySelector('canvas');
-    requestAnimationFrame(() => {
+
+    // 关键：canvas 在 display:none 容器里 clientWidth=0，渲染会被压扁。
+    // 用 ResizeObserver 监听 canvas 真正拿到尺寸的时刻，再渲染一次；
+    // 之后每次容器尺寸变化（窗口 resize / 设备旋转）也重渲一次。
+    let lastW = 0;
+    const tryRender = () => {
+      const w = canvas.clientWidth || 0;
+      // 容器太窄不渲染（避免 0px 内部 buffer）
+      if (w < 50) return;
+      // 宽度变化超过 5% 才重渲（防止抖动）
+      if (lastW && Math.abs(w - lastW) / lastW < 0.05) return;
+      lastW = w;
       try {
         renderInlineChart(chartId, canvas, analytics);
       } catch (err) {
         console.warn('inline chart render failed:', chartId, err);
       }
-    });
+    };
+
+    // 第一次：等下一帧布局后试一次
+    requestAnimationFrame(tryRender);
+
+    // 持续观察：屏幕 hidden→visible 切换时 clientWidth 从 0 跳到真实值
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        // 防抖到下一帧
+        requestAnimationFrame(tryRender);
+      });
+      ro.observe(canvas);
+      // 把 observer 绑到 canvas 上方便日后清理（如果需要）
+      canvas._chartResizeObserver = ro;
+    }
   });
 }
 
