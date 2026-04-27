@@ -1309,7 +1309,26 @@ class ReportAgent:
             工具执行结果（文本格式）
         """
         logger.info(t('report.executingTool', toolName=tool_name, params=parameters))
-        
+
+        # Lite-path guard: when graph_id is empty (workflow skipped
+        # graph_construction + entity_extraction to avoid Zep), all the
+        # Zep-backed tools return a clear no-op message so the LLM stops
+        # retrying them and falls back to interview_agents + reasoning.
+        ZEP_BACKED = {
+            "insight_forge", "panorama_search", "quick_search",
+            "search_graph", "get_graph_statistics",
+            "get_entity_summary", "get_simulation_context",
+            "get_entities_by_type",
+        }
+        if not self.graph_id and tool_name in ZEP_BACKED:
+            return (
+                f"⚠ Knowledge graph not available for this run "
+                f"(lite path — Zep skipped to save quota). "
+                f"Use 'interview_agents' to talk to the simulated agents "
+                f"directly, then reason from their answers + the "
+                f"simulation_requirement context."
+            )
+
         try:
             if tool_name == "insight_forge":
                 query = parameters.get("query", "")

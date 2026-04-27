@@ -92,19 +92,22 @@ def generate_report():
                 "error": t('api.projectNotFound', id=state.project_id)
             }), 404
         
-        graph_id = state.graph_id or project.graph_id
+        # graph_id is OPTIONAL — lite-path workflows skip Zep entirely
+        # and the ReportAgent degrades gracefully (interview_agents
+        # tool + simulation actions are sufficient to write the report
+        # without a knowledge graph). Don't 400 if missing.
+        graph_id = state.graph_id or project.graph_id or ""
         if not graph_id:
-            return jsonify({
-                "success": False,
-                "error": t('api.missingGraphIdEnsure')
-            }), 400
-        
-        simulation_requirement = project.simulation_requirement
-        if not simulation_requirement:
-            return jsonify({
-                "success": False,
-                "error": t('api.missingSimRequirement')
-            }), 400
+            logger.info(
+                f"generate_report: simulation {simulation_id} has no "
+                f"graph_id — running lite path (no Zep tools)"
+            )
+
+        simulation_requirement = (
+            project.simulation_requirement
+            or getattr(state, 'requirement', None)
+            or 'Generate a report from the simulation actions.'
+        )
         
         # 提前生成 report_id，以便立即返回给前端
         import uuid
