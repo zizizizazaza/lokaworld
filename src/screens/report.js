@@ -325,13 +325,17 @@ export function createReport() {
     });
   });
 
-  // Export
-  el.querySelector('#btn-export-pdf').addEventListener('click', () => {
-    const btn = el.querySelector('#btn-export-pdf');
-    btn.textContent = '✓ Exported';
-    btn.disabled = true;
-    setTimeout(() => { btn.textContent = 'Export PDF'; btn.disabled = false; }, 2000);
-  });
+  // Export — button only exists once a real report is loaded (it's
+  // injected by buildConsultingPaperHtml). Guard the lookup; main.js
+  // re-wires after _loadProject if needed.
+  const exportBtn = el.querySelector('#btn-export-pdf');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', () => {
+      exportBtn.textContent = '✓ Exported';
+      exportBtn.disabled = true;
+      setTimeout(() => { exportBtn.textContent = 'Export PDF'; exportBtn.disabled = false; }, 2000);
+    });
+  }
 
   // ── Chart-selection context ─────────────────────────────────────────
   // Listens for `loka:chart-selected` events dispatched by the embedded
