@@ -80,16 +80,36 @@ export function resetConfig() {
 }
 
 // ─── Current DAG persistence ─────────────────────────────────────────────
+// Cached DAGs expire after DAG_TTL_MS so stale entries from a previous
+// backend deploy don't stick around forever (the in-process _DAG_CACHE
+// on the backend is wiped on every restart, so a cached workflow_id
+// older than the deploy is dead — we'd 404 on /run unless we re-plan).
+const DAG_TTL_MS = 30 * 60 * 1000;  // 30 minutes
 
 export function setCurrentDag(dag) {
-  try { localStorage.setItem(DAG_KEY, JSON.stringify(dag)); } catch {}
+  try {
+    localStorage.setItem(DAG_KEY, JSON.stringify({
+      _t: Date.now(),
+      dag,
+    }));
+  } catch {}
   return dag;
 }
 
 export function getCurrentDag() {
   try {
     const raw = localStorage.getItem(DAG_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    // Back-compat: older format stored the DAG directly
+    if (parsed && parsed._t && parsed.dag) {
+      if (Date.now() - parsed._t > DAG_TTL_MS) {
+        localStorage.removeItem(DAG_KEY);
+        return null;
+      }
+      return parsed.dag;
+    }
+    return parsed;  // legacy shape
   } catch { return null; }
 }
 

@@ -25,6 +25,7 @@ import {
   planWorkflow,
   refineWorkflow,
   runWorkflow,
+  replanAndRun,
   pollRun,
   resolveDecision,
   fetchRunGraph,
@@ -41,6 +42,7 @@ import {
   setSelectedNodeIds,
   setCurrentDag,
   getCurrentDag,
+  clearCurrentDag,
   buildOverridesForDag,
 } from '../lib/participation_state.js';
 
@@ -655,10 +657,28 @@ export function createPlan({ onBack } = {}) {
     const overrides = buildOverridesForDag(currentDag, cfg);
 
     try {
-      const { run_id } = await runWorkflow(currentDag.workflow_id, {
-        decisionOwnerOverrides: overrides,
-        dag: currentDag,
-      });
+      // Auto-recovery: if backend was redeployed (DAG cache wiped) or
+      // the cached DAG fails validation against a newer schema, replan
+      // silently with the same scenario instead of dead-ending the user.
+      let runStartData;
+      try {
+        runStartData = await runWorkflow(currentDag.workflow_id, {
+          decisionOwnerOverrides: overrides,
+          dag: currentDag,
+        });
+      } catch (err) {
+        if (!err.recoverable) throw err;
+        progressMsg.textContent = 'Backend restarted — re-planning…';
+        clearCurrentDag();
+        const fresh = await replanAndRun(currentDag, {
+          decisionOwnerOverrides: overrides,
+        });
+        currentDag = fresh.dag;
+        setCurrentDag(currentDag);
+        renderPlan();
+        runStartData = { run_id: fresh.run_id };
+      }
+      const run_id = runStartData.run_id;
       currentRunId = run_id;
 
       // 立刻通知 main.js 跳到 agents 屏，让用户在 simulation 屏看进度

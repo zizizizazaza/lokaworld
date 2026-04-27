@@ -82,10 +82,45 @@ export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`runWorkflow ${res.status}`);
+  if (!res.ok) {
+    let errMsg = `runWorkflow ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body && body.error) errMsg = body.error;
+    } catch {}
+    const err = new Error(errMsg);
+    err.status = res.status;
+    err.recoverable = (res.status === 404 || res.status === 400);
+    throw err;
+  }
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'runWorkflow failed');
   return body.data;
+}
+
+/**
+ * Re-plan a workflow with the same question/mode/agent_count/max_rounds
+ * and start a run. Used as auto-recovery when runWorkflow returns 404
+ * (backend restart wiped the DAG cache) or 400 (cached DAG validation
+ * failed, e.g. schema changed).
+ *
+ * @param {object} prevDag   the cached DAG that just failed
+ * @param {object} runOpts   { decisionOwnerOverrides }
+ * @returns {Promise<{run_id, workflow_id, node_count, dag}>}
+ *          dag is the freshly re-planned DAG so caller can update its cache
+ */
+export async function replanAndRun(prevDag, { decisionOwnerOverrides = {} } = {}) {
+  const fresh = await planWorkflow({
+    question: prevDag.question,
+    mode: prevDag.mode || 'sandbox',
+    agentCount: prevDag.agent_count || 2000,
+    maxRounds: prevDag.max_rounds || 40,
+  });
+  const startData = await runWorkflow(fresh.workflow_id, {
+    decisionOwnerOverrides,
+    dag: fresh,
+  });
+  return { ...startData, dag: fresh };
 }
 
 /**
