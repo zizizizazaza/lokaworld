@@ -176,8 +176,12 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     # Emit stakeholder events for the simulation page's L1 layer.
     # Parse the markdown for `## <Role>` headers (the expander emits one
     # section per stakeholder group). Cap at 12 to avoid swamping the UI.
+    # Light pacing (~0.35s between each) so the frontend's progressive
+    # render feels like 'live generation' instead of a bulk dump — the
+    # event pacer there will further smooth this to ~150ms per item.
     for sh in _parse_stakeholders_from_md(expanded_md, max_count=12):
         ctx.emit_event("stakeholder_added", sh)
+        time.sleep(0.35)
 
     # Also extract chart keywords so charts aren't stuck on Taylor defaults
     try:
@@ -282,6 +286,7 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             "description": (ent.get("description") or "")[:200],
             "color": type_colors[i % len(type_colors)],
         })
+        time.sleep(0.25)  # paced emit so frontend renders one-by-one
     for ed in onto_edges[:20]:
         if not isinstance(ed, dict):
             continue
@@ -290,6 +295,7 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             "to": ed.get("to") or ed.get("target") or "",
             "label": ed.get("name") or ed.get("label") or "RELATES_TO",
         })
+        time.sleep(0.18)
 
     ctx.emit(node.id, 100, "Ontology extracted")
 

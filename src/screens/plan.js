@@ -31,6 +31,7 @@ import {
   fetchRunGraph,
   fetchRunTimeline,
 } from '../lib/workflow_client.js';
+import { paceEvent, flushEvents } from '../lib/event_pacer.js';
 import { createParticipationMode } from '../components/participation-mode.js';
 import { createDecisionCard } from '../components/decision-card.js';
 import {
@@ -745,10 +746,10 @@ export function createPlan({ onBack } = {}) {
       try {
         const payload = await fetchRunTimeline(runId, cursor);
         if (payload && Array.isArray(payload.events)) {
+          // Route through pacer so a 12-event batch drips out
+          // one-by-one (~100ms apart) instead of dumping at once.
           for (const evt of payload.events) {
-            window.dispatchEvent(new CustomEvent('loka:run-event', {
-              detail: { runId, event: evt },
-            }));
+            paceEvent(evt);
           }
           cursor = Math.max(cursor, payload.cursor || cursor);
           backoff = payload.events.length > 0 ? 1200 : 2200;
@@ -763,6 +764,12 @@ export function createPlan({ onBack } = {}) {
     };
     setTimeout(tick, 400);
   }
+
+  // Drain pacer immediately on terminal events so the user sees the
+  // final node_completed / round_action lines instead of them lingering
+  // in the queue for ~100ms after the run is officially over.
+  window.addEventListener('loka:run-completed', flushEvents);
+  window.addEventListener('loka:run-failed', flushEvents);
 
   // ---------- Status application during a run ----------
   // 跟踪：哪些"中间产物"已经向 agents 屏 push 过（避免重复 fetch）

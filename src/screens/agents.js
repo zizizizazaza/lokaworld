@@ -1151,31 +1151,53 @@ export function createAgents(onComplete) {
       ? el.querySelector(`.prog-node[data-node-id="${targetNodeId}"]`)
       : null;
 
+    // Per-node cursor labels — what the user sees pulsing in the body
+    const CURSOR_LABEL = {
+      stakeholder_expansion: 'identifying stakeholders…',
+      ontology_generation:   'extracting entity & relation types…',
+      profile_generation:    'spawning agent personas…',
+      simulation_run:        'simulating round…',
+      chart_aggregation:     'aggregating metrics…',
+      report_generation:     'writing report…',
+    };
+
     switch (evt.type) {
       case 'node_started':
         _setProgNodeStatus(el, targetNodeId, 'running');
         _setProgNodeMeta(dagRow, 'running…');
+        if (dagRow) _showProgCursor(dagRow, CURSOR_LABEL[targetNodeId] || 'generating…');
         _appendKgLog(logEl, `▶ ${d.name || targetNodeId}`, '#93c5fd');
         break;
       case 'node_completed':
+        if (dagRow) _hideProgCursor(dagRow);
         _setProgNodeStatus(el, targetNodeId, 'done');
         _appendKgLog(logEl, `✓ ${d.name || targetNodeId} complete`, '#34D399');
         break;
       case 'node_failed':
+        if (dagRow) _hideProgCursor(dagRow);
         _setProgNodeStatus(el, targetNodeId, 'failed', d.error);
         _appendKgLog(logEl, `✗ ${d.name || targetNodeId}: ${d.error || 'failed'}`, '#F87171');
         break;
       case 'stakeholder_added':
-        if (dagRow) _appendProgNodeEvent(dagRow, '+', d.name, d.summary ? d.summary.slice(0, 40) : null);
+        if (dagRow) {
+          _appendProgNodeEvent(dagRow, '+', d.name, d.summary ? d.summary.slice(0, 40) : null);
+          _updateProgCursorLabel(dagRow, `+ stakeholder · ${d.name.slice(0, 24)}`);
+        }
         _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
         break;
       case 'ontology_entity_type':
-        if (dagRow) _appendProgNodeEvent(dagRow, '▸ type', d.name, null);
+        if (dagRow) {
+          _appendProgNodeEvent(dagRow, '▸ type', d.name, null);
+          _updateProgCursorLabel(dagRow, `▸ type · ${d.name.slice(0, 24)}`);
+        }
         _appendKgLog(logEl, `+ entity type · ${d.name}`);
         break;
       case 'ontology_relation_type':
         if (d.from && d.to) {
-          if (dagRow) _appendProgNodeEvent(dagRow, '↔', `${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
+          if (dagRow) {
+            _appendProgNodeEvent(dagRow, '↔', `${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
+            _updateProgCursorLabel(dagRow, `↔ ${d.from} → ${d.to}`);
+          }
           _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
         }
         break;
@@ -1188,6 +1210,7 @@ export function createAgents(onComplete) {
           if (liveAcc.agents.length % 4 === 1) {
             _appendProgNodeEvent(dagRow, '+ agent', d.name, d.type);
           }
+          _updateProgCursorLabel(dagRow, `+ ${d.name} (${d.type || 'Agent'})`);
         }
         if (liveAcc && liveAcc.agents.length % 5 === 1) {
           _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
@@ -1196,7 +1219,10 @@ export function createAgents(onComplete) {
       case 'round_progress':
         _switchToSimPhase(el);
         if (roundEl) roundEl.textContent = String(d.round || 0);
-        if (dagRow) _setProgNodeMeta(dagRow, `round ${d.round || 0}/${d.total || '?'}`);
+        if (dagRow) {
+          _setProgNodeMeta(dagRow, `round ${d.round || 0}/${d.total || '?'}`);
+          _updateProgCursorLabel(dagRow, `round ${d.round || 0} of ${d.total || '?'}…`);
+        }
         break;
       case 'round_action': {
         _appendSimFeedAction(feedEl, d);
@@ -1208,6 +1234,8 @@ export function createAgents(onComplete) {
             `${d.agent_name || ('agent#' + d.agent_id)} ${verb}${target}`,
             `R${d.round != null ? d.round : '?'}`,
           );
+          _updateProgCursorLabel(dagRow,
+            `${(d.agent_name || 'agent').slice(0, 18)} ${verb}…`);
         }
         break;
       }
@@ -1514,6 +1542,33 @@ function _injectProgressiveNodeStyles() {
       color: #475569; font-size: 11px; padding: 14px; text-align: center;
       font-style: italic;
     }
+    /* Blinking generation cursor — visible while node is running so the
+       user sees 'something is being generated here' even between events. */
+    .prog-node-events .ev-cursor {
+      color: #93c5fd;
+      padding: 4px 0 2px 0;
+      font-size: 11px;
+      opacity: 1;
+      animation: none;
+      transform: none;
+      list-style: none;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .prog-node-events .ev-cursor .cur-bar {
+      display: inline-block;
+      width: 8px; height: 14px;
+      background: #60A5FA;
+      animation: progCursorBlink 1s steps(2) infinite;
+      vertical-align: middle;
+      box-shadow: 0 0 8px rgba(96,165,250,0.6);
+    }
+    .prog-node-events .ev-cursor .cur-text {
+      color: #94a3b8; font-style: italic;
+    }
+    @keyframes progCursorBlink {
+      0%,49%   { opacity: 1; transform: scaleY(1); }
+      50%,100% { opacity: 0.15; transform: scaleY(0.85); }
+    }
     @keyframes progFade {
       to { opacity: 1; transform: translateX(0); }
     }
@@ -1606,10 +1661,44 @@ function _appendProgNodeEvent(row, tag, body, meta, cls) {
   const safeMeta = meta ? `<span class="ev-meta">· ${meta}</span>` : '';
   const safeTag = tag ? `<span class="ev-tag">${tag}</span>` : '';
   li.innerHTML = `${safeTag}${safeBody}${safeMeta}`;
-  ul.appendChild(li);
-  // Cap rows
-  while (ul.children.length > 60) ul.removeChild(ul.firstChild);
+  // Insert BEFORE the cursor so the cursor stays at the bottom
+  const cursor = ul.querySelector('.ev-cursor');
+  if (cursor) ul.insertBefore(li, cursor);
+  else ul.appendChild(li);
+  // Cap rows (preserve the cursor)
+  while (ul.children.length > 61) {
+    const first = ul.firstChild;
+    if (first && first.classList && first.classList.contains('ev-cursor')) break;
+    ul.removeChild(first);
+  }
   ul.scrollTop = ul.scrollHeight;
+}
+
+function _showProgCursor(row, label) {
+  const ul = row.querySelector('.prog-node-events');
+  if (!ul) return;
+  const empty = ul.querySelector('.prog-node-empty');
+  if (empty) empty.remove();
+  let cursor = ul.querySelector('.ev-cursor');
+  if (!cursor) {
+    cursor = document.createElement('li');
+    cursor.className = 'ev-cursor';
+    cursor.innerHTML = `<span class="cur-bar"></span><span class="cur-text"></span>`;
+    ul.appendChild(cursor);
+  }
+  const txtEl = cursor.querySelector('.cur-text');
+  if (txtEl) txtEl.textContent = label || 'generating…';
+  ul.scrollTop = ul.scrollHeight;
+}
+
+function _updateProgCursorLabel(row, label) {
+  const cursor = row.querySelector('.ev-cursor .cur-text');
+  if (cursor && label) cursor.textContent = label;
+}
+
+function _hideProgCursor(row) {
+  const cursor = row.querySelector('.ev-cursor');
+  if (cursor) cursor.remove();
 }
 
 // ─── Progressive right-panel helpers ────────────────────────────────────
