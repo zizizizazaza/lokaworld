@@ -53,29 +53,57 @@ function _resetLiveAcc() {
 
 function _liveAccToCustomData() {
   if (!liveAcc) return null;
+
+  // Build color + angle maps so each type forms a visual cluster, with
+  // its agents inheriting the type's color and angle (jittered).
+  const typeKeys = Array.from(liveAcc.types.keys());
+  const typeColor = {};
+  const typeAngle = {};
+  typeKeys.forEach((k, i) => {
+    const t = liveAcc.types.get(k);
+    typeColor[k] = t.color || '#34D399';
+    typeAngle[k] = (i / Math.max(typeKeys.length, 1)) * Math.PI * 2;
+  });
+
   const nodes = [];
-  liveAcc.roles.forEach((r) => {
+  // L1a — roles on inner ring (warm rosy color so they read as 'who')
+  liveAcc.roles.forEach((r, i) => {
     nodes.push({
       uuid: `role:${r.name}`,
       name: r.name,
       labels: ['Role', 'Stakeholder'],
       summary: r.summary || '',
+      _color: '#FCA5A5',
+      _ring: 'core',
+      _clusterAngle: (i / Math.max(liveAcc.roles.length, 1)) * Math.PI * 2,
     });
   });
-  for (const t of liveAcc.types.values()) {
+  // L1b — type nodes on middle ring, evenly distributed
+  typeKeys.forEach((k) => {
+    const t = liveAcc.types.get(k);
     nodes.push({
-      uuid: `type:${t.name}`,
-      name: t.name,
+      uuid: `type:${k}`,
+      name: k,
       labels: ['EntityType'],
       summary: t.description || '',
+      _color: typeColor[k],
+      _ring: 'mid',
+      _clusterAngle: typeAngle[k],
     });
-  }
-  liveAcc.agents.forEach((a) => {
+  });
+  // L2 — agents on outer ring, clustered around their type's angle
+  liveAcc.agents.forEach((a, i) => {
+    const baseAngle = typeAngle[a.type];
+    // Spread agents inside ±0.35 rad sector around the type angle
+    const jitter = ((i % 13) / 13 - 0.5) * 0.7;
     nodes.push({
       uuid: `agent:${a.id}`,
       name: a.name,
       labels: [a.type || 'Agent', 'Agent'],
       summary: a.summary || '',
+      _color: typeColor[a.type] || '#94A3B8',
+      _ring: 'outer',
+      _clusterAngle: (baseAngle != null) ? baseAngle + jitter : null,
     });
   });
   return { nodes, edges: liveAcc.edges.slice() };
@@ -185,24 +213,48 @@ function buildKgFromCustomGraph(graph, w, h) {
   const nodes = kept.map((n, i) => {
     const deg = degree.get(n.uuid) || 0;
     const isCore = i < 10;
-    const size = isCore ? 18 - i * 0.6 : Math.max(4, Math.min(10, 4 + deg * 0.7));
-    let x, y;
-    if (isCore) {
+
+    // Progressive-mode hints: _ring + _clusterAngle force a clean layered
+    // layout (roles inner, types middle, agents outer-clustered) so the
+    // canvas reads as semantic groups instead of a hash-based blob.
+    let x, y, size;
+    if (n._ring === 'core') {
+      const angle = (n._clusterAngle != null) ? n._clusterAngle
+        : (i / 10) * Math.PI * 2;
+      x = w * 0.5 + Math.cos(angle) * w * 0.16;
+      y = h * 0.5 + Math.sin(angle) * h * 0.20;
+      size = 14;
+    } else if (n._ring === 'mid') {
+      const angle = (n._clusterAngle != null) ? n._clusterAngle : 0;
+      x = w * 0.5 + Math.cos(angle) * w * 0.30;
+      y = h * 0.5 + Math.sin(angle) * h * 0.34;
+      size = 10;
+    } else if (n._ring === 'outer') {
+      const angle = (n._clusterAngle != null) ? n._clusterAngle
+        : seeded(n.uuid, 1) * Math.PI * 2;
+      const radius = 0.40 + (seeded(n.uuid, 2) - 0.5) * 0.10;
+      x = w * 0.5 + Math.cos(angle) * w * radius;
+      y = h * 0.5 + Math.sin(angle) * h * radius;
+      size = 5;
+    } else if (isCore) {
       const angle = (i / 10) * Math.PI * 2;
       x = w * 0.5 + Math.cos(angle) * w * 0.18;
       y = h * 0.5 + Math.sin(angle) * h * 0.22;
+      size = 18 - i * 0.6;
     } else {
       const angle = seeded(n.uuid, 1) * Math.PI * 2;
       const r = 0.25 + seeded(n.uuid, 2) * 0.35;
       x = w * 0.5 + Math.cos(angle) * w * r;
       y = h * 0.5 + Math.sin(angle) * h * r;
+      size = Math.max(4, Math.min(10, 4 + deg * 0.7));
     }
     return {
       id: n.uuid,
       label: (n.name || 'Unknown').slice(0, 18),
       size,
-      color: pickColor(n.labels || n.label_list),
+      color: n._color || pickColor(n.labels || n.label_list),
       type: (n.labels || [])[0] || 'Entity',
+      ring: n._ring || (isCore ? 'core' : 'satellite'),
       x: Math.max(14, Math.min(w - 14, x)),
       y: Math.max(14, Math.min(h - 14, y)),
       vx: 0, vy: 0,
@@ -1193,6 +1245,58 @@ function completeStep(el, n, label) {
   badge.innerHTML = `<span class="sbp-complete-badge">✓ Complete</span>`;
 }
 
+// ─── Empty-state placeholder (radar scan) ───────────────────────────────
+// Drawn while a workflow run is active but liveAcc has no nodes yet
+// (typically the first 3-6 seconds while stakeholder_expansion is
+// thinking). Animates an expanding scan ring + soft text so the canvas
+// doesn't look broken. Cheap — single radial gradient + arc per frame.
+function _drawEmptyPlaceholder(ctx, W, H) {
+  const t = performance.now() / 1000;
+  // Background veil
+  ctx.fillStyle = 'rgba(8,12,22,0.4)';
+  ctx.fillRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H / 2;
+  const maxR = Math.min(W, H) * 0.42;
+
+  // Three staggered scan rings
+  for (let i = 0; i < 3; i++) {
+    const phase = (t * 0.35 + i * 0.33) % 1;
+    const r = maxR * phase;
+    const alpha = (1 - phase) * 0.55;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(96,165,250,${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  // Center pulse dot
+  const dotPulse = 1 + Math.sin(t * 2.4) * 0.25;
+  const dotR = 5 * dotPulse;
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, dotR * 4);
+  g.addColorStop(0, 'rgba(96,165,250,0.85)');
+  g.addColorStop(1, 'transparent');
+  ctx.beginPath();
+  ctx.arc(cx, cy, dotR * 4, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
+  ctx.fillStyle = '#93c5fd';
+  ctx.fill();
+
+  // Text
+  ctx.fillStyle = 'rgba(148,163,184,0.92)';
+  ctx.font = '600 13px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Manager Agent is planning the scenario…', cx, cy + maxR * 0.55);
+  ctx.fillStyle = 'rgba(100,116,139,0.65)';
+  ctx.font = '500 11px Inter, sans-serif';
+  ctx.fillText('Stakeholders, ontology, and agents will appear here as they emerge',
+               cx, cy + maxR * 0.55 + 18);
+  ctx.textAlign = 'left';
+}
+
 // ─── KG Canvas Setup ─────────────────────────────────────────────────────
 async function setupKG(el, modal) {
   const canvas  = el.querySelector('#kg-canvas');
@@ -1321,11 +1425,36 @@ async function setupKG(el, modal) {
   ];
   const pulses = [];
   let lastPulseSpawn = 0;
+  // L3 ambient activity tracking: simulationActive flips true on
+  // round_progress events; ambient agent-agent pulses spawn while true.
+  let simulationActive = false;
+  let lastAgentPulse = 0;
+  window.addEventListener('loka:run-event', (e) => {
+    const evt = (e.detail || {}).event;
+    if (!evt) return;
+    if (evt.type === 'round_progress') simulationActive = true;
+    if (evt.type === 'node_completed' && evt.node_id === 'simulation_run') {
+      simulationActive = false;
+    }
+  });
+  window.addEventListener('loka:run-completed', () => { simulationActive = false; });
+  window.addEventListener('loka:run-failed', () => { simulationActive = false; });
 
   // ── Draw loop ──
+  // Pop animation: when a node first becomes visible (visibleCount catches
+  // up to its index), stamp its `_bornAt` so the next ~500ms scales it
+  // from 1.6× → 1.0× with a quick glow (cf. _drawPopGlow).
   function draw() {
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,W,H);
+
+    // Empty-state placeholder (progressive run, no nodes yet)
+    if (progressiveRunActive && nodes.length === 0) {
+      _drawEmptyPlaceholder(ctx, W, H);
+      requestAnimationFrame(draw);
+      return;
+    }
+
     ctx.save();
     ctx.translate(panX,panY);
     ctx.scale(zoom,zoom);
@@ -1333,6 +1462,30 @@ async function setupKG(el, modal) {
     const showN = Math.min(visibleCount,nodes.length);
     if (visibleCount<nodes.length) visibleCount+=28;
     const time = performance.now()/1000;
+
+    // Stamp birth time on newly-revealed nodes for pop animation
+    for (let i=0;i<showN;i++) {
+      if (nodes[i]._bornAt == null) nodes[i]._bornAt = time;
+    }
+
+    // L3 ambient agent-agent pulses while simulation is running.
+    // (We don't have per-action data yet — wire backend round_action
+    // emission later; for now this conveys "agents are interacting".)
+    if (simulationActive && time - lastAgentPulse > 0.20 && pulses.length < 30) {
+      lastAgentPulse = time;
+      const agents = nodes.filter(n => n.ring === 'outer');
+      if (agents.length >= 2) {
+        const a = agents[Math.floor(Math.random() * agents.length)];
+        let b = agents[Math.floor(Math.random() * agents.length)];
+        if (b === a) b = agents[(agents.indexOf(a) + 1) % agents.length];
+        pulses.push({
+          fromId: a.id, toId: b.id,
+          t: 0, speed: 0.012 + Math.random() * 0.012,
+          color: a.color, size: 1.8 + Math.random() * 1.2,
+          ambient: true,
+        });
+      }
+    }
 
     // Animate non-core node drift
     for (let i=12; i<showN; i++) {
@@ -1442,7 +1595,22 @@ async function setupKG(el, modal) {
       const n=nodes[i];
       const isCore=i<12, isHov=n===hoveredNode, isDrag=n===dragging;
       const pulse=isCore?Math.sin(time*1.35+i*0.65)*0.9:0;
-      const r=n.size+pulse+(isHov&&!isDrag?3:0);
+      // Pop animation: scale 1.6×→1.0× over 500ms after node birth
+      const age = (n._bornAt != null) ? (time - n._bornAt) : 999;
+      const popT = Math.max(0, Math.min(1, 1 - age / 0.5));
+      const popScale = 1 + popT * 0.7;
+      const r=(n.size+pulse+(isHov&&!isDrag?3:0)) * popScale;
+      // Pop glow ring fades out with the scale
+      if (popT > 0) {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * (1.6 + popT * 1.5), 0, Math.PI*2);
+        ctx.fillStyle = (n.color || '#60A5FA') + '00';
+        const popG = ctx.createRadialGradient(n.x, n.y, r * 0.5, n.x, n.y, r * (1.6 + popT * 1.5));
+        popG.addColorStop(0, (n.color || '#60A5FA') + Math.floor(popT * 0xAA).toString(16).padStart(2,'0'));
+        popG.addColorStop(1, 'transparent');
+        ctx.fillStyle = popG;
+        ctx.fill();
+      }
 
       if (isCore) {
         const g=ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,r*3.5);
