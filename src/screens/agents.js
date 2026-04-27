@@ -1348,9 +1348,14 @@ export function createAgents(onComplete) {
         if (dagRow) {
           const verb = ACTION_LABELS[d.action_type] || d.action_type || 'acted';
           const target = d.target_name ? ` ▸ ${d.target_name}` : '';
+          // Include content snippet (truncated) so the per-node event
+          // list also reads as a real conversation log
+          const snippet = d.content
+            ? `: "${String(d.content).slice(0, 60)}${d.content.length > 60 ? '…' : ''}"`
+            : '';
           _appendProgNodeEvent(
             dagRow, '·',
-            `${d.agent_name || ('agent#' + d.agent_id)} ${verb}${target}`,
+            `${d.agent_name || ('agent#' + d.agent_id)} ${verb}${target}${snippet}`,
             `R${d.round != null ? d.round : '?'}`,
           );
           _updateProgCursorLabel(dagRow,
@@ -1985,10 +1990,26 @@ function _appendSimFeedAction(feedEl, action) {
     ? ` <span style="color:#cbd5e1;">▸</span> <span style="color:#93c5fd;">${action.target_name}</span>`
     : '';
 
+  // Sanitize content so a stray < or > doesn't break the HTML
+  const escapeHtml = (s) => String(s || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const rawContent = action.content || '';
+  const contentHtml = rawContent
+    ? `
+      <div style="margin:6px 0 0 0; padding:8px 10px;
+                  border-left:2px solid ${verbColor};
+                  background:rgba(148,163,184,0.05);
+                  border-radius:0 6px 6px 0;
+                  color:#cbd5e1; font-size:12px; line-height:1.5;
+                  font-style: italic;">
+        ${escapeHtml(rawContent)}
+      </div>` : '';
+
   const card = document.createElement('div');
   card.className = 'sim-feed__post';
   card.style.cssText = `
-    padding:9px 12px;
+    padding:10px 12px;
     border-bottom:1px solid rgba(148,163,184,0.08);
     opacity:0; transform: translateY(4px);
     transition: opacity .3s ease, transform .3s ease;
@@ -1997,7 +2018,7 @@ function _appendSimFeedAction(feedEl, action) {
     <div style="display:flex; gap:8px; align-items:center; font-size:12px;">
       <span style="color:#e2e8f0; font-weight:600; max-width:140px;
                    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-        ${action.agent_name || ('agent#' + action.agent_id)}
+        ${escapeHtml(action.agent_name || ('agent#' + action.agent_id))}
       </span>
       <span style="color:${verbColor}; font-size:11px;">${verb}</span>
       ${target}
@@ -2005,6 +2026,7 @@ function _appendSimFeedAction(feedEl, action) {
                    font-family:'JetBrains Mono', ui-monospace, monospace;
                    font-size:10px;">R${action.round != null ? action.round : '?'}</span>
     </div>
+    ${contentHtml}
   `;
   feedEl.appendChild(card);
   requestAnimationFrame(() => {

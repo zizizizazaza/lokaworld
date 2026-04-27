@@ -645,11 +645,21 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                                    or args.get("original_author_name")
                                    or args.get("target_user_name")
                                    or args.get("comment_author_name") or "")
+                    # Pull the textual payload of the action so the
+                    # frontend can render 'X posted "Y"' instead of just
+                    # 'X posted'. Different action types put content in
+                    # different keys — try them in priority order.
+                    content = (args.get("content")
+                               or args.get("quote_content")
+                               or args.get("post_content")
+                               or args.get("original_content")
+                               or args.get("comment_content") or "")
                     ctx.emit_event("round_action", {
                         "agent_id": a.get("agent_id"),
                         "agent_name": a.get("agent_name"),
                         "action_type": a.get("action_type"),
                         "target_name": target_name,
+                        "content": content[:280] if content else "",
                         "round": a.get("round_num", cur),
                     })
         except Exception as e:
