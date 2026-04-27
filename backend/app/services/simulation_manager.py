@@ -141,6 +141,91 @@ class SimulationManager:
         sim_dir = os.path.join(self.SIMULATION_DATA_DIR, simulation_id)
         os.makedirs(sim_dir, exist_ok=True)
         return sim_dir
+
+    def _stub_entities_from_ontology(
+        self,
+        state: 'SimulationState',
+        defined_entity_types: Optional[List[str]] = None,
+    ) -> 'FilteredEntities':
+        """Lite-path fallback: build a stub FilteredEntities from the
+        project's ontology (00_ontology.json) so the LLM-only profile
+        generator has seed entity types to expand from. No Zep call.
+
+        We synthesize 1-3 EntityNode per type so the downstream
+        target_agent_count expansion (in oasis_profile_generator) has
+        something to start with.
+        """
+        from .zep_entity_reader import EntityNode, FilteredEntities
+        from pathlib import Path
+
+        types_seen = set()
+        seed_specs = []  # list of (name, type)
+
+        # Try to read the project's ontology JSON for entity type names.
+        # Workflow runs write 00_ontology.json into both the per-run tmp
+        # dir (uploads/projects/_run_<id>/) and the final project dir
+        # (uploads/projects/<project_id>/) — check both.
+        try:
+            uploads_root = Path(__file__).resolve().parents[2] / "uploads" / "projects"
+            candidates = [
+                uploads_root / state.project_id / "00_ontology.json",
+            ]
+            # Scan _run_* dirs in case the workflow hasn't promoted yet
+            for d in uploads_root.glob("_run_*"):
+                candidates.append(d / "00_ontology.json")
+
+            onto = None
+            for cand in candidates:
+                if cand.exists():
+                    onto = json.loads(cand.read_text(encoding='utf-8'))
+                    break
+
+            if onto:
+                onto_entities = (onto.get("entities")
+                                 or onto.get("entity_types") or [])
+                for ent in onto_entities[:8]:
+                    if not isinstance(ent, dict):
+                        continue
+                    type_name = ent.get("name") or ent.get("type")
+                    if not type_name:
+                        continue
+                    types_seen.add(type_name)
+                    # 2 seed instances per type
+                    for k in range(2):
+                        seed_specs.append((
+                            f"{type_name} #{k + 1}",
+                            type_name,
+                        ))
+        except Exception as e:
+            logger.warning(f"_stub_entities_from_ontology: ontology read failed: {e}")
+
+        # Honor any explicit defined_entity_types filter from the caller
+        if defined_entity_types:
+            allowed = set(defined_entity_types)
+            seed_specs = [s for s in seed_specs if s[1] in allowed]
+            types_seen &= allowed
+
+        # Final fallback: a single Person seed
+        if not seed_specs:
+            seed_specs = [("Persona Seed", "Person")]
+            types_seen = {"Person"}
+
+        entities = []
+        for i, (name, type_name) in enumerate(seed_specs):
+            entities.append(EntityNode(
+                uuid=f"stub_{i}",
+                name=name,
+                labels=[type_name, "Entity"],
+                summary=f"Seed instance of {type_name} (lite path).",
+                attributes={},
+            ))
+
+        return FilteredEntities(
+            entities=entities,
+            entity_types=types_seen,
+            total_count=len(entities),
+            filtered_count=len(entities),
+        )
     
     def _save_simulation_state(self, state: SimulationState):
         """保存模拟状态到文件"""
@@ -271,23 +356,48 @@ class SimulationManager:
             sim_dir = self._get_simulation_dir(simulation_id)
             
             # ========== 阶段1: 读取并过滤实体 ==========
-            if progress_callback:
-                progress_callback("reading", 0, t('progress.connectingZepGraph'))
-            
-            reader = ZepEntityReader()
-            
-            if progress_callback:
-                progress_callback("reading", 30, t('progress.readingNodeData'))
-            
-            filtered = reader.filter_defined_entities(
-                graph_id=state.graph_id,
-                defined_entity_types=defined_entity_types,
-                enrich_with_edges=True
-            )
-            
+            # Lite path: when state.graph_id is empty (workflow skipped
+            # graph_construction + entity_extraction to avoid Zep usage),
+            # synthesize a stub FilteredEntities from the ontology entity
+            # types so the LLM-only profile generator has a seed list to
+            # expand from. The real Zep read is only attempted when a
+            # graph_id is available.
+            if state.graph_id:
+                if progress_callback:
+                    progress_callback("reading", 0, t('progress.connectingZepGraph'))
+
+                reader = ZepEntityReader()
+
+                if progress_callback:
+                    progress_callback("reading", 30, t('progress.readingNodeData'))
+
+                try:
+                    filtered = reader.filter_defined_entities(
+                        graph_id=state.graph_id,
+                        defined_entity_types=defined_entity_types,
+                        enrich_with_edges=True
+                    )
+                except Exception as zep_err:
+                    logger.warning(
+                        f"Zep entity read failed for graph {state.graph_id} "
+                        f"({zep_err}); falling back to lite-path stub entities"
+                    )
+                    filtered = self._stub_entities_from_ontology(
+                        state, defined_entity_types
+                    )
+            else:
+                logger.info(
+                    f"prepare_simulation: graph_id empty for sim "
+                    f"{simulation_id}; using lite-path stub entities "
+                    f"from ontology"
+                )
+                filtered = self._stub_entities_from_ontology(
+                    state, defined_entity_types
+                )
+
             state.entities_count = filtered.filtered_count
             state.entity_types = list(filtered.entity_types)
-            
+
             if progress_callback:
                 progress_callback(
                     "reading", 100,
@@ -295,12 +405,20 @@ class SimulationManager:
                     current=filtered.filtered_count,
                     total=filtered.filtered_count
                 )
-            
+
             if filtered.filtered_count == 0:
-                state.status = SimulationStatus.FAILED
-                state.error = "没有找到符合条件的实体，请检查图谱是否正确构建"
-                self._save_simulation_state(state)
-                return state
+                # Even on lite path we should have seed entities. If we
+                # don't, let the LLM expansion do all the work — pass
+                # one synthetic seed so the generator doesn't divide by
+                # zero downstream.
+                from .zep_entity_reader import EntityNode as _EN
+                filtered.entities = [_EN(
+                    uuid="seed_0", name="Seed Persona",
+                    labels=["Person"], summary="", attributes={},
+                )]
+                filtered.entity_types = {"Person"}
+                filtered.filtered_count = 1
+                filtered.total_count = 1
             
             # ========== 阶段2: 生成Agent Profile ==========
             total_entities = len(filtered.entities)
