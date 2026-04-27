@@ -121,8 +121,10 @@ function init() {
   window.addEventListener('loka:navigate-to-report', (e) => {
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
-    // Walk agents → report (analytics is inside report now).
-    goToScreen(3);
+    // Screens: 0 landing, 1 input, 2 plan, 3 agents, 4 report.
+    // After workflow completes, walk the user to the report (4),
+    // not back to agents (3) — they were just there watching the run.
+    goToScreen(4);
   });
 
   // When user clicks Start Run on plan, jump immediately to agents screen
