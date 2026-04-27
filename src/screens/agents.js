@@ -1245,6 +1245,108 @@ function completeStep(el, n, label) {
   badge.innerHTML = `<span class="sbp-complete-badge">✓ Complete</span>`;
 }
 
+// ─── Hover card (name + type + wrapped summary) ─────────────────────────
+function _drawHoverCard(ctx, n, r) {
+  const PAD = 8;
+  const MAX_W = 220;
+  const TITLE_FONT = '600 12px Inter,sans-serif';
+  const META_FONT  = '500 10px "JetBrains Mono", monospace';
+  const BODY_FONT  = '400 10.5px Inter,sans-serif';
+
+  // Wrap summary text
+  function wrap(text, maxW, font) {
+    if (!text) return [];
+    ctx.font = font;
+    const words = String(text).split(/\s+/);
+    const lines = [];
+    let line = '';
+    for (const w of words) {
+      const probe = line ? line + ' ' + w : w;
+      if (ctx.measureText(probe).width > maxW) {
+        if (line) lines.push(line);
+        line = w;
+      } else {
+        line = probe;
+      }
+      if (lines.length >= 4) break; // cap at 4 lines
+    }
+    if (line && lines.length < 5) lines.push(line);
+    return lines;
+  }
+
+  const title = n.label || 'Unknown';
+  const meta = (n.type && n.type !== 'Entity' && n.type !== 'Agent')
+    ? n.type.toUpperCase() : '';
+  const summaryLines = wrap(n.summary || '', MAX_W - PAD * 2, BODY_FONT);
+
+  // Measure
+  ctx.font = TITLE_FONT;
+  const tw = Math.min(MAX_W - PAD * 2, ctx.measureText(title).width);
+  ctx.font = META_FONT;
+  const mw = ctx.measureText(meta).width;
+  let bw = 0;
+  ctx.font = BODY_FONT;
+  for (const l of summaryLines) bw = Math.max(bw, ctx.measureText(l).width);
+  const cardW = Math.min(MAX_W, Math.max(tw, mw, bw) + PAD * 2);
+
+  const titleH = 14;
+  const metaH = meta ? 12 : 0;
+  const bodyH = summaryLines.length * 13;
+  const cardH = PAD * 2 + titleH + (meta ? metaH + 2 : 0) + (summaryLines.length ? bodyH + 4 : 0);
+
+  // Position above node
+  const cx = n.x;
+  const cy = n.y - r - cardH / 2 - 8;
+  const x0 = cx - cardW / 2;
+  const y0 = cy - cardH / 2;
+
+  // Card bg
+  ctx.fillStyle = 'rgba(8,14,26,0.94)';
+  ctx.strokeStyle = (n.color || '#60A5FA') + '88';
+  ctx.lineWidth = 1;
+  const rr = 8;
+  ctx.beginPath();
+  ctx.moveTo(x0 + rr, y0);
+  ctx.lineTo(x0 + cardW - rr, y0);
+  ctx.arcTo(x0 + cardW, y0, x0 + cardW, y0 + rr, rr);
+  ctx.lineTo(x0 + cardW, y0 + cardH - rr);
+  ctx.arcTo(x0 + cardW, y0 + cardH, x0 + cardW - rr, y0 + cardH, rr);
+  ctx.lineTo(x0 + rr, y0 + cardH);
+  ctx.arcTo(x0, y0 + cardH, x0, y0 + cardH - rr, rr);
+  ctx.lineTo(x0, y0 + rr);
+  ctx.arcTo(x0, y0, x0 + rr, y0, rr);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Title
+  ctx.font = TITLE_FONT;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText(title, x0 + PAD, y0 + PAD);
+  let yCur = y0 + PAD + titleH + 2;
+  // Meta (type)
+  if (meta) {
+    ctx.font = META_FONT;
+    ctx.fillStyle = (n.color || '#60A5FA');
+    ctx.fillText(meta, x0 + PAD, yCur);
+    yCur += metaH;
+  }
+  // Body
+  if (summaryLines.length) {
+    yCur += 2;
+    ctx.font = BODY_FONT;
+    ctx.fillStyle = 'rgba(148,163,184,0.92)';
+    for (const l of summaryLines) {
+      ctx.fillText(l, x0 + PAD, yCur);
+      yCur += 13;
+    }
+  }
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+}
+
 // ─── Empty-state placeholder (radar scan) ───────────────────────────────
 // Drawn while a workflow run is active but liveAcc has no nodes yet
 // (typically the first 3-6 seconds while stakeholder_expansion is
@@ -1425,16 +1527,57 @@ async function setupKG(el, modal) {
   ];
   const pulses = [];
   let lastPulseSpawn = 0;
-  // L3 ambient activity tracking: simulationActive flips true on
-  // round_progress events; ambient agent-agent pulses spawn while true.
+  // L3 activity: simulationActive turns true at first round_progress;
+  // real round_action events drive the visible pulses (with sentiment
+  // colors). When no real actions arrive for a while we fall back to
+  // ambient random pulses so the screen still feels alive.
   let simulationActive = false;
   let lastAgentPulse = 0;
+  let lastRealAction = 0;
+
+  // Sentiment color per action type (positive interactions green, hostile
+  // red, follow/observation blue, default yellow).
+  const ACTION_COLOR = {
+    CREATE_POST: '#34D399', CREATE_COMMENT: '#34D399', QUOTE_POST: '#34D399',
+    REPOST: '#60A5FA', LIKE_POST: '#60A5FA', LIKE_COMMENT: '#60A5FA',
+    FOLLOW: '#A78BFA',
+    DISLIKE_POST: '#F87171', DISLIKE_COMMENT: '#F87171',
+    MUTE: '#94A3B8',
+  };
+
   window.addEventListener('loka:run-event', (e) => {
     const evt = (e.detail || {}).event;
     if (!evt) return;
     if (evt.type === 'round_progress') simulationActive = true;
     if (evt.type === 'node_completed' && evt.node_id === 'simulation_run') {
       simulationActive = false;
+    }
+    if (evt.type === 'round_action') {
+      const d = evt.data || {};
+      lastRealAction = performance.now() / 1000;
+      const fromN = nodeMap[`agent:${d.agent_id}`]
+                    || nodes.find(n => n.label === d.agent_name);
+      if (!fromN) return;
+      const color = ACTION_COLOR[d.action_type] || '#FBBF24';
+      // Find target by name if available
+      const toN = d.target_name
+        ? nodes.find(n => n.label === d.target_name && n !== fromN)
+        : null;
+      if (toN) {
+        // Edge pulse from fromN → toN
+        pulses.push({
+          fromId: fromN.id, toId: toN.id,
+          t: 0, speed: 0.014 + Math.random() * 0.008,
+          color, size: 2.6, real: true,
+        });
+      } else {
+        // Radial pulse on the source node only
+        pulses.push({
+          radial: true, atId: fromN.id,
+          t: 0, speed: 0.025,
+          color, size: 3.2, real: true,
+        });
+      }
     }
   });
   window.addEventListener('loka:run-completed', () => { simulationActive = false; });
@@ -1468,10 +1611,12 @@ async function setupKG(el, modal) {
       if (nodes[i]._bornAt == null) nodes[i]._bornAt = time;
     }
 
-    // L3 ambient agent-agent pulses while simulation is running.
-    // (We don't have per-action data yet — wire backend round_action
-    // emission later; for now this conveys "agents are interacting".)
-    if (simulationActive && time - lastAgentPulse > 0.20 && pulses.length < 30) {
+    // L3 activity: real round_action events drive most pulses; ambient
+    // random pulses only fire if no real action has arrived in 4s
+    // (e.g. backend hasn't sampled yet, or simulation is between rounds).
+    const noRealActions = (time - lastRealAction) > 4;
+    if (simulationActive && noRealActions
+        && time - lastAgentPulse > 0.30 && pulses.length < 18) {
       lastAgentPulse = time;
       const agents = nodes.filter(n => n.ring === 'outer');
       if (agents.length >= 2) {
@@ -1480,8 +1625,8 @@ async function setupKG(el, modal) {
         if (b === a) b = agents[(agents.indexOf(a) + 1) % agents.length];
         pulses.push({
           fromId: a.id, toId: b.id,
-          t: 0, speed: 0.012 + Math.random() * 0.012,
-          color: a.color, size: 1.8 + Math.random() * 1.2,
+          t: 0, speed: 0.010 + Math.random() * 0.010,
+          color: 'rgba(148,163,184,0.65)', size: 1.6,
           ambient: true,
         });
       }
@@ -1519,7 +1664,7 @@ async function setupKG(el, modal) {
       }
     }
 
-    // Edges
+    // Edges (with birth animation: line extends from source on first reveal)
     for (let i=0;i<edges.length;i++) {
       const edge = edges[i];
       const a=nodeMap[edge.from],b=nodeMap[edge.to];
@@ -1528,10 +1673,24 @@ async function setupKG(el, modal) {
       if (ai>=showN||bi>=showN) continue;
       const bothCore = ai<12 && bi<12;
       const core = ai<12 || bi<12;
-      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y);
+      // Birth animation: 350ms after both endpoints visible, draw the
+      // line growing from a→b instead of pop-in. Use the later of the
+      // two endpoint birth times.
+      const birth = Math.max(a._bornAt || 0, b._bornAt || 0);
+      const edgeAge = birth ? (time - birth) : 999;
+      const edgeT = Math.max(0, Math.min(1, edgeAge / 0.35));
+      const ex = a.x + (b.x - a.x) * edgeT;
+      const ey = a.y + (b.y - a.y) * edgeT;
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(ex,ey);
       ctx.strokeStyle=bothCore?'rgba(96,165,250,0.42)':core?'rgba(96,165,250,0.16)':'rgba(148,163,184,0.055)';
       ctx.lineWidth  =bothCore?1.5:core?0.8:0.4;
       ctx.stroke();
+      // Brief moving spark while the edge is being drawn
+      if (edgeT < 1 && edgeT > 0.05) {
+        ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, Math.PI*2);
+        ctx.fillStyle = (a.color || '#60A5FA') + 'AA';
+        ctx.fill();
+      }
 
       // Relationship label pill — only on core-to-core edges, zoom-aware
       if (bothCore && edge.label && zoom > 0.55) {
@@ -1562,19 +1721,44 @@ async function setupKG(el, modal) {
       }
     }
 
-    // Signal pulses
+    // Signal pulses (edge-traversing OR radial)
     for (let i = pulses.length - 1; i >= 0; i--) {
       const p = pulses[i];
       p.t += p.speed;
       if (p.t >= 1) { pulses.splice(i, 1); continue; }
+
+      if (p.radial) {
+        // Radial pulse: expanding ring centered on a node
+        const at = nodeMap[p.atId];
+        if (!at) { pulses.splice(i, 1); continue; }
+        const radius = p.size + p.t * 24;
+        const alpha = (1 - p.t) * 0.85;
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, radius, 0, Math.PI*2);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = alpha;
+        ctx.stroke();
+        // Filled core that fades
+        if (p.t < 0.5) {
+          ctx.beginPath();
+          ctx.arc(at.x, at.y, p.size * (1.2 - p.t), 0, Math.PI*2);
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = (0.6 - p.t * 1.0);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        continue;
+      }
+
       const from = nodeMap[p.fromId], to = nodeMap[p.toId];
       if (!from || !to) { pulses.splice(i, 1); continue; }
       const px = from.x + (to.x - from.x) * p.t;
       const py = from.y + (to.y - from.y) * p.t;
       const alpha = Math.sin(p.t * Math.PI);
       const g = ctx.createRadialGradient(px,py,0,px,py,p.size*2.5);
-      g.addColorStop(0, p.color + 'FF');
-      g.addColorStop(0.4, p.color + '99');
+      g.addColorStop(0, p.color + (p.real === false || p.ambient ? '88' : 'FF'));
+      g.addColorStop(0.4, p.color + (p.ambient ? '44' : '99'));
       g.addColorStop(1, 'transparent');
       ctx.beginPath();
       ctx.arc(px,py,p.size*2.5,0,Math.PI*2);
@@ -1582,12 +1766,15 @@ async function setupKG(el, modal) {
       ctx.globalAlpha = alpha;
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.beginPath();
-      ctx.arc(px,py,p.size*0.6,0,Math.PI*2);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.globalAlpha = alpha * 0.9;
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      // Bright core only on real (non-ambient) pulses
+      if (!p.ambient) {
+        ctx.beginPath();
+        ctx.arc(px,py,p.size*0.6,0,Math.PI*2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
     }
 
     // Nodes
@@ -1636,29 +1823,8 @@ async function setupKG(el, modal) {
         ctx.textBaseline='alphabetic';
         ctx.fillText(n.label,n.x,n.y+r+13);
       } else if (isHov) {
-        // Satellite hover tooltip
-        ctx.font='500 9px Inter,sans-serif';
-        ctx.textAlign='center';
-        ctx.textBaseline='middle';
-        const tw=ctx.measureText(n.label).width;
-        const pad=4, th=14;
-        const lx=n.x, ly=n.y-r-10;
-        ctx.fillStyle='rgba(10,18,35,0.90)';
-        ctx.beginPath();
-        const rr=3, px2=lx-tw/2-pad, py2=ly-th/2;
-        ctx.moveTo(px2+rr,py2); ctx.lineTo(px2+tw+pad*2-rr,py2);
-        ctx.arcTo(px2+tw+pad*2,py2,px2+tw+pad*2,py2+rr,rr);
-        ctx.lineTo(px2+tw+pad*2,py2+th-rr);
-        ctx.arcTo(px2+tw+pad*2,py2+th,px2+tw+pad*2-rr,py2+th,rr);
-        ctx.lineTo(px2+rr,py2+th);
-        ctx.arcTo(px2,py2+th,px2,py2+th-rr,rr);
-        ctx.lineTo(px2,py2+rr);
-        ctx.arcTo(px2,py2,px2+rr,py2,rr);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle=n.color;
-        ctx.fillText(n.label,lx,ly);
-        ctx.textBaseline='alphabetic';
+        // Satellite hover tooltip — name + type + summary (wrapped)
+        _drawHoverCard(ctx, n, r);
       }
     }
     ctx.restore();

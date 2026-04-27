@@ -589,6 +589,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.save("04a_start.json", start["data"])
 
     last_round_emitted = -1
+    last_action_offset = 0
     while True:
         status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
         sd = status["data"]
@@ -604,6 +605,34 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                 "round": cur, "total": tot, "pct": pct,
             })
             last_round_emitted = cur
+
+        # Sample the latest actions and emit per-action events so the
+        # frontend can pulse real agent activity (instead of ambient
+        # random pulses). Cap at 8 per poll to keep the timeline light.
+        try:
+            acts = ctx.get(
+                f"/api/simulation/{ctx.simulation_id}/actions",
+                params={"limit": 8, "offset": last_action_offset},
+            )
+            arr = ((acts.get("data") or {}).get("actions") or [])
+            if arr:
+                last_action_offset += len(arr)
+                for a in arr:
+                    args = a.get("action_args") or {}
+                    target_name = (args.get("post_author_name")
+                                   or args.get("original_author_name")
+                                   or args.get("target_user_name")
+                                   or args.get("comment_author_name") or "")
+                    ctx.emit_event("round_action", {
+                        "agent_id": a.get("agent_id"),
+                        "agent_name": a.get("agent_name"),
+                        "action_type": a.get("action_type"),
+                        "target_name": target_name,
+                        "round": a.get("round_num", cur),
+                    })
+        except Exception as e:
+            logger.warning(f"{node.id} action sample skipped: {e}")
+
         if runner in ("completed", "stopped", "finished"):
             ctx.save("04b_run_status_final.json", sd)
             break

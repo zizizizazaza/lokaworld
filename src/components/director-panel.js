@@ -95,6 +95,30 @@ export function ensureDirectorPanel() {
         align-items: center;
         justify-content: space-between;
         cursor: pointer;
+        position: relative;
+      }
+      #loka-director-panel .ldp-section .ldp-progress {
+        position: absolute; left: 0; bottom: 0; height: 2px;
+        background: linear-gradient(90deg, transparent, #60A5FA, #93c5fd);
+        width: 0%;
+        transition: width 400ms ease;
+        opacity: 0;
+      }
+      #loka-director-panel .ldp-section.ldp-current .ldp-progress { opacity: 1; }
+      #loka-director-panel .ldp-section.ldp-current .ldp-progress.ldp-indet {
+        width: 30% !important;
+        background: linear-gradient(90deg, transparent, #60A5FA, transparent);
+        animation: ldpIndet 1.4s ease-in-out infinite;
+      }
+      @keyframes ldpIndet {
+        0%   { left: -30%; }
+        100% { left: 100%; }
+      }
+      #loka-director-panel .ldp-section.ldp-done .ldp-progress {
+        opacity: 0.45;
+        background: #34D399;
+        width: 100% !important;
+        animation: none !important;
       }
       #loka-director-panel .ldp-section header .ldp-meta {
         font-family: var(--font-mono, monospace);
@@ -156,19 +180,31 @@ function _wirePanel(panel) {
       <header>
         <span class="ldp-title">${label}</span>
         <span class="ldp-meta">…</span>
+        <div class="ldp-progress ldp-indet"></div>
       </header>
       <ul></ul>
     `;
     const headerEl = wrap.querySelector('header');
     const ulEl = wrap.querySelector('ul');
+    const barEl = wrap.querySelector('.ldp-progress');
     headerEl.addEventListener('click', () => {
       ulEl.style.display = (ulEl.style.display === 'none') ? '' : 'none';
     });
     stream.appendChild(wrap);
     stream.scrollTop = stream.scrollHeight;
-    const sec = { el: wrap, headerEl, ulEl, items: [], counts: {} };
+    const sec = { el: wrap, headerEl, ulEl, barEl, items: [], counts: {} };
     _state.sections.set(nodeId, sec);
     return sec;
+  }
+
+  function setProgress(sec, pct) {
+    if (!sec || !sec.barEl) return;
+    if (pct == null) {
+      sec.barEl.classList.add('ldp-indet');
+      return;
+    }
+    sec.barEl.classList.remove('ldp-indet');
+    sec.barEl.style.width = `${Math.max(0, Math.min(100, pct))}%`;
   }
 
   function appendItem(sec, text) {
@@ -225,10 +261,13 @@ function _wirePanel(panel) {
       case 'node_started': {
         const sec = ensureSection(nid, nodeLabel(nid, data.name));
         setMeta(sec, '⏳');
+        setProgress(sec, null);  // indeterminate while running
         foot.textContent = `▶ ${nodeLabel(nid, data.name)}`;
         break;
       }
       case 'node_completed': {
+        const sec = _state.sections.get(nid);
+        if (sec) setProgress(sec, 100);
         markDone(nid);
         break;
       }
@@ -297,10 +336,31 @@ function _wirePanel(panel) {
     }
   });
 
+  // Pipe the executor's per-node progress (0..100) into the section's
+  // determinate progress bar. The status update fires every ~2s from
+  // pollRun, plus the round_progress timeline events for finer ticks
+  // during simulation_run.
+  window.addEventListener('loka:run-progress', (e) => {
+    const status = (e.detail || {}).status;
+    if (!status || !status.current_node_id) return;
+    const sec = _state.sections.get(status.current_node_id);
+    if (sec) {
+      const pct = status.current_node_pct;
+      if (typeof pct === 'number' && pct > 0) setProgress(sec, pct);
+    }
+  });
+
   window.addEventListener('loka:run-completed', () => {
     stopClock();
     foot.style.color = '#86efac';
     foot.textContent = '✓ Run complete — opening report';
+    // Mark any still-current section as done
+    for (const [nid, sec] of _state.sections) {
+      if (sec.el.classList.contains('ldp-current')) {
+        setProgress(sec, 100);
+        markDone(nid);
+      }
+    }
     setTimeout(() => { panel.style.display = 'none'; }, 6000);
   });
 
