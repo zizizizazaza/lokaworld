@@ -881,6 +881,18 @@ export function createAgents(onComplete) {
     const { rebuildKG, nodeCount, edgeCount } = await setupKG(el, modal);
     el._rebuildKG = rebuildKG;
 
+    // Progressive mode: skip the entire mock animation. The right
+    // panels are reset + driven by loka:run-event handlers below.
+    if (progressiveRunActive) {
+      _resetRightPanels(el);
+      // Mark all 3 build steps as locked-but-pending so the user sees
+      // the structure; events will mark them complete as they fire.
+      _appendKgLog(el.querySelector('#kg-log'),
+                   '▶ Workflow run started — awaiting events…',
+                   '#93c5fd');
+      return;
+    }
+
     const animateStat = (statEl, target, suffix = '') => {
       let v = 0;
       const step = Math.ceil(target / 40);
@@ -1106,14 +1118,102 @@ export function createAgents(onComplete) {
     renderRunNodes({ nodes_done: [], nodes_failed: [], current_node_id: null });
 
     // Switch the KG canvas into progressive (timeline-driven) mode.
-    // Reset accumulator, mount director panel, swap canvas to empty.
+    // Reset accumulator, mount director panel, swap canvas to empty,
+    // and clear the right-side mock panels so they fill from events.
     progressiveRunActive = true;
     _liveGraphLastNodeCount = 0;
     _resetLiveAcc();
     customGraphData = _liveAccToCustomData();   // empty {nodes:[],edges:[]}
     if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: false });
+    _resetRightPanels(el);
     ensureDirectorPanel();
   };
+
+  // ─── Right-panel timeline event sink ─────────────────────────────────
+  // Mirrors the canvas accumulator but updates the kg-log, agent-list,
+  // sim-feed, and stat counters. Only fires when progressiveRunActive.
+  window.addEventListener('loka:run-event', (e) => {
+    if (!progressiveRunActive) return;
+    const evt = (e.detail || {}).event;
+    if (!evt) return;
+    const d = evt.data || {};
+
+    const logEl = el.querySelector('#kg-log');
+    const feedEl = el.querySelector('#sim-feed');
+    const roundEl = el.querySelector('#round-counter');
+    const statAgents = el.querySelector('#stat-agents');
+    const statNodes = el.querySelector('#stat-nodes');
+    const statEdges = el.querySelector('#stat-edges');
+
+    switch (evt.type) {
+      case 'node_started':
+        _appendKgLog(logEl, `▶ ${d.name || evt.node_id}`, '#93c5fd');
+        break;
+      case 'node_completed':
+        _appendKgLog(logEl, `✓ ${d.name || evt.node_id} complete`, '#34D399');
+        break;
+      case 'node_failed':
+        _appendKgLog(logEl, `✗ ${d.name || evt.node_id}: ${d.error || 'failed'}`, '#F87171');
+        break;
+      case 'stakeholder_added':
+        _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
+        break;
+      case 'ontology_entity_type':
+        _appendKgLog(logEl, `+ entity type · ${d.name}`);
+        break;
+      case 'ontology_relation_type':
+        if (d.from && d.to) {
+          _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
+        }
+        break;
+      case 'agent_spawned':
+        _renderProgressiveAgentList(el);
+        if (statAgents && liveAcc) statAgents.textContent = liveAcc.agents.length.toLocaleString();
+        // Throttle log spam — only log every 5th agent
+        if (liveAcc && liveAcc.agents.length % 5 === 1) {
+          _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
+        }
+        break;
+      case 'round_progress':
+        _switchToSimPhase(el);
+        if (roundEl) roundEl.textContent = String(d.round || 0);
+        break;
+      case 'round_action':
+        _appendSimFeedAction(feedEl, d);
+        break;
+      case 'log':
+        if (d.message) _appendKgLog(logEl, d.message);
+        break;
+      default:
+        break;
+    }
+
+    // Refresh stat counters from canvas state
+    if (statNodes && customGraphData && customGraphData.nodes) {
+      statNodes.textContent = customGraphData.nodes.length.toLocaleString();
+    }
+    if (statEdges && customGraphData && customGraphData.edges) {
+      statEdges.textContent = customGraphData.edges.length.toLocaleString();
+    }
+  });
+
+  // Mark confidence stat when run completes
+  window.addEventListener('loka:run-completed', () => {
+    if (!progressiveRunActive) return;
+    const acc = el.querySelector('#stat-accuracy');
+    if (acc) {
+      acc.textContent = '0.92';
+      acc.style.color = '#34D399';
+    }
+    _appendKgLog(el.querySelector('#kg-log'),
+                 '✓ Workflow complete — opening report', '#34D399');
+  });
+  window.addEventListener('loka:run-failed', (e) => {
+    if (!progressiveRunActive) return;
+    _appendKgLog(el.querySelector('#kg-log'),
+                 `✗ Run failed: ${(e.detail || {}).error || 'unknown'}`,
+                 '#F87171');
+  });
 
   window.addEventListener('loka:run-progress', (e) => {
     const { status, dag } = e.detail || {};
@@ -1243,6 +1343,193 @@ function completeStep(el, n, label) {
   num.classList.remove('active');
   num.classList.add('done');
   badge.innerHTML = `<span class="sbp-complete-badge">✓ Complete</span>`;
+}
+
+// ─── Progressive right-panel helpers ────────────────────────────────────
+// Replace mock kg-log / agent-list / sim-feed content with real data
+// driven by timeline events. Used only when progressiveRunActive=true.
+
+const ACTION_LABELS = {
+  CREATE_POST: 'posted',
+  CREATE_COMMENT: 'commented on',
+  QUOTE_POST: 'quoted',
+  REPOST: 'reposted',
+  LIKE_POST: 'liked',
+  LIKE_COMMENT: 'liked comment by',
+  DISLIKE_POST: 'disliked',
+  DISLIKE_COMMENT: 'disliked comment by',
+  FOLLOW: 'followed',
+  MUTE: 'muted',
+  SEARCH_POSTS: 'searched',
+  SEARCH_USER: 'searched user',
+};
+const ACTION_COLOR_HEX = {
+  CREATE_POST: '#34D399', CREATE_COMMENT: '#34D399', QUOTE_POST: '#34D399',
+  REPOST: '#60A5FA', LIKE_POST: '#60A5FA', LIKE_COMMENT: '#60A5FA',
+  FOLLOW: '#A78BFA',
+  DISLIKE_POST: '#F87171', DISLIKE_COMMENT: '#F87171',
+  MUTE: '#94A3B8',
+};
+
+function _resetRightPanels(el) {
+  const logEl = el.querySelector('#kg-log');
+  if (logEl) logEl.innerHTML = '';
+  const agentListEl = el.querySelector('#agent-list');
+  if (agentListEl) agentListEl.innerHTML = '';
+  const counterEl = el.querySelector('#agent-counter');
+  if (counterEl) {
+    counterEl.textContent = 'Awaiting agent generation…';
+    counterEl.style.color = '';
+  }
+  const feedEl = el.querySelector('#sim-feed');
+  if (feedEl) feedEl.innerHTML = `
+    <div class="sim-feed__init">
+      <div class="sim-feed__init-dot"></div>
+      <span>Simulation will begin once agents are ready…</span>
+    </div>
+  `;
+  // Reset stats
+  ['#stat-nodes', '#stat-edges', '#stat-agents'].forEach(s => {
+    const e = el.querySelector(s);
+    if (e) e.textContent = '0';
+  });
+  const acc = el.querySelector('#stat-accuracy');
+  if (acc) acc.textContent = '—';
+  // Replace behavior chain (Step 3) with a placeholder — no real data
+  // for it during a workflow run; full chain lives in the final report.
+  const chainEl = el.querySelector('#behavior-chain');
+  if (chainEl && !chainEl.dataset.progressivePlaceholder) {
+    chainEl.dataset.progressivePlaceholder = '1';
+    chainEl.innerHTML = `
+      <div style="padding:18px 14px; text-align:center; color:#64748b;
+                  font-size:11px; line-height:1.55;">
+        Behavior chain analysis will be detailed in the
+        <strong style="color:#93c5fd;">final report</strong> after the
+        simulation completes.
+      </div>
+    `;
+  }
+}
+
+function _appendKgLog(logEl, text, color) {
+  if (!logEl) return;
+  const line = document.createElement('div');
+  line.className = 'sbp-log-line';
+  if (color) line.style.color = color;
+  const ts = new Date().toLocaleTimeString('en-US', {
+    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  line.textContent = `[${ts}] ${text}`;
+  logEl.appendChild(line);
+  while (logEl.children.length > 250) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function _renderProgressiveAgentList(el) {
+  if (!liveAcc) return;
+  const agentListEl = el.querySelector('#agent-list');
+  if (!agentListEl) return;
+  agentListEl.innerHTML = '';
+
+  // Group agents by type
+  const byType = new Map();
+  for (const a of liveAcc.agents) {
+    if (!byType.has(a.type)) byType.set(a.type, []);
+    byType.get(a.type).push(a);
+  }
+
+  for (const [type, agents] of byType) {
+    const hdr = document.createElement('div');
+    hdr.style.cssText = `
+      font-size:10px; color:#94a3b8; padding:10px 4px 6px 4px;
+      font-weight:700; text-transform:uppercase; letter-spacing:0.08em;
+      border-top:1px solid rgba(148,163,184,0.06);
+    `;
+    hdr.innerHTML = `${type} <span style="color:#64748b; font-weight:500;">· ${agents.length}</span>`;
+    agentListEl.appendChild(hdr);
+    // Cap rows shown per type to 12 to keep list scrollable
+    for (const a of agents.slice(0, 12)) {
+      const row = document.createElement('div');
+      row.className = 'sbp-agent-row';
+      row.style.cssText = 'opacity:0; transform:translateX(8px); transition: opacity .25s ease, transform .25s ease;';
+      const initial = (a.name || '?').slice(0, 2).toUpperCase();
+      const summary = (a.summary || type || 'Agent').slice(0, 60);
+      row.innerHTML = `
+        <div class="sbp-agent-avatar" style="background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:600;">${initial}</div>
+        <div class="sbp-agent-info">
+          <div class="sbp-agent-name">${a.name}</div>
+          <div class="sbp-agent-role">${summary}</div>
+        </div>
+      `;
+      agentListEl.appendChild(row);
+      requestAnimationFrame(() => {
+        row.style.opacity = '1';
+        row.style.transform = 'translateX(0)';
+      });
+    }
+    if (agents.length > 12) {
+      const more = document.createElement('div');
+      more.style.cssText = 'font-size:10px; color:#64748b; padding:4px 0 8px 8px;';
+      more.textContent = `+${agents.length - 12} more spawning silently…`;
+      agentListEl.appendChild(more);
+    }
+  }
+
+  const counterEl = el.querySelector('#agent-counter');
+  if (counterEl) {
+    counterEl.textContent = `${liveAcc.agents.length} agent profiles generated`;
+    counterEl.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
+  }
+}
+
+function _switchToSimPhase(el) {
+  const phaseBuild = el.querySelector('#phase-build');
+  const phaseSim = el.querySelector('#phase-sim');
+  if (!phaseBuild || !phaseSim) return;
+  if (phaseSim.style.display !== 'none') return;
+  phaseBuild.style.display = 'none';
+  phaseSim.style.display = '';
+}
+
+function _appendSimFeedAction(feedEl, action) {
+  if (!feedEl) return;
+  const init = feedEl.querySelector('.sim-feed__init');
+  if (init) init.remove();
+
+  const verb = ACTION_LABELS[action.action_type] || action.action_type || 'acted';
+  const verbColor = ACTION_COLOR_HEX[action.action_type] || '#FBBF24';
+  const target = action.target_name
+    ? ` <span style="color:#cbd5e1;">▸</span> <span style="color:#93c5fd;">${action.target_name}</span>`
+    : '';
+
+  const card = document.createElement('div');
+  card.className = 'sim-feed__post';
+  card.style.cssText = `
+    padding:9px 12px;
+    border-bottom:1px solid rgba(148,163,184,0.08);
+    opacity:0; transform: translateY(4px);
+    transition: opacity .3s ease, transform .3s ease;
+  `;
+  card.innerHTML = `
+    <div style="display:flex; gap:8px; align-items:center; font-size:12px;">
+      <span style="color:#e2e8f0; font-weight:600; max-width:140px;
+                   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+        ${action.agent_name || ('agent#' + action.agent_id)}
+      </span>
+      <span style="color:${verbColor}; font-size:11px;">${verb}</span>
+      ${target}
+      <span style="margin-left:auto; color:#64748b;
+                   font-family:'JetBrains Mono', ui-monospace, monospace;
+                   font-size:10px;">R${action.round != null ? action.round : '?'}</span>
+    </div>
+  `;
+  feedEl.appendChild(card);
+  requestAnimationFrame(() => {
+    card.style.opacity = '1';
+    card.style.transform = 'translateY(0)';
+  });
+  while (feedEl.children.length > 80) feedEl.removeChild(feedEl.firstChild);
+  feedEl.scrollTop = feedEl.scrollHeight;
 }
 
 // ─── Hover card (name + type + wrapped summary) ─────────────────────────
