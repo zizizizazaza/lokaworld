@@ -2474,6 +2474,7 @@ async function setupKG(el, modal) {
     // by a halo of attached crowd. Batched into ONE path call so 600+
     // lines cost ~the same as one.
     if (showN > 0) {
+      // Pass A: dim default tethers (skipped if connected to hovered)
       ctx.beginPath();
       ctx.strokeStyle = 'rgba(96,165,250,0.07)';
       ctx.lineWidth = 0.4;
@@ -2485,11 +2486,37 @@ async function setupKG(el, modal) {
         const tid = n.type ? `type:${n.type}` : null;
         const t = tid && nodeMap[tid];
         if (!t) continue;
+        // Skip if either endpoint is the hovered node — those get
+        // re-drawn brighter in pass B
+        if (hoveredNode && (n === hoveredNode || t === hoveredNode)) continue;
         ctx.moveTo(n.x, n.y);
         ctx.lineTo(t.x, t.y);
         drewAnyTether = true;
       }
       if (drewAnyTether) ctx.stroke();
+
+      // Pass B: highlight tethers attached to the hovered node. Brighter
+      // color + wider line so the user can see the entire crowd belonging
+      // to a hovered type at a glance. Skips sampling (show ALL tethers
+      // for the hovered type, not just 1/3).
+      if (hoveredNode) {
+        ctx.beginPath();
+        ctx.strokeStyle = (hoveredNode.color || '#60A5FA') + 'AA';
+        ctx.lineWidth = 0.9;
+        let drewAnyHighlight = false;
+        for (let i = 0; i < showN; i++) {
+          const n = nodes[i];
+          if (!n.anonymous) continue;
+          const tid = n.type ? `type:${n.type}` : null;
+          const t = tid && nodeMap[tid];
+          if (!t) continue;
+          if (n !== hoveredNode && t !== hoveredNode) continue;
+          ctx.moveTo(n.x, n.y);
+          ctx.lineTo(t.x, t.y);
+          drewAnyHighlight = true;
+        }
+        if (drewAnyHighlight) ctx.stroke();
+      }
     }
 
     // Edges (with birth animation: line extends from source on first reveal)
@@ -2514,21 +2541,36 @@ async function setupKG(el, modal) {
       // crowd halo. Detect by inspecting the rendered node id prefix.
       const isInstanceOf = (a.id && a.id.startsWith('agent:'))
                         && (b.id && b.id.startsWith('type:'));
+      // Hover highlight: if either endpoint is the hovered node, draw
+      // this edge in a brighter, wider stroke so the user sees the
+      // node's full neighbourhood at a glance.
+      const isHoveredEdge = hoveredNode && (a === hoveredNode || b === hoveredNode);
       ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(ex,ey);
-      if (bothCore) {
+      if (isHoveredEdge) {
+        ctx.strokeStyle = (hoveredNode.color || '#FBBF24') + 'EE';
+        ctx.lineWidth = bothCore ? 2.4 : 1.6;
+        // Subtle glow for the highlighted edge
+        ctx.shadowColor = hoveredNode.color || '#FBBF24';
+        ctx.shadowBlur = 6;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      } else if (bothCore) {
         ctx.strokeStyle = 'rgba(96,165,250,0.42)';
         ctx.lineWidth = 1.5;
+        ctx.stroke();
       } else if (isInstanceOf) {
         ctx.strokeStyle = (a.color || '#60A5FA') + '66';  // ~40% alpha hex
         ctx.lineWidth = 0.85;
+        ctx.stroke();
       } else if (core) {
         ctx.strokeStyle = 'rgba(96,165,250,0.16)';
         ctx.lineWidth = 0.8;
+        ctx.stroke();
       } else {
         ctx.strokeStyle = 'rgba(148,163,184,0.055)';
         ctx.lineWidth = 0.4;
+        ctx.stroke();
       }
-      ctx.stroke();
       // Brief moving spark while the edge is being drawn
       if (edgeT < 1 && edgeT > 0.05) {
         ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, Math.PI*2);
