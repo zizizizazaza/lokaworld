@@ -1516,11 +1516,31 @@ class ReportAgent:
         if progress_callback:
             progress_callback("planning", 0, t('progress.analyzingRequirements'))
         
-        # 首先获取模拟上下文
-        context = self.zep_tools.get_simulation_context(
-            graph_id=self.graph_id,
-            simulation_requirement=self.simulation_requirement
-        )
+        # 首先获取模拟上下文 — Lite path (graph_id 为空) 跳过 Zep 调用，
+        # 用空 stub context 让 LLM 仅凭 simulation_requirement 规划大纲。
+        if self.graph_id:
+            try:
+                context = self.zep_tools.get_simulation_context(
+                    graph_id=self.graph_id,
+                    simulation_requirement=self.simulation_requirement
+                )
+            except Exception as zep_err:
+                logger.warning(
+                    f"get_simulation_context failed ({zep_err}); "
+                    f"falling back to empty context"
+                )
+                context = {}
+        else:
+            logger.info(
+                "Lite path: skipping get_simulation_context (no graph_id)"
+            )
+            context = {}
+        # Guarantee shape so the .format() below never KeyErrors
+        context.setdefault('graph_statistics', {
+            'total_nodes': 0, 'total_edges': 0, 'entity_types': {},
+        })
+        context.setdefault('total_entities', 0)
+        context.setdefault('related_facts', [])
         
         if progress_callback:
             progress_callback("planning", 30, t('progress.generatingOutline'))
