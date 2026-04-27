@@ -487,15 +487,26 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} profile fetch skipped: {e}")
 
-    # Emit agent_spawned events in batches so the L2 layer animates
-    # agents bursting from their parent role nodes. Cap at 60 visible
-    # agents (the rest are still simulated, just not drawn).
+    # Emit agent_spawned events. We cap at SHOW_CAP visible agents on
+    # the canvas (the rest are still simulated by OASIS, just not drawn
+    # individually). The 'agents_total' event broadcasts the real count
+    # so the frontend can show 'X of Y agents' instead of just 'X'.
+    SHOW_CAP = 120
     if profiles_data:
         raw_profiles = (profiles_data.get("profiles")
                         or profiles_data.get("agents")
                         or profiles_data.get("data") or [])
         if isinstance(raw_profiles, list):
-            for i, p in enumerate(raw_profiles[:60]):
+            actual_total = len(raw_profiles)
+            target_total = max(actual_total, ctx.agent_count or 0)
+            # Tell the frontend the real headcount up-front so the meta
+            # pill / cursor / stats bar can show 'spawning 60 / 2000…'
+            ctx.emit_event("agents_total", {
+                "actual": actual_total,
+                "target": target_total,
+                "shown": min(SHOW_CAP, actual_total),
+            })
+            for i, p in enumerate(raw_profiles[:SHOW_CAP]):
                 if not isinstance(p, dict):
                     continue
                 pid = str(p.get("id") or p.get("uuid") or f"agent_{i}")
@@ -507,6 +518,8 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                              or p.get("category") or "Agent"),
                     "summary": (p.get("summary") or p.get("bio") or "")[:120],
                     "batch": i // 8,
+                    "index": i,
+                    "of_total": actual_total,
                 })
                 # Tiny pause every 8 agents so frontend poll catches the
                 # batch as a wave instead of one giant write.
@@ -521,7 +534,7 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
         synth = _synthesize_graph_from_profiles(profiles_data,
-                                                 max_nodes=60)
+                                                 max_nodes=120)
         if synth and synth.get("nodes"):
             ctx.save("02b_graph_data.json", synth)
 

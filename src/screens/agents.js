@@ -1201,11 +1201,33 @@ export function createAgents(onComplete) {
           _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
         }
         break;
-      case 'agent_spawned':
+      case 'agents_total':
+        // Backend tells us the real headcount up-front so we don't
+        // pretend 60 = total. Stash on liveAcc so subsequent renders
+        // can show 'X of Y agents'.
+        if (liveAcc) {
+          liveAcc.agentsActualTotal = d.actual || 0;
+          liveAcc.agentsTargetTotal = d.target || d.actual || 0;
+          liveAcc.agentsShownCap = d.shown || 0;
+        }
+        if (statAgents) statAgents.textContent = (d.target || d.actual || 0).toLocaleString();
+        if (dagRow) {
+          _setProgNodeMeta(dagRow, `0 / ${d.target || d.actual || '?'}`);
+          _updateProgCursorLabel(dagRow,
+            `spawning ${d.shown} of ${d.target || d.actual} agents…`);
+        }
+        _appendKgLog(logEl,
+          `target ${d.target || d.actual} agents · visualizing ${d.shown}`,
+          '#93c5fd');
+        break;
+      case 'agent_spawned': {
         _renderProgressiveAgentList(el);
-        if (statAgents && liveAcc) statAgents.textContent = liveAcc.agents.length.toLocaleString();
+        const total = (liveAcc && liveAcc.agentsTargetTotal) || (d.of_total || liveAcc.agents.length);
+        if (statAgents) statAgents.textContent = total.toLocaleString();
         if (dagRow && liveAcc) {
-          _setProgNodeMeta(dagRow, `${liveAcc.agents.length} agents`);
+          // 'shown / target' so user sees both numbers
+          _setProgNodeMeta(dagRow,
+            `${liveAcc.agents.length} / ${total} agents`);
           // Append every 4th agent to keep list scannable
           if (liveAcc.agents.length % 4 === 1) {
             _appendProgNodeEvent(dagRow, '+ agent', d.name, d.type);
@@ -1216,6 +1238,7 @@ export function createAgents(onComplete) {
           _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
         }
         break;
+      }
       case 'round_progress':
         _switchToSimPhase(el);
         if (roundEl) roundEl.textContent = String(d.round || 0);
@@ -1803,8 +1826,8 @@ function _renderProgressiveAgentList(el) {
     `;
     hdr.innerHTML = `${type} <span style="color:#64748b; font-weight:500;">· ${agents.length}</span>`;
     agentListEl.appendChild(hdr);
-    // Cap rows shown per type to 12 to keep list scrollable
-    for (const a of agents.slice(0, 12)) {
+    // Cap rows shown per type to 30 to keep list scrollable
+    for (const a of agents.slice(0, 30)) {
       const row = document.createElement('div');
       row.className = 'sbp-agent-row';
       row.style.cssText = 'opacity:0; transform:translateX(8px); transition: opacity .25s ease, transform .25s ease;';
@@ -1823,18 +1846,26 @@ function _renderProgressiveAgentList(el) {
         row.style.transform = 'translateX(0)';
       });
     }
-    if (agents.length > 12) {
+    if (agents.length > 30) {
       const more = document.createElement('div');
       more.style.cssText = 'font-size:10px; color:#64748b; padding:4px 0 8px 8px;';
-      more.textContent = `+${agents.length - 12} more spawning silently…`;
+      more.textContent = `+${agents.length - 30} more in this group`;
       agentListEl.appendChild(more);
     }
   }
 
   const counterEl = el.querySelector('#agent-counter');
   if (counterEl) {
-    counterEl.textContent = `${liveAcc.agents.length} agent profiles generated`;
-    counterEl.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
+    const target = liveAcc.agentsTargetTotal || liveAcc.agents.length;
+    if (target > liveAcc.agents.length) {
+      counterEl.innerHTML = `
+        <span style="color:#34D399;">${liveAcc.agents.length}</span>
+        <span style="color:#94a3b8;">visualized · ${target.toLocaleString()} simulated</span>
+      `;
+    } else {
+      counterEl.textContent = `${liveAcc.agents.length} agent profiles generated`;
+      counterEl.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
+    }
   }
 }
 
