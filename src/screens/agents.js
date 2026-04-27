@@ -2444,6 +2444,32 @@ async function setupKG(el, modal) {
       }
     }
 
+    // Anonymous → type tether lines. The 1880 anonymous filler agents
+    // would otherwise float as disconnected dots. We draw a sampled
+    // subset (every 3rd) of very faint hairline tethers from each
+    // anonymous to its type node so each cluster reads as a flower /
+    // anemone shape — the named agents become bright nuclei surrounded
+    // by a halo of attached crowd. Batched into ONE path call so 600+
+    // lines cost ~the same as one.
+    if (showN > 0) {
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(96,165,250,0.07)';
+      ctx.lineWidth = 0.4;
+      let drewAnyTether = false;
+      for (let i = 0; i < showN; i++) {
+        const n = nodes[i];
+        if (!n.anonymous) continue;
+        if ((i % 3) !== 0) continue;  // sample 1/3 to keep visual density
+        const tid = n.type ? `type:${n.type}` : null;
+        const t = tid && nodeMap[tid];
+        if (!t) continue;
+        ctx.moveTo(n.x, n.y);
+        ctx.lineTo(t.x, t.y);
+        drewAnyTether = true;
+      }
+      if (drewAnyTether) ctx.stroke();
+    }
+
     // Edges (with birth animation: line extends from source on first reveal)
     for (let i=0;i<edges.length;i++) {
       const edge = edges[i];
@@ -2461,9 +2487,25 @@ async function setupKG(el, modal) {
       const edgeT = Math.max(0, Math.min(1, edgeAge / 0.35));
       const ex = a.x + (b.x - a.x) * edgeT;
       const ey = a.y + (b.y - a.y) * edgeT;
+      // Named-agent INSTANCE_OF tethers (agent → type) read brighter
+      // than the anon hairlines so the named "nucleus" pops vs the
+      // crowd halo. Detect by inspecting the rendered node id prefix.
+      const isInstanceOf = (a.id && a.id.startsWith('agent:'))
+                        && (b.id && b.id.startsWith('type:'));
       ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(ex,ey);
-      ctx.strokeStyle=bothCore?'rgba(96,165,250,0.42)':core?'rgba(96,165,250,0.16)':'rgba(148,163,184,0.055)';
-      ctx.lineWidth  =bothCore?1.5:core?0.8:0.4;
+      if (bothCore) {
+        ctx.strokeStyle = 'rgba(96,165,250,0.42)';
+        ctx.lineWidth = 1.5;
+      } else if (isInstanceOf) {
+        ctx.strokeStyle = (a.color || '#60A5FA') + '66';  // ~40% alpha hex
+        ctx.lineWidth = 0.85;
+      } else if (core) {
+        ctx.strokeStyle = 'rgba(96,165,250,0.16)';
+        ctx.lineWidth = 0.8;
+      } else {
+        ctx.strokeStyle = 'rgba(148,163,184,0.055)';
+        ctx.lineWidth = 0.4;
+      }
       ctx.stroke();
       // Brief moving spark while the edge is being drawn
       if (edgeT < 1 && edgeT > 0.05) {
