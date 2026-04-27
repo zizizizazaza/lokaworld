@@ -48,7 +48,41 @@ let liveAcc = null;          // accumulator (null = mock allowed)
 let progressiveRunActive = false;
 
 function _resetLiveAcc() {
-  liveAcc = { roles: [], types: new Map(), agents: [], edges: [] };
+  liveAcc = {
+    roles: [], types: new Map(), agents: [], edges: [],
+    agentsActualTotal: 0,
+    agentsTargetTotal: 0,
+    agentsShownCap: 0,
+  };
+}
+
+// Synthesize anonymous filler agents up to target so the canvas
+// renders the FULL crowd (e.g. 2000 dots) instead of just the 120
+// named ones. Anonymous agents have empty names, no summary, and
+// the _anonymous flag — buildKgFromCustomGraph draws them small +
+// labelless, draw loop skips glow + hover card.
+function _accSynthesizeAnonymousAgents(targetTotal) {
+  if (!liveAcc) return;
+  const typeKeys = Array.from(liveAcc.types.keys());
+  const fallbackTypes = typeKeys.length > 0 ? typeKeys : ['Person'];
+
+  // Drop existing anonymous; keep all named ones
+  liveAcc.agents = liveAcc.agents.filter(a => !a._anonymous);
+  const namedCount = liveAcc.agents.length;
+  const need = Math.max(0, targetTotal - namedCount);
+  if (need === 0) return;
+
+  // Distribute roughly evenly across known types
+  for (let i = 0; i < need; i++) {
+    const t = fallbackTypes[i % fallbackTypes.length];
+    liveAcc.agents.push({
+      id: `_anon_${i}`,
+      name: '',
+      type: t,
+      summary: '',
+      _anonymous: true,
+    });
+  }
 }
 
 function _liveAccToCustomData() {
@@ -91,20 +125,41 @@ function _liveAccToCustomData() {
       _clusterAngle: typeAngle[k],
     });
   });
-  // L2 — agents on outer ring, clustered around their type's angle
+  // L2 — agents on outer ring, clustered around their type's angle.
+  // Named agents go on the inner outer-ring at fixed angle slots;
+  // anonymous fillers go further out with random jitter so they read
+  // as a 'crowd' around each type cluster (mirrors the mock's vibe).
   liveAcc.agents.forEach((a, i) => {
     const baseAngle = typeAngle[a.type];
-    // Spread agents inside ±0.35 rad sector around the type angle
-    const jitter = ((i % 13) / 13 - 0.5) * 0.7;
-    nodes.push({
-      uuid: `agent:${a.id}`,
-      name: a.name,
-      labels: [a.type || 'Agent', 'Agent'],
-      summary: a.summary || '',
-      _color: typeColor[a.type] || '#94A3B8',
-      _ring: 'outer',
-      _clusterAngle: (baseAngle != null) ? baseAngle + jitter : null,
-    });
+    if (a._anonymous) {
+      // Anonymous: scatter in a ring further out, no edges to type
+      // (we skip edges to keep the graph readable when N=2000)
+      const jitter = ((i * 1597) % 1000) / 1000 * 0.95 - 0.475;
+      const radiusOffset = ((i * 419) % 1000) / 1000 * 0.18;
+      nodes.push({
+        uuid: `agent:_a${i}`,
+        name: '',
+        labels: [a.type || 'Agent', 'Agent'],
+        summary: '',
+        _color: typeColor[a.type] || '#94A3B8',
+        _ring: 'crowd',
+        _clusterAngle: (baseAngle != null) ? baseAngle + jitter : (i / liveAcc.agents.length) * Math.PI * 2,
+        _radiusOffset: radiusOffset,
+        _anonymous: true,
+      });
+    } else {
+      // Named: tighter cluster + edge to type
+      const jitter = ((i % 13) / 13 - 0.5) * 0.7;
+      nodes.push({
+        uuid: `agent:${a.id}`,
+        name: a.name,
+        labels: [a.type || 'Agent', 'Agent'],
+        summary: a.summary || '',
+        _color: typeColor[a.type] || '#94A3B8',
+        _ring: 'outer',
+        _clusterAngle: (baseAngle != null) ? baseAngle + jitter : null,
+      });
+    }
   });
   return { nodes, edges: liveAcc.edges.slice() };
 }
@@ -139,8 +194,30 @@ function _ingestRunEvent(evt) {
       }
       break;
     }
+    case 'agents_total': {
+      const target = d.target || d.actual || 0;
+      liveAcc.agentsActualTotal = d.actual || 0;
+      liveAcc.agentsTargetTotal = target;
+      liveAcc.agentsShownCap = d.shown || 0;
+      _accSynthesizeAnonymousAgents(target);
+      touched = true;
+      break;
+    }
     case 'agent_spawned': {
       if (d.id) {
+        // If we have anonymous filler of the same type, swap one out
+        // so total count stays at target (e.g. 2000) instead of growing.
+        if (liveAcc.agentsTargetTotal > 0) {
+          const idx = liveAcc.agents.findIndex(
+            a => a._anonymous && a.type === (d.type || 'Agent'),
+          );
+          if (idx >= 0) liveAcc.agents.splice(idx, 1);
+          else {
+            // No matching-type anonymous left; pop ANY anonymous
+            const anyIdx = liveAcc.agents.findIndex(a => a._anonymous);
+            if (anyIdx >= 0) liveAcc.agents.splice(anyIdx, 1);
+          }
+        }
         liveAcc.agents.push({
           id: d.id,
           name: d.name || d.id,
@@ -203,11 +280,19 @@ function buildKgFromCustomGraph(graph, w, h) {
     if (t) degree.set(t, (degree.get(t) || 0) + 1);
   }
   const sortedNodes = [...rawNodes].sort((a, b) => {
+    // Named nodes first (anonymous crowd at the end). Within each
+    // group sort by edge degree.
+    const aAnon = a._anonymous ? 1 : 0;
+    const bAnon = b._anonymous ? 1 : 0;
+    if (aAnon !== bAnon) return aAnon - bAnon;
     const da = degree.get(a.uuid) || 0;
     const db = degree.get(b.uuid) || 0;
     return db - da;
   });
-  const kept = sortedNodes.slice(0, 200);
+  // Allow up to 2500 nodes — enough for the 2000-agent default crowd
+  // plus role + type + named agents. The reveal animation gates how
+  // many actually paint per frame.
+  const kept = sortedNodes.slice(0, 2500);
   const keptIds = new Set(kept.map(n => n.uuid));
 
   const nodes = kept.map((n, i) => {
@@ -236,6 +321,16 @@ function buildKgFromCustomGraph(graph, w, h) {
       x = w * 0.5 + Math.cos(angle) * w * radius;
       y = h * 0.5 + Math.sin(angle) * h * radius;
       size = 5;
+    } else if (n._ring === 'crowd') {
+      // Anonymous crowd: scattered ring further out, tiny dots.
+      // Use _radiusOffset for organic spread between r=0.42 and ~0.60.
+      const angle = (n._clusterAngle != null) ? n._clusterAngle
+        : seeded(n.uuid, 1) * Math.PI * 2;
+      const baseR = 0.42;
+      const radius = baseR + (n._radiusOffset || 0) + seeded(n.uuid, 3) * 0.08;
+      x = w * 0.5 + Math.cos(angle) * w * radius;
+      y = h * 0.5 + Math.sin(angle) * h * radius;
+      size = 2.2 + seeded(n.uuid, 4) * 1.1;
     } else if (isCore) {
       const angle = (i / 10) * Math.PI * 2;
       x = w * 0.5 + Math.cos(angle) * w * 0.18;
@@ -250,11 +345,12 @@ function buildKgFromCustomGraph(graph, w, h) {
     }
     return {
       id: n.uuid,
-      label: (n.name || 'Unknown').slice(0, 18),
+      label: (n.name || '').slice(0, 18),
       size,
       color: n._color || pickColor(n.labels || n.label_list),
       type: (n.labels || [])[0] || 'Entity',
       ring: n._ring || (isCore ? 'core' : 'satellite'),
+      anonymous: !!n._anonymous,
       x: Math.max(14, Math.min(w - 14, x)),
       y: Math.max(14, Math.min(h - 14, y)),
       vx: 0, vy: 0,
@@ -2157,6 +2253,9 @@ async function setupKG(el, modal) {
     }
     for (let i = 12; i < nodes.length; i++) {
       const n = nodes[i];
+      // Skip anonymous crowd — they're decorative; clicking should
+      // pass through (and hover-card on empty-name agent looks broken)
+      if (n.anonymous) continue;
       if ((wx-n.x)**2 + (wy-n.y)**2 < (n.size+5)**2) return n;
     }
     return null;
@@ -2277,7 +2376,13 @@ async function setupKG(el, modal) {
     ctx.scale(zoom,zoom);
 
     const showN = Math.min(visibleCount,nodes.length);
-    if (visibleCount<nodes.length) visibleCount+=28;
+    // Reveal speed scales with node count so a 2000-node crowd
+    // doesn't take 70 frames to fully appear (was visibleCount += 28
+    // → ~1.2s for 2000; new formula keeps reveal under ~1s regardless).
+    if (visibleCount<nodes.length) {
+      const revealStep = Math.max(28, Math.ceil(nodes.length / 32));
+      visibleCount += revealStep;
+    }
     const time = performance.now()/1000;
 
     // Stamp birth time on newly-revealed nodes for pop animation
@@ -2306,10 +2411,11 @@ async function setupKG(el, modal) {
       }
     }
 
-    // Animate non-core node drift
+    // Animate non-core node drift (skip anonymous & nodes lacking
+    // mock-only drift seeds — they stay put, which is fine + cheap).
     for (let i=12; i<showN; i++) {
       const n = nodes[i];
-      if (n === dragging) continue;
+      if (n === dragging || n.anonymous || n.baseX == null) continue;
       n.x = n.baseX + Math.sin(time * n.driftFreqX + n.driftPhaseX) * n.driftAmp;
       n.y = n.baseY + Math.cos(time * n.driftFreqY + n.driftPhaseY) * n.driftAmp;
     }
@@ -2454,7 +2560,21 @@ async function setupKG(el, modal) {
     // Nodes
     for (let i=0;i<showN;i++) {
       const n=nodes[i];
-      const isCore=i<12, isHov=n===hoveredNode, isDrag=n===dragging;
+      const isAnon = n.anonymous;
+      const isCore=i<12, isHov=(n===hoveredNode && !isAnon), isDrag=(n===dragging && !isAnon);
+
+      // Anonymous crowd: tight render path. No pop, no glow, no label,
+      // no hover card. Single fillRect-cheap circle. This keeps 2000
+      // nodes at 60fps.
+      if (isAnon) {
+        if (n._bornAt == null) n._bornAt = time;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.size, 0, Math.PI*2);
+        ctx.fillStyle = (n.color || '#60A5FA') + '88';
+        ctx.fill();
+        continue;
+      }
+
       const pulse=isCore?Math.sin(time*1.35+i*0.65)*0.9:0;
       // Pop animation: scale 1.6×→1.0× over 500ms after node birth
       const age = (n._bornAt != null) ? (time - n._bornAt) : 999;
