@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://loka-backend-dkwd.onrender.com/api/:path*"
+      "destination": "http://173.212.213.133:5001/api/:path*"
     },
     {
       "source": "/((?!api/).*)",
