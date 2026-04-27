@@ -1110,12 +1110,10 @@ export function createAgents(onComplete) {
 
   el._setActiveRun = (runId, dag) => {
     activeDag = dag;
+    // Progressive mode: hide the white floating runPanel — its info now
+    // lives inline in the dark right side as expandable DAG node rows.
     const panel = ensureRunPanel();
-    panel.style.display = 'flex';
-    panel.querySelector('#arp-pct').textContent = '0%';
-    panel.querySelector('#arp-bar').style.width = '0%';
-    panel.querySelector('#arp-msg').textContent = 'Starting…';
-    renderRunNodes({ nodes_done: [], nodes_failed: [], current_node_id: null });
+    panel.style.display = 'none';
 
     // Switch the KG canvas into progressive (timeline-driven) mode.
     // Reset accumulator, mount director panel, swap canvas to empty,
@@ -1126,6 +1124,8 @@ export function createAgents(onComplete) {
     customGraphData = _liveAccToCustomData();   // empty {nodes:[],edges:[]}
     if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: false });
     _resetRightPanels(el);
+    // Replace the 3 mock build steps with real DAG node rows
+    if (dag) _renderProgressiveDagSteps(el, dag);
     ensureDirectorPanel();
   };
 
@@ -1145,31 +1145,50 @@ export function createAgents(onComplete) {
     const statNodes = el.querySelector('#stat-nodes');
     const statEdges = el.querySelector('#stat-edges');
 
+    // Find the matching DAG node row to push intermediate events into
+    const targetNodeId = evt.node_id;
+    const dagRow = targetNodeId
+      ? el.querySelector(`.prog-node[data-node-id="${targetNodeId}"]`)
+      : null;
+
     switch (evt.type) {
       case 'node_started':
-        _appendKgLog(logEl, `▶ ${d.name || evt.node_id}`, '#93c5fd');
+        _setProgNodeStatus(el, targetNodeId, 'running');
+        _setProgNodeMeta(dagRow, 'running…');
+        _appendKgLog(logEl, `▶ ${d.name || targetNodeId}`, '#93c5fd');
         break;
       case 'node_completed':
-        _appendKgLog(logEl, `✓ ${d.name || evt.node_id} complete`, '#34D399');
+        _setProgNodeStatus(el, targetNodeId, 'done');
+        _appendKgLog(logEl, `✓ ${d.name || targetNodeId} complete`, '#34D399');
         break;
       case 'node_failed':
-        _appendKgLog(logEl, `✗ ${d.name || evt.node_id}: ${d.error || 'failed'}`, '#F87171');
+        _setProgNodeStatus(el, targetNodeId, 'failed', d.error);
+        _appendKgLog(logEl, `✗ ${d.name || targetNodeId}: ${d.error || 'failed'}`, '#F87171');
         break;
       case 'stakeholder_added':
+        if (dagRow) _appendProgNodeEvent(dagRow, '+', d.name, d.summary ? d.summary.slice(0, 40) : null);
         _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
         break;
       case 'ontology_entity_type':
+        if (dagRow) _appendProgNodeEvent(dagRow, '▸ type', d.name, null);
         _appendKgLog(logEl, `+ entity type · ${d.name}`);
         break;
       case 'ontology_relation_type':
         if (d.from && d.to) {
+          if (dagRow) _appendProgNodeEvent(dagRow, '↔', `${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
           _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
         }
         break;
       case 'agent_spawned':
         _renderProgressiveAgentList(el);
         if (statAgents && liveAcc) statAgents.textContent = liveAcc.agents.length.toLocaleString();
-        // Throttle log spam — only log every 5th agent
+        if (dagRow && liveAcc) {
+          _setProgNodeMeta(dagRow, `${liveAcc.agents.length} agents`);
+          // Append every 4th agent to keep list scannable
+          if (liveAcc.agents.length % 4 === 1) {
+            _appendProgNodeEvent(dagRow, '+ agent', d.name, d.type);
+          }
+        }
         if (liveAcc && liveAcc.agents.length % 5 === 1) {
           _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
         }
@@ -1177,16 +1196,34 @@ export function createAgents(onComplete) {
       case 'round_progress':
         _switchToSimPhase(el);
         if (roundEl) roundEl.textContent = String(d.round || 0);
+        if (dagRow) _setProgNodeMeta(dagRow, `round ${d.round || 0}/${d.total || '?'}`);
         break;
-      case 'round_action':
+      case 'round_action': {
         _appendSimFeedAction(feedEl, d);
+        if (dagRow) {
+          const verb = ACTION_LABELS[d.action_type] || d.action_type || 'acted';
+          const target = d.target_name ? ` ▸ ${d.target_name}` : '';
+          _appendProgNodeEvent(
+            dagRow, '·',
+            `${d.agent_name || ('agent#' + d.agent_id)} ${verb}${target}`,
+            `R${d.round != null ? d.round : '?'}`,
+          );
+        }
         break;
+      }
       case 'log':
-        if (d.message) _appendKgLog(logEl, d.message);
+        if (d.message) {
+          if (dagRow) _appendProgNodeEvent(dagRow, '·', d.message);
+          _appendKgLog(logEl, d.message);
+        }
         break;
       default:
         break;
     }
+
+    // Refresh per-node pct meta from latest run-progress (handled in
+    // separate listener below — kept here as a fallback for current pct)
+    if (dagRow && evt.type === 'node_started') _setProgNodeMeta(dagRow, '0%');
 
     // Refresh stat counters from canvas state
     if (statNodes && customGraphData && customGraphData.nodes) {
@@ -1194,6 +1231,26 @@ export function createAgents(onComplete) {
     }
     if (statEdges && customGraphData && customGraphData.edges) {
       statEdges.textContent = customGraphData.edges.length.toLocaleString();
+    }
+  });
+
+  // Pipe executor's current_node_pct (0..100) into the running prog-node's
+  // meta pill so users see fine-grained progress between timeline events.
+  window.addEventListener('loka:run-progress', (e) => {
+    if (!progressiveRunActive) return;
+    const status = (e.detail || {}).status;
+    if (!status || !status.current_node_id) return;
+    const row = el.querySelector(`.prog-node[data-node-id="${status.current_node_id}"]`);
+    if (!row || row.dataset.status !== 'running') return;
+    // Don't overwrite a more-informative meta (e.g. 'round 3/15')
+    const meta = row.querySelector('.prog-node-meta');
+    if (meta && !meta.hidden) {
+      const t = meta.textContent || '';
+      if (t.endsWith('%') || t === 'running…' || t === '0%') {
+        const pct = typeof status.current_node_pct === 'number'
+          ? status.current_node_pct : 0;
+        meta.textContent = `${pct}%`;
+      }
     }
   });
 
@@ -1343,6 +1400,216 @@ function completeStep(el, n, label) {
   num.classList.remove('active');
   num.classList.add('done');
   badge.innerHTML = `<span class="sbp-complete-badge">✓ Complete</span>`;
+}
+
+// ─── Progressive DAG node rows (replaces hardcoded build steps) ─────────
+// In progressive mode we throw out the 3 mock build steps (KG / Agent /
+// Behavior chain) and render the actual DAG nodes inline. Each node:
+//   - header: status dot + name + meta pill + chevron
+//   - body: scrolling list of intermediate events (stakeholder_added,
+//     ontology_entity_type, agent_spawned, round_action, ...) tagged
+//     with this node_id
+
+function _injectProgressiveNodeStyles() {
+  if (document.getElementById('loka-prog-node-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'loka-prog-node-styles';
+  style.textContent = `
+    .prog-node {
+      border: 1px solid rgba(96,165,250,0.14);
+      background: rgba(10,18,35,0.45);
+      border-radius: 12px;
+      margin-bottom: 10px;
+      overflow: hidden;
+      transition: border-color .25s ease;
+    }
+    .prog-node[data-status="running"] {
+      border-color: rgba(96,165,250,0.55);
+      box-shadow: 0 0 0 1px rgba(96,165,250,0.15) inset, 0 6px 20px rgba(37,99,235,0.18);
+    }
+    .prog-node[data-status="done"] {
+      border-color: rgba(52,211,153,0.30);
+    }
+    .prog-node[data-status="failed"] {
+      border-color: rgba(248,113,113,0.55);
+    }
+    .prog-node-hdr {
+      display: flex; align-items: center; gap: 10px;
+      padding: 11px 14px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .prog-node-hdr:hover { background: rgba(96,165,250,0.06); }
+    .prog-node-icon {
+      flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700;
+      background: rgba(148,163,184,0.10); color: #94a3b8;
+      transition: background .25s ease, color .25s ease;
+    }
+    .prog-node[data-status="running"] .prog-node-icon {
+      background: #2563eb; color: #fff;
+      box-shadow: 0 0 0 4px rgba(37,99,235,0.20);
+      animation: progPulse 1.4s ease-in-out infinite;
+    }
+    .prog-node[data-status="done"] .prog-node-icon {
+      background: #10b981; color: #fff;
+    }
+    .prog-node[data-status="failed"] .prog-node-icon {
+      background: #dc2626; color: #fff;
+    }
+    @keyframes progPulse {
+      0%,100% { box-shadow: 0 0 0 4px rgba(37,99,235,0.20); }
+      50%     { box-shadow: 0 0 0 8px rgba(37,99,235,0.06); }
+    }
+    .prog-node-name {
+      flex: 1; min-width: 0;
+      color: #e2e8f0;
+      font-size: 13px; font-weight: 600;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .prog-node-meta {
+      flex: 0 0 auto;
+      font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+      font-size: 10px; color: #93c5fd;
+      background: rgba(96,165,250,0.10);
+      padding: 3px 8px; border-radius: 999px;
+      white-space: nowrap;
+    }
+    .prog-node-chevron {
+      color: #475569; font-size: 11px;
+      transition: transform .2s ease;
+    }
+    .prog-node.expanded .prog-node-chevron { transform: rotate(180deg); }
+    .prog-node-body {
+      max-height: 0;
+      overflow: hidden;
+      transition: max-height .35s ease;
+      border-top: 1px solid rgba(96,165,250,0.08);
+    }
+    .prog-node.expanded .prog-node-body { max-height: 220px; }
+    .prog-node-events {
+      list-style: none; padding: 6px 14px 10px 14px; margin: 0;
+      max-height: 200px; overflow-y: auto;
+      font-size: 11px; line-height: 1.55;
+    }
+    .prog-node-events li {
+      color: #94a3b8;
+      padding: 2px 0;
+      opacity: 0; transform: translateX(-4px);
+      animation: progFade .28s ease forwards;
+    }
+    .prog-node-events li .ev-tag {
+      color: #60A5FA; font-weight: 600; margin-right: 6px;
+    }
+    .prog-node-events li .ev-meta {
+      color: #64748b; margin-left: 6px;
+      font-family: var(--font-mono, "JetBrains Mono", monospace);
+      font-size: 10px;
+    }
+    .prog-node-events li.ev-success .ev-tag { color: #34D399; }
+    .prog-node-events li.ev-warn .ev-tag    { color: #FBBF24; }
+    .prog-node-events li.ev-error .ev-tag   { color: #F87171; }
+    .prog-node-empty {
+      color: #475569; font-size: 11px; padding: 14px; text-align: center;
+      font-style: italic;
+    }
+    @keyframes progFade {
+      to { opacity: 1; transform: translateX(0); }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+const NODE_LABEL = {
+  stakeholder_expansion: 'Stakeholder map',
+  ontology_generation:   'Ontology schema',
+  graph_construction:    'Knowledge graph',
+  entity_extraction:     'Entity extraction',
+  profile_generation:    'Agent personas',
+  simulation_run:        'Run simulation',
+  chart_aggregation:     'Aggregate charts',
+  report_generation:     'Final report',
+};
+
+function _renderProgressiveDagSteps(el, dag) {
+  _injectProgressiveNodeStyles();
+  const stepsEl = el.querySelector('#sbp-steps');
+  if (!stepsEl || !dag || !Array.isArray(dag.nodes)) return;
+  stepsEl.innerHTML = dag.nodes.map((node, i) => `
+    <div class="prog-node" data-node-id="${node.id}" data-status="queued">
+      <div class="prog-node-hdr">
+        <span class="prog-node-icon">${i + 1}</span>
+        <span class="prog-node-name" title="${node.description || ''}">
+          ${NODE_LABEL[node.tool] || node.name}
+        </span>
+        <span class="prog-node-meta" hidden></span>
+        <span class="prog-node-chevron">▾</span>
+      </div>
+      <div class="prog-node-body">
+        <ul class="prog-node-events">
+          <li class="prog-node-empty">queued · awaiting upstream nodes</li>
+        </ul>
+      </div>
+    </div>
+  `).join('');
+
+  stepsEl.querySelectorAll('.prog-node-hdr').forEach(hdr => {
+    hdr.addEventListener('click', () => {
+      hdr.parentElement.classList.toggle('expanded');
+    });
+  });
+}
+
+function _setProgNodeStatus(el, nodeId, status, errMsg) {
+  const row = el.querySelector(`.prog-node[data-node-id="${nodeId}"]`);
+  if (!row) return;
+  row.dataset.status = status;
+  if (status === 'running') {
+    row.classList.add('expanded');
+    // Clear "queued" placeholder
+    const empty = row.querySelector('.prog-node-empty');
+    if (empty) empty.remove();
+  }
+  if (status === 'done') {
+    // auto-collapse after a small delay
+    setTimeout(() => row.classList.remove('expanded'), 1200);
+    _setProgNodeMeta(row, '✓');
+  }
+  if (status === 'failed') {
+    row.classList.add('expanded');
+    _setProgNodeMeta(row, errMsg ? `✗ ${String(errMsg).slice(0, 40)}` : '✗');
+    _appendProgNodeEvent(row, 'error', errMsg || 'failed', null, 'ev-error');
+  }
+}
+
+function _setProgNodeMeta(row, text) {
+  const meta = row.querySelector('.prog-node-meta');
+  if (!meta) return;
+  if (text == null || text === '') {
+    meta.hidden = true;
+    meta.textContent = '';
+  } else {
+    meta.hidden = false;
+    meta.textContent = text;
+  }
+}
+
+function _appendProgNodeEvent(row, tag, body, meta, cls) {
+  const ul = row.querySelector('.prog-node-events');
+  if (!ul) return;
+  const empty = ul.querySelector('.prog-node-empty');
+  if (empty) empty.remove();
+  const li = document.createElement('li');
+  if (cls) li.className = cls;
+  const safeBody = typeof body === 'string' ? body : String(body ?? '');
+  const safeMeta = meta ? `<span class="ev-meta">· ${meta}</span>` : '';
+  const safeTag = tag ? `<span class="ev-tag">${tag}</span>` : '';
+  li.innerHTML = `${safeTag}${safeBody}${safeMeta}`;
+  ul.appendChild(li);
+  // Cap rows
+  while (ul.children.length > 60) ul.removeChild(ul.firstChild);
+  ul.scrollTop = ul.scrollHeight;
 }
 
 // ─── Progressive right-panel helpers ────────────────────────────────────
