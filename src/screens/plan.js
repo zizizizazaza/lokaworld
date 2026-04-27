@@ -714,7 +714,13 @@ export function createPlan({ onBack } = {}) {
           runBtn.disabled = false;
           isRunning = false;
           window.dispatchEvent(new CustomEvent('loka:run-failed', {
-            detail: { runId: run_id, error: err.message },
+            detail: { runId: run_id, error: err.message, nodeId: err.nodeId },
+          }));
+          // Navigate to report screen + show the real failure reason
+          // instead of leaving the user on agents (or worse, falling
+          // back to the Taylor mock if they manually click Report).
+          window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
+            detail: { error: err.message, nodeId: err.nodeId, runId: run_id },
           }));
         });
     } catch (err) {

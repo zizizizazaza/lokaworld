@@ -127,6 +127,27 @@ function init() {
     goToScreen(4);
   });
 
+  // When a run fails (any node errors), walk the user to the report
+  // screen and show the real failure reason — never the Taylor mock.
+  window.addEventListener('loka:show-run-failed', (e) => {
+    const { error, nodeId } = e.detail || {};
+    if (report._setRunFailed) {
+      const msg = nodeId ? `Failed at step "${nodeId}": ${error}` : error;
+      report._setRunFailed(msg);
+    }
+    goToScreen(4);
+  });
+
+  // Reset report to empty state when a new run starts (so prior content
+  // doesn't briefly flash before the live data swaps in).
+  window.addEventListener('loka:run-started', () => {
+    if (report._resetToEmpty) report._resetToEmpty();
+  });
+
+  // Empty-state CTAs use these as fallback when the navbar isn't found
+  window.addEventListener('loka:goto-input', () => goToScreen(1));
+  window.addEventListener('loka:goto-plan',  () => goToScreen(2));
+
   // When user clicks Start Run on plan, jump immediately to agents screen
   // so the user can watch live progress while the workflow runs.
   // The polling continues in plan.js's background; status updates flow

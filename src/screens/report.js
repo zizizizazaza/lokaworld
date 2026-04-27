@@ -5,14 +5,25 @@
 // the consulting-template layout with per-section role badges and
 // inline chart placeholders.
 
-import { reportContent as staticReportContent } from '../data/report.js';
+// Static mock kept around only for the chat context fallback shape;
+// it's NEVER rendered into the paper. The paper starts empty (see
+// _emptyStateHtml) and is only filled by _loadProject from real data.
+import { reportContent as _legacyMock } from '../data/report.js';
 import { delay } from '../utils/animation.js';
 import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
 import { renderInlineChart, CHART_TITLES } from '../components/inline-charts.js';
 import { createAnalyticsSection } from './analytics.js';
 
 // Mutable so _loadProject can swap to a backend-fetched consulting report.
-let reportContent = staticReportContent;
+// Starts as an EMPTY stub (NOT the Taylor mock) — the paper renders the
+// empty-state placeholder until a real run completes.
+let reportContent = {
+  title: '', subtitle: '', abstract: 'No report available yet.',
+  model: '', classification: '', date: '',
+  sections: [], risks: [], references: [],
+};
+// Keep the legacy mock import alive (otherwise tree-shaking removes it)
+void _legacyMock;
 // Analytics payload cached from the most recent _loadProject call, used
 // to render [[chart:xxx]] inline placeholders without a second fetch.
 let cachedAnalytics = null;
@@ -146,6 +157,107 @@ async function streamChatApi(userMessage, { onFirstDelta, onDelta }) {
   return full;
 }
 
+// Empty / failure state for the report paper. Shown when no project
+// has been loaded (no run has completed) — replaces the static Taylor
+// Swift mock that used to leak through. _loadProject overwrites this
+// with real content via buildConsultingPaperHtml.
+function _emptyStateHtml() {
+  return `
+    <div class="report-empty-state" style="
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      min-height:60vh; padding:40px 24px; text-align:center;
+      color:var(--text-secondary, #94a3b8);
+    ">
+      <div style="
+        width:64px; height:64px; border-radius:50%;
+        background:linear-gradient(135deg, rgba(96,165,250,0.18), rgba(167,139,250,0.18));
+        display:inline-flex; align-items:center; justify-content:center;
+        margin-bottom:18px;
+        border:1px solid rgba(96,165,250,0.30);
+      ">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
+             style="color:#93c5fd;">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="9" y1="15" x2="15" y2="15"/>
+          <line x1="9" y1="11" x2="15" y2="11"/>
+        </svg>
+      </div>
+      <div style="font-size:18px; font-weight:600; color:var(--text-primary, #e2e8f0); margin-bottom:6px;">
+        No report yet
+      </div>
+      <div style="font-size:13px; max-width:420px; line-height:1.6; margin-bottom:24px;">
+        Run a scenario from the input page first. Once the workflow
+        completes, the full consulting-style report will appear here —
+        with charts, agent quotes, and risk factors derived from the
+        live simulation.
+      </div>
+      <button class="btn btn--primary btn--sm" id="report-empty-cta"
+              style="padding:8px 18px; font-size:12px;">
+        Start a new scenario →
+      </button>
+    </div>
+  `;
+}
+
+function _failedStateHtml(error, projectId) {
+  return `
+    <div class="report-failed-state" style="
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      min-height:60vh; padding:40px 24px; text-align:center;
+      color:var(--text-secondary, #94a3b8);
+    ">
+      <div style="
+        width:64px; height:64px; border-radius:50%;
+        background:rgba(248,113,113,0.10);
+        display:inline-flex; align-items:center; justify-content:center;
+        margin-bottom:18px;
+        border:1px solid rgba(248,113,113,0.40);
+      ">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
+             stroke="#F87171" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+      </div>
+      <div style="font-size:18px; font-weight:600; color:var(--text-primary, #e2e8f0); margin-bottom:6px;">
+        Run did not complete
+      </div>
+      <div style="font-size:13px; max-width:480px; line-height:1.6; margin-bottom:14px;">
+        The workflow stopped before producing a report. No mock content
+        is shown so you can see the real failure reason and decide how
+        to proceed.
+      </div>
+      ${error ? `
+        <pre style="
+          background:rgba(248,113,113,0.06);
+          border:1px solid rgba(248,113,113,0.18);
+          color:#fca5a5;
+          padding:12px 14px; border-radius:8px;
+          font-family:'JetBrains Mono', ui-monospace, monospace;
+          font-size:11px; line-height:1.5;
+          max-width:560px; max-height:140px; overflow:auto;
+          text-align:left; margin:0 0 22px;
+          white-space:pre-wrap; word-break:break-word;
+        ">${String(error).slice(0, 1000)}</pre>
+      ` : ''}
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn--primary btn--sm" id="report-failed-retry"
+                style="padding:8px 18px; font-size:12px;">↻ Try again</button>
+        <button class="btn btn--secondary btn--sm" id="report-failed-input"
+                style="padding:8px 18px; font-size:12px;">New scenario</button>
+      </div>
+      ${projectId ? `
+        <div style="margin-top:18px; font-size:10px; color:var(--text-muted, #64748b); font-family:monospace;">
+          project: ${projectId}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 export function createReport() {
   const el = document.createElement('div');
   el.className = 'screen report-screen';
@@ -155,122 +267,9 @@ export function createReport() {
 
   el.innerHTML = `
     <div class="report-layout">
-      <!-- LEFT: Paper -->
+      <!-- LEFT: Paper (empty state until _loadProject swaps in real content) -->
       <div class="report-paper" id="report-paper">
-        <div class="report-header anim-fade-up">
-          <div class="report-header__left">
-            <div class="report-header__logo"><span class="accent-text">Loka</span> Research</div>
-            <div class="report-header__meta">
-              Model: ${reportContent.model}<br/>
-              Engine: Loka World Model v1.0
-            </div>
-          </div>
-          <div class="report-header__right">
-            <div class="report-header__classification">${reportContent.classification}</div>
-            <div class="report-header__date">${reportContent.date}</div>
-          </div>
-        </div>
-
-        <div class="report-paper-title" data-reveal>
-          <h1>${reportContent.title}</h1>
-          <p class="report-paper-subtitle">${reportContent.subtitle}</p>
-          <div class="report-paper-authors">Loka World Model Engine v1.0 · Autonomous Multi-Agent Simulation</div>
-        </div>
-
-        <div class="report-key-metrics" data-reveal>
-          <div class="report-key-metric">
-            <div class="report-key-metric__label">Tourism Receipts</div>
-            <div class="report-key-metric__value report-key-metric__value--blue">S$350–450M</div>
-            <div class="report-key-metric__sub">80% CI: [S$310M, S$480M]</div>
-          </div>
-          <div class="report-key-metric">
-            <div class="report-key-metric__label">GDP Impact</div>
-            <div class="report-key-metric__value report-key-metric__value--green">+0.25pp</div>
-            <div class="report-key-metric__sub">Q1 2024 Growth</div>
-          </div>
-          <div class="report-key-metric">
-            <div class="report-key-metric__label">Hotel Occupancy</div>
-            <div class="report-key-metric__value report-key-metric__value--purple">79.1%</div>
-            <div class="report-key-metric__sub">Peak: 92.7% (CoStar)</div>
-          </div>
-          <div class="report-key-metric">
-            <div class="report-key-metric__label">Overseas Attendees</div>
-            <div class="report-key-metric__value report-key-metric__value--orange">~70%</div>
-            <div class="report-key-metric__sub">of 300K+ total</div>
-          </div>
-        </div>
-
-        <div class="report-toc" data-reveal>
-          <div class="report-toc__title">Table of Contents</div>
-          <div class="report-toc__items">
-            <a class="report-toc__item" href="#abstract">Abstract</a>
-            <a class="report-toc__item" href="#analytics"><span class="mono">§</span> Quantitative Analytics</a>
-            ${reportContent.sections.map(s => `<a class="report-toc__item" href="#section-${s.num}"><span class="mono">${s.num}</span> ${s.title}</a>`).join('')}
-            <a class="report-toc__item" href="#references">References</a>
-            <a class="report-toc__item" href="#appendix">Appendix: Risk Factors</a>
-          </div>
-        </div>
-
-        <div class="report-section" data-reveal id="abstract">
-          <div class="report-section__title">Abstract</div>
-          <div class="report-section__body report-abstract">${reportContent.abstract}</div>
-        </div>
-
-        <div class="report-section" data-reveal>
-          <div class="report-mini-chart">
-            <canvas id="report-mini-chart" width="620" height="120"></canvas>
-          </div>
-          <div style="text-align:center;font-size:11px;color:var(--text-muted);margin-top:4px;">
-            Figure 1: GDP Impact Projection — Baseline vs. Concert Scenario
-          </div>
-        </div>
-
-        <!-- Analytics section — previously a standalone screen, now
-             embedded into the paper so the report is the single source
-             of truth for both narrative and quantitative evidence. -->
-        <div class="report-section report-section--analytics" data-reveal id="analytics">
-          <div class="report-section__title"><span class="mono">§</span>Quantitative Analytics</div>
-          <div class="report-section__body">
-            <p style="color:var(--text-secondary);font-size:13px;margin:0 0 14px;">
-              Interactive dashboards derived from the multi-agent simulation. Click any chart element for detailed breakdowns.
-            </p>
-          </div>
-          <div id="report-analytics-mount"></div>
-        </div>
-
-        ${reportContent.sections.map(s => `
-          <div class="report-section" data-reveal id="section-${s.num}">
-            <div class="report-section__title"><span class="mono">${s.num}</span>${s.title}</div>
-            <div class="report-section__body">${s.body}</div>
-          </div>
-        `).join('')}
-
-        <div class="report-section" data-reveal id="references">
-          <div class="report-section__title">References</div>
-          <div class="report-references">
-            ${reportContent.references.map((ref, i) => `<div class="report-ref">[${i + 1}] ${ref}</div>`).join('')}
-          </div>
-        </div>
-
-        <div class="report-section" data-reveal id="appendix">
-          <div class="report-section__title">Appendix A: Risk Factors</div>
-          ${reportContent.risks.map(r => `<div class="report-risk">⚠ ${r}</div>`).join('')}
-        </div>
-
-        <div class="report-actions anim-fade-up">
-          <button class="btn btn--primary" id="btn-export-pdf">Export PDF</button>
-          <button class="btn btn--secondary">Share Report</button>
-          <button class="btn btn--secondary" id="btn-restart">New Analysis</button>
-        </div>
-
-        <div style="text-align:center;padding:32px 0 16px;">
-          <div style="width:80px;height:3px;background:linear-gradient(90deg,#2383E2,#0F7B6C,#6940A5);border-radius:2px;margin:0 auto 16px;"></div>
-          <div style="color:var(--text-muted);font-size:11px;line-height:1.8;">
-            Generated by <strong style="color:var(--text-secondary);">Loka World Model Engine v1.0</strong> · ${reportContent.date}<br/>
-            Multi-Agent Swarm Simulation × Quantitative Economic Analysis<br/>
-            © 2026 Loka. All rights reserved.
-          </div>
-        </div>
+        ${_emptyStateHtml()}
       </div>
 
       <!-- RIGHT: Chat -->
@@ -634,15 +633,71 @@ export function createReport() {
           </div>`;
       }
     } catch (err) {
-      paperEl.innerHTML = `
-        <div style="padding:40px;text-align:center;">
-          <div style="color:#c33;font-size:14px;margin-bottom:8px;">Failed to load project</div>
-          <div style="color:var(--text-secondary);font-size:12px;font-family:var(--font-mono);">${err.message}</div>
-        </div>`;
+      // Backend project fetch failed — show failure state, not mock
+      paperEl.innerHTML = _failedStateHtml(err.message, projectId);
+      _wireEmptyOrFailedCtas(paperEl);
     }
   };
 
+  // Public hook: plan.js calls this when the workflow run fails so the
+  // report screen shows the actual failure reason instead of mock content.
+  el._setRunFailed = (errorMsg, projectId = null) => {
+    const paperEl = el.querySelector('#report-paper');
+    if (!paperEl) return;
+    paperEl.innerHTML = _failedStateHtml(errorMsg, projectId);
+    _wireEmptyOrFailedCtas(paperEl);
+  };
+
+  // Reset to empty state when user starts a new run (so the previous
+  // run's content / failure doesn't linger).
+  el._resetToEmpty = () => {
+    const paperEl = el.querySelector('#report-paper');
+    if (!paperEl) return;
+    paperEl.innerHTML = _emptyStateHtml();
+    _wireEmptyOrFailedCtas(paperEl);
+    // Also wipe reportContent so the chat side-panel doesn't answer
+    // from the Taylor Swift mock if the user starts asking before a
+    // run completes.
+    reportContent = {
+      title: '', subtitle: '', abstract: 'No report available yet.',
+      sections: [], risks: [], references: [],
+    };
+    cachedAnalytics = null;
+    chatHistory.length = 0;
+  };
+
+  // Wire CTAs once on initial mount
+  _wireEmptyOrFailedCtas(el.querySelector('#report-paper'));
+
   return el;
+}
+
+// Wire the empty-state and failed-state buttons. Idempotent — safe to
+// call after each innerHTML swap because we re-query the buttons.
+function _wireEmptyOrFailedCtas(paperEl) {
+  if (!paperEl) return;
+  const goInput = () => {
+    // Screens: 0 landing, 1 input, 2 plan, 3 agents, 4 report.
+    // Use the navbar's input button if present; else dispatch a custom
+    // event main.js can route.
+    const navInput = document.querySelector('.navbar [data-screen="1"]')
+      || document.querySelectorAll('.navbar button')[1];
+    if (navInput) navInput.click();
+    else window.dispatchEvent(new CustomEvent('loka:goto-input'));
+  };
+  const cta1 = paperEl.querySelector('#report-empty-cta');
+  if (cta1) cta1.addEventListener('click', goInput);
+  const cta2 = paperEl.querySelector('#report-failed-input');
+  if (cta2) cta2.addEventListener('click', goInput);
+  const retry = paperEl.querySelector('#report-failed-retry');
+  if (retry) retry.addEventListener('click', () => {
+    // Send user back to plan screen — they can hit Run again with the
+    // same scenario (cached DAG still valid within 30min TTL).
+    const navPlan = document.querySelector('.navbar [data-screen="2"]')
+      || document.querySelectorAll('.navbar button')[2];
+    if (navPlan) navPlan.click();
+    else window.dispatchEvent(new CustomEvent('loka:goto-plan'));
+  });
 }
 
 /**
