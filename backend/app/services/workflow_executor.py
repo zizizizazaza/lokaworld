@@ -84,6 +84,16 @@ class _RunState:
     # resolved decisions additionally carry "community" with votes.
     resolved_decisions: List[Dict[str, Any]] = field(default_factory=list)
 
+    # Progressive timeline events the frontend polls to render the
+    # simulation page incrementally (no Taylor mock). Each event:
+    #   {id: int (monotonic), t: float (sec since start), node_id: str,
+    #    type: str, data: dict}
+    # Event types: "node_started", "node_completed", "node_failed",
+    # "stakeholder_added", "ontology_entity_type", "ontology_relation_type",
+    # "agent_spawned", "round_progress", "round_action", "log".
+    timeline_events: List[Dict[str, Any]] = field(default_factory=list)
+    timeline_counter: int = 0
+
     def overall_progress(self, total_nodes: int) -> int:
         if total_nodes <= 0:
             return 0
@@ -140,10 +150,79 @@ def _write_status(state: _RunState, total_nodes: int) -> None:
         "pending_decision": state.pending_decision,
         "pending_community": state.pending_community,
         "resolved_decisions": state.resolved_decisions,
+        "timeline_cursor": state.timeline_counter,
     }
     path = _run_status_path(state.run_id)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                     encoding="utf-8")
+
+
+def _timeline_path(run_id: str) -> Path:
+    return _uploads_dir() / f"_run_{run_id}.timeline.json"
+
+
+def _write_timeline(state: _RunState) -> None:
+    """Persist the timeline events list. Survives across worker restarts
+    so the frontend can resume from cursor even after a redeploy."""
+    path = _timeline_path(state.run_id)
+    try:
+        path.write_text(json.dumps({
+            "events": state.timeline_events,
+            "cursor": state.timeline_counter,
+        }, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"timeline write failed for {state.run_id}: {e}")
+
+
+def emit_run_event(run_id: str, event_type: str, data: Dict[str, Any],
+                   node_id: Optional[str] = None) -> None:
+    """Append a timeline event to the run's event buffer + persist.
+
+    Thread-safe — handlers call this from worker threads while the
+    timeline endpoint reads from the same buffer. Cap the buffer at
+    a reasonable size to prevent unbounded growth on long sims.
+    """
+    MAX_EVENTS = 5000
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+        if state is None:
+            return
+        state.timeline_counter += 1
+        evt = {
+            "id": state.timeline_counter,
+            "t": round(time.time() - state.started_at, 2),
+            "node_id": node_id,
+            "type": event_type,
+            "data": data or {},
+        }
+        state.timeline_events.append(evt)
+        if len(state.timeline_events) > MAX_EVENTS:
+            # Drop oldest, but keep cursor monotonic so frontends with
+            # an existing cursor still get the new tail
+            state.timeline_events = state.timeline_events[-MAX_EVENTS:]
+    _write_timeline(state)
+
+
+def read_run_timeline(run_id: str, cursor: int = 0) -> Optional[Dict[str, Any]]:
+    """Return events with id > cursor, plus the latest cursor.
+    In-memory first; disk fallback after restart."""
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+    if state is not None:
+        events = [e for e in state.timeline_events if e["id"] > cursor]
+        return {"events": events, "cursor": state.timeline_counter}
+
+    # Fallback: read persisted file (worker may have died/restarted)
+    path = _timeline_path(run_id)
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        events = [e for e in payload.get("events", [])
+                  if e.get("id", 0) > cursor]
+        return {"events": events, "cursor": payload.get("cursor", 0)}
+    except Exception:
+        return None
 
 
 # ----------------------------------------------------- M3: pause/resume helpers
@@ -440,6 +519,10 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             logger.warning(f"run {run_id} community mode unavailable: {e}")
             return discussion.agent_majority_choice, None
 
+    def emit_event_cb(event_type: str, data: Dict[str, Any],
+                      node_id: Optional[str] = None) -> None:
+        emit_run_event(run_id, event_type, data, node_id)
+
     ctx = NodeContext(
         run_dir=tmp_dir,
         requirement=dag.question,
@@ -451,6 +534,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         poll_interval=poll_interval,
         request_decision=request_decision,
         resolve_community=resolve_community,
+        emit_event_cb=emit_event_cb,
     )
 
     # Apply per-node decision-owner overrides. We mutate the node specs
@@ -473,15 +557,27 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         try:
             logger.info(f"run {run_id} -> node {node.id} ({node.name})")
             on_progress(node.id, 0, f"Starting {node.name}")
+            emit_run_event(run_id, "node_started", {
+                "name": node.name,
+                "tool": getattr(node, "tool", None) or getattr(node, "kind", ""),
+                "description": getattr(node, "description", "") or "",
+            }, node_id=node.id)
             dispatch_node(ctx, node)
             state.nodes_done.append(node.id)
             state.current_node_pct = 100
+            emit_run_event(run_id, "node_completed", {
+                "name": node.name,
+            }, node_id=node.id)
             _write_status(state, total)
         except Exception as e:
             state.status = "failed"
             state.nodes_failed.append(node.id)
             state.error = f"node {node.id} failed: {e}"
             state.finished_at = time.time()
+            emit_run_event(run_id, "node_failed", {
+                "name": node.name,
+                "error": str(e),
+            }, node_id=node.id)
             _write_status(state, total)
             logger.error(f"run {run_id} node {node.id} failed: {e}",
                          exc_info=True)

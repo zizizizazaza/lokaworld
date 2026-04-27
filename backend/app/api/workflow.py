@@ -29,6 +29,7 @@ from ..services.workflow_planner import plan_workflow, refine_workflow
 from ..services.workflow_executor import (
     start_run,
     read_run_status,
+    read_run_timeline,
     resolve_decision,
 )
 from ..utils.logger import get_logger
@@ -296,6 +297,36 @@ def workflow_run_entities(run_id: str):
     if data is None:
         return jsonify({"success": False, "error": "entities not ready yet"}), 404
     return jsonify({"success": True, "data": data})
+
+
+@workflow_bp.route("/run/<run_id>/timeline", methods=["GET"])
+def workflow_run_timeline(run_id: str):
+    """Return timeline events appended after `cursor` (default 0).
+
+    The frontend polls this endpoint every ~2s with the highest event id
+    it has already consumed; only newer events are returned. Each event:
+        { id, t (sec since run start), node_id, type, data }
+
+    Event types the simulation page renders:
+      - node_started / node_completed / node_failed
+      - stakeholder_added       (data: {name, role, summary})
+      - ontology_entity_type    (data: {name, color})
+      - ontology_relation_type  (data: {from, to, label})
+      - agent_spawned           (data: {id, name, type, parent_role})
+      - round_progress          (data: {round, total})
+      - round_action            (data: {agent_id, action, target_id?, sentiment?})
+      - log                     (data: {message, level?})
+
+    Returns 404 if the run is unknown (never started or already evicted).
+    """
+    try:
+        cursor = int(request.args.get("cursor", "0") or "0")
+    except (TypeError, ValueError):
+        cursor = 0
+    payload = read_run_timeline(run_id, cursor=cursor)
+    if payload is None:
+        return jsonify({"success": False, "error": "run not found"}), 404
+    return jsonify({"success": True, "data": payload})
 
 
 # ------------------------------------------------------------------- M3: decisions

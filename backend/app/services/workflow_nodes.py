@@ -76,6 +76,12 @@ class NodeContext:
     # community mode. If None (e.g. MOLTBOOK_API_KEY missing), community
     # mode degrades to agent majority silently.
     resolve_community: Optional[CommunityResolver] = None
+    # Timeline event emitter (executor sets this). Handlers call
+    # ctx.emit_event(type, data) at semantically meaningful moments
+    # (stakeholder identified, ontology relation extracted, agent batch
+    # spawned, simulation round action) so the frontend can render the
+    # simulation page incrementally — no Taylor mock fallback.
+    emit_event_cb: Optional[Callable[[str, Dict[str, Any], Optional[str]], None]] = None
 
     # Populated by handlers as they run
     project_id: Optional[str] = None
@@ -84,6 +90,10 @@ class NodeContext:
     report_id: Optional[str] = None
     report_markdown: Optional[str] = None
 
+    # Per-node id used by emit_event when the handler doesn't pass one;
+    # set by dispatch_node before invoking each handler.
+    _current_node_id: Optional[str] = None
+
     # Arbitrary artifacts keyed by produces-name (for single/multi-agent
     # nodes whose outputs aren't one of the structured fields above).
     artifacts: Dict[str, Any] = field(default_factory=dict)
@@ -91,6 +101,21 @@ class NodeContext:
     def emit(self, node_id: str, pct: int, msg: str) -> None:
         if self.progress:
             self.progress(node_id, pct, msg)
+
+    def emit_event(self, event_type: str, data: Dict[str, Any],
+                   node_id: Optional[str] = None) -> None:
+        """Append a structured timeline event for the frontend's
+        progressive renderer. Safe no-op when emit_event_cb isn't set
+        (e.g. handlers invoked outside the executor)."""
+        if self.emit_event_cb is None:
+            return
+        try:
+            self.emit_event_cb(
+                event_type, data or {},
+                node_id or self._current_node_id,
+            )
+        except Exception as e:
+            logger.warning(f"emit_event {event_type} dropped: {e}")
 
     def save(self, filename: str, content: Any) -> None:
         p = self.run_dir / filename
@@ -148,6 +173,12 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     })
     ctx.doc_path = path
 
+    # Emit stakeholder events for the simulation page's L1 layer.
+    # Parse the markdown for `## <Role>` headers (the expander emits one
+    # section per stakeholder group). Cap at 12 to avoid swamping the UI.
+    for sh in _parse_stakeholders_from_md(expanded_md, max_count=12):
+        ctx.emit_event("stakeholder_added", sh)
+
     # Also extract chart keywords so charts aren't stuck on Taylor defaults
     try:
         from . import keyword_extractor
@@ -162,6 +193,41 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         logger.warning(f"{node.id} keyword extraction skipped: {e}")
 
     ctx.emit(node.id, 100, "Stakeholder map ready")
+
+
+def _parse_stakeholders_from_md(md: str, max_count: int = 12):
+    """Extract stakeholder entries from the expanded markdown.
+
+    Handles both `## Heading` and `### Heading` levels — the expander
+    is allowed to use either. Skips meta sections like 'Overview',
+    'Context', 'Summary'. For each role, capture the next 1-2 lines of
+    flavor text as a summary.
+    """
+    import re
+    SKIP = {"overview", "context", "summary", "background",
+            "introduction", "analysis brief", "prediction requirement"}
+    lines = md.splitlines()
+    out = []
+    i = 0
+    while i < len(lines) and len(out) < max_count:
+        m = re.match(r"^(#{2,3})\s+(.+?)\s*$", lines[i])
+        if m:
+            title = m.group(2).strip()
+            if title.lower().rstrip(":") not in SKIP and len(title) <= 80:
+                # Grab next non-empty / non-header line as summary
+                summary = ""
+                for j in range(i + 1, min(i + 8, len(lines))):
+                    s = lines[j].strip()
+                    if not s or s.startswith("#"):
+                        continue
+                    summary = s.lstrip("-•* ").strip()[:200]
+                    break
+                out.append({
+                    "name": title,
+                    "summary": summary,
+                })
+        i += 1
+    return out
 
 
 def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
@@ -199,6 +265,32 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     if not project_id:
         raise RuntimeError("ontology response missing project_id")
     ctx.project_id = project_id
+
+    # Emit ontology entity types + edge types so the L1 schema layer can
+    # draw the abstract type-level graph (before any concrete agents
+    # exist). Color each entity type so downstream agent_spawned events
+    # can reuse the same hue for visual continuity.
+    onto_entities = onto.get("entities") or onto.get("entity_types") or []
+    onto_edges = onto.get("edges") or onto.get("relations") or []
+    type_colors = ["#34D399", "#60A5FA", "#FBBF24", "#F472B6", "#A78BFA",
+                   "#FB7185", "#22D3EE", "#FACC15", "#94A3B8", "#10B981"]
+    for i, ent in enumerate(onto_entities[:10]):
+        if not isinstance(ent, dict):
+            continue
+        ctx.emit_event("ontology_entity_type", {
+            "name": ent.get("name") or ent.get("type") or f"Type_{i}",
+            "description": (ent.get("description") or "")[:200],
+            "color": type_colors[i % len(type_colors)],
+        })
+    for ed in onto_edges[:20]:
+        if not isinstance(ed, dict):
+            continue
+        ctx.emit_event("ontology_relation_type", {
+            "from": ed.get("from") or ed.get("source") or "",
+            "to": ed.get("to") or ed.get("target") or "",
+            "label": ed.get("name") or ed.get("label") or "RELATES_TO",
+        })
+
     ctx.emit(node.id, 100, "Ontology extracted")
 
 
@@ -386,6 +478,32 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} profile fetch skipped: {e}")
 
+    # Emit agent_spawned events in batches so the L2 layer animates
+    # agents bursting from their parent role nodes. Cap at 60 visible
+    # agents (the rest are still simulated, just not drawn).
+    if profiles_data:
+        raw_profiles = (profiles_data.get("profiles")
+                        or profiles_data.get("agents")
+                        or profiles_data.get("data") or [])
+        if isinstance(raw_profiles, list):
+            for i, p in enumerate(raw_profiles[:60]):
+                if not isinstance(p, dict):
+                    continue
+                pid = str(p.get("id") or p.get("uuid") or f"agent_{i}")
+                ctx.emit_event("agent_spawned", {
+                    "id": pid,
+                    "name": (p.get("name") or p.get("display_name")
+                             or p.get("agent_name") or pid),
+                    "type": (p.get("type") or p.get("agent_type")
+                             or p.get("category") or "Agent"),
+                    "summary": (p.get("summary") or p.get("bio") or "")[:120],
+                    "batch": i // 8,
+                })
+                # Tiny pause every 8 agents so frontend poll catches the
+                # batch as a wave instead of one giant write.
+                if (i + 1) % 8 == 0:
+                    time.sleep(0.15)
+
     # ── Synthesize a minimal graph_data so canvas can still swap ──
     # Lite path (no entity_extraction) means 02b_graph_data.json was
     # never written. Build one from the profile names so the agents-screen
@@ -470,6 +588,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError(f"sim start failed: {start.get('error')}")
     ctx.save("04a_start.json", start["data"])
 
+    last_round_emitted = -1
     while True:
         status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
         sd = status["data"]
@@ -478,6 +597,13 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         tot = sd.get("total_rounds", ctx.max_rounds) or ctx.max_rounds
         pct = min(99, int((cur / tot) * 100)) if tot > 0 else 0
         ctx.emit(node.id, pct, f"Round {cur}/{tot}")
+        # Emit one round_progress event per advanced round so the L3
+        # activity layer can pulse a wave of action edges per round.
+        if cur > last_round_emitted:
+            ctx.emit_event("round_progress", {
+                "round": cur, "total": tot, "pct": pct,
+            })
+            last_round_emitted = cur
         if runner in ("completed", "stopped", "finished"):
             ctx.save("04b_run_status_final.json", sd)
             break
@@ -692,15 +818,19 @@ HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
 
 def dispatch_node(ctx: NodeContext, node: WorkflowNode) -> None:
     """Run one node. Raises on failure — the executor catches and records."""
-    if node.type == "tool":
-        if not node.tool or node.tool not in HANDLERS:
-            raise RuntimeError(
-                f"node {node.id} has unknown tool '{node.tool}'"
-            )
-        HANDLERS[node.tool](ctx, node)
-    elif node.type == "single-agent":
-        handle_single_agent(ctx, node)
-    elif node.type == "multi-agent":
-        handle_multi_agent(ctx, node)
-    else:
-        raise RuntimeError(f"node {node.id} has unknown type '{node.type}'")
+    ctx._current_node_id = node.id
+    try:
+        if node.type == "tool":
+            if not node.tool or node.tool not in HANDLERS:
+                raise RuntimeError(
+                    f"node {node.id} has unknown tool '{node.tool}'"
+                )
+            HANDLERS[node.tool](ctx, node)
+        elif node.type == "single-agent":
+            handle_single_agent(ctx, node)
+        elif node.type == "multi-agent":
+            handle_multi_agent(ctx, node)
+        else:
+            raise RuntimeError(f"node {node.id} has unknown type '{node.type}'")
+    finally:
+        ctx._current_node_id = None

@@ -22,6 +22,7 @@ import {
 import { createAgentModal, showAgentDetail, showNodeDetail } from '../components/agent-modal.js';
 import { delay, staggerReveal, formatNumber } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
+import { ensureDirectorPanel } from '../components/director-panel.js';
 
 // Mutable refs — _loadProject swaps these to the real backend payload.
 let agentCategories = staticAgentCategories;
@@ -33,6 +34,108 @@ let metricsBaseline = staticMetricsBaseline;
 // When a real project is loaded, this holds the raw Zep graph (nodes/edges)
 // so the KG canvas can render user data instead of the procedural mock.
 let customGraphData = null;
+
+// ─── Progressive simulation render (timeline-driven) ─────────────────
+// When a workflow run is active, we accumulate timeline events into a
+// running graph instead of falling back to the Taylor-Swift mock. Layers:
+//   L1 roles      ← stakeholder_added
+//   L1 types      ← ontology_entity_type
+//   L1 type-edges ← ontology_relation_type
+//   L2 agents     ← agent_spawned (one edge to each agent's type)
+// The agents.js setupKG closure listens for `loka:run-event` and rebuilds
+// the canvas via _rebuildKG({preserveVisibleCount: true}) on each event.
+let liveAcc = null;          // accumulator (null = mock allowed)
+let progressiveRunActive = false;
+
+function _resetLiveAcc() {
+  liveAcc = { roles: [], types: new Map(), agents: [], edges: [] };
+}
+
+function _liveAccToCustomData() {
+  if (!liveAcc) return null;
+  const nodes = [];
+  liveAcc.roles.forEach((r) => {
+    nodes.push({
+      uuid: `role:${r.name}`,
+      name: r.name,
+      labels: ['Role', 'Stakeholder'],
+      summary: r.summary || '',
+    });
+  });
+  for (const t of liveAcc.types.values()) {
+    nodes.push({
+      uuid: `type:${t.name}`,
+      name: t.name,
+      labels: ['EntityType'],
+      summary: t.description || '',
+    });
+  }
+  liveAcc.agents.forEach((a) => {
+    nodes.push({
+      uuid: `agent:${a.id}`,
+      name: a.name,
+      labels: [a.type || 'Agent', 'Agent'],
+      summary: a.summary || '',
+    });
+  });
+  return { nodes, edges: liveAcc.edges.slice() };
+}
+
+function _ingestRunEvent(evt) {
+  if (!evt || !liveAcc) return false;
+  const d = evt.data || {};
+  let touched = false;
+  switch (evt.type) {
+    case 'stakeholder_added': {
+      if (d.name && !liveAcc.roles.find(r => r.name === d.name)) {
+        liveAcc.roles.push({ name: d.name, summary: d.summary || '' });
+        touched = true;
+      }
+      break;
+    }
+    case 'ontology_entity_type': {
+      if (d.name && !liveAcc.types.has(d.name)) {
+        liveAcc.types.set(d.name, { name: d.name, color: d.color, description: d.description });
+        touched = true;
+      }
+      break;
+    }
+    case 'ontology_relation_type': {
+      if (d.from && d.to) {
+        liveAcc.edges.push({
+          source: `type:${d.from}`,
+          target: `type:${d.to}`,
+          relation: d.label || 'RELATES_TO',
+        });
+        touched = true;
+      }
+      break;
+    }
+    case 'agent_spawned': {
+      if (d.id) {
+        liveAcc.agents.push({
+          id: d.id,
+          name: d.name || d.id,
+          type: d.type || 'Agent',
+          summary: d.summary || '',
+        });
+        // Connect agent to its type if that type exists
+        if (d.type && liveAcc.types.has(d.type)) {
+          liveAcc.edges.push({
+            source: `agent:${d.id}`,
+            target: `type:${d.type}`,
+            relation: 'INSTANCE_OF',
+          });
+        }
+        touched = true;
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return touched;
+}
 
 /**
  * Convert a raw Zep graph_data payload into the shape the KG canvas loop
@@ -949,6 +1052,15 @@ export function createAgents(onComplete) {
     panel.querySelector('#arp-bar').style.width = '0%';
     panel.querySelector('#arp-msg').textContent = 'Starting…';
     renderRunNodes({ nodes_done: [], nodes_failed: [], current_node_id: null });
+
+    // Switch the KG canvas into progressive (timeline-driven) mode.
+    // Reset accumulator, mount director panel, swap canvas to empty.
+    progressiveRunActive = true;
+    _liveGraphLastNodeCount = 0;
+    _resetLiveAcc();
+    customGraphData = _liveAccToCustomData();   // empty {nodes:[],edges:[]}
+    if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: false });
+    ensureDirectorPanel();
   };
 
   window.addEventListener('loka:run-progress', (e) => {
@@ -983,6 +1095,38 @@ export function createAgents(onComplete) {
   //      停在原地，新节点从下一帧开始浮现
   //   3. 第一次 swap (从 mock 切真实) → 完整重建 + 重启 reveal 动画
   let _liveGraphLastNodeCount = 0;
+
+  // ─── Timeline event ingest (progressive render) ──────────────────────
+  // Each backend timeline event extends `liveAcc` (module-scope) and
+  // triggers an incremental rebuild. Throttled to ~6fps on bursts so
+  // 60+ agent_spawned events don't melt the canvas.
+  let _liveRebuildPending = false;
+  function _schedLiveRebuild() {
+    if (_liveRebuildPending) return;
+    _liveRebuildPending = true;
+    requestAnimationFrame(() => {
+      _liveRebuildPending = false;
+      customGraphData = _liveAccToCustomData();
+      if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: true });
+    });
+  }
+
+  window.addEventListener('loka:run-event', (e) => {
+    if (!progressiveRunActive) return;
+    const evt = (e.detail || {}).event;
+    if (!evt) return;
+    // node_failed → stop progressive mode but leave canvas as-is
+    if (evt.type === 'node_failed') return;
+    if (_ingestRunEvent(evt)) _schedLiveRebuild();
+  });
+
+  window.addEventListener('loka:run-completed', () => {
+    // Once the run is done, allow loka:run-graph-ready (real Zep graph)
+    // to take over if it arrives later. Don't reset accumulator — the
+    // last frame stays on screen as the "final" state until /graph
+    // overrides it or the user navigates to report.
+    progressiveRunActive = false;
+  });
 
   window.addEventListener('loka:run-graph-ready', (e) => {
     const graph = (e.detail || {}).graph;
@@ -1075,10 +1219,19 @@ async function setupKG(el, modal) {
     const { preserveVisibleCount = false } = opts;
     // Prefer the real Zep graph if a project has been loaded; otherwise
     // fall back to the procedural mock so demo mode still looks alive.
+    // EXCEPTION: when progressiveRunActive is true (a workflow run is in
+    // flight and we're driving the canvas from timeline events), keep
+    // the canvas tied strictly to liveAcc — even an empty canvas is
+    // better than a Taylor Swift mock for an unrelated scenario.
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
-    const data = fromCustom && fromCustom.nodes.length
-      ? fromCustom
-      : generateDenseKG(W, H);
+    let data;
+    if (progressiveRunActive) {
+      data = fromCustom || { nodes: [], edges: [] };
+    } else {
+      data = (fromCustom && fromCustom.nodes.length)
+        ? fromCustom
+        : generateDenseKG(W, H);
+    }
 
     // 增量更新模式：保留之前已经"显形"的节点数，让 reveal 动画从那里继续
     // 这样已经看到的节点不会闪、新节点从下一帧开始浮现

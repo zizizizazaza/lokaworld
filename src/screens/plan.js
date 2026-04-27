@@ -28,6 +28,7 @@ import {
   pollRun,
   resolveDecision,
   fetchRunGraph,
+  fetchRunTimeline,
 } from '../lib/workflow_client.js';
 import { createParticipationMode } from '../components/participation-mode.js';
 import { createDecisionCard } from '../components/decision-card.js';
@@ -666,6 +667,12 @@ export function createPlan({ onBack } = {}) {
         detail: { runId: run_id, dag: currentDag },
       }));
 
+      // 启动独立的 timeline 轮询循环（和 pollRun 并行）。每 ~1.5s 拉
+      // 一次 /timeline?cursor=N，对每个新事件 dispatch loka:run-event。
+      // agents.js 的 4 层渲染器消费这些事件来增量构建画布
+      // （取代 Taylor mock）。在 run-completed/failed 时退出。
+      _startTimelinePoll(run_id);
+
       // 在后台 poll，不 await —— 用户已经被切走了
       pollRun(run_id, applyRunStatus, { intervalMs: 2000 })
         .then((final) => {
@@ -697,6 +704,45 @@ export function createPlan({ onBack } = {}) {
       isRunning = false;
     }
   });
+
+  // ---------- Timeline polling (progressive simulation render) ----------
+  // 独立于 pollRun 的轻量轮询循环。每个新 timeline event broadcast 成
+  // window event，agents.js 的 4 层渲染器消费。
+  let _timelinePollAbort = false;
+
+  function _startTimelinePoll(runId) {
+    _timelinePollAbort = false;
+    let cursor = 0;
+    let backoff = 1500;  // ms
+    const stopOn = (e) => {
+      if ((e.detail || {}).runId === runId) _timelinePollAbort = true;
+    };
+    window.addEventListener('loka:run-completed', stopOn, { once: true });
+    window.addEventListener('loka:run-failed', stopOn, { once: true });
+
+    const tick = async () => {
+      if (_timelinePollAbort) return;
+      try {
+        const payload = await fetchRunTimeline(runId, cursor);
+        if (payload && Array.isArray(payload.events)) {
+          for (const evt of payload.events) {
+            window.dispatchEvent(new CustomEvent('loka:run-event', {
+              detail: { runId, event: evt },
+            }));
+          }
+          cursor = Math.max(cursor, payload.cursor || cursor);
+          backoff = payload.events.length > 0 ? 1200 : 2200;
+        } else {
+          backoff = Math.min(backoff + 500, 4000);
+        }
+      } catch (err) {
+        console.warn('timeline poll failed:', err);
+        backoff = Math.min(backoff + 1000, 5000);
+      }
+      if (!_timelinePollAbort) setTimeout(tick, backoff);
+    };
+    setTimeout(tick, 400);
+  }
 
   // ---------- Status application during a run ----------
   // 跟踪：哪些"中间产物"已经向 agents 屏 push 过（避免重复 fetch）

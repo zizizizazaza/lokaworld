@@ -140,6 +140,26 @@ export async function fetchRunGraph(runId) {
 }
 
 /**
+ * Fetch new timeline events appended after `cursor`. Returns
+ *   { events: [{id, t, node_id, type, data}], cursor }
+ * The simulation page's progressive renderer polls this endpoint
+ * (instead of the procedural Taylor mock) and dispatches one
+ * `loka:run-event` CustomEvent per item.
+ *
+ * @param {string} runId
+ * @param {number} [cursor=0]
+ * @returns {Promise<{events: object[], cursor: number}|null>}
+ */
+export async function fetchRunTimeline(runId, cursor = 0) {
+  const res = await fetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`fetchRunTimeline ${res.status}`);
+  const body = await res.json();
+  if (!body.success) return null;
+  return body.data;
+}
+
+/**
  * Submit the user's chosen option for a paused run.
  * @param {string} runId
  * @param {string} nodeId
