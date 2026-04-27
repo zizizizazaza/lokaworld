@@ -269,11 +269,15 @@ export function createPlan({ onBack } = {}) {
     // 3) 真正调后端
     try {
       const cfg = getConfig();
+      // Demo defaults: 200 agents × 10 rounds finishes in ~10-15 min
+      // end-to-end. Bump to (2000, 40) for the full-scale showcase
+      // run — but expect 2-3 hours and watch for Vercel 504s on
+      // long-poll endpoints.
       const dag = await planWorkflow({
         question: scenario,
         mode: cfg.mode,
-        agentCount: 2000,
-        maxRounds: 40,
+        agentCount: 200,
+        maxRounds: 10,
       });
       currentDag = dag;
       setCurrentDag(dag);
