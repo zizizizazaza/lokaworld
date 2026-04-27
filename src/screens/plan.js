@@ -249,6 +249,11 @@ export function createPlan({ onBack } = {}) {
     _planGenTimers = [];
   }
 
+  // Tunables passed from input screen via _setScenario; defaults match
+  // the input screen's slider defaults so manual code paths still work.
+  let currentAgentCount = 200;
+  let currentMaxRounds  = 10;
+
   async function generatePlan(scenario) {
     currentScenario = scenario;
     titleEl.textContent = 'Generating plan…';
@@ -269,15 +274,13 @@ export function createPlan({ onBack } = {}) {
     // 3) 真正调后端
     try {
       const cfg = getConfig();
-      // Demo defaults: 200 agents × 10 rounds finishes in ~10-15 min
-      // end-to-end. Bump to (2000, 40) for the full-scale showcase
-      // run — but expect 2-3 hours and watch for Vercel 504s on
-      // long-poll endpoints.
+      // Tunables come from the input screen's sliders (currentAgentCount /
+      // currentMaxRounds). Demo defaults: 200 × 10 = ~10-15 min end-to-end.
       const dag = await planWorkflow({
         question: scenario,
         mode: cfg.mode,
-        agentCount: 200,
-        maxRounds: 10,
+        agentCount: currentAgentCount,
+        maxRounds: currentMaxRounds,
       });
       currentDag = dag;
       setCurrentDag(dag);
@@ -921,12 +924,26 @@ export function createPlan({ onBack } = {}) {
   });
 
   // ---------- Public API for main.js ----------
-  el._setScenario = (scenario) => {
+  // Optional second arg: { agentCount, maxRounds } from the input screen
+  // sliders. Falls back to demo defaults (200, 10) if not passed.
+  el._setScenario = (scenario, params = {}) => {
     if (!scenario) return;
-    if (scenario === currentScenario && currentDag) return;  // already planned
+    if (typeof params.agentCount === 'number') currentAgentCount = params.agentCount;
+    if (typeof params.maxRounds  === 'number') currentMaxRounds  = params.maxRounds;
+    // If the user changed sliders for the same scenario, drop the
+    // cached DAG so we re-plan with the new tunables.
+    if (scenario === currentScenario && currentDag) {
+      const sameSize = currentDag.agent_count === currentAgentCount
+                    && currentDag.max_rounds === currentMaxRounds;
+      if (sameSize) return;  // already planned with same tunables
+      clearCurrentDag();
+      currentDag = null;
+    }
     // Try restoring from localStorage first
     const cached = getCurrentDag();
-    if (cached && cached.question === scenario) {
+    if (cached && cached.question === scenario
+        && cached.agent_count === currentAgentCount
+        && cached.max_rounds === currentMaxRounds) {
       currentDag = cached;
       titleEl.textContent = scenario.length > 80 ? scenario.slice(0, 80) + '…' : scenario;
       genEl.classList.add('plan-gen--done');

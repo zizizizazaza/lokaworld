@@ -64,19 +64,19 @@ export function createInput(onSubmit) {
               <div class="advanced-param">
                 <div class="advanced-param__header">
                   <span class="advanced-param__label">Simulation Rounds</span>
-                  <span class="advanced-param__value mono" id="val-rounds">40</span>
+                  <span class="advanced-param__value mono" id="val-rounds">10</span>
                 </div>
-                <input type="range" min="10" max="200" value="40" step="5" id="slider-rounds" />
-                <div class="advanced-param__hint">Higher = more precise predictions, longer runtime</div>
+                <input type="range" min="3" max="200" value="10" step="1" id="slider-rounds" />
+                <div class="advanced-param__hint">Higher = more precise predictions, longer runtime. Demo: 10. Showcase: 40+</div>
               </div>
 
               <div class="advanced-param">
                 <div class="advanced-param__header">
                   <span class="advanced-param__label">Agent Population</span>
-                  <span class="advanced-param__value mono" id="val-agents">2,000</span>
+                  <span class="advanced-param__value mono" id="val-agents">200</span>
                 </div>
-                <input type="range" min="500" max="10000" value="2000" step="500" id="slider-agents" />
-                <div class="advanced-param__hint">Number of autonomous agents to deploy in simulation</div>
+                <input type="range" min="20" max="10000" value="200" step="20" id="slider-agents" />
+                <div class="advanced-param__hint">20 = ~3min smoke test · 200 = ~12min demo · 2000+ = full showcase (hours)</div>
               </div>
             </div>
           </div>
@@ -168,11 +168,13 @@ export function createInput(onSubmit) {
     });
   });
 
-  // Primary action — hand the scenario to the Plan screen.
+  // Primary action — hand the scenario + tunables to the Plan screen.
   el.querySelector('#btn-generate-plan').addEventListener('click', () => {
     const scenario = scenarioInput.value.trim();
     if (!scenario) return;
-    onSubmit(scenario);
+    const agentCount = parseInt(el.querySelector('#slider-agents').value, 10) || 200;
+    const maxRounds  = parseInt(el.querySelector('#slider-rounds').value, 10) || 10;
+    onSubmit(scenario, { agentCount, maxRounds });
   });
 
   return el;

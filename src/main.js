@@ -91,8 +91,8 @@ function init() {
   // input's onSubmit needs a reference to plan's _setScenario.
   const landing = createLanding(() => goToScreen(1));
   const plan    = createPlan({ onBack: () => goToScreen(1) });
-  const input   = createInput((scenario) => {
-    if (plan._setScenario) plan._setScenario(scenario);
+  const input   = createInput((scenario, params) => {
+    if (plan._setScenario) plan._setScenario(scenario, params);
     goToScreen(2);
   });
   const agents  = createAgents(() => goToScreen(4));
