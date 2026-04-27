@@ -353,14 +353,18 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
     ctx.save("03b_prepare_kickoff.json", prep["data"])
 
+    prep_task_id = prep["data"].get("task_id")
     already = (
         prep["data"].get("already_prepared")
         or prep["data"].get("status") == "ready"
     )
     if not already:
         while True:
+            status_body = {"simulation_id": sim_id}
+            if prep_task_id:
+                status_body["task_id"] = prep_task_id
             status = ctx.post_json("/api/simulation/prepare/status",
-                                    {"simulation_id": sim_id})
+                                    status_body)
             sd = status["data"]
             pct = sd.get("progress", 0)
             msg = sd.get("message", "")
