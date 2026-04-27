@@ -274,8 +274,16 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # draw the abstract type-level graph (before any concrete agents
     # exist). Color each entity type so downstream agent_spawned events
     # can reuse the same hue for visual continuity.
-    onto_entities = onto.get("entities") or onto.get("entity_types") or []
-    onto_edges = onto.get("edges") or onto.get("relations") or []
+    #
+    # The API returns shape: {ontology: {entity_types: [], edge_types: []}, ...}
+    # Old code looked at top-level keys → found nothing. Peel into the
+    # nested 'ontology' key first, then fallback to top-level for safety.
+    onto_root = onto.get("ontology") if isinstance(onto.get("ontology"), dict) else onto
+    onto_entities = (onto_root.get("entity_types")
+                     or onto_root.get("entities") or [])
+    onto_edges = (onto_root.get("edge_types")
+                  or onto_root.get("edges")
+                  or onto_root.get("relations") or [])
     type_colors = ["#34D399", "#60A5FA", "#FBBF24", "#F472B6", "#A78BFA",
                    "#FB7185", "#22D3EE", "#FACC15", "#94A3B8", "#10B981"]
     for i, ent in enumerate(onto_entities[:10]):
@@ -287,15 +295,37 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             "color": type_colors[i % len(type_colors)],
         })
         time.sleep(0.25)  # paced emit so frontend renders one-by-one
-    for ed in onto_edges[:20]:
+    # Edge spec can carry one OR multiple (source, target) pairs in
+    # source_targets — emit one ontology_relation_type event per pair.
+    relation_count = 0
+    for ed in onto_edges:
         if not isinstance(ed, dict):
             continue
-        ctx.emit_event("ontology_relation_type", {
-            "from": ed.get("from") or ed.get("source") or "",
-            "to": ed.get("to") or ed.get("target") or "",
-            "label": ed.get("name") or ed.get("label") or "RELATES_TO",
-        })
-        time.sleep(0.18)
+        label = ed.get("name") or ed.get("label") or "RELATES_TO"
+        pairs = ed.get("source_targets")
+        if isinstance(pairs, list) and pairs:
+            for pair in pairs:
+                if not isinstance(pair, dict):
+                    continue
+                ctx.emit_event("ontology_relation_type", {
+                    "from": pair.get("source") or "",
+                    "to": pair.get("target") or "",
+                    "label": label,
+                })
+                relation_count += 1
+                time.sleep(0.18)
+                if relation_count >= 24:
+                    break
+        else:
+            ctx.emit_event("ontology_relation_type", {
+                "from": ed.get("from") or ed.get("source") or "",
+                "to": ed.get("to") or ed.get("target") or "",
+                "label": label,
+            })
+            relation_count += 1
+            time.sleep(0.18)
+        if relation_count >= 24:
+            break
 
     ctx.emit(node.id, 100, "Ontology extracted")
 

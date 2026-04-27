@@ -181,17 +181,25 @@ class SimulationManager:
                     break
 
             if onto:
-                onto_entities = (onto.get("entities")
-                                 or onto.get("entity_types") or [])
-                for ent in onto_entities[:8]:
+                # The saved ontology JSON has shape:
+                #   {ontology: {entity_types: [], edge_types: []}, ...}
+                # Peel into the nested 'ontology' key; fallback to top
+                # level for legacy format.
+                onto_root = (onto.get("ontology")
+                             if isinstance(onto.get("ontology"), dict)
+                             else onto)
+                onto_entities = (onto_root.get("entity_types")
+                                 or onto_root.get("entities") or [])
+                for ent in onto_entities[:10]:
                     if not isinstance(ent, dict):
                         continue
                     type_name = ent.get("name") or ent.get("type")
                     if not type_name:
                         continue
                     types_seen.add(type_name)
-                    # 2 seed instances per type
-                    for k in range(2):
+                    # 5 seed instances per type so amplification has
+                    # more variety to work with (0.5 → 5 → up to 2000)
+                    for k in range(5):
                         seed_specs.append((
                             f"{type_name} #{k + 1}",
                             type_name,
