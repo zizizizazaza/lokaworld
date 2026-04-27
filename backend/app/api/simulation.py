@@ -211,11 +211,25 @@ def create_simulation():
         # graph_id is OPTIONAL (lite path workflows skip Zep entirely).
         # When absent, downstream profile generation falls back to LLM-only
         # mode (oasis_profile_generator already handles graph_id=None).
-        graph_id = data.get('graph_id') or project.graph_id or ""
+        #
+        # IMPORTANT: distinguish "key not present" (legacy callers) from
+        # "key present but empty" (workflow handler explicitly forcing
+        # lite). The latter must NOT fall back to project.graph_id —
+        # otherwise an old graph_id from a prior full-path run on the
+        # same project would re-trigger Zep entity reads and 405 the
+        # whole prepare step.
+        force_lite = bool(data.get('force_lite'))
+        if 'graph_id' in data:
+            graph_id = (data.get('graph_id') or "").strip()
+        else:
+            graph_id = (project.graph_id or "").strip()
+        if force_lite:
+            graph_id = ""
         if not graph_id:
             logger.info(
-                f"create_simulation: project {project_id} has no graph_id "
-                f"— running lite path (no Zep enrichment)"
+                f"create_simulation: project {project_id} running lite path "
+                f"(force_lite={force_lite}, project.graph_id="
+                f"{project.graph_id!r}) — Zep skipped"
             )
 
         manager = SimulationManager()

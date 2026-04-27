@@ -420,10 +420,13 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         "project_id": ctx.project_id,
         "enable_twitter": True,
         "enable_reddit": True,
+        # Always send graph_id explicitly so /api/simulation/create
+        # doesn't silently fall back to project.graph_id from a prior
+        # full-path run (which would re-trigger Zep entity reads and
+        # 405 here on the lite path). Empty string == lite path.
+        "graph_id": ctx.graph_id or "",
+        "force_lite": not bool(ctx.graph_id),
     }
-    # graph_id only attached if available (lite path skips it)
-    if ctx.graph_id:
-        create_body["graph_id"] = ctx.graph_id
 
     create = ctx.post_json("/api/simulation/create", create_body)
     if not create.get("success"):
