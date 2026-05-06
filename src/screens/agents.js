@@ -69,6 +69,76 @@ const ACTION_COLOR = {
   MUTE: '#94A3B8',
 };
 
+// Convert liveAcc (stakeholders / ontology types / agents) into the
+// {nodes, edges} shape buildKgFromCustomGraph expects. This is what
+// makes the canvas reflect REAL run state instead of the procedural
+// mock — the canvas grows with each timeline event.
+function _liveAccToGraphData() {
+  if (!liveAcc) return { nodes: [], edges: [] };
+
+  const TYPE_PALETTE = ['#34D399', '#60A5FA', '#FBBF24', '#F472B6',
+                         '#A78BFA', '#FB7185', '#22D3EE', '#FACC15',
+                         '#94A3B8', '#10B981'];
+
+  const nodes = [];
+  // Inner ring: stakeholder roles
+  liveAcc.stakeholders.forEach((s, i) => {
+    nodes.push({
+      uuid: `role:${s.name}`,
+      name: s.name,
+      labels: ['Stakeholder', 'Role'],
+      summary: s.summary || '',
+    });
+  });
+  // Middle ring: ontology entity types — color cycles through palette
+  const typeColor = new Map();
+  let ti = 0;
+  for (const [tname, t] of liveAcc.ontologyTypes) {
+    const color = TYPE_PALETTE[ti % TYPE_PALETTE.length];
+    typeColor.set(tname, color);
+    nodes.push({
+      uuid: `type:${tname}`,
+      name: tname,
+      labels: ['EntityType'],
+      summary: (t && t.description) || '',
+    });
+    ti++;
+  }
+  // Outer ring: agents — inherit their type's color via labels
+  liveAcc.agents.forEach((a) => {
+    nodes.push({
+      uuid: `agent:${a.id}`,
+      name: a.name,
+      labels: [a.type || 'Agent', 'Agent'],
+      summary: a.summary || '',
+    });
+  });
+
+  // Edges
+  const edges = [];
+  // ontology relation type edges (between two type nodes)
+  for (const r of liveAcc.ontologyEdges) {
+    if (!r.from || !r.to) continue;
+    edges.push({
+      source: `type:${r.from}`,
+      target: `type:${r.to}`,
+      relation: r.label || 'RELATES_TO',
+    });
+  }
+  // INSTANCE_OF — connect each agent to its type node (if type seen)
+  liveAcc.agents.forEach((a) => {
+    if (a.type && liveAcc.ontologyTypes.has(a.type)) {
+      edges.push({
+        source: `agent:${a.id}`,
+        target: `type:${a.type}`,
+        relation: 'INSTANCE_OF',
+      });
+    }
+  });
+
+  return { nodes, edges };
+}
+
 function _appendKgLog(logEl, text, color) {
   if (!logEl) return;
   // Clear placeholder div on first real event
@@ -1484,6 +1554,18 @@ export function createAgents(onComplete) {
   //   round_progress → stat-rounds
   //   round_action → sim-feed (with content snippet) + stat-actions
   //   node_started/completed/failed → kg-log markers
+  // Throttled canvas rebuild — many agent_spawned events in a burst
+  // shouldn't trash the d3 simulation 50× per frame. rAF coalesces.
+  let _canvasRebuildPending = false;
+  function schedCanvasRebuild() {
+    if (_canvasRebuildPending) return;
+    _canvasRebuildPending = true;
+    requestAnimationFrame(() => {
+      _canvasRebuildPending = false;
+      if (el._cosmosRebuild) el._cosmosRebuild();
+    });
+  }
+
   window.addEventListener('loka:run-event', (e) => {
     if (!progressiveRunActive || !liveAcc) return;
     const evt = (e.detail || {}).event;
@@ -1494,6 +1576,7 @@ export function createAgents(onComplete) {
     const statN  = el.querySelector('#stat-nodes');
     const statE  = el.querySelector('#stat-edges');
     const statA  = el.querySelector('#stat-agents');
+    let canvasDirty = false;
 
     switch (evt.type) {
       case 'node_started':
@@ -1509,12 +1592,14 @@ export function createAgents(onComplete) {
         liveAcc.stakeholders.push({ name: d.name, summary: d.summary });
         _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
         if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+        canvasDirty = true;
         break;
       case 'ontology_entity_type':
         if (d.name && !liveAcc.ontologyTypes.has(d.name)) {
           liveAcc.ontologyTypes.set(d.name, d);
           _appendKgLog(logEl, `+ entity type · ${d.name}`);
           if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+          canvasDirty = true;
         }
         break;
       case 'ontology_relation_type':
@@ -1522,6 +1607,7 @@ export function createAgents(onComplete) {
           liveAcc.ontologyEdges.push(d);
           _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
           if (statE) statE.textContent = liveAcc.ontologyEdges.length.toLocaleString();
+          canvasDirty = true;
         }
         break;
       case 'agents_total':
@@ -1544,6 +1630,7 @@ export function createAgents(onComplete) {
           if (liveAcc.agents.length % 5 === 1) {
             _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
           }
+          canvasDirty = true;
         }
         break;
       case 'round_progress':
@@ -1562,6 +1649,8 @@ export function createAgents(onComplete) {
       default:
         break;
     }
+
+    if (canvasDirty) schedCanvasRebuild();
   });
 
   window.addEventListener('loka:run-completed', () => {
@@ -1797,18 +1886,33 @@ async function setupKG(el, modal) {
 
   const { mount3DGraph } = await import('./kg-3d.js');
 
-  // Data producer — Cosmograph asks for it on every rebuild. We respect
-  // customGraphData (real Zep payload from a loaded project) and fall
-  // back to the procedural mock so demo mode stays alive.
+  // Data producer — Cosmograph asks for it on every rebuild.
+  // Priority:
+  //   1. progressiveRunActive: ALWAYS use the live accumulator (real
+  //      stakeholders / types / agents from timeline events). Empty
+  //      stub at start; grows as events flow in. NEVER mock.
+  //   2. customGraphData (real Zep payload from a loaded project)
+  //   3. procedural mock (only when no run + no project loaded)
   function produceData() {
     const W = wrapper.clientWidth || 800;
     const H = wrapper.clientHeight || 600;
+    if (progressiveRunActive) {
+      const live = _liveAccToGraphData();
+      const adapted = buildKgFromCustomGraph(live, W, H);
+      return adapted && adapted.nodes.length
+        ? { nodes: adapted.nodes, edges: adapted.edges }
+        : { nodes: [], edges: [] };
+    }
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     const data = fromCustom && fromCustom.nodes.length ? fromCustom : generateDenseKG(W, H);
     return { nodes: data.nodes, edges: data.edges };
   }
 
   const cosmos = mount3DGraph(host, modal, produceData);
+  // Expose rebuild so the timeline event listener (in createAgents) can
+  // refresh the canvas when liveAcc changes. Throttled via rAF in the
+  // listener, so this just calls through.
+  el._cosmosRebuild = () => cosmos.rebuild();
 
   // Live counts that follow the growth animation (not the final dataset).
   let liveNodeCount = 0;
