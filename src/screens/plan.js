@@ -114,18 +114,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
 
       <div class="run-row">
         <div>
-          <div class="run-row__label">Run mode</div>
-          <div class="run-mode-row">
-            <button class="run-mode-btn is-active" data-runmode="demo">
-              <div class="run-mode-btn__name">Demo</div>
-              <div class="run-mode-btn__desc">Pre-computed snapshot · instant · no API key</div>
-            </button>
-            <button class="run-mode-btn" data-runmode="real">
-              <div class="run-mode-btn__name">Real analysis</div>
-              <div class="run-mode-btn__desc">Full pipeline · 10–30 min · uses your LLM key</div>
-            </button>
+          <div class="run-row__label">Run details</div>
+          <div class="run-row__hint" id="run-details-hint">
+            Real multi-agent run · uses the configured LLM key on the backend ·
+            duration depends on agent population × rounds.
           </div>
-          <div class="run-row__hint">Demo runs are deterministic and free. Real runs charge against your connected LLM key.</div>
         </div>
         <div class="run-row__footer">
           <button class="flow-btn flow-btn--ghost" id="btn-back-to-scenario">← Edit scenario</button>
@@ -147,39 +140,79 @@ export function createPlan({ onSubmit, onBack } = {}) {
   let scenarioText = '';
   let started = false;
 
-  function runAnimation() {
+  function appendTrace(text, settle = false) {
+    const line = document.createElement('li');
+    line.className = 'trace-item';
+    line.innerHTML = `<span class="trace-dot"></span><span>${text}</span>`;
+    traceEl.appendChild(line);
+    const items = traceEl.querySelectorAll('.trace-item');
+    items.forEach((it, idx) => {
+      if (idx === items.length - 1) {
+        it.classList.add('is-visible');
+        if (settle) it.classList.add('is-settled');
+      } else it.classList.add('is-settled');
+    });
+    requestAnimationFrame(() => line.classList.add('is-visible'));
+  }
+  function setProgress(pct, label) {
+    fillEl.style.width = `${pct}%`;
+    pctEl.textContent = `${pct}%`;
+    if (label) labelEl.textContent = label;
+  }
+
+  // Real planWorkflow call. Replaces the static TRACE_LINES animation.
+  // The Manager Agent on the backend takes 8-15s to plan a DAG; while
+  // waiting we show a few real-status trace lines paced manually so
+  // the user sees something is happening.
+  async function runRealPlanning() {
     if (started) return;
     started = true;
-    let i = 0;
-    const total = TRACE_LINES.length;
-    const interval = setInterval(() => {
-      if (i >= total) {
-        clearInterval(interval);
-        // Mark thinking done, hydrate steps
-        thinking.classList.add('is-done');
-        labelEl.textContent = 'Plan ready';
-        pctEl.textContent = '100%';
-        planKick.textContent = 'Plan ready · pick mode';
-        planTitle.innerHTML = 'Compose the <em>simulation.</em>';
-        hydrateSteps();
-        return;
+    setProgress(5, 'Connecting to Manager Agent…');
+    appendTrace(`Reading scenario: "${scenarioText.slice(0, 80)}${scenarioText.length > 80 ? '…' : ''}"`);
+    await new Promise(r => setTimeout(r, 220));
+    setProgress(15, 'Planning workflow…');
+    appendTrace(`Tunables · ${currentAgentCount.toLocaleString()} agents · ${currentMaxRounds} rounds`);
+    await new Promise(r => setTimeout(r, 200));
+    appendTrace('Manager Agent decomposing scenario into DAG nodes…');
+
+    try {
+      // Try cache first (TTL'd in participation_state)
+      let dag = getCurrentDag();
+      const cacheValid = dag
+        && dag.question === scenarioText
+        && dag.agent_count === currentAgentCount
+        && dag.max_rounds === currentMaxRounds;
+      if (!cacheValid) {
+        setProgress(40, 'Calling /api/workflow/plan…');
+        dag = await planWorkflow({
+          question: scenarioText,
+          mode: 'sandbox',
+          agentCount: currentAgentCount,
+          maxRounds: currentMaxRounds,
+        });
+        setCurrentDag(dag);
+      } else {
+        appendTrace('Using cached plan (same scenario + tunables)');
       }
-      const line = document.createElement('li');
-      line.className = 'trace-item';
-      line.innerHTML = `<span class="trace-dot"></span><span>${TRACE_LINES[i]}</span>`;
-      traceEl.appendChild(line);
-      // settle older lines
-      const items = traceEl.querySelectorAll('.trace-item');
-      items.forEach((it, idx) => {
-        if (idx === items.length - 1) it.classList.add('is-visible');
-        else it.classList.add('is-settled');
-      });
-      requestAnimationFrame(() => line.classList.add('is-visible'));
-      i++;
-      const pct = Math.round((i / total) * 100);
-      fillEl.style.width = pct + '%';
-      pctEl.textContent = pct + '%';
-    }, 380);
+      currentDag = dag;
+      setProgress(85, 'Rendering plan…');
+      appendTrace(`Plan ready: ${dag.nodes.length} stages · est. ${dag.total_est_minutes || '?'}min`);
+
+      // Done
+      setProgress(100, 'Plan ready');
+      thinking.classList.add('is-done');
+      planKick.textContent = `Plan ready · ${dag.nodes.length} stages`;
+      planTitle.innerHTML = 'Compose the <em>simulation.</em>';
+      hydrateRealSteps(dag);
+    } catch (err) {
+      console.error('planWorkflow failed:', err);
+      setProgress(100, 'Planning failed');
+      labelEl.style.color = '#dc2626';
+      appendTrace(`✗ ${err.message || 'plan failed'}`);
+      thinking.classList.add('is-done');
+      planKick.textContent = 'Plan failed — check backend';
+      planTitle.innerHTML = 'Plan <em>failed.</em>';
+    }
   }
 
   let currentMode = 'sandbox';
@@ -189,14 +222,35 @@ export function createPlan({ onSubmit, onBack } = {}) {
     return 'Pause for me';
   }
 
-  function hydrateSteps() {
+  // Render from real DAG (planWorkflow result). Replaces the static
+  // PLAN_STEPS rendering. Each node becomes one step; nodes with
+  // decision_point set are toggleable in user mode.
+  function hydrateRealSteps(dag) {
+    if (!dag || !dag.nodes) return;
+    // Rebuild skeleton with the right COUNT of items first
+    stepsEl.innerHTML = dag.nodes.map((_, i) => `
+      <li class="plan-step plan-step--skeleton" data-i="${i}" style="animation-delay:${i * 60}ms">
+        <div class="plan-step__num">${String(i + 1).padStart(2, '0')}</div>
+        <div>
+          <div class="flow-skeleton flow-skeleton--title"></div>
+          <div class="flow-skeleton flow-skeleton--line-a"></div>
+          <div class="flow-skeleton flow-skeleton--line-b"></div>
+        </div>
+        <div class="flow-skeleton" style="width:36px;height:10px;"></div>
+      </li>
+    `).join('');
+
     const items = stepsEl.querySelectorAll('.plan-step');
     items.forEach((li, idx) => {
       setTimeout(() => {
-        const s = PLAN_STEPS[idx];
+        const node = dag.nodes[idx];
+        if (!node) return;
         li.classList.remove('plan-step--skeleton');
-        const isDP = USER_DP_INDICES.has(idx);
-        // Switch rendered for every DP step; visibility controlled by .plan-step--switchable
+        li.dataset.nodeId = node.id;
+        const tool = node.tool || node.kind || node.type || 'agent';
+        const desc = (node.description || '').slice(0, 220);
+        const time = node.est_minutes != null ? `${node.est_minutes}m` : '?';
+        const isDP = !!node.decision_point;
         const switchHtml = isDP ? `
           <button type="button" class="plan-step__switch is-on" data-idx="${idx}" aria-pressed="true">
             <span class="plan-step__switch-label">${switchLabel(currentMode)}</span>
@@ -204,21 +258,20 @@ export function createPlan({ onSubmit, onBack } = {}) {
           </button>
         ` : '';
         li.innerHTML = `
-          <div class="plan-step__num">${s.num}</div>
+          <div class="plan-step__num">${String(idx + 1).padStart(2, '0')}</div>
           <div>
             <div class="plan-step__tool">
               <span class="plan-step__tool-label">Tool</span>
-              <span class="plan-step__tool-name">${s.tool}</span>
+              <span class="plan-step__tool-name">${tool}</span>
             </div>
-            <div class="plan-step__title">${s.title}</div>
-            <div class="plan-step__desc">${s.desc}</div>
+            <div class="plan-step__title">${node.name || node.id}</div>
+            <div class="plan-step__desc">${desc}</div>
           </div>
           <div class="plan-step__meta">
-            <div class="plan-step__time">~${s.time}</div>
+            <div class="plan-step__time">~${time}</div>
             ${switchHtml}
           </div>
         `;
-        // Wire switch toggling (only in user mode; community switches are locked-on)
         const sw = li.querySelector('.plan-step__switch');
         if (sw) sw.addEventListener('click', () => {
           if (currentMode !== 'user') return;
@@ -233,8 +286,12 @@ export function createPlan({ onSubmit, onBack } = {}) {
   function setStepSwitchVisibility(mode) {
     currentMode = mode;
     const lis = stepsEl.querySelectorAll('.plan-step');
-    lis.forEach((li, idx) => {
-      const isDP = USER_DP_INDICES.has(idx);
+    lis.forEach((li) => {
+      // Real DAG: a step is a decision point iff its node has decision_point set
+      const nodeId = li.dataset.nodeId;
+      const node = currentDag && currentDag.nodes
+        ? currentDag.nodes.find(n => n.id === nodeId) : null;
+      const isDP = !!(node && node.decision_point);
       const shouldShow = (mode === 'community' || mode === 'user') && isDP;
       li.classList.toggle('plan-step--switchable', shouldShow);
       // Update label text and lock state for community mode
@@ -264,7 +321,9 @@ export function createPlan({ onSubmit, onBack } = {}) {
     if (typeof params.agentCount === 'number') currentAgentCount = params.agentCount;
     if (typeof params.maxRounds  === 'number') currentMaxRounds  = params.maxRounds;
   };
-  // main.js calls _runAnimation after navigating in
+  // main.js calls _runAnimation after navigating in. Triggers a real
+  // planWorkflow call (replacing the static TRACE_LINES + PLAN_STEPS
+  // mock animation entirely).
   el._runAnimation = () => {
     started = false;
     traceEl.innerHTML = '';
@@ -272,12 +331,14 @@ export function createPlan({ onSubmit, onBack } = {}) {
     pctEl.textContent = '0%';
     thinking.classList.remove('is-done');
     labelEl.textContent = 'Analysing scenario';
+    labelEl.style.color = '';
     planKick.textContent = 'Generating plan…';
     planTitle.innerHTML = 'Reading <em>scenario.</em>';
-    // re-skeleton
-    stepsEl.innerHTML = PLAN_STEPS.map((_, i) => `
+    // Initial skeleton — placeholder count of 6 until real DAG arrives
+    const PLACEHOLDER_COUNT = 6;
+    stepsEl.innerHTML = Array.from({ length: PLACEHOLDER_COUNT }).map((_, i) => `
       <li class="plan-step plan-step--skeleton" data-i="${i}" style="animation-delay:${i * 60}ms">
-        <div class="plan-step__num">${PLAN_STEPS[i].num}</div>
+        <div class="plan-step__num">${String(i + 1).padStart(2, '0')}</div>
         <div>
           <div class="flow-skeleton flow-skeleton--title"></div>
           <div class="flow-skeleton flow-skeleton--line-a"></div>
@@ -286,7 +347,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
         <div class="flow-skeleton" style="width:36px;height:10px;"></div>
       </li>
     `).join('');
-    runAnimation();
+    if (scenarioText) runRealPlanning();
   };
 
   // ── participation mode ──
@@ -301,66 +362,29 @@ export function createPlan({ onSubmit, onBack } = {}) {
     });
   });
 
-  // ── run mode ──
-  el.querySelectorAll('.run-mode-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      el.querySelectorAll('.run-mode-btn').forEach(b => b.classList.remove('is-active'));
-      btn.classList.add('is-active');
-    });
-  });
-
   el.querySelector('#btn-back-to-scenario').addEventListener('click', () => onBack && onBack());
 
-  // ── Start run flow ───────────────────────────────────────────────
-  // Branches on the active 'run mode' card (demo vs real):
-  //   demo → just navigate to agents (zizi's original flow, mock data)
-  //   real → call /api/workflow/plan, then /api/workflow/run, poll
-  //          status, dispatch loka:navigate-to-report on completion
-  //          (so main.js hydrates agents + report from the project_id).
+  // ── Start run flow (always real, no demo branch) ───────────────────
+  // Plan was already called in _runAnimation when we entered this screen.
+  // Click → /api/workflow/run, poll status, dispatch navigate-to-report
+  // on completion (main.js hydrates agents + report from project_id).
   const startBtn = el.querySelector('#btn-start-run');
   startBtn.addEventListener('click', async () => {
-    const runMode = el.querySelector('.run-mode-btn.is-active')?.dataset?.runmode || 'demo';
-    if (runMode === 'demo') {
-      onSubmit && onSubmit();
-      return;
-    }
-
-    // Real run path
-    if (!scenarioText) {
-      console.warn('Start run: no scenario set — falling back to demo nav');
-      onSubmit && onSubmit();
+    if (!currentDag) {
+      console.warn('Start run: plan not ready yet');
       return;
     }
     startBtn.disabled = true;
-    startBtn.textContent = 'Planning…';
+    startBtn.textContent = 'Starting…';
     try {
-      // 1) Plan workflow (Manager Agent → DAG)
-      let dag = getCurrentDag();
-      const cacheValid = dag
-        && dag.question === scenarioText
-        && dag.agent_count === currentAgentCount
-        && dag.max_rounds === currentMaxRounds;
-      if (!cacheValid) {
-        dag = await planWorkflow({
-          question: scenarioText,
-          mode: 'sandbox',
-          agentCount: currentAgentCount,
-          maxRounds: currentMaxRounds,
-        });
-        setCurrentDag(dag);
-      }
-      currentDag = dag;
-
-      // 2) Start the run
-      startBtn.textContent = 'Starting…';
       let runStartData;
       try {
-        runStartData = await runWorkflow(dag.workflow_id, { dag });
+        runStartData = await runWorkflow(currentDag.workflow_id, { dag: currentDag });
       } catch (err) {
         if (!err.recoverable) throw err;
         // Backend redeployed; cache invalid — replan + retry
         clearCurrentDag();
-        const fresh = await replanAndRun(dag, {});
+        const fresh = await replanAndRun(currentDag, {});
         currentDag = fresh.dag;
         setCurrentDag(currentDag);
         runStartData = { run_id: fresh.run_id };

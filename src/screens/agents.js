@@ -22,6 +22,77 @@ import {
 import { createAgentModal, showAgentDetail, showNodeDetail } from '../components/agent-modal.js';
 import { delay, staggerReveal, formatNumber } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
+import { ensureDirectorPanel } from '../components/director-panel.js';
+
+// Flag: set true by loka:run-started, false by completed/failed/loadProject.
+// When true, _runAnimation short-circuits the mock — the right panel
+// shows a 'live run in progress' state populated by timeline events
+// (via DirectorPanel) instead of fake Sarah Chen / Raffles Hotel rows.
+let progressiveRunActive = false;
+
+// Wipe the right-side mock content (kg-log, agent-list, sim-feed,
+// behavior chain, metrics) and show a 'live run · awaiting events'
+// placeholder. DirectorPanel handles the actual streaming narrative.
+function _resetRightPanelToLive(el) {
+  const wipeEl = (sel, html) => {
+    const e = el.querySelector(sel);
+    if (e) e.innerHTML = html;
+  };
+  const livePlaceholder = `
+    <div style="padding:18px 14px; text-align:center; color:#94a3b8;
+                font-size:11px; line-height:1.6;">
+      <span style="display:inline-block; width:8px; height:8px;
+                   border-radius:50%; background:#60A5FA;
+                   box-shadow:0 0 8px #60A5FA;
+                   animation: simLivePulse 1.4s ease-in-out infinite;
+                   vertical-align:middle; margin-right:6px;"></span>
+      Live · awaiting backend events
+    </div>
+  `;
+  wipeEl('#kg-log', livePlaceholder);
+  wipeEl('#agent-list', '');
+  wipeEl('#sim-feed', `
+    <div class="sim-feed__init">
+      <div class="sim-feed__init-dot"></div>
+      <span>Simulation will begin once agents are ready…</span>
+    </div>
+  `);
+  // Behavior chain step replaced with a real-mode placeholder
+  const chainEl = el.querySelector('#behavior-chain');
+  if (chainEl && !chainEl.dataset.live) {
+    chainEl.dataset.live = '1';
+    chainEl.innerHTML = `
+      <div style="padding:14px; text-align:center; color:#64748b;
+                  font-size:11px; line-height:1.5;">
+        Behavior chain analysis appears in the
+        <strong style="color:#93c5fd;">final report</strong>.
+      </div>
+    `;
+  }
+  // Reset stats
+  ['#stat-nodes', '#stat-edges', '#stat-agents'].forEach(s => {
+    const e = el.querySelector(s);
+    if (e) e.textContent = '0';
+  });
+  const acc = el.querySelector('#stat-accuracy');
+  if (acc) acc.textContent = '—';
+  // Counter under agent list
+  const counter = el.querySelector('#agent-counter');
+  if (counter) {
+    counter.textContent = 'Awaiting agent generation…';
+    counter.style.color = '';
+  }
+  // Inject keyframe once
+  if (!document.getElementById('sim-live-keyframes')) {
+    const k = document.createElement('style');
+    k.id = 'sim-live-keyframes';
+    k.textContent = `@keyframes simLivePulse {
+      0%,100%{opacity:1;transform:scale(1);}
+      50%{opacity:0.3;transform:scale(0.7);}
+    }`;
+    document.head.appendChild(k);
+  }
+}
 import { getConfig, getCurrentPlan } from '../lib/participation_state.js';
 import {
   DECISION_POINTS, PARTICIPATION_MODES,
@@ -1227,10 +1298,31 @@ export function createAgents(onComplete) {
     completeEl.querySelector('#btn-view-analytics').addEventListener('click', onComplete);
   };
 
+  // External listener: when a real run starts, flag progressiveRunActive
+  // so the next _runAnimation call skips the mock and shows live state.
+  window.addEventListener('loka:run-started', () => {
+    progressiveRunActive = true;
+    // Mount the floating DirectorPanel so the user sees real-time
+    // narrative of every backend timeline event.
+    ensureDirectorPanel();
+    // Reset right panel content + show 'live' state
+    _resetRightPanelToLive(el);
+  });
+  window.addEventListener('loka:run-completed', () => { progressiveRunActive = false; });
+  window.addEventListener('loka:run-failed',    () => { progressiveRunActive = false; });
+
   // ── Animation runner (Phase 1 — World Build) ──────────────────────────
   el._runAnimation = async () => {
     const { rebuildKG, nodeCount, edgeCount } = await setupKG(el, modal);
     el._rebuildKG = rebuildKG;
+
+    // Real run in flight: skip the entire mock animation. The right
+    // panel shows a 'live · awaiting events' state; DirectorPanel
+    // (mounted on loka:run-started) handles streaming narrative.
+    if (progressiveRunActive) {
+      _resetRightPanelToLive(el);
+      return;
+    }
 
     const animateStat = (statEl, target, suffix = '') => {
       let v = 0;
