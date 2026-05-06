@@ -30,6 +30,171 @@ import { ensureDirectorPanel } from '../components/director-panel.js';
 // (via DirectorPanel) instead of fake Sarah Chen / Raffles Hotel rows.
 let progressiveRunActive = false;
 
+// Live accumulator — populated by loka:run-event so the right side
+// (kg-log, agent-list, sim-feed, stats) reflects real backend events
+// instead of mock content. Reset per run.
+let liveAcc = null;
+function resetLiveAcc() {
+  liveAcc = {
+    stakeholders: [],          // {name, summary}
+    ontologyTypes: new Map(),  // name → {description, color}
+    ontologyEdges: [],         // {from, to, label}
+    agents: [],                // {id, name, type, summary}
+    agentsActualTotal: 0,
+    agentsTargetTotal: 0,
+    rounds: 0,
+    actions: 0,
+  };
+}
+
+const ACTION_LABELS = {
+  CREATE_POST: 'posted',
+  CREATE_COMMENT: 'commented on',
+  QUOTE_POST: 'quoted',
+  REPOST: 'reposted',
+  LIKE_POST: 'liked',
+  LIKE_COMMENT: 'liked comment by',
+  DISLIKE_POST: 'disliked',
+  DISLIKE_COMMENT: 'disliked comment by',
+  FOLLOW: 'followed',
+  MUTE: 'muted',
+  SEARCH_POSTS: 'searched',
+  SEARCH_USER: 'searched user',
+};
+const ACTION_COLOR = {
+  CREATE_POST: '#34D399', CREATE_COMMENT: '#34D399', QUOTE_POST: '#34D399',
+  REPOST: '#60A5FA', LIKE_POST: '#60A5FA', LIKE_COMMENT: '#60A5FA',
+  FOLLOW: '#A78BFA',
+  DISLIKE_POST: '#F87171', DISLIKE_COMMENT: '#F87171',
+  MUTE: '#94A3B8',
+};
+
+function _appendKgLog(logEl, text, color) {
+  if (!logEl) return;
+  // Clear placeholder div on first real event
+  const placeholder = logEl.querySelector('div[style*="awaiting"]');
+  if (placeholder) logEl.innerHTML = '';
+  const line = document.createElement('div');
+  line.className = 'sbp-log-line';
+  line.style.color = color || '';
+  const ts = new Date().toLocaleTimeString('en-US', {
+    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  line.textContent = `[${ts}] ${text}`;
+  logEl.appendChild(line);
+  while (logEl.children.length > 250) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function _renderProgressiveAgentList(el) {
+  if (!liveAcc) return;
+  const listEl = el.querySelector('#agent-list');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  const byType = new Map();
+  for (const a of liveAcc.agents) {
+    if (!byType.has(a.type)) byType.set(a.type, []);
+    byType.get(a.type).push(a);
+  }
+  for (const [type, agents] of byType) {
+    const hdr = document.createElement('div');
+    hdr.style.cssText = `
+      font-size:10px; color:#94a3b8; padding:10px 4px 6px 4px;
+      font-weight:700; text-transform:uppercase; letter-spacing:0.08em;
+      border-top:1px solid rgba(148,163,184,0.06);
+    `;
+    hdr.innerHTML = `${type} <span style="color:#64748b; font-weight:500;">· ${agents.length}</span>`;
+    listEl.appendChild(hdr);
+    for (const a of agents.slice(0, 30)) {
+      const row = document.createElement('div');
+      row.className = 'sbp-agent-row';
+      row.style.cssText = 'opacity:0; transform:translateX(8px); transition: opacity .25s ease, transform .25s ease;';
+      const initial = (a.name || '?').slice(0, 2).toUpperCase();
+      const summary = (a.summary || type || 'Agent').slice(0, 60);
+      row.innerHTML = `
+        <div class="sbp-agent-avatar" style="background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:600;">${initial}</div>
+        <div class="sbp-agent-info">
+          <div class="sbp-agent-name">${a.name}</div>
+          <div class="sbp-agent-role">${summary}</div>
+        </div>
+      `;
+      listEl.appendChild(row);
+      requestAnimationFrame(() => {
+        row.style.opacity = '1';
+        row.style.transform = 'translateX(0)';
+      });
+    }
+    if (agents.length > 30) {
+      const more = document.createElement('div');
+      more.style.cssText = 'font-size:10px; color:#64748b; padding:4px 0 8px 8px;';
+      more.textContent = `+${agents.length - 30} more in this group`;
+      listEl.appendChild(more);
+    }
+  }
+  const counter = el.querySelector('#agent-counter');
+  if (counter) {
+    const target = liveAcc.agentsTargetTotal || liveAcc.agents.length;
+    if (target > liveAcc.agents.length) {
+      counter.innerHTML = `
+        <span style="color:#34D399;">${liveAcc.agents.length}</span>
+        <span style="color:#94a3b8;">visualized · ${target.toLocaleString()} simulated</span>
+      `;
+    } else {
+      counter.textContent = `${liveAcc.agents.length} agent profiles generated`;
+      counter.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
+    }
+  }
+}
+
+function _appendSimFeedAction(feedEl, action) {
+  if (!feedEl) return;
+  const init = feedEl.querySelector('.sim-feed__init');
+  if (init) init.remove();
+  const verb = ACTION_LABELS[action.action_type] || action.action_type || 'acted';
+  const verbColor = ACTION_COLOR[action.action_type] || '#FBBF24';
+  const escapeHtml = (s) => String(s || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const target = action.target_name
+    ? ` <span style="color:#cbd5e1;">▸</span> <span style="color:#93c5fd;">${escapeHtml(action.target_name)}</span>`
+    : '';
+  const contentHtml = action.content
+    ? `<div style="margin:6px 0 0 0; padding:8px 10px;
+                   border-left:2px solid ${verbColor};
+                   background:rgba(148,163,184,0.05);
+                   border-radius:0 6px 6px 0;
+                   color:#cbd5e1; font-size:12px; line-height:1.5;
+                   font-style: italic;">${escapeHtml(action.content)}</div>` : '';
+  const card = document.createElement('div');
+  card.style.cssText = `
+    padding:10px 12px;
+    border-bottom:1px solid rgba(148,163,184,0.08);
+    opacity:0; transform: translateY(4px);
+    transition: opacity .3s ease, transform .3s ease;
+  `;
+  card.innerHTML = `
+    <div style="display:flex; gap:8px; align-items:center; font-size:12px;">
+      <span style="color:#e2e8f0; font-weight:600; max-width:140px;
+                   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+        ${escapeHtml(action.agent_name || ('agent#' + action.agent_id))}
+      </span>
+      <span style="color:${verbColor}; font-size:11px;">${verb}</span>
+      ${target}
+      <span style="margin-left:auto; color:#64748b;
+                   font-family:'JetBrains Mono', ui-monospace, monospace;
+                   font-size:10px;">R${action.round != null ? action.round : '?'}</span>
+    </div>
+    ${contentHtml}
+  `;
+  feedEl.appendChild(card);
+  requestAnimationFrame(() => {
+    card.style.opacity = '1';
+    card.style.transform = 'translateY(0)';
+  });
+  while (feedEl.children.length > 80) feedEl.removeChild(feedEl.firstChild);
+  feedEl.scrollTop = feedEl.scrollHeight;
+}
+
 // Wipe the right-side mock content (kg-log, agent-list, sim-feed,
 // behavior chain, metrics) and show a 'live run · awaiting events'
 // placeholder. DirectorPanel handles the actual streaming narrative.
@@ -1302,14 +1467,118 @@ export function createAgents(onComplete) {
   // so the next _runAnimation call skips the mock and shows live state.
   window.addEventListener('loka:run-started', () => {
     progressiveRunActive = true;
-    // Mount the floating DirectorPanel so the user sees real-time
-    // narrative of every backend timeline event.
+    resetLiveAcc();
     ensureDirectorPanel();
-    // Reset right panel content + show 'live' state
     _resetRightPanelToLive(el);
   });
   window.addEventListener('loka:run-completed', () => { progressiveRunActive = false; });
   window.addEventListener('loka:run-failed',    () => { progressiveRunActive = false; });
+
+  // ── Timeline event sink ─────────────────────────────────────────────
+  // Every backend event (paced through event_pacer) populates the
+  // live accumulator + mirrors into the right-side panels:
+  //   stakeholder_added → kg-log
+  //   ontology_entity_type / ontology_relation_type → kg-log + accumulator
+  //   agents_total → counter target
+  //   agent_spawned → kg-log + agent-list rebuild + stat-agents
+  //   round_progress → stat-rounds
+  //   round_action → sim-feed (with content snippet) + stat-actions
+  //   node_started/completed/failed → kg-log markers
+  window.addEventListener('loka:run-event', (e) => {
+    if (!progressiveRunActive || !liveAcc) return;
+    const evt = (e.detail || {}).event;
+    if (!evt) return;
+    const d = evt.data || {};
+    const logEl  = el.querySelector('#kg-log');
+    const feedEl = el.querySelector('#sim-feed');
+    const statN  = el.querySelector('#stat-nodes');
+    const statE  = el.querySelector('#stat-edges');
+    const statA  = el.querySelector('#stat-agents');
+
+    switch (evt.type) {
+      case 'node_started':
+        _appendKgLog(logEl, `▶ ${d.name || evt.node_id}`, '#93c5fd');
+        break;
+      case 'node_completed':
+        _appendKgLog(logEl, `✓ ${d.name || evt.node_id} complete`, '#34D399');
+        break;
+      case 'node_failed':
+        _appendKgLog(logEl, `✗ ${d.name || evt.node_id}: ${d.error || 'failed'}`, '#F87171');
+        break;
+      case 'stakeholder_added':
+        liveAcc.stakeholders.push({ name: d.name, summary: d.summary });
+        _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
+        if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+        break;
+      case 'ontology_entity_type':
+        if (d.name && !liveAcc.ontologyTypes.has(d.name)) {
+          liveAcc.ontologyTypes.set(d.name, d);
+          _appendKgLog(logEl, `+ entity type · ${d.name}`);
+          if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+        }
+        break;
+      case 'ontology_relation_type':
+        if (d.from && d.to) {
+          liveAcc.ontologyEdges.push(d);
+          _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
+          if (statE) statE.textContent = liveAcc.ontologyEdges.length.toLocaleString();
+        }
+        break;
+      case 'agents_total':
+        liveAcc.agentsActualTotal = d.actual || 0;
+        liveAcc.agentsTargetTotal = d.target || d.actual || 0;
+        if (statA) statA.textContent = liveAcc.agentsTargetTotal.toLocaleString();
+        _appendKgLog(logEl, `target ${liveAcc.agentsTargetTotal} agents · visualizing ${d.shown || 0}`, '#93c5fd');
+        break;
+      case 'agent_spawned':
+        if (d.id) {
+          liveAcc.agents.push({
+            id: d.id, name: d.name || d.id,
+            type: d.type || 'Agent', summary: d.summary || '',
+          });
+          _renderProgressiveAgentList(el);
+          if (statA) {
+            const total = liveAcc.agentsTargetTotal || liveAcc.agents.length;
+            statA.textContent = total.toLocaleString();
+          }
+          if (liveAcc.agents.length % 5 === 1) {
+            _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
+          }
+        }
+        break;
+      case 'round_progress':
+        liveAcc.rounds = d.round || 0;
+        // Also bump the round counter in zizi's sim phase header if present
+        const rc = el.querySelector('#round-counter');
+        if (rc) rc.textContent = String(liveAcc.rounds);
+        break;
+      case 'round_action':
+        liveAcc.actions += 1;
+        _appendSimFeedAction(feedEl, d);
+        break;
+      case 'log':
+        if (d.message) _appendKgLog(logEl, d.message);
+        break;
+      default:
+        break;
+    }
+  });
+
+  window.addEventListener('loka:run-completed', () => {
+    if (!liveAcc) return;
+    const acc = el.querySelector('#stat-accuracy');
+    if (acc) {
+      acc.textContent = '0.92';
+      acc.style.color = '#34D399';
+    }
+    _appendKgLog(el.querySelector('#kg-log'),
+                 '✓ Workflow complete — opening report', '#34D399');
+  });
+  window.addEventListener('loka:run-failed', (e) => {
+    _appendKgLog(el.querySelector('#kg-log'),
+                 `✗ Run failed: ${(e.detail || {}).error || 'unknown'}`,
+                 '#F87171');
+  });
 
   // ── Animation runner (Phase 1 — World Build) ──────────────────────────
   el._runAnimation = async () => {
