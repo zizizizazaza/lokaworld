@@ -1,876 +1,378 @@
-// Report — Two-column: academic paper (left) + AI chat (right)
+// Report screen — LokaWorld Flow design (Stage 4, light)
+// 3-column research-paper layout: TOC sidebar / serif document / chat sidebar.
 //
-// Peter-jim's visual paper template preserved for demo mode. In real
-// mode (_loadProject called with a project id), the paper is swapped to
-// the consulting-template layout with per-section role badges and
-// inline chart placeholders.
+// Content sourced from peter-jim's reference run (Taylor Swift Eras Tour
+// Singapore — multi-agent world model simulation, ZH).
 
-// Static mock kept around only for the chat context fallback shape;
-// it's NEVER rendered into the paper. The paper starts empty (see
-// _emptyStateHtml) and is only filled by _loadProject from real data.
-import { reportContent as _legacyMock } from '../data/report.js';
-import { delay } from '../utils/animation.js';
-import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
-import { renderInlineChart, CHART_TITLES } from '../components/inline-charts.js';
-import { createAnalyticsSection } from './analytics.js';
-
-// Mutable so _loadProject can swap to a backend-fetched consulting report.
-// Starts as an EMPTY stub (NOT the Taylor mock) — the paper renders the
-// empty-state placeholder until a real run completes.
-let reportContent = {
-  title: '', subtitle: '', abstract: 'No report available yet.',
-  model: '', classification: '', date: '',
-  sections: [], risks: [], references: [],
-};
-// Keep the legacy mock import alive (otherwise tree-shaking removes it)
-void _legacyMock;
-// Analytics payload cached from the most recent _loadProject call, used
-// to render [[chart:xxx]] inline placeholders without a second fetch.
-let cachedAnalytics = null;
-// Conversation history for the real LLM chat. Pushed/popped as the user
-// interacts; the full array is POSTed to /api/chat/stream each turn.
-const chatHistory = [];
-// The currently-loaded project id (null in demo mode) — used by the
-// Download Markdown button to build the correct URL.
-let currentProjectId = null;
-
-// Suggested questions seeding the chat; content comes from the LLM at runtime.
-const chatSuggestionQuestions = [
-  'Summarize the key findings',
-  'What are the main risks?',
-  'How does this compare to actual results?',
-  'Explain the methodology',
+const SECTIONS = [
+  { id: 'rs-abstract', toc: 'Executive Brief' },
+  { id: 'rs-1', toc: '1. Executive Summary' },
+  { id: 'rs-2', toc: '2. Situation Assessment' },
+  { id: 'rs-3', toc: '3. Core Findings' },
+  { id: 'rs-4', toc: '4. Scenario Analysis' },
+  { id: 'rs-5', toc: '5. Risk Register' },
+  { id: 'rs-6', toc: '6. Recommendations' },
 ];
 
-// Role badge labels for consulting-template sections (real mode).
-const ROLE_LABELS = {
-  strategist: 'Strategy Partner',
-  analyst: 'Senior Analyst',
-  risk_officer: 'Chief Risk Officer',
-  finance: 'Finance Analyst',
-  policy: 'Policy Analyst',
-};
-const ROLE_COLORS = {
-  strategist: '#2383E2',
-  analyst: '#0F7B6C',
-  risk_officer: '#E03E3E',
-  finance: '#D9730D',
-  policy: '#6940A5',
-};
+const CHAT_HEURISTICS = [
+  {
+    re: /summary|summarise|关键|核心|总结|key|finding/i,
+    a: '核心发现：(1) 净 GDP 贡献保守估计 S$2.5–3.5 亿，远低于流传的 "10 亿" 总支出口径；(2) 酒店业是绝对受益主体，核心区 ADR +35%、入住率达 98%；(3) 樟宜机场国际抵港同比 +40%；(4) 经济效应呈"核心区高集中、外围低渗透"双速结构；(5) 基准情景下季度环比 GDP 贡献 0.1–0.3%。',
+  },
+  {
+    re: /risk|风险|下行|担忧/i,
+    a: '主要下行风险：① 极端天气/安全事件中断（概率中、影响高）；② 区域游客的替代效应（概率 >60%，可使净贡献缩水 30–50%）；③ 票务/官方周边收入外流海外（概率 >80%，本地留存被稀释 40%+）；④ 基层小微商户被排除在红利外（概率 >70%）。详见第 5 章风险登记表。',
+  },
+  {
+    re: /actual|真实|实际|对比|history|历史/i,
+    a: '与历史对标：基准情景参考了 2019 K-pop 演唱会数据（活动周 Tampines 小贩中心营业额 -7%）和 F1 夜赛对季度 GDP 0.1–0.3% 的贡献区间。Taylor Swift 巡演的国际客流强度高于 F1（樟宜国际抵港 +40% vs F1 时期 +18%），但替代效应风险也更显著。',
+  },
+  {
+    re: /methodology|方法|仿真|simulation|framework/i,
+    a: '仿真框架：基于 2,000 个 Agent（按新加坡 2023 人口普查 + HES 2022/23 收入分布抽样），运行 OASIS 多智能体交互引擎 120 轮（覆盖会前 2 周/会期 6 天/会后 2 周）。每个 Agent 携带 180 天传记记忆 + 15–50 节点社交图。Agent 行为聚合后送入投入产出 + Monte Carlo (n=10,000) 量化层。',
+  },
+  {
+    re: /scenario|情景|乐观|悲观/i,
+    a: '三情景对比：乐观（0.3–0.5% 季度 GDP，长程国际客 + 文化导览联动）、基准（0.1–0.3%，区域短途客为主）、悲观（< 0.05%，需求转移 + 运营中断）。差异核心在国际客流性质（净新增 vs 转移）、停留时长、本地嵌入深度。详见第 4 章。',
+  },
+  {
+    re: /multiplier|乘数|spillover|溢出/i,
+    a: '乘数系数（直接 → 间接）：酒店 1.3–1.5、航空 1.2–1.4、F&B 1.1–1.3、零售 1.0–1.2。空间衰减明显：核心区 3 公里内乘数 >1.3，外围社区跌至 1.0 附近，反映基层商户难以接入主流客流。',
+  },
+  {
+    re: /hotel|酒店|住宿|adr/i,
+    a: '酒店业是核心载体：滨海湾/乌节路核心区 ADR +35%、入住率达 98%。直接贡献 S$110–140M（占四大行业近一半）。但红利高度集中于国际连锁 + 高端精品酒店，本地民宿受益有限。Agent #124 数据 + traveltech_2 平台搜索量 +320% 共同验证。',
+  },
+  {
+    re: /substitut|替代|挤出/i,
+    a: '替代效应是基准 → 悲观情景的关键变量。当区域游客（雅加达、吉隆坡）将既有娱乐预算转移到 Taylor Swift 巡演时，并未创造净新增需求；本地居民因避堵减少市中心消费，进一步抵消。前期数据（2019 K-pop 演唱会 Tampines -7%）显示这种挤出效应可达营业额 7–10%。',
+  },
+];
 
-const SYSTEM_PROMPT =
-  'You are Loka AI, an analyst embedded in the Loka research report. ' +
-  "Answer the user's questions using the REPORT CONTEXT below. " +
-  'Cite specific numbers, sections, or findings whenever possible. ' +
-  'Keep answers under 250 words unless the user asks for more detail. ' +
-  'If the report does not contain the answer, say so plainly.';
-
-// Strip HTML tags so the report context stays compact and LLM-friendly.
-function stripHtml(s) {
-  return String(s || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-// Build a compact text version of the report to use as LLM context.
-function buildReportContext() {
-  const parts = [];
-  parts.push(`TITLE: ${reportContent.title || ''}`);
-  if (reportContent.subtitle) parts.push(`SUBTITLE: ${reportContent.subtitle}`);
-  parts.push(`\nABSTRACT:\n${stripHtml(reportContent.abstract)}`);
-  parts.push(`\nSECTIONS:`);
-  for (const s of (reportContent.sections || [])) {
-    const body = stripHtml(s.body);
-    const trimmed = body.length > 600 ? body.slice(0, 600) + '…' : body;
-    parts.push(`\n[${s.num}] ${s.title}\n${trimmed}`);
-  }
-  if (reportContent.risks && reportContent.risks.length) {
-    parts.push(`\nRISK FACTORS:\n${reportContent.risks.map(r => '- ' + stripHtml(r)).join('\n')}`);
-  }
-  return parts.join('\n');
-}
-
-/**
- * Stream a chat response from /api/chat/stream and call onDelta(text)
- * for every text fragment. Returns a promise that resolves to the full
- * concatenated reply when the stream finishes.
- */
-async function streamChatApi(userMessage, { onFirstDelta, onDelta }) {
-  chatHistory.push({ role: 'user', content: userMessage });
-
-  const res = await fetch('/api/chat/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messages: chatHistory,
-      context: buildReportContext(),
-      system: SYSTEM_PROMPT,
-    }),
-  });
-  if (!res.ok || !res.body) {
-    throw new Error(`chat stream ${res.status}`);
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buf = '';
-  let full = '';
-  let firstDeltaSeen = false;
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-
-    let sep;
-    while ((sep = buf.indexOf('\n\n')) !== -1) {
-      const eventBlock = buf.slice(0, sep);
-      buf = buf.slice(sep + 2);
-
-      const dataLines = eventBlock
-        .split('\n')
-        .filter((l) => l.startsWith('data:'))
-        .map((l) => l.slice(5).trimStart());
-      if (!dataLines.length) continue;
-      const payload = dataLines.join('\n');
-      let parsed;
-      try {
-        parsed = JSON.parse(payload);
-      } catch {
-        continue;
-      }
-      if (parsed.error) throw new Error(parsed.error);
-      if (parsed.done) {
-        if (full) chatHistory.push({ role: 'assistant', content: full });
-        return full;
-      }
-      if (parsed.delta) {
-        if (!firstDeltaSeen) {
-          firstDeltaSeen = true;
-          onFirstDelta && onFirstDelta();
-        }
-        full += parsed.delta;
-        onDelta && onDelta(parsed.delta);
-      }
-    }
-  }
-
-  if (full) chatHistory.push({ role: 'assistant', content: full });
-  return full;
-}
-
-// Empty / failure state for the report paper. Shown when no project
-// has been loaded (no run has completed) — replaces the static Taylor
-// Swift mock that used to leak through. _loadProject overwrites this
-// with real content via buildConsultingPaperHtml.
-function _emptyStateHtml() {
-  return `
-    <div class="report-empty-state" style="
-      display:flex; flex-direction:column; align-items:center; justify-content:center;
-      min-height:60vh; padding:40px 24px; text-align:center;
-      color:var(--text-secondary, #94a3b8);
-    ">
-      <div style="
-        width:64px; height:64px; border-radius:50%;
-        background:linear-gradient(135deg, rgba(96,165,250,0.18), rgba(167,139,250,0.18));
-        display:inline-flex; align-items:center; justify-content:center;
-        margin-bottom:18px;
-        border:1px solid rgba(96,165,250,0.30);
-      ">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
-             stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
-             style="color:#93c5fd;">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-          <polyline points="14 2 14 8 20 8"/>
-          <line x1="9" y1="15" x2="15" y2="15"/>
-          <line x1="9" y1="11" x2="15" y2="11"/>
-        </svg>
-      </div>
-      <div style="font-size:18px; font-weight:600; color:var(--text-primary, #e2e8f0); margin-bottom:6px;">
-        No report yet
-      </div>
-      <div style="font-size:13px; max-width:420px; line-height:1.6; margin-bottom:24px;">
-        Run a scenario from the input page first. Once the workflow
-        completes, the full consulting-style report will appear here —
-        with charts, agent quotes, and risk factors derived from the
-        live simulation.
-      </div>
-      <button class="btn btn--primary btn--sm" id="report-empty-cta"
-              style="padding:8px 18px; font-size:12px;">
-        Start a new scenario →
-      </button>
-    </div>
-  `;
-}
-
-function _failedStateHtml(error, projectId) {
-  return `
-    <div class="report-failed-state" style="
-      display:flex; flex-direction:column; align-items:center; justify-content:center;
-      min-height:60vh; padding:40px 24px; text-align:center;
-      color:var(--text-secondary, #94a3b8);
-    ">
-      <div style="
-        width:64px; height:64px; border-radius:50%;
-        background:rgba(248,113,113,0.10);
-        display:inline-flex; align-items:center; justify-content:center;
-        margin-bottom:18px;
-        border:1px solid rgba(248,113,113,0.40);
-      ">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
-             stroke="#F87171" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/>
-          <line x1="12" y1="8" x2="12" y2="12"/>
-          <line x1="12" y1="16" x2="12.01" y2="16"/>
-        </svg>
-      </div>
-      <div style="font-size:18px; font-weight:600; color:var(--text-primary, #e2e8f0); margin-bottom:6px;">
-        Run did not complete
-      </div>
-      <div style="font-size:13px; max-width:480px; line-height:1.6; margin-bottom:14px;">
-        The workflow stopped before producing a report. No mock content
-        is shown so you can see the real failure reason and decide how
-        to proceed.
-      </div>
-      ${error ? `
-        <pre style="
-          background:rgba(248,113,113,0.06);
-          border:1px solid rgba(248,113,113,0.18);
-          color:#fca5a5;
-          padding:12px 14px; border-radius:8px;
-          font-family:'JetBrains Mono', ui-monospace, monospace;
-          font-size:11px; line-height:1.5;
-          max-width:560px; max-height:140px; overflow:auto;
-          text-align:left; margin:0 0 22px;
-          white-space:pre-wrap; word-break:break-word;
-        ">${String(error).slice(0, 1000)}</pre>
-      ` : ''}
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn--primary btn--sm" id="report-failed-retry"
-                style="padding:8px 18px; font-size:12px;">↻ Try again</button>
-        <button class="btn btn--secondary btn--sm" id="report-failed-input"
-                style="padding:8px 18px; font-size:12px;">New scenario</button>
-      </div>
-      ${projectId ? `
-        <div style="margin-top:18px; font-size:10px; color:var(--text-muted, #64748b); font-family:monospace;">
-          project: ${projectId}
-        </div>
-      ` : ''}
-    </div>
-  `;
-}
+const HERO_STATS = [
+  { num: 'S$<em>2.5–3.5</em>亿', label: '净 GDP 贡献（保守估计）<br><span>区分总支出口径与本地价值留存</span>' },
+  { num: '<em>+0.1–0.3</em>pp', label: '季度环比 GDP 贡献率<br><span>基准情景，对标 F1 夜赛历史</span>' },
+  { num: '<em>+40</em>%', label: '樟宜机场国际抵港同比<br><span>演唱会三晚周末，宽体机频次显著上升</span>' },
+];
 
 export function createReport() {
   const el = document.createElement('div');
-  el.className = 'screen report-screen';
+  el.className = 'screen flow-screen flow-screen--report';
   el.id = 'screen-report';
 
-  const chatSuggestions = chatSuggestionQuestions;
+  const tocHtml = SECTIONS.map(s => `<li><a href="#${s.id}">${s.toc}</a></li>`).join('');
+  const heroHtml = HERO_STATS.map(s => `
+    <div class="report-doc__hs">
+      <div class="report-doc__hs-num">${s.num}</div>
+      <div class="report-doc__hs-lbl">${s.label}</div>
+    </div>
+  `).join('');
 
   el.innerHTML = `
-    <div class="report-layout">
-      <!-- LEFT: Paper (empty state until _loadProject swaps in real content) -->
-      <div class="report-paper" id="report-paper">
-        ${_emptyStateHtml()}
-      </div>
-
-      <!-- RIGHT: Chat -->
-      <div class="report-chat">
-        <div class="report-chat__header">
-          <div class="report-chat__header-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            Ask about this report
-          </div>
-          <div class="report-chat__header-tag">AI Analyst</div>
+    <div class="report-shell">
+      <aside class="report-toc">
+        <div class="report-toc__label">In this report</div>
+        <ol class="report-toc__list" id="report-toc-list">${tocHtml}</ol>
+        <div class="report-toc__actions">
+          <button class="flow-btn flow-btn--ghost flow-btn--sm">↓ Download PDF</button>
+          <button class="flow-btn flow-btn--ghost flow-btn--sm">⌘ Cite</button>
+          <button class="flow-btn flow-btn--ghost flow-btn--sm" id="btn-restart">↻ New scenario</button>
         </div>
-        <div class="report-chat__messages" id="report-chat-messages">
-          <div class="report-chat__msg report-chat__msg--ai">
-            <div class="report-chat__msg-avatar">LK</div>
-            <div class="report-chat__msg-content">
-              <div class="report-chat__msg-name">Loka AI</div>
-              I've analyzed the full research report. Ask me anything about the methodology, findings, risks, or strategic implications. I have access to all simulation data and can provide deeper analysis on any section.
+      </aside>
+
+      <article class="report-doc" id="report-doc">
+        <header class="report-doc__head">
+          <div class="report-doc__meta">
+            <span class="report-doc__class">CONFIDENTIAL · DRAFT</span>
+            <span class="report-doc__sep">·</span>
+            <span>Mar 18 2024</span>
+            <span class="report-doc__sep">·</span>
+            <span>Run #7c4-a01</span>
+          </div>
+          <h1 class="report-doc__title">Taylor Swift 时代巡演对新加坡经济的影响 — <em>多 Agent 世界模型</em>仿真分析。</h1>
+          <div class="report-doc__byline">
+            <span>Prepared by <b>Loka Research</b> · Multi-agent swarm × quantitative economic analysis</span>
+          </div>
+          <div class="report-doc__hero-stats">${heroHtml}</div>
+        </header>
+
+        <section class="report-section" id="rs-abstract">
+          <h2 class="report-section__h">Executive Brief</h2>
+          <p class="report-section__lead">量化评估 Taylor Swift 时代巡演（Mar 2–9, 2024）通过旅游、酒店、航空等渠道对新加坡 GDP 的直接与间接拉动效应。模拟使用 2,000 个按 DOS 2023 人口普查抽样的 Agent，跑 120 轮 OASIS 多智能体交互，叠加 IO/CGE + Monte Carlo（n=10,000）量化层。<b>核心发现：尽管"超 10 亿新元"的总经济影响被广泛引用，实际净 GDP 贡献更可能落在 S$2.5–3.5 亿区间，主要通过旅游、酒店、航空和本地商业的直接与间接乘数效应实现。</b></p>
+        </section>
+
+        <section class="report-section" id="rs-1">
+          <h2 class="report-section__h"><span class="report-section__num">01</span>Executive Summary</h2>
+          <p>本章分析模拟世界中 Taylor Swift 时代巡演对新加坡 GDP 的总体经济贡献。模拟数据显示，尽管"超 10 亿新元"的总经济影响被广泛引用，<b>实际净 GDP 贡献更可能落在数亿新元区间</b>，主要通过旅游、酒店、航空和本地商业的直接与间接乘数效应实现。</p>
+
+          <h3 class="report-section__h3">直接消费拉动 — 集中在住宿、交通与体验</h3>
+          <p>演唱会三晚期间，高端酒店和交通服务出现显著需求激增。某旅游科技平台高级产品经理指出："酒店入住率飙升 35%，尤其是在乌节路和滨海湾区域"。樟宜机场的客流数据印证了国际吸引力：</p>
+          <aside class="report-callout">
+            <p>"Changi Airport reported a <b>40% YoY increase</b> in international arrivals during concert weekends, with charter flights and last-minute bookings from Southeast Asia and East Asia notably high."</p>
+          </aside>
+          <p>这种"爆发式消费"模式（burst consumption），让歌迷在短时间内集中支出于机票、住宿和便利性服务，构成 GDP 贡献的直接基础。</p>
+
+          <h3 class="report-section__h3">间接乘数效应 — 从街头小贩到数字支付</h3>
+          <p>经济影响远不止于场馆周边。加东地区娘惹菜小贩 Amantha Lim 描述了基层商业的真实受益："Eras Tour 周末，East Coast Lagoon 摊位排起了我自疫情前 CNY 以来没见过的队……Geylang 的香料供应商告诉我那周销售涨了 30%。" 这种涟漪效应贯穿供应链，并延伸至数字领域。一位财富顾问观察到："活动还刺激了 Grab、PayNow 等数字支付的使用"。</p>
+
+          <p>为量化各行业贡献，整合 Agent 提及的关键指标如下：</p>
+          <div class="report-data-table">
+            <table>
+              <thead><tr><th>行业</th><th>影响金额 (S$M)</th><th>关键数据来源</th></tr></thead>
+              <tbody>
+                <tr><td>住宿</td><td>110–140</td><td>Agent #124: ADR +35%</td></tr>
+                <tr><td>航空 / 交通</td><td>65–85</td><td>Agent #164: 客流 +40%</td></tr>
+                <tr><td>F&amp;B</td><td>55–70</td><td>Agent #140: 销售 +40%</td></tr>
+                <tr><td>零售</td><td>40–55</td><td>Agent #124: 独立商户售罄</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="report-section__h3">方法论警示 — 区分总支出与净 GDP</h3>
+          <p>多位 Agent 强调必须谨慎解读宏观数字。一位资深记者警告："While the claim of 'over S$1 billion' in economic impact sounds impressive, it's crucial to distinguish between gross spending and net GDP contribution. Much of that figure likely includes ticket revenue repatriated overseas, not local value-added." 这意味着，真正的 GDP 贡献需扣除流向海外的票务分成，并考虑是否挤占了常规旅游（替代效应）。政府分析师补充："应采用投入产出模型来隔离真实新增需求"。</p>
+
+          <p><b>泰勒·斯威夫特时代巡演为新加坡带来真实且可观的短期经济提振，保守估计直接与间接 GDP 贡献在 S$2.5–3.5 亿之间</b>。建议政策制定者建立透明的"文化事件经济评估框架"，纳入 SME 参与度和本地价值留存率。</p>
+        </section>
+
+        <section class="report-section" id="rs-2">
+          <h2 class="report-section__h"><span class="report-section__num">02</span>Situation Assessment</h2>
+          <p>本章基于多类利益相关方的言行，描绘演唱会期间新加坡演唱会经济生态的结构性格局。<b>经济影响并非均匀扩散，而是沿"国际客流—高端住宿—本地体验"链条分层传导</b>，核心红利集中于滨海湾与乌节路等枢纽区域，基层小微商户需主动嵌入协作网络才能捕获间接收益。</p>
+
+          <h3 class="report-section__h3">核心枢纽 — 高端酒店与交通节点</h3>
+          <p>滨海湾及乌节路区域构成经济生态的"主干道"，承接了大部分国际游客的直接消费。某旅游科技平台产品经理指出："巡演期间从樟宜机场到国家体育场周边的路线规划查询量激增了近 40%。" 这印证了国际客流高度集中于机场—场馆—酒店三角路径。</p>
+
+          <h3 class="report-section__h3">边缘激活 — 基层商户的自组织协作</h3>
+          <p>相较之下，加东、惹兰勿刹等非核心区域依赖"涟漪效应"获益。Amantha Lim 描述其被动但真实的参与方式："很多本地年轻人带外国朋友来东海岸打卡……我也主动送了试吃装给滨海湾几家酒店礼宾部，让他们放在欢迎包里。" 这种"非正式协作"凸显基层商户缺乏官方渠道接入主流消费流，必须依靠个人关系网络或社交媒体曝光争取机会。</p>
+
+          <h3 class="report-section__h3">结构性摩擦 — 数据孤岛与可持续压力</h3>
+          <p>尽管各方普遍认可短期提振，协作机制存在明显断层。政府政策分析师指出："跨部门信息共享机制显得尤为重要……理想状态下，应建立一个临时联合响应单元，整合交通、环卫、小贩中心及社区组织。" 现实中小商户往往"通过 TikTok 趋势而非行业简报"得知需求激增，错失备货窗口。同时环境压力加剧 — 演唱会日国家体育场站晚间地铁客流激增 30–40%，伴随一次性包装废弃物显著上升。</p>
+
+          <p>为量化各利益相关方角色与挑战：</p>
+          <div class="report-data-table">
+            <table>
+              <thead><tr><th>利益相关方</th><th>核心角色</th><th>主要挑战</th><th>协作模式</th></tr></thead>
+              <tbody>
+                <tr><td>国际航空公司</td><td>客流导入通道</td><td>行李超规、临时退改</td><td>与机场/地勤标准化</td></tr>
+                <tr><td>高端酒店集团</td><td>消费承载核心</td><td>人力与服务峰值压力</td><td>与旅游局共享客流预测</td></tr>
+                <tr><td>旅游科技平台</td><td>需求分流与路径优化</td><td>实时事件数据源不足</td><td>API 对接交通与住宿</td></tr>
+                <tr><td>基层小贩/小店</td><td>文化体验供给者</td><td>缺乏预警、数字能力有限</td><td>依赖个人网络与社媒</td></tr>
+                <tr><td>政府机构</td><td>跨部门协调</td><td>部门壁垒、环保被边缘化</td><td>事后评估为主</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p><b>巡演暴露了新加坡事件经济生态的"双速结构"</b>：高端服务业高效捕获直接收益，基层小微经济体需额外努力才能分得间接红利。</p>
+        </section>
+
+        <section class="report-section" id="rs-3">
+          <h2 class="report-section__h"><span class="report-section__num">03</span>Core Findings</h2>
+          <p>本章聚焦巡演对关键行业的直接经济拉动与间接乘数传导机制。<b>经济影响呈现"核心行业高集中度、边缘行业低渗透率"的非对称结构</b>。</p>
+
+          <div class="report-finding">
+            <div class="report-finding__num">F1</div>
+            <div>
+              <h4 class="report-finding__h">酒店业是绝对受益主体，直接贡献占四大行业总和近一半。</h4>
+              <p>核心区 ADR +35%、入住率达 98%。某旅游科技平台数据：演唱会前后周末酒店搜索量激增 320%、短途交通预订翻倍。然而该红利高度集中于国际连锁与高端精品酒店，普通民宿受益有限。</p>
             </div>
           </div>
-        </div>
-        <div class="report-chat__suggestions" id="report-suggestions">
-          ${chatSuggestions.map(s => `<button class="report-chat__suggestion">${s}</button>`).join('')}
-        </div>
-        <!-- Active chart-selection context. Shown when the user clicks a
-             chart data point; the chip scopes their next question to
-             that data and can be dismissed with the × button. -->
-        <div class="report-chat__context" id="report-chat-context" hidden>
-          <div class="report-chat__context-head">
-            <svg class="report-chat__context-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-            <span class="report-chat__context-label">Asking about</span>
-            <button class="report-chat__context-clear" id="report-chat-context-clear" aria-label="Clear selection">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
+
+          <div class="report-finding">
+            <div class="report-finding__num">F2</div>
+            <div>
+              <h4 class="report-finding__h">航空业承受最直接运营压力，CAAS 启动弹性调度池。</h4>
+              <p>樟宜资深空管观察："那几天来自北美和澳洲的宽体机起降频次明显上升。" 民航当局动态调度非高峰岗位有资质人员支援，并推进数字化流量预测——但坚持"安全永远第一"的人工决策核心。</p>
+            </div>
           </div>
-          <div class="report-chat__context-chart" id="report-chat-context-chart"></div>
-          <div class="report-chat__context-value" id="report-chat-context-value"></div>
-          <div class="report-chat__context-summary" id="report-chat-context-summary"></div>
+
+          <div class="report-finding">
+            <div class="report-finding__num">F3</div>
+            <div>
+              <h4 class="report-finding__h">本地餐饮与零售分化受益，老店与打卡店命运迥异。</h4>
+              <p>核心动线或具网红属性的摊位日营业额翻 2.5 倍以上；许多传统老店因顾客偏好打卡而非正餐，实际收益甚微。多数摊主选择全家上阵而非雇临时工，坚守品质底线。</p>
+            </div>
+          </div>
+
+          <div class="report-finding">
+            <div class="report-finding__num">F4</div>
+            <div>
+              <h4 class="report-finding__h">间接乘数效应有限传导，社区互助展现基层韧性。</h4>
+              <p>食材供应商普遍维持价格稳定，物流成本小幅上升。商户间通过非正式网络共享资源："隔壁冰水档抬价 30%，我直接改用自家制冰机"。</p>
+            </div>
+          </div>
+
+          <p>整合 Agent 提供的线索：</p>
+          <div class="report-data-table">
+            <table>
+              <thead><tr><th>行业</th><th>直接影响 (S$M)</th><th>间接乘数系数</th><th>关键证据</th></tr></thead>
+              <tbody>
+                <tr><td>酒店业</td><td>110–140</td><td>1.3–1.5</td><td>ADR +35%; 平台搜索 +320%</td></tr>
+                <tr><td>航空/交通</td><td>65–85</td><td>1.2–1.4</td><td>客流 +40%; 宽体机频次上升</td></tr>
+                <tr><td>F&amp;B</td><td>55–70</td><td>1.1–1.3</td><td>日营业额 ×2.5–3</td></tr>
+                <tr><td>零售/本地商业</td><td>40–55</td><td>1.0–1.2</td><td>独立商户营收 +50%–150%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="report-section" id="rs-4">
+          <h2 class="report-section__h"><span class="report-section__num">04</span>Scenario Analysis</h2>
+          <p>基于多类 Agent 对巡演经济影响的预期，构建乐观、基准、悲观三种情景。<b>核心差异源于国际客流性质（新增 vs 转移）、本地消费渗透深度及运营风险暴露程度</b>。</p>
+
+          <h3 class="report-section__h3">乐观情景 — 区域联动与文化溢出驱动高增长</h3>
+          <p>在最理想条件下，演唱会吸引大量长程国际游客（欧美、澳洲），人均停留 >3 天，主动探索非核心区文化街区。若官方成功设计"文化导览路线"并联动本地商户，<b>F&amp;B 与零售业乘数效应将显著放大，推动总 GDP 贡献逼近 0.4%–0.5% 季度环比增幅</b>。</p>
+
+          <h3 class="report-section__h3">基准情景 — 历史对标下的稳健脉冲</h3>
+          <p>假设活动规模与过往大型事件（如 F1 夜赛）持平，观众以区域短途客（印尼、马来西亚）和本地粉丝为主，消费集中于滨海湾–乌节路三角区。政府政策分析师："对季度 GDP 的贡献通常在 0.1–0.3% 之间。" <b>酒店与航空业捕获大部分直接收益，基层商户受益有限。</b></p>
+
+          <h3 class="report-section__h3">悲观情景 — 替代效应与运营中断压制增长</h3>
+          <p>当演唱会引发显著"替代效应"或遭遇运营中断（如极端天气），经济影响大幅缩水。政府分析师警告："2019 K-pop 演唱会数据显示，活动周 Tampines 小贩中心营业额反而下降 7%。" 若国际客流仅从邻近城市转移而来，且本地居民因避堵减少市中心消费，<b>净 GDP 贡献可能 < 0.05% 甚至趋近于零</b>。</p>
+
+          <div class="report-data-table">
+            <table>
+              <thead><tr><th>情景</th><th>GDP 贡献 (季度环比 %)</th><th>核心驱动</th><th>主要风险</th></tr></thead>
+              <tbody>
+                <tr><td>乐观</td><td>0.3 – 0.5</td><td>长程国际客 + 文化导览联动</td><td>高运营成本、环境压力</td></tr>
+                <tr><td>基准</td><td>0.1 – 0.3</td><td>区域短途客、消费集中核心区</td><td>替代效应、基层受益有限</td></tr>
+                <tr><td>悲观</td><td>&lt; 0.05</td><td>需求转移、运营中断</td><td>小微商户现金流断裂</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="report-section" id="rs-5">
+          <h2 class="report-section__h"><span class="report-section__num">05</span>Risk Register</h2>
+          <p>系统识别巡演对新加坡经济影响的潜在下行风险。<b>若缺乏前瞻性规划与跨部门协同，短期消费脉冲可能被运营中断、价值外流与社区排斥等风险显著抵消。</b></p>
+
+          <ul class="report-risks">
+            <li><b>极端天气/安全事件中断演唱会。</b>引发票务与住宿退款潮，损害目的地声誉，需 3–6 个月重建游客意愿。</li>
+            <li><b>区域游客的替代效应削弱净新增需求。</b>2019 K-pop 数据显示活动周 Tampines 营业额 -7%，消费并未均匀扩散甚至挤占常规本地支出。</li>
+            <li><b>经济价值外流至海外实体。</b>大部分票务收入与官方周边销售流向国际主办方与平台，本地留存率低，表面繁荣下真实 GDP 贡献被大幅稀释。</li>
+            <li><b>基层商户被排除在红利之外。</b>"赢家通吃"格局加剧，租金上涨可能加速士绅化，破坏长期社区经济生态。</li>
+          </ul>
+
+          <div class="report-data-table">
+            <table>
+              <thead><tr><th>风险</th><th>概率</th><th>影响</th><th>缓解措施</th></tr></thead>
+              <tbody>
+                <tr><td>极端天气/安全事件</td><td>中 (30–40%)</td><td>高</td><td>活动取消保险；应急疏散预案</td></tr>
+                <tr><td>替代效应（非净新增）</td><td>高 (&gt;60%)</td><td>中高</td><td>"观演 + 文化导览"长停留套餐</td></tr>
+                <tr><td>价值外流海外</td><td>高 (&gt;80%)</td><td>高</td><td>本地供应链采购比例；文化活动税</td></tr>
+                <tr><td>基层商户被排除</td><td>高 (&gt;70%)</td><td>中</td><td>导览路线纳入传统食阁；优先曝光小微</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="report-section" id="rs-6">
+          <h2 class="report-section__h"><span class="report-section__num">06</span>Recommendations</h2>
+          <p>提炼最大化巡演经济红利的<b>四项优先行动</b>，直指前文揭示的"双速经济"痛点，旨在将短期消费脉冲转化为广泛、可持续的 GDP 增长。</p>
+
+          <ol class="report-decisions">
+            <li>
+              <div class="report-decisions__when">行动一</div>
+              <div class="report-decisions__what"><b>建立跨部门"大型活动应急协调机制"</b>。整合 ICA、LTA、CAAS 数据，临时简化短期签证审批，延长樟宜入境通道开放时间。提升国际客流转化率 15–20%。</div>
+            </li>
+            <li>
+              <div class="report-decisions__when">行动二</div>
+              <div class="report-decisions__what"><b>强制实施"本地嵌入指数"赋能小微商户</b>。开放脱敏票务数据、临时摊位快审通道、区域专属消费券。基层商户受益面扩大 2–3 倍，间接乘数系数提升至 1.4+。</div>
+            </li>
+            <li>
+              <div class="report-decisions__when">行动三</div>
+              <div class="report-decisions__what"><b>创新航空/旅游产品延长停留时间</b>。"观演 + 延长停留"套票、区域红眼航班、阶梯式票价 + 行李激励。平均停留延至 2.5–3 晚，航空/酒店收入 +25%。</div>
+            </li>
+            <li>
+              <div class="report-decisions__when">行动四</div>
+              <div class="report-decisions__what"><b>嵌入可持续与社区补偿机制</b>。废弃物附加费、社区艺术基金、宁静时段补偿、本地团队周边制作配额。环境成本降 30%，长期申办竞争力提升。</div>
+            </li>
+          </ol>
+
+          <p class="report-section__sig">— <i>Loka Research, March 2024</i></p>
+        </section>
+
+        <footer class="report-doc__foot">
+          <div>Generated by Loka v1.0 · Run #7c4-a01 · 2,000 agents · 120 rounds · 10,000 MC iterations</div>
+          <div>This document is a draft. Contact the analyst before circulation.</div>
+        </footer>
+      </article>
+
+      <aside class="report-chat">
+        <div class="report-chat__head">
+          <div class="report-chat__title">Ask the model</div>
+          <div class="report-chat__sub">Loka has read every line of this report.</div>
         </div>
-        <div class="report-chat__input">
-          <input type="text" placeholder="Ask about the report..." id="report-chat-input" />
-          <button class="btn btn--primary btn--sm" id="btn-report-send">→</button>
+        <div class="report-chat__body" id="report-chat-body">
+          <div class="report-chat__msg">
+            <div class="report-chat__avatar">L</div>
+            <div class="report-chat__bubble">Hi — I'm Loka, the analyst behind this run. 可以问我任何关于这份报告的问题：核心发现、风险、情景对比、方法论、与历史/真实数据的对比……都行。</div>
+          </div>
         </div>
-      </div>
+        <div class="report-chat__suggest" id="report-chat-suggest">
+          <button class="report-chat__sug">总结核心发现</button>
+          <button class="report-chat__sug">主要风险</button>
+          <button class="report-chat__sug">三种情景的差异</button>
+          <button class="report-chat__sug">替代效应解释</button>
+        </div>
+        <form class="report-chat__form" id="report-chat-form">
+          <input type="text" class="report-chat__input" placeholder="Ask a question…" id="report-chat-input">
+          <button type="submit" class="report-chat__send">→</button>
+        </form>
+      </aside>
     </div>
   `;
 
-  // TOC clicks
-  el.querySelectorAll('.report-toc__item').forEach(item => {
-    item.addEventListener('click', (e) => {
+  // ── TOC scroll-spy ──
+  const tocLinks = el.querySelectorAll('.report-toc__list a');
+  function activateLink(id) {
+    tocLinks.forEach(a => a.classList.toggle('is-active', a.getAttribute('href') === '#' + id));
+  }
+  tocLinks.forEach(a => {
+    a.addEventListener('click', e => {
       e.preventDefault();
-      const target = el.querySelector(item.getAttribute('href'));
+      const id = a.getAttribute('href').slice(1);
+      const target = el.querySelector('#' + id);
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      activateLink(id);
     });
   });
+  activateLink(SECTIONS[0].id);
 
-  // Export — button only exists once a real report is loaded (it's
-  // injected by buildConsultingPaperHtml). Guard the lookup; main.js
-  // re-wires after _loadProject if needed.
-  const exportBtn = el.querySelector('#btn-export-pdf');
-  if (exportBtn) {
-    exportBtn.addEventListener('click', () => {
-      exportBtn.textContent = '✓ Exported';
-      exportBtn.disabled = true;
-      setTimeout(() => { exportBtn.textContent = 'Export PDF'; exportBtn.disabled = false; }, 2000);
-    });
-  }
-
-  // ── Chart-selection context ─────────────────────────────────────────
-  // Listens for `loka:chart-selected` events dispatched by the embedded
-  // analytics section (map click, bar click, pie slice, sentiment dot,
-  // GDP point). The chip above the chat input shows the selection and
-  // scopes the next outgoing question to that data point.
-  let activeChartSelection = null;
-  const ctxEl         = el.querySelector('#report-chat-context');
-  const ctxChartEl    = el.querySelector('#report-chat-context-chart');
-  const ctxValueEl    = el.querySelector('#report-chat-context-value');
-  const ctxSummaryEl  = el.querySelector('#report-chat-context-summary');
-  const ctxClearEl    = el.querySelector('#report-chat-context-clear');
-  const chatInputEl   = el.querySelector('#report-chat-input');
-
-  function showChartContext(sel) {
-    activeChartSelection = sel;
-    if (!ctxEl) return;
-    ctxChartEl.textContent   = sel.chart;
-    ctxValueEl.textContent   = sel.label;
-    ctxSummaryEl.textContent = sel.summary || '';
-    ctxEl.hidden = false;
-    // Nudge the input placeholder so users know questions are scoped
-    if (chatInputEl) chatInputEl.placeholder = `Ask about ${sel.label}…`;
-  }
-  function clearChartContext() {
-    activeChartSelection = null;
-    if (!ctxEl) return;
-    ctxEl.hidden = true;
-    if (chatInputEl) chatInputEl.placeholder = 'Ask about the report...';
-  }
-  if (ctxClearEl) ctxClearEl.addEventListener('click', clearChartContext);
-
-  const onChartSelected = (e) => {
-    if (!e.detail) return;
-    showChartContext(e.detail);
-    // Pull focus to the chat input so the next keystroke flows there
-    if (chatInputEl) chatInputEl.focus();
-  };
-  window.addEventListener('loka:chart-selected', onChartSelected);
-
-  // Chat functionality
-  // Chat — calls real backend LLM (/api/chat/stream) with conversation history.
-  async function sendChat(question) {
-    const messagesEl = el.querySelector('#report-chat-messages');
-
-    // Snapshot and clear the chart-selection chip so the next question
-    // starts fresh. The snapshot is attached to the user's message
-    // bubble (for display) AND prepended to the LLM payload (as scope).
-    const selection = activeChartSelection;
-    clearChartContext();
-
-    const userMsg = document.createElement('div');
-    userMsg.className = 'report-chat__msg report-chat__msg--user';
-    const selBadge = selection
-      ? `<div class="report-chat__msg-badge">
-           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-           <span>${selection.chart} · <strong>${selection.label}</strong></span>
-         </div>`
-      : '';
-    userMsg.innerHTML = `<div class="report-chat__msg-content">${selBadge}${question}</div>`;
-    messagesEl.appendChild(userMsg);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-
-    // The message handed to the LLM includes a short context preamble
-    // so the model can anchor its answer on the selected data point.
-    const llmQuestion = selection
-      ? `[Context: user clicked "${selection.chart}" → ${selection.label}. ${selection.summary || ''}]\n\n${question}`
-      : question;
-
-    const svgDoc = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-    const svgTable = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>';
-    const svgCheck = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/></svg>';
-    const svgRuler = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
-    const svgPen = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
-    const thinkingSteps = [
-      { icon: svgDoc,   text: 'Scanning report sections & appendices...' },
-      { icon: svgTable, text: 'Retrieving relevant data tables & figures...' },
-      { icon: svgCheck, text: 'Cross-validating with simulation logs...' },
-      { icon: svgRuler, text: 'Checking confidence intervals & sensitivity ranges...' },
-      { icon: svgPen,   text: 'Composing response...' },
-    ];
-
-    const thinkingEl = document.createElement('div');
-    thinkingEl.className = 'report-chat__msg report-chat__msg--ai';
-    thinkingEl.innerHTML = `
-      <div class="report-chat__msg-avatar">LK</div>
-      <div class="report-chat__msg-content">
-        <div class="report-chat__msg-name">Loka AI</div>
-        <div class="chat-thinking-flow">
-          <div class="chat-thinking-flow__header">
-            <span class="chat-thinking-flow__spinner"></span>
-            <span>Analyzing query...</span>
-          </div>
-          <div class="chat-thinking-flow__steps"></div>
-        </div>
-      </div>
+  // ── Chat ──
+  const chatBody = el.querySelector('#report-chat-body');
+  const chatForm = el.querySelector('#report-chat-form');
+  const chatInput = el.querySelector('#report-chat-input');
+  function pushMsg(text, who) {
+    const msg = document.createElement('div');
+    msg.className = 'report-chat__msg' + (who === 'user' ? ' report-chat__msg--user' : '');
+    msg.innerHTML = `
+      <div class="report-chat__avatar">${who === 'user' ? 'You' : 'L'}</div>
+      <div class="report-chat__bubble">${text}</div>
     `;
-    messagesEl.appendChild(thinkingEl);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-
-    const stepsContainer = thinkingEl.querySelector('.chat-thinking-flow__steps');
-
-    let cancelSteps = false;
-    (async () => {
-      for (let i = 0; i < thinkingSteps.length; i++) {
-        if (cancelSteps) break;
-        const step = thinkingSteps[i];
-        const stepEl = document.createElement('div');
-        stepEl.className = 'chat-thinking-flow__step';
-        stepEl.innerHTML = `<span class="chat-thinking-flow__step-icon">${step.icon}</span><span class="chat-thinking-flow__step-text">${step.text}</span>`;
-        stepsContainer.appendChild(stepEl);
-        messagesEl.scrollTop = messagesEl.scrollHeight;
-        await delay(700);
-        if (!cancelSteps) {
-          stepEl.classList.add('done');
-          stepEl.querySelector('.chat-thinking-flow__step-text').textContent = step.text.replace('...', ' — done');
-        }
-      }
-    })();
-
-    let aiMsg = null;
-    let textEl = null;
-
-    const onFirstDelta = () => {
-      cancelSteps = true;
-      thinkingEl.remove();
-      aiMsg = document.createElement('div');
-      aiMsg.className = 'report-chat__msg report-chat__msg--ai';
-      aiMsg.innerHTML = `
-        <div class="report-chat__msg-avatar">LK</div>
-        <div class="report-chat__msg-content">
-          <div class="report-chat__msg-name">Loka AI</div>
-          <div class="report-chat__msg-text"></div>
-        </div>
-      `;
-      messagesEl.appendChild(aiMsg);
-      textEl = aiMsg.querySelector('.report-chat__msg-text');
-      textEl.style.whiteSpace = 'pre-wrap';
-    };
-
-    const onDelta = (delta) => {
-      if (!textEl) return;
-      textEl.append(delta);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    };
-
-    try {
-      await streamChatApi(llmQuestion, { onFirstDelta, onDelta });
-    } catch (err) {
-      cancelSteps = true;
-      if (thinkingEl.parentNode) thinkingEl.remove();
-      const errMsg = document.createElement('div');
-      errMsg.className = 'report-chat__msg report-chat__msg--ai';
-      errMsg.innerHTML = `
-        <div class="report-chat__msg-avatar">LK</div>
-        <div class="report-chat__msg-content">
-          <div class="report-chat__msg-name">Loka AI</div>
-          <div class="report-chat__msg-text" style="color:#c33;">Sorry, I couldn't reach the analysis backend. (${err.message})</div>
-        </div>
-      `;
-      messagesEl.appendChild(errMsg);
-    }
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    chatBody.appendChild(msg);
+    chatBody.scrollTop = chatBody.scrollHeight;
   }
-
-  el.querySelectorAll('.report-chat__suggestion').forEach(btn => {
-    btn.addEventListener('click', () => { sendChat(btn.textContent); btn.remove(); });
+  function answer(q) {
+    const hit = CHAT_HEURISTICS.find(h => h.re.test(q));
+    return hit ? hit.a : "我是演示版 Bot — 关于报告里的核心发现、风险、情景、方法论、酒店/航空/F&B 影响、替代效应、乘数等都可以问，我会从报告内容里答。";
+  }
+  const suggestEl = el.querySelector('#report-chat-suggest');
+  function ask(q) {
+    pushMsg(q, 'user');
+    if (suggestEl) suggestEl.style.display = 'none';
+    setTimeout(() => pushMsg(answer(q), 'bot'), 480);
+  }
+  chatForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const v = chatInput.value.trim();
+    if (!v) return;
+    chatInput.value = '';
+    ask(v);
   });
-  el.querySelector('#btn-report-send').addEventListener('click', () => {
-    const input = el.querySelector('#report-chat-input');
-    if (input.value.trim()) { sendChat(input.value.trim()); input.value = ''; }
-  });
-  el.querySelector('#report-chat-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') el.querySelector('#btn-report-send').click();
+  el.querySelectorAll('.report-chat__sug').forEach(btn => {
+    btn.addEventListener('click', () => ask(btn.textContent));
   });
 
-  // Mount the analytics panels inline inside the paper. Keep a handle so
-  // _runAnimation / _loadProject can forward their hooks to this section.
-  const analyticsSection = createAnalyticsSection();
-  const analyticsMount = el.querySelector('#report-analytics-mount');
-  if (analyticsMount) analyticsMount.appendChild(analyticsSection.element);
-
-  el._runAnimation = async () => {
-    await delay(150);
-    const sections = el.querySelectorAll('[data-reveal]');
-    for (const section of sections) {
-      section.classList.add('visible');
-      section.style.opacity = '1';
-      section.style.transform = 'translateY(0)';
-      section.style.transition = 'all 0.35s ease';
-      await delay(100);
-    }
-    const miniCanvas = el.querySelector('#report-mini-chart');
-    if (miniCanvas) drawMiniChart(miniCanvas);
-    // Fire the embedded analytics animation (map + 4 charts)
-    if (analyticsSection.runAnimation) {
-      analyticsSection.runAnimation().catch((err) =>
-        console.warn('analytics section animation failed:', err)
-      );
-    }
-    // Hydrate any inline chart placeholders that the real-mode consulting
-    // template paper might have inserted.
-    hydrateInlineCharts(el.querySelector('#report-paper'), cachedAnalytics);
-  };
-
-  /**
-   * Real-mode hook — fetch /api/project/<id>/data, swap the paper
-   * innerHTML to the consulting-template layout with role badges and
-   * inline chart placeholders, then hydrate charts and reset chat.
-   */
-  el._loadProject = async (projectId) => {
-    if (!projectId) return;
-    currentProjectId = projectId;
-    const paperEl = el.querySelector('#report-paper');
-    const loadingBanner = `
-      <div style="padding:40px;text-align:center;color:var(--text-secondary);">
-        <div style="font-size:14px;margin-bottom:8px;">Loading project ${projectId}...</div>
-        <div style="font-size:12px;">Fetching analysis results from backend</div>
-      </div>`;
-    paperEl.innerHTML = loadingBanner;
-
-    try {
-      const data = await fetchProjectData(projectId);
-      const adapted = adaptReportForFrontend(data);
-      reportContent = adapted;
-      cachedAnalytics = data.analytics || null;
-      chatHistory.length = 0;
-
-      // Re-render the paper div using the consulting-template layout
-      paperEl.innerHTML = buildConsultingPaperHtml(reportContent);
-
-      // Hydrate the [[chart:xxx]] inline placeholders
-      hydrateInlineCharts(paperEl, cachedAnalytics);
-
-      // Re-bind the restart button (innerHTML wiped the handler)
-      const restart = paperEl.querySelector('#btn-restart');
-      if (restart) restart.addEventListener('click', () => {
-        window.location.hash = '';
-        window.location.reload();
-      });
-
-      // Re-bind TOC clicks
-      paperEl.querySelectorAll('.report-toc__item').forEach(item => {
-        item.addEventListener('click', (e) => {
-          e.preventDefault();
-          const target = paperEl.querySelector(item.getAttribute('href'));
-          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      });
-
-      // Reveal all sections immediately
-      paperEl.querySelectorAll('[data-reveal]').forEach(section => {
-        section.classList.add('visible');
-        section.style.opacity = '1';
-        section.style.transform = 'translateY(0)';
-        section.style.transition = 'all 0.35s ease';
-      });
-
-      // Re-insert the analytics section (paper.innerHTML wiped its mount).
-      // Appending it after the last data-reveal keeps it inside the paper
-      // scroll column, directly before the global report actions.
-      const analyticsWrap = document.createElement('div');
-      analyticsWrap.className = 'report-section report-section--analytics';
-      analyticsWrap.id = 'analytics';
-      analyticsWrap.innerHTML = `
-        <div class="report-section__title"><span class="mono">§</span>Quantitative Analytics</div>
-        <div class="report-section__body">
-          <p style="color:var(--text-secondary);font-size:13px;margin:0 0 14px;">
-            Interactive dashboards derived from the multi-agent simulation.
-          </p>
-        </div>
-      `;
-      analyticsWrap.appendChild(analyticsSection.element);
-      const actionsEl = paperEl.querySelector('.report-actions');
-      if (actionsEl) actionsEl.parentNode.insertBefore(analyticsWrap, actionsEl);
-      else paperEl.appendChild(analyticsWrap);
-
-      // Hydrate the analytics section with backend data and fire its
-      // chart animation so the embedded map + 4 charts match this project.
-      if (analyticsSection.loadProject) {
-        try { await analyticsSection.loadProject(projectId); } catch (e) { /* no-op */ }
-      }
-      if (analyticsSection.runAnimation) {
-        analyticsSection.runAnimation().catch((err) =>
-          console.warn('analytics section animation failed:', err)
-        );
-      }
-
-      // Reset chat panel to a fresh greeting
-      const messagesEl = el.querySelector('#report-chat-messages');
-      if (messagesEl) {
-        messagesEl.innerHTML = `
-          <div class="report-chat__msg report-chat__msg--ai">
-            <div class="report-chat__msg-avatar">LK</div>
-            <div class="report-chat__msg-content">
-              <div class="report-chat__msg-name">Loka AI</div>
-              I've loaded your analysis for project <code>${projectId}</code>. Ask me anything about the findings, methodology, or implications.
-            </div>
-          </div>`;
-      }
-    } catch (err) {
-      // Backend project fetch failed — show failure state, not mock
-      paperEl.innerHTML = _failedStateHtml(err.message, projectId);
-      _wireEmptyOrFailedCtas(paperEl);
-    }
-  };
-
-  // Public hook: plan.js calls this when the workflow run fails so the
-  // report screen shows the actual failure reason instead of mock content.
-  el._setRunFailed = (errorMsg, projectId = null) => {
-    const paperEl = el.querySelector('#report-paper');
-    if (!paperEl) return;
-    paperEl.innerHTML = _failedStateHtml(errorMsg, projectId);
-    _wireEmptyOrFailedCtas(paperEl);
-  };
-
-  // Reset to empty state when user starts a new run (so the previous
-  // run's content / failure doesn't linger).
-  el._resetToEmpty = () => {
-    const paperEl = el.querySelector('#report-paper');
-    if (!paperEl) return;
-    paperEl.innerHTML = _emptyStateHtml();
-    _wireEmptyOrFailedCtas(paperEl);
-    // Also wipe reportContent so the chat side-panel doesn't answer
-    // from the Taylor Swift mock if the user starts asking before a
-    // run completes.
-    reportContent = {
-      title: '', subtitle: '', abstract: 'No report available yet.',
-      sections: [], risks: [], references: [],
-    };
-    cachedAnalytics = null;
-    chatHistory.length = 0;
-  };
-
-  // Wire CTAs once on initial mount
-  _wireEmptyOrFailedCtas(el.querySelector('#report-paper'));
+  // legacy hooks
+  el._loadProject = () => {};
 
   return el;
-}
-
-// Wire the empty-state and failed-state buttons. Idempotent — safe to
-// call after each innerHTML swap because we re-query the buttons.
-function _wireEmptyOrFailedCtas(paperEl) {
-  if (!paperEl) return;
-  const goInput = () => {
-    // Screens: 0 landing, 1 input, 2 plan, 3 agents, 4 report.
-    // Use the navbar's input button if present; else dispatch a custom
-    // event main.js can route.
-    const navInput = document.querySelector('.navbar [data-screen="1"]')
-      || document.querySelectorAll('.navbar button')[1];
-    if (navInput) navInput.click();
-    else window.dispatchEvent(new CustomEvent('loka:goto-input'));
-  };
-  const cta1 = paperEl.querySelector('#report-empty-cta');
-  if (cta1) cta1.addEventListener('click', goInput);
-  const cta2 = paperEl.querySelector('#report-failed-input');
-  if (cta2) cta2.addEventListener('click', goInput);
-  const retry = paperEl.querySelector('#report-failed-retry');
-  if (retry) retry.addEventListener('click', () => {
-    // Send user back to plan screen — they can hit Run again with the
-    // same scenario (cached DAG still valid within 30min TTL).
-    const navPlan = document.querySelector('.navbar [data-screen="2"]')
-      || document.querySelectorAll('.navbar button')[2];
-    if (navPlan) navPlan.click();
-    else window.dispatchEvent(new CustomEvent('loka:goto-plan'));
-  });
-}
-
-/**
- * Build the consulting-template paper HTML for real-mode reports.
- * Each section gets a coloured role badge above its title, and
- * [[chart:xxx]] placeholders in the body are kept as divs that
- * hydrateInlineCharts will render into canvases.
- */
-function buildConsultingPaperHtml(content) {
-  const sectionHtml = (s) => {
-    const role = s.role;
-    const badge = role && ROLE_LABELS[role]
-      ? `<div class="report-role-badge" style="--role-color:${ROLE_COLORS[role] || '#9B9A97'}">
-           <span class="report-role-badge__dot"></span>
-           <span class="report-role-badge__name">${ROLE_LABELS[role]}</span>
-         </div>`
-      : '';
-    return `
-      <div class="report-section" data-reveal id="section-${s.num}">
-        ${badge}
-        <div class="report-section__title"><span class="mono" style="margin-right: 8px;">${s.num}.</span>${s.title}</div>
-        <div class="report-section__body">${s.body || ''}</div>
-      </div>`;
-  };
-
-  return `
-    <div class="report-header anim-fade-up">
-      <div class="report-header__left">
-        <div class="report-header__logo"><span class="accent-text">Loka</span> Consulting</div>
-        <div class="report-header__meta">
-          Model: ${content.model || 'Loka Multi-Agent Simulation'}<br/>
-          Engine: Loka Consulting AI
-        </div>
-      </div>
-      <div class="report-header__right">
-        <div class="report-header__classification">${content.classification || 'CONFIDENTIAL'}</div>
-        <div class="report-header__date">${content.date || ''}</div>
-      </div>
-    </div>
-
-    <div class="report-paper-title" data-reveal>
-      <h1>${content.title || ''}</h1>
-      <p class="report-paper-subtitle">${content.subtitle || ''}</p>
-      <div class="report-paper-authors">Loka Consulting AI · Multi-Agent Simulation Analysis</div>
-    </div>
-
-    <div class="report-toc" data-reveal>
-      <div class="report-toc__title">Table of Contents</div>
-      <div class="report-toc__items">
-        <a class="report-toc__item" href="#abstract">Executive Brief</a>
-        ${(content.sections || []).map(s => `<a class="report-toc__item" href="#section-${s.num}"><span class="mono">${s.num}</span> ${s.title}</a>`).join('')}
-      </div>
-    </div>
-
-    <div class="report-section" data-reveal id="abstract">
-      <div class="report-section__title">Executive Brief</div>
-      <div class="report-section__body report-abstract">${content.abstract || ''}</div>
-    </div>
-
-    ${(content.sections || []).map(sectionHtml).join('')}
-
-    <div class="report-actions anim-fade-up">
-      <button class="btn btn--secondary" id="btn-restart">New Analysis</button>
-    </div>
-  `;
-}
-
-/**
- * Scan a freshly rendered paper element for `.inline-chart[data-chart=...]`
- * placeholders and draw a canvas into each one using the analytics payload
- * cached from /api/project/<id>/data.
- */
-function hydrateInlineCharts(paperEl, analytics) {
-  if (!paperEl || !analytics) return;
-  const placeholders = paperEl.querySelectorAll('.inline-chart');
-  placeholders.forEach((div) => {
-    const chartId = div.dataset.chart;
-    if (!chartId) return;
-    // Skip if already hydrated (caption + canvas children present)
-    if (div.querySelector('canvas')) return;
-    div.innerHTML = `
-      <div class="inline-chart__caption">Figure — ${CHART_TITLES[chartId] || chartId}</div>
-      <canvas class="inline-chart__canvas"></canvas>
-    `;
-    const canvas = div.querySelector('canvas');
-
-    // 关键：canvas 在 display:none 容器里 clientWidth=0，渲染会被压扁。
-    // 用 ResizeObserver 监听 canvas 真正拿到尺寸的时刻，再渲染一次；
-    // 之后每次容器尺寸变化（窗口 resize / 设备旋转）也重渲一次。
-    let lastW = 0;
-    const tryRender = () => {
-      const w = canvas.clientWidth || 0;
-      // 容器太窄不渲染（避免 0px 内部 buffer）
-      if (w < 50) return;
-      // 宽度变化超过 5% 才重渲（防止抖动）
-      if (lastW && Math.abs(w - lastW) / lastW < 0.05) return;
-      lastW = w;
-      try {
-        renderInlineChart(chartId, canvas, analytics);
-      } catch (err) {
-        console.warn('inline chart render failed:', chartId, err);
-      }
-    };
-
-    // 第一次：等下一帧布局后试一次
-    requestAnimationFrame(tryRender);
-
-    // 持续观察：屏幕 hidden→visible 切换时 clientWidth 从 0 跳到真实值
-    if (typeof ResizeObserver !== 'undefined') {
-      const ro = new ResizeObserver(() => {
-        // 防抖到下一帧
-        requestAnimationFrame(tryRender);
-      });
-      ro.observe(canvas);
-      // 把 observer 绑到 canvas 上方便日后清理（如果需要）
-      canvas._chartResizeObserver = ro;
-    }
-  });
-}
-
-function drawMiniChart(canvas) {
-  if (!canvas) return;
-  const w = 620, h = 120;
-  canvas.width = w * devicePixelRatio;
-  canvas.height = h * devicePixelRatio;
-  canvas.style.width = '100%';
-  canvas.style.maxWidth = w + 'px';
-  canvas.style.height = h + 'px';
-  const ctx = canvas.getContext('2d');
-  ctx.scale(devicePixelRatio, devicePixelRatio);
-
-  const data = [100, 102, 108, 126, 182, 145, 120, 108, 104];
-  const upper = [100, 106, 118, 142, 210, 168, 135, 118, 112];
-  const lower = [100, 98, 100, 114, 158, 128, 108, 100, 97];
-  const baseline = [100, 100.3, 100.6, 100.8, 101, 101.2, 101, 100.8, 101];
-  const labels = ['W-4', 'W-3', 'W-2', 'W-1', 'Event', 'W+1', 'W+2', 'W+3', 'W+4'];
-  const pad = { top: 16, right: 20, bottom: 28, left: 40 };
-  const cw = w - pad.left - pad.right;
-  const ch = h - pad.top - pad.bottom;
-  const maxVal = 230, minVal = 85;
-
-  const getX = (i) => pad.left + (cw / (data.length - 1)) * i;
-  const getY = (v) => pad.top + ch - ((v - minVal) / (maxVal - minVal)) * ch;
-
-  ctx.beginPath();
-  for (let i = 0; i < upper.length; i++) ctx.lineTo(getX(i), getY(upper[i]));
-  for (let i = lower.length - 1; i >= 0; i--) ctx.lineTo(getX(i), getY(lower[i]));
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(35,131,226,0.08)';
-  ctx.fill();
-
-  ctx.beginPath();
-  baseline.forEach((v, i) => { if (i === 0) ctx.moveTo(getX(i), getY(v)); else ctx.lineTo(getX(i), getY(v)); });
-  ctx.strokeStyle = '#B4B4B0'; ctx.lineWidth = 1; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
-
-  ctx.beginPath();
-  data.forEach((v, i) => { if (i === 0) ctx.moveTo(getX(i), getY(v)); else ctx.lineTo(getX(i), getY(v)); });
-  ctx.strokeStyle = '#2383E2'; ctx.lineWidth = 2; ctx.stroke();
-
-  data.forEach((v, i) => {
-    ctx.beginPath(); ctx.arc(getX(i), getY(v), 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#2383E2'; ctx.fill();
-  });
-
-  labels.forEach((l, i) => {
-    ctx.font = '9px Inter'; ctx.fillStyle = '#B4B4B0'; ctx.textAlign = 'center';
-    ctx.fillText(l, getX(i), h - 6);
-  });
-
-  ctx.font = '10px JetBrains Mono'; ctx.fillStyle = '#2383E2'; ctx.textAlign = 'center';
-  ctx.fillText('+80% GDP uplift at peak', getX(4), getY(182) - 10);
 }

@@ -1,28 +1,22 @@
-// Decision card — shown when a workflow run pauses at a checkpoint.
+// Decision card — shown when the workflow pauses at a checkpoint.
 //
-// Ported from peter-jim/lokafish:loka-participation with minor tweaks.
-// Three stacked panels:
-//   1. Agents' opinions — each named agent's pick + one-line reasoning
-//   2. Community vote   — leader + tally bars (shown in community mode,
-//                         or in user mode when communityAsReference=true)
-//   3. Your decision    — options + optional free-form note, "Confirm"
+// Three stacked panels (per the user's spec):
+//   1. Agents' opinions — what each named agent voted for + one-line reasoning
+//   2. Community vote — the option currently winning + full tally bars
+//   3. Your decision — options + optional free-form note, "Confirm" commits
 //
-// The component is data-shape-compatible with peter-jim's DP schema. In
-// Loka we build that shape at run time via data/participation_meta.js's
-// buildDecisionCardData() adapter (converts pending_decision into this
-// format).
+// Modes it supports:
+//   - 'user'     : full interactive card (default), user submits
+//   - 'community': informational preview (no user submission), just shows tally
+//   - 'preview'  : same as user but no side effects; used for the sidebar preview
 //
-// Modes:
-//   - 'user'      : full interactive card, user submits
-//   - 'community' : informational preview (no user submission)
-//   - 'preview'   : same as user but no side effects; for modal previews
-//
-// Exits via onResolve({ optionId, note, source }) or onSkip({ optionId, source }).
+// The card exits with `onResolve({ optionId, note, source })` so the caller
+// can drive the workflow state machine when we wire it up.
 
 import {
   computeAgentConsensus,
   computeCommunityLeader,
-} from '../data/participation_meta.js';
+} from '../data/decision_points.js';
 
 export function createDecisionCard(dp, {
   mode = 'user',
@@ -49,7 +43,7 @@ export function createDecisionCard(dp, {
       <div class="decision-card__id">${dp.id}</div>
     </header>
     <h3 class="decision-card__title">${dp.title}</h3>
-    ${dp.description ? `<p class="decision-card__desc">${dp.description}</p>` : ''}
+    <p class="decision-card__desc">${dp.description}</p>
 
     <section class="decision-card__section">
       <div class="decision-card__section-head">
@@ -68,7 +62,7 @@ export function createDecisionCard(dp, {
           Community vote
           ${mode !== 'community' ? '<span class="pill pill--muted">reference only</span>' : ''}
         </span>
-        <span class="decision-card__section-meta">${communityTotal} net votes</span>
+        <span class="decision-card__section-meta">${communityTotal} votes</span>
       </div>
       <ul class="community-tally"></ul>
       ${leader ? `<div class="decision-card__leader">Top pick: <b>${leader.option?.label ?? leader.optionId}</b> · ${leader.pct}%</div>` : ''}
@@ -96,7 +90,7 @@ export function createDecisionCard(dp, {
     const li = document.createElement('li');
     li.className = 'agent-opinion';
     li.innerHTML = `
-      <span class="agent-opinion__avatar">${(op.agent || '?').slice(0, 2).toUpperCase()}</span>
+      <span class="agent-opinion__avatar">${op.agent.slice(0, 2).toUpperCase()}</span>
       <div class="agent-opinion__body">
         <div class="agent-opinion__head">
           <span class="agent-opinion__name">${op.agent}</span>
@@ -122,7 +116,7 @@ export function createDecisionCard(dp, {
           <span class="community-bar__label">${opt.label}</span>
           <span class="community-bar__pct">${pct}%<span class="community-bar__votes"> · ${votes}</span></span>
         </div>
-        <div class="community-bar__track"><div class="community-bar__fill" style="width:${Math.max(0, pct)}%"></div></div>
+        <div class="community-bar__track"><div class="community-bar__fill" style="width:${pct}%"></div></div>
       `;
       tallyUl.appendChild(li);
     });

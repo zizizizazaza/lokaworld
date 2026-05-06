@@ -22,7 +22,13 @@ import {
 import { createAgentModal, showAgentDetail, showNodeDetail } from '../components/agent-modal.js';
 import { delay, staggerReveal, formatNumber } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
-import { ensureDirectorPanel } from '../components/director-panel.js';
+import { getConfig, getCurrentPlan } from '../lib/participation_state.js';
+import {
+  DECISION_POINTS, PARTICIPATION_MODES,
+  computeCommunityLeader, computeAgentConsensus,
+  planStepsToDecisionPointIds,
+  PLAN_STEP_TO_DP_IDS,
+} from '../data/decision_points.js';
 
 // Mutable refs — _loadProject swaps these to the real backend payload.
 let agentCategories = staticAgentCategories;
@@ -34,213 +40,6 @@ let metricsBaseline = staticMetricsBaseline;
 // When a real project is loaded, this holds the raw Zep graph (nodes/edges)
 // so the KG canvas can render user data instead of the procedural mock.
 let customGraphData = null;
-
-// ─── Progressive simulation render (timeline-driven) ─────────────────
-// When a workflow run is active, we accumulate timeline events into a
-// running graph instead of falling back to the Taylor-Swift mock. Layers:
-//   L1 roles      ← stakeholder_added
-//   L1 types      ← ontology_entity_type
-//   L1 type-edges ← ontology_relation_type
-//   L2 agents     ← agent_spawned (one edge to each agent's type)
-// The agents.js setupKG closure listens for `loka:run-event` and rebuilds
-// the canvas via _rebuildKG({preserveVisibleCount: true}) on each event.
-let liveAcc = null;          // accumulator (null = mock allowed)
-let progressiveRunActive = false;
-
-function _resetLiveAcc() {
-  liveAcc = {
-    roles: [], types: new Map(), agents: [], edges: [],
-    agentsActualTotal: 0,
-    agentsTargetTotal: 0,
-    agentsShownCap: 0,
-  };
-}
-
-// Synthesize anonymous filler agents up to target so the canvas
-// renders the FULL crowd (e.g. 2000 dots) instead of just the 120
-// named ones. Anonymous agents have empty names, no summary, and
-// the _anonymous flag — buildKgFromCustomGraph draws them small +
-// labelless, draw loop skips glow + hover card.
-function _accSynthesizeAnonymousAgents(targetTotal) {
-  if (!liveAcc) return;
-  const typeKeys = Array.from(liveAcc.types.keys());
-  const fallbackTypes = typeKeys.length > 0 ? typeKeys : ['Person'];
-
-  // Drop existing anonymous; keep all named ones
-  liveAcc.agents = liveAcc.agents.filter(a => !a._anonymous);
-  const namedCount = liveAcc.agents.length;
-  const need = Math.max(0, targetTotal - namedCount);
-  if (need === 0) return;
-
-  // Distribute roughly evenly across known types
-  for (let i = 0; i < need; i++) {
-    const t = fallbackTypes[i % fallbackTypes.length];
-    liveAcc.agents.push({
-      id: `_anon_${i}`,
-      name: '',
-      type: t,
-      summary: '',
-      _anonymous: true,
-    });
-  }
-}
-
-function _liveAccToCustomData() {
-  if (!liveAcc) return null;
-
-  // Build color + angle maps so each type forms a visual cluster, with
-  // its agents inheriting the type's color and angle (jittered).
-  const typeKeys = Array.from(liveAcc.types.keys());
-  const typeColor = {};
-  const typeAngle = {};
-  typeKeys.forEach((k, i) => {
-    const t = liveAcc.types.get(k);
-    typeColor[k] = t.color || '#34D399';
-    typeAngle[k] = (i / Math.max(typeKeys.length, 1)) * Math.PI * 2;
-  });
-
-  const nodes = [];
-  // L1a — roles on inner ring (warm rosy color so they read as 'who')
-  liveAcc.roles.forEach((r, i) => {
-    nodes.push({
-      uuid: `role:${r.name}`,
-      name: r.name,
-      labels: ['Role', 'Stakeholder'],
-      summary: r.summary || '',
-      _color: '#FCA5A5',
-      _ring: 'core',
-      _clusterAngle: (i / Math.max(liveAcc.roles.length, 1)) * Math.PI * 2,
-    });
-  });
-  // L1b — type nodes on middle ring, evenly distributed
-  typeKeys.forEach((k) => {
-    const t = liveAcc.types.get(k);
-    nodes.push({
-      uuid: `type:${k}`,
-      name: k,
-      labels: ['EntityType'],
-      summary: t.description || '',
-      _color: typeColor[k],
-      _ring: 'mid',
-      _clusterAngle: typeAngle[k],
-    });
-  });
-  // L2 — agents on outer ring, clustered around their type's angle.
-  // Named agents go on the inner outer-ring at fixed angle slots;
-  // anonymous fillers go further out with random jitter so they read
-  // as a 'crowd' around each type cluster (mirrors the mock's vibe).
-  liveAcc.agents.forEach((a, i) => {
-    const baseAngle = typeAngle[a.type];
-    if (a._anonymous) {
-      // Anonymous: scatter in a ring further out, no edges to type
-      // (we skip edges to keep the graph readable when N=2000)
-      const jitter = ((i * 1597) % 1000) / 1000 * 0.95 - 0.475;
-      const radiusOffset = ((i * 419) % 1000) / 1000 * 0.18;
-      nodes.push({
-        uuid: `agent:_a${i}`,
-        name: '',
-        labels: [a.type || 'Agent', 'Agent'],
-        summary: '',
-        _color: typeColor[a.type] || '#94A3B8',
-        _ring: 'crowd',
-        _clusterAngle: (baseAngle != null) ? baseAngle + jitter : (i / liveAcc.agents.length) * Math.PI * 2,
-        _radiusOffset: radiusOffset,
-        _anonymous: true,
-      });
-    } else {
-      // Named: tighter cluster + edge to type
-      const jitter = ((i % 13) / 13 - 0.5) * 0.7;
-      nodes.push({
-        uuid: `agent:${a.id}`,
-        name: a.name,
-        labels: [a.type || 'Agent', 'Agent'],
-        summary: a.summary || '',
-        _color: typeColor[a.type] || '#94A3B8',
-        _ring: 'outer',
-        _clusterAngle: (baseAngle != null) ? baseAngle + jitter : null,
-      });
-    }
-  });
-  return { nodes, edges: liveAcc.edges.slice() };
-}
-
-function _ingestRunEvent(evt) {
-  if (!evt || !liveAcc) return false;
-  const d = evt.data || {};
-  let touched = false;
-  switch (evt.type) {
-    case 'stakeholder_added': {
-      if (d.name && !liveAcc.roles.find(r => r.name === d.name)) {
-        liveAcc.roles.push({ name: d.name, summary: d.summary || '' });
-        touched = true;
-      }
-      break;
-    }
-    case 'ontology_entity_type': {
-      if (d.name && !liveAcc.types.has(d.name)) {
-        liveAcc.types.set(d.name, { name: d.name, color: d.color, description: d.description });
-        touched = true;
-      }
-      break;
-    }
-    case 'ontology_relation_type': {
-      if (d.from && d.to) {
-        liveAcc.edges.push({
-          source: `type:${d.from}`,
-          target: `type:${d.to}`,
-          relation: d.label || 'RELATES_TO',
-        });
-        touched = true;
-      }
-      break;
-    }
-    case 'agents_total': {
-      const target = d.target || d.actual || 0;
-      liveAcc.agentsActualTotal = d.actual || 0;
-      liveAcc.agentsTargetTotal = target;
-      liveAcc.agentsShownCap = d.shown || 0;
-      _accSynthesizeAnonymousAgents(target);
-      touched = true;
-      break;
-    }
-    case 'agent_spawned': {
-      if (d.id) {
-        // If we have anonymous filler of the same type, swap one out
-        // so total count stays at target (e.g. 2000) instead of growing.
-        if (liveAcc.agentsTargetTotal > 0) {
-          const idx = liveAcc.agents.findIndex(
-            a => a._anonymous && a.type === (d.type || 'Agent'),
-          );
-          if (idx >= 0) liveAcc.agents.splice(idx, 1);
-          else {
-            // No matching-type anonymous left; pop ANY anonymous
-            const anyIdx = liveAcc.agents.findIndex(a => a._anonymous);
-            if (anyIdx >= 0) liveAcc.agents.splice(anyIdx, 1);
-          }
-        }
-        liveAcc.agents.push({
-          id: d.id,
-          name: d.name || d.id,
-          type: d.type || 'Agent',
-          summary: d.summary || '',
-        });
-        // Connect agent to its type if that type exists
-        if (d.type && liveAcc.types.has(d.type)) {
-          liveAcc.edges.push({
-            source: `agent:${d.id}`,
-            target: `type:${d.type}`,
-            relation: 'INSTANCE_OF',
-          });
-        }
-        touched = true;
-      }
-      break;
-    }
-    default:
-      break;
-  }
-  return touched;
-}
 
 /**
  * Convert a raw Zep graph_data payload into the shape the KG canvas loop
@@ -280,77 +79,34 @@ function buildKgFromCustomGraph(graph, w, h) {
     if (t) degree.set(t, (degree.get(t) || 0) + 1);
   }
   const sortedNodes = [...rawNodes].sort((a, b) => {
-    // Named nodes first (anonymous crowd at the end). Within each
-    // group sort by edge degree.
-    const aAnon = a._anonymous ? 1 : 0;
-    const bAnon = b._anonymous ? 1 : 0;
-    if (aAnon !== bAnon) return aAnon - bAnon;
     const da = degree.get(a.uuid) || 0;
     const db = degree.get(b.uuid) || 0;
     return db - da;
   });
-  // Allow up to 2500 nodes — enough for the 2000-agent default crowd
-  // plus role + type + named agents. The reveal animation gates how
-  // many actually paint per frame.
-  const kept = sortedNodes.slice(0, 2500);
+  const kept = sortedNodes.slice(0, 200);
   const keptIds = new Set(kept.map(n => n.uuid));
 
   const nodes = kept.map((n, i) => {
     const deg = degree.get(n.uuid) || 0;
     const isCore = i < 10;
-
-    // Progressive-mode hints: _ring + _clusterAngle force a clean layered
-    // layout (roles inner, types middle, agents outer-clustered) so the
-    // canvas reads as semantic groups instead of a hash-based blob.
-    let x, y, size;
-    if (n._ring === 'core') {
-      const angle = (n._clusterAngle != null) ? n._clusterAngle
-        : (i / 10) * Math.PI * 2;
-      x = w * 0.5 + Math.cos(angle) * w * 0.16;
-      y = h * 0.5 + Math.sin(angle) * h * 0.20;
-      size = 14;
-    } else if (n._ring === 'mid') {
-      const angle = (n._clusterAngle != null) ? n._clusterAngle : 0;
-      x = w * 0.5 + Math.cos(angle) * w * 0.30;
-      y = h * 0.5 + Math.sin(angle) * h * 0.34;
-      size = 10;
-    } else if (n._ring === 'outer') {
-      const angle = (n._clusterAngle != null) ? n._clusterAngle
-        : seeded(n.uuid, 1) * Math.PI * 2;
-      const radius = 0.40 + (seeded(n.uuid, 2) - 0.5) * 0.10;
-      x = w * 0.5 + Math.cos(angle) * w * radius;
-      y = h * 0.5 + Math.sin(angle) * h * radius;
-      size = 5;
-    } else if (n._ring === 'crowd') {
-      // Anonymous crowd: scattered ring further out, tiny dots.
-      // Use _radiusOffset for organic spread between r=0.42 and ~0.60.
-      const angle = (n._clusterAngle != null) ? n._clusterAngle
-        : seeded(n.uuid, 1) * Math.PI * 2;
-      const baseR = 0.42;
-      const radius = baseR + (n._radiusOffset || 0) + seeded(n.uuid, 3) * 0.08;
-      x = w * 0.5 + Math.cos(angle) * w * radius;
-      y = h * 0.5 + Math.sin(angle) * h * radius;
-      size = 2.2 + seeded(n.uuid, 4) * 1.1;
-    } else if (isCore) {
+    const size = isCore ? 18 - i * 0.6 : Math.max(4, Math.min(10, 4 + deg * 0.7));
+    let x, y;
+    if (isCore) {
       const angle = (i / 10) * Math.PI * 2;
       x = w * 0.5 + Math.cos(angle) * w * 0.18;
       y = h * 0.5 + Math.sin(angle) * h * 0.22;
-      size = 18 - i * 0.6;
     } else {
       const angle = seeded(n.uuid, 1) * Math.PI * 2;
       const r = 0.25 + seeded(n.uuid, 2) * 0.35;
       x = w * 0.5 + Math.cos(angle) * w * r;
       y = h * 0.5 + Math.sin(angle) * h * r;
-      size = Math.max(4, Math.min(10, 4 + deg * 0.7));
     }
     return {
       id: n.uuid,
-      label: (n.name || '').slice(0, 18),
+      label: (n.name || 'Unknown').slice(0, 18),
       size,
-      color: n._color || pickColor(n.labels || n.label_list),
+      color: pickColor(n.labels || n.label_list),
       type: (n.labels || [])[0] || 'Entity',
-      ring: n._ring || (isCore ? 'core' : 'satellite'),
-      anonymous: !!n._anonymous,
       x: Math.max(14, Math.min(w - 14, x)),
       y: Math.max(14, Math.min(h - 14, y)),
       vx: 0, vy: 0,
@@ -372,12 +128,15 @@ function buildKgFromCustomGraph(graph, w, h) {
 }
 
 // ─── Node color palette (dark-theme optimized) ───────────────────────────
+// Catppuccin Mocha — pastel-on-dark palette, perceptually balanced.
+// Mirrors src/screens/kg-3d.js ENTITY_COLORS so the legend, the procedural
+// mock and the real Zep render all agree on hue.
 const DARK_ENTITY_COLORS = {
-  Person:      '#F87171',
-  Company:     '#60A5FA',
-  Entity:      '#34D399',
-  GovAgency:   '#A78BFA',
-  MediaOutlet: '#FBBF24',
+  Person:      '#F38BA8', // pink
+  Company:     '#89B4FA', // blue
+  Entity:      '#A6E3A1', // green
+  GovAgency:   '#CBA6F7', // mauve
+  MediaOutlet: '#F9E2AF', // yellow
 };
 
 function generateDenseKG(w, h) {
@@ -564,204 +323,201 @@ function generateDenseKG(w, h) {
 // ─── Main screen creator ─────────────────────────────────────────────────
 export function createAgents(onComplete) {
   const el = document.createElement('div');
-  el.className = 'screen sandbox-screen';
+  el.className = 'screen sandbox-screen sim-v3';
   el.id = 'screen-agents';
 
   const totalAgents = agentCategories.reduce((sum, c) => sum + c.count, 0);
   const modal = createAgentModal();
 
   el.innerHTML = `
-    <!-- LEFT: Knowledge Graph (always visible) -->
+    <!-- LEFT: Knowledge Graph (canvas + chrome unchanged) -->
     <div class="sandbox-left" id="sandbox-left">
-      <div class="sandbox-kg-header">
-        <div class="sandbox-kg-title">
-          <span class="sandbox-kg-dot"></span>
-          Graph Relationship Visualization
-        </div>
-        <div class="sandbox-kg-controls">
-          <button class="sandbox-ctrl-btn" id="kg-refresh-btn" title="Refresh Layout">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.51"/></svg>
-            Refresh
-          </button>
-        </div>
-      </div>
-
       <div class="sandbox-kg-wrap" id="kg-wrap">
         <canvas id="kg-canvas"></canvas>
+
+        <!-- Header (top-left) -->
+        <div class="sandbox-kg-header">
+          <div class="sandbox-kg-title">
+            <span class="sandbox-kg-dot"></span>
+            Knowledge Graph
+          </div>
+          <div class="sim-kg__phase" id="sim-kg-phase">Building world model<span style="opacity:0.5">…</span></div>
+          <div class="sandbox-kg-controls">
+            <button class="sandbox-ctrl-btn" id="kg-refresh-btn" title="Refresh Layout" style="display:none;">Refresh</button>
+          </div>
+        </div>
+
+        <!-- Stats pills (top-right) -->
+        <div class="sandbox-kg-stats" id="kg-stats">
+          <span><b id="kg-node-count">0</b><span>nodes</span></span>
+          <span class="sandbox-stats-sep">·</span>
+          <span><b id="kg-edge-count">0</b><span>edges</span></span>
+          <span><b id="kg-agent-count">0</b><span>agents</span></span>
+        </div>
+
+        <!-- Floating stacked controls (right side) -->
+        <div class="sim-kg__controls">
+          <button class="sim-kg__ctrl" id="kg-zoom-in" title="Zoom in">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="sim-kg__ctrl" id="kg-zoom-out" title="Zoom out">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button class="sim-kg__ctrl" id="kg-reset" title="Reset">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.51"/></svg>
+          </button>
+        </div>
 
         <!-- Legend bottom-left -->
         <div class="sandbox-kg-legend" id="kg-legend">
           ${Object.entries(DARK_ENTITY_COLORS).map(([t,c]) => `
             <span class="sandbox-legend-item">
-              <span class="sandbox-legend-dot" style="background:${c}"></span>${t}
+              <span class="sandbox-legend-dot" style="background:${c}; color:${c};"></span>${t}
             </span>
           `).join('')}
         </div>
 
-        <!-- Stats top-right -->
-        <div class="sandbox-kg-stats" id="kg-stats">
-          <span id="kg-node-count">0 nodes</span>
-          <span class="sandbox-stats-sep">·</span>
-          <span id="kg-edge-count">0 edges</span>
-        </div>
-
-        <!-- Hint -->
-        <div class="sandbox-kg-hint">Click &amp; drag nodes · Scroll to zoom · Click node for details</div>
+        <!-- Hint bottom-right -->
+        <div class="sandbox-kg-hint">click &amp; drag · scroll to zoom</div>
       </div>
     </div>
 
-    <!-- RIGHT: Phase 1 — Build Panel -->
-    <div class="sandbox-right" id="sandbox-right">
-
-      <!-- ══ PHASE 1: WORLD BUILD ══ -->
-      <div id="phase-build" class="sandbox-phase">
-        <!-- Header -->
-        <div class="sbp-header">
-          <div class="badge badge--blue" style="margin-bottom:8px; font-size:10px;">Phase 1 — World Construction</div>
-          <div class="sbp-title">Building Digital Sandbox</div>
-          <div class="sbp-subtitle">Extracting entities, populating agent demographics, mapping behavior chains</div>
+    <!-- RIGHT: sim panel ─────────────────────────────────────── -->
+    <aside class="sandbox-right" id="sandbox-right">
+      <header class="sim-panel__head">
+        <div class="sim-panel__phase-tag" id="sim-phase-tag">Phase 1 — World construction</div>
+        <h2 class="sim-panel__title" id="sim-panel-title">Building <em>digital sandbox</em></h2>
+        <p class="sim-panel__sub" id="sim-panel-sub">Extracting entities, populating agent demographics, mapping behaviour chains. The graph on the left grows as we go.</p>
+        <div class="sim-panel__progress">
+          <div class="sim-panel__progress-fill" id="sim-progress-fill"></div>
         </div>
+        <div class="sim-panel__progress-meta">
+          <span id="sim-progress-label">Step 1 of 3</span>
+          <span id="sim-progress-pct">0%</span>
+        </div>
+      </header>
 
-        <!-- Build Steps -->
-        <div class="sbp-steps" id="sbp-steps">
-
+      <div class="sim-panel__body" id="sim-panel-body">
+        <!-- ══ PHASE 1: BUILD ══ -->
+        <div id="phase-build">
           <!-- Step 1 -->
-          <div class="sbp-step" id="step-1" data-step="1">
-            <div class="sbp-step-header" id="step-1-hdr">
-              <div class="sbp-step-num active" id="step-1-num">1</div>
-              <div class="sbp-step-info">
-                <div class="sbp-step-name">Knowledge Graph Construction</div>
-                <div class="sbp-step-status" id="step-1-status">Initializing...</div>
+          <div class="sim-bstep is-active is-open" id="step-1" data-step="1">
+            <div class="sim-bstep__header" id="step-1-hdr">
+              <div class="sim-bstep__num" id="step-1-num">1</div>
+              <div class="sim-bstep__info">
+                <div class="sim-bstep__name">Knowledge graph construction</div>
+                <div class="sim-bstep__status" id="step-1-status">Initialising…</div>
               </div>
               <div class="sbp-step-badge" id="step-1-badge"></div>
-              <span class="sbp-step-chevron">
+              <span class="sim-bstep__chev">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
               </span>
             </div>
-            <div class="sbp-step-body" id="step-1-body">
-              <div class="sbp-log" id="kg-log"></div>
+            <div class="sim-bstep__body" id="step-1-body">
+              <div class="sim-bstep__body-inner">
+                <ul class="sim-bstep__log" id="kg-log"></ul>
+              </div>
             </div>
           </div>
 
           <!-- Step 2 -->
-          <div class="sbp-step sbp-step--locked" id="step-2" data-step="2">
-            <div class="sbp-step-header" id="step-2-hdr">
-              <div class="sbp-step-num" id="step-2-num">2</div>
-              <div class="sbp-step-info">
-                <div class="sbp-step-name">Agent Population Generation</div>
-                <div class="sbp-step-status" id="step-2-status">Waiting...</div>
+          <div class="sim-bstep" id="step-2" data-step="2">
+            <div class="sim-bstep__header" id="step-2-hdr">
+              <div class="sim-bstep__num" id="step-2-num">2</div>
+              <div class="sim-bstep__info">
+                <div class="sim-bstep__name">Agent population generation</div>
+                <div class="sim-bstep__status" id="step-2-status">Waiting…</div>
               </div>
               <div class="sbp-step-badge" id="step-2-badge"></div>
-              <span class="sbp-step-chevron">
+              <span class="sim-bstep__chev">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
               </span>
             </div>
-            <div class="sbp-step-body sbp-step-body--collapsed" id="step-2-body">
-              <div class="sbp-counter" id="agent-counter">Preparing agent profiles...</div>
-              <div class="sbp-agent-list" id="agent-list"></div>
+            <div class="sim-bstep__body" id="step-2-body">
+              <div class="sim-bstep__body-inner">
+                <div class="sbp-counter" id="agent-counter">Preparing agent profiles…</div>
+                <div class="sbp-agent-list" id="agent-list"></div>
+              </div>
             </div>
           </div>
 
           <!-- Step 3 -->
-          <div class="sbp-step sbp-step--locked" id="step-3" data-step="3">
-            <div class="sbp-step-header" id="step-3-hdr">
-              <div class="sbp-step-num" id="step-3-num">3</div>
-              <div class="sbp-step-info">
-                <div class="sbp-step-name">Economic Behavior Chain Mapping</div>
-                <div class="sbp-step-status" id="step-3-status">Waiting...</div>
+          <div class="sim-bstep" id="step-3" data-step="3">
+            <div class="sim-bstep__header" id="step-3-hdr">
+              <div class="sim-bstep__num" id="step-3-num">3</div>
+              <div class="sim-bstep__info">
+                <div class="sim-bstep__name">Economic behaviour chain mapping</div>
+                <div class="sim-bstep__status" id="step-3-status">Waiting…</div>
               </div>
               <div class="sbp-step-badge" id="step-3-badge"></div>
-              <span class="sbp-step-chevron">
+              <span class="sim-bstep__chev">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
               </span>
             </div>
-            <div class="sbp-step-body sbp-step-body--collapsed" id="step-3-body">
-              <div class="sbp-chain" id="behavior-chain"></div>
+            <div class="sim-bstep__body" id="step-3-body">
+              <div class="sim-bstep__body-inner">
+                <div class="sbp-chain" id="behavior-chain"></div>
+              </div>
             </div>
           </div>
 
-        </div>
-
-        <!-- Live Stats Bar -->
-        <div class="sbp-stats-bar" id="sbp-stats-bar">
-          <div class="sbp-stat">
+          <!-- Hidden: legacy stats containers JS still writes to. -->
+          <div class="sbp-stats-bar" id="sbp-stats-bar" style="display:none;">
             <div class="sbp-stat-val" id="stat-nodes">0</div>
-            <div class="sbp-stat-key">KG Nodes</div>
-          </div>
-          <div class="sbp-stat">
             <div class="sbp-stat-val" id="stat-edges">0</div>
-            <div class="sbp-stat-key">Edges</div>
-          </div>
-          <div class="sbp-stat">
             <div class="sbp-stat-val" id="stat-agents">0</div>
-            <div class="sbp-stat-key">Agents</div>
-          </div>
-          <div class="sbp-stat">
             <div class="sbp-stat-val" id="stat-accuracy">—</div>
-            <div class="sbp-stat-key">Confidence</div>
           </div>
         </div>
 
-        <!-- CTA -->
-        <div class="sbp-cta" id="sbp-cta" style="opacity:0;pointer-events:none;">
-          <button class="btn btn--primary btn--lg sbp-launch-btn" id="btn-start-sim">
-            Launch Simulation →
-          </button>
-        </div>
-      </div>
-
-      <!-- ══ PHASE 2: SIMULATION FEED ══ -->
-      <div id="phase-sim" class="sandbox-phase" style="display:none;">
-        <!-- Top bar -->
-        <div class="sim-topbar">
-          <div class="sim-topbar__left">
-            <div class="sim-topbar__badge">Phase 2 — Simulation</div>
-            <div class="sim-topbar__round">
-              Round <span id="round-counter">0</span> / 120
+        <!-- ══ PHASE 2: SIMULATION ══ -->
+        <div id="phase-sim" style="display:none;">
+          <div class="sim-metrics">
+            <div class="sim-metric">
+              <div class="sim-metric__label">Tourism receipts</div>
+              <div class="sim-metric__value" id="metric-gdp">S$0M</div>
+              <div class="sim-metric__delta is-up" id="metric-gdp-delta">Calculating…</div>
+            </div>
+            <div class="sim-metric">
+              <div class="sim-metric__label">Temp. jobs</div>
+              <div class="sim-metric__value" id="metric-jobs">0</div>
+              <div class="sim-metric__delta is-up" id="metric-jobs-delta">Ramping</div>
+            </div>
+            <div class="sim-metric">
+              <div class="sim-metric__label">Hotel occupancy</div>
+              <div class="sim-metric__value" id="metric-occupancy">75%</div>
+              <div class="sim-metric__delta" id="metric-occ-delta">Baseline</div>
+            </div>
+            <div class="sim-metric">
+              <div class="sim-metric__label">Changi pax (wk)</div>
+              <div class="sim-metric__value" id="metric-flights">175K</div>
+              <div class="sim-metric__delta" id="metric-flights-delta">Monitoring</div>
             </div>
           </div>
-          <div class="sim-topbar__controls">
-            <span class="sim-topbar__speed-label">Speed:</span>
-            <input type="range" min="1" max="10" value="5" id="speed-slider" class="sim-speed-slider" />
-            <span id="speed-label" class="sim-topbar__speed-val">5×</span>
-          </div>
-          <button class="btn btn--sm btn--secondary sim-skip-btn" id="btn-skip-sim">Skip →</button>
-        </div>
 
-        <!-- Event feed -->
-        <div class="sim-feed" id="sim-feed">
-          <div class="sim-feed__init">
-            <div class="sim-feed__init-dot"></div>
-            <span>Initializing world simulation...</span>
+          <div class="sim-feed-head">
+            <span>Agent feed · live</span>
+            <span><span id="round-counter">0</span>/120</span>
           </div>
-        </div>
 
-        <!-- Metrics bar -->
-        <div class="sim-metrics">
-          <div class="sim-metric">
-            <div class="sim-metric__label">TOURISM RECEIPTS</div>
-            <div class="sim-metric__value" style="color:#60A5FA;" id="metric-gdp">S$0M</div>
-            <div class="sim-metric__delta" id="metric-gdp-delta">Calculating...</div>
-          </div>
-          <div class="sim-metric">
-            <div class="sim-metric__label">TEMP. JOBS</div>
-            <div class="sim-metric__value" style="color:#FBBF24;" id="metric-jobs">0</div>
-            <div class="sim-metric__delta" id="metric-jobs-delta">Ramping up</div>
-          </div>
-          <div class="sim-metric">
-            <div class="sim-metric__label">HOTEL OCCUPANCY</div>
-            <div class="sim-metric__value" style="color:#F1F5F9;" id="metric-occupancy">75%</div>
-            <div class="sim-metric__delta" id="metric-occ-delta">Baseline</div>
-          </div>
-          <div class="sim-metric">
-            <div class="sim-metric__label">CHANGI PAX (WK)</div>
-            <div class="sim-metric__value" style="color:#F1F5F9;" id="metric-flights">175K</div>
-            <div class="sim-metric__delta" id="metric-flights-delta">Monitoring</div>
-          </div>
+          <!-- Decision gate (paused) -->
+          <div class="sim-dp-gate" id="sim-dp-gate" style="display:none;"></div>
+
+          <div id="sim-feed"></div>
         </div>
       </div>
 
-    </div>
+      <!-- Footer controls -->
+      <footer class="sim-controls">
+        <button class="sim-control-btn sim-control-btn--ghost" id="btn-skip-sim" style="display:none;">Skip →</button>
+        <div class="sim-speed" id="sim-speed-wrap" style="display:none;">
+          <span>Speed</span>
+          <input type="range" min="1" max="10" value="5" id="speed-slider"/>
+          <span id="speed-label">5×</span>
+        </div>
+        <button class="sim-control-btn sim-control-btn--primary" id="btn-start-sim" style="margin-left:auto;">Launch simulation →</button>
+      </footer>
+    </aside>
   `;
 
   // ── Build agent rows ──────────────────────────────────────────────────
@@ -820,14 +576,25 @@ export function createAgents(onComplete) {
   el.querySelector('#btn-skip-sim').addEventListener('click', onComplete);
 
   // ── Launch Simulation button → switch to Phase 2 ─────────────────────
-  el.querySelector('#btn-start-sim').addEventListener('click', () => {
+  const launchBtn = el.querySelector('#btn-start-sim');
+  // Initially disabled until phase 1 completes.
+  launchBtn.disabled = true;
+  launchBtn.style.opacity = '0.45';
+  launchBtn.style.pointerEvents = 'none';
+  launchBtn.addEventListener('click', () => {
+    if (launchBtn.disabled) return;
     el._runSimulation();
   });
 
-  // ── Refresh KG button ─────────────────────────────────────────────────
-  el.querySelector('#kg-refresh-btn').addEventListener('click', () => {
-    if (el._rebuildKG) el._rebuildKG();
-  });
+  // ── KG controls (zoom in / out / reset) ───────────────────────────────
+  const refreshLegacy = el.querySelector('#kg-refresh-btn');
+  if (refreshLegacy) refreshLegacy.addEventListener('click', () => { el._rebuildKG && el._rebuildKG(); });
+  const resetBtn = el.querySelector('#kg-reset');
+  if (resetBtn)  resetBtn.addEventListener('click', () => { el._resetKG ? el._resetKG() : (el._rebuildKG && el._rebuildKG()); });
+  const zoomInBtn  = el.querySelector('#kg-zoom-in');
+  const zoomOutBtn = el.querySelector('#kg-zoom-out');
+  if (zoomInBtn)  zoomInBtn.addEventListener('click',  () => el._zoomKG && el._zoomKG(1.18));
+  if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => el._zoomKG && el._zoomKG(1/1.18));
 
   // ── Panel toggle button (collapse / expand right panel) ──────────────
   const leftPanel  = el.querySelector('.sandbox-left');
@@ -853,10 +620,365 @@ export function createAgents(onComplete) {
     const step = el.querySelector(`#step-${n}`);
     if (!hdr || !body) return;
     hdr.addEventListener('click', () => {
-      const collapsed = body.classList.toggle('sbp-step-body--collapsed');
-      step.classList.toggle('sbp-step--collapsed', collapsed);
+      step.classList.toggle('is-open');
     });
   });
+
+  // ── Stage tracker helper ─────────────────────────────────────────────────
+  function updateStageTracker(activeStage) {
+    el.querySelectorAll('.sim-stage-step').forEach(step => {
+      const s = parseInt(step.dataset.stage);
+      step.classList.toggle('completed', s < activeStage);
+      step.classList.toggle('active', s === activeStage);
+    });
+    el.querySelectorAll('.sim-stage-line').forEach((line, i) => {
+      line.classList.toggle('completed', i + 1 < activeStage);
+    });
+  }
+
+  // Build an inverse lookup: DP-id → plan step number, titled from the
+  // *current plan* so the paused-checkpoint card reads in the user's own
+  // terms (no "DP-1", no "Stage 1 · Ontology" jargon).
+  function buildDpContext(plan) {
+    const byDpId = {};
+    if (!plan) return byDpId;
+    for (const [stepNStr, dpIds] of Object.entries(PLAN_STEP_TO_DP_IDS)) {
+      const stepN = Number(stepNStr);
+      const planStep = plan.steps.find(s => s.n === stepN);
+      if (!planStep) continue;
+      dpIds.forEach((id) => {
+        byDpId[id] = { planStep };
+      });
+    }
+    return byDpId;
+  }
+
+  // ── User decision gate ───────────────────────────────────────────────────
+  //
+  // Header uses plan-step vocabulary:
+  //   "Checkpoint 2 of 4"  (ordinal within the user's selected gates)
+  //   "Step 2 · Build US equity market ontology"  (plain plan step name)
+  // No more "DP-X" / "Stage X · StageName" — the user never saw those terms.
+  function showUserDecisionGate(dp, { ordinal, totalCheckpoints, planStep } = {}) {
+    return new Promise(resolve => {
+      const feedEl  = el.querySelector('#sim-feed');
+      const gateEl  = el.querySelector('#sim-dp-gate');
+      const consensus     = computeAgentConsensus(dp);
+      const leader        = computeCommunityLeader(dp);
+      const agentOption   = dp.options.find(o => o.id === consensus?.optionId);
+      const communityOpt  = dp.options.find(o => o.id === leader?.optionId);
+      // Voices from agents who share the consensus stance (up to 2)
+      const agentVoices   = dp.agentOpinions.filter(a => a.stance === consensus?.optionId).slice(0, 2);
+
+      const stepLabel = planStep
+        ? `Step ${planStep.n} · ${planStep.title}`
+        : `Step · ${dp.title}`;
+      const ordLabel = (ordinal && totalCheckpoints)
+        ? `Checkpoint ${ordinal} of ${totalCheckpoints}`
+        : 'Checkpoint';
+
+      gateEl.innerHTML = `
+        <div class="sdg-header">
+          <span class="sdg-badge">Paused · ${ordLabel}</span>
+          <span class="sdg-stage-pill">${stepLabel}</span>
+        </div>
+        <div class="sdg-title">${dp.title}</div>
+        <div class="sdg-desc">${dp.description}</div>
+
+        <!-- ① Agent recommendation — single consensus answer + expandable detail -->
+        <div class="sdg-section">
+          <div class="sdg-section__label">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+            What the agents recommend
+            ${consensus ? `<span class="sdg-consensus-pill">${consensus.count} of ${consensus.total} agents</span>` : ''}
+          </div>
+          ${agentOption ? `
+            <div class="sdg-answer">
+              <div class="sdg-answer__label">${agentOption.label}</div>
+              <div class="sdg-answer__summary">${agentOption.summary}</div>
+              ${agentVoices.length ? `
+                <div class="sdg-voices">
+                  <div class="sdg-voices__intro">Why they picked this:</div>
+                  ${agentVoices.map(v => `
+                    <div class="sdg-voice">
+                      <span class="sdg-voice__name">${v.agent}</span>
+                      <span class="sdg-voice__text">"${v.reasoning}"</span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+            <button class="sdg-view-btn" data-modal="agent">See all ${dp.agentOpinions.length} agent opinions
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          ` : '<div class="sdg-answer__summary">No consensus reached.</div>'}
+        </div>
+
+        <!-- ② Community result — single winning answer + expandable breakdown -->
+        <div class="sdg-section">
+          <div class="sdg-section__label">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><path d="M1 21v-1a7 7 0 0 1 7-7h1"/><path d="M17 14a7 7 0 0 1 7 7v1"/></svg>
+            Community result
+            ${leader ? `<span class="sdg-consensus-pill">${leader.pct}% · ${leader.votes} votes</span>` : ''}
+          </div>
+          ${communityOpt ? `
+            <div class="sdg-answer">
+              <div class="sdg-answer__label">${communityOpt.label}</div>
+              <div class="sdg-answer__summary">${communityOpt.summary}</div>
+            </div>
+            <button class="sdg-view-btn" data-modal="community">Full breakdown
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          ` : ''}
+        </div>
+
+        <!-- ③ Your call — 3 choices; "Other" expands textarea -->
+        <div class="sdg-section sdg-section--input">
+          <div class="sdg-section__label">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            Your call
+          </div>
+          <div class="sdg-choices">
+            <button class="sdg-choice" data-choice="agent">
+              <span class="sdg-choice__key">A</span>
+              <div class="sdg-choice__body">
+                <div class="sdg-choice__tag">Follow agents</div>
+                <div class="sdg-choice__text">${agentOption?.label ?? '—'}</div>
+              </div>
+            </button>
+            <button class="sdg-choice" data-choice="community">
+              <span class="sdg-choice__key">B</span>
+              <div class="sdg-choice__body">
+                <div class="sdg-choice__tag">Follow community</div>
+                <div class="sdg-choice__text">${communityOpt?.label ?? '—'}</div>
+              </div>
+            </button>
+            <button class="sdg-choice" data-choice="other">
+              <span class="sdg-choice__key">C</span>
+              <div class="sdg-choice__body">
+                <div class="sdg-choice__tag">Other</div>
+                <div class="sdg-choice__text">Specify your own direction</div>
+              </div>
+            </button>
+          </div>
+          <textarea
+            class="sdg-input"
+            id="sdg-input"
+            placeholder="Describe your custom decision for this checkpoint…"
+            rows="3"
+            style="display:none; margin-top:8px;"
+          ></textarea>
+        </div>
+
+        <div class="sdg-actions">
+          <button class="sdg-confirm-btn" id="sdg-confirm" disabled>Confirm decision →</button>
+        </div>
+      `;
+
+      gateEl.style.display = 'flex';
+      feedEl.style.display = 'none';
+
+      // Detail modal handlers
+      function openDetailModal(type) {
+        const total = leader?.total ?? 0;
+        let bodyHTML = '';
+        let titleText = '';
+
+        if (type === 'agent') {
+          titleText = planStep ? `Agent opinions · Step ${planStep.n}` : `Agent opinions`;
+          bodyHTML = dp.agentOpinions.map(op => {
+            const opt = dp.options.find(o => o.id === op.stance);
+            const isConsensus = op.stance === consensus?.optionId;
+            return `
+              <div class="sdg-detail-agent${isConsensus ? ' sdg-detail-agent--consensus' : ''}">
+                <span class="sdg-detail-agent__avatar">${op.agent.slice(0,2).toUpperCase()}</span>
+                <div class="sdg-detail-agent__body">
+                  <div class="sdg-detail-agent__name">${op.agent}
+                    <span class="sdg-detail-agent__stance">${isConsensus ? '✓ consensus' : op.stance}</span>
+                  </div>
+                  <div class="sdg-detail-agent__option">${opt?.label ?? op.stance}</div>
+                  <div class="sdg-detail-agent__reasoning">"${op.reasoning}"</div>
+                </div>
+              </div>`;
+          }).join('');
+        } else {
+          titleText = planStep
+            ? `Community votes · Step ${planStep.n} · ${total} total`
+            : `Community votes · ${total} total`;
+          bodyHTML = [...dp.options]
+            .sort((a,b) => (dp.communityVotes[b.id]||0) - (dp.communityVotes[a.id]||0))
+            .map(o => {
+              const votes = dp.communityVotes[o.id] || 0;
+              const pct   = total ? Math.round((votes / total) * 100) : 0;
+              const isTop = o.id === leader?.optionId;
+              return `
+                <div class="sdg-detail-vote-row${isTop ? ' sdg-detail-vote-row--top' : ''}">
+                  <span class="sdg-detail-vote-id">${o.id}</span>
+                  <div class="sdg-detail-vote-info">
+                    <div class="sdg-detail-vote-label">${o.label}</div>
+                    <div class="sdg-detail-vote-bar-wrap">
+                      <div class="sdg-detail-vote-bar" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                  <div class="sdg-detail-vote-nums">
+                    <span class="sdg-detail-vote-pct">${pct}%</span>
+                    <span class="sdg-detail-vote-count">${votes} votes</span>
+                  </div>
+                </div>`;
+            }).join('') + `
+            <a class="sdg-detail-link" href="#" target="_blank" rel="noopener">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              View original community vote thread
+            </a>`;
+        }
+
+        const overlay = document.createElement('div');
+        overlay.className = 'sdg-modal-overlay';
+        overlay.innerHTML = `
+          <div class="sdg-modal-card">
+            <div class="sdg-modal-head">
+              <div class="sdg-modal-title">${titleText}</div>
+              <button class="sdg-modal-close" aria-label="Close">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <div class="sdg-modal-body">${bodyHTML}</div>
+          </div>`;
+
+        document.body.appendChild(overlay);
+        requestAnimationFrame(() => overlay.classList.add('visible'));
+
+        const closeModal = () => {
+          overlay.classList.remove('visible');
+          overlay.addEventListener('transitionend', () => overlay.remove(), { once: true });
+        };
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeModal(); });
+        overlay.querySelector('.sdg-modal-close').addEventListener('click', closeModal);
+      }
+
+      gateEl.querySelectorAll('.sdg-view-btn').forEach(btn => {
+        btn.addEventListener('click', () => openDetailModal(btn.dataset.modal));
+      });
+
+      const textarea   = gateEl.querySelector('#sdg-input');
+      const confirmBtn = gateEl.querySelector('#sdg-confirm');
+      let selectedChoice = null;
+
+      gateEl.querySelectorAll('.sdg-choice').forEach(btn => {
+        btn.addEventListener('click', () => {
+          gateEl.querySelectorAll('.sdg-choice').forEach(b => b.classList.remove('selected'));
+          btn.classList.add('selected');
+          selectedChoice = btn.dataset.choice;
+
+          if (selectedChoice === 'other') {
+            textarea.style.display = 'block';
+            textarea.focus();
+            confirmBtn.disabled = textarea.value.trim().length === 0;
+          } else {
+            textarea.style.display = 'none';
+            confirmBtn.disabled = false;
+          }
+        });
+      });
+
+      textarea.addEventListener('input', () => {
+        if (selectedChoice === 'other') {
+          confirmBtn.disabled = textarea.value.trim().length === 0;
+        }
+      });
+
+      confirmBtn.addEventListener('click', () => {
+        let decisionText, decisionSource;
+        if (selectedChoice === 'agent') {
+          decisionText = agentOption.label + ' — ' + agentOption.summary;
+          decisionSource = 'Agents';
+        } else if (selectedChoice === 'community') {
+          decisionText = communityOpt.label + ' — ' + communityOpt.summary;
+          decisionSource = 'Community';
+        } else {
+          decisionText = textarea.value.trim();
+          decisionSource = 'Custom';
+        }
+
+        gateEl.style.display = 'none';
+        feedEl.style.display = '';
+
+        const card = document.createElement('div');
+        card.className = 'sim-post sim-post--user-decision';
+        card.innerHTML = `
+          <div class="sim-post__avatar sim-post__avatar--decision">✓</div>
+          <div class="sim-post__content">
+            <div class="sim-post__header">
+              <span class="sim-post__handle" style="color:#60A5FA;">Your decision</span>
+              <span class="sim-post__meta">${planStep ? `Step ${planStep.n}` : 'Checkpoint'} · via ${decisionSource}</span>
+            </div>
+            <div class="sim-post__text">${decisionText}</div>
+            <div class="sim-post__footer">
+              <span class="sim-post__sentiment" style="background:rgba(96,165,250,0.15);color:#60A5FA;">applied</span>
+            </div>
+          </div>
+        `;
+        feedEl.appendChild(card);
+        feedEl.scrollTop = feedEl.scrollHeight;
+        card.style.opacity = '0';
+        requestAnimationFrame(() => {
+          card.style.transition = 'opacity 0.3s ease';
+          card.style.opacity = '1';
+        });
+
+        resolve({ choice: selectedChoice, text: decisionText });
+      });
+    });
+  }
+
+  // ── Community vote card ──────────────────────────────────────────────────
+  function injectCommunityVoteCard(feedEl, dp, { ordinal, totalCheckpoints, planStep } = {}) {
+    const leader = computeCommunityLeader(dp);
+    const total = Object.values(dp.communityVotes).reduce((a, b) => a + b, 0);
+    const stepLabel = planStep ? `Step ${planStep.n} · ${planStep.title}` : dp.stageName;
+    const ordLabel = (ordinal && totalCheckpoints)
+      ? `${ordinal} of ${totalCheckpoints}`
+      : '';
+
+    const card = document.createElement('div');
+    card.className = 'sim-post sim-post--community-vote';
+    card.style.opacity = '0';
+    card.style.transform = 'translateY(10px)';
+    card.innerHTML = `
+      <div class="spcv-header">
+        <span class="spcv-badge">Community vote ${ordLabel ? `· ${ordLabel}` : ''}</span>
+        <span class="spcv-stage">${stepLabel}</span>
+      </div>
+      <div class="spcv-title">${dp.title}</div>
+      <div class="spcv-bars">
+        ${dp.options.map(o => {
+          const votes = dp.communityVotes[o.id] || 0;
+          const pct = total ? Math.round((votes / total) * 100) : 0;
+          const isWinner = o.id === leader?.optionId;
+          return `
+            <div class="spcv-bar-row${isWinner ? ' winner' : ''}">
+              <span class="spcv-bar-id">${o.id}</span>
+              <div class="spcv-bar-track">
+                <div class="spcv-bar-fill" style="width:${pct}%"></div>
+              </div>
+              <span class="spcv-bar-pct">${pct}%</span>
+              <span class="spcv-bar-label">${o.label}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="spcv-result">
+        Applied option ${leader?.optionId}: "${leader?.option?.label}"
+      </div>
+    `;
+    feedEl.appendChild(card);
+    feedEl.scrollTop = feedEl.scrollHeight;
+    requestAnimationFrame(() => {
+      card.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
+      card.style.opacity = '1';
+      card.style.transform = 'translateY(0)';
+    });
+  }
 
   // ── Phase transition: World Build → Simulation ──────────────────────
   el._runSimulation = async () => {
@@ -872,13 +994,35 @@ export function createAgents(onComplete) {
     phaseBuild.style.display = 'none';
 
     // Slide in simulation panel
-    phaseSim.style.display = 'flex';
+    phaseSim.style.display = 'block';
     phaseSim.style.opacity = '0';
     phaseSim.style.transform = 'translateX(-20px)';
     phaseSim.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
     await delay(20);
     phaseSim.style.opacity = '1';
     phaseSim.style.transform = 'translateX(0)';
+
+    // Update header chrome to reflect phase 2
+    const phaseTag  = el.querySelector('#sim-phase-tag');
+    const panelTitle = el.querySelector('#sim-panel-title');
+    const panelSub   = el.querySelector('#sim-panel-sub');
+    const progFill   = el.querySelector('#sim-progress-fill');
+    const progLbl    = el.querySelector('#sim-progress-label');
+    const progPct    = el.querySelector('#sim-progress-pct');
+    if (phaseTag)   phaseTag.textContent  = 'Phase 2 — Multi-agent simulation';
+    if (panelTitle) panelTitle.innerHTML  = 'Running <em>simulation</em>';
+    if (panelSub)   panelSub.textContent  = 'Agents interact across 120 rounds. Behaviours feed Input-Output, CGE & Monte Carlo aggregation in real time.';
+    if (progFill)   progFill.style.width  = '0%';
+    if (progLbl)    progLbl.textContent   = 'Round 0 of 120';
+    if (progPct)    progPct.textContent   = '0%';
+
+    // Show speed + skip controls; hide launch
+    const skipBtn   = el.querySelector('#btn-skip-sim');
+    const speedWrap = el.querySelector('#sim-speed-wrap');
+    const startBtn  = el.querySelector('#btn-start-sim');
+    if (skipBtn)   skipBtn.style.display   = '';
+    if (speedWrap) speedWrap.style.display = '';
+    if (startBtn)  startBtn.style.display  = 'none';
 
     await delay(400);
 
@@ -890,10 +1034,106 @@ export function createAgents(onComplete) {
     feedEl.innerHTML = '';
     await delay(400);
 
+    // ── Participation config & plan-aware checkpoint schedule ──
+    //
+    // Decision gates only fire inside the Simulation sub-stage of the
+    // plan (steps 5 & 6 in our standard 8-step template — Profiles and
+    // Simulation). Between gates the sim keeps running so the user sees
+    // posts flow past. Each triggered gate pauses the feed; once
+    // confirmed, the feed resumes until the next gate (or end).
+    const cfg = getConfig();
+    const plan = getCurrentPlan();
+    const dpCtx = buildDpContext(plan);
+
+    const triggeredDPs = new Set();
+
+    // Which DP-ids need a gate?
+    //   - user      → plan-step ticks translated to DP ids
+    //   - community → every DP goes to the crowd
+    //   - sandbox   → none
+    const scheduledDpIds = cfg.mode === PARTICIPATION_MODES.USER
+      ? new Set(planStepsToDecisionPointIds(cfg.selectedPlanSteps || []))
+      : cfg.mode === PARTICIPATION_MODES.COMMUNITY
+        ? new Set(DECISION_POINTS.map(d => d.id))
+        : new Set();
+
+    // Stage boundaries — which stage (1–5) is active at a given pct.
+    //   1 Ontology   (0   – 20%)
+    //   2 Graph      (20  – 40%)
+    //   3 Profiles   (40  – 60%)
+    //   4 Simulation (60  – 80%)
+    //   5 Report     (80  – 100%)
+    const STAGE_BOUNDARIES = [0.20, 0.40, 0.60, 0.80, 1.00];
+
+    // Anchor each DP to the END of its owning plan step, then map that
+    // plan-step end to a pct inside the Simulation sub-stage (60–95%).
+    // This spreads gates across the sim feed instead of firing them all
+    // at the 60% boundary. Plan steps without a DP are skipped.
+    const STEP_COUNT = plan?.steps?.length || 8;
+    const GATE_WINDOW_START = 0.62;
+    const GATE_WINDOW_END   = 0.95;
+    function pctForStepEnd(stepN) {
+      const t = stepN / STEP_COUNT; // 0..1 across plan
+      return GATE_WINDOW_START + t * (GATE_WINDOW_END - GATE_WINDOW_START);
+    }
+
+    // Build the ordered checkpoint queue (DP objects the user / community
+    // must see, in canonical order, each tagged with its firing pct).
+    const canonicalDps = DECISION_POINTS.filter(dp => scheduledDpIds.has(dp.id));
+    const checkpointQueue = canonicalDps.map((dp, i) => {
+      const stepN = Object.entries(PLAN_STEP_TO_DP_IDS)
+        .find(([, ids]) => ids.includes(dp.id))?.[0];
+      const stepEnd = stepN ? pctForStepEnd(Number(stepN)) : 0.75;
+      return {
+        dp,
+        pct: stepEnd,
+        ordinal: i + 1,
+        planStep: dpCtx[dp.id]?.planStep,
+      };
+    });
+    const totalCheckpoints = checkpointQueue.length;
+    let nextCheckpointIdx = 0;
+
+    // Initialise stage tracker
+    updateStageTracker(1);
+
     for (let i = 0; i < simulationPosts.length; i++) {
       const post     = simulationPosts[i];
       const roundNum = Math.round(((i + 1) / simulationPosts.length) * 120);
       roundEl.textContent = roundNum;
+      // Sync the editorial progress bar in the header.
+      const _pf = el.querySelector('#sim-progress-fill');
+      const _pl = el.querySelector('#sim-progress-label');
+      const _pp = el.querySelector('#sim-progress-pct');
+      const _frac = roundNum / 120;
+      if (_pf) _pf.style.width = (_frac * 100).toFixed(1) + '%';
+      if (_pl) _pl.textContent = `Round ${roundNum} of 120`;
+      if (_pp) _pp.textContent = Math.round(_frac * 100) + '%';
+
+      // ── Stage tracker update ──
+      const pct = (i + 1) / simulationPosts.length;
+      const stageIdx = STAGE_BOUNDARIES.findIndex(b => pct <= b);
+      updateStageTracker(stageIdx >= 0 ? stageIdx + 1 : 5);
+
+      // ── Fire any checkpoints whose trigger pct has been reached ──
+      while (
+        nextCheckpointIdx < checkpointQueue.length &&
+        pct >= checkpointQueue[nextCheckpointIdx].pct
+      ) {
+        const { dp, ordinal, planStep } = checkpointQueue[nextCheckpointIdx];
+        nextCheckpointIdx += 1;
+        if (triggeredDPs.has(dp.id)) continue;
+        triggeredDPs.add(dp.id);
+
+        if (cfg.mode === PARTICIPATION_MODES.USER) {
+          await showUserDecisionGate(dp, { ordinal, totalCheckpoints, planStep });
+        } else if (cfg.mode === PARTICIPATION_MODES.COMMUNITY) {
+          injectCommunityVoteCard(feedEl, dp, { ordinal, totalCheckpoints, planStep });
+          await delay(600);
+        }
+      }
+
+      // ── Decision gates are handled above (distributed across the run) ──
 
       const metricIdx = Math.min(Math.floor((i / simulationPosts.length) * metricsTimeline.length), metricsTimeline.length - 1);
       const m = metricsTimeline[metricIdx];
@@ -949,6 +1189,21 @@ export function createAgents(onComplete) {
       await delay(pauseMs);
     }
 
+    // Flush any checkpoints whose pct slipped past the final iteration
+    // (defensive — normally the in-loop trigger covers everything).
+    while (nextCheckpointIdx < checkpointQueue.length) {
+      const { dp, ordinal, planStep } = checkpointQueue[nextCheckpointIdx];
+      nextCheckpointIdx += 1;
+      if (triggeredDPs.has(dp.id)) continue;
+      triggeredDPs.add(dp.id);
+      if (cfg.mode === PARTICIPATION_MODES.USER) {
+        await showUserDecisionGate(dp, { ordinal, totalCheckpoints, planStep });
+      } else if (cfg.mode === PARTICIPATION_MODES.COMMUNITY) {
+        injectCommunityVoteCard(feedEl, dp, { ordinal, totalCheckpoints, planStep });
+        await delay(600);
+      }
+    }
+
     roundEl.textContent = '120';
     await delay(600);
 
@@ -960,10 +1215,10 @@ export function createAgents(onComplete) {
       <div class="sim-post__content">
         <div class="sim-post__handle" style="color:#34D399;">Loka Engine</div>
         <div class="sim-post__text" style="color:#F1F5F9;">
-          Simulation complete. 120 rounds processed across 2,000 agents. Ready to generate analytics and report.
+          Simulation complete. 120 rounds processed across 2,000 agents. Ready to generate the research report.
         </div>
         <div style="margin-top:12px;">
-          <button class="btn btn--primary btn--sm" id="btn-view-analytics">View Analytics →</button>
+          <button class="btn btn--primary btn--sm" id="btn-view-analytics">View Report →</button>
         </div>
       </div>
     `;
@@ -976,18 +1231,6 @@ export function createAgents(onComplete) {
   el._runAnimation = async () => {
     const { rebuildKG, nodeCount, edgeCount } = await setupKG(el, modal);
     el._rebuildKG = rebuildKG;
-
-    // Progressive mode: skip the entire mock animation. The right
-    // panels are reset + driven by loka:run-event handlers below.
-    if (progressiveRunActive) {
-      _resetRightPanels(el);
-      // Mark all 3 build steps as locked-but-pending so the user sees
-      // the structure; events will mark them complete as they fire.
-      _appendKgLog(el.querySelector('#kg-log'),
-                   '▶ Workflow run started — awaiting events…',
-                   '#93c5fd');
-      return;
-    }
 
     const animateStat = (statEl, target, suffix = '') => {
       let v = 0;
@@ -1061,11 +1304,27 @@ export function createAgents(onComplete) {
     completeStep(el, 3, '✓ Complete');
     await delay(300);
 
-    // Show CTA
-    const cta = el.querySelector('#sbp-cta');
-    cta.style.transition = 'opacity 0.4s ease';
-    cta.style.opacity = '1';
-    cta.style.pointerEvents = 'auto';
+    // Phase 1 done — flag the launch button as primed.
+    const btn = el.querySelector('#btn-start-sim');
+    if (btn) {
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.pointerEvents = 'auto';
+      btn.classList.add('is-ready');
+    }
+    // Update header for "ready to launch" state.
+    const phaseTag2  = el.querySelector('#sim-phase-tag');
+    const panelTitle2 = el.querySelector('#sim-panel-title');
+    const panelSub2   = el.querySelector('#sim-panel-sub');
+    const fill2 = el.querySelector('#sim-progress-fill');
+    const lbl2  = el.querySelector('#sim-progress-label');
+    const pct2  = el.querySelector('#sim-progress-pct');
+    if (phaseTag2)   phaseTag2.textContent = 'Phase 1 — Ready';
+    if (panelTitle2) panelTitle2.innerHTML = '<em>Sandbox</em> ready';
+    if (panelSub2)   panelSub2.textContent = 'World model assembled. Launch to begin the multi-agent simulation.';
+    if (fill2) fill2.style.width = '100%';
+    if (lbl2)  lbl2.textContent  = 'Build complete';
+    if (pct2)  pct2.textContent  = '100%';
   };
 
   /**
@@ -1124,1613 +1383,134 @@ export function createAgents(onComplete) {
     }
   };
 
-  // ─── Live workflow run panel ────────────────────────────────────────────
-  // Floating top-right panel that appears when user starts a run from plan.
-  // Mirrors plan.js's polling status so the user can watch the workflow
-  // progress while sitting on the agents (simulation) screen.
-  //
-  // Driven by window events:
-  //   loka:run-started   → setActiveRun(runId, dag) + show panel
-  //   loka:run-progress  → update node statuses + progress bar + message
-  //   loka:run-completed → mark complete; auto-hide after 4s
-  //   loka:run-failed    → mark failed; keep visible
-  let activeDag = null;
-  let runPanel = null;
-
-  function ensureRunPanel() {
-    if (runPanel) return runPanel;
-    runPanel = document.createElement('div');
-    runPanel.id = 'agents-run-panel';
-    runPanel.style.cssText = `
-      position: fixed; top: 80px; right: 20px;
-      width: 360px; max-height: 75vh;
-      background: var(--bg-primary, #fff);
-      border: 1px solid var(--border, #e5e7eb);
-      border-radius: 12px;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.12);
-      z-index: 900;
-      display: none; flex-direction: column;
-      font-family: var(--font-sans, -apple-system, sans-serif);
-      overflow: hidden;
-    `;
-    runPanel.innerHTML = `
-      <div style="padding:14px 16px;border-bottom:1px solid var(--border);background:var(--bg-secondary, #f9fafb);">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--blue, #2563eb);">
-            ● Live · Workflow
-          </div>
-          <div class="mono" id="arp-pct" style="font-size:13px;font-weight:600;color:var(--blue, #2563eb);">0%</div>
-        </div>
-        <div style="height:4px;background:var(--border, #e5e7eb);border-radius:2px;overflow:hidden;">
-          <div id="arp-bar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--blue, #2563eb),#60a5fa);transition:width 400ms ease;"></div>
-        </div>
-        <div id="arp-msg" style="margin-top:8px;font-size:11px;color:var(--text-secondary, #6b7280);font-family:var(--font-mono, monospace);min-height:14px;">Starting…</div>
-      </div>
-      <ul id="arp-nodes" style="list-style:none;padding:8px 0;margin:0;overflow-y:auto;flex:1;"></ul>
-    `;
-    document.body.appendChild(runPanel);
-    return runPanel;
-  }
-
-  function renderRunNodes(status) {
-    if (!activeDag) return;
-    const ul = runPanel.querySelector('#arp-nodes');
-    const done = new Set(status.nodes_done || []);
-    const failed = new Set(status.nodes_failed || []);
-    const current = status.current_node_id;
-    const isAwaiting = status.status === 'awaiting_decision' || status.status === 'awaiting_community';
-
-    ul.innerHTML = activeDag.nodes.map((n, i) => {
-      let icon = String(i + 1);
-      let color = 'var(--text-muted, #9ca3af)';
-      let bg = 'transparent';
-      if (done.has(n.id)) { icon = '✓'; color = 'var(--green, #10b981)'; }
-      else if (failed.has(n.id)) { icon = '✗'; color = '#dc2626'; }
-      else if (n.id === current) {
-        if (isAwaiting) { icon = '?'; color = 'var(--orange, #f59e0b)'; bg = 'rgba(245,158,11,0.06)'; }
-        else { icon = '●'; color = 'var(--blue, #2563eb)'; bg = 'rgba(37,99,235,0.04)'; }
-      }
-      const isCurrent = n.id === current;
-      return `
-        <li style="display:flex;align-items:center;gap:10px;padding:8px 16px;background:${bg};${isCurrent ? 'border-left:3px solid ' + color + ';' : 'border-left:3px solid transparent;'}">
-          <span style="display:inline-flex;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,0.04);color:${color};align-items:center;justify-content:center;font-size:11px;font-weight:700;font-family:var(--font-mono, monospace);flex-shrink:0;">${icon}</span>
-          <div style="flex:1;min-width:0;">
-            <div style="font-size:12px;font-weight:${isCurrent ? '600' : '500'};color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${n.name}</div>
-            ${isCurrent && status.message ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;font-family:var(--font-mono, monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${status.message}</div>` : ''}
-          </div>
-          <span class="mono" style="font-size:10px;color:var(--text-muted);flex-shrink:0;">~${n.est_minutes || '?'}m</span>
-        </li>
-      `;
-    }).join('');
-  }
-
-  el._setActiveRun = (runId, dag) => {
-    activeDag = dag;
-    // Progressive mode: hide the white floating runPanel — its info now
-    // lives inline in the dark right side as expandable DAG node rows.
-    const panel = ensureRunPanel();
-    panel.style.display = 'none';
-
-    // Switch the KG canvas into progressive (timeline-driven) mode.
-    // Reset accumulator, mount director panel, swap canvas to empty,
-    // and clear the right-side mock panels so they fill from events.
-    progressiveRunActive = true;
-    _liveGraphLastNodeCount = 0;
-    _resetLiveAcc();
-    customGraphData = _liveAccToCustomData();   // empty {nodes:[],edges:[]}
-    if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: false });
-    _resetRightPanels(el);
-    // Replace the 3 mock build steps with real DAG node rows
-    if (dag) _renderProgressiveDagSteps(el, dag);
-    ensureDirectorPanel();
-  };
-
-  // ─── Right-panel timeline event sink ─────────────────────────────────
-  // Mirrors the canvas accumulator but updates the kg-log, agent-list,
-  // sim-feed, and stat counters. Only fires when progressiveRunActive.
-  window.addEventListener('loka:run-event', (e) => {
-    if (!progressiveRunActive) return;
-    const evt = (e.detail || {}).event;
-    if (!evt) return;
-    const d = evt.data || {};
-
-    const logEl = el.querySelector('#kg-log');
-    const feedEl = el.querySelector('#sim-feed');
-    const roundEl = el.querySelector('#round-counter');
-    const statAgents = el.querySelector('#stat-agents');
-    const statNodes = el.querySelector('#stat-nodes');
-    const statEdges = el.querySelector('#stat-edges');
-
-    // Find the matching DAG node row to push intermediate events into
-    const targetNodeId = evt.node_id;
-    const dagRow = targetNodeId
-      ? el.querySelector(`.prog-node[data-node-id="${targetNodeId}"]`)
-      : null;
-
-    // Per-node cursor labels — what the user sees pulsing in the body
-    const CURSOR_LABEL = {
-      stakeholder_expansion: 'identifying stakeholders…',
-      ontology_generation:   'extracting entity & relation types…',
-      profile_generation:    'spawning agent personas…',
-      simulation_run:        'simulating round…',
-      chart_aggregation:     'aggregating metrics…',
-      report_generation:     'writing report…',
-    };
-
-    switch (evt.type) {
-      case 'node_started':
-        _setProgNodeStatus(el, targetNodeId, 'running');
-        _setProgNodeMeta(dagRow, 'running…');
-        if (dagRow) _showProgCursor(dagRow, CURSOR_LABEL[targetNodeId] || 'generating…');
-        _appendKgLog(logEl, `▶ ${d.name || targetNodeId}`, '#93c5fd');
-        break;
-      case 'node_completed':
-        if (dagRow) _hideProgCursor(dagRow);
-        _setProgNodeStatus(el, targetNodeId, 'done');
-        _appendKgLog(logEl, `✓ ${d.name || targetNodeId} complete`, '#34D399');
-        break;
-      case 'node_failed':
-        if (dagRow) _hideProgCursor(dagRow);
-        _setProgNodeStatus(el, targetNodeId, 'failed', d.error);
-        _appendKgLog(logEl, `✗ ${d.name || targetNodeId}: ${d.error || 'failed'}`, '#F87171');
-        break;
-      case 'stakeholder_added':
-        if (dagRow) {
-          _appendProgNodeEvent(dagRow, '+', d.name, d.summary ? d.summary.slice(0, 40) : null);
-          _updateProgCursorLabel(dagRow, `+ stakeholder · ${d.name.slice(0, 24)}`);
-        }
-        _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
-        break;
-      case 'ontology_entity_type':
-        if (dagRow) {
-          _appendProgNodeEvent(dagRow, '▸ type', d.name, null);
-          _updateProgCursorLabel(dagRow, `▸ type · ${d.name.slice(0, 24)}`);
-        }
-        _appendKgLog(logEl, `+ entity type · ${d.name}`);
-        break;
-      case 'ontology_relation_type':
-        if (d.from && d.to) {
-          if (dagRow) {
-            _appendProgNodeEvent(dagRow, '↔', `${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
-            _updateProgCursorLabel(dagRow, `↔ ${d.from} → ${d.to}`);
-          }
-          _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
-        }
-        break;
-      case 'agents_total':
-        // Backend tells us the real headcount up-front so we don't
-        // pretend 60 = total. Stash on liveAcc so subsequent renders
-        // can show 'X of Y agents'.
-        if (liveAcc) {
-          liveAcc.agentsActualTotal = d.actual || 0;
-          liveAcc.agentsTargetTotal = d.target || d.actual || 0;
-          liveAcc.agentsShownCap = d.shown || 0;
-        }
-        if (statAgents) statAgents.textContent = (d.target || d.actual || 0).toLocaleString();
-        if (dagRow) {
-          _setProgNodeMeta(dagRow, `0 / ${d.target || d.actual || '?'}`);
-          _updateProgCursorLabel(dagRow,
-            `spawning ${d.shown} of ${d.target || d.actual} agents…`);
-        }
-        _appendKgLog(logEl,
-          `target ${d.target || d.actual} agents · visualizing ${d.shown}`,
-          '#93c5fd');
-        break;
-      case 'agent_spawned': {
-        _renderProgressiveAgentList(el);
-        const total = (liveAcc && liveAcc.agentsTargetTotal) || (d.of_total || liveAcc.agents.length);
-        if (statAgents) statAgents.textContent = total.toLocaleString();
-        if (dagRow && liveAcc) {
-          // 'shown / target' so user sees both numbers
-          _setProgNodeMeta(dagRow,
-            `${liveAcc.agents.length} / ${total} agents`);
-          // Append every 4th agent to keep list scannable
-          if (liveAcc.agents.length % 4 === 1) {
-            _appendProgNodeEvent(dagRow, '+ agent', d.name, d.type);
-          }
-          _updateProgCursorLabel(dagRow, `+ ${d.name} (${d.type || 'Agent'})`);
-        }
-        if (liveAcc && liveAcc.agents.length % 5 === 1) {
-          _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
-        }
-        break;
-      }
-      case 'round_progress':
-        _switchToSimPhase(el);
-        if (roundEl) roundEl.textContent = String(d.round || 0);
-        if (dagRow) {
-          _setProgNodeMeta(dagRow, `round ${d.round || 0}/${d.total || '?'}`);
-          _updateProgCursorLabel(dagRow, `round ${d.round || 0} of ${d.total || '?'}…`);
-        }
-        break;
-      case 'round_action': {
-        _appendSimFeedAction(feedEl, d);
-        if (dagRow) {
-          const verb = ACTION_LABELS[d.action_type] || d.action_type || 'acted';
-          const target = d.target_name ? ` ▸ ${d.target_name}` : '';
-          // Include content snippet (truncated) so the per-node event
-          // list also reads as a real conversation log
-          const snippet = d.content
-            ? `: "${String(d.content).slice(0, 60)}${d.content.length > 60 ? '…' : ''}"`
-            : '';
-          _appendProgNodeEvent(
-            dagRow, '·',
-            `${d.agent_name || ('agent#' + d.agent_id)} ${verb}${target}${snippet}`,
-            `R${d.round != null ? d.round : '?'}`,
-          );
-          _updateProgCursorLabel(dagRow,
-            `${(d.agent_name || 'agent').slice(0, 18)} ${verb}…`);
-        }
-        break;
-      }
-      case 'log':
-        if (d.message) {
-          if (dagRow) _appendProgNodeEvent(dagRow, '·', d.message);
-          _appendKgLog(logEl, d.message);
-        }
-        break;
-      default:
-        break;
-    }
-
-    // Refresh per-node pct meta from latest run-progress (handled in
-    // separate listener below — kept here as a fallback for current pct)
-    if (dagRow && evt.type === 'node_started') _setProgNodeMeta(dagRow, '0%');
-
-    // Refresh stat counters from canvas state
-    if (statNodes && customGraphData && customGraphData.nodes) {
-      statNodes.textContent = customGraphData.nodes.length.toLocaleString();
-    }
-    if (statEdges && customGraphData && customGraphData.edges) {
-      statEdges.textContent = customGraphData.edges.length.toLocaleString();
-    }
-  });
-
-  // Pipe executor's current_node_pct (0..100) into the running prog-node's
-  // meta pill so users see fine-grained progress between timeline events.
-  window.addEventListener('loka:run-progress', (e) => {
-    if (!progressiveRunActive) return;
-    const status = (e.detail || {}).status;
-    if (!status || !status.current_node_id) return;
-    const row = el.querySelector(`.prog-node[data-node-id="${status.current_node_id}"]`);
-    if (!row || row.dataset.status !== 'running') return;
-    // Don't overwrite a more-informative meta (e.g. 'round 3/15')
-    const meta = row.querySelector('.prog-node-meta');
-    if (meta && !meta.hidden) {
-      const t = meta.textContent || '';
-      if (t.endsWith('%') || t === 'running…' || t === '0%') {
-        const pct = typeof status.current_node_pct === 'number'
-          ? status.current_node_pct : 0;
-        meta.textContent = `${pct}%`;
-      }
-    }
-  });
-
-  // Mark confidence stat when run completes
-  window.addEventListener('loka:run-completed', () => {
-    if (!progressiveRunActive) return;
-    const acc = el.querySelector('#stat-accuracy');
-    if (acc) {
-      acc.textContent = '0.92';
-      acc.style.color = '#34D399';
-    }
-    _appendKgLog(el.querySelector('#kg-log'),
-                 '✓ Workflow complete — opening report', '#34D399');
-  });
-  window.addEventListener('loka:run-failed', (e) => {
-    if (!progressiveRunActive) return;
-    _appendKgLog(el.querySelector('#kg-log'),
-                 `✗ Run failed: ${(e.detail || {}).error || 'unknown'}`,
-                 '#F87171');
-  });
-
-  window.addEventListener('loka:run-progress', (e) => {
-    const { status, dag } = e.detail || {};
-    if (dag) activeDag = dag;
-    if (!runPanel || !status) return;
-    runPanel.querySelector('#arp-pct').textContent = `${status.progress || 0}%`;
-    runPanel.querySelector('#arp-bar').style.width = `${status.progress || 0}%`;
-    runPanel.querySelector('#arp-msg').textContent = status.message || '';
-    renderRunNodes(status);
-  });
-
-  window.addEventListener('loka:run-completed', () => {
-    if (!runPanel) return;
-    runPanel.querySelector('#arp-msg').textContent = '✓ Complete — opening report…';
-    runPanel.querySelector('#arp-bar').style.width = '100%';
-    runPanel.querySelector('#arp-pct').textContent = '100%';
-    setTimeout(() => { if (runPanel) runPanel.style.display = 'none'; }, 4000);
-  });
-
-  window.addEventListener('loka:run-failed', (e) => {
-    if (!runPanel) return;
-    runPanel.querySelector('#arp-msg').textContent = `✗ ${(e.detail || {}).error || 'Run failed'}`;
-    runPanel.querySelector('#arp-msg').style.color = '#dc2626';
-  });
-
-  // ─── Live graph swap (增量) ────────────────────────────────────────────
-  // plan.js 在 entity_extraction 期间 + 完成后会反复广播此事件。
-  // 我们做"增量更新"：
-  //   1. 节点数 == 上次 → 不重建（避免无意义闪烁）
-  //   2. 节点数变多 → 重建，但 visibleCount 不归零，让已可见的节点
-  //      停在原地，新节点从下一帧开始浮现
-  //   3. 第一次 swap (从 mock 切真实) → 完整重建 + 重启 reveal 动画
-  let _liveGraphLastNodeCount = 0;
-
-  // ─── Timeline event ingest (progressive render) ──────────────────────
-  // Each backend timeline event extends `liveAcc` (module-scope) and
-  // triggers an incremental rebuild. Throttled to ~6fps on bursts so
-  // 60+ agent_spawned events don't melt the canvas.
-  let _liveRebuildPending = false;
-  function _schedLiveRebuild() {
-    if (_liveRebuildPending) return;
-    _liveRebuildPending = true;
-    requestAnimationFrame(() => {
-      _liveRebuildPending = false;
-      customGraphData = _liveAccToCustomData();
-      if (el._rebuildKG) el._rebuildKG({ preserveVisibleCount: true });
-    });
-  }
-
-  window.addEventListener('loka:run-event', (e) => {
-    if (!progressiveRunActive) return;
-    const evt = (e.detail || {}).event;
-    if (!evt) return;
-    // node_failed → stop progressive mode but leave canvas as-is
-    if (evt.type === 'node_failed') return;
-    if (_ingestRunEvent(evt)) _schedLiveRebuild();
-  });
-
-  window.addEventListener('loka:run-completed', () => {
-    // Once the run is done, allow loka:run-graph-ready (real Zep graph)
-    // to take over if it arrives later. Don't reset accumulator — the
-    // last frame stays on screen as the "final" state until /graph
-    // overrides it or the user navigates to report.
-    progressiveRunActive = false;
-  });
-
-  window.addEventListener('loka:run-graph-ready', (e) => {
-    const graph = (e.detail || {}).graph;
-    if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return;
-
-    const newCount = graph.nodes.length;
-    const isFirstSwap = _liveGraphLastNodeCount === 0;
-    const grew = newCount > _liveGraphLastNodeCount;
-
-    if (!grew && !isFirstSwap) {
-      // 节点数没变，不必重建
-      return;
-    }
-
-    customGraphData = graph;
-
-    // 保留当前 visibleCount —— rebuildKG 会重置为 0，我们之后强行抬上来
-    // 让已经可见的节点不消失，让下一帧从新位置开始 reveal
-    if (el._rebuildKG) {
-      el._rebuildKG({ preserveVisibleCount: !isFirstSwap });
-    }
-
-    _liveGraphLastNodeCount = newCount;
-
-    if (runPanel) {
-      const msgEl = runPanel.querySelector('#arp-msg');
-      if (msgEl) {
-        msgEl.textContent = isFirstSwap
-          ? `Live graph: ${newCount} entities so far…`
-          : `+${newCount - (_liveGraphLastNodeCount - (newCount - _liveGraphLastNodeCount))} new entities (${newCount} total)`;
-        // 实际上面那行算式有点绕，简化一下
-        msgEl.textContent = isFirstSwap
-          ? `Live graph: ${newCount} entities`
-          : `Graph grew to ${newCount} entities`;
-        msgEl.style.color = 'var(--green, #10b981)';
-        setTimeout(() => { msgEl.style.color = ''; }, 2000);
-      }
-    }
-  });
-
   return el;
 }
 
 // ─── Step helpers ─────────────────────────────────────────────────────────
 function unlockStep(el, n) {
   const step = el.querySelector(`#step-${n}`);
-  const body = el.querySelector(`#step-${n}-body`);
-  const num  = el.querySelector(`#step-${n}-num`);
   const stat = el.querySelector(`#step-${n}-status`);
-  step.classList.remove('sbp-step--locked');
-  body.classList.remove('sbp-step-body--collapsed');
-  num.classList.add('active');
-  stat.textContent = 'Building...';
-  stat.style.color = '#FBBF24';
+  step.classList.remove('is-done');
+  step.classList.add('is-active', 'is-open');
+  stat.textContent = 'Building…';
+  // Update progress bar (n=1 → 0%, 2 → 33%, 3 → 66%)
+  const fill  = el.querySelector('#sim-progress-fill');
+  const lbl   = el.querySelector('#sim-progress-label');
+  const pct   = el.querySelector('#sim-progress-pct');
+  if (fill && lbl && pct) {
+    const p = Math.round(((n - 1) / 3) * 100);
+    fill.style.width = p + '%';
+    lbl.textContent = `Step ${n} of 3`;
+    pct.textContent = p + '%';
+  }
 }
 
 function completeStep(el, n, label) {
+  const step  = el.querySelector(`#step-${n}`);
   const stat  = el.querySelector(`#step-${n}-status`);
-  const badge = el.querySelector(`#step-${n}-badge`);
-  const num   = el.querySelector(`#step-${n}-num`);
-  stat.textContent = '';
-  num.classList.remove('active');
-  num.classList.add('done');
-  badge.innerHTML = `<span class="sbp-complete-badge">✓ Complete</span>`;
-}
-
-// ─── Progressive DAG node rows (replaces hardcoded build steps) ─────────
-// In progressive mode we throw out the 3 mock build steps (KG / Agent /
-// Behavior chain) and render the actual DAG nodes inline. Each node:
-//   - header: status dot + name + meta pill + chevron
-//   - body: scrolling list of intermediate events (stakeholder_added,
-//     ontology_entity_type, agent_spawned, round_action, ...) tagged
-//     with this node_id
-
-function _injectProgressiveNodeStyles() {
-  if (document.getElementById('loka-prog-node-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'loka-prog-node-styles';
-  style.textContent = `
-    .prog-node {
-      border: 1px solid rgba(96,165,250,0.14);
-      background: rgba(10,18,35,0.45);
-      border-radius: 12px;
-      margin-bottom: 10px;
-      overflow: hidden;
-      transition: border-color .25s ease;
-    }
-    .prog-node[data-status="running"] {
-      border-color: rgba(96,165,250,0.55);
-      box-shadow: 0 0 0 1px rgba(96,165,250,0.15) inset, 0 6px 20px rgba(37,99,235,0.18);
-    }
-    .prog-node[data-status="done"] {
-      border-color: rgba(52,211,153,0.30);
-    }
-    .prog-node[data-status="failed"] {
-      border-color: rgba(248,113,113,0.55);
-    }
-    .prog-node-hdr {
-      display: flex; align-items: center; gap: 10px;
-      padding: 11px 14px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .prog-node-hdr:hover { background: rgba(96,165,250,0.06); }
-    .prog-node-icon {
-      flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%;
-      display: inline-flex; align-items: center; justify-content: center;
-      font-size: 11px; font-weight: 700;
-      background: rgba(148,163,184,0.10); color: #94a3b8;
-      transition: background .25s ease, color .25s ease;
-    }
-    .prog-node[data-status="running"] .prog-node-icon {
-      background: #2563eb; color: #fff;
-      box-shadow: 0 0 0 4px rgba(37,99,235,0.20);
-      animation: progPulse 1.4s ease-in-out infinite;
-    }
-    .prog-node[data-status="done"] .prog-node-icon {
-      background: #10b981; color: #fff;
-    }
-    .prog-node[data-status="failed"] .prog-node-icon {
-      background: #dc2626; color: #fff;
-    }
-    @keyframes progPulse {
-      0%,100% { box-shadow: 0 0 0 4px rgba(37,99,235,0.20); }
-      50%     { box-shadow: 0 0 0 8px rgba(37,99,235,0.06); }
-    }
-    .prog-node-name {
-      flex: 1; min-width: 0;
-      color: #e2e8f0;
-      font-size: 13px; font-weight: 600;
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    }
-    .prog-node-meta {
-      flex: 0 0 auto;
-      font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
-      font-size: 10px; color: #93c5fd;
-      background: rgba(96,165,250,0.10);
-      padding: 3px 8px; border-radius: 999px;
-      white-space: nowrap;
-    }
-    .prog-node-chevron {
-      color: #475569; font-size: 11px;
-      transition: transform .2s ease;
-    }
-    .prog-node.expanded .prog-node-chevron { transform: rotate(180deg); }
-    .prog-node-body {
-      max-height: 0;
-      overflow: hidden;
-      transition: max-height .35s ease;
-      border-top: 1px solid rgba(96,165,250,0.08);
-    }
-    .prog-node.expanded .prog-node-body { max-height: 220px; }
-    .prog-node-events {
-      list-style: none; padding: 6px 14px 10px 14px; margin: 0;
-      max-height: 200px; overflow-y: auto;
-      font-size: 11px; line-height: 1.55;
-    }
-    .prog-node-events li {
-      color: #94a3b8;
-      padding: 2px 0;
-      opacity: 0; transform: translateX(-4px);
-      animation: progFade .28s ease forwards;
-    }
-    .prog-node-events li .ev-tag {
-      color: #60A5FA; font-weight: 600; margin-right: 6px;
-    }
-    .prog-node-events li .ev-meta {
-      color: #64748b; margin-left: 6px;
-      font-family: var(--font-mono, "JetBrains Mono", monospace);
-      font-size: 10px;
-    }
-    .prog-node-events li.ev-success .ev-tag { color: #34D399; }
-    .prog-node-events li.ev-warn .ev-tag    { color: #FBBF24; }
-    .prog-node-events li.ev-error .ev-tag   { color: #F87171; }
-    .prog-node-empty {
-      color: #475569; font-size: 11px; padding: 14px; text-align: center;
-      font-style: italic;
-    }
-    /* Blinking generation cursor — visible while node is running so the
-       user sees 'something is being generated here' even between events. */
-    .prog-node-events .ev-cursor {
-      color: #93c5fd;
-      padding: 4px 0 2px 0;
-      font-size: 11px;
-      opacity: 1;
-      animation: none;
-      transform: none;
-      list-style: none;
-      display: flex; align-items: center; gap: 6px;
-    }
-    .prog-node-events .ev-cursor .cur-bar {
-      display: inline-block;
-      width: 8px; height: 14px;
-      background: #60A5FA;
-      animation: progCursorBlink 1s steps(2) infinite;
-      vertical-align: middle;
-      box-shadow: 0 0 8px rgba(96,165,250,0.6);
-    }
-    .prog-node-events .ev-cursor .cur-text {
-      color: #94a3b8; font-style: italic;
-    }
-    @keyframes progCursorBlink {
-      0%,49%   { opacity: 1; transform: scaleY(1); }
-      50%,100% { opacity: 0.15; transform: scaleY(0.85); }
-    }
-    @keyframes progFade {
-      to { opacity: 1; transform: translateX(0); }
-    }
-  `;
-  document.head.appendChild(style);
-}
-
-const NODE_LABEL = {
-  stakeholder_expansion: 'Stakeholder map',
-  ontology_generation:   'Ontology schema',
-  graph_construction:    'Knowledge graph',
-  entity_extraction:     'Entity extraction',
-  profile_generation:    'Agent personas',
-  simulation_run:        'Run simulation',
-  chart_aggregation:     'Aggregate charts',
-  report_generation:     'Final report',
-};
-
-function _renderProgressiveDagSteps(el, dag) {
-  _injectProgressiveNodeStyles();
-  const stepsEl = el.querySelector('#sbp-steps');
-  if (!stepsEl || !dag || !Array.isArray(dag.nodes)) return;
-  stepsEl.innerHTML = dag.nodes.map((node, i) => `
-    <div class="prog-node" data-node-id="${node.id}" data-status="queued">
-      <div class="prog-node-hdr">
-        <span class="prog-node-icon">${i + 1}</span>
-        <span class="prog-node-name" title="${node.description || ''}">
-          ${NODE_LABEL[node.tool] || node.name}
-        </span>
-        <span class="prog-node-meta" hidden></span>
-        <span class="prog-node-chevron">▾</span>
-      </div>
-      <div class="prog-node-body">
-        <ul class="prog-node-events">
-          <li class="prog-node-empty">queued · awaiting upstream nodes</li>
-        </ul>
-      </div>
-    </div>
-  `).join('');
-
-  stepsEl.querySelectorAll('.prog-node-hdr').forEach(hdr => {
-    hdr.addEventListener('click', () => {
-      hdr.parentElement.classList.toggle('expanded');
-    });
-  });
-}
-
-function _setProgNodeStatus(el, nodeId, status, errMsg) {
-  const row = el.querySelector(`.prog-node[data-node-id="${nodeId}"]`);
-  if (!row) return;
-  row.dataset.status = status;
-  if (status === 'running') {
-    row.classList.add('expanded');
-    // Clear "queued" placeholder
-    const empty = row.querySelector('.prog-node-empty');
-    if (empty) empty.remove();
+  step.classList.remove('is-active');
+  step.classList.add('is-done');
+  // Auto-collapse completed step so the next one becomes the focus.
+  step.classList.remove('is-open');
+  stat.textContent = '✓ Complete';
+  // Bump the progress bar to reflect this step finishing.
+  const fill = el.querySelector('#sim-progress-fill');
+  const pct  = el.querySelector('#sim-progress-pct');
+  if (fill && pct) {
+    const p = Math.round((n / 3) * 100);
+    fill.style.width = p + '%';
+    pct.textContent = p + '%';
   }
-  if (status === 'done') {
-    // auto-collapse after a small delay
-    setTimeout(() => row.classList.remove('expanded'), 1200);
-    _setProgNodeMeta(row, '✓');
-  }
-  if (status === 'failed') {
-    row.classList.add('expanded');
-    _setProgNodeMeta(row, errMsg ? `✗ ${String(errMsg).slice(0, 40)}` : '✗');
-    _appendProgNodeEvent(row, 'error', errMsg || 'failed', null, 'ev-error');
-  }
-}
-
-function _setProgNodeMeta(row, text) {
-  const meta = row.querySelector('.prog-node-meta');
-  if (!meta) return;
-  if (text == null || text === '') {
-    meta.hidden = true;
-    meta.textContent = '';
-  } else {
-    meta.hidden = false;
-    meta.textContent = text;
-  }
-}
-
-function _appendProgNodeEvent(row, tag, body, meta, cls) {
-  const ul = row.querySelector('.prog-node-events');
-  if (!ul) return;
-  const empty = ul.querySelector('.prog-node-empty');
-  if (empty) empty.remove();
-  const li = document.createElement('li');
-  if (cls) li.className = cls;
-  const safeBody = typeof body === 'string' ? body : String(body ?? '');
-  const safeMeta = meta ? `<span class="ev-meta">· ${meta}</span>` : '';
-  const safeTag = tag ? `<span class="ev-tag">${tag}</span>` : '';
-  li.innerHTML = `${safeTag}${safeBody}${safeMeta}`;
-  // Insert BEFORE the cursor so the cursor stays at the bottom
-  const cursor = ul.querySelector('.ev-cursor');
-  if (cursor) ul.insertBefore(li, cursor);
-  else ul.appendChild(li);
-  // Cap rows (preserve the cursor)
-  while (ul.children.length > 61) {
-    const first = ul.firstChild;
-    if (first && first.classList && first.classList.contains('ev-cursor')) break;
-    ul.removeChild(first);
-  }
-  ul.scrollTop = ul.scrollHeight;
-}
-
-function _showProgCursor(row, label) {
-  const ul = row.querySelector('.prog-node-events');
-  if (!ul) return;
-  const empty = ul.querySelector('.prog-node-empty');
-  if (empty) empty.remove();
-  let cursor = ul.querySelector('.ev-cursor');
-  if (!cursor) {
-    cursor = document.createElement('li');
-    cursor.className = 'ev-cursor';
-    cursor.innerHTML = `<span class="cur-bar"></span><span class="cur-text"></span>`;
-    ul.appendChild(cursor);
-  }
-  const txtEl = cursor.querySelector('.cur-text');
-  if (txtEl) txtEl.textContent = label || 'generating…';
-  ul.scrollTop = ul.scrollHeight;
-}
-
-function _updateProgCursorLabel(row, label) {
-  const cursor = row.querySelector('.ev-cursor .cur-text');
-  if (cursor && label) cursor.textContent = label;
-}
-
-function _hideProgCursor(row) {
-  const cursor = row.querySelector('.ev-cursor');
-  if (cursor) cursor.remove();
-}
-
-// ─── Progressive right-panel helpers ────────────────────────────────────
-// Replace mock kg-log / agent-list / sim-feed content with real data
-// driven by timeline events. Used only when progressiveRunActive=true.
-
-const ACTION_LABELS = {
-  CREATE_POST: 'posted',
-  CREATE_COMMENT: 'commented on',
-  QUOTE_POST: 'quoted',
-  REPOST: 'reposted',
-  LIKE_POST: 'liked',
-  LIKE_COMMENT: 'liked comment by',
-  DISLIKE_POST: 'disliked',
-  DISLIKE_COMMENT: 'disliked comment by',
-  FOLLOW: 'followed',
-  MUTE: 'muted',
-  SEARCH_POSTS: 'searched',
-  SEARCH_USER: 'searched user',
-};
-const ACTION_COLOR_HEX = {
-  CREATE_POST: '#34D399', CREATE_COMMENT: '#34D399', QUOTE_POST: '#34D399',
-  REPOST: '#60A5FA', LIKE_POST: '#60A5FA', LIKE_COMMENT: '#60A5FA',
-  FOLLOW: '#A78BFA',
-  DISLIKE_POST: '#F87171', DISLIKE_COMMENT: '#F87171',
-  MUTE: '#94A3B8',
-};
-
-function _resetRightPanels(el) {
-  const logEl = el.querySelector('#kg-log');
-  if (logEl) logEl.innerHTML = '';
-  const agentListEl = el.querySelector('#agent-list');
-  if (agentListEl) agentListEl.innerHTML = '';
-  const counterEl = el.querySelector('#agent-counter');
-  if (counterEl) {
-    counterEl.textContent = 'Awaiting agent generation…';
-    counterEl.style.color = '';
-  }
-  const feedEl = el.querySelector('#sim-feed');
-  if (feedEl) feedEl.innerHTML = `
-    <div class="sim-feed__init">
-      <div class="sim-feed__init-dot"></div>
-      <span>Simulation will begin once agents are ready…</span>
-    </div>
-  `;
-  // Reset stats
-  ['#stat-nodes', '#stat-edges', '#stat-agents'].forEach(s => {
-    const e = el.querySelector(s);
-    if (e) e.textContent = '0';
-  });
-  const acc = el.querySelector('#stat-accuracy');
-  if (acc) acc.textContent = '—';
-  // Replace behavior chain (Step 3) with a placeholder — no real data
-  // for it during a workflow run; full chain lives in the final report.
-  const chainEl = el.querySelector('#behavior-chain');
-  if (chainEl && !chainEl.dataset.progressivePlaceholder) {
-    chainEl.dataset.progressivePlaceholder = '1';
-    chainEl.innerHTML = `
-      <div style="padding:18px 14px; text-align:center; color:#64748b;
-                  font-size:11px; line-height:1.55;">
-        Behavior chain analysis will be detailed in the
-        <strong style="color:#93c5fd;">final report</strong> after the
-        simulation completes.
-      </div>
-    `;
-  }
-}
-
-function _appendKgLog(logEl, text, color) {
-  if (!logEl) return;
-  const line = document.createElement('div');
-  line.className = 'sbp-log-line';
-  if (color) line.style.color = color;
-  const ts = new Date().toLocaleTimeString('en-US', {
-    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  line.textContent = `[${ts}] ${text}`;
-  logEl.appendChild(line);
-  while (logEl.children.length > 250) logEl.removeChild(logEl.firstChild);
-  logEl.scrollTop = logEl.scrollHeight;
-}
-
-function _renderProgressiveAgentList(el) {
-  if (!liveAcc) return;
-  const agentListEl = el.querySelector('#agent-list');
-  if (!agentListEl) return;
-  agentListEl.innerHTML = '';
-
-  // Group agents by type
-  const byType = new Map();
-  for (const a of liveAcc.agents) {
-    if (!byType.has(a.type)) byType.set(a.type, []);
-    byType.get(a.type).push(a);
-  }
-
-  for (const [type, agents] of byType) {
-    const hdr = document.createElement('div');
-    hdr.style.cssText = `
-      font-size:10px; color:#94a3b8; padding:10px 4px 6px 4px;
-      font-weight:700; text-transform:uppercase; letter-spacing:0.08em;
-      border-top:1px solid rgba(148,163,184,0.06);
-    `;
-    hdr.innerHTML = `${type} <span style="color:#64748b; font-weight:500;">· ${agents.length}</span>`;
-    agentListEl.appendChild(hdr);
-    // Cap rows shown per type to 30 to keep list scrollable
-    for (const a of agents.slice(0, 30)) {
-      const row = document.createElement('div');
-      row.className = 'sbp-agent-row';
-      row.style.cssText = 'opacity:0; transform:translateX(8px); transition: opacity .25s ease, transform .25s ease;';
-      const initial = (a.name || '?').slice(0, 2).toUpperCase();
-      const summary = (a.summary || type || 'Agent').slice(0, 60);
-      row.innerHTML = `
-        <div class="sbp-agent-avatar" style="background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:600;">${initial}</div>
-        <div class="sbp-agent-info">
-          <div class="sbp-agent-name">${a.name}</div>
-          <div class="sbp-agent-role">${summary}</div>
-        </div>
-      `;
-      agentListEl.appendChild(row);
-      requestAnimationFrame(() => {
-        row.style.opacity = '1';
-        row.style.transform = 'translateX(0)';
-      });
-    }
-    if (agents.length > 30) {
-      const more = document.createElement('div');
-      more.style.cssText = 'font-size:10px; color:#64748b; padding:4px 0 8px 8px;';
-      more.textContent = `+${agents.length - 30} more in this group`;
-      agentListEl.appendChild(more);
-    }
-  }
-
-  const counterEl = el.querySelector('#agent-counter');
-  if (counterEl) {
-    const target = liveAcc.agentsTargetTotal || liveAcc.agents.length;
-    if (target > liveAcc.agents.length) {
-      counterEl.innerHTML = `
-        <span style="color:#34D399;">${liveAcc.agents.length}</span>
-        <span style="color:#94a3b8;">visualized · ${target.toLocaleString()} simulated</span>
-      `;
-    } else {
-      counterEl.textContent = `${liveAcc.agents.length} agent profiles generated`;
-      counterEl.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
-    }
-  }
-}
-
-function _switchToSimPhase(el) {
-  const phaseBuild = el.querySelector('#phase-build');
-  const phaseSim = el.querySelector('#phase-sim');
-  if (!phaseBuild || !phaseSim) return;
-  if (phaseSim.style.display !== 'none') return;
-  phaseBuild.style.display = 'none';
-  phaseSim.style.display = '';
-}
-
-function _appendSimFeedAction(feedEl, action) {
-  if (!feedEl) return;
-  const init = feedEl.querySelector('.sim-feed__init');
-  if (init) init.remove();
-
-  const verb = ACTION_LABELS[action.action_type] || action.action_type || 'acted';
-  const verbColor = ACTION_COLOR_HEX[action.action_type] || '#FBBF24';
-  const target = action.target_name
-    ? ` <span style="color:#cbd5e1;">▸</span> <span style="color:#93c5fd;">${action.target_name}</span>`
-    : '';
-
-  // Sanitize content so a stray < or > doesn't break the HTML
-  const escapeHtml = (s) => String(s || '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const rawContent = action.content || '';
-  const contentHtml = rawContent
-    ? `
-      <div style="margin:6px 0 0 0; padding:8px 10px;
-                  border-left:2px solid ${verbColor};
-                  background:rgba(148,163,184,0.05);
-                  border-radius:0 6px 6px 0;
-                  color:#cbd5e1; font-size:12px; line-height:1.5;
-                  font-style: italic;">
-        ${escapeHtml(rawContent)}
-      </div>` : '';
-
-  const card = document.createElement('div');
-  card.className = 'sim-feed__post';
-  card.style.cssText = `
-    padding:10px 12px;
-    border-bottom:1px solid rgba(148,163,184,0.08);
-    opacity:0; transform: translateY(4px);
-    transition: opacity .3s ease, transform .3s ease;
-  `;
-  card.innerHTML = `
-    <div style="display:flex; gap:8px; align-items:center; font-size:12px;">
-      <span style="color:#e2e8f0; font-weight:600; max-width:140px;
-                   overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-        ${escapeHtml(action.agent_name || ('agent#' + action.agent_id))}
-      </span>
-      <span style="color:${verbColor}; font-size:11px;">${verb}</span>
-      ${target}
-      <span style="margin-left:auto; color:#64748b;
-                   font-family:'JetBrains Mono', ui-monospace, monospace;
-                   font-size:10px;">R${action.round != null ? action.round : '?'}</span>
-    </div>
-    ${contentHtml}
-  `;
-  feedEl.appendChild(card);
-  requestAnimationFrame(() => {
-    card.style.opacity = '1';
-    card.style.transform = 'translateY(0)';
-  });
-  while (feedEl.children.length > 80) feedEl.removeChild(feedEl.firstChild);
-  feedEl.scrollTop = feedEl.scrollHeight;
-}
-
-// ─── Hover card (name + type + wrapped summary) ─────────────────────────
-function _drawHoverCard(ctx, n, r) {
-  const PAD = 8;
-  const MAX_W = 220;
-  const TITLE_FONT = '600 12px Inter,sans-serif';
-  const META_FONT  = '500 10px "JetBrains Mono", monospace';
-  const BODY_FONT  = '400 10.5px Inter,sans-serif';
-
-  // Wrap summary text
-  function wrap(text, maxW, font) {
-    if (!text) return [];
-    ctx.font = font;
-    const words = String(text).split(/\s+/);
-    const lines = [];
-    let line = '';
-    for (const w of words) {
-      const probe = line ? line + ' ' + w : w;
-      if (ctx.measureText(probe).width > maxW) {
-        if (line) lines.push(line);
-        line = w;
-      } else {
-        line = probe;
-      }
-      if (lines.length >= 4) break; // cap at 4 lines
-    }
-    if (line && lines.length < 5) lines.push(line);
-    return lines;
-  }
-
-  const title = n.label || 'Unknown';
-  const meta = (n.type && n.type !== 'Entity' && n.type !== 'Agent')
-    ? n.type.toUpperCase() : '';
-  const summaryLines = wrap(n.summary || '', MAX_W - PAD * 2, BODY_FONT);
-
-  // Measure
-  ctx.font = TITLE_FONT;
-  const tw = Math.min(MAX_W - PAD * 2, ctx.measureText(title).width);
-  ctx.font = META_FONT;
-  const mw = ctx.measureText(meta).width;
-  let bw = 0;
-  ctx.font = BODY_FONT;
-  for (const l of summaryLines) bw = Math.max(bw, ctx.measureText(l).width);
-  const cardW = Math.min(MAX_W, Math.max(tw, mw, bw) + PAD * 2);
-
-  const titleH = 14;
-  const metaH = meta ? 12 : 0;
-  const bodyH = summaryLines.length * 13;
-  const cardH = PAD * 2 + titleH + (meta ? metaH + 2 : 0) + (summaryLines.length ? bodyH + 4 : 0);
-
-  // Position above node
-  const cx = n.x;
-  const cy = n.y - r - cardH / 2 - 8;
-  const x0 = cx - cardW / 2;
-  const y0 = cy - cardH / 2;
-
-  // Card bg
-  ctx.fillStyle = 'rgba(8,14,26,0.94)';
-  ctx.strokeStyle = (n.color || '#60A5FA') + '88';
-  ctx.lineWidth = 1;
-  const rr = 8;
-  ctx.beginPath();
-  ctx.moveTo(x0 + rr, y0);
-  ctx.lineTo(x0 + cardW - rr, y0);
-  ctx.arcTo(x0 + cardW, y0, x0 + cardW, y0 + rr, rr);
-  ctx.lineTo(x0 + cardW, y0 + cardH - rr);
-  ctx.arcTo(x0 + cardW, y0 + cardH, x0 + cardW - rr, y0 + cardH, rr);
-  ctx.lineTo(x0 + rr, y0 + cardH);
-  ctx.arcTo(x0, y0 + cardH, x0, y0 + cardH - rr, rr);
-  ctx.lineTo(x0, y0 + rr);
-  ctx.arcTo(x0, y0, x0 + rr, y0, rr);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Title
-  ctx.font = TITLE_FONT;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(title, x0 + PAD, y0 + PAD);
-  let yCur = y0 + PAD + titleH + 2;
-  // Meta (type)
-  if (meta) {
-    ctx.font = META_FONT;
-    ctx.fillStyle = (n.color || '#60A5FA');
-    ctx.fillText(meta, x0 + PAD, yCur);
-    yCur += metaH;
-  }
-  // Body
-  if (summaryLines.length) {
-    yCur += 2;
-    ctx.font = BODY_FONT;
-    ctx.fillStyle = 'rgba(148,163,184,0.92)';
-    for (const l of summaryLines) {
-      ctx.fillText(l, x0 + PAD, yCur);
-      yCur += 13;
-    }
-  }
-  ctx.textBaseline = 'alphabetic';
-  ctx.textAlign = 'left';
-}
-
-// ─── Empty-state placeholder (radar scan) ───────────────────────────────
-// Drawn while a workflow run is active but liveAcc has no nodes yet
-// (typically the first 3-6 seconds while stakeholder_expansion is
-// thinking). Animates an expanding scan ring + soft text so the canvas
-// doesn't look broken. Cheap — single radial gradient + arc per frame.
-function _drawEmptyPlaceholder(ctx, W, H) {
-  const t = performance.now() / 1000;
-  // Background veil
-  ctx.fillStyle = 'rgba(8,12,22,0.4)';
-  ctx.fillRect(0, 0, W, H);
-
-  const cx = W / 2, cy = H / 2;
-  const maxR = Math.min(W, H) * 0.42;
-
-  // Three staggered scan rings
-  for (let i = 0; i < 3; i++) {
-    const phase = (t * 0.35 + i * 0.33) % 1;
-    const r = maxR * phase;
-    const alpha = (1 - phase) * 0.55;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(96,165,250,${alpha.toFixed(3)})`;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  }
-  // Center pulse dot
-  const dotPulse = 1 + Math.sin(t * 2.4) * 0.25;
-  const dotR = 5 * dotPulse;
-  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, dotR * 4);
-  g.addColorStop(0, 'rgba(96,165,250,0.85)');
-  g.addColorStop(1, 'transparent');
-  ctx.beginPath();
-  ctx.arc(cx, cy, dotR * 4, 0, Math.PI * 2);
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
-  ctx.fillStyle = '#93c5fd';
-  ctx.fill();
-
-  // Text
-  ctx.fillStyle = 'rgba(148,163,184,0.92)';
-  ctx.font = '600 13px Inter, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('Manager Agent is planning the scenario…', cx, cy + maxR * 0.55);
-  ctx.fillStyle = 'rgba(100,116,139,0.65)';
-  ctx.font = '500 11px Inter, sans-serif';
-  ctx.fillText('Stakeholders, ontology, and agents will appear here as they emerge',
-               cx, cy + maxR * 0.55 + 18);
-  ctx.textAlign = 'left';
 }
 
 // ─── KG Canvas Setup ─────────────────────────────────────────────────────
 async function setupKG(el, modal) {
-  const canvas  = el.querySelector('#kg-canvas');
   const wrapper = el.querySelector('.sandbox-kg-wrap');
+  const canvas  = el.querySelector('#kg-canvas');
+  // 3d-force-graph manages its own renderer/canvas, so swap the legacy
+  // <canvas> for an empty <div> host with the same id.
+  const host = document.createElement('div');
+  host.id = 'kg-canvas';
+  host.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+  if (canvas) canvas.replaceWith(host); else wrapper.appendChild(host);
 
-  await delay(80);
+  const { mount3DGraph } = await import('./kg-3d.js');
 
-  const dpr = Math.min(devicePixelRatio, 2);
-  const ctx = canvas.getContext('2d');
-  let W = 800, H = 600;
-
-  function sizeCanvas() {
-    W = wrapper.clientWidth  || 800;
-    H = wrapper.clientHeight || 600;
-    canvas.width  = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-  }
-  sizeCanvas();
-
-  let nodes = [], edges = [], nodeMap = {};
-  let visibleCount = 0;
-
-  function rebuildGraph(opts = {}) {
-    const { preserveVisibleCount = false } = opts;
-    // Prefer the real Zep graph if a project has been loaded; otherwise
-    // fall back to the procedural mock so demo mode still looks alive.
-    // EXCEPTION: when progressiveRunActive is true (a workflow run is in
-    // flight and we're driving the canvas from timeline events), keep
-    // the canvas tied strictly to liveAcc — even an empty canvas is
-    // better than a Taylor Swift mock for an unrelated scenario.
+  // Data producer — Cosmograph asks for it on every rebuild. We respect
+  // customGraphData (real Zep payload from a loaded project) and fall
+  // back to the procedural mock so demo mode stays alive.
+  function produceData() {
+    const W = wrapper.clientWidth || 800;
+    const H = wrapper.clientHeight || 600;
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
-    let data;
-    if (progressiveRunActive) {
-      data = fromCustom || { nodes: [], edges: [] };
-    } else {
-      data = (fromCustom && fromCustom.nodes.length)
-        ? fromCustom
-        : generateDenseKG(W, H);
-    }
+    const data = fromCustom && fromCustom.nodes.length ? fromCustom : generateDenseKG(W, H);
+    return { nodes: data.nodes, edges: data.edges };
+  }
 
-    // 增量更新模式：保留之前已经"显形"的节点数，让 reveal 动画从那里继续
-    // 这样已经看到的节点不会闪、新节点从下一帧开始浮现
-    const prevVisible = visibleCount;
+  const cosmos = mount3DGraph(host, modal, produceData);
 
-    nodes = data.nodes;
-    edges = data.edges;
-    nodeMap = {};
-    nodes.forEach(n => nodeMap[n.id] = n);
-
-    if (preserveVisibleCount) {
-      visibleCount = Math.min(prevVisible, nodes.length);
-    } else {
-      visibleCount = 0;
-    }
-
+  // Live counts that follow the growth animation (not the final dataset).
+  let liveNodeCount = 0;
+  let liveEdgeCount = 0;
+  function paintStats() {
     const nc = el.querySelector('#kg-node-count');
     const ec = el.querySelector('#kg-edge-count');
-    if (nc) nc.textContent = nodes.length + ' nodes';
-    if (ec) ec.textContent = edges.length + ' edges';
+    const ac = el.querySelector('#kg-agent-count');
+    if (nc) nc.textContent = liveNodeCount;
+    if (ec) ec.textContent = liveEdgeCount;
+    // Keep the agent badge tracking the final personae count so the
+    // right-panel summary still reads correctly.
+    const data = produceData();
+    if (ac) ac.textContent = data.nodes.filter(n => n.type === 'Person').length || 0;
   }
-  rebuildGraph();
+  paintStats();
 
-  const ro = new ResizeObserver(() => { sizeCanvas(); rebuildGraph(); });
+  // Kick off the growth animation. Stats + KG phase chip update live.
+  function startGrowth(durationMs) {
+    cosmos.grow({
+      totalDurationMs: durationMs ?? 9000,
+      seedCount: 8,
+      batchInterval: 200,
+      onProgress: (p, nShown, eShown) => {
+        liveNodeCount = nShown;
+        liveEdgeCount = eShown;
+        paintStats();
+        const phaseEl = el.querySelector('#sim-kg-phase');
+        if (phaseEl) {
+          if (p < 1) {
+            phaseEl.innerHTML = `Building world model<span style="opacity:0.5">…</span>`;
+          } else {
+            phaseEl.textContent = 'World model assembled';
+          }
+        }
+      },
+    });
+  }
+  // Auto-start growth as soon as KG mounts. Phase 1 build lasts ~9s
+  // which lines up with the existing 3-step status animation.
+  startGrowth();
+  el._startKgGrowth = startGrowth;
+
+  // Public rebuild fn — used by the Refresh button and by the
+  // _loadProject hook to swap in a real graph once it's fetched.
+  // Re-runs the growth animation from scratch on the new data.
+  function rebuildKG() {
+    syncCanvasSize();
+    liveNodeCount = 0;
+    liveEdgeCount = 0;
+    paintStats();
+    startGrowth();
+  }
+
+  // Resize tracking — Cosmograph handles its own canvas sizing once
+  // mounted, but we still want to refit when the panel is collapsed /
+  // expanded.
+  const ro = new ResizeObserver(() => { syncCanvasSize(); });
   ro.observe(wrapper);
 
-  // ── Interaction ──
-  let dragging = null, offsetX = 0, offsetY = 0;
-  let zoom = 1, panX = 0, panY = 0;
-  let hoveredNode = null, lastDownNode = null;
+  // Expose programmatic zoom for the +/- buttons in the chrome.
+  el._zoomKG  = (factor) => cosmos.zoom(factor);
+  el._resetKG = () => cosmos.reset();
 
-  function getCssPt(e) {
-    const r = canvas.getBoundingClientRect();
-    return { cx: e.clientX - r.left, cy: e.clientY - r.top };
-  }
-  function cssToWorld(cx, cy) {
-    return { x: (cx - panX) / zoom, y: (cy - panY) / zoom };
-  }
-  function findNode(wx, wy) {
-    for (let i = 0; i < Math.min(12, nodes.length); i++) {
-      const n = nodes[i];
-      if ((wx-n.x)**2 + (wy-n.y)**2 < (n.size+8)**2) return n;
-    }
-    for (let i = 12; i < nodes.length; i++) {
-      const n = nodes[i];
-      // Skip anonymous crowd — they're decorative; clicking should
-      // pass through (and hover-card on empty-name agent looks broken)
-      if (n.anonymous) continue;
-      if ((wx-n.x)**2 + (wy-n.y)**2 < (n.size+5)**2) return n;
-    }
-    return null;
-  }
-
-  canvas.addEventListener('mousedown', e => {
-    const {cx,cy} = getCssPt(e);
-    const {x,y}   = cssToWorld(cx,cy);
-    const node    = findNode(x,y);
-    lastDownNode  = node;
-    if (node) { dragging=node; offsetX=x-node.x; offsetY=y-node.y; canvas.style.cursor='grabbing'; }
-  });
-  canvas.addEventListener('mousemove', e => {
-    const {cx,cy} = getCssPt(e);
-    const {x,y}   = cssToWorld(cx,cy);
-    if (dragging) { dragging.x=x-offsetX; dragging.y=y-offsetY; }
-    else { hoveredNode=findNode(x,y); canvas.style.cursor=hoveredNode?'pointer':'default'; }
-  });
-  canvas.addEventListener('mouseup', e => {
-    if (dragging) {
-      const {cx,cy}=getCssPt(e); const {x,y}=cssToWorld(cx,cy);
-      const dx=x-(dragging.x+offsetX), dy=y-(dragging.y+offsetY);
-      if (Math.abs(dx)<4&&Math.abs(dy)<4&&lastDownNode===dragging)
-        showNodeDetail(modal,dragging,edges,nodes);
-      dragging=null; canvas.style.cursor='default';
-    }
-  });
-  canvas.addEventListener('wheel', e => {
-    e.preventDefault();
-    const {cx,cy}=getCssPt(e);
-    const f=e.deltaY>0?0.92:1.08;
-    const nz=Math.max(0.2,Math.min(5,zoom*f));
-    panX=cx-(cx-panX)*(nz/zoom); panY=cy-(cy-panY)*(nz/zoom); zoom=nz;
-  }, {passive:false});
-
-  // ── Signal pulses — use the real core edges for animation ──
-  const CORE_PULSE_PAIRS = [
-    ['ts','venue'],['ts','fans'],['ts','changi'],['ts','bloomberg'],
-    ['fans','mbs'],['fans','grab'],['fans','airlines'],['fans','sg'],
-    ['airlines','changi'],['stb','mti'],['stb','sg'],
-    ['dbs','mbs'],['changi','sg'],['venue','stb'],
-  ];
-  const pulses = [];
-  let lastPulseSpawn = 0;
-  // L3 activity: simulationActive turns true at first round_progress;
-  // real round_action events drive the visible pulses (with sentiment
-  // colors). When no real actions arrive for a while we fall back to
-  // ambient random pulses so the screen still feels alive.
-  let simulationActive = false;
-  let lastAgentPulse = 0;
-  let lastRealAction = 0;
-
-  // Sentiment color per action type (positive interactions green, hostile
-  // red, follow/observation blue, default yellow).
-  const ACTION_COLOR = {
-    CREATE_POST: '#34D399', CREATE_COMMENT: '#34D399', QUOTE_POST: '#34D399',
-    REPOST: '#60A5FA', LIKE_POST: '#60A5FA', LIKE_COMMENT: '#60A5FA',
-    FOLLOW: '#A78BFA',
-    DISLIKE_POST: '#F87171', DISLIKE_COMMENT: '#F87171',
-    MUTE: '#94A3B8',
-  };
-
-  window.addEventListener('loka:run-event', (e) => {
-    const evt = (e.detail || {}).event;
-    if (!evt) return;
-    if (evt.type === 'round_progress') simulationActive = true;
-    if (evt.type === 'node_completed' && evt.node_id === 'simulation_run') {
-      simulationActive = false;
-    }
-    if (evt.type === 'round_action') {
-      const d = evt.data || {};
-      lastRealAction = performance.now() / 1000;
-      const fromN = nodeMap[`agent:${d.agent_id}`]
-                    || nodes.find(n => n.label === d.agent_name);
-      if (!fromN) return;
-      const color = ACTION_COLOR[d.action_type] || '#FBBF24';
-      // Find target by name if available
-      const toN = d.target_name
-        ? nodes.find(n => n.label === d.target_name && n !== fromN)
-        : null;
-      if (toN) {
-        // Edge pulse from fromN → toN
-        pulses.push({
-          fromId: fromN.id, toId: toN.id,
-          t: 0, speed: 0.014 + Math.random() * 0.008,
-          color, size: 2.6, real: true,
-        });
-      } else {
-        // Radial pulse on the source node only
-        pulses.push({
-          radial: true, atId: fromN.id,
-          t: 0, speed: 0.025,
-          color, size: 3.2, real: true,
-        });
-      }
-    }
-  });
-  window.addEventListener('loka:run-completed', () => { simulationActive = false; });
-  window.addEventListener('loka:run-failed', () => { simulationActive = false; });
-
-  // ── Draw loop ──
-  // Pop animation: when a node first becomes visible (visibleCount catches
-  // up to its index), stamp its `_bornAt` so the next ~500ms scales it
-  // from 1.6× → 1.0× with a quick glow (cf. _drawPopGlow).
-  function draw() {
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-    ctx.clearRect(0,0,W,H);
-
-    // Empty-state placeholder (progressive run, no nodes yet)
-    if (progressiveRunActive && nodes.length === 0) {
-      _drawEmptyPlaceholder(ctx, W, H);
-      requestAnimationFrame(draw);
-      return;
-    }
-
-    ctx.save();
-    ctx.translate(panX,panY);
-    ctx.scale(zoom,zoom);
-
-    const showN = Math.min(visibleCount,nodes.length);
-    // Reveal speed scales with node count so a 2000-node crowd
-    // doesn't take 70 frames to fully appear (was visibleCount += 28
-    // → ~1.2s for 2000; new formula keeps reveal under ~1s regardless).
-    if (visibleCount<nodes.length) {
-      const revealStep = Math.max(28, Math.ceil(nodes.length / 32));
-      visibleCount += revealStep;
-    }
-    const time = performance.now()/1000;
-
-    // Stamp birth time on newly-revealed nodes for pop animation
-    for (let i=0;i<showN;i++) {
-      if (nodes[i]._bornAt == null) nodes[i]._bornAt = time;
-    }
-
-    // L3 activity: real round_action events drive most pulses; ambient
-    // random pulses only fire if no real action has arrived in 4s
-    // (e.g. backend hasn't sampled yet, or simulation is between rounds).
-    const noRealActions = (time - lastRealAction) > 4;
-    if (simulationActive && noRealActions
-        && time - lastAgentPulse > 0.30 && pulses.length < 18) {
-      lastAgentPulse = time;
-      const agents = nodes.filter(n => n.ring === 'outer');
-      if (agents.length >= 2) {
-        const a = agents[Math.floor(Math.random() * agents.length)];
-        let b = agents[Math.floor(Math.random() * agents.length)];
-        if (b === a) b = agents[(agents.indexOf(a) + 1) % agents.length];
-        pulses.push({
-          fromId: a.id, toId: b.id,
-          t: 0, speed: 0.010 + Math.random() * 0.010,
-          color: 'rgba(148,163,184,0.65)', size: 1.6,
-          ambient: true,
-        });
-      }
-    }
-
-    // Animate non-core node drift (skip anonymous & nodes lacking
-    // mock-only drift seeds — they stay put, which is fine + cheap).
-    for (let i=12; i<showN; i++) {
-      const n = nodes[i];
-      if (n === dragging || n.anonymous || n.baseX == null) continue;
-      n.x = n.baseX + Math.sin(time * n.driftFreqX + n.driftPhaseX) * n.driftAmp;
-      n.y = n.baseY + Math.cos(time * n.driftFreqY + n.driftPhaseY) * n.driftAmp;
-    }
-    // Core nodes: subtle micro-drift
-    for (let i=0; i<Math.min(12,showN); i++) {
-      const n = nodes[i];
-      if (n === dragging) continue;
-      if (!n.baseX) { n.baseX = n.x; n.baseY = n.y; }
-      n.x = n.baseX + Math.sin(time * 0.18 + i * 0.9) * 2.5;
-      n.y = n.baseY + Math.cos(time * 0.14 + i * 0.7) * 2.5;
-    }
-
-    // Spawn signal pulses along core relationship edges
-    if (time - lastPulseSpawn > 0.12 && pulses.length < 40) {
-      lastPulseSpawn = time;
-      const e = CORE_PULSE_PAIRS[Math.floor(Math.random() * CORE_PULSE_PAIRS.length)];
-      const from = nodeMap[e[0]], to = nodeMap[e[1]];
-      if (from && to) {
-        pulses.push({
-          fromId: e[0], toId: e[1],
-          t: 0,
-          speed: 0.006 + Math.random() * 0.009,
-          color: from.color,
-          size:  2.5 + Math.random() * 2,
-        });
-      }
-    }
-
-    // Anonymous → type tether lines. The 1880 anonymous filler agents
-    // would otherwise float as disconnected dots. We draw a sampled
-    // subset (every 3rd) of very faint hairline tethers from each
-    // anonymous to its type node so each cluster reads as a flower /
-    // anemone shape — the named agents become bright nuclei surrounded
-    // by a halo of attached crowd. Batched into ONE path call so 600+
-    // lines cost ~the same as one.
-    if (showN > 0) {
-      // Pass A: dim default tethers (skipped if connected to hovered)
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(96,165,250,0.07)';
-      ctx.lineWidth = 0.4;
-      let drewAnyTether = false;
-      for (let i = 0; i < showN; i++) {
-        const n = nodes[i];
-        if (!n.anonymous) continue;
-        if ((i % 3) !== 0) continue;  // sample 1/3 to keep visual density
-        const tid = n.type ? `type:${n.type}` : null;
-        const t = tid && nodeMap[tid];
-        if (!t) continue;
-        // Skip if either endpoint is the hovered node — those get
-        // re-drawn brighter in pass B
-        if (hoveredNode && (n === hoveredNode || t === hoveredNode)) continue;
-        ctx.moveTo(n.x, n.y);
-        ctx.lineTo(t.x, t.y);
-        drewAnyTether = true;
-      }
-      if (drewAnyTether) ctx.stroke();
-
-      // Pass B: highlight tethers attached to the hovered node. Brighter
-      // color + wider line so the user can see the entire crowd belonging
-      // to a hovered type at a glance. Skips sampling (show ALL tethers
-      // for the hovered type, not just 1/3).
-      if (hoveredNode) {
-        ctx.beginPath();
-        ctx.strokeStyle = (hoveredNode.color || '#60A5FA') + 'AA';
-        ctx.lineWidth = 0.9;
-        let drewAnyHighlight = false;
-        for (let i = 0; i < showN; i++) {
-          const n = nodes[i];
-          if (!n.anonymous) continue;
-          const tid = n.type ? `type:${n.type}` : null;
-          const t = tid && nodeMap[tid];
-          if (!t) continue;
-          if (n !== hoveredNode && t !== hoveredNode) continue;
-          ctx.moveTo(n.x, n.y);
-          ctx.lineTo(t.x, t.y);
-          drewAnyHighlight = true;
-        }
-        if (drewAnyHighlight) ctx.stroke();
-      }
-    }
-
-    // Edges (with birth animation: line extends from source on first reveal)
-    for (let i=0;i<edges.length;i++) {
-      const edge = edges[i];
-      const a=nodeMap[edge.from],b=nodeMap[edge.to];
-      if (!a||!b) continue;
-      const ai=nodes.indexOf(a),bi=nodes.indexOf(b);
-      if (ai>=showN||bi>=showN) continue;
-      const bothCore = ai<12 && bi<12;
-      const core = ai<12 || bi<12;
-      // Birth animation: 350ms after both endpoints visible, draw the
-      // line growing from a→b instead of pop-in. Use the later of the
-      // two endpoint birth times.
-      const birth = Math.max(a._bornAt || 0, b._bornAt || 0);
-      const edgeAge = birth ? (time - birth) : 999;
-      const edgeT = Math.max(0, Math.min(1, edgeAge / 0.35));
-      const ex = a.x + (b.x - a.x) * edgeT;
-      const ey = a.y + (b.y - a.y) * edgeT;
-      // Named-agent INSTANCE_OF tethers (agent → type) read brighter
-      // than the anon hairlines so the named "nucleus" pops vs the
-      // crowd halo. Detect by inspecting the rendered node id prefix.
-      const isInstanceOf = (a.id && a.id.startsWith('agent:'))
-                        && (b.id && b.id.startsWith('type:'));
-      // Hover highlight: if either endpoint is the hovered node, draw
-      // this edge in a brighter, wider stroke so the user sees the
-      // node's full neighbourhood at a glance.
-      const isHoveredEdge = hoveredNode && (a === hoveredNode || b === hoveredNode);
-      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(ex,ey);
-      if (isHoveredEdge) {
-        ctx.strokeStyle = (hoveredNode.color || '#FBBF24') + 'EE';
-        ctx.lineWidth = bothCore ? 2.4 : 1.6;
-        // Subtle glow for the highlighted edge
-        ctx.shadowColor = hoveredNode.color || '#FBBF24';
-        ctx.shadowBlur = 6;
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-      } else if (bothCore) {
-        ctx.strokeStyle = 'rgba(96,165,250,0.42)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      } else if (isInstanceOf) {
-        ctx.strokeStyle = (a.color || '#60A5FA') + '66';  // ~40% alpha hex
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-      } else if (core) {
-        ctx.strokeStyle = 'rgba(96,165,250,0.16)';
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = 'rgba(148,163,184,0.055)';
-        ctx.lineWidth = 0.4;
-        ctx.stroke();
-      }
-      // Brief moving spark while the edge is being drawn
-      if (edgeT < 1 && edgeT > 0.05) {
-        ctx.beginPath(); ctx.arc(ex, ey, 2.2, 0, Math.PI*2);
-        ctx.fillStyle = (a.color || '#60A5FA') + 'AA';
-        ctx.fill();
-      }
-
-      // Relationship label pill — only on core-to-core edges, zoom-aware
-      if (bothCore && edge.label && zoom > 0.55) {
-        const mx = (a.x + b.x) / 2;
-        const my = (a.y + b.y) / 2;
-        ctx.font = '500 8px Inter, sans-serif';
-        ctx.textAlign  = 'center';
-        ctx.textBaseline = 'middle';
-        const tw = ctx.measureText(edge.label).width;
-        const pad = 4;
-        ctx.fillStyle = 'rgba(10,18,35,0.84)';
-        const rr = 4;
-        const px = mx - tw/2 - pad, py = my - 7, pw = tw + pad*2, ph = 14;
-        ctx.beginPath();
-        ctx.moveTo(px+rr,py); ctx.lineTo(px+pw-rr,py);
-        ctx.arcTo(px+pw,py,px+pw,py+rr,rr);
-        ctx.lineTo(px+pw,py+ph-rr);
-        ctx.arcTo(px+pw,py+ph,px+pw-rr,py+ph,rr);
-        ctx.lineTo(px+rr,py+ph);
-        ctx.arcTo(px,py+ph,px,py+ph-rr,rr);
-        ctx.lineTo(px,py+rr);
-        ctx.arcTo(px,py,px+rr,py,rr);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(148,163,184,0.90)';
-        ctx.fillText(edge.label, mx, my);
-        ctx.textBaseline = 'alphabetic';
-      }
-    }
-
-    // Signal pulses (edge-traversing OR radial)
-    for (let i = pulses.length - 1; i >= 0; i--) {
-      const p = pulses[i];
-      p.t += p.speed;
-      if (p.t >= 1) { pulses.splice(i, 1); continue; }
-
-      if (p.radial) {
-        // Radial pulse: expanding ring centered on a node
-        const at = nodeMap[p.atId];
-        if (!at) { pulses.splice(i, 1); continue; }
-        const radius = p.size + p.t * 24;
-        const alpha = (1 - p.t) * 0.85;
-        ctx.beginPath();
-        ctx.arc(at.x, at.y, radius, 0, Math.PI*2);
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = 1.6;
-        ctx.globalAlpha = alpha;
-        ctx.stroke();
-        // Filled core that fades
-        if (p.t < 0.5) {
-          ctx.beginPath();
-          ctx.arc(at.x, at.y, p.size * (1.2 - p.t), 0, Math.PI*2);
-          ctx.fillStyle = p.color;
-          ctx.globalAlpha = (0.6 - p.t * 1.0);
-          ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-        continue;
-      }
-
-      const from = nodeMap[p.fromId], to = nodeMap[p.toId];
-      if (!from || !to) { pulses.splice(i, 1); continue; }
-      const px = from.x + (to.x - from.x) * p.t;
-      const py = from.y + (to.y - from.y) * p.t;
-      const alpha = Math.sin(p.t * Math.PI);
-      const g = ctx.createRadialGradient(px,py,0,px,py,p.size*2.5);
-      g.addColorStop(0, p.color + (p.real === false || p.ambient ? '88' : 'FF'));
-      g.addColorStop(0.4, p.color + (p.ambient ? '44' : '99'));
-      g.addColorStop(1, 'transparent');
-      ctx.beginPath();
-      ctx.arc(px,py,p.size*2.5,0,Math.PI*2);
-      ctx.fillStyle = g;
-      ctx.globalAlpha = alpha;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      // Bright core only on real (non-ambient) pulses
-      if (!p.ambient) {
-        ctx.beginPath();
-        ctx.arc(px,py,p.size*0.6,0,Math.PI*2);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.globalAlpha = alpha * 0.9;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-    }
-
-    // Nodes
-    for (let i=0;i<showN;i++) {
-      const n=nodes[i];
-      const isAnon = n.anonymous;
-      const isCore=i<12, isHov=(n===hoveredNode && !isAnon), isDrag=(n===dragging && !isAnon);
-
-      // Anonymous crowd: tight render path. No pop, no glow, no label,
-      // no hover card. Single fillRect-cheap circle. This keeps 2000
-      // nodes at 60fps.
-      if (isAnon) {
-        if (n._bornAt == null) n._bornAt = time;
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, n.size, 0, Math.PI*2);
-        ctx.fillStyle = (n.color || '#60A5FA') + '88';
-        ctx.fill();
-        continue;
-      }
-
-      const pulse=isCore?Math.sin(time*1.35+i*0.65)*0.9:0;
-      // Pop animation: scale 1.6×→1.0× over 500ms after node birth
-      const age = (n._bornAt != null) ? (time - n._bornAt) : 999;
-      const popT = Math.max(0, Math.min(1, 1 - age / 0.5));
-      const popScale = 1 + popT * 0.7;
-      const r=(n.size+pulse+(isHov&&!isDrag?3:0)) * popScale;
-      // Pop glow ring fades out with the scale
-      if (popT > 0) {
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, r * (1.6 + popT * 1.5), 0, Math.PI*2);
-        ctx.fillStyle = (n.color || '#60A5FA') + '00';
-        const popG = ctx.createRadialGradient(n.x, n.y, r * 0.5, n.x, n.y, r * (1.6 + popT * 1.5));
-        popG.addColorStop(0, (n.color || '#60A5FA') + Math.floor(popT * 0xAA).toString(16).padStart(2,'0'));
-        popG.addColorStop(1, 'transparent');
-        ctx.fillStyle = popG;
-        ctx.fill();
-      }
-
-      if (isCore) {
-        const g=ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,r*3.5);
-        g.addColorStop(0,n.color+'55'); g.addColorStop(1,'transparent');
-        ctx.beginPath(); ctx.arc(n.x,n.y,r*3.5,0,Math.PI*2);
-        ctx.fillStyle=g; ctx.fill();
-      }
-
-      ctx.beginPath(); ctx.arc(n.x,n.y,r,0,Math.PI*2);
-      ctx.fillStyle=isCore?n.color+'EE':n.color+(isHov?'CC':'55');
-      ctx.fill();
-
-      if (isHov||isDrag) {
-        ctx.beginPath(); ctx.arc(n.x,n.y,r+3.5,0,Math.PI*2);
-        ctx.strokeStyle=n.color+'BB'; ctx.lineWidth=1.8; ctx.stroke();
-      }
-
-      // Node labels: always for core; for satellite show on hover
-      if (isCore) {
-        ctx.font='600 10px Inter,sans-serif';
-        ctx.fillStyle='rgba(226,232,240,0.90)';
-        ctx.textAlign='center';
-        ctx.textBaseline='alphabetic';
-        ctx.fillText(n.label,n.x,n.y+r+13);
-      } else if (isHov) {
-        // Satellite hover tooltip — name + type + summary (wrapped)
-        _drawHoverCard(ctx, n, r);
-      }
-    }
-    ctx.restore();
-    requestAnimationFrame(draw);
-  }
-  draw();
-
-  return { rebuildKG: rebuildGraph, nodeCount: nodes.length, edgeCount: edges.length };
+  return { rebuildKG, nodeCount: produceData().nodes.length, edgeCount: produceData().edges.length };
 }
