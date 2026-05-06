@@ -371,8 +371,85 @@ export function createReport() {
     btn.addEventListener('click', () => ask(btn.textContent));
   });
 
-  // legacy hooks
-  el._loadProject = () => {};
+  // ── Real backend hook ────────────────────────────────────────────
+  // When a workflow run completes, main.js calls this with the project_id.
+  // We fetch the project's data bundle and swap the report content with
+  // the LLM-generated markdown (instead of leaving the static Taylor
+  // Swift mock visible).
+  el._loadProject = async (projectId) => {
+    if (!projectId) return;
+    try {
+      const r = await fetch(`/api/project/${projectId}/data`);
+      if (!r.ok) throw new Error(`fetchProjectData ${r.status}`);
+      const body = await r.json();
+      if (!body.success) throw new Error(body.error || 'fetchProjectData failed');
+      const data = body.data || {};
+      const md = data.report?.markdown_content || data.report_markdown || '';
+      const titleMatch = md.match(/^#\s+(.+)$/m);
+      const title = titleMatch ? titleMatch[1].trim() : 'Loka Analysis Report';
+
+      // Replace the static SECTIONS rendering with the real markdown
+      // body. We keep zizi's TOC + chat layout — just swap the document
+      // body div content with the markdown rendered as HTML.
+      const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+      if (docEl && md) {
+        const escaped = md
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+          .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+          .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+          .replace(/^\*\*(.+?)\*\*/gm, '<strong>$1</strong>')
+          .replace(/^- (.+)$/gm, '<li>$1</li>')
+          .replace(/\n\n/g, '</p><p>');
+        docEl.innerHTML = `
+          <div style="padding: 32px 48px;">
+            <div style="font-size: 11px; color: #94a3b8; letter-spacing: 0.08em;
+                        text-transform: uppercase; margin-bottom: 8px;">
+              ● Live · Project ${projectId}
+            </div>
+            <h1 style="font-family: 'Source Serif 4', serif; font-size: 32px;
+                       margin: 0 0 24px;">${title}</h1>
+            <div style="font-family: 'Source Serif 4', serif; line-height: 1.7;
+                        color: #1e293b; font-size: 15px;">
+              <p>${escaped}</p>
+            </div>
+          </div>
+        `;
+      }
+    } catch (err) {
+      console.warn('report._loadProject failed:', err);
+    }
+  };
+
+  // Failure state hook — main.js calls this on loka:show-run-failed
+  el._setRunFailed = (errorMsg) => {
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (!docEl) return;
+    docEl.innerHTML = `
+      <div style="padding: 80px 48px; text-align: center;">
+        <div style="display:inline-block; width:64px; height:64px;
+                    background:rgba(248,113,113,0.10); border-radius:50%;
+                    border:1px solid rgba(248,113,113,0.4); display:flex;
+                    align-items:center; justify-content:center; margin: 0 auto 18px;">
+          <span style="color:#dc2626; font-size:28px;">⚠</span>
+        </div>
+        <h2 style="font-family: 'Source Serif 4', serif; font-size: 22px;
+                   margin: 0 0 8px;">Run did not complete</h2>
+        <p style="color:#64748b; font-size:13px; margin: 0 0 18px;">
+          The workflow stopped before producing a report. No mock content
+          is shown so you can see the real failure reason.
+        </p>
+        ${errorMsg ? `
+          <pre style="display:inline-block; background:rgba(248,113,113,0.06);
+                      border:1px solid rgba(248,113,113,0.18); color:#b91c1c;
+                      padding:12px 16px; border-radius:8px; font-size:11px;
+                      max-width:560px; text-align:left; white-space:pre-wrap;
+                      word-break:break-word; margin: 0 auto;">${
+            String(errorMsg).slice(0, 800)
+          }</pre>` : ''}
+      </div>
+    `;
+  };
 
   return el;
 }

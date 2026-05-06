@@ -140,17 +140,17 @@ export function createInput(onSubmit) {
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Simulation rounds</span>
-                      <span class="sc-param__value" id="val-rounds">120</span>
+                      <span class="sc-param__value" id="val-rounds">10</span>
                     </div>
-                    <input type="range" min="40" max="200" value="120" step="10" id="slider-rounds" />
+                    <input type="range" min="3" max="200" value="10" step="1" id="slider-rounds" />
                     <div class="sc-param__hint">Higher = more precise, longer runtime.</div>
                   </div>
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Agent population</span>
-                      <span class="sc-param__value" id="val-agents">2,000</span>
+                      <span class="sc-param__value" id="val-agents">200</span>
                     </div>
-                    <input type="range" min="500" max="10000" value="2000" step="500" id="slider-agents" />
+                    <input type="range" min="20" max="10000" value="200" step="20" id="slider-agents" />
                     <div class="sc-param__hint">Heterogeneous agents in the sandbox.</div>
                   </div>
                   <div class="sc-param">
@@ -274,7 +274,9 @@ export function createInput(onSubmit) {
   submitBtn.addEventListener('click', () => {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
-    onSubmit && onSubmit(scenario);
+    const agentCount = parseInt(sliderA.value, 10) || 200;
+    const maxRounds  = parseInt(sliderR.value, 10) || 10;
+    onSubmit && onSubmit(scenario, { agentCount, maxRounds });
   });
 
   ta.addEventListener('keydown', e => {

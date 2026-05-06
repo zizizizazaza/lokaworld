@@ -1,6 +1,22 @@
 // Plan screen — LokaWorld Flow design (Stage 2)
 // Thinking stream + skeleton-to-real plan steps + 3 participation modes
 // + run-mode segmented control + start/back buttons.
+//
+// Backend integration grafted on top of zizi's visual design:
+//   - On _setScenario: stash scenario + tunables (agentCount, maxRounds)
+//   - On 'Start run' click in 'real' mode: call /api/workflow/plan +
+//     /api/workflow/run, poll status, dispatch loka:navigate-to-report
+//     on completion or loka:show-run-failed on error.
+//   - 'demo' mode is the original zizi flow — just goes to agents
+//     screen with the static mock content.
+
+import {
+  planWorkflow, runWorkflow, replanAndRun, pollRun,
+} from '../lib/workflow_client.js';
+import { paceEvent, flushEvents } from '../lib/event_pacer.js';
+import {
+  setCurrentDag, getCurrentDag, clearCurrentDag,
+} from '../lib/participation_state.js';
 
 const PLAN_STEPS = [
   { num: '01', title: 'Parse scenario',                tool: 'GPT-4o',    desc: 'Extract event, geography, time horizon, and target industries from the prompt.', time: '1m' },
@@ -236,8 +252,18 @@ export function createPlan({ onSubmit, onBack } = {}) {
     });
   }
 
-  // hand-off from main.js — sets the scenario the user wrote
-  el._setScenario = (text) => { scenarioText = text; };
+  // Stash scenario + tunables (passed from input screen)
+  let currentAgentCount = 200;
+  let currentMaxRounds  = 10;
+  let currentDag = null;
+  let currentRunId = null;
+
+  // hand-off from main.js — sets the scenario + tunables
+  el._setScenario = (text, params = {}) => {
+    scenarioText = text;
+    if (typeof params.agentCount === 'number') currentAgentCount = params.agentCount;
+    if (typeof params.maxRounds  === 'number') currentMaxRounds  = params.maxRounds;
+  };
   // main.js calls _runAnimation after navigating in
   el._runAnimation = () => {
     started = false;
@@ -284,7 +310,140 @@ export function createPlan({ onSubmit, onBack } = {}) {
   });
 
   el.querySelector('#btn-back-to-scenario').addEventListener('click', () => onBack && onBack());
-  el.querySelector('#btn-start-run').addEventListener('click', () => onSubmit && onSubmit());
+
+  // ── Start run flow ───────────────────────────────────────────────
+  // Branches on the active 'run mode' card (demo vs real):
+  //   demo → just navigate to agents (zizi's original flow, mock data)
+  //   real → call /api/workflow/plan, then /api/workflow/run, poll
+  //          status, dispatch loka:navigate-to-report on completion
+  //          (so main.js hydrates agents + report from the project_id).
+  const startBtn = el.querySelector('#btn-start-run');
+  startBtn.addEventListener('click', async () => {
+    const runMode = el.querySelector('.run-mode-btn.is-active')?.dataset?.runmode || 'demo';
+    if (runMode === 'demo') {
+      onSubmit && onSubmit();
+      return;
+    }
+
+    // Real run path
+    if (!scenarioText) {
+      console.warn('Start run: no scenario set — falling back to demo nav');
+      onSubmit && onSubmit();
+      return;
+    }
+    startBtn.disabled = true;
+    startBtn.textContent = 'Planning…';
+    try {
+      // 1) Plan workflow (Manager Agent → DAG)
+      let dag = getCurrentDag();
+      const cacheValid = dag
+        && dag.question === scenarioText
+        && dag.agent_count === currentAgentCount
+        && dag.max_rounds === currentMaxRounds;
+      if (!cacheValid) {
+        dag = await planWorkflow({
+          question: scenarioText,
+          mode: 'sandbox',
+          agentCount: currentAgentCount,
+          maxRounds: currentMaxRounds,
+        });
+        setCurrentDag(dag);
+      }
+      currentDag = dag;
+
+      // 2) Start the run
+      startBtn.textContent = 'Starting…';
+      let runStartData;
+      try {
+        runStartData = await runWorkflow(dag.workflow_id, { dag });
+      } catch (err) {
+        if (!err.recoverable) throw err;
+        // Backend redeployed; cache invalid — replan + retry
+        clearCurrentDag();
+        const fresh = await replanAndRun(dag, {});
+        currentDag = fresh.dag;
+        setCurrentDag(currentDag);
+        runStartData = { run_id: fresh.run_id };
+      }
+      currentRunId = runStartData.run_id;
+
+      // 3) Hop to agents screen so user sees progress while we poll
+      window.dispatchEvent(new CustomEvent('loka:run-started', {
+        detail: { runId: currentRunId, dag: currentDag },
+      }));
+      onSubmit && onSubmit();
+      startBtn.textContent = 'Running…';
+
+      // 4) Poll status in background. On completion → navigate to report.
+      // Also start a parallel timeline poll so streaming events flow to
+      // any consumer that's listening (e.g., DirectorPanel later).
+      _startTimelinePoll(currentRunId);
+      pollRun(currentRunId, () => { /* status broadcasted by other listeners */ }, { intervalMs: 2500 })
+        .then((final) => {
+          window.dispatchEvent(new CustomEvent('loka:run-completed', {
+            detail: { runId: currentRunId, status: final },
+          }));
+          if (final.project_id) {
+            window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
+              detail: { projectId: final.project_id },
+            }));
+          }
+          startBtn.disabled = false;
+          startBtn.innerHTML = 'Start run →';
+        })
+        .catch((err) => {
+          console.warn('pollRun failed:', err);
+          window.dispatchEvent(new CustomEvent('loka:run-failed', {
+            detail: { runId: currentRunId, error: err.message, nodeId: err.nodeId },
+          }));
+          window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
+            detail: { error: err.message, nodeId: err.nodeId, runId: currentRunId },
+          }));
+          startBtn.disabled = false;
+          startBtn.innerHTML = 'Retry →';
+        });
+    } catch (err) {
+      console.error('Start run failed at plan/start:', err);
+      startBtn.disabled = false;
+      startBtn.innerHTML = 'Retry →';
+      window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
+        detail: { error: err.message },
+      }));
+    }
+  });
+
+  // Independent timeline poll loop — drains backend events through the
+  // pacer so any listener (DirectorPanel etc.) sees a paced stream.
+  let _timelineAbort = false;
+  function _startTimelinePoll(runId) {
+    _timelineAbort = false;
+    let cursor = 0;
+    let backoff = 1500;
+    const stopOn = () => { _timelineAbort = true; };
+    window.addEventListener('loka:run-completed', stopOn, { once: true });
+    window.addEventListener('loka:run-failed', stopOn, { once: true });
+
+    const tick = async () => {
+      if (_timelineAbort) return;
+      try {
+        const r = await fetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
+        if (r.ok) {
+          const body = await r.json();
+          if (body.success && body.data && Array.isArray(body.data.events)) {
+            for (const evt of body.data.events) paceEvent(evt);
+            cursor = Math.max(cursor, body.data.cursor || cursor);
+            backoff = body.data.events.length > 0 ? 1200 : 2200;
+          }
+        }
+      } catch (e) { backoff = 4000; }
+      if (!_timelineAbort) setTimeout(tick, backoff);
+    };
+    setTimeout(tick, 400);
+  }
+
+  // Drain pacer queue on terminal events
+  window.addEventListener('loka:run-completed', flushEvents);
+  window.addEventListener('loka:run-failed', flushEvents);
 
   return el;
 }

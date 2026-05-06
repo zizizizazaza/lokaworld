@@ -85,8 +85,8 @@ function goToScreen(index) {
 
 function init() {
   const landing   = createLanding(() => goToScreen(1));
-  const input     = createInput((scenario) => {
-    if (plan._setScenario) plan._setScenario(scenario);
+  const input     = createInput((scenario, params) => {
+    if (plan._setScenario) plan._setScenario(scenario, params);
     goToScreen(2);
   });
   const plan      = createPlan({
@@ -119,9 +119,20 @@ function init() {
   window.addEventListener('loka:navigate-to-report', (e) => {
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
-    // Start at the agents screen (index 3) — the user walks through
-    // agents → analytics → report.
-    goToScreen(3);
+    // Walk to the report screen (4) where the LLM-generated content
+    // landed via _loadProject above.
+    goToScreen(4);
+  });
+
+  // On workflow failure, route the user to the report screen and show
+  // the real error reason (not the Taylor mock).
+  window.addEventListener('loka:show-run-failed', (e) => {
+    const { error, nodeId } = e.detail || {};
+    if (report._setRunFailed) {
+      const msg = nodeId ? `Failed at "${nodeId}": ${error}` : error;
+      report._setRunFailed(msg);
+    }
+    goToScreen(4);
   });
 
   // If the page loads with #agents?project=xxx / #report?project=xxx

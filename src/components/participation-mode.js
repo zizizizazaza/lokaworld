@@ -1,76 +1,47 @@
-// Participation mode selector + decision-point picker.
+// Participation mode selector card group.
 //
-// Drops onto the input screen. Renders:
-//   - 3 mode cards (Sandbox / Community / User) — radio behaviour
-//   - A picker for decision points, revealed when User mode is selected
-//   - A "community as reference" toggle, shown only in User mode
-//
-// State is persisted via lib/participation_state.js so refreshing the
-// page or navigating back to input doesn't clear the user's picks.
+// Ported from peter-jim/lokafish:loka-participation. Simplified:
+//   - No DECISION_POINTS picker (Loka uses real workflow DAG node ids, not
+//     a hardcoded demo list — owner toggles live on each plan step row)
+//   - Kept `communityAsReference` toggle (wired to localStorage but
+//     backend support lands later)
 
 import {
   PARTICIPATION_MODES,
   MODE_META,
-  DECISION_POINTS,
-} from '../data/decision_points.js';
+} from '../data/participation_meta.js';
 import {
   getConfig,
   setMode,
-  toggleDecisionPoint,
-  setSelectedDecisionPoints,
   setCommunityAsReference,
 } from '../lib/participation_state.js';
 
-export function createParticipationMode({ onChange, showPicker = true } = {}) {
+export function createParticipationMode({ onChange } = {}) {
   const el = document.createElement('div');
-  el.className = 'participation' + (showPicker ? '' : ' participation--compact');
+  el.className = 'participation participation--compact';
 
   el.innerHTML = `
     <div class="participation__header">
       <div>
         <div class="participation__title">Participation mode</div>
-        <div class="participation__subtitle">Decide who drives the key checkpoints in your simulation.</div>
+        <div class="participation__subtitle">Who drives the key checkpoints.</div>
       </div>
     </div>
 
     <div class="participation__modes" id="participation-modes"></div>
 
-    <div class="participation__picker" id="participation-picker">
-      <div class="participation__picker-head">
-        <div>
-          <div class="participation__picker-title">Checkpoints you want to weigh in on</div>
-          <div class="participation__picker-subtitle">
-            We default to the four highest-leverage nodes. You can toggle any of the 7.
-          </div>
-        </div>
-        <div class="participation__picker-actions">
-          <button type="button" class="btn btn--ghost btn--sm" data-action="pick-defaults">Defaults</button>
-          <button type="button" class="btn btn--ghost btn--sm" data-action="pick-all">Select all</button>
-          <button type="button" class="btn btn--ghost btn--sm" data-action="pick-none">Clear</button>
-        </div>
-      </div>
-
-      <ul class="dp-list" id="dp-list"></ul>
-
-      <label class="participation__ref" id="participation-ref">
-        <input type="checkbox" id="community-ref" />
-        <span>
-          <strong>Show community votes as reference</strong> — they appear on each decision card, but you still have final say.
-        </span>
-      </label>
-    </div>
+    <label class="participation__ref" id="participation-ref" hidden>
+      <input type="checkbox" id="community-ref" />
+      <span>
+        <strong>Show community votes as reference</strong> — appears on the
+        decision card, but you still have final say.
+      </span>
+    </label>
   `;
 
   const modesWrap = el.querySelector('#participation-modes');
-  const pickerEl  = el.querySelector('#participation-picker');
-  const dpListEl  = el.querySelector('#dp-list');
+  const refLabel  = el.querySelector('#participation-ref');
   const refInput  = el.querySelector('#community-ref');
-
-  // Hide the DP picker when the host (e.g. plan screen) takes over the
-  // selection UI itself.
-  if (!showPicker && pickerEl) {
-    pickerEl.remove();
-  }
 
   // ---------- Build mode cards once ----------
   const cardEls = {};
@@ -87,8 +58,7 @@ export function createParticipationMode({ onChange, showPicker = true } = {}) {
         </span>
       </div>
       <div class="participation-mode-card__title">${meta.title}</div>
-      <div class="participation-mode-card__desc">${meta.subtitle}</div>
-      <div class="participation-mode-card__badge">${meta.id}</div>
+      <div class="participation-mode-card__desc">${meta.description}</div>
     `;
     card.addEventListener('click', () => {
       const cfg = setMode(meta.id);
@@ -105,71 +75,22 @@ export function createParticipationMode({ onChange, showPicker = true } = {}) {
     });
   }
 
-  // ---------- Render DP list ----------
-  function renderPicker(cfg) {
-    if (!showPicker || !pickerEl) return;
+  function renderRef(cfg) {
     const isUser = cfg.mode === PARTICIPATION_MODES.USER;
-    pickerEl.classList.toggle('open', isUser);
-    if (!isUser) return;
-
-    dpListEl.innerHTML = '';
-    DECISION_POINTS.forEach(dp => {
-      const checked = cfg.selectedDecisionPoints.includes(dp.id);
-      const li = document.createElement('li');
-      li.className = 'dp-item' + (checked ? ' active' : '');
-      li.innerHTML = `
-        <label class="dp-item__row">
-          <input type="checkbox" ${checked ? 'checked' : ''} data-dp-id="${dp.id}" />
-          <span class="dp-item__stage">S${dp.stage}</span>
-          <span class="dp-item__body">
-            <span class="dp-item__title">${dp.id} · ${dp.title}</span>
-            <span class="dp-item__desc">${dp.description}</span>
-          </span>
-        </label>
-      `;
-      li.querySelector('input').addEventListener('change', () => {
-        const next = toggleDecisionPoint(dp.id);
-        renderPicker(next);
-        onChange?.(next);
-      });
-      dpListEl.appendChild(li);
-    });
-
+    refLabel.hidden = !isUser;
     refInput.checked = !!cfg.communityAsReference;
   }
 
   function renderAll(cfg) {
     renderModes(cfg.mode);
-    renderPicker(cfg);
+    renderRef(cfg);
   }
 
-  // ---------- Picker action buttons ----------
-  if (showPicker && pickerEl) {
-    pickerEl.querySelector('[data-action="pick-defaults"]').addEventListener('click', () => {
-      const defaults = DECISION_POINTS.filter(d => d.selectableByDefault).map(d => d.id);
-      const cfg = setSelectedDecisionPoints(defaults);
-      renderPicker(cfg);
-      onChange?.(cfg);
-    });
-    pickerEl.querySelector('[data-action="pick-all"]').addEventListener('click', () => {
-      const all = DECISION_POINTS.map(d => d.id);
-      const cfg = setSelectedDecisionPoints(all);
-      renderPicker(cfg);
-      onChange?.(cfg);
-    });
-    pickerEl.querySelector('[data-action="pick-none"]').addEventListener('click', () => {
-      const cfg = setSelectedDecisionPoints([]);
-      renderPicker(cfg);
-      onChange?.(cfg);
-    });
+  refInput.addEventListener('change', () => {
+    const cfg = setCommunityAsReference(refInput.checked);
+    onChange?.(cfg);
+  });
 
-    refInput.addEventListener('change', () => {
-      const cfg = setCommunityAsReference(refInput.checked);
-      onChange?.(cfg);
-    });
-  }
-
-  // ---------- Initial render ----------
   renderAll(getConfig());
 
   return el;

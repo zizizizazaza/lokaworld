@@ -116,3 +116,55 @@ export function resetConfig() {
   write({ ...DEFAULT_CONFIG });
   return read();
 }
+
+// ─── DAG cache (added back for backend integration) ─────────────────────
+// Keeps the last planned WorkflowDAG in localStorage so navigating away
+// from /plan and back doesn't trigger a re-plan. 30-min TTL avoids
+// dragging stale DAGs past a backend redeploy (the backend's in-process
+// _DAG_CACHE is wiped every restart).
+const DAG_KEY    = 'loka:currentDag:v1';
+const DAG_TTL_MS = 30 * 60 * 1000;
+
+export function setCurrentDag(dag) {
+  try {
+    localStorage.setItem(DAG_KEY, JSON.stringify({ _t: Date.now(), dag }));
+  } catch {}
+  return dag;
+}
+
+export function getCurrentDag() {
+  try {
+    const raw = localStorage.getItem(DAG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed._t && parsed.dag) {
+      if (Date.now() - parsed._t > DAG_TTL_MS) {
+        localStorage.removeItem(DAG_KEY);
+        return null;
+      }
+      return parsed.dag;
+    }
+    return parsed;
+  } catch { return null; }
+}
+
+export function clearCurrentDag() {
+  try { localStorage.removeItem(DAG_KEY); } catch {}
+}
+
+/**
+ * Build decision_owner_overrides for /api/workflow/run from the user's
+ * mode + selected decision-point nodes. zizi's config uses
+ * selectedDecisionPoints (array of node ids).
+ */
+export function buildOverridesForDag(dag) {
+  const cfg = getConfig();
+  if (!dag || cfg.mode !== PARTICIPATION_MODES.USER) return {};
+  const overrides = {};
+  const selected = new Set(cfg.selectedDecisionPoints || cfg.selectedNodeIds || []);
+  (dag.nodes || []).forEach(n => {
+    if (!n.decision_point) return;
+    overrides[n.id] = selected.has(n.id);
+  });
+  return overrides;
+}
