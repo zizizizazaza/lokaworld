@@ -18,8 +18,14 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-loka}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-loka_dev_pw}
       POSTGRES_DB: ${POSTGRES_DB:-loka}
-    ports:
-      - "5432:5432"
+    # No `ports:` mapping — Postgres only needs to be reachable from the
+    # backend container via the docker-compose internal network
+    # (hostname "postgres", DATABASE_URL set on the backend service).
+    # Exposing 5432 to the host would (a) collide with whatever Postgres
+    # is already running on the production server's 5432, and (b) put
+    # the DB on the public internet which is a security risk.
+    expose:
+      - "5432"
     volumes:
       - loka_pgdata:/var/lib/postgresql/data
     healthcheck:
