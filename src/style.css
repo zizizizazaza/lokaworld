@@ -6749,7 +6749,15 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 
 /* ── REPORT ── */
 .flow-screen--report { background: #faf8f4; padding: 0; min-height: 100vh; }
-.report-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr) 440px; gap: 0; max-width: 1640px; margin: 0 auto; min-height: 100vh; padding-top: 24px; }
+/* Three-column grid: TOC (fixed) | Document (capped for readability) |
+   Chat (absorbs the rest of the viewport).
+   - We removed `max-width: 1640px; margin: 0 auto;` so the rightmost
+     column flows all the way to the viewport's right edge. The DOC
+     column is now capped at 1180px instead so long reports stay
+     comfortably readable on ultra-wide screens.
+   - On screens narrower than ~1840px (220 + 1180 + 440), the doc
+     column shrinks below 1180; chat stays at 440px minimum. */
+.report-shell { display: grid; grid-template-columns: 220px minmax(0, 1180px) minmax(440px, 1fr); gap: 0; min-height: 100vh; padding-top: 24px; }
 .report-toc { position: sticky; top: 76px; align-self: start; padding: 24px 24px 24px 32px; font-family: 'Inter Tight', sans-serif; border-right: 1px solid rgba(0,0,0,0.05); max-height: calc(100vh - 76px); overflow-y: auto; }
 .report-toc__label { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--flow-muted); margin-bottom: 14px; }
 .report-toc__list { list-style: none; padding: 0; margin: 0 0 24px 0; display: flex; flex-direction: column; gap: 2px; }
@@ -6805,16 +6813,24 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 .report-section__sig { font-family: 'Source Serif 4', serif; font-style: italic; color: var(--flow-muted); margin-top: 24px; }
 .report-doc__foot { border-top: 1px solid rgba(0,0,0,0.08); padding-top: 24px; margin-top: 48px; font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; color: var(--flow-muted); display: flex; flex-direction: column; gap: 4px; }
 
-.report-chat { position: sticky; top: 76px; align-self: start; padding: 20px 28px 18px; border-left: 1px solid rgba(0,0,0,0.05); background: #faf8f4; font-family: 'Inter Tight', sans-serif; display: flex; flex-direction: column; height: calc(100vh - 76px); }
+/* The chat column itself absorbs the right-side leftover space via the
+   grid's minmax(440px, 1fr) track, so its background extends naturally
+   to the viewport edge — no pseudo-element fakery needed. */
+.report-chat { position: sticky; top: 76px; align-self: start; padding: 20px 28px 18px; border-left: 1px solid rgba(0,0,0,0.05); background: #faf8f4; font-family: 'Inter Tight', sans-serif; display: flex; flex-direction: column; height: calc(100vh - 76px); min-width: 0; }
 .report-chat__head { padding-bottom: 12px; flex-shrink: 0; border-bottom: 1px solid rgba(0,0,0,0.06); margin-bottom: 12px; }
 .report-chat__title { font-family: 'Source Serif 4', serif; font-weight: 500; font-size: 1.1rem; color: var(--flow-fg); }
 .report-chat__sub { font-size: 0.78rem; color: var(--flow-muted); margin-top: 3px; line-height: 1.45; }
 .report-chat__body { flex: 1; overflow-y: auto; padding: 4px 4px 4px 0; display: flex; flex-direction: column; gap: 18px; }
-.report-chat__msg { display: flex; gap: 12px; align-items: flex-start; }
+.report-chat__msg { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .report-chat__msg--user { flex-direction: row-reverse; align-self: flex-end; max-width: 92%; }
 .report-chat__avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--flow-accent); color: #fff; display: grid; place-items: center; font-family: 'Source Serif 4', serif; font-style: italic; font-weight: 500; font-size: 0.92rem; flex-shrink: 0; }
 .report-chat__msg--user .report-chat__avatar { background: var(--flow-bg-alt); color: var(--flow-fg); }
-.report-chat__bubble { background: #fff; border: 1px solid rgba(0,0,0,0.08); padding: 14px 16px; border-radius: var(--flow-r-md); font-size: 0.92rem; line-height: 1.65; color: var(--flow-fg); }
+/* min-width: 0 lets the bubble shrink inside the flex parent so long
+   unbreakable tokens (e.g. agent IDs with underscores) wrap instead of
+   forcing horizontal scrollbars. overflow-wrap: anywhere breaks inside
+   words at any point when needed. */
+.report-chat__bubble { background: #fff; border: 1px solid rgba(0,0,0,0.08); padding: 14px 16px; border-radius: var(--flow-r-md); font-size: 0.92rem; line-height: 1.65; color: var(--flow-fg); min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; word-break: break-word; }
+.report-chat__bubble pre { max-width: 100%; overflow-x: auto; }
 .report-chat__msg--user .report-chat__bubble { background: var(--flow-accent); color: #fff; border-color: transparent; }
 .report-chat__suggest { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 8px; flex-shrink: 0; }
 .report-chat__sug { background: #fff; border: 1px solid rgba(0,0,0,0.1); padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; color: var(--flow-fg); cursor: pointer; transition: all 0.15s; font-family: inherit; }
@@ -6882,6 +6898,10 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
   transition: all 0.2s;
 }
 .flow-nav__step:hover { color: #1a1a1a; }
+.flow-nav__step:focus-visible {
+  outline: 2px solid #fb7c4d;
+  outline-offset: 2px;
+}
 .flow-nav__step.is-active { color: #1a1a1a; background: #f7f6f3; }
 .flow-nav__step.is-done { color: rgba(26,26,26,0.6); }
 .flow-nav__step-num {
@@ -6891,6 +6911,38 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
   font-weight: 400;
 }
 .flow-nav__step-line { width: 18px; height: 1px; background: rgba(26,26,26,0.12); }
+.flow-nav__step-line--wb { width: 12px; opacity: 0.7; }
+
+.flow-nav__workbench {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(26,26,26,0.42);
+  cursor: pointer;
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 500;
+  transition: color 0.2s, background 0.2s;
+}
+.flow-nav__workbench:hover { color: #1a1a1a; }
+.flow-nav__workbench:focus-visible {
+  outline: 2px solid #fb7c4d;
+  outline-offset: 2px;
+}
+.flow-nav__workbench.is-active {
+  color: #1a1a1a;
+  background: #f7f6f3;
+}
+.flow-nav__workbench-ico {
+  flex-shrink: 0;
+  opacity: 0.9;
+  width: 16px;
+  height: 16px;
+}
 
 .flow-nav__cta {
   font-family: 'Inter Tight', sans-serif;
@@ -6902,6 +6954,10 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
   display: inline-flex; align-items: center; gap: 8px;
 }
 .flow-nav__cta:hover { background: #000; }
+.flow-nav__cta:focus-visible {
+  outline: 2px solid #fb7c4d;
+  outline-offset: 3px;
+}
 
 /* Dark adaptation when sim stage is active */
 body.is-dark { background: #0a0a0c; }
@@ -6918,11 +6974,26 @@ body.is-dark .flow-nav__step:hover { color: #e8e9ec; }
 body.is-dark .flow-nav__step.is-active { color: #e8e9ec; background: rgba(232,233,236,0.06); }
 body.is-dark .flow-nav__step.is-done { color: rgba(232,233,236,0.55); }
 body.is-dark .flow-nav__step-line { background: rgba(232,233,236,0.16); }
+body.is-dark .flow-nav__workbench { color: rgba(232,233,236,0.32); }
+body.is-dark .flow-nav__workbench:hover { color: #e8e9ec; }
+body.is-dark .flow-nav__workbench.is-active {
+  color: #e8e9ec;
+  background: rgba(232,233,236,0.06);
+}
+body.is-dark .flow-nav__workbench:focus-visible {
+  outline-color: #fb7c4d;
+}
 body.is-dark .flow-nav__cta { background: #e8e9ec; color: #0a0a0c; }
 body.is-dark .flow-nav__cta:hover { background: #fff; }
 
 @media (max-width: 720px) {
-  .flow-nav__steps { display: none; }
+  .flow-nav__step,
+  .flow-nav__steps > .flow-nav__step-line:not(.flow-nav__step-line--wb) {
+    display: none !important;
+  }
+  .flow-nav__step-line--wb {
+    display: none !important;
+  }
   .flow-nav { padding: 12px 20px; }
 }
 
@@ -6969,12 +7040,21 @@ body.is-dark .flow-nav__cta:hover { background: #fff; }
   color: var(--sim3-fg);
   font-family: var(--sim3-font-sans);
 
-  /* Override the legacy flex-row layout — go grid for crisp 2-col split. */
+  /* Lock the screen to the visible viewport with position: fixed. Earlier
+     attempts using `margin-top + calc(100vh - Xpx)` left a scrollable
+     empty band at the bottom on some setups — the math is exact in
+     theory, but `min-height: 100vh` from .screen kept reasserting itself
+     and a fixed-position layout dodges all of that. inset: 60px 0 0 0
+     means top:60 (below navbar), and right/bottom/left:0 (flush). */
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) 460px;
   grid-template-rows: 1fr;
-  height: calc(100vh - 56px);
-  margin-top: 56px;
+  position: fixed;
+  inset: 60px 0 0 0;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
   overflow: hidden;
 }
 
@@ -7198,7 +7278,11 @@ body.is-dark .flow-nav__cta:hover { background: #fff; }
 /* Body */
 #screen-agents.sim-v3 .sim-panel__body {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 26px 32px;
   scrollbar-width: thin;
   scrollbar-color: var(--sim3-line-strong) transparent;
@@ -7206,6 +7290,11 @@ body.is-dark .flow-nav__cta:hover { background: #fff; }
 #screen-agents.sim-v3 .sim-panel__body::-webkit-scrollbar { width: 6px; }
 #screen-agents.sim-v3 .sim-panel__body::-webkit-scrollbar-thumb { background: var(--sim3-line-strong); border-radius: 999px; }
 #screen-agents.sim-v3 .sim-panel__body::-webkit-scrollbar-track { background: transparent; }
+
+#screen-agents.sim-v3 #live-timeline.lt-root {
+  flex: 1;
+  min-height: 0;
+}
 
 /* Build steps */
 #screen-agents.sim-v3 .sim-bstep {

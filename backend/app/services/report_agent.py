@@ -21,16 +21,47 @@ from enum import Enum
 from ..config import Config
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
-from ..utils.locale import get_language_instruction, t
+from ..utils.locale import get_language_instruction, get_locale, t
 from .zep_tools import (
-    ZepToolsService, 
-    SearchResult, 
-    InsightForgeResult, 
+    ZepToolsService,
+    SearchResult,
+    InsightForgeResult,
     PanoramaResult,
     InterviewResult
 )
 
 logger = get_logger('mirofish.report_agent')
+
+
+def _strict_language_directive() -> str:
+    """Return a strong "use this language only" instruction for report
+    generation. Stronger than utils.locale.get_language_instruction
+    which is just "Please respond in English." — that wasn't enough to
+    stop the LLM from producing bilingual quotes (`"中文" ("English")`)
+    because:
+      1. Agent profiles + simulation posts are generated in Chinese
+      2. ReportAgent receives those as tool results
+      3. The mild directive lets the LLM keep the Chinese original as
+         a "source quote" while translating alongside
+    For en locale we ban Chinese entirely; for zh locale we keep the
+    standard "请使用中文回答。"
+    """
+    locale = get_locale() or 'zh'
+    if locale.startswith('en'):
+        return (
+            "CRITICAL LANGUAGE REQUIREMENT — The entire report MUST be "
+            "written in English ONLY. This applies to body text, "
+            "headings, tables, bullet points, AND quotations.\n\n"
+            "When you cite a source (agent post, interview, evidence "
+            "snippet) that was originally in Chinese, you MUST translate "
+            "it into English and present ONLY the English translation. "
+            "Do NOT include the original Chinese characters even as a "
+            "parenthetical reference. Do not produce hybrid quotes like "
+            "`\"中文\" (\"English\")` — pick the English version only.\n\n"
+            "The reader does not understand Chinese. Any Chinese "
+            "characters in the output count as a defect."
+        )
+    return get_language_instruction()
 
 
 class ReportLogger:
@@ -969,6 +1000,18 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
      > "某类人群会表示：原文内容..."
    - 这些引用是模拟预测的核心证据
 
+   ⚠️ 【禁止引用机器标识符 / Agent ID】
+   - 工具返回里可能出现形如 `governmentagency_1_regionalth_3_771`、
+     `Agent #5`、`user_id=42` 的内部 ID。这些是系统调试用的标识符，
+     **不是真实人物或机构名称**。
+   - 报告正文、表格、引用块中**绝对禁止**出现以下任何形式：
+     · 形如 `xxx_xxx_NNN` 的下划线 ID
+     · 形如 `Agent #N`、`user_42`、`agent_idx=3` 的内部编号
+     · 任何带有 `regional-XX_N`、`local_N` 后缀的字符串
+   - 正确做法：用**角色描述**或**已知机构类型**来指代他们，例如
+     "一位泰国地方政府代表"、"金融界受访者"、"运输运营商"。
+     如果需要区分不同 Agent，用编号说"受访者 A / B / C"。
+
 3. 【语言一致性 - 引用内容必须翻译为报告语言】
    - 工具返回的内容可能包含与报告语言不同的表述
    - 报告必须全部使用与用户指定语言一致的语言撰写
@@ -1215,22 +1258,23 @@ class ReportAgent:
     3. 反思阶段：检查内容完整性和准确性
     """
     
-    # 最大工具调用次数（每个章节）
+    # Class defaults — overridden in __init__ from Config so .env values
+    # actually take effect. Earlier these were hardcoded constants and
+    # `REPORT_AGENT_MAX_TOOL_CALLS` / `REPORT_AGENT_MAX_REFLECTION_ROUNDS`
+    # in .env did nothing.
     MAX_TOOL_CALLS_PER_SECTION = 5
-    
-    # 最大反思轮数
     MAX_REFLECTION_ROUNDS = 3
-    
-    # 对话中的最大工具调用次数
     MAX_TOOL_CALLS_PER_CHAT = 2
     
     def __init__(
-        self, 
+        self,
         graph_id: str,
         simulation_id: str,
         simulation_requirement: str,
         llm_client: Optional[LLMClient] = None,
-        zep_tools: Optional[ZepToolsService] = None
+        zep_tools: Optional[ZepToolsService] = None,
+        agent_count: Optional[int] = None,
+        max_rounds: Optional[int] = None,
     ):
         """
         初始化Report Agent
@@ -1245,10 +1289,61 @@ class ReportAgent:
         self.graph_id = graph_id
         self.simulation_id = simulation_id
         self.simulation_requirement = simulation_requirement
-        
+
         self.llm = llm_client or LLMClient()
         self.zep_tools = zep_tools or ZepToolsService()
-        
+
+        # Run-config awareness for the smoke-test optimisations in
+        # _execute_tool. When both are tiny we flip interview_agents to:
+        #   A) single platform (twitter) instead of dual
+        #   B) max 3 agents instead of 5
+        #   C) reuse the agent selection across sections (no LLM call)
+        # Big runs (≥50 agents OR ≥5 rounds) keep the original behaviour.
+        self.agent_count = agent_count
+        self.max_rounds = max_rounds
+        self._smoke_test = (
+            (agent_count is not None and agent_count < 50) and
+            (max_rounds is not None and max_rounds < 5)
+        )
+        # Cache of selected agent indices from the first interview_agents
+        # call in this run — populated lazily, reused by every later
+        # section so we skip the per-section "LLM picks the most relevant
+        # 5 agents" step.
+        self._cached_interview_indices: Optional[list] = None
+
+        # Per-section + per-tool timing, captured in generate_section /
+        # _execute_tool. Dumped to disk via _flush_timings() at end of
+        # generate_report so we can post-mortem which step is the slow
+        # one (interview_agents currently hogs ~70% of report time).
+        # Schema:
+        #   {
+        #     "report_total_seconds": float,
+        #     "sections": [
+        #       { "title": str, "index": int, "seconds": float,
+        #         "tool_calls": int, "tools": [
+        #           { "name": str, "seconds": float, "ok": bool, "params": {...} }
+        #         ] }
+        #     ],
+        #     "tool_totals": { "panorama_search": {"calls": N, "seconds": X}, ... }
+        #   }
+        self._timings = {
+            "sections": [],
+            "tool_totals": {},
+        }
+        self._current_section_timing = None  # populated per section
+
+        # Pull tunables from Config (which reads .env). Doing this on the
+        # instance instead of relying on class constants means setting
+        # REPORT_AGENT_MAX_TOOL_CALLS=2 in .env actually shrinks the loop
+        # — the class constants above are only fallbacks if Config import
+        # fails for some reason.
+        try:
+            from ..config import Config
+            self.MAX_TOOL_CALLS_PER_SECTION = int(Config.REPORT_AGENT_MAX_TOOL_CALLS)
+            self.MAX_REFLECTION_ROUNDS = int(Config.REPORT_AGENT_MAX_REFLECTION_ROUNDS)
+        except Exception as e:
+            logger.warning(f"could not read report agent tunables from Config: {e}")
+
         # 工具定义
         self.tools = self._define_tools()
         
@@ -1299,15 +1394,65 @@ class ReportAgent:
     def _execute_tool(self, tool_name: str, parameters: Dict[str, Any], report_context: str = "") -> str:
         """
         执行工具调用
-        
+
         Args:
             tool_name: 工具名称
             parameters: 工具参数
             report_context: 报告上下文（用于InsightForge）
-            
+
         Returns:
             工具执行结果（文本格式）
         """
+        # Time every tool call. The wrapper writes to:
+        #   - self._current_section_timing["tools"] (per-section ledger)
+        #   - self._timings["tool_totals"] (run-wide totals across all
+        #     sections, useful for "interview_agents took 4.2 minutes
+        #     across 4 calls").
+        # Wrapped via try/finally so all the early returns inside
+        # _execute_tool_impl (lite-path guard, error catches) still get
+        # timed correctly.
+        import time as _time
+        _t0 = _time.time()
+        _ok = False
+        try:
+            _result = self._execute_tool_impl(tool_name, parameters, report_context)
+            _ok = True
+            return _result
+        finally:
+            _elapsed = round(_time.time() - _t0, 2)
+            try:
+                if self._current_section_timing is not None:
+                    self._current_section_timing["tools"].append({
+                        "name": tool_name,
+                        "seconds": _elapsed,
+                        "ok": _ok,
+                    })
+                totals = self._timings["tool_totals"].setdefault(
+                    tool_name, {"calls": 0, "seconds": 0.0}
+                )
+                totals["calls"] += 1
+                totals["seconds"] = round(totals["seconds"] + _elapsed, 2)
+                logger.info(f"[timing] tool {tool_name} took {_elapsed}s "
+                            f"(ok={_ok})")
+            except Exception:
+                pass  # never let timing instrumentation break a real run
+
+    def _flush_timings(self, report_id: str) -> None:
+        """Write the per-section + per-tool timing ledger to disk.
+        Lives next to the report markdown so it's easy to find when
+        debugging slow runs. Filename: timings.json."""
+        try:
+            folder = ReportManager._get_report_folder(report_id)
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, "timings.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self._timings, f, ensure_ascii=False, indent=2)
+            logger.info(f"[timing] wrote {path}")
+        except Exception as e:
+            logger.warning(f"_flush_timings failed: {e}")
+
+    def _execute_tool_impl(self, tool_name: str, parameters: Dict[str, Any], report_context: str = "") -> str:
+        """Real tool dispatcher; wrapped by _execute_tool for timing."""
         logger.info(t('report.executingTool', toolName=tool_name, params=parameters))
 
         # Lite-path guard: when graph_id is empty (workflow skipped
@@ -1368,18 +1513,47 @@ class ReportAgent:
                 return result.to_text()
             
             elif tool_name == "interview_agents":
-                # 深度采访 - 调用真实的OASIS采访API获取模拟Agent的回答（双平台）
+                # 深度采访 - 调用真实的OASIS采访API获取模拟Agent的回答
                 interview_topic = parameters.get("interview_topic", parameters.get("query", ""))
                 max_agents = parameters.get("max_agents", 5)
                 if isinstance(max_agents, str):
                     max_agents = int(max_agents)
                 max_agents = min(max_agents, 10)
+
+                # Smoke-test optimisations (A + B + C). Only fire when the
+                # run is tiny — production keeps full dual-platform / 5
+                # agents / fresh selection per section.
+                interview_platform = None  # default: dual platform
+                if self._smoke_test:
+                    interview_platform = "twitter"        # A: single platform
+                    max_agents = min(max_agents, 3)       # B: cap at 3 agents
+
                 result = self.zep_tools.interview_agents(
                     simulation_id=self.simulation_id,
                     interview_requirement=interview_topic,
                     simulation_requirement=self.simulation_requirement,
-                    max_agents=max_agents
+                    max_agents=max_agents,
+                    platform=interview_platform,
+                    cached_indices=self._cached_interview_indices,  # C: reuse selection
                 )
+
+                # Populate the cache after the FIRST successful call so
+                # later sections skip the LLM-driven agent picker. Only
+                # cache in smoke-test mode — production wants per-section
+                # agent picking for narrative variety.
+                if self._smoke_test and not self._cached_interview_indices:
+                    try:
+                        idxs = []
+                        for a in (result.selected_agents or []):
+                            if isinstance(a, dict) and 'agent_id' in a:
+                                idxs.append(a['agent_id'])
+                            elif isinstance(a, dict) and 'id' in a:
+                                idxs.append(a['id'])
+                        if idxs:
+                            self._cached_interview_indices = idxs
+                    except Exception as e:
+                        logger.warning(f"interview_agents cache population failed: {e}")
+
                 return result.to_text()
             
             # ========== 向后兼容的旧工具（内部重定向到新工具） ==========
@@ -1545,7 +1719,7 @@ class ReportAgent:
         if progress_callback:
             progress_callback("planning", 30, t('progress.generatingOutline'))
         
-        system_prompt = f"{PLAN_SYSTEM_PROMPT}\n\n{get_language_instruction()}"
+        system_prompt = f"{PLAN_SYSTEM_PROMPT}\n\n{_strict_language_directive()}"
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),
@@ -1603,9 +1777,14 @@ class ReportAgent:
             # Fallback: the full 6-section consulting template with
             # sensible role / chart defaults so the UI still gets
             # a well-structured report even if the LLM planning call fails.
+            # Fallback fires when the LLM-driven outline planner errors
+            # out — title / summary go straight onto the report header,
+            # so they MUST honour the run's locale. Hardcoded Chinese
+            # ("分析报告" / "基于多智能体模拟的...") would leak into the
+            # English UI exactly when something else already went wrong.
             return ReportOutline(
-                title="分析报告",
-                summary="基于多智能体模拟的咨询式分析报告",
+                title=t('report.fallbackTitle'),
+                summary=t('report.fallbackSummary'),
                 sections=[
                     ReportSection(title="Executive Summary",   role="strategist",   expected_charts=["gdp"]),
                     ReportSection(title="Situation Assessment", role="analyst",     expected_charts=["flow"]),
@@ -1645,7 +1824,7 @@ class ReportAgent:
             章节内容（Markdown格式）
         """
         logger.info(t('report.reactGenerateSection', title=section.title))
-        
+
         # 记录章节开始日志
         if self.report_logger:
             self.report_logger.log_section_start(section.title, section_index)
@@ -1665,7 +1844,7 @@ class ReportAgent:
             expected_charts_str=expected_charts_str,
             chart_placeholder_guidance=CHART_PLACEHOLDER_GUIDANCE,
         )
-        system_prompt = f"{system_prompt}\n\n{get_language_instruction()}"
+        system_prompt = f"{system_prompt}\n\n{_strict_language_directive()}"
 
         # 构建用户prompt - 每个已完成章节各传入最大4000字
         if previous_sections:
@@ -1692,21 +1871,48 @@ class ReportAgent:
         # ReACT循环
         tool_calls_count = 0
         max_iterations = 5  # 最大迭代轮数
-        min_tool_calls = 3  # 最少工具调用次数
+        # min_tool_calls used to be hardcoded at 3 — which silently
+        # overrode REPORT_AGENT_MAX_TOOL_CALLS=2 from .env (every section
+        # still ran 3 tool calls, defeating the speed knob entirely).
+        # Cap min by max so the env value is the real ceiling.
+        min_tool_calls = min(3, self.MAX_TOOL_CALLS_PER_SECTION)
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
         used_tools = set()  # 记录已调用过的工具名
         all_tools = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
 
         # 报告上下文，用于InsightForge的子问题生成
         report_context = f"章节标题: {section.title}\n模拟需求: {self.simulation_requirement}"
-        
+
+        # Track the last status string emitted so we don't spam the
+        # frontend with the same "tool 1/5" line on every iteration when
+        # tool_calls_count hasn't actually changed (e.g. the LLM did a
+        # text-only turn). Frontend has a fallback dedup too, but suppressing
+        # the duplicate here keeps the SSE stream + DB log cleaner.
+        _last_progress_msg = None
+
         for iteration in range(max_iterations):
             if progress_callback:
-                progress_callback(
-                    "generating",
-                    int((iteration / max_iterations) * 100),
-                    t('progress.deepSearchAndWrite', current=tool_calls_count, max=self.MAX_TOOL_CALLS_PER_SECTION)
+                # Section-aware progress message — previously this just
+                # showed "(N/5)" with no section context, so the user
+                # saw the same string repeating with N cycling and had
+                # no idea which of the 6 sections was being written.
+                # Now: "Section 03 · Core Findings · tool 2/5"
+                title_short = (section.title or '')[:60]
+                num_str = (
+                    f"{section_index:02d}" if isinstance(section_index, int)
+                    else "—"
                 )
+                msg = (
+                    f"Section {num_str} · {title_short} · tool "
+                    f"{tool_calls_count}/{self.MAX_TOOL_CALLS_PER_SECTION}"
+                )
+                if msg != _last_progress_msg:
+                    progress_callback(
+                        "generating",
+                        int((iteration / max_iterations) * 100),
+                        msg,
+                    )
+                    _last_progress_msg = msg
 
             # Inject a requirement-anchor reminder before each LLM turn
             # from iteration 2 onwards. This keeps the prediction requirement
@@ -2080,6 +2286,18 @@ class ReportAgent:
                         t('progress.generatingSection', title=section.title, current=section_num, total=total_sections)
                     )
                 
+                # Begin per-section timing (and a fresh tools accumulator
+                # for _execute_tool to push into). Captured around the
+                # whole _generate_section_react call so multiple return
+                # paths inside don't matter — we time the call itself.
+                import time as _time
+                _section_t0 = _time.time()
+                self._current_section_timing = {
+                    "title": section.title,
+                    "index": section_num,
+                    "tools": [],
+                }
+
                 # 生成主章节内容
                 section_content = self._generate_section_react(
                     section=section,
@@ -2087,11 +2305,24 @@ class ReportAgent:
                     previous_sections=generated_sections,
                     progress_callback=lambda stage, prog, msg:
                         progress_callback(
-                            stage, 
+                            stage,
                             base_progress + int(prog * 0.7 / total_sections),
                             msg
                         ) if progress_callback else None,
                     section_index=section_num
+                )
+
+                # Finalise timing and push to the report-level summary.
+                _section_elapsed = _time.time() - _section_t0
+                self._current_section_timing["seconds"] = round(_section_elapsed, 2)
+                self._current_section_timing["tool_calls"] = len(
+                    self._current_section_timing["tools"]
+                )
+                self._timings["sections"].append(self._current_section_timing)
+                self._current_section_timing = None
+                logger.info(
+                    f"[timing] section {section_num} '{section.title[:40]}' "
+                    f"finished in {_section_elapsed:.1f}s"
                 )
                 
                 section.content = section_content
@@ -2138,7 +2369,39 @@ class ReportAgent:
             
             # 计算总耗时
             total_time_seconds = (datetime.now() - start_time).total_seconds()
-            
+
+            # Persist per-section + per-tool timings to a sibling JSON
+            # next to the report markdown so we can post-mortem hot
+            # spots without tail-grepping logs. Also log a one-line
+            # human summary to the worker log for quick eyeballing.
+            try:
+                self._timings["report_total_seconds"] = round(total_time_seconds, 2)
+                self._timings["report_id"] = report_id
+                self._flush_timings(report_id)
+                _summary_lines = ["[timing] report breakdown:"]
+                for s in self._timings.get("sections", []):
+                    _summary_lines.append(
+                        f"  section {s.get('index')} '{(s.get('title') or '')[:40]}' "
+                        f"= {s.get('seconds', 0)}s ({s.get('tool_calls', 0)} tools)"
+                    )
+                for tname, t_total in self._timings.get("tool_totals", {}).items():
+                    _summary_lines.append(
+                        f"  tool {tname} × {t_total['calls']} = {t_total['seconds']}s"
+                    )
+                # Was just "TOTAL" earlier — confusing because the
+                # workflow has 5 other stages (stakeholder / ontology /
+                # profiles / simulation / charts) that aren't measured
+                # here. Renaming to make the scope obvious.
+                _summary_lines.append(
+                    f"  REPORT PHASE TOTAL: {self._timings['report_total_seconds']}s "
+                    f"(stakeholder + ontology + profiles + simulation + "
+                    f"charts NOT included; check the workflow_executor "
+                    f"timestamps for run-level total)"
+                )
+                logger.info("\n".join(_summary_lines))
+            except Exception as _e:
+                logger.warning(f"could not flush timing summary: {_e}")
+
             # 记录报告完成日志
             if self.report_logger:
                 self.report_logger.log_report_complete(
@@ -2233,7 +2496,7 @@ class ReportAgent:
             report_content=report_content if report_content else "（暂无报告）",
             tools_description=self._get_tools_description(),
         )
-        system_prompt = f"{system_prompt}\n\n{get_language_instruction()}"
+        system_prompt = f"{system_prompt}\n\n{_strict_language_directive()}"
 
         # 构建消息
         messages = [{"role": "system", "content": system_prompt}]

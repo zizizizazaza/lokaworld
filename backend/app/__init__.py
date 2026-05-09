@@ -16,10 +16,62 @@ from .config import Config
 from .utils.logger import setup_logger, get_logger
 
 
+def _install_access_log_filter() -> None:
+    """Filter noisy high-frequency polls out of gunicorn / werkzeug
+    access logs.
+
+    The frontend polls /api/workflow/run/<id>/status, /timeline, and
+    /api/report/generate/status every 2-3s during a run, plus
+    docker-compose's healthcheck hits /health every 10s. Each one
+    produces a 1-2KB access-log line. After 10 minutes that's a few
+    thousand lines drowning out the actually-useful logs.
+
+    We attach a logging.Filter to BOTH gunicorn's access logger and
+    werkzeug's (used in dev mode) that drops records whose request
+    line matches one of the noise patterns. Mutating logs (POST /run
+    /api/workflow/run/start) and one-shot fetches (/api/dashboard,
+    /api/project/<id>/data) still get logged.
+    """
+    import logging
+    import re
+
+    NOISE_PATTERNS = [
+        re.compile(r"GET /health "),
+        re.compile(r"GET /api/workflow/run/[^/]+/status "),
+        re.compile(r"GET /api/workflow/run/[^/]+/timeline"),
+        re.compile(r"POST /api/report/generate/status "),
+        re.compile(r"GET /api/simulation/prepare/status "),
+        re.compile(r"GET /api/graph/task/"),
+    ]
+
+    class _NoisyAccessFilter(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            try:
+                msg = record.getMessage()
+            except Exception:
+                return True
+            for pat in NOISE_PATTERNS:
+                if pat.search(msg):
+                    return False  # drop
+            return True
+
+    flt = _NoisyAccessFilter()
+    for name in ("gunicorn.access", "werkzeug"):
+        lg = logging.getLogger(name)
+        # Avoid stacking duplicate filters across reloads
+        if not any(isinstance(f, _NoisyAccessFilter) for f in lg.filters):
+            lg.addFilter(flt)
+
+
 def create_app(config_class=Config):
     """Flask应用工厂函数"""
     app = Flask(__name__)
     app.config.from_object(config_class)
+
+    # Quiet down the access log before anything starts handling requests
+    # — otherwise polling endpoints flood docker logs and you can't see
+    # the actually-interesting workflow / report chatter.
+    _install_access_log_filter()
     
     # 设置JSON编码：确保中文直接显示（而不是 \uXXXX 格式）
     # Flask >= 2.3 使用 app.json.ensure_ascii，旧版本使用 JSON_AS_ASCII 配置
@@ -62,14 +114,27 @@ def create_app(config_class=Config):
         logger.debug(f"响应: {response.status_code}")
         return response
     
+    # 初始化数据库（账户体系 + 项目归属表）
+    try:
+        from .db import init_db
+        init_db()
+    except Exception as e:
+        logger.error(f"DB init failed: {e}", exc_info=True)
+        # Continue startup so endpoints that don't need DB still work
+        # (e.g. /health) — auth-required endpoints will surface the
+        # error per-request.
+
     # 注册蓝图
-    from .api import graph_bp, simulation_bp, report_bp, chat_bp, project_bp, workflow_bp
+    from .api import (graph_bp, simulation_bp, report_bp, chat_bp,
+                       project_bp, workflow_bp, auth_bp, dashboard_bp)
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
     app.register_blueprint(chat_bp, url_prefix='/api/chat')
     app.register_blueprint(project_bp, url_prefix='/api/project')
     app.register_blueprint(workflow_bp, url_prefix='/api/workflow')
+    app.register_blueprint(auth_bp, url_prefix='/api/auth')
+    app.register_blueprint(dashboard_bp, url_prefix='/api/dashboard')
     
     # 健康检查
     @app.route('/health')

@@ -11,11 +11,13 @@
 //     screen with the static mock content.
 
 import {
-  planWorkflow, runWorkflow, replanAndRun, pollRun,
+  planWorkflow, runWorkflow, replanAndRun, pollRun, fetchRunTimeline,
 } from '../lib/workflow_client.js';
 import { paceEvent, flushEvents } from '../lib/event_pacer.js';
 import {
   setCurrentDag, getCurrentDag, clearCurrentDag,
+  getCurrentScenario,
+  setActiveRun, clearActiveRun,
 } from '../lib/participation_state.js';
 
 const PLAN_STEPS = [
@@ -100,7 +102,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
       <div class="plan-grid">
         <div>
           <div class="plan-list-head">
-            <div class="plan-list-head__title">Plan · 8 stages</div>
+            <div class="plan-list-head__title" id="plan-stages-title">Plan · planning…</div>
           </div>
           <ol class="plan-steps" id="plan-steps">${skeletonHtml}</ol>
         </div>
@@ -165,8 +167,41 @@ export function createPlan({ onSubmit, onBack } = {}) {
   // waiting we show a few real-status trace lines paced manually so
   // the user sees something is happening.
   async function runRealPlanning() {
+    console.log('[plan] runRealPlanning called. scenarioText:',
+      scenarioText ? `"${scenarioText.slice(0, 50)}..."` : '(empty)',
+      '| started:', started);
     if (started) return;
     started = true;
+
+    // If we have no scenario in this closure (user navigated to Plan
+    // directly via nav, e.g. coming back from Report), recover from
+    // localStorage. If localStorage is also empty, bail with a helpful
+    // message instead of firing planWorkflow with empty question and
+    // hanging in "0% Analysing scenario" forever.
+    if (!scenarioText) {
+      const cached = getCurrentScenario();
+      console.log('[plan] no scenarioText in closure. localStorage cache:',
+        cached ? `"${cached.text.slice(0, 50)}..."` : '(none)');
+      if (cached) {
+        scenarioText = cached.text;
+        currentAgentCount = cached.agentCount;
+        currentMaxRounds = cached.maxRounds;
+        currentTimeHorizon = cached.timeHorizon;
+        currentConfidenceLevel = cached.confidenceLevel;
+      }
+    }
+    if (!scenarioText) {
+      console.warn('[plan] no scenario available — showing error state');
+      setProgress(100, 'No scenario');
+      labelEl.style.color = '#dc2626';
+      appendTrace('✗ No scenario loaded. Go back to Scenario screen and click "Generate plan".');
+      thinking.classList.add('is-done');
+      planKick.textContent = 'No scenario';
+      planTitle.innerHTML = 'Plan <em>not started.</em>';
+      _disablePlanInteractions(el);
+      return;
+    }
+
     setProgress(5, 'Connecting to Manager Agent…');
     appendTrace(`Reading scenario: "${scenarioText.slice(0, 80)}${scenarioText.length > 80 ? '…' : ''}"`);
     await new Promise(r => setTimeout(r, 220));
@@ -181,7 +216,9 @@ export function createPlan({ onSubmit, onBack } = {}) {
       const cacheValid = dag
         && dag.question === scenarioText
         && dag.agent_count === currentAgentCount
-        && dag.max_rounds === currentMaxRounds;
+        && dag.max_rounds === currentMaxRounds
+        && dag.time_horizon === currentTimeHorizon
+        && dag.confidence_level === currentConfidenceLevel;
       if (!cacheValid) {
         setProgress(40, 'Calling /api/workflow/plan…');
         dag = await planWorkflow({
@@ -189,6 +226,8 @@ export function createPlan({ onSubmit, onBack } = {}) {
           mode: 'sandbox',
           agentCount: currentAgentCount,
           maxRounds: currentMaxRounds,
+          timeHorizon: currentTimeHorizon,
+          confidenceLevel: currentConfidenceLevel,
         });
         setCurrentDag(dag);
       } else {
@@ -202,8 +241,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
       setProgress(100, 'Plan ready');
       thinking.classList.add('is-done');
       planKick.textContent = `Plan ready · ${dag.nodes.length} stages`;
+      const stagesTitle = el.querySelector('#plan-stages-title');
+      if (stagesTitle) stagesTitle.textContent = `Plan · ${dag.nodes.length} stages`;
       planTitle.innerHTML = 'Compose the <em>simulation.</em>';
       hydrateRealSteps(dag);
+      _enablePlanInteractions(el);
     } catch (err) {
       console.error('planWorkflow failed:', err);
       setProgress(100, 'Planning failed');
@@ -212,6 +254,62 @@ export function createPlan({ onSubmit, onBack } = {}) {
       thinking.classList.add('is-done');
       planKick.textContent = 'Plan failed — check backend';
       planTitle.innerHTML = 'Plan <em>failed.</em>';
+      _disablePlanInteractions(el);
+    }
+  }
+
+  function _enablePlanInteractions(rootEl) {
+    const startBtn = rootEl.querySelector('#btn-start-run');
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.style.opacity = '';
+      startBtn.style.cursor = '';
+    }
+    rootEl.querySelectorAll('.mode-card').forEach(c => {
+      c.style.opacity = '';
+      c.style.pointerEvents = '';
+    });
+    const cta = rootEl.querySelector('#plan-recovery-cta');
+    if (cta) cta.remove();
+  }
+
+  // When Plan can't proceed (no scenario, plan call failed), disable mode
+  // selection + Start run button and surface a "back to Scenario" CTA so
+  // the user has a clear next step. Without this the user sees red text
+  // on the progress bar but the rest of the page looks usable, which is
+  // confusing.
+  function _disablePlanInteractions(rootEl) {
+    const startBtn = rootEl.querySelector('#btn-start-run');
+    if (startBtn) {
+      startBtn.disabled = true;
+      startBtn.style.opacity = '0.4';
+      startBtn.style.cursor = 'not-allowed';
+      startBtn.innerHTML = 'Cannot start →';
+    }
+    rootEl.querySelectorAll('.mode-card').forEach(c => {
+      c.style.opacity = '0.4';
+      c.style.pointerEvents = 'none';
+    });
+    // Inject a one-time "Go back to Scenario" CTA below the progress bar
+    // if not already present. Easier than restructuring the layout.
+    let cta = rootEl.querySelector('#plan-recovery-cta');
+    if (!cta) {
+      cta = document.createElement('button');
+      cta.id = 'plan-recovery-cta';
+      cta.type = 'button';
+      cta.className = 'flow-btn flow-btn--ghost';
+      cta.style.cssText = 'margin-top:12px;display:inline-flex;align-items:center;gap:6px;';
+      cta.innerHTML = '← Back to Scenario';
+      cta.addEventListener('click', () => {
+        // Easiest: dispatch a synthetic event main.js can pick up. Failing
+        // that, change the URL hash and let main.js's hash router catch it.
+        window.dispatchEvent(new CustomEvent('loka:goto-scenario'));
+        try { window.location.hash = '#scenario'; } catch {}
+      });
+      const thinkingHost = rootEl.querySelector('#thinking');
+      if (thinkingHost && thinkingHost.parentNode) {
+        thinkingHost.parentNode.insertBefore(cta, thinkingHost.nextSibling);
+      }
     }
   }
 
@@ -312,14 +410,25 @@ export function createPlan({ onSubmit, onBack } = {}) {
   // Stash scenario + tunables (passed from input screen)
   let currentAgentCount = 200;
   let currentMaxRounds  = 10;
+  let currentTimeHorizon     = '4w';
+  let currentConfidenceLevel = 80;
   let currentDag = null;
   let currentRunId = null;
 
-  // hand-off from main.js — sets the scenario + tunables
+  // hand-off from main.js — sets the scenario + tunables. Also resets
+  // the run-once gates so _runAnimation fires again on the next
+  // navigation. Without this, hitting "Generate plan" a second time
+  // (after any prior plan visit, e.g. a stale "No scenario" error
+  // state from going straight to /#plan via URL) showed the previous
+  // render and never re-ran planWorkflow with the new input.
   el._setScenario = (text, params = {}) => {
     scenarioText = text;
     if (typeof params.agentCount === 'number') currentAgentCount = params.agentCount;
     if (typeof params.maxRounds  === 'number') currentMaxRounds  = params.maxRounds;
+    if (typeof params.timeHorizon === 'string')     currentTimeHorizon = params.timeHorizon;
+    if (typeof params.confidenceLevel === 'number') currentConfidenceLevel = params.confidenceLevel;
+    started = false;          // gate inside runRealPlanning
+    el._animated = false;     // gate inside main.js's goToScreen
   };
   // main.js calls _runAnimation after navigating in. Triggers a real
   // planWorkflow call (replacing the static TRACE_LINES + PLAN_STEPS
@@ -347,7 +456,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
         <div class="flow-skeleton" style="width:36px;height:10px;"></div>
       </li>
     `).join('');
-    if (scenarioText) runRealPlanning();
+    // Always call runRealPlanning — it now has its own scenarioText
+    // recovery (localStorage fallback) and empty-scenario error path,
+    // so gating here would prevent both from firing and leave the user
+    // stuck at 0% "Analysing scenario" forever.
+    runRealPlanning();
   };
 
   // ── participation mode ──
@@ -391,6 +504,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
       }
       currentRunId = runStartData.run_id;
 
+      // Persist runId so a page refresh during the run can re-attach
+      // instead of falling into the 1000-node Taylor mock animation.
+      // Cleared in the .then / .catch below when the run terminates.
+      setActiveRun(currentRunId, currentDag);
+
       // 3) Hop to agents screen so user sees progress while we poll
       window.dispatchEvent(new CustomEvent('loka:run-started', {
         detail: { runId: currentRunId, dag: currentDag },
@@ -402,8 +520,18 @@ export function createPlan({ onSubmit, onBack } = {}) {
       // Also start a parallel timeline poll so streaming events flow to
       // any consumer that's listening (e.g., DirectorPanel later).
       _startTimelinePoll(currentRunId);
-      pollRun(currentRunId, () => { /* status broadcasted by other listeners */ }, { intervalMs: 2500 })
+      // Broadcast every status tick as a `loka:run-status` event so the
+      // Simulation screen can keep its progress bar moving and stream
+      // the current backend message into kg-log even between explicit
+      // timeline events. Without this the progress bar just sits there
+      // for minutes during long LLM-bound steps.
+      pollRun(currentRunId, (status) => {
+        window.dispatchEvent(new CustomEvent('loka:run-status', {
+          detail: { runId: currentRunId, status },
+        }));
+      }, { intervalMs: 2500 })
         .then((final) => {
+          clearActiveRun();
           window.dispatchEvent(new CustomEvent('loka:run-completed', {
             detail: { runId: currentRunId, status: final },
           }));
@@ -416,6 +544,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
           startBtn.innerHTML = 'Start run →';
         })
         .catch((err) => {
+          clearActiveRun();
           console.warn('pollRun failed:', err);
           window.dispatchEvent(new CustomEvent('loka:run-failed', {
             detail: { runId: currentRunId, error: err.message, nodeId: err.nodeId },
@@ -450,14 +579,15 @@ export function createPlan({ onSubmit, onBack } = {}) {
     const tick = async () => {
       if (_timelineAbort) return;
       try {
-        const r = await fetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
-        if (r.ok) {
-          const body = await r.json();
-          if (body.success && body.data && Array.isArray(body.data.events)) {
-            for (const evt of body.data.events) paceEvent(evt);
-            cursor = Math.max(cursor, body.data.cursor || cursor);
-            backoff = body.data.events.length > 0 ? 1200 : 2200;
-          }
+        // Must use authFetch (via fetchRunTimeline). Raw fetch() omits
+        // Bearer token → 401 on login-gated /timeline → zero loka:run-event.
+        const data = await fetchRunTimeline(runId, cursor);
+        if (data && Array.isArray(data.events)) {
+          for (const evt of data.events) paceEvent(evt);
+          cursor = Math.max(cursor, data.cursor || cursor);
+          backoff = data.events.length > 0 ? 1200 : 2200;
+        } else {
+          backoff = 2200;
         }
       } catch (e) { backoff = 4000; }
       if (!_timelineAbort) setTimeout(tick, backoff);

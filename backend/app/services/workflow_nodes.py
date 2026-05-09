@@ -66,6 +66,13 @@ class NodeContext:
     doc_path: Optional[Path] = None  # expanded stakeholder md, if available
     progress: Optional[NodeProgress] = None
     poll_interval: float = 3.0
+    # i18n locale to attach to internal HTTP calls (Accept-Language).
+    # Each /api/* endpoint we call here spawns its OWN background thread
+    # whose locale comes from this header — without it, those threads
+    # default to 'zh' and emit Chinese status messages back to us even
+    # when the originating run was English. Populated by the executor
+    # from the request that started the run.
+    locale: Optional[str] = None
     # M3: callback the executor provides so the multi-agent handler can
     # pause the run and wait for a user decision. If None (e.g. the
     # handler is invoked outside the executor), handlers fall back to
@@ -126,13 +133,24 @@ class NodeContext:
         else:
             p.write_text(str(content), encoding="utf-8")
 
+    def _i18n_headers(self) -> Dict[str, str]:
+        """Forward the run's locale on every internal call so downstream
+        endpoints' background threads emit messages in the same language
+        the user sees."""
+        return {'Accept-Language': self.locale or 'zh'}
+
     def get(self, route: str, **kwargs) -> Dict:
-        r = requests.get(f"{self.backend_url}{route}", timeout=120, **kwargs)
+        merged_headers = self._i18n_headers()
+        if 'headers' in kwargs and isinstance(kwargs['headers'], dict):
+            merged_headers.update(kwargs.pop('headers'))
+        r = requests.get(f"{self.backend_url}{route}", timeout=120,
+                         headers=merged_headers, **kwargs)
         r.raise_for_status()
         return r.json()
 
     def post_json(self, route: str, body: Dict) -> Dict:
-        r = requests.post(f"{self.backend_url}{route}", json=body, timeout=600)
+        r = requests.post(f"{self.backend_url}{route}", json=body, timeout=600,
+                          headers=self._i18n_headers())
         r.raise_for_status()
         return r.json()
 
@@ -146,9 +164,35 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     Mirrors pipeline_runner's Stage 0. If expansion fails, we fall back
     to synthesizing a minimal input doc so downstream nodes still have
     something to consume.
+
+    Both smoke-test and production runs go through this same path —
+    the earlier smoke-test branch (4 axes / shorter max_tokens / skipped
+    keyword extractor) was removed for behaviour parity.
     """
     ctx.emit(node.id, 0, "Expanding stakeholder map...")
     from . import stakeholder_expander  # local import: heavy deps
+
+    # Run the keyword extractor in PARALLEL with the stakeholder axes.
+    # Sequentially these were ~60s + ~20s = ~80s; in parallel the
+    # keyword call (~20s) finishes inside the axes' wait window so we
+    # only pay the axes' time. The keyword extractor accepts an
+    # optional stakeholder context but works fine without it (slightly
+    # less scenario-specific keywords; chart_aggregator falls back
+    # gracefully). Trading a small keyword-quality dip for ~20s
+    # end-to-end is the right call.
+    import concurrent.futures as _cf
+    _kw_future = None
+    _kw_executor = None
+    try:
+        from . import keyword_extractor
+        _kw_executor = _cf.ThreadPoolExecutor(max_workers=1)
+        _kw_future = _kw_executor.submit(
+            keyword_extractor.extract_keywords,
+            ctx.requirement,
+            "",  # no stakeholder context — see comment above
+        )
+    except Exception as e:
+        logger.warning(f"{node.id} keyword extractor schedule failed: {e}")
 
     try:
         expanded_md = stakeholder_expander.expand_parallel(
@@ -176,25 +220,30 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     # Emit stakeholder events for the simulation page's L1 layer.
     # Parse the markdown for `## <Role>` headers (the expander emits one
     # section per stakeholder group). Cap at 12 to avoid swamping the UI.
-    # Light pacing (~0.35s between each) so the frontend's progressive
-    # render feels like 'live generation' instead of a bulk dump — the
-    # event pacer there will further smooth this to ~150ms per item.
+    # 0.35s pacing gives a typewriter-like feel; the frontend's
+    # event_pacer further throttles to ~150ms/item.
     for sh in _parse_stakeholders_from_md(expanded_md, max_count=12):
         ctx.emit_event("stakeholder_added", sh)
         time.sleep(0.35)
 
-    # Also extract chart keywords so charts aren't stuck on Taylor defaults
-    try:
-        from . import keyword_extractor
-        raw_kw = keyword_extractor.extract_keywords(
-            requirement=ctx.requirement,
-            extra_context=expanded_md[:4000],
-        )
-        kw = keyword_extractor.normalize_keywords(raw_kw)
-        if kw:
-            ctx.save("_keywords.json", kw)
-    except Exception as e:
-        logger.warning(f"{node.id} keyword extraction skipped: {e}")
+    # Collect the keyword extractor's result. By the time we reach here
+    # the axes have already completed (typically 60s+) so the keyword
+    # extractor (~20s) will almost always be done — we just block to
+    # collect, no extra wait time in the common case.
+    if _kw_future is not None:
+        try:
+            raw_kw = _kw_future.result(timeout=30)
+            kw = keyword_extractor.normalize_keywords(raw_kw)
+            if kw:
+                ctx.save("_keywords.json", kw)
+        except Exception as e:
+            logger.warning(f"{node.id} keyword extraction skipped: {e}")
+        finally:
+            try:
+                if _kw_executor is not None:
+                    _kw_executor.shutdown(wait=False)
+            except Exception:
+                pass
 
     ctx.emit(node.id, 100, "Stakeholder map ready")
 
@@ -348,7 +397,7 @@ def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
         status = td.get("status")
         pct = td.get("progress", 0)
         msg = td.get("message", "")
-        ctx.emit(node.id, pct, f"Graph: {msg}" if msg else "Building...")
+        ctx.emit(node.id, pct, msg if msg else "Building knowledge graph...")
         if status == "completed":
             ctx.save("01_graph_build_task.json", td)
             break
@@ -402,10 +451,19 @@ def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
             chunk = entity_list[i:i + chunk_size]
             for e in chunk:
                 node_id = e.get("uuid") or e.get("name") or f"e_{i}"
+                # Prefer the entity's specific labels (from ontology /
+                # entity_extraction). Frontend's color picker reads
+                # labels[0] — we want a specific type there, not the
+                # generic "Entity" tag.
+                ent_labels = e.get("labels") or []
+                # Drop the generic "Entity" tag if a specific type is also
+                # present (it's a Zep-side suffix, not the type).
+                specific = [lbl for lbl in ent_labels if lbl != "Entity"]
+                final_labels = specific or ent_labels or ["Entity"]
                 cumulative_nodes.append({
                     "id": node_id,
                     "name": e.get("name") or node_id,
-                    "labels": e.get("labels") or ["Entity"],
+                    "labels": final_labels,
                     "summary": (e.get("summary") or "")[:200],
                 })
             ctx.save("02b_graph_data.json", {
@@ -490,6 +548,8 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         or prep["data"].get("status") == "ready"
     )
     if not already:
+        last_emitted_msg = ""
+        last_emit_t = time.time()
         while True:
             status_body = {"simulation_id": sim_id}
             if prep_task_id:
@@ -499,8 +559,32 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             sd = status["data"]
             pct = sd.get("progress", 0)
             msg = sd.get("message", "")
+            # Send the raw msg (no "Profiles:" prefix) to ctx.emit so
+            # both this status path AND the emit_event log path below use
+            # the SAME string. The frontend's appendNarrative dedup folds
+            # consecutive identical text into a "× N" badge — but only if
+            # the text matches byte-for-byte. With a prefix on one path
+            # and no prefix on the other, dedup missed and the user saw
+            # "Profiles: 开始准备..." stacked next to "开始准备...".
             ctx.emit(node.id, 10 + int(pct * 0.85),
-                     f"Profiles: {msg}" if msg else "Generating...")
+                     msg if msg else "Generating profiles...")
+
+            # Emit a timeline event when the message changes (e.g.
+            # "Generating profiles" → "[1/7] 生成时间配置" → "[3/7]
+            # 生成Agent配置 (1-15/50)") so the right panel shows life
+            # during the long prepare phase. Without this the panel
+            # goes silent for 1-2 minutes — feels like the run hung.
+            # Also force-emit every 15s as a heartbeat in case the
+            # message stays stable for too long.
+            now = time.time()
+            if msg and (msg != last_emitted_msg or now - last_emit_t > 15):
+                ctx.emit_event("log", {
+                    "message": msg,
+                    "level": "info",
+                }, node_id=node.id)
+                last_emitted_msg = msg
+                last_emit_t = now
+
             if sd.get("status") in ("ready", "completed"):
                 ctx.save("03c_prepare_final.json", sd)
                 break
@@ -540,13 +624,30 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 if not isinstance(p, dict):
                     continue
                 pid = str(p.get("id") or p.get("uuid") or f"agent_{i}")
+                # Enriched payload — earlier this was just id/name/type/
+                # summary so the right-panel card couldn't show what
+                # actually got generated. Now we ship the structured
+                # attributes (age / mbti / country / profession /
+                # interests) plus a longer bio so the frontend can
+                # render a readable persona card instead of a one-liner.
+                interests = p.get("interested_topics") or p.get("interests") or []
+                if not isinstance(interests, list):
+                    interests = []
                 ctx.emit_event("agent_spawned", {
                     "id": pid,
                     "name": (p.get("name") or p.get("display_name")
                              or p.get("agent_name") or pid),
                     "type": (p.get("type") or p.get("agent_type")
-                             or p.get("category") or "Agent"),
-                    "summary": (p.get("summary") or p.get("bio") or "")[:120],
+                             or p.get("category")
+                             or p.get("source_entity_type") or "Agent"),
+                    "summary": (p.get("bio") or p.get("summary") or "")[:240],
+                    "persona": (p.get("persona") or "")[:600],
+                    "age": p.get("age"),
+                    "gender": p.get("gender"),
+                    "mbti": p.get("mbti"),
+                    "country": p.get("country"),
+                    "profession": p.get("profession"),
+                    "interests": [str(t)[:30] for t in interests[:5]],
                     "batch": i // 8,
                     "index": i,
                     "of_total": actual_total,
@@ -563,15 +664,77 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # Skip if entity_extraction already wrote a real one (full path).
     if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
+        # Pass the ontology types so synthesis can label each profile with
+        # its source entity type (e.g. "MediaOutlet") instead of falling to
+        # a generic "Agent" / "Entity" — those collapse all colors to green
+        # in the frontend KG renderer.
+        ontology_types = _read_ontology_entity_types(ctx)
         synth = _synthesize_graph_from_profiles(profiles_data,
-                                                 max_nodes=120)
+                                                 max_nodes=120,
+                                                 ontology_types=ontology_types)
         if synth and synth.get("nodes"):
             ctx.save("02b_graph_data.json", synth)
 
     ctx.emit(node.id, 100, "Profiles ready")
 
 
-def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60) -> dict:
+def _read_ontology_entity_types(ctx) -> list:
+    """Return the list of entity_type names emitted by ontology_generation.
+
+    Falls back to [] if the ontology file isn't present yet (which would be
+    unusual since profile_generation runs after ontology_generation).
+    """
+    try:
+        path = ctx.run_dir / "00_ontology.json"
+        if not path.exists():
+            return []
+        import json
+        onto = json.loads(path.read_text(encoding="utf-8"))
+        root = onto.get("ontology") if isinstance(onto.get("ontology"), dict) else onto
+        ents = root.get("entity_types") or root.get("entities") or []
+        names = []
+        for e in ents:
+            if isinstance(e, dict):
+                n = e.get("name") or e.get("type")
+                if n:
+                    names.append(n)
+        return names
+    except Exception as e:
+        logger.warning(f"_read_ontology_entity_types failed: {e}")
+        return []
+
+
+def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
+    """Best-effort map a profile's name back to its source entity type.
+
+    Stub-path profiles are named like 'MediaOutlet #1' — the prefix before
+    the ' #' suffix is the entity type. Otherwise we substring-match against
+    the ontology's entity_types list (case-insensitive). Returns '' if no
+    match found, so the caller can decide a fallback.
+    """
+    if not profile_name:
+        return ''
+    name = str(profile_name).strip()
+    # Exact "Type #N" pattern
+    if ' #' in name:
+        head = name.split(' #', 1)[0].strip()
+        if head:
+            for t in ontology_types:
+                if t.lower() == head.lower():
+                    return t
+            # Even if the head doesn't match the ontology list verbatim,
+            # the head IS the type the stub generator used — trust it.
+            return head
+    # Substring fallback for non-stub names
+    lname = name.lower()
+    for t in ontology_types:
+        if t and t.lower() in lname:
+            return t
+    return ''
+
+
+def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60,
+                                     ontology_types: list = None) -> dict:
     """Build a {nodes, edges} graph_data from a profiles JSON payload.
 
     Used by the lite path when entity_extraction is skipped — the
@@ -579,9 +742,9 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60) -> dict:
     the user expects to see SOMETHING relevant to their scenario, not
     the Taylor mock.
 
-    Strategy: each profile becomes a node labeled by its agent type;
-    edges connect agents within the same group (limited to keep the
-    canvas clean).
+    Strategy: each profile becomes a node labeled by its source entity
+    type (recovered from the ontology + name pattern); edges connect
+    nodes within the same type group (limited to keep the canvas clean).
     """
     if not isinstance(profiles_data, dict):
         return {"nodes": [], "edges": []}
@@ -593,6 +756,8 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60) -> dict:
     if not isinstance(raw_profiles, list) or not raw_profiles:
         return {"nodes": [], "edges": []}
 
+    ontology_types = ontology_types or []
+
     # Cap nodes for canvas readability
     profiles = raw_profiles[:max_nodes]
     nodes = []
@@ -602,24 +767,49 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60) -> dict:
             continue
         name = (p.get("name") or p.get("display_name")
                 or p.get("agent_name") or f"agent_{i}")
+        # Try in this order: explicit type field on the profile (rare), then
+        # derive from name via ontology, then the legacy fallbacks.
         agent_type = (p.get("type") or p.get("agent_type")
-                      or p.get("category") or "Agent")
+                      or p.get("entity_type") or p.get("category") or '')
+        if not agent_type:
+            agent_type = _derive_entity_type(name, ontology_types)
+        if not agent_type:
+            agent_type = "Entity"  # last-resort fallback
         nid = str(p.get("id") or p.get("uuid") or f"p{i}")
         nodes.append({
             "id": nid,
+            # Frontend's kg-3d.js / agents.js read labels[0] as the type
+            # for color mapping — keep the specific type FIRST so each
+            # group gets its own hue instead of all-green.
             "name": name,
-            "labels": [agent_type, "Entity"],
+            "labels": [agent_type],
             "summary": (p.get("summary") or p.get("bio") or "")[:200],
         })
         by_type.setdefault(agent_type, []).append(nid)
 
-    # Light edges: chain agents within same type (avoid quadratic blowup)
+    # Topology: hub-and-spoke per type (one node = hub, others connect to
+    # it) instead of a long chain. The previous chain layout produced
+    # awkward straight lines once the force simulation settled. With the
+    # hub pattern, each type forms a small cluster, and we add a few
+    # cross-type edges so the whole graph stays visually connected.
     edges = []
+    type_hubs = {}  # type_name → hub node id
     for type_name, ids in by_type.items():
-        for i in range(len(ids) - 1):
+        if not ids:
+            continue
+        hub = ids[0]
+        type_hubs[type_name] = hub
+        for nid in ids[1:]:
+            edges.append({"from": hub, "to": nid, "label": "same_group"})
+
+    # Cross-type connections: link hubs in a ring so the layout feels
+    # cohesive instead of N disjoint clusters floating in space.
+    hub_list = list(type_hubs.values())
+    for i in range(len(hub_list)):
+        nxt = hub_list[(i + 1) % len(hub_list)]
+        if hub_list[i] != nxt:
             edges.append({
-                "from": ids[i], "to": ids[i + 1],
-                "label": "same_group",
+                "from": hub_list[i], "to": nxt, "label": "related_type",
             })
 
     return {"nodes": nodes, "edges": edges, "_synthesized": True}
@@ -741,8 +931,14 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError("report_generation requires simulation_id")
     ctx.emit(node.id, 0, "Starting report agent...")
 
+    # Pass run config (agent_count + max_rounds) so ReportAgent can flip
+    # to a "smoke test" path for tiny configs — fewer interview agents,
+    # single platform — that drops report time from ~5min to ~1.5min
+    # without affecting production-scale runs.
     rep = ctx.post_json("/api/report/generate",
-                        {"simulation_id": ctx.simulation_id})
+                        {"simulation_id": ctx.simulation_id,
+                         "agent_count": ctx.agent_count,
+                         "max_rounds": ctx.max_rounds})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]
@@ -755,13 +951,79 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         if not task_id:
             raise RuntimeError("report kickoff missing task_id")
         report_id = bd.get("report_id")
+        last_emitted_msg = ""
+        last_emit_t = time.time()
+        # Stream completed report sections to the timeline as they're
+        # written so the user sees real content scrolling by (Kimi-style)
+        # instead of just status pings. Track which section files we've
+        # already emitted so we don't repeat them every poll.
+        emitted_sections: set = set()
+        from pathlib import Path as _Path
+        from .report_agent import ReportManager as _RM
         while True:
             ts = ctx.post_json("/api/report/generate/status",
                                {"task_id": task_id})
             td = ts["data"]
             pct = td.get("progress", 0)
             msg = td.get("message", "")
-            ctx.emit(node.id, pct, f"Report: {msg}" if msg else "Generating...")
+            # Same prefix-stripping fix as the profiles loop — keep this
+            # status string identical to the emit_event log below so the
+            # frontend dedup catches duplicates instead of stacking
+            # "Report: X" next to "X" in the right panel.
+            ctx.emit(node.id, pct, msg if msg else "Generating report...")
+
+            # Emit timeline log events as the message changes (one per
+            # section being written) so the right panel reflects progress
+            # instead of going silent for 5+ minutes.
+            now = time.time()
+            if msg and (msg != last_emitted_msg or now - last_emit_t > 20):
+                ctx.emit_event("log", {
+                    "message": msg,
+                    "level": "info",
+                }, node_id=node.id)
+                last_emitted_msg = msg
+                last_emit_t = now
+
+            # Scan for newly-written section markdown files. ReportAgent
+            # saves each section as `section_NN.md` into the report's
+            # folder once it finishes writing it. We chunk the content
+            # into ~400-char fragments and emit each as a `report_chunk`
+            # timeline event so the frontend can render them as a
+            # streaming preview.
+            try:
+                folder = _RM._get_report_folder(report_id) if report_id else None
+                if folder:
+                    p = _Path(folder)
+                    if p.exists():
+                        for sec_file in sorted(p.glob("section_*.md")):
+                            if sec_file.name in emitted_sections:
+                                continue
+                            content = sec_file.read_text(encoding="utf-8").strip()
+                            if not content:
+                                continue
+                            emitted_sections.add(sec_file.name)
+                            # Section header event (announces the new
+                            # section before its body chunks arrive).
+                            first_line = content.split("\n", 1)[0].lstrip("# ").strip()[:120]
+                            ctx.emit_event("report_section_start", {
+                                "section_file": sec_file.name,
+                                "title": first_line or sec_file.name,
+                            }, node_id=node.id)
+                            # Chunk the body so the pacer can drip-feed
+                            # it instead of dumping a 2KB wall of text.
+                            CHUNK = 320
+                            body = content[len(first_line):].lstrip("\n")
+                            for i in range(0, len(body), CHUNK):
+                                ctx.emit_event("report_chunk", {
+                                    "section_file": sec_file.name,
+                                    "text": body[i:i + CHUNK],
+                                }, node_id=node.id)
+                            ctx.emit_event("report_section_end", {
+                                "section_file": sec_file.name,
+                            }, node_id=node.id)
+            except Exception as e:
+                logger.warning(f"section streaming skipped: {e}")
+
             st = td.get("status")
             if st == "completed":
                 report_id = (

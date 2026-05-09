@@ -146,14 +146,15 @@ class SimulationManager:
         self,
         state: 'SimulationState',
         defined_entity_types: Optional[List[str]] = None,
+        target_agent_count: Optional[int] = None,
     ) -> 'FilteredEntities':
         """Lite-path fallback: build a stub FilteredEntities from the
         project's ontology (00_ontology.json) so the LLM-only profile
         generator has seed entity types to expand from. No Zep call.
 
-        We synthesize 1-3 EntityNode per type so the downstream
-        target_agent_count expansion (in oasis_profile_generator) has
-        something to start with.
+        Stub count scales with `target_agent_count` so a user request
+        for 5 agents doesn't get inflated to 50 (= 5 stubs × 10 types).
+        Distribution: at least 1 stub per type, then fill up to target.
         """
         from .zep_entity_reader import EntityNode, FilteredEntities
         from pathlib import Path
@@ -190,6 +191,9 @@ class SimulationManager:
                              else onto)
                 onto_entities = (onto_root.get("entity_types")
                                  or onto_root.get("entities") or [])
+                # First pass: collect type names. Cap at 10 so we don't
+                # blow up on overly chatty LLM ontologies.
+                ordered_types = []
                 for ent in onto_entities[:10]:
                     if not isinstance(ent, dict):
                         continue
@@ -197,9 +201,30 @@ class SimulationManager:
                     if not type_name:
                         continue
                     types_seen.add(type_name)
-                    # 5 seed instances per type so amplification has
-                    # more variety to work with (0.5 → 5 → up to 2000)
-                    for k in range(5):
+                    ordered_types.append(type_name)
+
+                # Distribute stubs: each type gets at least 1, remainder
+                # spread round-robin until we hit target_agent_count.
+                # Cap at 5 per type to preserve diversity (matches old
+                # behavior when target is unset or large).
+                num_types = len(ordered_types) or 1
+                if target_agent_count and target_agent_count > 0:
+                    target = max(num_types, int(target_agent_count))
+                    base = max(1, target // num_types)
+                    remainder = max(0, target - base * num_types)
+                else:
+                    base = 5
+                    remainder = 0
+
+                base = min(base, 5)  # diversity cap
+                per_type_count = [base] * num_types
+                # Spread the remainder across the first few types.
+                for i in range(min(remainder, num_types)):
+                    if per_type_count[i] < 5:
+                        per_type_count[i] += 1
+
+                for i, type_name in enumerate(ordered_types):
+                    for k in range(per_type_count[i]):
                         seed_specs.append((
                             f"{type_name} #{k + 1}",
                             type_name,
@@ -391,16 +416,18 @@ class SimulationManager:
                         f"({zep_err}); falling back to lite-path stub entities"
                     )
                     filtered = self._stub_entities_from_ontology(
-                        state, defined_entity_types
+                        state, defined_entity_types,
+                        target_agent_count=target_agent_count,
                     )
             else:
                 logger.info(
                     f"prepare_simulation: graph_id empty for sim "
                     f"{simulation_id}; using lite-path stub entities "
-                    f"from ontology"
+                    f"from ontology (target_agent_count={target_agent_count})"
                 )
                 filtered = self._stub_entities_from_ontology(
-                    state, defined_entity_types
+                    state, defined_entity_types,
+                    target_agent_count=target_agent_count,
                 )
 
             state.entities_count = filtered.filtered_count

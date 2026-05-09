@@ -182,6 +182,17 @@ export function renderSentimentChart(canvas, data) {
     drawEmpty(canvas, 'No sentiment data');
     return;
   }
+  // Two or fewer data points → flat line that looks broken. Tell the
+  // user the simulation didn't run long enough or keyword matching
+  // produced too few hits, instead of pretending the result is real.
+  if (timeline.length < 3) {
+    drawEmpty(
+      canvas,
+      `Insufficient simulation data — only ${timeline.length} round(s) had detectable sentiment. ` +
+      'Increase simulation rounds or use richer agent dialogue.'
+    );
+    return;
+  }
   const { ctx, w, h } = setupDpr(canvas);
   const pad = { top: 14, right: 16, bottom: 24, left: 36 };
   const cw = w - pad.left - pad.right;

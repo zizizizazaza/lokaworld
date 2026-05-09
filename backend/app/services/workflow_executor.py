@@ -434,10 +434,80 @@ def _new_run_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _promote_project_row(run_id: str, project_id: str,
+                          status: str,
+                          finished_at: Optional[float] = None,
+                          error: Optional[str] = None) -> None:
+    """Update the placeholder Project row (id=`run_<run_id>`) created at
+    start_run time:
+      - rename id from `run_<run_id>` to the real `project_id`
+      - set status (completed / failed)
+      - set finished_at + error fields
+
+    SQL primary keys can't be updated in-place via ORM; we copy fields
+    to a new row with the new id, then delete the old. If no placeholder
+    row exists (e.g. anonymous flow with ALLOW_ANON before user_id was
+    set), we silently skip — there's nothing for the dashboard to track.
+    """
+    try:
+        from datetime import datetime
+        from ..db import session_scope
+        from ..models_db import Project
+    except Exception as e:
+        logger.warning(f"_promote_project_row: DB modules not available: {e}")
+        return
+
+    placeholder_id = f"run_{run_id}"
+    try:
+        with session_scope() as s:
+            placeholder = s.get(Project, placeholder_id)
+            if placeholder is None:
+                return  # no row to promote (dev/anon flow before fix)
+            owner = placeholder.owner_id
+            scenario = placeholder.scenario
+            title = placeholder.title
+            run_id_val = placeholder.run_id
+
+            # If id stayed the same (project_id == placeholder_id, e.g. a
+            # failed run that never minted a real project_id), just
+            # update in-place.
+            if project_id == placeholder_id:
+                placeholder.status = status
+                placeholder.error = error
+                if finished_at:
+                    # utcfromtimestamp (NOT fromtimestamp) so finished_at
+                    # uses the same UTC-naive convention as created_at
+                    # (which uses datetime.utcnow). Mixing local and UTC
+                    # made the dashboard show "8h ago" for runs that
+                    # finished seconds ago in UTC+8 timezones.
+                    placeholder.finished_at = datetime.utcfromtimestamp(finished_at)
+                return
+
+            # Otherwise: create new row, delete old. We commit between to
+            # avoid violating any unique-id constraint.
+            s.delete(placeholder)
+            s.flush()
+            new_row = Project(
+                id=project_id,
+                owner_id=owner,
+                scenario=scenario,
+                title=title,
+                status=status,
+                run_id=run_id_val,
+                error=error,
+                finished_at=datetime.utcfromtimestamp(finished_at) if finished_at else None,
+            )
+            s.add(new_row)
+    except Exception as e:
+        logger.warning(f"_promote_project_row failed for {run_id}: {e}")
+
+
 def start_run(dag: WorkflowDAG, *,
               decision_owner_overrides: Optional[Dict[str, bool]] = None,
               backend_url: Optional[str] = None,
-              poll_interval: float = 3.0) -> str:
+              poll_interval: float = 3.0,
+              owner_user_id: Optional[str] = None,
+              locale: Optional[str] = None) -> str:
     """Kick off a workflow run in a background daemon thread. Returns
     the run_id immediately; the caller polls /run/<id>/status.
 
@@ -449,6 +519,10 @@ def start_run(dag: WorkflowDAG, *,
     backend_url: handlers self-call this URL for /api/* endpoints.
     Defaults to http://127.0.0.1:$PORT (read from env at call time).
     On Render $PORT is 10000; locally 5001.
+
+    owner_user_id: Privy DID of the user who started the run. Used to
+    pre-create a Project row owned by them; the project_id from the
+    final bundle promotion will update that row.
     """
     if backend_url is None:
         backend_url = _self_url()
@@ -459,16 +533,44 @@ def start_run(dag: WorkflowDAG, *,
         status="queued",
         started_at=time.time(),
     )
+    state.owner_user_id = owner_user_id  # set on dataclass dynamically
     with _RUNS_LOCK:
         _RUNS[run_id] = state
 
     # Seed an immediate status file so polling sees something right away
     _write_status(state, total_nodes=len(dag.nodes))
 
+    # Pre-create a placeholder Project row so the dashboard can show
+    # "running" entries before the run finishes. The real project_id
+    # gets minted when the executor renames the temp dir; we update the
+    # row at that point. Using run_id as the temporary project id since
+    # they're 1:1 until promotion.
+    if owner_user_id:
+        try:
+            from ..db import session_scope
+            from ..models_db import Project
+            with session_scope() as s:
+                p = Project(
+                    id=f"run_{run_id}",  # placeholder id, will be renamed
+                    owner_id=owner_user_id,
+                    scenario=(dag.question or "")[:500],
+                    title=(dag.question or "")[:200],
+                    status="running",
+                    run_id=run_id,
+                )
+                s.add(p)
+        except Exception as e:
+            logger.warning(f"could not insert placeholder Project row: {e}")
+
+    # Capture the request-time locale so the background thread emits
+    # status messages (`t(...)`) in the SAME language the user sees in
+    # the UI. Without this every workflow ran with the default 'zh'
+    # locale, producing the Chinese strings ("[2/4] 生成Agent人设...")
+    # that bled into the English UI.
     thread = threading.Thread(
         target=_run_worker,
         args=(run_id, dag, backend_url, poll_interval,
-              decision_owner_overrides or {}),
+              decision_owner_overrides or {}, locale),
         daemon=True,
     )
     thread.start()
@@ -477,8 +579,20 @@ def start_run(dag: WorkflowDAG, *,
 
 def _run_worker(run_id: str, dag: WorkflowDAG,
                 backend_url: str, poll_interval: float,
-                decision_owner_overrides: Dict[str, bool]) -> None:
+                decision_owner_overrides: Dict[str, bool],
+                locale: Optional[str] = None) -> None:
     """Background thread body — actually executes the DAG."""
+    # Re-activate the request's locale on this thread so every t(...)
+    # call inside workflow_nodes / report_agent / zep_tools resolves to
+    # the user's chosen language. Threading.local from the request
+    # context doesn't propagate automatically.
+    if locale:
+        try:
+            from ..utils.locale import set_locale
+            set_locale(locale)
+        except Exception as e:
+            logger.warning(f"could not set locale for worker thread: {e}")
+
     with _RUNS_LOCK:
         state = _RUNS[run_id]
     total = len(dag.nodes)
@@ -497,6 +611,16 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     # so the existing /api/project/<id>/data endpoint can serve results.
     tmp_dir = _uploads_dir() / f"_run_{run_id}"
     tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    # Stash the full DAG (including time_horizon / confidence_level) so
+    # /api/project/<id>/data can recover those user-input values when
+    # re-rendering analytics for an old run.
+    try:
+        (tmp_dir / "01_workflow_dag.json").write_text(
+            dag.model_dump_json(indent=2), encoding="utf-8"
+        )
+    except Exception as e:
+        logger.warning(f"could not save workflow_dag.json: {e}")
 
     def on_progress(node_id: str, pct: int, msg: str) -> None:
         state.current_node_id = node_id
@@ -535,6 +659,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         request_decision=request_decision,
         resolve_community=resolve_community,
         emit_event_cb=emit_event_cb,
+        locale=locale,  # forwarded as Accept-Language on every /api/* call
     )
 
     # Apply per-node decision-owner overrides. We mutate the node specs
@@ -553,7 +678,14 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.status = "running"
     _write_status(state, total)
 
+    # Run-level timing ledger so the post-run summary covers ALL nodes
+    # (not just the report phase). Mirrors the per-section timing in
+    # ReportAgent. Stored on state for /run/<id>/status to surface later.
+    state.node_timings = []  # list of { node_id, name, seconds }
+    _run_t0 = time.time()
+
     for node in ordered:
+        _node_t0 = time.time()
         try:
             logger.info(f"run {run_id} -> node {node.id} ({node.name})")
             on_progress(node.id, 0, f"Starting {node.name}")
@@ -565,6 +697,16 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             dispatch_node(ctx, node)
             state.nodes_done.append(node.id)
             state.current_node_pct = 100
+            _node_elapsed = round(time.time() - _node_t0, 2)
+            state.node_timings.append({
+                "node_id": node.id,
+                "name": node.name,
+                "seconds": _node_elapsed,
+            })
+            logger.info(
+                f"[timing] run {run_id} node {node.id} "
+                f"({node.name}) finished in {_node_elapsed}s"
+            )
             emit_run_event(run_id, "node_completed", {
                 "name": node.name,
             }, node_id=node.id)
@@ -581,6 +723,10 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             _write_status(state, total)
             logger.error(f"run {run_id} node {node.id} failed: {e}",
                          exc_info=True)
+            # Mark the placeholder Project row as failed too
+            _promote_project_row(run_id, f"run_{run_id}", status="failed",
+                                 error=state.error,
+                                 finished_at=state.finished_at)
             return
 
     # Success: move tmp run dir to project_id home so /project/<id>/data works
@@ -614,6 +760,31 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.finished_at = time.time()
     _write_status(state, total)
     logger.info(f"run {run_id} completed -> project {project_id}")
+
+    # Run-level timing summary — complements the per-section / per-tool
+    # breakdown that ReportAgent already prints. Earlier the report-phase
+    # summary said "TOTAL: 550s" but the actual run took ~14min because
+    # stakeholder + ontology + profiles + simulation + charts weren't
+    # measured. This block prints all of them.
+    try:
+        _run_elapsed = round(time.time() - _run_t0, 2)
+        _lines = [f"[timing] run {run_id} breakdown:"]
+        for nt in getattr(state, "node_timings", []) or []:
+            _lines.append(
+                f"  node {nt['node_id']} ({nt['name']}) = {nt['seconds']}s"
+            )
+        _lines.append(f"  RUN TOTAL: {_run_elapsed}s")
+        logger.info("\n".join(_lines))
+    except Exception as _te:
+        logger.warning(f"could not print run timing summary: {_te}")
+
+    # Promote the placeholder Project row (id=`run_<run_id>`) to the real
+    # project_id so the dashboard reflects the final state. We can't
+    # change a primary key in-place — instead, copy the placeholder's
+    # owner/scenario into a new row with the real id, then delete the
+    # placeholder.
+    _promote_project_row(run_id, project_id, status="completed",
+                         finished_at=state.finished_at)
 
     # Clean up the resume event (the run is done, no future decisions)
     with _RUNS_LOCK:

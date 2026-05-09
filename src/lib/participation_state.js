@@ -152,6 +152,94 @@ export function clearCurrentDag() {
   try { localStorage.removeItem(DAG_KEY); } catch {}
 }
 
+// ── Scenario text + tunables persistence ────────────────────────────────
+// The Plan screen needs `scenarioText`, `agentCount`, `maxRounds`,
+// `timeHorizon`, `confidenceLevel` to fire `/api/workflow/plan`. Without
+// persistence, navigating away and clicking back to Plan loses these
+// (closure variables in plan.js) and the request fires with empty
+// question → 400 from the backend → user sees "stuck at 0%".
+// Same 30-min TTL as DAG_KEY so we don't replay stale config across long
+// sessions.
+const SCENARIO_KEY = 'loka:currentScenario:v1';
+const SCENARIO_TTL_MS = 30 * 60 * 1000;
+
+export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, confidenceLevel }) {
+  if (!text || !text.trim()) return null;
+  const payload = {
+    _t: Date.now(),
+    text: text.trim(),
+    agentCount: typeof agentCount === 'number' ? agentCount : 200,
+    maxRounds: typeof maxRounds === 'number' ? maxRounds : 10,
+    timeHorizon: timeHorizon || '4w',
+    confidenceLevel: typeof confidenceLevel === 'number' ? confidenceLevel : 80,
+  };
+  try {
+    localStorage.setItem(SCENARIO_KEY, JSON.stringify(payload));
+  } catch {}
+  return payload;
+}
+
+export function getCurrentScenario() {
+  try {
+    const raw = localStorage.getItem(SCENARIO_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.text) return null;
+    if (parsed._t && Date.now() - parsed._t > SCENARIO_TTL_MS) {
+      localStorage.removeItem(SCENARIO_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCurrentScenario() {
+  try { localStorage.removeItem(SCENARIO_KEY); } catch {}
+}
+
+// ── Active run persistence ──────────────────────────────────────────────
+// When a run is in flight, we cache its run_id so a page refresh can
+// re-attach to the still-running backend job instead of showing the
+// 1000-node Taylor Swift mock. Cleared once the run reaches a terminal
+// state (completed / failed) or after RUN_TTL_MS as a safety net.
+const RUN_KEY = 'loka:activeRun:v1';
+const RUN_TTL_MS = 2 * 60 * 60 * 1000; // 2h — enough for slow LLM runs
+
+export function setActiveRun(runId, dag) {
+  if (!runId) return;
+  try {
+    localStorage.setItem(RUN_KEY, JSON.stringify({
+      _t: Date.now(),
+      runId,
+      // We stash the workflow_id too so re-attach can also recover the
+      // DAG from the backend cache if needed.
+      workflowId: (dag && dag.workflow_id) || null,
+    }));
+  } catch {}
+}
+
+export function getActiveRun() {
+  try {
+    const raw = localStorage.getItem(RUN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.runId) return null;
+    if (parsed._t && Date.now() - parsed._t > RUN_TTL_MS) {
+      localStorage.removeItem(RUN_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveRun() {
+  try { localStorage.removeItem(RUN_KEY); } catch {}
+}
+
 /**
  * Build decision_owner_overrides for /api/workflow/run from the user's
  * mode + selected decision-point nodes. zizi's config uses

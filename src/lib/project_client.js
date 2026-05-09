@@ -10,6 +10,9 @@
 //   project_id — MiroFish project id, only known after stage 1 completes
 //
 // Both are surfaced via the status endpoint.
+// All requests go through authFetch so the Privy access token is sent.
+
+import { authFetch } from './api.js';
 
 /**
  * Kick off a new pipeline run with a JSON body (no file upload).
@@ -21,7 +24,7 @@
  * @returns {Promise<string>} run_id
  */
 export async function startPipeline({ requirement, docText = '', projectName = 'Untitled Analysis', maxRounds = 30 }) {
-  const res = await fetch('/api/project/run', {
+  const res = await authFetch('/api/project/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -56,7 +59,7 @@ export async function startPipelineMultipart({ requirement, file, projectName = 
   form.append('max_rounds', String(maxRounds));
   form.append('files', file);
 
-  const res = await fetch('/api/project/run', {
+  const res = await authFetch('/api/project/run', {
     method: 'POST',
     body: form,
   });
@@ -71,7 +74,7 @@ export async function startPipelineMultipart({ requirement, file, projectName = 
  * @returns {Promise<Array<{project_id, created_at, size_bytes, has_report, title?}>>}
  */
 export async function listProjects() {
-  const res = await fetch('/api/project/list');
+  const res = await authFetch('/api/project/list');
   if (!res.ok) throw new Error(`listProjects ${res.status}`);
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'listProjects failed');
@@ -92,7 +95,7 @@ export async function listProjects() {
 export async function pollPipeline(runId, onUpdate, { intervalMs = 2000, signal } = {}) {
   while (true) {
     if (signal && signal.aborted) throw new Error('aborted');
-    const res = await fetch(`/api/project/${runId}/status`);
+    const res = await authFetch(`/api/project/${runId}/status`);
     if (!res.ok) throw new Error(`pollPipeline ${res.status}`);
     const body = await res.json();
     if (!body.success) throw new Error(body.error || 'status failed');
@@ -114,7 +117,7 @@ export async function pollPipeline(runId, onUpdate, { intervalMs = 2000, signal 
  * @returns {Promise<object>}
  */
 export async function fetchProjectData(projectId) {
-  const res = await fetch(`/api/project/${projectId}/data`);
+  const res = await authFetch(`/api/project/${projectId}/data`);
   if (!res.ok) throw new Error(`fetchProjectData ${res.status}`);
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'fetchProjectData failed');

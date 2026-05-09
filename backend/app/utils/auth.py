@@ -1,0 +1,233 @@
+"""
+Privy JWT verification + Flask auth middleware.
+
+Privy issues short-lived access tokens signed with ES256. The public key
+lives at https://auth.privy.io/api/v1/apps/<APP_ID>/jwks.json. We fetch
+it once on first verification, cache in-process, and verify each request.
+
+Token payload (the bits we care about):
+    {
+      "sub": "did:privy:cm...",       // user DID — our user_id
+      "iss": "privy.io",
+      "aud": "<your_app_id>",
+      "iat": ...,
+      "exp": ...,
+      "linked_accounts": [...]        // optional, includes email
+    }
+
+Frontend sends `Authorization: Bearer <token>` on every authenticated
+request. Endpoints decorated with `@login_required` enforce this; the
+verified user is attached to `flask.g.user_id`.
+
+Dev escape hatch: if `ALLOW_ANON=1` and there's no auth header, requests
+get a stable anonymous user_id `anon:<remote_addr>`. Production should
+NEVER set ALLOW_ANON.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from functools import wraps
+from typing import Any, Dict, Optional
+
+import jwt
+import requests
+from flask import g, jsonify, request
+
+from .logger import get_logger
+
+logger = get_logger("mirofish.auth")
+
+
+PRIVY_APP_ID = os.environ.get("PRIVY_APP_ID", "").strip()
+PRIVY_JWKS_URL = (
+    os.environ.get("PRIVY_VERIFICATION_KEY_URL", "").strip()
+    or (f"https://auth.privy.io/api/v1/apps/{PRIVY_APP_ID}/jwks.json"
+        if PRIVY_APP_ID else "")
+)
+ALLOW_ANON = os.environ.get("ALLOW_ANON", "0") == "1"
+
+
+# In-process JWKS cache. Privy keys rotate rarely; we refresh every 6h
+# and on key-not-found-by-kid as a fallback.
+_jwks_cache: Dict[str, Any] = {"keys_by_kid": {}, "fetched_at": 0.0}
+_JWKS_TTL_SEC = 6 * 3600
+
+
+def _fetch_jwks(force: bool = False) -> Dict[str, Any]:
+    """Fetch + cache Privy's JWKS. Returns dict keyed by `kid`."""
+    if not PRIVY_JWKS_URL:
+        raise RuntimeError("PRIVY_APP_ID not configured")
+
+    now = time.time()
+    if (not force
+            and _jwks_cache["keys_by_kid"]
+            and now - _jwks_cache["fetched_at"] < _JWKS_TTL_SEC):
+        return _jwks_cache["keys_by_kid"]
+
+    logger.info(f"fetching JWKS from {PRIVY_JWKS_URL}")
+    resp = requests.get(PRIVY_JWKS_URL, timeout=8)
+    resp.raise_for_status()
+    payload = resp.json()
+    keys_by_kid: Dict[str, Any] = {}
+    for k in payload.get("keys", []):
+        kid = k.get("kid")
+        if kid:
+            # PyJWT can convert a JWK dict to a key object via algorithms.
+            # We do that lazily on first verify call.
+            keys_by_kid[kid] = k
+    _jwks_cache["keys_by_kid"] = keys_by_kid
+    _jwks_cache["fetched_at"] = now
+    return keys_by_kid
+
+
+def _key_for_kid(kid: str):
+    """Return a PyJWT-compatible key for a given JWKS kid. Refresh JWKS
+    once if kid is unknown (covers post-rotation case)."""
+    keys = _fetch_jwks()
+    if kid not in keys:
+        keys = _fetch_jwks(force=True)
+    jwk = keys.get(kid)
+    if jwk is None:
+        raise ValueError(f"unknown JWKS kid {kid}")
+    # Convert JWK dict → cryptography public key
+    from jwt.algorithms import ECAlgorithm, RSAAlgorithm
+    kty = jwk.get("kty")
+    if kty == "EC":
+        return ECAlgorithm.from_jwk(jwk)
+    if kty == "RSA":
+        return RSAAlgorithm.from_jwk(jwk)
+    raise ValueError(f"unsupported kty: {kty}")
+
+
+def verify_privy_token(token: str) -> Dict[str, Any]:
+    """Verify a Privy access token. Returns the decoded claims dict.
+    Raises jwt.exceptions on bad/expired tokens."""
+    if not token:
+        raise ValueError("empty token")
+    if not PRIVY_APP_ID:
+        raise RuntimeError("PRIVY_APP_ID not configured on backend")
+
+    # Pull `kid` from the unverified header to pick the right JWKS key
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    if not kid:
+        raise ValueError("token missing kid header")
+    key = _key_for_kid(kid)
+
+    # Privy uses ES256; pass it explicitly so PyJWT doesn't fall back to
+    # alg from the token (header-confusion attack vector).
+    claims = jwt.decode(
+        token,
+        key=key,
+        algorithms=["ES256"],
+        audience=PRIVY_APP_ID,
+        issuer="privy.io",
+    )
+    return claims
+
+
+def _extract_email_from_claims(claims: Dict[str, Any]) -> Optional[str]:
+    """Pull the user's primary email out of the linked_accounts array if
+    present. Privy embeds linked accounts as a JSON-encoded string in
+    some token shapes — handle both."""
+    la = claims.get("linked_accounts")
+    if isinstance(la, str):
+        try:
+            import json
+            la = json.loads(la)
+        except Exception:
+            la = []
+    if not isinstance(la, list):
+        return None
+    for acc in la:
+        if not isinstance(acc, dict):
+            continue
+        if acc.get("type") == "email" and acc.get("address"):
+            return acc["address"]
+    return None
+
+
+def _ensure_user(user_id: str, email: Optional[str]) -> None:
+    """Upsert the user row. Called on every authenticated request so a
+    new Privy user gets a row created on first hit. Cheap (single
+    SELECT + maybe INSERT)."""
+    from datetime import datetime
+    from ..db import session_scope
+    from ..models_db import User
+    with session_scope() as s:
+        u = s.get(User, user_id)
+        if u is None:
+            u = User(id=user_id, email=email, last_login_at=datetime.utcnow())
+            s.add(u)
+        else:
+            # Refresh email if it changed (user re-linked it) and bump
+            # last_login_at so the dashboard can show "active 5m ago".
+            if email and email != u.email:
+                u.email = email
+            u.last_login_at = datetime.utcnow()
+
+
+def login_required(fn):
+    """Decorator: 401 if no valid Privy token. On success, sets
+    `g.user_id` (str) and `g.user_email` (str|None) for the handler."""
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        token = ""
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+
+        if not token:
+            if ALLOW_ANON:
+                # Dev fallback — give every unauthenticated client a
+                # stable per-IP id so existing flows keep working while
+                # the frontend login is being wired up. NOT for prod.
+                g.user_id = f"anon:{request.remote_addr or 'local'}"
+                g.user_email = None
+                _ensure_user(g.user_id, None)
+                return fn(*args, **kwargs)
+            return jsonify({
+                "success": False,
+                "error": "authentication required",
+                "code": "auth_missing",
+            }), 401
+
+        try:
+            claims = verify_privy_token(token)
+        except jwt.ExpiredSignatureError:
+            return jsonify({
+                "success": False, "error": "token expired",
+                "code": "auth_expired",
+            }), 401
+        except Exception as e:
+            logger.warning(f"token verification failed: {e}")
+            return jsonify({
+                "success": False, "error": "invalid token",
+                "code": "auth_invalid",
+            }), 401
+
+        user_id = claims.get("sub")
+        if not user_id:
+            return jsonify({"success": False, "error": "token missing sub"}), 401
+
+        email = _extract_email_from_claims(claims)
+        g.user_id = user_id
+        g.user_email = email
+        try:
+            _ensure_user(user_id, email)
+        except Exception as e:
+            logger.error(f"_ensure_user failed: {e}", exc_info=True)
+            # Auth still passes — DB is best-effort here. The handler
+            # might fail downstream but at least we don't black-hole
+            # logins because the DB had a hiccup.
+        return fn(*args, **kwargs)
+
+    return wrapped
+
+
+def get_current_user_id() -> Optional[str]:
+    """Return the verified user_id for the current request, or None."""
+    return getattr(g, "user_id", None)

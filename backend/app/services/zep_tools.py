@@ -1275,7 +1275,9 @@ class ZepToolsService:
         interview_requirement: str,
         simulation_requirement: str = "",
         max_agents: int = 5,
-        custom_questions: List[str] = None
+        custom_questions: List[str] = None,
+        platform: Optional[str] = None,
+        cached_indices: Optional[List[int]] = None,
     ) -> InterviewResult:
         """
         【InterviewAgents - 深度采访】
@@ -1325,12 +1327,34 @@ class ZepToolsService:
         logger.info(t("console.loadedProfiles", count=len(profiles)))
         
         # Step 2: 使用LLM选择要采访的Agent（返回agent_id列表）
-        selected_agents, selected_indices, selection_reasoning = self._select_agents_for_interview(
-            profiles=profiles,
-            interview_requirement=interview_requirement,
-            simulation_requirement=simulation_requirement,
-            max_agents=max_agents
-        )
+        # If the caller provided a cached selection from an earlier
+        # section's interview, reuse it instead of running the LLM
+        # picker again. Saves ~10s per section in smoke-test runs.
+        if cached_indices:
+            valid_indices = [i for i in cached_indices if 0 <= i < len(profiles)]
+            if valid_indices:
+                selected_indices = valid_indices[:max_agents]
+                selected_agents = [profiles[i] for i in selected_indices]
+                selection_reasoning = (
+                    f"Reused cached agent selection from earlier section "
+                    f"({len(selected_indices)} agents)."
+                )
+            else:
+                # Cache had bad indices for this profile set — fall back
+                # to fresh LLM selection.
+                selected_agents, selected_indices, selection_reasoning = self._select_agents_for_interview(
+                    profiles=profiles,
+                    interview_requirement=interview_requirement,
+                    simulation_requirement=simulation_requirement,
+                    max_agents=max_agents
+                )
+        else:
+            selected_agents, selected_indices, selection_reasoning = self._select_agents_for_interview(
+                profiles=profiles,
+                interview_requirement=interview_requirement,
+                simulation_requirement=simulation_requirement,
+                max_agents=max_agents
+            )
         
         result.selected_agents = selected_agents
         result.selection_reasoning = selection_reasoning
@@ -1375,12 +1399,15 @@ class ZepToolsService:
             
             logger.info(t("console.callingBatchInterviewApi", count=len(interviews_request)))
             
-            # 调用 SimulationRunner 的批量采访方法（不传platform，双平台采访）
+            # When platform is set (e.g. "twitter" for smoke-test runs),
+            # only that one platform is queried — halves agent LLM calls.
+            # Default (platform=None) keeps the original dual-platform
+            # behaviour for production runs.
             api_result = SimulationRunner.interview_agents_batch(
                 simulation_id=simulation_id,
                 interviews=interviews_request,
-                platform=None,  # 不指定platform，双平台采访
-                timeout=180.0   # 双平台需要更长超时
+                platform=platform,
+                timeout=120.0 if platform else 180.0,
             )
             
             logger.info(t("console.interviewApiReturned", count=api_result.get('interviews_count', 0), success=api_result.get('success')))
@@ -1399,7 +1426,25 @@ class ZepToolsService:
             
             for i, agent_idx in enumerate(selected_indices):
                 agent = selected_agents[i]
-                agent_name = agent.get("realname", agent.get("username", f"Agent_{agent_idx}"))
+                # Prefer human-readable `name` (e.g. "GovernmentAgency #1") over
+                # `username` (machine id like "governmentagency_1_regionalth_3_771").
+                # `dict.get("realname", default)` only returns the default when
+                # the key is MISSING — when it's present and None we still get
+                # None, so chain with `or` to fall through nullish values.
+                # Also strip the amplification suffix "_regional-XX_N" to get a
+                # clean type-and-number form so the LLM has nothing ID-shaped
+                # to copy into the report body.
+                raw_name = (agent.get("realname")
+                            or agent.get("name")
+                            or agent.get("username")
+                            or f"Agent_{agent_idx}")
+                # "GovernmentAgency #1_regional-TH_3" → "GovernmentAgency #1 (TH)"
+                import re as _re
+                m = _re.match(r"^(.*?)_regional-([A-Z]{2})_\d+$", str(raw_name))
+                if m:
+                    agent_name = f"{m.group(1)} ({m.group(2)})"
+                else:
+                    agent_name = str(raw_name).split("_regional", 1)[0]
                 agent_role = agent.get("profession", "未知")
                 agent_bio = agent.get("bio", "")
                 
@@ -1565,12 +1610,27 @@ class ZepToolsService:
                 - reasoning: 选择理由
         """
         
-        # 构建Agent摘要列表
+        # 构建Agent摘要列表 — exposed to the LLM so the agent picker can
+        # judge relevance. Use the human-readable `name` field; never feed
+        # the machine `username` (e.g. "governmentagency_1_regionalth_3_771")
+        # to the LLM, otherwise it copies that ID into the report body.
+        import re as _re
+        def _clean(raw):
+            if not raw:
+                return None
+            m = _re.match(r"^(.*?)_regional-([A-Z]{2})_\d+$", str(raw))
+            if m:
+                return f"{m.group(1)} ({m.group(2)})"
+            return str(raw).split("_regional", 1)[0]
+
         agent_summaries = []
         for i, profile in enumerate(profiles):
+            display = (_clean(profile.get("realname"))
+                       or _clean(profile.get("name"))
+                       or f"Agent_{i}")
             summary = {
                 "index": i,
-                "name": profile.get("realname", profile.get("username", f"Agent_{i}")),
+                "name": display,
                 "profession": profile.get("profession", "未知"),
                 "bio": profile.get("bio", "")[:200],
                 "interested_topics": profile.get("interested_topics", [])

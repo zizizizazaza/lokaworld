@@ -1,10 +1,14 @@
 // workflow_client.js — frontend helpers for the /api/workflow endpoints.
 //
-// M1 scope: plan + refine. /run is M2.
+// All requests go through `authFetch` so the user's Privy access token
+// is attached automatically. Backend will 401 anonymous requests (unless
+// ALLOW_ANON=1 is set on the backend, which is dev-only).
 //
 //   POST /api/workflow/plan    -> Manager Agent plans a DAG
 //   POST /api/workflow/refine  -> apply user instruction to existing DAG
 //   GET  /api/workflow/<id>    -> retrieve cached DAG
+
+import { authFetch } from './api.js';
 
 /**
  * @param {object} opts
@@ -19,8 +23,10 @@ export async function planWorkflow({
   mode = 'sandbox',
   agentCount = 2000,
   maxRounds = 40,
+  timeHorizon = '4w',
+  confidenceLevel = 80,
 }) {
-  const res = await fetch('/api/workflow/plan', {
+  const res = await authFetch('/api/workflow/plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -28,6 +34,12 @@ export async function planWorkflow({
       mode,
       agent_count: agentCount,
       max_rounds: maxRounds,
+      // Forecast window — Manager Agent uses this to set simulation
+      // length expectations and ReportAgent labels its outputs accordingly.
+      time_horizon: timeHorizon,
+      // CI half-width preference — chart_aggregator widens GDP / industry
+      // ranges proportionally (80→±15%, 99→±35%).
+      confidence_level: confidenceLevel,
     }),
   });
   if (!res.ok) throw new Error(`planWorkflow ${res.status}`);
@@ -43,7 +55,7 @@ export async function planWorkflow({
  * @returns {Promise<{dag: object, diff: string[]}>}
  */
 export async function refineWorkflow({ workflowId, instruction }) {
-  const res = await fetch('/api/workflow/refine', {
+  const res = await authFetch('/api/workflow/refine', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -77,7 +89,7 @@ export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag
   };
   if (dag) payload.dag = dag;
 
-  const res = await fetch('/api/workflow/run', {
+  const res = await authFetch('/api/workflow/run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -131,6 +143,15 @@ export async function replanAndRun(prevDag, { decisionOwnerOverrides = {} } = {}
  * the caller can detect transitions into awaiting_decision and surface
  * a decision panel without the poll loop having to know about it.
  *
+ * Tolerates transient errors:
+ *   - 404 before the first successful poll = run still warming up
+ *     (start_run writes the status file just before returning, but
+ *     docker-volume sync or filesystem latency can race the first
+ *     poll). Retry up to MAX_WARMUP_404 times.
+ *   - 404 / 5xx / network errors after a successful poll = server
+ *     blip. Retry up to MAX_TRANSIENT_FAILS consecutively before
+ *     giving up.
+ *
  * @param {string} runId
  * @param {(status: object) => void} onUpdate
  * @param {object} [opts]
@@ -138,12 +159,46 @@ export async function replanAndRun(prevDag, { decisionOwnerOverrides = {} } = {}
  * @param {AbortSignal} [opts.signal]
  */
 export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {}) {
+  const MAX_WARMUP_404 = 8;       // ~16s of grace for the status file to appear
+  const MAX_TRANSIENT_FAILS = 5;  // ~10s of tolerance for mid-run blips
+  let sawSuccess = false;
+  let warmup404 = 0;
+  let transientFails = 0;
+
   while (true) {
     if (signal && signal.aborted) throw new Error('aborted');
-    const res = await fetch(`/api/workflow/run/${runId}/status`);
-    if (!res.ok) throw new Error(`pollRun ${res.status}`);
+
+    let res;
+    try {
+      res = await authFetch(`/api/workflow/run/${runId}/status`);
+    } catch (netErr) {
+      // Network failure (offline, dns, etc.) — treat like transient
+      if (!sawSuccess || ++transientFails >= MAX_TRANSIENT_FAILS) {
+        throw new Error(`pollRun network: ${netErr.message}`);
+      }
+      await new Promise(r => setTimeout(r, intervalMs));
+      continue;
+    }
+
+    if (!res.ok) {
+      if (res.status === 404 && !sawSuccess) {
+        if (++warmup404 > MAX_WARMUP_404) {
+          throw new Error(`pollRun 404 (run never appeared after ${MAX_WARMUP_404} polls)`);
+        }
+        await new Promise(r => setTimeout(r, intervalMs));
+        continue;
+      }
+      if (++transientFails >= MAX_TRANSIENT_FAILS) {
+        throw new Error(`pollRun ${res.status}`);
+      }
+      await new Promise(r => setTimeout(r, intervalMs));
+      continue;
+    }
+
     const body = await res.json();
     if (!body.success) throw new Error(body.error || 'status failed');
+    sawSuccess = true;
+    transientFails = 0;
     const status = body.data;
     onUpdate && onUpdate(status);
     if (status.status === 'completed') return status;
@@ -166,7 +221,7 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
  * @returns {Promise<object|null>}
  */
 export async function fetchRunGraph(runId) {
-  const res = await fetch(`/api/workflow/run/${runId}/graph`);
+  const res = await authFetch(`/api/workflow/run/${runId}/graph`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`fetchRunGraph ${res.status}`);
   const body = await res.json();
@@ -186,7 +241,7 @@ export async function fetchRunGraph(runId) {
  * @returns {Promise<{events: object[], cursor: number}|null>}
  */
 export async function fetchRunTimeline(runId, cursor = 0) {
-  const res = await fetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
+  const res = await authFetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`fetchRunTimeline ${res.status}`);
   const body = await res.json();
@@ -201,7 +256,7 @@ export async function fetchRunTimeline(runId, cursor = 0) {
  * @param {string} choice   One of the option ids ("A", "B", ...)
  */
 export async function resolveDecision(runId, nodeId, choice) {
-  const res = await fetch(`/api/workflow/run/${runId}/decision`, {
+  const res = await authFetch(`/api/workflow/run/${runId}/decision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ node_id: nodeId, choice }),

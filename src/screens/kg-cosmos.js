@@ -112,24 +112,26 @@ export function mountCosmosGraph(canvas, modal, getData) {
     curvedLinks: false,
     linkGreyoutOpacity: 0.04,
 
-    // Layout — Cosmograph defaults plus a stronger gravity so the
-    // constellations don't fly off-screen. The natural simulation
-    // settle-time IS the growth animation — nodes fly in from random
-    // positions and snap into clusters over ~2.5s.
-    // Defaults below are Cosmograph's recommended starting point for
-    // medium-density graphs (~1k nodes).
+    // Layout — tuned for the lite-path's hub-and-spoke topology so that
+    // a small graph (50-200 nodes with sparse same_group edges) produces
+    // tight type-clusters instead of stretched lines. Was: repulsion 2,
+    // linkDistance 10, gravity 0.25 — fine for 1000-node demo, ugly here.
+    //   - Stronger gravity pulls everything toward center
+    //   - Stronger linkSpring keeps same-group nodes close to their hub
+    //   - Tighter linkDistance: hub-spoke distance ~6 vs 10
+    //   - Higher repulsion prevents node overlap inside a cluster
     spaceSize: 4096,
     fitViewOnInit: true,
     fitViewDelay: 2500,
-    fitViewPadding: 0.15,
+    fitViewPadding: 0.18,
     simulation: {
-      repulsion: 2,
+      repulsion: 3.5,
       repulsionTheta: 1.15,
-      linkSpring: 0.5,
-      linkDistance: 10,
-      gravity: 0.25,
+      linkSpring: 1.2,
+      linkDistance: 6,
+      gravity: 0.5,
       friction: 0.85,
-      decay: 2500,   // simulation cools down in ~2.5 s, keeps layout stable
+      decay: 2500,
     },
 
     // Click → reuse the legacy node-detail modal so all the popup

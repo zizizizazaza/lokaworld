@@ -10,6 +10,24 @@
 # (bind-mounted as a volume), so user data survives container restarts.
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: loka-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-loka}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-loka_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-loka}
+    ports:
+      - "5432:5432"
+    volumes:
+      - loka_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-loka} -d ${POSTGRES_DB:-loka}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build:
       context: .
@@ -20,11 +38,31 @@ services:
     environment:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: "5001"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-loka}:${POSTGRES_PASSWORD:-loka_dev_pw}@postgres:5432/${POSTGRES_DB:-loka}
+      # Privy auth — fill these in .env after creating an app at dashboard.privy.io
+      PRIVY_APP_ID: ${PRIVY_APP_ID:-}
+      PRIVY_VERIFICATION_KEY_URL: ${PRIVY_VERIFICATION_KEY_URL:-https://auth.privy.io/api/v1/apps/${PRIVY_APP_ID}/jwks.json}
+      # Auth bypass for dev — set ALLOW_ANON=1 to keep the legacy
+      # un-authenticated flow working while the frontend login is still
+      # being wired up. Production should NEVER set this.
+      ALLOW_ANON: ${ALLOW_ANON:-0}
     ports:
       - "5001:5001"
     volumes:
       # Persist project results across restarts
       - ./backend/uploads:/app/backend/uploads
+      # Mount source so edits hot-reload without a full image rebuild.
+      # Gunicorn doesn't auto-reload — see Dockerfile CMD; for dev you can
+      # override with `docker compose run backend python backend/run.py`
+      # which runs Flask's debug server with reload. For prod-like testing
+      # of edits, just `docker compose restart backend` is enough.
+      - ./backend/app:/app/backend/app
+      - ./backend/scripts:/app/backend/scripts
+      - ./backend/run.py:/app/backend/run.py
+      - ./locales:/app/locales
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
       interval: 10s
@@ -41,7 +79,25 @@ services:
       # Tell vite to proxy /api/* to the backend service over the
       # docker-compose internal network (service name = hostname).
       VITE_BACKEND_URL: http://backend:5001
+      # Vite HMR over docker requires polling on Windows/macOS bind mounts
+      # because filesystem events don't bubble through the hypervisor.
+      CHOKIDAR_USEPOLLING: "true"
+      # Privy app id — exposed to the browser via Vite's VITE_ prefix
+      VITE_PRIVY_APP_ID: ${PRIVY_APP_ID:-}
     ports:
       - "5173:5173"
+    volumes:
+      # Mount source so edits on the host hot-reload in the running container
+      # without a full rebuild. node_modules and .vite stay inside the image
+      # (anonymous volumes shadow the host's empty/missing dirs).
+      - ./src:/app/src
+      - ./public:/app/public
+      - ./index.html:/app/index.html
+      - ./vite.config.js:/app/vite.config.js
+      - /app/node_modules
+      - /app/.vite
     depends_on:
       - backend
+
+volumes:
+  loka_pgdata:

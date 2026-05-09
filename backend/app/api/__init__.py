@@ -17,3 +17,8 @@ from . import report  # noqa: E402, F401
 from . import chat  # noqa: E402, F401
 from . import project  # noqa: E402, F401
 from . import workflow  # noqa: E402, F401
+
+# Account-system endpoints (Privy-based). Imported here so
+# create_app() can register them without changing its blueprint list.
+from .auth import auth_bp  # noqa: E402, F401
+from .dashboard import dashboard_bp  # noqa: E402, F401

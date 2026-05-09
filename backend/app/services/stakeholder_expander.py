@@ -157,13 +157,17 @@ def expand_parallel(
 
     The results are concatenated and the single-call overview is prepended
     so downstream Stage 1 has a rich, diverse entity corpus.
+
+    Same code path for smoke-test and production runs — the earlier
+    smoke_test branch (4 axes, halved tokens) was removed to keep
+    behaviour predictable across configurations.
     """
     import concurrent.futures
     from ..utils.llm_pool import get_pool
 
     pool = get_pool()
 
-    # 10 axes — each produces 40-80 stakeholders = 400-800 total
+    # 10 axes — each produces 40-80 stakeholders = 400-800 total.
     axes = [
         "government bodies, regulators, and policy-makers",
         "major private companies in the most directly affected industries",
@@ -176,6 +180,14 @@ def expand_parallel(
         "financial institutions, payment processors, analysts, and rating agencies",
         "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
     ]
+    # max_tokens trimmed from 4000 → 3000: each axis returned ~50
+    # bullets at ~50 tokens/bullet ≈ 2500 tokens of actual content.
+    # The extra 1000 tokens of headroom was just generation-time tax
+    # (LLM output is the bottleneck) without producing meaningful
+    # additional bullets.
+    max_tokens_per_axis = 3000
+    target_bullets_hint = "40-80"
+    target_floor_hint = "50"
 
     ctx_snippet = ""
     if extra_context and extra_context.strip():
@@ -191,12 +203,12 @@ def expand_parallel(
         if ctx_snippet:
             user_msg += f"Additional context:\n{ctx_snippet}\n\n"
         user_msg += (
-            "Return a markdown section with 40-80 SPECIFIC NAMED stakeholders "
+            f"Return a markdown section with {target_bullets_hint} SPECIFIC NAMED stakeholders "
             "using this bullet format:\n"
             "- **Name** (Role / Type) — 1-sentence description\n\n"
             "Be as specific as possible — use real company names, real agency "
             "names, real venue names. DO NOT use generic labels like 'hotels' "
-            "or 'tourists'. Target at least 50 bullets."
+            f"or 'tourists'. Target at least {target_floor_hint} bullets."
         )
         try:
             response = client.chat.completions.create(
@@ -206,7 +218,7 @@ def expand_parallel(
                     {"role": "user", "content": user_msg},
                 ],
                 temperature=0.5,
-                max_tokens=4000,
+                max_tokens=max_tokens_per_axis,
             )
             content = response.choices[0].message.content or ""
             # Strip <think> blocks from reasoning models

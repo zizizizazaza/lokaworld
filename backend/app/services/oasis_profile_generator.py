@@ -1099,10 +1099,19 @@ class OasisProfileGenerator:
                     save_profiles_realtime()
                     
                     if progress_callback:
+                        # Was a hardcoded Chinese f-string ("已完成 X/Y: ...")
+                        # — bypassed i18n and bled into the English UI
+                        # even when locale=en. The outer prepare-status
+                        # composer ([N/M] Generating Agent Profiles: X/Y -
+                        # <message>) already prefixes the X/Y count, so
+                        # the inner message just announces the latest
+                        # entity. progress.profileGenerated has both
+                        # locales in en.json / zh.json.
                         progress_callback(
-                            current, 
-                            total, 
-                            f"已完成 {current}/{total}: {entity.name}（{entity_type}）"
+                            current,
+                            total,
+                            t('progress.profileGenerated',
+                              name=entity.name, type=entity_type)
                         )
                     
                     if error:

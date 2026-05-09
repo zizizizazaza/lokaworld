@@ -361,13 +361,106 @@ def _md_inline(s: str) -> str:
 _CHART_PLACEHOLDER_RE = re.compile(r"^\s*\[\[chart:([a-zA-Z_]+)\]\]\s*$")
 
 
+def _strip_machine_ids(md: str) -> str:
+    """Remove machine-shaped agent identifiers from text before rendering.
+
+    The interview tool used to leak the OASIS `username` field (e.g.
+    "governmentagency_1_regionalth_3_771") into LLM context; the LLM then
+    cited it in the report body. zep_tools.py was fixed at the source, but
+    older LLM outputs and any new ones still slipping through get cleaned
+    here so users never see those tokens.
+
+    Patterns scrubbed:
+      governmentagency_1_regionalth_3_771   → "[政府机构代表]"
+      mediaoutlet_2_local_0_996             → "[媒体]"
+      Bare " (governmentagency_..._NNN)"     → ""
+    """
+    import re
+    if not md:
+        return md
+
+    type_map = {
+        "governmentagency":     "政府机构",
+        "mediaoutlet":          "媒体",
+        "transportoperator":    "运输运营商",
+        "financialinstitution": "金融界",
+        "hospitalitybusiness":  "酒店餐饮业",
+        "constructioncompany":  "建筑工程公司",
+        "socialmediainfluencer":"社交媒体意见领袖",
+        "travelplatform":       "旅游平台",
+        "person":               "受访者",
+        "organization":         "机构",
+    }
+
+    # Drop "(type_N_regional…_NNN)" parenthetical citations entirely — they
+    # add no information once the type is already named in surrounding text.
+    md = re.sub(
+        r"\s*[（(]\s*[a-z]+(?:_(?:local|regional[a-z]{2,4}))?(?:_\d+){1,3}\s*[)）]",
+        "",
+        md,
+    )
+
+    # Replace bare ID tokens (still in CamelCase from the LLM) with role.
+    # We anchor with a non-word lookbehind on the LEFT side; on the right
+    # we cannot use \b because Chinese characters are word chars in
+    # Python's default Unicode regex, so `0警` has no boundary between
+    # them and \b would never match. Instead we forbid `[A-Za-z0-9_]`
+    # from following — same effect, works across script boundaries.
+    def _swap(match):
+        token = match.group(0)
+        low = token.lower()
+        for key, label in type_map.items():
+            if low.startswith(key):
+                return f"[{label}代表]"
+        return "[受访者]"
+
+    md = re.sub(
+        r"(?<![A-Za-z0-9_])(?:[A-Za-z][a-zA-Z]+)(?:_\d+){1,2}(?:_(?:local|regional[a-zA-Z]{2,4}))?(?:_\d+){1,3}(?![A-Za-z0-9_])",
+        _swap,
+        md,
+        flags=re.IGNORECASE,
+    )
+    return md
+
+
+def _dedupe_chart_tokens(md: str) -> str:
+    """Drop repeat `[[chart:xxx]]` references after the first occurrence.
+
+    ReportAgent's prompt allows each section to embed any chart, so it
+    happily writes `[[chart:gdp]]` in section 1, 4 AND 6 — making the
+    same chart render three times in the final report. This function
+    keeps the first occurrence per chart_id and removes the rest. The
+    blank line left behind is harmless, gets collapsed by paragraph
+    rendering.
+    """
+    if not md:
+        return md
+    import re
+    seen = set()
+    def _drop(match):
+        chart_id = (match.group(1) or '').strip().lower()
+        if not chart_id:
+            return match.group(0)
+        if chart_id in seen:
+            return ''  # drop
+        seen.add(chart_id)
+        return match.group(0)
+    return re.sub(r'\[\[chart:([a-zA-Z0-9_-]+)\]\]', _drop, md)
+
+
 def md_body_to_html(md: str) -> str:
     """Minimal markdown → HTML for paragraphs, bold, italic, lists, tables.
 
     Also recognizes `[[chart:xxx]]` on its own line as an inline chart
     placeholder — turned into `<div class="inline-chart" data-chart="xxx">`
     for the frontend to render.
+
+    Pre-strips machine agent identifiers (see `_strip_machine_ids`) so
+    historic projects with leaked IDs render cleanly. Chart token
+    dedup is done at report-level in build_report_payload — doing it
+    here would only dedupe within one section.
     """
+    md = _strip_machine_ids(md)
     if not md:
         return ""
     lines = md.split("\n")
@@ -509,8 +602,14 @@ def build_report_payload(*, report_md: str, requirement: str = "",
     merged into the parsed markdown sections by index. This lets the
     Report screen render a role badge + consulting-template layout
     without re-inferring anything from the raw markdown.
+
+    Deduplicates `[[chart:xxx]]` tokens across the WHOLE report (keep
+    only the first occurrence per chart_id) before splitting into
+    sections, so the same chart doesn't get rendered 3 times in 6
+    sections.
     """
     from datetime import datetime
+    report_md = _dedupe_chart_tokens(report_md or "")
     sections = md_to_sections(report_md)
 
     # Merge outline metadata (role, expected_charts) into the parsed sections
@@ -541,6 +640,23 @@ def build_report_payload(*, report_md: str, requirement: str = "",
         summary = report_json["outline"]["summary"]
 
     abstract = extract_abstract(report_md)
+    # Build references but skip any entry where the underlying meta value
+    # is empty — `dict.get(key, default)` doesn't fall back when the key
+    # is present with an empty-string value, so we'd otherwise emit
+    # "Captured from MiroFish backend on " (trailing space, no date),
+    # "Simulation ID:" (empty), etc. Filter those out at the source.
+    _meta = meta or {}
+    references = []
+    captured_at_val = (_meta.get('captured_at') or '').strip()
+    if captured_at_val:
+        references.append(f"Captured from MiroFish backend on {captured_at_val}")
+    sim_id_val = (_meta.get('simulation_id') or '').strip()
+    if sim_id_val:
+        references.append(f"Simulation ID: {sim_id_val}")
+    proj_id_val = (_meta.get('project_id') or '').strip()
+    if proj_id_val:
+        references.append(f"Project ID: {proj_id_val}")
+
     return {
         "classification": "CONFIDENTIAL",
         "date": datetime.now().strftime("%B %d, %Y"),
@@ -549,10 +665,6 @@ def build_report_payload(*, report_md: str, requirement: str = "",
         "subtitle": summary or (requirement or "")[:140],
         "abstract": md_body_to_html(abstract),
         "sections": sections,
-        "references": [
-            f"Captured from MiroFish backend on {(meta or {}).get('captured_at', 'unknown')}",
-            f"Simulation ID: {(meta or {}).get('simulation_id', 'unknown')}",
-            f"Project ID: {(meta or {}).get('project_id', 'unknown')}",
-        ],
+        "references": references,
         "risks": extract_risks(report_md),
     }

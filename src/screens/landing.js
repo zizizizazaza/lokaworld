@@ -356,18 +356,43 @@ export function createLanding(onStart) {
     requestAnimationFrame(frame);
   }
 
-  // ─── Particle globe (initialised lazily once el is in DOM) ───
+  // ─── Particle globe (initialised lazily — and only once container is
+  // actually visible / has real dimensions) ───────────────────────────
+  // Why this is more careful than a plain `setTimeout(start, 400)`:
+  // when the user lands on an inner screen first (logged-in users start
+  // on the dashboard, /#agents deep links, etc.), the landing screen is
+  // mounted but kept `display:none`. A naive timeout would fire while
+  // the canvas container has 0×0 size — Three.js then captures the 400px
+  // fallback and the globe is forever stuck in a 400×400 corner of the
+  // real container. Using a ResizeObserver, we wait for the container
+  // to actually get a layout box, then init exactly once.
   let globeStarted = false;
-  const start = () => {
-    if (globeStarted) return;
+  const globeContainer = el.querySelector('.lv3-canvas-container');
+
+  const tryStartGlobe = () => {
+    if (globeStarted || !globeContainer) return;
+    const w = globeContainer.clientWidth;
+    const h = globeContainer.clientHeight;
+    if (!w || !h) return;          // not visible yet — wait for next tick
     globeStarted = true;
-    initGlobe(el);
+    initGlobe(el);                 // sets up its own ResizeObserver inside
   };
-  // Fire once main.js attaches the element + applies .active class.
-  el._runAnimation = start;
-  // Also fire automatically — landing is the initial screen and main.js
-  // only invokes _runAnimation on goToScreen, not on initial mount.
-  setTimeout(start, 400);
+
+  if (globeContainer && typeof ResizeObserver !== 'undefined') {
+    // Fires once immediately with current size, then on every change —
+    // including the display:none → display:block transition that happens
+    // when the user navigates back to home.
+    const initRO = new ResizeObserver(() => tryStartGlobe());
+    initRO.observe(globeContainer);
+  }
+
+  // Belt-and-suspenders: also try on initial activation hook so we don't
+  // depend solely on RO timing.
+  el._runAnimation = tryStartGlobe;
+  el._onActivate = tryStartGlobe;
+  // And one rAF in case landing IS the initial active screen — RO will
+  // catch it too, but this keeps the first-paint fast.
+  requestAnimationFrame(tryStartGlobe);
 
   return el;
 }
@@ -382,7 +407,12 @@ function initGlobe(el) {
   camera.position.z = 150;
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setSize(container.clientWidth || 400, container.clientHeight || 400);
+  // Caller (tryStartGlobe) only invokes us once container has real
+  // dimensions, so these reads are valid — no 400px fallback dance.
+  const initW = container.clientWidth;
+  const initH = container.clientHeight;
+  renderer.setSize(initW, initH);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   container.appendChild(renderer.domElement);
 
   const particleCount = 2200;
@@ -466,13 +496,23 @@ function initGlobe(el) {
 
   function sizeGlobe() {
     const w = container.clientWidth, h = container.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h) return;            // hidden again — keep current size
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
-  window.addEventListener('resize', sizeGlobe);
-  // size after layout settles
-  requestAnimationFrame(sizeGlobe);
-  setTimeout(sizeGlobe, 300);
+
+  // ResizeObserver fires for ANY container size change: viewport resize,
+  // CSS layout shift, font load, display toggle when navigating between
+  // screens. Replaces the previous (unreliable) window-resize listener
+  // plus the two one-shot setTimeout/rAF resize attempts.
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(sizeGlobe);
+    ro.observe(container);
+  } else {
+    // Legacy fallback
+    window.addEventListener('resize', sizeGlobe);
+    requestAnimationFrame(sizeGlobe);
+    setTimeout(sizeGlobe, 300);
+  }
 }

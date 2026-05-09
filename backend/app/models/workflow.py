@@ -90,8 +90,29 @@ class WorkflowDAG(BaseModel):
     workflow_id: str
     question: str
     mode: RunMode
-    agent_count: int = Field(..., ge=10, le=10000)
-    max_rounds: int = Field(..., ge=5, le=500)
+    # Lowered the floor so smoke tests can run cheap configs (5 agents,
+    # 1 round). Below 5 agents the OASIS social graph degenerates; below
+    # 1 round there's nothing to simulate. Use these for pipeline sanity
+    # checks; production runs should stay ≥ 50 / ≥ 10.
+    agent_count: int = Field(..., ge=5, le=10000)
+    max_rounds: int = Field(..., ge=1, le=500)
+    # Forecast window — passed to Manager Agent for sim-length context and
+    # used by chart_aggregator to label time axes meaningfully (rounds
+    # mapped to weeks). Defaults to "4w" so existing callers that don't
+    # pass it keep working.
+    time_horizon: str = Field(
+        default="4w",
+        pattern=r"^(1|2|4|12|52)w$",
+        description="One of 1w / 2w / 4w / 12w / 52w.",
+    )
+    # CI half-width preference. chart_aggregator widens GDP / industry
+    # ranges proportionally: 80→±15%, 90→±22%, 95→±28%, 99→±35%.
+    confidence_level: int = Field(
+        default=80,
+        ge=50, le=99,
+        description="Preferred CI level (80/90/95/99). Used to widen "
+                    "chart ranges and tune ReportAgent's hedging language.",
+    )
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

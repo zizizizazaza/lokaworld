@@ -75,7 +75,13 @@
     "layoutGraph": "Graph",
     "layoutSplit": "Split",
     "layoutWorkbench": "Workbench",
-    "stepNames": ["Graph Build", "Env Setup", "Run Simulation", "Report Generation", "Deep Interaction"]
+    "stepNames": [
+      "Graph Build",
+      "Env Setup",
+      "Run Simulation",
+      "Report Generation",
+      "Deep Interaction"
+    ]
   },
   "step1": {
     "ontologyGeneration": "Ontology Generation",
@@ -607,7 +613,9 @@
     "reportSaved": "Report saved: {reportId}",
     "reportFolderDeleted": "Report folder deleted: {reportId}",
     "redirectToQuickSearch": "search_graph redirected to quick_search",
-    "redirectToInsightForge": "get_simulation_context redirected to insight_forge"
+    "redirectToInsightForge": "get_simulation_context redirected to insight_forge",
+    "fallbackTitle": "Analysis Report",
+    "fallbackSummary": "Consulting-style analysis based on multi-agent simulation"
   },
   "console": {
     "zepToolsInitialized": "ZepToolsService initialized",

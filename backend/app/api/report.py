@@ -58,7 +58,13 @@ def generate_report():
             }), 400
 
         force_regenerate = data.get('force_regenerate', False)
-        
+        # Optional run config from the workflow caller — used to flip
+        # ReportAgent into "smoke test" mode for tiny configs (single
+        # platform, fewer interview agents). Production runs leave these
+        # unset → original full-fidelity behaviour.
+        run_agent_count = data.get('agent_count')
+        run_max_rounds = data.get('max_rounds')
+
         # 获取模拟信息
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
@@ -142,7 +148,9 @@ def generate_report():
                 agent = ReportAgent(
                     graph_id=graph_id,
                     simulation_id=simulation_id,
-                    simulation_requirement=simulation_requirement
+                    simulation_requirement=simulation_requirement,
+                    agent_count=run_agent_count,
+                    max_rounds=run_max_rounds,
                 )
                 
                 # 进度回调

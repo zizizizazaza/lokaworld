@@ -64,10 +64,24 @@ TOOL_DOCS: Dict[str, str] = {
 }
 
 
+# Map UI horizon code → human label used in Manager Agent prompt and
+# eventually in the report / chart axes.
+TIME_HORIZON_LABELS = {
+    "1w":  "1 week (very short term, hour-by-hour granularity reasonable)",
+    "2w":  "2 weeks (short term, daily-to-weekly aggregation)",
+    "4w":  "4 weeks / 1 month (default)",
+    "12w": "12 weeks / 1 quarter (medium term)",
+    "52w": "52 weeks / 1 year (long term, annualized analysis)",
+}
+
+
 # The Manager Agent's base system prompt. The schema section is filled in
 # at call time from pydantic so it stays in sync with the actual model.
-def _build_system_prompt(mode: RunMode, agent_count: int, max_rounds: int) -> str:
+def _build_system_prompt(mode: RunMode, agent_count: int, max_rounds: int,
+                          time_horizon: str = "4w",
+                          confidence_level: int = 80) -> str:
     tool_list = "\n".join(f"  - {k}: {v}" for k, v in TOOL_DOCS.items())
+    horizon_desc = TIME_HORIZON_LABELS.get(time_horizon, time_horizon)
     return f"""You are Loka's Manager Agent. Given a user question, you produce a
 WorkflowDAG — a plan for answering that question with multi-agent simulation.
 
@@ -87,6 +101,12 @@ Run mode: "{mode}"
 
 Agent population: {agent_count} (for simulation_run)
 Simulation rounds: {max_rounds} (for simulation_run)
+Forecast horizon: {time_horizon} — {horizon_desc}.
+  Frame node descriptions in terms appropriate to this window. e.g. for
+  "1w" think about hourly events, for "52w" think about quarterly trends.
+Confidence level: {confidence_level}% — bake this into chart_aggregation
+  and report_generation nodes' descriptions when relevant. Higher
+  confidence (95/99) implies wider intervals and more hedged conclusions.
 
 Output STRICT JSON matching this schema:
 {{
@@ -145,7 +165,9 @@ Rules:
 
 
 def _default_linear_dag(question: str, mode: RunMode,
-                         agent_count: int, max_rounds: int) -> Dict[str, Any]:
+                         agent_count: int, max_rounds: int,
+                         time_horizon: str = "4w",
+                         confidence_level: int = 80) -> Dict[str, Any]:
     """Fallback DAG when the Manager Agent keeps producing invalid JSON.
     Mirrors the existing pipeline_runner stages so behavior doesn't
     regress. Also used in the system prompt as a grounding example."""
@@ -154,6 +176,8 @@ def _default_linear_dag(question: str, mode: RunMode,
         "mode": mode,
         "agent_count": agent_count,
         "max_rounds": max_rounds,
+        "time_horizon": time_horizon,
+        "confidence_level": confidence_level,
         "nodes": [
             {"id": "stakeholders", "name": "Stakeholder expansion",
              "description": "Identify the groups of actors relevant to the question.",
@@ -214,6 +238,8 @@ def plan_workflow(
     agent_count: int = 2000,
     max_rounds: int = 40,
     *,
+    time_horizon: str = "4w",
+    confidence_level: int = 80,
     llm: LLMClient | None = None,
 ) -> WorkflowDAG:
     """Ask the Manager Agent to plan a workflow for `question`.
@@ -221,9 +247,14 @@ def plan_workflow(
     Retries on invalid JSON or schema-validation failure. If all retries
     fail, falls back to the default linear DAG so the caller always gets
     something runnable.
+
+    `time_horizon` and `confidence_level` are passed through to the DAG
+    so downstream nodes (chart_aggregator, ReportAgent) can read them.
     """
     client = llm or LLMClient()
-    system = _build_system_prompt(mode, agent_count, max_rounds)
+    system = _build_system_prompt(mode, agent_count, max_rounds,
+                                    time_horizon=time_horizon,
+                                    confidence_level=confidence_level)
     user = f"Question: {question.strip()}\n\nProduce the WorkflowDAG JSON now."
 
     workflow_id = _new_workflow_id()
@@ -243,6 +274,11 @@ def plan_workflow(
         try:
             raw = client.chat_json(messages=messages, temperature=0.4,
                                     max_tokens=4096)
+            # Force the user-specified horizon/confidence onto the DAG
+            # rather than trusting whatever the LLM included — those are
+            # strictly user inputs, not part of the planning decision.
+            raw["time_horizon"] = time_horizon
+            raw["confidence_level"] = confidence_level
             dag = _parse_and_validate(raw, workflow_id)
             logger.info(f"planned workflow {workflow_id} on attempt {attempt} "
                         f"({len(dag.nodes)} nodes, est {dag.total_est_minutes}m)")
@@ -254,7 +290,9 @@ def plan_workflow(
             )
 
     logger.error(f"all {MAX_PLAN_RETRIES} plan attempts failed; using default DAG")
-    default = _default_linear_dag(question, mode, agent_count, max_rounds)
+    default = _default_linear_dag(question, mode, agent_count, max_rounds,
+                                    time_horizon=time_horizon,
+                                    confidence_level=confidence_level)
     return _parse_and_validate(default, workflow_id)
 
 

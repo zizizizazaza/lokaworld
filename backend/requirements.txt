@@ -38,3 +38,13 @@ python-dotenv>=1.0.0
 
 # 数据验证
 pydantic>=2.0.0
+
+# ============= 账户体系 / Auth =============
+# Postgres + ORM
+psycopg2-binary>=2.9.9
+SQLAlchemy>=2.0.0
+# JWT verification (Privy uses ES256). [crypto] extra pulls in `cryptography`
+# which JWT needs for ES256 / RS256 signature validation.
+PyJWT[crypto]>=2.8.0
+# HTTP client for fetching Privy's JWKS endpoint (we cache the keys)
+requests>=2.31.0

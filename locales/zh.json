@@ -75,7 +75,13 @@
     "layoutGraph": "图谱",
     "layoutSplit": "双栏",
     "layoutWorkbench": "工作台",
-    "stepNames": ["图谱构建", "环境搭建", "开始模拟", "报告生成", "深度互动"]
+    "stepNames": [
+      "图谱构建",
+      "环境搭建",
+      "开始模拟",
+      "报告生成",
+      "深度互动"
+    ]
   },
   "step1": {
     "ontologyGeneration": "本体生成",
@@ -607,7 +613,9 @@
     "reportSaved": "报告已保存: {reportId}",
     "reportFolderDeleted": "报告文件夹已删除: {reportId}",
     "redirectToQuickSearch": "search_graph 已重定向到 quick_search",
-    "redirectToInsightForge": "get_simulation_context 已重定向到 insight_forge"
+    "redirectToInsightForge": "get_simulation_context 已重定向到 insight_forge",
+    "fallbackTitle": "分析报告",
+    "fallbackSummary": "基于多智能体模拟的咨询式分析报告"
   },
   "console": {
     "zepToolsInitialized": "ZepToolsService 初始化完成",

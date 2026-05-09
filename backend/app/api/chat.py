@@ -12,6 +12,7 @@ from flask import Response, jsonify, request, stream_with_context
 
 from . import chat_bp
 from ..utils.llm_client import LLMClient
+from ..utils.locale import get_locale
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.chat')
@@ -45,6 +46,25 @@ def _build_messages(data):
         }), 400)
 
     system_prompt = system_override or DEFAULT_SYSTEM_PROMPT
+
+    # Force the response language to match the request locale. The
+    # report markdown (folded into context below) is often Chinese
+    # because the LLM generates it that way, and without an explicit
+    # instruction the assistant mirrors the language of its context —
+    # producing Chinese replies in an otherwise English UI. The
+    # frontend sends Accept-Language: en for the English UI; we honour
+    # that here with a hard directive at the top of the system prompt.
+    locale = get_locale()
+    if locale.startswith('en'):
+        lang_directive = (
+            "ALWAYS respond in English. Translate any quoted Chinese "
+            "snippets from the context into English when citing them. "
+            "Do not switch to Chinese even if the source material is in Chinese."
+        )
+    else:
+        lang_directive = "请使用中文回答。"
+    system_prompt = f"{lang_directive}\n\n{system_prompt}"
+
     if context:
         system_prompt = (
             f"{system_prompt}\n\n"

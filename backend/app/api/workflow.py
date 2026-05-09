@@ -20,7 +20,7 @@ from __future__ import annotations
 import threading
 from typing import Dict
 
-from flask import jsonify, request
+from flask import g, jsonify, request
 from pydantic import ValidationError
 
 from . import workflow_bp
@@ -32,6 +32,8 @@ from ..services.workflow_executor import (
     read_run_timeline,
     resolve_decision,
 )
+from ..utils.auth import login_required
+from ..utils.locale import get_locale
 from ..utils.logger import get_logger
 
 logger = get_logger("mirofish.api.workflow")
@@ -41,13 +43,16 @@ _CACHE_LOCK = threading.Lock()
 
 
 @workflow_bp.route("/plan", methods=["POST"])
+@login_required
 def workflow_plan():
     """
     Body (JSON):
-      question:     str, required
-      mode:         "sandbox" | "community" | "user"   (default "sandbox")
-      agent_count:  int in [10, 10000]                 (default 2000)
-      max_rounds:   int in [5, 500]                    (default 40)
+      question:          str, required
+      mode:              "sandbox" | "community" | "user"   (default "sandbox")
+      agent_count:       int in [10, 10000]                 (default 2000)
+      max_rounds:        int in [5, 500]                    (default 40)
+      time_horizon:      "1w" | "2w" | "4w" | "12w" | "52w" (default "4w")
+      confidence_level:  80 | 90 | 95 | 99                  (default 80)
 
     Returns:
       { success: true, data: { ...dag, total_est_minutes } }
@@ -67,9 +72,24 @@ def workflow_plan():
         agent_count = int(body.get("agent_count") or 2000)
         max_rounds = int(body.get("max_rounds") or 40)
 
+        time_horizon = (body.get("time_horizon") or "4w").lower()
+        if time_horizon not in ("1w", "2w", "4w", "12w", "52w"):
+            return jsonify({"success": False,
+                            "error": f"invalid time_horizon: {time_horizon}"}), 400
+
+        try:
+            confidence_level = int(body.get("confidence_level") or 80)
+        except (TypeError, ValueError):
+            confidence_level = 80
+        if confidence_level not in (80, 90, 95, 99):
+            return jsonify({"success": False,
+                            "error": f"invalid confidence_level: {confidence_level}"}), 400
+
         dag = plan_workflow(
             question=question, mode=mode,
             agent_count=agent_count, max_rounds=max_rounds,
+            time_horizon=time_horizon,
+            confidence_level=confidence_level,
         )
 
         with _CACHE_LOCK:
@@ -143,6 +163,7 @@ def workflow_get(workflow_id: str):
 
 
 @workflow_bp.route("/run", methods=["POST"])
+@login_required
 def workflow_run():
     """
     Start execution of a previously-planned workflow.
@@ -209,9 +230,11 @@ def workflow_run():
                              "or include the full 'dag' in request body",
                 }), 404
 
-        run_id = start_run(dag, decision_owner_overrides=overrides)
+        run_id = start_run(dag, decision_owner_overrides=overrides,
+                           owner_user_id=g.user_id,
+                           locale=get_locale())
         logger.info(f"started run {run_id} for workflow {workflow_id} "
-                    f"(overrides={len(overrides)})")
+                    f"(overrides={len(overrides)} owner={g.user_id[:24]}...)")
         return jsonify({"success": True, "data": {
             "run_id": run_id,
             "workflow_id": workflow_id,
@@ -223,6 +246,7 @@ def workflow_run():
 
 
 @workflow_bp.route("/run/<run_id>/status", methods=["GET"])
+@login_required
 def workflow_run_status(run_id: str):
     """Poll the current status of a workflow run.
 
@@ -274,6 +298,7 @@ def _read_run_artifact(run_id: str, filename: str):
 
 
 @workflow_bp.route("/run/<run_id>/graph", methods=["GET"])
+@login_required
 def workflow_run_graph(run_id: str):
     """Return the run's graph data (02b_graph_data.json) as soon as the
     entity_extraction node has produced it. Used by the frontend to
@@ -290,6 +315,7 @@ def workflow_run_graph(run_id: str):
 
 
 @workflow_bp.route("/run/<run_id>/entities", methods=["GET"])
+@login_required
 def workflow_run_entities(run_id: str):
     """Same idea — return 02_entities.json once entity_extraction is done.
     Useful for sidebar lists on the simulation screen."""
@@ -300,6 +326,7 @@ def workflow_run_entities(run_id: str):
 
 
 @workflow_bp.route("/run/<run_id>/timeline", methods=["GET"])
+@login_required
 def workflow_run_timeline(run_id: str):
     """Return timeline events appended after `cursor` (default 0).
 
@@ -333,6 +360,7 @@ def workflow_run_timeline(run_id: str):
 
 
 @workflow_bp.route("/run/<run_id>/decision", methods=["GET"])
+@login_required
 def workflow_run_decision_get(run_id: str):
     """Fetch the current pending decision (if any).
 
@@ -349,6 +377,7 @@ def workflow_run_decision_get(run_id: str):
 
 
 @workflow_bp.route("/run/<run_id>/decision", methods=["POST"])
+@login_required
 def workflow_run_decision_post(run_id: str):
     """Resolve the current pending decision with the user's choice.
 

@@ -17,11 +17,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from flask import jsonify, request, send_file
+from flask import g, jsonify, request, send_file
 
 from . import project_bp
 from ..services.pipeline_runner import run_full_pipeline
 from ..services import chart_aggregator, data_adapter
+from ..utils.auth import login_required
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.project')
@@ -147,7 +148,38 @@ def _worker(run_id: str, doc_path: Path, requirement: str,
     logger.info(f"pipeline {run_id} completed -> project {project_id}")
 
 
+def _check_project_ownership(project_id: str):
+    """Return None if current user owns the project, else a Flask
+    response tuple to short-circuit the handler.
+
+    Anonymous projects (owner_id NULL) are accessible to anyone — this
+    keeps legacy data viewable. New runs always have an owner."""
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            # Also check the placeholder id (in-flight runs have id=run_<...>)
+            if p is None:
+                p = s.get(Project, f"run_{project_id}")
+            if p is None:
+                # No DB row → legacy / pre-account project. Allow.
+                return None
+            if p.owner_id is None:
+                return None
+            user_id = getattr(g, "user_id", None)
+            if p.owner_id != user_id:
+                return jsonify({
+                    "success": False,
+                    "error": "you don't own this project",
+                }), 403
+    except Exception as e:
+        logger.warning(f"_check_project_ownership failed: {e}")
+    return None
+
+
 @project_bp.route('/run', methods=['POST'])
+@login_required
 def project_run():
     """
     Kick off a new pipeline run.
@@ -226,6 +258,7 @@ def project_run():
 
 
 @project_bp.route('/<run_id>/status', methods=['GET'])
+@login_required
 def project_status(run_id: str):
     """
     Poll a pipeline run's current progress.
@@ -240,6 +273,7 @@ def project_status(run_id: str):
 
 
 @project_bp.route('/<project_id>/data', methods=['GET'])
+@login_required
 def project_data(project_id: str):
     """
     Fetch the assembled result bundle for a completed project.
@@ -340,9 +374,25 @@ def project_data(project_id: str):
         profiles=profiles,
         report_md=report_md,
     )
+    # Read user's horizon/confidence from the project metadata if the
+    # workflow saved it (new DAG path does); fall back to defaults so
+    # legacy projects don't break.
+    workflow_dag = load_json("01_workflow_dag.json") or {}
+    project_time_horizon = (
+        project_meta.get("time_horizon")
+        or workflow_dag.get("time_horizon")
+        or "4w"
+    )
+    project_confidence = (
+        project_meta.get("confidence_level")
+        or workflow_dag.get("confidence_level")
+        or 80
+    )
     analytics_payload = chart_aggregator.aggregate_all(
         actions,
         custom_keywords=custom_keywords,
+        time_horizon=str(project_time_horizon),
+        confidence_level=int(project_confidence),
     )
     report_payload = data_adapter.build_report_payload(
         report_md=report_md,
@@ -350,6 +400,19 @@ def project_data(project_id: str):
         meta=meta,
         report_json=report_json,
     )
+
+    # Expose profile count at the top level so the simulation screen's
+    # _loadProject can populate the "agents" stat even on the lite path
+    # where agentCategories ends up empty (no entity_extraction → no
+    # entities to bucket).
+    profile_count = 0
+    if isinstance(profiles, dict):
+        for k in ("profiles", "agents", "data"):
+            if isinstance(profiles.get(k), list):
+                profile_count = len(profiles[k])
+                break
+    elif isinstance(profiles, list):
+        profile_count = len(profiles)
 
     return jsonify({
         "success": True,
@@ -361,6 +424,7 @@ def project_data(project_id: str):
             "analytics": analytics_payload,
             "report": report_payload,
             "report_markdown": report_md,
+            "profileCount": profile_count,
         }
     })
 
@@ -375,24 +439,46 @@ def project_report_md(project_id: str):
 
 
 @project_bp.route('/list', methods=['GET'])
+@login_required
 def project_list():
     """
-    Enumerate all projects that have been persisted to the uploads dir.
+    Enumerate the current user's projects.
 
     Returns the list sorted by most-recent first. Each entry contains just
     enough metadata for a "recent projects" UI:
         { project_id, created_at, size_kb, has_report, title?, requirement? }
 
-    Per-run status files (_run_*.status.json) are filtered out.
+    Filters by owner_id (current user) using the Postgres `projects` table.
+    Falls back to filesystem scan only for projects that haven't been
+    indexed yet (legacy/in-flight). The DB is the source of truth.
     """
+    # Pull this user's project ids from DB
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        from sqlalchemy import select
+        with session_scope() as s:
+            owned_ids = set(
+                s.execute(
+                    select(Project.id).where(Project.owner_id == g.user_id)
+                ).scalars().all()
+            )
+    except Exception as e:
+        logger.warning(f"project_list DB lookup failed: {e}")
+        owned_ids = set()
+
     root = _uploads_dir()
     if not root.exists():
         return jsonify({"success": True, "data": []})
 
     projects = []
     for entry in root.iterdir():
-        # Skip the transient _run_<id>/ scratch dirs and status files
+        # Skip transient _run_<id>/ scratch dirs and status files
         if not entry.is_dir() or entry.name.startswith("_"):
+            continue
+        # Only include this user's projects (filesystem-only legacy
+        # projects are hidden — re-running creates DB-tracked ones).
+        if entry.name not in owned_ids:
             continue
 
         md_path = entry / "05c_report.md"

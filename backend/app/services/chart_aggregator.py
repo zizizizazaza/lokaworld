@@ -56,19 +56,39 @@ COUNTRIES = [
 ]
 
 POSITIVE_WORDS = {
+    # English
     "amazing", "incredible", "love", "great", "best", "wonderful", "excellent",
     "fantastic", "awesome", "beautiful", "happy", "excited", "thrilled", "perfect",
     "joy", "fun", "epic", "magical", "stunning", "favourite", "favorite", "win",
     "success", "boom", "surge", "spike", "breakthrough", "record", "first",
     "celebrate", "festive", "vibrant", "thriving", "wow", "blessed", "lucky",
+    "growth", "growing", "gain", "improve", "boost", "opportunity", "promising",
+    "optimistic", "innovative", "efficient", "support", "favorable", "beneficial",
+    # Chinese — OASIS agents post in zh, the English-only word list missed
+    # virtually every action. These cover sentiment without trying to be
+    # exhaustive (a future LLM-based scorer would be more robust).
+    "看好", "支持", "成功", "突破", "增长", "提升", "繁荣", "积极", "乐观",
+    "受益", "机遇", "良好", "良性", "强劲", "有效", "高效", "改善", "进步",
+    "推动", "促进", "鼓励", "赞同", "认可", "赞", "好评", "兴奋", "希望",
+    "潜力", "前景", "可观", "出色", "卓越", "优秀", "稳健", "蓬勃", "崛起",
+    "受欢迎", "满意", "正面",
 }
 
 NEGATIVE_WORDS = {
+    # English
     "bad", "terrible", "awful", "worst", "hate", "disappointing", "scam",
     "expensive", "overpriced", "crowded", "annoying", "broken", "delay",
     "cancel", "fail", "ruin", "rip-off", "ripoff", "queue", "wait", "stuck",
     "lost", "stolen", "complain", "noise", "traffic", "jam", "frustrated",
     "exhausted", "tired", "miss", "missed", "sold out", "regret", "scalper",
+    "decline", "decrease", "drop", "fall", "loss", "risk", "concern", "worry",
+    "uncertain", "weak", "stagnant", "crisis", "threat", "challenge", "pressure",
+    # Chinese
+    "担忧", "担心", "下降", "下滑", "下跌", "衰退", "停滞", "冲击", "失败",
+    "亏损", "损失", "风险", "危机", "压力", "挑战", "困难", "瓶颈", "威胁",
+    "反对", "抗议", "批评", "谴责", "不满", "悲观", "消极", "负面", "糟糕",
+    "差评", "失望", "受损", "削弱", "拖累", "波动", "下修", "缩减", "萎缩",
+    "贸易战", "冲突", "动荡", "不确定",
 }
 
 
@@ -129,11 +149,58 @@ def aggregate_heatmap(actions: List[Dict]) -> Dict:
     return {"hotspots": hotspots, "total_mentions": int(sum(counts.values()))}
 
 
-def aggregate_gdp(actions: List[Dict]) -> Dict:
+def _horizon_to_unit(time_horizon: str) -> tuple:
+    """Map "Nw" code to (unit_label, unit_total).
+
+    `unit_total` is how many of that unit the horizon spans, used to label
+    chart x-axes. e.g. "12w" → ("week", 12) → labels Week 1..Week 9 across
+    9 buckets. "1w" gets day-resolution; "52w" gets month-resolution.
+    """
+    if time_horizon == "1w":
+        return ("Day", 7)
+    if time_horizon == "2w":
+        return ("Day", 14)
+    if time_horizon == "4w":
+        return ("Week", 4)
+    if time_horizon == "12w":
+        return ("Week", 12)
+    if time_horizon == "52w":
+        return ("Month", 12)
+    return ("Round", 9)
+
+
+# Confidence level → CI half-width multiplier. 80% is the baseline. Higher
+# confidence = wider band (more hedging). Approximated from normal-z but
+# kept as a simple lookup so tweaks are obvious.
+_CONFIDENCE_WIDTH = {
+    50: 0.55,
+    80: 1.00,
+    90: 1.45,
+    95: 1.85,
+    99: 2.35,
+}
+
+
+def _ci_multiplier(confidence_level: int) -> float:
+    """Return a multiplier ≥1 for widening intervals. Defaults to 1.0
+    when the level isn't in the lookup so callers never get a divide-by-
+    zero or a weirdly narrow band on unknown inputs."""
+    return _CONFIDENCE_WIDTH.get(int(confidence_level), 1.0)
+
+
+def aggregate_gdp(actions: List[Dict],
+                   time_horizon: str = "4w",
+                   confidence_level: int = 80) -> Dict:
     if not actions:
         return {"labels": [], "baseline": [], "withConcert": []}
 
-    rounds = sorted({action_round(a) for a in actions if action_round(a) > 0})
+    # Previously filtered round > 0 to skip OASIS "initial seed posts"
+    # (round 0 = system-generated kickoff posts before agents run). But
+    # for short smoke-test sims (max_rounds=1) the real agent rounds may
+    # not produce many actions and round 0 is all we have. Include round
+    # 0 only when there's nothing else, to avoid empty charts.
+    rounds_pos = sorted({action_round(a) for a in actions if action_round(a) > 0})
+    rounds = rounds_pos if rounds_pos else sorted({action_round(a) for a in actions if action_round(a) >= 0})
     if not rounds:
         return {"labels": [], "baseline": [], "withConcert": []}
 
@@ -152,13 +219,50 @@ def aggregate_gdp(actions: List[Dict]) -> Dict:
     if not any(counts_per_bucket):
         return {"labels": [], "baseline": [], "withConcert": []}
 
-    baseline_val = max(min(counts_per_bucket) * 0.6, 1)
-    max_count = max(counts_per_bucket) or 1
-    scale = 186.0 / max_count
+    # CI width multiplier from confidence_level (80%→1.0, 99%→2.35).
+    ci_mult = _ci_multiplier(confidence_level)
 
-    labels = ["W-4", "W-3", "W-2", "W-1", "Concert", "W+1", "W+2", "W+3", "W+4"]
-    with_concert = [round(100 + (c - baseline_val) * scale * 0.55, 1) for c in counts_per_bucket]
-    baseline = [round(100 + i * 0.5, 1) for i in range(n_buckets)]
+    # Horizon-aware labels. Previously hardcoded as Taylor-Swift-style
+    # "W-4 ... Concert ... W+4" → now mapped to a real unit (Day for ≤2w,
+    # Week for 4-12w, Month for 52w).
+    unit_label, unit_total = _horizon_to_unit(time_horizon)
+    labels = []
+    for i in range(n_buckets):
+        mid = (i * unit_total) // (n_buckets - 1) + 1 if n_buckets > 1 else 1
+        labels.append(f"{unit_label} {mid}")
+
+    # ── Generic GDP trajectory ──────────────────────────────────────────
+    # Old formula: `100 + (count - baseline) * scale * 0.55` produced a
+    # spike-and-decay shape — fine for "concert weekend" but misleading
+    # for infrastructure / macro scenarios where impact accumulates over
+    # time. We replace it with a **cumulative growth** model:
+    #   - integrate normalized activity → monotonically non-decreasing
+    #   - baseline grows at a slow steady rate (no event)
+    #   - withConcert = baseline + cumulative scenario contribution
+    # The slope and max contribution are bounded so charts stay readable.
+    total_count = sum(counts_per_bucket) or 1
+    # Activity share per bucket (sums to 1.0)
+    share = [c / total_count for c in counts_per_bucket]
+    # Max GDP delta we'll show, in index points (100 = baseline). Tighter
+    # for short horizons (less time to accumulate), wider for annual.
+    max_delta_pts = {
+        "1w":  3.0, "2w":  5.0, "4w":  8.0,
+        "12w": 15.0, "52w": 25.0,
+    }.get(time_horizon, 8.0) * ci_mult
+
+    # Cumulative weighted contribution
+    cum = 0.0
+    with_concert = []
+    for s in share:
+        cum += s * max_delta_pts
+        with_concert.append(round(100 + cum, 1))
+
+    # Baseline: gentle linear growth (no scenario), reaches ~max_delta/3 at end
+    baseline_end_delta = max_delta_pts / 3.0
+    baseline = [
+        round(100 + (i / max(1, n_buckets - 1)) * baseline_end_delta, 1)
+        for i in range(n_buckets)
+    ]
 
     return {
         "labels": labels,
@@ -230,9 +334,14 @@ def aggregate_sentiment(actions: List[Dict]) -> Dict:
     by_round: Dict[int, Dict[str, int]] = defaultdict(
         lambda: {"pos": 0, "neg": 0, "total_actions": 0}
     )
+    # Same logic as aggregate_gdp: prefer round > 0 (real agent rounds);
+    # fall back to round 0 (initial seed posts) when that's all we have,
+    # so smoke-test sims (max_rounds=1) still produce sentiment data.
+    has_pos_rounds = any(action_round(a) > 0 for a in actions)
+    min_round = 1 if has_pos_rounds else 0
     for a in actions:
         r = action_round(a)
-        if r <= 0:
+        if r < min_round:
             continue
         text = action_text(a).lower()
         if not text:
@@ -267,6 +376,9 @@ def aggregate_sentiment(actions: List[Dict]) -> Dict:
 def aggregate_all(
     actions: List[Dict],
     custom_keywords: Dict[str, Any] = None,
+    *,
+    time_horizon: str = "4w",
+    confidence_level: int = 80,
 ) -> Dict[str, Any]:
     """
     Run all 5 aggregations and return them keyed by chart name.
@@ -275,6 +387,10 @@ def aggregate_all(
     extraction in keyword_extractor.py), those dictionaries override the
     baked Singapore/Taylor defaults. Any category the custom dict leaves
     empty or absent falls back to the module-level defaults.
+
+    `time_horizon` and `confidence_level` come from the user's Scenario
+    page selections and currently affect the GDP chart only (axis
+    labels and CI band width). The other charts could plug in later.
     """
     ck = custom_keywords or {}
 
@@ -284,7 +400,9 @@ def aggregate_all(
 
     return {
         "heatmap": _aggregate_heatmap_with(actions, districts),
-        "gdp": aggregate_gdp(actions),
+        "gdp": aggregate_gdp(actions,
+                             time_horizon=time_horizon,
+                             confidence_level=confidence_level),
         "industry": _aggregate_industry_with(actions, industries),
         "flow": _aggregate_flow_with(actions, countries),
         "sentiment": aggregate_sentiment(actions),

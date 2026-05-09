@@ -1,5 +1,5 @@
 // Agents screen — MiroFish-style Split Layout
-// Left: Full-height live knowledge graph | Right: Build steps → Simulation feed
+// Left: Full-height live knowledge graph | Right: Live workflow timeline → Simulation feed
 //
 // This screen absorbs the former `simulation.js` screen — peter-jim merged
 // "World Build" and "Simulation" into two phases of the same sandbox view.
@@ -19,20 +19,35 @@ import {
   metricsTimeline as staticMetricsTimeline,
   metricsBaseline as staticMetricsBaseline,
 } from '../data/simulation.js';
-import { createAgentModal, showAgentDetail, showNodeDetail } from '../components/agent-modal.js';
-import { delay, staggerReveal, formatNumber } from '../utils/animation.js';
+import { createAgentModal } from '../components/agent-modal.js';
+import { delay } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
-import { ensureDirectorPanel } from '../components/director-panel.js';
+import { mountLiveTimeline } from '../components/live_timeline.js';
+import { runKimiTimelineDemo } from '../lib/kimi_timeline_demo.js';
+import { getConfig, getCurrentPlan } from '../lib/participation_state.js';
+import {
+  DECISION_POINTS, PARTICIPATION_MODES,
+  computeCommunityLeader, computeAgentConsensus,
+  planStepsToDecisionPointIds,
+  PLAN_STEP_TO_DP_IDS,
+} from '../data/decision_points.js';
+
+/** Preview Kimi-style timeline without backend: `#agents?demoTimeline=1` */
+function _agentsKimiDemoFromHash() {
+  const h = window.location.hash || '';
+  const qi = h.indexOf('?');
+  if (qi < 0) return false;
+  const q = new URLSearchParams(h.slice(qi + 1));
+  return q.get('demoTimeline') === '1' || q.get('demo') === 'kimi';
+}
 
 // Flag: set true by loka:run-started, false by completed/failed/loadProject.
 // When true, _runAnimation short-circuits the mock — the right panel
-// shows a 'live run in progress' state populated by timeline events
-// (via DirectorPanel) instead of fake Sarah Chen / Raffles Hotel rows.
+// shows a Kimi-style live timeline fed by `loka:run-event`.
 let progressiveRunActive = false;
 
-// Live accumulator — populated by loka:run-event so the right side
-// (kg-log, agent-list, sim-feed, stats) reflects real backend events
-// instead of mock content. Reset per run.
+// Live accumulator — populated by loka:run-event for the KG canvas,
+// sim-feed, and legacy hidden #stat-* fields. Reset per run.
 let liveAcc = null;
 function resetLiveAcc() {
   liveAcc = {
@@ -139,81 +154,125 @@ function _liveAccToGraphData() {
   return { nodes, edges };
 }
 
-function _appendKgLog(logEl, text, color) {
-  if (!logEl) return;
-  // Clear placeholder div on first real event
-  const placeholder = logEl.querySelector('div[style*="awaiting"]');
-  if (placeholder) logEl.innerHTML = '';
-  const line = document.createElement('div');
-  line.className = 'sbp-log-line';
-  line.style.color = color || '';
-  const ts = new Date().toLocaleTimeString('en-US', {
-    hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-  line.textContent = `[${ts}] ${text}`;
-  logEl.appendChild(line);
-  while (logEl.children.length > 250) logEl.removeChild(logEl.firstChild);
-  logEl.scrollTop = logEl.scrollHeight;
+function _escHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
-function _renderProgressiveAgentList(el) {
-  if (!liveAcc) return;
-  const listEl = el.querySelector('#agent-list');
-  if (!listEl) return;
-  listEl.innerHTML = '';
-  const byType = new Map();
-  for (const a of liveAcc.agents) {
-    if (!byType.has(a.type)) byType.set(a.type, []);
-    byType.get(a.type).push(a);
-  }
-  for (const [type, agents] of byType) {
-    const hdr = document.createElement('div');
-    hdr.style.cssText = `
-      font-size:10px; color:#94a3b8; padding:10px 4px 6px 4px;
-      font-weight:700; text-transform:uppercase; letter-spacing:0.08em;
-      border-top:1px solid rgba(148,163,184,0.06);
+// Lazy-mount the report streaming pane inside `#live-timeline-stream` on first
+// `report_section_start` event. Adds a one-time stylesheet for the
+// streaming blocks (caret blink, pulse dot, indented body).
+function _ensureReportStream(el) {
+  if (el.querySelector('#report-stream')) return;
+  const streamHost = el.querySelector('#live-timeline-stream');
+  if (!streamHost) return;
+  const wrap = document.createElement('div');
+  wrap.id = 'report-stream';
+  // No max-height / overflow:auto here — the outer .lt-scroll already
+  // owns vertical scroll. Adding an inner scroller produced two visible
+  // scrollbars stacked side-by-side and forced the user to scroll twice
+  // (outer → inner) to read a streaming report section.
+  wrap.style.cssText = [
+    'margin-top:14px',
+    'padding:12px 14px 14px',
+    'background:rgba(15,23,42,0.65)',
+    'border:1px solid rgba(96,165,250,0.18)',
+    'border-radius:8px',
+    'font-size:11px',
+    'line-height:1.7',
+    'color:#cbd5e1',
+  ].join(';');
+  streamHost.appendChild(wrap);
+  // Inject stylesheet once
+  if (!document.getElementById('report-stream-styles')) {
+    const s = document.createElement('style');
+    s.id = 'report-stream-styles';
+    s.textContent = `
+      .report-stream-block {
+        margin: 8px 0 14px;
+        padding: 8px 0;
+        border-bottom: 1px dashed rgba(148,163,184,0.18);
+      }
+      .report-stream-block:last-child { border-bottom: none; }
+      .report-stream-block__head {
+        display: flex; align-items: center; gap: 8px;
+        font-family: 'Inter Tight', sans-serif;
+        font-size: 12px; font-weight: 600;
+        color: #93c5fd; margin-bottom: 6px;
+      }
+      .report-stream-block__pulse {
+        width: 7px; height: 7px; border-radius: 50%;
+        background: #60a5fa;
+        box-shadow: 0 0 6px #60a5fa;
+        animation: reportStreamPulse 1.2s infinite;
+      }
+      .report-stream-block.is-active .report-stream-block__title { color: #fff; }
+      .report-stream-block:not(.is-active) .report-stream-block__pulse {
+        background: #34d399; box-shadow: none; animation: none;
+      }
+      .report-stream-block__caret {
+        margin-left: 4px; color: #93c5fd;
+        animation: reportStreamCaret 0.8s infinite;
+      }
+      .report-stream-block__body {
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: #cbd5e1;
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-size: 12.5px; line-height: 1.7;
+      }
+      @keyframes reportStreamPulse {
+        0%,100% { opacity: 1; transform: scale(1); }
+        50%     { opacity: 0.4; transform: scale(0.7); }
+      }
+      @keyframes reportStreamCaret {
+        0%,100% { opacity: 1; } 50% { opacity: 0; }
+      }
     `;
-    hdr.innerHTML = `${type} <span style="color:#64748b; font-weight:500;">· ${agents.length}</span>`;
-    listEl.appendChild(hdr);
-    for (const a of agents.slice(0, 30)) {
-      const row = document.createElement('div');
-      row.className = 'sbp-agent-row';
-      row.style.cssText = 'opacity:0; transform:translateX(8px); transition: opacity .25s ease, transform .25s ease;';
-      const initial = (a.name || '?').slice(0, 2).toUpperCase();
-      const summary = (a.summary || type || 'Agent').slice(0, 60);
-      row.innerHTML = `
-        <div class="sbp-agent-avatar" style="background:#1e293b;color:#e2e8f0;font-size:11px;font-weight:600;">${initial}</div>
-        <div class="sbp-agent-info">
-          <div class="sbp-agent-name">${a.name}</div>
-          <div class="sbp-agent-role">${summary}</div>
-        </div>
-      `;
-      listEl.appendChild(row);
-      requestAnimationFrame(() => {
-        row.style.opacity = '1';
-        row.style.transform = 'translateX(0)';
-      });
-    }
-    if (agents.length > 30) {
-      const more = document.createElement('div');
-      more.style.cssText = 'font-size:10px; color:#64748b; padding:4px 0 8px 8px;';
-      more.textContent = `+${agents.length - 30} more in this group`;
-      listEl.appendChild(more);
-    }
+    document.head.appendChild(s);
   }
-  const counter = el.querySelector('#agent-counter');
-  if (counter) {
-    const target = liveAcc.agentsTargetTotal || liveAcc.agents.length;
-    if (target > liveAcc.agents.length) {
-      counter.innerHTML = `
-        <span style="color:#34D399;">${liveAcc.agents.length}</span>
-        <span style="color:#94a3b8;">visualized · ${target.toLocaleString()} simulated</span>
-      `;
-    } else {
-      counter.textContent = `${liveAcc.agents.length} agent profiles generated`;
-      counter.style.color = liveAcc.agents.length > 0 ? '#34D399' : '';
-    }
+}
+
+// Re-render the bottom-left KG legend so it only shows entity types
+// present on the canvas right now. The static template lists 5 default
+// types; once a real project (or live run) populates the canvas we
+// replace the legend with the actual type set so users don't see 17
+// entries for a graph that only has 4.
+function _renderLegend(el, presentTypes) {
+  const legend = el.querySelector('#kg-legend');
+  if (!legend) return;
+  // Filter to types we have a color for (skip generic 'Agent', 'Stakeholder'
+  // when we have something more specific). Order: known DARK_ENTITY_COLORS
+  // keys first (in their definition order), then any unrecognized types
+  // in alphabetical order.
+  const known = Object.keys(DARK_ENTITY_COLORS);
+  const present = new Set(presentTypes || []);
+  // Drop generic catch-all labels if there's at least one specific type
+  const hasSpecific = [...present].some(t => !['Entity', 'Agent', 'Stakeholder', 'Role', 'Node'].includes(t));
+  if (hasSpecific) {
+    ['Entity', 'Agent', 'Stakeholder', 'Role', 'Node'].forEach(g => present.delete(g));
   }
+  const ordered = [];
+  for (const t of known) if (present.has(t)) ordered.push(t);
+  for (const t of [...present].sort()) {
+    if (!ordered.includes(t)) ordered.push(t);
+  }
+  if (!ordered.length) {
+    // Hide legend entirely when nothing is on canvas
+    legend.style.display = 'none';
+    return;
+  }
+  legend.style.display = '';
+  legend.innerHTML = ordered.map(t => {
+    const c = DARK_ENTITY_COLORS[t] || _hashColor(t);
+    return `
+      <span class="sandbox-legend-item">
+        <span class="sandbox-legend-dot" style="background:${c}; color:${c};"></span>${t}
+      </span>
+    `;
+  }).join('');
 }
 
 function _appendSimFeedAction(feedEl, action) {
@@ -265,76 +324,37 @@ function _appendSimFeedAction(feedEl, action) {
   feedEl.scrollTop = feedEl.scrollHeight;
 }
 
-// Wipe the right-side mock content (kg-log, agent-list, sim-feed,
-// behavior chain, metrics) and show a 'live run · awaiting events'
-// placeholder. DirectorPanel handles the actual streaming narrative.
+// Wipe the right-side sim-feed + legacy stats before a new live run.
 function _resetRightPanelToLive(el) {
   const wipeEl = (sel, html) => {
     const e = el.querySelector(sel);
     if (e) e.innerHTML = html;
   };
-  const livePlaceholder = `
-    <div style="padding:18px 14px; text-align:center; color:#94a3b8;
-                font-size:11px; line-height:1.6;">
-      <span style="display:inline-block; width:8px; height:8px;
-                   border-radius:50%; background:#60A5FA;
-                   box-shadow:0 0 8px #60A5FA;
-                   animation: simLivePulse 1.4s ease-in-out infinite;
-                   vertical-align:middle; margin-right:6px;"></span>
-      Live · awaiting backend events
-    </div>
-  `;
-  wipeEl('#kg-log', livePlaceholder);
-  wipeEl('#agent-list', '');
   wipeEl('#sim-feed', `
     <div class="sim-feed__init">
       <div class="sim-feed__init-dot"></div>
       <span>Simulation will begin once agents are ready…</span>
     </div>
   `);
-  // Behavior chain step replaced with a real-mode placeholder
-  const chainEl = el.querySelector('#behavior-chain');
-  if (chainEl && !chainEl.dataset.live) {
-    chainEl.dataset.live = '1';
-    chainEl.innerHTML = `
-      <div style="padding:14px; text-align:center; color:#64748b;
-                  font-size:11px; line-height:1.5;">
-        Behavior chain analysis appears in the
-        <strong style="color:#93c5fd;">final report</strong>.
-      </div>
-    `;
-  }
-  // Reset stats
   ['#stat-nodes', '#stat-edges', '#stat-agents'].forEach(s => {
+    const e = el.querySelector(s);
+    if (e) e.textContent = '0';
+  });
+  ['#kg-node-count', '#kg-edge-count', '#kg-agent-count'].forEach(s => {
     const e = el.querySelector(s);
     if (e) e.textContent = '0';
   });
   const acc = el.querySelector('#stat-accuracy');
   if (acc) acc.textContent = '—';
-  // Counter under agent list
-  const counter = el.querySelector('#agent-counter');
-  if (counter) {
-    counter.textContent = 'Awaiting agent generation…';
-    counter.style.color = '';
-  }
-  // Inject keyframe once
-  if (!document.getElementById('sim-live-keyframes')) {
-    const k = document.createElement('style');
-    k.id = 'sim-live-keyframes';
-    k.textContent = `@keyframes simLivePulse {
-      0%,100%{opacity:1;transform:scale(1);}
-      50%{opacity:0.3;transform:scale(0.7);}
-    }`;
-    document.head.appendChild(k);
+  if (!progressiveRunActive) {
+    const progFill = el.querySelector('#sim-progress-fill');
+    const progLbl  = el.querySelector('#sim-progress-label');
+    const progPct  = el.querySelector('#sim-progress-pct');
+    if (progFill) progFill.style.width = '0%';
+    if (progLbl)  progLbl.textContent  = 'Build progress';
+    if (progPct)  progPct.textContent  = '0%';
   }
 }
-import { getConfig, getCurrentPlan } from '../lib/participation_state.js';
-import {
-  DECISION_POINTS, PARTICIPATION_MODES,
-  computeCommunityLeader, computeAgentConsensus,
-  planStepsToDecisionPointIds,
-  PLAN_STEP_TO_DP_IDS,
-} from '../data/decision_points.js';
 
 // Mutable refs — _loadProject swaps these to the real backend payload.
 let agentCategories = staticAgentCategories;
@@ -352,17 +372,63 @@ let customGraphData = null;
  * expects. Edges use the new {from, to, label} format. Positions are seeded
  * by hashing node names so layout is stable across reloads.
  */
-function buildKgFromCustomGraph(graph, w, h) {
+function buildKgFromCustomGraph(graph, w, h, opts = {}) {
   const rawNodes = graph?.nodes || [];
   const rawEdges = graph?.edges || [];
   if (!rawNodes.length) return null;
+  const maxNodes = Math.min(4000, Math.max(50, opts.maxNodes ?? 200));
 
-  const pickColor = (labels) => {
-    for (const l of labels || []) {
+  // The synthesized graph (lite path, no Zep) writes nodes with `id`,
+  // not `uuid`, and labels degenerate to ['Agent', 'Entity']. The
+  // helpers below recover specific type info from the node `name`
+  // (e.g. "MediaOutlet #3" → "MediaOutlet") so colors aren't all green.
+  const GENERIC_LABELS = new Set(['Agent', 'Entity', 'Node', 'Stakeholder']);
+  const KNOWN_TYPES = [
+    'MediaOutlet', 'GovernmentAgency', 'TransportOperator',
+    'FinancialInstitution', 'HospitalityBusiness', 'HospitalityAsset', 'ConstructionCompany',
+    'SocialMediaInfluencer', 'TravelPlatform', 'Organization', 'Person',
+    'Company', 'GovAgency', 'Venue', 'Sector', 'Event', 'Policy', 'Asset',
+  ];
+  function deriveTypeFromName(name) {
+    if (!name) return null;
+    // Stub-path naming: "<Type> #<N>"
+    if (name.includes(' #')) {
+      const head = name.split(' #', 1)[0].trim();
+      if (head) return head;
+    }
+    // Substring match against known types for non-stub names
+    for (const t of KNOWN_TYPES) {
+      if (name.includes(t)) return t;
+    }
+    return null;
+  }
+  function nodeId(n) {
+    return n.uuid || n.id;
+  }
+
+  const pickColor = (node) => {
+    const labels = node.labels || node.label_list || [];
+    // Prefer specific (non-generic) labels first
+    for (const l of labels) {
+      if (GENERIC_LABELS.has(l)) continue;
       if (DARK_ENTITY_COLORS[l]) return DARK_ENTITY_COLORS[l];
       if (entityTypes && entityTypes[l]) return entityTypes[l];
     }
-    return DARK_ENTITY_COLORS.Entity || '#34D399';
+    // Recover from node name when labels are all generic
+    const derived = deriveTypeFromName(node.name);
+    if (derived) {
+      if (DARK_ENTITY_COLORS[derived]) return DARK_ENTITY_COLORS[derived];
+      if (entityTypes && entityTypes[derived]) return entityTypes[derived];
+    }
+    // Last resort: any label match (including generic 'Entity' = green)
+    for (const l of labels) {
+      if (DARK_ENTITY_COLORS[l]) return DARK_ENTITY_COLORS[l];
+    }
+    // Hash-based color so unknown but consistent types get a stable hue,
+    // not a sea of identical grey nodes. Use the first non-generic label
+    // (or the node name) as the seed so the same type keeps the same hue.
+    const seed = labels.find(l => !GENERIC_LABELS.has(l)) || derived || node.name || '';
+    return seed ? _hashColor(seed) : '#A6ADC8';
   };
 
   const hashSeed = (s) => {
@@ -385,15 +451,16 @@ function buildKgFromCustomGraph(graph, w, h) {
     if (t) degree.set(t, (degree.get(t) || 0) + 1);
   }
   const sortedNodes = [...rawNodes].sort((a, b) => {
-    const da = degree.get(a.uuid) || 0;
-    const db = degree.get(b.uuid) || 0;
+    const da = degree.get(nodeId(a)) || 0;
+    const db = degree.get(nodeId(b)) || 0;
     return db - da;
   });
-  const kept = sortedNodes.slice(0, 200);
-  const keptIds = new Set(kept.map(n => n.uuid));
+  const kept = sortedNodes.slice(0, maxNodes);
+  const keptIds = new Set(kept.map(n => nodeId(n)));
 
   const nodes = kept.map((n, i) => {
-    const deg = degree.get(n.uuid) || 0;
+    const nid = nodeId(n);
+    const deg = degree.get(nid) || 0;
     const isCore = i < 10;
     const size = isCore ? 18 - i * 0.6 : Math.max(4, Math.min(10, 4 + deg * 0.7));
     let x, y;
@@ -402,17 +469,21 @@ function buildKgFromCustomGraph(graph, w, h) {
       x = w * 0.5 + Math.cos(angle) * w * 0.18;
       y = h * 0.5 + Math.sin(angle) * h * 0.22;
     } else {
-      const angle = seeded(n.uuid, 1) * Math.PI * 2;
-      const r = 0.25 + seeded(n.uuid, 2) * 0.35;
+      const angle = seeded(nid, 1) * Math.PI * 2;
+      const r = 0.25 + seeded(nid, 2) * 0.35;
       x = w * 0.5 + Math.cos(angle) * w * r;
       y = h * 0.5 + Math.sin(angle) * h * r;
     }
+    // Compute the human-readable type once for both color and tooltip use
+    const labels = n.labels || n.label_list || [];
+    const specificLabel = labels.find(l => !GENERIC_LABELS.has(l));
+    const typeLabel = specificLabel || deriveTypeFromName(n.name) || labels[0] || 'Entity';
     return {
-      id: n.uuid,
+      id: nid,
       label: (n.name || 'Unknown').slice(0, 18),
       size,
-      color: pickColor(n.labels || n.label_list),
-      type: (n.labels || [])[0] || 'Entity',
+      color: pickColor(n),
+      type: typeLabel,
       x: Math.max(14, Math.min(w - 14, x)),
       y: Math.max(14, Math.min(h - 14, y)),
       vx: 0, vy: 0,
@@ -436,14 +507,48 @@ function buildKgFromCustomGraph(graph, w, h) {
 // ─── Node color palette (dark-theme optimized) ───────────────────────────
 // Catppuccin Mocha — pastel-on-dark palette, perceptually balanced.
 // Mirrors src/screens/kg-3d.js ENTITY_COLORS so the legend, the procedural
-// mock and the real Zep render all agree on hue.
+// mock and the real Zep render all agree on hue. Includes both short
+// keys (Company / GovAgency) and the longer specific names the LLM
+// often emits (FinancialInstitution / GovernmentAgency / etc) so we
+// don't fall through to grey for common entity types.
 const DARK_ENTITY_COLORS = {
-  Person:      '#F38BA8', // pink
-  Company:     '#89B4FA', // blue
-  Entity:      '#A6E3A1', // green
-  GovAgency:   '#CBA6F7', // mauve
-  MediaOutlet: '#F9E2AF', // yellow
+  Person:               '#F38BA8', // pink
+  Company:              '#89B4FA', // blue
+  Entity:               '#A6E3A1', // green
+  GovAgency:            '#CBA6F7', // mauve
+  GovernmentAgency:     '#CBA6F7',
+  MediaOutlet:          '#F9E2AF', // yellow
+  FinancialInstitution: '#94E2D5', // teal
+  TransportOperator:    '#74C7EC', // sapphire
+  HospitalityBusiness:  '#FAB387', // peach
+  HospitalityAsset:     '#FAB387',
+  HospitalityBrand:     '#FAB387',
+  LocalFan:             '#FACC15',
+  Tourist:              '#FB923C',
+  ConstructionCompany:  '#F2CDCD', // flamingo
+  SocialMediaInfluencer:'#B4BEFE', // lavender
+  TravelPlatform:       '#80E2D9', // cyan-ish
+  Organization:         '#A6ADC8', // subtle blue-grey
+  IndustryAnalyst:      '#FAB387',
+  CorporateExecutive:   '#89B4FA',
+  Stakeholder:          '#F38BA8', // treat raw stakeholders as people
+  Role:                 '#F38BA8',
 };
+
+// Stable hash → color for any entity type not in the explicit map.
+// Prevents the "everything that doesn't match falls to grey" effect
+// while still keeping known types on their canonical colors.
+const _PALETTE_FALLBACK = [
+  '#F38BA8', '#89B4FA', '#A6E3A1', '#CBA6F7', '#F9E2AF',
+  '#94E2D5', '#74C7EC', '#FAB387', '#F2CDCD', '#B4BEFE',
+];
+function _hashColor(s) {
+  let h = 0;
+  for (let i = 0; i < String(s).length; i++) {
+    h = ((h << 5) - h + String(s).charCodeAt(i)) | 0;
+  }
+  return _PALETTE_FALLBACK[Math.abs(h) % _PALETTE_FALLBACK.length];
+}
 
 function generateDenseKG(w, h) {
   const coreNodes = [
@@ -488,8 +593,13 @@ function generateDenseKG(w, h) {
     { from: 'bloomberg',to: 'sg',        label: 'reported on impact'  },
   ];
 
-  const types  = Object.keys(DARK_ENTITY_COLORS);
-  const colors = Object.values(DARK_ENTITY_COLORS);
+  // Mock-graph types are gated by `namesByType` below — DARK_ENTITY_COLORS
+  // grew to 17 keys for the real-run color palette, but the demo only has
+  // names prepared for the original 5 (Person/Company/Entity/GovAgency/
+  // MediaOutlet). Restrict here so `namesByType[type].length` doesn't
+  // crash on the new keys.
+  const types  = ['Person', 'Company', 'Entity', 'GovAgency', 'MediaOutlet'];
+  const colors = types.map(t => DARK_ENTITY_COLORS[t]);
   const clusterCenters = [
     { x:0.50, y:0.35 }, { x:0.25, y:0.55 }, { x:0.70, y:0.50 },
     { x:0.40, y:0.70 }, { x:0.15, y:0.40 }, { x:0.80, y:0.35 },
@@ -563,7 +673,11 @@ function generateDenseKG(w, h) {
 
   const nodes = coreNodes.map(n => ({ ...n, x: n.fx * w, y: n.fy * h, vx: 0, vy: 0 }));
 
-  for (let i = 0; i < 1000; i++) {
+  // Demo graph size: was 1000 satellite nodes, which made the canvas
+  // visibly lag on lower-end laptops and produced misleading stats
+  // ("1012 nodes / 1236 edges") that don't match any real run config.
+  // 300 still looks dense without tanking framerate.
+  for (let i = 0; i < 300; i++) {
     const cluster = clusterCenters[i % clusterCenters.length];
     const typeIdx = i % types.length;
     const type    = types[typeIdx];
@@ -674,13 +788,17 @@ export function createAgents(onComplete) {
           </button>
         </div>
 
-        <!-- Legend bottom-left -->
+        <!-- Legend bottom-left — populated dynamically by _renderLegend()
+             with only the entity types actually present on the canvas.
+             Static fallback so the slot has SOMETHING before live data
+             arrives. -->
         <div class="sandbox-kg-legend" id="kg-legend">
-          ${Object.entries(DARK_ENTITY_COLORS).map(([t,c]) => `
-            <span class="sandbox-legend-item">
-              <span class="sandbox-legend-dot" style="background:${c}; color:${c};"></span>${t}
-            </span>
-          `).join('')}
+          ${['Person', 'Company', 'Entity', 'GovAgency', 'MediaOutlet']
+            .map(t => `
+              <span class="sandbox-legend-item">
+                <span class="sandbox-legend-dot" style="background:${DARK_ENTITY_COLORS[t]}; color:${DARK_ENTITY_COLORS[t]};"></span>${t}
+              </span>
+            `).join('')}
         </div>
 
         <!-- Hint bottom-right -->
@@ -698,82 +816,18 @@ export function createAgents(onComplete) {
           <div class="sim-panel__progress-fill" id="sim-progress-fill"></div>
         </div>
         <div class="sim-panel__progress-meta">
-          <span id="sim-progress-label">Step 1 of 3</span>
+          <span id="sim-progress-label">Build progress</span>
           <span id="sim-progress-pct">0%</span>
         </div>
       </header>
 
       <div class="sim-panel__body" id="sim-panel-body">
-        <!-- ══ PHASE 1: BUILD ══ -->
-        <div id="phase-build">
-          <!-- Step 1 -->
-          <div class="sim-bstep is-active is-open" id="step-1" data-step="1">
-            <div class="sim-bstep__header" id="step-1-hdr">
-              <div class="sim-bstep__num" id="step-1-num">1</div>
-              <div class="sim-bstep__info">
-                <div class="sim-bstep__name">Knowledge graph construction</div>
-                <div class="sim-bstep__status" id="step-1-status">Initialising…</div>
-              </div>
-              <div class="sbp-step-badge" id="step-1-badge"></div>
-              <span class="sim-bstep__chev">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-              </span>
-            </div>
-            <div class="sim-bstep__body" id="step-1-body">
-              <div class="sim-bstep__body-inner">
-                <ul class="sim-bstep__log" id="kg-log"></ul>
-              </div>
-            </div>
-          </div>
-
-          <!-- Step 2 -->
-          <div class="sim-bstep" id="step-2" data-step="2">
-            <div class="sim-bstep__header" id="step-2-hdr">
-              <div class="sim-bstep__num" id="step-2-num">2</div>
-              <div class="sim-bstep__info">
-                <div class="sim-bstep__name">Agent population generation</div>
-                <div class="sim-bstep__status" id="step-2-status">Waiting…</div>
-              </div>
-              <div class="sbp-step-badge" id="step-2-badge"></div>
-              <span class="sim-bstep__chev">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-              </span>
-            </div>
-            <div class="sim-bstep__body" id="step-2-body">
-              <div class="sim-bstep__body-inner">
-                <div class="sbp-counter" id="agent-counter">Preparing agent profiles…</div>
-                <div class="sbp-agent-list" id="agent-list"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Step 3 -->
-          <div class="sim-bstep" id="step-3" data-step="3">
-            <div class="sim-bstep__header" id="step-3-hdr">
-              <div class="sim-bstep__num" id="step-3-num">3</div>
-              <div class="sim-bstep__info">
-                <div class="sim-bstep__name">Economic behaviour chain mapping</div>
-                <div class="sim-bstep__status" id="step-3-status">Waiting…</div>
-              </div>
-              <div class="sbp-step-badge" id="step-3-badge"></div>
-              <span class="sim-bstep__chev">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-              </span>
-            </div>
-            <div class="sim-bstep__body" id="step-3-body">
-              <div class="sim-bstep__body-inner">
-                <div class="sbp-chain" id="behavior-chain"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Hidden: legacy stats containers JS still writes to. -->
-          <div class="sbp-stats-bar" id="sbp-stats-bar" style="display:none;">
-            <div class="sbp-stat-val" id="stat-nodes">0</div>
-            <div class="sbp-stat-val" id="stat-edges">0</div>
-            <div class="sbp-stat-val" id="stat-agents">0</div>
-            <div class="sbp-stat-val" id="stat-accuracy">—</div>
-          </div>
+        <!-- Hidden: legacy #stat-* — live events + growth bridge still write here. -->
+        <div class="sbp-stats-bar" id="sbp-stats-bar" style="display:none;">
+          <div class="sbp-stat-val" id="stat-nodes">0</div>
+          <div class="sbp-stat-val" id="stat-edges">0</div>
+          <div class="sbp-stat-val" id="stat-agents">0</div>
+          <div class="sbp-stat-val" id="stat-accuracy">—</div>
         </div>
 
         <!-- ══ PHASE 2: SIMULATION ══ -->
@@ -826,52 +880,8 @@ export function createAgents(onComplete) {
     </aside>
   `;
 
-  // ── Build agent rows ──────────────────────────────────────────────────
-  const agentListEl = el.querySelector('#agent-list');
-  agentCategories.forEach(cat => {
-    cat.agents.forEach(agent => {
-      const row = document.createElement('div');
-      row.className = 'sbp-agent-row';
-      row.style.opacity = '0';
-      row.style.transform = 'translateX(12px)';
-      const avatarContent = agent.avatar.startsWith('http')
-        ? `<img src="${agent.avatar}" alt="${agent.name}" style="width:100%;height:100%;border-radius:inherit;" />`
-        : agent.avatar;
-      row.innerHTML = `
-        <div class="sbp-agent-avatar" style="background:${cat.bgColor}">${avatarContent}</div>
-        <div class="sbp-agent-info">
-          <div class="sbp-agent-name">${agent.name}</div>
-          <div class="sbp-agent-role">${agent.role}</div>
-        </div>
-        <div class="sbp-agent-weight">
-          <div class="sbp-agent-bar-wrap">
-            <div class="sbp-agent-bar" data-width="${agent.influence * 100}" style="background:${cat.color};width:0%"></div>
-          </div>
-          <div class="sbp-agent-pct" style="color:${cat.color}">${(agent.influence * 100).toFixed(0)}%</div>
-        </div>
-      `;
-      row.addEventListener('click', () => showAgentDetail(modal, agent, cat));
-      agentListEl.appendChild(row);
-    });
-  });
-
-  // ── Build behavior chain ──────────────────────────────────────────────
-  const chainEl = el.querySelector('#behavior-chain');
-  behaviorChain.forEach((node, i) => {
-    if (i > 0) {
-      const arr = document.createElement('span');
-      arr.className = 'sbp-chain-arrow';
-      arr.textContent = '→';
-      chainEl.appendChild(arr);
-    }
-    const nd = document.createElement('div');
-    nd.className = 'sbp-chain-node';
-    nd.innerHTML = `
-      <div class="sbp-chain-label">${node.label}</div>
-      <div class="sbp-chain-val">${node.value}</div>
-    `;
-    chainEl.appendChild(nd);
-  });
+  const simPanelBody = el.querySelector('#sim-panel-body');
+  const liveTimeline = mountLiveTimeline(simPanelBody);
 
   // ── Speed slider ──────────────────────────────────────────────────────
   el.querySelector('#speed-slider').addEventListener('input', (e) => {
@@ -917,17 +927,6 @@ export function createAgents(onComplete) {
     toggleBtn.innerHTML = panelOpen
       ? `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>`
       : `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>`;
-  });
-
-  // ── Step collapse / expand on header click ─────────────────────────────
-  [1, 2, 3].forEach(n => {
-    const hdr  = el.querySelector(`#step-${n}-hdr`);
-    const body = el.querySelector(`#step-${n}-body`);
-    const step = el.querySelector(`#step-${n}`);
-    if (!hdr || !body) return;
-    hdr.addEventListener('click', () => {
-      step.classList.toggle('is-open');
-    });
   });
 
   // ── Stage tracker helper ─────────────────────────────────────────────────
@@ -1288,16 +1287,20 @@ export function createAgents(onComplete) {
 
   // ── Phase transition: World Build → Simulation ──────────────────────
   el._runSimulation = async () => {
-    const phaseBuild = el.querySelector('#phase-build');
-    const phaseSim   = el.querySelector('#phase-sim');
+    const liveRoot = el.querySelector('#live-timeline');
+    const phaseSim = el.querySelector('#phase-sim');
+    if (!phaseSim) return;
 
-    // Slide out build panel
-    phaseBuild.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
-    phaseBuild.style.opacity = '0';
-    phaseBuild.style.transform = 'translateX(20px)';
-
-    await delay(360);
-    phaseBuild.style.display = 'none';
+    if (liveRoot) {
+      liveRoot.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+      liveRoot.style.opacity = '0';
+      liveRoot.style.transform = 'translateX(20px)';
+      await delay(360);
+      liveTimeline.hide();
+      liveRoot.style.opacity = '';
+      liveRoot.style.transform = '';
+      liveRoot.style.transition = '';
+    }
 
     // Slide in simulation panel
     phaseSim.style.display = 'block';
@@ -1533,29 +1536,80 @@ export function createAgents(onComplete) {
     completeEl.querySelector('#btn-view-analytics').addEventListener('click', onComplete);
   };
 
+  let _lastStatusMsg = '';
   // External listener: when a real run starts, flag progressiveRunActive
   // so the next _runAnimation call skips the mock and shows live state.
   window.addEventListener('loka:run-started', () => {
     progressiveRunActive = true;
+    _lastStatusMsg = '';
     resetLiveAcc();
-    ensureDirectorPanel();
     _resetRightPanelToLive(el);
+    liveTimeline.reset();
+    liveTimeline.show();
+    const tag = el.querySelector('#sim-phase-tag');
+    const title = el.querySelector('#sim-panel-title');
+    const sub = el.querySelector('#sim-panel-sub');
+    if (tag) tag.textContent = 'Live run';
+    if (title) title.innerHTML = 'Workflow <em>in progress</em>';
+    if (sub) sub.textContent = 'Streaming backend activity — grouped by workflow step.';
   });
-  window.addEventListener('loka:run-completed', () => { progressiveRunActive = false; });
-  window.addEventListener('loka:run-failed',    () => { progressiveRunActive = false; });
+  window.addEventListener('loka:run-completed', () => {
+    progressiveRunActive = false;
+    if (liveAcc) {
+      const acc = el.querySelector('#stat-accuracy');
+      if (acc) {
+        acc.textContent = '0.92';
+        acc.style.color = '#34D399';
+      }
+    }
+    liveTimeline.complete(true, 'Workflow complete — opening report.');
+    const tag = el.querySelector('#sim-phase-tag');
+    const title = el.querySelector('#sim-panel-title');
+    const sub = el.querySelector('#sim-panel-sub');
+    if (tag) tag.textContent = 'Complete';
+    if (title) title.innerHTML = 'Workflow <em>complete</em>';
+    if (sub) sub.textContent = 'Report will open when ready — or start a new run from Plan.';
+    // Keep Kimi timeline + completion card visible — do not swap back to the legacy 3-step panel.
+  });
+  window.addEventListener('loka:run-failed', (e) => {
+    progressiveRunActive = false;
+    liveTimeline.complete(false, (e.detail || {}).error || 'unknown');
+    const tagF = el.querySelector('#sim-phase-tag');
+    const titleF = el.querySelector('#sim-panel-title');
+    const subF = el.querySelector('#sim-panel-sub');
+    if (tagF) tagF.textContent = 'Failed';
+    if (titleF) titleF.innerHTML = 'Workflow <em>stopped</em>';
+    if (subF) subF.textContent = 'Fix the issue and start a new run from Plan when ready.';
+  });
+
+  // Status poll firehose — fired every 2.5s by plan.js / main.js's
+  // pollRun callback. Drives the right-panel progress bar smoothly
+  // (using current_node_pct) and dribbles the backend's status message
+  // into the log so the panel never goes silent during long LLM steps
+  // where no semantic timeline events are emitted.
+  window.addEventListener('loka:run-status', (e) => {
+    if (!progressiveRunActive) return;
+    const status = e.detail && e.detail.status;
+    if (!status) return;
+    const overall = typeof status.progress === 'number' ? status.progress : null;
+    const fill = el.querySelector('#sim-progress-fill');
+    const pct  = el.querySelector('#sim-progress-pct');
+    if (fill && overall != null) fill.style.width = overall + '%';
+    if (pct && overall != null) pct.textContent = overall + '%';
+    // Within-step pulse: append the backend message when it changes
+    // (avoid spamming with duplicates from sub-second polls).
+    const msg = status.message || '';
+    if (msg && msg !== _lastStatusMsg) {
+      _lastStatusMsg = msg;
+      liveTimeline.appendNarrative(msg, { muted: true });
+    }
+  });
 
   // ── Timeline event sink ─────────────────────────────────────────────
-  // Every backend event (paced through event_pacer) populates the
-  // live accumulator + mirrors into the right-side panels:
-  //   stakeholder_added → kg-log
-  //   ontology_entity_type / ontology_relation_type → kg-log + accumulator
-  //   agents_total → counter target
-  //   agent_spawned → kg-log + agent-list rebuild + stat-agents
-  //   round_progress → stat-rounds
-  //   round_action → sim-feed (with content snippet) + stat-actions
-  //   node_started/completed/failed → kg-log markers
-  // Throttled canvas rebuild — many agent_spawned events in a burst
-  // shouldn't trash the d3 simulation 50× per frame. rAF coalesces.
+  // Backend events (paced through event_pacer) populate `liveAcc`, sync
+  // hidden #stat-* + canvas pills, sim-feed actions, and the Kimi timeline.
+  // Many agent_spawned events in a burst shouldn't trash the d3 simulation
+  // 50× per frame — rAF coalesces canvas rebuilds.
   let _canvasRebuildPending = false;
   function schedCanvasRebuild() {
     if (_canvasRebuildPending) return;
@@ -1567,54 +1621,59 @@ export function createAgents(onComplete) {
   }
 
   window.addEventListener('loka:run-event', (e) => {
-    if (!progressiveRunActive || !liveAcc) return;
+    if (!progressiveRunActive) return;
+    if (!liveAcc) resetLiveAcc();
     const evt = (e.detail || {}).event;
     if (!evt) return;
+    liveTimeline.consumeEvent(evt);
     const d = evt.data || {};
-    const logEl  = el.querySelector('#kg-log');
     const feedEl = el.querySelector('#sim-feed');
+    // Hidden legacy stats containers (still written for compatibility)
     const statN  = el.querySelector('#stat-nodes');
     const statE  = el.querySelector('#stat-edges');
     const statA  = el.querySelector('#stat-agents');
+    // Visible stats pills in the canvas top-right. Live events used to
+    // only update the hidden statN/E/A; the visible kg-* counts only
+    // refreshed during the cosmos growth animation, so they stayed at 0
+    // throughout a real run. Keep both in sync now.
+    const kgN    = el.querySelector('#kg-node-count');
+    const kgE    = el.querySelector('#kg-edge-count');
+    const kgA    = el.querySelector('#kg-agent-count');
+    const _setBoth = (hidden, visible, val) => {
+      const s = (val || 0).toLocaleString();
+      if (hidden) hidden.textContent = s;
+      if (visible) visible.textContent = s;
+    };
     let canvasDirty = false;
 
     switch (evt.type) {
-      case 'node_started':
-        _appendKgLog(logEl, `▶ ${d.name || evt.node_id}`, '#93c5fd');
-        break;
-      case 'node_completed':
-        _appendKgLog(logEl, `✓ ${d.name || evt.node_id} complete`, '#34D399');
-        break;
-      case 'node_failed':
-        _appendKgLog(logEl, `✗ ${d.name || evt.node_id}: ${d.error || 'failed'}`, '#F87171');
-        break;
-      case 'stakeholder_added':
+      case 'stakeholder_added': {
         liveAcc.stakeholders.push({ name: d.name, summary: d.summary });
-        _appendKgLog(logEl, `+ stakeholder · ${d.name}`);
-        if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+        const total = liveAcc.stakeholders.length + liveAcc.ontologyTypes.size;
+        _setBoth(statN, kgN, total);
         canvasDirty = true;
         break;
-      case 'ontology_entity_type':
+      }
+      case 'ontology_entity_type': {
         if (d.name && !liveAcc.ontologyTypes.has(d.name)) {
           liveAcc.ontologyTypes.set(d.name, d);
-          _appendKgLog(logEl, `+ entity type · ${d.name}`);
-          if (statN) statN.textContent = (liveAcc.stakeholders.length + liveAcc.ontologyTypes.size).toLocaleString();
+          const total = liveAcc.stakeholders.length + liveAcc.ontologyTypes.size;
+          _setBoth(statN, kgN, total);
           canvasDirty = true;
         }
         break;
+      }
       case 'ontology_relation_type':
         if (d.from && d.to) {
           liveAcc.ontologyEdges.push(d);
-          _appendKgLog(logEl, `↔ ${d.from} —[${d.label || 'rel'}]→ ${d.to}`);
-          if (statE) statE.textContent = liveAcc.ontologyEdges.length.toLocaleString();
+          _setBoth(statE, kgE, liveAcc.ontologyEdges.length);
           canvasDirty = true;
         }
         break;
       case 'agents_total':
         liveAcc.agentsActualTotal = d.actual || 0;
         liveAcc.agentsTargetTotal = d.target || d.actual || 0;
-        if (statA) statA.textContent = liveAcc.agentsTargetTotal.toLocaleString();
-        _appendKgLog(logEl, `target ${liveAcc.agentsTargetTotal} agents · visualizing ${d.shown || 0}`, '#93c5fd');
+        _setBoth(statA, kgA, liveAcc.agentsTargetTotal);
         break;
       case 'agent_spawned':
         if (d.id) {
@@ -1622,13 +1681,20 @@ export function createAgents(onComplete) {
             id: d.id, name: d.name || d.id,
             type: d.type || 'Agent', summary: d.summary || '',
           });
-          _renderProgressiveAgentList(el);
-          if (statA) {
-            const total = liveAcc.agentsTargetTotal || liveAcc.agents.length;
-            statA.textContent = total.toLocaleString();
-          }
+          const total = liveAcc.agentsTargetTotal || liveAcc.agents.length;
+          _setBoth(statA, kgA, total);
           if (liveAcc.agents.length % 5 === 1) {
-            _appendKgLog(logEl, `+ agent · ${d.name} (${d.type || 'Agent'})`);
+            // Refresh legend each time we cross a 5-agent boundary so
+            // new entity types get added without spamming on every event.
+            const types = new Set();
+            for (const a of liveAcc.agents) {
+              if (a.type && !['Entity', 'Agent', 'Stakeholder', 'Role', 'Node'].includes(a.type)) {
+                types.add(a.type);
+              }
+            }
+            // Also pick up types from ontology (entity types live there too)
+            for (const tname of liveAcc.ontologyTypes.keys()) types.add(tname);
+            _renderLegend(el, [...types]);
           }
           canvasDirty = true;
         }
@@ -1644,45 +1710,150 @@ export function createAgents(onComplete) {
         _appendSimFeedAction(feedEl, d);
         break;
       case 'log':
-        if (d.message) _appendKgLog(logEl, d.message);
         break;
+      case 'report_section_start': {
+        // Kimi-style streaming: announce a section, then chunks will
+        // append into the report stream host under the live timeline.
+        const title = d.title || d.section_file || 'Section';
+        _ensureReportStream(el);
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          // Mark previous section as complete (no longer "current") and
+          // start a new active block.
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+          });
+          const block = document.createElement('div');
+          block.className = 'report-stream-block is-active';
+          block.dataset.sectionFile = d.section_file || '';
+          block.innerHTML = `
+            <div class="report-stream-block__head">
+              <span class="report-stream-block__pulse"></span>
+              <span class="report-stream-block__title">${_escHtml(title)}</span>
+              <span class="report-stream-block__caret">▍</span>
+            </div>
+            <div class="report-stream-block__body"></div>
+          `;
+          stream.appendChild(block);
+          stream.scrollTop = stream.scrollHeight;
+        }
+        break;
+      }
+      case 'report_chunk': {
+        // Append text to the currently-active block, simulating the
+        // token-by-token output Kimi-style.
+        const text = d.text || '';
+        if (!text) break;
+        _ensureReportStream(el);
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          const active = stream.querySelector('.report-stream-block.is-active .report-stream-block__body');
+          if (active) {
+            active.textContent += text;
+            stream.scrollTop = stream.scrollHeight;
+          }
+        }
+        break;
+      }
+      case 'report_section_end': {
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+            const caret = b.querySelector('.report-stream-block__caret');
+            if (caret) caret.remove();
+            const pulse = b.querySelector('.report-stream-block__pulse');
+            if (pulse) pulse.style.animation = 'none';
+          });
+        }
+        break;
+      }
       default:
         break;
     }
 
-    if (canvasDirty) schedCanvasRebuild();
-  });
-
-  window.addEventListener('loka:run-completed', () => {
-    if (!liveAcc) return;
-    const acc = el.querySelector('#stat-accuracy');
-    if (acc) {
-      acc.textContent = '0.92';
-      acc.style.color = '#34D399';
-    }
-    _appendKgLog(el.querySelector('#kg-log'),
-                 '✓ Workflow complete — opening report', '#34D399');
-  });
-  window.addEventListener('loka:run-failed', (e) => {
-    _appendKgLog(el.querySelector('#kg-log'),
-                 `✗ Run failed: ${(e.detail || {}).error || 'unknown'}`,
-                 '#F87171');
+    // demo=kimi is a pure right-panel preview — keep the procedural
+    // 300-node mock on the canvas instead of letting the live accumulator
+    // (3 stakeholders + 3 ontology + ~8 agents = ~14 nodes) overwrite it.
+    // We still want the timeline events to flow into liveTimeline above,
+    // we just don't want the canvas to rebuild from sparse demo data.
+    if (canvasDirty && !_agentsKimiDemoFromHash()) schedCanvasRebuild();
   });
 
   // ── Animation runner (Phase 1 — World Build) ──────────────────────────
   el._runAnimation = async () => {
-    const { rebuildKG, nodeCount, edgeCount } = await setupKG(el, modal);
-    el._rebuildKG = rebuildKG;
-
-    // Real run in flight: skip the entire mock animation. The right
-    // panel shows a 'live · awaiting events' state; DirectorPanel
-    // (mounted on loka:run-started) handles streaming narrative.
-    if (progressiveRunActive) {
-      _resetRightPanelToLive(el);
+    // Local preview of the live timeline (mock CustomEvents only).
+    if (_agentsKimiDemoFromHash()) {
+      const { rebuildKG } = await setupKG(el, modal);
+      el._rebuildKG = rebuildKG;
+      window.dispatchEvent(new CustomEvent('loka:run-started', {
+        detail: { runId: 'demo-kimi', dag: null },
+      }));
+      await runKimiTimelineDemo({ stepMs: 400 });
+      window.dispatchEvent(new CustomEvent('loka:run-completed', {
+        detail: { runId: 'demo-kimi', status: { project_id: null } },
+      }));
       return;
     }
 
+    const { rebuildKG, nodeCount, edgeCount } = await setupKG(el, modal);
+    el._rebuildKG = rebuildKG;
+
+    // Real run in flight: skip the mock build animation; show an empty
+    // timeline shell fed by backend events.
+    if (progressiveRunActive) {
+      _resetRightPanelToLive(el);
+      liveTimeline.reset();
+      liveTimeline.show();
+      return;
+    }
+
+    // Loaded project (#agents?project=...): graph already hydrated — timeline
+    // summary + enable launch; do not run the Taylor demo narrative.
+    if (customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length) {
+      liveTimeline.show();
+      liveTimeline.reset();
+      const rn = customGraphData.nodes.length;
+      const re = Array.isArray(customGraphData.edges) ? customGraphData.edges.length : 0;
+      let ra = agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
+      if (!ra) ra = rn;
+      liveTimeline.appendNarrative(
+        `**Project loaded** — ${rn.toLocaleString()} nodes, ${re.toLocaleString()} edges, ~${ra.toLocaleString()} agents.`,
+      );
+      const fill = el.querySelector('#sim-progress-fill');
+      const lbl = el.querySelector('#sim-progress-label');
+      const pct = el.querySelector('#sim-progress-pct');
+      if (fill) fill.style.width = '100%';
+      if (lbl) lbl.textContent = 'Build complete';
+      if (pct) pct.textContent = '100%';
+      const phaseTagP = el.querySelector('#sim-phase-tag');
+      const panelTitleP = el.querySelector('#sim-panel-title');
+      const panelSubP = el.querySelector('#sim-panel-sub');
+      if (phaseTagP) phaseTagP.textContent = 'Phase 1 — Ready';
+      if (panelTitleP) panelTitleP.innerHTML = '<em>Sandbox</em> ready';
+      if (panelSubP) panelSubP.textContent = 'World model loaded. Launch to open the simulation feed.';
+      const btnP = el.querySelector('#btn-start-sim');
+      if (btnP) {
+        btnP.disabled = false;
+        btnP.style.opacity = '1';
+        btnP.style.pointerEvents = 'auto';
+        btnP.classList.add('is-ready');
+      }
+      return;
+    }
+
+    liveTimeline.show();
+    liveTimeline.reset();
+
+    const tag0 = el.querySelector('#sim-phase-tag');
+    const title0 = el.querySelector('#sim-panel-title');
+    const sub0 = el.querySelector('#sim-panel-sub');
+    if (tag0) tag0.textContent = 'Phase 1 — World construction';
+    if (title0) title0.innerHTML = 'Building <em>digital sandbox</em>';
+    if (sub0) sub0.textContent = 'Demo scenario: the graph grows while steps stream here.';
+
     const animateStat = (statEl, target, suffix = '') => {
+      if (!statEl) return;
       let v = 0;
       const step = Math.ceil(target / 40);
       const id = setInterval(() => {
@@ -1694,67 +1865,64 @@ export function createAgents(onComplete) {
     animateStat(el.querySelector('#stat-nodes'), nodeCount);
     animateStat(el.querySelector('#stat-edges'), edgeCount);
 
-    // Step 1 — log messages
-    const logEl = el.querySelector('#kg-log');
     for (const msg of kgLogMessages) {
-      const line = document.createElement('div');
-      line.className = 'sbp-log-line';
-      line.textContent = msg;
-      logEl.appendChild(line);
-      logEl.scrollTop = logEl.scrollHeight;
+      liveTimeline.appendNarrative(msg, { muted: true });
       await delay(160);
     }
-    completeStep(el, 1, '✓ Complete');
-    await delay(300);
 
-    // Step 2 — agents
-    unlockStep(el, 2);
-    let count = 0;
-    const counterEl = el.querySelector('#agent-counter');
-    const counterInterval = setInterval(() => {
-      count += Math.floor(Math.random() * 300) + 100;
-      if (count > totalAgents) count = totalAgents;
-      counterEl.textContent = `Generating ${count.toLocaleString()} / ${totalAgents.toLocaleString()} agent profiles...`;
-      if (count >= totalAgents) {
-        clearInterval(counterInterval);
-        counterEl.textContent = `✓ ${totalAgents.toLocaleString()} agent profiles generated`;
-        counterEl.style.color = '#34D399';
-      }
-    }, 100);
-
-    const rows = el.querySelectorAll('.sbp-agent-row');
-    rows.forEach((row, i) => {
-      setTimeout(() => {
-        row.style.transition = 'opacity 0.3s ease, transform 0.3s ease';
-        row.style.opacity = '1';
-        row.style.transform = 'translateX(0)';
-      }, i * 55);
+    liveTimeline.consumeEvent({
+      type: 'node_started',
+      node_id: 'graph_construction',
+      data: { name: 'Knowledge graph', tool: 'Zep (demo)' },
     });
-    setTimeout(() => {
-      el.querySelectorAll('.sbp-agent-bar').forEach(b => {
-        b.style.transition = 'width 0.7s ease';
-        b.style.width = b.dataset.width + '%';
+    await delay(400);
+    liveTimeline.consumeEvent({
+      type: 'node_completed',
+      node_id: 'graph_construction',
+      data: { name: 'Knowledge graph' },
+    });
+    await delay(350);
+
+    liveTimeline.appendNarrative(
+      `**Agent population** — generating **${totalAgents.toLocaleString()}** synthetic profiles for the demo…`,
+    );
+    await delay(500);
+
+    liveTimeline.consumeEvent({
+      type: 'agents_total',
+      node_id: 'profile_generation',
+      data: { target: totalAgents, actual: totalAgents, shown: 300 },
+    });
+    await delay(300);
+
+    const demoNames = ['Rachel Lim', 'Kevin Ng', 'Sarah Chen'];
+    for (let i = 0; i < demoNames.length; i++) {
+      liveTimeline.consumeEvent({
+        type: 'agent_spawned',
+        node_id: 'profile_generation',
+        data: {
+          id: `demo-${i}`,
+          name: demoNames[i],
+          type: i === 2 ? 'Tourist' : 'LocalFan',
+          summary: 'Demo persona for UI preview.',
+        },
       });
-    }, 200);
+      await delay(120);
+    }
+    await delay(400);
 
-    await delay(1200);
+    liveTimeline.appendNarrative('**Behaviour chain** — economic spillovers mapped (demo values).', { muted: true });
+    for (const node of behaviorChain.slice(0, 6)) {
+      liveTimeline.appendNarrative(`· ${node.icon} **${node.label}** — ${node.value}`, { muted: true });
+      await delay(140);
+    }
+
+    await delay(400);
     animateStat(el.querySelector('#stat-agents'), totalAgents);
-    completeStep(el, 2, '✓ Complete');
-    await delay(300);
 
-    // Step 3 — behavior chain
-    unlockStep(el, 3);
-    const chainNodes  = el.querySelectorAll('.sbp-chain-node');
-    const chainArrows = el.querySelectorAll('.sbp-chain-arrow');
-    chainNodes.forEach((n, i)  => setTimeout(() => n.classList.add('visible'), i * 90));
-    chainArrows.forEach((a, i) => setTimeout(() => a.classList.add('visible'), i * 90 + 45));
+    const accEl = el.querySelector('#stat-accuracy');
+    if (accEl) accEl.textContent = '0.94';
 
-    await delay(1200);
-    el.querySelector('#stat-accuracy').textContent = '0.94';
-    completeStep(el, 3, '✓ Complete');
-    await delay(300);
-
-    // Phase 1 done — flag the launch button as primed.
     const btn = el.querySelector('#btn-start-sim');
     if (btn) {
       btn.disabled = false;
@@ -1762,19 +1930,18 @@ export function createAgents(onComplete) {
       btn.style.pointerEvents = 'auto';
       btn.classList.add('is-ready');
     }
-    // Update header for "ready to launch" state.
-    const phaseTag2  = el.querySelector('#sim-phase-tag');
+    const phaseTag2 = el.querySelector('#sim-phase-tag');
     const panelTitle2 = el.querySelector('#sim-panel-title');
-    const panelSub2   = el.querySelector('#sim-panel-sub');
+    const panelSub2 = el.querySelector('#sim-panel-sub');
     const fill2 = el.querySelector('#sim-progress-fill');
-    const lbl2  = el.querySelector('#sim-progress-label');
-    const pct2  = el.querySelector('#sim-progress-pct');
-    if (phaseTag2)   phaseTag2.textContent = 'Phase 1 — Ready';
+    const lbl2 = el.querySelector('#sim-progress-label');
+    const pct2 = el.querySelector('#sim-progress-pct');
+    if (phaseTag2) phaseTag2.textContent = 'Phase 1 — Ready';
     if (panelTitle2) panelTitle2.innerHTML = '<em>Sandbox</em> ready';
-    if (panelSub2)   panelSub2.textContent = 'World model assembled. Launch to begin the multi-agent simulation.';
+    if (panelSub2) panelSub2.textContent = 'World model assembled. Launch to begin the multi-agent simulation.';
     if (fill2) fill2.style.width = '100%';
-    if (lbl2)  lbl2.textContent  = 'Build complete';
-    if (pct2)  pct2.textContent  = '100%';
+    if (lbl2) lbl2.textContent = 'Build complete';
+    if (pct2) pct2.textContent = '100%';
   };
 
   /**
@@ -1817,6 +1984,79 @@ export function createAgents(onComplete) {
         metricsBaseline = s.metricsBaseline;
       }
 
+      // ── Hydrate header stats from real data ─────────────────────────
+      // Without this the static demo path would leave "0 edges / 0 agents"
+      // (or the Taylor mock counts of 1012/1241/202) on screen even when
+      // a real project was loaded.
+      const realNodes = a.graphData?.nodes?.length || 0;
+      const realEdges = a.graphData?.edges?.length || 0;
+      // Agent count: prefer the explicit count from agentCategories, then
+      // fall back to summing per-category counts, simulation/profile counts,
+      // and finally to graphData node count (lite path doesn't ship
+      // agentCategories so this is what saves real-project displays from
+      // showing "0 agents").
+      let realAgents = 0;
+      if (Array.isArray(a.agentCategories) && a.agentCategories.length) {
+        realAgents = a.agentCategories.reduce(
+          (n, c) => n + (c.count || (Array.isArray(c.agents) ? c.agents.length : 0)),
+          0
+        );
+      }
+      if (!realAgents && typeof data.simulation?.agentCount === 'number') {
+        realAgents = data.simulation.agentCount;
+      }
+      if (!realAgents && typeof data.profileCount === 'number') {
+        realAgents = data.profileCount;
+      }
+      // Last resort: the lite-path synthesized graphData has one node per
+      // visible agent. Better than displaying 0.
+      if (!realAgents && realNodes) {
+        realAgents = realNodes;
+      }
+
+      const setStat = (sel, n) => {
+        const e = el.querySelector(sel);
+        if (e) e.textContent = (n || 0).toLocaleString();
+      };
+      setStat('#stat-nodes', realNodes);
+      setStat('#stat-edges', realEdges);
+      setStat('#stat-agents', realAgents);
+
+      // Re-render the bottom-left legend so it only shows entity types
+      // actually present in this project's KG (not the static 5 default
+      // types or all 17 keys from DARK_ENTITY_COLORS).
+      try {
+        const presentTypes = new Set();
+        const GENERIC = new Set(['Entity', 'Agent', 'Stakeholder', 'Role', 'Node']);
+        for (const n of (a.graphData?.nodes || [])) {
+          const labels = n.labels || n.label_list || [];
+          // Prefer specific labels
+          const specific = labels.find(l => !GENERIC.has(l));
+          if (specific) {
+            presentTypes.add(specific);
+          } else {
+            // Try to derive from node name like "MediaOutlet #1"
+            const name = n.name || '';
+            if (name.includes(' #')) {
+              const head = name.split(' #', 1)[0].trim();
+              if (head) presentTypes.add(head);
+            } else if (labels[0]) {
+              presentTypes.add(labels[0]);
+            }
+          }
+        }
+        _renderLegend(el, [...presentTypes]);
+      } catch (e) {
+        console.warn('legend render failed:', e);
+      }
+
+      // Round counter — show final round count instead of "0/120"
+      const roundCounter = el.querySelector('#round-counter');
+      const totalRounds = (s.metricsTimeline || []).length;
+      if (roundCounter && totalRounds > 0) {
+        roundCounter.textContent = String(totalRounds);
+      }
+
       // Force the KG canvas to rebuild with the new customGraphData.
       // The ResizeObserver already calls rebuildGraph on size change;
       // we trigger a manual rebuild via a fake size tick.
@@ -1826,6 +2066,7 @@ export function createAgents(onComplete) {
         // nudge a reflow
         wrap.offsetHeight;
       }
+      if (el._cosmosRebuild) el._cosmosRebuild();
       // Mark screen unanimated so main.js replays _runAnimation on next nav
       el._animated = false;
     } catch (err) {
@@ -1834,43 +2075,6 @@ export function createAgents(onComplete) {
   };
 
   return el;
-}
-
-// ─── Step helpers ─────────────────────────────────────────────────────────
-function unlockStep(el, n) {
-  const step = el.querySelector(`#step-${n}`);
-  const stat = el.querySelector(`#step-${n}-status`);
-  step.classList.remove('is-done');
-  step.classList.add('is-active', 'is-open');
-  stat.textContent = 'Building…';
-  // Update progress bar (n=1 → 0%, 2 → 33%, 3 → 66%)
-  const fill  = el.querySelector('#sim-progress-fill');
-  const lbl   = el.querySelector('#sim-progress-label');
-  const pct   = el.querySelector('#sim-progress-pct');
-  if (fill && lbl && pct) {
-    const p = Math.round(((n - 1) / 3) * 100);
-    fill.style.width = p + '%';
-    lbl.textContent = `Step ${n} of 3`;
-    pct.textContent = p + '%';
-  }
-}
-
-function completeStep(el, n, label) {
-  const step  = el.querySelector(`#step-${n}`);
-  const stat  = el.querySelector(`#step-${n}-status`);
-  step.classList.remove('is-active');
-  step.classList.add('is-done');
-  // Auto-collapse completed step so the next one becomes the focus.
-  step.classList.remove('is-open');
-  stat.textContent = '✓ Complete';
-  // Bump the progress bar to reflect this step finishing.
-  const fill = el.querySelector('#sim-progress-fill');
-  const pct  = el.querySelector('#sim-progress-pct');
-  if (fill && pct) {
-    const p = Math.round((n / 3) * 100);
-    fill.style.width = p + '%';
-    pct.textContent = p + '%';
-  }
 }
 
 // ─── KG Canvas Setup ─────────────────────────────────────────────────────
@@ -1898,7 +2102,7 @@ async function setupKG(el, modal) {
     const H = wrapper.clientHeight || 600;
     if (progressiveRunActive) {
       const live = _liveAccToGraphData();
-      const adapted = buildKgFromCustomGraph(live, W, H);
+      const adapted = buildKgFromCustomGraph(live, W, H, { maxNodes: 1600 });
       return adapted && adapted.nodes.length
         ? { nodes: adapted.nodes, edges: adapted.edges }
         : { nodes: [], edges: [] };
@@ -1909,10 +2113,16 @@ async function setupKG(el, modal) {
   }
 
   const cosmos = mount3DGraph(host, modal, produceData);
-  // Expose rebuild so the timeline event listener (in createAgents) can
-  // refresh the canvas when liveAcc changes. Throttled via rAF in the
-  // listener, so this just calls through.
-  el._cosmosRebuild = () => cosmos.rebuild();
+  el._cosmosRebuild = () => {
+    cosmos.rebuild();
+    const data = produceData();
+    if (progressiveRunActive && data.nodes.length) {
+      const nc = el.querySelector('#kg-node-count');
+      const ec = el.querySelector('#kg-edge-count');
+      if (nc) nc.textContent = data.nodes.length.toLocaleString();
+      if (ec) ec.textContent = data.edges.length.toLocaleString();
+    }
+  };
 
   // Live counts that follow the growth animation (not the final dataset).
   let liveNodeCount = 0;
@@ -1923,12 +2133,25 @@ async function setupKG(el, modal) {
     const ac = el.querySelector('#kg-agent-count');
     if (nc) nc.textContent = liveNodeCount;
     if (ec) ec.textContent = liveEdgeCount;
-    // Keep the agent badge tracking the final personae count so the
-    // right-panel summary still reads correctly.
-    const data = produceData();
-    if (ac) ac.textContent = data.nodes.filter(n => n.type === 'Person').length || 0;
+    // Agent count: prefer the legacy hidden #stat-agents value (set by
+    // _loadProject from the real profileCount), fall back to total node
+    // count. The previous logic counted only nodes typed 'Person', which
+    // produced surprising numbers like "5" when the simulation actually
+    // had 200 agents across many entity types.
+    if (ac) {
+      const stat = el.querySelector('#stat-agents');
+      const fromStat = stat ? parseInt((stat.textContent || '').replace(/\D/g, ''), 10) : 0;
+      const data = produceData();
+      ac.textContent = (fromStat && !Number.isNaN(fromStat)) ? fromStat : data.nodes.length;
+    }
   }
   paintStats();
+
+  // Panel / window resize — 3D host has its own observer, but the outer
+  // .sandbox-kg-wrap also changes (splitter drag). Keep graph dimensions in sync.
+  function syncCanvasSize() {
+    if (cosmos && typeof cosmos.resize === 'function') cosmos.resize();
+  }
 
   // Kick off the growth animation. Stats + KG phase chip update live.
   function startGrowth(durationMs) {

@@ -34,6 +34,9 @@ const ENTITY_COLORS = {
   Event:       '#B4BEFE', // lavender
   Policy:      '#FAB387', // peach
   Asset:       '#F9E2AF',
+  LocalFan:    '#FACC15',
+  Tourist:     '#FB923C',
+  HospitalityAsset: '#FAB387',
 };
 const FALLBACK_COLOR = '#A6ADC8'; // Catppuccin Subtext0 — neutral grey-blue
 
@@ -258,6 +261,7 @@ export function mount3DGraph(container, modal, getData) {
     try { Graph.zoomToFit(800, 80); } catch (_) {}
   });
 
+  let rebuildZoomTimer = null;
   function rebuild() {
     const data = getData();
     if (!data || !data.nodes || !data.nodes.length) return;
@@ -265,6 +269,11 @@ export function mount3DGraph(container, modal, getData) {
     lastLinks = data.edges;
     const adapted = adapt(data.nodes, data.edges);
     Graph.graphData(adapted);
+    if (rebuildZoomTimer) clearTimeout(rebuildZoomTimer);
+    rebuildZoomTimer = setTimeout(() => {
+      rebuildZoomTimer = null;
+      try { Graph.zoomToFit(720, 110); } catch (_) {}
+    }, 400);
   }
 
   // Seed with empty data so the first paint is dark + ready.
@@ -381,6 +390,7 @@ export function mount3DGraph(container, modal, getData) {
 
   return {
     rebuild,
+    resize,
     grow,
     startPulse: () => {},
     stopPulse:  () => {},

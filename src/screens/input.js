@@ -125,6 +125,19 @@ export function createInput(onSubmit) {
               <div class="sc-upload" id="upload-area">
                 ↑ Drop files, or click to browse — PDF · CSV · XLSX · JSON · max 50 MB / file
               </div>
+              <input type="file" id="scenario-file-input"
+                     accept=".pdf,.csv,.xlsx,.xls,.json,.txt,.md"
+                     style="display:none;">
+              <div id="upload-file-info" style="display:none; margin-top:8px;
+                   padding:10px 14px; background:rgba(34,197,94,0.06);
+                   border:1px solid rgba(34,197,94,0.25); border-radius:6px;
+                   font-size:13px; align-items:center; gap:10px;">
+                <span style="color:#16a34a;">✓</span>
+                <span id="upload-file-name" style="flex:1; font-family:monospace;"></span>
+                <button type="button" id="upload-file-clear"
+                        style="background:none; border:none; cursor:pointer;
+                               color:#94a3b8; font-size:16px; padding:0 4px;">×</button>
+              </div>
             </div>
 
             <button type="button" class="sc-adv-trigger" id="advanced-toggle">
@@ -140,17 +153,17 @@ export function createInput(onSubmit) {
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Simulation rounds</span>
-                      <span class="sc-param__value" id="val-rounds">10</span>
+                      <span class="sc-param__value" id="val-rounds">1</span>
                     </div>
-                    <input type="range" min="3" max="200" value="10" step="1" id="slider-rounds" />
+                    <input type="range" min="1" max="200" value="1" step="1" id="slider-rounds" />
                     <div class="sc-param__hint">Higher = more precise, longer runtime.</div>
                   </div>
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Agent population</span>
-                      <span class="sc-param__value" id="val-agents">200</span>
+                      <span class="sc-param__value" id="val-agents">5</span>
                     </div>
-                    <input type="range" min="20" max="10000" value="200" step="20" id="slider-agents" />
+                    <input type="range" min="5" max="10000" value="5" step="5" id="slider-agents" />
                     <div class="sc-param__hint">Heterogeneous agents in the sandbox.</div>
                   </div>
                   <div class="sc-param">
@@ -271,12 +284,97 @@ export function createInput(onSubmit) {
     });
   });
 
+  // ── File upload wiring ──────────────────────────────────────────────
+  // The Upload checkbox above already toggles `.sc-upload` visibility.
+  // Here we wire the drop zone + invisible <input type="file"> into a
+  // working pick-or-drop interaction. Selected file shows below with a
+  // clear button. Validates type and size (≤ 50 MB) before accepting.
+  const fileInput  = el.querySelector('#scenario-file-input');
+  const fileInfo   = el.querySelector('#upload-file-info');
+  const fileName   = el.querySelector('#upload-file-name');
+  const fileClear  = el.querySelector('#upload-file-clear');
+  const ALLOWED_EXT = ['pdf', 'csv', 'xlsx', 'xls', 'json', 'txt', 'md'];
+  const MAX_SIZE   = 50 * 1024 * 1024;
+
+  function setUploadedFile(file) {
+    if (!file) {
+      fileInput.value = '';
+      fileInfo.style.display = 'none';
+      fileName.textContent = '';
+      return;
+    }
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!ALLOWED_EXT.includes(ext)) {
+      alert(`Unsupported file type: .${ext}\nAllowed: ${ALLOWED_EXT.map(e => '.' + e).join(', ')}`);
+      return;
+    }
+    if (file.size > MAX_SIZE) {
+      alert(`File too large: ${(file.size / 1024 / 1024).toFixed(1)} MB\nMax allowed: 50 MB`);
+      return;
+    }
+    // Stash in DataTransfer so fileInput.files reflects the picked file
+    // (drop events don't auto-populate the input).
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    const sizeKb = file.size / 1024;
+    const sizeStr = sizeKb < 1024
+      ? sizeKb.toFixed(1) + ' KB'
+      : (sizeKb / 1024).toFixed(2) + ' MB';
+    fileName.textContent = `${file.name} · ${sizeStr}`;
+    fileInfo.style.display = 'flex';
+  }
+
+  uploadArea.addEventListener('click', () => fileInput.click());
+  uploadArea.addEventListener('dragover', e => {
+    e.preventDefault();
+    uploadArea.classList.add('is-dragover');
+  });
+  uploadArea.addEventListener('dragleave', () => {
+    uploadArea.classList.remove('is-dragover');
+  });
+  uploadArea.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadArea.classList.remove('is-dragover');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) setUploadedFile(f);
+  });
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files && fileInput.files[0];
+    if (f) setUploadedFile(f);
+  });
+  fileClear.addEventListener('click', () => setUploadedFile(null));
+
+  const horizonSel    = el.querySelector('#select-horizon');
+  const confidenceSel  = el.querySelector('#select-confidence');
+  const uploadInput    = el.querySelector('#scenario-file-input');
+  const uploadCheck    = el.querySelector('#pill-upload');
+
   submitBtn.addEventListener('click', () => {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
     const agentCount = parseInt(sliderA.value, 10) || 200;
     const maxRounds  = parseInt(sliderR.value, 10) || 10;
-    onSubmit && onSubmit(scenario, { agentCount, maxRounds });
+    // Now real: time horizon (e.g. "4w") tunes simulation length + report
+    // labels. Confidence level (e.g. "80") drives the CI width baked into
+    // chart_aggregator's range computation.
+    const timeHorizon     = (horizonSel && horizonSel.value) || '4w';
+    const confidenceLevel = parseInt((confidenceSel && confidenceSel.value) || '80', 10);
+    // File upload: the Scenario screen lets users attach one PDF/CSV/XLSX/
+    // JSON; if present we route to the legacy multipart pipeline (the new
+    // DAG path doesn't accept files). We only forward the file here —
+    // main.js decides which endpoint to hit.
+    let uploadedFile = null;
+    if (uploadCheck && uploadCheck.classList.contains('is-on') && uploadInput && uploadInput.files && uploadInput.files[0]) {
+      uploadedFile = uploadInput.files[0];
+    }
+    onSubmit && onSubmit(scenario, {
+      agentCount,
+      maxRounds,
+      timeHorizon,
+      confidenceLevel,
+      uploadedFile,
+    });
   });
 
   ta.addEventListener('keydown', e => {

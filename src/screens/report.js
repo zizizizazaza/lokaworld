@@ -4,6 +4,9 @@
 // Content sourced from peter-jim's reference run (Taylor Swift Eras Tour
 // Singapore — multi-agent world model simulation, ZH).
 
+import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
+import { renderInlineChart, CHART_TITLES } from '../components/inline-charts.js';
+
 const SECTIONS = [
   { id: 'rs-abstract', toc: 'Executive Brief' },
   { id: 'rs-1', toc: '1. Executive Summary' },
@@ -303,14 +306,14 @@ export function createReport() {
         <div class="report-chat__body" id="report-chat-body">
           <div class="report-chat__msg">
             <div class="report-chat__avatar">L</div>
-            <div class="report-chat__bubble">Hi — I'm Loka, the analyst behind this run. 可以问我任何关于这份报告的问题：核心发现、风险、情景对比、方法论、与历史/真实数据的对比……都行。</div>
+            <div class="report-chat__bubble">Hi — I'm Loka, the analyst behind this run. Ask me anything about this report: key findings, risks, scenario comparisons, methodology, comparisons against historical/real-world data — all fair game.</div>
           </div>
         </div>
         <div class="report-chat__suggest" id="report-chat-suggest">
-          <button class="report-chat__sug">总结核心发现</button>
-          <button class="report-chat__sug">主要风险</button>
-          <button class="report-chat__sug">三种情景的差异</button>
-          <button class="report-chat__sug">替代效应解释</button>
+          <button class="report-chat__sug">Summarise key findings</button>
+          <button class="report-chat__sug">Main risks</button>
+          <button class="report-chat__sug">Differences across the three scenarios</button>
+          <button class="report-chat__sug">Explain the substitution effect</button>
         </div>
         <form class="report-chat__form" id="report-chat-form">
           <input type="text" class="report-chat__input" placeholder="Ask a question…" id="report-chat-input">
@@ -340,26 +343,317 @@ export function createReport() {
   const chatBody = el.querySelector('#report-chat-body');
   const chatForm = el.querySelector('#report-chat-form');
   const chatInput = el.querySelector('#report-chat-input');
+  const sendBtn = el.querySelector('.report-chat__send');
+
+  // Conversation history sent to /api/chat each turn (server is stateless).
+  // Capped so old turns drop out before the request grows beyond LLM context.
+  const MAX_HISTORY_TURNS = 16;
+  const REPORT_CONTEXT_CHAR_BUDGET = 12000;
+  const chatHistory = [];
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  // Minimal markdown → HTML for chat bubbles. Handles ###/##/# headers,
+  // **bold**, *italic*, `code`, blockquote, and unordered/ordered lists.
+  // Escapes HTML first so model output can't inject script tags. Bot
+  // replies and user messages both pass through this — user input rarely
+  // contains markdown but if it does we render it consistently.
+  function renderMarkdown(text) {
+    if (!text) return '';
+    let s = escapeHtml(String(text));
+
+    // Code blocks ```...```
+    s = s.replace(/```([\s\S]*?)```/g, (_, code) =>
+      `<pre style="background:rgba(0,0,0,0.04);padding:8px 10px;border-radius:6px;font-size:12px;overflow-x:auto;margin:6px 0;"><code>${code.trim()}</code></pre>`
+    );
+    // Inline code
+    s = s.replace(/`([^`\n]+)`/g, '<code style="background:rgba(0,0,0,0.05);padding:1px 5px;border-radius:3px;font-size:0.92em;">$1</code>');
+    // Headers (process longest first)
+    s = s.replace(/^###\s+(.+)$/gm, '<div style="font-weight:600;font-size:1em;margin:8px 0 4px;">$1</div>');
+    s = s.replace(/^##\s+(.+)$/gm, '<div style="font-weight:600;font-size:1.05em;margin:10px 0 4px;">$1</div>');
+    s = s.replace(/^#\s+(.+)$/gm, '<div style="font-weight:700;font-size:1.1em;margin:10px 0 6px;">$1</div>');
+    // Bold / italic — bold first so **x** doesn't get eaten by italic
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
+    // Blockquote
+    s = s.replace(/^&gt;\s?(.+)$/gm,
+      '<div style="border-left:3px solid #d1d5db;padding-left:10px;color:#475569;margin:4px 0;">$1</div>');
+    // Lists: gather contiguous list lines and wrap in <ul>/<ol>
+    const lines = s.split('\n');
+    const out = [];
+    let listKind = null; // 'ul' | 'ol' | null
+    for (const line of lines) {
+      const ulMatch = /^[-*]\s+(.+)$/.exec(line);
+      const olMatch = /^\d+\.\s+(.+)$/.exec(line);
+      if (ulMatch) {
+        if (listKind !== 'ul') { if (listKind) out.push(`</${listKind}>`); out.push('<ul style="padding-left:20px;margin:4px 0;">'); listKind = 'ul'; }
+        out.push(`<li style="margin:2px 0;">${ulMatch[1]}</li>`);
+      } else if (olMatch) {
+        if (listKind !== 'ol') { if (listKind) out.push(`</${listKind}>`); out.push('<ol style="padding-left:22px;margin:4px 0;">'); listKind = 'ol'; }
+        out.push(`<li style="margin:2px 0;">${olMatch[1]}</li>`);
+      } else {
+        if (listKind) { out.push(`</${listKind}>`); listKind = null; }
+        out.push(line);
+      }
+    }
+    if (listKind) out.push(`</${listKind}>`);
+    s = out.join('\n');
+    // Convert remaining single newlines to <br>, but not inside our injected HTML blocks
+    s = s.replace(/\n/g, '<br/>');
+    // Tidy up: remove <br> right after closing block tags
+    s = s.replace(/(<\/(?:div|ul|ol|pre|li)>)<br\/>/g, '$1');
+    return s;
+  }
+
   function pushMsg(text, who) {
     const msg = document.createElement('div');
     msg.className = 'report-chat__msg' + (who === 'user' ? ' report-chat__msg--user' : '');
+    // User messages: keep them plain (no markdown) — short questions
+    // shouldn't accidentally get markdownified. Bot replies: render
+    // markdown so the LLM's **bold**, lists, headers come through.
+    const rendered = who === 'user'
+      ? escapeHtml(text).replace(/\n/g, '<br/>')
+      : renderMarkdown(text);
     msg.innerHTML = `
       <div class="report-chat__avatar">${who === 'user' ? 'You' : 'L'}</div>
-      <div class="report-chat__bubble">${text}</div>
+      <div class="report-chat__bubble">${rendered}</div>
     `;
     chatBody.appendChild(msg);
     chatBody.scrollTop = chatBody.scrollHeight;
+    return msg;
   }
-  function answer(q) {
+
+  function pushTyping() {
+    const msg = document.createElement('div');
+    msg.className = 'report-chat__msg report-chat__msg--typing';
+    msg.innerHTML = `
+      <div class="report-chat__avatar">L</div>
+      <div class="report-chat__bubble"><span style="opacity:0.6;">…</span></div>
+    `;
+    chatBody.appendChild(msg);
+    chatBody.scrollTop = chatBody.scrollHeight;
+    return msg;
+  }
+
+  // Static heuristic fallback used only when there is no real project loaded
+  // (the user is browsing the demo report). Once _loadProject has run we
+  // route every turn through /api/chat with the report markdown as context.
+  function localFallback(q) {
     const hit = CHAT_HEURISTICS.find(h => h.re.test(q));
-    return hit ? hit.a : "我是演示版 Bot — 关于报告里的核心发现、风险、情景、方法论、酒店/航空/F&B 影响、替代效应、乘数等都可以问，我会从报告内容里答。";
+    return hit ? hit.a : "I'm the demo bot — ask me about findings, risks, scenarios, methodology, hospitality/aviation/F&B impacts, substitution effects, multipliers, anything in this report.";
   }
+
+  // Strip OASIS machine identifiers from any text before sending it to
+  // the chat LLM as context. Mirrors data_adapter._strip_machine_ids on
+  // the backend — the report markdown stored on `el._reportMarkdown` is
+  // the RAW LLM output (not the sanitized HTML), so without this scrub
+  // the chat LLM would happily copy `governmentagency_1_regionalmy_1_296`
+  // tokens straight into its replies.
+  const _ID_TYPE_MAP = {
+    governmentagency: '政府机构', mediaoutlet: '媒体',
+    transportoperator: '运输运营商', financialinstitution: '金融界',
+    hospitalitybusiness: '酒店餐饮业', constructioncompany: '建筑工程公司',
+    socialmediainfluencer: '社交媒体意见领袖', travelplatform: '旅游平台',
+    person: '受访者', organization: '机构',
+  };
+  function stripMachineIds(text) {
+    if (!text) return text;
+    let s = String(text);
+    // Drop "(type_..._N)" parenthetical citations entirely
+    s = s.replace(
+      /\s*[（(]\s*[a-zA-Z]+(?:_(?:local|regional[a-zA-Z]{2,4}))?(?:_\d+){1,3}\s*[)）]/gi,
+      ''
+    );
+    // Replace bare ID tokens with role labels
+    s = s.replace(
+      /(?<![A-Za-z0-9_])([A-Za-z][a-zA-Z]+)(?:_\d+){1,2}(?:_(?:local|regional[a-zA-Z]{2,4}))?(?:_\d+){1,3}(?![A-Za-z0-9_])/gi,
+      (match, prefix) => {
+        const low = prefix.toLowerCase();
+        for (const [key, label] of Object.entries(_ID_TYPE_MAP)) {
+          if (low.startsWith(key)) return `[${label}代表]`;
+        }
+        return '[受访者]';
+      }
+    );
+    return s;
+  }
+
+  function _buildChatPayload(userText) {
+    chatHistory.push({ role: 'user', content: userText });
+    const trimmed = chatHistory.slice(-MAX_HISTORY_TURNS);
+    const reportMd = stripMachineIds(el._reportMarkdown || '');
+    const context = reportMd
+      ? `Report title: ${el._reportTitle || 'Loka Analysis'}\n\nReport content (markdown, truncated):\n${reportMd.slice(0, REPORT_CONTEXT_CHAR_BUDGET)}`
+      : '';
+    const payload = {
+      messages: trimmed,
+      // Override the backend default system prompt so chat replies stay
+      // grounded in the report and never echo any leftover machine IDs.
+      system: '你是 Loka 分析助手，专门基于下方提供的报告内容回答问题。' +
+              '回答用中文，简洁专业，引用具体数据。' +
+              '当报告内容不足以回答问题时，明说"报告中未涵盖该方面"。' +
+              '禁止在回复中使用形如 xxx_数字_xxx 的机器标识符；' +
+              '如果需要指代某个利益相关方，用其角色名（如"政府机构代表"、"金融界受访者"）。',
+    };
+    if (context) payload.context = context;
+    return payload;
+  }
+
+  // Stream chat replies via SSE so the user sees text appear token-by-token
+  // rather than waiting 5-15s for the whole answer to materialize. Uses
+  // fetch + ReadableStream because EventSource is GET-only (we need POST
+  // to send the message history + report context).
+  //
+  // bubbleEl receives progressive markdown re-renders as deltas arrive.
+  // We accumulate the raw text and re-render the full bubble each tick —
+  // simpler than incremental DOM ops, fast enough for chat-pace text.
+  async function streamBackendChat(userText, bubbleEl) {
+    const payload = _buildChatPayload(userText);
+    // Lazy-import to keep this screen module's load order sane
+    const { authFetch } = await import('../lib/api.js');
+    const res = await authFetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(`chat ${res.status}`);
+    if (!res.body) throw new Error('chat: no response body to stream');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let acc = '';
+    let rafScheduled = false;
+
+    const flush = () => {
+      rafScheduled = false;
+      bubbleEl.innerHTML = renderMarkdown(acc);
+      // Auto-scroll only if user is already near the bottom — don't
+      // yank them away if they scrolled up to read earlier content.
+      const nearBottom = chatBody.scrollHeight - chatBody.scrollTop - chatBody.clientHeight < 120;
+      if (nearBottom) chatBody.scrollTop = chatBody.scrollHeight;
+    };
+    const scheduleFlush = () => {
+      if (rafScheduled) return;
+      rafScheduled = true;
+      requestAnimationFrame(flush);
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      // SSE events are separated by blank lines (\n\n). Iterate event-by-event.
+      let sep;
+      while ((sep = buffer.indexOf('\n\n')) >= 0) {
+        const event = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        // Each event has `data: <json>` — possibly with multi-line data,
+        // but our backend writes single-line.
+        const dataLine = event.split('\n').find(l => l.startsWith('data: '));
+        if (!dataLine) continue;
+        let obj;
+        try {
+          obj = JSON.parse(dataLine.slice(6));
+        } catch {
+          continue;  // malformed event, skip
+        }
+        if (obj.error) throw new Error(obj.error);
+        if (obj.delta) {
+          acc += obj.delta;
+          scheduleFlush();
+        }
+        if (obj.done) {
+          // Final flush, even if rAF hasn't fired
+          flush();
+          chatHistory.push({ role: 'assistant', content: acc });
+          return acc;
+        }
+      }
+    }
+    // Stream ended without explicit done event (e.g. server crashed mid-stream).
+    flush();
+    chatHistory.push({ role: 'assistant', content: acc });
+    return acc;
+  }
+
   const suggestEl = el.querySelector('#report-chat-suggest');
-  function ask(q) {
+
+  async function ask(q) {
     pushMsg(q, 'user');
     if (suggestEl) suggestEl.style.display = 'none';
-    setTimeout(() => pushMsg(answer(q), 'bot'), 480);
+    chatInput.disabled = true;
+    if (sendBtn) sendBtn.disabled = true;
+
+    const haveRealReport = !!(el._reportMarkdown && el._projectId);
+
+    if (haveRealReport) {
+      // Streaming path: create an empty bot bubble, then have the SSE
+      // reader fill it incrementally.
+      const botMsg = pushMsg('', 'bot');
+      const bubbleEl = botMsg.querySelector('.report-chat__bubble');
+      // Animated thinking indicator while we wait for the first delta.
+      // Three staggered bouncing dots (`.report-chat__dot` + chatDotPulse
+      // keyframes already live in style.css). The "正在分析报告…" label
+      // tells the user we're not just idling on a network roundtrip but
+      // also reasoning over the report context.
+      bubbleEl.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;color:#94a3b8;font-size:0.88rem;">
+          <span style="display:inline-flex;gap:4px;">
+            <span class="report-chat__dot"></span>
+            <span class="report-chat__dot"></span>
+            <span class="report-chat__dot"></span>
+          </span>
+          <span class="ai-thinking-label" style="font-style:italic;">正在分析报告…</span>
+        </div>
+      `;
+      // Cycle the label so the user sees something change while LLM warms
+      // up — beats a static string when first-token-latency is 2-5s.
+      const labelEl = bubbleEl.querySelector('.ai-thinking-label');
+      const labels = ['正在分析报告…', '检索相关章节…', '组织答案…'];
+      let lblIdx = 0;
+      const labelTimer = setInterval(() => {
+        lblIdx = (lblIdx + 1) % labels.length;
+        if (labelEl && labelEl.isConnected) labelEl.textContent = labels[lblIdx];
+      }, 1400);
+
+      try {
+        await streamBackendChat(q, bubbleEl);
+      } catch (err) {
+        console.warn('streaming chat failed:', err);
+        bubbleEl.innerHTML = renderMarkdown(`抱歉，模型调用失败：${err.message}`);
+      } finally {
+        clearInterval(labelTimer);
+        chatInput.disabled = false;
+        if (sendBtn) sendBtn.disabled = false;
+        chatInput.focus();
+      }
+      return;
+    }
+
+    // Demo path (no real run loaded): static heuristic, with a fake delay
+    // so the typing indicator is visible.
+    const typingEl = pushTyping();
+    try {
+      await new Promise(r => setTimeout(r, 320));
+      typingEl.remove();
+      pushMsg(localFallback(q), 'bot');
+    } catch (err) {
+      console.warn('local chat fallback failed:', err);
+      typingEl.remove();
+      pushMsg(`抱歉，回答失败：${err.message}`, 'bot');
+    } finally {
+      chatInput.disabled = false;
+      if (sendBtn) sendBtn.disabled = false;
+      chatInput.focus();
+    }
   }
+
   chatForm.addEventListener('submit', e => {
     e.preventDefault();
     const v = chatInput.value.trim();
@@ -373,49 +667,171 @@ export function createReport() {
 
   // ── Real backend hook ────────────────────────────────────────────
   // When a workflow run completes, main.js calls this with the project_id.
-  // We fetch the project's data bundle and swap the report content with
-  // the LLM-generated markdown (instead of leaving the static Taylor
-  // Swift mock visible).
+  // We fetch the project's data bundle through adaptReportForFrontend()
+  // so we get the consulting-template structure (pre-rendered HTML body
+  // per section + references + risks) instead of re-parsing markdown.
   el._loadProject = async (projectId) => {
     if (!projectId) return;
     try {
-      const r = await fetch(`/api/project/${projectId}/data`);
-      if (!r.ok) throw new Error(`fetchProjectData ${r.status}`);
-      const body = await r.json();
-      if (!body.success) throw new Error(body.error || 'fetchProjectData failed');
-      const data = body.data || {};
-      const md = data.report?.markdown_content || data.report_markdown || '';
-      const titleMatch = md.match(/^#\s+(.+)$/m);
-      const title = titleMatch ? titleMatch[1].trim() : 'Loka Analysis Report';
+      const data = await fetchProjectData(projectId);
+      const adapted = adaptReportForFrontend(data);
+      console.log('[report] loaded project', projectId, '— sections:',
+        (adapted.sections || []).length, 'abstract len:',
+        (adapted.abstract || '').length);
 
-      // Replace the static SECTIONS rendering with the real markdown
-      // body. We keep zizi's TOC + chat layout — just swap the document
-      // body div content with the markdown rendered as HTML.
       const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
-      if (docEl && md) {
-        const escaped = md
-          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          .replace(/^# (.+)$/gm, '<h1>$1</h1>')
-          .replace(/^## (.+)$/gm, '<h2>$1</h2>')
-          .replace(/^### (.+)$/gm, '<h3>$1</h3>')
-          .replace(/^\*\*(.+?)\*\*/gm, '<strong>$1</strong>')
-          .replace(/^- (.+)$/gm, '<li>$1</li>')
-          .replace(/\n\n/g, '</p><p>');
-        docEl.innerHTML = `
-          <div style="padding: 32px 48px;">
-            <div style="font-size: 11px; color: #94a3b8; letter-spacing: 0.08em;
-                        text-transform: uppercase; margin-bottom: 8px;">
-              ● Live · Project ${projectId}
-            </div>
-            <h1 style="font-family: 'Source Serif 4', serif; font-size: 32px;
-                       margin: 0 0 24px;">${title}</h1>
-            <div style="font-family: 'Source Serif 4', serif; line-height: 1.7;
-                        color: #1e293b; font-size: 15px;">
-              <p>${escaped}</p>
-            </div>
+      if (!docEl) return;
+
+      // Inline styles bypass any inherited rules from the static template
+      // (which assumed flat <p class="report-section__lead"> children).
+      // Backend already pre-renders body to HTML (<p>, <table>, <ul>, <strong>, ...).
+      // CRITICAL: opacity:1 + transform:none override the global
+      // .report-section { opacity:0; transform:translateY(8px) } animation
+      // base — that rule expects an IntersectionObserver / animation script
+      // to add a .visible class to fade sections in. Our dynamically
+      // inserted sections never get that class and would stay invisible.
+      const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
+      const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
+      const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
+      const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+
+      const sectionsHtml = (adapted.sections || []).map(s => `
+        <section class="report-section" style="${SECTION_STYLE}">
+          <h2 class="report-section__h" style="${H2_STYLE}">${s.num ? `<span class="report-section__num" style="${NUM_STYLE}">0${s.num}</span>` : ''}${s.title || ''}</h2>
+          <div class="report-section__body" style="${BODY_STYLE}">${s.body || ''}</div>
+        </section>
+      `).join('');
+
+      // Inline-only markdown renderer for short list items: bold (**x**)
+      // and italic (*x*). Keeps the risk strings readable when the LLM
+      // emits "**T+1日**: 封装环节情绪波动..." instead of just text.
+      // Escapes HTML first so user content can't inject tags.
+      const _esc = (s) => String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const _inlineMd = (s) => _esc(s)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+
+      const risksHtml = (adapted.risks && adapted.risks.length) ? `
+        <section class="report-section" style="${SECTION_STYLE}">
+          <h2 class="report-section__h" style="${H2_STYLE}">Risk Register</h2>
+          <ul style="${BODY_STYLE}padding-left:24px;">
+            ${adapted.risks.map(r => {
+              const txt = typeof r === 'string' ? r : (r.body || r.title || JSON.stringify(r));
+              return `<li style="margin:8px 0;">${_inlineMd(txt)}</li>`;
+            }).join('')}
+          </ul>
+        </section>
+      ` : '';
+
+      // Filter out reference entries that ended up as empty placeholders
+      // ("Captured from MiroFish backend on " with no date / "Simulation
+      // ID:" with no value) — backend leaves the field blank when the
+      // metadata key is absent, which renders as a dangling label.
+      const _refHasValue = (r) => {
+        const txt = typeof r === 'string' ? r : (r.text || r.title || '');
+        const tail = txt.split(':').slice(1).join(':').trim();
+        const tailWords = txt.split(/\s+/).filter(Boolean);
+        // Heuristic: if the entry ends with a colon or with " on" / " ID"
+        // (no value after), drop it. Otherwise keep.
+        if (!txt.trim()) return false;
+        if (txt.trim().endsWith(':')) return false;
+        if (/\s(on|ID|=)\s*$/.test(txt)) return false;
+        // "Foo: " with empty tail
+        if (txt.includes(':') && !tail) return false;
+        return true;
+      };
+      const filteredRefs = (adapted.references || []).filter(_refHasValue);
+      const refsHtml = filteredRefs.length ? `
+        <section class="report-section" style="${SECTION_STYLE}">
+          <h2 class="report-section__h" style="${H2_STYLE}">References</h2>
+          <ol style="${BODY_STYLE}padding-left:24px;">
+            ${filteredRefs.map(r => {
+              const txt = typeof r === 'string' ? r : (r.text || r.title || JSON.stringify(r));
+              return `<li style="margin:6px 0;">${_inlineMd(txt)}</li>`;
+            }).join('')}
+          </ol>
+        </section>
+      ` : '';
+
+      docEl.innerHTML = `
+        <header class="report-doc__head" style="padding:48px 48px 32px;">
+          <div class="report-doc__meta" style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:16px;">
+            <span class="report-doc__class">${adapted.classification || 'CONFIDENTIAL'} · LIVE</span>
+            <span class="report-doc__sep" style="margin:0 8px;">·</span>
+            <span>${adapted.date || ''}</span>
+            <span class="report-doc__sep" style="margin:0 8px;">·</span>
+            <span>Project ${projectId}</span>
           </div>
-        `;
+          <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
+          ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
+          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${adapted.abstract}</div>` : ''}
+        </header>
+        ${sectionsHtml}
+        ${risksHtml}
+        ${refsHtml}
+        <footer class="report-doc__foot" style="padding:32px 48px;border-top:1px solid #e2e8f0;font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;">
+          <div>Generated by ${adapted.model || 'Loka'} · Project ${projectId}</div>
+        </footer>
+      `;
+
+      // Stash the markdown for the chat panel's RAG context
+      el._reportMarkdown = data.report_markdown || data.report?.markdown_content || '';
+      el._reportTitle = adapted.title || '';
+      el._projectId = projectId;
+
+      // Rebuild TOC from the real sections so the sidebar links match
+      const tocList = el.querySelector('#report-toc-list');
+      if (tocList && adapted.sections && adapted.sections.length) {
+        tocList.innerHTML = adapted.sections.map((s, i) => {
+          const id = `rs-real-${i}`;
+          // Tag the section element with the matching id for scroll-spy
+          const secs = docEl.querySelectorAll('.report-section');
+          if (secs[i]) secs[i].id = id;
+          return `<li><a href="#${id}">${s.num ? s.num + '. ' : ''}${s.title || ''}</a></li>`;
+        }).join('');
       }
+
+      // ── Hydrate inline-chart placeholders ─────────────────────────────
+      // Backend emits `<div class="inline-chart" data-chart="gdp"></div>`
+      // for each [[chart:xxx]] token. Without a canvas inside, the CSS
+      // gives it a faint border/background — looks like an empty box.
+      // Inject a canvas + caption and render via inline-charts.js using
+      // the analytics payload that came alongside the report.
+      const analytics = data.analytics || {};
+      const chartHosts = docEl.querySelectorAll('.inline-chart[data-chart]');
+      chartHosts.forEach(host => {
+        const chartId = host.getAttribute('data-chart');
+        if (!chartId) return;
+        const title = CHART_TITLES[chartId] || chartId.toUpperCase();
+        host.innerHTML = `
+          <div class="inline-chart__caption">${title}</div>
+          <canvas class="inline-chart__canvas"></canvas>
+        `;
+        const canvas = host.querySelector('canvas');
+        // Defer one frame so the canvas has its CSS-driven size before
+        // setupDpr reads clientWidth/clientHeight.
+        requestAnimationFrame(() => {
+          try {
+            renderInlineChart(chartId, canvas, analytics);
+          } catch (e) {
+            console.warn('renderInlineChart failed for', chartId, e);
+          }
+        });
+      });
+
+      // ── Force readable table colors ─────────────────────────────────
+      // Style.css line 2994 sets `.report-data-table td { color: var(--text-secondary) }`
+      // which is the muted gray. Override per-cell to primary text so the
+      // numbers in our reports are actually legible.
+      docEl.querySelectorAll('.report-data-table td').forEach(td => {
+        td.style.color = '#1e293b';
+      });
+      docEl.querySelectorAll('.report-data-table th').forEach(th => {
+        th.style.color = '#0f172a';
+      });
     } catch (err) {
       console.warn('report._loadProject failed:', err);
     }
