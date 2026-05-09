@@ -47,7 +47,14 @@ services:
       # being wired up. Production should NEVER set this.
       ALLOW_ANON: ${ALLOW_ANON:-0}
     ports:
-      - "5001:5001"
+      # Host 5003 → container 5001. The host's 5001 is occupied on the
+      # production server by an unrelated Twitter relay (running since
+      # 2025-03), and 8080 is taken by another node service, so we
+      # expose the backend on 5003 externally while keeping the
+      # container's internal port at 5001 (Flask binds to
+      # FLASK_PORT=5001 inside, unchanged). Vercel rewrite + AWS SG
+      # both use 5003.
+      - "5003:5001"
     volumes:
       # Persist project results across restarts
       - ./backend/uploads:/app/backend/uploads
