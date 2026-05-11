@@ -19,6 +19,7 @@ import {
   getCurrentScenario,
   setActiveRun, clearActiveRun,
 } from '../lib/participation_state.js';
+import { showConfirmModal } from '../components/confirm_modal.js';
 
 const PLAN_STEPS = [
   { num: '01', title: 'Parse scenario',                tool: 'GPT-4o',    desc: 'Extract event, geography, time horizon, and target industries from the prompt.', time: '1m' },
@@ -188,6 +189,8 @@ export function createPlan({ onSubmit, onBack } = {}) {
         currentMaxRounds = cached.maxRounds;
         currentTimeHorizon = cached.timeHorizon;
         currentConfidenceLevel = cached.confidenceLevel;
+        if (cached.scenarioMode) currentScenarioMode = cached.scenarioMode;
+        if (Array.isArray(cached.economicModels)) currentEconomicModels = cached.economicModels;
       }
     }
     if (!scenarioText) {
@@ -218,7 +221,9 @@ export function createPlan({ onSubmit, onBack } = {}) {
         && dag.agent_count === currentAgentCount
         && dag.max_rounds === currentMaxRounds
         && dag.time_horizon === currentTimeHorizon
-        && dag.confidence_level === currentConfidenceLevel;
+        && dag.confidence_level === currentConfidenceLevel
+        && dag.scenario_mode === currentScenarioMode
+        && JSON.stringify(dag.economic_models || []) === JSON.stringify(currentEconomicModels);
       if (!cacheValid) {
         setProgress(40, 'Calling /api/workflow/plan…');
         dag = await planWorkflow({
@@ -228,6 +233,8 @@ export function createPlan({ onSubmit, onBack } = {}) {
           maxRounds: currentMaxRounds,
           timeHorizon: currentTimeHorizon,
           confidenceLevel: currentConfidenceLevel,
+          scenarioMode: currentScenarioMode,
+          economicModels: currentEconomicModels,
         });
         setCurrentDag(dag);
       } else {
@@ -412,6 +419,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
   let currentMaxRounds  = 10;
   let currentTimeHorizon     = '4w';
   let currentConfidenceLevel = 80;
+  // Captured from Scenario page so /api/workflow/plan can hand them to
+  // the Manager Agent (DAG framing) and downstream to ReportAgent
+  // (Scenario Analysis section + Methodology references).
+  let currentScenarioMode     = 'dual';
+  let currentEconomicModels   = [];
   let currentDag = null;
   let currentRunId = null;
 
@@ -494,6 +506,28 @@ export function createPlan({ onSubmit, onBack } = {}) {
       try {
         runStartData = await runWorkflow(currentDag.workflow_id, { dag: currentDag });
       } catch (err) {
+        // Concurrency cap — user already has a running run. Don't try
+        // to recover; route them back to the active run instead.
+        if (err.code === 'concurrent_run_blocked') {
+          startBtn.disabled = false;
+          startBtn.innerHTML = 'Start run →';
+          const goToActive = await showConfirmModal({
+            title: 'Simulation already in progress',
+            body:
+              'You have one simulation running already. To start a new ' +
+              'one, open that run and cancel it first — only one ' +
+              'simulation per account at a time.',
+            confirmText: 'Open running simulation',
+            cancelText: 'Stay here',
+            tone: 'info',
+          });
+          if (goToActive && err.activeRunId) {
+            window.dispatchEvent(new CustomEvent('loka:reattach-run', {
+              detail: { runId: err.activeRunId },
+            }));
+          }
+          return;
+        }
         if (!err.recoverable) throw err;
         // Backend redeployed; cache invalid — replan + retry
         clearCurrentDag();
@@ -546,6 +580,16 @@ export function createPlan({ onSubmit, onBack } = {}) {
         .catch((err) => {
           clearActiveRun();
           console.warn('pollRun failed:', err);
+          // Distinguish a user-initiated cancel from a real failure so
+          // the agents screen can show "Cancelled" instead of "Failed".
+          if (err.cancelled) {
+            window.dispatchEvent(new CustomEvent('loka:run-cancelled', {
+              detail: { runId: currentRunId },
+            }));
+            startBtn.disabled = false;
+            startBtn.innerHTML = 'Start run →';
+            return;
+          }
           window.dispatchEvent(new CustomEvent('loka:run-failed', {
             detail: { runId: currentRunId, error: err.message, nodeId: err.nodeId },
           }));

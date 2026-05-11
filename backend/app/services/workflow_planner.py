@@ -240,6 +240,8 @@ def plan_workflow(
     *,
     time_horizon: str = "4w",
     confidence_level: int = 80,
+    scenario_mode: str = "dual",
+    economic_models: list | None = None,
     llm: LLMClient | None = None,
 ) -> WorkflowDAG:
     """Ask the Manager Agent to plan a workflow for `question`.
@@ -250,11 +252,36 @@ def plan_workflow(
 
     `time_horizon` and `confidence_level` are passed through to the DAG
     so downstream nodes (chart_aggregator, ReportAgent) can read them.
+    `scenario_mode` controls how many outcome paths the report narrates;
+    `economic_models` is a list of methodology hints (e.g. ["io","cge"])
+    that ReportAgent will reference in its methodology section.
     """
+    economic_models = list(economic_models or [])
     client = llm or LLMClient()
     system = _build_system_prompt(mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
                                     confidence_level=confidence_level)
+    # Append the new hints as a short addendum so existing prompt text
+    # stays unchanged. Keeps the planner's deterministic schema-output
+    # behaviour while feeding the additional context.
+    if scenario_mode != "dual" or economic_models:
+        addendum = ["\n\nAdditional planning context:"]
+        if scenario_mode == "single":
+            addendum.append("  - Scenario mode: SINGLE — describe one most-likely outcome path only.")
+        elif scenario_mode == "triple":
+            addendum.append("  - Scenario mode: TRIPLE — narrate Bull / Base / Bear paths in Scenario Analysis.")
+        else:
+            addendum.append("  - Scenario mode: DUAL — narrate optimistic + pessimistic paths.")
+        if economic_models:
+            _names = {
+                "io": "Input-Output", "cge": "CGE",
+                "mc": "Monte Carlo", "dsge": "DSGE", "var": "VAR / Bayesian VAR",
+            }
+            human = ", ".join(_names.get(m, m.upper()) for m in economic_models)
+            addendum.append(f"  - Economic models requested: {human}. "
+                            f"ReportAgent will reference these methodologies "
+                            f"in the methodology section.")
+        system = system + "\n".join(addendum)
     user = f"Question: {question.strip()}\n\nProduce the WorkflowDAG JSON now."
 
     workflow_id = _new_workflow_id()
@@ -279,6 +306,10 @@ def plan_workflow(
             # strictly user inputs, not part of the planning decision.
             raw["time_horizon"] = time_horizon
             raw["confidence_level"] = confidence_level
+            # Same logic for new fields — these are user inputs, not
+            # planning decisions, so we overwrite whatever the LLM put.
+            raw["scenario_mode"] = scenario_mode
+            raw["economic_models"] = economic_models
             dag = _parse_and_validate(raw, workflow_id)
             logger.info(f"planned workflow {workflow_id} on attempt {attempt} "
                         f"({len(dag.nodes)} nodes, est {dag.total_est_minutes}m)")
@@ -293,6 +324,8 @@ def plan_workflow(
     default = _default_linear_dag(question, mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
                                     confidence_level=confidence_level)
+    default["scenario_mode"] = scenario_mode
+    default["economic_models"] = economic_models
     return _parse_and_validate(default, workflow_id)
 
 

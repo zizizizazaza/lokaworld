@@ -25,7 +25,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
@@ -73,6 +73,13 @@ class NodeContext:
     # when the originating run was English. Populated by the executor
     # from the request that started the run.
     locale: Optional[str] = None
+    # User-configured display + methodology preferences. These flow
+    # through to chart_aggregator (CI band width, x-axis label) and to
+    # ReportAgent (Scenario Analysis structure, methodology references).
+    time_horizon: Optional[str] = None
+    confidence_level: Optional[int] = None
+    scenario_mode: str = "dual"
+    economic_models: List[str] = field(default_factory=list)
     # M3: callback the executor provides so the multi-agent handler can
     # pause the run and wait for a user decision. If None (e.g. the
     # handler is invoked outside the executor), handlers fall back to
@@ -89,6 +96,14 @@ class NodeContext:
     # spawned, simulation round action) so the frontend can render the
     # simulation page incrementally — no Taylor mock fallback.
     emit_event_cb: Optional[Callable[[str, Dict[str, Any], Optional[str]], None]] = None
+    # Cancel checkpoint — long-running handlers (multi-round simulations,
+    # report-section iteration loops) should call ctx.is_cancelled()
+    # between iterations and raise/return if it's True so the user's
+    # Cancel button stops the run within seconds instead of waiting for
+    # the next inter-node checkpoint (which could be minutes away during
+    # the longest section). None outside the executor (handlers invoked
+    # in unit tests just keep going).
+    is_cancelled: Optional[Callable[[], bool]] = None
 
     # Populated by handlers as they run
     project_id: Optional[str] = None
@@ -931,14 +946,21 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError("report_generation requires simulation_id")
     ctx.emit(node.id, 0, "Starting report agent...")
 
-    # Pass run config (agent_count + max_rounds) so ReportAgent can flip
-    # to a "smoke test" path for tiny configs — fewer interview agents,
-    # single platform — that drops report time from ~5min to ~1.5min
-    # without affecting production-scale runs.
+    # Pass run config (agent_count + max_rounds + scenario controls)
+    # so ReportAgent can:
+    #   - flip to "smoke test" path for tiny configs (interview_agents
+    #     tuning, fewer tool calls per section)
+    #   - structure the Scenario Analysis section to match the user's
+    #     chosen mode (single/dual/triple paths)
+    #   - reference the user's requested economic models in methodology
     rep = ctx.post_json("/api/report/generate",
                         {"simulation_id": ctx.simulation_id,
                          "agent_count": ctx.agent_count,
-                         "max_rounds": ctx.max_rounds})
+                         "max_rounds": ctx.max_rounds,
+                         "scenario_mode": ctx.scenario_mode,
+                         "economic_models": list(ctx.economic_models or []),
+                         "time_horizon": ctx.time_horizon,
+                         "confidence_level": ctx.confidence_level})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]

@@ -169,60 +169,70 @@ def _ensure_user(user_id: str, email: Optional[str]) -> None:
             u.last_login_at = datetime.utcnow()
 
 
+def _verify_or_401():
+    """Run the Privy verification flow once and either populate g.user_*
+    (returning None) or return a 401 Response. Extracted so endpoints
+    that need conditional auth (e.g. `?share=<token>` bypass) can call
+    it inline instead of being decorated.
+
+    Returns:
+      None      — request is authenticated, g.user_id is set
+      Response  — request is rejected, caller should `return` it
+    """
+    auth_header = request.headers.get("Authorization", "")
+    token = ""
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+
+    if not token:
+        if ALLOW_ANON:
+            g.user_id = f"anon:{request.remote_addr or 'local'}"
+            g.user_email = None
+            _ensure_user(g.user_id, None)
+            return None
+        return jsonify({
+            "success": False,
+            "error": "authentication required",
+            "code": "auth_missing",
+        }), 401
+
+    try:
+        claims = verify_privy_token(token)
+    except jwt.ExpiredSignatureError:
+        return jsonify({
+            "success": False, "error": "token expired",
+            "code": "auth_expired",
+        }), 401
+    except Exception as e:
+        logger.warning(f"token verification failed: {e}")
+        return jsonify({
+            "success": False, "error": "invalid token",
+            "code": "auth_invalid",
+        }), 401
+
+    user_id = claims.get("sub")
+    if not user_id:
+        return jsonify({"success": False, "error": "token missing sub"}), 401
+
+    email = _extract_email_from_claims(claims)
+    g.user_id = user_id
+    g.user_email = email
+    try:
+        _ensure_user(user_id, email)
+    except Exception as e:
+        logger.error(f"_ensure_user failed: {e}", exc_info=True)
+    return None
+
+
 def login_required(fn):
     """Decorator: 401 if no valid Privy token. On success, sets
     `g.user_id` (str) and `g.user_email` (str|None) for the handler."""
 
     @wraps(fn)
     def wrapped(*args, **kwargs):
-        auth_header = request.headers.get("Authorization", "")
-        token = ""
-        if auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-
-        if not token:
-            if ALLOW_ANON:
-                # Dev fallback — give every unauthenticated client a
-                # stable per-IP id so existing flows keep working while
-                # the frontend login is being wired up. NOT for prod.
-                g.user_id = f"anon:{request.remote_addr or 'local'}"
-                g.user_email = None
-                _ensure_user(g.user_id, None)
-                return fn(*args, **kwargs)
-            return jsonify({
-                "success": False,
-                "error": "authentication required",
-                "code": "auth_missing",
-            }), 401
-
-        try:
-            claims = verify_privy_token(token)
-        except jwt.ExpiredSignatureError:
-            return jsonify({
-                "success": False, "error": "token expired",
-                "code": "auth_expired",
-            }), 401
-        except Exception as e:
-            logger.warning(f"token verification failed: {e}")
-            return jsonify({
-                "success": False, "error": "invalid token",
-                "code": "auth_invalid",
-            }), 401
-
-        user_id = claims.get("sub")
-        if not user_id:
-            return jsonify({"success": False, "error": "token missing sub"}), 401
-
-        email = _extract_email_from_claims(claims)
-        g.user_id = user_id
-        g.user_email = email
-        try:
-            _ensure_user(user_id, email)
-        except Exception as e:
-            logger.error(f"_ensure_user failed: {e}", exc_info=True)
-            # Auth still passes — DB is best-effort here. The handler
-            # might fail downstream but at least we don't black-hole
-            # logins because the DB had a hiccup.
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
         return fn(*args, **kwargs)
 
     return wrapped

@@ -64,6 +64,21 @@ def generate_report():
         # unset → original full-fidelity behaviour.
         run_agent_count = data.get('agent_count')
         run_max_rounds = data.get('max_rounds')
+        # User-configured presentation + methodology preferences. These
+        # shape the Scenario Analysis section's structure and the
+        # Methodology section's references — not load-bearing for the
+        # core findings, but make the report feel tailored.
+        run_scenario_mode = (data.get('scenario_mode') or 'dual').lower()
+        if run_scenario_mode not in ('single', 'dual', 'triple'):
+            run_scenario_mode = 'dual'
+        _raw_models = data.get('economic_models') or []
+        if not isinstance(_raw_models, list):
+            _raw_models = []
+        _ALLOWED_MODELS = {'io', 'cge', 'mc', 'dsge', 'var'}
+        run_economic_models = [
+            str(m).lower()[:8] for m in _raw_models
+            if str(m).lower() in _ALLOWED_MODELS
+        ]
 
         # 获取模拟信息
         manager = SimulationManager()
@@ -151,6 +166,8 @@ def generate_report():
                     simulation_requirement=simulation_requirement,
                     agent_count=run_agent_count,
                     max_rounds=run_max_rounds,
+                    scenario_mode=run_scenario_mode,
+                    economic_models=run_economic_models,
                 )
                 
                 # 进度回调

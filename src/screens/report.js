@@ -72,230 +72,345 @@ export function createReport() {
   `).join('');
 
   el.innerHTML = `
+    <style id="report-action-styles">
+      /* Inline action toolbar — sits at the top of the report header
+         so the Download / Cite / New-scenario buttons are visible at
+         every viewport width (the sidebar version disappears below
+         1180px). Scrolls with the page; the FAB stack below picks up
+         once the header scrolls off. */
+      .report-doc__top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+      .report-doc__top .report-doc__meta {
+        margin-bottom: 0 !important;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11px;
+        color: #94a3b8;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .report-doc__actions {
+        display: flex;
+        gap: 8px;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+      .report-doc__action-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(15,23,42,0.10);
+        background: #ffffff;
+        color: #0f172a;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: border-color 0.15s ease,
+                    box-shadow 0.15s ease,
+                    transform 0.08s ease,
+                    background 0.15s ease;
+      }
+      .report-doc__action-btn:hover {
+        border-color: rgba(251,124,77,0.55);
+        box-shadow: 0 1px 3px rgba(251,124,77,0.08);
+      }
+      .report-doc__action-btn:active {
+        transform: translateY(1px);
+      }
+      .report-doc__action-btn--primary {
+        background: linear-gradient(180deg, #fb7c4d 0%, #ea6a3c 100%);
+        color: #ffffff;
+        border-color: transparent;
+        box-shadow: 0 1px 0 rgba(255,255,255,0.18) inset,
+                    0 1px 3px rgba(234,106,60,0.22);
+      }
+      .report-doc__action-btn--primary:hover {
+        background: linear-gradient(180deg, #ff8a5e 0%, #f87741 100%);
+        border-color: transparent;
+        box-shadow: 0 1px 0 rgba(255,255,255,0.20) inset,
+                    0 2px 6px rgba(234,106,60,0.30);
+      }
+      .report-doc__action-btn svg {
+        width: 13px; height: 13px;
+        stroke-width: 1.8;
+      }
+      .report-doc__action-btn--copied {
+        background: rgba(22,163,74,0.10);
+        border-color: rgba(22,163,74,0.35);
+        color: #15803d;
+      }
+
+      /* Floating action stack for scroll navigation. Anchored at the
+         BOTTOM-LEFT of the viewport so it doesn't collide with the
+         chat input pinned at the bottom-right of the chat panel (or,
+         on narrow viewports, the stacked chat at the bottom of the
+         page). TOC is the only thing on the left and it's usually
+         short enough to leave the bottom-left corner empty.
+         Appears once the user scrolls past the header. Each button is
+         independently shown/hidden based on whether there's further
+         room to scroll in that direction. */
+      .report-fab-stack {
+        position: fixed;
+        bottom: 28px;
+        left: 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 40;
+        pointer-events: none;
+      }
+      .report-fab {
+        position: relative;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: #fb7c4d;
+        border: 1px solid rgba(234,106,60,0.9);
+        color: #ffffff;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        box-shadow: 0 12px 28px rgba(251,124,77,0.45),
+                    0 4px 10px rgba(15,23,42,0.18),
+                    0 1px 0 rgba(255,255,255,0.25) inset;
+        opacity: 0;
+        transform: translateY(8px);
+        transition: opacity 0.25s cubic-bezier(0.22,1,0.36,1),
+                    transform 0.18s cubic-bezier(0.22,1,0.36,1),
+                    background-color 0.15s ease,
+                    box-shadow 0.18s ease;
+        pointer-events: none;
+      }
+      .report-fab.is-visible {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+      }
+      .report-fab:hover {
+        background: #ea6a3c;
+        transform: translateY(-2px);
+        box-shadow: 0 16px 32px rgba(251,124,77,0.55),
+                    0 6px 14px rgba(15,23,42,0.22),
+                    0 1px 0 rgba(255,255,255,0.3) inset;
+      }
+      .report-fab:active {
+        transform: translateY(0);
+        box-shadow: 0 8px 18px rgba(251,124,77,0.4),
+                    0 2px 6px rgba(15,23,42,0.15);
+      }
+      .report-fab svg {
+        width: 20px; height: 20px;
+        stroke-width: 2.2;
+      }
+      /* Tooltip label appears on hover so the affordance is obvious */
+      .report-fab::after {
+        content: attr(data-label);
+        position: absolute;
+        left: calc(100% + 12px);
+        top: 50%;
+        transform: translateY(-50%) translateX(-4px);
+        background: #0f172a;
+        color: #ffffff;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        padding: 6px 10px;
+        border-radius: 6px;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s ease, transform 0.15s ease;
+        box-shadow: 0 4px 12px rgba(15,23,42,0.18);
+      }
+      .report-fab:hover::after,
+      .report-fab:focus-visible::after {
+        opacity: 1;
+        transform: translateY(-50%) translateX(0);
+      }
+      /* Subtle attention pulse on first appearance — runs twice then stops */
+      @keyframes reportFabPulse {
+        0%, 100% { box-shadow: 0 12px 28px rgba(251,124,77,0.45),
+                               0 4px 10px rgba(15,23,42,0.18),
+                               0 0 0 0 rgba(251,124,77,0.45); }
+        50%      { box-shadow: 0 12px 28px rgba(251,124,77,0.45),
+                               0 4px 10px rgba(15,23,42,0.18),
+                               0 0 0 10px rgba(251,124,77,0); }
+      }
+      .report-fab.is-visible {
+        animation: reportFabPulse 1.8s ease-out 2;
+      }
+      .report-fab:hover { animation: none; }
+      /* Sidebar TOC actions block — now empty since the buttons live
+         in the doc header. Hide the wrapper to avoid a blank rule. */
+      #screen-report .report-toc__actions:empty { display: none; }
+
+      /* Narrow viewports: tighten the gutter and shrink the buttons
+         a touch so they don't fight the smaller doc padding. Still
+         bottom-left so they never cross paths with the chat input. */
+      @media (max-width: 720px) {
+        .report-fab-stack {
+          bottom: 16px;
+          left: 16px;
+          gap: 8px;
+        }
+        .report-fab {
+          width: 44px; height: 44px;
+        }
+        .report-fab::after { display: none; }
+      }
+      /* Share-link viewers don't have a session — strip every piece
+         of chrome that implies "you can act on this report" so the
+         page reads as a static, finished artifact. */
+      body.loka-share-mode .flow-nav { display: none; }
+      body.loka-share-mode #screen-report .report-chat { display: none; }
+      body.loka-share-mode #screen-report .report-shell {
+        grid-template-columns: 220px minmax(0, 1fr);
+        padding-top: 56px;
+      }
+      /* Real DOM banner (injected by main.js) replaces the previous
+         ::before pseudo-element. Need a real element so the left side
+         can host a clickable logo that takes the share viewer to the
+         marketing home — a discovery hook for visitors who landed
+         here from a link a friend forwarded them. */
+      .loka-share-banner {
+        position: fixed; top: 0; left: 0; right: 0;
+        z-index: 50;
+        height: 48px;
+        padding: 0 22px;
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 16px;
+        background: rgba(254,252,247,0.94);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid rgba(15,23,42,0.06);
+        font-family: 'Inter Tight', system-ui, sans-serif;
+      }
+      .loka-share-banner__home {
+        display: inline-flex; align-items: center; gap: 10px;
+        text-decoration: none; cursor: pointer;
+        padding: 6px 10px; margin-left: -10px;
+        border-radius: 8px;
+        transition: background-color 0.15s ease;
+      }
+      .loka-share-banner__home:hover {
+        background: rgba(15,23,42,0.04);
+      }
+      .loka-share-banner__logo {
+        width: 22px; height: 22px;
+        border-radius: 6px;
+        background: linear-gradient(135deg, #fb7c4d 0%, #ea6a3c 100%);
+        display: grid; place-items: center;
+        color: #ffffff;
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-style: italic;
+        font-weight: 600;
+        font-size: 14px;
+        line-height: 1;
+        box-shadow: 0 2px 6px rgba(251,124,77,0.30);
+      }
+      .loka-share-banner__brand {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-size: 15px;
+        font-weight: 500;
+        color: #0f172a;
+        letter-spacing: -0.01em;
+      }
+      .loka-share-banner__brand em {
+        color: #fb7c4d;
+        font-style: italic;
+      }
+      .loka-share-banner__tag {
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: rgba(15,23,42,0.5);
+        display: inline-flex; align-items: center; gap: 8px;
+      }
+      .loka-share-banner__tag::before {
+        content: '';
+        width: 6px; height: 6px;
+        border-radius: 50%;
+        background: #fb7c4d;
+        display: inline-block;
+      }
+      @media (max-width: 560px) {
+        .loka-share-banner { padding: 0 14px; height: 44px; }
+        .loka-share-banner__brand { display: none; }
+        .loka-share-banner__tag { font-size: 10px; letter-spacing: 0.06em; }
+      }
+    </style>
     <div class="report-shell">
       <aside class="report-toc">
         <div class="report-toc__label">In this report</div>
-        <ol class="report-toc__list" id="report-toc-list">${tocHtml}</ol>
-        <div class="report-toc__actions">
-          <button class="flow-btn flow-btn--ghost flow-btn--sm">↓ Download PDF</button>
-          <button class="flow-btn flow-btn--ghost flow-btn--sm">⌘ Cite</button>
-          <button class="flow-btn flow-btn--ghost flow-btn--sm" id="btn-restart">↻ New scenario</button>
-        </div>
+        <ol class="report-toc__list" id="report-toc-list"></ol>
+        <div class="report-toc__actions"></div>
       </aside>
 
-      <article class="report-doc" id="report-doc">
-        <header class="report-doc__head">
-          <div class="report-doc__meta">
-            <span class="report-doc__class">CONFIDENTIAL · DRAFT</span>
-            <span class="report-doc__sep">·</span>
-            <span>Mar 18 2024</span>
-            <span class="report-doc__sep">·</span>
-            <span>Run #7c4-a01</span>
+            <article class="report-doc" id="report-doc">
+        <div class="report-doc__empty" style="
+             display:flex; flex-direction:column; align-items:center;
+             justify-content:center; min-height:60vh;
+             padding:64px 48px; text-align:center;
+             font-family:'Inter Tight',system-ui,sans-serif;">
+          <div aria-hidden="true" style="
+               width:72px; height:72px; border-radius:50%;
+               background:rgba(251,124,77,0.08);
+               display:grid; place-items:center;
+               margin-bottom:24px;">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none"
+                 stroke="#fb7c4d" stroke-width="1.5"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="9" y1="13" x2="15" y2="13"/>
+              <line x1="9" y1="17" x2="13" y2="17"/>
+            </svg>
           </div>
-          <h1 class="report-doc__title">Taylor Swift 时代巡演对新加坡经济的影响 — <em>多 Agent 世界模型</em>仿真分析。</h1>
-          <div class="report-doc__byline">
-            <span>Prepared by <b>Loka Research</b> · Multi-agent swarm × quantitative economic analysis</span>
+          <h2 style="font-family:'Source Serif 4',Georgia,serif;
+                     font-weight:400; font-size:28px; line-height:1.2;
+                     letter-spacing:-0.02em; color:#0f172a;
+                     margin:0 0 12px;">
+            No report selected.
+          </h2>
+          <p style="margin:0 0 28px; color:#64748b; font-size:15px;
+                    line-height:1.55; max-width:440px;">
+            Pick a completed analysis from your
+            <strong style="color:#0f172a; font-weight:500;">Workbench</strong>
+            to open its report here. Reports are user-scoped — only
+            yours show up.
+          </p>
+          <div style="display:flex; gap:12px; flex-wrap:wrap;
+                      justify-content:center;">
+            <button type="button" id="btn-empty-go-workbench"
+                    style="display:inline-flex; align-items:center; gap:8px;
+                           padding:10px 18px; border-radius:999px;
+                           background:#fb7c4d; color:#fff; border:none;
+                           font-family:inherit; font-size:14px;
+                           font-weight:500; cursor:pointer;
+                           transition:background 0.15s;">
+              Go to Workbench →
+            </button>
+            <button type="button" id="btn-empty-new-scenario"
+                    style="display:inline-flex; align-items:center; gap:8px;
+                           padding:10px 18px; border-radius:999px;
+                           background:#fff; color:#0f172a;
+                           border:1px solid rgba(0,0,0,0.12);
+                           font-family:inherit; font-size:14px;
+                           font-weight:500; cursor:pointer;
+                           transition:border-color 0.15s;">
+              + Start a new analysis
+            </button>
           </div>
-          <div class="report-doc__hero-stats">${heroHtml}</div>
-        </header>
-
-        <section class="report-section" id="rs-abstract">
-          <h2 class="report-section__h">Executive Brief</h2>
-          <p class="report-section__lead">量化评估 Taylor Swift 时代巡演（Mar 2–9, 2024）通过旅游、酒店、航空等渠道对新加坡 GDP 的直接与间接拉动效应。模拟使用 2,000 个按 DOS 2023 人口普查抽样的 Agent，跑 120 轮 OASIS 多智能体交互，叠加 IO/CGE + Monte Carlo（n=10,000）量化层。<b>核心发现：尽管"超 10 亿新元"的总经济影响被广泛引用，实际净 GDP 贡献更可能落在 S$2.5–3.5 亿区间，主要通过旅游、酒店、航空和本地商业的直接与间接乘数效应实现。</b></p>
-        </section>
-
-        <section class="report-section" id="rs-1">
-          <h2 class="report-section__h"><span class="report-section__num">01</span>Executive Summary</h2>
-          <p>本章分析模拟世界中 Taylor Swift 时代巡演对新加坡 GDP 的总体经济贡献。模拟数据显示，尽管"超 10 亿新元"的总经济影响被广泛引用，<b>实际净 GDP 贡献更可能落在数亿新元区间</b>，主要通过旅游、酒店、航空和本地商业的直接与间接乘数效应实现。</p>
-
-          <h3 class="report-section__h3">直接消费拉动 — 集中在住宿、交通与体验</h3>
-          <p>演唱会三晚期间，高端酒店和交通服务出现显著需求激增。某旅游科技平台高级产品经理指出："酒店入住率飙升 35%，尤其是在乌节路和滨海湾区域"。樟宜机场的客流数据印证了国际吸引力：</p>
-          <aside class="report-callout">
-            <p>"Changi Airport reported a <b>40% YoY increase</b> in international arrivals during concert weekends, with charter flights and last-minute bookings from Southeast Asia and East Asia notably high."</p>
-          </aside>
-          <p>这种"爆发式消费"模式（burst consumption），让歌迷在短时间内集中支出于机票、住宿和便利性服务，构成 GDP 贡献的直接基础。</p>
-
-          <h3 class="report-section__h3">间接乘数效应 — 从街头小贩到数字支付</h3>
-          <p>经济影响远不止于场馆周边。加东地区娘惹菜小贩 Amantha Lim 描述了基层商业的真实受益："Eras Tour 周末，East Coast Lagoon 摊位排起了我自疫情前 CNY 以来没见过的队……Geylang 的香料供应商告诉我那周销售涨了 30%。" 这种涟漪效应贯穿供应链，并延伸至数字领域。一位财富顾问观察到："活动还刺激了 Grab、PayNow 等数字支付的使用"。</p>
-
-          <p>为量化各行业贡献，整合 Agent 提及的关键指标如下：</p>
-          <div class="report-data-table">
-            <table>
-              <thead><tr><th>行业</th><th>影响金额 (S$M)</th><th>关键数据来源</th></tr></thead>
-              <tbody>
-                <tr><td>住宿</td><td>110–140</td><td>Agent #124: ADR +35%</td></tr>
-                <tr><td>航空 / 交通</td><td>65–85</td><td>Agent #164: 客流 +40%</td></tr>
-                <tr><td>F&amp;B</td><td>55–70</td><td>Agent #140: 销售 +40%</td></tr>
-                <tr><td>零售</td><td>40–55</td><td>Agent #124: 独立商户售罄</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h3 class="report-section__h3">方法论警示 — 区分总支出与净 GDP</h3>
-          <p>多位 Agent 强调必须谨慎解读宏观数字。一位资深记者警告："While the claim of 'over S$1 billion' in economic impact sounds impressive, it's crucial to distinguish between gross spending and net GDP contribution. Much of that figure likely includes ticket revenue repatriated overseas, not local value-added." 这意味着，真正的 GDP 贡献需扣除流向海外的票务分成，并考虑是否挤占了常规旅游（替代效应）。政府分析师补充："应采用投入产出模型来隔离真实新增需求"。</p>
-
-          <p><b>泰勒·斯威夫特时代巡演为新加坡带来真实且可观的短期经济提振，保守估计直接与间接 GDP 贡献在 S$2.5–3.5 亿之间</b>。建议政策制定者建立透明的"文化事件经济评估框架"，纳入 SME 参与度和本地价值留存率。</p>
-        </section>
-
-        <section class="report-section" id="rs-2">
-          <h2 class="report-section__h"><span class="report-section__num">02</span>Situation Assessment</h2>
-          <p>本章基于多类利益相关方的言行，描绘演唱会期间新加坡演唱会经济生态的结构性格局。<b>经济影响并非均匀扩散，而是沿"国际客流—高端住宿—本地体验"链条分层传导</b>，核心红利集中于滨海湾与乌节路等枢纽区域，基层小微商户需主动嵌入协作网络才能捕获间接收益。</p>
-
-          <h3 class="report-section__h3">核心枢纽 — 高端酒店与交通节点</h3>
-          <p>滨海湾及乌节路区域构成经济生态的"主干道"，承接了大部分国际游客的直接消费。某旅游科技平台产品经理指出："巡演期间从樟宜机场到国家体育场周边的路线规划查询量激增了近 40%。" 这印证了国际客流高度集中于机场—场馆—酒店三角路径。</p>
-
-          <h3 class="report-section__h3">边缘激活 — 基层商户的自组织协作</h3>
-          <p>相较之下，加东、惹兰勿刹等非核心区域依赖"涟漪效应"获益。Amantha Lim 描述其被动但真实的参与方式："很多本地年轻人带外国朋友来东海岸打卡……我也主动送了试吃装给滨海湾几家酒店礼宾部，让他们放在欢迎包里。" 这种"非正式协作"凸显基层商户缺乏官方渠道接入主流消费流，必须依靠个人关系网络或社交媒体曝光争取机会。</p>
-
-          <h3 class="report-section__h3">结构性摩擦 — 数据孤岛与可持续压力</h3>
-          <p>尽管各方普遍认可短期提振，协作机制存在明显断层。政府政策分析师指出："跨部门信息共享机制显得尤为重要……理想状态下，应建立一个临时联合响应单元，整合交通、环卫、小贩中心及社区组织。" 现实中小商户往往"通过 TikTok 趋势而非行业简报"得知需求激增，错失备货窗口。同时环境压力加剧 — 演唱会日国家体育场站晚间地铁客流激增 30–40%，伴随一次性包装废弃物显著上升。</p>
-
-          <p>为量化各利益相关方角色与挑战：</p>
-          <div class="report-data-table">
-            <table>
-              <thead><tr><th>利益相关方</th><th>核心角色</th><th>主要挑战</th><th>协作模式</th></tr></thead>
-              <tbody>
-                <tr><td>国际航空公司</td><td>客流导入通道</td><td>行李超规、临时退改</td><td>与机场/地勤标准化</td></tr>
-                <tr><td>高端酒店集团</td><td>消费承载核心</td><td>人力与服务峰值压力</td><td>与旅游局共享客流预测</td></tr>
-                <tr><td>旅游科技平台</td><td>需求分流与路径优化</td><td>实时事件数据源不足</td><td>API 对接交通与住宿</td></tr>
-                <tr><td>基层小贩/小店</td><td>文化体验供给者</td><td>缺乏预警、数字能力有限</td><td>依赖个人网络与社媒</td></tr>
-                <tr><td>政府机构</td><td>跨部门协调</td><td>部门壁垒、环保被边缘化</td><td>事后评估为主</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <p><b>巡演暴露了新加坡事件经济生态的"双速结构"</b>：高端服务业高效捕获直接收益，基层小微经济体需额外努力才能分得间接红利。</p>
-        </section>
-
-        <section class="report-section" id="rs-3">
-          <h2 class="report-section__h"><span class="report-section__num">03</span>Core Findings</h2>
-          <p>本章聚焦巡演对关键行业的直接经济拉动与间接乘数传导机制。<b>经济影响呈现"核心行业高集中度、边缘行业低渗透率"的非对称结构</b>。</p>
-
-          <div class="report-finding">
-            <div class="report-finding__num">F1</div>
-            <div>
-              <h4 class="report-finding__h">酒店业是绝对受益主体，直接贡献占四大行业总和近一半。</h4>
-              <p>核心区 ADR +35%、入住率达 98%。某旅游科技平台数据：演唱会前后周末酒店搜索量激增 320%、短途交通预订翻倍。然而该红利高度集中于国际连锁与高端精品酒店，普通民宿受益有限。</p>
-            </div>
-          </div>
-
-          <div class="report-finding">
-            <div class="report-finding__num">F2</div>
-            <div>
-              <h4 class="report-finding__h">航空业承受最直接运营压力，CAAS 启动弹性调度池。</h4>
-              <p>樟宜资深空管观察："那几天来自北美和澳洲的宽体机起降频次明显上升。" 民航当局动态调度非高峰岗位有资质人员支援，并推进数字化流量预测——但坚持"安全永远第一"的人工决策核心。</p>
-            </div>
-          </div>
-
-          <div class="report-finding">
-            <div class="report-finding__num">F3</div>
-            <div>
-              <h4 class="report-finding__h">本地餐饮与零售分化受益，老店与打卡店命运迥异。</h4>
-              <p>核心动线或具网红属性的摊位日营业额翻 2.5 倍以上；许多传统老店因顾客偏好打卡而非正餐，实际收益甚微。多数摊主选择全家上阵而非雇临时工，坚守品质底线。</p>
-            </div>
-          </div>
-
-          <div class="report-finding">
-            <div class="report-finding__num">F4</div>
-            <div>
-              <h4 class="report-finding__h">间接乘数效应有限传导，社区互助展现基层韧性。</h4>
-              <p>食材供应商普遍维持价格稳定，物流成本小幅上升。商户间通过非正式网络共享资源："隔壁冰水档抬价 30%，我直接改用自家制冰机"。</p>
-            </div>
-          </div>
-
-          <p>整合 Agent 提供的线索：</p>
-          <div class="report-data-table">
-            <table>
-              <thead><tr><th>行业</th><th>直接影响 (S$M)</th><th>间接乘数系数</th><th>关键证据</th></tr></thead>
-              <tbody>
-                <tr><td>酒店业</td><td>110–140</td><td>1.3–1.5</td><td>ADR +35%; 平台搜索 +320%</td></tr>
-                <tr><td>航空/交通</td><td>65–85</td><td>1.2–1.4</td><td>客流 +40%; 宽体机频次上升</td></tr>
-                <tr><td>F&amp;B</td><td>55–70</td><td>1.1–1.3</td><td>日营业额 ×2.5–3</td></tr>
-                <tr><td>零售/本地商业</td><td>40–55</td><td>1.0–1.2</td><td>独立商户营收 +50%–150%</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="report-section" id="rs-4">
-          <h2 class="report-section__h"><span class="report-section__num">04</span>Scenario Analysis</h2>
-          <p>基于多类 Agent 对巡演经济影响的预期，构建乐观、基准、悲观三种情景。<b>核心差异源于国际客流性质（新增 vs 转移）、本地消费渗透深度及运营风险暴露程度</b>。</p>
-
-          <h3 class="report-section__h3">乐观情景 — 区域联动与文化溢出驱动高增长</h3>
-          <p>在最理想条件下，演唱会吸引大量长程国际游客（欧美、澳洲），人均停留 >3 天，主动探索非核心区文化街区。若官方成功设计"文化导览路线"并联动本地商户，<b>F&amp;B 与零售业乘数效应将显著放大，推动总 GDP 贡献逼近 0.4%–0.5% 季度环比增幅</b>。</p>
-
-          <h3 class="report-section__h3">基准情景 — 历史对标下的稳健脉冲</h3>
-          <p>假设活动规模与过往大型事件（如 F1 夜赛）持平，观众以区域短途客（印尼、马来西亚）和本地粉丝为主，消费集中于滨海湾–乌节路三角区。政府政策分析师："对季度 GDP 的贡献通常在 0.1–0.3% 之间。" <b>酒店与航空业捕获大部分直接收益，基层商户受益有限。</b></p>
-
-          <h3 class="report-section__h3">悲观情景 — 替代效应与运营中断压制增长</h3>
-          <p>当演唱会引发显著"替代效应"或遭遇运营中断（如极端天气），经济影响大幅缩水。政府分析师警告："2019 K-pop 演唱会数据显示，活动周 Tampines 小贩中心营业额反而下降 7%。" 若国际客流仅从邻近城市转移而来，且本地居民因避堵减少市中心消费，<b>净 GDP 贡献可能 < 0.05% 甚至趋近于零</b>。</p>
-
-          <div class="report-data-table">
-            <table>
-              <thead><tr><th>情景</th><th>GDP 贡献 (季度环比 %)</th><th>核心驱动</th><th>主要风险</th></tr></thead>
-              <tbody>
-                <tr><td>乐观</td><td>0.3 – 0.5</td><td>长程国际客 + 文化导览联动</td><td>高运营成本、环境压力</td></tr>
-                <tr><td>基准</td><td>0.1 – 0.3</td><td>区域短途客、消费集中核心区</td><td>替代效应、基层受益有限</td></tr>
-                <tr><td>悲观</td><td>&lt; 0.05</td><td>需求转移、运营中断</td><td>小微商户现金流断裂</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="report-section" id="rs-5">
-          <h2 class="report-section__h"><span class="report-section__num">05</span>Risk Register</h2>
-          <p>系统识别巡演对新加坡经济影响的潜在下行风险。<b>若缺乏前瞻性规划与跨部门协同，短期消费脉冲可能被运营中断、价值外流与社区排斥等风险显著抵消。</b></p>
-
-          <ul class="report-risks">
-            <li><b>极端天气/安全事件中断演唱会。</b>引发票务与住宿退款潮，损害目的地声誉，需 3–6 个月重建游客意愿。</li>
-            <li><b>区域游客的替代效应削弱净新增需求。</b>2019 K-pop 数据显示活动周 Tampines 营业额 -7%，消费并未均匀扩散甚至挤占常规本地支出。</li>
-            <li><b>经济价值外流至海外实体。</b>大部分票务收入与官方周边销售流向国际主办方与平台，本地留存率低，表面繁荣下真实 GDP 贡献被大幅稀释。</li>
-            <li><b>基层商户被排除在红利之外。</b>"赢家通吃"格局加剧，租金上涨可能加速士绅化，破坏长期社区经济生态。</li>
-          </ul>
-
-          <div class="report-data-table">
-            <table>
-              <thead><tr><th>风险</th><th>概率</th><th>影响</th><th>缓解措施</th></tr></thead>
-              <tbody>
-                <tr><td>极端天气/安全事件</td><td>中 (30–40%)</td><td>高</td><td>活动取消保险；应急疏散预案</td></tr>
-                <tr><td>替代效应（非净新增）</td><td>高 (&gt;60%)</td><td>中高</td><td>"观演 + 文化导览"长停留套餐</td></tr>
-                <tr><td>价值外流海外</td><td>高 (&gt;80%)</td><td>高</td><td>本地供应链采购比例；文化活动税</td></tr>
-                <tr><td>基层商户被排除</td><td>高 (&gt;70%)</td><td>中</td><td>导览路线纳入传统食阁；优先曝光小微</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="report-section" id="rs-6">
-          <h2 class="report-section__h"><span class="report-section__num">06</span>Recommendations</h2>
-          <p>提炼最大化巡演经济红利的<b>四项优先行动</b>，直指前文揭示的"双速经济"痛点，旨在将短期消费脉冲转化为广泛、可持续的 GDP 增长。</p>
-
-          <ol class="report-decisions">
-            <li>
-              <div class="report-decisions__when">行动一</div>
-              <div class="report-decisions__what"><b>建立跨部门"大型活动应急协调机制"</b>。整合 ICA、LTA、CAAS 数据，临时简化短期签证审批，延长樟宜入境通道开放时间。提升国际客流转化率 15–20%。</div>
-            </li>
-            <li>
-              <div class="report-decisions__when">行动二</div>
-              <div class="report-decisions__what"><b>强制实施"本地嵌入指数"赋能小微商户</b>。开放脱敏票务数据、临时摊位快审通道、区域专属消费券。基层商户受益面扩大 2–3 倍，间接乘数系数提升至 1.4+。</div>
-            </li>
-            <li>
-              <div class="report-decisions__when">行动三</div>
-              <div class="report-decisions__what"><b>创新航空/旅游产品延长停留时间</b>。"观演 + 延长停留"套票、区域红眼航班、阶梯式票价 + 行李激励。平均停留延至 2.5–3 晚，航空/酒店收入 +25%。</div>
-            </li>
-            <li>
-              <div class="report-decisions__when">行动四</div>
-              <div class="report-decisions__what"><b>嵌入可持续与社区补偿机制</b>。废弃物附加费、社区艺术基金、宁静时段补偿、本地团队周边制作配额。环境成本降 30%，长期申办竞争力提升。</div>
-            </li>
-          </ol>
-
-          <p class="report-section__sig">— <i>Loka Research, March 2024</i></p>
-        </section>
-
-        <footer class="report-doc__foot">
-          <div>Generated by Loka v1.0 · Run #7c4-a01 · 2,000 agents · 120 rounds · 10,000 MC iterations</div>
-          <div>This document is a draft. Contact the analyst before circulation.</div>
-        </footer>
+        </div>
       </article>
 
       <aside class="report-chat">
@@ -320,6 +435,28 @@ export function createReport() {
           <button type="submit" class="report-chat__send">→</button>
         </form>
       </aside>
+    </div>
+    <!-- Floating scroll-navigation cluster. Always in the DOM; each
+         button toggles .is-visible based on scroll position + whether a
+         report is loaded. Pure transform/opacity animations to keep
+         scrolling on the GPU's hot path. -->
+    <div class="report-fab-stack" id="report-fab-stack" aria-label="Report navigation">
+      <button type="button" class="report-fab" id="report-fab-top"
+              data-label="Jump to top"
+              title="Jump to top" aria-label="Jump to top">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="18 15 12 9 6 15"/>
+        </svg>
+      </button>
+      <button type="button" class="report-fab" id="report-fab-bottom"
+              data-label="Jump to bottom"
+              title="Jump to bottom" aria-label="Jump to bottom">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
     </div>
   `;
 
@@ -494,11 +631,24 @@ export function createReport() {
       messages: trimmed,
       // Override the backend default system prompt so chat replies stay
       // grounded in the report and never echo any leftover machine IDs.
-      system: '你是 Loka 分析助手，专门基于下方提供的报告内容回答问题。' +
-              '回答用中文，简洁专业，引用具体数据。' +
-              '当报告内容不足以回答问题时，明说"报告中未涵盖该方面"。' +
-              '禁止在回复中使用形如 xxx_数字_xxx 的机器标识符；' +
-              '如果需要指代某个利益相关方，用其角色名（如"政府机构代表"、"金融界受访者"）。',
+      // English-only — the previous override was Chinese ("回答用中文")
+      // which conflicted with chat.py's locale directive and produced
+      // Chinese replies in the otherwise English UI.
+      system:
+        'You are the Loka analysis assistant. Answer the user\'s questions ' +
+        'strictly grounded in the report content provided below.\n\n' +
+        'STRICT LANGUAGE RULE: respond ONLY in English. The reader does ' +
+        'not read Chinese. If the report content contains Chinese quotes, ' +
+        'translate them into English in your answer and present the English ' +
+        'version only — do NOT include the original Chinese characters, ' +
+        'even parenthetically.\n\n' +
+        'Style: concise, factual, cite specific numbers from the report when ' +
+        'relevant. If the report does not cover the asked aspect, say so ' +
+        'plainly ("the report does not cover that aspect") instead of guessing.\n\n' +
+        'Never echo machine identifiers of the form xxx_<digits>_xxx in your ' +
+        'response. When referring to a stakeholder, use their role name ' +
+        '(e.g. "Government Agency representative", "financial sector ' +
+        'interviewee").',
     };
     if (context) payload.context = context;
     return payload;
@@ -609,13 +759,17 @@ export function createReport() {
             <span class="report-chat__dot"></span>
             <span class="report-chat__dot"></span>
           </span>
-          <span class="ai-thinking-label" style="font-style:italic;">正在分析报告…</span>
+          <span class="ai-thinking-label" style="font-style:italic;">Reading the report…</span>
         </div>
       `;
       // Cycle the label so the user sees something change while LLM warms
       // up — beats a static string when first-token-latency is 2-5s.
       const labelEl = bubbleEl.querySelector('.ai-thinking-label');
-      const labels = ['正在分析报告…', '检索相关章节…', '组织答案…'];
+      const labels = [
+        'Reading the report…',
+        'Searching relevant sections…',
+        'Drafting an answer…',
+      ];
       let lblIdx = 0;
       const labelTimer = setInterval(() => {
         lblIdx = (lblIdx + 1) % labels.length;
@@ -626,7 +780,9 @@ export function createReport() {
         await streamBackendChat(q, bubbleEl);
       } catch (err) {
         console.warn('streaming chat failed:', err);
-        bubbleEl.innerHTML = renderMarkdown(`抱歉，模型调用失败：${err.message}`);
+        bubbleEl.innerHTML = renderMarkdown(
+          `Sorry, the model call failed: ${err.message}`
+        );
       } finally {
         clearInterval(labelTimer);
         chatInput.disabled = false;
@@ -636,17 +792,27 @@ export function createReport() {
       return;
     }
 
-    // Demo path (no real run loaded): static heuristic, with a fake delay
-    // so the typing indicator is visible.
+    // No-report-loaded path: don't pretend we can answer with the
+    // hardcoded Taylor Swift CHAT_HEURISTICS table — that would
+    // contradict the giant "No report selected" empty state on the
+    // left. Instead return a single, polite redirect message that
+    // points the user at the Workbench. Short fake delay (180ms) so
+    // the typing indicator is briefly visible and the response
+    // doesn't feel like a no-op.
     const typingEl = pushTyping();
     try {
-      await new Promise(r => setTimeout(r, 320));
+      await new Promise(r => setTimeout(r, 180));
       typingEl.remove();
-      pushMsg(localFallback(q), 'bot');
+      pushMsg(
+        "I haven't read any report yet — open one from your **Workbench** " +
+        "and I'll answer questions grounded in its content (findings, " +
+        "risks, scenarios, methodology, etc.).",
+        'bot'
+      );
     } catch (err) {
-      console.warn('local chat fallback failed:', err);
+      console.warn('local chat redirect failed:', err);
       typingEl.remove();
-      pushMsg(`抱歉，回答失败：${err.message}`, 'bot');
+      pushMsg(`Sorry, something went wrong: ${err.message}`, 'bot');
     } finally {
       chatInput.disabled = false;
       if (sendBtn) sendBtn.disabled = false;
@@ -758,12 +924,56 @@ export function createReport() {
 
       docEl.innerHTML = `
         <header class="report-doc__head" style="padding:48px 48px 32px;">
-          <div class="report-doc__meta" style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:16px;">
-            <span class="report-doc__class">${adapted.classification || 'CONFIDENTIAL'} · LIVE</span>
-            <span class="report-doc__sep" style="margin:0 8px;">·</span>
-            <span>${adapted.date || ''}</span>
-            <span class="report-doc__sep" style="margin:0 8px;">·</span>
-            <span>Project ${projectId}</span>
+          <div class="report-doc__top">
+            <div class="report-doc__meta">
+              <span class="report-doc__class">${adapted.classification || 'CONFIDENTIAL'} · LIVE</span>
+              <span class="report-doc__sep" style="margin:0 8px;">·</span>
+              <span>${adapted.date || ''}</span>
+              <span class="report-doc__sep" style="margin:0 8px;">·</span>
+              <span>Project ${projectId}</span>
+            </div>
+            <div class="report-doc__actions" id="report-doc-actions">
+              <button type="button" class="report-doc__action-btn report-doc__action-btn--primary"
+                      id="btn-download-pdf-inline" title="Save the report as a PDF">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>Download PDF</span>
+              </button>
+              <button type="button" class="report-doc__action-btn"
+                      id="btn-share-inline" title="Get a read-only share link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="18" cy="5" r="3"/>
+                  <circle cx="6" cy="12" r="3"/>
+                  <circle cx="18" cy="19" r="3"/>
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                </svg>
+                <span>Share</span>
+              </button>
+              <button type="button" class="report-doc__action-btn"
+                      id="btn-cite-inline" title="Copy a citation string">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 7h4v4H7zM13 7h4v4h-4z"/>
+                  <path d="M7 13c0 2 0 4-2 4M13 13c0 2 0 4-2 4"/>
+                </svg>
+                <span>Cite</span>
+              </button>
+              <button type="button" class="report-doc__action-btn"
+                      id="btn-restart-inline" title="Start a new analysis">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+                <span>New scenario</span>
+              </button>
+            </div>
           </div>
           <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
           ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
@@ -776,6 +986,11 @@ export function createReport() {
           <div>Generated by ${adapted.model || 'Loka'} · Project ${projectId}</div>
         </footer>
       `;
+
+      // The inline action buttons just got rendered fresh — re-wire
+      // them. Each one calls the same handler the old sidebar buttons
+      // used. Idempotent (called every _loadProject), so safe to rerun.
+      _wireDocActions();
 
       // Stash the markdown for the chat panel's RAG context
       el._reportMarkdown = data.report_markdown || data.report?.markdown_content || '';
@@ -866,6 +1081,234 @@ export function createReport() {
       </div>
     `;
   };
+
+  // Wire the empty-state buttons. main.js already listens for
+  // loka:goto-scenario (Plan-screen back-link); we add a sibling
+  // loka:goto-dashboard for the Workbench CTA. Using events here
+  // keeps this screen module decoupled from main.js's navigation API.
+  const _wireEmptyState = () => {
+    const goWb = el.querySelector('#btn-empty-go-workbench');
+    if (goWb) {
+      goWb.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('loka:goto-dashboard'));
+      });
+    }
+    const newCta = el.querySelector('#btn-empty-new-scenario');
+    if (newCta) {
+      newCta.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('loka:goto-scenario'));
+      });
+    }
+  };
+  _wireEmptyState();
+
+  // ── Doc-action handlers ─────────────────────────────────────────────
+  // The inline header buttons (#btn-download-pdf-inline / #btn-cite-inline
+  // / #btn-restart-inline) live INSIDE the article body and get
+  // re-rendered every time _loadProject runs, so wiring must be
+  // idempotent. _wireDocActions is called both at mount time and from
+  // _loadProject after the HTML is replaced.
+  async function _doDownloadPdf(triggerBtn) {
+    const doc = el.querySelector('.report-doc');
+    if (!doc) return;
+    // Lock the button + show a brief "generating" state so users
+    // understand multi-page rendering takes a moment. Buttons with an
+    // icon + <span> label only swap the span so the icon stays put.
+    const labelEl = triggerBtn ? (triggerBtn.querySelector('span') || triggerBtn) : null;
+    const prevLabel = labelEl ? labelEl.textContent : null;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.dataset.busy = '1';
+      if (labelEl) labelEl.textContent = 'Generating PDF…';
+    }
+    // Hidden clone so we can strip on-screen-only chrome without
+    // disturbing the live document the user is reading.
+    const clone = doc.cloneNode(true);
+    clone.querySelectorAll(
+      '.report-doc__actions, .report-doc__empty, .report-fab-stack'
+    ).forEach(n => n.remove());
+    // Force a clean white surface for printing — the cream page
+    // background reads as muddy gray once rasterized.
+    clone.style.background = '#ffffff';
+    clone.style.padding = '0';
+    clone.style.maxWidth = '100%';
+    clone.style.boxShadow = 'none';
+    clone.style.border = 'none';
+    // Off-screen mount so html2canvas can measure real layout.
+    const stage = document.createElement('div');
+    stage.style.cssText =
+      'position:fixed;left:-99999px;top:0;width:794px;' +
+      'background:#ffffff;z-index:-1;';
+    stage.appendChild(clone);
+    document.body.appendChild(stage);
+    try {
+      const { default: html2pdf } = await import('html2pdf.js');
+      const filename = ((el._reportTitle || 'Loka Report')
+        .replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Loka Report') + '.pdf';
+      await html2pdf().set({
+        margin: [14, 12, 14, 12],
+        filename,
+        image: { type: 'jpeg', quality: 0.96 },
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          windowWidth: 794,
+        },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak: { mode: ['css', 'legacy'], avoid: '.inline-chart, h1, h2, h3' },
+      }).from(clone).save();
+      if (labelEl) {
+        labelEl.textContent = 'Downloaded';
+        setTimeout(() => {
+          if (!labelEl) return;
+          labelEl.textContent = prevLabel || 'Download PDF';
+        }, 1400);
+      }
+    } catch (err) {
+      console.error('[report] pdf generation failed', err);
+      if (labelEl) labelEl.textContent = 'PDF failed — retry?';
+    } finally {
+      stage.remove();
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        delete triggerBtn.dataset.busy;
+      }
+    }
+  }
+
+  async function _doCite(triggerBtn) {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const date = now.toLocaleDateString('en-US',
+      { year: 'numeric', month: 'long', day: 'numeric' });
+    const title = el._reportTitle || 'Loka Analysis Report';
+    const projId = el._projectId || 'unknown';
+    const cite =
+      `Loka Research (${yyyy}). ${title}. ` +
+      `LokaWorld multi-agent simulation. Project ID: ${projId}. ` +
+      `Retrieved ${date}.`;
+    try {
+      await navigator.clipboard.writeText(cite);
+      // Tactile confirmation on whichever button triggered the action.
+      if (triggerBtn) {
+        const orig = triggerBtn.querySelector('span');
+        if (orig) {
+          const txt = orig.textContent;
+          orig.textContent = 'Copied';
+          triggerBtn.classList.add('report-doc__action-btn--copied');
+          setTimeout(() => {
+            orig.textContent = txt;
+            triggerBtn.classList.remove('report-doc__action-btn--copied');
+          }, 1800);
+        }
+      }
+    } catch (e) {
+      window.prompt('Citation (Ctrl+C to copy):', cite);
+    }
+  }
+
+  function _doRestart() {
+    // "New scenario" — main.js's loka:new-analysis listener clears all
+    // screen _animated flags + routes to Scenario, so the next plan
+    // replays the full hero/planning animations from scratch instead
+    // of bumping into a stale state from the run we're walking away from.
+    window.dispatchEvent(new CustomEvent('loka:new-analysis'));
+  }
+
+  function _wireDocActions() {
+    const pdfBtn = el.querySelector('#btn-download-pdf-inline');
+    if (pdfBtn && !pdfBtn._wired) {
+      pdfBtn._wired = true;
+      pdfBtn.addEventListener('click', () => _doDownloadPdf(pdfBtn));
+    }
+    const cBtn = el.querySelector('#btn-cite-inline');
+    if (cBtn && !cBtn._wired) {
+      cBtn._wired = true;
+      cBtn.addEventListener('click', () => _doCite(cBtn));
+    }
+    const rBtn = el.querySelector('#btn-restart-inline');
+    if (rBtn && !rBtn._wired) {
+      rBtn._wired = true;
+      rBtn.addEventListener('click', _doRestart);
+    }
+    const sBtn = el.querySelector('#btn-share-inline');
+    if (sBtn && !sBtn._wired) {
+      sBtn._wired = true;
+      sBtn.addEventListener('click', async () => {
+        const { openShareModal } = await import('../components/share_modal.js');
+        openShareModal({
+          projectId: el._projectId || '',
+          projectTitle: el._reportTitle || '',
+        });
+      });
+    }
+    // In share-link mode the viewer has no auth — hide owner-only
+    // actions (Share itself, New scenario) so the page reads cleanly.
+    import('../lib/share_mode.js').then(({ isShareMode }) => {
+      if (!isShareMode()) return;
+      [sBtn, rBtn].forEach(b => { if (b) b.style.display = 'none'; });
+      // Also blank the navbar's workflow tabs — share readers can't
+      // walk back into Scenario/Plan/Simulation flows.
+      document.body.classList.add('loka-share-mode');
+    });
+    // Doc just got replaced/hydrated — re-check FAB visibility once
+    // layout has settled (post-innerHTML the scrollHeight changes).
+    setTimeout(() => _updateFabs && _updateFabs(), 0);
+  }
+
+  // ── Floating navigation FABs ────────────────────────────────────────
+  // Top + Bottom scroll FABs at bottom-right. Each becomes visible
+  // independently based on scroll distance so the user never sees a
+  // pointless "jump to top" while already at the top, etc.
+  const fabTop = el.querySelector('#report-fab-top');
+  const fabBottom = el.querySelector('#report-fab-bottom');
+  if (fabTop) {
+    fabTop.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+  if (fabBottom) {
+    fabBottom.addEventListener('click', () => {
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: 'smooth',
+      });
+    });
+  }
+
+  // rAF-throttled scroll handler — flips per-FAB visibility. Memoized
+  // last-state so we don't toggle classes when nothing changed.
+  let _lastTopVisible = false;
+  let _lastBottomVisible = false;
+  let _scrollFrame = false;
+  function _updateFabs() {
+    _scrollFrame = false;
+    const hasReport = !!el._reportMarkdown;
+    const y = window.scrollY || window.pageYOffset || 0;
+    const docH = document.documentElement.scrollHeight || 0;
+    const winH = window.innerHeight || 0;
+    const showTop = hasReport && y > 400;
+    const showBottom = hasReport && (docH - winH - y) > 400;
+    if (showTop !== _lastTopVisible) {
+      _lastTopVisible = showTop;
+      if (fabTop) fabTop.classList.toggle('is-visible', showTop);
+    }
+    if (showBottom !== _lastBottomVisible) {
+      _lastBottomVisible = showBottom;
+      if (fabBottom) fabBottom.classList.toggle('is-visible', showBottom);
+    }
+  }
+  function _onScroll() {
+    if (_scrollFrame) return;
+    _scrollFrame = true;
+    requestAnimationFrame(_updateFabs);
+  }
+  // Run once on mount so initial state is right (e.g. user loads page
+  // already-scrolled via back/forward cache).
+  _updateFabs();
+  window.addEventListener('scroll', _onScroll, { passive: true });
+  window.addEventListener('resize', _onScroll, { passive: true });
 
   return el;
 }

@@ -7275,6 +7275,42 @@ body.is-dark .flow-nav__cta:hover { background: #fff; }
   font-size: 0.95rem;
 }
 
+/* Cancel-run button — visible only while a real run is in-flight.
+   Muted/destructive styling: dark text, thin border, red on hover so
+   it reads as "stop" but doesn't compete with the Start CTA elsewhere. */
+.sim-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 6px 12px;
+  font-family: var(--sim3-font-mono, 'JetBrains Mono', monospace);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sim3-muted, #94a3b8);
+  background: transparent;
+  border: 1px solid rgba(148,163,184,0.35);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease,
+              background-color 0.15s ease;
+}
+.sim-cancel-btn:hover:not(:disabled) {
+  color: #fca5a5;
+  border-color: rgba(239,68,68,0.55);
+  background: rgba(239,68,68,0.08);
+}
+.sim-cancel-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.sim-cancel-btn:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+.sim-cancel-btn svg { flex-shrink: 0; }
+
 /* Body */
 #screen-agents.sim-v3 .sim-panel__body {
   flex: 1;

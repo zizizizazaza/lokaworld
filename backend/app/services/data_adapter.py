@@ -448,92 +448,194 @@ def _dedupe_chart_tokens(md: str) -> str:
     return re.sub(r'\[\[chart:([a-zA-Z0-9_-]+)\]\]', _drop, md)
 
 
-def md_body_to_html(md: str) -> str:
-    """Minimal markdown → HTML for paragraphs, bold, italic, lists, tables.
+def _strip_bilingual_quotes(text: str) -> str:
+    """Remove the bilingual-quote pattern ReportAgent occasionally emits.
 
-    Also recognizes `[[chart:xxx]]` on its own line as an inline chart
-    placeholder — turned into `<div class="inline-chart" data-chart="xxx">`
-    for the frontend to render.
+    Despite the strict English-only directive, the LLM sometimes keeps
+    a Chinese source quote AND a parenthetical English translation:
+        "中文原文" ("English translation")
+        "中文原文" (English translation)
+        "中文原文" (translation: ...)
+    The reader can't read Chinese, so we strip the Chinese quote and
+    keep only the English follow-up. Also handles standalone Chinese
+    quoted strings with no English translation by dropping the whole
+    quote (with a fallback note) — those would otherwise be dead text.
 
-    Pre-strips machine agent identifiers (see `_strip_machine_ids`) so
-    historic projects with leaked IDs render cleanly. Chart token
-    dedup is done at report-level in build_report_payload — doing it
-    here would only dedupe within one section.
+    Patterns handled:
+      "...CJK..." (English ...)   → English ...
+      ' ...CJK... ' (English ...)  → English ...
+      ("...CJK...")(no follow-up)  → ""
     """
-    md = _strip_machine_ids(md)
-    if not md:
+    if not text:
+        return text
+    s = text
+    # 1) "中文原文" ("English") / "中文原文" (English ...) — keep ONLY the
+    #    English version. Match Chinese inside any quote style followed
+    #    by a parenthetical that contains ASCII letters.
+    s = re.sub(
+        r'["“"]([^"”"]*[一-鿿][^"”"]*)["”"]\s*[\(（]\s*["“"]?([^"”"\)）]*[A-Za-z][^"”"\)）]*)["”"]?\s*[\)）]',
+        r'"\2"',
+        s,
+    )
+    # 2) Bare quoted Chinese (no English translation in parens) — drop
+    #    the entire quoted segment to avoid leaving raw CJK in an
+    #    otherwise-English paragraph.
+    s = re.sub(
+        r'["“"][^"”"]*[一-鿿][^"”"]*["”"]',
+        '',
+        s,
+    )
+    # 3) Clean up double spaces / orphan punctuation left over.
+    # CRITICAL: only collapse HORIZONTAL whitespace runs (space, tab),
+    # NOT newlines. Earlier we used `\s{2,}` which matched `\n\n` too
+    # and glued markdown table headers onto the preceding paragraph —
+    # the renderer then mis-parsed the dash separator as the header
+    # and the actual heading vanished. `[^\S\n]` = whitespace except
+    # newline. For punctuation cleanup we keep the looser `\s+` since
+    # `text\n,` is also worth fixing.
+    s = re.sub(r'[^\S\n]{2,}', ' ', s)
+    s = re.sub(r'[ \t]+([,.;:])', r'\1', s)
+    return s
+
+
+# Sentinel tokens used to smuggle chart placeholders through the
+# markdown parser. We swap [[chart:xxx]] for these BEFORE rendering
+# (so markdown-it sees plain text it'll wrap in <p>) and swap back
+# AFTER rendering. Using triple-section-mark + uppercase keeps the
+# probability of accidental collision with LLM prose at zero.
+_CHART_SENTINEL_PRE = "§§§LOKACHART_OPEN_"
+_CHART_SENTINEL_POST = "_LOKACHART_CLOSE§§§"
+_CHART_SENTINEL_RE = re.compile(
+    re.escape(_CHART_SENTINEL_PRE)
+    + r"([a-z_]+)"
+    + re.escape(_CHART_SENTINEL_POST)
+)
+_CHART_WRAPPED_P_RE = re.compile(
+    r"<p>\s*"
+    + re.escape(_CHART_SENTINEL_PRE)
+    + r"([a-z_]+)"
+    + re.escape(_CHART_SENTINEL_POST)
+    + r"\s*</p>"
+)
+
+
+_md_renderer = None
+
+
+def _get_md_renderer():
+    """Build (and cache) the markdown-it-py renderer. We use the
+    gfm-like preset for GFM tables + strikethrough, disable linkify
+    (it would pull in linkify-it-py as an extra dep and we don't need
+    auto URL→link conversion in academic-style reports), and override
+    a few block renderers so the emitted HTML matches what the rest
+    of the frontend already styles:
+
+      - <table> wraps in <div class="report-data-table"> (existing CSS
+        targets that class for borders / cell spacing)
+      - <ul>/<ol> get inline padding so we don't depend on global
+        list resets, which the report doc inherits from app-wide CSS
+        that strips list indents
+      - <blockquote> gets the orange-rule + italic-serif treatment
+        the report-section quote style uses
+    """
+    global _md_renderer
+    if _md_renderer is not None:
+        return _md_renderer
+    from markdown_it import MarkdownIt
+    md = MarkdownIt("gfm-like").disable("linkify")
+    # html=False (the default) so raw HTML in LLM output is escaped
+    # rather than executed. We don't trust the LLM's text channel as
+    # an HTML emitter.
+
+    # add_render_rule binds the callable as a method on the renderer,
+    # so functions receive (self, tokens, idx, options, env) — five
+    # positional args, not four. Forgetting `self` raises a 5-vs-4
+    # TypeError at first render time.
+    def _table_open(self, tokens, idx, options, env):
+        return '<div class="report-data-table"><table>'
+
+    def _table_close(self, tokens, idx, options, env):
+        return '</table></div>'
+
+    def _bullet_list_open(self, tokens, idx, options, env):
+        return '<ul style="padding-left: 24px; margin: 10px 0;">'
+
+    def _ordered_list_open(self, tokens, idx, options, env):
+        return '<ol style="padding-left: 24px; margin: 10px 0;">'
+
+    def _blockquote_open(self, tokens, idx, options, env):
+        return (
+            '<blockquote style="margin:14px 0;padding:8px 16px;'
+            'border-left:3px solid rgba(251,124,77,0.5);'
+            'color:#475569;font-style:italic;'
+            "font-family:'Source Serif 4',Georgia,serif;"
+            'line-height:1.6;">'
+        )
+
+    md.add_render_rule("table_open", _table_open)
+    md.add_render_rule("table_close", _table_close)
+    md.add_render_rule("bullet_list_open", _bullet_list_open)
+    md.add_render_rule("ordered_list_open", _ordered_list_open)
+    md.add_render_rule("blockquote_open", _blockquote_open)
+
+    _md_renderer = md
+    return md
+
+
+def md_body_to_html(md: str) -> str:
+    """Render section / abstract markdown to HTML using markdown-it-py.
+
+    Pipeline:
+      1. _strip_machine_ids   — remove legacy LLM-leaked OASIS usernames
+      2. _strip_bilingual_quotes — drop the "中文" (English) pattern that
+         occasionally slips past the English-only directive
+      3. Swap [[chart:xxx]] placeholders for an opaque sentinel so the
+         markdown parser carries them through as plain text
+      4. Render via markdown-it-py (gfm-like, no linkify)
+      5. Swap the sentinel back to `<div class="inline-chart" data-chart=...>`
+         — replacing the wrapping <p>...</p> the parser added around it
+
+    Why the sentinel dance: we deliberately keep `html=False` on the
+    parser so LLM-authored output can't inject raw <script>/<iframe>.
+    Pre-substituting the chart div as raw HTML wouldn't survive that
+    setting. The sentinel keeps the parser happy and lets us inject
+    the trusted div in a final post-process step.
+    """
+    md_text = _strip_machine_ids(md)
+    md_text = _strip_bilingual_quotes(md_text)
+    if not md_text:
         return ""
-    lines = md.split("\n")
-    html_parts: List[str] = []
-    in_list = False
-    in_table = False
-    table_rows: List[List[str]] = []
 
-    def flush_list():
-        nonlocal in_list
-        if in_list:
-            html_parts.append("</ul>")
-            in_list = False
+    # [[chart:xxx]] on its own line → sentinel. Done with re.sub on
+    # the multiline-anchored pattern so we only catch standalone lines,
+    # not occurrences embedded in prose (which the user wouldn't want
+    # rendered as a chart anyway).
+    md_text = re.sub(
+        r"^\s*\[\[chart:([a-zA-Z_]+)\]\]\s*$",
+        lambda m: (
+            f"\n\n{_CHART_SENTINEL_PRE}{m.group(1).lower()}"
+            f"{_CHART_SENTINEL_POST}\n\n"
+        ),
+        md_text,
+        flags=re.MULTILINE,
+    )
 
-    def flush_table():
-        nonlocal in_table, table_rows
-        if not in_table:
-            return
-        if len(table_rows) >= 2:
-            head = table_rows[0]
-            body = table_rows[2:]  # skip separator row
-            html_parts.append('<div class="report-data-table"><table><thead><tr>')
-            for c in head:
-                html_parts.append(f"<th>{_md_inline(c.strip())}</th>")
-            html_parts.append("</tr></thead><tbody>")
-            for row in body:
-                html_parts.append("<tr>")
-                for c in row:
-                    html_parts.append(f"<td>{_md_inline(c.strip())}</td>")
-                html_parts.append("</tr>")
-            html_parts.append("</tbody></table></div>")
-        in_table = False
-        table_rows = []
+    html = _get_md_renderer().render(md_text)
 
-    for raw in lines:
-        line = raw.rstrip("\r")
-        if re.match(r"^\|.*\|$", line):
-            if not in_table:
-                flush_list()
-                in_table = True
-                table_rows = []
-            table_rows.append(line[1:-1].split("|"))
-            continue
-        elif in_table:
-            flush_table()
-
-        # Chart placeholder — [[chart:xxx]] on its own line
-        chart_m = _CHART_PLACEHOLDER_RE.match(line)
-        if chart_m:
-            flush_list()
-            chart_id = chart_m.group(1).lower()
-            html_parts.append(
-                f'<div class="inline-chart" data-chart="{chart_id}"></div>'
-            )
-            continue
-
-        if line.startswith("- "):
-            if not in_list:
-                html_parts.append('<ul style="padding-left: 24px; margin: 10px 0;">')
-                in_list = True
-            html_parts.append(f"<li>{_md_inline(line[2:])}</li>")
-            continue
-
-        if not line.strip():
-            flush_list()
-            continue
-
-        flush_list()
-        html_parts.append(f"<p>{_md_inline(line)}</p>")
-
-    flush_table()
-    flush_list()
-    return "".join(html_parts)
+    # markdown-it wraps the sentinel in <p>…</p> since it sat on its
+    # own paragraph. Strip the <p> wrapper as we replace, so the chart
+    # div lands at block level. Also handle the (rare) case where the
+    # sentinel survives unwrapped, e.g. when chained next to other
+    # block content the parser didn't paragraph-wrap.
+    html = _CHART_WRAPPED_P_RE.sub(
+        lambda m: f'<div class="inline-chart" data-chart="{m.group(1)}"></div>',
+        html,
+    )
+    html = _CHART_SENTINEL_RE.sub(
+        lambda m: f'<div class="inline-chart" data-chart="{m.group(1)}"></div>',
+        html,
+    )
+    return html
 
 
 def md_to_sections(md: str) -> List[Dict]:
@@ -578,7 +680,7 @@ def extract_abstract(md: str) -> str:
 def extract_risks(md: str) -> List[str]:
     if not md:
         return []
-    m = re.search(r"##\s*(?:Risks?|Limitations?|Discussion)[\s\S]*?(?=\n## |$)",
+    m = re.search(r"##\s*(?:Risks?|Limitations?|Discussion|Risk Register)[\s\S]*?(?=\n## |$)",
                   md, flags=re.IGNORECASE)
     if not m:
         return []
@@ -586,7 +688,11 @@ def extract_risks(md: str) -> List[str]:
     risks = []
     for ln in block.split("\n"):
         if ln.strip().startswith("- "):
-            risks.append(ln.strip()[2:][:240])
+            # Strip the bilingual-quote pattern from each risk bullet so
+            # the rendered list is fully English. Same treatment as the
+            # main body markdown — see _strip_bilingual_quotes.
+            cleaned = _strip_bilingual_quotes(ln.strip()[2:])
+            risks.append(cleaned[:240])
         if len(risks) >= 6:
             break
     return risks

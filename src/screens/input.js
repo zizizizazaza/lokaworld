@@ -188,14 +188,18 @@ export function createInput(onSubmit) {
                   <div class="sc-param" style="grid-column: 1 / -1;">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Geographic scope</span>
-                      <span style="font-family: 'Inter Tight', sans-serif; font-size: 0.82rem; color: var(--flow-muted-soft);">inferred from scenario</span>
+                      <span style="font-family: 'Inter Tight', sans-serif; font-size: 0.82rem; color: var(--flow-muted-soft);">auto-extracted at plan time</span>
                     </div>
-                    <div style="font-family: 'Inter Tight', sans-serif; font-size: 0.95rem; line-height: 1.7; color: var(--flow-muted);">
-                      <span style="font-family: 'Source Serif 4', serif; font-weight: 500; font-size: 1.15rem; letter-spacing: -0.005em; color: var(--flow-fg);">Singapore</span>
-                      <span style="color: var(--flow-muted-soft);"> — primary</span>
-                      <span style="color: var(--flow-line-strong);"> · </span>
-                      <span>Malaysia · Indonesia · Thailand · Japan · China · Australia</span>
-                      <span style="color: var(--flow-muted-soft);"> — spillover</span>
+                    <div id="sc-geo-preview"
+                         style="font-family: 'Inter Tight', sans-serif; font-size: 0.92rem; line-height: 1.6; color: var(--flow-muted);">
+                      <em style="color: var(--flow-muted-soft); font-style: italic;">
+                        Manager Agent + keyword extractor will read your
+                        scenario and identify the affected regions when
+                        you click <strong style="color: var(--flow-fg);">Generate plan</strong>.
+                        The inferred countries/cities then shape the
+                        downstream analysis and chart_aggregator's
+                        regional breakdowns.
+                      </em>
                     </div>
                   </div>
                 </div>
@@ -360,6 +364,24 @@ export function createInput(onSubmit) {
     // chart_aggregator's range computation.
     const timeHorizon     = (horizonSel && horizonSel.value) || '4w';
     const confidenceLevel = parseInt((confidenceSel && confidenceSel.value) || '80', 10);
+
+    // Scenario mode (single/dual/triple) — drives how many outcome
+    // paths the report's Scenario Analysis section narrates and how
+    // many lines chart_aggregator emits on the GDP trajectory chart.
+    // Captured from the segmented button block; default "dual".
+    const scenarioModeValue = scenarioMode || 'dual';
+
+    // Economic models — the chips the user toggled on. Passed through
+    // as a hint to ReportAgent's methodology section; it will name
+    // these models when explaining how findings were derived. Doesn't
+    // run actual IO/CGE solvers (full implementation is out of scope),
+    // but the LLM grounds its narrative in the requested methodologies.
+    const economicModels = [];
+    el.querySelectorAll('#model-chips .sc-param__chip.is-on').forEach(chip => {
+      const k = chip.dataset.key;
+      if (k) economicModels.push(k);
+    });
+
     // File upload: the Scenario screen lets users attach one PDF/CSV/XLSX/
     // JSON; if present we route to the legacy multipart pipeline (the new
     // DAG path doesn't accept files). We only forward the file here —
@@ -373,6 +395,8 @@ export function createInput(onSubmit) {
       maxRounds,
       timeHorizon,
       confidenceLevel,
+      scenarioMode: scenarioModeValue,
+      economicModels,
       uploadedFile,
     });
   });

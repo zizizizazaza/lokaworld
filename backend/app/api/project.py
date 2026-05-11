@@ -272,8 +272,136 @@ def project_status(run_id: str):
     return jsonify({"success": True, "data": status})
 
 
-@project_bp.route('/<project_id>/data', methods=['GET'])
+@project_bp.route('/<project_id>/share', methods=['POST'])
 @login_required
+def project_share_mint(project_id: str):
+    """Create-or-rotate a read-only share token for a completed project.
+
+    Authn: owner only — any user can mint a token for THEIR projects,
+    not anyone else's. (Anonymous-owned projects can't be shared.)
+
+    Returns the full URL the user should copy. The frontend turns this
+    into a clipboard write + a "share modal" with a Revoke option.
+    Calling twice rotates the token, invalidating any old link.
+    """
+    import os
+    import secrets
+    from ..db import session_scope
+    from ..models_db import Project
+    try:
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                return jsonify({"success": False, "error": "project not found"}), 404
+            if p.owner_id != g.user_id:
+                return jsonify({"success": False, "error": "not your project"}), 403
+            if p.status != "completed":
+                return jsonify({
+                    "success": False,
+                    "error": "only completed projects can be shared",
+                    "code": "not_completed",
+                }), 409
+            # 32 random bytes = ~43 url-safe chars. Plenty of entropy
+            # against brute force; even if someone scrapes a token
+            # they can only read THIS one report.
+            token = secrets.token_urlsafe(32)
+            p.share_token = token
+        base = os.environ.get("APP_BASE_URL", "").strip().rstrip("/") \
+            or "http://localhost:5173"
+        # `project=` lives in the hash (not the query) so the existing
+        # hash-routing in main.js picks it up; the token sits in the
+        # query so it survives clipboard pastes that strip fragments.
+        share_url = f"{base}/?share={token}#report?project={project_id}"
+        return jsonify({"success": True, "data": {
+            "token": token,
+            "url": share_url,
+            "project_id": project_id,
+        }})
+    except Exception as e:
+        logger.error(f"share mint failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@project_bp.route('/<project_id>/share', methods=['DELETE'])
+@login_required
+def project_share_revoke(project_id: str):
+    """Revoke a previously-minted share token. Any old link 404s after
+    this call (the token clears, lookup misses)."""
+    from ..db import session_scope
+    from ..models_db import Project
+    try:
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                return jsonify({"success": False, "error": "project not found"}), 404
+            if p.owner_id != g.user_id:
+                return jsonify({"success": False, "error": "not your project"}), 403
+            p.share_token = None
+        return jsonify({"success": True, "data": {"project_id": project_id}})
+    except Exception as e:
+        logger.error(f"share revoke failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@project_bp.route('/<project_id>/share', methods=['GET'])
+@login_required
+def project_share_get(project_id: str):
+    """Fetch the current share state — whether a token exists, and the
+    full URL if so. Used by the Report page when first opening the
+    Share modal so users see existing links instead of getting a fresh
+    token on every click."""
+    import os
+    from ..db import session_scope
+    from ..models_db import Project
+    try:
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                return jsonify({"success": False, "error": "project not found"}), 404
+            if p.owner_id != g.user_id:
+                return jsonify({"success": False, "error": "not your project"}), 403
+            token = p.share_token
+        if not token:
+            return jsonify({"success": True, "data": {"shared": False}})
+        base = os.environ.get("APP_BASE_URL", "").strip().rstrip("/") \
+            or "http://localhost:5173"
+        return jsonify({"success": True, "data": {
+            "shared": True,
+            "token": token,
+            "url": f"{base}/?share={token}#report?project={project_id}",
+        }})
+    except Exception as e:
+        logger.error(f"share get failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+def _accept_share_or_login():
+    """If the request carries `?share=<token>` and that token matches an
+    existing project's share_token AND that project is completed, set
+    g.share_project_id and return None (treat as authorised, read-only).
+    Otherwise return None — the caller is expected to fall through to
+    the regular @login_required path via _require_auth_or_share()."""
+    raw = (request.args.get("share") or "").strip()
+    if not raw or len(raw) < 12 or len(raw) > 80:
+        return None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            p = (s.query(Project)
+                  .filter(Project.share_token == raw)
+                  .first())
+            if p is None or p.status != "completed":
+                return None
+            # Stash on g so the endpoint knows we're in share mode
+            g.share_project_id = p.id
+            return p.id
+    except Exception as e:
+        logger.warning(f"share-token resolve failed: {e}")
+        return None
+
+
+@project_bp.route('/<project_id>/data', methods=['GET'])
 def project_data(project_id: str):
     """
     Fetch the assembled result bundle for a completed project.
@@ -291,6 +419,26 @@ def project_data(project_id: str):
             raw:        { ... pointers to file names if the frontend needs originals }
         }
     """
+    # Dual-auth: either a valid Privy login (handled inline so we can
+    # also accept share tokens) OR ?share=<token> matching a completed
+    # project. Login-only used to be enforced by @login_required, but
+    # we now want to allow anonymous reads via share links — so we do
+    # the check ourselves and only fall through to login on miss.
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        # Share tokens are scoped to one project; an attacker handing
+        # us "share=<valid-token>" but `<project_id>` in the URL of a
+        # different project must not bypass auth.
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does "
+                            "not match this project"}), 403
+    else:
+        # Fall back to the regular login flow. We import here to avoid
+        # decorating the handler (since we want conditional auth).
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
     d = _project_dir(project_id)
     if not d.exists() or not any(d.iterdir()):
         return jsonify({"success": False, "error": "project has no data yet"}), 404
@@ -388,11 +536,17 @@ def project_data(project_id: str):
         or workflow_dag.get("confidence_level")
         or 80
     )
+    project_scenario_mode = (
+        project_meta.get("scenario_mode")
+        or workflow_dag.get("scenario_mode")
+        or "dual"
+    )
     analytics_payload = chart_aggregator.aggregate_all(
         actions,
         custom_keywords=custom_keywords,
         time_horizon=str(project_time_horizon),
         confidence_level=int(project_confidence),
+        scenario_mode=str(project_scenario_mode),
     )
     report_payload = data_adapter.build_report_payload(
         report_md=report_md,

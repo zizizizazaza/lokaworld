@@ -19,7 +19,18 @@ function setupDpr(canvas) {
 
 // ——— GDP line chart ——————————————————————————————————————————————
 export function renderGdpChart(canvas, data) {
-  if (!canvas || !data || !Array.isArray(data.withConcert) || !data.withConcert.length) {
+  if (!canvas || !data) {
+    drawEmpty(canvas, 'No GDP data');
+    return;
+  }
+  // New shape: data.series = [{ name, values, color }, ...]. Old shape
+  // (single line via data.withConcert) is still supported as a fallback.
+  let seriesArr = Array.isArray(data.series) && data.series.length
+    ? data.series
+    : (Array.isArray(data.withConcert) && data.withConcert.length
+        ? [{ name: 'Base', values: data.withConcert, color: '#2383E2' }]
+        : []);
+  if (!seriesArr.length) {
     drawEmpty(canvas, 'No GDP data');
     return;
   }
@@ -29,13 +40,15 @@ export function renderGdpChart(canvas, data) {
   const ch = h - pad.top - pad.bottom;
 
   const labels = data.labels || [];
-  const series = data.withConcert;
   const baseline = data.baseline || [];
-  const all = [...series, ...baseline];
-  const maxVal = Math.max(...all) * 1.1;
-  const minVal = Math.max(0, Math.min(...all) * 0.9);
 
-  const getX = (i) => pad.left + (cw / Math.max(1, series.length - 1)) * i;
+  // Compute global y range across all series + baseline
+  const allValues = seriesArr.flatMap(s => s.values || []).concat(baseline);
+  const maxVal = Math.max(...allValues) * 1.1;
+  const minVal = Math.max(0, Math.min(...allValues) * 0.9);
+  const refLen = Math.max(1, (seriesArr[0].values || []).length - 1);
+
+  const getX = (i) => pad.left + (cw / refLen) * i;
   const getY = (v) => pad.top + ch - ((v - minVal) / (maxVal - minVal || 1)) * ch;
 
   // Grid
@@ -45,7 +58,7 @@ export function renderGdpChart(canvas, data) {
     ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
   }
 
-  // Baseline (dashed)
+  // Baseline (dashed, light gray) — "no scenario" comparison
   if (baseline.length) {
     ctx.beginPath();
     baseline.forEach((v, i) => { i === 0 ? ctx.moveTo(getX(i), getY(v)) : ctx.lineTo(getX(i), getY(v)); });
@@ -53,16 +66,32 @@ export function renderGdpChart(canvas, data) {
     ctx.setLineDash([]);
   }
 
-  // Primary line
-  ctx.beginPath();
-  series.forEach((v, i) => { i === 0 ? ctx.moveTo(getX(i), getY(v)) : ctx.lineTo(getX(i), getY(v)); });
-  ctx.strokeStyle = '#2383E2'; ctx.lineWidth = 2.5; ctx.stroke();
-
-  // Dots
-  series.forEach((v, i) => {
-    ctx.beginPath(); ctx.arc(getX(i), getY(v), 3, 0, Math.PI * 2);
-    ctx.fillStyle = '#2383E2'; ctx.fill();
+  // Draw each scenario series (Bull / Base / Bear, or Optimistic / Pessimistic)
+  seriesArr.forEach((s) => {
+    const vals = s.values || [];
+    const color = s.color || '#2383E2';
+    ctx.beginPath();
+    vals.forEach((v, i) => { i === 0 ? ctx.moveTo(getX(i), getY(v)) : ctx.lineTo(getX(i), getY(v)); });
+    ctx.strokeStyle = color; ctx.lineWidth = 2.2; ctx.stroke();
+    vals.forEach((v, i) => {
+      ctx.beginPath(); ctx.arc(getX(i), getY(v), 3, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+    });
   });
+
+  // Legend (top-left) — only if more than one scenario series
+  if (seriesArr.length > 1) {
+    ctx.font = '10px Inter'; ctx.textAlign = 'left';
+    let lx = pad.left + 4;
+    const ly = pad.top - 6;
+    seriesArr.forEach((s) => {
+      ctx.fillStyle = s.color || '#2383E2';
+      ctx.fillRect(lx, ly - 7, 8, 8);
+      ctx.fillStyle = '#37352F';
+      ctx.fillText(s.name || 'Series', lx + 12, ly);
+      lx += ctx.measureText(s.name || 'Series').width + 28;
+    });
+  }
 
   // X labels
   ctx.font = '10px Inter'; ctx.fillStyle = '#9B9A97'; ctx.textAlign = 'center';

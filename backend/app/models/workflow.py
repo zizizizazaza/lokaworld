@@ -113,6 +113,23 @@ class WorkflowDAG(BaseModel):
         description="Preferred CI level (80/90/95/99). Used to widen "
                     "chart ranges and tune ReportAgent's hedging language.",
     )
+    # Scenario outcome count. chart_aggregator emits 1/2/3 GDP lines
+    # based on this, and ReportAgent's Scenario Analysis section
+    # narrates the matching number of paths.
+    scenario_mode: str = Field(
+        default="dual",
+        pattern=r"^(single|dual|triple)$",
+        description="One of single/dual/triple. Drives report scenario "
+                    "structure and chart line count.",
+    )
+    # Methodology models the user requested. ReportAgent references
+    # these names in its Methodology section. Not a hard schema —
+    # arbitrary strings allowed for future-proofing.
+    economic_models: List[str] = Field(
+        default_factory=list,
+        description="Methodology hints (e.g. ['io', 'cge', 'mc']) "
+                    "surfaced in the report's methodology section.",
+    )
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

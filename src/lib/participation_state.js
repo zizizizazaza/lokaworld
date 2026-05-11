@@ -163,7 +163,7 @@ export function clearCurrentDag() {
 const SCENARIO_KEY = 'loka:currentScenario:v1';
 const SCENARIO_TTL_MS = 30 * 60 * 1000;
 
-export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, confidenceLevel }) {
+export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, confidenceLevel, scenarioMode, economicModels }) {
   if (!text || !text.trim()) return null;
   const payload = {
     _t: Date.now(),
@@ -172,6 +172,12 @@ export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, c
     maxRounds: typeof maxRounds === 'number' ? maxRounds : 10,
     timeHorizon: timeHorizon || '4w',
     confidenceLevel: typeof confidenceLevel === 'number' ? confidenceLevel : 80,
+    // New: scenario_mode ("single" | "dual" | "triple") + the user's
+    // chosen economic methodologies. Plan/Run paths read these from
+    // localStorage when the user navigates away and back so the same
+    // configuration is replayed on /plan.
+    scenarioMode: scenarioMode || 'dual',
+    economicModels: Array.isArray(economicModels) ? economicModels : [],
   };
   try {
     localStorage.setItem(SCENARIO_KEY, JSON.stringify(payload));
