@@ -25,6 +25,8 @@ export async function planWorkflow({
   maxRounds = 40,
   timeHorizon = '4w',
   confidenceLevel = 80,
+  scenarioMode = 'dual',
+  economicModels = [],
 }) {
   const res = await authFetch('/api/workflow/plan', {
     method: 'POST',
@@ -40,6 +42,13 @@ export async function planWorkflow({
       // CI half-width preference — chart_aggregator widens GDP / industry
       // ranges proportionally (80→±15%, 99→±35%).
       confidence_level: confidenceLevel,
+      // Scenario outcome count: "single" (1 path), "dual" (optimistic +
+      // pessimistic), "triple" (Bull / Base / Bear). Drives chart line
+      // count + report Scenario Analysis structure.
+      scenario_mode: scenarioMode,
+      // Methodology hint: array of model keys (io, cge, mc, dsge, var)
+      // the user wants ReportAgent to ground its analysis in.
+      economic_models: economicModels,
     }),
   });
   if (!res.ok) throw new Error(`planWorkflow ${res.status}`);
@@ -96,13 +105,22 @@ export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag
   });
   if (!res.ok) {
     let errMsg = `runWorkflow ${res.status}`;
+    let body = null;
     try {
-      const body = await res.json();
+      body = await res.json();
       if (body && body.error) errMsg = body.error;
     } catch {}
     const err = new Error(errMsg);
     err.status = res.status;
     err.recoverable = (res.status === 404 || res.status === 400);
+    // 429 with concurrent_run_blocked is NOT recoverable by replan —
+    // surface the active run so the UI can deep-link the user back.
+    if (res.status === 429 && body && body.code === 'concurrent_run_blocked') {
+      err.code = 'concurrent_run_blocked';
+      err.activeRunId = body.active_run_id;
+      err.activeProjectId = body.active_project_id;
+      err.recoverable = false;
+    }
     throw err;
   }
   const body = await res.json();
@@ -207,6 +225,12 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
       err.nodeId = status.current_node_id;
       throw err;
     }
+    if (status.status === 'cancelled') {
+      const err = new Error(status.error || 'cancelled by user');
+      err.cancelled = true;
+      err.nodeId = status.current_node_id;
+      throw err;
+    }
     await new Promise(r => setTimeout(r, intervalMs));
   }
 }
@@ -264,5 +288,31 @@ export async function resolveDecision(runId, nodeId, choice) {
   if (!res.ok) throw new Error(`resolveDecision ${res.status}`);
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'resolveDecision failed');
+  return body.data;
+}
+
+/**
+ * Ask the backend to cancel an in-progress run. Cooperative — the
+ * worker stops at its next safe checkpoint, typically within seconds
+ * but worst case ~60s (an in-flight LLM call has to finish first).
+ *
+ * Throws on 404 (unknown run), 403 (not yours), or 409 (already
+ * terminal). 200 means the cancel flag was set; poll status to observe
+ * the eventual flip to `status === 'cancelled'`.
+ *
+ * @param {string} runId
+ */
+export async function cancelWorkflowRun(runId) {
+  const res = await authFetch(`/api/workflow/run/${runId}/cancel`, {
+    method: 'POST',
+  });
+  let body = null;
+  try { body = await res.json(); } catch {}
+  if (!res.ok || !(body && body.success)) {
+    const err = new Error((body && body.error) || `cancelWorkflowRun ${res.status}`);
+    err.status = res.status;
+    err.code = body && body.code;
+    throw err;
+  }
   return body.data;
 }

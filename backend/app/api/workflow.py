@@ -31,6 +31,7 @@ from ..services.workflow_executor import (
     read_run_status,
     read_run_timeline,
     resolve_decision,
+    request_cancel,
 )
 from ..utils.auth import login_required
 from ..utils.locale import get_locale
@@ -85,11 +86,27 @@ def workflow_plan():
             return jsonify({"success": False,
                             "error": f"invalid confidence_level: {confidence_level}"}), 400
 
+        scenario_mode = (body.get("scenario_mode") or "dual").lower()
+        if scenario_mode not in ("single", "dual", "triple"):
+            scenario_mode = "dual"
+
+        economic_models = body.get("economic_models") or []
+        if not isinstance(economic_models, list):
+            economic_models = []
+        # Sanitize: keep only short string keys from a known set.
+        _ALLOWED_MODELS = {"io", "cge", "mc", "dsge", "var"}
+        economic_models = [
+            str(m).lower()[:8] for m in economic_models
+            if str(m).lower() in _ALLOWED_MODELS
+        ]
+
         dag = plan_workflow(
             question=question, mode=mode,
             agent_count=agent_count, max_rounds=max_rounds,
             time_horizon=time_horizon,
             confidence_level=confidence_level,
+            scenario_mode=scenario_mode,
+            economic_models=economic_models,
         )
 
         with _CACHE_LOCK:
@@ -201,6 +218,35 @@ def workflow_run():
                 "success": False,
                 "error": "decision_owner_overrides must be an object",
             }), 400
+
+        # Concurrency cap: one in-progress run per user. Each run spends
+        # real LLM tokens + a long-lived daemon thread on the server, so
+        # multiple parallel runs from the same user typically reflect a
+        # misclick rather than intent. Caller can cancel the existing
+        # run (POST /run/<id>/cancel) to free the slot. We surface the
+        # blocking run_id so the frontend can deep-link the user back.
+        try:
+            from ..db import session_scope
+            from ..models_db import Project
+            with session_scope() as s:
+                existing = s.query(Project).filter(
+                    Project.owner_id == g.user_id,
+                    Project.status == 'running',
+                ).order_by(Project.created_at.desc()).first()
+                if existing is not None:
+                    return jsonify({
+                        "success": False,
+                        "code": "concurrent_run_blocked",
+                        "error": "You already have a run in progress. "
+                                 "Cancel it or wait for it to finish.",
+                        "active_run_id": existing.run_id,
+                        "active_project_id": existing.id,
+                    }), 429
+        except Exception as e:
+            # DB unavailable → don't hard-block the user; log and proceed.
+            # The in-memory _RUNS dict still serialises ownership for cancel,
+            # this check is just the front gate.
+            logger.warning(f"concurrency check skipped (db error): {e}")
 
         # Try cache first; fall back to caller-provided dag body.
         with _CACHE_LOCK:
@@ -407,4 +453,63 @@ def workflow_run_decision_post(run_id: str):
         }})
     except Exception as e:
         logger.error(f"decision resolve failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/run/<run_id>/cancel", methods=["POST"])
+@login_required
+def workflow_run_cancel(run_id: str):
+    """Cooperative cancel for an in-progress run.
+
+    Cancel is "stop within seconds-to-minutes" rather than instant —
+    Python daemon threads can't be force-killed, so the worker has to
+    reach a safe checkpoint (between nodes, between section iterations)
+    before unwinding. An in-flight LLM HTTP call has to finish first.
+
+    Returns:
+      200 + {ok: True}   — flag set, status will flip to 'cancelled'
+                           on the next status poll (typically <60s)
+      404 / 403 / 409    — run not found, not yours, or already terminal
+    """
+    try:
+        result = request_cancel(run_id, g.user_id)
+        if result.get("ok"):
+            return jsonify({"success": True, "data": {"run_id": run_id}})
+        reason = result.get("reason") or "unknown"
+        if reason == "run_not_found":
+            # In-memory state lost (backend restart) but the DB row may
+            # still say status=running, which would permanently block the
+            # user's concurrency slot. If we can find a matching row owned
+            # by this user, flip it to failed so they're unblocked. The
+            # actual worker thread is already dead in this case.
+            try:
+                from datetime import datetime
+                from ..db import session_scope
+                from ..models_db import Project
+                with session_scope() as s:
+                    row = s.query(Project).filter(
+                        Project.run_id == run_id,
+                        Project.owner_id == g.user_id,
+                        Project.status == 'running',
+                    ).first()
+                    if row is not None:
+                        row.status = 'cancelled'
+                        row.error = 'cancelled (worker state lost after restart)'
+                        row.finished_at = datetime.utcnow()
+                        return jsonify({"success": True, "data": {
+                            "run_id": run_id, "recovered": True,
+                        }})
+            except Exception as e:
+                logger.warning(f"orphan-row recovery skipped: {e}")
+            return jsonify({"success": False, "error": "run not found"}), 404
+        if reason == "forbidden":
+            return jsonify({"success": False, "error": "not your run"}), 403
+        # already_completed / already_failed / already_cancelled
+        return jsonify({
+            "success": False,
+            "code": reason,
+            "error": f"cannot cancel — run is {reason.replace('already_', '')}",
+        }), 409
+    except Exception as e:
+        logger.error(f"cancel failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500

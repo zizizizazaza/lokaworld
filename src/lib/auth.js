@@ -230,9 +230,34 @@ export function logout() {
   }));
 }
 
+/** Push the locally-known email up to the backend so the User row has
+ *  it for completion notifications. Privy's access token JWT doesn't
+ *  carry email, so the only way to get it server-side without calling
+ *  Privy's user API is for the client to forward it on login.
+ *
+ *  Safe to call multiple times — backend just re-writes the column.
+ *  Failures are swallowed; emails are nice-to-have, never block UX. */
+export async function syncEmailToBackend() {
+  const u = getUser();
+  if (!u || !u.email || !u.id) return;
+  try {
+    const { authFetch } = await import('./api.js');
+    await authFetch('/api/auth/sync_email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: u.email }),
+    });
+  } catch (e) {
+    console.warn('sync_email failed:', e);
+  }
+}
+
 /** Mark login complete — fired by the login screen so main.js can route. */
 export function notifyLoggedIn(user) {
   window.dispatchEvent(new CustomEvent('loka:auth-changed', {
     detail: { loggedIn: true, user },
   }));
+  // Push the email to the backend so completion emails work. Fire-and-
+  // forget — main.js's auth-changed listener doesn't need the result.
+  syncEmailToBackend();
 }

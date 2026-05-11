@@ -33,6 +33,87 @@ from .zep_tools import (
 logger = get_logger('mirofish.report_agent')
 
 
+_MODEL_LABELS = {
+    "io":   "Input-Output analysis",
+    "cge":  "Computable General Equilibrium (CGE) modelling",
+    "mc":   "Monte Carlo simulation",
+    "dsge": "Dynamic Stochastic General Equilibrium (DSGE) modelling",
+    "var":  "Vector Autoregression (VAR) / Bayesian VAR",
+}
+
+
+def _build_config_hints(section_title: str,
+                         scenario_mode: str,
+                         economic_models: List[str]) -> str:
+    """Render a short addendum that customises the section prompt to
+    the user's scenario configuration. Returns an empty string when the
+    section doesn't intersect with any of the configured options.
+
+    - "Scenario Analysis" sections get the path-count directive
+    - "Methodology" / "Situation Assessment" sections get model refs
+    - other sections may pick up methodology mentions if the user
+      requested models, since methodology framing helps everywhere
+    """
+    out = []
+    title_lower = (section_title or "").lower()
+
+    is_scenario = "scenario" in title_lower
+    if is_scenario or scenario_mode != "dual":
+        # Always communicate scenario_mode for Scenario Analysis. For
+        # other sections, only mention it if it's non-default — avoids
+        # the prompt getting noisy.
+        if scenario_mode == "single":
+            out.append(
+                "[Scenario configuration] The user requested SINGLE scenario "
+                "narration. In the Scenario Analysis section produce ONE "
+                "most-likely outcome path. Do not include Bull/Bear "
+                "alternatives unless this section is specifically about risk."
+            )
+        elif scenario_mode == "triple":
+            out.append(
+                "[Scenario configuration] The user requested TRIPLE scenario "
+                "narration. In the Scenario Analysis section produce three "
+                "clearly-labelled outcome paths: Bull / Base / Bear, each "
+                "with quantitative figures (GDP %, industry breakdowns, "
+                "probability ranges)."
+            )
+        else:  # dual
+            if is_scenario:
+                out.append(
+                    "[Scenario configuration] Produce two clearly-labelled "
+                    "outcome paths in the Scenario Analysis section: an "
+                    "optimistic case and a pessimistic case, each with "
+                    "supporting figures."
+                )
+
+    if economic_models:
+        labels = ", ".join(
+            _MODEL_LABELS.get(m, m.upper()) for m in economic_models
+        )
+        # Bias methodology-sections heavier, but also let other sections
+        # cite the models when relevant.
+        is_methodology = any(k in title_lower for k in (
+            "methodology", "method", "approach", "model",
+            "situation assessment", "core findings",
+        ))
+        if is_methodology:
+            out.append(
+                f"[Methodology configuration] Cite and briefly explain how "
+                f"the following economic methodologies inform the analysis: "
+                f"{labels}. Reference them by name and explain in 1 sentence "
+                f"each which aspect of the findings they underpin."
+            )
+        else:
+            out.append(
+                f"[Methodology context] The underlying analysis applies: "
+                f"{labels}. When a quantitative claim is made, you may "
+                f"attribute it to one of these methodologies (e.g. "
+                f"'per the Input-Output estimate'). Do not over-cite."
+            )
+
+    return "\n\n".join(out)
+
+
 def _strict_language_directive() -> str:
     """Return a strong "use this language only" instruction for report
     generation. Stronger than utils.locale.get_language_instruction
@@ -1275,6 +1356,8 @@ class ReportAgent:
         zep_tools: Optional[ZepToolsService] = None,
         agent_count: Optional[int] = None,
         max_rounds: Optional[int] = None,
+        scenario_mode: str = "dual",
+        economic_models: Optional[List[str]] = None,
     ):
         """
         初始化Report Agent
@@ -1310,6 +1393,17 @@ class ReportAgent:
         # section so we skip the per-section "LLM picks the most relevant
         # 5 agents" step.
         self._cached_interview_indices: Optional[list] = None
+
+        # User-configured report presentation. scenario_mode drives the
+        # Scenario Analysis section's structure (1 / 2 / 3 paths); the
+        # economic_models list is name-dropped in the Methodology
+        # section so the report cites the methodologies the user asked
+        # for. Stored as instance fields so the section system-prompt
+        # builder can read them at generation time.
+        self.scenario_mode = (
+            scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
+        )
+        self.economic_models = list(economic_models or [])
 
         # Per-section + per-tool timing, captured in generate_section /
         # _execute_tool. Dumped to disk via _flush_timings() at end of
@@ -1844,6 +1938,20 @@ class ReportAgent:
             expected_charts_str=expected_charts_str,
             chart_placeholder_guidance=CHART_PLACEHOLDER_GUIDANCE,
         )
+
+        # Append user-config-driven hints to the system prompt:
+        # - scenario_mode shapes the Scenario Analysis section
+        # - economic_models are cited in the Methodology section
+        # We pass these as a small addendum so the existing template
+        # stays unchanged.
+        config_hints = _build_config_hints(
+            section_title=section.title,
+            scenario_mode=self.scenario_mode,
+            economic_models=self.economic_models,
+        )
+        if config_hints:
+            system_prompt = f"{system_prompt}\n\n{config_hints}"
+
         system_prompt = f"{system_prompt}\n\n{_strict_language_directive()}"
 
         # 构建用户prompt - 每个已完成章节各传入最大4000字

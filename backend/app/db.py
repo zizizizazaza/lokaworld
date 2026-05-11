@@ -72,6 +72,26 @@ def init_db() -> None:
     from . import models_db  # noqa: F401
 
     Base.metadata.create_all(bind=_engine)
+
+    # Lightweight forward migration for additive columns. SQLAlchemy's
+    # create_all only creates missing TABLES, not missing COLUMNS — so
+    # when we add a field to an existing model (here: Project.share_token,
+    # Project.notified_at), we need an explicit ALTER. Postgres's
+    # IF NOT EXISTS makes this idempotent without Alembic ceremony.
+    try:
+        with _engine.begin() as conn:
+            from sqlalchemy import text
+            conn.execute(text(
+                "ALTER TABLE projects ADD COLUMN IF NOT EXISTS "
+                "share_token VARCHAR(64) UNIQUE"
+            ))
+            conn.execute(text(
+                "ALTER TABLE projects ADD COLUMN IF NOT EXISTS "
+                "notified_at TIMESTAMP NULL"
+            ))
+    except Exception as e:
+        logger.warning(f"additive-column migration skipped: {e}")
+
     logger.info("DB tables ensured")
 
 

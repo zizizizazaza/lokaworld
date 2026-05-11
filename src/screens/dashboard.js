@@ -340,6 +340,43 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         font-size:11.5px; color:#fb7c4d; font-weight:600;
         margin-top:2px; display:flex; align-items:center; justify-content:flex-end;
       }
+      #screen-dashboard .plan-card__footer {
+        display:flex; align-items:center; justify-content:space-between;
+        gap:12px; margin-top:2px;
+      }
+      #screen-dashboard .plan-card__cancel-btn {
+        display:inline-flex; align-items:center; gap:7px;
+        padding:7px 14px;
+        font-family:'Inter Tight', system-ui, sans-serif;
+        font-size:11.5px; font-weight:600;
+        letter-spacing:0.02em;
+        color:#dc2626;
+        background:rgba(220,38,38,0.08);
+        border:1px solid rgba(220,38,38,0.35);
+        border-radius:999px;
+        cursor:pointer;
+        box-shadow: 0 1px 2px rgba(220,38,38,0.10);
+        transition: color 0.15s ease, border-color 0.15s ease,
+                    background-color 0.15s ease,
+                    box-shadow 0.15s ease, transform 0.12s ease;
+      }
+      #screen-dashboard .plan-card__cancel-btn:hover:not(:disabled) {
+        color:#ffffff;
+        background:#dc2626;
+        border-color:#dc2626;
+        box-shadow: 0 4px 12px rgba(220,38,38,0.32);
+        transform:translateY(-1px);
+      }
+      #screen-dashboard .plan-card__cancel-btn:active:not(:disabled) {
+        transform:translateY(0);
+        box-shadow: 0 2px 6px rgba(220,38,38,0.24);
+      }
+      #screen-dashboard .plan-card__cancel-btn:disabled {
+        opacity:0.55; cursor:progress;
+      }
+      #screen-dashboard .plan-card__cancel-btn svg {
+        flex-shrink:0; stroke-width:2.4;
+      }
 
       #screen-dashboard .dash-btn-primary:hover {
         transform: translateY(-1px);
@@ -494,6 +531,21 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
   function _renderActiveCard(p, staggerIdx) {
     const enter = (typeof staggerIdx === 'number')
       ? ` data-enter style="--i:${staggerIdx};"` : '';
+    // Cancel button lives inside the card. stopPropagation in its
+    // click handler keeps the card's "View progress" navigation from
+    // also firing when the user explicitly aims for Cancel.
+    const cancelBtn = p.run_id ? `
+      <button type="button" class="plan-card__cancel-btn"
+              data-run-id="${_esc(p.run_id)}"
+              data-project-title="${_esc(p.title || p.scenario || 'this run')}"
+              title="Cancel this run">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        </svg>
+        <span>Cancel</span>
+      </button>` : '';
     return `
       <div class="plan-card plan-card--active" data-project-id="${_esc(p.id)}"${enter}>
         <div class="plan-card__meta">
@@ -509,7 +561,10 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
                data-run-id="${_esc(p.run_id || '')}"
                style="width:5%;"></div>
         </div>
-        <div class="plan-card__action">View progress →</div>
+        <div class="plan-card__footer">
+          ${cancelBtn}
+          <div class="plan-card__action">View progress →</div>
+        </div>
       </div>
     `;
   }
@@ -795,7 +850,65 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       activeList.querySelectorAll('.plan-card').forEach(card => {
         card.addEventListener('click', () => {
           const pid = card.dataset.projectId;
+          // Active cards are running runs — reattach via the live-poll
+          // path instead of trying to load them as finished projects
+          // (which 404s and dumps the user into the "No simulation
+          // running" empty-state). The progress-fill child carries
+          // run_id from the dashboard payload.
+          const fill = card.querySelector('.plan-card__progress-fill');
+          const runId = fill && fill.dataset.runId;
+          if (runId) {
+            window.dispatchEvent(new CustomEvent('loka:reattach-run', {
+              detail: { runId, projectId: pid },
+            }));
+            return;
+          }
+          // No run_id on the card (unusual — older DB rows from before
+          // we stored run_id). Fall back to the original load path.
           if (onOpenSimulation) onOpenSimulation(pid);
+        });
+      });
+      // Per-card Cancel — same backend call as the in-Simulation button,
+      // wrapped in the shared confirm modal so users get one consistent
+      // destructive-action UX. stopPropagation so the card's click
+      // (navigate-to-sim) doesn't also fire.
+      activeList.querySelectorAll('.plan-card__cancel-btn').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const runId = btn.dataset.runId;
+          const projectTitle = btn.dataset.projectTitle || 'this run';
+          if (!runId || btn.disabled) return;
+          const [{ showConfirmModal }, { cancelWorkflowRun }] = await Promise.all([
+            import('../components/confirm_modal.js'),
+            import('../lib/workflow_client.js'),
+          ]);
+          const confirmed = await showConfirmModal({
+            title: 'Cancel this simulation?',
+            body:
+              `"${projectTitle}" will stop at its next checkpoint — ` +
+              'typically within a minute, since an in-flight LLM call has ' +
+              'to finish first. The partial run will be marked as ' +
+              'cancelled in your Workbench.',
+            confirmText: 'Cancel run',
+            cancelText: 'Keep running',
+            tone: 'danger',
+            footnote: 'Run ID: ' + runId,
+          });
+          if (!confirmed) return;
+          btn.disabled = true;
+          const labelEl = btn.querySelector('span');
+          if (labelEl) labelEl.textContent = 'Cancelling…';
+          try {
+            await cancelWorkflowRun(runId);
+            // Refresh the dashboard so the cancelled card moves out of
+            // "In progress" into the failed/cancelled bucket. The
+            // backend flag flips status to 'cancelled' within seconds.
+            setTimeout(() => refresh(), 1200);
+          } catch (err) {
+            btn.disabled = false;
+            if (labelEl) labelEl.textContent = 'Cancel failed';
+            console.warn('cancel from dashboard failed:', err);
+          }
         });
       });
       completedList.querySelectorAll('.plan-card').forEach(card => {

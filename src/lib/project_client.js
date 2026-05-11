@@ -117,7 +117,17 @@ export async function pollPipeline(runId, onUpdate, { intervalMs = 2000, signal 
  * @returns {Promise<object>}
  */
 export async function fetchProjectData(projectId) {
-  const res = await authFetch(`/api/project/${projectId}/data`);
+  // Share-mode readers don't have a Privy session — they prove access
+  // via `?share=<token>`. We import lazily to avoid a load-time cycle
+  // between api.js and share_mode.js.
+  const { withShareToken, isShareMode } = await import('./share_mode.js');
+  const url = withShareToken(`/api/project/${projectId}/data`);
+  // In share mode we use plain fetch so authFetch doesn't trigger a
+  // refresh attempt (there's no session to refresh). The backend
+  // resolves the share token from the query string.
+  const res = isShareMode()
+    ? await fetch(url, { headers: { 'Accept-Language': 'en' } })
+    : await authFetch(url);
   if (!res.ok) throw new Error(`fetchProjectData ${res.status}`);
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'fetchProjectData failed');

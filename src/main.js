@@ -8,7 +8,7 @@ import { createAgents } from './screens/agents.js';
 import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
-import { isLoggedIn, isLoginConfigured } from './lib/auth.js';
+import { isLoggedIn, isLoginConfigured, syncEmailToBackend } from './lib/auth.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -167,6 +167,13 @@ function _refreshNavUser() {
   }
 }
 _refreshNavUser();
+// Backfill the email on the backend for users who logged in before
+// the sync endpoint existed. Idempotent — running every boot just
+// overwrites the same column with the same value. No-op when logged
+// out or when localStorage has no email.
+if (isLoggedIn()) {
+  syncEmailToBackend();
+}
 window.addEventListener('loka:auth-changed', _refreshNavUser);
 
 _navUserBtn.addEventListener('click', (e) => {
@@ -364,6 +371,8 @@ function init() {
         maxRounds: params && params.maxRounds,
         timeHorizon: params && params.timeHorizon,
         confidenceLevel: params && params.confidenceLevel,
+        scenarioMode: params && params.scenarioMode,
+        economicModels: params && params.economicModels,
       });
     });
 
@@ -436,13 +445,15 @@ function init() {
   // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login, 6 dashboard
   screens.push(landing, input, plan, agents, report, login, dashboard);
 
-  setTimeout(() => {
-    const restartBtn = report.querySelector('#btn-restart');
-    if (restartBtn) restartBtn.addEventListener('click', () => {
-      screens.forEach(s => s._animated = false);
-      goToScreen(0);
-    });
-  }, 100);
+  // Listen for a "new analysis" event from the report screen's inline
+  // restart button. We reset _animated on every screen so the next
+  // visit replays the full hero / planning animations from scratch,
+  // then route to the Scenario page (not landing — the old behavior
+  // went to landing but that's a splash, not a workflow entry).
+  window.addEventListener('loka:new-analysis', () => {
+    screens.forEach(s => { s._animated = false; });
+    goToScreen(1);
+  });
 
   // Real-mode input screen dispatches this event after the pipeline
   // completes. Hydrate every data-driven screen and jump to agents so
@@ -485,6 +496,14 @@ function init() {
     goToScreen(0);
   });
 
+  // Report-screen empty state "Go to Workbench" button. Routes the user
+  // back to the dashboard so they pick a real project to view. Updates
+  // URL hash so a refresh lands them on dashboard too.
+  window.addEventListener('loka:goto-dashboard', () => {
+    try { history.pushState({ screen: 6 }, '', '#dashboard'); } catch {}
+    goToScreen(6, { skipHistory: true });
+  });
+
   // Auth state changes: login / logout / token-expired.
   window.addEventListener('loka:auth-changed', (e) => {
     const detail = (e && e.detail) || {};
@@ -503,122 +522,202 @@ function init() {
   // suffix `?project=xxx` is preserved through subsequent goToScreen
   // calls (see _hashForIndex) so a refresh on Simulation/Report keeps
   // loading the same project bundle.
+  // Share-link boot — `?share=<token>` on the URL means a read-only
+  // visitor with no Privy session. Bypass login + dashboard entirely
+  // and route straight to Report once we have the project id from
+  // the hash. Done synchronously so we never flash the landing splash
+  // before the report loads.
+  const shareActive = (window.location.search || '').includes('share=');
+  if (shareActive) {
+    document.body.classList.add('loka-share-mode');
+    // Inject the share banner — replaces the previous CSS ::before
+    // pseudo-element so we can host an actual clickable logo. Clicking
+    // the logo strips ?share=… and reloads to the marketing home page,
+    // turning every shared report into a discovery surface for visitors.
+    if (!document.querySelector('.loka-share-banner')) {
+      const banner = document.createElement('div');
+      banner.className = 'loka-share-banner';
+      banner.innerHTML = `
+        <a class="loka-share-banner__home" href="/" title="Visit LokaWorld">
+          <span class="loka-share-banner__logo" aria-hidden="true">L</span>
+          <span class="loka-share-banner__brand">Loka<em>World</em></span>
+        </a>
+        <span class="loka-share-banner__tag">Shared read-only report</span>
+      `;
+      // Use a hard nav rather than client-side routing so the share
+      // token + share-mode body class are flushed completely — visitor
+      // gets the full marketing experience, not a stripped-chrome shell.
+      banner.querySelector('.loka-share-banner__home')
+        .addEventListener('click', (e) => {
+          e.preventDefault();
+          window.location.assign(window.location.pathname);
+        });
+      document.body.appendChild(banner);
+    }
+    const hash = window.location.hash || '';
+    const m = hash.match(/project=([^&]+)/);
+    const pid = m && m[1] ? decodeURIComponent(m[1]) : null;
+    if (pid) {
+      // Run on the next tick so the screens are wired up first
+      // (createReport sets el._loadProject in its constructor body
+      // before init() returns). Without this delay the loadProject
+      // call lands on undefined.
+      setTimeout(() => {
+        loadProjectIntoAllScreens(pid);
+        goToScreen(4, { replaceHistory: true });
+      }, 0);
+    } else {
+      console.warn('share mode: missing project_id in hash');
+    }
+  }
+
   if (window.location.hash) {
     const hash = window.location.hash;
     const targetScreen = _indexForHash(hash);
     const m = hash.match(/project=([^&]+)/);
     const pid = m && m[1] ? decodeURIComponent(m[1]) : null;
 
-    if (pid) {
+    if (pid && !shareActive) {
       setTimeout(() => {
         loadProjectIntoAllScreens(pid);
         // Replace history (don't push) so back-button doesn't return to
         // the empty initial state — user expects "back" to leave the app.
         goToScreen(targetScreen ?? 4, { replaceHistory: true });
       }, 150);
-    } else if (targetScreen != null && targetScreen > 0) {
+    } else if (targetScreen != null && targetScreen > 0 && !shareActive) {
       // Hash but no project — just route to the named screen.
       setTimeout(() => goToScreen(targetScreen, { replaceHistory: true }), 100);
     }
   }
 
-  // Refresh-during-run recovery: if localStorage has a still-alive runId,
-  // reattach to it instead of letting the user fall into the mock canvas.
-  // We do this AFTER URL-hash routing so a project_id in the URL takes
-  // precedence (the run already finished). Async so we don't block init.
+  // Per-runId guard so reattachToRun() called twice for the same id
+  // (e.g. init probe + dashboard click) doesn't spawn duplicate polls.
+  const _attached = new Set();
+
+  async function reattachToRun(runId, { navigateToSim = false } = {}) {
+    if (!runId) return;
+    if (_attached.has(runId)) {
+      // Already polling this run — just bring the user to the live view.
+      if (navigateToSim) goToScreen(3, { replaceHistory: true });
+      window.dispatchEvent(new CustomEvent('loka:run-started', {
+        detail: { runId, dag: null, resuming: true },
+      }));
+      return;
+    }
+    const { setActiveRun, clearActiveRun } =
+      await import('./lib/participation_state.js');
+    const { authFetch } = await import('./lib/api.js');
+    const r = await authFetch(`/api/workflow/run/${runId}/status`);
+    if (!r.ok) { clearActiveRun(); return; }
+    const body = await r.json();
+    const status = body && body.data;
+    if (!status) return;
+    if (status.status === 'completed' && status.project_id) {
+      clearActiveRun();
+      loadProjectIntoAllScreens(status.project_id);
+      goToScreen(4, { replaceHistory: true });
+      return;
+    }
+    if (status.status === 'failed' || status.status === 'error') {
+      clearActiveRun();
+      return;
+    }
+    if (status.status === 'cancelled') {
+      clearActiveRun();
+      return;
+    }
+
+    _attached.add(runId);
+    setActiveRun(runId, null);
+    if (navigateToSim) goToScreen(3, { replaceHistory: true });
+    console.log('[main] reattaching to live run', runId);
+    window.dispatchEvent(new CustomEvent('loka:run-started', {
+      detail: { runId, dag: null, resuming: true },
+    }));
+
+    const { pollRun, fetchRunTimeline } =
+      await import('./lib/workflow_client.js');
+    const { paceEvent, flushEvents } =
+      await import('./lib/event_pacer.js');
+
+    (async () => {
+      let cursor = 0;
+      let done = false;
+      const stopOn = () => { done = true; };
+      window.addEventListener('loka:run-completed', stopOn, { once: true });
+      window.addEventListener('loka:run-failed', stopOn, { once: true });
+      window.addEventListener('loka:run-cancelled', stopOn, { once: true });
+      while (!done) {
+        const batch = await fetchRunTimeline(runId, cursor).catch(() => null);
+        if (!batch) { await new Promise(r => setTimeout(r, 1500)); continue; }
+        for (const ev of batch.events || []) paceEvent(ev);
+        flushEvents();
+        if (batch.cursor != null) cursor = batch.cursor;
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    })();
+
+    pollRun(runId, (s) => {
+      window.dispatchEvent(new CustomEvent('loka:run-status', {
+        detail: { runId, status: s },
+      }));
+    }, { intervalMs: 2500 })
+      .then(final => {
+        _attached.delete(runId);
+        clearActiveRun();
+        window.dispatchEvent(new CustomEvent('loka:run-completed', {
+          detail: { runId, status: final },
+        }));
+        if (final && final.project_id) {
+          window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
+            detail: { projectId: final.project_id },
+          }));
+        }
+      })
+      .catch(err => {
+        _attached.delete(runId);
+        clearActiveRun();
+        console.warn('[main] reattached pollRun failed:', err);
+        if (err.cancelled) {
+          window.dispatchEvent(new CustomEvent('loka:run-cancelled', {
+            detail: { runId },
+          }));
+          return;
+        }
+        window.dispatchEvent(new CustomEvent('loka:run-failed', {
+          detail: { runId, error: err.message },
+        }));
+      });
+  }
+
+  // Refresh-during-run recovery: localStorage has a still-alive runId.
   (async () => {
     try {
-      const { getActiveRun, clearActiveRun } = await import('./lib/participation_state.js');
+      const { getActiveRun } = await import('./lib/participation_state.js');
       const active = getActiveRun();
-      if (!active || !active.runId) return;
-      // Probe the backend — if the run finished while the page was gone,
-      // navigate to its report; if it died, just clear the cache.
-      const { authFetch } = await import('./lib/api.js');
-      const r = await authFetch(`/api/workflow/run/${active.runId}/status`);
-      if (!r.ok) {
-        clearActiveRun();
-        return;
-      }
-      const body = await r.json();
-      const status = body && body.data;
-      if (!status) return;
-
-      if (status.status === 'completed' && status.project_id) {
-        clearActiveRun();
-        loadProjectIntoAllScreens(status.project_id);
-        goToScreen(4, { replaceHistory: true });
-        return;
-      }
-      if (status.status === 'failed' || status.status === 'error') {
-        clearActiveRun();
-        return;  // user can re-run from Scenario screen
-      }
-
-      // Still running. Re-emit loka:run-started so Simulation screen
-      // sets progressiveRunActive and skips the mock animation. Then
-      // restart timeline poll. The DAG isn't strictly required here
-      // (frontend just renders incoming events), so we pass null.
-      console.log('[main] reattaching to live run', active.runId);
-      window.dispatchEvent(new CustomEvent('loka:run-started', {
-        detail: { runId: active.runId, dag: null },
-      }));
-      // Also restart the same pollRun + timeline loop that plan.js uses.
-      const { pollRun, fetchRunTimeline } = await import('./lib/workflow_client.js');
-      const { paceEvent, flushEvents } = await import('./lib/event_pacer.js');
-      // Replay the timeline from cursor 0 so the canvas + log catch up
-      // on everything that happened while the page was gone.
-      (async () => {
-        let cursor = 0;
-        let done = false;
-        const stopOn = () => { done = true; };
-        window.addEventListener('loka:run-completed', stopOn, { once: true });
-        window.addEventListener('loka:run-failed', stopOn, { once: true });
-        while (!done) {
-          const batch = await fetchRunTimeline(active.runId, cursor).catch(() => null);
-          if (!batch) { await new Promise(r => setTimeout(r, 1500)); continue; }
-          for (const ev of batch.events || []) {
-            paceEvent(ev);
-          }
-          flushEvents();
-          if (batch.cursor != null) cursor = batch.cursor;
-          await new Promise(r => setTimeout(r, 1500));
+      if (active && active.runId) {
+        await reattachToRun(active.runId);
+        // If user landed on a non-Simulation screen, jump them to it so
+        // they see the live progress.
+        if (currentScreen !== 3 && currentScreen !== 4) {
+          goToScreen(3, { replaceHistory: true });
         }
-      })();
-      pollRun(active.runId, (status) => {
-        // Same status broadcast as plan.js — keeps the Simulation
-        // screen's progress bar updating after a refresh-recovery.
-        window.dispatchEvent(new CustomEvent('loka:run-status', {
-          detail: { runId: active.runId, status },
-        }));
-      }, { intervalMs: 2500 })
-        .then(final => {
-          clearActiveRun();
-          window.dispatchEvent(new CustomEvent('loka:run-completed', {
-            detail: { runId: active.runId, status: final },
-          }));
-          if (final && final.project_id) {
-            window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
-              detail: { projectId: final.project_id },
-            }));
-          }
-        })
-        .catch(err => {
-          clearActiveRun();
-          console.warn('[main] reattached pollRun failed:', err);
-          window.dispatchEvent(new CustomEvent('loka:run-failed', {
-            detail: { runId: active.runId, error: err.message },
-          }));
-        });
-
-      // If user landed on a non-Simulation screen, jump them to it so
-      // they see the live progress.
-      if (currentScreen !== 3 && currentScreen !== 4) {
-        goToScreen(3, { replaceHistory: true });
       }
     } catch (e) {
       console.warn('[main] reattach probe failed:', e);
     }
   })();
+
+  // Dashboard "View progress" click on a running card fires this so we
+  // re-enter the live polling path instead of trying to load the project
+  // as a finished one (which 404s and falls through to "No simulation
+  // running" empty-state).
+  window.addEventListener('loka:reattach-run', (e) => {
+    const runId = e && e.detail && e.detail.runId;
+    if (!runId) return;
+    reattachToRun(runId, { navigateToSim: true })
+      .catch(err => console.warn('[main] manual reattach failed:', err));
+  });
 
   navbar.style.transform = 'translateY(-100%)';
   navbar.style.transition = 'transform 0.3s ease';
@@ -633,8 +732,12 @@ function init() {
   // The hash-routing block above (if window.location.hash) will
   // override this for deep links like #dashboard / #report?project=...
   // — we just park on landing as the default.
-  landing.classList.add('active');
-  currentScreen = 0;
+  // Share-link viewers land directly on Report — don't briefly flash
+  // the landing splash on top of that route.
+  if (!shareActive) {
+    landing.classList.add('active');
+    currentScreen = 0;
+  }
 }
 
 init();

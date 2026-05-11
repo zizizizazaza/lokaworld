@@ -69,6 +69,15 @@ class Project(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     meta: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # Read-only public share token. Null = not shared. Owner mints via
+    # POST /api/project/<id>/share, can revoke (set null) any time.
+    # GET /api/share/<token> resolves back to the project's bundle.
+    share_token: Mapped[Optional[str]] = mapped_column(
+        String(64), unique=True, nullable=True, index=True,
+    )
+    # When we sent the completion email (UTC). Null = never sent. Guards
+    # against duplicate sends if the worker retries the post-run hook.
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     owner = relationship("User", back_populates="projects")
 

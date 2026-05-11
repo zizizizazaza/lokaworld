@@ -22,6 +22,8 @@ import {
 import { createAgentModal } from '../components/agent-modal.js';
 import { delay } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
+import { cancelWorkflowRun } from '../lib/workflow_client.js';
+import { showConfirmModal } from '../components/confirm_modal.js';
 import { mountLiveTimeline } from '../components/live_timeline.js';
 import { runKimiTimelineDemo } from '../lib/kimi_timeline_demo.js';
 import { getConfig, getCurrentPlan } from '../lib/participation_state.js';
@@ -755,6 +757,64 @@ export function createAgents(onComplete) {
       <div class="sandbox-kg-wrap" id="kg-wrap">
         <canvas id="kg-canvas"></canvas>
 
+        <!-- Empty state: shown when no run is active, no project is
+             loaded, and no demo flag is set. Hidden by default; the
+             entry-point logic (in _runAnimation) flips its visibility
+             based on the same priority chain produceData() uses. -->
+        <div id="sim-empty" style="display:none; position:absolute;
+             inset:0; background:rgba(10,10,12,0.92);
+             z-index:30;
+             padding:64px 48px;
+             flex-direction:column; align-items:center; justify-content:center;
+             text-align:center;
+             font-family:'Inter Tight',system-ui,sans-serif;">
+          <div aria-hidden="true" style="
+               width:72px; height:72px; border-radius:50%;
+               background:rgba(251,124,77,0.10);
+               display:grid; place-items:center;
+               margin-bottom:24px;">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none"
+                 stroke="#fb7c4d" stroke-width="1.5"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <polyline points="12 6 12 12 16 14"/>
+            </svg>
+          </div>
+          <h2 style="font-family:'Source Serif 4',Georgia,serif;
+                     font-weight:400; font-size:28px; line-height:1.2;
+                     letter-spacing:-0.02em; color:#e8e9ec;
+                     margin:0 0 12px;">
+            No simulation running.
+          </h2>
+          <p style="margin:0 0 28px; color:rgba(232,233,236,0.55);
+                    font-size:15px; line-height:1.55; max-width:440px;">
+            Start a new analysis from your
+            <strong style="color:#e8e9ec; font-weight:500;">Scenario</strong>
+            page, or jump back to your
+            <strong style="color:#e8e9ec; font-weight:500;">Workbench</strong>
+            to re-attach to a run that's already in progress.
+          </p>
+          <div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center;">
+            <button type="button" id="btn-sim-empty-new"
+                    style="display:inline-flex; align-items:center; gap:8px;
+                           padding:10px 18px; border-radius:999px;
+                           background:#fb7c4d; color:#fff; border:none;
+                           font-family:inherit; font-size:14px;
+                           font-weight:500; cursor:pointer;">
+              + Start a new analysis
+            </button>
+            <button type="button" id="btn-sim-empty-wb"
+                    style="display:inline-flex; align-items:center; gap:8px;
+                           padding:10px 18px; border-radius:999px;
+                           background:transparent; color:#e8e9ec;
+                           border:1px solid rgba(232,233,236,0.22);
+                           font-family:inherit; font-size:14px;
+                           font-weight:500; cursor:pointer;">
+              Go to Workbench →
+            </button>
+          </div>
+        </div>
+
         <!-- Header (top-left) -->
         <div class="sandbox-kg-header">
           <div class="sandbox-kg-title">
@@ -819,6 +879,18 @@ export function createAgents(onComplete) {
           <span id="sim-progress-label">Build progress</span>
           <span id="sim-progress-pct">0%</span>
         </div>
+        <!-- Cancel button: hidden by default, shown while a live run is
+             active (loka:run-started flips it on, completed/failed/cancelled
+             flip it off). Cooperative cancel — backend stops within ~60s. -->
+        <button type="button" id="sim-cancel-btn" class="sim-cancel-btn"
+                style="display:none;" title="Stop this simulation">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+          </svg>
+          <span id="sim-cancel-label">Cancel run</span>
+        </button>
       </header>
 
       <div class="sim-panel__body" id="sim-panel-body">
@@ -1537,24 +1609,77 @@ export function createAgents(onComplete) {
   };
 
   let _lastStatusMsg = '';
+  // The active run_id is captured from loka:run-started so the Cancel
+  // button knows which run to target. Cleared in completed/failed/cancelled.
+  let _activeRunId = null;
+
+  function _setCancelBtnVisible(visible, { label, busy } = {}) {
+    const btn = el.querySelector('#sim-cancel-btn');
+    if (!btn) return;
+    btn.style.display = visible ? 'inline-flex' : 'none';
+    btn.disabled = !!busy;
+    const lbl = el.querySelector('#sim-cancel-label');
+    if (lbl && label) lbl.textContent = label;
+  }
+
+  // Wire the click handler exactly once. Idempotent — agents.js render
+  // can run more than once if the screen remounts.
+  const _cancelBtn = el.querySelector('#sim-cancel-btn');
+  if (_cancelBtn && !_cancelBtn._wired) {
+    _cancelBtn._wired = true;
+    _cancelBtn.addEventListener('click', async () => {
+      if (!_activeRunId) return;
+      const confirmed = await showConfirmModal({
+        title: 'Cancel this simulation?',
+        body:
+          'The backend will stop at its next checkpoint — typically ' +
+          'within a minute, since an in-flight LLM call has to finish ' +
+          'first.\n\nThe partial run will be marked as cancelled in ' +
+          'your Workbench.',
+        confirmText: 'Cancel run',
+        cancelText: 'Keep running',
+        tone: 'danger',
+        footnote: 'Run ID: ' + _activeRunId,
+      });
+      if (!confirmed) return;
+      _setCancelBtnVisible(true, { label: 'Cancelling…', busy: true });
+      try {
+        await cancelWorkflowRun(_activeRunId);
+        // Status poll will pick up status=cancelled and fire
+        // loka:run-cancelled, which flips the button off.
+      } catch (err) {
+        console.warn('cancel failed:', err);
+        _setCancelBtnVisible(true, { label: 'Cancel failed — retry', busy: false });
+      }
+    });
+  }
+
   // External listener: when a real run starts, flag progressiveRunActive
   // so the next _runAnimation call skips the mock and shows live state.
-  window.addEventListener('loka:run-started', () => {
+  window.addEventListener('loka:run-started', (e) => {
     progressiveRunActive = true;
     _lastStatusMsg = '';
+    _activeRunId = (e && e.detail && e.detail.runId) || null;
     resetLiveAcc();
     _resetRightPanelToLive(el);
     liveTimeline.reset();
     liveTimeline.show();
+    // A real run just started — dismiss any "No simulation running"
+    // empty-state overlay so the live KG + timeline are visible.
+    const _emptyA = el.querySelector('#sim-empty');
+    if (_emptyA) _emptyA.style.display = 'none';
     const tag = el.querySelector('#sim-phase-tag');
     const title = el.querySelector('#sim-panel-title');
     const sub = el.querySelector('#sim-panel-sub');
     if (tag) tag.textContent = 'Live run';
     if (title) title.innerHTML = 'Workflow <em>in progress</em>';
     if (sub) sub.textContent = 'Streaming backend activity — grouped by workflow step.';
+    _setCancelBtnVisible(true, { label: 'Cancel run', busy: false });
   });
   window.addEventListener('loka:run-completed', () => {
     progressiveRunActive = false;
+    _activeRunId = null;
+    _setCancelBtnVisible(false);
     if (liveAcc) {
       const acc = el.querySelector('#stat-accuracy');
       if (acc) {
@@ -1573,6 +1698,8 @@ export function createAgents(onComplete) {
   });
   window.addEventListener('loka:run-failed', (e) => {
     progressiveRunActive = false;
+    _activeRunId = null;
+    _setCancelBtnVisible(false);
     liveTimeline.complete(false, (e.detail || {}).error || 'unknown');
     const tagF = el.querySelector('#sim-phase-tag');
     const titleF = el.querySelector('#sim-panel-title');
@@ -1580,6 +1707,21 @@ export function createAgents(onComplete) {
     if (tagF) tagF.textContent = 'Failed';
     if (titleF) titleF.innerHTML = 'Workflow <em>stopped</em>';
     if (subF) subF.textContent = 'Fix the issue and start a new run from Plan when ready.';
+  });
+  // User-initiated cancel terminal event — fired by plan.js when the
+  // status poll observes status=cancelled. Distinct copy from "failed"
+  // so the user sees their intent reflected.
+  window.addEventListener('loka:run-cancelled', () => {
+    progressiveRunActive = false;
+    _activeRunId = null;
+    _setCancelBtnVisible(false);
+    liveTimeline.complete(false, 'Cancelled by you');
+    const tagC = el.querySelector('#sim-phase-tag');
+    const titleC = el.querySelector('#sim-panel-title');
+    const subC = el.querySelector('#sim-panel-sub');
+    if (tagC) tagC.textContent = 'Cancelled';
+    if (titleC) titleC.innerHTML = 'Workflow <em>cancelled</em>';
+    if (subC) subC.textContent = 'You stopped this run. Start a new one from Scenario whenever you\'re ready.';
   });
 
   // Status poll firehose — fired every 2.5s by plan.js / main.js's
@@ -1842,6 +1984,54 @@ export function createAgents(onComplete) {
       return;
     }
 
+    // No active run, no loaded project, no demo flag → render empty state.
+    // The Taylor-Swift Singapore mock that used to play here (300+ nodes,
+    // simulated build animation, fake stats) misled the user into thinking
+    // the page had real content. Show a clear "No simulation running"
+    // overlay with CTAs back to Scenario / Workbench instead.
+    const emptyEl = el.querySelector('#sim-empty');
+    if (emptyEl) {
+      emptyEl.style.display = 'flex';
+      const goNew = emptyEl.querySelector('#btn-sim-empty-new');
+      const goWb = emptyEl.querySelector('#btn-sim-empty-wb');
+      if (goNew && !goNew._wired) {
+        goNew._wired = true;
+        goNew.addEventListener('click', () => {
+          window.dispatchEvent(new CustomEvent('loka:goto-scenario'));
+        });
+      }
+      if (goWb && !goWb._wired) {
+        goWb._wired = true;
+        goWb.addEventListener('click', () => {
+          window.dispatchEvent(new CustomEvent('loka:goto-dashboard'));
+        });
+      }
+    }
+    // Hide the right-panel timeline + clear the canvas-area counters
+    // so the empty state isn't surrounded by stale "Build complete 100%"
+    // labels from the mock template.
+    liveTimeline.hide();
+    ['#kg-node-count', '#kg-edge-count', '#kg-agent-count'].forEach(s => {
+      const e = el.querySelector(s);
+      if (e) e.textContent = '0';
+    });
+    const phaseEmpty = el.querySelector('#sim-kg-phase');
+    if (phaseEmpty) phaseEmpty.textContent = 'No active run';
+    const btnEmpty = el.querySelector('#btn-start-sim');
+    if (btnEmpty) {
+      btnEmpty.disabled = true;
+      btnEmpty.style.opacity = '0.5';
+      btnEmpty.style.pointerEvents = 'none';
+    }
+    return;
+  };
+
+  // Marker: the original mock-build animation that used to play here is
+  // dead code now (gated above to never run without a real run). Keep
+  // it commented-out below for reference; safe to delete in a cleanup
+  // pass once we've shipped a couple of times without anyone missing it.
+  el._runMockBuildAnimation_disabled = async () => {
+
     liveTimeline.show();
     liveTimeline.reset();
 
@@ -1956,6 +2146,10 @@ export function createAgents(onComplete) {
    */
   el._loadProject = async (projectId) => {
     if (!projectId) return;
+    // Hide the "No simulation running" empty-state overlay — we're
+    // about to load a real project's data over it.
+    const _emptyL = el.querySelector('#sim-empty');
+    if (_emptyL) _emptyL.style.display = 'none';
     try {
       const data = await fetchProjectData(projectId);
       const a = data.agents || {};
@@ -2096,7 +2290,12 @@ async function setupKG(el, modal) {
   //      stakeholders / types / agents from timeline events). Empty
   //      stub at start; grows as events flow in. NEVER mock.
   //   2. customGraphData (real Zep payload from a loaded project)
-  //   3. procedural mock (only when no run + no project loaded)
+  //   3. demo=kimi URL flag: explicit demo / preview mode
+  //   4. otherwise: empty (an empty-state overlay sits on top — see
+  //      _ensureSimulationEmptyState elsewhere in this module). The
+  //      Taylor Swift `generateDenseKG()` mock is now gated behind the
+  //      demo flag only; navigating to /#agents without a run no longer
+  //      shows fake 300-node Singapore data.
   function produceData() {
     const W = wrapper.clientWidth || 800;
     const H = wrapper.clientHeight || 600;
@@ -2108,8 +2307,17 @@ async function setupKG(el, modal) {
         : { nodes: [], edges: [] };
     }
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
-    const data = fromCustom && fromCustom.nodes.length ? fromCustom : generateDenseKG(W, H);
-    return { nodes: data.nodes, edges: data.edges };
+    if (fromCustom && fromCustom.nodes.length) {
+      return { nodes: fromCustom.nodes, edges: fromCustom.edges };
+    }
+    if (_agentsKimiDemoFromHash()) {
+      const data = generateDenseKG(W, H);
+      return { nodes: data.nodes, edges: data.edges };
+    }
+    // No run, no project, no demo flag — render empty graph. An overlay
+    // shown by _ensureSimulationEmptyState gives the user a clear "no
+    // run" message + CTAs back to Scenario or Workbench.
+    return { nodes: [], edges: [] };
   }
 
   const cosmos = mount3DGraph(host, modal, produceData);

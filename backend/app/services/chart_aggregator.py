@@ -190,7 +190,8 @@ def _ci_multiplier(confidence_level: int) -> float:
 
 def aggregate_gdp(actions: List[Dict],
                    time_horizon: str = "4w",
-                   confidence_level: int = 80) -> Dict:
+                   confidence_level: int = 80,
+                   scenario_mode: str = "dual") -> Dict:
     if not actions:
         return {"labels": [], "baseline": [], "withConcert": []}
 
@@ -250,26 +251,67 @@ def aggregate_gdp(actions: List[Dict],
         "12w": 15.0, "52w": 25.0,
     }.get(time_horizon, 8.0) * ci_mult
 
-    # Cumulative weighted contribution
+    # Cumulative weighted contribution → base path
     cum = 0.0
-    with_concert = []
+    base_path = []
     for s in share:
         cum += s * max_delta_pts
-        with_concert.append(round(100 + cum, 1))
+        base_path.append(round(100 + cum, 1))
 
-    # Baseline: gentle linear growth (no scenario), reaches ~max_delta/3 at end
+    # Baseline (no-scenario): gentle linear growth, reaches ~max_delta/3 at end
     baseline_end_delta = max_delta_pts / 3.0
     baseline = [
         round(100 + (i / max(1, n_buckets - 1)) * baseline_end_delta, 1)
         for i in range(n_buckets)
     ]
 
-    return {
+    # Generate optimistic / pessimistic variants by scaling the cumulative
+    # contribution above/below the base path. The spread between them
+    # reflects the user's confidence_level — higher confidence = wider
+    # band, mirroring the same scaling we already use for industry
+    # ranges. Single mode returns just the base path; dual returns
+    # optimistic + pessimistic (skips the base line for visual clarity);
+    # triple returns all three.
+    spread_pct = 0.22 * ci_mult  # ±22% at 80% CI, ±51% at 99% CI
+    optimistic = []
+    pessimistic = []
+    for i, v in enumerate(base_path):
+        delta_from_baseline = v - baseline[i]
+        optimistic.append(round(baseline[i] + delta_from_baseline * (1 + spread_pct), 1))
+        pessimistic.append(round(baseline[i] + delta_from_baseline * max(0, 1 - spread_pct), 1))
+
+    mode = scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
+
+    result = {
         "labels": labels,
         "baseline": baseline,
-        "withConcert": with_concert,
         "raw_counts_per_bucket": counts_per_bucket,
+        "scenario_mode": mode,
     }
+    if mode == "single":
+        # withConcert kept for backwards compatibility with the existing
+        # single-line chart renderer.
+        result["withConcert"] = base_path
+        result["series"] = [
+            {"name": "Base", "values": base_path, "color": "#2383E2"},
+        ]
+    elif mode == "triple":
+        result["withConcert"] = base_path
+        result["series"] = [
+            {"name": "Bull",  "values": optimistic, "color": "#16a34a"},
+            {"name": "Base",  "values": base_path,  "color": "#2383E2"},
+            {"name": "Bear",  "values": pessimistic, "color": "#dc2626"},
+        ]
+    else:  # dual
+        # No middle base line — clearer optimistic vs pessimistic
+        # comparison. Keep withConcert pointing at optimistic so old
+        # single-line renderers still draw a sensible value.
+        result["withConcert"] = optimistic
+        result["series"] = [
+            {"name": "Optimistic",  "values": optimistic,  "color": "#16a34a"},
+            {"name": "Pessimistic", "values": pessimistic, "color": "#dc2626"},
+        ]
+    return result
 
 
 def aggregate_industry(actions: List[Dict]) -> List[Dict]:
@@ -379,6 +421,7 @@ def aggregate_all(
     *,
     time_horizon: str = "4w",
     confidence_level: int = 80,
+    scenario_mode: str = "dual",
 ) -> Dict[str, Any]:
     """
     Run all 5 aggregations and return them keyed by chart name.
@@ -402,7 +445,8 @@ def aggregate_all(
         "heatmap": _aggregate_heatmap_with(actions, districts),
         "gdp": aggregate_gdp(actions,
                              time_horizon=time_horizon,
-                             confidence_level=confidence_level),
+                             confidence_level=confidence_level,
+                             scenario_mode=scenario_mode),
         "industry": _aggregate_industry_with(actions, industries),
         "flow": _aggregate_flow_with(actions, countries),
         "sentiment": aggregate_sentiment(actions),

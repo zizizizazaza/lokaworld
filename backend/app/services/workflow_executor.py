@@ -56,11 +56,18 @@ logger = get_logger("mirofish.workflow_executor")
 # --------------------------------------------------------------- Run registry
 
 
+class _RunCancelled(Exception):
+    """Internal sentinel raised by worker checkpoints when the user has
+    asked to cancel the run. Caught by the top-level worker handler,
+    which marks the run as cancelled and unwinds cleanly."""
+    pass
+
+
 @dataclass
 class _RunState:
     run_id: str
     workflow_id: str
-    # queued | running | awaiting_decision | awaiting_community | completed | failed
+    # queued | running | awaiting_decision | awaiting_community | completed | failed | cancelled
     status: str = "queued"
     current_node_id: Optional[str] = None
     current_node_pct: int = 0
@@ -72,6 +79,19 @@ class _RunState:
     started_at: float = 0.0
     finished_at: Optional[float] = None
     error: Optional[str] = None
+    # Cooperative cancel flag — request_cancel() flips this; the worker
+    # checks at safe points (between nodes + at NodeContext.is_cancelled
+    # call sites inside long-running handlers) and unwinds via
+    # _RunCancelled. Python daemon threads cannot be force-killed, so
+    # cancel is "stop within seconds-to-minutes", not instant.
+    cancel_requested: bool = False
+    # Audit: who asked for the cancel and when, so the dashboard /
+    # /run/status response can show a clear "Cancelled by you at <time>".
+    cancelled_by: Optional[str] = None
+    cancelled_at: Optional[float] = None
+    # Owner — duplicated from Project row so concurrency checks don't
+    # need a DB hit when verifying "is this run yours to cancel?".
+    owner_user_id: Optional[str] = None
     # Present only while status == "awaiting_decision". Holds the
     # DiscussionResult.to_dict() payload for the frontend to display.
     pending_decision: Optional[Dict[str, Any]] = None
@@ -257,6 +277,11 @@ def pause_for_decision(
 
     resolved = event.wait(timeout=timeout_sec)
 
+    # If the wake-up was caused by request_cancel (not a real resolution),
+    # raise so the worker's outer handler treats this as a clean cancel.
+    if state.cancel_requested:
+        raise _RunCancelled()
+
     with _RUNS_LOCK:
         choice = _RESOLUTIONS.get(run_id, {}).pop(discussion.node_id, None)
         source = "user"
@@ -283,6 +308,48 @@ def pause_for_decision(
     logger.info(f"run {run_id} resumed with choice={choice} source={source}")
 
     return choice
+
+
+def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
+    """Cooperative cancel: flip the run's cancel flag and unblock any
+    decision wait. Returns a dict describing the outcome:
+
+      {"ok": True}                — flag set, worker will stop at the
+                                    next checkpoint (typically <60s)
+      {"ok": False, "reason": ...} — already terminal, foreign owner,
+                                    or run not in registry
+
+    Why cooperative: Python threads can't be force-killed and in-flight
+    LLM HTTP requests have no abort path, so cancel reaches a safe
+    point between nodes / between section iterations rather than mid-
+    HTTP call. Worst-case latency is one long LLM call (~60s).
+    """
+    with _RUNS_LOCK:
+        state = _RUNS.get(run_id)
+        if state is None:
+            return {"ok": False, "reason": "run_not_found"}
+        if state.owner_user_id and state.owner_user_id != owner_user_id:
+            return {"ok": False, "reason": "forbidden"}
+        if state.status in ("completed", "failed", "cancelled"):
+            return {"ok": False, "reason": "already_" + state.status}
+        state.cancel_requested = True
+        state.cancelled_by = owner_user_id
+        state.cancelled_at = time.time()
+        # If the worker is currently blocking on a decision wait, kick
+        # the event so it wakes up and notices cancel_requested.
+        ev = _RESUME_EVENTS.get(run_id)
+    if ev is not None:
+        ev.set()
+    logger.info(f"run {run_id} cancel requested by {owner_user_id[:24]}…")
+    return {"ok": True}
+
+
+def _check_cancel(state: _RunState) -> None:
+    """Raise _RunCancelled if the user asked to stop this run. Called at
+    safe points in the worker loop (between nodes, before section
+    iterations) so the run unwinds cleanly without orphaning resources."""
+    if state.cancel_requested:
+        raise _RunCancelled()
 
 
 def resolve_decision(run_id: str, node_id: str, choice: str) -> bool:
@@ -659,7 +726,12 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         request_decision=request_decision,
         resolve_community=resolve_community,
         emit_event_cb=emit_event_cb,
+        is_cancelled=lambda: state.cancel_requested,
         locale=locale,  # forwarded as Accept-Language on every /api/* call
+        time_horizon=dag.time_horizon,
+        confidence_level=dag.confidence_level,
+        scenario_mode=getattr(dag, 'scenario_mode', 'dual'),
+        economic_models=list(getattr(dag, 'economic_models', []) or []),
     )
 
     # Apply per-node decision-owner overrides. We mutate the node specs
@@ -678,6 +750,34 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.status = "running"
     _write_status(state, total)
 
+    def _on_cancel_unwind(reason: str = "cancelled by user"):
+        """Shared finaliser for cancel paths — keeps DB row, status file
+        and timeline consistent so the frontend's status poll observes a
+        clean terminal state."""
+        state.status = "cancelled"
+        state.error = reason
+        state.finished_at = time.time()
+        state.current_node_pct = 0
+        state.current_message = reason
+        emit_run_event(run_id, "run_cancelled", {
+            "reason": reason,
+            "cancelled_at": state.cancelled_at,
+        }, node_id=state.current_node_id)
+        _write_status(state, total)
+        _promote_project_row(run_id, f"run_{run_id}", status="cancelled",
+                             error=reason,
+                             finished_at=state.finished_at)
+        with _RUNS_LOCK:
+            _RESUME_EVENTS.pop(run_id, None)
+            _RESOLUTIONS.pop(run_id, None)
+        logger.info(f"run {run_id} cancelled cleanly")
+
+    # Caller may cancel before the worker even gets here (very narrow
+    # race window). Honour it immediately rather than running a node.
+    if state.cancel_requested:
+        _on_cancel_unwind()
+        return
+
     # Run-level timing ledger so the post-run summary covers ALL nodes
     # (not just the report phase). Mirrors the per-section timing in
     # ReportAgent. Stored on state for /run/<id>/status to surface later.
@@ -685,6 +785,11 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     _run_t0 = time.time()
 
     for node in ordered:
+        # Between-node cancel checkpoint. Catching here keeps the loop's
+        # try/except boundary intact for normal node-failure handling.
+        if state.cancel_requested:
+            _on_cancel_unwind()
+            return
         _node_t0 = time.time()
         try:
             logger.info(f"run {run_id} -> node {node.id} ({node.name})")
@@ -711,6 +816,12 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
                 "name": node.name,
             }, node_id=node.id)
             _write_status(state, total)
+        except _RunCancelled:
+            # Handler observed the cancel flag and bailed via the
+            # NodeContext.is_cancelled callback. Treat as clean cancel
+            # rather than node failure.
+            _on_cancel_unwind()
+            return
         except Exception as e:
             state.status = "failed"
             state.nodes_failed.append(node.id)
@@ -785,6 +896,42 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     # placeholder.
     _promote_project_row(run_id, project_id, status="completed",
                          finished_at=state.finished_at)
+
+    # Out-of-band completion notification. Fire-and-forget — if email
+    # provider is misconfigured or transient-fails, the run is still
+    # successful and the user can find it in their dashboard. Pulls
+    # the user's email + (optional) existing share token from the DB.
+    try:
+        from datetime import datetime
+        from ..db import session_scope
+        from ..models_db import Project, User
+        from .email_notify import send_run_completed_email
+        with session_scope() as s:
+            proj = s.get(Project, project_id)
+            if proj is None or proj.notified_at is not None:
+                # No row, or we already notified — skip. notified_at acts
+                # as the de-dupe guard if the worker retries this block.
+                pass
+            else:
+                user = s.get(User, proj.owner_id) if proj.owner_id else None
+                ok = send_run_completed_email(
+                    user_email=(user.email if user else None),
+                    project_title=(proj.title or proj.scenario or ""),
+                    project_id=project_id,
+                    started_at=(
+                        datetime.utcfromtimestamp(state.started_at)
+                        if state.started_at else None
+                    ),
+                    finished_at=(
+                        datetime.utcfromtimestamp(state.finished_at)
+                        if state.finished_at else None
+                    ),
+                    share_token=proj.share_token,
+                )
+                if ok:
+                    proj.notified_at = datetime.utcnow()
+    except Exception as e:
+        logger.warning(f"completion-email hook failed for {project_id}: {e}")
 
     # Clean up the resume event (the run is done, no future decisions)
     with _RUNS_LOCK:
