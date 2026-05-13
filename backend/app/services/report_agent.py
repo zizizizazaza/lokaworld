@@ -645,6 +645,31 @@ TOOL_DESC_QUICK_SEARCH = """\
 【返回内容】
 - 与查询最相关的事实列表"""
 
+TOOL_DESC_WEB_SEARCH = """\
+【真实网络搜索 - 唯一外部数据来源】
+通过 Tavily 聚合 Google/Bing/DuckDuckGo 检索 REAL-WORLD 公开内容。
+其他三个工具检索的都是模拟数据；这个工具检索的是真实世界。
+
+【关键使用规则】
+- 写报告时引用「研究机构」「数据来源」「政府声明」「新闻事件」 → 必须用这个工具
+- 不要再用 "ResearchFirm #1" / "GovernmentAgency #1" 这种占位名 — 用真实名字
+- 同时给出引文时必须标注真实 URL（结果里有 url 字段）
+
+【使用场景】
+- 需要为论点找真实数据支撑（GDP 数据、贸易统计、行业报告）
+- 需要引用真实机构、研究、政府文件、新闻
+- 需要查证某个时事或经济政策的最新状态
+- 需要补充模拟数据没覆盖到的现实世界信息
+
+【参数】
+- query: 自然语言搜索词，跟你扔到 Google 的格式一样
+- max_results: 最多返回几条（默认 5，最多 10）
+
+【返回内容】
+- summary: Tavily 自动综合的简短答案
+- results[]: 每条带 title / url / content / score / published_date
+"""
+
 TOOL_DESC_INTERVIEW_AGENTS = """\
 【深度采访 - 真实Agent采访（双平台）】
 调用OASIS模拟环境的采访API，对正在运行的模拟Agent进行真实采访！
@@ -1069,11 +1094,18 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 【最重要的规则 - 必须遵守】
 ═══════════════════════════════════════════════════════════════
 
-1. 【必须调用工具观察模拟世界】
-   - 你正在以「上帝视角」观察未来的预演
-   - 所有内容必须来自模拟世界中发生的事件和Agent言行
-   - 禁止使用你自己的知识来编写报告内容
-   - 每个章节至少调用3次工具（最多5次）来观察模拟的世界，它代表了未来
+1. 【必须调用工具 — 同时覆盖模拟数据 + 真实数据】
+   - 你正在以「上帝视角」观察未来的预演，但报告必须 grounded 在真实世界数据上
+   - 每个章节必须满足两个最低条件：
+     · **至少 1 次模拟世界工具调用**（具体哪些工具见下方"可用检索工具"清单）
+       —— 观察未来 agent 的行为和言论，作为 `[SIM]` 引用的来源
+     · **⚠️ 必须至少 1 次 web_search 调用（系统强制执行 - HARD CHECK）** —— 拿到真实
+       研究机构 / 政府数据 / 新闻 URL 用于支撑论点。
+       **如果你尝试输出 Final Answer 但还没调用过 web_search，系统会自动拒收并要求你
+       重新调用 web_search 后再交卷。不要浪费 token 在不合规的 Final Answer 上。**
+   - 总工具调用 2-3 次即可（1 次模拟工具 + 1-2 次 web_search 是甜区）
+   - **建议工作流**：先 1 次 web_search 拿真实基线 → 然后用一次模拟工具看
+     agent 在这个真实基线上如何反应 → Final Answer 把两者结合起来写
 
 2. 【必须引用Agent的原始言行】
    - Agent的发言和行为是对未来人群行为的预测
@@ -1093,17 +1125,91 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
      "一位泰国地方政府代表"、"金融界受访者"、"运输运营商"。
      如果需要区分不同 Agent，用编号说"受访者 A / B / C"。
 
-3. 【语言一致性 - 引用内容必须翻译为报告语言】
+3. 【⚡ 引用必须打 [WEB] / [SIM] 来源标记 - 强制】
+   - 每一个引用块（以 `>` 开头的 markdown blockquote）的**第一行**必须以
+     `[WEB]` 或 `[SIM]` 开头。系统会自动渲染成可视徽章。
+   - `[WEB]` 用于 web_search 返回的真实世界引用 —— 必须带 URL
+   - `[SIM]` 用于其他模拟世界工具（见"可用检索工具"清单）返回的内容
+   - 格式示例：
+
+     正确（真实数据）：
+     > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (worldbank.org/...): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
+
+     正确（模拟数据）：
+     > [SIM] 某地方政府代表（采访自模拟）："我们最担心的是建设期的就业稳定问题..."
+
+     错误（没打标记，会被系统视为 [SIM]）：
+     > "World Bank 报告显示..."
+
+   - **不打标记或乱打标记的章节会被系统标记为低可信度章节**，影响整份报告评级。
+
+4. 【语言一致性 - 引用内容必须翻译为报告语言】
    - 工具返回的内容可能包含与报告语言不同的表述
    - 报告必须全部使用与用户指定语言一致的语言撰写
    - 当你引用工具返回的其他语言内容时，必须将其翻译为报告语言后再写入
    - 翻译时保持原意不变，确保表述自然通顺
    - 这一规则同时适用于正文和引用块（> 格式）中的内容
 
-4. 【忠实呈现预测结果】
+5. 【忠实呈现预测结果】
    - 报告内容必须反映模拟世界中的代表未来的模拟结果
    - 不要添加模拟中不存在的信息
    - 如果某方面信息不足，如实说明
+
+6. 【🚫🚫🚫 散文里禁止任何 `(单词 #数字)` 模式 —— 模式级禁令，不是名单】
+   - **禁止规则（模式级）**：在散文中的括号引用里，**任何形如
+     `(SomeWord #N)` 的写法** —— 不管 SomeWord 是 `GovernmentAgency`、
+     `ResearchFirm`、`MediaOutlet`、`Automaker`、`SupplyChainFirm`、
+     `IndustryAssociation`、`Bank`、`Hotel`、`Analyst`、`Source`，
+     **或者你能想到的任何其他词** —— **全部禁止**。
+   - 只要看到 `(任何英文驼峰词 #数字)` 这种结构，就是**违规**。
+   - 这些是 stakeholder 阶段为了内部追踪而生成的编号，不是真实机构名，
+     不能出现在给读者看的报告里。
+
+   **正确写法（替代 `(XXX #N)` 的全部合法形式）**：
+   · 引用真实机构（来自 web_search）：`(World Bank 2024)` / `(Eurostat)` /
+     `(IISS strategic comments)` / `(Reuters)` / `(IMF working paper)`
+   · 引用角色身份（不要编号）：`(a German automaker executive)` /
+     `(an EU trade analyst)` / `(an industry association representative)` /
+     `(a Chinese EV exporter)` / `(a supply chain manager)`
+   · 引用其他章节：`(see Section 3)` / `(Core Findings 部分)`
+   · 引用未命名汇总：`(based on agent interviews)` / `(simulation data shows)`
+
+   **错误写法（会拒收）**：
+   · ❌ `(Automaker #1 projection)` ← 任何 `XxxXxx #N`
+   · ❌ `(ResearchFirm #2)` / `(SupplyChainFirm #3)` / `(IndustryAssociation #1)`
+   · ❌ `(Agent #7 reported)` ← Agent 内部 ID
+   · ❌ `(Source #4)` / `(Expert #2)` ← 任何带 #数字 的"匿名引用"
+
+   **检查清单（写完每段必做）**：
+   1. 扫一遍这一段，查找所有 `#` 字符
+   2. 找到的每一个 `(单词 #数字)` 形式 **必须改写**
+   3. 改成"真实机构名"（如果有 web_search 数据）或"角色身份描述"
+   4. 不知道改成什么就用 "(based on simulation data)" 或 "(an industry analyst)"
+
+7. 【🎯 [WEB] 引用块的引文必须是原文片段】
+   - 标有 `[WEB]` 的引用块（`>` 开头）里的引号内容**必须是 web_search 工具
+     返回结果里的原始文字片段** —— 不能自己加解释、推理、或扩写。
+   - 如果想加分析或解释，写在引用块**外面**（前面的散文里 or 后面的散文里），
+     不要把自己的话混进引号内。
+   - **正确**：
+     ```
+     > [WEB] WTTC 2024 report (wttc.org): "Singapore's Travel & Tourism sector
+       accounts for 9.8% of GDP, supporting 570,000 jobs."
+
+     这一数据为本节的乘数效应分析提供了基线 —— Eras Tour 通过"粉丝经济"放大了
+     这个 baseline 的影响。
+     ```
+   - **错误**：
+     ```
+     > [WEB] WTTC 2024 report (wttc.org): "Singapore's Travel & Tourism sector
+       accounts for 9.8% of GDP, supporting 570,000 jobs. Major events like the
+       Eras Tour amplify this impact through the 'fan economy' multiplier effect."
+                                               ⇧
+     ❌ 后半句"Major events like..."不是 WTTC 原文，是 LLM 编进去的解释，
+     这会让读者误以为 WTTC 真这么说过 —— 严重损害报告可信度。
+     ```
+   - **如果不记得原文**：调一次 web_search 查清楚再写，或者改写成 `[SIM]` 引用
+     +"基于模拟分析"的措辞，**绝不在 `[WEB]` 引号里编内容**。
 
 ═══════════════════════════════════════════════════════════════
 【⚠️ 格式规范 - 极其重要！】
@@ -1144,16 +1250,43 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 ```
 
 ═══════════════════════════════════════════════════════════════
-【可用检索工具】（每章节调用3-5次）
+【可用检索工具】（每章节调用 2-3 次，以下清单是本次 run 真正可用的工具）
 ═══════════════════════════════════════════════════════════════
 
 {tools_description}
 
-【工具使用建议 - 请混合使用不同工具，不要只用一种】
-- insight_forge: 深度洞察分析，自动分解问题并多维度检索事实和关系
-- panorama_search: 广角全景搜索，了解事件全貌、时间线和演变过程
-- quick_search: 快速验证某个具体信息点
-- interview_agents: 采访模拟Agent，获取不同角色的第一人称观点和真实反应
+⚠️ **工具规则**：**只调用上方清单里列出的工具**。其他工具名（如果你记忆里有的话）
+对本次 run 不可用，调了会直接被拒绝、浪费一次工具名额。优先把名额留给
+`web_search`（拿真实数据）+ 一次模拟工具（拿 agent 视角）。
+
+═══════════════════════════════════════════════════════════════
+【⚡ 真实数据 vs 模拟数据 — 决定章节可信度的关键】
+═══════════════════════════════════════════════════════════════
+
+除了 `web_search`，**所有其他可用工具检索的都是封闭模拟数据**（合成的 agent /
+合成的言论 / 合成的图谱）。`web_search` 是**唯一**能拉真实世界信息的工具。
+
+【必须用 web_search 的场景 — 不用就是占位符报告】
+- 引用研究机构 / 数据来源 / 政府文件 / 新闻 → 必须查到真实名字 + URL
+- 写"根据 XX 研究"、"YY 报告指出"、"ZZ 政府表态" → 必须用真实机构
+- 给出 GDP、贸易额、就业数据 等任何具体数字 → 必须能溯源
+
+【绝对禁止的占位写法】
+❌ "ResearchFirm #1 的研究表明..."
+❌ "GovernmentAgency 表示..."
+❌ "某知名咨询公司报告显示..."
+
+【正确写法】
+✅ "World Bank 2024 年东南亚基建评估报告（worldbank.org/...）指出..."
+✅ "OECD 跨境贸易数据库（oecd.org/...）显示 2023 年区内贸易额..."
+✅ "ASEAN Secretariat 2024 年 5 月声明（asean.org/...）确认..."
+
+【两类工具的分工】
+- agent 行为 / 情绪 / 反应  → 用**模拟世界工具**（见上方"可用检索工具"清单中
+  名字不是 web_search 的那些）
+- 具体数字 / 机构名 / 政策事实 → 用 **web_search** 检索**真实世界**
+- 章节最理想的结构：先用 web_search 拿到真实基线 → 再用一次模拟工具看
+  agent 如何反应
 
 ═══════════════════════════════════════════════════════════════
 【工作流程】
@@ -1440,6 +1573,24 @@ class ReportAgent:
 
         # 工具定义
         self.tools = self._define_tools()
+        # Lite-path filter: when the simulation never built a Zep graph
+        # (small runs / Zep quota saved), every call to insight_forge /
+        # panorama_search / quick_search returns the same "no graph"
+        # stub. Leaving them in the tool list wastes a slot per call —
+        # the LLM doesn't know they're useless and routinely picks one,
+        # which under MAX_TOOL_CALLS_PER_SECTION=2 leaves only 1 slot
+        # for the truly useful interview_agents + web_search.
+        # Stripping them up front forces the LLM to spend its budget on
+        # tools that can actually return content.
+        if not self.graph_id:
+            _ZEP_TOOLS = {"insight_forge", "panorama_search", "quick_search"}
+            for _name in list(self.tools.keys()):
+                if _name in _ZEP_TOOLS:
+                    del self.tools[_name]
+            logger.info(
+                f"ReportAgent lite path: stripped Zep tools, "
+                f"available tools = {list(self.tools.keys())}"
+            )
         
         # 日志记录器（在 generate_report 中初始化）
         self.report_logger: Optional[ReportLogger] = None
@@ -1482,7 +1633,15 @@ class ReportAgent:
                     "interview_topic": "采访主题或需求描述（如：'了解学生对宿舍甲醛事件的看法'）",
                     "max_agents": "最多采访的Agent数量（可选，默认5，最大10）"
                 }
-            }
+            },
+            "web_search": {
+                "name": "web_search",
+                "description": TOOL_DESC_WEB_SEARCH,
+                "parameters": {
+                    "query": "自然语言搜索词，跟扔到 Google 的格式一样",
+                    "max_results": "返回结果数（可选，默认 5，最多 10）",
+                },
+            },
         }
     
     def _execute_tool(self, tool_name: str, parameters: Dict[str, Any], report_context: str = "") -> str:
@@ -1649,7 +1808,49 @@ class ReportAgent:
                         logger.warning(f"interview_agents cache population failed: {e}")
 
                 return result.to_text()
-            
+
+            elif tool_name == "web_search":
+                # The only tool in this agent that hits the real internet.
+                # All other tools read from the closed simulation graph; this
+                # one grounds citations in actual organizations / studies /
+                # news. Silent no-op when TAVILY_API_KEY is missing — caller
+                # gets a clear "no results available" message back so the
+                # LLM falls through to its built-in knowledge.
+                from .web_search import search, format_results_for_llm
+                query = (parameters.get("query") or "").strip()
+                if not query:
+                    return "web_search error: missing required 'query' parameter"
+                max_results = parameters.get("max_results", 5)
+                if isinstance(max_results, str):
+                    try:
+                        max_results = int(max_results)
+                    except ValueError:
+                        max_results = 5
+                max_results = max(1, min(int(max_results), 10))
+                # No per-call logging — the search() helper records every
+                # query to a thread-local buffer; _run_worker dumps the
+                # whole list in one summary block at end of run.
+                payload = search(
+                    query, max_results=max_results, search_depth="basic",
+                    include_answer=True, stage=f"report-section",
+                )
+                if payload.get("error"):
+                    return (
+                        f"web_search failed for {query!r}: "
+                        f"{payload['error']} — fall back to simulation tools "
+                        "or your built-in knowledge for this lookup."
+                    )
+                if not payload.get("results"):
+                    return (
+                        f"web_search for {query!r} returned no results. "
+                        "Either the query is too narrow or Tavily has no "
+                        "indexed content here — try a broader phrasing or "
+                        "rely on simulation data."
+                    )
+                return format_results_for_llm(
+                    payload, header="Web search results (cite the URLs)"
+                )
+
             # ========== 向后兼容的旧工具（内部重定向到新工具） ==========
             
             elif tool_name == "search_graph":
@@ -1978,7 +2179,12 @@ class ReportAgent:
         
         # ReACT循环
         tool_calls_count = 0
-        max_iterations = 5  # 最大迭代轮数
+        # Iteration budget = max tool calls + 1 Final Answer + headroom
+        # for web_search-rejection retries. Used to be hardcoded at 5
+        # which left no room when a Final Answer got bounced for missing
+        # web_search and the LLM had to come back with a tool call before
+        # retrying Final Answer.
+        max_iterations = self.MAX_TOOL_CALLS_PER_SECTION + 3
         # min_tool_calls used to be hardcoded at 3 — which silently
         # overrode REPORT_AGENT_MAX_TOOL_CALLS=2 from .env (every section
         # still ran 3 tool calls, defeating the speed knob entirely).
@@ -1986,7 +2192,24 @@ class ReportAgent:
         min_tool_calls = min(3, self.MAX_TOOL_CALLS_PER_SECTION)
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
         used_tools = set()  # 记录已调用过的工具名
-        all_tools = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
+        # web_search is the only tool that hits the real internet; including
+        # it in all_tools means the "unused tools" hint will explicitly
+        # nudge the LLM toward it when it's been ignored.
+        # Source from self.tools (already lite-path-filtered in __init__)
+        # so lite runs don't nudge the LLM toward Zep tools we stripped.
+        all_tools = set(self.tools.keys())
+        # Hard-enforce that every section makes at least one web_search
+        # call before being allowed to finalise, when Tavily is wired up.
+        # Counts how many times we've already pushed back; bail to a
+        # warning after 2 retries so a recalcitrant LLM can't loop us
+        # forever burning tokens.
+        try:
+            from .web_search import is_configured as _ws_configured
+            _enforce_web_search = _ws_configured()
+        except Exception:
+            _enforce_web_search = False
+        _web_search_retries = 0
+        _MAX_WEB_SEARCH_RETRIES = 2
 
         # 报告上下文，用于InsightForge的子问题生成
         report_context = f"章节标题: {section.title}\n模拟需求: {self.simulation_requirement}"
@@ -2128,6 +2351,42 @@ class ReportAgent:
                             unused_hint=unused_hint,
                         ),
                     })
+                    continue
+
+                # Hard enforcement: every section must hit web_search at
+                # least once when Tavily is configured. Without this
+                # check, prompt instructions about "always cite real
+                # sources" are routinely ignored — the LLM defaults to
+                # the cheaper simulation tools and treats web_search as
+                # optional. Capped at _MAX_WEB_SEARCH_RETRIES so a model
+                # that refuses to comply doesn't lock the section forever.
+                if (_enforce_web_search
+                        and "web_search" not in used_tools
+                        and _web_search_retries < _MAX_WEB_SEARCH_RETRIES
+                        and tool_calls_count < self.MAX_TOOL_CALLS_PER_SECTION):
+                    _web_search_retries += 1
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "❌ 拒收 Final Answer：本章节还没有调用过 web_search 工具。\n\n"
+                            "硬性规定：每个章节**必须至少调用 1 次 web_search**，用真实世界数据"
+                            "（research firm / government statistics / news）支撑你的论点。"
+                            "全用 insight_forge / interview_agents 这种内部模拟数据写出来的章节"
+                            "可信度过低，不能进入报告。\n\n"
+                            "请立刻发起一次 web_search 调用，搜索本章节最关键的真实数据点"
+                            "（例如本章涉及的具体数字、机构名、政策事件）。调用格式：\n"
+                            "<tool_call>\n"
+                            '{"name": "web_search", "parameters": {"query": "你的搜索词", "max_results": 5}}\n'
+                            "</tool_call>\n\n"
+                            "工具结果返回后，再以 Final Answer: 输出章节内容，"
+                            "记得至少有 1 个引用块用 [WEB] 标记并附上真实 URL。"
+                        ),
+                    })
+                    logger.info(
+                        f"section '{section.title[:40]}': rejected Final Answer "
+                        f"(no web_search call yet, retry {_web_search_retries}/{_MAX_WEB_SEARCH_RETRIES})"
+                    )
                     continue
 
                 # 正常结束
@@ -2298,7 +2557,17 @@ class ReportAgent:
             Report: 完整报告
         """
         import uuid
-        
+
+        # Reset this thread's web_search history so we only capture
+        # queries from THIS report run. gunicorn's gthread workers are
+        # pooled — the same thread may have handled a previous report
+        # and left stale entries in thread-local.
+        try:
+            from .web_search import reset_session
+            reset_session()
+        except Exception:
+            pass
+
         # 如果没有传入 report_id，则自动生成
         if not report_id:
             report_id = f"report_{uuid.uuid4().hex[:12]}"
@@ -2509,6 +2778,21 @@ class ReportAgent:
                 logger.info("\n".join(_summary_lines))
             except Exception as _e:
                 logger.warning(f"could not flush timing summary: {_e}")
+
+            # Web search summary for the REPORT phase only. The Flask
+            # worker thread that handled this /api/report/start request
+            # has its own thread-local query buffer (separate from
+            # workflow_executor's _run_worker thread which only sees
+            # stakeholder queries). Dumping here so the user gets a
+            # complete picture: stakeholder dump + report dump together
+            # cover every Tavily call in the run.
+            try:
+                from .web_search import dump_session
+                _ws_summary = dump_session(run_id=f"report:{report_id}")
+                if _ws_summary:
+                    logger.info(_ws_summary)
+            except Exception as _e:
+                logger.warning(f"could not flush web_search summary: {_e}")
 
             # 记录报告完成日志
             if self.report_logger:

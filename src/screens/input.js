@@ -155,7 +155,7 @@ export function createInput(onSubmit) {
                       <span class="sc-param__label">Simulation rounds</span>
                       <span class="sc-param__value" id="val-rounds">1</span>
                     </div>
-                    <input type="range" min="1" max="200" value="1" step="1" id="slider-rounds" />
+                    <input type="range" min="1" max="50" value="1" step="1" id="slider-rounds" />
                     <div class="sc-param__hint">Higher = more precise, longer runtime.</div>
                   </div>
                   <div class="sc-param">
@@ -163,7 +163,7 @@ export function createInput(onSubmit) {
                       <span class="sc-param__label">Agent population</span>
                       <span class="sc-param__value" id="val-agents">5</span>
                     </div>
-                    <input type="range" min="5" max="10000" value="5" step="5" id="slider-agents" />
+                    <input type="range" min="5" max="300" value="5" step="5" id="slider-agents" />
                     <div class="sc-param__hint">Heterogeneous agents in the sandbox.</div>
                   </div>
                   <div class="sc-param">

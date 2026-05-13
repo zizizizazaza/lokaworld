@@ -5,7 +5,7 @@
 // Singapore — multi-agent world model simulation, ZH).
 
 import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
-import { renderInlineChart, CHART_TITLES } from '../components/inline-charts.js';
+import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
 
 const SECTIONS = [
   { id: 'rs-abstract', toc: 'Executive Brief' },
@@ -252,6 +252,59 @@ export function createReport() {
       /* Sidebar TOC actions block — now empty since the buttons live
          in the doc header. Hide the wrapper to avoid a blank rule. */
       #screen-report .report-toc__actions:empty { display: none; }
+
+      /* Citation source badges — every blockquote in a section body
+         carries a data-source attribute ("web" or "sim") that the
+         backend's HTML post-processor stamps on. The badge sits on top
+         of the existing blockquote styling (orange rule + serif italic)
+         so the visual rhythm of the page doesn't change — it just adds
+         a small pill that reads "Real-world source" or "Simulation".
+         Reader can see at a glance which claims are grounded in real
+         data vs which are inferences from the agent simulation. */
+      #screen-report blockquote[data-source] {
+        position: relative;
+        padding-top: 30px !important;  /* room for the badge */
+      }
+      #screen-report blockquote[data-source]::before {
+        position: absolute;
+        top: 8px; left: 16px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px 3px 7px;
+        border-radius: 999px;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 10.5px;
+        font-weight: 600;
+        font-style: normal;          /* override parent italic */
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        line-height: 1;
+      }
+      #screen-report blockquote[data-source="web"]::before {
+        content: '🔗  Real-world source';
+        background: rgba(14,165,233,0.10);
+        color: #0369a1;
+        border: 1px solid rgba(14,165,233,0.35);
+      }
+      #screen-report blockquote[data-source="sim"]::before {
+        content: '🧪  Simulation';
+        background: rgba(251,124,77,0.10);
+        color: #c2410c;
+        border: 1px solid rgba(251,124,77,0.35);
+      }
+      /* On narrow screens collapse the badge to icon-only so it doesn't
+         eat the quote's top line. */
+      @media (max-width: 540px) {
+        #screen-report blockquote[data-source="web"]::before {
+          content: '🔗';
+          padding: 4px 6px;
+        }
+        #screen-report blockquote[data-source="sim"]::before {
+          content: '🧪';
+          padding: 4px 6px;
+        }
+      }
 
       /* Narrow viewports: tighten the gutter and shrink the buttons
          a touch so they don't fight the smaller doc padding. Still
@@ -1020,6 +1073,25 @@ export function createReport() {
       chartHosts.forEach(host => {
         const chartId = host.getAttribute('data-chart');
         if (!chartId) return;
+        // Skip chart hosts whose data is empty. The LLM occasionally
+        // emits [[chart:heatmap]] for single-city scenarios where the
+        // backend's chart_aggregator produced no heatmap cells. Without
+        // this guard, the user saw an awkward grey box with "No data"
+        // text in the middle of an otherwise complete section. Hiding
+        // the whole `.inline-chart` element makes the report read
+        // cleanly — the LLM's mistake is invisible to the reader. We
+        // also remove any sibling italic caption that immediately
+        // follows the chart placeholder, since those captions only make
+        // sense when the chart is actually there.
+        if (!hasChartData(chartId, analytics)) {
+          host.style.display = 'none';
+          const next = host.nextElementSibling;
+          if (next && next.tagName === 'P'
+              && (next.textContent || '').trim().startsWith('*')) {
+            next.style.display = 'none';
+          }
+          return;
+        }
         const title = CHART_TITLES[chartId] || chartId.toUpperCase();
         host.innerHTML = `
           <div class="inline-chart__caption">${title}</div>
