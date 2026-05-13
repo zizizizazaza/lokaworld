@@ -96,6 +96,56 @@ document, no preamble.
 """
 
 
+def _fetch_real_world_seed(requirement: str) -> str:
+    """Run one Tavily search before the LLM expansion so the model has
+    REAL organization names / studies / news to anchor against, instead
+    of inventing 'ResearchFirm #1' style placeholders.
+
+    This is the single highest-leverage place to inject real data in
+    the whole pipeline — every downstream stage (ontology, profiles,
+    simulation, report) inherits the stakeholder names produced here,
+    so getting them grounded in reality at this step pulls the rest of
+    the run with it.
+
+    Returns a pre-formatted markdown context block, or empty string
+    when Tavily isn't configured / errors out. Failure is silent — we
+    fall back to the LLM-only path automatically.
+    """
+    try:
+        from .web_search import is_configured, search, format_results_for_llm
+    except Exception as e:
+        logger.warning(f"web_search import failed: {e}")
+        return ""
+    if not is_configured():
+        return ""
+    try:
+        # Tavily handles natural-language queries well — just hand it
+        # the scenario directly. Trim to avoid sending a wall of text
+        # the user might have pasted into the scenario box.
+        q = requirement.strip()[:300]
+        payload = search(
+            q,
+            max_results=6,
+            search_depth="advanced",  # extra credit, much better recall
+            include_answer=True,
+            stage="stakeholder",
+        )
+    except Exception as e:
+        logger.warning(f"stakeholder seed search failed: {e}")
+        return ""
+    if not payload.get("results"):
+        return ""
+    rendered = format_results_for_llm(
+        payload,
+        header="Real-world context retrieved via web search",
+    )
+    # Per-call logging removed — every search now records to a thread-local
+    # buffer in web_search.py, dumped as a single summary block when the
+    # run finishes. Keeps the per-section log clean and gives one
+    # auditable artifact instead of N scattered lines.
+    return rendered
+
+
 def expand_requirement(
     requirement: str,
     extra_context: Optional[str] = None,
@@ -118,10 +168,23 @@ def expand_requirement(
     Returns:
         A markdown document ready to hand off to Stage 1 (ontology).
     """
+    # Seed the prompt with real-world search results so the LLM picks
+    # real organization names. This is appended into the existing
+    # `{context_section}` slot — the prompt template already tells the
+    # model "use this as additional context".
+    seed = _fetch_real_world_seed(requirement)
     ctx_section = ""
     if extra_context and extra_context.strip():
         trimmed = extra_context.strip()[:6000]
         ctx_section = f"# Additional context provided by the user\n\n{trimmed}\n"
+    if seed:
+        ctx_section += (
+            "\n# Real-world background (use these specific organizations, "
+            "studies, and news sources as named references whenever they "
+            "fit — do NOT invent fake research firms or government bodies "
+            "when a real one is available below)\n\n"
+            + seed + "\n"
+        )
 
     user_prompt = USER_PROMPT_TEMPLATE.format(
         requirement=requirement.strip(),
@@ -193,6 +256,16 @@ def expand_parallel(
     if extra_context and extra_context.strip():
         ctx_snippet = extra_context.strip()[:3000]
 
+    # One web search up front — shared across all axes. Each parallel
+    # LLM call sees the SAME grounding context so the 10 axes naming
+    # things consistently and pick real organizations. A single search
+    # call costs 1 Tavily credit; doing it per-axis would be 10× the
+    # spend with diminishing returns.
+    seed_snippet = _fetch_real_world_seed(requirement)
+    if seed_snippet:
+        # Truncate so it doesn't crowd out the per-axis instruction
+        seed_snippet = seed_snippet[:4000]
+
     def run_axis(axis: str) -> str:
         ep = pool.next()
         client = ep.create_client()
@@ -202,6 +275,13 @@ def expand_parallel(
         )
         if ctx_snippet:
             user_msg += f"Additional context:\n{ctx_snippet}\n\n"
+        if seed_snippet:
+            user_msg += (
+                "Real-world background — use these named organizations / "
+                "studies / news sources whenever they fit this axis. Do "
+                "NOT invent fake names when a real one is available:\n\n"
+                + seed_snippet + "\n\n"
+            )
         user_msg += (
             f"Return a markdown section with {target_bullets_hint} SPECIFIC NAMED stakeholders "
             "using this bullet format:\n"

@@ -750,6 +750,16 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.status = "running"
     _write_status(state, total)
 
+    # Reset the thread-local Tavily query buffer so this run starts with
+    # a clean slate. Daemon threads can be reused by the executor across
+    # runs depending on the pool — without this reset, run N+1 might
+    # inherit run N's stale entries.
+    try:
+        from .web_search import reset_session
+        reset_session()
+    except Exception:
+        pass
+
     def _on_cancel_unwind(reason: str = "cancelled by user"):
         """Shared finaliser for cancel paths — keeps DB row, status file
         and timeline consistent so the frontend's status poll observes a
@@ -888,6 +898,17 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         logger.info("\n".join(_lines))
     except Exception as _te:
         logger.warning(f"could not print run timing summary: {_te}")
+
+    # One consolidated dump of every Tavily search this run made. Stays
+    # silent (no log line at all) when the run did zero searches — e.g.
+    # when TAVILY_API_KEY is unset or ReportAgent never called the tool.
+    try:
+        from .web_search import dump_session
+        summary = dump_session(run_id=run_id)
+        if summary:
+            logger.info(summary)
+    except Exception as _se:
+        logger.warning(f"could not print web_search summary: {_se}")
 
     # Promote the placeholder Project row (id=`run_<run_id>`) to the real
     # project_id so the dashboard reflects the final state. We can't

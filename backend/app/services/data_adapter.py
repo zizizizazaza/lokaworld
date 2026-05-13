@@ -400,6 +400,29 @@ def _strip_machine_ids(md: str) -> str:
         md,
     )
 
+    # Backstop for the LLM's other favourite placeholder pattern:
+    # `(Automaker #3)`, `(ResearchFirm #1 projection)`, `Automaker #2 stated`,
+    # etc — CamelCase entity type + hash + number. The system prompt forbids
+    # these but the LLM occasionally invents new type names (Automaker,
+    # SupplyChainFirm, IndustryAssociation) not covered by the prompt's
+    # examples and slips them past the explicit list. This sweep cleans
+    # what the LLM leaves behind so the reader never sees them.
+    #
+    # Form 1 — parenthesised citation (with optional trailing text):
+    #   "(Automaker #3 projection)" → "(based on simulation analysis)"
+    md = re.sub(
+        r"[（(]\s*[A-Z][a-zA-Z]+(?:[A-Z][a-zA-Z]+)*\s+#\d+[^)）]*[)）]",
+        "(based on simulation analysis)",
+        md,
+    )
+    # Form 2 — inline reference (no parens around it):
+    #   "Automaker #3 stated that..." → "An industry source stated that..."
+    md = re.sub(
+        r"\b[A-Z][a-zA-Z]+(?:[A-Z][a-zA-Z]+)*\s+#\d+\b",
+        "an industry source",
+        md,
+    )
+
     # Replace bare ID tokens (still in CamelCase from the LLM) with role.
     # We anchor with a non-word lookbehind on the LEFT side; on the right
     # we cannot use \b because Chinese characters are word chars in
@@ -519,6 +542,31 @@ _CHART_WRAPPED_P_RE = re.compile(
 )
 
 
+# Citation source markers. markdown-it renders a blockquote like
+#   `> [WEB] World Bank ...`
+# as
+#   `<blockquote style="...">\n<p>[WEB] World Bank ...</p>\n</blockquote>`
+# These patterns rewrite that to a tagged blockquote and strip the
+# inline `[WEB]` / `[SIM]` text so the frontend can attach a visual
+# badge via CSS targeting `[data-source="web"]` / `[data-source="sim"]`.
+# Captures the original inline style attribute + the rest of the block
+# so we don't lose markdown-it's blockquote styling.
+_SOURCE_WEB_RE = re.compile(
+    r"<blockquote(\s[^>]*)?>(\s*<p[^>]*>)\s*\[WEB\]\s*",
+    flags=re.IGNORECASE,
+)
+_SOURCE_SIM_RE = re.compile(
+    r"<blockquote(\s[^>]*)?>(\s*<p[^>]*>)\s*\[SIM\]\s*",
+    flags=re.IGNORECASE,
+)
+# Catches any remaining blockquote that the LLM forgot to tag. Doesn't
+# match the two patterns above because those already inserted
+# `data-source="..."` into the opening tag.
+_BLOCKQUOTE_UNTAGGED_RE = re.compile(
+    r"<blockquote(?! data-source=)(\s[^>]*)?>",
+)
+
+
 _md_renderer = None
 
 
@@ -633,6 +681,27 @@ def md_body_to_html(md: str) -> str:
     )
     html = _CHART_SENTINEL_RE.sub(
         lambda m: f'<div class="inline-chart" data-chart="{m.group(1)}"></div>',
+        html,
+    )
+
+    # Citation source tags. The LLM prefixes blockquote content with
+    # `[WEB]` or `[SIM]` markers. Convert each marked blockquote to one
+    # with a `data-source` attribute the frontend CSS targets to show a
+    # badge ("Web source" / "Simulation"). Blockquotes without a marker
+    # default to data-source="sim" — the simulation tools are the
+    # default-source for all LokaWorld content.
+    html = _SOURCE_WEB_RE.sub(
+        r'<blockquote data-source="web" \1\2',
+        html,
+    )
+    html = _SOURCE_SIM_RE.sub(
+        r'<blockquote data-source="sim" \1\2',
+        html,
+    )
+    # Any remaining unmarked blockquote gets the implicit "sim" tag so
+    # the frontend renders consistently — no naked blockquotes.
+    html = _BLOCKQUOTE_UNTAGGED_RE.sub(
+        r'<blockquote data-source="sim" \1',
         html,
     )
     return html

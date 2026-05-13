@@ -289,6 +289,53 @@ export function renderInlineChart(chartId, canvas, analyticsPayload) {
   fn(canvas, analyticsPayload || {});
 }
 
+// Returns true iff the analytics payload contains enough data for the
+// given chart id to render anything meaningful. Used by the report
+// renderer to hide the whole `[[chart:xxx]]` placeholder when the LLM
+// asked for a chart the backend's chart_aggregator didn't produce
+// (e.g. a geographic heatmap for a single-city scenario). Without this
+// upfront check the user sees an awkward empty box with "No data" text
+// even though the section's prose is otherwise complete.
+//
+// We model "has data" as "the relevant top-level key is a non-empty
+// list or object". Different charts have different shapes:
+//   gdp:       data.series (preferred) or data.withConcert (legacy)
+//   industry:  data.industries / data.values arrays
+//   flow:      data.origins / data.values arrays
+//   heatmap:   data.cells array
+//   sentiment: data.series or data.values
+// When in doubt we err on the side of showing — better to display a
+// "No data" placeholder than silently drop a real chart.
+export function hasChartData(chartId, analyticsPayload) {
+  if (!analyticsPayload) return false;
+  const a = analyticsPayload[chartId];
+  if (!a || typeof a !== 'object') return false;
+  switch (chartId) {
+    case 'gdp':
+      return (Array.isArray(a.series) && a.series.length > 0
+              && a.series.some(s => Array.isArray(s.values) && s.values.length))
+          || (Array.isArray(a.withConcert) && a.withConcert.length > 0);
+    case 'industry':
+      return (Array.isArray(a.industries) && a.industries.length > 0)
+          || (Array.isArray(a.values) && a.values.length > 0)
+          || (Array.isArray(a.bars) && a.bars.length > 0);
+    case 'flow':
+      return (Array.isArray(a.origins) && a.origins.length > 0)
+          || (Array.isArray(a.values) && a.values.length > 0)
+          || (Array.isArray(a.segments) && a.segments.length > 0);
+    case 'heatmap':
+      return Array.isArray(a.cells) && a.cells.length > 0;
+    case 'sentiment':
+      return (Array.isArray(a.series) && a.series.length > 0)
+          || (Array.isArray(a.values) && a.values.length > 0);
+    default:
+      // Unknown chart id — fall back to "render anyway" so users can
+      // still see what the LLM asked for, even if the renderer paints
+      // an Unknown badge.
+      return true;
+  }
+}
+
 export const CHART_TITLES = {
   gdp: 'GDP Trajectory',
   industry: 'Industry Impact',
