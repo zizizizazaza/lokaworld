@@ -6878,6 +6878,66 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 .flow-nav__brand--inner .flow-nav__brand-back { display: inline; }
 .flow-nav__brand-name { font-weight: 600; }
 
+/* BETA / DEMO product-stage badges next to the brand name.
+   Visual goal: small uppercase pill, brand-aligned but secondary
+   to the logo. BETA is always visible — signals product stage to
+   visitors. DEMO is toggled by JS (display:none until the demo
+   trigger fires) and uses a different colour so the two states
+   read distinctly when both are shown. */
+.flow-nav__brand-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  line-height: 1.4;
+  cursor: help;
+  user-select: none;
+  vertical-align: middle;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.flow-nav__brand-badge--beta {
+  background: rgba(251,124,77,0.10);
+  color: #c2410c;
+  border: 1px solid rgba(251,124,77,0.35);
+}
+.flow-nav__brand-badge--beta:hover {
+  background: rgba(251,124,77,0.16);
+  border-color: rgba(251,124,77,0.55);
+}
+.flow-nav__brand-badge--demo {
+  background: rgba(14,165,233,0.10);
+  color: #0369a1;
+  border: 1px solid rgba(14,165,233,0.35);
+}
+.flow-nav__brand-badge--demo:hover {
+  background: rgba(14,165,233,0.16);
+  border-color: rgba(14,165,233,0.55);
+}
+body.is-dark .flow-nav__brand-badge--beta {
+  background: rgba(251,124,77,0.16);
+  color: #fb923c;
+  border-color: rgba(251,124,77,0.45);
+}
+body.is-dark .flow-nav__brand-badge--demo {
+  background: rgba(56,189,248,0.16);
+  color: #7dd3fc;
+  border-color: rgba(56,189,248,0.45);
+}
+/* Tighten badge spacing on small screens so they don't push the
+   brand name out of view on phones */
+@media (max-width: 640px) {
+  .flow-nav__brand-badge {
+    font-size: 9px;
+    padding: 1px 6px;
+    letter-spacing: 0.08em;
+  }
+}
+
 .flow-nav__steps {
   position: absolute;
   left: 50%;
