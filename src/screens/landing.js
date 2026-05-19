@@ -66,7 +66,13 @@ export function createLanding(onStart) {
     <div class="lv3-root">
       <!-- nav -->
       <nav class="lv3-nav">
-        <div class="lv3-nav__brand">LokaWorld</div>
+        <div class="lv3-nav__brand">
+          LokaWorld
+          <span class="lv3-nav__brand-badge"
+                title="LokaWorld is in beta — features and accuracy are still evolving.">
+            BETA
+          </span>
+        </div>
         <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
       </nav>
 

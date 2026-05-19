@@ -52,6 +52,15 @@ export function createLogin() {
                      box-shadow:0 0 0 4px rgba(251,124,77,0.14);"></span>
         <span style="font-family:'Source Serif 4', Georgia, serif; font-weight:500;
                      font-size:18px; letter-spacing:-0.015em; color:#0f172a;">LokaWorld</span>
+        <span title="LokaWorld is in beta — features and accuracy are still evolving."
+              style="display:inline-flex; align-items:center; padding:2px 8px;
+                     border-radius:999px; background:rgba(251,124,77,0.10);
+                     color:#c2410c; border:1px solid rgba(251,124,77,0.35);
+                     font-family:'Inter Tight',system-ui,sans-serif;
+                     font-size:10px; font-weight:700; letter-spacing:0.10em;
+                     line-height:1.4; cursor:help; user-select:none;">
+          BETA
+        </span>
       </div>
       <button type="button" id="login-back-home"
               style="background:none; border:none; cursor:pointer;
