@@ -24,6 +24,16 @@ navbar.innerHTML = `
     <button type="button" class="flow-nav__brand-link" data-screen="0">
       <span class="flow-nav__brand-back">← back</span>
       <span class="flow-nav__brand-name">LokaWorld</span>
+      <span class="flow-nav__brand-badge flow-nav__brand-badge--beta"
+            title="LokaWorld is in beta — features and accuracy are still evolving.">
+        BETA
+      </span>
+      <span class="flow-nav__brand-badge flow-nav__brand-badge--demo"
+            id="nav-demo-badge"
+            style="display:none;"
+            title="You're viewing demo content — based on sample data, not a real-time analysis.">
+        DEMO
+      </span>
     </button>
   </div>
   <div class="flow-nav__steps" id="nav-steps">
@@ -175,6 +185,31 @@ if (isLoggedIn()) {
   syncEmailToBackend();
 }
 window.addEventListener('loka:auth-changed', _refreshNavUser);
+
+// DEMO badge visibility logic. The badge appears in three product
+// states where the content isn't a "real, freshly-generated, owned-by-
+// the-viewer" analysis:
+//   1. URL contains ?demo=1 (explicit demo entry — e.g. landing page
+//      "try a sample" link points here)
+//   2. Hash contains #report?project=proj_demo... (deliberate demo
+//      project ids, useful for marketing pages)
+//   3. The page is in share mode (someone else's report being viewed
+//      read-only — qualifies as "demo-like" content for the visitor)
+function _refreshDemoBadge() {
+  const badge = navbar.querySelector('#nav-demo-badge');
+  if (!badge) return;
+  const url = new URL(window.location.href);
+  const shouldShow =
+    url.searchParams.get('demo') === '1'
+    || url.searchParams.has('share')
+    || (window.location.hash || '').includes('project=proj_demo');
+  badge.style.display = shouldShow ? '' : 'none';
+}
+_refreshDemoBadge();
+// Re-evaluate on any hash / route change so the badge follows the user
+// as they navigate between screens.
+window.addEventListener('hashchange', _refreshDemoBadge);
+window.addEventListener('popstate', _refreshDemoBadge);
 
 _navUserBtn.addEventListener('click', (e) => {
   e.stopPropagation();
