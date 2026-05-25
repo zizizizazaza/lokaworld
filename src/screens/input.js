@@ -354,9 +354,26 @@ export function createInput(onSubmit) {
   const uploadInput    = el.querySelector('#scenario-file-input');
   const uploadCheck    = el.querySelector('#pill-upload');
 
-  submitBtn.addEventListener('click', () => {
+  submitBtn.addEventListener('click', async () => {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
+
+    // Invite-code gate: every plan generation must be backed by a valid
+    // code. The backend's /api/workflow/plan re-validates against
+    // INVITE_CODES env var so spoofing localStorage doesn't help. We
+    // only check here to give immediate UX feedback (show the modal)
+    // instead of waiting for the plan call to 403.
+    try {
+      const { hasStoredInviteCode } = await import('../lib/invite.js');
+      if (!hasStoredInviteCode()) {
+        const { openInviteModal } = await import('../components/invite_modal.js');
+        const code = await openInviteModal();
+        if (!code) return;  // user cancelled — abort the submission
+      }
+    } catch (e) {
+      console.warn('invite gate check failed, allowing through:', e);
+    }
+
     const agentCount = parseInt(sliderA.value, 10) || 200;
     const maxRounds  = parseInt(sliderR.value, 10) || 10;
     // Now real: time horizon (e.g. "4w") tunes simulation length + report

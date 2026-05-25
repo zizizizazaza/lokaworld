@@ -59,6 +59,23 @@ def workflow_plan():
       { success: true, data: { ...dag, total_est_minutes } }
     """
     try:
+        # Invite gate — every plan generation must carry a valid code in
+        # the X-Loka-Invite header. Disabled when INVITE_CODES env is
+        # empty (dev / internal mode). See auth.py for the helpers.
+        from .auth import invite_gate_enabled, check_invite_code
+        if invite_gate_enabled():
+            code = (request.headers.get("X-Loka-Invite") or "").strip()
+            if not check_invite_code(code):
+                logger.info(
+                    f"workflow_plan rejected: invalid invite code from "
+                    f"{getattr(g, 'user_id', 'unknown')[:24]}…"
+                )
+                return jsonify({
+                    "success": False,
+                    "code": "invite_required",
+                    "error": "A valid invite code is required to generate plans.",
+                }), 403
+
         body = request.get_json(silent=True) or {}
         question = (body.get("question") or "").strip()
         if not question:
@@ -206,6 +223,19 @@ def workflow_run():
     (Community-mode Moltbook posting lands in M4.)
     """
     try:
+        # Same invite gate as /plan — defense in depth so a client that
+        # already has a workflow_id (from a stale localStorage cache)
+        # can't skip the code by hitting /run directly.
+        from .auth import invite_gate_enabled, check_invite_code
+        if invite_gate_enabled():
+            code = (request.headers.get("X-Loka-Invite") or "").strip()
+            if not check_invite_code(code):
+                return jsonify({
+                    "success": False,
+                    "code": "invite_required",
+                    "error": "A valid invite code is required to start runs.",
+                }), 403
+
         body = request.get_json(silent=True) or {}
         workflow_id = (body.get("workflow_id") or "").strip()
         if not workflow_id:

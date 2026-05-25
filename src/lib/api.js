@@ -51,6 +51,16 @@ function _attachAuth(headers) {
   if (!headers.has('Accept-Language')) {
     headers.set('Accept-Language', 'en');
   }
+  // Attach the invite code to every authenticated request. Backend's
+  // gated endpoints (/api/workflow/plan + /api/workflow/run) read it
+  // from this header and reject 403 if it's missing or invalid. Sending
+  // it even on un-gated endpoints is harmless — they ignore it.
+  try {
+    const code = (localStorage.getItem('loka:invite-code') || '').trim();
+    if (code && !headers.has('X-Loka-Invite')) {
+      headers.set('X-Loka-Invite', code);
+    }
+  } catch {}
   return headers;
 }
 

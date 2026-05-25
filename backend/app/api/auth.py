@@ -7,6 +7,7 @@ frontend to bootstrap.
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime
 
@@ -99,3 +100,57 @@ def auth_sync_email():
     except Exception as e:
         logger.error(f"sync_email failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Invite-code gate — small helper shared by /api/auth/check-invite and
+# the /api/workflow/plan + /api/workflow/run endpoints. We deliberately
+# do NOT persist redeemed codes per-user; the env list is the single
+# source of truth so revoking a code = remove it from .env + restart.
+# ──────────────────────────────────────────────────────────────────────
+
+def _valid_invite_codes() -> set:
+    """Return the set of valid codes from env, lowercased + stripped.
+    Empty set means the gate is disabled (no INVITE_CODES set)."""
+    raw = (os.environ.get("INVITE_CODES") or "").strip()
+    if not raw:
+        return set()
+    return {c.strip().lower() for c in raw.split(",") if c.strip()}
+
+
+def invite_gate_enabled() -> bool:
+    """True if any codes are configured. When False, all gated endpoints
+    let requests through — useful for dev / internal-only deployments."""
+    return bool(_valid_invite_codes())
+
+
+def check_invite_code(code: str) -> bool:
+    """Validate a single code against the env list. Case-insensitive."""
+    if not code:
+        return False
+    valid = _valid_invite_codes()
+    if not valid:
+        # Gate disabled — every request passes
+        return True
+    return code.strip().lower() in valid
+
+
+@auth_bp.route("/check-invite", methods=["POST"])
+@login_required
+def auth_check_invite():
+    """Validate an invite code without yet attempting plan generation.
+
+    Returns:
+      { success: true, data: { valid: true|false } }
+
+    Used by the frontend's invite-modal to give immediate UX feedback
+    on the typed code before sending the user into the plan flow.
+    """
+    body = request.get_json(silent=True) or {}
+    code = (body.get("code") or "").strip()
+    valid = check_invite_code(code)
+    if valid:
+        logger.info(
+            f"invite redeemed by {g.user_id[:24]}… (code={code[:8]}…)"
+        )
+    return jsonify({"success": True, "data": {"valid": valid}})
