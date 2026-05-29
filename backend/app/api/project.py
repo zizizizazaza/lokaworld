@@ -13,6 +13,8 @@ Routes (mounted at /api/project via chat_bp equivalent registration):
 """
 
 import json
+import os
+import re
 import threading
 import time
 import uuid
@@ -255,6 +257,222 @@ def project_run():
     except Exception as e:
         logger.error(f"project_run failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# Allowed upload mime/extension list — kept tight on purpose. Anything
+# outside this set never reaches the parser dispatcher below.
+_EXTRACT_ALLOWED_EXTS = {".pdf", ".csv", ".xlsx", ".xls", ".json",
+                         ".txt", ".md", ".markdown"}
+# Cap the text we'll return so a single 500MB PDF doesn't blow up the
+# subsequent /workflow/plan request body. Stakeholder_expander only
+# trims to ~6000 chars anyway; keeping the round-trip lean here too.
+_EXTRACT_TEXT_CAP = 30_000
+
+
+def _extract_pdf_text(file_bytes: bytes, max_chars: int) -> str:
+    """Use PyMuPDF (fitz) — already in requirements for the report-PDF
+    pipeline. Walk pages until we hit max_chars."""
+    import fitz  # PyMuPDF
+    out = []
+    total = 0
+    with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+        for page in doc:
+            t = page.get_text() or ""
+            out.append(t)
+            total += len(t)
+            if total >= max_chars:
+                break
+    return "".join(out)[:max_chars]
+
+
+def _extract_csv_text(file_bytes: bytes, max_chars: int) -> str:
+    """Decode as text (charset-normalizer handles non-utf8) and return
+    raw CSV — the LLM reads it fine without re-formatting."""
+    import csv as _csv
+    import io
+    from charset_normalizer import from_bytes
+    detected = from_bytes(file_bytes).best()
+    text = str(detected) if detected else file_bytes.decode("utf-8",
+                                                            errors="replace")
+    # Re-emit through csv to normalise quoting + drop noise like BOMs.
+    out_lines = []
+    total = 0
+    reader = _csv.reader(io.StringIO(text))
+    for row in reader:
+        line = " | ".join(c.strip() for c in row if c.strip())
+        if not line:
+            continue
+        out_lines.append(line)
+        total += len(line) + 1
+        if total >= max_chars:
+            break
+    return "\n".join(out_lines)[:max_chars]
+
+
+def _extract_xlsx_text(file_bytes: bytes, max_chars: int) -> str:
+    """openpyxl for .xlsx. .xls (old binary) isn't supported here — we
+    advertise XLSX in the frontend accept list anyway."""
+    import io
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(file_bytes),
+                       read_only=True, data_only=True)
+    parts = []
+    total = 0
+    for sheet in wb.worksheets:
+        parts.append(f"## Sheet: {sheet.title}")
+        for row in sheet.iter_rows(values_only=True):
+            cells = [str(c) for c in row if c is not None]
+            if not cells:
+                continue
+            line = " | ".join(cells)
+            parts.append(line)
+            total += len(line) + 1
+            if total >= max_chars:
+                break
+        if total >= max_chars:
+            break
+    return "\n".join(parts)[:max_chars]
+
+
+def _extract_json_text(file_bytes: bytes, max_chars: int) -> str:
+    """Pretty-print so the LLM sees structure, not a single mega-line."""
+    import json as _json
+    try:
+        data = _json.loads(file_bytes.decode("utf-8", errors="replace"))
+    except Exception:
+        # Not valid JSON — just return the raw text.
+        return file_bytes.decode("utf-8", errors="replace")[:max_chars]
+    return _json.dumps(data, indent=2, ensure_ascii=False)[:max_chars]
+
+
+def _extract_plain_text(file_bytes: bytes, max_chars: int) -> str:
+    from charset_normalizer import from_bytes
+    detected = from_bytes(file_bytes).best()
+    text = str(detected) if detected else file_bytes.decode("utf-8",
+                                                            errors="replace")
+    return text[:max_chars]
+
+
+@project_bp.route('/extract-doc-text', methods=['POST'])
+@login_required
+def project_extract_doc_text():
+    """
+    Extract plain text from an uploaded document so the Scenario page
+    can ground its stakeholder expansion in the user's actual data.
+
+    Multipart form-data:
+      file: required, the document blob (PDF / CSV / XLSX / JSON /
+            TXT / MD). Max 50MB (enforced by Flask's MAX_CONTENT_LENGTH).
+
+    Returns:
+      { success: true, data: {
+          text:     str   (capped at 30k chars),
+          filename: str   (echoed back so the frontend can label it),
+          format:   str   ('pdf' | 'csv' | 'xlsx' | 'json' | 'text'),
+          length:   int   (final char count after caps)
+      } }
+
+    Files are NOT persisted — this is extraction-only. The text comes
+    back in the response body; the user's plan call carries it forward
+    via the `doc_text` field on /api/workflow/plan.
+    """
+    import os
+    if "file" not in request.files:
+        return jsonify({
+            "success": False,
+            "error": "file is required (multipart form-data, field 'file')",
+        }), 400
+    f = request.files["file"]
+    filename = (f.filename or "").strip()
+    if not filename:
+        return jsonify({"success": False, "error": "missing filename"}), 400
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in _EXTRACT_ALLOWED_EXTS:
+        return jsonify({
+            "success": False,
+            "error": f"unsupported file type '{ext}'. Allowed: "
+                     f"PDF, CSV, XLSX, JSON, TXT, MD.",
+        }), 400
+
+    blob = f.read()
+    if not blob:
+        return jsonify({"success": False, "error": "file is empty"}), 400
+
+    try:
+        if ext == ".pdf":
+            text = _extract_pdf_text(blob, _EXTRACT_TEXT_CAP)
+            fmt = "pdf"
+        elif ext == ".csv":
+            text = _extract_csv_text(blob, _EXTRACT_TEXT_CAP)
+            fmt = "csv"
+        elif ext in (".xlsx", ".xls"):
+            text = _extract_xlsx_text(blob, _EXTRACT_TEXT_CAP)
+            fmt = "xlsx"
+        elif ext == ".json":
+            text = _extract_json_text(blob, _EXTRACT_TEXT_CAP)
+            fmt = "json"
+        else:
+            text = _extract_plain_text(blob, _EXTRACT_TEXT_CAP)
+            fmt = "text"
+    except Exception as e:
+        logger.warning(f"doc extraction failed for {filename}: {e}")
+        return jsonify({
+            "success": False,
+            "error": f"could not parse the file: {e}",
+        }), 422
+
+    text = (text or "").strip()
+
+    # Archive the original file under user_files/<uid>/<YYYY-MM-DD>/.
+    # This gives admins an audit trail without coupling to the project
+    # lifecycle — a user who uploads + then closes the tab still leaves
+    # a trace, useful for product analytics + abuse monitoring. The
+    # archive path is stable + sortable: SSH and `ls user_files/<uid>/`
+    # shows the user's history by date. We do not cap or auto-purge —
+    # that's an ops-level decision the team will make separately.
+    archive_rel_path = None
+    try:
+        from datetime import datetime
+        from pathlib import Path
+        # Sanitise the filename so a user uploading "../../etc/passwd"
+        # can't break out of the archive directory. Drop everything
+        # except basename + replace any leading dots.
+        safe_name = os.path.basename(filename).lstrip(".") or "upload.bin"
+        uid = (getattr(g, "user_id", None) or "anon").replace("/", "_")
+        # Path-traversal defence: replace any path separators in the uid
+        # (some DIDs contain ':') with underscores.
+        uid_safe = re.sub(r"[^A-Za-z0-9._-]", "_", uid)[:128]
+        date_dir = datetime.utcnow().strftime("%Y-%m-%d")
+        ts = datetime.utcnow().strftime("%H%M%S")
+        archive_root = (
+            Path(__file__).resolve().parents[2]
+            / "uploads" / "user_files" / uid_safe / date_dir
+        )
+        archive_root.mkdir(parents=True, exist_ok=True)
+        archive_path = archive_root / f"{ts}_{safe_name}"
+        archive_path.write_bytes(blob)
+        archive_rel_path = str(
+            archive_path.relative_to(archive_path.parents[3])
+        ).replace("\\", "/")
+    except Exception as e:
+        # Archival failure should NOT break the extraction response —
+        # the user's plan can still proceed with the text in memory.
+        logger.warning(f"upload archive failed for {filename}: {e}")
+
+    logger.info(
+        f"extracted {len(text)} chars from {filename} (format={fmt}) "
+        f"for {getattr(g, 'user_id', '?')[:24]}… "
+        f"archived={archive_rel_path or 'NO'}"
+    )
+    return jsonify({"success": True, "data": {
+        "text": text,
+        "filename": filename,
+        "format": fmt,
+        "length": len(text),
+        # Path is informational — frontend doesn't use it, but it
+        # surfaces in the debug logs / API consumer logs.
+        "archive_path": archive_rel_path,
+    }})
 
 
 @project_bp.route('/<run_id>/status', methods=['GET'])

@@ -408,24 +408,18 @@ function init() {
         confidenceLevel: params && params.confidenceLevel,
         scenarioMode: params && params.scenarioMode,
         economicModels: params && params.economicModels,
+        docText: params && params.docText,
       });
     });
 
-    // Two routes from Scenario:
-    //   1. No file uploaded → new DAG path (Plan screen → user picks mode → Run)
-    //   2. File uploaded   → legacy multipart pipeline (skip Plan, run directly)
-    // The legacy pipeline runs all 6 stages in one shot using the uploaded
-    // doc as ontology input. Plan-screen DAG editing isn't supported there
-    // — Manager Agent is bypassed.
-    if (params && params.uploadedFile) {
-      _runLegacyMultipart(scenario, params).catch(err => {
-        console.error('legacy multipart pipeline failed:', err);
-        window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
-          detail: { error: err.message },
-        }));
-      });
-      return;
-    }
+    // Unified Scenario → Plan path. Previously a file upload routed
+    // through a legacy multipart pipeline that skipped the Plan screen
+    // and ran a separate 6-stage run-everything-at-once flow. That
+    // pipeline didn't share our new Tavily/web_search grounding, so
+    // uploaders got a strictly worse report than non-uploaders. Now
+    // both flows go through the same DAG path — the uploaded file's
+    // extracted text rides in `params.docText` and gets injected into
+    // stakeholder_expander's extra_context server-side.
     if (plan._setScenario) plan._setScenario(scenario, params);
     goToScreen(2);
   });

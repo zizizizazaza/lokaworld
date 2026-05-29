@@ -732,6 +732,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         confidence_level=dag.confidence_level,
         scenario_mode=getattr(dag, 'scenario_mode', 'dual'),
         economic_models=list(getattr(dag, 'economic_models', []) or []),
+        doc_text=getattr(dag, 'doc_text', None),
     )
 
     # Apply per-node decision-owner overrides. We mutate the node specs

@@ -27,29 +27,38 @@ export async function planWorkflow({
   confidenceLevel = 80,
   scenarioMode = 'dual',
   economicModels = [],
+  docText = '',
 }) {
+  const payload = {
+    question,
+    mode,
+    agent_count: agentCount,
+    max_rounds: maxRounds,
+    // Forecast window — Manager Agent uses this to set simulation
+    // length expectations and ReportAgent labels its outputs accordingly.
+    time_horizon: timeHorizon,
+    // CI half-width preference — chart_aggregator widens GDP / industry
+    // ranges proportionally (80→±15%, 99→±35%).
+    confidence_level: confidenceLevel,
+    // Scenario outcome count: "single" (1 path), "dual" (optimistic +
+    // pessimistic), "triple" (Bull / Base / Bear). Drives chart line
+    // count + report Scenario Analysis structure.
+    scenario_mode: scenarioMode,
+    // Methodology hint: array of model keys (io, cge, mc, dsge, var)
+    // the user wants ReportAgent to ground its analysis in.
+    economic_models: economicModels,
+  };
+  // Optional: extracted text from a user-uploaded document on the
+  // Scenario page. Backend stamps it on the DAG so the
+  // stakeholder_expansion node can use it as extra_context. Skipped
+  // entirely when no upload — keeps the request body small.
+  if (docText && docText.trim()) {
+    payload.doc_text = docText.trim();
+  }
   const res = await authFetch('/api/workflow/plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      question,
-      mode,
-      agent_count: agentCount,
-      max_rounds: maxRounds,
-      // Forecast window — Manager Agent uses this to set simulation
-      // length expectations and ReportAgent labels its outputs accordingly.
-      time_horizon: timeHorizon,
-      // CI half-width preference — chart_aggregator widens GDP / industry
-      // ranges proportionally (80→±15%, 99→±35%).
-      confidence_level: confidenceLevel,
-      // Scenario outcome count: "single" (1 path), "dual" (optimistic +
-      // pessimistic), "triple" (Bull / Base / Bear). Drives chart line
-      // count + report Scenario Analysis structure.
-      scenario_mode: scenarioMode,
-      // Methodology hint: array of model keys (io, cge, mc, dsge, var)
-      // the user wants ReportAgent to ground its analysis in.
-      economic_models: economicModels,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`planWorkflow ${res.status}`);
   const body = await res.json();

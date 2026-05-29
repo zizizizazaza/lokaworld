@@ -28,6 +28,10 @@ camel-ai==0.2.78
 
 # ============= 文件处理 =============
 PyMuPDF>=1.24.0
+# XLSX/XLS spreadsheet parsing — used by /api/project/extract-doc-text
+# to flatten user-uploaded spreadsheets into plain text that the
+# stakeholder LLM call can chew on.
+openpyxl>=3.1.0
 # 编码检测（支持非UTF-8编码的文本文件）
 charset-normalizer>=3.0.0
 chardet>=5.0.0

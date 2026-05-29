@@ -117,6 +117,16 @@ def workflow_plan():
             if str(m).lower() in _ALLOWED_MODELS
         ]
 
+        # Optional uploaded-document text. Frontend extracts it via
+        # /api/project/extract-doc-text and forwards the result here.
+        # Capped at 20k chars defensively — stakeholder_expander will
+        # trim further to its own prompt budget. Anything bigger is
+        # almost certainly noise the LLM can't use anyway.
+        doc_text = body.get("doc_text") or ""
+        if not isinstance(doc_text, str):
+            doc_text = ""
+        doc_text = doc_text.strip()[:20000] or None
+
         dag = plan_workflow(
             question=question, mode=mode,
             agent_count=agent_count, max_rounds=max_rounds,
@@ -125,6 +135,12 @@ def workflow_plan():
             scenario_mode=scenario_mode,
             economic_models=economic_models,
         )
+        # plan_workflow doesn't take doc_text directly (the planner only
+        # needs the question), but we want it available at run time. So
+        # stamp it onto the DAG after planning. The DAG is what
+        # workflow_executor reads in start_run() to build NodeContext.
+        if doc_text:
+            dag.doc_text = doc_text
 
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
