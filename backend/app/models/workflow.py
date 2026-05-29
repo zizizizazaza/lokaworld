@@ -130,6 +130,18 @@ class WorkflowDAG(BaseModel):
         description="Methodology hints (e.g. ['io', 'cge', 'mc']) "
                     "surfaced in the report's methodology section.",
     )
+    # Optional document text the user uploaded on the Scenario page.
+    # Extracted server-side via /api/project/extract-doc-text (PDF/CSV/
+    # XLSX/JSON → plain text) and injected into stakeholder_expander's
+    # extra_context so the LLM grounds its stakeholder list in the
+    # user's actual data instead of inventing one from the question
+    # alone. Kept on the DAG so workflow_executor can pass it down
+    # through NodeContext to the stakeholder node at run time.
+    doc_text: Optional[str] = Field(
+        default=None,
+        description="Pre-extracted text from a user-uploaded document, "
+                    "used to ground stakeholder expansion.",
+    )
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

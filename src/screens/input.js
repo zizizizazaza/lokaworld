@@ -299,12 +299,18 @@ export function createInput(onSubmit) {
   const fileClear  = el.querySelector('#upload-file-clear');
   const ALLOWED_EXT = ['pdf', 'csv', 'xlsx', 'xls', 'json', 'txt', 'md'];
   const MAX_SIZE   = 50 * 1024 * 1024;
+  // Holds the text the backend extracted from the user's uploaded file.
+  // Populated by setUploadedFile after a successful POST to
+  // /api/project/extract-doc-text. Cleared when the user removes the
+  // file. Forwarded as `docText` in params on Generate plan click.
+  let extractedDocText = '';
 
   function setUploadedFile(file) {
     if (!file) {
       fileInput.value = '';
       fileInfo.style.display = 'none';
       fileName.textContent = '';
+      extractedDocText = '';
       return;
     }
     const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -325,8 +331,36 @@ export function createInput(onSubmit) {
     const sizeStr = sizeKb < 1024
       ? sizeKb.toFixed(1) + ' KB'
       : (sizeKb / 1024).toFixed(2) + ' MB';
-    fileName.textContent = `${file.name} · ${sizeStr}`;
+    fileName.textContent = `${file.name} · ${sizeStr} · extracting…`;
     fileInfo.style.display = 'flex';
+    // Kick off server-side text extraction. We deliberately wait for
+    // the response here (instead of doing it lazily at submit time)
+    // so the user gets immediate feedback if their file is unusable —
+    // a 30s wait on Generate plan after picking a file would feel
+    // worse than a 2-3s wait now. The button's gate logic handles
+    // cancel-while-extracting by checking `extractedDocText` later.
+    (async () => {
+      try {
+        const { authFetch } = await import('../lib/api.js');
+        const form = new FormData();
+        form.append('file', file);
+        const res = await authFetch('/api/project/extract-doc-text', {
+          method: 'POST',
+          body: form,
+        });
+        const body = await res.json();
+        if (!res.ok || !body.success) {
+          throw new Error((body && body.error) || `extract ${res.status}`);
+        }
+        extractedDocText = body.data.text || '';
+        fileName.textContent =
+          `${file.name} · ${sizeStr} · ${body.data.length.toLocaleString()} chars extracted`;
+      } catch (e) {
+        console.warn('doc extraction failed:', e);
+        extractedDocText = '';
+        fileName.textContent = `${file.name} · ${sizeStr} · extraction failed`;
+      }
+    })();
   }
 
   uploadArea.addEventListener('click', () => fileInput.click());
@@ -399,14 +433,15 @@ export function createInput(onSubmit) {
       if (k) economicModels.push(k);
     });
 
-    // File upload: the Scenario screen lets users attach one PDF/CSV/XLSX/
-    // JSON; if present we route to the legacy multipart pipeline (the new
-    // DAG path doesn't accept files). We only forward the file here —
-    // main.js decides which endpoint to hit.
-    let uploadedFile = null;
-    if (uploadCheck && uploadCheck.classList.contains('is-on') && uploadInput && uploadInput.files && uploadInput.files[0]) {
-      uploadedFile = uploadInput.files[0];
-    }
+    // File upload (NEW pipeline): when the user attached a file, the
+    // text was already extracted server-side at pick time and lives in
+    // `extractedDocText`. We forward only that text — not the file
+    // itself — through the normal Generate-plan flow. Stakeholder
+    // expansion uses it as extra_context so the LLM grounds its work
+    // in the user's data.
+    const uploadOn = uploadCheck && uploadCheck.classList.contains('is-on');
+    const hasFile = uploadInput && uploadInput.files && uploadInput.files[0];
+    const docText = (uploadOn && hasFile) ? extractedDocText : '';
     onSubmit && onSubmit(scenario, {
       agentCount,
       maxRounds,
@@ -414,7 +449,7 @@ export function createInput(onSubmit) {
       confidenceLevel,
       scenarioMode: scenarioModeValue,
       economicModels,
-      uploadedFile,
+      docText,
     });
   });
 

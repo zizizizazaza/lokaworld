@@ -191,6 +191,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
         currentConfidenceLevel = cached.confidenceLevel;
         if (cached.scenarioMode) currentScenarioMode = cached.scenarioMode;
         if (Array.isArray(cached.economicModels)) currentEconomicModels = cached.economicModels;
+        if (typeof cached.docText === 'string') currentDocText = cached.docText;
       }
     }
     if (!scenarioText) {
@@ -223,7 +224,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
         && dag.time_horizon === currentTimeHorizon
         && dag.confidence_level === currentConfidenceLevel
         && dag.scenario_mode === currentScenarioMode
-        && JSON.stringify(dag.economic_models || []) === JSON.stringify(currentEconomicModels);
+        && JSON.stringify(dag.economic_models || []) === JSON.stringify(currentEconomicModels)
+        // Invalidate the cached plan if the user changed their upload —
+        // stakeholder expansion uses doc_text as extra_context so a
+        // different file should re-run the planner.
+        && (dag.doc_text || '') === (currentDocText || '');
       if (!cacheValid) {
         setProgress(40, 'Calling /api/workflow/plan…');
         dag = await planWorkflow({
@@ -235,6 +240,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
           confidenceLevel: currentConfidenceLevel,
           scenarioMode: currentScenarioMode,
           economicModels: currentEconomicModels,
+          docText: currentDocText,
         });
         setCurrentDag(dag);
       } else {
@@ -424,6 +430,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
   // (Scenario Analysis section + Methodology references).
   let currentScenarioMode     = 'dual';
   let currentEconomicModels   = [];
+  // User-uploaded document text (already extracted server-side by
+  // input.js on file pick). Forwarded to /api/workflow/plan as the
+  // `doc_text` field so stakeholder_expander can ground its output
+  // in real source material. Empty string when no upload.
+  let currentDocText          = '';
   let currentDag = null;
   let currentRunId = null;
 
@@ -439,6 +450,9 @@ export function createPlan({ onSubmit, onBack } = {}) {
     if (typeof params.maxRounds  === 'number') currentMaxRounds  = params.maxRounds;
     if (typeof params.timeHorizon === 'string')     currentTimeHorizon = params.timeHorizon;
     if (typeof params.confidenceLevel === 'number') currentConfidenceLevel = params.confidenceLevel;
+    if (typeof params.scenarioMode === 'string')    currentScenarioMode = params.scenarioMode;
+    if (Array.isArray(params.economicModels))       currentEconomicModels = params.economicModels;
+    if (typeof params.docText === 'string')         currentDocText = params.docText;
     started = false;          // gate inside runRealPlanning
     el._animated = false;     // gate inside main.js's goToScreen
   };

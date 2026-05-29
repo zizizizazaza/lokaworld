@@ -80,6 +80,13 @@ class NodeContext:
     confidence_level: Optional[int] = None
     scenario_mode: str = "dual"
     economic_models: List[str] = field(default_factory=list)
+    # Plain-text content extracted from the user's uploaded document
+    # (see /api/project/extract-doc-text). When non-empty, the
+    # stakeholder_expansion node forwards it as extra_context to the
+    # stakeholder_expander LLM call so the generated stakeholder map is
+    # grounded in the user's actual data instead of being pure
+    # inference from the scenario question alone.
+    doc_text: Optional[str] = None
     # M3: callback the executor provides so the multi-agent handler can
     # pause the run and wait for a user decision. If None (e.g. the
     # handler is invoked outside the executor), handlers fall back to
@@ -210,9 +217,21 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         logger.warning(f"{node.id} keyword extractor schedule failed: {e}")
 
     try:
+        # When the user uploaded a document on the Scenario page, its
+        # extracted text rides in ctx.doc_text and gets injected here
+        # as extra_context — the LLM uses it to ground the stakeholder
+        # list in the user's actual data. Trim to ~6000 chars so we
+        # don't blow past the prompt budget on huge spreadsheets.
+        _extra = (ctx.doc_text or "").strip()
+        if _extra:
+            _extra = _extra[:6000]
+            logger.info(
+                f"{node.id} using uploaded doc_text ({len(_extra)} chars) "
+                f"as stakeholder context"
+            )
         expanded_md = stakeholder_expander.expand_parallel(
             requirement=ctx.requirement,
-            extra_context="",
+            extra_context=_extra,
         )
     except Exception as e:
         logger.warning(f"{node.id} stakeholder expansion failed: {e}; "

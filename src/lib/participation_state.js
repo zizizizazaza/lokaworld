@@ -163,7 +163,7 @@ export function clearCurrentDag() {
 const SCENARIO_KEY = 'loka:currentScenario:v1';
 const SCENARIO_TTL_MS = 30 * 60 * 1000;
 
-export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, confidenceLevel, scenarioMode, economicModels }) {
+export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, confidenceLevel, scenarioMode, economicModels, docText }) {
   if (!text || !text.trim()) return null;
   const payload = {
     _t: Date.now(),
@@ -178,6 +178,11 @@ export function setCurrentScenario({ text, agentCount, maxRounds, timeHorizon, c
     // configuration is replayed on /plan.
     scenarioMode: scenarioMode || 'dual',
     economicModels: Array.isArray(economicModels) ? economicModels : [],
+    // Optional plain-text content extracted from the user's uploaded
+    // file (Scenario page → /api/project/extract-doc-text). Capped at
+    // ~30k chars by the backend; we just persist it here so Plan
+    // re-hydrates correctly after a refresh.
+    docText: typeof docText === 'string' ? docText : '',
   };
   try {
     localStorage.setItem(SCENARIO_KEY, JSON.stringify(payload));

@@ -56,3 +56,5 @@ secrets/
 
 # OS
 Thumbs.db
+
+.kite-passport/
