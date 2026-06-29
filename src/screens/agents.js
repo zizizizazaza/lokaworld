@@ -2268,6 +2268,25 @@ export function createAgents(onComplete) {
     }
   };
 
+  // Themed demo KG — drives the knowledge graph from a per-use-case dataset
+  // (src/data/use_case_demos.js) so the graph shows THIS case's entities
+  // instead of the Taylor Swift snapshot. Sets customGraphData + stats and
+  // forces a rebuild, mirroring the tail of _loadProject.
+  el._loadDemoKG = (kg) => {
+    if (!kg || !Array.isArray(kg.nodes)) return;
+    customGraphData = { nodes: kg.nodes, edges: Array.isArray(kg.edges) ? kg.edges : [] };
+    const nodeCount = customGraphData.nodes.length;
+    const edgeCount = customGraphData.edges.length;
+    const setStat = (sel, v) => { const x = el.querySelector(sel); if (x) x.textContent = String(v); };
+    setStat('#stat-nodes', nodeCount);
+    setStat('#stat-edges', edgeCount);
+    setStat('#stat-agents', nodeCount);
+    const wrap = el.querySelector('#kg-wrap');
+    if (wrap) { wrap.style.transition = 'none'; wrap.offsetHeight; }
+    if (el._cosmosRebuild) el._cosmosRebuild();
+    el._animated = false;
+  };
+
   return el;
 }
 

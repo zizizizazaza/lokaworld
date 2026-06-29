@@ -48,7 +48,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
             <span style="display:inline-block; width:5px; height:5px;
                          border-radius:50%; background:#fb7c4d;
                          box-shadow:0 0 0 3px rgba(251,124,77,0.18);"></span>
-            <span id="dash-pill-label">Workbench</span>
+            <span id="dash-pill-label">Profile</span>
           </div>
           <h1 style="font-family:'Source Serif 4', Georgia, serif; font-weight:400;
                      font-size:clamp(2rem, 4vw, 3rem); line-height:1.1;

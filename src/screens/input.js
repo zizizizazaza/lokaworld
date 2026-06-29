@@ -1,7 +1,10 @@
 // Scenario screen — LokaWorld Flow design (Stage 1)
-// Conventional form: textarea + horizon/confidence selects + data-source
-// checkboxes + advanced disclosure + primary submit button. Right rail
-// shows clickable starter scenarios.
+// Centered layout: a large scenario input + primary submit, with horizon /
+// confidence / data-sources folded into a collapsed "Advanced settings"
+// tray. Below, the same use-case cards from the landing (plus a Taylor
+// Swift starter) let the visitor pre-fill the input with one click.
+
+import { createUseCases } from '../components/use-cases.js';
 
 const STARTER_EXAMPLES = [
   {
@@ -62,21 +65,15 @@ export function createInput(onSubmit) {
 
   el.innerHTML = `
     <div class="flow-stage">
-      <header class="flow-head">
-        <div class="flow-head__kicker">
-          <span class="flow-head__num">01</span>
-          <span>Scenario</span>
-        </div>
-        <h1 class="flow-head__title">Describe the <em>scenario.</em></h1>
-        <p class="flow-head__sub">Loka deploys thousands of autonomous agents against your question. The clearer the framing, the sharper the simulation.</p>
+      <header class="flow-head flow-head--tight">
+        <h1 class="flow-head__title">Describe your <em>scenario.</em></h1>
+        <p class="flow-head__sub">One clear sentence — the swarm takes it from there.</p>
       </header>
 
-      <div class="flow-scenario-grid">
+      <div class="flow-scenario-grid flow-scenario-grid--centered">
         <div>
           <div class="sc-card">
             <div class="sc-field">
-              <label class="sc-field__label" for="scenario-input">Your scenario <span class="req">*</span></label>
-              <p class="sc-field__hint">Describe the question you want Loka's agents to investigate. The clearer the framing, the sharper the simulation.</p>
               <div class="sc-input-wrap">
                 <textarea class="sc-input" id="scenario-input" placeholder="e.g. Predict the economic impact of…">${STARTER_EXAMPLES[0].text}</textarea>
                 <div class="sc-input-meta">
@@ -214,10 +211,10 @@ export function createInput(onSubmit) {
           </div>
         </div>
 
-        <aside class="sc-examples">
-          <div class="sc-examples__head">Starters</div>
-          ${examplesHtml}
-        </aside>
+        <div class="sc-starters-block">
+          <div class="sc-starters-block__head">Or start from an example</div>
+          <div id="sc-starter-cards"></div>
+        </div>
       </div>
     </div>
   `;
@@ -239,6 +236,28 @@ export function createInput(onSubmit) {
   function updateChar() {
     const n = ta.value.length;
     charCount.textContent = `${n.toLocaleString()} chars`;
+  }
+
+  // ── Fold horizon / confidence / data-sources into the Advanced tray ─────
+  // so the first view is just the big input + run button + example cards.
+  // Then place the submit button directly under the input.
+  (() => {
+    const card = el.querySelector('.sc-card');
+    const advInner = el.querySelector('.sc-adv__inner');
+    const grid2 = el.querySelector('.sc-grid-2');
+    const dataField = uploadArea && uploadArea.closest('.sc-field');
+    const submitRow = el.querySelector('.sc-submit-row');
+    if (advInner && grid2) advInner.prepend(grid2);
+    if (advInner && dataField) advInner.insertBefore(dataField, advInner.children[1] || null);
+    if (card && submitRow && advToggle) card.insertBefore(submitRow, advToggle);
+  })();
+
+  // ── Example cards (same as the landing gallery + a Taylor starter) ──────
+  // Clicking one launches that case's themed walkthrough — straight into the
+  // Simulation step (via main.js's loka:start-usecase-demo conductor).
+  const cardsHost = el.querySelector('#sc-starter-cards');
+  if (cardsHost) {
+    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: true, cta: 'Run →' }));
   }
   function bindSlider(slider, valEl) {
     slider.addEventListener('input', () => {
@@ -456,6 +475,13 @@ export function createInput(onSubmit) {
   ta.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submitBtn.click();
   });
+
+  // Prefill the scenario box for a use-case demo walkthrough (driven by
+  // main.js's conductor) so the input screen shows THIS case, not the
+  // default Taylor Swift starter.
+  el._setDemoScenario = (text) => {
+    if (text && ta) { ta.value = text; }
+  };
 
   return el;
 }
