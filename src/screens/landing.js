@@ -1,4 +1,5 @@
 import { createHomeDemo } from '../components/home-demo.js';
+import { createUseCases } from '../components/use-cases.js';
 import { openPilotForm } from '../components/pilot-form.js';
 
 // Landing — LokaWorld Home v3 (editorial b&w + particle globe + ticker + pipeline)
@@ -6,8 +7,12 @@ import { openPilotForm } from '../components/pilot-form.js';
 // Self-contained module that returns the landing root <div>. Three.js is loaded
 // from a CDN <script> tag in index.html, so we read it from `window.THREE`.
 //
-// Exit hook: the legacy `onStart` callback (passed by main.js) is wired to all
-// three CTAs (hero, end CTA, nav). Click → goToScreen(1) → Scenario.
+// Exit hooks (passed by main.js):
+//   onStart — the "Start simulation" CTAs (nav + end). May route through
+//             login when Privy is configured.
+//   onDemo  — demo entry points (Fig. 02 live demo, Fig. 04 use cases).
+//             Always drops straight into the demo flow, no login wall.
+//             Falls back to onStart when not supplied.
 
 const FONT_OPTIONS = [
   { id: 'familjen',     name: 'Familjen Grotesk · nordic',           family: "'Familjen Grotesk', system-ui, sans-serif", weight: 700, style: 'normal', tracking: '-0.035em' },
@@ -57,7 +62,8 @@ const PARTNER_ICONS = {
   ],
 };
 
-export function createLanding(onStart) {
+export function createLanding(onStart, onDemo) {
+  onDemo = onDemo || onStart;
   const el = document.createElement('div');
   el.className = 'screen landing-v3';
   el.id = 'screen-landing';
@@ -75,6 +81,10 @@ export function createLanding(onStart) {
                 title="LokaWorld is in beta — features and accuracy are still evolving.">
             BETA
           </span>
+        </div>
+        <div class="lv3-nav__links">
+          <a href="#demo" data-scroll="demo">Live Demo</a>
+          <a href="#use-cases" data-scroll="use-cases">Use Case</a>
         </div>
         <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
       </nav>
@@ -134,7 +144,7 @@ export function createLanding(onStart) {
       <section class="lv3-section lv3-section--pipe" id="how">
         <div class="lv3-pipe-head">
           <div class="lv3-pipe-head__left">
-            <span class="lv3-section__label">Fig. 03 · Architecture</span>
+            <span class="lv3-section__label">Architecture</span>
             <h2 class="lv3-section__title">From a sentence to a structured forecast — in five stages.</h2>
           </div>
           <div class="lv3-pipe-head__right">
@@ -247,7 +257,7 @@ export function createLanding(onStart) {
       <!-- PARTNERS -->
       <section class="lv3-section lv3-section--partners" id="partners">
         <div class="lv3-partners-head">
-          <span class="lv3-section__label">Fig. 04 · Ecosystem</span>
+          <span class="lv3-section__label">Ecosystem</span>
           <h2 class="lv3-section__title">Data infrastructure &amp; settlement partners.</h2>
           <p class="lv3-partners-head__desc">Loka integrates with leading data platforms and blockchain settlement layers for transparent, auditable simulations.</p>
         </div>
@@ -286,8 +296,16 @@ export function createLanding(onStart) {
   // ─── Inject home demo (Fig. 02 · Live demo) between ticker and pipeline ───
   const pipeSection = el.querySelector('.lv3-section--pipe');
   if (pipeSection) {
-    const demo = createHomeDemo({ onStart });
+    const demo = createHomeDemo({ onStart: onDemo });
     pipeSection.parentNode.insertBefore(demo, pipeSection);
+  }
+
+  // ─── Inject use-case gallery (Fig. 03) right after Live Demo, before the
+  //     pipeline. (demo was inserted just before pipeSection above, so
+  //     inserting here lands use-cases between demo and pipeline.) ───
+  if (pipeSection) {
+    const useCases = createUseCases({ onStart: onDemo });
+    pipeSection.parentNode.insertBefore(useCases, pipeSection);
   }
   el.querySelector('[data-action="learn"]')?.addEventListener('click', () => {
     el.querySelector('#how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });

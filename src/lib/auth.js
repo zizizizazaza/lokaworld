@@ -261,3 +261,181 @@ export function notifyLoggedIn(user) {
   // forget — main.js's auth-changed listener doesn't need the result.
   syncEmailToBackend();
 }
+
+// ────────────────────────────────────────────────────────────────────
+// OAuth login (Google / Twitter-X) — PKCE redirect flow.
+//
+// Privy doesn't publish a REST spec for OAuth; their SDKs wrap it. We
+// replicate the same two-call flow the SDK uses, verified against the
+// live API (oauth/init requires state + code_challenge with PKCE):
+//   1. loginWithOAuth(provider)
+//        POST /oauth/init { provider, redirect_to, state, code_challenge,
+//                           code_challenge_method:'S256' }   → { url }
+//        Stash {verifier, state} in sessionStorage, then redirect to url.
+//   2. completeOAuthRedirect()   ← called on app boot
+//        Reads ?privy_oauth_code & ?privy_oauth_state from the return URL,
+//        POST /oauth/authenticate { authorization_code, state, code_verifier }
+//        → same token payload as email auth. Persist + return user.
+//
+// Requires the provider to be enabled in the Privy dashboard, with this
+// origin whitelisted as an allowed OAuth redirect URL.
+// ────────────────────────────────────────────────────────────────────
+
+const OAUTH_PKCE_KEY = 'loka:oauth:pkce:v1';
+export const OAUTH_PROVIDERS = { google: 'google', twitter: 'twitter' };
+
+function _b64url(buf) {
+  let s = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function _randomString(byteLen = 48) {
+  const a = new Uint8Array(byteLen);
+  crypto.getRandomValues(a);
+  return _b64url(a.buffer);
+}
+
+async function _pkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return _b64url(digest);
+}
+
+// Where Privy should send the user back after the provider login. We keep
+// it on the same origin+path so the SPA boots and completeOAuthRedirect()
+// can finish the handshake. Hash/query are dropped from the redirect target
+// (Privy appends its own query params on return).
+function _oauthRedirectTarget() {
+  return window.location.origin + window.location.pathname;
+}
+
+/**
+ * Kick off an OAuth login. Redirects the browser to the provider — the
+ * promise only rejects on a setup error (it never resolves on success,
+ * because navigation happens first).
+ */
+export async function loginWithOAuth(provider) {
+  if (!PRIVY_APP_ID) {
+    throw new Error('VITE_PRIVY_APP_ID not set — login disabled');
+  }
+  if (!OAUTH_PROVIDERS[provider]) {
+    throw new Error(`Unsupported OAuth provider: ${provider}`);
+  }
+  // Field names + PKCE shape verified against @privy-io/js-sdk-core's
+  // OAuthApi.generateURL: body is { redirect_to, provider, code_challenge,
+  // state_code } — the state field is `state_code`, and no explicit
+  // code_challenge_method (S256 is implied). Verifier/state are base64url
+  // of 36 random bytes, matching the SDK's createCodeVerifier/createStateCode.
+  const verifier = _randomString(36);
+  const state_code = _randomString(36);
+  const code_challenge = await _pkceChallenge(verifier);
+  const redirect_to = _oauthRedirectTarget();
+
+  try {
+    sessionStorage.setItem(OAUTH_PKCE_KEY, JSON.stringify({ verifier, state_code, provider }));
+  } catch {}
+
+  const res = await fetch(`${PRIVY_API_BASE}/oauth/init`, {
+    method: 'POST',
+    headers: _privyHeaders(),
+    body: JSON.stringify({
+      redirect_to,
+      provider,
+      code_challenge,
+      state_code,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Sign-in with ${provider} is unavailable right now (${res.status}). ${body.slice(0, 160)}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  const url = data.url || data.authorization_url || data.redirect_url;
+  if (!url) {
+    throw new Error('Privy did not return an OAuth URL.');
+  }
+  window.location.href = url;
+}
+
+/** True when the current URL carries an OAuth return code. */
+export function hasPendingOAuthRedirect() {
+  return new URLSearchParams(window.location.search).has('privy_oauth_code');
+}
+
+/**
+ * Finish an OAuth login if the page was loaded as a provider redirect.
+ * Returns the logged-in user on success, or null when there's nothing to
+ * do. Throws on a genuine auth failure. Always strips the OAuth query
+ * params from the URL afterward so a refresh doesn't re-trigger it.
+ */
+export async function completeOAuthRedirect() {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('privy_oauth_code');
+  if (!code) return null;
+  const stateRet = params.get('privy_oauth_state');
+  // code_type is echoed back by Privy (privy_oauth_code_type); default to
+  // 'oauth' if a future API version stops sending it.
+  const codeType = params.get('privy_oauth_code_type') || 'oauth';
+
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(OAUTH_PKCE_KEY) || 'null'); } catch {}
+
+  const cleanUrl = () => {
+    try { sessionStorage.removeItem(OAUTH_PKCE_KEY); } catch {}
+    const u = new URL(window.location.href);
+    ['privy_oauth_code', 'privy_oauth_state', 'privy_oauth_provider', 'privy_oauth_code_type'].forEach(k => u.searchParams.delete(k));
+    try { history.replaceState({}, '', u.pathname + u.search + u.hash); } catch {}
+  };
+
+  if (!saved || !saved.verifier) {
+    cleanUrl();
+    throw new Error('Sign-in session expired. Please try again.');
+  }
+  if (stateRet && saved.state_code && stateRet !== saved.state_code) {
+    cleanUrl();
+    throw new Error('Sign-in could not be verified (state mismatch). Please try again.');
+  }
+
+  try {
+    // Body shape verified against js-sdk-core OAuthApi.loginWithCode:
+    // { authorization_code, code_type, state_code, code_verifier, mode }.
+    const res = await fetch(`${PRIVY_API_BASE}/oauth/authenticate`, {
+      method: 'POST',
+      headers: _privyHeaders(),
+      body: JSON.stringify({
+        authorization_code: code,
+        code_type: codeType,
+        state_code: stateRet || saved.state_code,
+        code_verifier: saved.verifier,
+        mode: 'login',
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      // First-run diagnostic: if the contract differs, this prints exactly
+      // what Privy sent back so the authenticate body can be reconciled.
+      console.error('[oauth] authenticate failed', res.status, body,
+        'callback params:', Object.fromEntries(params.entries()));
+      throw new Error(`Sign-in failed (${res.status}). ${body.slice(0, 160)}`);
+    }
+    const data = await res.json();
+    const email = data.user?.email?.address || data.user?.email || null;
+    const payload = {
+      token: data.token || data.identity_token,
+      refresh_token: data.refresh_token || null,
+      user: {
+        id: data.user?.id || data.user?.did,
+        email,
+      },
+      saved_at: Date.now(),
+    };
+    if (!payload.token) {
+      throw new Error('Privy did not return an access token.');
+    }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch {}
+    return payload.user;
+  } finally {
+    cleanUrl();
+  }
+}

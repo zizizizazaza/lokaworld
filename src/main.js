@@ -8,7 +8,8 @@ import { createAgents } from './screens/agents.js';
 import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
-import { isLoggedIn, isLoginConfigured, syncEmailToBackend } from './lib/auth.js';
+import { isLoggedIn, isLoginConfigured, syncEmailToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
+import { openLoginModal } from './components/login_modal.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -236,7 +237,7 @@ _navUserMenu.querySelectorAll('button[data-action]').forEach(btn => {
   });
 });
 
-_navSignin.addEventListener('click', () => goToScreen(5));
+_navSignin.addEventListener('click', () => openLoginModal());
 
 // Map screen index → URL hash. Used both ways: setting hash on nav
 // (so URL reflects current view) and parsing hash on page load /
@@ -387,11 +388,18 @@ function init() {
   //   - Logged in    → Dashboard (6)
   //   - Not logged in + Privy configured → Login (5)
   //   - Privy not configured (dev)        → Scenario (1) directly
-  const landing   = createLanding(() => {
-    if (isLoggedIn()) return goToScreen(6);
-    if (isLoginConfigured()) return goToScreen(5);
-    return goToScreen(1);
-  });
+  const landing   = createLanding(
+    // onStart — "Start simulation" CTAs. Logged in → dashboard; otherwise
+    // login when Privy is configured, else straight to Scenario.
+    () => {
+      if (isLoggedIn()) return goToScreen(6);
+      if (isLoginConfigured()) return openLoginModal();
+      return goToScreen(1);
+    },
+    // onDemo — demo entry points (live demo, use cases). Never gates on
+    // login; demo mode runs client-side, so just open the Scenario flow.
+    () => goToScreen(1),
+  );
   const input     = createInput((scenario, params) => {
     // Persist scenario + tunables so Plan screen can recover state when
     // user navigates away and clicks back. Without this, the closure
@@ -539,11 +547,12 @@ function init() {
     if (detail.loggedIn) {
       goToScreen(6); // dashboard
     } else {
-      goToScreen(5); // login
+      goToScreen(0); // logged out → marketing home
     }
   });
   window.addEventListener('loka:auth-expired', () => {
-    goToScreen(5);
+    goToScreen(0);
+    openLoginModal();
   });
 
   // If the page loads with #agents?project=xxx / #report?project=xxx /
@@ -770,3 +779,13 @@ function init() {
 }
 
 init();
+
+// If we returned from a Google / X OAuth redirect, finish the handshake.
+// No-op on a normal boot (returns null when the URL has no oauth code).
+// On success notifyLoggedIn fires loka:auth-changed → routes to dashboard.
+completeOAuthRedirect()
+  .then((user) => { if (user) notifyLoggedIn(user); })
+  .catch((err) => {
+    console.warn('OAuth sign-in did not complete:', err);
+    openLoginModal();
+  });
