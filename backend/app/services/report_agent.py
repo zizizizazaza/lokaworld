@@ -145,6 +145,36 @@ def _strict_language_directive() -> str:
     return get_language_instruction()
 
 
+def _current_date_directive() -> str:
+    """Tell the model what "today" is so its temporal framing is consistent.
+
+    Without this, the LLM anchors on whatever years dominate its training /
+    web-search snippets (often the prior year), so reports drift to a stale
+    "now" — e.g. citing last year's figures as the present. Pinning the
+    current date keeps past/present/future framing correct: anything before
+    today is historical, the current year is the present, later years are
+    projections.
+    """
+    now = datetime.now()
+    locale = get_locale() or 'zh'
+    if locale.startswith('en'):
+        return (
+            f"CURRENT DATE: today is {now.strftime('%B %d, %Y')} "
+            f"(year {now.year}). Frame all temporal references from this "
+            f"vantage point: treat dates before today as historical "
+            f"context, the current year as the present, and later years as "
+            f"forward-looking projections. Do not present prior-year data as "
+            f"if it were the present, and do not write as though an earlier "
+            f"year is 'now'."
+        )
+    return (
+        f"当前日期：今天是 {now.year}年{now.month}月{now.day}日。"
+        f"请以此为时间基准组织所有时间表述：早于今天的数据视为历史参照，"
+        f"当前年份视为现在，更晚的年份视为前瞻性预测。不要把往年的数据"
+        f"当作当下，也不要把更早的年份当成“现在”来写。"
+    )
+
+
 class ReportLogger:
     """
     Report Agent 详细日志记录器
@@ -2014,7 +2044,10 @@ class ReportAgent:
         if progress_callback:
             progress_callback("planning", 30, t('progress.generatingOutline'))
         
-        system_prompt = f"{PLAN_SYSTEM_PROMPT}\n\n{_strict_language_directive()}"
+        system_prompt = (
+            f"{PLAN_SYSTEM_PROMPT}\n\n{_current_date_directive()}"
+            f"\n\n{_strict_language_directive()}"
+        )
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),
@@ -2153,7 +2186,10 @@ class ReportAgent:
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"
 
-        system_prompt = f"{system_prompt}\n\n{_strict_language_directive()}"
+        system_prompt = (
+            f"{system_prompt}\n\n{_current_date_directive()}"
+            f"\n\n{_strict_language_directive()}"
+        )
 
         # 构建用户prompt - 每个已完成章节各传入最大4000字
         if previous_sections:

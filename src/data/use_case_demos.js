@@ -20,6 +20,7 @@
 import diversificationReport from './reports/diversification.js';
 import cleanWaterReport from './reports/clean-water.js';
 import culturalExpoReport from './reports/cultural-expo.js';
+import microfinanceReport from './reports/microfinance.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -79,67 +80,12 @@ export const USE_CASE_DEMOS = [
     scenario: 'A microfinance and skills program reaches 100,000 women entrepreneurs. Model the effect on household income, the local economic multiplier, and new business formation.',
     params: { timeHorizon: '5y', agentCount: 2000 },
     hero: [
-      { num: '+<em>34</em>%', label: 'Household income<br><span>participating households, baseline</span>' },
-      { num: '<em>1.7</em>×', label: 'Local economic multiplier<br><span>spending recirculated in-community</span>' },
-      { num: '+<em>58</em>K', label: 'New microbusinesses<br><span>formed over the program horizon</span>' },
+      { num: '<em>2.2–2.8</em>×', label: 'Local economic multiplier<br><span>spending recirculated in-community</span>' },
+      { num: '$<em>240–500</em>M', label: 'Aggregate household income boost<br><span>across participating households</span>' },
+      { num: '+<em>120–200</em>K', label: 'New jobs created<br><span>over the program horizon</span>' },
     ],
-    report: {
-      title: 'Women\'s Economic Inclusion: A 100,000-Entrepreneur Microfinance & Skills Program',
-      subtitle: 'Case study — grassroots economic development',
-      classification: 'CONFIDENTIAL', date: 'Development brief', model: 'Multi-agent swarm × local-economy modelling',
-      abstract: 'A combined microfinance-and-skills program reaching 100,000 women entrepreneurs raises participating household income by <strong>34%</strong>, generates a <strong>1.7× local multiplier</strong> as earnings recirculate in-community, and seeds <strong>58,000 new microbusinesses</strong>. The skills component is decisive — capital alone underperforms; pairing credit with training roughly doubles survival rates of new ventures in the simulation.',
-      sections: [
-        { num: '1', title: 'Executive Summary: credit plus skills, not credit alone', body: `<p>Income gains are large and broadly distributed: participating households see income rise <strong>34%</strong>. Because low-income households spend locally, a <strong>1.7×</strong> local multiplier keeps most of that gain inside the community — lifting non-participant neighbours through demand for goods and services, not just the borrowers themselves.</p>
-<p>The single most important finding is that the <strong>skills component is decisive</strong>. Credit disbursed without training underperforms by a wide margin in the simulation; pairing capital with practical business training roughly doubles the 24-month survival rate of new ventures.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>Household income <strong>+34%</strong> for participants (baseline).</li>
-<li>Local economic multiplier <strong>1.7×</strong> as earnings recirculate in-community.</li>
-<li><strong>+58,000</strong> new microbusinesses formed over the program horizon.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: the training gap', body: `<p>Agent simulation of 100,000 women entrepreneurs, lenders, and local markets shows two distinct populations: trained borrowers who build durable micro-enterprises, and untrained borrowers who are markedly more likely to default or fold within two years. The program's realised return is therefore highly sensitive to follow-through on the skills curriculum, not to loan volume.</p>
-<blockquote>Modelled program officer: "The loan opens the door. The training is what keeps the business alive past month eighteen — and it's where the income gain actually comes from."<cite>Synthesised from entrepreneur + lender agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: durability and reinvestment', body: `<p>Credit-plus-skills outperforms credit-only across every metric the model tracks, and women's control over the resulting earnings correlates with higher reinvestment in children's schooling and nutrition — a forward driver of future household productivity.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Metric</th><th>Credit only</th><th>Credit + skills</th></tr></thead>
-<tbody>
-<tr><td>24-month business survival</td><td>41%</td><td>78%</td></tr>
-<tr><td>Household income gain</td><td>+12%</td><td>+34%</td></tr>
-<tr><td>Default / distress rate</td><td>High</td><td>Low</td></tr>
-</tbody></table></div>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>Optimistic (+45% income):</strong> a strong skills curriculum paired with market-linkage support that lets new businesses reach demand beyond their immediate locality. <strong>Baseline (+34%).</strong> <strong>Pessimistic (&lt;+18%):</strong> credit-only delivery with weak follow-through, producing higher default and venture failure.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Over-indebtedness</strong> — likelihood medium, impact high. Credit without training raises default and household-distress risk; loan sizing must track repayment capacity.</li>
-<li><strong>Market saturation</strong> — likelihood medium, impact medium. Too many similar microbusinesses in one locality compress margins and erode the income gain.</li>
-<li><strong>Skills drop-off</strong> — likelihood medium, impact high. If the training component is under-resourced, the program collapses toward the credit-only (pessimistic) case.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Never disburse credit without skills.</strong> The training component is the difference-maker between the baseline and pessimistic outcomes.</li>
-<li><strong>Add market-linkage support</strong> so new businesses reach demand beyond their immediate locality and avoid saturation.</li>
-<li><strong>Sequence loan sizes</strong> to demonstrated track record to contain over-indebtedness.</li>
-</ol>` },
-      ],
-    },
-    kg: {
-      nodes: [
-        n('found', 'Program Funder', 'Fund', 'Capitalises the facility'),
-        n('mfi', 'Microfinance Institution', 'Company', 'Disburses & services loans'),
-        n('skills', 'Skills & Training Provider', 'GovAgency', 'The decisive component'),
-        n('women', '100K Women Entrepreneurs', 'Stakeholder', 'Primary participants'),
-        n('hh', 'Participating Households', 'Stakeholder', '+34% income'),
-        n('biz', 'New Microbusinesses', 'Sector', '58K formed'),
-        n('market', 'Local Markets', 'Sector', 'Where earnings recirculate'),
-        n('children', 'Children / Schooling', 'Stakeholder', 'Reinvestment target'),
-        n('mult', '1.7× Multiplier', 'Metric', 'Local recirculation'),
-        n('income', '+34% Income', 'Metric', 'Household income lift'),
-      ],
-      edges: [
-        e('found', 'mfi', 'FUNDS'), e('found', 'skills', 'FUNDS'), e('mfi', 'women', 'LENDS_TO'),
-        e('skills', 'women', 'TRAINS'), e('women', 'biz', 'STARTS'), e('biz', 'market', 'SELLS_IN'),
-        e('women', 'hh', 'SUPPORTS'), e('hh', 'income', 'GAINS'), e('hh', 'children', 'REINVESTS_IN'),
-        e('market', 'mult', 'DRIVES'), e('biz', 'mult', 'DRIVES'), e('income', 'mult', 'FEEDS'),
-      ],
-    },
+    report: microfinanceReport, // real generated report (./reports/microfinance.js)
+    kg: microfinanceReport.kg,
   },
 
   // ── 4 · Public policy — skilled residency visa ────────────────────────
