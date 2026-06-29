@@ -19,7 +19,7 @@ export function createHomeDemo({ onStart } = {}) {
   el.innerHTML = `
     <div class="hdemo-head">
       <div>
-        <span class="lv3-section__label">Fig. 02 · Live demo</span>
+        <span class="lv3-section__label">Live demo</span>
         <h2 class="lv3-section__title">Live Demo.</h2>
       </div>
       <p class="hdemo-head__desc">A scripted walkthrough using the same engine that powers Loka. Type a scenario, watch the world build itself, read the report — in three acts.</p>

@@ -210,6 +210,37 @@ export function clearCurrentScenario() {
   try { localStorage.removeItem(SCENARIO_KEY); } catch {}
 }
 
+// ── Per-case demo dataset ───────────────────────────────────────────────
+// When a visitor clicks a use-case card on the landing page, we stash that
+// case's full themed dataset here (scenario text, knowledge-graph nodes,
+// report content, headline metrics). The flow screens read it via
+// getDemoCase() in their demo fallback path (no projectId) so the whole
+// walkthrough — input → KG → report — is themed to that case instead of
+// the default Taylor Swift snapshot. Session-scoped: a normal visit never
+// sees it, and it clears when the tab closes.
+const DEMO_CASE_KEY = 'loka:demoCase:v1';
+
+export function setDemoCase(demoCase) {
+  try {
+    if (!demoCase) { sessionStorage.removeItem(DEMO_CASE_KEY); return null; }
+    sessionStorage.setItem(DEMO_CASE_KEY, JSON.stringify(demoCase));
+  } catch {}
+  return demoCase;
+}
+
+export function getDemoCase() {
+  try {
+    const raw = sessionStorage.getItem(DEMO_CASE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearDemoCase() {
+  try { sessionStorage.removeItem(DEMO_CASE_KEY); } catch {}
+}
+
 // ── Active run persistence ──────────────────────────────────────────────
 // When a run is in flight, we cache its run_id so a page refresh can
 // re-attach to the still-running backend job instead of showing the

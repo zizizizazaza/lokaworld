@@ -27,13 +27,80 @@ function _privyHeaders() {
   }
   return {
     'Content-Type': 'application/json',
+    'Accept': 'application/json',
     'privy-app-id': PRIVY_APP_ID,
-    'privy-client': 'loka-vanilla-1.0',
+    // Privy's OAuth endpoints validate `privy-client` against the format
+    // "<sdk-name>:<version>" that its official SDKs send (e.g.
+    // "react-auth:3.29.2", "js-sdk-core:0.67.0"). An arbitrary string here
+    // is rejected by /oauth/authenticate with 401 invalid_credentials
+    // ("Please specify authorization_code and state_code"), even though
+    // the body is correct — which is why email OTP (whose /passwordless/*
+    // endpoints don't enforce this) worked while Google/X did not. We
+    // impersonate the official react-auth client string so OAuth passes.
+    'privy-client': 'react-auth:3.29.2',
   };
 }
 
 export function isLoginConfigured() {
   return Boolean(PRIVY_APP_ID);
+}
+
+/** Pull display fields from Privy's user.linked_accounts (Google email,
+ *  Twitter @handle, email OTP address). */
+function _profileFromPrivyUser(privyUser) {
+  if (!privyUser) return null;
+  const id = privyUser.id || privyUser.did;
+  const linked = Array.isArray(privyUser.linked_accounts) ? privyUser.linked_accounts : [];
+
+  let email = null;
+  let handle = null;
+  let loginMethod = null;
+  let displayName = null;
+
+  const emailAcc = linked.find((la) => la && la.type === 'email');
+  if (emailAcc?.address) email = emailAcc.address;
+
+  const googleAcc = linked.find((la) => la && la.type === 'google_oauth');
+  if (googleAcc?.email) {
+    email = email || googleAcc.email;
+    loginMethod = 'google';
+    displayName = googleAcc.email;
+  }
+
+  const twitterAcc = linked.find((la) => la && la.type === 'twitter_oauth');
+  if (twitterAcc?.username) {
+    handle = twitterAcc.username;
+    if (!loginMethod) loginMethod = 'twitter';
+    if (!displayName) displayName = `@${twitterAcc.username}`;
+  }
+
+  const topEmail = privyUser.email?.address || privyUser.email;
+  if (topEmail && typeof topEmail === 'string') {
+    email = email || topEmail;
+    displayName = displayName || topEmail;
+  }
+
+  if (email && !displayName) {
+    loginMethod = loginMethod || 'email';
+    displayName = email;
+  }
+
+  return { id, email, handle, displayName, loginMethod };
+}
+
+/** Nav pill label + tooltip from stored user object. */
+export function getUserDisplay(u) {
+  if (!u) return { label: 'user', title: '', avatarChar: 'U' };
+  const raw = u.displayName || u.email || (u.handle ? `@${u.handle}` : '') || 'user';
+  let label = raw;
+  if (raw.includes('@') && raw.includes('.')) {
+    label = raw.split('@')[0];
+  } else if (raw.startsWith('@')) {
+    label = raw.slice(1);
+  }
+  if (label.length > 16) label = label.slice(0, 15) + '…';
+  const avatarChar = (raw.replace(/^@/, '')[0] || 'u').toUpperCase();
+  return { label, title: raw, avatarChar };
 }
 
 /**
@@ -78,15 +145,16 @@ export async function verifyEmailCode(email, code) {
     throw new Error(`Privy auth failed (${res.status}): ${body.slice(0, 200)}`);
   }
   const data = await res.json();
-  // Privy returns { token, identity_token, refresh_token, user, ... }.
-  // We store the access token (used for /api/* Authorization headers)
-  // and minimal user info for the nav bar.
+  const profile = _profileFromPrivyUser(data.user) || {};
   const payload = {
     token: data.token || data.identity_token,
     refresh_token: data.refresh_token || null,
     user: {
-      id: data.user?.id || data.user?.did,
+      id: profile.id || data.user?.id || data.user?.did,
       email: email.trim().toLowerCase(),
+      handle: profile.handle || null,
+      displayName: email.trim().toLowerCase(),
+      loginMethod: 'email',
     },
     saved_at: Date.now(),
   };
@@ -179,14 +247,7 @@ export async function refreshSession() {
     refresh_token: data.refresh_token || a.refresh_token,
     identity_token: data.identity_token || a.identity_token || null,
     user: data.user
-      ? {
-          id: data.user.id || data.user.did || a.user?.id,
-          email: a.user?.email
-            || (Array.isArray(data.user.linked_accounts)
-                ? (data.user.linked_accounts.find(
-                    (la) => la && la.type === 'email')?.address || '')
-                : ''),
-        }
+      ? { ...a.user, ..._profileFromPrivyUser(data.user) }
       : a.user,
     saved_at: Date.now(),
   };
@@ -230,26 +291,31 @@ export function logout() {
   }));
 }
 
-/** Push the locally-known email up to the backend so the User row has
- *  it for completion notifications. Privy's access token JWT doesn't
- *  carry email, so the only way to get it server-side without calling
- *  Privy's user API is for the client to forward it on login.
- *
- *  Safe to call multiple times — backend just re-writes the column.
- *  Failures are swallowed; emails are nice-to-have, never block UX. */
-export async function syncEmailToBackend() {
+/** Push profile (email / OAuth handle) to backend User row. */
+export async function syncProfileToBackend() {
   const u = getUser();
-  if (!u || !u.email || !u.id) return;
+  if (!u || !u.id) return;
+  if (!u.email && !u.handle && !u.displayName) return;
   try {
     const { authFetch } = await import('./api.js');
-    await authFetch('/api/auth/sync_email', {
+    await authFetch('/api/auth/sync_profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: u.email }),
+      body: JSON.stringify({
+        email: u.email || undefined,
+        display_name: u.displayName || undefined,
+        login_method: u.loginMethod || undefined,
+        handle: u.handle || undefined,
+      }),
     });
   } catch (e) {
-    console.warn('sync_email failed:', e);
+    console.warn('sync_profile failed:', e);
   }
+}
+
+/** @deprecated alias — calls syncProfileToBackend */
+export async function syncEmailToBackend() {
+  return syncProfileToBackend();
 }
 
 /** Mark login complete — fired by the login screen so main.js can route. */
@@ -259,5 +325,201 @@ export function notifyLoggedIn(user) {
   }));
   // Push the email to the backend so completion emails work. Fire-and-
   // forget — main.js's auth-changed listener doesn't need the result.
-  syncEmailToBackend();
+  syncProfileToBackend();
+}
+
+// ────────────────────────────────────────────────────────────────────
+// OAuth login (Google / Twitter-X) — PKCE redirect flow.
+//
+// Privy doesn't publish a REST spec for OAuth; their SDKs wrap it. We
+// replicate the same two-call flow the SDK uses, verified against the
+// live API (oauth/init requires state + code_challenge with PKCE):
+//   1. loginWithOAuth(provider)
+//        POST /oauth/init { provider, redirect_to, state, code_challenge,
+//                           code_challenge_method:'S256' }   → { url }
+//        Stash {verifier, state} in sessionStorage, then redirect to url.
+//   2. completeOAuthRedirect()   ← called on app boot
+//        Reads ?privy_oauth_code & ?privy_oauth_state from the return URL,
+//        POST /oauth/authenticate { authorization_code, state_code,
+//           code_verifier, provider, mode:'login-or-sign-up' }
+//        → same token payload as email auth. Persist + return user.
+//
+// Requires the provider to be enabled in the Privy dashboard, with this
+// origin whitelisted as an allowed OAuth redirect URL.
+// ────────────────────────────────────────────────────────────────────
+
+const OAUTH_PKCE_KEY = 'loka:oauth:pkce:v1';
+export const OAUTH_PROVIDERS = { google: 'google', twitter: 'twitter' };
+
+function _b64url(buf) {
+  let s = '';
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function _randomString(byteLen = 48) {
+  const a = new Uint8Array(byteLen);
+  crypto.getRandomValues(a);
+  return _b64url(a.buffer);
+}
+
+async function _pkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return _b64url(digest);
+}
+
+// Where Privy should send the user back after the provider login. We keep
+// it on the same origin+path so the SPA boots and completeOAuthRedirect()
+// can finish the handshake. Hash/query are dropped from the redirect target
+// (Privy appends its own query params on return).
+function _oauthRedirectTarget() {
+  return window.location.origin + window.location.pathname;
+}
+
+/**
+ * Kick off an OAuth login. Redirects the browser to the provider — the
+ * promise only rejects on a setup error (it never resolves on success,
+ * because navigation happens first).
+ */
+export async function loginWithOAuth(provider) {
+  if (!PRIVY_APP_ID) {
+    throw new Error('VITE_PRIVY_APP_ID not set — login disabled');
+  }
+  if (!OAUTH_PROVIDERS[provider]) {
+    throw new Error(`Unsupported OAuth provider: ${provider}`);
+  }
+  // Field names + PKCE shape verified against @privy-io/js-sdk-core's
+  // OAuthApi.generateURL: body is { redirect_to, provider, code_challenge,
+  // state_code } — the state field is `state_code`, and no explicit
+  // code_challenge_method (S256 is implied). Verifier/state are base64url
+  // of 36 random bytes, matching the SDK's createCodeVerifier/createStateCode.
+  const verifier = _randomString(36);
+  const state_code = _randomString(36);
+  const code_challenge = await _pkceChallenge(verifier);
+  const redirect_to = _oauthRedirectTarget();
+
+  try {
+    sessionStorage.setItem(OAUTH_PKCE_KEY, JSON.stringify({ verifier, state_code, provider }));
+  } catch {}
+
+  const res = await fetch(`${PRIVY_API_BASE}/oauth/init`, {
+    method: 'POST',
+    headers: _privyHeaders(),
+    body: JSON.stringify({
+      redirect_to,
+      provider,
+      code_challenge,
+      state_code,
+    }),
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Sign-in with ${provider} is unavailable right now (${res.status}). ${body.slice(0, 160)}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  const url = data.url || data.authorization_url || data.redirect_url;
+  if (!url) {
+    throw new Error('Privy did not return an OAuth URL.');
+  }
+  window.location.href = url;
+}
+
+/** True when the current URL carries an OAuth return code. */
+export function hasPendingOAuthRedirect() {
+  return new URLSearchParams(window.location.search).has('privy_oauth_code');
+}
+
+/**
+ * Finish an OAuth login if the page was loaded as a provider redirect.
+ * Returns the logged-in user on success, or null when there's nothing to
+ * do. Throws on a genuine auth failure. Always strips the OAuth query
+ * params from the URL afterward so a refresh doesn't re-trigger it.
+ */
+export async function completeOAuthRedirect() {
+  // Read the callback params exactly the way Privy's official SDK does:
+  // `new URLSearchParams(window.location.search).get('privy_oauth_code')`.
+  // Privy URL-encodes the callback with application/x-www-form-urlencoded,
+  // where a literal '+' in the query string represents a SPACE — so
+  // URLSearchParams' '+'→space decoding reproduces the ORIGINAL code Privy
+  // issued. (An earlier attempt to "preserve" the '+' actually corrupted
+  // the code and must not be reintroduced.)
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('privy_oauth_code');
+  if (!code) return null;
+  const stateRet = params.get('privy_oauth_state');
+  const providerRet = params.get('privy_oauth_provider');
+
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(OAUTH_PKCE_KEY) || 'null'); } catch {}
+
+  const cleanUrl = () => {
+    try { sessionStorage.removeItem(OAUTH_PKCE_KEY); } catch {}
+    const u = new URL(window.location.href);
+    ['privy_oauth_code', 'privy_oauth_state', 'privy_oauth_provider', 'privy_oauth_code_type'].forEach(k => u.searchParams.delete(k));
+    try { history.replaceState({}, '', u.pathname + u.search + u.hash); } catch {}
+  };
+
+  if (!saved || !saved.verifier) {
+    cleanUrl();
+    throw new Error('Sign-in session expired. Please try again.');
+  }
+  if (stateRet && saved.state_code && stateRet !== saved.state_code) {
+    cleanUrl();
+    throw new Error('Sign-in could not be verified (state mismatch). Please try again.');
+  }
+
+  try {
+    // Body shape verified against @privy-io/react-auth OAuthFlow.authenticate
+    // (not js-sdk-core's OAuthApi, which omits `provider`). Web OAuth sends:
+    // { authorization_code, state_code, code_verifier, provider,
+    //   mode: 'login-or-sign-up' | 'no-signup' } — no code_type.
+    const provider = providerRet || saved.provider;
+    if (!provider) {
+      throw new Error('Sign-in could not be verified (missing provider). Please try again.');
+    }
+    const authBody = {
+      authorization_code: code,
+      state_code: saved.state_code,
+      code_verifier: saved.verifier,
+      provider,
+      mode: 'login-or-sign-up',
+    };
+    const res = await fetch(`${PRIVY_API_BASE}/oauth/authenticate`, {
+      method: 'POST',
+      headers: _privyHeaders(),
+      body: JSON.stringify(authBody),
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      // First-run diagnostic: if the contract differs, this prints exactly
+      // what Privy sent back so the authenticate body can be reconciled.
+      console.error('[oauth] authenticate failed', res.status, body,
+        'callback params:', Object.fromEntries(params.entries()));
+      throw new Error(`Sign-in failed (${res.status}). ${body.slice(0, 160)}`);
+    }
+    const data = await res.json();
+    const profile = _profileFromPrivyUser(data.user) || {};
+    const payload = {
+      token: data.token || data.identity_token,
+      refresh_token: data.refresh_token || null,
+      user: {
+        id: profile.id || data.user?.id || data.user?.did,
+        email: profile.email || null,
+        handle: profile.handle || null,
+        displayName: profile.displayName || null,
+        loginMethod: profile.loginMethod || providerRet || saved.provider || null,
+      },
+      saved_at: Date.now(),
+    };
+    if (!payload.token) {
+      throw new Error('Privy did not return an access token.');
+    }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch {}
+    return payload.user;
+  } finally {
+    cleanUrl();
+  }
 }

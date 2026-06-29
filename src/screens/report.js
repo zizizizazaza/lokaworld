@@ -6,6 +6,8 @@
 
 import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
 import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
+import { getDemoCase } from '../lib/participation_state.js';
+import { enrichReport } from '../data/use_case_demos.js';
 
 const SECTIONS = [
   { id: 'rs-abstract', toc: 'Executive Brief' },
@@ -634,8 +636,10 @@ export function createReport() {
   // (the user is browsing the demo report). Once _loadProject has run we
   // route every turn through /api/chat with the report markdown as context.
   function localFallback(q) {
-    const hit = CHAT_HEURISTICS.find(h => h.re.test(q));
-    return hit ? hit.a : "I'm the demo bot — ask me about findings, risks, scenarios, methodology, hospitality/aviation/F&B impacts, substitution effects, multipliers, anything in this report.";
+    // Per-case demo Q&A takes priority over the Taylor Swift heuristics.
+    const table = (Array.isArray(el._demoChat) && el._demoChat.length) ? el._demoChat : CHAT_HEURISTICS;
+    const hit = table.find(h => h.re.test(q));
+    return hit ? hit.a : "I'm the demo assistant — ask me about the findings, risks, scenarios, or recommendations in this report.";
   }
 
   // Strip OASIS machine identifiers from any text before sending it to
@@ -793,9 +797,15 @@ export function createReport() {
     chatInput.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
 
-    const haveRealReport = !!(el._reportMarkdown && el._projectId);
+    // Route through the real LLM whenever we have report text to ground on —
+    // this is true for both backend projects (_projectId set) AND demo
+    // walkthroughs (_loadDemoReport sets _reportMarkdown from the themed
+    // case, no _projectId). /api/chat is stateless + unauthenticated, taking
+    // only messages + context, so a demo report answers from its own real
+    // content instead of the old "open one from your Workbench" dead-end.
+    const haveReportContext = !!el._reportMarkdown;
 
-    if (haveRealReport) {
+    if (haveReportContext) {
       // Streaming path: create an empty bot bubble, then have the SSE
       // reader fill it incrementally.
       const botMsg = pushMsg('', 'bot');
@@ -916,7 +926,7 @@ export function createReport() {
 
       const sectionsHtml = (adapted.sections || []).map(s => `
         <section class="report-section" style="${SECTION_STYLE}">
-          <h2 class="report-section__h" style="${H2_STYLE}">${s.num ? `<span class="report-section__num" style="${NUM_STYLE}">0${s.num}</span>` : ''}${s.title || ''}</h2>
+          <h2 class="report-section__h" style="${H2_STYLE}">${s.num ? `<span class="report-section__num" style="${NUM_STYLE}">${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${s.title || ''}</h2>
           <div class="report-section__body" style="${BODY_STYLE}">${s.body || ''}</div>
         </section>
       `).join('');
@@ -1122,6 +1132,97 @@ export function createReport() {
     } catch (err) {
       console.warn('report._loadProject failed:', err);
     }
+  };
+
+  // Themed demo renderer — drives the report from a per-use-case dataset
+  // (src/data/use_case_demos.js) instead of the hardcoded Taylor sections or
+  // a backend project. Same DOM/styles as the backend render so it looks
+  // identical. Called by main.js when a use-case demo is active.
+  el._loadDemoReport = (rd) => {
+    if (!rd) return;
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (!docEl) return;
+
+    const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
+    const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
+    const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
+    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+
+    const sectionsHtml = (rd.sections || []).map(s => `
+      <section class="report-section" style="${SECTION_STYLE}">
+        <h2 class="report-section__h" style="${H2_STYLE}">${s.num ? `<span class="report-section__num" style="${NUM_STYLE}">${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${s.title || ''}</h2>
+        <div class="report-section__body" style="${BODY_STYLE}">${s.body || ''}</div>
+      </section>
+    `).join('');
+
+    const heroHtml = (rd.hero && rd.hero.length) ? `
+      <div class="report-doc__hero" style="display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid #e2e8f0;border-radius:8px;margin-top:28px;overflow:hidden;">
+        ${rd.hero.map((h, i) => `
+          <div style="padding:22px 24px;${i < rd.hero.length - 1 ? 'border-right:1px solid #e2e8f0;' : ''}">
+            <div style="font-family:'Source Serif 4',serif;font-size:30px;line-height:1.05;color:#0f172a;">${h.num}</div>
+            <div style="font-family:'Inter Tight',sans-serif;font-size:13px;color:#334155;line-height:1.45;margin-top:8px;">${h.label}</div>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    docEl.innerHTML = `
+      <header class="report-doc__head" style="padding:48px 48px 32px;">
+        <div class="report-doc__top">
+          <div class="report-doc__meta">
+            <span class="report-doc__class">${rd.classification || 'CONFIDENTIAL'} · DEMO</span>
+            <span class="report-doc__sep" style="margin:0 8px;">·</span>
+            <span>${rd.date || ''}</span>
+          </div>
+          <div class="report-doc__actions" id="report-doc-actions">
+            <button type="button" class="report-doc__action-btn report-doc__action-btn--primary" id="btn-download-pdf-inline" title="Save as PDF">Download PDF</button>
+            <button type="button" class="report-doc__action-btn" id="btn-restart-inline" title="New scenario">New scenario</button>
+          </div>
+        </div>
+        <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${rd.title || 'Loka Analysis Report'}</h1>
+        ${rd.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${rd.subtitle}</span></p>` : ''}
+        ${rd.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${rd.abstract}</div>` : ''}
+        ${heroHtml}
+      </header>
+      ${sectionsHtml}
+      <footer class="report-doc__foot" style="padding:32px 48px;border-top:1px solid #e2e8f0;font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;">
+        <div>Generated by ${rd.model || 'Loka'} · representative demo scenario</div>
+      </footer>
+    `;
+
+    _wireDocActions();
+
+    // Chat context: feed the themed report text + per-case Q&A heuristics so
+    // the "Ask the model" panel answers about THIS case, not Taylor Swift.
+    el._reportMarkdown = (rd.sections || []).map(s => `## ${s.title}\n${(s.body || '').replace(/<[^>]+>/g, ' ')}`).join('\n\n');
+    el._reportTitle = rd.title || '';
+    el._demoChat = Array.isArray(rd.chat) ? rd.chat : null;
+
+    // Rebuild the TOC sidebar from the themed sections.
+    const tocList = el.querySelector('#report-toc-list');
+    if (tocList && rd.sections && rd.sections.length) {
+      tocList.innerHTML = rd.sections.map((s, i) => {
+        const id = `rs-demo-${i}`;
+        const secs = docEl.querySelectorAll('.report-section');
+        if (secs[i]) secs[i].id = id;
+        return `<li><a href="#${id}">${s.num ? s.num + '. ' : ''}${s.title || ''}</a></li>`;
+      }).join('');
+    }
+  };
+
+  // Whenever the report screen is shown during a use-case demo, render the
+  // themed report from the stored demo case — regardless of how/when the
+  // user got here (clicking the Report step early, the conductor's timer,
+  // a refresh). Without this, reaching the report before the conductor's
+  // load fired showed the empty default template ("title + a few lines").
+  el._onActivate = () => {
+    if (el._projectId) return; // a real backend project is loaded — leave it
+    try {
+      const dc = getDemoCase && getDemoCase();
+      if (dc && dc.report) {
+        el._loadDemoReport({ ...enrichReport(dc), hero: dc.hero });
+      }
+    } catch (e) { console.warn('report demo activate failed:', e); }
   };
 
   // Failure state hook — main.js calls this on loka:show-run-failed

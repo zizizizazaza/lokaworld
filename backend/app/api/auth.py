@@ -63,6 +63,67 @@ def auth_me():
         })
 
 
+@auth_bp.route("/sync_profile", methods=["POST"])
+@login_required
+def auth_sync_profile():
+    """Save login profile on the backend User row (email, OAuth handle).
+
+    Google → email column; Twitter → meta.handle + meta.display_name.
+    Also keeps /sync_email working for older clients.
+    """
+    body = request.get_json(silent=True) or {}
+    email = (body.get("email") or "").strip().lower()
+    display_name = (body.get("display_name") or "").strip()
+    login_method = (body.get("login_method") or "").strip().lower()
+    handle = (body.get("handle") or "").strip().lstrip("@")
+
+    if email and (not _EMAIL_RE.match(email) or len(email) > 320):
+        email = ""
+
+    if not email and not handle and not display_name:
+        return jsonify({
+            "success": False,
+            "error": "nothing to sync",
+        }), 400
+
+    try:
+        with session_scope() as s:
+            u = s.get(User, g.user_id)
+            if u is None:
+                u = User(id=g.user_id, email=email or None,
+                         last_login_at=datetime.utcnow())
+                s.add(u)
+            elif email:
+                u.email = email
+
+            meta = dict(u.meta or {})
+            if display_name:
+                meta["display_name"] = display_name[:200]
+            if login_method:
+                meta["login_method"] = login_method[:32]
+            if handle:
+                meta["handle"] = handle[:64]
+            u.meta = meta or None
+
+        logger.info(
+            f"synced profile for {g.user_id[:24]}… "
+            f"method={login_method or '?'} email={'yes' if email else 'no'} "
+            f"handle={'yes' if handle else 'no'}"
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "email": email or None,
+                "display_name": display_name or None,
+                "login_method": login_method or None,
+                "handle": handle or None,
+            },
+        })
+    except Exception as e:
+        logger.error(f"sync_profile failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @auth_bp.route("/sync_email", methods=["POST"])
 @login_required
 def auth_sync_email():

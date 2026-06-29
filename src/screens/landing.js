@@ -1,13 +1,20 @@
 import { createHomeDemo } from '../components/home-demo.js';
+import { createUseCases } from '../components/use-cases.js';
 import { openPilotForm } from '../components/pilot-form.js';
+import { isLoggedIn, getUser, logout } from '../lib/auth.js';
+import { openLoginModal } from '../components/login_modal.js';
 
 // Landing — LokaWorld Home v3 (editorial b&w + particle globe + ticker + pipeline)
 //
 // Self-contained module that returns the landing root <div>. Three.js is loaded
 // from a CDN <script> tag in index.html, so we read it from `window.THREE`.
 //
-// Exit hook: the legacy `onStart` callback (passed by main.js) is wired to all
-// three CTAs (hero, end CTA, nav). Click → goToScreen(1) → Scenario.
+// Exit hooks (passed by main.js):
+//   onStart — the "Start simulation" CTAs (nav + end). May route through
+//             login when Privy is configured.
+//   onDemo  — demo entry points (Fig. 02 live demo, Fig. 04 use cases).
+//             Always drops straight into the demo flow, no login wall.
+//             Falls back to onStart when not supplied.
 
 const FONT_OPTIONS = [
   { id: 'familjen',     name: 'Familjen Grotesk · nordic',           family: "'Familjen Grotesk', system-ui, sans-serif", weight: 700, style: 'normal', tracking: '-0.035em' },
@@ -57,7 +64,8 @@ const PARTNER_ICONS = {
   ],
 };
 
-export function createLanding(onStart) {
+export function createLanding(onStart, onDemo) {
+  onDemo = onDemo || onStart;
   const el = document.createElement('div');
   el.className = 'screen landing-v3';
   el.id = 'screen-landing';
@@ -76,7 +84,14 @@ export function createLanding(onStart) {
             BETA
           </span>
         </div>
-        <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
+        <div class="lv3-nav__links">
+          <a href="#demo" data-scroll="demo">Live Demo</a>
+          <a href="#use-cases" data-scroll="use-cases">Use Case</a>
+        </div>
+        <div class="lv3-nav__right">
+          <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
+          <div class="lv3-nav__auth" id="lv3-auth"></div>
+        </div>
       </nav>
 
       <!-- HERO -->
@@ -134,7 +149,7 @@ export function createLanding(onStart) {
       <section class="lv3-section lv3-section--pipe" id="how">
         <div class="lv3-pipe-head">
           <div class="lv3-pipe-head__left">
-            <span class="lv3-section__label">Fig. 03 · Architecture</span>
+            <span class="lv3-section__label">Architecture</span>
             <h2 class="lv3-section__title">From a sentence to a structured forecast — in five stages.</h2>
           </div>
           <div class="lv3-pipe-head__right">
@@ -247,7 +262,7 @@ export function createLanding(onStart) {
       <!-- PARTNERS -->
       <section class="lv3-section lv3-section--partners" id="partners">
         <div class="lv3-partners-head">
-          <span class="lv3-section__label">Fig. 04 · Ecosystem</span>
+          <span class="lv3-section__label">Ecosystem</span>
           <h2 class="lv3-section__title">Data infrastructure &amp; settlement partners.</h2>
           <p class="lv3-partners-head__desc">Loka integrates with leading data platforms and blockchain settlement layers for transparent, auditable simulations.</p>
         </div>
@@ -286,8 +301,16 @@ export function createLanding(onStart) {
   // ─── Inject home demo (Fig. 02 · Live demo) between ticker and pipeline ───
   const pipeSection = el.querySelector('.lv3-section--pipe');
   if (pipeSection) {
-    const demo = createHomeDemo({ onStart });
+    const demo = createHomeDemo({ onStart: onDemo });
     pipeSection.parentNode.insertBefore(demo, pipeSection);
+  }
+
+  // ─── Inject use-case gallery (Fig. 03) right after Live Demo, before the
+  //     pipeline. (demo was inserted just before pipeSection above, so
+  //     inserting here lands use-cases between demo and pipeline.) ───
+  if (pipeSection) {
+    const useCases = createUseCases({ onStart: onDemo });
+    pipeSection.parentNode.insertBefore(useCases, pipeSection);
   }
   el.querySelector('[data-action="learn"]')?.addEventListener('click', () => {
     el.querySelector('#how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -299,6 +322,46 @@ export function createLanding(onStart) {
       if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   });
+
+  // ─── Homepage login state (top-right) — the profile/workbench entry,
+  //     kept entirely separate from the Scenario→Report flow ───
+  const authEl = el.querySelector('#lv3-auth');
+  function renderAuth() {
+    if (!authEl) return;
+    if (isLoggedIn()) {
+      const u = getUser() || {};
+      const email = u.email || 'Account';
+      const initial = (email[0] || 'U').toUpperCase();
+      let handle = email.split('@')[0];
+      if (handle.length > 14) handle = handle.slice(0, 13) + '…';
+      authEl.innerHTML = `
+        <button type="button" class="lv3-user" id="lv3-user-btn" title="${email}">
+          <span class="lv3-user__av">${initial}</span>
+          <span class="lv3-user__email">${handle}</span>
+          <span class="lv3-user__caret">▾</span>
+        </button>
+        <div class="lv3-user__menu" id="lv3-user-menu" style="display:none;">
+          <button type="button" data-act="profile">Profile</button>
+          <button type="button" data-act="logout">Sign out</button>
+        </div>`;
+      const btn = authEl.querySelector('#lv3-user-btn');
+      const menu = authEl.querySelector('#lv3-user-menu');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+      });
+      document.addEventListener('click', () => { if (menu) menu.style.display = 'none'; });
+      authEl.querySelector('[data-act="profile"]').addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('loka:goto-dashboard'));
+      });
+      authEl.querySelector('[data-act="logout"]').addEventListener('click', () => logout());
+    } else {
+      authEl.innerHTML = `<button type="button" class="lv3-nav__signin" id="lv3-signin">Sign in</button>`;
+      authEl.querySelector('#lv3-signin').addEventListener('click', () => openLoginModal());
+    }
+  }
+  renderAuth();
+  window.addEventListener('loka:auth-changed', renderAuth);
 
   // ─── Build ticker ───
   const tickerTrack = el.querySelector('.lv3-ticker__track');

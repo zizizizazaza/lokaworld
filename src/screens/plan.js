@@ -277,6 +277,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
       startBtn.disabled = false;
       startBtn.style.opacity = '';
       startBtn.style.cursor = '';
+      // Reset the label too — a prior failed plan visit may have left it
+      // reading "Cannot start →" (set by _disablePlanInteractions). Without
+      // this, a subsequent successful plan shows an enabled-but-mislabelled
+      // button that still says "Cannot start".
+      startBtn.innerHTML = 'Start run →';
     }
     rootEl.querySelectorAll('.mode-card').forEach(c => {
       c.style.opacity = '';

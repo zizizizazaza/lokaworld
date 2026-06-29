@@ -8,7 +8,10 @@ import { createAgents } from './screens/agents.js';
 import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
-import { isLoggedIn, isLoginConfigured, syncEmailToBackend } from './lib/auth.js';
+import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
+import { openLoginModal } from './components/login_modal.js';
+import { setDemoCase } from './lib/participation_state.js';
+import { getDemoForIndex, densifyKG, enrichReport } from './data/use_case_demos.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -37,13 +40,6 @@ navbar.innerHTML = `
     </button>
   </div>
   <div class="flow-nav__steps" id="nav-steps">
-    <button type="button" class="flow-nav__workbench" data-screen="6" aria-label="Workbench — your analyses">
-      <svg class="flow-nav__workbench-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path fill="currentColor" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/>
-      </svg>
-      <span>Workbench</span>
-    </button>
-    <div class="flow-nav__step-line flow-nav__step-line--wb" aria-hidden="true"></div>
     <button class="flow-nav__step is-active" data-screen="1"><span class="flow-nav__step-num">01</span><span>Scenario</span></button>
     <div class="flow-nav__step-line"></div>
     <button class="flow-nav__step" data-screen="2"><span class="flow-nav__step-num">02</span><span>Plan</span></button>
@@ -87,7 +83,7 @@ navbar.innerHTML = `
                        font-family:inherit; font-size:13px; color:#0f172a;
                        text-align:left;">
           <span style="font-size:14px;">📋</span>
-          <span>My Workbench</span>
+          <span>Profile</span>
         </button>
         <button type="button" data-action="new-analysis"
                 style="display:flex; align-items:center; gap:10px;
@@ -163,11 +159,11 @@ const _navSignin   = navbar.querySelector('#nav-signin');
 function _refreshNavUser() {
   if (isLoggedIn()) {
     // Lazy import to avoid circular at module load
-    import('./lib/auth.js').then(({ getUser }) => {
-      const u = getUser();
-      const email = (u && u.email) || 'user';
-      _navUserEmail.textContent = email;
-      _navUserAvatar.textContent = (email[0] || 'u').toUpperCase();
+    import('./lib/auth.js').then(({ getUser, getUserDisplay }) => {
+      const d = getUserDisplay(getUser());
+      _navUserEmail.textContent = d.label;
+      _navUserAvatar.textContent = d.avatarChar;
+      _navUserBtn.title = d.title;
     });
     _navUser.style.display = '';
     _navSignin.style.display = 'none';
@@ -182,7 +178,7 @@ _refreshNavUser();
 // overwrites the same column with the same value. No-op when logged
 // out or when localStorage has no email.
 if (isLoggedIn()) {
-  syncEmailToBackend();
+  syncProfileToBackend();
 }
 window.addEventListener('loka:auth-changed', _refreshNavUser);
 
@@ -236,7 +232,7 @@ _navUserMenu.querySelectorAll('button[data-action]').forEach(btn => {
   });
 });
 
-_navSignin.addEventListener('click', () => goToScreen(5));
+_navSignin.addEventListener('click', () => openLoginModal());
 
 // Map screen index → URL hash. Used both ways: setting hash on nav
 // (so URL reflects current view) and parsing hash on page load /
@@ -349,6 +345,11 @@ function goToScreen(index, opts = {}) {
     navbar.style.transform = 'translateY(0)';
   }
 
+  // The 01–04 step rail belongs to the simulation workflow only. Hide it on
+  // the Profile/dashboard screen so Profile isn't dressed up as a flow step.
+  const stepsEl = navbar.querySelector('#nav-steps');
+  if (stepsEl) stepsEl.style.display = (index >= 1 && index <= 4) ? '' : 'none';
+
   // Step pills: highlight 01–04 only inside the workflow. On the dashboard,
   // the Workbench tab is active instead (see .flow-nav__workbench).
   const wbBtn = navbar.querySelector('.flow-nav__workbench');
@@ -387,11 +388,21 @@ function init() {
   //   - Logged in    → Dashboard (6)
   //   - Not logged in + Privy configured → Login (5)
   //   - Privy not configured (dev)        → Scenario (1) directly
-  const landing   = createLanding(() => {
-    if (isLoggedIn()) return goToScreen(6);
-    if (isLoginConfigured()) return goToScreen(5);
-    return goToScreen(1);
-  });
+  const landing   = createLanding(
+    // onStart — "Start simulation" CTAs. Logged in → dashboard; otherwise
+    // login when Privy is configured, else straight to Scenario.
+    () => {
+      // Start simulation: logged in → straight to Scenario (step 1);
+      // not logged in (with Privy configured) → login modal; dev (no
+      // Privy) → Scenario so local dev still works.
+      if (isLoggedIn()) return goToScreen(1);
+      if (isLoginConfigured()) return openLoginModal();
+      return goToScreen(1);
+    },
+    // onDemo — demo entry points (live demo, use cases). Never gates on
+    // login; demo mode runs client-side, so just open the Scenario flow.
+    () => goToScreen(1),
+  );
   const input     = createInput((scenario, params) => {
     // Persist scenario + tunables so Plan screen can recover state when
     // user navigates away and clicks back. Without this, the closure
@@ -474,6 +485,38 @@ function init() {
   // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login, 6 dashboard
   screens.push(landing, input, plan, agents, report, login, dashboard);
 
+  // ── Use-case demo conductor ───────────────────────────────────────────
+  // A landing use-case card dispatches loka:start-usecase-demo {index}. We
+  // load that case's themed dataset and auto-walk the visitor through the
+  // flow — Scenario (pre-filled) → Knowledge graph (themed) → Report
+  // (themed) — with no interaction. Plan(2) is skipped to avoid the live
+  // /api/workflow/plan call; the must-have stages (KG + Report) are themed.
+  window.addEventListener('loka:start-usecase-demo', (e) => {
+    const idx = (e && e.detail && typeof e.detail.index === 'number') ? e.detail.index : 0;
+    const demo = getDemoForIndex(idx);
+    if (!demo) { goToScreen(1); return; }
+    setDemoCase(demo);
+    screens.forEach(s => { s._animated = false; });
+
+    // Beat 1 — Scenario, pre-filled with this case's question.
+    goToScreen(1);
+    try { input._setDemoScenario && input._setDemoScenario(demo.scenario); } catch {}
+
+    // Beat 2 — Knowledge graph, themed to this case's entities.
+    setTimeout(() => {
+      goToScreen(3);
+      try { agents._loadDemoKG && agents._loadDemoKG(densifyKG(demo.kg)); } catch (err) { console.warn('demo KG failed', err); }
+    }, 2500);
+
+    // Beat 3 — Report, themed to this case. Dwell long enough on the
+    // Simulation step for the (dense) graph's force layout to build out and
+    // settle before we move on — a short timer used to cut it off mid-grow.
+    setTimeout(() => {
+      try { report._loadDemoReport && report._loadDemoReport({ ...enrichReport(demo), hero: demo.hero }); } catch (err) { console.warn('demo report failed', err); }
+      goToScreen(4);
+    }, 15000);
+  });
+
   // Listen for a "new analysis" event from the report screen's inline
   // restart button. We reset _animated on every screen so the next
   // visit replays the full hero / planning animations from scratch,
@@ -500,6 +543,28 @@ function init() {
     // Walk to the report screen (4) where the LLM-generated content
     // landed via _loadProject above.
     goToScreen(4);
+  });
+
+  // ── Live-run id in the URL ──────────────────────────────────────────
+  // When a run starts, stamp `?run=<runId>` onto the URL so the address
+  // bar shows the active run and a refresh / shared link can re-attach to
+  // it (see the #agents?run= boot path below). Mirrors how a completed
+  // run carries `?project=<id>`. Cleared when the run terminates so a
+  // stale run id doesn't linger after the user moves on.
+  function _setUrlRunId(runId) {
+    try {
+      const u = new URL(window.location.href);
+      if (runId) u.searchParams.set('run', runId);
+      else u.searchParams.delete('run');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch {}
+  }
+  window.addEventListener('loka:run-started', (e) => {
+    const runId = e.detail && e.detail.runId;
+    if (runId) _setUrlRunId(runId);
+  });
+  ['loka:run-completed', 'loka:run-failed', 'loka:run-cancelled'].forEach(evt => {
+    window.addEventListener(evt, () => _setUrlRunId(null));
   });
 
   // On workflow failure, route the user to the report screen and show
@@ -539,11 +604,12 @@ function init() {
     if (detail.loggedIn) {
       goToScreen(6); // dashboard
     } else {
-      goToScreen(5); // login
+      goToScreen(0); // logged out → marketing home
     }
   });
   window.addEventListener('loka:auth-expired', () => {
-    goToScreen(5);
+    goToScreen(0);
+    openLoginModal();
   });
 
   // If the page loads with #agents?project=xxx / #report?project=xxx /
@@ -719,13 +785,21 @@ function init() {
       });
   }
 
-  // Refresh-during-run recovery: localStorage has a still-alive runId.
+  // Refresh-during-run recovery: re-attach to a still-alive run. Prefer
+  // the run id carried on the URL (`?run=<id>` — set by _setUrlRunId when
+  // the run started, so a shared link / refreshed Simulation tab can
+  // reconnect), then fall back to the localStorage active-run record.
   (async () => {
     try {
-      const { getActiveRun } = await import('./lib/participation_state.js');
-      const active = getActiveRun();
-      if (active && active.runId) {
-        await reattachToRun(active.runId);
+      let runId = null;
+      try { runId = new URL(window.location.href).searchParams.get('run'); } catch {}
+      if (!runId) {
+        const { getActiveRun } = await import('./lib/participation_state.js');
+        const active = getActiveRun();
+        runId = active && active.runId;
+      }
+      if (runId) {
+        await reattachToRun(runId);
         // If user landed on a non-Simulation screen, jump them to it so
         // they see the live progress.
         if (currentScreen !== 3 && currentScreen !== 4) {
@@ -770,3 +844,13 @@ function init() {
 }
 
 init();
+
+// If we returned from a Google / X OAuth redirect, finish the handshake.
+// No-op on a normal boot (returns null when the URL has no oauth code).
+// On success notifyLoggedIn fires loka:auth-changed → routes to dashboard.
+completeOAuthRedirect()
+  .then((user) => { if (user) notifyLoggedIn(user); })
+  .catch((err) => {
+    console.warn('OAuth sign-in did not complete:', err);
+    openLoginModal();
+  });
