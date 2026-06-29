@@ -13,9 +13,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install Python deps first so docker layer caching kicks in
+# Install Python deps first so docker layer caching kicks in.
+#
+# Two optimizations for slow/China networks:
+#   1. Install a CPU-only torch BEFORE the rest. camel-oasis pulls torch
+#      transitively, and the default PyPI torch drags in ~4GB of NVIDIA
+#      CUDA wheels we never use (all LLM calls go over the API; no local
+#      GPU). Pre-installing the CPU build from PyTorch's cpu index makes
+#      pip treat the torch requirement as already satisfied, so the CUDA
+#      packages are never downloaded.
+#   2. Route the remaining installs through a fast PyPI mirror.
 COPY backend/requirements.txt /app/backend/requirements.txt
-RUN pip install --no-cache-dir -r /app/backend/requirements.txt
+RUN pip install --no-cache-dir \
+        --index-url https://download.pytorch.org/whl/cpu \
+        torch \
+ && pip install --no-cache-dir \
+        -i https://pypi.tuna.tsinghua.edu.cn/simple \
+        -r /app/backend/requirements.txt
 
 # Copy the rest of the backend + the project-root locales/ folder that
 # backend/app/utils/locale.py loads at import time.

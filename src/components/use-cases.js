@@ -51,21 +51,21 @@ const CASES = [
     tag: 'National strategy',
     scenario: 'A Gulf economy commits $20B to accelerate non-oil sectors over five years.',
     chart: { type: 'radar', data: [0.92, 0.74, 0.6, 0.5, 0.68], axes: ['Logistics', 'Mfg', 'Tourism', 'Fintech', 'Energy'], caption: 'Sector lift profile, 5-year' },
-    headline: { value: '+6.8pp', label: 'non-oil GDP' },
+    headline: { value: '58–62%', label: 'non-oil GDP by yr 5' },
     meta: '5-year horizon · diversification',
   },
   {
     tag: 'Public health',
     scenario: 'A national program expands clean water and sanitation to 2 million people.',
     chart: { type: 'compare', data: [[100, 94, 88, 82, 76], [100, 101, 103, 104, 105]], labels: ['with program', 'without'], caption: 'Disease burden — with program vs without' },
-    headline: { value: '3.6×', label: '10-year return' },
+    headline: { value: '3×', label: '10-year return' },
     meta: '10-year horizon · development outcomes',
   },
   {
     tag: 'Major events',
     scenario: 'A capital city hosts a year-long international cultural exposition.',
     chart: { type: 'compare', data: [[100, 108, 122, 131], [100, 101, 102, 103]], labels: ['with event', 'baseline'], caption: 'GDP — with event vs. baseline (12mo)' },
-    headline: { value: '+1.9%', label: 'GDP impact' },
+    headline: { value: '$2.8–4.2B', label: 'GDP contribution' },
     meta: '12-month horizon · tourism & hospitality',
   },
   {
@@ -90,6 +90,17 @@ const CASES = [
     meta: 'Long-range · climate economics',
   },
 ];
+
+// Which cases are ready to show on the gallery. Indices map 1:1 into both
+// CASES (above) and USE_CASE_DEMOS (data/use_case_demos.js), so a card's
+// click still resolves the correct demo via getDemoForIndex(index).
+//
+// Only the three cases backed by a real generated report are shown for now:
+//   0 = diversification, 1 = clean-water, 2 = cultural-expo.
+// The rest (3 microfinance, 4 residency-visa, 5 climate-adaptation) stay
+// authored in both files but are hidden until their real reports exist —
+// add their index here to reveal them.
+const VISIBLE_CASE_INDICES = [0, 1, 2];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -226,7 +237,12 @@ function _card(c, uc, cta = 'Explore →') {
 export function createUseCases({ includeTaylor = false, bare = false, cta = 'Explore →' } = {}) {
   const list = [];
   if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 6 }); // Taylor = USE_CASE_DEMOS[6]
-  CASES.forEach((c, i) => list.push({ card: c, uc: i }));
+  // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
+  // index so the click → getDemoForIndex(uc) mapping stays correct even though
+  // some cards are hidden.
+  CASES.forEach((c, i) => {
+    if (VISIBLE_CASE_INDICES.includes(i)) list.push({ card: c, uc: i });
+  });
 
   const cardsHtml = list.map(item => _card(item.card, item.uc, cta)).join('');
 

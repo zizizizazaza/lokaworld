@@ -13,6 +13,14 @@
 //     kg: { nodes:[{id,name,type,summary?}], edges:[{from,to,label?}] }
 //   }
 
+// Real generated reports (markdown → sections HTML + real knowledge graph)
+// extracted from actual Loka runs via scripts/extract_demo_report.py. These
+// three cases below pull their `report` + `kg` from these modules instead of
+// the hand-authored placeholders, so the demo shows true generated output.
+import diversificationReport from './reports/diversification.js';
+import cleanWaterReport from './reports/clean-water.js';
+import culturalExpoReport from './reports/cultural-expo.js';
+
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
 const e = (from, to, label) => ({ from, to, label });
@@ -24,98 +32,17 @@ export const USE_CASE_DEMOS = [
     scenario: 'A Gulf economy commits $20B to accelerate non-oil sectors over five years. Model the impact on GDP composition, private-sector employment, and foreign direct investment.',
     params: { timeHorizon: '5y', agentCount: 2000 },
     hero: [
-      { num: '+<em>6.8</em>pp', label: 'Non-oil share of GDP<br><span>five-year horizon, baseline scenario</span>' },
-      { num: '+<em>140</em>K', label: 'Net new private-sector jobs<br><span>weighted to logistics, tourism, advanced manufacturing</span>' },
-      { num: '+$<em>4.2</em>B', label: 'Incremental annual FDI<br><span>by year 5, concentrated in free-zone entities</span>' },
+      { num: '<em>58–62</em>%', label: 'Non-oil share of GDP<br><span>by year 5, base case</span>' },
+      { num: '<em>1.7–1.8</em>×', label: 'Employment multiplier<br><span>jobs created per direct role</span>' },
+      { num: '+<em>6.5–8.2</em>%', label: 'Non-oil sector growth<br><span>annual, base case</span>' },
     ],
-    report: {
-      title: 'Economic Diversification of a Gulf Petro-Economy: A Multi-Agent World Simulation',
-      subtitle: 'Case study — $20B five-year non-oil acceleration program',
-      classification: 'CONFIDENTIAL',
-      date: 'Strategy brief',
-      model: 'Multi-agent swarm × CGE × input-output',
-      abstract: 'We simulate a $20B, five-year program to grow non-oil sectors in a Gulf economy by instantiating 2,000 demographically-grounded agents — resident and expatriate workers, domestic and foreign firms, sovereign-fund allocators, institutional investors, and regulators — across an OASIS multi-agent interaction engine, then aggregating their behaviour through input-output, computable general-equilibrium (CGE), and Monte-Carlo (n=10,000) layers. Under the baseline scenario the program lifts the non-oil share of GDP by <strong>6.8 percentage points</strong> over the horizon, creates approximately <strong>140,000</strong> net private-sector jobs, and attracts <strong>$4.2B</strong> in incremental annual FDI by year five. The gains are structurally additive rather than substitutive, and concentrate in logistics, advanced manufacturing, and tourism. The decisive constraint is not capital but the supply of skilled labour and the credibility and sequencing of regulatory liberalisation.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a structurally additive, talent-gated program', body: `<p>The $20B program reads, in simulation, as one of the cleanest forms of economic stimulus available to a petro-economy: capital flowing into tradable non-oil sectors creates new value rather than redistributing existing hydrocarbon rents. Under the baseline scenario, the non-oil share of GDP rises <strong>6.8 percentage points</strong>, with roughly two-thirds of that lift arriving in years 3–5 as anchor investments move from construction into operating scale.</p>
-<p>The labour market is the primary transmission channel and the primary bottleneck. The program generates ~<strong>140,000</strong> net private-sector roles, but the agent simulation shows that close to <strong>45%</strong> of those roles demand skills not currently abundant in the resident workforce. Capital deploys faster than talent can be sourced or trained, so the program's realised return is gated by talent policy — not by the headline budget.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>Non-oil GDP share <strong>+6.8pp</strong> (baseline); ~two-thirds back-loaded to years 3–5.</li>
-<li>~<strong>140K</strong> net private-sector jobs, weighted to logistics, advanced manufacturing, and tourism.</li>
-<li>Incremental FDI <strong>+$4.2B/yr</strong> by year five, with a non-linear step change tied to ownership/licensing reform.</li>
-<li>Binding constraint: skilled-labour supply, not capital availability.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: a two-speed transition', body: `<p>Agent behaviour reveals a two-speed economy. Free-zone entities and sovereign-fund-anchored projects move quickly — they have the capital, the mandate, and the regulatory latitude to execute. Legacy domestic SMEs adapt slowly, lack access to the same financing, and in the baseline run capture a minority of the program's spillover. Left unaddressed, this divergence concentrates the benefits in a handful of zones and firms.</p>
-<p>Foreign-investor agents consistently price regulatory predictability above headline incentives. Institutional allocators in the simulation delay capital commitment until ownership caps, repatriation rules, and licensing timelines are credibly fixed — and they treat a single reversal as evidence of higher forward risk, repricing the whole opportunity.</p>
-<blockquote>Modelled institutional allocator: "We don't underwrite the subsidy; we underwrite the rulebook. Show us irreversible 100% ownership and a clean licensing path, and the capital follows."<cite>Synthesised from foreign-investor agent cohort (n=180)</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: where the multiplier lands', body: `<p>Sectoral multipliers diverge sharply, and the program's design should follow them. Logistics and advanced manufacturing return the most per dollar of anchored capital; financial services and tourism follow. Critically, the multiplier is <strong>spatially concentrated</strong>: clusters inside designated economic zones capture most of the indirect effect, while diffusion to the broader domestic SME base stays below 1.1 unless deliberate linkage mandates are imposed.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Sector</th><th>Direct → indirect multiplier</th><th>Share of new jobs</th><th>Talent intensity</th></tr></thead>
-<tbody>
-<tr><td>Logistics &amp; trade</td><td>1.5 – 1.7</td><td>31%</td><td>Medium</td></tr>
-<tr><td>Advanced manufacturing</td><td>1.4 – 1.6</td><td>24%</td><td>High</td></tr>
-<tr><td>Tourism &amp; hospitality</td><td>1.3 – 1.5</td><td>22%</td><td>Low–medium</td></tr>
-<tr><td>Financial services</td><td>1.2 – 1.4</td><td>14%</td><td>High</td></tr>
-<tr><td>Renewables &amp; cleantech</td><td>1.2 – 1.4</td><td>9%</td><td>High</td></tr>
-</tbody></table></div>
-<p>FDI responds <strong>non-linearly</strong> to liberalisation. Rather than a smooth response to subsidy size, the model shows a step change once 100% foreign ownership and streamlined licensing are simultaneously in force — the point at which institutional capital reclassifies the jurisdiction from "incentive play" to "structural allocation."</p>` },
-        { num: '4', title: 'Scenario Analysis: reform speed is the swing variable', body: `<p>Across 10,000 Monte-Carlo paths, the distribution of outcomes is driven less by how much is spent than by how fast and how credibly the rulebook changes and how much skilled talent can be attracted.</p>
-<h4>Optimistic (+9–11pp non-oil share)</h4>
-<p>Fast, irreversible regulatory reform paired with an aggressive skilled-residency program. Anchor tenants commit early, clusters reach critical mass by year three, and FDI overshoots the baseline by ~40%.</p>
-<h4>Baseline (+6.8pp)</h4>
-<p>Phased reform and moderate skilled migration. Capital deploys on schedule but talent sourcing lags, capping the realised multiplier in high-skill sectors.</p>
-<h4>Pessimistic (&lt;+3pp)</h4>
-<p>Capital deploys but labour and licensing bottlenecks throttle execution, and a meaningful share of mobile investment leaks to neighbouring hubs competing for the same anchor tenants.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Skilled-labour shortfall</strong> — likelihood high, impact high. ~45% of new roles need imported or retrained talent; absent a residency/skills pipeline, high-multiplier projects stall mid-build and the realised return collapses toward the pessimistic case.</li>
-<li><strong>Regional substitution</strong> — likelihood medium, impact high. Neighbouring free zones compete for the same anchor tenants; without a differentiated value proposition, headline FDI is partly diverted rather than net-new.</li>
-<li><strong>Dutch-disease drag</strong> — likelihood medium, impact medium. If hydrocarbon revenue stays dominant, real-exchange-rate pressure blunts non-oil competitiveness exactly where the program is trying to build it.</li>
-<li><strong>Concentration risk</strong> — likelihood high, impact medium. Benefits pool in a few zones/firms; the domestic SME base is left behind unless linkage is mandated.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Front-load talent policy.</strong> A long-horizon skilled-residency track is the single highest-ROI lever in the model — it relaxes the binding constraint and unlocks the high-multiplier sectors.</li>
-<li><strong>Sequence reform before spend.</strong> Establish credible, irreversible 100% ownership and streamlined licensing <em>before</em> deploying subsidy capital; certainty is what triggers the FDI step change.</li>
-<li><strong>Mandate SME linkage.</strong> Build local-content and supplier-development obligations into anchor deals so the multiplier diffuses beyond the zone boundary.</li>
-<li><strong>Differentiate, don't discount.</strong> Compete with neighbouring hubs on talent depth, regulatory quality, and cluster density rather than on incentive size, which invites a margin-eroding race to the bottom.</li>
-</ol>` },
-      ],
-    },
+    report: diversificationReport, // real generated report (./reports/diversification.js)
     chat: [
       { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts non-oil GDP share +6.8pp over 5 years, ~140K net private-sector jobs, +$4.2B annual FDI by year 5. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
       { re: /risk|风险|downside/i, a: 'Top risks: (1) skilled-labour shortfall — ~45% of new roles need imported/retrained talent; (2) regional substitution as neighbouring free zones compete for the same anchors; (3) Dutch-disease real-exchange drag if hydrocarbon revenue stays dominant. See the Risk Register.' },
       { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. Baseline reaches +$4.2B incremental annual FDI by year 5.' },
     ],
-    kg: {
-      nodes: [
-        n('gov', 'National Government', 'GovAgency', 'Sets the diversification mandate and budget'),
-        n('moe', 'Ministry of Economy', 'GovAgency', 'Regulatory liberalisation & licensing'),
-        n('swf', 'Sovereign Wealth Fund', 'Fund', 'Anchors investment into non-oil sectors'),
-        n('holdco', 'State Holding Company', 'Fund', 'Operates strategic non-oil ventures'),
-        n('oilco', 'National Oil Company', 'Company', 'Hydrocarbon revenue base being diversified from'),
-        n('fz', 'Free Zone Authority', 'GovAgency', '100% foreign ownership, fast licensing'),
-        n('s_log', 'Logistics & Trade', 'Sector', 'Highest multiplier sector (1.5–1.7)'),
-        n('s_mfg', 'Advanced Manufacturing', 'Sector', 'Capital-intensive, skilled-labour heavy'),
-        n('s_tour', 'Tourism & Hospitality', 'Sector', 'Fast to scale, labour-intensive'),
-        n('s_fin', 'Financial Services', 'Sector', 'Anchored by the financial free zone'),
-        n('s_ren', 'Renewables & Cleantech', 'Sector', 'Energy-transition aligned'),
-        n('fdi', 'Foreign Investors', 'Stakeholder', 'Institutional allocators; price regulatory certainty'),
-        n('talent', 'Skilled Talent Pool', 'Stakeholder', 'Binding constraint; ~45% of new roles'),
-        n('sme', 'Domestic SMEs', 'Stakeholder', 'Slow adapters; capture minority of spillover'),
-        n('visa', 'Long-term Residency Policy', 'Policy', 'Highest-ROI lever in the simulation'),
-        n('jobs', '+140K Private Jobs', 'Metric', 'Net new private-sector employment'),
-        n('gdp', '+6.8pp Non-oil GDP', 'Metric', 'Share-of-GDP lift over 5 years'),
-      ],
-      edges: [
-        e('gov', 'moe', 'DIRECTS'), e('gov', 'swf', 'MANDATES'), e('gov', 'fz', 'ESTABLISHES'),
-        e('swf', 'holdco', 'FUNDS'), e('swf', 's_mfg', 'ANCHORS'), e('swf', 's_log', 'ANCHORS'),
-        e('holdco', 's_tour', 'OPERATES'), e('holdco', 's_ren', 'OPERATES'),
-        e('oilco', 'swf', 'FUNDS'), e('moe', 'visa', 'ENACTS'), e('fz', 's_fin', 'HOSTS'),
-        e('fz', 'fdi', 'ATTRACTS'), e('fdi', 's_mfg', 'INVESTS_IN'), e('fdi', 's_log', 'INVESTS_IN'),
-        e('visa', 'talent', 'ENABLES'), e('talent', 's_mfg', 'STAFFS'), e('talent', 's_fin', 'STAFFS'),
-        e('s_log', 'jobs', 'CREATES'), e('s_tour', 'jobs', 'CREATES'), e('s_mfg', 'gdp', 'LIFTS'),
-        e('s_log', 'gdp', 'LIFTS'), e('sme', 'jobs', 'CREATES'), e('fdi', 'gdp', 'LIFTS'),
-      ],
-    },
+    kg: diversificationReport.kg,
   },
 
   // ── 1 · Public health — clean water & sanitation ──────────────────────
@@ -124,71 +51,12 @@ export const USE_CASE_DEMOS = [
     scenario: 'A national program expands clean water and sanitation to 2 million people. Model the 10-year economic return, the health burden averted, and the productivity gained.',
     params: { timeHorizon: '10y', agentCount: 2000 },
     hero: [
-      { num: '<em>3.6</em>×', label: 'Economic return over 10 years<br><span>benefit-cost ratio, baseline</span>' },
-      { num: '−<em>24</em>%', label: 'Waterborne disease burden<br><span>across the covered population</span>' },
-      { num: '+<em>14</em>M', label: 'Work-days gained per year<br><span>fewer sick days, less time hauling water</span>' },
+      { num: '<em>3</em>×', label: '10-year economic return<br><span>benefit-cost ratio, base case</span>' },
+      { num: '<em>300</em>K', label: 'Cumulative DALYs averted<br><span>over the 10-year program horizon</span>' },
+      { num: '$<em>9.2</em>B', label: 'Avoided cost per year<br><span>healthcare + productivity, at scale</span>' },
     ],
-    report: {
-      title: 'Clean Water & Sanitation Access: Economic Impact of a 2-Million-Person Program',
-      subtitle: 'Case study — national WASH expansion, 10-year horizon',
-      classification: 'CONFIDENTIAL', date: 'Development brief', model: 'Multi-agent swarm × health-economic modelling',
-      abstract: 'We model a national clean-water and sanitation (WASH) expansion reaching 2 million people. Agent-level simulation of households, clinics, employers, and local firms — aggregated through a health-economic layer — yields a <strong>3.6× benefit-cost ratio</strong> over ten years, a <strong>24% reduction</strong> in waterborne-disease burden, and <strong>+14 million work-days</strong> recovered annually. Returns are dominated by productivity (fewer sick days, less time spent collecting water, especially among women and girls) rather than by direct healthcare savings.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a return dominated by recovered time', body: `<p>The intervention is economically self-justifying well within the ten-year horizon: every $1 invested returns approximately <strong>$3.60</strong> in avoided costs and recovered productivity. Critically, the return is <em>not</em> dominated by direct healthcare savings — it is dominated by <strong>time</strong>. Households, disproportionately women and girls, reclaim hours previously spent collecting and treating water, and the model reallocates that time to paid work, schooling, and care.</p>
-<p>Because the beneficiary population is concentrated among lower-income households that spend locally, the recovered income recirculates inside the community rather than leaking out — amplifying the headline return through a local multiplier.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>Benefit–cost ratio <strong>3.6×</strong> over 10 years (baseline).</li>
-<li>Waterborne-disease burden <strong>−24%</strong> across the covered population.</li>
-<li><strong>+14M</strong> work-days recovered per year from fewer sick days and less water-hauling.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: access is necessary but not sufficient', body: `<p>Agent simulation of households, clinics, employers, and local suppliers shows that the economic benefit accrues only where access converts into <strong>sustained usage</strong>. Infrastructure that is built but intermittently maintained delivers a fraction of the modelled return, because households revert to unsafe sources the moment service becomes unreliable.</p>
-<blockquote>Modelled district health officer: "The pipes are the easy part. What moves the disease curve is whether the system still works in year four — and whether families trust it enough to stop walking to the river."<cite>Synthesised from clinic + household agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: where the value comes from', body: `<p>Waterborne-disease incidence falls <strong>24%</strong>, cutting both out-of-pocket health spending and lost labour. But the larger economic channels are indirect: healthier workers, higher school attendance (a leading indicator of future earnings), and new local demand for maintenance and supply jobs.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Channel</th><th>Share of 10-yr benefit</th><th>Primary beneficiary</th></tr></thead>
-<tbody>
-<tr><td>Recovered productive time</td><td>46%</td><td>Women &amp; girls</td></tr>
-<tr><td>Avoided healthcare cost</td><td>22%</td><td>Households &amp; clinics</td></tr>
-<tr><td>School attendance → earnings</td><td>19%</td><td>Children</td></tr>
-<tr><td>Local jobs (O&amp;M, supply)</td><td>13%</td><td>Community</td></tr>
-</tbody></table></div>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>Optimistic (4.5×):</strong> paired with hygiene education and a funded maintenance regime, usage stays high and the disease curve bends faster. <strong>Baseline (3.6×):</strong> standard rollout with adequate but not exceptional maintenance. <strong>Pessimistic (&lt;2×):</strong> infrastructure is built but operations-and-maintenance is underfunded, so a share of systems degrade within 3–4 years and households revert.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Maintenance underfunding</strong> — likelihood high, impact high. The dominant failure mode: capital without a ring-fenced O&amp;M budget erodes the entire return within a few years.</li>
-<li><strong>Behavioural adoption</strong> — likelihood medium, impact medium. Benefits require sustained usage and hygiene practice, not merely physical access.</li>
-<li><strong>Targeting drift</strong> — likelihood medium, impact medium. If rollout favours easier-to-reach communities over highest-burden ones, payback slows.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Ring-fence O&amp;M from day one.</strong> Maintenance funding protects the whole return; it is the single most important design choice.</li>
-<li><strong>Bundle hygiene education</strong> with the build to capture the optimistic-scenario upside.</li>
-<li><strong>Sequence by disease burden.</strong> Prioritise the highest-baseline-burden communities for the fastest payback and the largest health dividend.</li>
-</ol>` },
-      ],
-    },
-    kg: {
-      nodes: [
-        n('gov', 'Government / Funder', 'GovAgency', 'Finances the WASH expansion'),
-        n('util', 'Water Utility', 'Company', 'Builds & operates infrastructure'),
-        n('infra', 'Water & Sanitation Infrastructure', 'Asset', 'Pipes, treatment, latrines'),
-        n('om', 'O&M Funding', 'Policy', 'Operations & maintenance — the critical lever'),
-        n('hh', 'Households (2M people)', 'Stakeholder', 'Primary beneficiaries'),
-        n('women', 'Women & Girls', 'Stakeholder', 'Reclaim water-collection time'),
-        n('clinic', 'Local Clinics', 'Stakeholder', 'See reduced disease load'),
-        n('emp', 'Employers', 'Stakeholder', 'Benefit from fewer sick days'),
-        n('school', 'Schools', 'Stakeholder', 'Higher attendance'),
-        n('disease', '−24% Disease Burden', 'Metric', 'Waterborne illness reduction'),
-        n('prod', '+14M Work-days / yr', 'Metric', 'Recovered productivity'),
-        n('roi', '3.6× Return', 'Metric', 'Benefit-cost ratio over 10y'),
-      ],
-      edges: [
-        e('gov', 'util', 'FUNDS'), e('gov', 'om', 'SHOULD_FUND'), e('util', 'infra', 'BUILDS'),
-        e('om', 'infra', 'SUSTAINS'), e('infra', 'hh', 'SERVES'), e('hh', 'women', 'INCLUDES'),
-        e('women', 'prod', 'DRIVES'), e('infra', 'disease', 'REDUCES'), e('disease', 'clinic', 'RELIEVES'),
-        e('disease', 'prod', 'ENABLES'), e('prod', 'emp', 'BENEFITS'), e('hh', 'school', 'SENDS_CHILDREN'),
-        e('school', 'roi', 'CONTRIBUTES'), e('prod', 'roi', 'DRIVES'), e('disease', 'roi', 'DRIVES'),
-      ],
-    },
+    report: cleanWaterReport, // real generated report (./reports/clean-water.js)
+    kg: cleanWaterReport.kg,
   },
 
   // ── 2 · Major events — cultural exposition ────────────────────────────
@@ -197,72 +65,12 @@ export const USE_CASE_DEMOS = [
     scenario: 'A capital city hosts a year-long international cultural exposition. Model the GDP impact, visitor volume, and effect on hospitality and aviation over the 12-month event.',
     params: { timeHorizon: '12mo', agentCount: 2000 },
     hero: [
-      { num: '+<em>1.9</em>%', label: 'GDP impact over 12 months<br><span>baseline, net of substitution</span>' },
-      { num: '<em>6.4</em>M', label: 'Incremental visitors<br><span>international + domestic, event-attributed</span>' },
-      { num: '+<em>28</em>%', label: 'Hospitality ADR<br><span>core-district average daily rate</span>' },
+      { num: '<em>8–12</em>M', label: 'Visitor volume<br><span>over the 12-month exposition</span>' },
+      { num: '$<em>2.8–4.2</em>B', label: 'GDP contribution<br><span>direct + indirect, base corridor</span>' },
+      { num: '<em>82–88</em>%', label: 'Peak hotel occupancy<br><span>core-district hotels during the event</span>' },
     ],
-    report: {
-      title: 'Economic Impact of a Year-Long International Cultural Exposition',
-      subtitle: 'Case study — capital-city mega-event, 12-month horizon',
-      classification: 'CONFIDENTIAL', date: 'Event brief', model: 'Multi-agent swarm × tourism input-output',
-      abstract: 'A 12-month international exposition draws <strong>6.4M incremental visitors</strong> and contributes <strong>+1.9% to GDP</strong> over the event window, net of substitution. Hospitality is the primary beneficiary (core-district ADR +28%, high occupancy), followed by aviation and F&B. The effect is spatially concentrated and time-bounded; the strategic question is how much converts into durable post-event tourism demand.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a concentrated, time-bounded demand pulse', body: `<p>A 12-month international exposition delivers a sharp, concentrated demand pulse: <strong>+1.9%</strong> of GDP over the event window, net of substitution, drawing <strong>6.4M</strong> incremental visitors. Hospitality and aviation capture most of the direct value, with food &amp; beverage and retail benefiting through the spillover.</p>
-<p>The strategic question the model surfaces is not the size of the pulse but its <strong>durability</strong>: the difference between a good outcome and a transformative one is how much of the first-time visitation converts into repeat demand after the event closes.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>GDP impact <strong>+1.9%</strong> over 12 months (baseline, net of substitution).</li>
-<li><strong>6.4M</strong> incremental visitors; core-district hotel ADR <strong>+28%</strong>.</li>
-<li>Effect is spatially concentrated in the event corridor and fades quickly outside it.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: capacity and corridor effects', body: `<p>The host city's accommodation and transport capacity is the gating factor on throughput. In the baseline run, core-district hotels operate near capacity for extended stretches, pushing average daily rate up <strong>28%</strong> — a revenue win for operators but a constraint on how many additional visitors the city can actually absorb.</p>
-<blockquote>Modelled hospitality operator: "We sold out the corridor in week three. After that, every additional visitor is either staying further out or not coming at all — the ceiling is rooms, not demand."<cite>Synthesised from hospitality + aviation agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: multipliers and spatial decay', body: `<p>Sector multipliers are healthy but decay sharply with distance from the event corridor. The benefit is real and large where it lands, and thin a few kilometres away.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Sector</th><th>Direct → indirect multiplier</th><th>Corridor concentration</th></tr></thead>
-<tbody>
-<tr><td>Hospitality</td><td>1.4 – 1.6</td><td>Very high</td></tr>
-<tr><td>Aviation</td><td>1.2 – 1.4</td><td>Hub-level</td></tr>
-<tr><td>Food &amp; beverage</td><td>1.1 – 1.3</td><td>High</td></tr>
-<tr><td>Retail</td><td>1.0 – 1.2</td><td>Medium</td></tr>
-</tbody></table></div>
-<p>Net-new international visitors drive disproportionate value because they stay longer and spend across more sectors than regional day-trippers — making visitor <em>mix</em>, not just visitor count, the key variable.</p>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>Optimistic (+2.6%):</strong> a strong long-haul visitor mix plus cultural programming that extends average stay. <strong>Baseline (+1.9%):</strong> regional short-haul demand dominates. <strong>Pessimistic (&lt;+1%):</strong> substitution from existing tourism combines with operational strain to cap the net gain.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Substitution</strong> — likelihood high, impact high. Regional visitors reallocate existing travel budgets rather than create net-new demand; the gross number flatters the net.</li>
-<li><strong>Capacity strain</strong> — likelihood medium, impact medium. Transport and accommodation bottlenecks degrade experience and cap throughput at the corridor ceiling.</li>
-<li><strong>Post-event cliff</strong> — likelihood medium, impact medium. Without a conversion plan, demand reverts sharply once the event closes.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Market for long-haul.</strong> Net-new international visitors drive the optimistic case; regional substitution does not.</li>
-<li><strong>Build the conversion campaign before the close.</strong> Capture first-time visitors into repeat demand while intent is highest.</li>
-<li><strong>Pre-clear capacity.</strong> Expand transport and accommodation runway ahead of peak to lift the throughput ceiling.</li>
-</ol>` },
-      ],
-    },
-    kg: {
-      nodes: [
-        n('gov', 'City Government', 'GovAgency', 'Hosts & funds the exposition'),
-        n('org', 'Expo Organising Body', 'GovAgency', 'Runs programming & operations'),
-        n('venue', 'Exposition Grounds', 'Venue', 'Primary visitor destination'),
-        n('air', 'International Airport', 'Company', 'Aviation gateway, +arrivals'),
-        n('hotels', 'Hospitality Sector', 'Sector', 'ADR +28%, near capacity'),
-        n('fnb', 'Food & Beverage', 'Sector', 'Event-corridor demand'),
-        n('retail', 'Retail', 'Sector', 'Spillover spending'),
-        n('intl', 'International Visitors', 'Stakeholder', 'Net-new demand driver'),
-        n('regional', 'Regional Visitors', 'Stakeholder', 'Substitution risk'),
-        n('transport', 'Urban Transport', 'Asset', 'Capacity constraint'),
-        n('gdp', '+1.9% GDP', 'Metric', '12-month event contribution'),
-        n('vis', '6.4M Visitors', 'Metric', 'Incremental, event-attributed'),
-      ],
-      edges: [
-        e('gov', 'org', 'DIRECTS'), e('org', 'venue', 'OPERATES'), e('venue', 'intl', 'ATTRACTS'),
-        e('venue', 'regional', 'ATTRACTS'), e('air', 'intl', 'CARRIES'), e('intl', 'hotels', 'FILLS'),
-        e('regional', 'hotels', 'FILLS'), e('hotels', 'gdp', 'DRIVES'), e('intl', 'fnb', 'SPENDS_AT'),
-        e('fnb', 'retail', 'LINKS'), e('transport', 'venue', 'SERVES'), e('intl', 'vis', 'COUNTS'),
-        e('regional', 'vis', 'COUNTS'), e('vis', 'gdp', 'DRIVES'), e('air', 'gdp', 'DRIVES'),
-      ],
-    },
+    report: culturalExpoReport, // real generated report (./reports/cultural-expo.js)
+    kg: culturalExpoReport.kg,
   },
 
   // ── 3 · Economic inclusion — microfinance for women ───────────────────
@@ -568,14 +376,20 @@ export function densifyKG(kg, target = 480) {
   if (!kg || !Array.isArray(kg.nodes)) return kg;
   const nodes = kg.nodes.map(x => ({ ...x }));
   const edges = (kg.edges || []).map(x => ({ ...x }));
-  const AMP = ['Sector', 'Stakeholder', 'Fund', 'Company', 'Asset', 'GovAgency', 'Policy'];
-  const anchors = nodes.filter(x => AMP.includes(x.type));
+  // Anchors are the seed entities we amplify into clusters. The original
+  // hand-authored cases tag nodes with these coarse buckets; real ontology
+  // graphs tag nodes with their specific entity type (e.g.
+  // "WaterInfrastructureCompany"). Treat ANY node with a non-empty type as an
+  // anchor so real graphs amplify too — fall back to labels[0] when `type`
+  // isn't present (the KG canvas stores the type there).
+  const typeOf = (x) => x.type || (Array.isArray(x.labels) ? x.labels[0] : '') || '';
+  const anchors = nodes.filter(x => typeOf(x));
   if (!anchors.length) return { nodes, edges };
   const per = Math.max(8, Math.ceil((target - nodes.length) / anchors.length));
   const satType = (t) => t === 'Stakeholder' ? 'Agent' : t === 'Sector' ? 'Firm' : t === 'Fund' ? 'Allocation' : 'Node';
   let k = 0;
   anchors.forEach((anchor) => {
-    const st = satType(anchor.type);
+    const st = satType(typeOf(anchor));
     const stub = (anchor.name.split(/[\s/]+/)[0] || 'Node');
     const cluster = [];
     for (let i = 0; i < per; i++) {

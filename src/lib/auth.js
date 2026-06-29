@@ -27,13 +27,80 @@ function _privyHeaders() {
   }
   return {
     'Content-Type': 'application/json',
+    'Accept': 'application/json',
     'privy-app-id': PRIVY_APP_ID,
-    'privy-client': 'loka-vanilla-1.0',
+    // Privy's OAuth endpoints validate `privy-client` against the format
+    // "<sdk-name>:<version>" that its official SDKs send (e.g.
+    // "react-auth:3.29.2", "js-sdk-core:0.67.0"). An arbitrary string here
+    // is rejected by /oauth/authenticate with 401 invalid_credentials
+    // ("Please specify authorization_code and state_code"), even though
+    // the body is correct — which is why email OTP (whose /passwordless/*
+    // endpoints don't enforce this) worked while Google/X did not. We
+    // impersonate the official react-auth client string so OAuth passes.
+    'privy-client': 'react-auth:3.29.2',
   };
 }
 
 export function isLoginConfigured() {
   return Boolean(PRIVY_APP_ID);
+}
+
+/** Pull display fields from Privy's user.linked_accounts (Google email,
+ *  Twitter @handle, email OTP address). */
+function _profileFromPrivyUser(privyUser) {
+  if (!privyUser) return null;
+  const id = privyUser.id || privyUser.did;
+  const linked = Array.isArray(privyUser.linked_accounts) ? privyUser.linked_accounts : [];
+
+  let email = null;
+  let handle = null;
+  let loginMethod = null;
+  let displayName = null;
+
+  const emailAcc = linked.find((la) => la && la.type === 'email');
+  if (emailAcc?.address) email = emailAcc.address;
+
+  const googleAcc = linked.find((la) => la && la.type === 'google_oauth');
+  if (googleAcc?.email) {
+    email = email || googleAcc.email;
+    loginMethod = 'google';
+    displayName = googleAcc.email;
+  }
+
+  const twitterAcc = linked.find((la) => la && la.type === 'twitter_oauth');
+  if (twitterAcc?.username) {
+    handle = twitterAcc.username;
+    if (!loginMethod) loginMethod = 'twitter';
+    if (!displayName) displayName = `@${twitterAcc.username}`;
+  }
+
+  const topEmail = privyUser.email?.address || privyUser.email;
+  if (topEmail && typeof topEmail === 'string') {
+    email = email || topEmail;
+    displayName = displayName || topEmail;
+  }
+
+  if (email && !displayName) {
+    loginMethod = loginMethod || 'email';
+    displayName = email;
+  }
+
+  return { id, email, handle, displayName, loginMethod };
+}
+
+/** Nav pill label + tooltip from stored user object. */
+export function getUserDisplay(u) {
+  if (!u) return { label: 'user', title: '', avatarChar: 'U' };
+  const raw = u.displayName || u.email || (u.handle ? `@${u.handle}` : '') || 'user';
+  let label = raw;
+  if (raw.includes('@') && raw.includes('.')) {
+    label = raw.split('@')[0];
+  } else if (raw.startsWith('@')) {
+    label = raw.slice(1);
+  }
+  if (label.length > 16) label = label.slice(0, 15) + '…';
+  const avatarChar = (raw.replace(/^@/, '')[0] || 'u').toUpperCase();
+  return { label, title: raw, avatarChar };
 }
 
 /**
@@ -78,15 +145,16 @@ export async function verifyEmailCode(email, code) {
     throw new Error(`Privy auth failed (${res.status}): ${body.slice(0, 200)}`);
   }
   const data = await res.json();
-  // Privy returns { token, identity_token, refresh_token, user, ... }.
-  // We store the access token (used for /api/* Authorization headers)
-  // and minimal user info for the nav bar.
+  const profile = _profileFromPrivyUser(data.user) || {};
   const payload = {
     token: data.token || data.identity_token,
     refresh_token: data.refresh_token || null,
     user: {
-      id: data.user?.id || data.user?.did,
+      id: profile.id || data.user?.id || data.user?.did,
       email: email.trim().toLowerCase(),
+      handle: profile.handle || null,
+      displayName: email.trim().toLowerCase(),
+      loginMethod: 'email',
     },
     saved_at: Date.now(),
   };
@@ -179,14 +247,7 @@ export async function refreshSession() {
     refresh_token: data.refresh_token || a.refresh_token,
     identity_token: data.identity_token || a.identity_token || null,
     user: data.user
-      ? {
-          id: data.user.id || data.user.did || a.user?.id,
-          email: a.user?.email
-            || (Array.isArray(data.user.linked_accounts)
-                ? (data.user.linked_accounts.find(
-                    (la) => la && la.type === 'email')?.address || '')
-                : ''),
-        }
+      ? { ...a.user, ..._profileFromPrivyUser(data.user) }
       : a.user,
     saved_at: Date.now(),
   };
@@ -230,26 +291,31 @@ export function logout() {
   }));
 }
 
-/** Push the locally-known email up to the backend so the User row has
- *  it for completion notifications. Privy's access token JWT doesn't
- *  carry email, so the only way to get it server-side without calling
- *  Privy's user API is for the client to forward it on login.
- *
- *  Safe to call multiple times — backend just re-writes the column.
- *  Failures are swallowed; emails are nice-to-have, never block UX. */
-export async function syncEmailToBackend() {
+/** Push profile (email / OAuth handle) to backend User row. */
+export async function syncProfileToBackend() {
   const u = getUser();
-  if (!u || !u.email || !u.id) return;
+  if (!u || !u.id) return;
+  if (!u.email && !u.handle && !u.displayName) return;
   try {
     const { authFetch } = await import('./api.js');
-    await authFetch('/api/auth/sync_email', {
+    await authFetch('/api/auth/sync_profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: u.email }),
+      body: JSON.stringify({
+        email: u.email || undefined,
+        display_name: u.displayName || undefined,
+        login_method: u.loginMethod || undefined,
+        handle: u.handle || undefined,
+      }),
     });
   } catch (e) {
-    console.warn('sync_email failed:', e);
+    console.warn('sync_profile failed:', e);
   }
+}
+
+/** @deprecated alias — calls syncProfileToBackend */
+export async function syncEmailToBackend() {
+  return syncProfileToBackend();
 }
 
 /** Mark login complete — fired by the login screen so main.js can route. */
@@ -259,7 +325,7 @@ export function notifyLoggedIn(user) {
   }));
   // Push the email to the backend so completion emails work. Fire-and-
   // forget — main.js's auth-changed listener doesn't need the result.
-  syncEmailToBackend();
+  syncProfileToBackend();
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -274,7 +340,8 @@ export function notifyLoggedIn(user) {
 //        Stash {verifier, state} in sessionStorage, then redirect to url.
 //   2. completeOAuthRedirect()   ← called on app boot
 //        Reads ?privy_oauth_code & ?privy_oauth_state from the return URL,
-//        POST /oauth/authenticate { authorization_code, state, code_verifier }
+//        POST /oauth/authenticate { authorization_code, state_code,
+//           code_verifier, provider, mode:'login-or-sign-up' }
 //        → same token payload as email auth. Persist + return user.
 //
 // Requires the provider to be enabled in the Privy dashboard, with this
@@ -345,6 +412,7 @@ export async function loginWithOAuth(provider) {
       code_challenge,
       state_code,
     }),
+    credentials: 'include',
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -370,13 +438,18 @@ export function hasPendingOAuthRedirect() {
  * params from the URL afterward so a refresh doesn't re-trigger it.
  */
 export async function completeOAuthRedirect() {
+  // Read the callback params exactly the way Privy's official SDK does:
+  // `new URLSearchParams(window.location.search).get('privy_oauth_code')`.
+  // Privy URL-encodes the callback with application/x-www-form-urlencoded,
+  // where a literal '+' in the query string represents a SPACE — so
+  // URLSearchParams' '+'→space decoding reproduces the ORIGINAL code Privy
+  // issued. (An earlier attempt to "preserve" the '+' actually corrupted
+  // the code and must not be reintroduced.)
   const params = new URLSearchParams(window.location.search);
   const code = params.get('privy_oauth_code');
   if (!code) return null;
   const stateRet = params.get('privy_oauth_state');
-  // code_type is echoed back by Privy (privy_oauth_code_type); default to
-  // 'oauth' if a future API version stops sending it.
-  const codeType = params.get('privy_oauth_code_type') || 'oauth';
+  const providerRet = params.get('privy_oauth_provider');
 
   let saved = null;
   try { saved = JSON.parse(sessionStorage.getItem(OAUTH_PKCE_KEY) || 'null'); } catch {}
@@ -398,18 +471,26 @@ export async function completeOAuthRedirect() {
   }
 
   try {
-    // Body shape verified against js-sdk-core OAuthApi.loginWithCode:
-    // { authorization_code, code_type, state_code, code_verifier, mode }.
+    // Body shape verified against @privy-io/react-auth OAuthFlow.authenticate
+    // (not js-sdk-core's OAuthApi, which omits `provider`). Web OAuth sends:
+    // { authorization_code, state_code, code_verifier, provider,
+    //   mode: 'login-or-sign-up' | 'no-signup' } — no code_type.
+    const provider = providerRet || saved.provider;
+    if (!provider) {
+      throw new Error('Sign-in could not be verified (missing provider). Please try again.');
+    }
+    const authBody = {
+      authorization_code: code,
+      state_code: saved.state_code,
+      code_verifier: saved.verifier,
+      provider,
+      mode: 'login-or-sign-up',
+    };
     const res = await fetch(`${PRIVY_API_BASE}/oauth/authenticate`, {
       method: 'POST',
       headers: _privyHeaders(),
-      body: JSON.stringify({
-        authorization_code: code,
-        code_type: codeType,
-        state_code: stateRet || saved.state_code,
-        code_verifier: saved.verifier,
-        mode: 'login',
-      }),
+      body: JSON.stringify(authBody),
+      credentials: 'include',
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
@@ -420,13 +501,16 @@ export async function completeOAuthRedirect() {
       throw new Error(`Sign-in failed (${res.status}). ${body.slice(0, 160)}`);
     }
     const data = await res.json();
-    const email = data.user?.email?.address || data.user?.email || null;
+    const profile = _profileFromPrivyUser(data.user) || {};
     const payload = {
       token: data.token || data.identity_token,
       refresh_token: data.refresh_token || null,
       user: {
-        id: data.user?.id || data.user?.did,
-        email,
+        id: profile.id || data.user?.id || data.user?.did,
+        email: profile.email || null,
+        handle: profile.handle || null,
+        displayName: profile.displayName || null,
+        loginMethod: profile.loginMethod || providerRet || saved.provider || null,
       },
       saved_at: Date.now(),
     };

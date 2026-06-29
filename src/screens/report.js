@@ -797,9 +797,15 @@ export function createReport() {
     chatInput.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
 
-    const haveRealReport = !!(el._reportMarkdown && el._projectId);
+    // Route through the real LLM whenever we have report text to ground on —
+    // this is true for both backend projects (_projectId set) AND demo
+    // walkthroughs (_loadDemoReport sets _reportMarkdown from the themed
+    // case, no _projectId). /api/chat is stateless + unauthenticated, taking
+    // only messages + context, so a demo report answers from its own real
+    // content instead of the old "open one from your Workbench" dead-end.
+    const haveReportContext = !!el._reportMarkdown;
 
-    if (haveRealReport) {
+    if (haveReportContext) {
       // Streaming path: create an empty bot bubble, then have the SSE
       // reader fill it incrementally.
       const botMsg = pushMsg('', 'bot');

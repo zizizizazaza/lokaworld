@@ -252,12 +252,15 @@ export function createInput(onSubmit) {
     if (card && submitRow && advToggle) card.insertBefore(submitRow, advToggle);
   })();
 
-  // ── Example cards (same as the landing gallery + a Taylor starter) ──────
+  // ── Example cards (same whitelisted gallery as the landing page) ──────
   // Clicking one launches that case's themed walkthrough — straight into the
   // Simulation step (via main.js's loka:start-usecase-demo conductor).
+  // includeTaylor stays false: the Taylor starter is hand-authored demo data
+  // (no real report yet), so we only surface the three cases backed by a real
+  // generated report. Flip back to true once Taylor has a real report.
   const cardsHost = el.querySelector('#sc-starter-cards');
   if (cardsHost) {
-    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: true, cta: 'Run →' }));
+    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: false, cta: 'Run →' }));
   }
   function bindSlider(slider, valEl) {
     slider.addEventListener('input', () => {

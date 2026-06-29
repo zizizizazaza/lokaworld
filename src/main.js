@@ -8,7 +8,7 @@ import { createAgents } from './screens/agents.js';
 import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
-import { isLoggedIn, isLoginConfigured, syncEmailToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
+import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
 import { getDemoForIndex, densifyKG, enrichReport } from './data/use_case_demos.js';
@@ -159,16 +159,11 @@ const _navSignin   = navbar.querySelector('#nav-signin');
 function _refreshNavUser() {
   if (isLoggedIn()) {
     // Lazy import to avoid circular at module load
-    import('./lib/auth.js').then(({ getUser }) => {
-      const u = getUser();
-      const email = (u && u.email) || 'user';
-      // Show just the handle (local part before @), capped — full emails
-      // are too long for the nav pill.
-      let name = email.split('@')[0];
-      if (name.length > 16) name = name.slice(0, 15) + '…';
-      _navUserEmail.textContent = name;
-      _navUserAvatar.textContent = (email[0] || 'u').toUpperCase();
-      _navUserBtn.title = email;
+    import('./lib/auth.js').then(({ getUser, getUserDisplay }) => {
+      const d = getUserDisplay(getUser());
+      _navUserEmail.textContent = d.label;
+      _navUserAvatar.textContent = d.avatarChar;
+      _navUserBtn.title = d.title;
     });
     _navUser.style.display = '';
     _navSignin.style.display = 'none';
@@ -183,7 +178,7 @@ _refreshNavUser();
 // overwrites the same column with the same value. No-op when logged
 // out or when localStorage has no email.
 if (isLoggedIn()) {
-  syncEmailToBackend();
+  syncProfileToBackend();
 }
 window.addEventListener('loka:auth-changed', _refreshNavUser);
 
@@ -550,6 +545,28 @@ function init() {
     goToScreen(4);
   });
 
+  // ── Live-run id in the URL ──────────────────────────────────────────
+  // When a run starts, stamp `?run=<runId>` onto the URL so the address
+  // bar shows the active run and a refresh / shared link can re-attach to
+  // it (see the #agents?run= boot path below). Mirrors how a completed
+  // run carries `?project=<id>`. Cleared when the run terminates so a
+  // stale run id doesn't linger after the user moves on.
+  function _setUrlRunId(runId) {
+    try {
+      const u = new URL(window.location.href);
+      if (runId) u.searchParams.set('run', runId);
+      else u.searchParams.delete('run');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch {}
+  }
+  window.addEventListener('loka:run-started', (e) => {
+    const runId = e.detail && e.detail.runId;
+    if (runId) _setUrlRunId(runId);
+  });
+  ['loka:run-completed', 'loka:run-failed', 'loka:run-cancelled'].forEach(evt => {
+    window.addEventListener(evt, () => _setUrlRunId(null));
+  });
+
   // On workflow failure, route the user to the report screen and show
   // the real error reason (not the Taylor mock).
   window.addEventListener('loka:show-run-failed', (e) => {
@@ -768,13 +785,21 @@ function init() {
       });
   }
 
-  // Refresh-during-run recovery: localStorage has a still-alive runId.
+  // Refresh-during-run recovery: re-attach to a still-alive run. Prefer
+  // the run id carried on the URL (`?run=<id>` — set by _setUrlRunId when
+  // the run started, so a shared link / refreshed Simulation tab can
+  // reconnect), then fall back to the localStorage active-run record.
   (async () => {
     try {
-      const { getActiveRun } = await import('./lib/participation_state.js');
-      const active = getActiveRun();
-      if (active && active.runId) {
-        await reattachToRun(active.runId);
+      let runId = null;
+      try { runId = new URL(window.location.href).searchParams.get('run'); } catch {}
+      if (!runId) {
+        const { getActiveRun } = await import('./lib/participation_state.js');
+        const active = getActiveRun();
+        runId = active && active.runId;
+      }
+      if (runId) {
+        await reattachToRun(runId);
         // If user landed on a non-Simulation screen, jump them to it so
         // they see the live progress.
         if (currentScreen !== 3 && currentScreen !== 4) {

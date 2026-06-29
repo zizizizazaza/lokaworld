@@ -1386,28 +1386,32 @@ class ZepToolsService:
         )
         optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
-        # Step 4: 调用真实的采访API（不指定platform，默认双平台同时采访）
+        # Step 4: 调用真实的采访API（默认只采访 twitter 单平台）
+        #
+        # 双平台（twitter+reddit）会让每个 Agent 调用两次 LLM，采访 N 个
+        # Agent 就是 2N 次 LLM 调用，串在一个 env.step 里很容易突破 IPC 的
+        # 超时预算（实测 3 个 Agent 双平台 ~140s，超过 120s 直接超时，采访
+        # 结果丢失、报告对应段落降级）。单平台砍掉一半 LLM 调用，是这里
+        # 性价比最高的优化。调用方仍可显式传 platform="reddit" 覆盖。
+        platform = platform or "twitter"
         try:
-            # 构建批量采访列表（不指定platform，双平台采访）
+            # 构建批量采访列表
             interviews_request = []
             for agent_idx in selected_indices:
                 interviews_request.append({
                     "agent_id": agent_idx,
-                    "prompt": optimized_prompt  # 使用优化后的prompt
-                    # 不指定platform，API会在twitter和reddit两个平台都采访
+                    "prompt": optimized_prompt,  # 使用优化后的prompt
+                    "platform": platform,
                 })
-            
+
             logger.info(t("console.callingBatchInterviewApi", count=len(interviews_request)))
-            
-            # When platform is set (e.g. "twitter" for smoke-test runs),
-            # only that one platform is queried — halves agent LLM calls.
-            # Default (platform=None) keeps the original dual-platform
-            # behaviour for production runs.
+
+            # 单平台采访。超时给足 180s 余量（即便 LLM 偏慢也不易误判超时）。
             api_result = SimulationRunner.interview_agents_batch(
                 simulation_id=simulation_id,
                 interviews=interviews_request,
                 platform=platform,
-                timeout=120.0 if platform else 180.0,
+                timeout=180.0,
             )
             
             logger.info(t("console.interviewApiReturned", count=api_result.get('interviews_count', 0), success=api_result.get('success')))

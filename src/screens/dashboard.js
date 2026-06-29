@@ -12,7 +12,7 @@
 // Polls /api/dashboard every 5s to keep progress fresh.
 
 import { authFetchJson } from '../lib/api.js';
-import { getUser } from '../lib/auth.js';
+import { getUser, getUserDisplay } from '../lib/auth.js';
 
 export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport } = {}) {
   const el = document.createElement('div');
@@ -970,9 +970,9 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
 
   // Greeting
   function _refreshGreeting() {
-    const u = getUser();
-    greeting.textContent = u && u.email
-      ? `Welcome back, ${u.email}.`
+    const d = getUserDisplay(getUser());
+    greeting.textContent = d.title
+      ? `Welcome back, ${d.title}.`
       : 'Welcome back.';
   }
   _refreshGreeting();
