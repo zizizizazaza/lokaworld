@@ -72,7 +72,7 @@ const CASES = [
     tag: 'Economic inclusion',
     scenario: 'A microfinance and skills program reaches 100K women entrepreneurs.',
     chart: { type: 'compare', data: [[100, 116, 126, 134], [100, 103, 105, 107]], labels: ['with program', 'without'], caption: 'Household income — with program vs without' },
-    headline: { value: '+34%', label: 'household income' },
+    headline: { value: '2.2–2.8×', label: 'local multiplier' },
     meta: 'Regional · grassroots economy',
   },
   {
@@ -95,12 +95,12 @@ const CASES = [
 // CASES (above) and USE_CASE_DEMOS (data/use_case_demos.js), so a card's
 // click still resolves the correct demo via getDemoForIndex(index).
 //
-// Only the three cases backed by a real generated report are shown for now:
-//   0 = diversification, 1 = clean-water, 2 = cultural-expo.
-// The rest (3 microfinance, 4 residency-visa, 5 climate-adaptation) stay
-// authored in both files but are hidden until their real reports exist —
-// add their index here to reveal them.
-const VISIBLE_CASE_INDICES = [0, 1, 2];
+// Only cases backed by a real generated report are shown:
+//   0 = diversification, 1 = clean-water, 2 = cultural-expo, 3 = microfinance.
+// The rest (4 residency-visa, 5 climate-adaptation) stay authored in both
+// files but are hidden until their real reports exist — add their index here
+// to reveal them.
+const VISIBLE_CASE_INDICES = [0, 1, 2, 3];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
