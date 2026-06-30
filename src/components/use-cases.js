@@ -79,14 +79,14 @@ const CASES = [
     tag: 'Public policy',
     scenario: 'A nation introduces a 10-year residency visa for skilled professionals.',
     chart: { type: 'compare', data: [[40, 58, 70, 80, 85], [38, 40, 41, 42, 43]], labels: ['with visa', 'without'], caption: 'Net skilled inflow / yr — with visa vs without' },
-    headline: { value: '+85K/yr', label: 'skilled inflow' },
+    headline: { value: '+15–25%', label: 'FDI acceleration' },
     meta: 'Policy simulation · labor market',
   },
   {
     tag: 'Climate & resilience',
     scenario: 'A coastal region invests $3B in climate-adaptation infrastructure.',
     chart: { type: 'compare', data: [[1.5, 4, 7, 10.5, 15], [2, 6, 12, 20, 31]], labels: ['with adaptation', 'no adaptation'], caption: 'Cumulative storm losses — gap = avoided' },
-    headline: { value: '$11B', label: 'losses avoided by 2040' },
+    headline: { value: '$12.5B', label: 'losses avoided by 2040' },
     meta: 'Long-range · climate economics',
   },
 ];
@@ -95,12 +95,12 @@ const CASES = [
 // CASES (above) and USE_CASE_DEMOS (data/use_case_demos.js), so a card's
 // click still resolves the correct demo via getDemoForIndex(index).
 //
-// Only cases backed by a real generated report are shown:
-//   0 = diversification, 1 = clean-water, 2 = cultural-expo, 3 = microfinance.
-// The rest (4 residency-visa, 5 climate-adaptation) stay authored in both
-// files but are hidden until their real reports exist — add their index here
-// to reveal them.
-const VISIBLE_CASE_INDICES = [0, 1, 2, 3];
+// All six cases are now backed by a real generated report:
+//   0 = diversification, 1 = clean-water, 2 = cultural-expo,
+//   3 = microfinance, 4 = residency-visa, 5 = climate-adaptation.
+// (Index 6 = Taylor stays hand-authored and is surfaced separately via the
+// includeTaylor option, not this list.) Remove an index here to hide a card.
+const VISIBLE_CASE_INDICES = [0, 1, 2, 3, 4, 5];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
