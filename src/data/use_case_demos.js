@@ -21,6 +21,8 @@ import diversificationReport from './reports/diversification.js';
 import cleanWaterReport from './reports/clean-water.js';
 import culturalExpoReport from './reports/cultural-expo.js';
 import microfinanceReport from './reports/microfinance.js';
+import residencyVisaReport from './reports/residency-visa.js';
+import climateAdaptationReport from './reports/climate-adaptation.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -94,67 +96,12 @@ export const USE_CASE_DEMOS = [
     scenario: 'A nation introduces a 10-year residency visa for skilled professionals. Model the net skilled inflow, the effect on FDI, and pressure on housing demand.',
     params: { timeHorizon: '5y', agentCount: 2000 },
     hero: [
-      { num: '+<em>85</em>K', label: 'Net skilled inflow / year<br><span>steady state, baseline</span>' },
-      { num: '+<em>1.3</em>%', label: 'FDI as share of GDP<br><span>talent-linked investment</span>' },
-      { num: '+<em>4.6</em>%', label: 'Housing demand<br><span>in primary metro areas</span>' },
+      { num: '+<em>15–25</em>%', label: 'FDI acceleration<br><span>in high-value sectors, base case</span>' },
+      { num: '$<em>4–6</em>B', label: 'Cumulative greenfield FDI<br><span>visa-linked, base case</span>' },
+      { num: '+<em>3.8–4.2</em>%', label: 'Gateway-city housing prices<br><span>cumulative appreciation pressure</span>' },
     ],
-    report: {
-      title: 'A 10-Year Skilled-Residency Visa: Labour-Market and Investment Effects',
-      subtitle: 'Case study — talent-attraction policy simulation',
-      classification: 'CONFIDENTIAL', date: 'Policy brief', model: 'Multi-agent swarm × labour-market modelling',
-      abstract: 'A long-horizon residency visa for skilled professionals produces a net skilled inflow of <strong>~85,000 per year</strong> at steady state, lifts FDI by <strong>1.3% of GDP</strong> as firms co-locate with talent, and raises primary-metro housing demand by <strong>4.6%</strong>. The policy is a force multiplier on other investment programs — talent availability is repeatedly the binding constraint they hit — but it transmits directly into housing-cost pressure that must be managed in parallel.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a force multiplier on every other program', body: `<p>The visa works by shifting the migration decision for skilled workers from temporary to long-term. That single change materially increases both the <strong>inflow</strong> of talent and the <strong>local investment</strong> those workers make — home purchase, business formation, long-horizon commitment. Net skilled inflow reaches <strong>~85,000/year</strong> at steady state, and FDI rises <strong>1.3% of GDP</strong> as firms co-locate with the talent pool.</p>
-<p>The policy's strategic value is that it relaxes the constraint that other investment programs repeatedly hit — talent availability. But it transmits directly into housing-cost pressure that must be managed in parallel, or the political backlash caps the inflow.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>Net skilled inflow <strong>+85K/year</strong> at steady state (baseline).</li>
-<li>FDI <strong>+1.3% of GDP</strong> from talent-linked co-location.</li>
-<li>Primary-metro housing demand <strong>+4.6%</strong>, with rent pressure preceding new supply.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: talent and capital are complements', body: `<p>Firm agents in the simulation consistently rank talent availability among their top location factors — above headline incentives. The visa therefore unlocks investment that subsidies alone could not, because it changes what firms can actually staff. The cost shows up downstream in the housing market, where demand moves faster than supply can respond.</p>
-<blockquote>Modelled employer: "We'll put the regional headquarters wherever we can hire and retain the team. A ten-year visa is what lets us promise a candidate a life here, not just a posting."<cite>Synthesised from employer + skilled-worker agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: the housing transmission', body: `<p>The benefit (talent, investment, jobs) and the cost (housing pressure) are tightly coupled. The model shows rent pressure emerging in primary metros within the first 18 months — ahead of any new supply — which is the policy's main source of political risk.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Indicator</th><th>Year 1</th><th>Year 3</th><th>Year 5 (steady state)</th></tr></thead>
-<tbody>
-<tr><td>Net skilled inflow / yr</td><td>+48K</td><td>+72K</td><td>+85K</td></tr>
-<tr><td>FDI (% of GDP)</td><td>+0.4%</td><td>+0.9%</td><td>+1.3%</td></tr>
-<tr><td>Primary-metro housing demand</td><td>+1.8%</td><td>+3.5%</td><td>+4.6%</td></tr>
-</tbody></table></div>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>Optimistic (+120K/yr):</strong> family-inclusive terms and fast processing make the destination materially more attractive. <strong>Baseline (+85K/yr).</strong> <strong>Pessimistic (&lt;+40K/yr):</strong> slow processing combined with a housing-cost backlash dampens the draw and triggers political pressure to tighten the program.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Housing affordability</strong> — likelihood high, impact high. Demand outpaces supply, creating cost-of-living and political pressure that can force the program to be curtailed.</li>
-<li><strong>Wage-displacement perception</strong> — likelihood medium, impact medium. Resident-worker sentiment turns negative if the benefits are not visibly shared.</li>
-<li><strong>Processing friction</strong> — likelihood medium, impact medium. Slow or opaque processing erodes the destination's competitive edge against rival talent hubs.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Pair the visa with a housing-supply program.</strong> Affordability is the policy's main failure mode; supply must lead, not lag.</li>
-<li><strong>Offer family-inclusive terms and fast processing</strong> to capture the optimistic inflow.</li>
-<li><strong>Communicate net job-creation</strong> visibly to manage resident-worker sentiment and sustain political support.</li>
-</ol>` },
-      ],
-    },
-    kg: {
-      nodes: [
-        n('gov', 'National Government', 'GovAgency', 'Issues the visa policy'),
-        n('imm', 'Immigration Authority', 'GovAgency', 'Processing speed matters'),
-        n('visa', '10-Year Residency Visa', 'Policy', 'The intervention'),
-        n('talent', 'Skilled Professionals', 'Stakeholder', '+85K net inflow / yr'),
-        n('firms', 'Employers / Firms', 'Stakeholder', 'Co-locate with talent'),
-        n('fdi', 'Foreign Direct Investment', 'Sector', '+1.3% of GDP'),
-        n('housing', 'Housing Market', 'Sector', '+4.6% demand, cost pressure'),
-        n('residents', 'Resident Workers', 'Stakeholder', 'Sentiment risk'),
-        n('inflow', '+85K Inflow / yr', 'Metric', 'Net skilled migration'),
-        n('rent', 'Rent Pressure', 'Metric', 'Precedes new supply'),
-      ],
-      edges: [
-        e('gov', 'visa', 'ENACTS'), e('gov', 'imm', 'DIRECTS'), e('imm', 'visa', 'PROCESSES'),
-        e('visa', 'talent', 'ATTRACTS'), e('talent', 'firms', 'EMPLOYED_BY'), e('firms', 'fdi', 'DRIVES'),
-        e('talent', 'inflow', 'COUNTS'), e('talent', 'housing', 'DEMANDS'), e('housing', 'rent', 'CAUSES'),
-        e('fdi', 'firms', 'EXPANDS'), e('housing', 'residents', 'AFFECTS'), e('inflow', 'fdi', 'ENABLES'),
-      ],
-    },
+    report: residencyVisaReport, // real generated report (./reports/residency-visa.js)
+    kg: residencyVisaReport.kg,
   },
 
   // ── 5 · Climate & resilience — coastal adaptation ─────────────────────
@@ -163,68 +110,12 @@ export const USE_CASE_DEMOS = [
     scenario: 'A coastal region invests $3B in climate-adaptation infrastructure. Model the losses avoided by 2040, the GDP protected, and the resilient jobs created.',
     params: { timeHorizon: '15y', agentCount: 2000 },
     hero: [
-      { num: '$<em>11</em>B', label: 'Losses avoided by 2040<br><span>flood & storm damage, baseline</span>' },
-      { num: '+<em>2.1</em>%', label: 'Regional GDP protected<br><span>vs. no-adaptation counterfactual</span>' },
-      { num: '+<em>40</em>K', label: 'Resilient jobs<br><span>construction, operations, green infrastructure</span>' },
+      { num: '$<em>12.5</em>B', label: 'Losses avoided by 2040<br><span>vs. no-adaptation baseline</span>' },
+      { num: '$<em>47</em>B', label: 'GDP protected<br><span>cumulative, through 2040</span>' },
+      { num: '<em>18.5</em>K', label: 'Resilient jobs created<br><span>multiple sectors, mixed skill levels</span>' },
     ],
-    report: {
-      title: 'Coastal Climate Adaptation: Economic Value of a $3B Resilience Program',
-      subtitle: 'Case study — long-range adaptation investment',
-      classification: 'CONFIDENTIAL', date: 'Resilience brief', model: 'Multi-agent swarm × climate-risk modelling',
-      abstract: 'A $3B coastal-adaptation program — sea defences, drainage, nature-based buffers — avoids an estimated <strong>$11B in flood and storm losses by 2040</strong>, protects <strong>2.1% of regional GDP</strong> against the no-adaptation counterfactual, and supports <strong>~40,000 resilient jobs</strong>. The return is dominated by avoided catastrophic tail events; under a high-emissions climate path the benefit-cost ratio rises further, making the investment a hedge whose value increases with climate risk.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a hedge whose value rises with risk', body: `<p>A $3B coastal-adaptation program — sea defences, drainage, and nature-based buffers — avoids an estimated <strong>$11B</strong> in flood and storm losses by 2040 and shields <strong>2.1%</strong> of regional GDP against the no-adaptation counterfactual. The return is dominated not by preventing routine flooding but by preventing <strong>low-probability, high-severity</strong> events — which is why the investment behaves like a hedge whose payoff increases as climate risk rises.</p>
-<p>It also creates roughly <strong>40,000</strong> resilient jobs, concentrated in construction early and shifting to operations and maintenance over time.</p>
-<h4>Headline findings</h4>
-<ul>
-<li><strong>$11B</strong> in flood/storm losses avoided by 2040 (baseline).</li>
-<li><strong>+2.1%</strong> of regional GDP protected vs. no-adaptation.</li>
-<li><strong>+40K</strong> resilient jobs across construction → operations.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: the tail dominates', body: `<p>Across 10,000 hazard paths, most of the modelled value comes from a small number of severe events. Routine nuisance flooding is cheap to absorb; it is the catastrophic, low-frequency storm — the one that takes a port or an industrial zone offline — that drives the loss distribution. Adaptation that protects those critical assets captures most of the benefit.</p>
-<blockquote>Modelled port authority: "We don't lose money on the storms we plan for. We lose it on the one we didn't — and that single event is most of the case for the sea wall."<cite>Synthesised from port + community agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: grey, green, and co-benefits', body: `<p>Nature-based buffers (mangroves, wetlands) deliver co-benefits — fisheries, tourism, amenity — that pure grey infrastructure does not, while grey defences deliver harder protection for critical assets. A hybrid design captures both, and protecting ports and industrial zones drives the bulk of the GDP-protection figure.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Asset protected</th><th>Share of GDP-protection value</th><th>Best-fit defence</th></tr></thead>
-<tbody>
-<tr><td>Ports &amp; logistics</td><td>38%</td><td>Grey (hard)</td></tr>
-<tr><td>Industrial zones</td><td>29%</td><td>Grey + drainage</td></tr>
-<tr><td>Coastal communities</td><td>21%</td><td>Hybrid grey-green</td></tr>
-<tr><td>Fisheries &amp; tourism</td><td>12%</td><td>Nature-based</td></tr>
-</tbody></table></div>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>High-emissions path (BCR &gt; 5):</strong> adaptation value rises sharply as hazard frequency and severity increase — the hedge pays off most exactly when it is most needed. <strong>Baseline ($11B avoided).</strong> <strong>Low-risk path (BCR ~2):</strong> still net-positive, but the hedge pays off less.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Maladaptation / lock-in</strong> — likelihood medium, impact medium. Hard defences can shift risk down-coast or create a false sense of security that encourages over-development behind the wall.</li>
-<li><strong>Maintenance decay</strong> — likelihood medium, impact high. Unmaintained defences fail precisely when they are needed; upkeep is not optional.</li>
-<li><strong>Mispriced tail</strong> — likelihood medium, impact high. If the hazard model understates severe-event frequency, the program is under-built relative to true risk.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Protect ports and industrial zones first.</strong> They carry most of the GDP-protection value per dollar.</li>
-<li><strong>Favour hybrid grey-green design</strong> to capture co-benefits and avoid the lock-in risk of pure hard infrastructure.</li>
-<li><strong>Fund long-term maintenance explicitly.</strong> A defence is only as good as its upkeep — budget it as a recurring line, not a one-off.</li>
-</ol>` },
-      ],
-    },
-    kg: {
-      nodes: [
-        n('gov', 'Regional Government', 'GovAgency', 'Funds the adaptation program'),
-        n('agency', 'Coastal Resilience Agency', 'GovAgency', 'Plans & operates defences'),
-        n('grey', 'Sea Defences & Drainage', 'Asset', 'Grey infrastructure'),
-        n('green', 'Nature-based Buffers', 'Asset', 'Mangroves, wetlands — co-benefits'),
-        n('port', 'Ports & Industrial Zones', 'Sector', 'Highest-value assets protected'),
-        n('comm', 'Coastal Communities', 'Stakeholder', 'Beneficiaries'),
-        n('fish', 'Fisheries & Tourism', 'Sector', 'Green-infrastructure co-benefit'),
-        n('jobs', '+40K Resilient Jobs', 'Metric', 'Construction → operations'),
-        n('avoided', '$11B Losses Avoided', 'Metric', 'By 2040'),
-        n('gdp', '+2.1% GDP Protected', 'Metric', 'vs. no-adaptation'),
-      ],
-      edges: [
-        e('gov', 'agency', 'DIRECTS'), e('agency', 'grey', 'BUILDS'), e('agency', 'green', 'BUILDS'),
-        e('grey', 'port', 'PROTECTS'), e('green', 'comm', 'PROTECTS'), e('green', 'fish', 'SUPPORTS'),
-        e('grey', 'avoided', 'DRIVES'), e('port', 'gdp', 'ANCHORS'), e('grey', 'jobs', 'CREATES'),
-        e('green', 'jobs', 'CREATES'), e('avoided', 'gdp', 'PROTECTS'), e('comm', 'avoided', 'BENEFITS'),
-      ],
-    },
+    report: climateAdaptationReport, // real generated report (./reports/climate-adaptation.js)
+    kg: climateAdaptationReport.kg,
   },
 
   // ── 6 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
