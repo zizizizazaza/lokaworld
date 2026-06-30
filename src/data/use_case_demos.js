@@ -23,6 +23,7 @@ import culturalExpoReport from './reports/cultural-expo.js';
 import microfinanceReport from './reports/microfinance.js';
 import residencyVisaReport from './reports/residency-visa.js';
 import climateAdaptationReport from './reports/climate-adaptation.js';
+import taylorSwiftReport from './reports/taylor-swift.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -124,78 +125,17 @@ export const USE_CASE_DEMOS = [
     scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
     params: { timeHorizon: '12w', agentCount: 2000 },
     hero: [
-      { num: 'S$<em>350–450</em>M', label: 'Tourism receipts<br><span>direct + indirect, event quarter</span>' },
-      { num: '<em>92.7</em>%', label: 'Peak hotel occupancy<br><span>core districts, concert weekends</span>' },
-      { num: '+<em>0.25</em>pp', label: 'Q1 real GDP contribution<br><span>concentrated, time-bounded pulse</span>' },
+      { num: 'S$<em>720M–1.3</em>B', label: 'GDP impact<br><span>direct + indirect, base case</span>' },
+      { num: '<em>1.8–2.2</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
+      { num: '+<em>1.3–2.4</em>%', label: 'Annual GDP boost<br><span>quarter of the concert series</span>' },
     ],
-    report: {
-      title: 'Economic Impact of Taylor Swift\'s Eras Tour — Singapore',
-      subtitle: 'Case study — six-night exclusive Southeast Asia engagement',
-      classification: 'CONFIDENTIAL', date: 'Event brief', model: 'Multi-agent swarm × tourism input-output',
-      abstract: 'Taylor Swift\'s six-night Eras Tour engagement in Singapore is a textbook case of entertainment-driven tourism. Simulating fans, hotels, airlines, F&B and retail operators, and the tourism board across the OASIS engine and aggregating through input-output and Monte-Carlo layers, we project <strong>S$350–450M</strong> in tourism receipts, peak core-district hotel occupancy of <strong>92.7%</strong>, and a contribution of roughly <strong>0.25 percentage points</strong> to Q1 real GDP. The effect is a concentrated, time-bounded pulse: hospitality and aviation capture the bulk of the value, with a measurable post-event "halo" in accommodation demand.',
-      sections: [
-        { num: '1', title: 'Executive Summary: a concert as macro event', body: `<p>The engagement behaves less like a concert and more like a short, intense tourism shock. Singapore's regional exclusivity — the only Southeast Asia stop — converts the shows into a magnet that pulls visitors from across the region, lengthening stays and lifting spend well beyond the ticket.</p>
-<p>The headline contribution is <strong>S$350–450M</strong> in tourism receipts and ~<strong>0.25pp</strong> of Q1 real GDP. The value is highly concentrated in hospitality and aviation, and highly time-bounded around the six show nights.</p>
-<h4>Headline findings</h4>
-<ul>
-<li>Tourism receipts <strong>S$350–450M</strong> (direct + indirect).</li>
-<li>Peak hotel occupancy <strong>92.7%</strong> in core districts; ADR up sharply.</li>
-<li>Changi international arrivals elevated through the concert weekends.</li>
-</ul>` },
-        { num: '2', title: 'Situation Assessment: regional exclusivity is the lever', body: `<p>Agent simulation shows the regional-exclusivity decision is what makes the economics work. Fans from Indonesia, Malaysia, the Philippines, and Australia travel in, and because they fly in anyway, they extend the trip — driving spend across hotels, F&B, retail, and attractions rather than just the venue.</p>
-<blockquote>Modelled hotel revenue manager: "We ran dynamic pricing across the concert weekends and still cleared the building. The Swift demand wasn't a room sale — it was a three-night package."<cite>Synthesised from hospitality + fan agent cohorts</cite></blockquote>` },
-        { num: '3', title: 'Core Findings: where the receipts land', body: `<p>Hospitality and aviation absorb most of the direct value; F&B and retail benefit through spillover. International fans out-spend domestic attendees because they stay longer and consume across more categories.</p>
-<div class="report-data-table"><table>
-<thead><tr><th>Channel</th><th>Share of receipts</th><th>Multiplier</th></tr></thead>
-<tbody>
-<tr><td>Accommodation</td><td>34%</td><td>1.4 – 1.6</td></tr>
-<tr><td>Aviation &amp; transport</td><td>26%</td><td>1.2 – 1.4</td></tr>
-<tr><td>Food &amp; beverage</td><td>21%</td><td>1.1 – 1.3</td></tr>
-<tr><td>Retail &amp; attractions</td><td>19%</td><td>1.0 – 1.2</td></tr>
-</tbody></table></div>
-<p>A measurable post-event "halo" persists in accommodation demand for several weeks as social-media amplification sustains destination interest.</p>` },
-        { num: '4', title: 'Scenario Analysis', body: `<p><strong>Optimistic (~S$450M):</strong> strong long-haul mix and high extend-the-stay conversion. <strong>Baseline (~S$350–400M):</strong> regional short-haul dominates. <strong>Pessimistic (&lt;S$300M):</strong> substitution from existing regional travel plus capacity strain caps the net gain.</p>` },
-        { num: '5', title: 'Risk Register', body: `<ul>
-<li><strong>Substitution</strong> — likelihood medium, impact high. Some regional visitors reallocate existing travel budgets rather than create net-new demand.</li>
-<li><strong>Capacity strain</strong> — likelihood medium, impact medium. Hotel and transport ceilings cap how much demand the city can absorb.</li>
-<li><strong>One-off effect</strong> — likelihood high, impact low. The pulse is time-bounded; durable benefit depends on converting first-time visitors.</li>
-</ul>` },
-        { num: '6', title: 'Recommendations', body: `<ol>
-<li><strong>Pursue regional exclusivity</strong> for marquee events — it is the single biggest driver of net-new visitation.</li>
-<li><strong>Bundle the stay.</strong> Package concert + hotel + attractions to capture the extend-the-trip upside.</li>
-<li><strong>Capture the halo.</strong> Run a post-event conversion campaign while destination interest is elevated.</li>
-</ol>` },
-      ],
-    },
+    report: taylorSwiftReport, // real generated report (./reports/taylor-swift.js)
     chat: [
       { re: /summary|key|finding|核心|总结/i, a: 'Headline: S$350–450M in tourism receipts, ~0.25pp of Q1 real GDP, peak hotel occupancy 92.7%. Value is concentrated in hospitality and aviation and time-bounded around the six show nights; regional exclusivity is the key driver.' },
       { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some regional visitors reallocate existing travel budgets), capacity strain (hotel/transport ceilings), and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors.' },
       { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel (~34% of receipts), with peak core-district occupancy of 92.7% and a multiplier of 1.4–1.6. International fans book multi-night packages rather than single rooms.' },
     ],
-    kg: {
-      nodes: [
-        n('artist', 'Taylor Swift / Eras Tour', 'Stakeholder', 'The event drawing regional demand'),
-        n('stb', 'Tourism Board', 'GovAgency', 'Secured regional exclusivity'),
-        n('venue', 'National Stadium', 'Venue', 'Six-night engagement'),
-        n('changi', 'Changi Airport', 'Company', 'International arrivals gateway'),
-        n('s_hotel', 'Hospitality', 'Sector', 'Largest beneficiary, ADR +sharp'),
-        n('s_air', 'Aviation & Transport', 'Sector', 'Regional inbound flights'),
-        n('s_fnb', 'Food & Beverage', 'Sector', 'Event-corridor spend'),
-        n('s_retail', 'Retail & Attractions', 'Sector', 'Spillover demand'),
-        n('fans_intl', 'International Fans', 'Stakeholder', 'Indonesia, Malaysia, PH, Australia'),
-        n('fans_local', 'Domestic Fans', 'Stakeholder', 'Lower per-capita spend'),
-        n('halo', 'Post-event Halo', 'Metric', 'Sustained accommodation demand'),
-        n('gdp', '+0.25pp Q1 GDP', 'Metric', 'Concentrated, time-bounded'),
-        n('receipts', 'S$350–450M Receipts', 'Metric', 'Direct + indirect'),
-      ],
-      edges: [
-        e('artist', 'venue', 'PERFORMS_AT'), e('stb', 'artist', 'SECURED'), e('venue', 'fans_intl', 'DRAWS'),
-        e('venue', 'fans_local', 'DRAWS'), e('changi', 'fans_intl', 'CARRIES'), e('fans_intl', 's_hotel', 'FILLS'),
-        e('fans_intl', 's_air', 'USES'), e('fans_intl', 's_fnb', 'SPENDS_AT'), e('fans_local', 's_fnb', 'SPENDS_AT'),
-        e('s_fnb', 's_retail', 'LINKS'), e('s_hotel', 'receipts', 'DRIVES'), e('s_air', 'receipts', 'DRIVES'),
-        e('s_hotel', 'halo', 'SUSTAINS'), e('receipts', 'gdp', 'CONTRIBUTES'), e('fans_intl', 'receipts', 'DRIVES'),
-      ],
-    },
+    kg: taylorSwiftReport.kg,
   },
 ];
 

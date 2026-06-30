@@ -20,7 +20,7 @@ const TAYLOR_CARD = {
   tag: 'Entertainment',
   scenario: 'Predict the economic impact of Taylor Swift\'s Eras Tour in Singapore.',
   chart: { type: 'compare', data: [[100, 118, 142, 168], [100, 102, 104, 106]], labels: ['with tour', 'baseline'], caption: 'Tourism receipts — with tour vs baseline' },
-  headline: { value: 'S$350M', label: 'GDP contribution' },
+  headline: { value: 'S$720M–1.3B', label: 'GDP impact' },
   meta: '12-month horizon · concert tourism',
   prompt: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
 };

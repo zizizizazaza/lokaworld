@@ -540,9 +540,24 @@ function init() {
   window.addEventListener('loka:navigate-to-report', (e) => {
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
-    // Walk to the report screen (4) where the LLM-generated content
-    // landed via _loadProject above.
-    goToScreen(4);
+    // Stamp the report URL with the COMPLETED run's project id before
+    // navigating. goToScreen(4) alone would keep whatever ?project= /
+    // ?run= was already on the URL (via _hashForIndex), which is the
+    // PREVIOUS run's id — so the address bar showed a stale project even
+    // though _loadProject above rendered the correct (new) one. Write the
+    // fresh id and drop the now-finished ?run= so the URL matches content.
+    if (projectId) {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.delete('run');
+        u.hash = `#report?project=${encodeURIComponent(projectId)}`;
+        history.replaceState({ screen: 4 }, '', u.pathname + u.search + u.hash);
+      } catch {}
+      // skipHistory so goToScreen doesn't overwrite the URL we just set.
+      goToScreen(4, { skipHistory: true });
+    } else {
+      goToScreen(4);
+    }
   });
 
   // ── Live-run id in the URL ──────────────────────────────────────────
