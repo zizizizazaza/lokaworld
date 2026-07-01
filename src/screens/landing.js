@@ -1,5 +1,6 @@
 import { createHomeDemo } from '../components/home-demo.js';
 import { createUseCases } from '../components/use-cases.js';
+import { createResearch } from '../components/research.js';
 import { openPilotForm } from '../components/pilot-form.js';
 import { isLoggedIn, getUser, logout } from '../lib/auth.js';
 import { openLoginModal } from '../components/login_modal.js';
@@ -87,6 +88,7 @@ export function createLanding(onStart, onDemo) {
         <div class="lv3-nav__links">
           <a href="#demo" data-scroll="demo">Live Demo</a>
           <a href="#use-cases" data-scroll="use-cases">Use Case</a>
+          <a href="#research" data-scroll="research">Research</a>
         </div>
         <div class="lv3-nav__right">
           <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
@@ -311,6 +313,12 @@ export function createLanding(onStart, onDemo) {
   if (pipeSection) {
     const useCases = createUseCases({ onStart: onDemo });
     pipeSection.parentNode.insertBefore(useCases, pipeSection);
+  }
+
+  // ─── Inject Research module after Use Cases, before the pipeline ───
+  if (pipeSection) {
+    const research = createResearch();
+    pipeSection.parentNode.insertBefore(research, pipeSection);
   }
   el.querySelector('[data-action="learn"]')?.addEventListener('click', () => {
     el.querySelector('#how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });

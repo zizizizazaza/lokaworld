@@ -8,6 +8,7 @@ import { createAgents } from './screens/agents.js';
 import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
+import { createCaseDetail } from './screens/case_detail.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -272,7 +273,12 @@ function _indexForHash(hash) {
 
 function goToScreen(index, opts = {}) {
   if (index === currentScreen) return;
-  if (screens[currentScreen]) screens[currentScreen].classList.remove('active');
+  if (screens[currentScreen]) {
+    if (screens[currentScreen]._onDeactivate) {
+      try { screens[currentScreen]._onDeactivate(); } catch (e) { console.warn(e); }
+    }
+    screens[currentScreen].classList.remove('active');
+  }
 
   // Brand back-link: hide on Home, show on every other screen.
   // (Step-pill highlight is updated further below, in one place.)
@@ -482,8 +488,23 @@ function init() {
     },
   });
 
-  // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login, 6 dashboard
-  screens.push(landing, input, plan, agents, report, login, dashboard);
+  // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login,
+  //          6 dashboard, 7 case-detail
+  const caseDetail = createCaseDetail();
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail);
+
+  // ── Case detail page ──────────────────────────────────────────────────
+  // A use-case card opens its case-study detail page (intro + how the
+  // simulation works + the full report). The live walkthrough and the
+  // Scenario page are CTAs from there.
+  window.addEventListener('loka:open-case-detail', (e) => {
+    const idx = (e && e.detail && typeof e.detail.index === 'number') ? e.detail.index : 0;
+    try { caseDetail._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
+    goToScreen(7);
+    window.scrollTo(0, 0);
+  });
+  window.addEventListener('loka:case-detail-back', () => goToScreen(0));
+  window.addEventListener('loka:case-detail-own', () => goToScreen(1));
 
   // ── Use-case demo conductor ───────────────────────────────────────────
   // A landing use-case card dispatches loka:start-usecase-demo {index}. We

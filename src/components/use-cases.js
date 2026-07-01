@@ -18,11 +18,9 @@ const PROMPT_FOR = (i) => (getDemoForIndex(i)?.scenario) || '';
 // landing gallery). Mirrors the original demo scenario.
 const TAYLOR_CARD = {
   tag: 'Entertainment',
-  scenario: 'Predict the economic impact of Taylor Swift\'s Eras Tour in Singapore.',
-  chart: { type: 'compare', data: [[100, 118, 142, 168], [100, 102, 104, 106]], labels: ['with tour', 'baseline'], caption: 'Tourism receipts — with tour vs baseline' },
-  headline: { value: 'S$720M–1.3B', label: 'GDP impact' },
-  meta: '12-month horizon · concert tourism',
-  prompt: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
+  title: 'Concert tourism',
+  desc: 'Quantify an entertainment-driven tourism shock.',
+  points: ['<b>Example</b> — Taylor Swift\'s six-night Eras Tour, Singapore', '<b>Result</b> — S$350M GDP; regional exclusivity is key'],
 };
 
 // Monochrome line glyphs (one per case, same order as CASES). Kept as
@@ -46,48 +44,45 @@ const ICONS = [
 // Each case: a neutral domain tag, the scenario sentence, 3 headline
 // outcomes (label + value), and a meta line (horizon / lens). Numbers are
 // illustrative — representative of the shape of a Loka report, not claims.
+// fish.dog-style category cards: a big title (few words), one-line
+// description, and two concrete points (Example / Result). `uc` (the demo
+// index) is supplied by createUseCases; clicking runs that walkthrough.
 const CASES = [
   {
     tag: 'National strategy',
-    scenario: 'A Gulf economy commits $20B to accelerate non-oil sectors over five years.',
-    chart: { type: 'radar', data: [0.92, 0.74, 0.6, 0.5, 0.68], axes: ['Logistics', 'Mfg', 'Tourism', 'Fintech', 'Energy'], caption: 'Sector lift profile, 5-year' },
-    headline: { value: '58–62%', label: 'non-oil GDP by yr 5' },
-    meta: '5-year horizon · diversification',
+    title: 'Economic diversification',
+    desc: 'Model a national push into new, non-oil sectors.',
+    points: ['<b>Example</b> — a Gulf state\'s $20B, five-year program', '<b>Result</b> — +6.8pp non-oil GDP; skilled talent is the binding lever'],
   },
   {
     tag: 'Public health',
-    scenario: 'A national program expands clean water and sanitation to 2 million people.',
-    chart: { type: 'compare', data: [[100, 94, 88, 82, 76], [100, 101, 103, 104, 105]], labels: ['with program', 'without'], caption: 'Disease burden — with program vs without' },
-    headline: { value: '3×', label: '10-year return' },
-    meta: '10-year horizon · development outcomes',
+    title: 'Health & development',
+    desc: 'Value a population-scale development program.',
+    points: ['<b>Example</b> — clean water & sanitation for 2M people', '<b>Result</b> — 3.6× economic return over 10 years'],
   },
   {
     tag: 'Major events',
-    scenario: 'A capital city hosts a year-long international cultural exposition.',
-    chart: { type: 'compare', data: [[100, 108, 122, 131], [100, 101, 102, 103]], labels: ['with event', 'baseline'], caption: 'GDP — with event vs. baseline (12mo)' },
-    headline: { value: '$2.8–4.2B', label: 'GDP contribution' },
-    meta: '12-month horizon · tourism & hospitality',
+    title: 'Major events & tourism',
+    desc: 'Forecast the economic pulse of a mega-event.',
+    points: ['<b>Example</b> — a year-long international cultural expo', '<b>Result</b> — +1.9% GDP; net-new visitors drive the gain'],
   },
   {
     tag: 'Economic inclusion',
-    scenario: 'A microfinance and skills program reaches 100K women entrepreneurs.',
-    chart: { type: 'compare', data: [[100, 116, 126, 134], [100, 103, 105, 107]], labels: ['with program', 'without'], caption: 'Household income — with program vs without' },
-    headline: { value: '2.2–2.8×', label: 'local multiplier' },
-    meta: 'Regional · grassroots economy',
+    title: 'Economic inclusion',
+    desc: 'Test a grassroots economic program at scale.',
+    points: ['<b>Example</b> — microfinance + skills for 100K women', '<b>Result</b> — +34% household income'],
   },
   {
     tag: 'Public policy',
-    scenario: 'A nation introduces a 10-year residency visa for skilled professionals.',
-    chart: { type: 'compare', data: [[40, 58, 70, 80, 85], [38, 40, 41, 42, 43]], labels: ['with visa', 'without'], caption: 'Net skilled inflow / yr — with visa vs without' },
-    headline: { value: '+15–25%', label: 'FDI acceleration' },
-    meta: 'Policy simulation · labor market',
+    title: 'Public policy',
+    desc: 'Simulate a policy\'s labour-market and investment effects.',
+    points: ['<b>Example</b> — a 10-year skilled-residency visa', '<b>Result</b> — +85K skilled inflow / yr; unlocks FDI'],
   },
   {
     tag: 'Climate & resilience',
-    scenario: 'A coastal region invests $3B in climate-adaptation infrastructure.',
-    chart: { type: 'compare', data: [[1.5, 4, 7, 10.5, 15], [2, 6, 12, 20, 31]], labels: ['with adaptation', 'no adaptation'], caption: 'Cumulative storm losses — gap = avoided' },
-    headline: { value: '$12.5B', label: 'losses avoided by 2040' },
-    meta: 'Long-range · climate economics',
+    title: 'Climate & resilience',
+    desc: 'Price the economic value of adaptation.',
+    points: ['<b>Example</b> — a $3B coastal-adaptation program', '<b>Result</b> — $11B in losses avoided by 2040'],
   },
 ];
 
@@ -202,24 +197,16 @@ function renderChart(chart) {
   return chartLine(chart.data, { area: chart.type === 'area' });
 }
 
-// Render one card. `uc` is the demo index (into USE_CASE_DEMOS).
-function _card(c, uc, cta = 'Explore →') {
+// Render one card — result-first: question → headline answer + finding →
+// supporting chart → CTA. `uc` is the demo index (into USE_CASE_DEMOS).
+function _card(c, uc, cta = 'View the full report →') {
+  const points = (c.points || []).map(p => `<li>${p}</li>`).join('');
   return `
     <button class="lv3-uc-card" data-uc="${uc}" type="button" style="--i:${uc}">
-      <div class="lv3-uc-card__top">
-        <span class="lv3-uc-card__tag">${c.tag}</span>
-      </div>
-      <p class="lv3-uc-card__scenario">${c.scenario}</p>
-      <div class="lv3-uc-card__viz">
-        <div class="lv3-uc-card__chart">${renderChart(c.chart)}</div>
-        <div class="lv3-uc-card__readout">
-          <span class="lv3-uc-card__hval">${c.headline.value}</span>
-          <span class="lv3-uc-card__hlbl">${c.headline.label}</span>
-        </div>
-        <div class="lv3-uc-card__cap">${c.chart && c.chart.caption ? c.chart.caption : ''}</div>
-      </div>
+      <h3 class="lv3-uc-card__title">${c.title || ''}</h3>
+      <p class="lv3-uc-card__desc">${c.desc || ''}</p>
+      <ul class="lv3-uc-card__points">${points}</ul>
       <div class="lv3-uc-card__foot">
-        <span class="lv3-uc-card__meta">${c.meta}</span>
         <span class="lv3-uc-card__go">${cta}</span>
       </div>
     </button>
@@ -234,7 +221,7 @@ function _card(c, uc, cta = 'Explore →') {
  *  - bare           render only the cards grid (no section header / note).
  *  - cta            footer affordance label (default "Explore →").
  */
-export function createUseCases({ includeTaylor = false, bare = false, cta = 'Explore →' } = {}) {
+export function createUseCases({ includeTaylor = false, bare = false, cta = 'View the full report →' } = {}) {
   const list = [];
   if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 6 }); // Taylor = USE_CASE_DEMOS[6]
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
@@ -259,7 +246,14 @@ export function createUseCases({ includeTaylor = false, bare = false, cta = 'Exp
           <span class="lv3-section__label">Use cases</span>
           <h2 class="lv3-section__title">One engine,<br>many decisions.</h2>
         </div>
-        <p class="lv3-uc-head__desc">The same world model answers questions across public strategy, development, and resilience — wherever the question is "what happens to the economy if…". Below: representative scenarios and the structured outcomes Loka returns for each.</p>
+        <p class="lv3-uc-head__desc">The same world model answers questions across public strategy, development, and resilience — wherever the question is "what happens to the economy if…". Pick a question below to watch a full run.</p>
+      </div>
+      <div class="lv3-uc-steps">
+        <div class="lv3-uc-step"><span class="lv3-uc-step__n">1</span><div><div class="lv3-uc-step__t">Describe a scenario</div><div class="lv3-uc-step__d">One plain-English question.</div></div></div>
+        <div class="lv3-uc-step__arrow" aria-hidden="true">→</div>
+        <div class="lv3-uc-step"><span class="lv3-uc-step__n">2</span><div><div class="lv3-uc-step__t">2,000 agents simulate</div><div class="lv3-uc-step__d">A live knowledge graph builds itself.</div></div></div>
+        <div class="lv3-uc-step__arrow" aria-hidden="true">→</div>
+        <div class="lv3-uc-step"><span class="lv3-uc-step__n">3</span><div><div class="lv3-uc-step__t">Get a structured report</div><div class="lv3-uc-step__d">Findings, scenarios, risks, numbers.</div></div></div>
       </div>
       <div class="lv3-uc-grid">${cardsHtml}</div>
       <p class="lv3-uc-note">Illustrative scenarios — representative of Loka report output, not forecasts.</p>
@@ -269,7 +263,8 @@ export function createUseCases({ includeTaylor = false, bare = false, cta = 'Exp
   el.querySelectorAll('.lv3-uc-card').forEach(card => {
     card.addEventListener('click', () => {
       const index = parseInt(card.dataset.uc, 10) || 0;
-      window.dispatchEvent(new CustomEvent('loka:start-usecase-demo', { detail: { index } }));
+      // Open the case-study detail page first (the live walkthrough is a CTA there).
+      window.dispatchEvent(new CustomEvent('loka:open-case-detail', { detail: { index } }));
     });
   });
 
