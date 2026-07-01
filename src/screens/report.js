@@ -322,6 +322,17 @@ export function createReport() {
         }
         .report-fab::after { display: none; }
       }
+      /* Phones: the 44px discs read as heavy next to body text — shrink to
+         a lighter 36px with a smaller glyph and a softer shadow. */
+      @media (max-width: 480px) {
+        .report-fab-stack { bottom: 14px; left: 14px; gap: 8px; }
+        .report-fab {
+          width: 36px; height: 36px;
+          box-shadow: 0 6px 16px rgba(251,124,77,0.38),
+                      0 2px 6px rgba(15,23,42,0.14);
+        }
+        .report-fab svg { width: 16px; height: 16px; }
+      }
       /* Share-link viewers don't have a session — strip every piece
          of chrome that implies "you can act on this report" so the
          page reads as a static, finished artifact. */

@@ -7194,6 +7194,89 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
   .report-shell { grid-template-columns: 1fr; }
   .report-toc, .report-chat { position: static; max-height: none; border-left: none; border-right: none; }
   .report-doc { padding: 36px 28px; border-left: none; border-right: none; }
+  /* Chat becomes a normal block below the doc instead of a full-height
+     sticky column — a fixed 100vh height there just leaves a huge empty
+     panel on tablets/phones. Cap it and let it grow with content. */
+  .report-chat { height: auto; max-height: 70vh; border-top: 1px solid rgba(0,0,0,0.08); }
+}
+
+/* ── Phone (<=640px) ─────────────────────────────────────────────────
+   The 1180px rule stacks the columns, but the report body still assumes
+   a wide desktop column: big padding, large title, and — the real
+   offender — wide data tables that blow past the viewport and force a
+   horizontal scroll. Tighten spacing/type and make wide content
+   (tables, pre, charts) scroll INSIDE their own box instead of the page. */
+@media (max-width: 640px) {
+  .report-shell { padding-top: 8px; }
+  .report-doc { padding: 20px 18px 56px; font-size: 1rem; line-height: 1.65; overflow-x: hidden; }
+  .report-doc__head { padding-bottom: 22px; margin-bottom: 22px; }
+  /* Tighter, calmer title — the desktop clamp still renders a 6-line
+     wall on a phone. Cap it smaller and tighten line-height/tracking so
+     the headline reads as one confident block, not a screenful. */
+  .report-doc__title { font-size: clamp(1.45rem, 6vw, 1.8rem); line-height: 1.18; letter-spacing: -0.015em; margin-bottom: 14px; }
+  /* Meta row wraps neatly instead of colliding on one cramped line. */
+  .report-doc__meta { font-size: 0.62rem; gap: 6px 8px; margin-bottom: 16px; }
+  /* Abstract callout: a touch less inset so text isn't squeezed. */
+  .report-doc__abstract { padding: 16px !important; font-size: 0.95rem; }
+  /* TOC: on a phone a full section list stacked above the article means
+     the reader scrolls through a whole screen of links before reaching
+     any content. Hide it — the report scrolls fine without a sidebar map,
+     and the floating scroll buttons are gone too, so this keeps the entry
+     clean and lands the reader on the title. */
+  .report-toc { display: none; }
+
+  /* Hero metric strip: 3-up doesn't fit — stack to one column. */
+  .report-doc__hero { grid-template-columns: 1fr !important; }
+  .report-doc__hero > div { border-right: none !important; border-bottom: 1px solid #e2e8f0; }
+
+  /* Wide tables: wrap in a horizontal scroll region rather than
+     stretching the page. The table keeps its natural width and the
+     reader swipes it sideways. */
+  .report-doc .report-data-table { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .report-doc .report-data-table table { min-width: 460px; font-size: 0.82rem; }
+  .report-doc .report-data-table th,
+  .report-doc .report-data-table td { padding: 6px 8px; }
+
+  /* Long code / pre blocks and inline charts shouldn't force page scroll. */
+  .report-doc pre { overflow-x: auto; max-width: 100%; }
+  .report-doc img,
+  .report-doc .inline-chart,
+  .report-doc canvas { max-width: 100%; height: auto; }
+
+  /* Section padding: _loadProject renders each real-report section with an
+     INLINE `padding:32px 48px`, so the 48px left/right inset survives even
+     after the doc padding shrinks — that's the "content looks centered with
+     big side margins" effect on phones. Inline styles need !important to
+     override. Collapse the horizontal inset (the doc already provides the
+     18px gutter) and tighten the vertical rhythm. Also covers the header,
+     footer, hero and abstract which share the same inline 48px gutter. */
+  .report-doc .report-section,
+  .report-doc .report-doc__head,
+  .report-doc .report-doc__foot { padding-left: 0 !important; padding-right: 0 !important; }
+  .report-doc .report-section { padding-top: 22px !important; padding-bottom: 4px !important; }
+  .report-section__body { overflow-wrap: anywhere; word-break: break-word; }
+
+  /* Hide the "Ask the model" chat on phones — it's a full extra panel of
+     chrome below an already-long report; the reader came to read, and the
+     jump-to-top / jump-to-bottom FABs below cover navigation. (Chat stays
+     on desktop where the 3-column layout has room for it.) */
+  .report-chat { display: none; }
+
+  /* Jump-to-top / jump-to-bottom floating buttons: KEEP them on phones —
+     they're the primary way to move through a long report without the
+     desktop TOC. They sit bottom-left, auto-show on scroll (JS toggles
+     .is-visible), and window.scrollTo works the same on mobile. Just nudge
+     them in from the very edge for thumb reach. */
+  .report-fab-stack { bottom: 18px; left: 16px; }
+
+  /* Header action row (Download / Share / Cite / New scenario): on a phone
+     the row is wider than the viewport and gets clipped by the doc's
+     overflow-x:hidden. Let it wrap onto its own full-width line below the
+     meta, and shrink the buttons so all four stay reachable. */
+  .report-doc__top { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .report-doc__actions { width: 100%; gap: 6px; }
+  .report-doc__action-btn { padding: 7px 10px; font-size: 12px; }
+  .report-doc__action-btn span { white-space: nowrap; }
 }
 
 
