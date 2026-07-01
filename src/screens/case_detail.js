@@ -290,7 +290,12 @@ export function createCaseDetail() {
         block.querySelectorAll('.report-section h2').forEach(sh => {
           const numEl = sh.querySelector('span');
           const num = numEl ? numEl.textContent.trim() : '';
-          const label = (numEl ? sh.textContent.replace(numEl.textContent, '') : sh.textContent).trim();
+          const full = (numEl ? sh.textContent.replace(numEl.textContent, '') : sh.textContent).trim();
+          // TOC shows a short label: the part before the first colon (e.g.
+          // "Executive Summary: Income Growth and …" → "Executive Summary"),
+          // truncated as a fallback. The section heading itself stays full.
+          let label = full.split(':')[0].trim();
+          if (label.length > 34) label = label.slice(0, 33).trim() + '…';
           item.children.push({ id: anchor(sh), label, num });
         });
       }
