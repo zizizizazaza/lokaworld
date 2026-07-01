@@ -40,6 +40,11 @@ export const USE_CASE_DEMOS = [
       { num: '<em>1.7–1.8</em>×', label: 'Employment multiplier<br><span>jobs created per direct role</span>' },
       { num: '+<em>6.5–8.2</em>%', label: 'Non-oil sector growth<br><span>annual, base case</span>' },
     ],
+    feed: [
+      { name: 'Layla Haddad', handle: '@freezone_jobs', round: 14, text: 'Started at the new logistics hub in the free zone today — pay is ~18% above my last role and they\'re still hiring hard. The non-oil push is real on the ground.', up: 1840, repost: 420, sentiment: 'POSITIVE' },
+      { name: 'Gulf Capital Partners', handle: '@institutional', round: 31, text: 'Holding our regional-HQ decision until 100% foreign ownership is locked. Credible, irreversible reform beats any subsidy — then the capital follows.', up: 2960, repost: 1100, sentiment: 'NEUTRAL' },
+      { name: 'Omar Farouk', handle: '@sme_voice', round: 47, text: 'Every anchor contract still goes to the big players. Without a local-content mandate, SMEs like mine never get into the supply chain. The benefit isn\'t reaching us.', up: 1310, repost: 540, sentiment: 'NEGATIVE' },
+    ],
     report: diversificationReport, // real generated report (./reports/diversification.js)
     chat: [
       { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts non-oil GDP share +6.8pp over 5 years, ~140K net private-sector jobs, +$4.2B annual FDI by year 5. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
@@ -59,8 +64,12 @@ export const USE_CASE_DEMOS = [
       { num: '<em>300</em>K', label: 'Cumulative DALYs averted<br><span>over the 10-year program horizon</span>' },
       { num: '$<em>9.2</em>B', label: 'Avoided cost per year<br><span>healthcare + productivity, at scale</span>' },
     ],
+    feed: [
+      { name: 'Amina Okonkwo', handle: '@rural_water', round: 9, text: 'We got a piped connection at the house this month — no more 5am walks to the borehole. My daughters are actually making it to school on time now. #WASH', up: 1620, repost: 380, sentiment: 'POSITIVE' },
+      { name: 'WASH Policy Institute', handle: '@wash_watch', round: 28, text: 'The 3.6× return holds only if O&M funding is ring-fenced. Utilities that build pipes but skip maintenance see systems degrade within 3–4 years and households revert to unsafe sources.', up: 2140, repost: 890, sentiment: 'NEUTRAL' },
+      { name: 'Joseph Mwangi', handle: '@village_voice', round: 44, text: 'New tariff landed and half our village still can\'t afford the connection fee. If the water utility only wires up the households that can pay, the poorest are left exactly where they were.', up: 1180, repost: 610, sentiment: 'NEGATIVE' },
+    ],
     report: cleanWaterReport, // real generated report (./reports/clean-water.js)
-    kg: cleanWaterReport.kg,
   },
 
   // ── 2 · Major events — cultural exposition ────────────────────────────
@@ -73,8 +82,12 @@ export const USE_CASE_DEMOS = [
       { num: '$<em>2.8–4.2</em>B', label: 'GDP contribution<br><span>direct + indirect, base corridor</span>' },
       { num: '<em>82–88</em>%', label: 'Peak hotel occupancy<br><span>core-district hotels during the event</span>' },
     ],
+    feed: [
+      { name: 'Priya Menon', handle: '@corridor_cafe', round: 11, text: 'Expo opened three weeks ago and our little F&B spot near the grounds is doing double the covers. Booked solid through the weekend — this is the best season we\'ve ever had. #ExpoCity', up: 1490, repost: 340, sentiment: 'POSITIVE' },
+      { name: 'Tourism Board Analytics', handle: '@tourism_io', round: 30, text: 'Core-district ADR up 28% and hotels near capacity. The open question isn\'t the pulse — it\'s conversion: how much of the 6.4M first-time visitation becomes repeat demand once the expo closes.', up: 2680, repost: 970, sentiment: 'NEUTRAL' },
+      { name: 'Daniel Ferreira', handle: '@offcorridor', round: 49, text: 'Everyone talks about the +1.9% GDP but my shop is 4km from the venue and I\'ve seen zero uplift — just clogged transport and pricier staff. The multiplier dies a few blocks out.', up: 1250, repost: 480, sentiment: 'NEGATIVE' },
+    ],
     report: culturalExpoReport, // real generated report (./reports/cultural-expo.js)
-    kg: culturalExpoReport.kg,
   },
 
   // ── 3 · Economic inclusion — microfinance for women ───────────────────
@@ -87,8 +100,12 @@ export const USE_CASE_DEMOS = [
       { num: '$<em>240–500</em>M', label: 'Aggregate household income boost<br><span>across participating households</span>' },
       { num: '+<em>120–200</em>K', label: 'New jobs created<br><span>over the program horizon</span>' },
     ],
+    feed: [
+      { name: 'Fatou Diallo', handle: '@market_mama', round: 8, text: 'Took the loan AND the bookkeeping course, and my tailoring stall is now hiring two neighbours. Household income up by a third and I\'m putting it straight into my kids\' school fees. #WomenWhoBuild', up: 1980, repost: 520, sentiment: 'POSITIVE' },
+      { name: 'Grameen Development Fund', handle: '@microfin_data', round: 26, text: 'Credit-plus-skills clears credit-only on every metric we track. The 1.7× multiplier is real, but it hinges on training follow-through — untrained borrowers default or fold within two years.', up: 2260, repost: 840, sentiment: 'NEUTRAL' },
+      { name: 'Ravi Sharma', handle: '@lender_view', round: 41, text: 'On the ground the skills curriculum barely showed up in half our branches — just loans pushed out to hit volume. Without training, this is debt, not empowerment, and default is climbing.', up: 940, repost: 430, sentiment: 'NEGATIVE' },
+    ],
     report: microfinanceReport, // real generated report (./reports/microfinance.js)
-    kg: microfinanceReport.kg,
   },
 
   // ── 4 · Public policy — skilled residency visa ────────────────────────
@@ -101,8 +118,12 @@ export const USE_CASE_DEMOS = [
       { num: '$<em>4–6</em>B', label: 'Cumulative greenfield FDI<br><span>visa-linked, base case</span>' },
       { num: '+<em>3.8–4.2</em>%', label: 'Gateway-city housing prices<br><span>cumulative appreciation pressure</span>' },
     ],
+    feed: [
+      { name: 'Dr. Elena Popov', handle: '@relocated_eng', round: 12, text: 'Just moved my whole family over on the new 10-year visa. The long horizon is what tipped it — we bought a home instead of renting short-term. Finally planning past a two-year contract.', up: 1760, repost: 460, sentiment: 'POSITIVE' },
+      { name: 'Sovereign Advisory Group', handle: '@fdi_desk', round: 33, text: 'Firms rank talent availability above headline incentives, so the visa unlocks FDI subsidies alone couldn\'t. +85K/yr inflow and +1.3% GDP in FDI — but processing speed is the real throttle.', up: 2540, repost: 1010, sentiment: 'NEUTRAL' },
+      { name: 'Sami Al-Rashid', handle: '@renter_metro', round: 50, text: 'Great, more skilled arrivals — and my rent in the metro just jumped again, months before any new units get built. The talent inflow is outrunning housing supply and locals are eating the cost.', up: 1420, repost: 690, sentiment: 'NEGATIVE' },
+    ],
     report: residencyVisaReport, // real generated report (./reports/residency-visa.js)
-    kg: residencyVisaReport.kg,
   },
 
   // ── 5 · Climate & resilience — coastal adaptation ─────────────────────
@@ -115,8 +136,12 @@ export const USE_CASE_DEMOS = [
       { num: '$<em>47</em>B', label: 'GDP protected<br><span>cumulative, through 2040</span>' },
       { num: '<em>18.5</em>K', label: 'Resilient jobs created<br><span>multiple sectors, mixed skill levels</span>' },
     ],
+    feed: [
+      { name: 'Marisol Reyes', handle: '@shoreline_life', round: 10, text: 'The new mangrove buffer along our stretch of coast held through last week\'s storm surge — first year in memory the fishing docks didn\'t flood. And it\'s bringing the crabs back. #Resilience', up: 1540, repost: 400, sentiment: 'POSITIVE' },
+      { name: 'Coastal Risk Analytics', handle: '@resilience_lab', round: 29, text: 'Across 10,000 hazard paths, most of the $11B avoided comes from a handful of tail events. Routine flooding is cheap; it\'s the storm that takes a port offline that a hybrid grey-green design must catch.', up: 2380, repost: 920, sentiment: 'NEUTRAL' },
+      { name: 'Tom Whitfield', handle: '@dockside_skeptic', round: 46, text: '$3B and the sea walls all went up around the ports and industrial zones. My neighbourhood is still on the wrong side of the drainage line — we\'re protecting cargo, not people.', up: 1090, repost: 570, sentiment: 'NEGATIVE' },
+    ],
     report: climateAdaptationReport, // real generated report (./reports/climate-adaptation.js)
-    kg: climateAdaptationReport.kg,
   },
 
   // ── 6 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
