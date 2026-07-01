@@ -70,6 +70,7 @@ export const USE_CASE_DEMOS = [
       { name: 'Joseph Mwangi', handle: '@village_voice', round: 44, text: 'New tariff landed and half our village still can\'t afford the connection fee. If the water utility only wires up the households that can pay, the poorest are left exactly where they were.', up: 1180, repost: 610, sentiment: 'NEGATIVE' },
     ],
     report: cleanWaterReport, // real generated report (./reports/clean-water.js)
+    kg: cleanWaterReport.kg,
   },
 
   // ── 2 · Major events — cultural exposition ────────────────────────────
@@ -88,6 +89,7 @@ export const USE_CASE_DEMOS = [
       { name: 'Daniel Ferreira', handle: '@offcorridor', round: 49, text: 'Everyone talks about the +1.9% GDP but my shop is 4km from the venue and I\'ve seen zero uplift — just clogged transport and pricier staff. The multiplier dies a few blocks out.', up: 1250, repost: 480, sentiment: 'NEGATIVE' },
     ],
     report: culturalExpoReport, // real generated report (./reports/cultural-expo.js)
+    kg: culturalExpoReport.kg,
   },
 
   // ── 3 · Economic inclusion — microfinance for women ───────────────────
@@ -106,6 +108,7 @@ export const USE_CASE_DEMOS = [
       { name: 'Ravi Sharma', handle: '@lender_view', round: 41, text: 'On the ground the skills curriculum barely showed up in half our branches — just loans pushed out to hit volume. Without training, this is debt, not empowerment, and default is climbing.', up: 940, repost: 430, sentiment: 'NEGATIVE' },
     ],
     report: microfinanceReport, // real generated report (./reports/microfinance.js)
+    kg: microfinanceReport.kg,
   },
 
   // ── 4 · Public policy — skilled residency visa ────────────────────────
@@ -124,6 +127,7 @@ export const USE_CASE_DEMOS = [
       { name: 'Sami Al-Rashid', handle: '@renter_metro', round: 50, text: 'Great, more skilled arrivals — and my rent in the metro just jumped again, months before any new units get built. The talent inflow is outrunning housing supply and locals are eating the cost.', up: 1420, repost: 690, sentiment: 'NEGATIVE' },
     ],
     report: residencyVisaReport, // real generated report (./reports/residency-visa.js)
+    kg: residencyVisaReport.kg,
   },
 
   // ── 5 · Climate & resilience — coastal adaptation ─────────────────────
@@ -142,6 +146,7 @@ export const USE_CASE_DEMOS = [
       { name: 'Tom Whitfield', handle: '@dockside_skeptic', round: 46, text: '$3B and the sea walls all went up around the ports and industrial zones. My neighbourhood is still on the wrong side of the drainage line — we\'re protecting cargo, not people.', up: 1090, repost: 570, sentiment: 'NEGATIVE' },
     ],
     report: climateAdaptationReport, // real generated report (./reports/climate-adaptation.js)
+    kg: climateAdaptationReport.kg,
   },
 
   // ── 6 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
