@@ -63,11 +63,11 @@ function _card(p) {
 export function createResearch() {
   const el = document.createElement('section');
   el.className = 'lv3-section lv3-section--research';
-  el.id = 'research';
+  el.id = 'blog';
   el.innerHTML = `
     <div class="lv3-research-head">
       <div>
-        <span class="lv3-section__label">Research</span>
+        <span class="lv3-section__label">Blog</span>
         <h2 class="lv3-section__title">The science of consensus.</h2>
       </div>
       <p class="lv3-research-head__desc">Peer-reviewed and preprint work from the lab on verifiable causality, in-network ordering, and AI-native systems — the foundations the platform is built on.</p>

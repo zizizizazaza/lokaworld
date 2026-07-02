@@ -86,9 +86,9 @@ export function createLanding(onStart, onDemo) {
           </span>
         </div>
         <div class="lv3-nav__links">
-          <a href="#demo" data-scroll="demo">Live Demo</a>
+          <a href="#demo" data-scroll="demo">How it works</a>
           <a href="#use-cases" data-scroll="use-cases">Use Case</a>
-          <a href="#research" data-scroll="research">Research</a>
+          <a href="#blog" data-scroll="blog">Blog</a>
         </div>
         <div class="lv3-nav__right">
           <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
