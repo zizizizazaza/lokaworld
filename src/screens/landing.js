@@ -86,7 +86,6 @@ export function createLanding(onStart, onDemo) {
           </span>
         </div>
         <div class="lv3-nav__links">
-          <a href="#demo" data-scroll="demo">How it works</a>
           <a href="#use-cases" data-scroll="use-cases">Use Case</a>
           <a href="#blog" data-scroll="blog">Blog</a>
         </div>
