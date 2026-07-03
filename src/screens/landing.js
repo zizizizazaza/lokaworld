@@ -51,17 +51,63 @@ const PIPELINE = [
 const clamp01 = v => Math.max(0, Math.min(v, 1));
 const mapRange = (v, a, b, o1, o2) => { const t = clamp01((v - a) / (b - a)); return o1 + (o2 - o1) * t; };
 const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const lerp = (a, b, t) => a + (b - a) * t;
 
-// dense point-cloud sphere (fibonacci) — drawn on canvas each frame as
-// tiny horizontal scan-dashes, à la Aaru's "human granularity".
-const GLOBE_N = 1150;
-const GLOBE_PTS = [];
-for (let i = 0; i < GLOBE_N; i++) {
-  const y = 1 - 2 * (i + 0.5) / GLOBE_N;
-  const rr = Math.sqrt(Math.max(0, 1 - y * y));
-  const th = Math.PI * (1 + Math.sqrt(5)) * i;
-  GLOBE_PTS.push({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ph: hash(i) * 6.283, hub: i % 23 === 0 });
-}
+// ── data-organism "tree" ──────────────────────────────────────────────
+// A glowing particle sculpture (à la Kutsuwada / the reference data-trees):
+// a recursive branch skeleton + roots, sampled into thousands of particles.
+// Coordinates are normalized to a ~[-1,1] box around a base pivot at (0, 1)
+// (bottom-center); the renderer maps them to canvas space. Each particle
+// carries a growth order t0 (0 at roots → 1 at the highest tip) so the tree
+// can grow from the ground up, and a palette index for additive glow.
+const TREE_PALETTE = ['#8fe9c8', '#8fe9c8', '#6fb7ff', '#bfe4ff', '#ff7d6b', '#ffd27a']; // teal-dominant + blue/red/amber flecks
+const TREE_PTS = [];
+(function buildTree() {
+  let maxLen = 0;
+  // recursive branch: emit particles along a segment, then split
+  function branch(x, y, ang, len, wid, depth, grown) {
+    const steps = Math.max(6, Math.round(len * 46));
+    const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+    for (let s = 0; s < steps; s++) {
+      const f = s / steps;
+      const px = x + (ex - x) * f, py = y + (ey - y) * f;
+      const spread = wid * (0.5 + f * 0.9) * (1 + (5 - depth) * 0.25);
+      const n = 3 + Math.round(wid * 54);
+      for (let k = 0; k < n; k++) {
+        const jx = (hash(px * 91.7 + py * 13.3 + k * 7.1 + depth) - 0.5) * spread;
+        const jy = (hash(px * 27.1 + py * 61.9 + k * 3.7 + depth) - 0.5) * spread;
+        const pi = hash(px * 5 + k) > 0.9 ? (2 + Math.floor(hash(k * 9 + px) * 4)) : 0;
+        TREE_PTS.push({ x: px + jx, y: py + jy, t0: grown + f * len, ci: Math.min(pi, TREE_PALETTE.length - 1), ph: hash(k * 3 + px) * 6.283, r: 0.6 + hash(px + k) * (depth > 3 ? 0.8 : 1.8) });
+      }
+    }
+    maxLen = Math.max(maxLen, grown + len);
+    if (depth <= 0) return;
+    const kids = depth > 3 ? 2 : (hash(x * 3 + y) > 0.4 ? 3 : 2);
+    for (let c = 0; c < kids; c++) {
+      const spreadA = (0.5 + hash(depth * 7 + c + x) * 0.7);
+      const da = (c - (kids - 1) / 2) * spreadA + (hash(x + y + c) - 0.5) * 0.3;
+      branch(ex, ey, ang + da, len * (0.62 + hash(c + depth) * 0.16), wid * 0.62, depth - 1, grown + len);
+    }
+  }
+  // roots — chaotic downward strands from the base
+  function root(x, y, ang, len, depth, grown) {
+    const steps = Math.round(len * 40);
+    const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+    for (let s = 0; s < steps; s++) {
+      const f = s / steps, px = x + (ex - x) * f, py = y + (ey - y) * f;
+      for (let k = 0; k < 3; k++) {
+        const j = (hash(px * 31 + py * 17 + k) - 0.5) * 0.05 * (1 + f);
+        TREE_PTS.push({ x: px + j, y: py + j * 0.5, t0: -0.15 * (1 - f), ci: 0, ph: hash(px + k) * 6.283, r: 0.5 + hash(px * 2 + k) });
+      }
+    }
+    if (depth <= 0) return;
+    for (let c = 0; c < 2; c++) root(ex, ey, ang + (c - 0.5) * 0.9 + (hash(x + c) - 0.5) * 0.5, len * 0.7, depth - 1, grown + len);
+  }
+  branch(0, 1, -Math.PI / 2, 0.42, 0.09, 6, 0);
+  for (let r = 0; r < 5; r++) root(0, 1, Math.PI / 2 + (r - 2) * 0.45, 0.16, 3, 0);
+  // normalize growth order 0..1 by max cumulative length
+  for (const p of TREE_PTS) p.t0 = Math.max(0, p.t0) / maxLen;
+})();
 
 // dense flow-network map (SVG): continent scatter + nodes + curved routes
 function buildMap() {
@@ -322,31 +368,54 @@ export function createLanding(onStart, onDemo) {
   const globeCv = el.querySelector('[data-globe]');
   const gctx = globeCv.getContext('2d');
 
+  // pre-rendered soft-dot sprites (one per palette colour) for cheap additive glow
+  const SPRITES = TREE_PALETTE.map(col => {
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const x = c.getContext('2d');
+    const g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, col); g.addColorStop(0.35, col.replace(')', '')); g.addColorStop(1, 'rgba(0,0,0,0)');
+    // colour + alpha falloff via globalAlpha at draw time; sprite is just soft white-of-colour
+    x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+    return c;
+  });
+  let treeStart = 0;
+  let mx = 0, my = 0, tmx = 0, tmy = 0;
+
   function sizeGlobe() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     globeCv.width = Math.max(1, globeCv.clientWidth * dpr);
     globeCv.height = Math.max(1, globeCv.clientHeight * dpr);
   }
+  // draws the glowing data-tree; `p` fades/zooms it out as ACT 01 ends
   function drawGlobe(p, time) {
     const w = globeCv.width, h = globeCv.height;
+    gctx.globalCompositeOperation = 'source-over';
     gctx.clearRect(0, 0, w, h);
     if (p > 0.26) return;
-    const cx = w / 2, cy = h / 2;
-    const R = Math.min(w, h) * 0.32 * mapRange(p, 0, 0.25, 1, 3.4);
-    const rot = time * 0.00006, tilt = 0.42;
-    const cr = Math.cos(rot), sr = Math.sin(rot), ct = Math.cos(tilt), st = Math.sin(tilt);
-    for (const pt of GLOBE_PTS) {
-      const X = pt.x * cr + pt.z * sr;
-      const Z = -pt.x * sr + pt.z * cr;
-      const Y2 = pt.y * ct - Z * st, Z2 = pt.y * st + Z * ct;
-      const depth = (Z2 + 1) / 2;
-      const sx = cx + X * R, sy = cy - Y2 * R;
-      const tw = 0.6 + 0.4 * Math.sin(time * 0.002 + pt.ph);
-      gctx.fillStyle = `rgba(244,244,245,${((0.09 + 0.66 * depth) * tw).toFixed(3)})`;
-      const s = (pt.hub ? 1.9 : 0.85) * (0.5 + depth);
-      gctx.fillRect(sx - s, sy - 0.6, s * 2.8, 1.2);
-      if (pt.hub && depth > 0.55) { gctx.fillStyle = `rgba(244,244,245,${(0.5 * tw).toFixed(3)})`; gctx.fillRect(sx - 1, sy - 1, 2, 2); }
+    if (!treeStart) treeStart = time;
+    const grow = clamp01((time - treeStart) / 2400);         // grow-in over 2.4s
+    const growE = grow * grow * (3 - 2 * grow);
+    // place base bottom-centre-ish; scale to viewport; zoom slightly as p rises
+    tmx = lerp(tmx, mx, 0.05); tmy = lerp(tmy, my, 0.05);
+    const scale = Math.min(w, h) * (0.62 + p * 0.5);
+    const baseX = w * 0.5 + tmx * 26, baseY = h * 0.96;
+    const sway = Math.sin(time * 0.0004) * 0.05 + tmx * 0.06;
+    const cs = Math.cos(sway), sn = Math.sin(sway);
+    gctx.globalCompositeOperation = 'lighter';
+    for (const pt of TREE_PTS) {
+      if (pt.t0 > growE + 0.02) continue;
+      // local (x up-normalized): rotate around base by sway
+      const lx = pt.x, ly = pt.y - 1;              // shift so base at origin
+      const rx = lx * cs - ly * sn, ry = lx * sn + ly * cs;
+      const sx = baseX + rx * scale, sy = baseY + ry * scale;
+      const appear = clamp01((growE - pt.t0) * 6);
+      const tw = 0.55 + 0.45 * Math.sin(time * 0.0022 + pt.ph);
+      gctx.globalAlpha = appear * tw * 0.62;
+      const s = pt.r * 4 + 1.3;
+      gctx.drawImage(SPRITES[pt.ci], sx - s, sy - s, s * 2, s * 2);
     }
+    gctx.globalAlpha = 1;
+    gctx.globalCompositeOperation = 'source-over';
   }
 
   function renderStory(p) {
@@ -399,6 +468,8 @@ export function createLanding(onStart, onDemo) {
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
   window.addEventListener('resize', () => { sizeGlobe(); if (running) renderStory(progress()); });
+  const onMouse = (e) => { mx = (e.clientX / window.innerWidth - 0.5) * 2; my = (e.clientY / window.innerHeight - 0.5) * 2; };
+  window.addEventListener('mousemove', onMouse, { passive: true });
 
   // ── reveals + pipeline progress ──
   const io = new IntersectionObserver((entries) => {
