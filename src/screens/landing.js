@@ -50,6 +50,59 @@ const PIPELINE = [
 
 const clamp01 = v => Math.max(0, Math.min(v, 1));
 const mapRange = (v, a, b, o1, o2) => { const t = clamp01((v - a) / (b - a)); return o1 + (o2 - o1) * t; };
+const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+// dense point-cloud sphere (fibonacci) — drawn on canvas each frame as
+// tiny horizontal scan-dashes, à la Aaru's "human granularity".
+const GLOBE_N = 1150;
+const GLOBE_PTS = [];
+for (let i = 0; i < GLOBE_N; i++) {
+  const y = 1 - 2 * (i + 0.5) / GLOBE_N;
+  const rr = Math.sqrt(Math.max(0, 1 - y * y));
+  const th = Math.PI * (1 + Math.sqrt(5)) * i;
+  GLOBE_PTS.push({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ph: hash(i) * 6.283, hub: i % 23 === 0 });
+}
+
+// dense flow-network map (SVG): continent scatter + nodes + curved routes
+function buildMap() {
+  let s = '';
+  for (let i = 0; i < 260; i++) {
+    const x = hash(i * 2) * 1000, y = hash(i * 3 + 1) * 1000;
+    s += `<circle class="lw-mdot" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(0.6 + hash(i * 5) * 1.3).toFixed(1)}"/>`;
+  }
+  const nodes = [];
+  for (let i = 0; i < 30; i++) nodes.push([120 + hash(i * 7) * 760, 120 + hash(i * 11) * 760]);
+  nodes.forEach(([x, y]) => { s += `<circle class="lw-mnode" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="2.6"/>`; });
+  for (let i = 0; i < 16; i++) {
+    const a = nodes[Math.floor(hash(i * 13) * nodes.length)];
+    const b = nodes[Math.floor(hash(i * 17 + 3) * nodes.length)];
+    if (!a || !b || a === b) continue;
+    const mx = (a[0] + b[0]) / 2 + (hash(i * 19) - 0.5) * 220;
+    const my = (a[1] + b[1]) / 2 + (hash(i * 23) - 0.5) * 220;
+    s += `<path class="lw-route" d="M ${a[0].toFixed(0)},${a[1].toFixed(0)} Q ${mx.toFixed(0)},${my.toFixed(0)} ${b[0].toFixed(0)},${b[1].toFixed(0)}"/>`;
+  }
+  return s;
+}
+
+// dense skyline (SVG): ~40 towers, each with a lit-window grid
+function buildCity() {
+  let s = '', x = 16; const W = 1200, ground = 690; let bi = 0;
+  while (x < W) {
+    const bw = 20 + Math.round(hash(x + 1) * 44);
+    const bh = 130 + Math.round(hash(x * 3 + 2) * 500);
+    const y = ground - bh;
+    s += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}"></rect>`;
+    for (let cx = x + 4; cx < x + bw - 3; cx += 9) {
+      for (let cy = y + 6; cy < ground - 6; cy += 15) {
+        if (hash(cx * 7.3 + cy * 3.1 + bi) > 0.66) {
+          s += `<rect class="lw-win" x="${cx.toFixed(0)}" y="${cy.toFixed(0)}" width="3" height="4"></rect>`;
+        }
+      }
+    }
+    x += bw + 5 + Math.round(hash(x * 5 + 3) * 9); bi++;
+  }
+  return s;
+}
 
 // small SVG helpers reused across layers
 const GLOBE_SVG = `
@@ -120,22 +173,19 @@ export function createLanding(onStart, onDemo) {
 
     <section class="lw-story" data-story>
       <div class="lw-sticky">
-        <div class="lw-layer" data-layer="globe">${GLOBE_SVG}<div class="lw-stagecue">ACT 01 · THE WORLD</div></div>
+        <div class="lw-grain"></div>
+        <div class="lw-layer" data-layer="globe"><canvas class="lw-globe-cv" data-globe></canvas><div class="lw-stagecue">ACT 01 · THE WORLD</div></div>
 
         <div class="lw-layer" data-layer="map">
           <div class="lw-mapgrid"></div>
-          <div class="lw-maproutes"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
-            <path class="lw-route" d="M 200,800 Q 400,300 800,200"></path>
-            <path class="lw-route" d="M 300,900 Q 600,600 900,400"></path>
-            <path class="lw-route" d="M 100,500 Q 500,400 700,800"></path>
-          </svg></div>
+          <div class="lw-maproutes"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">${buildMap()}</svg></div>
         </div>
 
         <div class="lw-layer" data-layer="city">
           <svg class="lw-citysvg" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
             <defs><pattern id="lwCGrid" width="60" height="60" patternUnits="userSpaceOnUse"><path d="M 60 0 L 0 0 0 60" fill="none" stroke="rgba(244,244,245,0.06)" stroke-width="0.5"></path></pattern></defs>
             <rect width="1200" height="800" fill="url(#lwCGrid)"></rect>
-            <g stroke="rgba(244,244,245,0.25)" stroke-width="0.8" fill="none">${CITY_RECTS}</g>
+            <g stroke="rgba(244,244,245,0.22)" stroke-width="0.8" fill="none">${buildCity()}</g>
             <line x1="0" y1="680" x2="1200" y2="680" stroke="rgba(244,244,245,0.3)" stroke-width="1"></line>
             <line x1="0" y1="700" x2="1200" y2="700" stroke="rgba(244,244,245,0.15)" stroke-width="0.5"></line>
           </svg>
@@ -269,15 +319,37 @@ export function createLanding(onStart, onDemo) {
   const kpiGDP = el.querySelector('[data-kpi-gdp]');
   const kpiJobs = el.querySelector('[data-kpi-jobs]');
   const reportDoc = el.querySelector('.lw-paper');
-  let raf = null;
+  const globeCv = el.querySelector('[data-globe]');
+  const gctx = globeCv.getContext('2d');
 
-  function renderStory() {
-    raf = null;
-    const top = story.offsetTop;
-    const range = story.offsetHeight - window.innerHeight;
-    const p = clamp01((window.scrollY - top) / Math.max(1, range));
+  function sizeGlobe() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    globeCv.width = Math.max(1, globeCv.clientWidth * dpr);
+    globeCv.height = Math.max(1, globeCv.clientHeight * dpr);
+  }
+  function drawGlobe(p, time) {
+    const w = globeCv.width, h = globeCv.height;
+    gctx.clearRect(0, 0, w, h);
+    if (p > 0.26) return;
+    const cx = w / 2, cy = h / 2;
+    const R = Math.min(w, h) * 0.32 * mapRange(p, 0, 0.25, 1, 3.4);
+    const rot = time * 0.00006, tilt = 0.42;
+    const cr = Math.cos(rot), sr = Math.sin(rot), ct = Math.cos(tilt), st = Math.sin(tilt);
+    for (const pt of GLOBE_PTS) {
+      const X = pt.x * cr + pt.z * sr;
+      const Z = -pt.x * sr + pt.z * cr;
+      const Y2 = pt.y * ct - Z * st, Z2 = pt.y * st + Z * ct;
+      const depth = (Z2 + 1) / 2;
+      const sx = cx + X * R, sy = cy - Y2 * R;
+      const tw = 0.6 + 0.4 * Math.sin(time * 0.002 + pt.ph);
+      gctx.fillStyle = `rgba(244,244,245,${((0.09 + 0.66 * depth) * tw).toFixed(3)})`;
+      const s = (pt.hub ? 1.9 : 0.85) * (0.5 + depth);
+      gctx.fillRect(sx - s, sy - 0.6, s * 2.8, 1.2);
+      if (pt.hub && depth > 0.55) { gctx.fillStyle = `rgba(244,244,245,${(0.5 * tw).toFixed(3)})`; gctx.fillRect(sx - 1, sy - 1, 2, 2); }
+    }
+  }
 
-    layers.globe.style.transform = `scale(${mapRange(p, 0, 0.25, 1, 3.5)})`;
+  function renderStory(p) {
     layers.globe.style.opacity = String(mapRange(p, 0.15, 0.25, 1, 0));
 
     layers.map.style.opacity = String(mapRange(p, 0.15, 0.25, 0, 1) * mapRange(p, 0.35, 0.45, 1, 0));
@@ -308,9 +380,25 @@ export function createLanding(onStart, onDemo) {
     reportDoc.style.transform = `translateY(${mapRange(p, 0.85, 1, 100, 0)}px)`;
     reportDoc.style.pointerEvents = rOp > 0.5 ? 'auto' : 'none';
   }
-  const onScroll = () => { if (!raf) raf = requestAnimationFrame(renderStory); };
-  window.addEventListener('scroll', onScroll, { passive: true });
-  window.addEventListener('resize', onScroll);
+  // persistent loop while the story is on-screen (continuous globe rotation +
+  // grain), reading scroll progress each frame so scrubbing stays live.
+  const progress = () => clamp01((window.scrollY - story.offsetTop) / Math.max(1, story.offsetHeight - window.innerHeight));
+  let running = false, raf = null;
+  function loop() {
+    raf = null;
+    if (!running) return;
+    const time = performance.now();
+    const p = progress();
+    renderStory(p);
+    drawGlobe(p, time);
+    raf = requestAnimationFrame(loop);
+  }
+  const kick = () => { if (!raf && running) raf = requestAnimationFrame(loop); };
+  const storyIO = new IntersectionObserver((entries) => {
+    entries.forEach(e => { running = e.isIntersecting; if (running) { sizeGlobe(); kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
+  }, { rootMargin: '200px 0px' });
+  storyIO.observe(story);
+  window.addEventListener('resize', () => { sizeGlobe(); if (running) renderStory(progress()); });
 
   // ── reveals + pipeline progress ──
   const io = new IntersectionObserver((entries) => {
@@ -331,15 +419,13 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', onPipe, { passive: true });
 
   // kick once mounted
-  el._onActivate = () => { requestAnimationFrame(renderStory); onPipe(); renderAuth(); };
-  requestAnimationFrame(renderStory);
+  el._onActivate = () => { sizeGlobe(); running = true; kick(); onPipe(); renderAuth(); };
 
   el._destroy = () => {
-    window.removeEventListener('scroll', onScroll);
-    window.removeEventListener('resize', onScroll);
     window.removeEventListener('scroll', onPipe);
     window.removeEventListener('loka:auth-changed', renderAuth);
-    io.disconnect();
+    running = false; if (raf) cancelAnimationFrame(raf);
+    io.disconnect(); storyIO.disconnect();
   };
 
   return el;
