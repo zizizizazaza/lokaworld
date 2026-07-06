@@ -1,0 +1,1160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loka True 3D World Model Graph</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071525;
+      --panel: rgba(4, 13, 22, .78);
+      --panel-strong: rgba(4, 13, 22, .94);
+      --text: #f8f1e4;
+      --muted: rgba(248, 241, 228, .62);
+      --faint: rgba(248, 241, 228, .34);
+      --gold: #f5d27e;
+      --gold-2: #b77d34;
+      --teal: #60e8eb;
+      --border: rgba(245, 210, 126, .24);
+      font-family: "Inter Tight", "Aptos", "Segoe UI", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      margin: 0;
+      width: 100%;
+      min-height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 48% 42%, rgba(25, 74, 92, .42), transparent 48%),
+        linear-gradient(135deg, #0a1728 0%, #071525 48%, #06101d 100%);
+      color: var(--text);
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      background:
+        linear-gradient(90deg, rgba(4, 13, 24, .48), transparent 18%, transparent 82%, rgba(4, 13, 24, .32)),
+        radial-gradient(circle at 52% 44%, transparent 0 58%, rgba(4, 13, 24, .05) 70%, rgba(4, 13, 24, .22) 100%);
+    }
+
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      display: block;
+      cursor: grab;
+    }
+
+    #scene:active { cursor: grabbing; }
+
+    .topbar {
+      position: fixed;
+      z-index: 10;
+      inset: 0 0 auto 0;
+      height: 72px;
+      padding: 0 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, .06);
+      background: linear-gradient(180deg, rgba(3, 8, 15, .9), rgba(3, 8, 15, .24));
+      pointer-events: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      letter-spacing: .34em;
+      font-size: 15px;
+      font-weight: 750;
+    }
+
+    .brand-mark {
+      width: 25px;
+      height: 28px;
+      border: 2px solid var(--gold);
+      clip-path: polygon(50% 0%, 94% 24%, 94% 76%, 50% 100%, 6% 76%, 6% 24%);
+      box-shadow: 0 0 24px rgba(245, 210, 126, .34);
+    }
+
+    .live {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: rgba(248, 241, 228, .75);
+      font-size: 12px;
+      letter-spacing: .18em;
+    }
+
+    .live i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #58e9b8;
+      box-shadow: 0 0 18px rgba(88, 233, 184, .9);
+    }
+
+    .hero-copy {
+      position: fixed;
+      z-index: 12;
+      left: clamp(22px, 4vw, 58px);
+      top: clamp(96px, 13vh, 132px);
+      width: min(340px, calc(100vw - 44px));
+      pointer-events: none;
+    }
+
+    .hero-copy h1 {
+      margin: 0;
+      font-size: clamp(48px, 5.6vw, 84px);
+      line-height: .95;
+      letter-spacing: 0;
+      font-weight: 680;
+      color: #fff8ea;
+      text-shadow: 0 16px 80px rgba(0, 0, 0, .55);
+    }
+
+    .hero-rule {
+      width: 48px;
+      height: 2px;
+      margin: 28px 0 24px;
+      background: var(--gold);
+      box-shadow: 0 0 20px rgba(245, 210, 126, .36);
+    }
+
+    .hero-copy p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.7;
+      max-width: 286px;
+    }
+
+    .stage-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(58px, 1fr));
+      gap: 14px;
+      margin-top: 42px;
+      max-width: 330px;
+    }
+
+    .stage {
+      color: rgba(248, 241, 228, .5);
+      font-size: 12px;
+      line-height: 1.2;
+      transition: color .25s ease;
+    }
+
+    .stage-shape {
+      width: 36px;
+      height: 36px;
+      margin-bottom: 10px;
+      border: 1px solid rgba(248, 241, 228, .32);
+      transition: border-color .25s ease, box-shadow .25s ease;
+    }
+
+    .stage:nth-child(1) .stage-shape {
+      clip-path: polygon(0 0, 72% 0, 100% 28%, 100% 100%, 0 100%);
+    }
+
+    .stage:nth-child(2) .stage-shape {
+      transform: rotate(30deg);
+    }
+
+    .stage:nth-child(3) .stage-shape,
+    .stage:nth-child(4) .stage-shape {
+      border-radius: 50%;
+    }
+
+    .stage.is-active {
+      color: var(--gold);
+    }
+
+    .stage.is-active .stage-shape {
+      border-color: var(--gold);
+      box-shadow: 0 0 28px rgba(245, 210, 126, .22);
+    }
+
+    .lens {
+      position: fixed;
+      z-index: 12;
+      top: 104px;
+      right: clamp(18px, 3.4vw, 44px);
+      width: min(320px, calc(100vw - 36px));
+      padding: 26px 24px 24px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: linear-gradient(145deg, rgba(10, 26, 42, .78), rgba(5, 16, 29, .62));
+      box-shadow: 0 28px 90px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(18px);
+    }
+
+    .lens-title {
+      margin: 0 0 28px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .18em;
+      font-weight: 760;
+      text-transform: uppercase;
+    }
+
+    .entity-head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .entity-icon {
+      width: 58px;
+      height: 58px;
+      border: 1px solid rgba(245, 210, 126, .85);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      font-size: 25px;
+      box-shadow: 0 0 28px rgba(245, 210, 126, .24), inset 0 0 20px rgba(245, 210, 126, .1);
+    }
+
+    .entity-name {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 620;
+    }
+
+    .entity-type {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .entity-type span { color: var(--gold); }
+
+    .lens-divider {
+      height: 1px;
+      margin: 28px 0 24px;
+      background: linear-gradient(90deg, rgba(245, 210, 126, .24), rgba(255, 255, 255, .04));
+    }
+
+    .lens-kicker {
+      margin: 0 0 12px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      font-weight: 760;
+    }
+
+    .relation-count {
+      font-size: 34px;
+      line-height: 1;
+      letter-spacing: .02em;
+    }
+
+    .relation-sub {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .scenario-list,
+    .evidence-list {
+      display: grid;
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .scenario,
+    .evidence {
+      display: grid;
+      grid-template-columns: 22px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      color: rgba(248, 241, 228, .84);
+      font-size: 13px;
+    }
+
+    .scenario i,
+    .evidence i {
+      color: var(--gold);
+      font-style: normal;
+    }
+
+    .risk-high { color: #ffb766; }
+    .risk-mid { color: var(--gold); }
+
+    .view-evidence {
+      margin-top: 22px;
+      color: rgba(96, 232, 235, .78);
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .controls {
+      position: fixed;
+      z-index: 14;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(128px, 1fr));
+      min-width: min(700px, calc(100vw - 48px));
+      border: 1px solid rgba(248, 241, 228, .15);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .72);
+      box-shadow: 0 18px 70px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(20px);
+      overflow: hidden;
+    }
+
+    .control {
+      min-height: 72px;
+      border: 0;
+      border-right: 1px solid rgba(248, 241, 228, .11);
+      background: transparent;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 24px;
+      text-align: left;
+      cursor: pointer;
+      transition: background .2s ease, transform .2s ease;
+    }
+
+    .control:last-child { border-right: 0; }
+    .control:hover { background: rgba(245, 210, 126, .06); }
+    .control:active { transform: translateY(1px); }
+
+    .control-icon {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 auto;
+      border: 1px solid rgba(245, 210, 126, .72);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      font-size: 18px;
+      box-shadow: inset 0 0 18px rgba(245, 210, 126, .08);
+    }
+
+    .control strong {
+      display: block;
+      font-size: 12px;
+      letter-spacing: .16em;
+      font-weight: 760;
+    }
+
+    .control span span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .label {
+      position: fixed;
+      z-index: 11;
+      transform: translate(-50%, -50%);
+      padding: 8px 11px;
+      border: 1px solid rgba(245, 210, 126, .36);
+      border-radius: 6px;
+      background: rgba(4, 12, 20, .82);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, .34);
+      color: rgba(255, 249, 236, .94);
+      font-size: 13px;
+      pointer-events: none;
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity .18s ease;
+    }
+
+    .label.is-visible { opacity: 1; }
+
+    .signal-pill {
+      position: fixed;
+      z-index: 14;
+      left: 20px;
+      bottom: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 38px;
+      padding: 0 16px;
+      border: 1px solid rgba(248, 241, 228, .13);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .58);
+      color: rgba(248, 241, 228, .8);
+      font-size: 11px;
+      letter-spacing: .12em;
+      backdrop-filter: blur(16px);
+    }
+
+    .signal-pill i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #68eac4;
+      box-shadow: 0 0 16px rgba(104, 234, 196, .9);
+    }
+
+    .toast {
+      position: fixed;
+      z-index: 20;
+      left: 50%;
+      top: 86px;
+      transform: translateX(-50%) translateY(-10px);
+      padding: 10px 14px;
+      border: 1px solid rgba(96, 232, 235, .34);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .78);
+      color: rgba(248, 241, 228, .82);
+      font-size: 12px;
+      letter-spacing: .08em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease, transform .25s ease;
+      backdrop-filter: blur(14px);
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .loading {
+      position: fixed;
+      z-index: 30;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #03080f;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .18em;
+      transition: opacity .4s ease;
+      pointer-events: none;
+    }
+
+    .loading.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    @media (max-width: 900px) {
+      body { overflow: auto; }
+
+      #scene {
+        height: 1000px;
+      }
+
+      .topbar {
+        height: 60px;
+        padding: 0 20px;
+      }
+
+      .brand {
+        letter-spacing: .22em;
+        font-size: 13px;
+      }
+
+      .live span { display: none; }
+
+      .hero-copy {
+        top: 78px;
+        left: 20px;
+      }
+
+      .hero-copy h1 {
+        max-width: 270px;
+        font-size: 44px;
+      }
+
+      .hero-copy p {
+        max-width: 268px;
+        font-size: 14px;
+      }
+
+      .stage-strip {
+        max-width: 300px;
+        gap: 8px;
+        margin-top: 28px;
+      }
+
+      .lens {
+        position: absolute;
+        top: 508px;
+        left: 20px;
+        right: 20px;
+        width: auto;
+      }
+
+      .controls {
+        position: absolute;
+        top: 980px;
+        bottom: auto;
+        grid-template-columns: repeat(2, 1fr);
+        min-width: calc(100vw - 40px);
+        border-radius: 20px;
+      }
+
+      .control {
+        min-height: 60px;
+        padding: 10px 14px;
+      }
+
+      .control:nth-child(2) { border-right: 0; }
+      .control span span { display: none; }
+      .signal-pill { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="True 3D knowledge graph"></canvas>
+  <div class="loading" id="loading">LOADING WEBGL GRAPH</div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>LOKA</span>
+    </div>
+    <div class="live"><i aria-hidden="true"></i><span>TRUE 3D WORLD MODEL</span></div>
+  </header>
+
+  <section class="hero-copy">
+    <h1>World model graph</h1>
+    <div class="hero-rule"></div>
+    <p>Drag the scene. Zoom through the semantic graph. Select a core entity to inspect its intelligence lens.</p>
+    <div class="stage-strip">
+      <div class="stage is-active" data-stage="0"><div class="stage-shape"></div>Documents</div>
+      <div class="stage is-active" data-stage="1"><div class="stage-shape"></div>Entities</div>
+      <div class="stage is-active" data-stage="2"><div class="stage-shape"></div>Relations</div>
+      <div class="stage is-active" data-stage="3"><div class="stage-shape"></div>Agents</div>
+    </div>
+  </section>
+
+  <aside class="lens">
+    <p class="lens-title">Intelligence Lens</p>
+    <div class="entity-head">
+      <div class="entity-icon" id="lensIcon">G</div>
+      <div>
+        <h2 class="entity-name" id="lensName">Government Agency</h2>
+        <div class="entity-type">Type <span id="lensType">Institution</span></div>
+      </div>
+    </div>
+    <div class="lens-divider"></div>
+    <p class="lens-kicker">Relations</p>
+    <div class="relation-count" id="lensRelations">1,248</div>
+    <div class="relation-sub">Total linked signals</div>
+    <div class="lens-divider"></div>
+    <p class="lens-kicker">Affected Scenarios</p>
+    <div class="scenario-list" id="scenarioList"></div>
+    <div class="lens-divider"></div>
+    <p class="lens-kicker">Evidence Summary</p>
+    <div class="evidence-list" id="evidenceList"></div>
+    <div class="view-evidence"><span>View evidence path</span><span>&gt;</span></div>
+  </aside>
+
+  <nav class="controls">
+    <button class="control" id="orbitBtn" type="button">
+      <span class="control-icon">O</span>
+      <span><strong>ORBIT</strong><span>Auto orbit camera</span></span>
+    </button>
+    <button class="control" id="focusBtn" type="button">
+      <span class="control-icon">+</span>
+      <span><strong>FOCUS</strong><span>Jump to entity</span></span>
+    </button>
+    <button class="control" id="pulseBtn" type="button">
+      <span class="control-icon">~</span>
+      <span><strong>PULSE</strong><span>Animate relations</span></span>
+    </button>
+    <button class="control" id="rebuildBtn" type="button">
+      <span class="control-icon">R</span>
+      <span><strong>REBUILD</strong><span>Replay emergence</span></span>
+    </button>
+  </nav>
+
+  <div class="signal-pill"><i></i><span>LIVE SIGNALS</span></div>
+  <div class="label" id="label"></div>
+  <div class="toast" id="toast">Graph event</div>
+
+  <script type="module">
+    import * as THREE from '../node_modules/three/build/three.module.js';
+    import { OrbitControls } from '../node_modules/three/examples/jsm/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('scene');
+    const loading = document.getElementById('loading');
+    const label = document.getElementById('label');
+    const toast = document.getElementById('toast');
+    const lens = {
+      icon: document.getElementById('lensIcon'),
+      name: document.getElementById('lensName'),
+      type: document.getElementById('lensType'),
+      relations: document.getElementById('lensRelations'),
+      scenarios: document.getElementById('scenarioList'),
+      evidence: document.getElementById('evidenceList')
+    };
+
+    const core = [
+      {
+        id: 'gov',
+        label: 'Government Agency',
+        type: 'Institution',
+        icon: 'G',
+        pos: [-42, 68, 62],
+        size: 27,
+        relations: 1248,
+        scenarios: [['Fiscal Stress', 'High'], ['Trade Fragmentation', 'Medium'], ['Policy Change', 'High']],
+        evidence: [['Documents', 312], ['Mentions', 1876], ['Data Sources', 28]]
+      },
+      {
+        id: 'fund',
+        label: 'Sovereign Fund',
+        type: 'Capital',
+        icon: 'S',
+        pos: [128, 42, -72],
+        size: 24,
+        relations: 936,
+        scenarios: [['FDI Mobilization', 'High'], ['Capital Sequencing', 'Medium'], ['Crowding Out', 'Medium']],
+        evidence: [['Documents', 198], ['Mentions', 1422], ['Data Sources', 19]]
+      },
+      {
+        id: 'bank',
+        label: 'Financial Institution',
+        type: 'Finance',
+        icon: 'F',
+        pos: [-142, -88, -22],
+        size: 28,
+        relations: 1512,
+        scenarios: [['Credit Liquidity', 'High'], ['FDI Leverage', 'High'], ['Debt Sensitivity', 'Medium']],
+        evidence: [['Documents', 244], ['Mentions', 2018], ['Data Sources', 31]]
+      },
+      {
+        id: 'corp',
+        label: 'Private Corporations',
+        type: 'Market',
+        icon: 'P',
+        pos: [182, -56, 84],
+        size: 26,
+        relations: 1174,
+        scenarios: [['Supply Chain Disruption', 'Medium'], ['SME Spillover', 'High'], ['Hiring Pressure', 'Medium']],
+        evidence: [['Documents', 271], ['Mentions', 1684], ['Data Sources', 24]]
+      },
+      {
+        id: 'risk',
+        label: 'Policy Risk',
+        type: 'Risk',
+        icon: 'R',
+        pos: [24, -160, 8],
+        size: 23,
+        relations: 884,
+        scenarios: [['Regulatory Delay', 'High'], ['Execution Gap', 'High'], ['Public Support', 'Medium']],
+        evidence: [['Documents', 166], ['Mentions', 1332], ['Data Sources', 17]]
+      }
+    ];
+
+    const links = [
+      ['gov', 'fund'], ['gov', 'bank'], ['gov', 'corp'], ['bank', 'corp'],
+      ['fund', 'corp'], ['risk', 'gov'], ['risk', 'bank'], ['risk', 'corp']
+    ];
+
+    const nodeMap = new Map();
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const tmpVec = new THREE.Vector3();
+    const clock = new THREE.Clock();
+    let hovered = null;
+    let focused = core[0];
+    let autoOrbit = true;
+    let pulseBoost = 0;
+    let build = 1;
+    let targetBuild = 1;
+    let cameraTarget = new THREE.Vector3(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x071525, 1);
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x071525, .00145);
+
+    const camera = new THREE.PerspectiveCamera(42, 1, 1, 1800);
+    camera.position.set(0, 40, 430);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = .06;
+    controls.minDistance = 135;
+    controls.maxDistance = 760;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = .38;
+    controls.target.set(18, -8, 0);
+
+    const hemi = new THREE.HemisphereLight(0xfff1c7, 0x0a1420, 1.75);
+    scene.add(hemi);
+
+    const key = new THREE.PointLight(0xf5d27e, 5.2, 680);
+    key.position.set(-140, 120, 220);
+    scene.add(key);
+
+    const tealLight = new THREE.PointLight(0x60e8eb, 3.6, 680);
+    tealLight.position.set(180, -20, 180);
+    scene.add(tealLight);
+
+    const graph = new THREE.Group();
+    graph.position.set(28, 0, 0);
+    scene.add(graph);
+
+    const stars = new THREE.Group();
+    scene.add(stars);
+
+    function rand(seed) {
+      const x = Math.sin(seed * 991.137) * 43758.5453123;
+      return x - Math.floor(x);
+    }
+
+    function makeLabelTexture(text, color = '#fff4c5') {
+      const c = document.createElement('canvas');
+      const ctx = c.getContext('2d');
+      c.width = 512;
+      c.height = 128;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = '600 42px Segoe UI, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0,0,0,.75)';
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = 'rgba(4,12,20,.72)';
+      roundRect(ctx, 40, 30, 432, 68, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(245,210,126,.35)';
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(text, 256, 64);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function makeCoreNode(data) {
+      const group = new THREE.Group();
+      group.userData.node = data;
+      group.position.fromArray(data.pos);
+
+      const body = new THREE.Mesh(
+        new THREE.SphereGeometry(data.size, 40, 28),
+        new THREE.MeshPhysicalMaterial({
+          color: 0xd18a34,
+          emissive: 0xf0aa38,
+          emissiveIntensity: 1.55,
+          roughness: .28,
+          metalness: .35,
+          clearcoat: .9,
+          clearcoatRoughness: .22
+        })
+      );
+      body.userData.node = data;
+      group.add(body);
+
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(data.size * 2.2, 40, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xf5d27e,
+          transparent: true,
+          opacity: .34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      halo.userData.halo = true;
+      group.add(halo);
+
+      for (let i = 0; i < 3; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(data.size * (1.32 + i * .24), .34, 8, 96),
+          new THREE.MeshBasicMaterial({
+            color: i === 1 ? 0x60e8eb : 0xf5d27e,
+            transparent: true,
+            opacity: i === 1 ? .7 : .48,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        ring.rotation.x = Math.PI / 2 + i * .46;
+        ring.rotation.y = i * .74;
+        ring.userData.ringSpeed = .22 + i * .13;
+        group.add(ring);
+      }
+
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: makeLabelTexture(data.label),
+        transparent: true,
+        depthTest: false
+      }));
+      sprite.position.set(0, -data.size - 22, 0);
+      sprite.scale.set(116, 29, 1);
+      sprite.userData.label = true;
+      group.add(sprite);
+
+      graph.add(group);
+      nodeMap.set(data.id, { data, group, body, halo });
+      return group;
+    }
+
+    function createSatellite(parent, index, seed) {
+      const parentPos = new THREE.Vector3().fromArray(parent.pos);
+      const phi = rand(seed + 1) * Math.PI * 2;
+      const theta = rand(seed + 2) * Math.PI;
+      const radius = 72 + rand(seed + 3) * 128;
+      const pos = new THREE.Vector3(
+        Math.cos(phi) * Math.sin(theta) * radius,
+        Math.cos(theta) * radius * .72,
+        Math.sin(phi) * Math.sin(theta) * radius
+      ).add(parentPos);
+      const data = {
+        id: `${parent.id}-sat-${index}`,
+        label: 'Signal Node',
+        type: 'Signal',
+        parent: parent.id,
+        pos: pos.toArray(),
+        size: 2.2 + rand(seed + 4) * 2.8
+      };
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(data.size, 12, 8),
+        new THREE.MeshBasicMaterial({
+        color: index % 7 === 0 ? 0xfff2ac : 0xd8953d,
+          transparent: true,
+          opacity: .86,
+          blending: THREE.AdditiveBlending
+        })
+      );
+      mesh.position.copy(pos);
+      mesh.userData.node = data;
+      graph.add(mesh);
+      nodeMap.set(data.id, { data, group: mesh, body: mesh });
+      return data;
+    }
+
+    function makeLine(a, b, color, opacity, strong = false) {
+      const material = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        blending: strong ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false
+      });
+      const geometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3().fromArray(a.pos),
+        new THREE.Vector3().fromArray(b.pos)
+      ]);
+      const line = new THREE.Line(geometry, material);
+      line.userData.link = { a, b, strong };
+      graph.add(line);
+      return line;
+    }
+
+    function makeParticle(a, b, index) {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(2.2, 12, 8),
+        new THREE.MeshBasicMaterial({
+          color: 0x60e8eb,
+          transparent: true,
+        opacity: 1,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      mesh.userData.particle = { a, b, offset: index * .13 };
+      graph.add(mesh);
+      return mesh;
+    }
+
+    function makeStarField() {
+      const geometry = new THREE.BufferGeometry();
+      const positions = [];
+      const colors = [];
+      for (let i = 0; i < 900; i++) {
+        positions.push(
+          (rand(i + 10) - .5) * 1400,
+          (rand(i + 20) - .5) * 860,
+          (rand(i + 30) - .5) * 1200
+        );
+        const warm = rand(i + 40) > .18;
+        colors.push(warm ? 1 : .38, warm ? .82 : .9, warm ? .46 : .92);
+      }
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      const points = new THREE.Points(
+        geometry,
+        new THREE.PointsMaterial({
+          size: 1.8,
+          vertexColors: true,
+          transparent: true,
+          opacity: .78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      stars.add(points);
+    }
+
+    function makeOrbitRings() {
+      for (let i = 0; i < 8; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(100 + i * 48, .18, 6, 220),
+          new THREE.MeshBasicMaterial({
+            color: 0xf5d27e,
+            transparent: true,
+            opacity: .09 + (i % 2) * .028,
+            depthWrite: false
+          })
+        );
+        ring.scale.y = .58;
+        ring.rotation.x = Math.PI / 2;
+        graph.add(ring);
+      }
+    }
+
+    const allNodeData = [];
+    core.forEach(item => {
+      makeCoreNode(item);
+      allNodeData.push(item);
+    });
+
+    let seed = 1;
+    core.forEach((parent, ci) => {
+      const satellites = [];
+      for (let i = 0; i < 32 + ci * 6; i++) {
+        const sat = createSatellite(parent, i, seed);
+        satellites.push(sat);
+        allNodeData.push(sat);
+        makeLine(parent, sat, 0xd8953d, .22);
+        if (i > 5 && rand(seed + 19) > .72) {
+          makeLine(sat, satellites[Math.floor(rand(seed + 22) * i)], 0x9a6d34, .14);
+        }
+        seed += 12;
+      }
+    });
+
+    links.forEach(([a, b], i) => {
+      const da = core.find(n => n.id === a);
+      const db = core.find(n => n.id === b);
+      makeLine(da, db, 0x60e8eb, .52, true);
+      makeParticle(da, db, i);
+      makeParticle(db, da, i + 10);
+      makeParticle(da, db, i + 20);
+    });
+
+    makeStarField();
+    makeOrbitRings();
+
+    function setBuild(value) {
+      graph.children.forEach(obj => {
+        if (obj.userData.link) {
+          const aVisible = visibility(obj.userData.link.a);
+          const bVisible = visibility(obj.userData.link.b);
+          obj.material.opacity = obj.userData.link.strong ? .92 * Math.min(aVisible, bVisible) : .34 * Math.min(aVisible, bVisible);
+        } else if (obj.userData.particle) {
+          obj.visible = visibility(obj.userData.particle.a) > .8 && visibility(obj.userData.particle.b) > .8;
+        } else if (obj.userData.node) {
+          const v = visibility(obj.userData.node);
+          obj.scale.setScalar(Math.max(.001, v));
+        } else if (obj.children) {
+          const data = obj.userData.node;
+          if (data) obj.scale.setScalar(Math.max(.001, visibility(data)));
+        }
+      });
+    }
+
+    function visibility(data) {
+      if (build >= 1) return 1;
+      if (!data.parent) return THREE.MathUtils.clamp((build - .08) / .28, 0, 1);
+      const parentIndex = core.findIndex(n => n.id === data.parent);
+      return THREE.MathUtils.clamp((build - .38 - parentIndex * .055) / .46, 0, 1);
+    }
+
+    function updateLens(data) {
+      lens.icon.textContent = data.icon || data.label.slice(0, 1);
+      lens.name.textContent = data.label;
+      lens.type.textContent = data.type || 'Entity';
+      lens.relations.textContent = Number(data.relations || 420).toLocaleString();
+      const scenarios = data.scenarios || [['Local Reaction', 'Medium'], ['Signal Drift', 'Medium'], ['Evidence Weight', 'High']];
+      const evidence = data.evidence || [['Documents', 42], ['Mentions', 260], ['Data Sources', 8]];
+      lens.scenarios.innerHTML = scenarios.map(([name, risk], i) => `
+        <div class="scenario"><i>${['^', 'o', '#'][i % 3]}</i><span>${name}</span><span class="${risk === 'High' ? 'risk-high' : 'risk-mid'}">${risk}</span></div>
+      `).join('');
+      lens.evidence.innerHTML = evidence.map(([name, count], i) => `
+        <div class="evidence"><i>${['D', '"', '*'][i % 3]}</i><span>${name}</span><span>${Number(count).toLocaleString()}</span></div>
+      `).join('');
+    }
+
+    function focusNode(data) {
+      focused = data.parent ? core.find(n => n.id === data.parent) || core[0] : data;
+      updateLens(focused);
+      const p = new THREE.Vector3().fromArray(focused.pos);
+      cameraTarget.copy(p);
+      pulseBoost = 1.2;
+      showToast(`Focused ${focused.label}`);
+    }
+
+    function updatePointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function pick() {
+      raycaster.setFromCamera(pointer, camera);
+      const pickables = [];
+      nodeMap.forEach(v => {
+        if (v.body && v.body.visible !== false) pickables.push(v.body);
+      });
+      const hit = raycaster.intersectObjects(pickables, false)[0];
+      hovered = hit ? hit.object.userData.node : null;
+    }
+
+    function updateLabel() {
+      if (!hovered) {
+        label.classList.remove('is-visible');
+        return;
+      }
+      const pos = new THREE.Vector3().fromArray(hovered.pos);
+      pos.project(camera);
+      const x = (pos.x * .5 + .5) * window.innerWidth;
+      const y = (-pos.y * .5 + .5) * window.innerHeight;
+      label.textContent = hovered.label;
+      label.style.left = `${x}px`;
+      label.style.top = `${y + 34}px`;
+      label.classList.add('is-visible');
+    }
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add('is-visible');
+      window.clearTimeout(showToast.timer);
+      showToast.timer = window.setTimeout(() => toast.classList.remove('is-visible'), 1400);
+    }
+
+    function resize() {
+      const w = window.innerWidth;
+      const h = Math.max(window.innerHeight, window.innerWidth <= 900 ? 1000 : window.innerHeight);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+
+    window.addEventListener('resize', resize);
+    window.addEventListener('pointermove', event => {
+      updatePointer(event);
+      pick();
+    });
+    window.addEventListener('click', event => {
+      updatePointer(event);
+      pick();
+      if (hovered) focusNode(hovered);
+    });
+
+    document.getElementById('orbitBtn').addEventListener('click', () => {
+      autoOrbit = !autoOrbit;
+      controls.autoRotate = autoOrbit;
+      showToast(autoOrbit ? 'Auto orbit enabled' : 'Auto orbit paused');
+    });
+    document.getElementById('focusBtn').addEventListener('click', () => {
+      const index = core.findIndex(n => n.id === focused.id);
+      focusNode(core[(index + 1) % core.length]);
+    });
+    document.getElementById('pulseBtn').addEventListener('click', () => {
+      pulseBoost = 2;
+      showToast('Relation pulse amplified');
+    });
+    document.getElementById('rebuildBtn').addEventListener('click', () => {
+      build = 0;
+      targetBuild = 1;
+      pulseBoost = 1.4;
+      document.querySelectorAll('.stage').forEach((el, i) => el.classList.toggle('is-active', i === 0));
+      showToast('Graph emergence replaying');
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      build += (targetBuild - build) * .03;
+      setBuild(build);
+
+      const stage = build < .28 ? 0 : build < .55 ? 1 : build < .82 ? 2 : 3;
+      document.querySelectorAll('.stage').forEach((el, i) => el.classList.toggle('is-active', i <= stage));
+
+      graph.rotation.y += .0008;
+      stars.rotation.y -= .00016;
+      pulseBoost *= .97;
+
+      nodeMap.forEach(({ data, group, halo }) => {
+        const isCore = core.some(n => n.id === data.id);
+        const focus = data.id === focused.id || data.parent === focused.id;
+        if (group.rotation) {
+          group.children?.forEach(child => {
+            if (child.userData.ringSpeed) {
+              child.rotation.z += .006 * child.userData.ringSpeed;
+            }
+          });
+        }
+        if (halo) {
+          halo.material.opacity = (focus ? .22 : .11) + Math.sin(t * 2.4) * .025;
+          halo.scale.setScalar(1 + Math.sin(t * 1.8) * .035);
+        }
+        if (!isCore && group.material) {
+          group.material.opacity = focus ? .92 : .48;
+        }
+      });
+
+      graph.children.forEach(obj => {
+        if (obj.userData.particle) {
+          const { a, b, offset } = obj.userData.particle;
+          const va = new THREE.Vector3().fromArray(a.pos);
+          const vb = new THREE.Vector3().fromArray(b.pos);
+          const p = (t * (.11 + pulseBoost * .07) + offset) % 1;
+          obj.position.lerpVectors(va, vb, p);
+          obj.scale.setScalar(1 + pulseBoost * .9);
+        }
+        if (obj.userData.link?.strong) {
+          const related = obj.userData.link.a.id === focused.id || obj.userData.link.b.id === focused.id;
+          obj.material.opacity = related ? .96 + pulseBoost * .08 : .62;
+        }
+      });
+
+      controls.target.lerp(cameraTarget, .035);
+      controls.update();
+      updateLabel();
+      renderer.render(scene, camera);
+    }
+
+    resize();
+    updateLens(focused);
+    loading.classList.add('is-hidden');
+    animate();
+  </script>
+</body>
+</html>

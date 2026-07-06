@@ -1,0 +1,1349 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loka World Model Graph Demo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #06101a;
+      --bg-deep: #02070d;
+      --text: #f4efe4;
+      --muted: rgba(244, 239, 228, .62);
+      --faint: rgba(244, 239, 228, .34);
+      --line: rgba(226, 190, 105, .22);
+      --gold: #f5d27e;
+      --gold-2: #bd8740;
+      --bronze: #72522e;
+      --teal: #63e6e8;
+      --panel: rgba(5, 14, 23, .74);
+      --panel-strong: rgba(5, 14, 23, .92);
+      --border: rgba(226, 190, 105, .24);
+      --shadow: rgba(0, 0, 0, .42);
+      font-family: "Inter Tight", "Aptos", "Segoe UI", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg-deep);
+      color: var(--text);
+      overflow: hidden;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+    }
+
+    .wm-shell {
+      position: relative;
+      width: 100vw;
+      min-height: 100dvh;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 53% 43%, rgba(23, 64, 78, .34), transparent 42%),
+        radial-gradient(circle at 75% 68%, rgba(122, 86, 35, .18), transparent 36%),
+        linear-gradient(115deg, #05101a 0%, #06121e 46%, #03080f 100%);
+      isolation: isolate;
+    }
+
+    .wm-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -2;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, .025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .022) 1px, transparent 1px);
+      background-size: 72px 72px;
+      mask-image: radial-gradient(circle at center, black 0%, transparent 76%);
+    }
+
+    .wm-shell::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 7;
+      pointer-events: none;
+      background:
+        linear-gradient(90deg, rgba(2, 7, 13, .82), transparent 22%, transparent 74%, rgba(2, 7, 13, .76)),
+        linear-gradient(180deg, rgba(2, 7, 13, .18), transparent 60%, rgba(2, 7, 13, .62));
+    }
+
+    .topbar {
+      position: absolute;
+      inset: 0 0 auto 0;
+      z-index: 20;
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 32px;
+      border-bottom: 1px solid rgba(255, 255, 255, .06);
+      background: linear-gradient(180deg, rgba(3, 8, 14, .86), rgba(3, 8, 14, .25));
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      letter-spacing: .34em;
+      font-size: 15px;
+      font-weight: 680;
+    }
+
+    .brand-mark {
+      width: 25px;
+      height: 28px;
+      border: 2px solid var(--gold);
+      clip-path: polygon(50% 0%, 94% 24%, 94% 76%, 50% 100%, 6% 76%, 6% 24%);
+      box-shadow: 0 0 22px rgba(245, 210, 126, .32);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      color: rgba(244, 239, 228, .74);
+      font-size: 12px;
+      letter-spacing: .18em;
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #58e9b8;
+      box-shadow: 0 0 16px rgba(88, 233, 184, .85);
+    }
+
+    .tiny-icon {
+      width: 28px;
+      height: 28px;
+      border: 1px solid rgba(244, 239, 228, .28);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: rgba(244, 239, 228, .68);
+      font-size: 13px;
+    }
+
+    .hero-copy {
+      position: absolute;
+      z-index: 21;
+      left: clamp(22px, 4.2vw, 58px);
+      top: clamp(92px, 13vh, 136px);
+      width: min(330px, calc(100vw - 48px));
+    }
+
+    .hero-copy h1 {
+      margin: 0;
+      font-size: clamp(48px, 5.5vw, 82px);
+      line-height: .95;
+      letter-spacing: 0;
+      font-weight: 650;
+      color: #fbf7ec;
+      text-shadow: 0 12px 70px rgba(0, 0, 0, .55);
+    }
+
+    .hero-rule {
+      width: 48px;
+      height: 2px;
+      margin: 28px 0 24px;
+      background: var(--gold);
+      box-shadow: 0 0 20px rgba(245, 210, 126, .36);
+    }
+
+    .hero-copy p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.7;
+      max-width: 280px;
+    }
+
+    .stage-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(58px, 1fr));
+      gap: 14px;
+      margin-top: 44px;
+      max-width: 330px;
+    }
+
+    .stage {
+      position: relative;
+      color: rgba(244, 239, 228, .5);
+      font-size: 12px;
+      line-height: 1.2;
+      transition: color .35s ease, transform .35s ease;
+    }
+
+    .stage::after {
+      content: "";
+      position: absolute;
+      top: 21px;
+      right: -14px;
+      width: 14px;
+      height: 1px;
+      background: rgba(245, 210, 126, .35);
+    }
+
+    .stage:last-child::after { display: none; }
+
+    .stage-shape {
+      width: 36px;
+      height: 36px;
+      margin-bottom: 10px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(244, 239, 228, .32);
+      color: rgba(244, 239, 228, .52);
+      transition: border-color .35s ease, color .35s ease, box-shadow .35s ease;
+    }
+
+    .stage-shape.doc {
+      border-radius: 2px;
+      clip-path: polygon(0 0, 72% 0, 100% 28%, 100% 100%, 0 100%);
+    }
+
+    .stage-shape.box {
+      border-radius: 3px;
+      transform: rotate(30deg);
+    }
+
+    .stage-shape.net {
+      border-radius: 50%;
+    }
+
+    .stage-shape.person {
+      border-radius: 50% 50% 44% 44%;
+    }
+
+    .stage.is-active {
+      color: var(--gold);
+      transform: translateY(-2px);
+    }
+
+    .stage.is-active .stage-shape {
+      border-color: var(--gold);
+      color: var(--gold);
+      box-shadow: 0 0 30px rgba(245, 210, 126, .28);
+    }
+
+    #graphCanvas {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    #graphCanvas.is-dragging { cursor: grabbing; }
+
+    .lens {
+      position: absolute;
+      z-index: 22;
+      top: 104px;
+      right: clamp(18px, 3.4vw, 44px);
+      width: min(340px, calc(100vw - 36px));
+      padding: 26px 24px 24px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background:
+        linear-gradient(145deg, rgba(9, 21, 33, .92), rgba(4, 12, 20, .72)),
+        var(--panel);
+      box-shadow: 0 28px 90px var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(18px);
+    }
+
+    .lens-title {
+      margin: 0 0 28px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .18em;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .entity-head {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .entity-icon {
+      width: 58px;
+      height: 58px;
+      border: 1px solid rgba(245, 210, 126, .8);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      font-size: 25px;
+      box-shadow: 0 0 28px rgba(245, 210, 126, .24), inset 0 0 20px rgba(245, 210, 126, .1);
+    }
+
+    .entity-name {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 560;
+      letter-spacing: 0;
+    }
+
+    .entity-type {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .entity-type span { color: var(--gold); }
+
+    .lens-divider {
+      height: 1px;
+      margin: 28px 0 24px;
+      background: linear-gradient(90deg, rgba(245, 210, 126, .24), rgba(255, 255, 255, .04));
+    }
+
+    .lens-kicker {
+      margin: 0 0 12px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+      font-weight: 700;
+    }
+
+    .relation-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .relation-count {
+      font-size: 32px;
+      line-height: 1;
+      letter-spacing: .02em;
+    }
+
+    .relation-sub {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .mini-network {
+      width: 64px;
+      height: 50px;
+      opacity: .72;
+    }
+
+    .scenario-list,
+    .evidence-list {
+      display: grid;
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .scenario,
+    .evidence {
+      display: grid;
+      grid-template-columns: 22px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      color: rgba(244, 239, 228, .83);
+      font-size: 13px;
+    }
+
+    .scenario .risk-high { color: #ffb766; }
+    .scenario .risk-mid { color: var(--gold); }
+
+    .evidence {
+      grid-template-columns: 22px 1fr auto;
+    }
+
+    .evidence-icon,
+    .scenario-icon {
+      color: rgba(245, 210, 126, .86);
+      font-size: 16px;
+    }
+
+    .view-evidence {
+      margin-top: 22px;
+      color: rgba(99, 230, 232, .75);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .controls {
+      position: absolute;
+      z-index: 23;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(128px, 1fr));
+      gap: 0;
+      min-width: min(760px, calc(100vw - 48px));
+      border: 1px solid rgba(244, 239, 228, .15);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .72);
+      box-shadow: 0 18px 70px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(20px);
+      overflow: hidden;
+    }
+
+    .control {
+      min-height: 72px;
+      border: 0;
+      border-right: 1px solid rgba(244, 239, 228, .11);
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 24px;
+      text-align: left;
+      cursor: pointer;
+      transition: background .2s ease, transform .2s ease;
+    }
+
+    .control:last-child { border-right: 0; }
+    .control:hover { background: rgba(245, 210, 126, .06); }
+    .control:active { transform: translateY(1px); }
+
+    .control-icon {
+      flex: 0 0 auto;
+      width: 40px;
+      height: 40px;
+      border: 1px solid rgba(245, 210, 126, .72);
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      font-size: 18px;
+      box-shadow: inset 0 0 18px rgba(245, 210, 126, .08);
+    }
+
+    .control strong {
+      display: block;
+      font-size: 12px;
+      letter-spacing: .16em;
+      font-weight: 700;
+    }
+
+    .control span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0;
+      white-space: nowrap;
+    }
+
+    .signal-pill {
+      position: absolute;
+      z-index: 24;
+      left: 20px;
+      bottom: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 38px;
+      padding: 0 16px;
+      border: 1px solid rgba(244, 239, 228, .13);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .58);
+      color: rgba(244, 239, 228, .8);
+      font-size: 11px;
+      letter-spacing: .12em;
+      backdrop-filter: blur(16px);
+    }
+
+    .signal-pill i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #68eac4;
+      box-shadow: 0 0 16px rgba(104, 234, 196, .9);
+    }
+
+    .hint {
+      position: absolute;
+      z-index: 24;
+      right: clamp(18px, 3.4vw, 44px);
+      bottom: 24px;
+      width: 176px;
+      height: 38px;
+      border: 1px solid rgba(244, 239, 228, .13);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .58);
+      backdrop-filter: blur(16px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .hint-line {
+      width: 90px;
+      height: 3px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--gold) 0 42%, rgba(244, 239, 228, .13) 42%);
+    }
+
+    .label-float {
+      position: absolute;
+      z-index: 12;
+      padding: 9px 12px;
+      border: 1px solid rgba(245, 210, 126, .35);
+      border-radius: 6px;
+      background: rgba(4, 10, 16, .82);
+      color: rgba(255, 249, 236, .94);
+      font-size: 14px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 10px 32px rgba(0, 0, 0, .32);
+      opacity: 0;
+      transition: opacity .2s ease, transform .2s ease;
+    }
+
+    .label-float.is-visible {
+      opacity: 1;
+      transform: translate(-50%, -50%) translateY(-4px);
+    }
+
+    .toast {
+      position: absolute;
+      z-index: 30;
+      left: 50%;
+      top: 86px;
+      transform: translateX(-50%) translateY(-10px);
+      padding: 10px 14px;
+      border: 1px solid rgba(99, 230, 232, .34);
+      border-radius: 999px;
+      background: rgba(5, 14, 23, .78);
+      color: rgba(244, 239, 228, .82);
+      font-size: 12px;
+      letter-spacing: .08em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease, transform .25s ease;
+      backdrop-filter: blur(14px);
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 1080px) {
+      .hero-copy {
+        top: 88px;
+        width: 260px;
+      }
+
+      .hero-copy h1 {
+        font-size: 44px;
+      }
+
+      .lens {
+        top: auto;
+        right: 18px;
+        bottom: 112px;
+        width: 300px;
+        padding: 20px;
+      }
+
+      .lens .scenario-list,
+      .lens .evidence-list {
+        gap: 10px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      body { overflow: auto; }
+
+      .wm-shell {
+        min-height: 1160px;
+      }
+
+      .topbar {
+        height: 60px;
+        padding: 0 18px;
+      }
+
+      .brand {
+        letter-spacing: .22em;
+        font-size: 13px;
+      }
+
+      .top-actions span:not(.live-dot),
+      .tiny-icon {
+        display: none;
+      }
+
+      .hero-copy {
+        left: 20px;
+        right: 20px;
+        top: 78px;
+        width: auto;
+      }
+
+      .hero-copy h1 {
+        max-width: 260px;
+        font-size: 44px;
+      }
+
+      .hero-copy p {
+        max-width: 260px;
+        font-size: 14px;
+      }
+
+      .stage-strip {
+        max-width: 300px;
+        gap: 8px;
+        margin-top: 28px;
+      }
+
+      .stage::after { display: none; }
+
+      .lens {
+        left: 20px;
+        right: 20px;
+        top: 500px;
+        bottom: auto;
+        width: auto;
+      }
+
+      .controls {
+        grid-template-columns: repeat(2, 1fr);
+        border-radius: 20px;
+        bottom: 18px;
+        min-width: calc(100vw - 40px);
+      }
+
+      .control {
+        min-height: 60px;
+        padding: 10px 14px;
+      }
+
+      .control:nth-child(2) {
+        border-right: 0;
+      }
+
+      .control-icon {
+        width: 34px;
+        height: 34px;
+      }
+
+      .control span {
+        display: none;
+      }
+
+      .signal-pill,
+      .hint {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="wm-shell" aria-label="Loka world model graph prototype">
+    <canvas id="graphCanvas"></canvas>
+
+    <header class="topbar">
+      <div class="brand" aria-label="Loka">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>LOKA</span>
+      </div>
+      <div class="top-actions">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span>INTELLIGENCE LAYER</span>
+        <span class="tiny-icon" aria-hidden="true">o</span>
+        <span class="tiny-icon" aria-hidden="true">i</span>
+        <span class="tiny-icon" aria-hidden="true">=</span>
+      </div>
+    </header>
+
+    <section class="hero-copy" aria-label="World model intro">
+      <h1>World model graph</h1>
+      <div class="hero-rule"></div>
+      <p>A dynamic semantic graph that turns documents, institutions, signals and agents into a living model of the real world.</p>
+      <div class="stage-strip" aria-label="Graph generation stages">
+        <div class="stage is-active" data-stage="0">
+          <span class="stage-shape doc" aria-hidden="true"></span>
+          Documents
+        </div>
+        <div class="stage" data-stage="1">
+          <span class="stage-shape box" aria-hidden="true"></span>
+          Entities
+        </div>
+        <div class="stage" data-stage="2">
+          <span class="stage-shape net" aria-hidden="true"></span>
+          Relations
+        </div>
+        <div class="stage" data-stage="3">
+          <span class="stage-shape person" aria-hidden="true"></span>
+          Agents
+        </div>
+      </div>
+    </section>
+
+    <aside class="lens" aria-label="Intelligence lens">
+      <p class="lens-title">Intelligence Lens</p>
+      <div class="entity-head">
+        <div class="entity-icon" id="lensIcon" aria-hidden="true">G</div>
+        <div>
+          <h2 class="entity-name" id="lensName">Government Agency</h2>
+          <div class="entity-type">Type <span id="lensType">Entity</span></div>
+        </div>
+      </div>
+
+      <div class="lens-divider"></div>
+
+      <p class="lens-kicker">Relations</p>
+      <div class="relation-row">
+        <div>
+          <div class="relation-count" id="lensRelations">1,248</div>
+          <div class="relation-sub">Total linked signals</div>
+        </div>
+        <canvas class="mini-network" id="miniNetwork" width="96" height="72" aria-hidden="true"></canvas>
+      </div>
+
+      <div class="lens-divider"></div>
+
+      <p class="lens-kicker">Affected Scenarios</p>
+      <div class="scenario-list" id="scenarioList"></div>
+
+      <div class="lens-divider"></div>
+
+      <p class="lens-kicker">Evidence Summary</p>
+      <div class="evidence-list" id="evidenceList"></div>
+      <div class="view-evidence"><span>View evidence path</span><span aria-hidden="true">&gt;</span></div>
+    </aside>
+
+    <nav class="controls" aria-label="Graph controls">
+      <button class="control" type="button" id="orbitBtn">
+        <span class="control-icon" aria-hidden="true">O</span>
+        <span><strong>ORBIT</strong><span>Drag to rotate</span></span>
+      </button>
+      <button class="control" type="button" id="focusBtn">
+        <span class="control-icon" aria-hidden="true">+</span>
+        <span><strong>FOCUS</strong><span>Focus on entity</span></span>
+      </button>
+      <button class="control" type="button" id="pulseBtn">
+        <span class="control-icon" aria-hidden="true">~</span>
+        <span><strong>PULSE</strong><span>Animate signals</span></span>
+      </button>
+      <button class="control" type="button" id="rebuildBtn">
+        <span class="control-icon" aria-hidden="true">R</span>
+        <span><strong>REBUILD</strong><span>Replay graph build</span></span>
+      </button>
+    </nav>
+
+    <div class="signal-pill"><i aria-hidden="true"></i><span>LIVE SIGNALS</span></div>
+    <div class="hint" aria-hidden="true"><span>depth</span><span class="hint-line"></span></div>
+    <div class="label-float" id="hoverLabel"></div>
+    <div class="toast" id="toast">Graph rebuild started</div>
+  </main>
+
+  <script>
+    const canvas = document.getElementById('graphCanvas');
+    const ctx = canvas.getContext('2d');
+    const mini = document.getElementById('miniNetwork');
+    const miniCtx = mini.getContext('2d');
+    const hoverLabel = document.getElementById('hoverLabel');
+    const toast = document.getElementById('toast');
+
+    const lens = {
+      icon: document.getElementById('lensIcon'),
+      name: document.getElementById('lensName'),
+      type: document.getElementById('lensType'),
+      relations: document.getElementById('lensRelations'),
+      scenarios: document.getElementById('scenarioList'),
+      evidence: document.getElementById('evidenceList')
+    };
+
+    let width = 0;
+    let height = 0;
+    let dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    let rotation = 0;
+    let targetRotation = 0;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartRot = 0;
+    let hovered = null;
+    let focusedId = 'gov';
+    let buildProgress = 1;
+    let targetBuildProgress = 1;
+    let stage = 0;
+    let pulseBoost = 0;
+    let lastT = 0;
+
+    const rand = (seed) => {
+      const x = Math.sin(seed * 999.91) * 43758.5453123;
+      return x - Math.floor(x);
+    };
+
+    const coreNodes = [
+      {
+        id: 'gov',
+        label: 'Government Agency',
+        type: 'Entity',
+        icon: 'G',
+        x: -90,
+        y: -165,
+        z: 28,
+        radius: 46,
+        relations: 1248,
+        scenarios: [
+          ['Fiscal Stress', 'High'],
+          ['Trade Fragmentation', 'Medium'],
+          ['Policy Change', 'High']
+        ],
+        evidence: [['Documents', 312], ['Mentions', 1876], ['Data Sources', 28]]
+      },
+      {
+        id: 'fund',
+        label: 'Sovereign Fund',
+        type: 'Capital',
+        icon: 'S',
+        x: 210,
+        y: -78,
+        z: -22,
+        radius: 42,
+        relations: 936,
+        scenarios: [
+          ['FDI Mobilization', 'High'],
+          ['Capital Sequencing', 'Medium'],
+          ['Crowding Out', 'Medium']
+        ],
+        evidence: [['Documents', 198], ['Mentions', 1422], ['Data Sources', 19]]
+      },
+      {
+        id: 'bank',
+        label: 'Financial Institution',
+        type: 'Entity',
+        icon: 'F',
+        x: -230,
+        y: 92,
+        z: 16,
+        radius: 50,
+        relations: 1512,
+        scenarios: [
+          ['Credit Liquidity', 'High'],
+          ['FDI Leverage', 'High'],
+          ['Debt Sensitivity', 'Medium']
+        ],
+        evidence: [['Documents', 244], ['Mentions', 2018], ['Data Sources', 31]]
+      },
+      {
+        id: 'corp',
+        label: 'Private Corporations',
+        type: 'Market',
+        icon: 'P',
+        x: 295,
+        y: 145,
+        z: 38,
+        radius: 47,
+        relations: 1174,
+        scenarios: [
+          ['Supply Chain Disruption', 'Medium'],
+          ['SME Spillover', 'High'],
+          ['Hiring Pressure', 'Medium']
+        ],
+        evidence: [['Documents', 271], ['Mentions', 1684], ['Data Sources', 24]]
+      },
+      {
+        id: 'risk',
+        label: 'Policy Risk',
+        type: 'Risk',
+        icon: 'R',
+        x: 0,
+        y: 265,
+        z: -12,
+        radius: 43,
+        relations: 884,
+        scenarios: [
+          ['Regulatory Delay', 'High'],
+          ['Execution Gap', 'High'],
+          ['Public Support', 'Medium']
+        ],
+        evidence: [['Documents', 166], ['Mentions', 1332], ['Data Sources', 17]]
+      }
+    ];
+
+    const coreLinks = [
+      ['gov', 'fund', 'FINANCES'],
+      ['gov', 'bank', 'REGULATES'],
+      ['gov', 'corp', 'REGULATES'],
+      ['bank', 'corp', 'FINANCES'],
+      ['fund', 'corp', 'INVESTS'],
+      ['risk', 'gov', 'AFFECTS'],
+      ['risk', 'bank', 'AFFECTS'],
+      ['risk', 'corp', 'AFFECTS']
+    ];
+
+    const satelliteNodes = [];
+    const satelliteLinks = [];
+    const sideClusters = [
+      [-405, -120], [-372, 220], [-112, -310], [432, -220], [425, 28], [142, 332], [546, 210], [-520, 20]
+    ];
+
+    let seed = 0;
+    coreNodes.forEach((core, ci) => {
+      const count = 30 + ci * 5;
+      for (let i = 0; i < count; i++) {
+        const angle = rand(seed + 1) * Math.PI * 2;
+        const ring = 76 + rand(seed + 2) * 120;
+        const id = `${core.id}-sat-${i}`;
+        const node = {
+          id,
+          parent: core.id,
+          label: ['Policy Desk', 'Investor Node', 'Analyst Signal', 'Market Agent', 'Media Source'][i % 5],
+          type: 'Signal',
+          x: core.x + Math.cos(angle) * ring,
+          y: core.y + Math.sin(angle) * ring * .72,
+          z: -50 + rand(seed + 3) * 110,
+          radius: 3 + rand(seed + 4) * 4,
+          alpha: .42 + rand(seed + 5) * .48
+        };
+        satelliteNodes.push(node);
+        satelliteLinks.push([id, core.id]);
+        if (i > 4 && rand(seed + 6) > .78) {
+          const prior = `${core.id}-sat-${Math.max(0, Math.floor(rand(seed + 7) * i))}`;
+          satelliteLinks.push([id, prior]);
+        }
+        seed += 9;
+      }
+    });
+
+    sideClusters.forEach((center, ci) => {
+      const ids = [];
+      for (let i = 0; i < 14; i++) {
+        const angle = rand(seed + 1) * Math.PI * 2;
+        const ring = 18 + rand(seed + 2) * 74;
+        const id = `field-${ci}-${i}`;
+        ids.push(id);
+        satelliteNodes.push({
+          id,
+          parent: coreNodes[ci % coreNodes.length].id,
+          label: 'Field Entity',
+          type: 'Entity',
+          x: center[0] + Math.cos(angle) * ring,
+          y: center[1] + Math.sin(angle) * ring,
+          z: -90 + rand(seed + 3) * 180,
+          radius: 3 + rand(seed + 4) * 5,
+          alpha: .36 + rand(seed + 5) * .45
+        });
+        seed += 8;
+      }
+      for (let i = 1; i < ids.length; i++) {
+        satelliteLinks.push([ids[i], ids[Math.floor(rand(seed + i) * i)]]);
+      }
+      satelliteLinks.push([ids[0], coreNodes[ci % coreNodes.length].id]);
+    });
+
+    const nodes = [...coreNodes, ...satelliteNodes];
+    const byId = new Map(nodes.map(n => [n.id, n]));
+
+    function resize() {
+      dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function project(node) {
+      const c = Math.cos(rotation);
+      const s = Math.sin(rotation);
+      const rx = node.x * c - node.z * s;
+      const rz = node.x * s + node.z * c;
+      const scale = 1 + rz / 1200;
+      const cx = width * .52;
+      const cy = height * .53;
+      const fit = Math.min(width / 1440, height / 840);
+      const graphScale = Math.max(.68, Math.min(1.08, fit * 1.04));
+      return {
+        x: cx + rx * graphScale * scale,
+        y: cy + node.y * graphScale * scale,
+        z: rz,
+        scale
+      };
+    }
+
+    function visibleAmountFor(node) {
+      if (buildProgress >= 1) return 1;
+      if (coreNodes.includes(node)) {
+        return Math.max(0, Math.min(1, (buildProgress - .12) / .28));
+      }
+      const p = node.parent ? byId.get(node.parent) : null;
+      const offset = p ? coreNodes.findIndex(n => n.id === p.id) * .055 : 0;
+      return Math.max(0, Math.min(1, (buildProgress - .42 - offset) / .42));
+    }
+
+    function drawBackground(t) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.save();
+      ctx.globalAlpha = .55;
+      for (let i = 0; i < 170; i++) {
+        const x = rand(i + 100) * width;
+        const y = rand(i + 200) * height;
+        const twinkle = .35 + Math.sin(t * .0012 + i) * .25;
+        ctx.fillStyle = i % 7 === 0 ? `rgba(99,230,232,${.15 * twinkle})` : `rgba(245,210,126,${.12 * twinkle})`;
+        ctx.fillRect(x, y, i % 9 === 0 ? 1.8 : 1, i % 9 === 0 ? 1.8 : 1);
+      }
+      ctx.restore();
+
+      const cx = width * .52;
+      const cy = height * .53;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rotation * .15);
+      for (let r = 120; r < 520; r += 64) {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * Math.min(width / 1440, 1), r * .58 * Math.min(height / 900, 1), 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(245,210,126,${r % 128 === 0 ? .08 : .045})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawLine(a, b, color, alpha, widthLine) {
+      const pa = project(a);
+      const pb = project(b);
+      const va = visibleAmountFor(a);
+      const vb = visibleAmountFor(b);
+      const v = Math.min(va, vb);
+      if (v <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = alpha * v;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = widthLine;
+      ctx.beginPath();
+      const mx = (pa.x + pb.x) / 2;
+      const my = (pa.y + pb.y) / 2 - 26;
+      ctx.moveTo(pa.x, pa.y);
+      ctx.quadraticCurveTo(mx, my, pb.x, pb.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawParticle(a, b, t, index) {
+      const pa = project(a);
+      const pb = project(b);
+      const va = visibleAmountFor(a);
+      const vb = visibleAmountFor(b);
+      const v = Math.min(va, vb);
+      if (v <= 0) return;
+
+      const progress = ((t * (.00017 + pulseBoost * .00008)) + index * .19) % 1;
+      const mx = (pa.x + pb.x) / 2;
+      const my = (pa.y + pb.y) / 2 - 26;
+      const x = (1 - progress) * (1 - progress) * pa.x + 2 * (1 - progress) * progress * mx + progress * progress * pb.x;
+      const y = (1 - progress) * (1 - progress) * pa.y + 2 * (1 - progress) * progress * my + progress * progress * pb.y;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, 18);
+      glow.addColorStop(0, `rgba(99,230,232,${.95 * v})`);
+      glow.addColorStop(.35, `rgba(99,230,232,${.35 * v})`);
+      glow.addColorStop(1, 'rgba(99,230,232,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(231,255,248,${.95 * v})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawSatellite(node, t) {
+      const v = visibleAmountFor(node);
+      if (v <= 0) return;
+      const p = project(node);
+      const size = node.radius * p.scale * (.65 + v * .35);
+      const isFocusNeighbor = node.parent === focusedId;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (node.alpha || .6) * v * (focusedId && !isFocusNeighbor ? .45 : 1);
+      const color = isFocusNeighbor ? '245,210,126' : '189,135,64';
+      const grd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, size * 3.6);
+      grd.addColorStop(0, `rgba(${color},.82)`);
+      grd.addColorStop(.35, `rgba(${color},.24)`);
+      grd.addColorStop(1, `rgba(${color},0)`);
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, size * 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = v;
+      ctx.fillStyle = isFocusNeighbor ? 'rgba(245,210,126,.86)' : 'rgba(189,135,64,.68)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawCore(node, t) {
+      const v = visibleAmountFor(node);
+      if (v <= 0) return;
+      const p = project(node);
+      const focus = node.id === focusedId;
+      const pulse = 1 + Math.sin(t * .003 + node.x) * .035;
+      const r = node.radius * p.scale * pulse * (.75 + v * .25) * (focus ? 1.08 : 1);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.9);
+      halo.addColorStop(0, `rgba(245,210,126,${focus ? .46 : .32})`);
+      halo.addColorStop(.38, 'rgba(245,210,126,.16)');
+      halo.addColorStop(1, 'rgba(245,210,126,0)');
+      ctx.fillStyle = halo;
+      ctx.globalAlpha = v;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 2.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = `rgba(245,210,126,${.38 - i * .1})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, r * (1.08 + i * .26), r * (.54 + i * .1), rotation + i * .55 + t * .0002, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const body = ctx.createRadialGradient(p.x - r * .2, p.y - r * .25, 0, p.x, p.y, r);
+      body.addColorStop(0, '#fff4c5');
+      body.addColorStop(.22, '#f5d27e');
+      body.addColorStop(.62, '#a86d2f');
+      body.addColorStop(1, '#2d2115');
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * .7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,244,197,.9)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#fff4c5';
+      ctx.font = `${Math.max(17, r * .46)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(node.icon, p.x, p.y + 1);
+      ctx.restore();
+    }
+
+    function updateLabels() {
+      const active = hovered || byId.get(focusedId);
+      if (!active || !coreNodes.includes(active)) {
+        hoverLabel.classList.remove('is-visible');
+        return;
+      }
+      const p = project(active);
+      hoverLabel.textContent = active.label;
+      hoverLabel.style.left = `${p.x}px`;
+      hoverLabel.style.top = `${p.y + active.radius + 38}px`;
+      hoverLabel.classList.add('is-visible');
+    }
+
+    function draw(t) {
+      drawBackground(t);
+      rotation += (targetRotation - rotation) * .045;
+      buildProgress += (targetBuildProgress - buildProgress) * .035;
+      pulseBoost *= .965;
+
+      const stageTarget = buildProgress < .28 ? 0 : buildProgress < .55 ? 1 : buildProgress < .82 ? 2 : 3;
+      if (stageTarget !== stage) {
+        stage = stageTarget;
+        document.querySelectorAll('.stage').forEach((el, i) => el.classList.toggle('is-active', i <= stage));
+      }
+
+      satelliteLinks.forEach(([from, to]) => {
+        const a = byId.get(from);
+        const b = byId.get(to);
+        if (a && b) drawLine(a, b, 'rgba(189,135,64,.42)', .36, .65);
+      });
+
+      coreLinks.forEach(([from, to], i) => {
+        const a = byId.get(from);
+        const b = byId.get(to);
+        const related = from === focusedId || to === focusedId;
+        drawLine(a, b, related ? 'rgba(99,230,232,.72)' : 'rgba(245,210,126,.38)', related ? .92 : .46, related ? 1.45 : .8);
+        if (related || pulseBoost > .2) {
+          drawParticle(a, b, t, i);
+          drawParticle(a, b, t + 1800, i + 11);
+        }
+      });
+
+      const sorted = nodes.slice().sort((a, b) => project(a).z - project(b).z);
+      sorted.forEach(node => {
+        if (coreNodes.includes(node)) drawCore(node, t);
+        else drawSatellite(node, t);
+      });
+
+      updateLabels();
+      drawMiniNetwork(t);
+      requestAnimationFrame(draw);
+    }
+
+    function drawMiniNetwork(t) {
+      const w = mini.width;
+      const h = mini.height;
+      miniCtx.clearRect(0, 0, w, h);
+      miniCtx.save();
+      miniCtx.translate(w / 2, h / 2);
+      const pts = [];
+      for (let i = 0; i < 7; i++) {
+        const a = i / 7 * Math.PI * 2 + t * .00025;
+        pts.push([Math.cos(a) * 30, Math.sin(a) * 22]);
+      }
+      miniCtx.strokeStyle = 'rgba(245,210,126,.5)';
+      miniCtx.lineWidth = 1.3;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 2) % pts.length];
+        miniCtx.beginPath();
+        miniCtx.moveTo(a[0], a[1]);
+        miniCtx.lineTo(b[0], b[1]);
+        miniCtx.stroke();
+      }
+      miniCtx.fillStyle = 'rgba(5,14,23,.95)';
+      miniCtx.strokeStyle = 'rgba(245,210,126,.95)';
+      pts.forEach(p => {
+        miniCtx.beginPath();
+        miniCtx.arc(p[0], p[1], 3.4, 0, Math.PI * 2);
+        miniCtx.fill();
+        miniCtx.stroke();
+      });
+      miniCtx.restore();
+    }
+
+    function updateLens(node) {
+      lens.icon.textContent = node.icon || node.label.slice(0, 1);
+      lens.name.textContent = node.label;
+      lens.type.textContent = node.type || 'Entity';
+      lens.relations.textContent = Number(node.relations || 600).toLocaleString();
+      lens.scenarios.innerHTML = (node.scenarios || []).map(([name, risk], i) => `
+        <div class="scenario">
+          <span class="scenario-icon" aria-hidden="true">${['^', 'o', '#'][i % 3]}</span>
+          <span>${name}</span>
+          <span class="${risk === 'High' ? 'risk-high' : 'risk-mid'}">${risk}</span>
+        </div>
+      `).join('');
+      lens.evidence.innerHTML = (node.evidence || []).map(([name, count], i) => `
+        <div class="evidence">
+          <span class="evidence-icon" aria-hidden="true">${['D', '"', '*'][i % 3]}</span>
+          <span>${name}</span>
+          <span>${Number(count).toLocaleString()}</span>
+        </div>
+      `).join('');
+    }
+
+    function hitTest(x, y) {
+      let best = null;
+      let bestDist = Infinity;
+      coreNodes.forEach(node => {
+        const p = project(node);
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < node.radius * 1.35 && d < bestDist) {
+          best = node;
+          bestDist = d;
+        }
+      });
+      return best;
+    }
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add('is-visible');
+      window.clearTimeout(showToast.timer);
+      showToast.timer = window.setTimeout(() => toast.classList.remove('is-visible'), 1500);
+    }
+
+    canvas.addEventListener('pointerdown', (event) => {
+      isDragging = true;
+      dragStartX = event.clientX;
+      dragStartRot = targetRotation;
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add('is-dragging');
+    });
+
+    canvas.addEventListener('pointermove', (event) => {
+      if (isDragging) {
+        targetRotation = dragStartRot + (event.clientX - dragStartX) * .004;
+        return;
+      }
+      hovered = hitTest(event.clientX, event.clientY);
+    });
+
+    canvas.addEventListener('pointerup', (event) => {
+      isDragging = false;
+      canvas.classList.remove('is-dragging');
+      const moved = Math.abs(event.clientX - dragStartX);
+      const hit = hitTest(event.clientX, event.clientY);
+      if (hit && moved < 5) {
+        focusedId = hit.id;
+        updateLens(hit);
+        pulseBoost = 1;
+      }
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      hovered = null;
+      isDragging = false;
+      canvas.classList.remove('is-dragging');
+    });
+
+    document.getElementById('orbitBtn').addEventListener('click', () => {
+      targetRotation += Math.PI / 4;
+      showToast('Orbit camera advanced');
+    });
+
+    document.getElementById('focusBtn').addEventListener('click', () => {
+      const idx = coreNodes.findIndex(n => n.id === focusedId);
+      const next = coreNodes[(idx + 1) % coreNodes.length];
+      focusedId = next.id;
+      updateLens(next);
+      pulseBoost = 1;
+      showToast(`Focused ${next.label}`);
+    });
+
+    document.getElementById('pulseBtn').addEventListener('click', () => {
+      pulseBoost = 1.7;
+      showToast('Signal pulse amplified');
+    });
+
+    document.getElementById('rebuildBtn').addEventListener('click', () => {
+      buildProgress = 0;
+      targetBuildProgress = 1;
+      pulseBoost = 1.3;
+      showToast('Graph rebuild started');
+    });
+
+    window.addEventListener('resize', resize);
+    resize();
+    updateLens(byId.get(focusedId));
+    requestAnimationFrame((t) => {
+      lastT = t;
+      requestAnimationFrame(draw);
+    });
+  </script>
+</body>
+</html>

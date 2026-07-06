@@ -39,6 +39,10 @@ const ICONS = [
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="3.5" width="13" height="17" rx="2"/><circle cx="12" cy="9.5" r="2.3"/><path d="M9 15.5h6"/></svg>`,
   // Climate & resilience — waves
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M3 13c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M3 17.5c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></svg>`,
+  // Digital assets & fintech — coin with ledger bar
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9"/><path d="M9.5 10h4a1.6 1.6 0 0 1 0 3.2h-4"/><path d="M9.5 13.2h4.2"/></svg>`,
+  // Sovereign tech & AI — chip
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 10h4v4h-4z"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/></svg>`,
 ];
 
 // Each case: a neutral domain tag, the scenario sentence, 3 headline
@@ -84,6 +88,18 @@ const CASES = [
     desc: 'Price the economic value of adaptation.',
     points: ['<b>Example</b> — a $3B coastal-adaptation program', '<b>Result</b> — $11B in losses avoided by 2040'],
   },
+  {
+    tag: 'Digital assets & fintech',
+    title: 'Digital assets & fintech',
+    desc: 'Project a new licensing regime\'s effect on a fintech cluster.',
+    points: ["<b>Example</b> — HK's Stablecoins Ordinance + Cyberport hub", '<b>Result</b> — 8–12 licensed issuers; +15–25% fintech jobs'],
+  },
+  {
+    tag: 'Sovereign tech & AI',
+    title: 'Sovereign tech & AI',
+    desc: 'Model a national bet on AI infrastructure.',
+    points: ['<b>Example</b> — an emirate\'s $25B, 7-year AI buildout', '<b>Result</b> — 18.4GW capacity; digital economy 11.7→18% of non-oil GDP'],
+  },
 ];
 
 // Which cases are ready to show on the gallery. Indices map 1:1 into both
@@ -95,7 +111,10 @@ const CASES = [
 //   3 = microfinance, 4 = residency-visa, 5 = climate-adaptation.
 // (Index 6 = Taylor stays hand-authored and is surfaced separately via the
 // includeTaylor option, not this list.) Remove an index here to hide a card.
-const VISIBLE_CASE_INDICES = [0, 1, 2, 3, 4, 5];
+// TEMP: showing only Hong Kong stablecoin (6) + Abu Dhabi sovereign-AI (7).
+// The others stay authored in both files — restore by putting their indices
+// back. Full set is [0, 1, 2, 3, 4, 5, 6, 7].
+const VISIBLE_CASE_INDICES = [6, 7];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -223,7 +242,7 @@ function _card(c, uc, cta = 'View the full report →') {
  */
 export function createUseCases({ includeTaylor = false, bare = false, cta = 'View the full report →' } = {}) {
   const list = [];
-  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 6 }); // Taylor = USE_CASE_DEMOS[6]
+  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 8 }); // Taylor = USE_CASE_DEMOS[8]
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
   // index so the click → getDemoForIndex(uc) mapping stays correct even though
   // some cards are hidden.
