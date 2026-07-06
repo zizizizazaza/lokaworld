@@ -26,6 +26,7 @@ import climateAdaptationReport from './reports/climate-adaptation.js';
 import taylorSwiftReport from './reports/taylor-swift.js';
 import cyberportStablecoinReport from './reports/cyberport-stablecoin.js';
 import sovereignAiReport from './reports/sovereign-ai.js';
+import hondurasRemittanceReport from './reports/honduras-remittance.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -189,7 +190,26 @@ export const USE_CASE_DEMOS = [
     kg: sovereignAiReport.kg,
   },
 
-  // ── 8 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
+  // ── 8 · Digital payments — Honduras stablecoin remittance corridors ───
+  {
+    id: 'honduras-remittance',
+    scenario: "Stablecoin rails cut the cost of Honduras's $9B annual remittance inflows from roughly 6% to under 1%. Model the impact on household disposable income, remittance-corridor volume shifting onto stablecoin rails, and the knock-on effect on GDP.",
+    params: { timeHorizon: '3y', agentCount: 2000 },
+    hero: [
+      { num: '<em>6→&lt;1</em>%', label: 'Remittance transfer cost<br><span>via stablecoin rails vs. incumbents</span>' },
+      { num: '$<em>450–540</em>M', label: 'Retained by households / yr<br><span>fees no longer lost to intermediaries</span>' },
+      { num: '<em>52–62</em>%', label: 'Corridor volume on stablecoin rails<br><span>share migrated, base case</span>' },
+    ],
+    feed: [
+      { name: 'Doña Yolanda', handle: '@teguci_familia', round: 11, text: 'My son sends money from Houston every month — used to lose almost $40 in fees each time. Last transfer cost us under $2 and landed in minutes. That\'s a week of groceries back in our pocket. #Remesas', up: 1690, repost: 430, sentiment: 'POSITIVE' },
+      { name: 'CABEI Research', handle: '@remit_econ', round: 30, text: 'On a $9B base, cutting fees from 6% to <1% retains $450–540M/yr in Honduran households — but the GDP lift only materializes if that money is spent locally, not re-dollarized into savings offshore. Local absorption is the swing variable.', up: 2410, repost: 900, sentiment: 'NEUTRAL' },
+      { name: 'Marco Discua', handle: '@cash_agent_hn', round: 46, text: 'Everyone celebrates the cheap transfers, but half my village has no smartphone and the nearest cash-out point is two hours away. If stablecoin rails skip the unbanked, the savings never reach the people who need them most.', up: 1220, repost: 560, sentiment: 'NEGATIVE' },
+    ],
+    report: hondurasRemittanceReport, // real generated report (./reports/honduras-remittance.js)
+    kg: hondurasRemittanceReport.kg,
+  },
+
+  // ── 9 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
   {
     id: 'taylor-swift',
     scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",

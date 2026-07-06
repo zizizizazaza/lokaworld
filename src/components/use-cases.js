@@ -43,6 +43,8 @@ const ICONS = [
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9"/><path d="M9.5 10h4a1.6 1.6 0 0 1 0 3.2h-4"/><path d="M9.5 13.2h4.2"/></svg>`,
   // Sovereign tech & AI — chip
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 10h4v4h-4z"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/></svg>`,
+  // Digital payments & remittances — cross-border transfer arrows
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h13l-3-3M21 15.5H8l3 3"/><circle cx="18.5" cy="8.5" r="2"/><circle cx="5.5" cy="15.5" r="2"/></svg>`,
 ];
 
 // Each case: a neutral domain tag, the scenario sentence, 3 headline
@@ -100,6 +102,12 @@ const CASES = [
     desc: 'Model a national bet on AI infrastructure.',
     points: ['<b>Example</b> — an emirate\'s $25B, 7-year AI buildout', '<b>Result</b> — 18.4GW capacity; digital economy 11.7→18% of non-oil GDP'],
   },
+  {
+    tag: 'Digital payments & remittances',
+    title: 'Digital payments & remittances',
+    desc: 'Model stablecoin rails collapsing remittance costs.',
+    points: ["<b>Example</b> — Honduras's $9B remittances, 6%→<1% fees", '<b>Result</b> — $450–540M/yr retained by households'],
+  },
 ];
 
 // Which cases are ready to show on the gallery. Indices map 1:1 into both
@@ -111,9 +119,10 @@ const CASES = [
 //   3 = microfinance, 4 = residency-visa, 5 = climate-adaptation.
 // (Index 6 = Taylor stays hand-authored and is surfaced separately via the
 // includeTaylor option, not this list.) Remove an index here to hide a card.
-// Display order = this array's order. Surface the two newest cases (6, 7)
-// first to match the landing gallery, then the original six.
-const VISIBLE_CASE_INDICES = [6, 7, 0, 1, 2, 3, 4, 5];
+// Display order = this array's order. Surface the three newest cases
+// (6 Cyberport, 7 Sovereign-AI, 8 Honduras) first to match the landing
+// gallery, then the original six.
+const VISIBLE_CASE_INDICES = [6, 7, 8, 0, 1, 2, 3, 4, 5];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -241,7 +250,7 @@ function _card(c, uc, cta = 'View the full report →') {
  */
 export function createUseCases({ includeTaylor = false, bare = false, cta = 'View the full report →' } = {}) {
   const list = [];
-  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 8 }); // Taylor = USE_CASE_DEMOS[8]
+  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 9 }); // Taylor = USE_CASE_DEMOS[9]
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
   // index so the click → getDemoForIndex(uc) mapping stays correct even though
   // some cards are hidden.

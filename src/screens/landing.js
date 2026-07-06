@@ -21,6 +21,7 @@ import { mountDotGlobe } from '../components/dot-globe.js';
 const USE_CASES = [
   { i: 6, title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', img: '/case-media/case-6-place.jpg' },
   { i: 7, title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', img: '/case-media/case-7-place.jpg' },
+  { i: 8, title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', img: '/case-media/case-8-place.jpg' },
   { i: 0, title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
   { i: 1, title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', img: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?q=80&w=1600&auto=format&fit=crop' },
   { i: 2, title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
