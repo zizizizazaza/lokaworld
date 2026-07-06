@@ -20,8 +20,8 @@
 
 import '../dark-landing.css';
 import { BENCHMARK, BENCHMARK_SUMMARY } from '../data/benchmark.js';
+import { echarts, buildOption } from './benchmarkChart.js';
 
-const CW = 320, CH = 140, PAD = 8;
 const smooth = (t) => t * t * (3 - 2 * t);
 
 // deterministic per-case seed so pred/act share the same noise track → the
@@ -47,80 +47,40 @@ function makeSeries(curve, end, seed) {
   ys[N] = end;
   return ys;
 }
-function toPath(ys, curve) {
-  const { min, max } = curve;
-  const py = (y) => PAD + ((max - y) / (max - min)) * (CH - 2 * PAD);
-  const N = ys.length - 1;
-  let d = '';
-  ys.forEach((y, i) => { d += `${i === 0 ? 'M' : 'L'} ${((i / N) * CW).toFixed(1)} ${py(y).toFixed(1)} `; });
-  return { d, endY: py(ys[N]) };
-}
 
-// y-axis tick formatting from the curve's unit
-function fmtTick(v, u) {
-  const r = Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
-  if (u === '%') return `${r}%`;
-  if (u === '$') return Math.abs(r) >= 1000 ? `$${Math.round(r / 1000)}k` : `$${r}`;
-  if (u === '$M') return `$${r}M`;
-  if (u === '$B') return `$${r}B`;
-  if (u === 'k') return Math.abs(r) >= 1000 ? `${(r / 1000).toFixed(1)}M` : `${r}k`;
-  return String(r);
-}
-// x-axis: as-of date on the left, +half / +full horizon to the right
-function xTicks(c) {
-  const m = (c.horizon.match(/(\d+)\s*mo/) || [])[1];
-  const months = m ? parseInt(m, 10) : 180;
-  const half = months >= 48 ? `+${(months / 24).toFixed(1)} YRS` : `+${months / 2} MO`;
-  const full = months >= 48 ? `+${Math.round(months / 12)} YRS` : `+${months} MO`;
-  return [c.asOf.slice(0, 7), half, full];
+// Compute the series (and, for pred, the CI band) once — echarts renders it
+// on activate. CI band rides the same noise track, widening to the horizon —
+// exactly as the old hand-drawn fan did.
+function seriesFor(c, which) {
+  const v = c.viz, cu = v.curve;
+  const isPred = which === 'pred';
+  const end = isPred ? v.pred : v.act;
+  const ys = makeSeries(cu, end, seedOf(c.id));
+  let ciBands = null;
+  if (isPred && v.ci) {
+    const N = ys.length - 1;
+    const lower = [], upper = [];
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      lower.push(ys[i] + (v.ci[0] - end) * smooth(t));
+      upper.push(ys[i] + (v.ci[1] - end) * smooth(t));
+    }
+    ciBands = { lower, upper };
+  }
+  return { ys, ciBands };
 }
 
 function _chartPanel(c, which) {
   const v = c.viz, cu = v.curve;
-  const seed = seedOf(c.id);
   const isPred = which === 'pred';
-  const end = isPred ? v.pred : v.act;
-  const ys = makeSeries(cu, end, seed);
-  const { d, endY } = toPath(ys, cu);
-  // CI fan rides the same noise track, widening toward the horizon
-  let fan = '';
-  if (isPred && v.ci) {
-    const py = (y) => PAD + ((max2 - y) / (max2 - min2)) * (CH - 2 * PAD);
-    const min2 = cu.min, max2 = cu.max;
-    const N = ys.length - 1;
-    let up = '', down = '';
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      up += `${i === 0 ? 'M' : 'L'} ${((i / N) * CW).toFixed(1)} ${py(ys[i] + (v.ci[1] - end) * smooth(t)).toFixed(1)} `;
-    }
-    for (let i = N; i >= 0; i--) {
-      const t = i / N;
-      down += `L ${((i / N) * CW).toFixed(1)} ${py(ys[i] + (v.ci[0] - end) * smooth(t)).toFixed(1)} `;
-    }
-    fan = `<path class="lw-bmp-fan" d="${up}${down}Z"/>`;
-  }
-  const topPct = ((endY / CH) * 100).toFixed(1);
-  const gridYs = [0.25, 0.5, 0.75].map(f => (PAD + f * (CH - 2 * PAD)).toFixed(1));
-  const ticks = [cu.max, (cu.max + cu.min) / 2, cu.min].map(t => fmtTick(t, cu.u));
-  const [x0, x1, x2] = xTicks(c);
   return `
     <div class="lw-bm-panel lw-bm-panel--${which}">
-      <span class="lw-bm-panel-lbl">${isPred ? `Loka predicted · as of ${c.asOf}` : 'What actually happened'}</span>
-      <div class="lw-bm-panel-body">
-        <div class="lw-bm-panel-y"><span>${ticks[0]}</span><span>${ticks[1]}</span><span>${ticks[2]}</span></div>
-        <div class="lw-bm-panel-chart">
-          <span class="lw-bm-panel-what">${cu.what}</span>
-          <svg viewBox="0 0 ${CW} ${CH}" preserveAspectRatio="none" aria-hidden="true">
-            ${gridYs.map(y => `<line class="lw-bmp-grid" x1="0" y1="${y}" x2="${CW}" y2="${y}" vector-effect="non-scaling-stroke"/>`).join('')}
-            <line class="lw-bmp-axis" x1="0" y1="${CH - PAD}" x2="${CW}" y2="${CH - PAD}" vector-effect="non-scaling-stroke"/>
-            <line class="lw-bmp-axis" x1="0.5" y1="${PAD}" x2="0.5" y2="${CH - PAD}" vector-effect="non-scaling-stroke"/>
-            ${fan}
-            <path class="lw-bmp-line" d="${d}" pathLength="1" vector-effect="non-scaling-stroke"/>
-          </svg>
-          <span class="lw-bm-panel-val" style="top:${topPct}%">${isPred ? v.predLabel : v.actLabel}</span>
-        </div>
+      <span class="lw-bm-panel-lbl">${isPred ? 'Loka predicted' : 'What actually happened'}</span>
+      <div class="lw-bm-panel-chart">
+        ${isPred ? `<span class="lw-bm-panel-what">${cu.what}</span>` : ''}
+        <div class="lw-bm-echart" data-case="${c.id}" data-which="${which}" aria-hidden="true"></div>
+        <span class="lw-bm-panel-val">${isPred ? v.predLabel : v.actLabel}</span>
       </div>
-      <div class="lw-bm-panel-x"><span>${x0}</span><span>${x1}</span><span>${x2}</span></div>
     </div>`;
 }
 
@@ -147,10 +107,21 @@ function _twin(c) {
   return `<div class="lw-bm-twin">${L}${R}</div>`;
 }
 
-// hit stamp — slams down (scale-in) after the curves finish drawing
-function _stamp(c) {
-  const hit = c.verdict.withinCI === true || c.verdict.direction;
-  return `<span class="lw-bm-stamp ${hit ? 'is-hit' : 'is-miss'}">${hit ? '✓ Hit' : '✗ Miss'}</span>`;
+// Verdict badge shown next to the case title — a rubber-stamp seal:
+// double-ruled ink frame, uppercase, tilted, ink-textured single color,
+// slammed down after the case reveals. Reads unmistakably as "命中 / HIT".
+function _chip(c) {
+  const v = c.verdict || {};
+  const hit = v.withinCI === true || v.direction === true;
+  const kicker = v.withinCI === true
+    ? 'Within 80% CI'
+    : (v.direction === true ? 'Direction correct' : 'Off band');
+  const word = hit ? 'HIT' : 'MISS';
+  const mark = hit ? '✓' : '✕';
+  return `<span class="lw-bm-stamp ${hit ? 'is-hit' : 'is-miss'}" aria-label="${word} — ${kicker}">
+    <span class="lw-bm-stamp-mark">${mark}</span>
+    <span class="lw-bm-stamp-text"><span class="lw-bm-stamp-word">${word}</span><span class="lw-bm-stamp-sub">${kicker}</span></span>
+  </span>`;
 }
 
 // One line that says the conclusion for the reader.
@@ -192,7 +163,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
           <div class="lw-bm-score"><span class="lw-bm-score-num">${BENCHMARK_SUMMARY.medianErr}%</span><span class="lw-bm-score-lbl">Median point error</span></div>
           <div class="lw-bm-score"><span class="lw-bm-score-num">${BENCHMARK_SUMMARY.total}</span><span class="lw-bm-score-lbl">Historical cases</span></div>
         </div>
-        <div class="lw-bm-note lw-reveal">Preview — Loka predictions shown are illustrative placeholders pending live simulation runs; curves are illustrative paths between real endpoints. Historical outcomes are real and sourced.</div>
+        <div class="lw-bm-note lw-reveal">Preview — predicted values are placeholders pending live runs; outcomes are real and sourced.</div>
 
         <div class="lw-bm-list">
           ${BENCHMARK.map(c => `
@@ -207,7 +178,11 @@ export function createBenchmark({ onHome, onStart } = {}) {
               <p class="lw-bm-q">${c.question}</p>
               ${_twin(c)}
               <p class="lw-bm-close">${_closeness(c)}</p>
-              <div class="lw-bm-foot"><span class="lw-bm-src">${c.actual.detail} · Source: ${c.actual.source}</span></div>
+              <div class="lw-bm-foot">
+                <span class="lw-bm-ev-kicker">Evidence</span>
+                <span class="lw-bm-ev-data">${c.actual.detail}</span>
+                <span class="lw-bm-ev-src">${c.actual.source}</span>
+              </div>
             </article>`).join('')}
         </div>
 
@@ -223,13 +198,48 @@ export function createBenchmark({ onHome, onStart } = {}) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
 
   const reveals = el.querySelectorAll('.lw-reveal');
+  // by case id → its computed { pred, act } series, built once
+  const seriesCache = new Map();
+  const charts = [];        // live echarts instances (for dispose/resize)
+  let resizeRaf = 0;
+  const onResize = () => {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => charts.forEach(ch => ch && ch.resize()));
+  };
+
+  function initCharts() {
+    if (charts.length) return;                 // already mounted
+    el.querySelectorAll('.lw-bm-echart').forEach(node => {
+      const id = node.dataset.case, which = node.dataset.which;
+      const c = BENCHMARK.find(x => x.id === id);
+      if (!c) return;
+      let cached = seriesCache.get(id);
+      if (!cached) { cached = { pred: seriesFor(c, 'pred'), act: seriesFor(c, 'act') }; seriesCache.set(id, cached); }
+      const { ys, ciBands } = cached[which];
+      const chart = echarts.init(node, null, { renderer: 'canvas' });
+      chart.setOption(buildOption({ c, which, ys, ciBands }));
+      charts.push(chart);
+    });
+    window.addEventListener('resize', onResize);
+  }
+  function disposeCharts() {
+    window.removeEventListener('resize', onResize);
+    charts.forEach(ch => ch && ch.dispose());
+    charts.length = 0;
+  }
+
   // On a dedicated page the IntersectionObserver-based reveal is unreliable
   // (the screen is display-toggled), so just play them in on activate.
   el._onActivate = () => {
     window.scrollTo(0, 0);
     reveals.forEach((n, i) => setTimeout(() => n.classList.add('is-in'), 60 + i * 45));
+    // charts need a laid-out (visible, sized) container; wait a frame
+    requestAnimationFrame(initCharts);
   };
-  el._onDeactivate = () => { reveals.forEach(n => n.classList.remove('is-in')); };
+  el._onDeactivate = () => {
+    reveals.forEach(n => n.classList.remove('is-in'));
+    disposeCharts();
+  };
 
   return el;
 }
