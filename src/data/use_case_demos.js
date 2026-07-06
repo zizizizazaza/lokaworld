@@ -24,6 +24,8 @@ import microfinanceReport from './reports/microfinance.js';
 import residencyVisaReport from './reports/residency-visa.js';
 import climateAdaptationReport from './reports/climate-adaptation.js';
 import taylorSwiftReport from './reports/taylor-swift.js';
+import cyberportStablecoinReport from './reports/cyberport-stablecoin.js';
+import sovereignAiReport from './reports/sovereign-ai.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -149,7 +151,45 @@ export const USE_CASE_DEMOS = [
     kg: climateAdaptationReport.kg,
   },
 
-  // ── 6 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
+  // ── 6 · Digital assets / fintech policy — HK Cyberport stablecoin hub ──
+  {
+    id: 'cyberport-stablecoin',
+    scenario: "Hong Kong's Stablecoins Ordinance takes effect, and Cyberport is designated the anchor hub for licensed issuers and their service ecosystem. Model the impact on licensed-issuer formation, fintech employment in the cluster, and Hong Kong-settled stablecoin transaction volume over three years.",
+    params: { timeHorizon: '3y', agentCount: 2000 },
+    hero: [
+      { num: '<em>8–12</em>', label: 'Licensed issuers<br><span>projected by end of 2027</span>' },
+      { num: '+<em>15–25</em>%', label: 'Fintech employment growth<br><span>stablecoin-adjacent roles in the cluster</span>' },
+      { num: '<em>12–15</em>%', label: 'Regional market share<br><span>HK-settled stablecoin volume, base case</span>' },
+    ],
+    feed: [
+      { name: 'Cyberport Ventures', handle: '@cyberport_hub', round: 12, text: 'Two more issuers just co-located their compliance + treasury teams on-site this quarter. The anchor-hub effect is real — legal, custody and audit partners are clustering around them fast. #FintechHK', up: 1720, repost: 460, sentiment: 'POSITIVE' },
+      { name: 'HK Markets Desk', handle: '@hkma_watch', round: 30, text: 'The 100% reserve backing + AML regime is what unlocks institutional flow — but the binding constraint is HKMA licensing throughput. 8–12 issuers by 2027 assumes the approval pipeline clears, not just applications piling up.', up: 2540, repost: 1010, sentiment: 'NEUTRAL' },
+      { name: 'Ken Lau', handle: '@sme_fintech', round: 47, text: 'Great for the big licensed issuers in Cyberport, but the compliance bar prices out smaller fintech shops entirely. The ecosystem is consolidating around a handful of anchors — not the open cluster that was pitched.', up: 1180, repost: 520, sentiment: 'NEGATIVE' },
+    ],
+    report: cyberportStablecoinReport, // real generated report (./reports/cyberport-stablecoin.js)
+    kg: cyberportStablecoinReport.kg,
+  },
+
+  // ── 7 · Sovereign tech / AI — Abu Dhabi $25B AI infrastructure ────────
+  {
+    id: 'sovereign-ai',
+    scenario: 'An emirate commits $25B over seven years to build sovereign AI infrastructure — hyperscale data centers, subsidized compute for startups, and a national AI investment fund. Model the impact on data-center capacity, high-skill employment, and the digital economy\'s share of non-oil GDP.',
+    params: { timeHorizon: '7y', agentCount: 2000 },
+    hero: [
+      { num: '<em>18.4</em>GW', label: 'AI data-center capacity<br><span>projected by 2035</span>' },
+      { num: '+<em>16.6–33.3</em>K', label: 'Total jobs created<br><span>direct, indirect and induced</span>' },
+      { num: '<em>11.7→18</em>%', label: 'Digital economy share<br><span>of non-oil GDP, base case</span>' },
+    ],
+    feed: [
+      { name: 'Sara Al-Mansoori', handle: '@compute_founder', round: 13, text: 'Got our startup onto the subsidized compute tier this month — training runs that were impossible on our budget are suddenly viable. This is the single biggest unlock for local AI builders. #SovereignAI', up: 1880, repost: 510, sentiment: 'POSITIVE' },
+      { name: 'Gulf Tech Capital', handle: '@gcc_vc', round: 31, text: 'The $25B is real, but the binding constraint is talent, not silicon. 18.4GW of capacity means nothing without the researchers to fill it — and every global hub is bidding for the same people. The AI fund has to buy talent density, not just data centers.', up: 2720, repost: 1080, sentiment: 'NEUTRAL' },
+      { name: 'Omar Reagan', handle: '@power_grid_watch', round: 48, text: 'Nobody\'s talking about the power bill. Hyperscale AI at this scale draws gigawatts — either it crowds out the grid or we\'re quietly subsidizing energy for foreign cloud tenants. Diversification for whom?', up: 1240, repost: 590, sentiment: 'NEGATIVE' },
+    ],
+    report: sovereignAiReport, // real generated report (./reports/sovereign-ai.js)
+    kg: sovereignAiReport.kg,
+  },
+
+  // ── 8 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
   {
     id: 'taylor-swift',
     scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
@@ -179,42 +219,97 @@ export function getDemoForIndex(i) {
 // amplifies each anchor with a procedural cluster so the Simulation screen
 // looks like a real swarm while staying themed. Deterministic-ish (uses a
 // seeded counter; jitter via index, not Math.random in hot paths).
+// Realistic member-name pools per anchor entity type — so amplified clusters
+// read like a real world model ("Regional Development Bank", "State Broadcaster")
+// instead of "FinancialInstitution Node 1". Keyed by the ontology `type`; a
+// generic pool + the type name cover anything not listed.
+const KG_MEMBERS = {
+  GovernmentAgency: ['Ministry of Finance', 'Central Planning Authority', 'Trade & Investment Board', 'Regulatory Commission', 'Statistics Bureau', 'Customs Authority', 'Labour Ministry', 'Economic Council', 'Municipal Authority', 'Tax Authority', 'Development Fund Office', 'Industrial Zone Authority'],
+  SovereignWealthFund: ['Strategic Reserve Fund', 'Infrastructure Allocation', 'Private Equity Desk', 'Public Markets Book', 'Direct Investments Unit', 'Real Assets Portfolio', 'Venture Arm', 'Co-Investment Vehicle', 'Domestic Holdings', 'Foreign Holdings'],
+  FinancialInstitution: ['Central Bank', 'Regional Development Bank', 'Commercial Bank', 'Pension Fund', 'Insurance Group', 'Islamic Finance House', 'Asset Manager', 'Clearing House', 'Microfinance Lender', 'Export Credit Agency', 'Private Bank', 'Fintech Lender'],
+  MediaOutlet: ['State Broadcaster', 'Financial Daily', 'Business Weekly', 'Wire Service', 'Digital News Portal', 'Trade Journal', 'Regional Newspaper', 'Public Radio', 'Analyst Newsletter', 'Sector Podcast'],
+  PrivateCorporation: ['Holding Company', 'Manufacturing Group', 'Logistics Operator', 'Energy Subsidiary', 'Real Estate Developer', 'Retail Group', 'Construction Firm', 'Technology Venture', 'Trading House', 'Family Conglomerate', 'Industrial Supplier'],
+  ResearchAndAdvisoryFirm: ['Economic Institute', 'Policy Think Tank', 'Ratings Agency', 'Management Consultancy', 'Market Research Group', 'University Centre', 'Data Analytics Firm', 'Strategy Advisory', 'Sector Specialist', 'Forecasting Unit'],
+  MultilateralOrganization: ['Development Bank', 'Regional Cooperation Council', 'Trade Bloc Secretariat', 'UN Agency', 'Standards Body', 'Monetary Fund Mission', 'Climate Facility', 'Investment Forum'],
+  TravelAndBookingPlatform: ['Booking Aggregator', 'Airline Partner', 'Hotel Group', 'Tour Operator', 'Ride-Hailing App', 'Payments Gateway', 'Loyalty Program', 'Destination Marketing Org'],
+  Person: ['Policy Advisor', 'Fund Manager', 'Entrepreneur', 'Economist', 'Sector Analyst', 'Regulator', 'Investor', 'Executive', 'Researcher', 'Consultant', 'Founder', 'Board Member'],
+  Organization: ['Industry Association', 'Chamber of Commerce', 'Labour Union', 'Professional Body', 'Standards Group', 'Cooperative', 'Advocacy Coalition', 'Business Network', 'Trade Guild'],
+};
+const KG_MEMBERS_GENERIC = ['Working Group', 'Regional Office', 'Local Chapter', 'Task Force', 'Subsidiary', 'Partner Node', 'Field Unit', 'Advisory Panel'];
+
+// "SovereignWealthFund" → "Sovereign Wealth Fund" (spaced), for deriving readable
+// fallback names when a type isn't in the pool above.
+function _spaceType(t) {
+  return String(t || 'Entity').replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+}
+
 export function densifyKG(kg, target = 480) {
   if (!kg || !Array.isArray(kg.nodes)) return kg;
   const nodes = kg.nodes.map(x => ({ ...x }));
   const edges = (kg.edges || []).map(x => ({ ...x }));
-  // Anchors are the seed entities we amplify into clusters. The original
-  // hand-authored cases tag nodes with these coarse buckets; real ontology
-  // graphs tag nodes with their specific entity type (e.g.
-  // "WaterInfrastructureCompany"). Treat ANY node with a non-empty type as an
-  // anchor so real graphs amplify too — fall back to labels[0] when `type`
-  // isn't present (the KG canvas stores the type there).
   const typeOf = (x) => x.type || (Array.isArray(x.labels) ? x.labels[0] : '') || '';
   const anchors = nodes.filter(x => typeOf(x));
   if (!anchors.length) return { nodes, edges };
-  const per = Math.max(8, Math.ceil((target - nodes.length) / anchors.length));
-  const satType = (t) => t === 'Stakeholder' ? 'Agent' : t === 'Sector' ? 'Firm' : t === 'Fund' ? 'Allocation' : 'Node';
+
+  // Deterministic pseudo-random from an integer seed — keeps the graph stable
+  // across renders (same case → same layout) while looking organic.
+  const rand = (s) => { const x = Math.sin(s * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+  const budget = Math.max(0, target - nodes.length);
+  // Weight cluster size by the anchor's real degree — well-connected anchors
+  // (hubs) grow bigger clusters, isolated ones stay small → organic sizes.
+  const baseDeg = {};
+  edges.forEach(e => { baseDeg[e.from] = (baseDeg[e.from] || 0) + 1; baseDeg[e.to] = (baseDeg[e.to] || 0) + 1; });
+  const weight = anchors.map(a => 1 + (baseDeg[a.id] || 0));
+  const wSum = weight.reduce((s, w) => s + w, 0) || 1;
+
   let k = 0;
-  anchors.forEach((anchor) => {
-    const st = satType(typeOf(anchor));
-    const stub = (anchor.name.split(/[\s/]+/)[0] || 'Node');
-    const cluster = [];
+  anchors.forEach((anchor, ai) => {
+    const t = typeOf(anchor);
+    const pool = KG_MEMBERS[t] || KG_MEMBERS_GENERIC;
+    const typeLabel = _spaceType(t);
+    // This anchor's share of the node budget (organic, degree-weighted).
+    const per = Math.max(6, Math.round(budget * (weight[ai] / wSum)));
+
+    const tier1 = []; // direct members off the anchor
+    const tier2 = []; // second-level members hanging off tier-1 sub-hubs
     for (let i = 0; i < per; i++) {
       const id = `g${k++}`;
-      nodes.push({ id, name: `${stub} ${st} ${i + 1}`, type: st });
-      edges.push({ from: id, to: anchor.id });
-      cluster.push(id);
-      // weave some intra-cluster links for visual density (every 3rd node)
-      if (i % 3 === 0 && cluster.length > 1) {
-        edges.push({ from: id, to: cluster[(i * 7) % (cluster.length - 1)] });
+      // Name: cycle the real pool, appending a qualifier only when we exhaust it
+      // (so the first N are clean real names, e.g. "Central Bank", "Pension Fund").
+      const base = pool[i % pool.length];
+      const round = Math.floor(i / pool.length);
+      const name = round === 0 ? base : `${base} ${['(Regional)', '(Branch)', 'II', 'III', '(East)', '(West)'][round % 6]}`;
+
+      // ~28% of members become second-level (attach to an existing tier-1 member
+      // instead of the anchor) → a layered, branching structure, not a flat star.
+      const asTier2 = tier1.length > 2 && rand(k * 3 + ai) < 0.28;
+      if (asTier2) {
+        const parent = tier1[Math.floor(rand(k * 7) * tier1.length)];
+        nodes.push({ id, name, type: typeLabel });
+        edges.push({ from: id, to: parent });
+        tier2.push(id);
+      } else {
+        nodes.push({ id, name, type: typeLabel });
+        edges.push({ from: id, to: anchor.id });
+        tier1.push(id);
+        // sparse intra-tier weaving for real "mesh" density (not every node)
+        if (tier1.length > 3 && rand(k * 11) < 0.18) {
+          edges.push({ from: id, to: tier1[Math.floor(rand(k * 13) * (tier1.length - 1))] });
+        }
       }
     }
-    // a few cross-anchor bridges so clusters aren't isolated islands
-    if (anchors.length > 1) {
-      const other = anchors[(k + 3) % anchors.length];
-      if (other && other.id !== anchor.id) edges.push({ from: anchor.id, to: other.id, label: 'LINKS' });
-    }
   });
+
+  // Cross-cluster bridges between REAL anchors (labelled), scaled to graph size —
+  // a handful of long-range links so clusters read as one connected world, with
+  // varied endpoints rather than a single mechanical ring.
+  const bridges = Math.min(anchors.length, Math.max(3, Math.round(anchors.length * 0.8)));
+  for (let b = 0; b < bridges; b++) {
+    const a = anchors[b % anchors.length];
+    const other = anchors[Math.floor(rand(b * 17 + 1) * anchors.length)];
+    if (a && other && a.id !== other.id) edges.push({ from: a.id, to: other.id, label: 'LINKS' });
+  }
   return { nodes, edges };
 }
 

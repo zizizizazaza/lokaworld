@@ -1,0 +1,778 @@
+// Case page scroll narrative — reveal + count-up (kept), plus a bottom reading
+// progress bar and a right-rail TOC scroll-spy. Editorial long-form layout (no
+// hero parallax, no floating pill nav). Everything guarded by
+// prefers-reduced-motion. Export mountCaseMagic returning { destroy() }.
+
+import { gsap } from 'gsap';
+
+function prefersReducedMotion() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/* ── Scroll reveal (.reveal → .in) ───────────────────────────────────────── */
+function initReveal(root) {
+  const els = root.querySelectorAll('.reveal');
+  if (!els.length) return () => {};
+
+  if (prefersReducedMotion()) {
+    els.forEach((el) => el.classList.add('in'));
+    return () => {};
+  }
+
+  // threshold 0 (fire as soon as any pixel enters), NOT a fraction: a fraction
+  // can never be satisfied by an element taller than the viewport (e.g. the
+  // full-report stack is ~23,000px → 0.14 of it never fits on screen, so it
+  // would stay opacity:0 forever). The bottom rootMargin still delays the
+  // trigger until the element is a little way into view.
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (e.isIntersecting) {
+        e.target.classList.add('in');
+        io.unobserve(e.target);
+      }
+    });
+  }, { threshold: 0, rootMargin: '0px 0px -8% 0px' });
+
+  els.forEach((el) => io.observe(el));
+
+  // Scroll fallback: TOC anchor jumps (and any instant scroll) can land the
+  // user PAST an element before its intersection ever fires, leaving it stuck
+  // at opacity:0 — the "two blank cards" bug on Confidence. Any .reveal whose
+  // box is at/above the viewport bottom gets settled in.
+  const pending = new Set(els);
+  let ticking = false;
+  function onScroll() {
+    if (ticking || !pending.size) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      pending.forEach((el) => {
+        if (!el.isConnected) { pending.delete(el); return; }
+        if (el.classList.contains('in')) { pending.delete(el); return; }
+        if (el.getBoundingClientRect().top < window.innerHeight * 0.96) {
+          el.classList.add('in');
+          io.unobserve(el);
+          pending.delete(el);
+        }
+      });
+      ticking = false;
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  return () => { io.disconnect(); window.removeEventListener('scroll', onScroll); };
+}
+
+/* ── Count-up ([data-count]) ─────────────────────────────────────────────── */
+// Longer-tailed ease so the value decelerates hard into place — reads as an
+// "arrival" rather than a linear tick.
+function easeOutExpo(t) { return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); }
+
+function animateCount(el) {
+  if (el.dataset.counted) return; // guard against observer + scroll double-fire
+  el.dataset.counted = '1';
+  const target = parseFloat(el.getAttribute('data-count'));
+  if (!Number.isFinite(target)) {
+    const finalTxt = el.getAttribute('data-final');
+    if (finalTxt != null) el.textContent = finalTxt;
+    return;
+  }
+  const grouped = el.getAttribute('data-format') === '1';
+  const finalTxt = el.getAttribute('data-final'); // full original string (ranges/units)
+  // Match the number of decimals the target shows (e.g. 1.7 → 1 decimal).
+  const decimals = (String(target).split('.')[1] || '').length;
+  // Longer, dramatic ease so the number "arrives" (paired with a CSS rise/blur
+  // driven by .is-counting on the element).
+  const dur = 2000;
+  el.classList.add('is-counting');
+  let start = null;
+
+  function render(val) {
+    if (grouped) return Math.floor(val).toLocaleString('en-US');
+    return decimals ? val.toFixed(decimals) : String(Math.round(val));
+  }
+
+  function step(ts) {
+    if (!start) start = ts;
+    const p = Math.min((ts - start) / dur, 1);
+    el.textContent = render(target * easeOutExpo(p));
+    if (p < 1) {
+      requestAnimationFrame(step);
+    } else {
+      // Landed: drop the rise/blur, then set the exact final string.
+      el.classList.remove('is-counting');
+      if (finalTxt != null) {
+        // Swap to the full original string so ranges/units render correctly.
+        el.textContent = finalTxt;
+      } else {
+        el.textContent = grouped ? target.toLocaleString('en-US') : render(target);
+      }
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+// Snap a counter straight to its final value (no animation) — used as a
+// fallback so a stat can never be left stuck at "0".
+function settleCount(el) {
+  const finalTxt = el.getAttribute('data-final');
+  if (finalTxt != null) { el.textContent = finalTxt; return; }
+  const target = parseFloat(el.getAttribute('data-count'));
+  el.textContent = Number.isFinite(target)
+    ? (el.getAttribute('data-format') === '1' ? target.toLocaleString('en-US') : String(target))
+    : el.getAttribute('data-count');
+}
+
+function initCountUp(root) {
+  const els = root.querySelectorAll('[data-count]');
+  if (!els.length) return () => {};
+
+  if (prefersReducedMotion()) {
+    els.forEach(settleCount);
+    return () => {};
+  }
+
+  // Threshold 0.35 (not 0.6) + a bottom margin so it fires reliably even when a
+  // stat block is taller than a short viewport. A scroll fallback settles any
+  // counter the user jumps past (anchor nav) before it ever intersected.
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (e.isIntersecting) { animateCount(e.target); io.unobserve(e.target); }
+    });
+  }, { threshold: 0.35, rootMargin: '0px 0px -8% 0px' });
+  els.forEach((el) => io.observe(el));
+
+  let ticking = false;
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      els.forEach((el) => {
+        // Fully scrolled above the viewport but never animated → snap to final.
+        if (el.isConnected && el.getBoundingClientRect().bottom < 0) {
+          animateCount(el);
+          io.unobserve(el);
+        }
+      });
+      ticking = false;
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+
+  return () => { io.disconnect(); window.removeEventListener('scroll', onScroll); };
+}
+
+/* ── Text scrubbing — words brighten one-by-one as you scroll through them ─ */
+// For each [data-scrub] block, map scroll progress (block rising from lower
+// viewport → upper) onto per-word opacity, so the sentence "reads itself" as the
+// user scrolls. Reduced-motion: all words shown at full opacity.
+function initTextScrub(main, screen) {
+  const blocks = Array.from(main.querySelectorAll('[data-scrub]'));
+  if (!blocks.length) return () => {};
+
+  const reduce = prefersReducedMotion();
+  const entries = blocks.map((el) => ({ el, words: Array.from(el.querySelectorAll('.cd-scrub-word')) }));
+
+  if (reduce) {
+    entries.forEach(({ words }) => words.forEach((w) => { w.style.opacity = '1'; }));
+    return () => {};
+  }
+
+  let ticking = false;
+  const DIM = 0.18; // resting opacity of an un-read word
+
+  function compute() {
+    const vh = window.innerHeight;
+    entries.forEach(({ el, words }) => {
+      const r = el.getBoundingClientRect();
+      // progress 0→1 over a wide window (block top travels from 92%→22% of the
+      // viewport) so the words light one-by-one over real scroll distance rather
+      // than all at once.
+      const startY = vh * 0.92;
+      const endY = vh * 0.22;
+      const p = Math.min(1, Math.max(0, (startY - r.top) / (startY - endY)));
+      const n = words.length;
+      words.forEach((w, i) => {
+        // each word lights over its own slice of the progress, with a little overlap
+        const ws = i / n;
+        const we = (i + 1.4) / n;
+        const wp = Math.min(1, Math.max(0, (p - ws) / (we - ws)));
+        w.style.opacity = (DIM + (1 - DIM) * wp).toFixed(3);
+      });
+    });
+  }
+
+  function onScroll() {
+    if (ticking || !screen.classList.contains('active')) return;
+    ticking = true;
+    requestAnimationFrame(() => { compute(); ticking = false; });
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  requestAnimationFrame(() => requestAnimationFrame(compute));
+  return () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+  };
+}
+
+/* ── Bottom reading progress bar ─────────────────────────────────────────── */
+// % = how far the article region (hero bottom → document bottom) is scrolled.
+// The bar shows once the user is past the hero and hides again at the top.
+function initReadingProgress(main, screen) {
+  const bar = main.querySelector('.cd-progress');
+  const fill = main.querySelector('.cd-progress__fill');
+  const pct = main.querySelector('.cd-progress__pct');
+  const hero = main.querySelector('.cd-hero');
+  if (!bar || !fill || !pct) return () => {};
+
+  const reduce = prefersReducedMotion();
+  let ticking = false;
+
+  function scrollY() { return window.scrollY || document.documentElement.scrollTop || 0; }
+
+  function compute() {
+    // Article region begins at the hero's bottom edge.
+    const heroBottom = hero ? hero.offsetTop + hero.offsetHeight : 0;
+    const doc = document.documentElement;
+    const docH = Math.max(doc.scrollHeight, document.body.scrollHeight);
+    const vh = window.innerHeight;
+    const y = scrollY();
+    const startAt = Math.max(0, heroBottom - vh * 0.35);
+    const total = Math.max(1, docH - vh - startAt);
+    const p = Math.min(1, Math.max(0, (y - startAt) / total));
+    const pctVal = Math.round(p * 100);
+    fill.style.width = `${pctVal}%`;
+    pct.textContent = `${pctVal}%`;
+    // Show once we're a little past the hero; hide back near the very top.
+    bar.classList.toggle('is-visible', y > heroBottom * 0.5 && y > 80);
+  }
+
+  function onScroll() {
+    if (ticking || !screen.classList.contains('active')) return;
+    ticking = true;
+    if (reduce) { compute(); ticking = false; return; }
+    requestAnimationFrame(() => { compute(); ticking = false; });
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  compute();
+  return () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+  };
+}
+
+/* ── Right-rail TOC scroll-spy + smooth scroll ───────────────────────────── */
+function initTocSpy(main, screen) {
+  const toc = main.querySelector('.cd-toc');
+  if (!toc) return () => {};
+  const rows = Array.from(toc.querySelectorAll('.cd-toc__row'));
+  // Chapters carry data-chapter on light .cd-chapter sections AND on full-bleed
+  // dark .cd-band sections; match both so scroll-spy tracks the whole flow.
+  const chapters = Array.from(main.querySelectorAll('[data-chapter]'));
+  if (!rows.length || !chapters.length) return () => {};
+
+  const rowById = new Map(rows.map((r) => [r.getAttribute('data-toc'), r]));
+
+  function setActive(id) {
+    rows.forEach((r) => r.classList.toggle('is-active', r.getAttribute('data-toc') === id));
+  }
+
+  // Track which chapters are currently near the top of the viewport; the
+  // topmost visible one is the active row.
+  const visible = new Set();
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      const id = e.target.getAttribute('data-chapter');
+      if (e.isIntersecting) visible.add(id); else visible.delete(id);
+    });
+    // Pick the first chapter (DOM order) that's currently intersecting.
+    const active = chapters.find((c) => visible.has(c.getAttribute('data-chapter')));
+    if (active) setActive(active.getAttribute('data-chapter'));
+  }, { threshold: 0, rootMargin: '-12% 0px -70% 0px' });
+  chapters.forEach((c) => io.observe(c));
+
+  // Archive sub-spy: the Full-report chapter nests numbered section rows
+  // (data-toc-sub="cd-sec-N" ↔ anchor ids on each .cd-report-section h2).
+  // Same topmost-visible rule, scoped to the archive's own anchors.
+  const subRows = Array.from(toc.querySelectorAll('[data-toc-sub]'));
+  const subAnchors = subRows
+    .map((rw) => main.querySelector(`#${rw.getAttribute('data-toc-sub')}`))
+    .filter(Boolean);
+  let subIO = null;
+  if (subRows.length && subAnchors.length) {
+    const subVisible = new Set();
+    // Sections are long — spy on the SECTION (h2's parent), not the h2 line,
+    // so the active sub-row tracks the section you're reading, not just its
+    // heading's brief pass through the trigger band.
+    const secOf = (h) => h.closest('.cd-report-section') || h;
+    const secs = subAnchors.map(secOf);
+    const idOfSec = new Map(secs.map((s, i) => [s, subAnchors[i].id]));
+    subIO = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (e.isIntersecting) subVisible.add(e.target); else subVisible.delete(e.target);
+      });
+      const activeSec = secs.find((s) => subVisible.has(s));
+      subRows.forEach((rw) => rw.classList.toggle(
+        'is-active',
+        !!activeSec && rw.getAttribute('data-toc-sub') === idOfSec.get(activeSec),
+      ));
+    }, { threshold: 0, rootMargin: '-12% 0px -70% 0px' });
+    secs.forEach((s) => subIO.observe(s));
+  }
+
+  // Smooth-scroll on TOC click (auto under reduced-motion).
+  const onClick = (ev) => {
+    const a = ev.target.closest('a[href^="#"]');
+    if (!a || !toc.contains(a)) return;
+    const id = a.getAttribute('href').slice(1);
+    const t = document.getElementById(id);
+    if (t) {
+      ev.preventDefault();
+      t.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+      setActive(id);
+    }
+  };
+  toc.addEventListener('click', onClick);
+
+  return () => {
+    io.disconnect();
+    if (subIO) subIO.disconnect();
+    toc.removeEventListener('click', onClick);
+  };
+}
+
+/* ── Report timeline — one gold line threading chapters 01→07 ────────────── */
+// Renders a single absolute overlay in .cd-main (already in the DOM). We MEASURE
+// the first chapter number and chapter 07's number (ch-reco) to position/size
+// the line, grow it on scroll, and light each number as the grow tip passes it.
+// Chapters 08/09 + hero/glance/closing are deliberately excluded (analytical arc).
+function initReportTimeline(main, screen) {
+  const tl = main.querySelector('[data-report-timeline]');
+  const grow = main.querySelector('[data-tl-grow]');
+  if (!tl || !grow) return () => {};
+
+  // Threaded span = chapter 01 → chapter 07 (ch-reco). Collect their numbers in
+  // document order; each .cd-chapter__num lives at the left of a chapter head.
+  const THREAD_IDS = ['ch-question', 'ch-method', 'ch-evidence', 'ch-scenario', 'ch-report'];
+  const nodes = THREAD_IDS
+    .map((id) => {
+      const sec = main.querySelector(`[data-chapter="${id}"]`);
+      const num = sec && sec.querySelector('.cd-chapter__num');
+      const head = sec && (sec.querySelector('.cd-chapter__head') || sec);
+      return num ? { sec, num, head } : null;
+    })
+    .filter(Boolean);
+  if (nodes.length < 2) return () => {};
+
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  const reduce = prefersReducedMotion();
+
+  let spanTop = 0;   // grow origin: center-Y of first num (rel. to main)
+  let spanH = 1;     // distance to center-Y of last num
+  const centersY = []; // center-Y of each num (rel. to main) for light-up
+
+  // The full-bleed dark bands are re-centered on the viewport by a CSS var set
+  // here (measured, so it's correct at any width / token value): the distance
+  // from the viewport left edge to a chapter's content-left. CSS then pulls the
+  // 100vw band back by exactly that. Runs even when the timeline is hidden.
+  function measureBandOffset() {
+    const ch = main.querySelector('.cd-chapter--dark');
+    if (!ch) return;
+    // Chapter content-left in viewport coords (chapters have no h-padding, so the
+    // box left IS the content left). This is the offset to pull the band back by.
+    const x = Math.max(0, Math.round(ch.getBoundingClientRect().left));
+    main.style.setProperty('--cd-band-x', `${x}px`);
+  }
+
+  function measure() {
+    measureBandOffset();
+    // getComputedStyle guards the hidden (<760px) state — skip work if hidden.
+    if (getComputedStyle(tl).display === 'none') return false;
+    const mRect = main.getBoundingClientRect();
+    const fr = first.num.getBoundingClientRect();
+    const lr = last.num.getBoundingClientRect();
+    // Center-Y of first/last number, relative to main's top (page-independent).
+    const topY = (fr.top - mRect.top) + fr.height / 2;
+    const botY = (lr.top - mRect.top) + lr.height / 2;
+    spanTop = topY;
+    spanH = Math.max(1, botY - topY);
+    // Left: run the bar through the horizontal CENTER of the big serif number
+    // (bar is 3px wide → offset by half). The number's own left padding keeps
+    // the body content clear of the line.
+    const leftX = (fr.left - mRect.left) + fr.width / 2 - 1.5;
+    tl.style.top = `${topY}px`;
+    tl.style.height = `${spanH}px`;
+    tl.style.left = `${Math.max(0, leftX)}px`;
+    // Cache each number's center-Y for the light-up comparison.
+    centersY.length = 0;
+    nodes.forEach((n) => {
+      const r = n.num.getBoundingClientRect();
+      centersY.push((r.top - mRect.top) + r.height / 2);
+    });
+    return true;
+  }
+
+  function scrollY() { return window.scrollY || document.documentElement.scrollTop || 0; }
+
+  // Index of the climax chapter (05 Three Futures) within `nodes`, so the guide
+  // line can swell as the story reaches its peak.
+  const climaxIdx = THREAD_IDS.indexOf('ch-scenario');
+
+  function update() {
+    // Progress: fill to ~viewport-center as the user scrolls through the span.
+    // p = (scrollY + vh*0.5 − spanTop) / spanH, clamped 0..1. spanTop/centersY
+    // are measured relative to main, so add main.offsetTop to compare to scrollY.
+    const vh = window.innerHeight;
+    const originPage = spanTop + main.offsetTop;
+    const p = Math.min(1, Math.max(0, (scrollY() + vh * 0.5 - originPage) / spanH));
+    grow.style.transform = `scaleY(${p})`;
+    // Light up each number the grow tip has reached (tip page-Y = origin + p*spanH).
+    const tipY = spanTop + p * spanH; // rel. to main
+    nodes.forEach((n, i) => {
+      n.sec.classList.toggle('is-reached', centersY[i] <= tipY + 1);
+    });
+    // Climax: when the grow tip is inside the 05 chapter's vertical span, mark the
+    // timeline so the gold line intensifies (the guide "swells" at the peak).
+    if (climaxIdx >= 0) {
+      const sec = nodes[climaxIdx].sec;
+      const sr = sec.getBoundingClientRect();
+      const mTop = main.getBoundingClientRect().top;
+      const secTop = sr.top - mTop;
+      const secBot = secTop + sr.height;
+      tl.classList.toggle('is-climax', tipY >= secTop && tipY <= secBot);
+    }
+  }
+
+  // Reduced motion: show fully grown + all reached immediately, no scroll anim.
+  function settleReduced() {
+    if (!measure()) return;
+    grow.style.transform = 'scaleY(1)';
+    nodes.forEach((n) => n.sec.classList.add('is-reached'));
+  }
+
+  let ticking = false;
+  function onScroll() {
+    if (ticking || !screen.classList.contains('active')) return;
+    ticking = true;
+    requestAnimationFrame(() => { update(); ticking = false; });
+  }
+
+  function relayout() {
+    if (reduce) { settleReduced(); return; }
+    if (measure()) update();
+  }
+
+  if (reduce) {
+    // Measure after layout settles, then freeze fully grown.
+    requestAnimationFrame(() => requestAnimationFrame(settleReduced));
+    setTimeout(settleReduced, 400);
+    window.addEventListener('resize', relayout, { passive: true });
+    return () => window.removeEventListener('resize', relayout);
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', relayout, { passive: true });
+  // Measure after layout/paint settles (rAF x2 + a short timeout); re-measure
+  // once web fonts load, since the big serif numbers change height/metrics.
+  requestAnimationFrame(() => requestAnimationFrame(relayout));
+  setTimeout(relayout, 400);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayout).catch(() => {});
+
+  // The timeline's left/top/height are measured from the chapter numbers, so ANY
+  // late reflow (font swap, async media, a --maxw change reshaping the grid) moves
+  // the numbers and leaves the line stale until the next scroll/resize. Observe
+  // .cd-main's box and re-measure whenever it changes — the robust catch-all.
+  let ro = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    let roQueued = false;
+    ro = new ResizeObserver(() => {
+      if (roQueued) return;
+      roQueued = true;
+      requestAnimationFrame(() => { roQueued = false; relayout(); });
+    });
+    ro.observe(main);
+  }
+
+  return () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', relayout);
+    if (ro) ro.disconnect();
+  };
+}
+
+/* ── Hero container-scroll (the tilting "world model" screen) ────────────── */
+// As the user scrolls through the tall hero, the KG "screen" rotates from tilted
+// (rotateX 20°) up to flat (0°) and settles to scale 1 — a container-scroll /
+// device-mockup reveal. Progress p = how far the hero has scrolled past the top,
+// 0..1. We only write CSS custom props + a transform (transform/opacity only →
+// GPU, no layout). Under reduced-motion we snap to the upright resting state.
+function initHeroScroll(main, screen) {
+  const hero = main.querySelector('.cd-hero');
+  const scr = main.querySelector('[data-hero-screen]');
+  if (!hero || !scr) return () => {};
+
+  const reduce = prefersReducedMotion();
+  if (reduce) {
+    scr.style.setProperty('--tiltX', '0deg');
+    scr.style.setProperty('--scale', '1');
+    return () => {};
+  }
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = (t) => 1 - Math.pow(1 - t, 3); // cubic ease-out
+  let ticking = false;
+
+  function compute() {
+    const rect = hero.getBoundingClientRect();
+    const vh = window.innerHeight;
+    // Runway = hero height minus one viewport (the sticky inner holds a screen).
+    const runway = Math.max(1, rect.height - vh);
+    // p: 0 when hero top at viewport top, 1 when we've scrolled the full runway.
+    const p = Math.min(1, Math.max(0, -rect.top / runway));
+    const e = easeOut(p);
+    // Tilt 28°→0°, scale 1.06→1, small lift so it "rises" into place.
+    scr.style.setProperty('--tiltX', `${lerp(28, 0, e).toFixed(2)}deg`);
+    scr.style.setProperty('--scale', lerp(1.06, 1, e).toFixed(3));
+    scr.style.setProperty('--ty', `${lerp(0, -28, e).toFixed(1)}px`);
+  }
+
+  function onScroll() {
+    if (ticking || !screen.classList.contains('active')) return;
+    ticking = true;
+    requestAnimationFrame(() => { compute(); ticking = false; });
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  compute();
+  return () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+  };
+}
+
+/* ── Method panel "power-on" (GSAP) ──────────────────────────────────────── */
+// Each instrument panel BOOTS when its card scrolls in: strokes draw, blocks
+// and nodes pop, micro-copy types up — the instrument assembles in front of
+// the reader (same vocabulary as the growing hero graph / the 05 chart draw).
+// One-shot per card; cards already on screen at init are left assembled.
+// Element selection is generic over the generated SVG, so the six panels (and
+// any future ones) need no per-panel choreography code.
+function initMethodBoot(main, screen) {
+  const cards = Array.from(main.querySelectorAll('.cd-mcard'));
+  if (!cards.length || prefersReducedMotion()) return () => {};
+
+  const timelines = [];
+
+  function boot(card) {
+    const svg = card.querySelector('.cd-mcard__viz svg');
+    if (!svg) return;
+    const texts = svg.querySelectorAll('text');
+    const pulses = svg.querySelectorAll('.apulse');
+    const dashesFlow = svg.querySelectorAll('.adash');
+    const circles = Array.from(svg.querySelectorAll('circle'))
+      .filter((c) => !c.classList.contains('apulse'));
+    // Pop only the motif rects — the full-bleed chrome/backdrop rect stays put.
+    const rects = Array.from(svg.querySelectorAll('rect'))
+      .filter((r) => (parseFloat(r.getAttribute('width')) || 0) < 600);
+    // Stroke-draw solid strokes; already-dashed strokes (reference lines) and
+    // the flowing .adash connectors just fade — drawing them would fight their
+    // dash patterns.
+    const drawable = [];
+    const dashedAttr = [];
+    svg.querySelectorAll('path, line, polyline').forEach((el) => {
+      if (el.classList.contains('adash')) return;
+      if (!el.getAttribute('stroke')) return;
+      if (el.hasAttribute('stroke-dasharray')) { dashedAttr.push(el); return; }
+      drawable.push(el);
+    });
+
+    const tl = gsap.timeline({ defaults: { ease: 'power2.out' } });
+    drawable.forEach((el, i) => {
+      let len = 0;
+      try { len = el.getTotalLength(); } catch (e) { return; }
+      if (!len || !Number.isFinite(len)) return;
+      tl.fromTo(el,
+        { strokeDasharray: len, strokeDashoffset: len },
+        {
+          strokeDashoffset: 0,
+          duration: Math.min(0.85, 0.22 + len / 1100),
+          clearProps: 'strokeDasharray,strokeDashoffset',
+        },
+        0.05 + Math.min(i * 0.018, 0.55));
+    });
+    if (rects.length) tl.from(rects, { autoAlpha: 0, scale: 0.72, transformOrigin: '50% 50%', duration: 0.5, stagger: 0.05 }, 0.18);
+    if (circles.length) tl.from(circles, { autoAlpha: 0, scale: 0, transformOrigin: '50% 50%', duration: 0.45, stagger: 0.012 }, 0.32);
+    if (dashedAttr.length) tl.from(dashedAttr, { autoAlpha: 0, duration: 0.45 }, 0.5);
+    if (dashesFlow.length) tl.from(dashesFlow, { autoAlpha: 0, duration: 0.5 }, 0.78);
+    if (pulses.length) tl.from(pulses, { autoAlpha: 0, duration: 0.4 }, 0.85);
+    if (texts.length) tl.from(texts, { autoAlpha: 0, y: 8, duration: 0.4, stagger: 0.035 }, 0.6);
+    timelines.push(tl);
+  }
+
+  const booted = new WeakSet();
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (!e.isIntersecting || booted.has(e.target)) return;
+      booted.add(e.target);
+      boot(e.target);
+      io.unobserve(e.target);
+    });
+  }, { threshold: 0.4 });
+
+  // Arm AFTER layout + the page's own scrollTo(0,0) settle (cards measured
+  // post-layout): cards already in view boot instantly-invisible = stay
+  // assembled; below-fold cards animate when reached.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    cards.forEach((c) => {
+      const r = c.getBoundingClientRect();
+      if (r.top < window.innerHeight * 0.92 && r.bottom > 0) { booted.add(c); return; }
+      io.observe(c);
+    });
+  }));
+
+  return () => {
+    io.disconnect();
+    timelines.forEach((t) => { try { t.kill(); } catch { /* noop */ } });
+  };
+}
+
+/* ── 02 Method stepper ───────────────────────────────────────────────────── */
+// Vanilla-JS rewrite of the React-Bits Stepper: click a dot (or Back/Next) to
+// move between the 5 modelling stages, one panel shown at a time. Updates dot
+// states (active / complete), fills the connector line up to the current step,
+// slides the active panel in, and toggles the nav buttons. Markup renders step 1
+// active on its own, so if this never runs the section is still readable.
+function initMethodStepper(main) {
+  const stepper = main.querySelector('[data-method-stepper]');
+  if (!stepper) return () => {};
+  const total = parseInt(stepper.getAttribute('data-total'), 10) || 0;
+  const dots = Array.from(stepper.querySelectorAll('[data-step-dot]'));
+  const panels = Array.from(stepper.querySelectorAll('[data-step-panel]'));
+  const conns = Array.from(stepper.querySelectorAll('[data-conn]'));
+  const backBtn = stepper.querySelector('[data-step-back]');
+  const nextBtn = stepper.querySelector('[data-step-next]');
+  const currentOut = stepper.querySelector('[data-step-current]');
+  if (!total || !dots.length) return () => {};
+
+  let current = 0; // 0-based index of the shown step
+
+  function render() {
+    dots.forEach((dot, i) => {
+      dot.classList.toggle('is-active', i === current);
+      dot.classList.toggle('is-complete', i < current);
+    });
+    // A connector [data-conn="i"] sits BEFORE dot i; fill it once we've passed i.
+    conns.forEach((conn) => {
+      const i = parseInt(conn.getAttribute('data-conn'), 10);
+      conn.classList.toggle('is-filled', i <= current);
+    });
+    panels.forEach((panel, i) => {
+      const on = i === current;
+      panel.hidden = !on;
+      panel.classList.toggle('is-active', on);
+    });
+    if (backBtn) backBtn.disabled = current === 0;
+    if (nextBtn) nextBtn.textContent = current === total - 1 ? 'Restart' : 'Next';
+    if (currentOut) currentOut.textContent = String(current + 1);
+  }
+
+  function go(next) {
+    current = ((next % total) + total) % total; // wrap (Restart → 0)
+    render();
+  }
+
+  const onBack = () => { if (current > 0) go(current - 1); };
+  const onNext = () => go(current + 1); // wraps from last → first (Restart)
+  const dotHandlers = dots.map((dot, i) => {
+    const h = () => go(i);
+    dot.addEventListener('click', h);
+    return h;
+  });
+  if (backBtn) backBtn.addEventListener('click', onBack);
+  if (nextBtn) nextBtn.addEventListener('click', onNext);
+
+  render();
+
+  return () => {
+    if (backBtn) backBtn.removeEventListener('click', onBack);
+    if (nextBtn) nextBtn.removeEventListener('click', onNext);
+    dots.forEach((dot, i) => dot.removeEventListener('click', dotHandlers[i]));
+  };
+}
+
+/* ── Rail-over-dark legibility ───────────────────────────────────────────── */
+// The sticky rail has no frosted panel; instead we toggle .is-on-dark on it when
+// a full-bleed dark chapter is scrolled behind it, so CSS can lift the TOC text
+// colour. "Behind it" = the rail's sticky anchor line (top:96px + a little)
+// falls inside a dark chapter's box. Colour-only, so it's safe & cheap.
+function initRailOnDark(main, screen) {
+  const rail = main.querySelector('.cd-rail');
+  const darks = Array.from(main.querySelectorAll('.cd-chapter--dark'));
+  const rows = Array.from(main.querySelectorAll('.cd-toc__row, .cd-toc__subrow'));
+  // Label + Highlights sit at the rail top and read the rail-level band.
+  const railGroup = [main.querySelector('.cd-toc__label'), main.querySelector('.cd-highlights')].filter(Boolean);
+  if (!rail) return () => {};
+
+  let ticking = false;
+
+  // Is screen-Y `y` currently over a dark full-bleed band?
+  function overDark(y) {
+    return darks.some((d) => {
+      const r = d.getBoundingClientRect();
+      return r.top <= y && r.bottom >= y;
+    });
+  }
+
+  function midOverDark(el) {
+    const r = el.getBoundingClientRect();
+    return overDark(r.top + r.height / 2);
+  }
+
+  function compute() {
+    // PER-ROW check: each TOC row is coloured by the band painting behind IT
+    // specifically — so at a dark→light seam the rows above stay light-on-dark
+    // while the ones below flip to dark-on-light. (The old whole-rail toggle
+    // mis-coloured rows that had already crossed the seam.)
+    rows.forEach((el) => el.classList.toggle('is-on-dark', midOverDark(el)));
+    railGroup.forEach((el) => el.classList.toggle('is-on-dark', midOverDark(el)));
+  }
+
+  function onScroll() {
+    if (ticking || !screen.classList.contains('active')) return;
+    ticking = true;
+    requestAnimationFrame(() => { compute(); ticking = false; });
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  compute();
+  return () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+  };
+}
+
+/* ── Orchestrator ────────────────────────────────────────────────────────── */
+export function mountCaseMagic({ screen, main }) {
+  const cleanups = [];
+  cleanups.push(initReveal(main));
+  cleanups.push(initCountUp(main));
+  cleanups.push(initTextScrub(main, screen));
+  cleanups.push(initReadingProgress(main, screen));
+  cleanups.push(initTocSpy(main, screen));
+  cleanups.push(initReportTimeline(main, screen));
+  cleanups.push(initRailOnDark(main, screen));
+  cleanups.push(initHeroScroll(main, screen));
+  cleanups.push(initMethodBoot(main, screen));
+  cleanups.push(initMethodStepper(main));
+
+  return {
+    destroy() {
+      cleanups.forEach((fn) => { try { fn(); } catch { /* noop */ } });
+    },
+  };
+}
