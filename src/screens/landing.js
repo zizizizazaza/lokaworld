@@ -63,45 +63,72 @@ for (let i = 0; i < GLOBE_N; i++) {
   GLOBE_PTS.push({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ph: hash(i) * 6.283, hub: i % 23 === 0 });
 }
 
-// dense flow-network map (SVG): continent scatter + nodes + curved routes
+// dense flow-network map (SVG): continents as gaussian clusters, pulsing
+// hub nodes, curved trade routes, and packets travelling along them.
 function buildMap() {
-  let s = '';
-  for (let i = 0; i < 260; i++) {
-    const x = hash(i * 2) * 1000, y = hash(i * 3 + 1) * 1000;
-    s += `<circle class="lw-mdot" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(0.6 + hash(i * 5) * 1.3).toFixed(1)}"/>`;
+  const CL = [[300, 340], [730, 300], [520, 630], [175, 610], [860, 560], [640, 830]]; // continent centres
+  let dots = '', net = '';
+  for (let i = 0; i < 460; i++) {
+    const c = CL[i % CL.length];
+    const a = hash(i * 2) * 6.283, r = Math.sqrt(hash(i * 3 + 1)) * 180;
+    const x = c[0] + Math.cos(a) * r + (hash(i * 5) - 0.5) * 46;
+    const y = c[1] + Math.sin(a) * r * 0.82 + (hash(i * 7) - 0.5) * 46;
+    dots += `<circle class="lw-mdot" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(0.5 + hash(i * 5) * 1.3).toFixed(1)}"/>`;
   }
   const nodes = [];
-  for (let i = 0; i < 30; i++) nodes.push([120 + hash(i * 7) * 760, 120 + hash(i * 11) * 760]);
-  nodes.forEach(([x, y]) => { s += `<circle class="lw-mnode" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="2.6"/>`; });
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 26; i++) {
+    const c = CL[i % CL.length];
+    const nx = c[0] + (hash(i * 7) - 0.5) * 260, ny = c[1] + (hash(i * 11) - 0.5) * 210;
+    nodes.push([nx, ny]);
+    net += `<circle class="lw-mnode" cx="${nx.toFixed(0)}" cy="${ny.toFixed(0)}" r="2.8" style="animation-delay:${(hash(i) * 3).toFixed(2)}s"/>`;
+  }
+  for (let i = 0; i < 18; i++) {
     const a = nodes[Math.floor(hash(i * 13) * nodes.length)];
     const b = nodes[Math.floor(hash(i * 17 + 3) * nodes.length)];
     if (!a || !b || a === b) continue;
-    const mx = (a[0] + b[0]) / 2 + (hash(i * 19) - 0.5) * 220;
-    const my = (a[1] + b[1]) / 2 + (hash(i * 23) - 0.5) * 220;
-    s += `<path class="lw-route" d="M ${a[0].toFixed(0)},${a[1].toFixed(0)} Q ${mx.toFixed(0)},${my.toFixed(0)} ${b[0].toFixed(0)},${b[1].toFixed(0)}"/>`;
+    const mx = (a[0] + b[0]) / 2 + (hash(i * 19) - 0.5) * 180;
+    const my = (a[1] + b[1]) / 2 + (hash(i * 23) - 0.5) * 180;
+    const d = `M ${a[0].toFixed(0)},${a[1].toFixed(0)} Q ${mx.toFixed(0)},${my.toFixed(0)} ${b[0].toFixed(0)},${b[1].toFixed(0)}`;
+    net += `<path class="lw-route" id="lwrt${i}" d="${d}"/>`;
+    if (i % 2 === 0) net += `<circle class="lw-packet" r="2.1"><animateMotion dur="${(3 + hash(i) * 3.5).toFixed(1)}s" repeatCount="indefinite" rotate="auto"><mpath href="#lwrt${i}"/></animateMotion></circle>`;
   }
-  return s;
+  return dots + net;
 }
 
-// dense skyline (SVG): ~40 towers, each with a lit-window grid
+// layered dense skyline: faint far band + near towers with bright twinkling
+// windows + a fading ground reflection. Fills the frame so no dead black.
 function buildCity() {
-  let s = '', x = 16; const W = 1200, ground = 690; let bi = 0;
+  const W = 1200, ground = 700;
+  let far = '', near = '', win = '';
+  // far skyline band — tall + faint, kills the dead top
+  let x = -10;
   while (x < W) {
-    const bw = 20 + Math.round(hash(x + 1) * 44);
-    const bh = 130 + Math.round(hash(x * 3 + 2) * 500);
+    const bw = 26 + Math.round(hash(x * 1.3) * 70);
+    const bh = 300 + Math.round(hash(x * 2.1 + 9) * 340);
+    far += `<rect class="lw-far" x="${x}" y="${(ground - bh).toFixed(0)}" width="${bw}" height="${bh}"/>`;
+    x += bw + 2;
+  }
+  // near towers + lit window grids
+  x = 8; let bi = 0;
+  while (x < W) {
+    const bw = 24 + Math.round(hash(x + 1) * 46);
+    const bh = 190 + Math.round(hash(x * 3 + 2) * 460);
     const y = ground - bh;
-    s += `<rect x="${x}" y="${y}" width="${bw}" height="${bh}"></rect>`;
-    for (let cx = x + 4; cx < x + bw - 3; cx += 9) {
-      for (let cy = y + 6; cy < ground - 6; cy += 15) {
-        if (hash(cx * 7.3 + cy * 3.1 + bi) > 0.66) {
-          s += `<rect class="lw-win" x="${cx.toFixed(0)}" y="${cy.toFixed(0)}" width="3" height="4"></rect>`;
+    near += `<rect x="${x}" y="${y.toFixed(0)}" width="${bw}" height="${bh}"/>`;
+    for (let cx = x + 4; cx < x + bw - 3; cx += 8) {
+      for (let cy = y + 7; cy < ground - 6; cy += 13) {
+        const hv = hash(cx * 7.3 + cy * 3.1 + bi);
+        if (hv > 0.5) {
+          const live = hv > 0.9;
+          win += `<rect class="lw-win${live ? ' lw-win--live' : ''}" x="${cx.toFixed(0)}" y="${cy.toFixed(0)}" width="3" height="4"${live ? ` style="animation-delay:${(hv * 4).toFixed(2)}s"` : ''}/>`;
         }
       }
     }
-    x += bw + 5 + Math.round(hash(x * 5 + 3) * 9); bi++;
+    x += bw + 4 + Math.round(hash(x * 5 + 3) * 8); bi++;
   }
-  return s;
+  return `<g class="lw-far-g">${far}</g>`
+    + `<g class="lw-refl" transform="translate(0,${ground * 2}) scale(1,-1)"><g class="lw-near-g">${near}</g></g>`
+    + `<g class="lw-near-g">${near}</g><g class="lw-win-g">${win}</g>`;
 }
 
 // small SVG helpers reused across layers
@@ -174,7 +201,11 @@ export function createLanding(onStart, onDemo) {
     <section class="lw-story" data-story>
       <div class="lw-sticky">
         <div class="lw-grain"></div>
-        <div class="lw-layer" data-layer="globe"><canvas class="lw-globe-cv" data-globe></canvas><div class="lw-stagecue">ACT 01 · THE WORLD</div></div>
+        <div class="lw-vignette"></div>
+        <nav class="lw-rail" data-rail>
+          ${['The world', 'Trade flows', 'The city', 'The agents', 'The numbers', 'The report'].map((t, i) => `<div class="lw-rail-item"><span>0${i + 1}</span>${t}</div>`).join('')}
+        </nav>
+        <div class="lw-layer" data-layer="globe"><canvas class="lw-globe-cv" data-globe></canvas></div>
 
         <div class="lw-layer" data-layer="map">
           <div class="lw-mapgrid"></div>
@@ -185,7 +216,7 @@ export function createLanding(onStart, onDemo) {
           <svg class="lw-citysvg" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
             <defs><pattern id="lwCGrid" width="60" height="60" patternUnits="userSpaceOnUse"><path d="M 60 0 L 0 0 0 60" fill="none" stroke="rgba(244,244,245,0.06)" stroke-width="0.5"></path></pattern></defs>
             <rect width="1200" height="800" fill="url(#lwCGrid)"></rect>
-            <g stroke="rgba(244,244,245,0.22)" stroke-width="0.8" fill="none">${buildCity()}</g>
+            <g class="lw-city-g">${buildCity()}</g>
             <line x1="0" y1="680" x2="1200" y2="680" stroke="rgba(244,244,245,0.3)" stroke-width="1"></line>
             <line x1="0" y1="700" x2="1200" y2="700" stroke="rgba(244,244,245,0.15)" stroke-width="0.5"></line>
           </svg>
@@ -313,6 +344,7 @@ export function createLanding(onStart, onDemo) {
   const story = el.querySelector('[data-story]');
   const layers = {};
   el.querySelectorAll('[data-layer]').forEach(l => { layers[l.dataset.layer] = l; });
+  const railItems = el.querySelectorAll('.lw-rail-item');
   const routes = el.querySelectorAll('.lw-route');
   const annos = el.querySelectorAll('.lw-anno');
   const agentCards = el.querySelectorAll('.lw-agent');
@@ -379,6 +411,11 @@ export function createLanding(onStart, onDemo) {
     layers.report.style.opacity = String(rOp);
     reportDoc.style.transform = `translateY(${mapRange(p, 0.85, 1, 100, 0)}px)`;
     reportDoc.style.pointerEvents = rOp > 0.5 ? 'auto' : 'none';
+
+    // chapter rail: highlight the current act
+    const zones = [0, 0.18, 0.38, 0.55, 0.72, 0.87];
+    let cur = 0; zones.forEach((z, i) => { if (p >= z) cur = i; });
+    railItems.forEach((it, i) => it.classList.toggle('is-on', i === cur));
   }
   // persistent loop while the story is on-screen (continuous globe rotation +
   // grain), reading scroll progress each frame so scrubbing stays live.
