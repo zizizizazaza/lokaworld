@@ -247,7 +247,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 //   4 report
 //   5 login           (no navbar, gates entry when not authenticated)
 //   6 dashboard       (home screen for logged-in users)
-const SCREEN_HASHES = ['', '#scenario', '#plan', '#agents', '#report', '#login', '#dashboard'];
+const SCREEN_HASHES = ['', '#scenario', '#plan', '#agents', '#report', '#login', '#dashboard', '#case'];
 
 function _hashForIndex(index) {
   // Preserve query-string suffix (?project=xxx) when navigating between
@@ -287,6 +287,8 @@ function goToScreen(index, opts = {}) {
   navbar.querySelector('.flow-nav__cta').style.display = (index === 0) ? '' : 'none';
   // Dark mode for Simulation stage — flips nav colors via body class
   document.body.classList.toggle('is-dark', index === 3);
+  // Parchment mode for the case-detail archive — warms the nav to match
+  document.body.classList.toggle('is-case', index === 7);
 
   currentScreen = index;
 
@@ -384,6 +386,18 @@ window.addEventListener('popstate', (e) => {
   const target = (e.state && typeof e.state.screen === 'number')
     ? e.state.screen
     : _indexForHash(window.location.hash);
+  // Case detail hosts DIFFERENT cases under one screen (#case?index=N):
+  // re-parse the index so back/forward between two case URLs swaps content
+  // (screen-only routing left the previous case's page on screen).
+  if (target === 7) {
+    const cd = screens[7]; // caseDetail is init()-scoped; the screens array isn't
+    const m = (window.location.hash || '').match(/index=([^&]+)/);
+    const idx = m ? parseInt(decodeURIComponent(m[1]), 10) || 0 : 0;
+    if (cd && cd._loadCase && cd._caseIndex !== idx) {
+      try { cd._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
+      window.scrollTo(0, 0);
+    }
+  }
   if (typeof target === 'number' && target !== currentScreen) {
     goToScreen(target, { skipHistory: true });
   }
@@ -501,6 +515,7 @@ function init() {
     const idx = (e && e.detail && typeof e.detail.index === 'number') ? e.detail.index : 0;
     try { caseDetail._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
     goToScreen(7);
+    try { history.replaceState({ screen: 7 }, '', `#case?index=${encodeURIComponent(idx)}`); } catch {}
     window.scrollTo(0, 0);
   });
   window.addEventListener('loka:case-detail-back', () => goToScreen(0));
@@ -715,6 +730,14 @@ function init() {
         // the empty initial state — user expects "back" to leave the app.
         goToScreen(targetScreen ?? 4, { replaceHistory: true });
       }, 150);
+    } else if (targetScreen === 7 && !shareActive) {
+      const idxMatch = hash.match(/index=([^&]+)/);
+      const idx = idxMatch ? parseInt(decodeURIComponent(idxMatch[1]), 10) || 0 : 0;
+      setTimeout(() => {
+        try { caseDetail._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
+        goToScreen(7, { replaceHistory: true });
+        window.scrollTo(0, 0);
+      }, 100);
     } else if (targetScreen != null && targetScreen > 0 && !shareActive) {
       // Hash but no project — just route to the named screen.
       setTimeout(() => goToScreen(targetScreen, { replaceHistory: true }), 100);

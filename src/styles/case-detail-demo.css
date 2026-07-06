@@ -1,0 +1,2996 @@
+/* Case detail — light editorial long-form report (图2 skin + 图1 bones).
+   Deep glowing "intelligence" hero as a rounded panel, a two-column article
+   shell (long report + right sticky TOC/highlights rail), big serif chapter
+   numbers, and a fixed bottom reading-progress bar. Scoped to
+   .flow-screen--case; loaded after style.css so it overrides legacy rules. */
+
+.flow-screen.flow-screen--case,
+.flow-screen.flow-screen--case * {
+  box-sizing: border-box;
+}
+
+.flow-screen--case {
+  /* cool grey-white paper, NOT warm */
+  --paper: #e9eaec;
+  --paper-2: #eef0f2;
+  --paper-3: #dfe2e6;
+  --ink: #1c2530;
+  --ink-soft: #45505c;
+  --muted: #7c8794;
+  --white: #ffffff;
+
+  /* cool blue-black hero */
+  --deep: #16202e;
+  --deep-mid: #1d2a3a;
+  --deep-ink: #0b121c;
+
+  /* muted DARK-GOLD accent */
+  --accent: #a9853f;
+  --accent-2: #c2a15a;
+  --accent-ink: #8a6a2e;
+
+  /* scenario chart — cooler/muted */
+  --scn-up: #5f7d63;
+  --scn-base: #a9853f;
+  --scn-down: #5a7291;
+  --risk-high: #a2503a;
+  --risk-med: #b08a3c;
+
+  /* hairlines + glass */
+  --line: rgba(28, 37, 48, 0.12);
+  --line-soft: rgba(28, 37, 48, 0.07);
+  --line-light: rgba(255, 255, 255, 0.22);
+  --glass: rgba(255, 255, 255, 0.55);
+  --glass-strong: rgba(255, 255, 255, 0.7);
+  --glass-dark: rgba(255, 255, 255, 0.06);
+
+  --display: 'Inter Tight', 'Inter', system-ui, sans-serif;
+  --serif: 'Source Serif 4', 'Cormorant Garamond', Georgia, serif;
+  --body: 'Inter', 'Inter Tight', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --maxw: 1400px;
+  /* Two-zone reading grid, wrapped in ONE persistent .cd-report shell:
+       LEFT   = sticky TOC rail (fixed --cd-left) + the number gutter at its
+                right edge (the big serif chapter number lives here).
+       RIGHT  = chapter title + body, capped to a comfortable reading measure.
+     The grid columns are [--cd-left | 1fr] with --cd-report-gap between them.
+     EVERY chapter (light + dark) lives in the SAME right column, so each
+     chapter number — pulled LEFT out of the right column by the identical
+     tokens (--cd-gutter + --cd-body-gap) — lands at ONE center x on the
+     left/right boundary. The single gold timeline threads all of them. */
+  --cd-pad: clamp(20px, 3.4vw, 56px);
+  --cd-left: 240px;                      /* left zone: fixed TOC rail width */
+  --cd-report-gap: clamp(24px, 2.4vw, 44px); /* gap between left zone + right col */
+  --cd-gutter: clamp(64px, 5vw, 92px);   /* number gutter width (centered numeral) */
+  --cd-body-gap: clamp(20px, 2vw, 32px); /* clear space between number/line + body */
+  --cd-report-pt: clamp(48px, 7vw, 96px); /* .cd-report top padding (shared w/ seam fix) */
+  /* Reading measures — narrative prose stays ~65ch for legibility; the dense
+     report archive (tables, data) fills the right column instead. Cards/charts
+     are grids and ignore these. cohesion = same width WITHIN a content type. */
+  --cd-prose-w: 820px;                   /* narrative prose column — widened toward fish.dog's ~836px measure */
+  /* Card system — ONE radius + a two-layer shadow (close contact + far ambient)
+     so cards sit as convincing physical objects, not flat rectangles. Type
+     variants (risk/action/signal) recolour the accent, never the geometry. */
+  --cd-card-r: 16px;                     /* single card radius (was 14/16 mix) */
+  --cd-ease-out: cubic-bezier(0.23, 1, 0.32, 1); /* strong ease-out for UI */
+  --cd-card-shadow:
+    0 1px 2px rgba(20, 30, 45, 0.06),
+    0 8px 24px rgba(20, 30, 45, 0.08);
+  --cd-card-shadow-hover:
+    0 2px 4px rgba(20, 30, 45, 0.08),
+    0 16px 40px rgba(20, 30, 45, 0.14);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink);
+  /* cool, misty, softly-luminous field — layered radial glows over cool grey */
+  background:
+    radial-gradient(60% 40% at 15% 10%, rgba(180, 195, 210, 0.5), transparent 60%),
+    radial-gradient(50% 35% at 88% 20%, rgba(201, 178, 120, 0.14), transparent 60%),
+    radial-gradient(55% 45% at 70% 92%, rgba(170, 185, 205, 0.4), transparent 60%),
+    linear-gradient(180deg, #edeef1, #e4e7ea 55%, #dfe2e6);
+  background-attachment: fixed;
+  /* clip (not hidden) so it does NOT become a scroll container — otherwise
+     position:sticky on the right rail would break. */
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.flow-screen--case::before,
+.flow-screen--case::after {
+  display: none;
+}
+
+/* ── Root ────────────────────────────────────────────────────────────────── */
+.flow-screen--case .cd-shell {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flow-screen--case .cd-main {
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+  /* Anchor for the absolutely-positioned report timeline overlay. */
+  position: relative;
+}
+
+/* ── Report timeline — one gold line threading chapters 01→07 ─────────────── */
+/* Absolutely positioned relative to .cd-main; top/height/left are set in JS
+   (initReportTimeline) by measuring the first + chapter-07 numbers so the line
+   runs continuously across light sections AND full-bleed dark bands. */
+.flow-screen--case .cd-timeline {
+  position: absolute;
+  width: 3px;
+  z-index: 4; /* above dark-band background, below modals/nav */
+  pointer-events: none;
+  /* top/left/height injected inline by JS */
+}
+
+/* Faint hairline track — a neutral that reads on BOTH light grey and dark navy. */
+.flow-screen--case .cd-timeline__track {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: rgba(124, 135, 148, 0.35);
+}
+
+/* Luminous gold grow — scales top→bottom with scroll (transform set in JS). */
+.flow-screen--case .cd-timeline__grow {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  transform: scaleY(0);
+  transform-origin: top;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  box-shadow:
+    0 0 8px rgba(194, 161, 90, 0.7),
+    0 0 2px rgba(194, 161, 90, 0.9);
+  transition: box-shadow 0.5s ease, filter 0.5s ease;
+  will-change: transform;
+}
+
+/* Climax swell — while the grow tip is inside 05 Three Futures, the thread
+   brightens and blooms. Decorative, scroll-driven, once-per-read; restrained. */
+.flow-screen--case .cd-timeline.is-climax .cd-timeline__grow {
+  box-shadow:
+    0 0 22px rgba(212, 184, 114, 0.85),
+    0 0 6px rgba(255, 240, 205, 0.9);
+  filter: saturate(1.15) brightness(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-screen--case .cd-timeline__grow { transition: none; }
+}
+
+/* A chapter number lights up once the grow tip passes it. is-reached lands on
+   the light .cd-chapter section OR the full-bleed dark .cd-band section. */
+.flow-screen--case .cd-chapter.is-reached .cd-chapter__num,
+.flow-screen--case .cd-band--dark.is-reached .cd-chapter__num {
+  color: var(--accent);
+  -webkit-text-stroke: 1.4px rgba(194, 161, 90, 0.85);
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  transition: color 0.4s ease, -webkit-text-stroke-color 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-screen--case .cd-timeline__grow { transition: none; }
+}
+
+.flow-screen--case .cd-wrap {
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: 0 var(--cd-pad);
+}
+
+/* ── Hero — cinematic near-full-viewport opening still ───────────────────── */
+/* Full-bleed dark "movie poster": a real-image slot (dropped in later) over a
+   gradient+glow fallback, a legibility scrim, and bottom-left anchored title. */
+.flow-screen--case .cd-hero {
+  position: relative;
+  width: 100%;
+  /* Taller than the viewport so scrolling through it drives the container-scroll
+     "screen" tilt (see initHeroScroll). The media/scrim fill the FIRST viewport
+     via the sticky inner; the extra height is the scroll runway. */
+  min-height: 175vh;
+  margin: 0;
+  padding: 0;
+  overflow: clip; /* clip (not hidden) so the sticky child can pin */
+  color: var(--white);
+  isolation: isolate;
+}
+
+/* The dark media + scrim should cover the whole tall hero, not just one screen. */
+.flow-screen--case .cd-hero-media,
+.flow-screen--case .cd-hero-scrim {
+  height: 100%;
+}
+
+/* z0 — media slot (image + gradient fallback behind it). */
+.flow-screen--case .cd-hero-media {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.flow-screen--case .cd-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+/* LIGHT hero backdrop — the upper "title" act is a calm light field (matching
+   the page's misty grey), so the dark 3D "world model" screen below reads as a
+   dramatic dark object against it (light/dark contrast = the impact the brief
+   asked for). A faint warm bloom top-right keeps it from being flat white. */
+.flow-screen--case .cd-hero-fallback {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 46% at 82% 6%, rgba(201, 178, 120, 0.16), transparent 60%),
+    radial-gradient(52% 40% at 12% 4%, rgba(180, 195, 210, 0.45), transparent 62%),
+    linear-gradient(180deg, #edeef1 0%, #e7eaee 60%, #e2e5ea 100%);
+}
+
+/* z1 — very light scrim; just softens the join to the report background below. */
+.flow-screen--case .cd-hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0) 60%, rgba(226, 229, 234, 0.6) 100%);
+}
+
+/* z2 — content, STICKY: pins to the top of the viewport for the whole tall hero
+   so the title + 3D screen stay on-screen while the scroll drives the tilt. */
+.flow-screen--case .cd-hero-inner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  width: 100%;
+  max-width: var(--maxw);
+  margin: 0 auto;
+  min-height: 100vh;
+  padding: clamp(72px, 9vh, 100px) clamp(24px, 5vw, 72px) clamp(24px, 3.5vh, 40px);
+  display: flex;
+  flex-direction: column;
+  /* Centered title act (like the reference): kicker → title → abstract → meta
+     stacked and centred, with the dark screen rising below. */
+  align-items: center;
+  text-align: center;
+  justify-content: flex-start;
+  gap: clamp(14px, 2vh, 24px);
+}
+
+/* Centre the title + abstract measures within the centred column. */
+.flow-screen--case .cd-hero-title { margin-inline: auto; }
+
+.flow-screen--case .cd-hero-lead {
+  max-width: 62ch;
+  margin-inline: auto;
+}
+
+/* Centre the meta/cue row too. */
+.flow-screen--case .cd-hero-actions {
+  justify-content: center;
+}
+
+/* ── Container-scroll 3D stage (the tilting "screen") ────────────────────── */
+.flow-screen--case .cd-hero-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  /* the perspective that makes rotateX read as real depth */
+  perspective: 1400px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.flow-screen--case .cd-hero-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: clamp(220px, 42vh, 460px);
+  transform-style: preserve-3d;
+  /* Rest state = strongly tilted back; JS lerps toward upright + scaled as you
+     scroll. Stronger start tilt (28°) + a touch of scale = more depth/impact.
+     Set as CSS vars so JS only writes numbers (cheap, no reflow). */
+  --tiltX: 28deg;
+  --scale: 1.06;
+  --ty: 0px;
+  transform: rotateX(var(--tiltX)) scale(var(--scale)) translateY(var(--ty));
+  transform-origin: center top;
+  will-change: transform;
+}
+
+/* Premium "device" frame — machined dark bezel with a thin gold inner rim, a top
+   sheen, and a deep layered drop shadow so the screen reads as a real, expensive
+   object standing off the light hero. */
+.flow-screen--case .cd-hero-screen__bezel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  padding: 16px;
+  background:
+    linear-gradient(160deg, #313d52 0%, #1a2434 46%, #0d151f 100%);
+  border: 1px solid rgba(120, 136, 160, 0.35);
+  box-shadow:
+    0 4px 10px rgba(11, 18, 28, 0.35),
+    0 30px 60px rgba(11, 18, 28, 0.42),
+    0 90px 120px rgba(11, 18, 28, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 6px rgba(11, 18, 28, 0.55),          /* machined inset step */
+    inset 0 0 0 7px rgba(194, 161, 90, 0.28);        /* thin gold inner rim */
+  overflow: hidden;
+}
+
+/* Soft top-edge sheen sweeping across the bezel — a machined-metal highlight. */
+.flow-screen--case .cd-hero-screen__bezel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 22%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.flow-screen--case .cd-hero-screen__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(233, 238, 244, 0.7);
+  padding: 4px 6px 10px;
+}
+
+.flow-screen--case .cd-hero-screen__hint {
+  margin-left: auto;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: rgba(233, 238, 244, 0.38);
+}
+
+.flow-screen--case .cd-hero-screen__label .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 8px rgba(194, 161, 90, 0.8);
+}
+
+.flow-screen--case .cd-hero-screen__kg {
+  position: relative;
+  width: 100%;
+  height: calc(100% - 26px);
+  border-radius: 10px;
+  overflow: hidden;
+  background: radial-gradient(120% 100% at 50% 0%, #16202e, #0b121c);
+  /* corner-bracket geometry via a tiny gold gradient in each corner */
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.55);
+}
+
+.flow-screen--case .cd-hero-screen__kg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Live force-graph (3d-force-graph) mounts a canvas/scene-container here — make
+   it fill the framed screen. */
+.flow-screen--case .cd-hero-screen__kg > div,
+.flow-screen--case .cd-hero-screen__kg canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+/* HUD layer: a faint scanning grid — makes the screen read as an "analysis
+   view". Sits over the canvas, ignores pointer. (No scan line.) */
+.flow-screen--case .cd-hero-screen__kg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(194, 161, 90, 0.05) 1px, transparent 1px) 0 0 / 100% 34px,
+    linear-gradient(90deg, rgba(194, 161, 90, 0.05) 1px, transparent 1px) 0 0 / 34px 100%;
+  background-repeat: repeat, repeat;
+  mask-image: radial-gradient(120% 90% at 50% 45%, #000 55%, transparent 100%);
+  -webkit-mask-image: radial-gradient(120% 90% at 50% 45%, #000 55%, transparent 100%);
+}
+
+/* Corner brackets (HUD framing) — four gold L-marks at the screen corners. */
+.flow-screen--case .cd-hero-screen__kg::after {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  z-index: 3;
+  pointer-events: none;
+  border: 0 solid rgba(212, 184, 114, 0.5);
+  border-image: none;
+  background:
+    linear-gradient(var(--accent-2), var(--accent-2)) left 0 top 0 / 18px 2px,
+    linear-gradient(var(--accent-2), var(--accent-2)) left 0 top 0 / 2px 18px,
+    linear-gradient(var(--accent-2), var(--accent-2)) right 0 top 0 / 18px 2px,
+    linear-gradient(var(--accent-2), var(--accent-2)) right 0 top 0 / 2px 18px,
+    linear-gradient(var(--accent-2), var(--accent-2)) left 0 bottom 0 / 18px 2px,
+    linear-gradient(var(--accent-2), var(--accent-2)) left 0 bottom 0 / 2px 18px,
+    linear-gradient(var(--accent-2), var(--accent-2)) right 0 bottom 0 / 18px 2px,
+    linear-gradient(var(--accent-2), var(--accent-2)) right 0 bottom 0 / 2px 18px;
+  background-repeat: no-repeat;
+  opacity: 0.6;
+}
+
+
+.flow-screen--case .cd-kicker--mono span {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  /* Light hero → warm brown-gold reads better than pale gold on the light field. */
+  color: var(--accent-ink);
+  opacity: 1;
+}
+
+.flow-screen--case .cd-hero .cd-kicker--mono {
+  margin-bottom: clamp(14px, 1.6vw, 22px);
+}
+
+.flow-screen--case .cd-eyebrow {
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 18px;
+}
+
+.flow-screen--case .cd-hero-title {
+  font-family: var(--serif);
+  /* Compact enough that the title block + the 3D "screen" both share the first
+     viewport (the container-scroll needs the screen visible from the start).
+     Long titles wrap to 3–4 lines. */
+  font-size: clamp(32px, 3.4vw, 50px);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  max-width: 26ch;
+  /* Dark ink on the light hero field. */
+  color: var(--ink);
+  text-wrap: balance;
+  margin: 0;
+}
+
+.flow-screen--case .cd-hero-lead {
+  margin-top: clamp(18px, 2.2vw, 28px);
+  max-width: 56ch;
+  font-size: clamp(16px, 1.5vw, 20px);
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+/* The abstract HTML can render as a nested blockquote (which a global rule paints
+   white); force the dark hero-lead colour on any nested element so it stays
+   legible on the light hero. Colour only — don't touch nested box metrics. */
+.flow-screen--case .cd-hero-lead > *,
+.flow-screen--case .cd-hero-lead blockquote {
+  color: var(--ink-soft);
+  background: none;
+  border: 0;
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.flow-screen--case .cd-hero-actions {
+  margin-top: clamp(26px, 3vw, 38px);
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.flow-screen--case .cd-hero-meta {
+  font-size: 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.flow-screen--case .cd-hero-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.flow-screen--case .cd-hero-cue svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  animation: cdBob 2.4s ease-in-out infinite;
+}
+
+@keyframes cdBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+
+/* ── Document shell — ONE persistent two-zone grid [30% | 70%] ───────────── */
+/* .cd-report is the centered --maxw shell + the grid. It wraps the WHOLE report
+   (all chapters, light + dark) so the rail in column 1 can stay sticky for the
+   entire scroll. Column 1 = left zone (rail + number gutter); column 2 = the
+   single column holding every chapter in order. */
+.flow-screen--case .cd-report {
+  position: relative;
+  max-width: var(--maxw);
+  margin: 0 auto;
+  padding: var(--cd-report-pt) var(--cd-pad) 40px;
+  display: grid;
+  grid-template-columns: var(--cd-left) minmax(0, 1fr);
+  column-gap: var(--cd-report-gap);
+  align-items: start;
+}
+
+/* Right zone — all chapters stack here. Reserve the number gutter + body-gap on
+   its left; each chapter number is pulled back INTO that reserved space so its
+   center lands near the 30/70 boundary (right edge of the left zone). */
+.flow-screen--case .cd-report__col {
+  min-width: 0;
+  grid-column: 2;
+  padding-left: calc(var(--cd-gutter) + var(--cd-body-gap));
+}
+
+/* ── Left sticky rail (TOC + Highlights) ─────────────────────────────────── */
+/* One grid child in column 1 — sticky across the WHOLE report (light + dark).
+   No panel/card treatment: the rail sits ON the page as quiet editorial
+   furniture. Legibility over dark bands is handled by lifting the TOC text
+   colour on .is-on-dark (set in JS), not by floating a frosted box — a box
+   with no purpose is noise. */
+.flow-screen--case .cd-rail {
+  grid-column: 1;
+  position: sticky;
+  top: 96px;
+  align-self: start;
+  z-index: 5; /* above dark-band full-bleed backgrounds (z:0) + timeline */
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding: 4px 0;
+}
+
+/* Neutralize the legacy global .cd-toc rule in style.css (position:fixed,
+   top/left/width, WARM cream background + padding/border) so our rail-scoped
+   TOC lays out inside the sticky rail and matches the cool palette. */
+.flow-screen--case .cd-toc {
+  display: block;
+  position: static;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: auto;
+  max-height: none;
+  overflow: visible;
+  z-index: auto;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.flow-screen--case .cd-toc__label,
+.flow-screen--case .cd-highlights__label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+
+/* .cd-toc a wins on specificity vs a bare .cd-toc__row, and style.css ships a
+   legacy warm-brown .cd-toc a rule — so scope these to a.cd-toc__row to override
+   it cleanly with the cool palette. */
+.flow-screen--case a.cd-toc__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 8px 7px 12px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  border-left: 2px solid transparent;
+  /* ease (not ease-out) + short duration: a quiet hover/active colour shift. */
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+/* Small mono numeral echoing the big serif chapter number on the right.
+   (a.cd-toc__row scope + these overrides beat the legacy .cd-toc__num in
+   style.css, which sets a cool-grey fixed-width right-aligned numeral.) */
+.flow-screen--case a.cd-toc__row .cd-toc__num {
+  flex: none;
+  width: auto;
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  opacity: 0.7;
+  transition: opacity 0.16s ease, color 0.16s ease;
+}
+
+.flow-screen--case .cd-toc__label-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.flow-screen--case .cd-toc__row svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  flex: none;
+  align-self: center;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case a.cd-toc__row:hover {
+    background: var(--paper-2);
+    color: var(--ink);
+  }
+}
+
+.flow-screen--case a.cd-toc__row.is-active {
+  background: rgba(169, 133, 63, 0.10);
+  border-left-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.flow-screen--case a.cd-toc__row.is-active .cd-toc__num {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.flow-screen--case a.cd-toc__row.is-active svg,
+.flow-screen--case a.cd-toc__row:hover svg {
+  opacity: 1;
+  transform: none;
+}
+
+/* ── Archive sub-sections nested under 06 ─────────────────────────────────
+   Collapsed by default; unfolds while 06 is the active chapter (or while one
+   of its own rows is active — covers the deep-archive scroll where the parent
+   row briefly loses .is-active). Keeps the rail compact elsewhere. */
+.flow-screen--case .cd-toc__sub {
+  display: none;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 0 6px;
+  padding-left: 18px;
+  border-left: 1px solid rgba(169, 133, 63, 0.25);
+  margin-left: 16px;
+}
+.flow-screen--case a.cd-toc__row.is-active + .cd-toc__sub,
+.flow-screen--case .cd-toc__sub:has(.cd-toc__subrow.is-active) {
+  display: flex;
+}
+.flow-screen--case a.cd-toc__subrow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.flow-screen--case a.cd-toc__subrow .cd-toc__subnum {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--accent-2);
+  opacity: 0.65;
+  min-width: 16px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case a.cd-toc__subrow:hover {
+    background: var(--paper-2);
+    color: var(--ink);
+  }
+}
+.flow-screen--case a.cd-toc__subrow.is-active {
+  background: rgba(169, 133, 63, 0.10);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.flow-screen--case a.cd-toc__subrow.is-active .cd-toc__subnum { opacity: 1; color: var(--accent); }
+.flow-screen--case a.cd-toc__subrow.is-on-dark { color: rgba(233, 238, 244, 0.78); }
+.flow-screen--case a.cd-toc__subrow.is-on-dark.is-active {
+  background: rgba(194, 161, 90, 0.16);
+  color: #fff;
+}
+
+/* ── Rail legibility over dark full-bleed bands ──────────────────────────── */
+/* .is-on-dark is toggled PER ELEMENT (each TOC row, plus the label + highlights)
+   by JS, based on whether a dark band paints behind THAT element specifically.
+   So at a dark→light seam, rows above stay light-on-dark and rows below read
+   dark-on-light — no whole-rail mis-colouring. Colour-only → reduced-motion safe. */
+.flow-screen--case .cd-toc__label.is-on-dark {
+  color: rgba(233, 238, 244, 0.6);
+}
+
+.flow-screen--case a.cd-toc__row.is-on-dark {
+  color: rgba(233, 238, 244, 0.82);
+}
+
+.flow-screen--case a.cd-toc__row.is-on-dark.is-active {
+  background: rgba(194, 161, 90, 0.16);
+  color: #fff;
+}
+
+.flow-screen--case a.cd-toc__row.is-on-dark .cd-toc__num {
+  color: var(--accent-2);
+}
+
+.flow-screen--case .cd-highlights.is-on-dark {
+  border-top-color: rgba(255, 255, 255, 0.14);
+}
+
+.flow-screen--case .cd-highlights.is-on-dark .cd-highlights__label {
+  color: rgba(233, 238, 244, 0.6);
+}
+
+.flow-screen--case .cd-highlights.is-on-dark .cd-highlights__list b {
+  color: #f3f5f8;
+}
+
+.flow-screen--case .cd-highlights.is-on-dark .cd-highlights__list span {
+  color: rgba(233, 238, 244, 0.6);
+}
+
+/* Smooth the per-row colour flip as the seam passes. */
+.flow-screen--case .cd-toc__row,
+.flow-screen--case .cd-toc__label,
+.flow-screen--case .cd-highlights__label,
+.flow-screen--case .cd-highlights__list b,
+.flow-screen--case .cd-highlights__list span {
+  transition: color 0.3s ease, background 0.16s ease;
+}
+
+.flow-screen--case .cd-highlights {
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.flow-screen--case .cd-highlights__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.flow-screen--case .cd-highlights__list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flow-screen--case .cd-highlights__list b {
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.flow-screen--case .cd-highlights__list span {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+/* ── Chapters (big serif chapter numbers) ────────────────────────────────── */
+/* The right column reserves --cd-gutter + --cd-body-gap on its left; the big
+   serif number is pulled back INTO that reserved space (left = -(gutter+gap),
+   width:gutter, centered) so the gold timeline runs through the number's
+   center. Because EVERY chapter (light + dark) sits in that same column with
+   the same offset, all numbers share one center x → one continuous line. The
+   number's top tracks the chapter's own top padding (--cd-chap-pt) so it aligns
+   with the title on both light + dark (dark chapters use taller padding). */
+.flow-screen--case .cd-chapter {
+  --cd-chap-pt: clamp(40px, 5vw, 64px);
+  position: relative;
+  padding: var(--cd-chap-pt) 0 clamp(40px, 5vw, 64px);
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 90px;
+}
+
+.flow-screen--case .cd-chapter--dark {
+  --cd-chap-pt: clamp(64px, 8vw, 116px);
+}
+
+.flow-screen--case .cd-chapter:first-child {
+  --cd-chap-pt: 0px;
+  border-top: 0;
+}
+
+.flow-screen--case .cd-chapter__head {
+  display: flex;
+  align-items: baseline;
+  gap: 28px;
+  margin-bottom: 28px;
+}
+
+/* Number pulled back into the reserved gutter so its center aligns with the
+   timeline while the title/body start past the gutter + body-gap. */
+.flow-screen--case .cd-chapter__num {
+  position: absolute;
+  /* Chapter content-left == article-content-left (chapter has no h-padding).
+     Article reserved gutter+body-gap, so pulling back by that lands the number
+     left edge at the article grid-column left → center at +gutter/2. */
+  left: calc(-1 * (var(--cd-gutter) + var(--cd-body-gap)));
+  top: var(--cd-chap-pt);
+  width: var(--cd-gutter);
+  text-align: center;
+  font-family: var(--serif);
+  font-size: clamp(52px, 7vw, 92px);
+  font-weight: 600;
+  line-height: 0.82;
+  /* ghosted, gold-tinted, hollow numeral — a real design element */
+  color: transparent;
+  -webkit-text-stroke: 1.4px rgba(169, 133, 63, 0.4);
+  background: linear-gradient(160deg, rgba(169, 133, 63, 0.16), rgba(28, 37, 48, 0.05));
+  -webkit-background-clip: text;
+  background-clip: text;
+  letter-spacing: -0.02em;
+}
+
+/* On dark bands the numeral glows in gold. */
+.flow-screen--case .cd-chapter--dark .cd-chapter__num {
+  -webkit-text-stroke: 1.4px rgba(194, 161, 90, 0.55);
+  background: linear-gradient(160deg, rgba(212, 184, 114, 0.28), rgba(194, 161, 90, 0.06));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.flow-screen--case .cd-chapter__title {
+  font-family: var(--serif);
+  font-size: clamp(26px, 3.4vw, 40px);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.flow-screen--case .cd-chapter__content {
+  font-size: 17px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.flow-screen--case .cd-chapter__lead {
+  font-size: clamp(17px, 1.4vw, 19px);
+  line-height: 1.66;
+  color: var(--ink-soft);
+  margin: 0 0 18px;
+  /* Narrative lead paragraphs hold to a comfortable reading measure. */
+  max-width: var(--cd-prose-w);
+}
+
+/* ── Full-bleed dark chapters (now IN the right column) ───────────────────── */
+/* Dark chapters live in the same right column as light ones, so their number
+   shares the exact same center x automatically (same .cd-report__col padding +
+   same .cd-chapter__num offset — no dark-specific offset math needed).
+   The full-bleed dark BACKGROUND is painted by a ::before that spans the whole
+   viewport width, re-centered on the viewport from this off-center column via a
+   token-derived margin. The sticky rail (z:5, own frosted panel) floats over it
+   on the left and stays legible. */
+.flow-screen--case .cd-chapter--dark {
+  color: #fff;
+  /* Top padding comes from --cd-chap-pt (set above) so the number top matches;
+     match it on the bottom for symmetric "act" breathing room. */
+  padding-bottom: clamp(64px, 8vw, 116px);
+  border-top: 0;
+  /* New stacking context so the z:-1 background layer stays scoped to this
+     chapter (paints beneath its own content, not beneath the whole page). */
+  isolation: isolate;
+}
+
+/* Full-bleed dark background layer. Anchored to the chapter's own LEFT edge
+   (left:0) and pulled back to the viewport left by exactly the distance from the
+   viewport edge to that chapter-left, then stretched 100vw. That distance is
+   token-derived and INDEPENDENT of the chapter's width, so it stays correct as
+   the layout tokens change: report side-padding (the centered --maxw shell) +
+   the left track + the column gap + the right column's reserved gutter+body-gap.
+   z:-1 paints it beneath the chapter's own content but above the page
+   background — the sticky rail (own stacking context, z:5) floats over it left. */
+.flow-screen--case .cd-chapter--dark {
+  /* JS (case-magic measureBandOffset) sets --cd-band-x on .cd-main to the exact
+     measured chapter content-left in viewport coords. The token calc is a
+     first-paint fallback before JS runs. Defined HERE (not on ::before) so both
+     the band layer (::before) and the grain layer (::after) share it. */
+  --cd-band-fallback: calc(
+    max((100vw - var(--maxw)) / 2, var(--cd-pad))
+    + var(--cd-left) + var(--cd-report-gap)
+    + var(--cd-gutter) + var(--cd-body-gap)
+  );
+}
+
+.flow-screen--case .cd-chapter--dark::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  margin-left: calc(-1 * var(--cd-band-x, var(--cd-band-fallback)));
+  pointer-events: none;
+  background:
+    radial-gradient(60% 80% at 84% 4%, rgba(194, 161, 90, 0.20), rgba(11, 18, 28, 0) 58%),
+    radial-gradient(70% 90% at 8% 100%, rgba(90, 114, 145, 0.22), rgba(11, 18, 28, 0) 60%),
+    linear-gradient(158deg, #1d2a3a, #16202e 56%, #0b121c);
+  border-top: 1px solid rgba(194, 161, 90, 0.22);
+  border-bottom: 1px solid rgba(11, 18, 28, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 40px 90px rgba(0, 0, 0, 0.22);
+}
+
+/* Grain dither over the dark band: the long navy gradients show visible
+   banding steps on wide screens; a faint tiled noise breaks them up. Same
+   full-bleed geometry as the band itself; z:-1 keeps it under chapter content
+   (::after paints above ::before at the same z-index, i.e. above the band). */
+.flow-screen--case .cd-chapter--dark::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  margin-left: calc(-1 * var(--cd-band-x, var(--cd-band-fallback)));
+  pointer-events: none;
+  opacity: 0.055;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E") repeat;
+}
+.flow-screen--case .cd-chapter--dark:first-child::after {
+  top: calc(-1 * var(--cd-report-pt));
+}
+/* Match the fade-in band: grain must vanish where the band is transparent,
+   or it would sprinkle static over the light chapter above the seam. */
+.flow-screen--case .cd-chapter--dark:not(:first-child)::after {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 150px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 150px);
+}
+
+/* Seam fix: when the FIRST chapter is dark, the deep hero above it and this dark
+   band should read as ONE continuous dark field. The .cd-report top padding
+   (--cd-report-pt) otherwise leaves a light strip between the two dark blocks.
+   Pull this chapter's dark background up through that padding to butt against
+   the hero, and drop the gold top-border so there's no visible seam. */
+.flow-screen--case .cd-chapter--dark:first-child::before {
+  top: calc(-1 * var(--cd-report-pt));
+  border-top: 0;
+  /* Emerge from the near-black hero bottom (#0b121c) and settle into the navy
+     band, so the two dark fields blend with no tonal seam. The top-right gold
+     glow is pushed lower so it doesn't create a bright line right at the join. */
+  background:
+    radial-gradient(60% 70% at 84% 22%, rgba(194, 161, 90, 0.18), rgba(11, 18, 28, 0) 58%),
+    radial-gradient(70% 90% at 8% 100%, rgba(90, 114, 145, 0.20), rgba(11, 18, 28, 0) 60%),
+    linear-gradient(180deg, #0b121c 0%, #16202e 34%, #1a2634 100%);
+}
+
+/* ── Scene transition — descending from a light act into a dark one ────────── */
+/* A dark chapter that follows a LIGHT one (e.g. 05 Three Futures after 04
+   Evidence) gets extra top padding for a "scene lead-in", and its dark band
+   fades IN from transparent at the very top → solid navy, so scrolling into it
+   reads as "descending into the simulation space" rather than hitting a hard
+   colour edge. Pure CSS, no JS. :not(:first-child) skips the hero-adjacent first
+   dark chapter (already handled by the seam fix above). */
+.flow-screen--case .cd-chapter--dark:not(:first-child) {
+  --cd-chap-pt: clamp(96px, 13vw, 168px); /* taller top → room for the fade + air */
+}
+
+.flow-screen--case .cd-chapter--dark:not(:first-child)::before {
+  /* Fade the band in over the top ~140px so the light act above dissolves into
+     the dark one, then hold solid. Replaces the hard gold hairline. */
+  border-top: 0;
+  background:
+    radial-gradient(60% 80% at 84% 12%, rgba(194, 161, 90, 0.18), rgba(11, 18, 28, 0) 58%),
+    radial-gradient(70% 90% at 8% 100%, rgba(90, 114, 145, 0.22), rgba(11, 18, 28, 0) 60%),
+    linear-gradient(180deg,
+      rgba(29, 42, 58, 0) 0,
+      rgba(24, 32, 46, 0.72) 90px,
+      #16202e 150px,
+      #0b121c 100%);
+}
+
+.flow-screen--case .cd-chapter--dark .cd-chapter__title,
+.flow-screen--case .cd-band--dark .cd-chapter__title {
+  color: #f3f5f8;
+  /* Larger display scale on dark bands — these are the dramatic acts. */
+  font-size: clamp(32px, 4.5vw, 64px);
+  line-height: 1.02;
+}
+
+/* More air above the dark-band content + a wider content column. */
+.flow-screen--case .cd-chapter--dark .cd-chapter__head {
+  margin-bottom: clamp(32px, 4vw, 48px);
+}
+
+.flow-screen--case .cd-chapter--dark .cd-chapter__content {
+  max-width: 1040px;
+}
+
+.flow-screen--case .cd-chapter__lead--dark {
+  color: rgba(233, 238, 244, 0.8);
+  font-size: clamp(18px, 1.6vw, 22px);
+  max-width: 60ch;
+}
+
+.flow-screen--case .cd-tagline--dark {
+  color: var(--accent-2);
+}
+
+/* ── 01 The Question ─────────────────────────────────────────────────────── */
+.flow-screen--case .cd-tagline {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  margin-bottom: 18px;
+}
+
+.flow-screen--case .cd-scenario-quote {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: clamp(22px, 2.6vw, 30px);
+  line-height: 1.32;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  margin: 0 0 24px;
+  padding-left: 22px;
+  border-left: 3px solid var(--accent-2);
+  text-wrap: pretty;
+}
+
+.flow-screen--case .cd-scenario-quote--dark {
+  position: relative;
+  color: #f1f4f8;
+  /* Was up to 46px in a ~356px column → a tall thin ribbon that ran far down the
+     page. A calmer display size + a real reading measure keeps the brief compact
+     and readable next to the medallion. */
+  font-size: clamp(24px, 2.4vw, 34px);
+  font-weight: 500;
+  line-height: 1.3;
+  max-width: 30ch;
+  border-left: 0;
+  padding-left: 0;
+  padding-top: clamp(28px, 4vw, 52px);
+  margin-bottom: clamp(24px, 3vw, 36px);
+}
+
+/* Text-scrub words — each starts dim and brightens as the reader scrolls the
+   sentence through the viewport (initTextScrub sets inline opacity). The small
+   transition keeps the per-frame opacity steps from looking steppy. */
+.flow-screen--case .cd-scrub-word {
+  opacity: 0.18;
+  transition: opacity 0.25s linear;
+}
+
+/* Big gold opening quotation mark seating the scenario as an editorial pull. */
+.flow-screen--case .cd-scenario-quote--dark::before {
+  content: '\201C';
+  position: absolute;
+  top: clamp(-8px, -0.5vw, 0px);
+  left: -2px;
+  font-family: var(--serif);
+  font-size: clamp(72px, 9vw, 128px);
+  line-height: 0.8;
+  color: var(--accent-2);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ── Question band — asymmetric text + stat medallion ────────────────────── */
+.flow-screen--case .cd-q-grid {
+    grid-template-columns: 1fr;
+  }
+
+/* Dramatic "arrival" for count-up numbers (now only the Question medallion):
+   while counting the number sits blurred + lowered (applied instantly on
+   .is-counting, no entry transition); when JS removes .is-counting at the end
+   it de-blurs + rises into place over ~1.9s. */
+.flow-screen--case [data-count] {
+  filter: blur(0);
+  transform: none;
+  opacity: 1;
+  transition: filter 1.9s var(--ease), transform 1.9s var(--ease), opacity 1.9s var(--ease);
+}
+
+.flow-screen--case [data-count].is-counting {
+  filter: blur(7px);
+  transform: translateY(12px);
+  opacity: 0.5;
+  transition: none;
+}
+
+/* ── 02 How Loka simulated this — INTERACTIVE STEPPER ─────────────────────── */
+/* React-Bits-style stepper rebuilt in vanilla CSS/JS: a horizontal indicator
+   rail (numbered dots + progress connectors) over a single-stage content panel,
+   with Back/Next controls. One stage at a time removes the 5-across crowding;
+   the indicator rail is horizontal so it never rhymes with the page's vertical
+   gold report timeline. Palette is the page's navy/gold, not React-Bits purple. */
+.flow-screen--case .cd-stepper {
+  padding: clamp(24px, 2.8vw, 40px);
+  border-radius: var(--cd-card-r);
+  background:
+    radial-gradient(90% 70% at 50% 0%, rgba(194, 161, 90, 0.06), transparent 60%),
+    var(--glass);
+  border: 1px solid var(--line-light);
+  box-shadow: var(--cd-card-shadow);
+}
+
+/* Indicator rail — dots + connectors in one flex row. */
+.flow-screen--case .cd-step__rail {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 4px clamp(24px, 2.6vw, 34px);
+}
+
+.flow-screen--case .cd-step__dot {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  transition: background 0.3s var(--cd-ease-out), border-color 0.3s var(--cd-ease-out),
+    color 0.3s var(--cd-ease-out), transform 0.3s var(--cd-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case .cd-step__dot:hover { border-color: rgba(169, 133, 63, 0.5); }
+}
+
+.flow-screen--case .cd-step__dotnum {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 600;
+}
+.flow-screen--case .cd-step__dotcheck {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  stroke: #16202e;
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.25s var(--cd-ease-out), transform 0.25s var(--cd-ease-out);
+}
+
+/* Active dot — gold ring, lifted. Complete dot — filled gold with a check. */
+.flow-screen--case .cd-step__dot.is-active {
+  background: rgba(169, 133, 63, 0.12);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  transform: scale(1.08);
+  box-shadow: 0 0 0 4px rgba(169, 133, 63, 0.12);
+}
+.flow-screen--case .cd-step__dot.is-complete {
+  background: linear-gradient(160deg, var(--accent-2), var(--accent));
+  border-color: var(--accent);
+  color: transparent;
+}
+.flow-screen--case .cd-step__dot.is-complete .cd-step__dotnum { opacity: 0; }
+.flow-screen--case .cd-step__dot.is-complete .cd-step__dotcheck { opacity: 1; transform: scale(1); }
+
+/* Connector between dots — fills gold left→right as steps complete. */
+.flow-screen--case .cd-step__conn {
+  flex: 1 1 auto;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 2px;
+  background: var(--line);
+  position: relative;
+  overflow: hidden;
+}
+.flow-screen--case .cd-step__conn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: transform 0.4s var(--cd-ease-out);
+}
+.flow-screen--case .cd-step__conn.is-filled::after { transform: scaleX(1); }
+
+/* Content stage — holds one panel at a time; JS toggles [hidden]. */
+.flow-screen--case .cd-step__stage {
+  position: relative;
+  min-height: 148px;
+}
+
+.flow-screen--case .cd-step__panel {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: clamp(20px, 2.6vw, 40px);
+  align-items: center;
+}
+.flow-screen--case .cd-step__panel[hidden] { display: none; }
+
+/* Slide-in animation when a panel becomes active (JS adds .is-active). */
+.flow-screen--case .cd-step__panel.is-active {
+  animation: cd-step-in 0.4s var(--cd-ease-out);
+}
+@keyframes cd-step-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-screen--case .cd-step__panel.is-active { animation: none; }
+}
+
+/* Big framed glyph — the hand-drawn stage mark, on a dark instrument tile. */
+/* Soft gold disc — quiet, lets the Lucide icon lead instead of a heavy dark
+   tile competing with it. Circular + tinted, not a dark box. */
+.flow-screen--case .cd-step__glyphwrap {
+  flex: none;
+  width: clamp(84px, 8.5vw, 108px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(169, 133, 63, 0.10);
+  border: 1px solid rgba(169, 133, 63, 0.24);
+}
+.flow-screen--case .cd-step__glyph {
+  width: 46%;
+  height: 46%;
+  stroke: var(--accent-ink);
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flow-screen--case .cd-step__eyebrow {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.flow-screen--case .cd-step__title {
+  font-family: var(--serif);
+  font-size: clamp(24px, 2.6vw, 34px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0 0 10px;
+}
+.flow-screen--case .cd-step__copy {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  margin: 0;
+  max-width: 54ch;
+}
+
+/* Nav row — Back / count / Next. */
+.flow-screen--case .cd-step__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: clamp(24px, 2.6vw, 34px);
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.flow-screen--case .cd-step__count {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.flow-screen--case .cd-step__count span { color: var(--accent-ink); font-weight: 600; }
+
+.flow-screen--case .cd-step__btn {
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 9px 20px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.2s var(--cd-ease-out), color 0.2s var(--cd-ease-out),
+    border-color 0.2s var(--cd-ease-out), opacity 0.2s var(--cd-ease-out);
+}
+.flow-screen--case .cd-step__btn--back {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case .cd-step__btn--back:hover { border-color: var(--accent); color: var(--ink); }
+}
+.flow-screen--case .cd-step__btn--back:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+.flow-screen--case .cd-step__btn--next {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #16202e;
+}
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case .cd-step__btn--next:hover { background: var(--accent-2); border-color: var(--accent-2); }
+}
+
+/* Narrow screens: stack glyph above copy, keep the rail scrollable-tight. */
+@media (max-width: 720px) {
+  .flow-screen--case .cd-step__panel { grid-template-columns: 1fr; gap: 18px; }
+  .flow-screen--case .cd-step__glyphwrap { width: 84px; }
+  .flow-screen--case .cd-step__dot { width: 32px; height: 32px; }
+  .flow-screen--case .cd-step__dotnum { font-size: 12px; }
+}
+
+/* ── 03 Evidence — STICKY STACKING CARDS (moved here from 02) ─────────────── */
+/* Each modelling stage is a full card that pins to the top; the next card slides
+   up and stacks over it. ONE coherent stack (not a split left/right), so there's
+   no "double scroll" feel — the whole viewport moves as one. Pure CSS sticky. */
+.flow-screen--case .cd-method-stack {
+  position: relative;
+  /* trailing space so the LAST card can reach its pinned position before 03 */
+  padding-bottom: 8vh;
+}
+
+/* 03 Evidence deck — sticky stacking cards. Each signal pins a touch lower than
+   the last so a sliver of the card beneath peeks at top (the deck look), walking
+   the reader through the evidence one big figure at a time. */
+.flow-screen--case .cd-estack {
+  position: relative;
+  padding-bottom: 8vh; /* runway so the last card can reach its pinned spot */
+}
+
+.flow-screen--case .cd-estack__card {
+  position: sticky;
+  top: calc(96px + var(--i) * 16px);
+  margin-bottom: clamp(20px, 3vh, 40px);
+  padding: clamp(26px, 3vw, 40px) clamp(26px, 3.4vw, 46px);
+  border-radius: var(--cd-card-r);
+  background: #fff;
+  border: 1px solid var(--line-light);
+  box-shadow: var(--cd-card-shadow-hover);
+  /* offset text from the left where a gold accent bar sits */
+  border-left: 3px solid var(--accent-2);
+}
+.flow-screen--case .cd-estack__card:last-child { margin-bottom: 0; }
+
+/* First signal = the featured dark panel (echoes the page's dark acts). */
+.flow-screen--case .cd-estack__card:first-child {
+  background: linear-gradient(158deg, #1d2a3a, #16202e 60%, #0f1826);
+  border-color: rgba(194, 161, 90, 0.32);
+  border-left-color: var(--accent-2);
+}
+
+.flow-screen--case .cd-estack__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--deep);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+}
+.flow-screen--case .cd-estack__card:first-child .cd-estack__tag {
+  background: rgba(194, 161, 90, 0.16);
+  color: #e9cf95;
+}
+
+.flow-screen--case .cd-estack__value {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(44px, 5vw, 72px);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  color: var(--accent-ink);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 12px;
+}
+.flow-screen--case .cd-estack__card:first-child .cd-estack__value {
+  color: #e0be6e;
+  text-shadow: 0 0 28px rgba(212, 184, 114, 0.35);
+}
+
+.flow-screen--case .cd-estack__label {
+  font-family: var(--display);
+  font-size: clamp(18px, 1.6vw, 22px);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 0 0 8px;
+}
+.flow-screen--case .cd-estack__card:first-child .cd-estack__label { color: #f3f5f8; }
+
+.flow-screen--case .cd-estack__note {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin: 0 0 18px;
+  max-width: 60ch;
+}
+.flow-screen--case .cd-estack__card:first-child .cd-estack__note { color: rgba(233, 238, 244, 0.6); }
+
+.flow-screen--case .cd-estack__src {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.flow-screen--case .cd-estack__card:first-child .cd-estack__src {
+  border-top-color: rgba(255, 255, 255, 0.12);
+  color: rgba(233, 238, 244, 0.5);
+}
+
+.flow-screen--case .cd-mcard {
+  position: sticky;
+  /* each card pins a touch lower than the previous, so a sliver of the card
+     underneath peeks at the top — the classic "deck" look. */
+  top: calc(96px + var(--i) * 14px);
+  /* VERTICAL layout: the instrument panel runs the FULL card width on top
+     (landscape 16:9 art), copy sits beneath. The old side-by-side split gave
+     the visual only ~45% of an already narrow column — it read tiny. */
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: clamp(18px, 2.2vh, 26px);
+  margin-bottom: clamp(20px, 3vh, 36px);
+  padding: clamp(20px, 2.4vw, 32px);
+  border-radius: var(--cd-card-r);
+  /* Fully opaque: at 0.96 the previous card's title ghosted through during
+     the deck's sticky-stack transition. */
+  background: #fff;
+  border: 1px solid var(--line-light);
+  box-shadow: var(--cd-card-shadow-hover);
+}
+
+.flow-screen--case .cd-mcard:last-child { margin-bottom: 0; }
+
+/* Top visual — a dark framed "screen" holding the stage's instrument panel. */
+.flow-screen--case .cd-mcard__viz {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background:
+    radial-gradient(90% 60% at 50% 0%, rgba(194, 161, 90, 0.10), transparent 60%),
+    radial-gradient(120% 100% at 50% 100%, #16202e, #0b121c);
+  border: 1px solid rgba(194, 161, 90, 0.22);
+}
+
+.flow-screen--case .cd-mcard__viz svg {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+}
+
+/* Real product screenshot — when present, it fills the framed screen and covers
+   the generated SVG instrument panel beneath it (a real UI reads far less
+   "AI-generated" than a procedural wireframe). onerror removes the <img>, so a
+   case with no screenshot silently falls back to the SVG. Escapes the viz's
+   14px padding via negative inset so the shot goes edge-to-edge in the frame. */
+.flow-screen--case .cd-mcard__shot {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: inherit;
+}
+
+/* ── Method instrument panels — live details ──────────────────────────────
+   .adash = flowing dashed connectors, .apulse = breathing hub ring. Subtle,
+   looping, and killed under reduced-motion. */
+.flow-screen--case .cd-mcard__viz .adash {
+  stroke-dasharray: 5 7;
+  animation: cd-dashflow 2.8s linear infinite;
+}
+.flow-screen--case .cd-mcard__viz .apulse {
+  animation: cd-ringpulse 3.2s ease-in-out infinite;
+}
+@keyframes cd-dashflow {
+  to { stroke-dashoffset: -48; }
+}
+@keyframes cd-ringpulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-screen--case .cd-mcard__viz .adash,
+  .flow-screen--case .cd-mcard__viz .apulse {
+    animation: none;
+  }
+}
+
+/* Copy row beneath the panel: step number + title left, description right. */
+.flow-screen--case .cd-mcard__body {
+  display: grid;
+  grid-template-areas:
+    'n    n'
+    'title copy';
+  grid-template-columns: minmax(200px, 0.85fr) 1.4fr;
+  column-gap: clamp(24px, 3vw, 48px);
+  align-items: start;
+}
+.flow-screen--case .cd-mcard__body .cd-mcard__n { grid-area: n; }
+.flow-screen--case .cd-mcard__body h4 { grid-area: title; }
+.flow-screen--case .cd-mcard__body p { grid-area: copy; }
+@media (max-width: 880px) {
+  .flow-screen--case .cd-mcard__body {
+    grid-template-areas: 'n' 'title' 'copy';
+    grid-template-columns: 1fr;
+  }
+  .flow-screen--case .cd-mcard__viz { aspect-ratio: 4 / 3; }
+}
+
+.flow-screen--case .cd-mcard__n {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+
+.flow-screen--case .cd-mcard__body h4 {
+  font-family: var(--serif);
+  font-size: clamp(24px, 2.6vw, 34px);
+  font-weight: 600;
+  margin: 0 0 10px;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.flow-screen--case .cd-mcard__body p {
+  font-size: 16px;
+  color: var(--ink-soft);
+  line-height: 1.6;
+  margin: 0;
+  max-width: 46ch;
+}
+
+
+/* ── 03 Executive Summary — asymmetric lead + pull-quote aside ───────────── */
+.flow-screen--case .cd-summary-split {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr;
+  gap: clamp(24px, 3.5vw, 48px);
+  align-items: start;
+}
+
+.flow-screen--case .cd-summary-lead .cd-chapter__lead {
+  margin: 0;
+  font-size: clamp(18px, 1.5vw, 21px);
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-summary-aside {
+  position: sticky;
+  top: 108px;
+}
+
+.flow-screen--case .cd-summary-aside .cd-quote-card {
+  margin: 0;
+}
+
+.flow-screen--case .cd-quote-card {
+  position: relative;
+  margin: 28px 0 0;
+  padding: 30px 32px 30px 30px;
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  border: 1px solid var(--line-light);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 18px 40px rgba(28, 37, 48, 0.10);
+}
+
+.flow-screen--case .cd-quote-card__mark {
+  position: absolute;
+  top: 2px;
+  left: 18px;
+  font-family: var(--serif);
+  font-size: 72px;
+  line-height: 1;
+  color: rgba(169, 133, 63, 0.30);
+  pointer-events: none;
+}
+
+.flow-screen--case .cd-quote-card p {
+  position: relative;
+  font-family: var(--serif);
+  font-size: clamp(18px, 1.8vw, 22px);
+  line-height: 1.5;
+  font-style: italic;
+  color: var(--ink);
+  margin: 0;
+}
+
+/* ── 04 Evidence — light point cards (图1) ───────────────────────────────── */
+.flow-screen--case .cd-point-grid {
+  /* Featured lead card spans the full first row; the three supporting signals
+     sit beneath it — breaks the uniform 2×2 card wall. */
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+
+/* Evidence "signal" cards — the NEUTRAL member of the card family: plain solid
+   white, no coloured edge (that's what sets them apart from risk/action). */
+.flow-screen--case .cd-point-card {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line-light);
+  border-radius: var(--cd-card-r);
+  padding: 22px 22px 20px;
+  box-shadow: var(--cd-card-shadow);
+  transition:
+    transform 0.2s var(--cd-ease-out),
+    box-shadow 0.2s var(--cd-ease-out),
+    border-color 0.2s var(--cd-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case .cd-point-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(169, 133, 63, 0.3);
+    box-shadow: var(--cd-card-shadow-hover);
+  }
+}
+
+.flow-screen--case .cd-point-card:active {
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: 0.1s;
+}
+
+.flow-screen--case .cd-point-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.flow-screen--case .cd-point-card__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: rgba(169, 133, 63, 0.12);
+  border: 1px solid rgba(169, 133, 63, 0.28);
+  color: var(--accent-ink);
+  flex: none;
+}
+
+.flow-screen--case .cd-point-card__icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.flow-screen--case .cd-point-card__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--deep);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Recommendation card icon (in the head row next to the index). */
+.flow-screen--case .cd-card-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgba(169, 133, 63, 0.10);
+  border: 1px solid rgba(169, 133, 63, 0.24);
+  color: var(--accent-ink);
+  flex: none;
+}
+
+.flow-screen--case .cd-card-ico svg {
+  width: 19px;
+  height: 19px;
+}
+
+.flow-screen--case .cd-point-card h3 {
+  font-family: var(--display);
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 6px;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-point-card p {
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* The metric is the card's visual — big serif numeral, no icon chrome. */
+.flow-screen--case .cd-point-card__value {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(30px, 2.4vw, 40px);
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--accent-ink);
+  margin: 16px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Featured lead signal: dark panel echoing the page's dark acts, gold value.
+   Two-column: giant value left, label right; source runs the full base. */
+.flow-screen--case .cd-point-card--lead {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: clamp(24px, 3vw, 44px);
+  align-items: center;
+  background: linear-gradient(158deg, #1d2a3a, #16202e 60%, #0f1826);
+  border-color: rgba(194, 161, 90, 0.32);
+}
+.flow-screen--case .cd-point-card--lead .cd-point-card__tag {
+  grid-column: 1 / -1;
+  justify-self: start;
+  background: rgba(194, 161, 90, 0.16);
+  color: #e9cf95;
+  margin-bottom: 6px;
+}
+.flow-screen--case .cd-point-card--lead .cd-point-card__value {
+  font-size: clamp(44px, 4.4vw, 68px);
+  color: #e0be6e;
+  text-shadow: 0 0 28px rgba(212, 184, 114, 0.35);
+  margin: 8px 0;
+}
+.flow-screen--case .cd-point-card--lead h3 {
+  font-size: 19px;
+  color: #f3f5f8;
+  margin: 0;
+}
+.flow-screen--case .cd-point-card--lead p {
+  color: rgba(233, 238, 244, 0.6);
+}
+.flow-screen--case .cd-point-card--lead .cd-point-card__src {
+  grid-column: 1 / -1;
+  border-top-color: rgba(255, 255, 255, 0.12);
+  color: rgba(233, 238, 244, 0.5);
+}
+@media (max-width: 860px) {
+  .flow-screen--case .cd-point-grid { grid-template-columns: 1fr; }
+  .flow-screen--case .cd-point-card--lead { display: block; }
+}
+
+/* Confidence verdict — words, not star ratings. */
+.flow-screen--case .cd-conf-verdict b {
+  display: block;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--accent-ink);
+}
+.flow-screen--case .cd-conf-verdict span {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.flow-screen--case .cd-point-card__src {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+/* ── Generic card grid (risk + recommendations) ──────────────────────────── */
+.flow-screen--case .cd-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+}
+
+.flow-screen--case .cd-card {
+  /* Solid, near-opaque surface — a real card that stands off the page, not a
+     washed-out frosted pane that half-melts into the grey background. */
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line-light);
+  border-radius: var(--cd-card-r);
+  overflow: hidden;
+  box-shadow: var(--cd-card-shadow);
+  transition:
+    transform 0.2s var(--cd-ease-out),
+    box-shadow 0.2s var(--cd-ease-out),
+    border-color 0.2s var(--cd-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .flow-screen--case .cd-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(169, 133, 63, 0.3);
+    box-shadow: var(--cd-card-shadow-hover);
+  }
+}
+
+/* Press feedback — the card acknowledges the click. Release snaps back fast. */
+.flow-screen--case .cd-card:active {
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: 0.1s;
+}
+
+.flow-screen--case .cd-card-body {
+  padding: 22px 22px 22px;
+}
+
+.flow-screen--case .cd-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.flow-screen--case .cd-card-head .cd-card-idx {
+  margin-bottom: 0;
+}
+
+.flow-screen--case .cd-card-idx {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--accent-ink);
+  font-weight: 500;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.flow-screen--case .cd-card-body h3 {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-card-body p {
+  font-size: 14.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Risk cards — FRICTION: a warm severity edge + tag; high risk runs hotter and
+   sits on a faint warm tint so the "watch out" cards read differently from the
+   gold "do this" recommendations. */
+.flow-screen--case .cd-card--risk {
+  border-left: 3px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(162, 80, 58, 0.035), rgba(162, 80, 58, 0) 40%),
+    rgba(255, 255, 255, 0.92);
+}
+
+.flow-screen--case .cd-card--risk[data-risk-level="high"] {
+  border-left-color: var(--risk-high);
+  border-color: rgba(162, 80, 58, 0.28);
+  background:
+    linear-gradient(180deg, rgba(162, 80, 58, 0.06), rgba(162, 80, 58, 0) 46%),
+    rgba(255, 255, 255, 0.92);
+}
+
+.flow-screen--case .cd-card--risk[data-risk-level="med"] {
+  border-left-color: var(--risk-med);
+}
+
+/* Recommendation cards — ACTION: a gold left edge + a faint gold wash, so the
+   "do this" column is visually distinct from the warm "friction" column and the
+   neutral evidence cards. Same geometry, different accent (per Emil: recolour
+   the accent, never the shape). */
+.flow-screen--case #ch-reco .cd-card {
+  border-left: 3px solid rgba(169, 133, 63, 0.5);
+  background:
+    linear-gradient(180deg, rgba(194, 161, 90, 0.06), rgba(194, 161, 90, 0) 44%),
+    rgba(255, 255, 255, 0.92);
+}
+
+.flow-screen--case #ch-reco .cd-card .cd-card-idx {
+  color: var(--accent);
+}
+
+.flow-screen--case .cd-risk-tag {
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.flow-screen--case .cd-risk-tag--high { background: rgba(162, 80, 58, 0.14); color: var(--risk-high); }
+.flow-screen--case .cd-risk-tag--med { background: rgba(176, 138, 60, 0.18); color: #8a6a2e; }
+.flow-screen--case .cd-risk-tag--low { background: rgba(95, 125, 99, 0.18); color: #4c6650; }
+
+/* ── 05 Three Futures — chart on frosted panel over a DARK band ──────────── */
+.flow-screen--case .cd-chart-panel {
+  /* Single full-width column — override the legacy 2-col (chart+legend) grid in
+     style.css so the chart fills the whole panel instead of a cramped side cell. */
+  display: block;
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  border: 1px solid var(--line-light);
+  border-radius: 14px;
+  padding: 24px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 18px 40px rgba(28, 37, 48, 0.10);
+}
+
+/* Frosted dark-glass panel legible on the navy band. */
+.flow-screen--case .cd-chart-panel--dark {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.10) inset,
+    0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+.flow-screen--case .cd-chart-panel__title {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-chart-panel--dark .cd-chart-panel__title {
+  color: #f3f5f8;
+}
+
+.flow-screen--case .cd-chart-panel__sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 4px 0 16px;
+}
+
+.flow-screen--case .cd-chart-panel--dark .cd-chart-panel__sub {
+  color: rgba(233, 238, 244, 0.6);
+}
+
+/* Chart axis + grid recolored for the dark panel. */
+.flow-screen--case .cd-chart-panel--dark svg.cd-line .grid {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+
+.flow-screen--case .cd-chart-panel--dark svg.cd-line .axis {
+  fill: rgba(233, 238, 244, 0.6);
+}
+
+.flow-screen--case .cd-chart-wrap {
+  position: relative;
+  width: 100%;
+}
+
+/* ECharts host — hidden until _mountScenarioChart confirms the lib is present
+   (then JS sets display:block + a fixed height). SVG fallback stays visible. */
+.flow-screen--case .cd-chart-echarts {
+  display: none;
+  width: 100%;
+}
+
+.flow-screen--case svg.cd-line {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Chart legibility on the light card. */
+.flow-screen--case svg.cd-line .grid {
+  stroke: rgba(28, 37, 48, 0.1);
+}
+
+.flow-screen--case svg.cd-line .axis {
+  font-family: var(--mono);
+  font-size: 10px;
+  fill: var(--muted);
+}
+
+.flow-screen--case svg.cd-line .path {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Subtle gold-agnostic glow on the live stroke as it's being drawn; removed
+   (via JS) once the line lands so the final chart stays crisp. */
+.flow-screen--case svg.cd-line .path.is-drawing {
+  filter: drop-shadow(0 0 4px currentColor);
+}
+
+/* Endpoint dots + labels arrive AFTER their line finishes (JS adds .is-in). */
+.flow-screen--case svg.cd-line .dot,
+.flow-screen--case svg.cd-line .end {
+  opacity: 0;
+  transition: opacity 0.5s var(--ease);
+}
+
+.flow-screen--case svg.cd-line .dot.is-in,
+.flow-screen--case svg.cd-line .end.is-in {
+  opacity: 1;
+}
+
+.flow-screen--case svg.cd-line .end {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.flow-screen--case .cd-sc-list {
+  margin-top: 26px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+
+.flow-screen--case .cd-sc-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.flow-screen--case .cd-sc-row i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  margin-top: 6px;
+}
+
+.flow-screen--case .cd-sc-row b {
+  display: block;
+  font-family: var(--display);
+  font-size: 15px;
+  margin-bottom: 3px;
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-sc-row span {
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.flow-screen--case .cd-sc-list--dark .cd-sc-row b { color: #f1f4f8; }
+.flow-screen--case .cd-sc-list--dark .cd-sc-row span { color: rgba(233, 238, 244, 0.66); }
+
+/* ── 08 Report archive ───────────────────────────────────────────────────── */
+.flow-screen--case .cd-report-section {
+  margin-bottom: 44px;
+}
+
+.flow-screen--case .cd-report-section__h {
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 600;
+  margin: 0 0 16px;
+  scroll-margin-top: 90px;
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-report-section__h span {
+  color: var(--accent-2);
+  margin-right: 10px;
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.flow-screen--case .cd-report-section__body {
+  font-size: 16px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.flow-screen--case .cd-report-section__body p {
+  margin-bottom: 14px;
+}
+
+.flow-screen--case .cd-report-section__body strong {
+  color: var(--ink);
+}
+
+.flow-screen--case .cd-report-section__body ul,
+.flow-screen--case .cd-report-section__body ol {
+  margin: 0 0 16px 20px;
+}
+
+.flow-screen--case .cd-report-section__body li {
+  margin-bottom: 8px;
+}
+
+.flow-screen--case .cd-report-section__body blockquote {
+  margin: 20px 0;
+  padding: 16px 20px;
+  border-left: 3px solid var(--accent-2);
+  background: rgba(169, 133, 63, 0.07);
+  border-radius: 0 8px 8px 0;
+}
+
+.flow-screen--case .cd-report-section__body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 20px 0;
+  font-size: 14px;
+  display: block;
+  overflow-x: auto;
+}
+
+.flow-screen--case .cd-report-section__body th,
+.flow-screen--case .cd-report-section__body td {
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.flow-screen--case .cd-report-section__body th {
+  background: rgba(28, 37, 48, 0.05);
+  font-weight: 600;
+}
+
+/* Recolor the report's own markup (reports emit .report-data-table + .inline-
+   chart with WARM style.css defaults; these cool overrides load after and win
+   at equal specificity, unifying the archive with the rest of the report). */
+.flow-screen--case .cd-report-section__body blockquote,
+.flow-screen--case .cd-report-section__body blockquote p {
+  color: var(--ink-soft);
+}
+
+.flow-screen--case .report-data-table {
+  margin: 22px 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.flow-screen--case .report-data-table table {
+  background: rgba(255, 255, 255, 0.4);
+  color: var(--ink-soft);
+  font-family: var(--body);
+}
+
+.flow-screen--case .report-data-table th,
+.flow-screen--case .report-data-table td {
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+
+.flow-screen--case .report-data-table th {
+  color: var(--accent-ink);
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(28, 37, 48, 0.05);
+}
+
+.flow-screen--case .inline-chart {
+  border: 1px dashed var(--line);
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+}
+
+/* Rendered state (a figure was injected — see _renderInlineCharts): solid
+   panel, no placeholder dashes. */
+.flow-screen--case .inline-chart--rendered {
+  border: 1px solid var(--line-light);
+  background: rgba(255, 255, 255, 0.55);
+  padding: 14px 16px 8px;
+  margin: 22px 0;
+}
+.flow-screen--case .inline-chart--rendered svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Interactive ECharts host that upgrades an inline figure (see
+   _renderInlineCharts). Fixed height so ECharts can size its canvas; the SVG
+   fallback beside it is hidden inline when this mounts. */
+.flow-screen--case .inline-chart__ec {
+  display: block;
+  width: 100%;
+  height: 240px;
+}
+
+/* Hold the long archive in a soft elevated panel so it isn't flat grey text. */
+/* Archive body — PLAIN long-form prose, no card frame (matches fish.dog's
+   frameless reading column). Was a glass card (bg + radius + shadow + padding);
+   that boxed the one long-read chapter as a "widget" and, once widened, slid
+   under the gold timeline. Now it's just a flow container. */
+.flow-screen--case .cd-report-stack {
+  margin-top: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ── Full report archive — WIDE reading measure ──────────────────────────────
+   The one long-form reading chapter. Every other chapter keeps the tighter
+   gutter-indented column (it suits their side-visuals + drama), but the archive
+   is pure prose and reads cramped at ~645px. Reclaim MOST of the empty
+   number-gutter indent so the measure widens toward fish.dog's long-form column
+   (the "05" title above stays put — only the BODY shifts, below the head where
+   the gutter is empty).
+
+   The gold report timeline runs down the CENTER of the number gutter. With the
+   card frame gone, the body TEXT starts at .cd-chapter__content's own left edge
+   (no padding cushion anymore), so pull back by only (body-gap + a bit under
+   half the gutter): the text left edge lands ~28px right of the timeline —
+   clear air between the gold line and the prose, no frame, wide measure. */
+.flow-screen--case #ch-report .cd-chapter__content {
+  margin-left: calc(-1 * (var(--cd-gutter) / 2 - 28px + var(--cd-body-gap)));
+}
+/* Give the long paragraphs a touch more air now that the column is wider. */
+.flow-screen--case #ch-report .cd-report-section__body {
+  font-size: 16.5px;
+  line-height: 1.75;
+}
+
+.flow-screen--case .cd-report-section:last-child {
+  margin-bottom: 0;
+}
+
+/* ── 09 Confidence ───────────────────────────────────────────────────────── */
+.flow-screen--case .cd-conf-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 0 clamp(32px, 4vw, 64px);
+}
+
+/* De-carded: ruled editorial columns straight on the page — a deliberate
+   break from the card family everywhere else (the uniform rounded-card wall
+   was the page's last "template" signature). */
+.flow-screen--case .cd-conf-card {
+  padding: 22px 0 0;
+  border: 0;
+  border-top: 2px solid var(--ink);
+  box-shadow: none;
+  border-radius: 0;
+  background: none;
+}
+
+.flow-screen--case .cd-conf-card__lbl {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+
+.flow-screen--case .cd-conf-meter {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.flow-screen--case .cd-conf-gauge {
+  flex: none;
+  display: inline-flex;
+  padding: 6px 10px 2px;
+  border-radius: 12px;
+  background: rgba(169, 133, 63, 0.08);
+  border: 1px solid var(--line);
+}
+
+.flow-screen--case .cd-conf-gauge svg { display: block; }
+
+.flow-screen--case .cd-stars {
+  font-size: 22px;
+  color: var(--accent);
+  line-height: 1;
+}
+
+.flow-screen--case .cd-stars span {
+  color: var(--line);
+}
+
+.flow-screen--case .cd-conf-card p,
+.flow-screen--case .cd-lim-list {
+  font-size: 15px;
+  color: var(--ink-soft);
+  line-height: 1.55;
+}
+
+.flow-screen--case .cd-lim-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.flow-screen--case .cd-lim-list li {
+  margin-bottom: 8px;
+}
+
+/* ── Closing CTA — dark full-bleed band (a real full-width sibling of the
+   report shell, NOT part of the two-zone grid) ───────────────────────────── */
+.flow-screen--case .cd-band {
+  width: 100%;
+  scroll-margin-top: 72px;
+}
+
+.flow-screen--case .cd-band--dark {
+  position: relative;
+  margin: clamp(56px, 8vw, 104px) 0;
+  padding: clamp(80px, 10vw, 140px) 0;
+  color: #fff;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 80% at 84% 4%, rgba(194, 161, 90, 0.20), rgba(11, 18, 28, 0) 58%),
+    radial-gradient(70% 90% at 8% 100%, rgba(90, 114, 145, 0.22), rgba(11, 18, 28, 0) 60%),
+    linear-gradient(158deg, #1d2a3a, #16202e 56%, #0b121c);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 40px 90px rgba(0, 0, 0, 0.22);
+}
+
+/* Same grain dither as the dark chapters — kills gradient banding. */
+.flow-screen--case .cd-band--dark::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.055;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E") repeat;
+}
+
+.flow-screen--case .cd-closing-band {
+  margin-bottom: 0;
+  text-align: center;
+}
+
+.flow-screen--case .cd-closing {
+  text-align: center;
+}
+
+.flow-screen--case .cd-closing__h {
+  font-family: var(--serif);
+  font-size: clamp(38px, 5.2vw, 72px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  margin: 0 auto;
+  max-width: 16ch;
+  color: #f3f5f8;
+}
+
+.flow-screen--case .cd-closing__p {
+  margin: 20px auto 0;
+  color: rgba(233, 238, 244, 0.72);
+  font-size: clamp(16px, 1.4vw, 19px);
+  max-width: 46ch;
+}
+
+.flow-screen--case .cd-cta-actions {
+  margin-top: 34px;
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.flow-screen--case .cd-btn-solid {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--deep);
+  color: #fff;
+  border: 0;
+  padding: 16px 30px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.3s, gap 0.3s, transform 0.3s;
+}
+
+.flow-screen--case .cd-btn-solid:hover {
+  background: var(--deep-ink);
+  gap: 16px;
+  transform: translateY(-2px);
+}
+
+.flow-screen--case .cd-btn-solid svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+
+.flow-screen--case .cd-btn-ghost {
+  border: 1.4px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  padding: 16px 26px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  transition: border-color 0.25s, background 0.25s;
+}
+
+.flow-screen--case .cd-btn-ghost:hover {
+  border-color: var(--ink);
+  background: var(--paper-2);
+}
+
+/* Ghost button on the dark closing band. */
+.flow-screen--case .cd-btn-ghost--dark {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #f1f4f8;
+}
+
+.flow-screen--case .cd-btn-ghost--dark:hover {
+  border-color: var(--accent-2);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Solid button already dark — give it a gold-tinted lift on the dark band. */
+.flow-screen--case .cd-closing-band .cd-btn-solid {
+  background: var(--accent);
+  color: #16202e;
+}
+
+.flow-screen--case .cd-closing-band .cd-btn-solid:hover {
+  background: var(--accent-2);
+}
+
+/* ── Bottom reading progress bar (图2 signature) ─────────────────────────── */
+.flow-screen--case .cd-progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  /* Slimmer, quieter strip: lighter wash + thinner blur so it reads as an
+     instrument line, not a docked toolbar. */
+  background: rgba(238, 240, 244, 0.55);
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+  border-top: 1px solid var(--line-light);
+  transform: translateY(110%);
+  opacity: 0;
+  transition: transform 0.4s var(--ease), opacity 0.4s var(--ease);
+}
+
+.flow-screen--case .cd-progress.is-visible {
+  transform: none;
+  opacity: 1;
+}
+
+.flow-screen--case .cd-progress__inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.flow-screen--case .cd-progress__label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex: none;
+}
+
+.flow-screen--case .cd-progress__track {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.flow-screen--case .cd-progress__fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  transition: width 0.2s linear;
+}
+
+.flow-screen--case .cd-progress__pct {
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  min-width: 3.2ch;
+  text-align: right;
+  flex: none;
+}
+
+/* ── Reveal ──────────────────────────────────────────────────────────────── */
+.flow-screen--case .reveal {
+  opacity: 0;
+  /* Shorter travel + a snappier ease-out entrance: 0.9s/24px felt heavy and
+     slow (Emil: content reveals should land quickly, not drift). */
+  transform: translateY(16px);
+  transition: opacity 0.5s var(--cd-ease-out), transform 0.5s var(--cd-ease-out);
+}
+
+.flow-screen--case .reveal.in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Once a card has finished its reveal entrance, hand the transform transition
+   back to the card's own fast curve so hover/press feel snappy (the .reveal
+   rule's 0.9s would otherwise make the hover lift sluggish). */
+.flow-screen--case .cd-card.reveal.in,
+.flow-screen--case .cd-point-card.reveal.in {
+  transition:
+    transform 0.2s var(--cd-ease-out),
+    box-shadow 0.2s var(--cd-ease-out),
+    border-color 0.2s var(--cd-ease-out);
+}
+
+.flow-screen--case .cd-card.reveal.in:active,
+.flow-screen--case .cd-point-card.reveal.in:active {
+  transition-duration: 0.1s;
+}
+
+/* Stagger cascade — ~60ms steps (Emil: 30–80ms) so grouped items ripple in
+   rather than landing all at once, without feeling slow. */
+.flow-screen--case .reveal.d1 { transition-delay: 0.06s; }
+.flow-screen--case .reveal.d2 { transition-delay: 0.12s; }
+.flow-screen--case .reveal.d3 { transition-delay: 0.18s; }
+
+/* Keep the global app nav readable while on the case page */
+body.is-case .flow-nav {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  /* Collapse to a single column: the left zone drops out and the chapter column
+     goes full width (keeping its number gutter). The rail becomes a top strip
+     above the report; TOC hides <900px, Key Highlights stay visible. */
+  .flow-screen--case .cd-report {
+    grid-template-columns: 1fr;
+    row-gap: 36px;
+    column-gap: 0;
+  }
+
+  .flow-screen--case .cd-report__col {
+    grid-column: 1;
+    /* Still reserve the number gutter + body-gap so numbers keep a clean left
+       column (the .cd-chapter__num offset is unchanged → still aligned). */
+    padding-left: calc(var(--cd-gutter) + var(--cd-body-gap));
+  }
+
+  /* Single column now: no left zone. Keep the JS-measured --cd-band-x (exact
+     chapter-left at ANY width) and only swap the pre-JS fallback for this
+     geometry. The old -50vw "centering" override here ignored the measured
+     value and pushed the band ~175px off — dark chapters rendered half-lit
+     on mobile. */
+  .flow-screen--case .cd-chapter--dark {
+    --cd-band-fallback: calc(var(--cd-pad) + var(--cd-gutter) + var(--cd-body-gap));
+  }
+
+  .flow-screen--case .cd-rail {
+    grid-column: 1;
+    order: -1;
+    position: static;
+    top: auto;
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 24px 32px;
+    /* Drop the floating panel treatment in the top-strip layout. */
+    padding: 0 0 24px;
+    border-radius: 0;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+  }
+
+  /* Collapse the TOC into a simple top strip; keep highlights visible. */
+  .flow-screen--case .cd-toc {
+    display: none;
+  }
+
+  .flow-screen--case .cd-highlights {
+    border-top: 0;
+    padding-top: 0;
+    width: 100%;
+  }
+
+  .flow-screen--case .cd-highlights__list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 22px 40px;
+  }
+
+  /* Question band stacks; medallion drops below the text. */
+  .flow-screen--case .cd-q-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Executive summary aside un-sticks and stacks. */
+  .flow-screen--case .cd-summary-split {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .flow-screen--case .cd-summary-aside {
+    position: static;
+    top: auto;
+  }
+
+  /* Method stacking cards → single column (visual on top, copy below), and
+     un-pin on narrow screens so they read as a simple vertical list. */
+  .flow-screen--case .cd-mcard {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    position: static;
+    top: auto;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Timeline hidden below 760px, so numbers no longer need to share an x.
+     Collapse the gutter: the chapter column loses its number reservation and
+     numbers sit inline at the content-left, body flush. */
+  .flow-screen--case .cd-report__col,
+  .flow-screen--case .cd-chapter,
+  .flow-screen--case .cd-chapter--dark {
+    padding-left: 0;
+  }
+
+  .flow-screen--case .cd-chapter__num,
+  .flow-screen--case .cd-chapter--dark .cd-chapter__num {
+    position: static;
+    left: auto;
+    width: auto;
+    top: auto;
+    text-align: left;
+    display: block;
+    margin-bottom: 10px;
+  }
+
+  /* Gutter gone → chapter-left is just the page padding; fallback follows.
+     (Measured --cd-band-x still wins once JS runs.) */
+  .flow-screen--case .cd-chapter--dark {
+    --cd-band-fallback: var(--cd-pad);
+  }
+
+  /* Alignment is fragile on narrow screens — hide the timeline (acceptable). */
+  .flow-screen--case .cd-timeline {
+    display: none;
+  }
+
+  /* Touch: a swipe over the hero graph must scroll the PAGE, not orbit the
+     camera — the canvas covers most of a phone viewport (scroll trap). */
+  @media (hover: none) and (pointer: coarse) {
+    .flow-screen--case .cd-hero-screen__kg {
+      pointer-events: none;
+    }
+  }
+
+  /* Hero stays cinematic on mobile: a touch shorter, stronger bottom scrim so
+     the (scaled-down but still large) title stays legible. */
+  .flow-screen--case .cd-hero {
+    min-height: min(84vh, 680px);
+  }
+
+  .flow-screen--case .cd-hero-scrim {
+    background:
+      linear-gradient(180deg, rgba(6, 12, 20, 0.3) 0%, rgba(6, 12, 20, 0.2) 30%, rgba(6, 12, 20, 0.9) 100%);
+  }
+
+  .flow-screen--case .cd-hero-inner {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .flow-screen--case .cd-point-grid,
+  .flow-screen--case .cd-card-grid,
+  .flow-screen--case .cd-conf-grid,
+  .flow-screen--case .cd-sc-list {
+    grid-template-columns: 1fr;
+  }
+
+  /* Pipeline is already a single vertical rail at all widths — just tighten the
+     node column + gap for narrow screens (and re-centre the connector). */
+  .flow-screen--case .cd-step {
+    grid-template-columns: 40px 1fr;
+    gap: 14px;
+  }
+
+  .flow-screen--case .cd-step::before {
+    left: 20px;
+    top: 40px;
+  }
+
+  .flow-screen--case .cd-step__node {
+    width: 40px;
+    height: 40px;
+  }
+
+  .flow-screen--case .cd-chapter__head {
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+
+  .flow-screen--case .cd-progress__pct {
+    font-size: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-screen--case .cd-hero-fallback::after {
+    animation: none;
+  }
+
+  .flow-screen--case .cd-hero-cue svg {
+    animation: none;
+  }
+
+  /* No blur/rise arrival — numbers appear crisp instantly. */
+  .flow-screen--case [data-count],
+  .flow-screen--case [data-count].is-counting {
+    filter: none;
+    transform: none;
+    opacity: 1;
+    transition: none;
+  }
+
+  .flow-screen--case svg.cd-line .dot,
+  .flow-screen--case svg.cd-line .end {
+    opacity: 1;
+    transition: none;
+  }
+
+  .flow-screen--case .cd-step {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .flow-screen--case .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .flow-screen--case .cd-progress__fill {
+    transition: none;
+  }
+}
+
+/* ── Beat the legacy style.css .cd-shell / .cd-main rules ─────────────────── */
+.flow-screen.flow-screen--case .cd-shell {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.flow-screen.flow-screen--case .cd-main {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+}
+
+/* ============================================================
+   REAL-PLACE PHOTOGRAPHY SLOTS
+   One muted grade for every photo (grayscale pull + desaturate +
+   soft contrast) locks any source image into the gold/navy system.
+   Every slot self-removes via onerror when the per-case asset is
+   absent — the page renders exactly as before without photos.
+   ============================================================ */
+
+/* Hero backdrop: the night skyline reads as a real place now (raised from a
+   near-invisible 0.16 texture to 0.35), with less desaturation so the harbour
+   lights keep their warmth. The z1 scrim (below) carries a top-light veil so the
+   dark serif title stays legible over the brighter image. */
+.flow-screen--case .cd-hero-img {
+  opacity: 0.35;
+  filter: grayscale(0.15) saturate(0.95) contrast(1.05);
+}
+
+/* Title-band legibility veil: a soft light wash over the TOP ~55% (where the
+   kicker + serif title + abstract sit) fading to clear, layered on top of the
+   existing bottom-join fade. Sits at z1 — above the image, below the content —
+   so the raised-opacity skyline never competes with the headline. */
+.flow-screen--case .cd-hero-scrim {
+  background:
+    linear-gradient(180deg, rgba(237, 238, 241, 0.72) 0%, rgba(237, 238, 241, 0.34) 32%, rgba(237, 238, 241, 0) 56%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 60%, rgba(226, 229, 234, 0.6) 100%);
+}
+
+/* Chapter 01 dark-band backdrop: full-bleed, whisper-quiet, under the grain. */
+.flow-screen--case .cd-chapter__bg {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100%;
+  margin-left: calc(-1 * var(--cd-band-x, var(--cd-band-fallback)));
+  object-fit: cover;
+  opacity: 0.13;
+  filter: grayscale(0.35) saturate(0.7) contrast(0.95);
+  pointer-events: none;
+}
+/* First dark chapter's band extends up through the report's top padding to
+   butt against the hero — the photo follows the same geometry. */
+.flow-screen--case .cd-chapter--dark:first-child .cd-chapter__bg {
+  top: calc(-1 * var(--cd-report-pt));
+  height: calc(100% + var(--cd-report-pt));
+}
+
+/* "On location" strip: column-wide editorial photo panel after chapter 04,
+   framed like the dark instrument panels (same radius family). */
+.flow-screen--case .cd-place {
+  position: relative;
+  margin: clamp(28px, 4.5vh, 48px) 0 0;
+  height: clamp(220px, 36vh, 400px);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #0d1420;
+}
+.flow-screen--case .cd-place__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(0.3) saturate(0.72) contrast(0.96) brightness(0.88);
+}
+.flow-screen--case .cd-place::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 55%, rgba(6, 10, 16, 0.6) 100%);
+}
+.flow-screen--case .cd-place__cap {
+  position: absolute;
+  left: 22px;
+  bottom: 16px;
+  z-index: 1;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(233, 238, 244, 0.75);
+}
+
+/* Closing band backdrop: near-subliminal texture behind the sign-off. */
+.flow-screen--case .cd-closing__bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.09;
+  filter: grayscale(0.4) saturate(0.7);
+  pointer-events: none;
+}

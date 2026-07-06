@@ -1,0 +1,1178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Loka Knowledge Tree 3D Demo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #071525;
+      --ink: #f8f2e5;
+      --muted: rgba(248, 242, 229, .66);
+      --faint: rgba(248, 242, 229, .36);
+      --gold: #f3d17a;
+      --gold-soft: #b88738;
+      --teal: #62e9e2;
+      --green: #9be6b0;
+      --panel: rgba(6, 19, 32, .74);
+      --panel-strong: rgba(5, 16, 28, .88);
+      --border: rgba(246, 205, 114, .24);
+      font-family: "Inter Tight", "Aptos", "Segoe UI", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 38%, rgba(31, 99, 108, .25), transparent 45%),
+        radial-gradient(circle at 48% 75%, rgba(209, 171, 96, .08), transparent 28%),
+        linear-gradient(135deg, #081a2c 0%, #071525 48%, #050e19 100%);
+      color: var(--ink);
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background:
+        linear-gradient(90deg, rgba(5, 13, 24, .78), transparent 24%, transparent 79%, rgba(5, 13, 24, .68)),
+        radial-gradient(circle at 50% 46%, transparent 0 58%, rgba(5, 13, 24, .35) 100%);
+    }
+
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      display: block;
+      cursor: grab;
+    }
+
+    #scene:active { cursor: grabbing; }
+
+    .topbar {
+      position: fixed;
+      z-index: 12;
+      inset: 0 0 auto 0;
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 32px;
+      border-bottom: 1px solid rgba(255, 255, 255, .07);
+      background: linear-gradient(180deg, rgba(5, 13, 24, .82), rgba(5, 13, 24, .12));
+      pointer-events: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      letter-spacing: .32em;
+      font-size: 15px;
+      font-weight: 760;
+    }
+
+    .brand-mark {
+      width: 25px;
+      height: 28px;
+      border: 2px solid var(--gold);
+      clip-path: polygon(50% 0%, 94% 24%, 94% 76%, 50% 100%, 6% 76%, 6% 24%);
+      box-shadow: 0 0 24px rgba(246, 205, 114, .34);
+    }
+
+    .live {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: rgba(248, 242, 229, .74);
+      font-size: 12px;
+      letter-spacing: .16em;
+    }
+
+    .live i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #5af0c8;
+      box-shadow: 0 0 18px rgba(90, 240, 200, .9);
+    }
+
+    .copy {
+      position: fixed;
+      z-index: 13;
+      left: clamp(44px, 4.8vw, 76px);
+      top: clamp(94px, 13vh, 130px);
+      width: min(300px, calc(100vw - 72px));
+      pointer-events: none;
+    }
+
+    .eyebrow {
+      margin: 0 0 22px;
+      color: var(--gold);
+      font-size: 12px;
+      font-weight: 760;
+      letter-spacing: .42em;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(44px, 4.7vw, 68px);
+      line-height: .96;
+      letter-spacing: 0;
+      font-weight: 660;
+      color: #fff8ea;
+      text-shadow: 0 18px 80px rgba(0, 0, 0, .44);
+    }
+
+    .rule {
+      width: 48px;
+      height: 2px;
+      margin: 26px 0 22px;
+      background: var(--gold);
+      box-shadow: 0 0 20px rgba(246, 205, 114, .38);
+    }
+
+    .copy p {
+      margin: 0;
+      max-width: 292px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.68;
+    }
+
+    .stages {
+      display: grid;
+      gap: 0;
+      margin-top: 34px;
+      width: 280px;
+      border: 1px solid rgba(246, 205, 114, .13);
+      border-radius: 10px;
+      overflow: hidden;
+      background: rgba(5, 16, 28, .32);
+      backdrop-filter: blur(10px);
+      pointer-events: auto;
+    }
+
+    .stage {
+      display: grid;
+      grid-template-columns: 48px 1fr;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(246, 205, 114, .1);
+      color: rgba(248, 242, 229, .54);
+      transition: background .25s ease, color .25s ease;
+    }
+
+    .stage:last-child { border-bottom: 0; }
+
+    .stage-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(248, 242, 229, .24);
+      color: rgba(248, 242, 229, .48);
+      font-size: 15px;
+      transition: border-color .25s ease, color .25s ease, box-shadow .25s ease;
+    }
+
+    .stage strong {
+      display: block;
+      font-size: 16px;
+      font-weight: 620;
+      color: currentColor;
+    }
+
+    .stage span {
+      display: block;
+      margin-top: 4px;
+      font-size: 12px;
+      line-height: 1.35;
+      color: rgba(248, 242, 229, .55);
+    }
+
+    .stage.is-active {
+      color: var(--ink);
+      background: rgba(246, 205, 114, .055);
+    }
+
+    .stage.is-active .stage-icon {
+      border-color: var(--gold);
+      color: var(--gold);
+      box-shadow: 0 0 24px rgba(246, 205, 114, .25);
+    }
+
+    .lens {
+      position: fixed;
+      z-index: 13;
+      top: 104px;
+      right: clamp(18px, 3.4vw, 44px);
+      width: min(336px, calc(100vw - 36px));
+      padding: 25px 23px 23px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: linear-gradient(145deg, rgba(8, 24, 39, .84), rgba(4, 14, 26, .66));
+      box-shadow: 0 30px 90px rgba(0, 0, 0, .36), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(18px);
+    }
+
+    .lens-title {
+      margin: 0 0 26px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .18em;
+      font-weight: 760;
+      text-transform: uppercase;
+    }
+
+    .entity-head {
+      display: flex;
+      gap: 15px;
+      align-items: center;
+    }
+
+    .entity-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(246, 205, 114, .9);
+      color: var(--gold);
+      font-size: 24px;
+      box-shadow: 0 0 28px rgba(246, 205, 114, .24), inset 0 0 20px rgba(246, 205, 114, .09);
+    }
+
+    .entity-name {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 640;
+      line-height: 1.2;
+    }
+
+    .entity-type {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .entity-type span { color: var(--gold); }
+
+    .divider {
+      height: 1px;
+      margin: 26px 0 22px;
+      background: linear-gradient(90deg, rgba(246, 205, 114, .26), rgba(255, 255, 255, .04));
+    }
+
+    .kicker {
+      margin: 0 0 12px;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .16em;
+      font-weight: 760;
+      text-transform: uppercase;
+    }
+
+    .metric {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    .metric b {
+      display: block;
+      font-size: 30px;
+      line-height: 1;
+      font-weight: 520;
+    }
+
+    .metric span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .path-list {
+      display: grid;
+      gap: 13px;
+      margin-top: 18px;
+    }
+
+    .path-row {
+      display: grid;
+      grid-template-columns: 20px 1fr auto;
+      gap: 11px;
+      align-items: center;
+      color: rgba(248, 242, 229, .84);
+      font-size: 13px;
+    }
+
+    .path-row i {
+      color: var(--gold);
+      font-style: normal;
+    }
+
+    .path-row em {
+      color: var(--teal);
+      font-style: normal;
+    }
+
+    .controls {
+      position: fixed;
+      z-index: 14;
+      left: 50%;
+      bottom: 26px;
+      transform: translateX(-50%);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(128px, 1fr));
+      min-width: min(690px, calc(100vw - 48px));
+      border: 1px solid rgba(248, 242, 229, .15);
+      border-radius: 999px;
+      background: rgba(5, 16, 28, .72);
+      box-shadow: 0 18px 70px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .06);
+      backdrop-filter: blur(20px);
+      overflow: hidden;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+    }
+
+    .control {
+      min-height: 72px;
+      border: 0;
+      border-right: 1px solid rgba(248, 242, 229, .11);
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      padding: 12px 22px;
+      text-align: left;
+      cursor: pointer;
+      transition: background .2s ease, transform .2s ease;
+    }
+
+    .control:last-child { border-right: 0; }
+    .control:hover { background: rgba(246, 205, 114, .07); }
+    .control:active { transform: translateY(1px); }
+
+    .control-icon {
+      width: 40px;
+      height: 40px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(246, 205, 114, .74);
+      color: var(--gold);
+      font-size: 18px;
+      box-shadow: inset 0 0 18px rgba(246, 205, 114, .08);
+    }
+
+    .control strong {
+      display: block;
+      font-size: 12px;
+      letter-spacing: .16em;
+      font-weight: 760;
+    }
+
+    .control span span {
+      display: block;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .label {
+      position: fixed;
+      z-index: 15;
+      transform: translate(-50%, -50%);
+      padding: 8px 11px;
+      border-left: 1px solid rgba(98, 233, 226, .42);
+      border-radius: 0;
+      background: linear-gradient(90deg, rgba(5, 14, 25, .5), transparent);
+      box-shadow: none;
+      color: rgba(236, 255, 252, .9);
+      font-size: 12px;
+      letter-spacing: .08em;
+      pointer-events: none;
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity .18s ease;
+    }
+
+    .label.is-visible { opacity: 1; }
+
+    .toast {
+      position: fixed;
+      z-index: 22;
+      left: 50%;
+      top: 86px;
+      transform: translateX(-50%) translateY(-10px);
+      padding: 10px 14px;
+      border: 1px solid rgba(84, 230, 223, .34);
+      border-radius: 999px;
+      background: rgba(5, 16, 28, .78);
+      color: rgba(248, 242, 229, .82);
+      font-size: 12px;
+      letter-spacing: .08em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .25s ease, transform .25s ease;
+      backdrop-filter: blur(14px);
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .loading {
+      position: fixed;
+      z-index: 30;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #071525;
+      color: var(--gold);
+      font-size: 12px;
+      letter-spacing: .18em;
+      transition: opacity .35s ease, visibility .35s ease;
+      pointer-events: none;
+    }
+
+    .loading.is-hidden {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    @media (max-width: 920px) {
+      body { overflow: auto; }
+      #scene { height: 1080px; }
+      .topbar {
+        height: 60px;
+        padding: 0 20px;
+      }
+      .brand {
+        letter-spacing: .22em;
+        font-size: 13px;
+      }
+      .live span { display: none; }
+      .copy {
+        top: 78px;
+        left: 20px;
+      }
+      h1 {
+        max-width: 300px;
+        font-size: 44px;
+      }
+      .copy p {
+        max-width: 270px;
+        font-size: 14px;
+      }
+      .stages {
+        width: min(310px, calc(100vw - 40px));
+        margin-top: 28px;
+      }
+      .stage {
+        grid-template-columns: 42px 1fr;
+        padding: 12px 14px;
+      }
+      .stage-icon {
+        width: 36px;
+        height: 36px;
+      }
+      .lens {
+        position: absolute;
+        top: 620px;
+        left: 20px;
+        right: 20px;
+        width: auto;
+      }
+      .controls {
+        position: absolute;
+        top: 1030px;
+        bottom: auto;
+        grid-template-columns: repeat(2, 1fr);
+        min-width: calc(100vw - 40px);
+        border-radius: 20px;
+      }
+      .control {
+        min-height: 60px;
+        padding: 10px 14px;
+      }
+      .control:nth-child(2) { border-right: 0; }
+      .control span span { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="Knowledge tree 3D graph"></canvas>
+
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>LOKA</span></div>
+    <div class="live"><i aria-hidden="true"></i><span>WORLD MODEL TREE</span></div>
+  </header>
+
+  <section class="copy">
+    <p class="eyebrow">WORLD MODEL</p>
+    <h1>Knowledge Tree</h1>
+    <div class="rule"></div>
+    <p>A scenario is planted as a seed, then grows into entities, relations and agent signals you can inspect.</p>
+    <div class="stages" aria-label="Growth stages">
+      <div class="stage is-active" data-stage="0"><div class="stage-icon">S</div><div><strong>Seed</strong><span>Input brief and raw signals</span></div></div>
+      <div class="stage" data-stage="1"><div class="stage-icon">O</div><div><strong>Ontology</strong><span>Core concepts take form</span></div></div>
+      <div class="stage" data-stage="2"><div class="stage-icon">R</div><div><strong>Relations</strong><span>Branches become causal paths</span></div></div>
+      <div class="stage" data-stage="3"><div class="stage-icon">A</div><div><strong>Agents</strong><span>Leaves become simulated actors</span></div></div>
+    </div>
+  </section>
+
+  <aside class="lens">
+    <p class="lens-title">Intelligence Lens</p>
+    <div class="entity-head">
+      <div class="entity-icon" id="lensIcon">A</div>
+      <div>
+        <h2 class="entity-name" id="lensName">Actors</h2>
+        <div class="entity-type">Type <span id="lensType">Core Entity</span></div>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <p class="kicker">Graph Metrics</p>
+    <div class="metric">
+      <div><b id="lensRelations">324</b><span>Linked relations</span></div>
+      <div><b id="lensSignals">2.1K</b><span>Agent signals</span></div>
+    </div>
+    <div class="divider"></div>
+    <p class="kicker">Evidence Path</p>
+    <div class="path-list" id="pathList"></div>
+  </aside>
+
+  <nav class="controls" aria-label="Tree controls">
+    <button class="control" id="growBtn" type="button"><span class="control-icon">G</span><span><strong>GROW</strong><span>Replay growth</span></span></button>
+    <button class="control" id="traceBtn" type="button"><span class="control-icon">T</span><span><strong>TRACE</strong><span>Highlight evidence</span></span></button>
+    <button class="control" id="focusBtn" type="button"><span class="control-icon">F</span><span><strong>FOCUS</strong><span>Jump to node</span></span></button>
+    <button class="control" id="orbitBtn" type="button"><span class="control-icon">O</span><span><strong>ORBIT</strong><span>Auto orbit</span></span></button>
+  </nav>
+
+  <div class="label" id="label"></div>
+  <div class="toast" id="toast">Tree event</div>
+
+  <script type="module">
+    import * as THREE from '../node_modules/three/build/three.module.js';
+    import { OrbitControls } from '../node_modules/three/examples/jsm/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('scene');
+    const label = document.getElementById('label');
+    const toast = document.getElementById('toast');
+    const pathList = document.getElementById('pathList');
+    const lens = {
+      icon: document.getElementById('lensIcon'),
+      name: document.getElementById('lensName'),
+      type: document.getElementById('lensType'),
+      relations: document.getElementById('lensRelations'),
+      signals: document.getElementById('lensSignals')
+    };
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x071525, 1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x071525, .00105);
+
+    const camera = new THREE.PerspectiveCamera(42, 1, 1, 2000);
+    camera.position.set(0, 78, 610);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = .06;
+    controls.minDistance = 270;
+    controls.maxDistance = 840;
+    controls.target.set(0, 118, 0);
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = .28;
+
+    scene.add(new THREE.HemisphereLight(0xfff0c2, 0x081522, 1.45));
+    const key = new THREE.PointLight(0xf6cd72, 4.2, 780);
+    key.position.set(-120, 210, 240);
+    scene.add(key);
+    const tealLight = new THREE.PointLight(0x54e6df, 3.8, 720);
+    tealLight.position.set(170, 40, 190);
+    scene.add(tealLight);
+    const rim = new THREE.DirectionalLight(0xcafcff, 1.5);
+    rim.position.set(120, 240, -300);
+    scene.add(rim);
+
+    const tree = new THREE.Group();
+    tree.position.set(40, -150, 0);
+    scene.add(tree);
+
+    const stars = new THREE.Group();
+    scene.add(stars);
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const clock = new THREE.Clock();
+    const branchItems = [];
+    const nodeItems = [];
+    const particleItems = [];
+    const selectable = [];
+    const dataById = new Map();
+    let hovered = null;
+    let selected = null;
+    let growth = 1;
+    let targetGrowth = 1;
+    let traceMode = true;
+    let autoOrbit = true;
+    let focusIndex = 0;
+
+    const coreLabels = [
+      ['actors', 'Actors', 'Core Entity', [0, 318, 0], 13, 'A'],
+      ['market', 'Markets', 'Domain', [-128, 396, -18], 10, 'M'],
+      ['policy', 'Policy', 'Domain', [132, 384, 12], 10, 'P'],
+      ['risk', 'Risks', 'Risk Cluster', [-188, 268, 18], 9, 'R'],
+      ['tech', 'Technologies', 'Domain', [190, 258, -18], 9, 'T'],
+      ['org', 'Organizations', 'Entity Group', [-112, 176, -10], 8, 'O'],
+      ['event', 'Events', 'Temporal Node', [116, 168, 18], 8, 'E']
+    ];
+
+    function rand(seed) {
+      const x = Math.sin(seed * 928.231) * 43758.5453;
+      return x - Math.floor(x);
+    }
+
+    function makeTextureLabel(text) {
+      const c = document.createElement('canvas');
+      const ctx = c.getContext('2d');
+      c.width = 512;
+      c.height = 128;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = '700 36px Segoe UI, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(98,233,226,.45)';
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = 'rgba(98,233,226,.38)';
+      ctx.beginPath();
+      ctx.moveTo(110, 92);
+      ctx.lineTo(402, 92);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(238,255,250,.86)';
+      ctx.fillText(text, 256, 65);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function round(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function makeBranch(id, parentId, from, to, bend, level, color = 0xf6cd72) {
+      const mid = from.clone().lerp(to, .5).add(bend);
+      const curve = new THREE.CatmullRomCurve3([from, mid, to]);
+      const points = curve.getPoints(54);
+      const geom = new THREE.BufferGeometry().setFromPoints(points);
+      geom.setDrawRange(0, 2);
+      const mat = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity: level === 0 ? .74 : level === 1 ? .48 : .2,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const line = new THREE.Line(geom, mat);
+      line.userData.branch = { id, parentId, from, to, level, curve, fullCount: points.length, active: false };
+      tree.add(line);
+      branchItems.push(line);
+
+      const fiberCount = level === 0 ? 10 : level === 1 ? 5 : 2;
+      for (let k = 0; k < fiberCount; k++) {
+        const phase = (k / fiberCount) * Math.PI * 2;
+        const amp = level === 0 ? 9 : level === 1 ? 4.8 : 2.4;
+        const fiberPoints = points.map((p, idx) => {
+          const u = idx / Math.max(1, points.length - 1);
+          const taper = Math.sin(u * Math.PI);
+          return p.clone().add(new THREE.Vector3(
+            Math.cos(phase + u * 3.4) * amp * taper,
+            Math.sin(phase * .7 + u * 2.2) * amp * .16 * taper,
+            Math.sin(phase + u * 3.4) * amp * taper
+          ));
+        });
+        const fiberGeom = new THREE.BufferGeometry().setFromPoints(fiberPoints);
+        fiberGeom.setDrawRange(0, 2);
+        const fiber = new THREE.Line(
+          fiberGeom,
+          new THREE.LineBasicMaterial({
+            color: k % 3 === 0 ? 0x62e9e2 : color,
+            transparent: true,
+            opacity: level === 0 ? .22 : level === 1 ? .16 : .1,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        fiber.userData.branch = { id: `${id}-fiber-${k}`, parentId, from, to, level, curve, fullCount: fiberPoints.length, active: false, fiber: true };
+        tree.add(fiber);
+        branchItems.push(fiber);
+      }
+
+      if (level <= 1) {
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 64, level === 0 ? 2.8 : 1.15, 14, false),
+          new THREE.MeshPhysicalMaterial({
+            color,
+            transparent: true,
+            opacity: level === 0 ? .2 : .1,
+            roughness: .18,
+            metalness: .05,
+            clearcoat: 1,
+            clearcoatRoughness: .2,
+            transmission: .25,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+          })
+        );
+        tube.userData.tubeFor = line;
+        tree.add(tube);
+        branchItems.push(tube);
+      }
+      return { id, parentId, from, to, curve, level };
+    }
+
+    function makeNode(data, color, size, leaf = false) {
+      const group = new THREE.Group();
+      group.position.copy(data.pos);
+      group.userData.node = data;
+
+      const mesh = new THREE.Mesh(
+        leaf ? new THREE.SphereGeometry(size, 14, 10) : new THREE.IcosahedronGeometry(size, 3),
+        new THREE.MeshPhysicalMaterial({
+          color: leaf ? color : 0xe8c46d,
+          emissive: color,
+          emissiveIntensity: leaf ? .18 : .18,
+          roughness: leaf ? .18 : .12,
+          metalness: leaf ? .04 : .05,
+          clearcoat: 1,
+          clearcoatRoughness: leaf ? .18 : .08,
+          transmission: leaf ? .18 : .62,
+          ior: 1.45,
+          transparent: true,
+          opacity: leaf ? .72 : .42,
+          depthWrite: false
+        })
+      );
+      mesh.userData.node = data;
+      group.add(mesh);
+
+      if (!leaf) {
+        const inner = new THREE.Mesh(
+          new THREE.SphereGeometry(size * .56, 22, 14),
+          new THREE.MeshBasicMaterial({
+            color: data.id === 'actors' || data.id === 'seed' ? 0xfff4ad : 0xe4b85c,
+            transparent: true,
+            opacity: data.id === 'actors' || data.id === 'seed' ? .9 : .72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        group.add(inner);
+
+        const facets = new THREE.LineSegments(
+          new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(size * 1.035, 2)),
+          new THREE.LineBasicMaterial({
+            color: 0xffefbd,
+            transparent: true,
+            opacity: .16,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        group.add(facets);
+
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(size * 1.24, .42, 8, 72),
+          new THREE.MeshBasicMaterial({
+            color: 0x62e9e2,
+            transparent: true,
+            opacity: .28,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        ring.rotation.x = Math.PI * .55;
+        ring.rotation.y = rand(size) * Math.PI;
+        ring.userData.orbitRing = true;
+        group.add(ring);
+
+        const ringTwo = ring.clone();
+        ringTwo.rotation.x = Math.PI * .18;
+        ringTwo.rotation.z = Math.PI * .42;
+        ringTwo.material = ring.material.clone();
+        ringTwo.material.opacity = .16;
+        ringTwo.userData.orbitRing = true;
+        group.add(ringTwo);
+      }
+
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(size * (leaf ? 1.55 : 1.9), 24, 16),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: leaf ? .028 : .048,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      group.add(halo);
+
+      if (!leaf) {
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: makeTextureLabel(data.label),
+          transparent: true,
+          depthTest: false
+        }));
+        sprite.position.set(0, -size - 12, 0);
+        sprite.scale.set(76, 19, 1);
+        group.add(sprite);
+      } else {
+        const leafMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(size * 1.15, 10, 8),
+          new THREE.MeshBasicMaterial({
+            color: 0x8ff2a0,
+            transparent: true,
+            opacity: .055,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          })
+        );
+        leafMesh.scale.set(1.5, .55, .48);
+        leafMesh.rotation.z = data.rot || 0;
+        group.add(leafMesh);
+      }
+
+      tree.add(group);
+      nodeItems.push(group);
+      selectable.push(mesh);
+      dataById.set(data.id, data);
+      return group;
+    }
+
+    function makeParticle(branch, offset, color = 0x54e6df) {
+      const p = new THREE.Mesh(
+        new THREE.SphereGeometry(1.55, 12, 8),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: .82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      p.userData.particle = { branch, offset };
+      tree.add(p);
+      particleItems.push(p);
+    }
+
+    const root = new THREE.Vector3(0, 0, 0);
+    const trunkTop = new THREE.Vector3(0, 250, 0);
+    const trunk = makeBranch('trunk', null, root, trunkTop, new THREE.Vector3(-18, 44, 10), 0);
+    makeParticle(trunk, .05);
+    makeParticle(trunk, .4, 0xf6cd72);
+
+    const seedData = { id: 'seed', label: 'Scenario Seed', type: 'Input', pos: root.clone(), parent: null, relations: 72, signals: '420' };
+    const seedNode = makeNode(seedData, 0xf6cd72, 17, false);
+    seedNode.position.y = -6;
+
+    coreLabels.forEach(([id, labelText, type, arr, size, icon], i) => {
+      const to = new THREE.Vector3(...arr);
+      const from = i === 0 ? trunkTop.clone().add(new THREE.Vector3(0, -28, 0)) : trunkTop.clone().lerp(to, .18);
+      const bend = new THREE.Vector3((to.x - from.x) * .18, 42 + rand(i) * 34, (to.z - from.z) * .18);
+      const branch = makeBranch(`branch-${id}`, 'trunk', from, to, bend, 1);
+      makeParticle(branch, rand(i + 20));
+      const data = {
+        id,
+        label: labelText,
+        type,
+        icon,
+        pos: to,
+        parent: 'seed',
+        branchId: branch.id,
+        relations: Math.round(180 + rand(i + 2) * 440),
+        signals: `${(1.2 + rand(i + 3) * 2.8).toFixed(1)}K`
+      };
+      makeNode(data, 0xf6cd72, size, false);
+
+      const leafCount = 4 + Math.floor(rand(i + 4) * 3);
+      for (let j = 0; j < leafCount; j++) {
+        const side = j % 2 === 0 ? 1 : -1;
+        const angle = -0.55 + (j / Math.max(1, leafCount - 1)) * 1.1;
+        const length = 34 + rand(i * 50 + j) * 54;
+        const start = from.clone().lerp(to, .5 + rand(i * 80 + j) * .38);
+        const out = new THREE.Vector3(
+          Math.cos(angle) * length * side + (rand(i + j + 8) - .5) * 16,
+          18 + rand(i + j + 9) * 44,
+          Math.sin(angle) * length * .62 + (rand(i + j + 10) - .5) * 38
+        );
+        const end = start.clone().add(out);
+        const twig = makeBranch(`twig-${id}-${j}`, branch.id, start, end, out.clone().multiplyScalar(.18), 2, j % 5 === 0 ? 0x54e6df : 0xf6cd72);
+        if (j % 5 === 0) makeParticle(twig, rand(i * 13 + j), 0x54e6df);
+        const leafData = {
+          id: `leaf-${id}-${j}`,
+          label: ['Investor', 'Regulator', 'Producer', 'Signal', 'Risk', 'Agent'][j % 6],
+          type: j % 5 === 0 ? 'Agent Signal' : 'Graph Node',
+          pos: end,
+          parent: id,
+          branchId: twig.id,
+          rot: angle,
+          relations: Math.round(20 + rand(j + i) * 90),
+          signals: Math.round(80 + rand(j + i + 1) * 520).toString()
+        };
+        makeNode(leafData, j % 5 === 0 ? 0x54e6df : 0x8ff2a0, j % 5 === 0 ? 3.2 : 2.35, true);
+      }
+    });
+
+    function makeRoots() {
+      for (let i = 0; i < 10; i++) {
+        const angle = rand(i) * Math.PI * 2;
+        const len = 70 + rand(i + 1) * 150;
+        const end = new THREE.Vector3(Math.cos(angle) * len, -38 - rand(i + 2) * 36, Math.sin(angle) * len);
+        const branch = makeBranch(`root-${i}`, 'seed', root, end, new THREE.Vector3(Math.cos(angle) * 42, -30, Math.sin(angle) * 42), 2, 0x54e6df);
+        if (i % 5 === 0) makeParticle(branch, rand(i + 9), 0x54e6df);
+      }
+    }
+
+    function makeStars() {
+      const geom = new THREE.BufferGeometry();
+      const positions = [];
+      const colors = [];
+      for (let i = 0; i < 620; i++) {
+        positions.push((rand(i + 10) - .5) * 1500, (rand(i + 20) - .45) * 950, (rand(i + 30) - .5) * 1200);
+        const teal = rand(i + 40) > .72;
+        colors.push(teal ? .32 : 1, teal ? .9 : .78, teal ? .88 : .44);
+      }
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      const pts = new THREE.Points(
+        geom,
+        new THREE.PointsMaterial({
+          size: 1.45,
+          vertexColors: true,
+          transparent: true,
+          opacity: .42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      stars.add(pts);
+    }
+
+    makeRoots();
+    makeStars();
+    selected = dataById.get('actors');
+    updateLens(selected);
+
+    function branchStart(branch) {
+      const levelStart = [0, .17, .44][branch.level] || .62;
+      const levelSpan = [0.28, .38, .44][branch.level] || .3;
+      return THREE.MathUtils.clamp((growth - levelStart) / levelSpan, 0, 1);
+    }
+
+    function visibleForData(data) {
+      if (growth >= 1) return 1;
+      if (data.id === 'seed') return THREE.MathUtils.clamp(growth / .18, 0, 1);
+      if (!data.branchId) return 1;
+      const line = branchItems.find(obj => obj.userData.branch?.id === data.branchId);
+      return line ? branchStart(line.userData.branch) : 1;
+    }
+
+    function isInSelectedPath(data) {
+      if (!selected || !traceMode) return false;
+      if (data.id === selected.id) return true;
+      if (selected.parent && data.id === selected.parent) return true;
+      if (data.id === 'seed') return true;
+      return false;
+    }
+
+    function updateLens(data) {
+      lens.icon.textContent = data.icon || data.label.slice(0, 1);
+      lens.name.textContent = data.label;
+      lens.type.textContent = data.type;
+      lens.relations.textContent = Number(data.relations || 0).toLocaleString();
+      lens.signals.textContent = data.signals || '128';
+      const parent = data.parent ? dataById.get(data.parent) : null;
+      const rows = [
+        ['S', 'Scenario Seed', parent ? 'root' : 'active'],
+        ['O', parent ? parent.label : 'Ontology', parent ? 'parent' : 'self'],
+        ['R', data.type, 'node'],
+        ['A', data.label, 'selected']
+      ];
+      pathList.innerHTML = rows.map(([icon, name, tag]) => `<div class="path-row"><i>${icon}</i><span>${name}</span><em>${tag}</em></div>`).join('');
+    }
+
+    function setSelected(data) {
+      selected = data;
+      updateLens(data);
+      traceMode = true;
+      showToast(`Tracing ${data.label}`);
+    }
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add('is-visible');
+      window.clearTimeout(showToast.timer);
+      showToast.timer = window.setTimeout(() => toast.classList.remove('is-visible'), 1400);
+    }
+
+    function updateStages() {
+      const stage = growth < .2 ? 0 : growth < .48 ? 1 : growth < .78 ? 2 : 3;
+      document.querySelectorAll('.stage').forEach((el, i) => el.classList.toggle('is-active', i <= stage));
+    }
+
+    function resize() {
+      const w = window.innerWidth;
+      const h = Math.max(window.innerHeight, window.innerWidth <= 920 ? 1080 : window.innerHeight);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+
+    function updatePointer(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function pick() {
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(selectable, false)[0];
+      hovered = hit ? hit.object.userData.node : null;
+    }
+
+    function updateLabel() {
+      if (!hovered) {
+        label.classList.remove('is-visible');
+        return;
+      }
+      const pos = hovered.pos.clone();
+      tree.localToWorld(pos);
+      pos.project(camera);
+      label.textContent = hovered.label;
+      label.style.left = `${(pos.x * .5 + .5) * window.innerWidth}px`;
+      label.style.top = `${(-pos.y * .5 + .5) * window.innerHeight + 32}px`;
+      label.classList.add('is-visible');
+    }
+
+    window.addEventListener('resize', resize);
+    window.addEventListener('pointermove', event => {
+      updatePointer(event);
+      pick();
+    });
+    window.addEventListener('click', event => {
+      updatePointer(event);
+      pick();
+      if (hovered) setSelected(hovered);
+    });
+
+    document.getElementById('growBtn').addEventListener('click', () => {
+      growth = 0;
+      targetGrowth = 1;
+      showToast('Growth replay started');
+    });
+    document.getElementById('traceBtn').addEventListener('click', () => {
+      traceMode = !traceMode;
+      showToast(traceMode ? 'Evidence path enabled' : 'Evidence path cleared');
+    });
+    document.getElementById('focusBtn').addEventListener('click', () => {
+      const core = coreLabels.map(([id]) => dataById.get(id)).filter(Boolean);
+      focusIndex = (focusIndex + 1) % core.length;
+      setSelected(core[focusIndex]);
+    });
+    document.getElementById('orbitBtn').addEventListener('click', () => {
+      autoOrbit = !autoOrbit;
+      controls.autoRotate = autoOrbit;
+      showToast(autoOrbit ? 'Auto orbit enabled' : 'Auto orbit paused');
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      growth += (targetGrowth - growth) * .028;
+      updateStages();
+
+      branchItems.forEach(obj => {
+        if (obj.userData.branch) {
+          const branch = obj.userData.branch;
+          const v = branchStart(branch);
+          obj.geometry.setDrawRange(0, Math.max(2, Math.floor(branch.fullCount * v)));
+          const activePath = selected && (branch.id === selected.branchId || branch.id === dataById.get(selected.parent || '')?.branchId || branch.id === 'trunk');
+          const baseOpacity = branch.fiber
+            ? (branch.level === 0 ? .2 : branch.level === 1 ? .13 : .065)
+            : (branch.level === 0 ? .62 : branch.level === 1 ? .34 : .16);
+          obj.material.opacity = activePath && traceMode ? (branch.fiber ? .34 : .72) : baseOpacity;
+          obj.material.color.setHex(activePath && traceMode ? 0x62e9e2 : branch.level === 2 && branch.id.startsWith('root') ? 0x54e6df : 0xf3d17a);
+        } else if (obj.userData.tubeFor) {
+          const v = branchStart(obj.userData.tubeFor.userData.branch);
+          obj.scale.setScalar(Math.max(.001, v));
+          const tubeBranch = obj.userData.tubeFor.userData.branch;
+          obj.material.opacity = tubeBranch.level === 0 ? .16 : .075;
+        }
+      });
+
+      nodeItems.forEach(group => {
+        const data = group.userData.node;
+        const v = visibleForData(data);
+        group.scale.setScalar(Math.max(.001, v));
+        group.children.forEach((child, childIndex) => {
+          if (child.material) {
+            const path = isInSelectedPath(data);
+            if (child.material.emissiveIntensity !== undefined) child.material.emissiveIntensity = path ? .8 : data.id === 'seed' ? .58 : .28;
+            if (child.userData.orbitRing) child.rotation.z += .003 + childIndex * .0007;
+          }
+        });
+        if (data.id === selected?.id) group.rotation.y += .01;
+      });
+
+      particleItems.forEach(p => {
+        const item = p.userData.particle;
+        const v = branchStart(item.branch);
+        p.visible = v > .12;
+        const u = (t * .13 + item.offset) % Math.max(v, .14);
+        const point = item.branch.curve.getPoint(THREE.MathUtils.clamp(u, 0, 1));
+        p.position.copy(point);
+        p.scale.setScalar(traceMode && selected ? 1.45 : 1);
+      });
+
+      stars.rotation.y -= .00018;
+      tree.rotation.y += .00045;
+      controls.update();
+      updateLabel();
+      renderer.render(scene, camera);
+    }
+
+    resize();
+    animate();
+  </script>
+</body>
+</html>

@@ -7,10 +7,12 @@
 // Data-driven from USE_CASE_DEMOS, so every case gets a detail page.
 
 import { getDemoForIndex, densifyKG, enrichReport } from '../data/use_case_demos.js';
+import '../styles/case-detail-demo.css';
+import { mountCaseMagic } from './case-magic.js';
 
 // A static, dark "snapshot" of the simulated knowledge graph, drawn from the
 // case's anchor entities (deterministic layout — no WebGL, no randomness).
-const KG_COLORS = ['#fb7c4d', '#4ade80', '#60a5fa', '#f472b6', '#fbbf24', '#a78bfa', '#34d399'];
+const KG_COLORS = ['#c2a15a', '#d4b872', '#a9853f', '#c9b489', '#c2a15a', '#b89750', '#d4b872'];
 function _kgSnapshot(demo) {
   const W = 760, H = 380, cx = W / 2, cy = H / 2;
   const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : []).filter(n => n.type !== 'Metric');
@@ -42,70 +44,953 @@ function _kgSnapshot(demo) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${E}${S}${A}</svg>`;
 }
 
-const AVA = ['#fb7c4d', '#4ade80', '#60a5fa', '#f472b6', '#a78bfa'];
 function _esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
-// A compact "node detail" card for the most-connected entity in the graph.
-function _profileCard(demo, kg) {
-  const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : []).filter(n => n.type !== 'Metric');
-  if (!anchors.length) return '';
-  const deg = {};
-  (kg.edges || []).forEach(e => { deg[e.from] = (deg[e.from] || 0) + 1; deg[e.to] = (deg[e.to] || 0) + 1; });
-  const top = anchors.slice().sort((a, b) => (deg[b.id] || 0) - (deg[a.id] || 0))[0];
-  const connections = deg[top.id] || 0;
-  const linked = anchors.filter(a => a.id !== top.id && (kg.edges || []).some(e => (e.from === top.id && e.to === a.id) || (e.to === top.id && e.from === a.id))).slice(0, 4).map(a => a.name);
-  const chips = linked.map(n => `<span class="cd-prof__chip">${_esc(n)}</span>`).join('');
-  return `
-    <div class="cd-prof">
-      <div class="cd-prof__head">
-        <div class="cd-prof__av">${_esc((top.name || '?')[0])}</div>
-        <div>
-          <div class="cd-prof__name">${_esc(top.name)}</div>
-          <div class="cd-prof__type">${_esc(top.type)} · core node</div>
-        </div>
-        <div class="cd-prof__stat"><span>${connections}</span><small>connections</small></div>
-      </div>
-      <p class="cd-prof__role">${_esc(top.summary || 'A key node in the simulated world — behaviour ripples through its connections.')}</p>
-      ${chips ? `<div class="cd-prof__chips"><span class="cd-prof__chips-l">Connected</span>${chips}</div>` : ''}
-    </div>`;
+// Refined schematic illustrations for each modelling stage — the pinned left
+// visual of the 02 split-screen. On-brand (gold/navy, no external images), drawn
+// on a faint grid backdrop so each reads as a deliberate "instrument view" rather
+// than placeholder line-art. viewBox 300×360 matches the 5:6 frame.
+// Stage 1 (knowledge graph) reuses the real KG snapshot, injected by the caller.
+const _G = 'rgba(212,184,114,0.95)';  // bright gold
+const _GM = 'rgba(194,161,90,0.72)';  // mid gold
+const _GD = 'rgba(194,161,90,0.42)';  // faint gold
+const _W = 'rgba(233,238,244,0.58)';  // faint white
+function _methodStageArt(i, ctx = {}) {
+  // LANDSCAPE instrument panels (640x360) — the method card now runs the panel
+  // across the FULL card width, so the art is composed for a wide frame and
+  // micro-copy sits at 10.5-13px (legible at ~700px rendered width).
+  const stamp = ['SYS/01 · MODEL', 'SYS/02 · GRAPH', 'SYS/03 · FUTURES', 'SYS/04 · CAL/VAL', 'SYS/05 · REPORT'][i] || 'SYS';
+  const mono = (x, y, text, col = _GD, size = 11, anchor = 'start') =>
+    `<text x="${x}" y="${y}" fill="${col}" font-family="JetBrains Mono, monospace" font-size="${size}" letter-spacing="1.2" text-anchor="${anchor}">${text}</text>`;
+  const chrome = (readout) => `
+    <defs>
+      <radialGradient id="mg${i}" cx="50%" cy="42%" r="70%">
+        <stop offset="0%" stop-color="rgba(194,161,90,0.12)"/>
+        <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+      </radialGradient>
+    </defs>
+    <rect x="0" y="0" width="640" height="360" fill="url(#mg${i})"/>
+    ${Array.from({ length: 7 }, (_, k) => `<line x1="0" y1="${45 + k * 45}" x2="640" y2="${45 + k * 45}" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>`).join('')}
+    ${Array.from({ length: 9 }, (_, k) => `<line x1="${64 + k * 64}" y1="0" x2="${64 + k * 64}" y2="360" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>`).join('')}
+    <g stroke="${_GD}" stroke-width="1.3" fill="none">
+      <path d="M12 22V12H22 M618 12H628V22 M628 338V348H618 M22 348H12V338"/>
+    </g>
+    ${mono(22, 33, stamp, _GM, 10.5)}
+    ${readout ? mono(22, 344, readout, _GD, 10.5) : ''}`;
+  const wrap = (inner, readout) => `<svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid meet" fill="none" aria-hidden="true">${chrome(readout)}${inner}</svg>`;
+  const dot = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+
+  switch (i) {
+    case 0: { // Model design — four subsystem blocks wired through a live hub
+      const blocks = [
+        [140, 104, 'SECTORS'], [500, 104, 'CAPITAL'],
+        [140, 262, 'LABOR'], [500, 262, 'POLICY'],
+      ];
+      const hub = [320, 183];
+      return wrap(`
+        ${blocks.map(([x, y, lbl]) => `
+          <rect x="${x - 62}" y="${y - 36}" width="124" height="72" rx="10" stroke="${_GM}" stroke-width="1.6" fill="rgba(194,161,90,0.06)"/>
+          ${mono(x, y - 16, lbl, _GM, 10.5, 'middle')}
+          ${[0, 1, 2].map((b) => `<rect x="${x - 42 + b * 30}" y="${y + 24 - (10 + ((x + y + b * 37) % 15))}" width="20" height="${10 + ((x + y + b * 37) % 15)}" rx="2" fill="${b === 1 ? _GM : _GD}"/>`).join('')}
+          <path class="adash" d="M${x + (x < hub[0] ? 62 : -62)} ${y} L${hub[0]} ${hub[1]}" stroke="${_GM}" stroke-width="1.4"/>`).join('')}
+        <circle class="apulse" cx="${hub[0]}" cy="${hub[1]}" r="48" stroke="${_GD}" stroke-width="1.2" fill="none"/>
+        <circle cx="${hub[0]}" cy="${hub[1]}" r="33" stroke="${_G}" stroke-width="2" fill="rgba(11,18,28,0.8)"/>
+        ${mono(hub[0], hub[1] + 4, 'WORLD', _G, 11, 'middle')}
+        ${dot(hub[0], hub[1] - 33, 3, _G)}${dot(hub[0], hub[1] + 33, 3, _G)}
+        ${dot(hub[0] - 33, hub[1], 3, _G)}${dot(hub[0] + 33, hub[1], 3, _G)}`,
+      'levers 12 · channels 04');
+    }
+    case 1: { // Knowledge graph — wide mini-network with REAL anchor labels
+      const cx = 320, cy = 186;
+      const ring = Array.from({ length: 8 }, (_, k) => {
+        const a = (k / 8) * Math.PI * 2 - Math.PI / 2;
+        const r = 150 + (k % 2) * 40;
+        return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.62];
+      });
+      const sats = Array.from({ length: 30 }, (_, k) => {
+        const base = ring[k % ring.length];
+        const a = (k * 2.4);
+        const r = 26 + (k % 4) * 14;
+        return [base[0] + Math.cos(a) * r, base[1] + Math.sin(a) * r];
+      }).filter(([x, y]) => x > 26 && x < 614 && y > 50 && y < 330);
+      const names = (ctx.anchors || []).slice(0, 4).map((n) => (n.length > 16 ? n.slice(0, 15) + '…' : n));
+      return wrap(`
+        <g stroke="${_GD}" stroke-width="1">
+          ${ring.map(([x, y]) => `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}"/>`).join('')}
+          ${ring.map(([x, y], k) => { const [nx, ny] = ring[(k + 1) % ring.length]; return k % 2 ? `<line x1="${x}" y1="${y}" x2="${nx}" y2="${ny}" opacity="0.5"/>` : ''; }).join('')}
+          ${sats.map(([x, y], k) => { const b = ring[k % ring.length]; return `<line x1="${b[0]}" y1="${b[1]}" x2="${x}" y2="${y}" opacity="0.55"/>`; }).join('')}
+        </g>
+        ${sats.map(([x, y], k) => dot(x, y, 2.2 + (k % 3), k % 5 ? _GD : _GM)).join('')}
+        ${ring.map(([x, y], k) => dot(x, y, 4.6 + (k % 2) * 1.6, _GM)).join('')}
+        <circle class="apulse" cx="${cx}" cy="${cy}" r="22" stroke="${_GD}" stroke-width="1.2" fill="none"/>
+        ${dot(cx, cy, 9, _G)}
+        ${names.map((n, k) => {
+          const p = ring[k * 2] || [cx, cy - 40];
+          return `<rect x="${p[0] + 8}" y="${p[1] - 24}" width="${n.length * 7 + 14}" height="19" rx="3.5" fill="rgba(11,18,28,0.75)"/>` +
+            mono(p[0] + 15, p[1] - 10, n, '#e9eef4', 10.5);
+        }).join('')}`,
+      `entities ${(ctx.entityCount || 480).toLocaleString('en-US')}`);
+    }
+    case 2: { // Scenario engine — three futures + probability cone
+      const o = [70, 185];
+      return wrap(`
+        <path d="M${o[0]} ${o[1]} C 260 185, 360 78, 560 60 L 560 316 C 360 292, 260 185, ${o[0]} ${o[1]} Z" fill="rgba(212,184,114,0.07)"/>
+        <line x1="${o[0]}" y1="64" x2="${o[0]}" y2="318" stroke="${_GD}" stroke-width="1.1" stroke-dasharray="3 5"/>
+        ${mono(o[0], 54, 'T0', _GD, 10.5, 'middle')}
+        <path d="M${o[0]} ${o[1]} C 260 185, 360 78, 560 60" stroke="${_GM}" stroke-width="2.6"/>
+        <path class="adash" d="M${o[0]} ${o[1]} C 260 185, 370 180, 560 172" stroke="${_G}" stroke-width="3.2"/>
+        <path d="M${o[0]} ${o[1]} C 260 185, 360 292, 560 316" stroke="${_W}" stroke-width="2.4"/>
+        <circle cx="${o[0]}" cy="${o[1]}" r="8" stroke="${_G}" stroke-width="2.2" fill="rgba(11,18,28,0.85)"/>
+        ${dot(560, 60, 6, _GM)}${dot(560, 172, 7, _G)}${dot(560, 316, 6, _W)}
+        ${mono(572, 64, 'UPSIDE', _GM, 10.5)}
+        ${mono(572, 176, 'CENTRAL', _G, 10.5)}
+        ${mono(572, 320, 'DOWNSIDE', _W, 10.5)}`,
+      '3 futures · feedback on');
+    }
+    case 3: { // Calibrate & validate — stress gauge left, pass checklist right
+      const cx = 190, cy = 216, r = 118;
+      const checks = ['elasticities within bounds', 'backtest 2016–24', 'sensitivity ±1σ', 'counterfactual holdout'];
+      return wrap(`
+        <path d="M${cx - r} ${cy} A${r} ${r} 0 0 1 ${cx + r} ${cy}" stroke="${_GD}" stroke-width="12" stroke-linecap="round"/>
+        <path d="M${cx - r} ${cy} A${r} ${r} 0 0 1 ${cx + r * 0.26} ${cy - r * 0.97}" stroke="${_G}" stroke-width="12" stroke-linecap="round"/>
+        <line x1="${cx}" y1="${cy}" x2="${cx + 60}" y2="${cy - 74}" stroke="${_G}" stroke-width="3.6" stroke-linecap="round"/>
+        <circle cx="${cx}" cy="${cy}" r="7.5" fill="${_G}"/>
+        ${mono(cx - r, cy + 24, '0', _GD, 10.5, 'middle')}${mono(cx + r, cy + 24, '1σ', _GD, 10.5, 'middle')}
+        ${checks.map((c, k) => `
+          <path d="M400 ${102 + k * 52} l8 8 l15 -17" stroke="${_G}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          ${mono(438, 108 + k * 52, c, _W, 12.5)}
+          <line x1="400" y1="${124 + k * 52}" x2="600" y2="${124 + k * 52}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>`).join('')}`,
+      'fit Δ 2.1% · stress 240 runs · pass');
+    }
+    case 4: { // Output — report sheet left, headline metric writ large right
+      const headline = ctx.endLabel || '+8%';
+      const fs = headline.length > 8 ? 40 : 56;
+      return wrap(`
+        <rect x="84" y="56" width="188" height="252" rx="12" stroke="${_GM}" stroke-width="1.8" fill="rgba(255,255,255,0.025)"/>
+        ${mono(108, 92, 'FINDINGS', _GD, 10.5)}
+        ${[116, 134, 152].map((y) => `<line x1="108" y1="${y}" x2="248" y2="${y}" stroke="${_W}" stroke-width="1.6"/>`).join('')}
+        <line x1="108" y1="170" x2="206" y2="170" stroke="${_W}" stroke-width="1.6"/>
+        ${[0, 1, 2, 3].map((k) => `<rect x="${108 + k * 32}" y="${284 - (30 + k * 17)}" width="20" height="${30 + k * 17}" rx="2.5" fill="${k === 3 ? _G : _GD}"/>`).join('')}
+        <circle cx="242" cy="280" r="15" stroke="${_GM}" stroke-width="1.2" fill="none"/>
+        ${mono(242, 284, 'L', _GM, 10.5, 'middle')}
+        ${mono(340, 150, 'CENTRAL CASE', _GD, 11)}
+        <text x="340" y="${150 + fs + 14}" fill="${_G}" font-family="Source Serif 4, serif" font-size="${fs}" font-weight="600">${headline}</text>
+        <line x1="340" y1="${150 + fs + 34}" x2="580" y2="${150 + fs + 34}" stroke="rgba(194,161,90,0.35)" stroke-width="1"/>
+        ${mono(340, 150 + fs + 56, 'BY HORIZON END · CITED', _GD, 10.5)}`,
+      '8 sections · sources cited');
+    }
+    default:
+      return wrap(dot(320, 180, 6, _G), '');
+  }
 }
 
-// The agent activity feed (OASIS-style posts) for this scenario.
-function _feed(demo) {
-  if (!demo.feed || !demo.feed.length) return '';
-  const tone = { POSITIVE: 'pos', NEUTRAL: 'neu', NEGATIVE: 'neg' };
-  return demo.feed.map((p, i) => `
-    <div class="cd-post">
-      <div class="cd-post__av" style="background:${AVA[i % AVA.length]}">${_esc((p.name || '?')[0])}</div>
-      <div class="cd-post__body">
-        <div class="cd-post__meta"><span class="cd-post__name">${_esc(p.name)}</span><span class="cd-post__handle">${_esc(p.handle)}</span><span class="cd-post__round">· Round ${p.round}</span></div>
-        <p class="cd-post__text">${_esc(p.text)}</p>
-        <div class="cd-post__foot"><span>↑ ${(p.up || 0).toLocaleString()}</span><span>↻ ${(p.repost || 0).toLocaleString()}</span><span class="cd-post__sent cd-post__sent--${tone[p.sentiment] || 'neu'}">${_esc(p.sentiment || 'NEUTRAL')}</span></div>
-      </div>
-    </div>`).join('');
+// Parse a hero metric string ("58–62%", "1.7–1.8×", "+6.5–8.2%", "$9.2B") into
+// { first, final } — first = the leading numeric to count up from 0, final =
+// the full display string (esc'd) shown once the count finishes.
+function _countParts(raw) {
+  // Strip tags WITHOUT inserting whitespace, so "<em>58–62</em>%" → "58–62%"
+  // (not "58–62 %"). Then collapse any real runs of spaces.
+  const final = String(raw || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  const m = final.match(/-?\d+(?:\.\d+)?/);
+  return { first: m ? m[0] : null, final };
 }
 
-const STAGES = [
-  ['Ontology', 'An LLM reads the scenario and extracts the entity types and relationships that matter.'],
-  ['Knowledge graph', 'A Zep-backed graph is built from those entities — the "world" the agents live in.'],
-  ['Agent profiles', 'Agents are sampled from real demographic and firm-level distributions, each with goals and constraints.'],
-  ['OASIS simulation', 'Agents interact over many rounds, forming and revising expectations as the scenario unfolds.'],
-  ['Report', 'A ReACT report agent aggregates behaviour through IO + CGE + Monte-Carlo layers into the findings below.'],
-];
+
+function _stripHtml(html) {
+  return String(html || '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function _truncate(text, max = 180) {
+  const clean = _stripHtml(text);
+  return clean.length > max ? `${clean.slice(0, max - 1).trim()}...` : clean;
+}
+
+function _sectionByTitle(report, re) {
+  return (report.sections || []).find(s => re.test(s.title || '')) || null;
+}
+
+// Pull up to `max` distinct real source domains from the report — sourced
+// citations write "SourceName (domain.com): …" inside data-source blockquotes,
+// with inline "(domain.com)" mentions as a fallback. Used to give evidence
+// cards a real citation instead of a generic label.
+function _extractSourceDomains(report, max = 3) {
+  const body = (report.sections || []).map(s => s.body || '').join('\n');
+  const out = [];
+  const seen = new Set();
+  const push = (d) => {
+    const key = d.toLowerCase();
+    if (d && !seen.has(key)) { seen.add(key); out.push(d); }
+  };
+  // Prefer domains that appear inside a cited blockquote parenthetical.
+  const bq = /<blockquote[^>]*data-source[^>]*>[\s\S]*?\(([a-z0-9][a-z0-9.-]*\.[a-z]{2,})\)/gi;
+  let m;
+  while ((m = bq.exec(body)) && out.length < max) push(m[1]);
+  if (out.length < max) {
+    const inline = /\(([a-z0-9][a-z0-9.-]*\.(?:com|org|gov|net|io|edu|int|sa|ae)[a-z.]*)\)/gi;
+    while ((m = inline.exec(body)) && out.length < max) push(m[1]);
+  }
+  return out.slice(0, max);
+}
+
+// "ResearchAndAdvisoryFirm" / "sovereign_wealth_fund" → "Research And Advisory Firm"
+function _prettyName(s) {
+  const spaced = String(s || '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return spaced.length > 22 ? spaced.slice(0, 21).trimEnd() + '…' : spaced;
+}
+
+function _kicker(label) {
+  return `<div class="cd-kicker reveal"><span class="dot"></span><span>${_esc(label)}</span></div>`;
+}
+
+function _initRiskGauges(root) {
+  const NS = 'http://www.w3.org/2000/svg';
+  root.querySelectorAll('[data-gauge]').forEach((el) => {
+    const v = parseFloat(el.getAttribute('data-gauge'));
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('width', '46');
+    s.setAttribute('height', '28');
+    s.setAttribute('viewBox', '0 0 46 28');
+    function arc(a0, a1, col) {
+      const r = 18;
+      const cx = 23;
+      const cy = 24;
+      const p = document.createElementNS(NS, 'path');
+      const x0 = cx + r * Math.cos(Math.PI - a0 * Math.PI);
+      const y0 = cy - r * Math.sin(Math.PI - a0 * Math.PI);
+      const x1 = cx + r * Math.cos(Math.PI - a1 * Math.PI);
+      const y1 = cy - r * Math.sin(Math.PI - a1 * Math.PI);
+      p.setAttribute('d', `M${x0} ${y0} A18 18 0 0 1 ${x1} ${y1}`);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', col);
+      p.setAttribute('stroke-width', '3.4');
+      p.setAttribute('stroke-linecap', 'round');
+      return p;
+    }
+    s.appendChild(arc(0, 0.4, '#5f7d63'));   // scn-up (cool green)
+    s.appendChild(arc(0.4, 0.7, '#a9853f')); // accent gold
+    s.appendChild(arc(0.7, 1, '#a2503a'));   // risk-high (cool brick)
+    const ang = Math.PI - v * Math.PI;
+    const nx = 23 + 15 * Math.cos(ang);
+    const ny = 24 - 15 * Math.sin(ang);
+    const n = document.createElementNS(NS, 'line');
+    n.setAttribute('x1', '23');
+    n.setAttribute('y1', '24');
+    n.setAttribute('x2', String(nx));
+    n.setAttribute('y2', String(ny));
+    n.setAttribute('stroke', '#1c2530');
+    n.setAttribute('stroke-width', '1.6');
+    n.setAttribute('stroke-linecap', 'round');
+    s.appendChild(n);
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', '23');
+    c.setAttribute('cy', '24');
+    c.setAttribute('r', '2');
+    c.setAttribute('fill', '#1c2530');
+    s.appendChild(c);
+    el.appendChild(s);
+  });
+}
+
+// Derive x-axis tick labels from a case's timeHorizon (≤6 ticks, legible).
+function _horizonTicks(horizon) {
+  const h = String(horizon || '').trim().toLowerCase();
+  const m = h.match(/^(\d+)\s*(y|mo|w)$/);
+  if (m) {
+    const n = parseInt(m[1], 10), unit = m[2];
+    if (unit === 'y') {
+      // Years: cap at 6 ticks — long horizons step (15y → Today, Y3…Y15).
+      const step = Math.ceil(n / 5);
+      const t = ['Today'];
+      for (let y = step; y <= n; y += step) t.push(`Y${y}`);
+      return t;
+    }
+    if (unit === 'mo') return ['Today', 'M2', 'M4', 'M6', 'M9', `M${n}`];
+    if (unit === 'w') { // weeks: evenly spaced Wk0…WkN
+      const t = ['Wk0'];
+      const step = Math.max(1, Math.round(n / 5));
+      for (let w = step; w <= n; w += step) t.push(`Wk${w}`);
+      if (t[t.length - 1] !== `Wk${n}`) t.push(`Wk${n}`);
+      return t.slice(0, 6);
+    }
+  }
+  return ['Today', '·', '·', '·', '·', 'Horizon']; // fallback
+}
+
+// Parse a hero `num` into a numeric target + its unit, so the chart can honestly
+// label the endpoint and pick a percentage vs indexed y-axis.
+function _metricTarget(num) {
+  // Strip tags WITHOUT inserting whitespace so "<em>58–62</em>%" → "58–62%".
+  const clean = String(num || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); // e.g. "58–62%", "$9.2B", "3×"
+  const nums = (clean.match(/\d+(?:\.\d+)?/g) || []).map(parseFloat);
+  const isPct = /%/.test(clean) && !/\$/.test(clean);
+  const isX = /×|x\b/i.test(clean);
+  // Value used for a percentage y-axis (upper of a range, else the single value).
+  const val = nums.length ? nums[nums.length - 1] : null;
+  return { clean, val, isPct, isX };
+}
+
+// Build the chart config for a case from its headline metric + horizon.
+function _chartData(demo) {
+  const hero0 = (demo.hero || [])[0] || {};
+  const title = _stripHtml((hero0.label || '').split('<br>')[0]) || 'Central trajectory';
+  const horizon = (demo.params && demo.params.timeHorizon) || '';
+  const { clean, val, isPct } = _metricTarget(hero0.num || '');
+  return { title, horizon, endLabel: clean, target: val, isPct };
+}
+
+function _initScenarioChart(svg, chartData) {
+  if (!svg) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cd = chartData || {};
+  const W = 640;
+  const H = 300;
+  const pad = { t: 24, r: 62, b: 34, l: 46 };
+  const cw = W - pad.l - pad.r;
+  const ch = H - pad.t - pad.b;
+  const labels = _horizonTicks(cd.horizon);
+  const last = labels.length - 1;
+
+  // Percentage metrics keep a real % y-axis anchored around the target. Absolute
+  // metrics ($, ×, counts) use an honest indexed axis: 0 → 100% of the Year-N
+  // target, so we never invent fake intermediate absolute numbers.
+  const pctMode = !!cd.isPct && Number.isFinite(cd.target);
+  let yMin, yMax, yFmt, centralEnd;
+  if (pctMode) {
+    const tgt = cd.target;
+    yMin = Math.max(0, Math.floor((tgt - 22) / 5) * 5);
+    yMax = Math.ceil((tgt + 8) / 5) * 5;
+    yFmt = (v) => `${Math.round(v)}%`;
+    centralEnd = cd.endLabel;
+  } else {
+    yMin = 0; yMax = 100;
+    yFmt = (v) => `${Math.round(v)}%`;
+    centralEnd = cd.endLabel; // real endpoint string at the top of the curve
+  }
+  const yAxisLabel = pctMode ? '' : `% of ${labels[last] || 'target'} target`;
+
+  // Normalised progress curves (0..1) shared by both modes; mapped into the
+  // y-range so the three scenarios diverge from a common start toward the target.
+  const up = [0, 0.30, 0.55, 0.74, 0.89, 1.0];
+  const ce = [0, 0.24, 0.46, 0.64, 0.82, 0.95];
+  const dn = [0, 0.18, 0.33, 0.45, 0.54, 0.60];
+  const toRange = (p) => pctMode
+    ? (yMin + p * (cd.target - yMin) + p * 6) // percentage: start low, rise toward target (+headroom for upside)
+    : (p * 100);                              // indexed: 0..100
+  const clampY = (v) => Math.min(yMax, Math.max(yMin, v));
+
+  // Endpoint labels: central = the real metric string; up/down = scaled variants
+  // for percentage mode (honest ± around the target); indexed mode shows only the
+  // central real endpoint to avoid inventing numbers.
+  const scalePct = (base, f) => {
+    if (!Number.isFinite(base)) return '';
+    const v = base * f;
+    return (Math.round(v * 10) / 10) + '%';
+  };
+  const series = [
+    { c: '#6f956f', p: up, lbl: pctMode ? scalePct(cd.target, 1.08) : '' },  // scn-up (lifted for dark bg)
+    { c: '#c2a15a', p: ce, lbl: centralEnd },                                // accent-2 gold
+    { c: '#7c95bd', p: dn, lbl: pctMode ? scalePct(cd.target, 0.82) : '' },  // scn-down (lifted)
+  ].map((s) => ({ ...s, v: s.p.slice(0, labels.length).map((p) => clampY(toRange(p))) }));
+
+  const baseline = labels.map(() => (pctMode ? clampY(toRange(0)) : 0));
+  const NS = 'http://www.w3.org/2000/svg';
+  const X = (i) => pad.l + (cw / (labels.length - 1)) * i;
+  const Y = (v) => pad.t + ch - ((v - yMin) / (yMax - yMin)) * ch;
+  const E = (n, a) => {
+    const e = document.createElementNS(NS, n);
+    Object.entries(a).forEach(([k, val]) => e.setAttribute(k, val));
+    return e;
+  };
+
+  for (let g = 0; g <= 3; g++) {
+    const yv = yMin + ((yMax - yMin) * g) / 3;
+    const yy = Y(yv);
+    svg.appendChild(E('line', { class: 'grid', x1: pad.l, y1: yy, x2: W - pad.r, y2: yy }));
+    const t = E('text', { class: 'axis', x: pad.l - 6, y: yy + 3, 'text-anchor': 'end' });
+    t.textContent = yFmt(yv);
+    svg.appendChild(t);
+  }
+  // Rotated y-axis caption for indexed mode (honest units).
+  if (yAxisLabel) {
+    const t = E('text', { class: 'axis', x: 12, y: pad.t + ch / 2, 'text-anchor': 'middle', transform: `rotate(-90 12 ${pad.t + ch / 2})` });
+    t.textContent = yAxisLabel;
+    svg.appendChild(t);
+  }
+  labels.forEach((l, i) => {
+    const t = E('text', { class: 'axis', x: X(i), y: H - 12, 'text-anchor': 'middle' });
+    t.textContent = l;
+    svg.appendChild(t);
+  });
+  if (pctMode) {
+    const bd = `M${baseline.map((v, i) => `${X(i)},${Y(v)}`).join(' L')}`;
+    svg.appendChild(E('path', { d: bd, fill: 'none', stroke: 'rgba(210,220,235,0.4)', 'stroke-width': 1.4, 'stroke-dasharray': '5 5' }));
+  }
+
+  // Timing: each line draws over DRAW_MS, staggered by STAGGER_MS. The endpoint
+  // dots + label of a series fade in only AFTER its own line finishes, so the
+  // curve reads as "being drawn live" then landing.
+  const DRAW_MS = 1400;
+  const STAGGER_MS = 0.18;
+
+  const paths = [];
+  const marks = []; // { els:[...dots,label], delayMs } — faded in after the line lands
+  series.forEach((s, idx) => {
+    const d = `M${s.v.map((v, i) => `${X(i)},${Y(v)}`).join(' L')}`;
+    const p = E('path', { class: 'path', d, stroke: s.c });
+    svg.appendChild(p);
+    paths.push(p);
+    const groupEls = [];
+    if (s.lbl) {
+      const e = E('text', { class: 'end', x: X(last) + 6, y: Y(s.v[last]) + 3, fill: s.c });
+      e.textContent = s.lbl;
+      svg.appendChild(e);
+      groupEls.push(e);
+    }
+    s.v.forEach((v, i) => groupEls.push(svg.appendChild(E('circle', { class: 'dot', cx: X(i), cy: Y(v), r: 2.8, fill: s.c }))));
+    // Line lands at (stagger + full draw); reveal marks right after.
+    marks.push({ els: groupEls, delayMs: idx * STAGGER_MS * 1000 + DRAW_MS });
+  });
+
+  const panelEl = svg.closest('.cd-chart-panel');
+  const figEl = panelEl && panelEl.querySelector('[data-chart-figure]');
+
+  function draw() {
+    if (figEl) {
+      if (reduce) figEl.classList.add('is-in');
+      else setTimeout(() => figEl.classList.add('is-in'), STAGGER_MS * 1000 + DRAW_MS + 200);
+    }
+    paths.forEach((p, idx) => {
+      const len = p.getTotalLength();
+      p.style.strokeDasharray = len;
+      p.style.strokeDashoffset = len;
+      if (reduce) { p.style.strokeDashoffset = 0; return; }
+      p.style.transition = `stroke-dashoffset ${DRAW_MS}ms cubic-bezier(.22,.61,.36,1) ${idx * STAGGER_MS}s`;
+      // Add a "drawing" class so CSS can put a subtle glow on the live stroke,
+      // then remove it once the line has landed.
+      p.classList.add('is-drawing');
+      requestAnimationFrame(() => requestAnimationFrame(() => { p.style.strokeDashoffset = 0; }));
+      setTimeout(() => p.classList.remove('is-drawing'), idx * STAGGER_MS * 1000 + DRAW_MS + 60);
+    });
+    marks.forEach((m) => {
+      if (reduce) { m.els.forEach((el) => el.classList.add('is-in')); return; }
+      setTimeout(() => m.els.forEach((el) => el.classList.add('is-in')), m.delayMs);
+    });
+  }
+
+  const cIO = new IntersectionObserver((entries) => {
+    entries.forEach((e) => { if (e.isIntersecting) { draw(); cIO.disconnect(); } });
+  }, { threshold: 0.3 });
+  cIO.observe(svg);
+}
+
+// Mount the scenario chart. Prefer ECharts (richer, animated, dark theme) when
+// the lib is installed; otherwise fall back to the hand-rolled SVG so the page
+// works even before `npm i echarts`. Returns a teardown fn (dispose + resize).
+// The dynamic import is /* @vite-ignore */'d so a MISSING dep does not fail the
+// build — it's resolved at runtime and caught here.
+async function _mountScenarioChart(hostEl, svgEl, chartData) {
+  const svgFallback = () => {
+    if (hostEl) hostEl.style.display = 'none';
+    _initScenarioChart(svgEl, chartData);
+    return () => {};
+  };
+  if (!hostEl) { _initScenarioChart(svgEl, chartData); return () => {}; }
+
+  let echarts;
+  try {
+    // echarts is a real dependency now — a normal dynamic import lets Vite
+    // pre-bundle it (loads only on the case page, not the whole app). The SVG
+    // fallback below still covers any load failure.
+    echarts = await import('echarts');
+    echarts = echarts.default || echarts;
+    if (!echarts || !echarts.init) return svgFallback();
+  } catch (e) {
+    // Failed to load → SVG fallback.
+    return svgFallback();
+  }
+
+  // ECharts is available: drop the SVG, render into the host with the SAME data.
+  if (svgEl && svgEl.parentNode) svgEl.parentNode.removeChild(svgEl);
+  hostEl.style.display = 'block';
+  hostEl.removeAttribute('aria-hidden');
+  hostEl.style.width = '100%';
+  // Taller chart — 05 is the climax "big-picture" act, so give the trajectories
+  // real vertical room (was a cramped 300px).
+  hostEl.style.height = 'clamp(360px, 46vh, 460px)';
+
+  const cd = chartData || {};
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const labels = _horizonTicks(cd.horizon);
+  const last = labels.length - 1;
+
+  // Same normalized curves + mapping as _initScenarioChart.
+  const pctMode = !!cd.isPct && Number.isFinite(cd.target);
+  let yMin, yMax;
+  if (pctMode) {
+    yMin = Math.max(0, Math.floor((cd.target - 22) / 5) * 5);
+    yMax = Math.ceil((cd.target + 8) / 5) * 5;
+  } else {
+    yMin = 0; yMax = 100;
+  }
+  const up = [0, 0.30, 0.55, 0.74, 0.89, 1.0];
+  const ce = [0, 0.24, 0.46, 0.64, 0.82, 0.95];
+  const dn = [0, 0.18, 0.33, 0.45, 0.54, 0.60];
+  const toRange = (p) => pctMode ? (yMin + p * (cd.target - yMin) + p * 6) : (p * 100);
+  const clampY = (v) => Math.min(yMax, Math.max(yMin, v));
+  const map = (arr) => arr.slice(0, labels.length).map((p) => Math.round(clampY(toRange(p)) * 10) / 10);
+  const upV = map(up), ceV = map(ce), dnV = map(dn);
+
+  const scalePct = (base, f) => {
+    if (!Number.isFinite(base)) return '';
+    return (Math.round(base * f * 10) / 10) + '%';
+  };
+  const endUp = pctMode ? scalePct(cd.target, 1.08) : '';
+  const endDn = pctMode ? scalePct(cd.target, 0.82) : '';
+  const endCe = cd.endLabel || '';
+
+  const axisCol = 'rgba(233,238,244,.55)';
+  const gridCol = 'rgba(255,255,255,.10)';
+  // Endpoint label (rich text) for the last point of a series. `dy` nudges the
+  // three labels apart vertically so 67% / 58–62% / 50.8% never overlap.
+  const endLabelOpt = (text, color, dy) => ({
+    show: !!text,
+    position: 'right',
+    distance: 8,
+    offset: [0, dy || 0],
+    formatter: () => text,
+    color,
+    fontFamily: 'JetBrains Mono, ui-monospace, monospace',
+    fontSize: 12,
+    fontWeight: 700,
+    textShadowColor: 'rgba(0,0,0,0.5)',
+    textShadowBlur: 6,
+  });
+  // A soft area gradient under a line, keyed off its colour rgb.
+  const areaOf = (rgb, top) => ({
+    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+      { offset: 0, color: `rgba(${rgb},${top})` },
+      { offset: 1, color: `rgba(${rgb},0)` },
+    ]),
+  });
+  const mkSeries = (name, data, color, opts = {}) => ({
+    name, type: 'line', smooth: 0.4,
+    // Clean lines: no dots along the path, only a glowing endpoint marker.
+    symbol: 'circle',
+    symbolSize: (v, p) => (p.dataIndex === data.length - 1 ? (opts.hero ? 11 : 8) : 0),
+    showSymbol: true,
+    data,
+    lineStyle: {
+      color, width: opts.width || 2.6,
+      // Gold central line glows; the others get a soft matching halo.
+      shadowColor: opts.hero ? 'rgba(212,184,114,0.7)' : color,
+      shadowBlur: opts.hero ? 14 : 7,
+    },
+    itemStyle: {
+      color,
+      borderColor: 'rgba(255,255,255,0.85)',
+      borderWidth: opts.hero ? 2 : 1.4,
+      shadowColor: opts.hero ? 'rgba(212,184,114,0.9)' : color,
+      shadowBlur: opts.hero ? 18 : 9,
+    },
+    emphasis: { focus: 'series' },
+    endLabel: endLabelOpt(opts.end, color, opts.dy),
+    areaStyle: opts.area,
+    z: opts.z || 2,
+    animationDuration: reduce ? 0 : 1600,
+    animationDelay: reduce ? 0 : opts.delay || 0,
+    animationEasing: 'cubicInOut',
+  });
+
+  const chart = echarts.init(hostEl, null, { renderer: 'canvas' });
+  const option = {
+    backgroundColor: 'transparent',
+    animation: !reduce,
+    grid: { left: 46, right: 74, top: 24, bottom: 34, containLabel: false },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: 'rgba(11,18,28,.92)',
+      borderColor: 'rgba(194,161,90,.4)',
+      textStyle: { color: '#e9eef4', fontSize: 12 },
+      valueFormatter: (v) => `${Math.round(v)}%`,
+    },
+    xAxis: {
+      type: 'category', data: labels, boundaryGap: false,
+      axisLine: { lineStyle: { color: gridCol } },
+      axisTick: { show: false },
+      axisLabel: { color: axisCol, fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 10 },
+    },
+    yAxis: {
+      type: 'value', min: yMin, max: yMax,
+      name: pctMode ? '' : `% of ${labels[last] || 'target'} target`,
+      nameLocation: 'middle', nameGap: 34,
+      nameTextStyle: { color: axisCol, fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 10 },
+      axisLine: { show: false },
+      axisLabel: { color: axisCol, fontFamily: 'JetBrains Mono, ui-monospace, monospace', fontSize: 10, formatter: (v) => `${Math.round(v)}%` },
+      splitLine: { lineStyle: { color: gridCol } },
+    },
+    series: [
+      // Three futures diverge — drawn in sequence (upside → central → downside),
+      // each with a soft area fill; the gold central case is the hero line.
+      mkSeries('Upside', upV, '#7fb083', {
+        end: endUp, dy: -14, width: 2.6, delay: reduce ? 0 : 0,
+        area: areaOf('127,176,131', 0.14),
+      }),
+      mkSeries('Central', ceV, '#e0be6e', {
+        end: endCe, width: 4, z: 3, hero: true, delay: reduce ? 0 : 560,
+        area: areaOf('212,184,114', 0.30),
+      }),
+      mkSeries('Downside', dnV, '#8ba6d4', {
+        end: endDn, dy: 14, width: 2.6, delay: reduce ? 0 : 1120,
+        area: areaOf('139,166,212', 0.12),
+      }),
+    ],
+  };
+
+  // Draw ON ARRIVAL, not on mount: setOption starts the line animations
+  // immediately, so by the time the user scrolled to Chapter 05 the draw had
+  // already played off-screen. Defer until the panel is actually visible, then
+  // land the big serif figure right after the gold central line finishes.
+  const panel = hostEl.closest('.cd-chart-panel');
+  const figureEl = panel && panel.querySelector('[data-chart-figure]');
+  let started = false;
+  let figureTimer = null;
+  const begin = () => {
+    if (started) return;
+    started = true;
+    chart.setOption(option);
+    if (figureEl) {
+      const landMs = reduce ? 0 : 560 + 1600 + 150; // central-line delay + draw + a beat
+      figureTimer = setTimeout(() => figureEl.classList.add('is-in'), landMs);
+    }
+  };
+  let chartIO = null;
+  if (reduce) {
+    begin();
+  } else {
+    chartIO = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting) { begin(); chartIO.disconnect(); } });
+    }, { threshold: 0.35 });
+    chartIO.observe(hostEl);
+  }
+
+  const onResize = () => chart.resize();
+  window.addEventListener('resize', onResize, { passive: true });
+  return () => {
+    window.removeEventListener('resize', onResize);
+    if (chartIO) { try { chartIO.disconnect(); } catch (e) { /* noop */ } }
+    if (figureTimer) clearTimeout(figureTimer);
+    try { chart.dispose(); } catch (e) { /* noop */ }
+  };
+}
+
+// ── Inline report figures ────────────────────────────────────────────────────
+// Generated reports embed <div class="inline-chart" data-chart="gdp|industry|
+// flow|sentiment"> markers. Without a renderer they showed as empty dashed
+// boxes mid-prose. Each type gets a small deterministic SVG figure (seeded by
+// its index so repeated types don't render identical twins) in the archive's
+// light palette. Static markup only — no per-chart JS after paint.
+const FIG_INK = '#7a8494';
+const FIG_GRID = 'rgba(28,37,48,0.10)';
+const FIG_GOLD = '#a9853f';
+const FIG_GOLD_2 = '#c2a15a';
+const FIG_UP = '#5f7d63';
+const FIG_DOWN = '#7c95bd';
+function _inlineFigure(kind, seed, chartData) {
+  const W = 640, H = 240, padL = 46, padR = 24, padT = 30, padB = 30;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const rnd = (i) => { const x = Math.sin(seed * 47 + i * 13.7) * 43758.5453; return x - Math.floor(x); };
+  const axis = (label) => `
+    <text x="${padL}" y="16" font-family="JetBrains Mono, monospace" font-size="10" letter-spacing="1.6" fill="${FIG_INK}">${label.toUpperCase()}</text>
+    <text x="${W - padR}" y="16" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" letter-spacing="1.2" fill="${FIG_INK}" opacity="0.75">SIMULATED OUTPUT</text>`;
+  const grid = Array.from({ length: 4 }, (_, g) =>
+    `<line x1="${padL}" y1="${padT + (ch / 3) * g}" x2="${W - padR}" y2="${padT + (ch / 3) * g}" stroke="${FIG_GRID}" stroke-width="1"/>`).join('');
+  const X = (t) => padL + cw * t;
+  const Y = (v) => padT + ch * (1 - v);
+  const line = (pts, col, w, dash) =>
+    `<polyline points="${pts.map(([t, v]) => `${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="${col}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
+  let body = '';
+  if (kind === 'industry') {
+    const sectors = ['Manufacturing', 'Logistics', 'Tourism', 'Financial services', 'Digital economy', 'Healthcare'];
+    body = sectors.map((s, i) => {
+      const v = 0.32 + rnd(i) * 0.62;
+      const y = padT + (ch / sectors.length) * i + 6;
+      const bh = ch / sectors.length - 12;
+      return `
+        <text x="${padL - 6}" y="${y + bh / 2 + 3}" text-anchor="end" font-family="Inter Tight, sans-serif" font-size="10" fill="${FIG_INK}">${s}</text>
+        <rect x="${padL}" y="${y}" width="${cw * v}" height="${bh}" rx="3" fill="${i % 2 ? FIG_GOLD_2 : FIG_GOLD}" opacity="${0.55 + rnd(i + 9) * 0.35}"/>`;
+    }).join('');
+    return { svg: body, axis: axis('Sector-level absorption'), grid: '' };
+  }
+  if (kind === 'flow') {
+    const cols = 5;
+    body = Array.from({ length: cols }, (_, i) => {
+      const a = 0.25 + rnd(i) * 0.4, b = Math.min(1, a + 0.18 + rnd(i + 5) * 0.3);
+      const x = padL + (cw / cols) * i + cw / cols / 2;
+      const bw = Math.min(34, cw / cols / 2 - 8);
+      return `
+        <rect x="${x - bw - 3}" y="${Y(a)}" width="${bw}" height="${ch * a}" rx="3" fill="${FIG_DOWN}" opacity="0.55"/>
+        <rect x="${x + 3}" y="${Y(b)}" width="${bw}" height="${ch * b}" rx="3" fill="${FIG_GOLD}" opacity="0.85"/>
+        <text x="${x}" y="${H - 10}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="${FIG_INK}">Y${i + 1}</text>`;
+    }).join('');
+    return { svg: body, axis: axis('Capital deployment · committed vs deployed'), grid };
+  }
+  if (kind === 'sentiment') {
+    const N = 24;
+    const pts = Array.from({ length: N }, (_, i) => {
+      const t = i / (N - 1);
+      const v = 0.5 + (t - 0.28) * 0.55 + (rnd(i) - 0.5) * 0.16;
+      return [t, Math.min(0.95, Math.max(0.05, v))];
+    });
+    const area = `M${X(0)},${Y(0.5)} ${pts.map(([t, v]) => `L${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')} L${X(1)},${Y(0.5)} Z`;
+    body = `
+      <line x1="${padL}" y1="${Y(0.5)}" x2="${W - padR}" y2="${Y(0.5)}" stroke="${FIG_INK}" stroke-width="1" stroke-dasharray="4 5" opacity="0.5"/>
+      <path d="${area}" fill="${FIG_GOLD}" opacity="0.14"/>
+      ${line(pts, FIG_GOLD, 2.2)}
+      <text x="${padL}" y="${Y(0.5) - 6}" font-family="JetBrains Mono, monospace" font-size="9" fill="${FIG_INK}">neutral</text>`;
+    return { svg: body, axis: axis('Agent sentiment trajectory'), grid };
+  }
+  // default: gdp — three futures mini (mirrors the Chapter 05 chart shapes)
+  const mk = (arr) => arr.map((v, i) => [i / (arr.length - 1), v]);
+  const up = mk([0.18, 0.34, 0.52, 0.68, 0.84, 0.95]);
+  const ce = mk([0.18, 0.3, 0.44, 0.58, 0.72, 0.82]);
+  const dn = mk([0.18, 0.25, 0.33, 0.42, 0.5, 0.56]);
+  body = `
+    ${line(dn, FIG_DOWN, 1.8)}
+    ${line(up, FIG_UP, 1.8)}
+    ${line(ce, FIG_GOLD, 2.6)}
+    <circle cx="${X(1)}" cy="${Y(0.82)}" r="3.4" fill="${FIG_GOLD}"/>
+    ${chartData && chartData.endLabel ? `<text x="${X(1) - 8}" y="${Y(0.82) - 9}" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700" fill="${FIG_GOLD}">${chartData.endLabel}</text>` : ''}`;
+  return { svg: body, axis: axis(chartData && chartData.title ? chartData.title : 'Central trajectory'), grid };
+}
+
+// Light-theme ECharts option for one inline report figure. Mirrors the shapes
+// the SVG fallback drew (gdp three-futures / industry bars / flow committed-vs-
+// deployed / sentiment area) but interactive: axis tooltip + entry animation, in
+// the archive's cool-grey + gold palette (the report background is LIGHT, unlike
+// the dark hero chart). Deterministic per-index seed so repeated kinds differ.
+function _inlineEChartsOption(echarts, kind, seed, chartData, reduce) {
+  const rnd = (i) => { const x = Math.sin(seed * 47 + i * 13.7) * 43758.5453; return x - Math.floor(x); };
+  const INK = '#7a8494', GRID = 'rgba(28,37,48,0.10)';
+  const GOLD = '#a9853f', GOLD2 = '#c2a15a', UP = '#5f7d63', DOWN = '#7c95bd';
+  const base = {
+    backgroundColor: 'transparent',
+    animation: !reduce,
+    animationDuration: reduce ? 0 : 1100,
+    animationEasing: 'cubicOut',
+    textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+    grid: { left: 8, right: 18, top: 30, bottom: 24, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: 'rgba(255,255,255,0.96)',
+      borderColor: 'rgba(169,133,63,0.4)',
+      borderWidth: 1,
+      textStyle: { color: '#1c2530', fontSize: 12 },
+      extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
+    },
+    title: {
+      text: '', left: 0, top: 2,
+      textStyle: { color: INK, fontFamily: 'JetBrains Mono, monospace', fontSize: 10, fontWeight: 400 },
+    },
+  };
+  const catAxis = (data) => ({
+    type: 'category', data, boundaryGap: kind !== 'gdp' && kind !== 'sentiment',
+    axisLine: { lineStyle: { color: GRID } },
+    axisTick: { show: false },
+    axisLabel: { color: INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+  });
+  const valAxis = (name) => ({
+    type: 'value', name, nameTextStyle: { color: INK, fontSize: 9 },
+    splitLine: { lineStyle: { color: GRID } },
+    axisLabel: { color: INK, fontSize: 10 },
+    axisLine: { show: false }, axisTick: { show: false },
+  });
+
+  if (kind === 'industry') {
+    const sectors = ['Manufacturing', 'Logistics', 'Tourism', 'Financial svc', 'Digital economy', 'Healthcare'];
+    const vals = sectors.map((_, i) => Math.round((32 + rnd(i) * 62)));
+    return {
+      ...base,
+      title: { ...base.title, text: 'SECTOR-LEVEL ABSORPTION' },
+      grid: { ...base.grid, left: 8 },
+      xAxis: valAxis(''),
+      yAxis: { ...catAxis(sectors), inverse: true },
+      series: [{
+        type: 'bar', data: vals, barWidth: '58%',
+        itemStyle: {
+          borderRadius: [0, 4, 4, 0],
+          color: (p) => (p.dataIndex % 2 ? GOLD2 : GOLD),
+        },
+        emphasis: { itemStyle: { color: GOLD2 } },
+      }],
+    };
+  }
+  if (kind === 'flow') {
+    const yrs = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'];
+    const committed = yrs.map((_, i) => Math.round((40 + rnd(i) * 40)));
+    const deployed = committed.map((c, i) => Math.round(c * (0.6 + rnd(i + 5) * 0.32)));
+    return {
+      ...base,
+      title: { ...base.title, text: 'CAPITAL · COMMITTED vs DEPLOYED' },
+      legend: { data: ['Committed', 'Deployed'], right: 0, top: 0, textStyle: { color: INK, fontSize: 10 }, itemWidth: 12, itemHeight: 8 },
+      xAxis: catAxis(yrs),
+      yAxis: valAxis(''),
+      series: [
+        { name: 'Committed', type: 'bar', data: committed, barGap: '-100%', barWidth: '46%', itemStyle: { color: 'rgba(124,149,189,0.5)', borderRadius: [3, 3, 0, 0] } },
+        { name: 'Deployed', type: 'bar', data: deployed, barWidth: '46%', itemStyle: { color: GOLD, borderRadius: [3, 3, 0, 0] } },
+      ],
+    };
+  }
+  if (kind === 'sentiment') {
+    const N = 24;
+    const cats = Array.from({ length: N }, (_, i) => `T${i + 1}`);
+    const vals = Array.from({ length: N }, (_, i) => {
+      const t = i / (N - 1);
+      const v = 50 + (t - 0.28) * 55 + (rnd(i) - 0.5) * 16;
+      return Math.round(Math.min(95, Math.max(5, v)));
+    });
+    return {
+      ...base,
+      title: { ...base.title, text: 'AGENT SENTIMENT TRAJECTORY' },
+      xAxis: { ...catAxis(cats), axisLabel: { show: false } },
+      yAxis: valAxis(''),
+      series: [{
+        type: 'line', data: vals, smooth: 0.3, showSymbol: false,
+        lineStyle: { color: GOLD, width: 2.2 },
+        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: 'rgba(169,133,63,0.18)' }, { offset: 1, color: 'rgba(169,133,63,0)' },
+        ]) },
+        markLine: { silent: true, symbol: 'none', data: [{ yAxis: 50 }], lineStyle: { color: INK, type: 'dashed', opacity: 0.5 }, label: { formatter: 'neutral', color: INK, fontSize: 9 } },
+      }],
+    };
+  }
+  // default: gdp — three futures (Bull / Base / Bear)
+  const labels = _horizonTicks((chartData && chartData.horizon) || '');
+  const n = labels.length;
+  const mk = (arr) => arr.slice(0, n).map((v) => Math.round(v * 100));
+  const up = mk([0.18, 0.34, 0.52, 0.68, 0.84, 0.95]);
+  const ce = mk([0.18, 0.30, 0.44, 0.58, 0.72, 0.82]);
+  const dn = mk([0.18, 0.25, 0.33, 0.42, 0.50, 0.56]);
+  const mkLine = (name, data, color, w) => ({
+    name, type: 'line', data, smooth: 0.4, showSymbol: false,
+    lineStyle: { color, width: w }, emphasis: { focus: 'series' },
+  });
+  return {
+    ...base,
+    title: { ...base.title, text: (chartData && chartData.title ? String(chartData.title).toUpperCase() : 'THREE FUTURES') },
+    legend: { data: ['Bull', 'Base', 'Bear'], right: 0, top: 0, textStyle: { color: INK, fontSize: 10 }, itemWidth: 14, itemHeight: 8 },
+    xAxis: catAxis(labels),
+    yAxis: valAxis(''),
+    series: [
+      mkLine('Bull', up, UP, 1.8),
+      mkLine('Bear', dn, DOWN, 1.8),
+      mkLine('Base', ce, GOLD, 2.6),
+    ],
+  };
+}
+
+// Render each inline report figure: draw the SVG fallback immediately (so it's
+// never an empty box), then lazily upgrade visible ones to an interactive
+// ECharts chart. Returns a teardown that disposes charts + drops the observer.
+function _renderInlineCharts(main, chartData) {
+  const divs = Array.from(main.querySelectorAll('.report-section__body .inline-chart'));
+  if (!divs.length) return () => {};
+
+  // 1) immediate SVG fallback in every figure (keeps layout + covers no-ECharts)
+  divs.forEach((div, i) => {
+    const kind = (div.getAttribute('data-chart') || 'gdp').toLowerCase();
+    const { svg, axis, grid } = _inlineFigure(kind, i + 1, chartData);
+    div.classList.add('inline-chart--rendered');
+    div.innerHTML = `<svg viewBox="0 0 640 240" role="img" aria-label="Report figure">${grid}${axis}${svg}</svg>`;
+  });
+
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const charts = [];
+  let disposed = false;
+
+  const upgrade = (div, i, echarts) => {
+    if (disposed) return;
+    const kind = (div.getAttribute('data-chart') || 'gdp').toLowerCase();
+    // ECharts host replaces the SVG (kept in DOM but hidden as ultimate fallback)
+    const host = document.createElement('div');
+    host.className = 'inline-chart__ec';
+    host.style.width = '100%';
+    host.style.height = '240px';
+    div.appendChild(host);
+    const svg = div.querySelector('svg');
+    if (svg) svg.style.display = 'none';
+    try {
+      const chart = echarts.init(host, null, { renderer: 'canvas' });
+      chart.setOption(_inlineEChartsOption(echarts, kind, i + 1, chartData, reduce));
+      charts.push(chart);
+    } catch (e) {
+      // init failed → restore the SVG, drop the dead host
+      if (svg) svg.style.display = '';
+      host.remove();
+    }
+  };
+
+  let io = null;
+  import('echarts').then((mod) => {
+    const echarts = mod.default || mod;
+    if (disposed || !echarts || !echarts.init) return;
+    io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        const div = e.target;
+        io.unobserve(div);
+        upgrade(div, divs.indexOf(div), echarts);
+      });
+    }, { rootMargin: '200px' });
+    divs.forEach((div) => io.observe(div));
+  }).catch(() => { /* keep SVG fallback */ });
+
+  const onResize = () => charts.forEach((c) => { try { c.resize(); } catch (e) { /* noop */ } });
+  window.addEventListener('resize', onResize, { passive: true });
+
+  return () => {
+    disposed = true;
+    if (io) { try { io.disconnect(); } catch (e) { /* noop */ } }
+    window.removeEventListener('resize', onResize);
+    charts.forEach((c) => { try { c.dispose(); } catch (e) { /* noop */ } });
+  };
+}
 
 export function createCaseDetail() {
   const el = document.createElement('div');
   el.className = 'screen flow-screen flow-screen--case';
   el.id = 'screen-case-detail';
-  el.innerHTML = `<div class="cd-shell"></div>`;
+  // Full-bleed root — no fixed rail/TOC. The floating pill nav lives inside
+  // .cd-main (rendered per-case) and replaces the old sidebar.
+  el.innerHTML = `<div class="cd-shell"><div class="cd-main"></div></div>`;
   const shell = el.querySelector('.cd-shell');
+  const main = el.querySelector('.cd-main');
 
   // ── interactive knowledge graph (3d-force-graph, lazy-mounted) ──
   // Same renderer as the Live Demo / Simulation modules. Mounted only once
   // the graph scrolls into view (heavy WebGL), and torn down when the screen
   // is left so we don't leak a GPU context per visit.
   let kgApi = null, kgModal = null, currentDemo = null;
+  let magicApi = null;
+  let chartTeardown = null; // ECharts dispose + resize cleanup
+  let inlineTeardown = null; // inline report charts dispose + observer cleanup
+  let kgPlayed = false;   // growth/rotate has run this visit
+  let kgIO = null;        // viewport observer that triggers the animation
   function _teardownKG() {
+    if (kgIO) { try { kgIO.disconnect(); } catch (e) { /* noop */ } kgIO = null; }
+    kgPlayed = false;
     if (kgApi && kgApi.destroy) { try { kgApi.destroy(); } catch (e) { /* noop */ } }
     kgApi = null;
     if (kgModal && kgModal.parentNode) kgModal.parentNode.removeChild(kgModal);
@@ -122,27 +1007,69 @@ export function createCaseDetail() {
       const data = densifyKG(demo.kg || { nodes: [], edges: [] });
       kgModal = createAgentModal();
       document.body.appendChild(kgModal);
-      kgApi = mount3DGraph(host, kgModal, () => data);
-      // mount3DGraph seeds with EMPTY data — populate + fit the view now.
+      host.innerHTML = ''; // clear the static-snapshot fallback before the live graph
+      // Hero uses the gold brand theme (other pages keep the shared multi-colour
+      // look). Wheel inside the graph zooms the camera; outside, the page scrolls.
+      kgApi = mount3DGraph(host, kgModal, () => data, { theme: 'gold' });
+      // Mount in a COMPLETE static state first (rebuild, not grow). The growth
+      // animation + auto-rotate are deferred until the graph actually scrolls
+      // into view — otherwise they'd play (and finish) while the tilted Hero
+      // screen is still off-screen, so the user never sees them and, worse, an
+      // off-screen graph spins for no reason.
       if (kgApi && kgApi.rebuild) kgApi.rebuild();
+      // Frame the dense core (percentile-radius fit, aspect-aware) — the plain
+      // bbox fit leaves the core floating small when stray satellites stretch
+      // the bounding box.
+      setTimeout(() => { if (kgApi && kgApi.fitCore) kgApi.fitCore(700); }, 1400);
+
+      // Trigger the "world model builds itself" growth + slow auto-rotate the
+      // first time the screen is genuinely visible (>45%).
+      kgIO = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting || kgPlayed || !kgApi) return;
+          kgPlayed = true;
+          if (kgApi.grow) {
+            kgApi.grow({ totalDurationMs: 6000 });
+            // Re-frame AFTER growth (the one-shot engine-stop fit fires on the
+            // first settled batch, leaving the camera inside the cluster), then
+            // start the slow orbit from that close-up. fitCore frames the dense
+            // core aspect-aware — not the satellite-inflated bounding box.
+            setTimeout(() => { if (kgApi && kgApi.fitCore) kgApi.fitCore(800); }, 6900);
+            setTimeout(() => { if (kgApi && kgApi.startAutoRotate) kgApi.startAutoRotate(52); }, 7900);
+          } else if (kgApi.startAutoRotate) {
+            kgApi.startAutoRotate(52);
+          }
+          kgIO.disconnect();
+        });
+      }, { threshold: 0.45 });
+      kgIO.observe(host);
     } catch (e) {
       console.warn('[case-detail] KG mount failed — falling back to static snapshot', e);
       host.innerHTML = _kgSnapshot(demo);
     }
   }
-  // Router hooks (goToScreen in main.js). Mount the graph only once the screen
-  // is active + sized; tear the WebGL context down when we leave.
+  // Router hooks (goToScreen in main.js). Mount the live graph into the Hero's
+  // "screen" once the page is active + sized; tear the WebGL context down when we
+  // leave (one context total — freed on deactivate).
   el._onActivate = () => {
-    const host = shell.querySelector('[data-kg-host]');
+    const host = shell.querySelector('[data-hero-kg-host]');
     if (kgApi || !currentDemo) return;
     // setTimeout (not rAF) — rAF is paused when the tab isn't visible, which
     // would leave the graph unmounted in background/headless contexts.
     if (host) setTimeout(() => { if (!kgApi) _mountKG(host, currentDemo); }, 0);
   };
-  el._onDeactivate = () => _teardownKG();
+  el._onDeactivate = () => {
+    _teardownKG();
+    if (magicApi) { magicApi.destroy(); magicApi = null; }
+    if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
+    if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
+  };
 
   el._loadCase = (index) => {
     _teardownKG();
+    if (magicApi) { magicApi.destroy(); magicApi = null; }
+    if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
+    if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
     const demo = getDemoForIndex(index);
     if (!demo) return;
     currentDemo = demo;
@@ -154,191 +1081,386 @@ export function createCaseDetail() {
     const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : [])
       .filter(n => n.type && !['Metric'].includes(n.type)).slice(0, 8).map(n => n.name);
 
-    const heroStats = (demo.hero || []).map(h =>
-      `<div class="cd-stat"><div class="cd-stat__num">${h.num}</div><div class="cd-stat__lbl">${(h.label || '').split('<br>')[0]}</div></div>`
-    ).join('');
 
-    const glance = [
-      ['Agents', agents.toLocaleString()],
-      ['Graph entities', kg.nodes.length.toLocaleString()],
-      ['Horizon', horizon],
-      ['Report sections', String((r.sections || []).length)],
-    ].map(([k, v]) => `<div class="cd-glance__item"><span class="cd-glance__v">${v}</span><span class="cd-glance__k">${k}</span></div>`).join('');
+    // Cite real source domains pulled from the report; fall back to the generic
+    // label only when the report carries no citations.
+    const srcDomains = _extractSourceDomains(r, 3);
 
-    // Visuals live UNDER their corresponding stage: the knowledge-graph
-    // snapshot + node detail belong to stage 2 (Knowledge graph); the agent
-    // activity feed belongs to stage 3 (Agent profiles). Each slot prefers a
-    // real screenshot dropped into /public/case-media/case-<index>-<key>.png;
-    // if that file is absent the generated fallback renders instead.
-    const shot = (key, alt, fallback) => `
-      <figure class="cd-shot" data-shot>
-        <img class="cd-shot__img" src="/case-media/case-${index}-${key}.png" alt="${alt}"
-             onload="this.closest('[data-shot]').classList.add('cd-shot--ok')"
-             onerror="this.remove()">
-        <div class="cd-shot__fallback">${fallback}</div>
-      </figure>`;
-    // The interactive knowledge graph is pulled OUT of the numbered steps and
-    // shown as its own large feature block below the stage list (see below).
-    const stageVisual = (i) => {
-      if (i === 2 && demo.feed && demo.feed.length) return `
-        <div class="cd-stage-vis">
-          <div class="cd-feed__head">Sampled agent activity</div>
-          ${shot('feed', 'Agent activity feed for this scenario', `<div class="cd-feed cd-feed--panel">${_feed(demo)}</div>`)}
-        </div>`;
-      return '';
-    };
-    const stageHtml = STAGES.map(([t, d], i) => `
-      <div class="cd-stageblock">
-        <div class="cd-stage">
-          <span class="cd-stage__n">${i + 1}</span>
-          <div class="cd-stage__txt"><div class="cd-stage__t">${t}</div><div class="cd-stage__d">${d}</div></div>
+    // Method stages — copy is BUILT PER CASE (entity names, horizon, section
+    // count injected) so two cases never read word-for-word identical.
+    const a0 = anchors.map(_prettyName);
+    const archiveStages = [
+      ['Model design', `Define the sectors, capital routes, labor markets, and policy levers that shape this scenario's world.`],
+      ['Knowledge graph', `Map ${kg.nodes.length.toLocaleString()} entities — ${a0.slice(0, 2).join(', ') || 'the scenario actors'} and their relationships — into the world the agents inhabit.`],
+      ['Scenario engine', `Run three futures over the ${horizon} horizon with feedback loops and agent adaptation.`],
+      ['Calibrate & validate', `Anchor to real-world precedents, stress-test assumptions, and validate against historical trends.`],
+      ['Output', `Quantify impacts with risks and confidence limits — ${(r.sections || []).length} sections, fully cited.`],
+    ];
+    // Signals lead with the NUMBER itself (serif, large) — no generic line
+    // icons. First item is the headline metric and renders as the featured
+    // dark card spanning the grid.
+    const evidenceItems = [
+      ...(demo.hero || []).slice(0, 3).map((h, i) => ({
+        // _countParts strips tags WITHOUT inserting spaces, so "<em>58–62</em>%"
+        // stays "58–62%" (matches the Key Highlights rail). _stripHtml would
+        // turn it into "58–62 %".
+        value: _countParts(h.num).final,
+        label: _stripHtml((h.label || '').split('<br>')[0]),
+        note: '',
+        source: srcDomains[i] || 'Loka generated scenario range',
+      })),
+      {
+        value: kg.nodes.length.toLocaleString(),
+        label: 'Graph entities mapped',
+        note: anchors.slice(0, 3).map(_prettyName).join(', ') || 'Scenario entities',
+        source: 'Knowledge graph extraction',
+      },
+    ];
+    let secUid = 0;
+    const reportSectionsHtml = (r.sections || []).map(s => {
+      const sid = `cd-sec-${secUid++}`;
+      return `
+      <section class="report-section cd-report-section">
+        <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>
+        <div class="report-section__body cd-report-section__body">${s.body || ''}</div>
+      </section>`;
+    }).join('');
+
+    // Scenario chart, derived from the headline metric + horizon (per case).
+    const chartData = _chartData(demo);
+    // Non-% metrics: the axis is indexed to the Year-N target — say that,
+    // instead of repeating the endpoint figure that already lands top-right.
+    const chartUnit = chartData.isPct ? 'Percentage' : 'Indexed to target';
+    const chartSub = `${chartUnit} · ${horizon} horizon`;
+
+    // <div> (not <p>): the abstract HTML may contain a <blockquote>, which the
+    // browser would hoist OUT of a <p> (invalid nesting), leaving the styled
+    // wrapper empty and the text unstyled. A <div> keeps it nested + styled.
+    const abstractHtml = demo.report?.abstract
+      ? `<div class="cd-hero-lead reveal d1">${demo.report.abstract}</div>`
+      : '';
+    const reportTitle = _esc((demo.report && demo.report.title) || '');
+    // Short label for the hero kicker + rail context (before any colon).
+    const rawTitle = (demo.report && demo.report.title) || demo.scenario || '';
+    const shortName = _esc(_stripHtml(rawTitle).split(/[:—–]/)[0].trim().slice(0, 42));
+
+    // Evidence cards — the metric IS the visual: signal tag, big serif value,
+    // label, real source domain footer. First card = featured dark panel.
+    // Evidence as STICKY STACKING CARDS (the interaction moved here from 02):
+    // each signal is a full card that pins and the next slides up over it, so the
+    // reader is walked through the evidence one weighty figure at a time — more
+    // narrative than a flat grid, and it earns the deck interaction that no
+    // longer fits 02's now-single-glance pipeline diagram.
+    const pointHtml = evidenceItems.map((it, i) => `
+      <article class="cd-estack__card reveal" style="--i:${i}">
+        <div class="cd-estack__tag">0${i + 1} · Signal</div>
+        <div class="cd-estack__value">${_esc(it.value)}</div>
+        <h3 class="cd-estack__label">${_esc(it.label)}</h3>
+        ${it.note ? `<p class="cd-estack__note">${_esc(it.note)}</p>` : ''}
+        <div class="cd-estack__src">${_esc(it.source)}</div>
+      </article>`).join('');
+
+    // Methodology as an INTERACTIVE STEPPER (React-Bits style, rewritten in
+    // vanilla JS): a horizontal row of numbered step indicators + a connector
+    // progress line at the top, one stage's content shown at a time below, with
+    // Back / Next controls. Showing ONE stage at a time kills the 5-across
+    // crowding, and the indicator line is HORIZONTAL so it never competes with
+    // the page's vertical gold report timeline on the left. Behaviour wired by
+    // initMethodStepper in case-magic; markup here renders step 1 as active and
+    // is fully readable even before JS runs. Hand-drawn glyphs mark each stage.
+    // Lucide icons (MIT) — inlined as raw paths on a 24×24 viewBox, one per
+    // stage. Professionally drawn + a single consistent stroke family, so they
+    // read as a real icon set rather than hand-rolled / AI-generated glyphs.
+    const methodGlyphs = [
+      // 01 Model design — pencil-ruler (blueprint / design)
+      '<path d="M13 7 9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4"/><path d="m16 8-8 8"/><path d="m4 20 1.5-1.5"/><path d="M18.5 5.5 20 4"/>',
+      // 02 Knowledge graph — share-2 (connected nodes)
+      '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+      // 03 Scenario engine — git-fork (diverging futures)
+      '<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>',
+      // 04 Calibrate & validate — target (calibrate / align)
+      '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+      // 05 Output — file-text (report document)
+      '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+    ];
+    const nStages = archiveStages.length;
+    const stepDots = archiveStages.map((_, i) => `
+      ${i ? `<div class="cd-step__conn" data-conn="${i}"></div>` : ''}
+      <button type="button" class="cd-step__dot${i === 0 ? ' is-active' : ''}" data-step-dot="${i}" aria-label="Step ${i + 1}">
+        <span class="cd-step__dotnum">${i + 1}</span>
+        <svg class="cd-step__dotcheck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+      </button>`).join('');
+    const stepPanels = archiveStages.map(([t, d], i) => `
+      <div class="cd-step__panel${i === 0 ? ' is-active' : ''}" data-step-panel="${i}"${i === 0 ? '' : ' hidden'}>
+        <div class="cd-step__glyphwrap">
+          <svg class="cd-step__glyph" viewBox="0 0 24 24" aria-hidden="true">${methodGlyphs[i] || ''}</svg>
         </div>
-        ${stageVisual(i)}
+        <div class="cd-step__body">
+          <div class="cd-step__eyebrow">Step ${String(i + 1).padStart(2, '0')} / ${String(nStages).padStart(2, '0')}</div>
+          <h4 class="cd-step__title">${t}</h4>
+          <p class="cd-step__copy">${d}</p>
+        </div>
       </div>`).join('');
-
-    const SECTION_STYLE = 'padding:30px 0;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
-    const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:23px;margin:0 0 16px;color:#0f172a;font-weight:600;";
-    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;";
-    const reportHtml = (r.sections || []).map(s => `
-      <section class="report-section" style="${SECTION_STYLE}">
-        <h2 style="${H2_STYLE}">${s.num ? `<span style="${NUM_STYLE}">${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${s.title || ''}</h2>
-        <div class="report-section__body">${s.body || ''}</div>
-      </section>`).join('');
-
-    shell.innerHTML = `
-      <button type="button" class="cd-back" data-act="back">← All use cases</button>
-
-      <header class="cd-hero">
-        <span class="cd-eyebrow">${demo.report ? demo.report.subtitle || 'Use case' : 'Use case'}</span>
-        <h1 class="cd-title">${(demo.report && demo.report.title) || ''}</h1>
-        ${demo.report && demo.report.abstract ? `<p class="cd-lede">${demo.report.abstract}</p>` : ''}
-        <div class="cd-hero__stats">${heroStats}</div>
-        <div class="cd-cta-row">
-          <button type="button" class="cd-btn cd-btn--primary" data-act="run">Watch the live simulation →</button>
-          <button type="button" class="cd-btn" data-act="own">Run your own scenario</button>
+    const methodHtml = `
+      <div class="cd-stepper" data-method-stepper data-total="${nStages}" aria-label="How Loka simulated this — ${nStages} stages">
+        <div class="cd-step__rail">${stepDots}</div>
+        <div class="cd-step__stage">${stepPanels}</div>
+        <div class="cd-step__nav">
+          <button type="button" class="cd-step__btn cd-step__btn--back" data-step-back disabled>Back</button>
+          <div class="cd-step__count"><span data-step-current>1</span> / ${nStages}</div>
+          <button type="button" class="cd-step__btn cd-step__btn--next" data-step-next>Next</button>
         </div>
-      </header>
+      </div>`;
 
-      <section class="cd-block">
-        <div class="cd-glance">${glance}</div>
-      </section>
+    // ── Chapter registry — single source of truth for chapters + TOC ──
+    // Each: { id, num, toc, title, html, band ('light'|'dark') }. All chapters
+    // render in the shared right column of the .cd-report grid; dark ones add
+    // .cd-chapter--dark and paint a full-bleed dark background via CSS.
+    const chapters = [
+      {
+        id: 'ch-question', num: '01', toc: 'The Question', title: 'The Question', band: 'dark',
+        html: `
+          <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
+          <div class="cd-q-grid">
+            <div class="cd-q-main">
+              <div class="cd-tagline cd-tagline--dark reveal">Original scenario brief · submitted to ${agents.toLocaleString()} agents</div>
+              <blockquote class="cd-scenario-quote cd-scenario-quote--dark" data-scrub>${
+                _stripHtml(demo.scenario || '').split(/\s+/).filter(Boolean)
+                  .map((w) => `<span class="cd-scrub-word">${_esc(w)}</span>`).join(' ')
+              }</blockquote>
+              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d2">Loka models capital flows, policy levers, and sector feedback across the full ${_esc(String(horizon))} horizon.</p>
+            </div>
+          </div>`,
+      },
+      {
+        id: 'ch-method', num: '02', toc: 'How Loka simulated this', title: 'How Loka simulated this', band: 'light',
+        html: methodHtml,
+      },
+      {
+        id: 'ch-evidence', num: '03', toc: 'Evidence', title: 'Evidence snapshots', band: 'light',
+        html: `<div class="cd-estack">${pointHtml}</div>`,
+      },
+      {
+        id: 'ch-scenario', num: '04', toc: 'Three Futures', title: 'Three Futures', band: 'dark',
+        html: `
+          <div class="cd-chart-panel cd-chart-panel--dark reveal">
+            <div class="cd-chart-panel__head">
+              <div>
+                <div class="cd-chart-panel__title">${_esc(chartData.title)}</div>
+                <div class="cd-chart-panel__sub">${_esc(chartSub)}</div>
+              </div>
+              ${chartData.endLabel ? `
+              <div class="cd-chart-figure" data-chart-figure aria-hidden="true">
+                <span class="cd-chart-figure__num">${_esc(chartData.endLabel)}</span>
+                <span class="cd-chart-figure__lbl">Central case landing</span>
+              </div>` : ''}
+            </div>
+            <div class="cd-chart-wrap">
+              <!-- ECharts mounts here when the lib is installed; else the SVG
+                   below renders (identical data). See _mountScenarioChart. -->
+              <div class="cd-chart-echarts" id="cd-echart" aria-hidden="true"></div>
+              <svg class="cd-line" id="cd-chart" viewBox="0 0 640 300" role="img" aria-label="${_esc(chartData.title)} trajectory across scenarios"></svg>
+            </div>
+          </div>
+          <div class="cd-sc-list cd-sc-list--dark reveal d1">
+            <div class="cd-sc-row"><i style="background:var(--scn-up)"></i><div><b>Upside Case</b><span>Private co-investment crowds in ahead of schedule.</span></div></div>
+            <div class="cd-sc-row"><i style="background:var(--scn-base)"></i><div><b>Central Case</b><span>Capital deploys on plan; reforms land with normal friction.</span></div></div>
+            <div class="cd-sc-row"><i style="background:var(--scn-down)"></i><div><b>Downside Case</b><span>Disbursement slips and reform friction compounds.</span></div></div>
+          </div>`,
+      },
+      {
+        id: 'ch-report', num: '05', toc: 'Full report archive', title: 'Full report archive', band: 'light',
+        html: `<div class="cd-report-stack">${reportSectionsHtml}</div>`,
+      },
+      {
+        id: 'ch-confidence', num: '06', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
+        html: `
+          <div class="cd-conf-grid">
+            <div class="cd-conf-card reveal">
+              <div class="cd-conf-card__lbl">Confidence</div>
+              <div class="cd-conf-meter">
+                <div class="cd-conf-gauge" data-gauge="0.78" aria-hidden="true"></div>
+                <div class="cd-conf-verdict">
+                  <b>High</b>
+                  <span>in direction &amp; magnitude</span>
+                </div>
+              </div>
+              <p>High confidence in directional outcomes and order of magnitude; medium confidence in point estimates due to execution and external uncertainties.</p>
+            </div>
+            <div class="cd-conf-card reveal d1">
+              <div class="cd-conf-card__lbl">Limitations</div>
+              <ul class="cd-lim-list">
+                <li>Model relies on macro assumptions, historical precedents, and policy commitments.</li>
+                <li>Exogenous global shocks not fully endogenous in all scenarios.</li>
+                <li>Sectoral data granularity varies across sources.</li>
+              </ul>
+            </div>
+          </div>`,
+      },
+    ];
 
-      <section class="cd-block">
-        <h2 class="cd-h2">The question</h2>
-        <p class="cd-p cd-p--muted">The exact scenario put to Loka's agents:</p>
-        <blockquote class="cd-question">${demo.scenario || ''}</blockquote>
-      </section>
-
-      <section class="cd-block">
-        <h2 class="cd-h2">How Loka simulated this</h2>
-        <p class="cd-p">Loka deploys <strong>${agents.toLocaleString()} autonomous agents</strong> against this question over a <strong>${horizon}</strong> horizon, then turns their collective behaviour into the quantitative findings below. The run moves through five stages; the interactive knowledge graph and sampled agent activity come straight from the actual run:</p>
-        <div class="cd-stagelist">${stageHtml}</div>
-
-        <figure class="cd-kg cd-kg--feature">
-          <div class="cd-kg__label">The knowledge graph · ${kg.nodes.length.toLocaleString()} entities</div>
-          <div class="cd-kg-host" data-kg-host></div>
-          <figcaption class="cd-kg__cap">The world Loka's agents inhabit — anchors like ${anchors.slice(0, 4).map(a => `<strong>${a}</strong>`).join(', ')}… drive the behaviour that becomes the findings below.<span class="cd-kg__hint">Drag to rotate · scroll to zoom · click a node for detail</span></figcaption>
-        </figure>
-      </section>
-
-      <section class="cd-block cd-report">
-        <h2 class="cd-h2">The report</h2>
-        ${reportHtml}
-      </section>
-
-      <div class="cd-foot-cta">
-        <button type="button" class="cd-btn cd-btn--primary" data-act="run">Watch the live simulation →</button>
+    // A single chapter's markup (used for both light + dark rendering).
+    const chapterInner = (c) => `
+      <div class="cd-chapter__head">
+        <span class="cd-chapter__num" aria-hidden="true">${c.num}</span>
+        <h2 class="cd-chapter__title reveal">${_esc(c.title)}</h2>
       </div>
+      <div class="cd-chapter__content">${c.html}</div>`;
+
+    // ── Persistent two-zone report shell ──────────────────────────────────
+    // ONE centered --maxw grid wraps the WHOLE report: [left 30% | right 70%].
+    // The left zone holds the TOC + Key Highlights rail as a SINGLE sticky
+    // element (a direct grid child), so it stays pinned for the entire scroll —
+    // across light chapters AND dark bands alike. The right zone holds every
+    // chapter (light + dark) in order; dark chapters paint a full-bleed dark
+    // background via a CSS pseudo-element (they no longer break out of the grid).
+    // Because ALL chapters live in the same right column, each chapter number —
+    // pulled left into the shared number gutter by the SAME tokens — lands at
+    // one identical center x, so the single gold timeline threads 01→07.
+    const railHtml = `
+      <aside class="cd-rail" aria-label="On this page">
+        <nav class="cd-toc">
+          <div class="cd-toc__label">${shortName || 'Contents'}</div>
+          __TOC__
+        </nav>
+      </aside>`;
+
+    // Editorial "on location" photo strip after the climax chapter — a real
+    // place image (unified muted grade) grounding the simulation in the world
+    // it models. Removes itself when the per-case asset doesn't exist.
+    const placeCaption = (demo.media && demo.media.placeCaption) || `On location · ${shortName}`;
+    const placeStripHtml = `
+        <figure class="cd-place reveal">
+          <img class="cd-place__img" src="/case-media/case-${index}-place.jpg" alt="" loading="lazy"
+               onerror="this.closest('.cd-place').remove()">
+          <figcaption class="cd-place__cap">${_esc(placeCaption)}</figcaption>
+        </figure>`;
+
+    const chaptersHtml = chapters.map(c => {
+      const dark = c.band === 'dark';
+      return `
+        <section class="cd-chapter${dark ? ' cd-chapter--dark' : ''}" id="${c.id}" data-chapter="${c.id}">${chapterInner(c)}</section>${c.id === 'ch-scenario' ? placeStripHtml : ''}`;
+    }).join('');
+
+    const flowHtml = `
+      <div class="cd-report">
+        ${railHtml}
+        <div class="cd-report__col">${chaptersHtml}</div>
+      </div>`;
+
+    // The archive's own sections get numbered sub-entries nested under 06 —
+    // ids match the cd-sec-N anchors stamped onto each .cd-report-section h2.
+    // (CSS shows the sub-list only while 06 is the active chapter, so the rail
+    // stays compact; case-magic's initTocSpy lights the active sub-row.)
+    const archiveTocHtml = (r.sections || []).map((s, i) => {
+      const raw = _stripHtml(s.title || '').split(':')[0].trim();
+      const label = raw.length > 28 ? raw.slice(0, 27).trim() + '…' : raw;
+      const num = s.num ? (/^\d$/.test(s.num) ? '0' + s.num : s.num) : String(i + 1).padStart(2, '0');
+      return `
+        <a class="cd-toc__subrow" href="#cd-sec-${i}" data-toc-sub="cd-sec-${i}">
+          <span class="cd-toc__subnum" aria-hidden="true">${_esc(num)}</span>
+          <span>${_esc(label)}</span>
+        </a>`;
+    }).join('');
+
+    // Each TOC row carries its chapter number (01–09) so it visually rhymes with
+    // the big serif numbers threaded by the timeline on the right.
+    const tocHtml = chapters.map(c => `
+      <a class="cd-toc__row" href="#${c.id}" data-toc="${c.id}">
+        <span class="cd-toc__num" aria-hidden="true">${c.num}</span>
+        <span class="cd-toc__label-text">${_esc(c.toc)}</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+      </a>${c.id === 'ch-report' && archiveTocHtml ? `<div class="cd-toc__sub" data-toc-subgroup>${archiveTocHtml}</div>` : ''}`).join('');
+    const flowFinal = flowHtml
+      .replace('__TOC__', tocHtml);
+
+    main.innerHTML = `
+        <!-- Report timeline overlay — a single gold line threading chapters 01→07.
+             Positioned/sized in JS (initReportTimeline) relative to .cd-main. -->
+        <!-- Report timeline: a gold line that grows top→bottom with scroll
+             (scaleY, set in JS). Positioned/sized in JS relative to .cd-main. -->
+        <div class="cd-timeline" data-report-timeline aria-hidden="true">
+          <div class="cd-timeline__track"></div>
+          <div class="cd-timeline__grow" data-tl-grow></div>
+        </div>
+        <section class="cd-hero" id="cd-hero">
+          <div class="cd-hero-media">
+            <div class="cd-hero-fallback" aria-hidden="true"></div>
+            <img class="cd-hero-img" src="/case-media/case-${index}-hero.jpg" alt="" onerror="this.remove()">
+          </div>
+          <div class="cd-hero-scrim" aria-hidden="true"></div>
+          <div class="cd-hero-inner">
+            <div class="cd-kicker cd-kicker--mono reveal"><span>Intelligence Report · Use Case</span></div>
+            <h1 class="cd-hero-title reveal d1">${reportTitle}</h1>
+            ${abstractHtml}
+            <div class="cd-hero-actions reveal d2">
+              <span class="cd-hero-meta">${agents.toLocaleString()} agents · ${_esc(String(horizon))} horizon</span>
+              <a class="cd-hero-cue" href="#ch-question">Explore
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
+              </a>
+            </div>
+            <!-- Container-scroll "screen": the world-model knowledge graph, tilted
+                 back in 3D at rest and rotated upright + scaled as the user scrolls
+                 through the hero (initHeroScroll in case-magic). "The world model
+                 powers up and is pushed to you." -->
+            <div class="cd-hero-stage">
+              <div class="cd-hero-screen" data-hero-screen>
+                <div class="cd-hero-screen__bezel">
+                  <div class="cd-hero-screen__label"><span class="dot"></span>World model · ${kg.nodes.length.toLocaleString()} entities<span class="cd-hero-screen__hint">drag to rotate · scroll to zoom</span></div>
+                  <!-- Live force-directed graph (mount3DGraph) is mounted here on
+                       activate; the static snapshot is the fallback if WebGL fails. -->
+                  <div class="cd-hero-screen__kg" data-hero-kg-host>${_kgSnapshot(demo)}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        ${flowFinal}
+
+        <section class="cd-band cd-band--dark cd-closing-band">
+          <img class="cd-closing__bg" src="/case-media/case-${index}-closing.jpg" alt="" loading="lazy" onerror="this.remove()">
+          <div class="cd-wrap cd-closing">
+            <h2 class="cd-closing__h reveal">Intelligence, Simulated.</h2>
+            <p class="cd-closing__p reveal d1">Every number above came out of a simulation you can re-run.</p>
+            <div class="cd-cta-actions reveal d2">
+              <button type="button" class="cd-btn-solid" data-act="run">Watch the live simulation
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>
+              </button>
+              <button type="button" class="cd-btn-ghost cd-btn-ghost--dark" data-act="own">Run your own scenario</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="cd-progress" aria-hidden="true">
+          <div class="cd-wrap cd-progress__inner">
+            <span class="cd-progress__label">Reading</span>
+            <div class="cd-progress__track"><div class="cd-progress__fill"></div></div>
+            <span class="cd-progress__pct">0%</span>
+          </div>
+        </div>
     `;
 
-    // wire actions
-    shell.querySelectorAll('[data-act="back"]').forEach(b => b.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('loka:case-detail-back'));
-    }));
-    shell.querySelectorAll('[data-act="run"]').forEach(b => b.addEventListener('click', () => {
+    main.querySelectorAll('[data-act="run"]').forEach(b => b.addEventListener('click', () => {
       window.dispatchEvent(new CustomEvent('loka:start-usecase-demo', { detail: { index } }));
     }));
-    shell.querySelectorAll('[data-act="own"]').forEach(b => b.addEventListener('click', () => {
+    main.querySelectorAll('[data-act="own"]').forEach(b => b.addEventListener('click', () => {
       window.dispatchEvent(new CustomEvent('loka:case-detail-own'));
     }));
 
-    _buildToc();
+    magicApi = mountCaseMagic({ screen: el, shell, main });
+    // ECharts when installed, else the SVG fallback (identical data).
+    _mountScenarioChart(main.querySelector('#cd-echart'), main.querySelector('#cd-chart'), chartData)
+      .then((td) => { chartTeardown = td; })
+      .catch(() => {});
+    _initRiskGauges(main); // confidence meter arc
+    inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
 
-    // The interactive KG mounts from el._onActivate (once the screen is
-    // active + sized). If we are ALREADY on the case-detail screen (re-loading
-    // a different case without a screen change), mount now.
     if (el.classList.contains('active')) el._onActivate();
 
     shell.scrollTop = 0;
     el.scrollTop = 0;
-  };
-
-  // Build a fixed "on this page" rail from the rendered headings, with
-  // smooth-scroll on click and IntersectionObserver scroll-spy. Top-level
-  // entries come from each section's <h2>; the report's sub-sections nest.
-  function _buildToc() {
-    el.querySelector('.cd-toc')?.remove();
-    if (el._tocObs) { el._tocObs.disconnect(); el._tocObs = null; }
-
-    let uid = 0;
-    const anchor = (h) => { const id = `cd-sec-${uid++}`; h.id = id; h.classList.add('cd-anchor'); return id; };
-    const items = [];
-    shell.querySelectorAll('.cd-block > .cd-h2').forEach(h => {
-      const item = { id: anchor(h), label: h.textContent.trim(), children: [] };
-      const block = h.closest('.cd-block');
-      if (block && block.classList.contains('cd-report')) {
-        block.querySelectorAll('.report-section h2').forEach(sh => {
-          const numEl = sh.querySelector('span');
-          const num = numEl ? numEl.textContent.trim() : '';
-          const full = (numEl ? sh.textContent.replace(numEl.textContent, '') : sh.textContent).trim();
-          // TOC shows a short label: the part before the first colon (e.g.
-          // "Executive Summary: Income Growth and …" → "Executive Summary"),
-          // truncated as a fallback. The section heading itself stays full.
-          let label = full.split(':')[0].trim();
-          if (label.length > 34) label = label.slice(0, 33).trim() + '…';
-          item.children.push({ id: anchor(sh), label, num });
-        });
-      }
-      items.push(item);
-    });
-    if (!items.length) return;
-
-    const nav = document.createElement('nav');
-    nav.className = 'cd-toc';
-    nav.setAttribute('aria-label', 'On this page');
-    nav.innerHTML = `
-      <div class="cd-toc__title">On this page</div>
-      <ul class="cd-toc__list">
-        ${items.map(it => `
-          <li>
-            <a href="#" data-target="${it.id}">${it.label}</a>
-            ${it.children.length ? `<ul class="cd-toc__sub">${it.children.map(c => `<li><a href="#" data-target="${c.id}"><span class="cd-toc__num">${c.num}</span><span>${c.label}</span></a></li>`).join('')}</ul>` : ''}
-          </li>`).join('')}
-      </ul>`;
-    el.appendChild(nav);
-
-    const linkById = {};
-    nav.querySelectorAll('a[data-target]').forEach(a => {
-      linkById[a.dataset.target] = a;
-      a.addEventListener('click', (ev) => {
-        ev.preventDefault();
-        const t = document.getElementById(a.dataset.target);
-        if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    });
-
-    const anchors = [...shell.querySelectorAll('.cd-anchor')];
-    const visible = new Set();
-    const obs = new IntersectionObserver((entries) => {
-      entries.forEach(e => { if (e.isIntersecting) visible.add(e.target); else visible.delete(e.target); });
-      const current = anchors.find(a => visible.has(a)) || null;
-      if (!current) return;
-      nav.querySelectorAll('a.is-active').forEach(a => a.classList.remove('is-active'));
-      const a = linkById[current.id];
-      if (a) a.classList.add('is-active');
-    }, { rootMargin: '-100px 0px -70% 0px', threshold: 0 });
-    anchors.forEach(a => obs.observe(a));
-    el._tocObs = obs;
+    window.scrollTo(0, 0);
   };
 
   return el;

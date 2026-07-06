@@ -259,7 +259,7 @@ export function createInput(onSubmit) {
   // generated report (./reports/taylor-swift.js), same as the other six.
   const cardsHost = el.querySelector('#sc-starter-cards');
   if (cardsHost) {
-    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: true, cta: 'Run →' }));
+    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: false, cta: 'Run →' }));
   }
   function bindSlider(slider, valEl) {
     slider.addEventListener('input', () => {

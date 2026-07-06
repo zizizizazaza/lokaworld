@@ -45,19 +45,74 @@ function colorOf(node) {
   return ENTITY_COLORS[node.type] || FALLBACK_COLOR;
 }
 
+// ── Gold "brand" theme (used by the Hero graph via opts.theme = 'gold') ──────
+// A warm gold→bronze ramp keyed off node degree so hubs read as bright gold and
+// leaves as dim bronze — cohesive with the page's gold basis, no rainbow types.
+const GOLD_TIERS = ['#F4E2B0', '#E7C878', '#D4B872', '#C2A15A', '#A9853F', '#8C6E38'];
+function goldColorOf(node) {
+  const d = node._deg || 0;
+  // more connections → brighter/higher tier
+  const t = d >= 12 ? 0 : d >= 8 ? 1 : d >= 5 ? 2 : d >= 3 ? 3 : d >= 1 ? 4 : 5;
+  return GOLD_TIERS[t];
+}
+const THEMES = {
+  gold: {
+    background: '#0B111C',
+    colorOf: goldColorOf,
+    // Ambient edges kept faint (Obsidian-style restraint) — brightness is
+    // reserved for the hover/selection highlight moment.
+    linkDim: 'rgba(194,161,90,0.15)',
+    linkCore: 'rgba(212,184,114,0.6)',
+    linkSel: 'rgba(244,226,176,0.95)',
+    linkFar: 'rgba(140,110,56,0.05)',
+    particle: 'rgba(255,240,205,1)',
+    nodeDim: '#39404f', // non-neighbour spheres while a node is focused
+    // Fit padding for the framed Hero screen. Was 20, which zoomed the camera
+    // INSIDE the cluster once the graph grew past its first-batch bounding box
+    // (giant out-of-focus spheres + one label filling the frame). 70 keeps the
+    // whole grown graph inside the frustum with a little air.
+    fitPad: 70,
+  },
+};
+
+// densifyKG pads the graph with clone nodes ("Ministry of Finance II", "…III").
+// They should render as anonymous spheres — a labelled clone reads as a data bug.
+const CLONE_NAME_RE = /\s(?:II|III|IV|V|VI)$/;
+
 /**
  * Mount a 3d-force-graph instance inside a container <div>.
  * @param {HTMLElement} container  Empty div the canvas will fill.
  * @param {HTMLElement} modal      Pre-built agent-detail overlay.
  * @param {() => {nodes:Array, edges:Array}} getData
  */
-export function mount3DGraph(container, modal, getData) {
+export function mount3DGraph(container, modal, getData, opts = {}) {
+  // Optional theme (default = the shared multi-colour Catppuccin look, so Live
+  // Demo / agents pages are unchanged). Hero passes theme:'gold'.
+  const theme = THEMES[opts.theme] || null;
+  const nodeColor = theme ? theme.colorOf : colorOf;
   let lastNodes = [];
   let lastLinks = [];
   // ID of the currently-clicked node — drives link highlighting + dimming.
   // Cleared on background click. Read by the linkColor / linkWidth / particle
   // callbacks below, so a single Graph.refresh() repaints the whole network.
   let selectedId = null;
+  // Hovered node — same highlight pipeline as click, but transient (Obsidian-
+  // style neighbourhood highlight). Hover wins over selection while active.
+  let hoverId = null;
+  let lastHoverNode = null; // for restoring its label's tier visibility
+  // id → Set(neighbour ids), rebuilt whenever the data is adapted.
+  let nbrMap = new Map();
+
+  // The id whose neighbourhood is currently focused (hover beats selection),
+  // and whether a node is inside that neighbourhood.
+  const focusId = () => hoverId || selectedId;
+  const inFocus = (id) => {
+    const f = focusId();
+    if (!f) return true;
+    if (id === f) return true;
+    const s = nbrMap.get(f);
+    return !!(s && s.has(id));
+  };
 
   // Adapt our { nodes, edges } shape to ForceGraph3D's { nodes, links }.
   function adapt(nodes, edges) {
@@ -66,9 +121,14 @@ export function mount3DGraph(container, modal, getData) {
       .filter(e => idSet.has(e.from) && idSet.has(e.to))
       .map(e => ({ source: e.from, target: e.to, label: e.label }));
     const deg = {};
+    nbrMap = new Map();
     links.forEach(l => {
       deg[l.source] = (deg[l.source] || 0) + 1;
       deg[l.target] = (deg[l.target] || 0) + 1;
+      if (!nbrMap.has(l.source)) nbrMap.set(l.source, new Set());
+      if (!nbrMap.has(l.target)) nbrMap.set(l.target, new Set());
+      nbrMap.get(l.source).add(l.target);
+      nbrMap.get(l.target).add(l.source);
     });
     const ggNodes = nodes.map(n => {
       const { x, y, vx, vy, fx, fy, ...rest } = n;
@@ -80,7 +140,7 @@ export function mount3DGraph(container, modal, getData) {
   const Graph = ForceGraph3D()(container)
     // Tinted dark slate — slight cool cast keeps it from looking like a
     // black hole, still neutral enough that node colors stay accurate.
-    .backgroundColor('#14161D')
+    .backgroundColor(theme ? theme.background : '#14161D')
     .showNavInfo(false)
     // Disable per-node drag — text sprites have wide invisible hitboxes that
     // hijacked empty-space drags and stopped camera rotation. Click still
@@ -89,18 +149,27 @@ export function mount3DGraph(container, modal, getData) {
     .nodeRelSize(3)
     .nodeOpacity(0.95)
     .nodeResolution(10)
-    .nodeColor((n) => colorOf(n))
+    // Neighbourhood focus: while a node is hovered/selected, everything outside
+    // its 1-hop neighbourhood drops to a dim slate so the local structure pops.
+    .nodeColor((n) => (inFocus(n.id) ? nodeColor(n) : (theme ? theme.nodeDim : '#3a3f4a')))
     // Scale the default sphere by degree — hubs become visibly bigger dots.
     .nodeVal((n) => 1 + (n._deg || 0) * 0.6)
     // Keep the default sphere AND layer our text label on top.
     .nodeThreeObjectExtend(true)
     .nodeThreeObject((node) => {
       const text = node.label || node.name || node.id || '';
-      const display = text.length > 24 ? text.slice(0, 23) + '…' : text;
+      // Clone nodes (densifyKG padding) stay label-less — sphere only.
+      if (CLONE_NAME_RE.test(text)) return undefined;
+      // "SovereignWealthFund" → "Sovereign Wealth Fund" (display only).
+      const spaced = text
+        .replace(/[_-]+/g, ' ')
+        .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+      const display = spaced.length > 26 ? spaced.slice(0, 25) + '…' : spaced;
       const deg = node._deg || 0;
       const isHub = deg >= 8;
       const sprite = new SpriteText(display);
-      sprite.color = colorOf(node);
+      sprite.color = nodeColor(node);
       sprite.fontFace = 'Inter Tight, system-ui, sans-serif';
       // High canvas resolution → sharp text after the sprite is scaled up
       // in world space. Anything below ~120 looked blurry on retina.
@@ -119,46 +188,57 @@ export function mount3DGraph(container, modal, getData) {
       // upscale that turned hubs into pixel mush. Hubs just get a bigger
       // world-unit textHeight so they still read as cluster anchors.
       const sphereRadius = 3 * Math.cbrt(1 + deg * 0.6);
+      // Hub cap 9 (was 14): at 14 a high-degree hub's label filled the whole
+      // Hero frame once the camera fit the grown graph.
       sprite.textHeight = isHub
-        ? Math.max(6, Math.min(14, 6 + Math.sqrt(deg) * 1.0))
+        ? Math.max(5.5, Math.min(9, 5.5 + Math.sqrt(deg) * 0.6))
         : Math.max(2, Math.min(4.5, 2 + Math.sqrt(deg) * 0.35));
       sprite.position.set(0, sphereRadius + sprite.textHeight * 0.6 + 1.2, 0);
+      // Tiered labels (gold Hero theme only — other pages keep them all):
+      // only hub labels show by default; the rest appear on hover (Obsidian-
+      // style progressive disclosure). Sprite ref kept on the node so hover
+      // can flip visibility without re-rasterising 500 canvases.
+      if (theme) sprite.visible = isHub;
+      node.__label = sprite;
       return sprite;
     })
     // Warm-white hairlines on the charcoal bg — visible enough to trace
     // structure without competing with the colored nodes.
     .linkColor((l) => {
-      // Edge palette also stays in Catppuccin: Subtext1 #BAC2DE for the
-      // ambient hairlines, Peach #FAB387 for selection / core highlight.
-      if (selectedId) {
+      // Edge palette: theme overrides (gold) else Catppuccin (Subtext1 ambient,
+      // Peach for selection/core). Hover focus uses the same pipeline as click.
+      const f = focusId();
+      if (f) {
         const sId = l.source?.id ?? l.source;
         const tId = l.target?.id ?? l.target;
-        if (sId === selectedId || tId === selectedId) return 'rgba(250,179,135,0.95)';
-        return 'rgba(186,194,222,0.06)';
+        if (sId === f || tId === f) return theme ? theme.linkSel : 'rgba(250,179,135,0.95)';
+        return theme ? theme.linkFar : 'rgba(186,194,222,0.06)';
       }
-      if (l.coreLink) return 'rgba(250,179,135,0.7)';
-      return 'rgba(186,194,222,0.26)';
+      if (l.coreLink) return theme ? theme.linkCore : 'rgba(250,179,135,0.7)';
+      return theme ? theme.linkDim : 'rgba(186,194,222,0.26)';
     })
     .linkWidth((l) => {
-      if (selectedId) {
+      const f = focusId();
+      if (f) {
         const sId = l.source?.id ?? l.source;
         const tId = l.target?.id ?? l.target;
-        return (sId === selectedId || tId === selectedId) ? 1.6 : 0.3;
+        return (sId === f || tId === f) ? 1.6 : 0.3;
       }
       return l.coreLink ? 1.0 : 0.4;
     })
     .linkOpacity(0.85)
     .linkDirectionalParticles((l) => {
-      if (selectedId) {
+      const f = focusId();
+      if (f) {
         const sId = l.source?.id ?? l.source;
         const tId = l.target?.id ?? l.target;
-        return (sId === selectedId || tId === selectedId) ? 2 : 0;
+        return (sId === f || tId === f) ? 2 : 0;
       }
       return l.coreLink ? 2 : 0;
     })
     .linkDirectionalParticleWidth(1.6)
     .linkDirectionalParticleSpeed((l) => l.coreLink && !selectedId ? 0.004 : 0.01)
-    .linkDirectionalParticleColor(() => 'rgba(252,217,180,1)')
+    .linkDirectionalParticleColor(() => theme ? theme.particle : 'rgba(252,217,180,1)')
     .onNodeClick((node) => {
       const original = lastNodes.find(n => n.id === node.id);
       if (original) showNodeDetail(modal, original, lastLinks, lastNodes);
@@ -179,6 +259,23 @@ export function mount3DGraph(container, modal, getData) {
     })
     .onNodeHover((node) => {
       container.style.cursor = node ? 'pointer' : 'default';
+      const id = node ? node.id : null;
+      if (id === hoverId) return;
+      // Reveal the hovered node's label (tiered mode hides non-hub labels);
+      // restore the previous one to its tier default on leave.
+      if (theme) {
+        const prev = lastHoverNode;
+        if (prev && prev.__label) prev.__label.visible = (prev._deg || 0) >= 8;
+        if (node && node.__label) node.__label.visible = true;
+      }
+      lastHoverNode = node || null;
+      hoverId = id;
+      // Cheap repaint: re-setting the accessors re-evaluates colours/widths
+      // without rebuilding node objects (no SpriteText re-raster).
+      Graph.nodeColor(Graph.nodeColor());
+      Graph.linkColor(Graph.linkColor());
+      Graph.linkWidth(Graph.linkWidth());
+      Graph.linkDirectionalParticles(Graph.linkDirectionalParticles());
     })
     .onBackgroundClick(() => {
       // Clicking empty space clears the highlight so all edges return to
@@ -187,6 +284,19 @@ export function mount3DGraph(container, modal, getData) {
       selectedId = null;
       Graph.refresh();
     });
+
+  // Wheel-over-canvas zooms the camera (the library default). Product call:
+  // pointer inside the graph = you're steering the world model, pointer
+  // outside = the page scrolls. Touch swipe still scrolls the page — the case
+  // hero disables canvas pointer-events on coarse pointers in CSS.
+
+  // Hero: start the camera CLOSE (inside-the-world framing) so even the first
+  // settling frames read immersive — fitCore() then fine-tunes to the dense
+  // core once positions exist. Without this the lib's distant default camera
+  // shows a tiny far-away cluster for the first second.
+  if (theme) {
+    try { Graph.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 0); } catch (_) { /* noop */ }
+  }
 
   // Cap WebGLRenderer pixelRatio so the drawing buffer + render targets stay
   // well under the 16384 GPU texture limit on high-DPR / zoomed displays.
@@ -258,7 +368,12 @@ export function mount3DGraph(container, modal, getData) {
     const d = Graph.graphData();
     if (!d || !d.nodes || !d.nodes.length) return;
     didInitialFit = true;
-    try { Graph.zoomToFit(800, 80); } catch (_) {}
+    // Hero (gold theme): frame the dense core — the immersive close-up is the
+    // DEFAULT view, never the far bbox fit. Other pages keep the overview fit.
+    try {
+      if (theme) fitCore(800);
+      else Graph.zoomToFit(800, 80);
+    } catch (_) {}
   });
 
   let rebuildZoomTimer = null;
@@ -272,7 +387,10 @@ export function mount3DGraph(container, modal, getData) {
     if (rebuildZoomTimer) clearTimeout(rebuildZoomTimer);
     rebuildZoomTimer = setTimeout(() => {
       rebuildZoomTimer = null;
-      try { Graph.zoomToFit(720, 110); } catch (_) {}
+      try {
+        if (theme) fitCore(720);
+        else Graph.zoomToFit(720, 110);
+      } catch (_) {}
     }, 400);
   }
 
@@ -378,6 +496,37 @@ export function mount3DGraph(container, modal, getData) {
     return () => cancelAnimationFrame(frameId);
   }
 
+  // Frame the dense CORE of the graph rather than its bounding box: a handful
+  // of stray satellites inflate the bbox, so zoomToFit leaves the core floating
+  // small in a wide frame (and any fixed "zoom in X%" compensation over- or
+  // under-shoots with the frame's aspect). Distance is computed from the
+  // percentile radius around the centroid + the camera's own fov/aspect, so it
+  // lands correctly at any container shape.
+  function fitCore(ms = 700, margin = 1.12, pct = 0.85) {
+    const { nodes } = Graph.graphData();
+    if (!nodes || !nodes.length) return;
+    let cx = 0, cy = 0, cz = 0;
+    nodes.forEach((n) => { cx += n.x || 0; cy += n.y || 0; cz += n.z || 0; });
+    cx /= nodes.length; cy /= nodes.length; cz /= nodes.length;
+    const ds = nodes
+      .map((n) => Math.hypot((n.x || 0) - cx, (n.y || 0) - cy, (n.z || 0) - cz))
+      .sort((a, b) => a - b);
+    const r = (ds[Math.min(ds.length - 1, Math.floor(ds.length * pct))] || 100) * margin;
+    const cam = Graph.camera();
+    const vfov = ((cam && cam.fov) || 50) * Math.PI / 180;
+    const aspect = (cam && cam.aspect) || 1;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
+    const dist = r / Math.tan(Math.min(vfov, hfov) / 2);
+    const cur = Graph.cameraPosition();
+    const dir = { x: cur.x - cx, y: cur.y - cy, z: cur.z - cz };
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    Graph.cameraPosition(
+      { x: cx + (dir.x / len) * dist, y: cy + (dir.y / len) * dist, z: cz + (dir.z / len) * dist },
+      { x: cx, y: cy, z: cz },
+      ms,
+    );
+  }
+
   function resize() {
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 600;
@@ -388,10 +537,59 @@ export function mount3DGraph(container, modal, getData) {
   const ro = new ResizeObserver(resize);
   ro.observe(container);
 
+  // ── Auto-rotate: the camera slowly orbits the graph so it always looks
+  // "alive", even when the user isn't interacting. Pauses while the user
+  // drags/scrolls the canvas and resumes a moment after they stop. ────────────
+  let orbitId = 0;
+  let orbitPaused = false;
+  let resumeTimer = null;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function startAutoRotate(secondsPerTurn = 48) {
+    if (reduceMotion) return;
+    const speed = (Math.PI * 2) / (secondsPerTurn * 1000); // rad/ms
+    let last = null;
+    let angle = null;
+    function frame(ts) {
+      if (last == null) last = ts;
+      const dt = ts - last;
+      last = ts;
+      if (!orbitPaused) {
+        const cam = Graph.cameraPosition();
+        const radius = Math.hypot(cam.x, cam.z) || 300;
+        if (angle == null) angle = Math.atan2(cam.z, cam.x);
+        angle += speed * dt;
+        Graph.cameraPosition({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius }, undefined, 0);
+      } else {
+        last = ts; // don't accumulate while paused
+      }
+      orbitId = requestAnimationFrame(frame);
+    }
+    orbitId = requestAnimationFrame(frame);
+    // Pause on user interaction with the canvas; resume ~2.5s after they stop.
+    const dom = Graph.renderer && Graph.renderer().domElement;
+    const pause = () => {
+      orbitPaused = true;
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => { orbitPaused = false; }, 2500);
+    };
+    if (dom) {
+      ['pointerdown', 'wheel', 'touchstart'].forEach((ev) =>
+        dom.addEventListener(ev, pause, { passive: true }));
+    }
+  }
+  function stopAutoRotate() {
+    if (orbitId) cancelAnimationFrame(orbitId);
+    orbitId = 0;
+    if (resumeTimer) clearTimeout(resumeTimer);
+  }
+
   return {
     rebuild,
     resize,
     grow,
+    fitCore,
+    startAutoRotate,
+    stopAutoRotate,
     startPulse: () => {},
     stopPulse:  () => {},
     zoom: (factor) => {
@@ -405,6 +603,7 @@ export function mount3DGraph(container, modal, getData) {
       try { Graph.zoomToFit(600, 60); } catch (_) {}
     },
     destroy: () => {
+      try { stopAutoRotate(); } catch (_) {}
       try { ro.disconnect(); } catch (_) {}
       try { Graph._destructor && Graph._destructor(); } catch (_) {}
       container.innerHTML = '';
