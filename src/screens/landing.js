@@ -15,6 +15,7 @@ import { openPilotForm } from '../components/pilot-form.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { isLoggedIn, getUser } from '../lib/auth.js';
 import { getDemoForIndex } from '../data/use_case_demos.js';
+import { mountDotGlobe } from '../components/dot-globe.js';
 
 // ── real content ─────────────────────────────────────────────────────────
 const USE_CASES = [
@@ -35,18 +36,36 @@ const PAPERS = [
   { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
 ];
 
-const AGENTS = [
-  { id: 'AGENT_0942', tag: '[EXPAT_WORKER]', text: '"Signed at the new free-zone logistics hub. Wages +18% over my previous role, and they\'re still hiring hard. Non-oil labour demand is real on the ground."' },
-  { id: 'AGENT_8811', tag: '[INSTITUTIONAL]', text: '"Holding our regional-HQ allocation until 100% foreign ownership is locked. Credible, irreversible reform beats any subsidy — then the capital follows."' },
-  { id: 'AGENT_0034', tag: '[SME_OWNER]', text: '"Anchor contracts still route to incumbents. Without a local-content mandate, SME nodes never enter the supply chain. Benefit propagation: LOW."' },
-];
-
 const PIPELINE = [
   ['01 // INGESTION', 'Scenario Definition', 'A natural-language scenario — a policy change, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
   ['02 // INITIALIZATION', 'Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions, each carrying occupation, income band, balance sheet and behavioural profile.'],
   ['03 // EXECUTION', 'Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no top-down hardcoded rules.'],
   ['04 // EXTRACTION', 'Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo (n=10,000) layers into macro-metrics with confidence intervals.'],
 ];
+
+// Event organizers, sports federations, governments and concert promoters —
+// the kinds of authorities whose decisions Loka can simulate the impact of.
+// Ported from the dev-branch landing ticker (icons are inline stroke SVGs).
+const TICKER_ICONS = {
+  FIFA:                    `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18"/></svg>`,
+  'Formula 1':             `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17h7l4-4h7M3 17l3-3h6"/><circle cx="6" cy="19" r="1.4" fill="currentColor"/><circle cx="18" cy="19" r="1.4" fill="currentColor"/></svg>`,
+  IOC:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="6" cy="10" r="3"/><circle cx="12" cy="10" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="9" cy="15" r="3"/><circle cx="15" cy="15" r="3"/></svg>`,
+  UEFA:                    `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5 8l7 4 7-4M5 16l7-4 7 4"/></svg>`,
+  NBA:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12c3 0 6 3 9 3s6-3 9-3M12 3c0 3 3 6 3 9s-3 6-3 9M12 3c0 3-3 6-3 9s3 6 3 9"/></svg>`,
+  'Live Nation':           `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V6l11 6-11 6z"/><path d="M4 5v14"/></svg>`,
+  AEG:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19L12 4l8 15"/><path d="M7 14h10"/></svg>`,
+  Ticketmaster:            `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M11 7v10"/></svg>`,
+  'Red Bull':              `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 13c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6z"/><path d="M9 11l3 5 3-5"/></svg>`,
+  'Singapore Tourism Board': `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20c2-6 6-9 8-9s6 3 8 9"/><circle cx="12" cy="6" r="2.5"/><path d="M4 20h16"/></svg>`,
+  'Monetary Authority of Singapore': `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10l9-6 9 6"/><path d="M5 10v9M19 10v9M9 10v9M15 10v9M3 19h18"/></svg>`,
+  'Marina Bay Sands':      `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 18V8M12 18V6M19 18V8"/><path d="M3 18h18"/><path d="M3 8c4-1 14-1 18 0"/></svg>`,
+  Coachella:               `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 19l9-14 9 14"/><path d="M7 19v-4M17 19v-4"/></svg>`,
+  Glastonbury:             `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20l8-12 8 12"/><path d="M9 20v-5h6v5"/></svg>`,
+  'Universal Music':       `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M9 8v6a2 2 0 0 0 4 0V8M13 8v6a2 2 0 0 0 4 0V8"/></svg>`,
+  'NFL':                   `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="12" rx="9" ry="5" transform="rotate(-20 12 12)"/><path d="M9 11l6 2M10 9l4 6"/></svg>`,
+  'Olympic Games':         `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 7l7-4 7 4-7 4-7-4z"/><path d="M5 7v6l7 4 7-4V7"/></svg>`,
+  'World Expo':            `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12c3-3 15-3 18 0M3 12c3 3 15 3 18 0M12 3v18"/></svg>`,
+};
 
 const clamp01 = v => Math.max(0, Math.min(v, 1));
 const mapRange = (v, a, b, o1, o2) => { const t = clamp01((v - a) / (b - a)); return o1 + (o2 - o1) * t; };
@@ -63,107 +82,6 @@ for (let i = 0; i < GLOBE_N; i++) {
   GLOBE_PTS.push({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ph: hash(i) * 6.283, hub: i % 23 === 0 });
 }
 
-// dense flow-network map (SVG): continents as gaussian clusters, pulsing
-// hub nodes, curved trade routes, and packets travelling along them.
-function buildMap() {
-  const CL = [[300, 340], [730, 300], [520, 630], [175, 610], [860, 560], [640, 830]]; // continent centres
-  let dots = '', net = '';
-  for (let i = 0; i < 460; i++) {
-    const c = CL[i % CL.length];
-    const a = hash(i * 2) * 6.283, r = Math.sqrt(hash(i * 3 + 1)) * 180;
-    const x = c[0] + Math.cos(a) * r + (hash(i * 5) - 0.5) * 46;
-    const y = c[1] + Math.sin(a) * r * 0.82 + (hash(i * 7) - 0.5) * 46;
-    dots += `<circle class="lw-mdot" cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(0.5 + hash(i * 5) * 1.3).toFixed(1)}"/>`;
-  }
-  const nodes = [];
-  for (let i = 0; i < 26; i++) {
-    const c = CL[i % CL.length];
-    const nx = c[0] + (hash(i * 7) - 0.5) * 260, ny = c[1] + (hash(i * 11) - 0.5) * 210;
-    nodes.push([nx, ny]);
-    net += `<circle class="lw-mnode" cx="${nx.toFixed(0)}" cy="${ny.toFixed(0)}" r="2.8" style="animation-delay:${(hash(i) * 3).toFixed(2)}s"/>`;
-  }
-  for (let i = 0; i < 18; i++) {
-    const a = nodes[Math.floor(hash(i * 13) * nodes.length)];
-    const b = nodes[Math.floor(hash(i * 17 + 3) * nodes.length)];
-    if (!a || !b || a === b) continue;
-    const mx = (a[0] + b[0]) / 2 + (hash(i * 19) - 0.5) * 180;
-    const my = (a[1] + b[1]) / 2 + (hash(i * 23) - 0.5) * 180;
-    const d = `M ${a[0].toFixed(0)},${a[1].toFixed(0)} Q ${mx.toFixed(0)},${my.toFixed(0)} ${b[0].toFixed(0)},${b[1].toFixed(0)}`;
-    net += `<path class="lw-route" id="lwrt${i}" d="${d}"/>`;
-    if (i % 2 === 0) net += `<circle class="lw-packet" r="2.1"><animateMotion dur="${(3 + hash(i) * 3.5).toFixed(1)}s" repeatCount="indefinite" rotate="auto"><mpath href="#lwrt${i}"/></animateMotion></circle>`;
-  }
-  return dots + net;
-}
-
-// layered dense skyline: faint far band + near towers with bright twinkling
-// windows + a fading ground reflection. Fills the frame so no dead black.
-function buildCity() {
-  const W = 1200, ground = 700;
-  let far = '', near = '', win = '';
-  // far skyline band — tall + faint, kills the dead top
-  let x = -10;
-  while (x < W) {
-    const bw = 26 + Math.round(hash(x * 1.3) * 70);
-    const bh = 300 + Math.round(hash(x * 2.1 + 9) * 340);
-    far += `<rect class="lw-far" x="${x}" y="${(ground - bh).toFixed(0)}" width="${bw}" height="${bh}"/>`;
-    x += bw + 2;
-  }
-  // near towers + lit window grids
-  x = 8; let bi = 0;
-  while (x < W) {
-    const bw = 24 + Math.round(hash(x + 1) * 46);
-    const bh = 190 + Math.round(hash(x * 3 + 2) * 460);
-    const y = ground - bh;
-    near += `<rect x="${x}" y="${y.toFixed(0)}" width="${bw}" height="${bh}"/>`;
-    for (let cx = x + 4; cx < x + bw - 3; cx += 8) {
-      for (let cy = y + 7; cy < ground - 6; cy += 13) {
-        const hv = hash(cx * 7.3 + cy * 3.1 + bi);
-        if (hv > 0.5) {
-          const live = hv > 0.9;
-          win += `<rect class="lw-win${live ? ' lw-win--live' : ''}" x="${cx.toFixed(0)}" y="${cy.toFixed(0)}" width="3" height="4"${live ? ` style="animation-delay:${(hv * 4).toFixed(2)}s"` : ''}/>`;
-        }
-      }
-    }
-    x += bw + 4 + Math.round(hash(x * 5 + 3) * 8); bi++;
-  }
-  return `<g class="lw-far-g">${far}</g>`
-    + `<g class="lw-refl" transform="translate(0,${ground * 2}) scale(1,-1)"><g class="lw-near-g">${near}</g></g>`
-    + `<g class="lw-near-g">${near}</g><g class="lw-win-g">${win}</g>`;
-}
-
-// small SVG helpers reused across layers
-const GLOBE_SVG = `
-  <svg class="lw-globe-svg" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
-    <defs><radialGradient id="lwGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="rgba(244,244,245,0.06)"></stop><stop offset="100%" stop-color="transparent"></stop>
-    </radialGradient></defs>
-    <circle cx="200" cy="200" r="150" fill="url(#lwGlow)"></circle>
-    <g class="lw-ring-a">
-      <ellipse cx="200" cy="200" rx="150" ry="45" fill="none" stroke="rgba(244,244,245,0.2)" stroke-width="0.5"></ellipse>
-      <ellipse cx="200" cy="200" rx="150" ry="45" fill="none" stroke="rgba(244,244,245,0.08)" stroke-width="0.5" transform="rotate(60,200,200)"></ellipse>
-      <ellipse cx="200" cy="200" rx="150" ry="45" fill="none" stroke="rgba(244,244,245,0.08)" stroke-width="0.5" transform="rotate(120,200,200)"></ellipse>
-    </g>
-    <g class="lw-ring-b">
-      <ellipse cx="200" cy="200" rx="45" ry="150" fill="none" stroke="rgba(244,244,245,0.15)" stroke-width="0.5"></ellipse>
-      <ellipse cx="200" cy="200" rx="45" ry="150" fill="none" stroke="rgba(244,244,245,0.06)" stroke-width="0.5" transform="rotate(60,200,200)"></ellipse>
-    </g>
-    <g class="lw-ring-c">
-      <circle cx="200" cy="200" r="150" fill="none" stroke="rgba(244,244,245,0.25)" stroke-width="0.5"></circle>
-      <circle cx="200" cy="200" r="110" fill="none" stroke="rgba(244,244,245,0.12)" stroke-width="0.5" stroke-dasharray="4 4"></circle>
-      <circle cx="200" cy="200" r="70" fill="none" stroke="rgba(244,244,245,0.08)" stroke-width="0.5"></circle>
-    </g>
-    <g class="lw-node">
-      <circle cx="200" cy="50" r="2"></circle><circle cx="200" cy="350" r="2"></circle>
-      <circle cx="50" cy="200" r="2"></circle><circle cx="350" cy="200" r="2"></circle>
-      <circle cx="125" cy="125" r="1.5" opacity="0.6"></circle><circle cx="275" cy="125" r="1.5" opacity="0.6"></circle>
-      <circle cx="125" cy="275" r="1.5" opacity="0.6"></circle><circle cx="275" cy="275" r="1.5" opacity="0.6"></circle>
-      <circle cx="200" cy="200" r="2.5"></circle>
-    </g>
-  </svg>`;
-
-const CITY_RECTS = [[80,400,50,400],[150,350,40,450],[210,280,70,520],[300,320,35,480],[360,200,90,600],[470,260,60,540],[550,180,80,620],[650,300,55,500],[720,220,75,580],[820,350,45,450],[890,280,65,520],[980,240,50,560],[1050,380,80,420],[1150,310,40,490]]
-  .map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"></rect>`).join('');
-
 export function createLanding(onStart, onDemo) {
   onDemo = onDemo || onStart;
   const openCase = (i) => window.dispatchEvent(new CustomEvent('loka:open-case-detail', { detail: { index: i } }));
@@ -176,6 +94,7 @@ export function createLanding(onStart, onDemo) {
       <button class="lw-logo" data-go="top">LokaWorld</button>
       <div class="lw-nav-links">
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
+        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
         <button class="lw-nav-link lw-signin" data-act="signin"></button>
@@ -183,6 +102,9 @@ export function createLanding(onStart, onDemo) {
     </nav>
 
     <section class="lw-hero">
+      <div class="lw-hero-globe" aria-hidden="true">
+        <canvas data-hero-globe></canvas>
+      </div>
       <div class="lw-hero-content">
         <h1 class="lw-display">Simulate the<br>economy.</h1>
         <p class="lw-hero-desc">Deploy thousands of autonomous AI agents against real-world economic scenarios to generate institutional-grade quantitative forecasts.</p>
@@ -196,56 +118,57 @@ export function createLanding(onStart, onDemo) {
         <div class="lw-stat-group"><span class="lw-mono lw-muted">Industries</span><span class="lw-stat-val">200+</span></div>
         <div class="lw-stat-group"><span class="lw-mono lw-muted">Backtest accuracy</span><span class="lw-stat-val">94.2%</span></div>
       </div>
+      <div class="lw-ticker" aria-hidden="true"><div class="lw-ticker__track" data-ticker></div></div>
     </section>
 
     <section class="lw-story" data-story>
       <div class="lw-sticky">
         <div class="lw-grain"></div>
+        <canvas class="lw-globe-cv" data-globe></canvas>
         <div class="lw-vignette"></div>
-        <nav class="lw-rail" data-rail>
-          ${['The world', 'Trade flows', 'The city', 'The agents', 'The numbers', 'The report'].map((t, i) => `<div class="lw-rail-item"><span>0${i + 1}</span>${t}</div>`).join('')}
+
+        <nav class="lw-steps" data-steps>
+          ${['The question', 'Run the model', 'The report'].map((t, i) => `<div class="lw-step-dot"><i></i><span>0${i + 1}</span>${t}</div>`).join('')}
         </nav>
-        <div class="lw-layer" data-layer="globe"><canvas class="lw-globe-cv" data-globe></canvas></div>
 
-        <div class="lw-layer" data-layer="map">
-          <div class="lw-mapgrid"></div>
-          <div class="lw-maproutes"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">${buildMap()}</svg></div>
-        </div>
-
-        <div class="lw-layer" data-layer="city">
-          <svg class="lw-citysvg" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
-            <defs><pattern id="lwCGrid" width="60" height="60" patternUnits="userSpaceOnUse"><path d="M 60 0 L 0 0 0 60" fill="none" stroke="rgba(244,244,245,0.06)" stroke-width="0.5"></path></pattern></defs>
-            <rect width="1200" height="800" fill="url(#lwCGrid)"></rect>
-            <g class="lw-city-g">${buildCity()}</g>
-            <line x1="0" y1="680" x2="1200" y2="680" stroke="rgba(244,244,245,0.3)" stroke-width="1"></line>
-            <line x1="0" y1="700" x2="1200" y2="700" stroke="rgba(244,244,245,0.15)" stroke-width="0.5"></line>
-          </svg>
-          <div class="lw-anno lw-anno-1"><span>[FREE_ZONE_04]</span><span>FLOW +18%</span></div>
-          <div class="lw-anno lw-anno-2"><span>POP_DENS: HIGH</span></div>
-          <div class="lw-anno lw-anno-3"><span>ZONE_ALPHA · NON-OIL</span></div>
-        </div>
-
-        <div class="lw-layer" data-layer="agents">
-          <div class="lw-agents-wrap">
-            ${AGENTS.map((a, i) => `<div class="lw-agent lw-ac-${i + 1}"><div class="lw-agent-head"><span>${a.id}</span><span>${a.tag}</span></div>${a.text}</div>`).join('')}
+        <!-- 01 · The question -->
+        <div class="lw-layer lw-act" data-layer="q">
+          <div class="lw-act-inner">
+            <div class="lw-act-kicker">National strategy · the decision</div>
+            <h2 class="lw-act-q">A Gulf economy stakes <em>$20B</em><br>on life after oil.</h2>
+            <p class="lw-act-sub">Diversify the economy, or stay hostage to the barrel? In reality a bet this size runs once. Here, it runs first.</p>
           </div>
         </div>
 
-        <div class="lw-layer" data-layer="kpis">
-          <div class="lw-kpi-row"><span class="lw-kpi-num" data-kpi-gdp>0.0</span><span class="lw-kpi-lbl">pp Non-oil GDP</span></div>
-          <div class="lw-kpi-row"><span class="lw-kpi-num" data-kpi-jobs>0</span><span class="lw-kpi-lbl">k Net jobs</span></div>
+        <!-- 02 · Run the model -->
+        <div class="lw-layer lw-act" data-layer="run">
+          <div class="lw-run">
+            <div class="lw-run-head">
+              <span class="lw-run-live">SIMULATING</span>
+              <span class="lw-mono lw-muted">2,000 agents · 60 rounds · input-output × CGE × Monte-Carlo</span>
+            </div>
+            <div class="lw-run-kpis">
+              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-gdp>0.0</span><span class="lw-kpi-lbl">pp · non-oil GDP share</span></div>
+              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-jobs>0</span><span class="lw-kpi-lbl">k · net private jobs</span></div>
+              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-fdi>0.0</span><span class="lw-kpi-lbl">$B · annual FDI</span></div>
+            </div>
+            <div class="lw-run-feed">
+              ${[['@freezone_jobs', 'New logistics hub is hiring hard — pay ~18% above my last role.'], ['@institutional', 'Holding our HQ decision until 100% foreign ownership is locked.'], ['@sme_voice', 'Anchor contracts still go to the big players — the benefit isn\'t reaching SMEs.']].map(([h, t], i) => `<div class="lw-feed-line lw-fl-${i + 1}"><span>${h}</span>${t}</div>`).join('')}
+            </div>
+          </div>
         </div>
 
-        <div class="lw-layer" data-layer="report">
+        <!-- 03 · The report -->
+        <div class="lw-layer lw-act" data-layer="report">
           <div class="lw-paper">
             <div class="lw-paper-head">
               <div class="lw-paper-meta"><span>LOKA_SIM_REPORT</span><span>HORIZON: 5Y</span></div>
               <h2 class="lw-paper-title">Economic Diversification of a Gulf Petro-Economy</h2>
             </div>
             <div class="lw-paper-body">
-              <p>Simulating 2,000 demographically-grounded agents — workers, firms, sovereign allocators and regulators — across a $20B five-year non-oil program, aggregated through input-output, CGE and Monte-Carlo layers.</p>
+              <p>Baseline lifts the non-oil share of GDP by 6.8pp, creates ~140,000 net private-sector jobs and attracts $4.2B in incremental annual FDI over five years.</p>
               <br>
-              <p>Baseline lifts the non-oil share of GDP by 6.8pp, creates ~140,000 net private-sector jobs and attracts $4.2B in incremental annual FDI. The decisive constraint is skilled labour, not capital.</p>
+              <p>The decisive constraint is skilled labour, not capital — and FDI steps up only once 100% foreign ownership is credible. You saw why before you spent a dirham.</p>
             </div>
             <div class="lw-paper-btn" data-act="case">READ THE FULL REPORT →</div>
             <div class="lw-paper-btn lw-paper-btn--ghost" data-act="start">START YOUR OWN SIMULATION</div>
@@ -315,6 +238,13 @@ export function createLanding(onStart, onDemo) {
   // ── wiring ──
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
+  el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
+
+  // partner/authority ticker — content doubled for a seamless loop
+  const tickerTrack = el.querySelector('[data-ticker]');
+  const tickerHtml = Object.entries(TICKER_ICONS)
+    .map(([name, svg]) => `<span class="lw-ticker__item">${svg}<span>${name.replace('&', '&amp;')}</span></span>`).join('');
+  tickerTrack.innerHTML = tickerHtml + tickerHtml;
   el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
   el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
   el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
@@ -344,15 +274,18 @@ export function createLanding(onStart, onDemo) {
   const story = el.querySelector('[data-story]');
   const layers = {};
   el.querySelectorAll('[data-layer]').forEach(l => { layers[l.dataset.layer] = l; });
-  const railItems = el.querySelectorAll('.lw-rail-item');
-  const routes = el.querySelectorAll('.lw-route');
-  const annos = el.querySelectorAll('.lw-anno');
-  const agentCards = el.querySelectorAll('.lw-agent');
+  const stepDots = el.querySelectorAll('.lw-step-dot');
+  const feedLines = el.querySelectorAll('.lw-feed-line');
   const kpiGDP = el.querySelector('[data-kpi-gdp]');
   const kpiJobs = el.querySelector('[data-kpi-jobs]');
+  const kpiFDI = el.querySelector('[data-kpi-fdi]');
   const reportDoc = el.querySelector('.lw-paper');
   const globeCv = el.querySelector('[data-globe]');
   const gctx = globeCv.getContext('2d');
+
+  // hero dot-globe (2D ring point-cloud earth): slow horizontal spin +
+  // per-ring twinkle. Charcoal gray on the light hero; auto-starts via RO.
+  const heroGlobe = mountDotGlobe(el.querySelector('[data-hero-globe]'), { color: '#141519' });
 
   function sizeGlobe() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -362,9 +295,11 @@ export function createLanding(onStart, onDemo) {
   function drawGlobe(p, time) {
     const w = globeCv.width, h = globeCv.height;
     gctx.clearRect(0, 0, w, h);
-    if (p > 0.26) return;
+    if (p > 0.72) return;
+    // fade out into the report act; brighten + grow as the model "runs"
+    const fade = mapRange(p, 0.6, 0.72, 1, 0);
     const cx = w / 2, cy = h / 2;
-    const R = Math.min(w, h) * 0.32 * mapRange(p, 0, 0.25, 1, 3.4);
+    const R = Math.min(w, h) * 0.32 * mapRange(p, 0, 0.6, 1, 1.5);
     const rot = time * 0.00006, tilt = 0.42;
     const cr = Math.cos(rot), sr = Math.sin(rot), ct = Math.cos(tilt), st = Math.sin(tilt);
     for (const pt of GLOBE_PTS) {
@@ -374,48 +309,39 @@ export function createLanding(onStart, onDemo) {
       const depth = (Z2 + 1) / 2;
       const sx = cx + X * R, sy = cy - Y2 * R;
       const tw = 0.6 + 0.4 * Math.sin(time * 0.002 + pt.ph);
-      gctx.fillStyle = `rgba(244,244,245,${((0.09 + 0.66 * depth) * tw).toFixed(3)})`;
+      gctx.fillStyle = `rgba(244,244,245,${((0.09 + 0.66 * depth) * tw * fade).toFixed(3)})`;
       const s = (pt.hub ? 1.9 : 0.85) * (0.5 + depth);
       gctx.fillRect(sx - s, sy - 0.6, s * 2.8, 1.2);
-      if (pt.hub && depth > 0.55) { gctx.fillStyle = `rgba(244,244,245,${(0.5 * tw).toFixed(3)})`; gctx.fillRect(sx - 1, sy - 1, 2, 2); }
+      if (pt.hub && depth > 0.55) { gctx.fillStyle = `rgba(244,244,245,${(0.5 * tw * fade).toFixed(3)})`; gctx.fillRect(sx - 1, sy - 1, 2, 2); }
     }
   }
 
   function renderStory(p) {
-    layers.globe.style.opacity = String(mapRange(p, 0.15, 0.25, 1, 0));
+    // ── Act 01 · the question ──
+    const qOp = mapRange(p, 0.24, 0.32, 1, 0);
+    layers.q.style.opacity = String(qOp);
+    layers.q.style.transform = `translateY(${mapRange(p, 0, 0.32, 0, -40)}px)`;
 
-    layers.map.style.opacity = String(mapRange(p, 0.15, 0.25, 0, 1) * mapRange(p, 0.35, 0.45, 1, 0));
-    layers.map.style.transform = `scale(${mapRange(p, 0.15, 0.45, 0.8, 1.2)})`;
-    const dash = mapRange(p, 0.2, 0.35, 1000, 0);
-    routes.forEach(r => { r.style.strokeDashoffset = String(dash); });
+    // ── Act 02 · run the model ──
+    const runOp = mapRange(p, 0.30, 0.38, 0, 1) * mapRange(p, 0.60, 0.68, 1, 0);
+    layers.run.style.opacity = String(runOp);
+    layers.run.style.transform = `translateY(${mapRange(p, 0.30, 0.42, 40, 0)}px)`;
+    // counters climb to the report's headline figures as the model runs
+    const rp = clamp01(mapRange(p, 0.38, 0.58, 0, 1));
+    kpiGDP.textContent = `+${(rp * 6.8).toFixed(1)}`;
+    kpiJobs.textContent = String(Math.round(rp * 140));
+    kpiFDI.textContent = `+${(rp * 4.2).toFixed(1)}`;
+    feedLines.forEach((f, i) => f.classList.toggle('is-in', p > 0.42 + i * 0.045));
 
-    layers.city.style.opacity = String(mapRange(p, 0.35, 0.45, 0, 1) * mapRange(p, 0.85, 0.95, 1, 0));
-    layers.city.style.transform = `scale(${mapRange(p, 0.35, 0.9, 1.2, 1)})`;
-    annos.forEach((a, i) => {
-      const on = p > 0.4 + i * 0.05;
-      a.style.opacity = on ? '1' : '0';
-      a.style.transform = on ? 'translateY(0)' : 'translateY(10px)';
-    });
-
-    layers.agents.style.opacity = String(mapRange(p, 0.5, 0.55, 0, 1) * mapRange(p, 0.7, 0.75, 1, 0));
-    agentCards.forEach((c, i) => { c.style.transform = `translateY(${mapRange(p, 0.5 + i * 0.02, 0.65, 50, 0)}px)`; });
-
-    layers.kpis.style.opacity = String(mapRange(p, 0.7, 0.75, 0, 1) * mapRange(p, 0.85, 0.9, 1, 0));
-    layers.kpis.style.transform = `scale(${mapRange(p, 0.7, 0.9, 0.9, 1.1)})`;
-    if (p > 0.68 && p < 0.92) {
-      kpiGDP.textContent = `+${mapRange(p, 0.7, 0.8, 0, 6.8).toFixed(1)}`;
-      kpiJobs.textContent = String(Math.floor(mapRange(p, 0.72, 0.82, 0, 140)));
-    }
-
-    const rOp = mapRange(p, 0.85, 0.95, 0, 1);
+    // ── Act 03 · the report ──
+    const rOp = mapRange(p, 0.68, 0.80, 0, 1);
     layers.report.style.opacity = String(rOp);
-    reportDoc.style.transform = `translateY(${mapRange(p, 0.85, 1, 100, 0)}px)`;
+    reportDoc.style.transform = `translateY(${mapRange(p, 0.68, 0.86, 60, 0)}px)`;
     reportDoc.style.pointerEvents = rOp > 0.5 ? 'auto' : 'none';
 
-    // chapter rail: highlight the current act
-    const zones = [0, 0.18, 0.38, 0.55, 0.72, 0.87];
-    let cur = 0; zones.forEach((z, i) => { if (p >= z) cur = i; });
-    railItems.forEach((it, i) => it.classList.toggle('is-on', i === cur));
+    // 3-dot progress: highlight the current act
+    const cur = p < 0.32 ? 0 : p < 0.66 ? 1 : 2;
+    stepDots.forEach((d, i) => d.classList.toggle('is-on', i === cur));
   }
   // persistent loop while the story is on-screen (continuous globe rotation +
   // grain), reading scroll progress each frame so scrubbing stays live.
@@ -456,7 +382,7 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', onPipe, { passive: true });
 
   // kick once mounted
-  el._onActivate = () => { sizeGlobe(); running = true; kick(); onPipe(); renderAuth(); };
+  el._onActivate = () => { sizeGlobe(); running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('scroll', onPipe);

@@ -9,6 +9,7 @@ import { createReport } from './screens/report.js';
 import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
+import { createBenchmark } from './screens/benchmark.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -247,7 +248,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 //   4 report
 //   5 login           (no navbar, gates entry when not authenticated)
 //   6 dashboard       (home screen for logged-in users)
-const SCREEN_HASHES = ['', '#scenario', '#plan', '#agents', '#report', '#login', '#dashboard'];
+const SCREEN_HASHES = ['', '#scenario', '#plan', '#agents', '#report', '#login', '#dashboard', '', '#benchmark'];
 
 function _hashForIndex(index) {
   // Preserve query-string suffix (?project=xxx) when navigating between
@@ -345,7 +346,7 @@ function goToScreen(index, opts = {}) {
   //   - landing(0): hidden (it has its own marketing nav)
   //   - login(5): hidden (own minimal header)
   //   - all other screens (workflow + dashboard): shown
-  if (index === 0 || index === 5) {
+  if (index === 0 || index === 5 || index === 8) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
@@ -489,9 +490,17 @@ function init() {
   });
 
   // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login,
-  //          6 dashboard, 7 case-detail
+  //          6 dashboard, 7 case-detail, 8 benchmark
   const caseDetail = createCaseDetail();
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail);
+  const benchmark = createBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => {
+      if (isLoggedIn()) return goToScreen(1);
+      if (isLoginConfigured()) return openLoginModal();
+      return goToScreen(1);
+    },
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -505,6 +514,13 @@ function init() {
   });
   window.addEventListener('loka:case-detail-back', () => goToScreen(0));
   window.addEventListener('loka:case-detail-own', () => goToScreen(1));
+
+  // ── Benchmark page ────────────────────────────────────────────────────
+  // The landing nav "Benchmark" link opens the standalone benchmark screen.
+  window.addEventListener('loka:open-benchmark', () => {
+    goToScreen(8);
+    window.scrollTo(0, 0);
+  });
 
   // ── Use-case demo conductor ───────────────────────────────────────────
   // A landing use-case card dispatches loka:start-usecase-demo {index}. We
