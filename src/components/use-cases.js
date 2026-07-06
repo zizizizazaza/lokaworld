@@ -111,10 +111,9 @@ const CASES = [
 //   3 = microfinance, 4 = residency-visa, 5 = climate-adaptation.
 // (Index 6 = Taylor stays hand-authored and is surfaced separately via the
 // includeTaylor option, not this list.) Remove an index here to hide a card.
-// TEMP: showing only Hong Kong stablecoin (6) + Abu Dhabi sovereign-AI (7).
-// The others stay authored in both files — restore by putting their indices
-// back. Full set is [0, 1, 2, 3, 4, 5, 6, 7].
-const VISIBLE_CASE_INDICES = [6, 7];
+// Display order = this array's order. Surface the two newest cases (6, 7)
+// first to match the landing gallery, then the original six.
+const VISIBLE_CASE_INDICES = [6, 7, 0, 1, 2, 3, 4, 5];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -246,8 +245,12 @@ export function createUseCases({ includeTaylor = false, bare = false, cta = 'Vie
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
   // index so the click → getDemoForIndex(uc) mapping stays correct even though
   // some cards are hidden.
-  CASES.forEach((c, i) => {
-    if (VISIBLE_CASE_INDICES.includes(i)) list.push({ card: c, uc: i });
+  // Render in VISIBLE_CASE_INDICES order (not CASES order) so the display
+  // order is controllable — e.g. surface the two newest cases first, matching
+  // the landing gallery. `uc` stays the original index so the click →
+  // getDemoForIndex(uc) mapping is unaffected.
+  VISIBLE_CASE_INDICES.forEach((i) => {
+    if (CASES[i]) list.push({ card: CASES[i], uc: i });
   });
 
   const cardsHtml = list.map(item => _card(item.card, item.uc, cta)).join('');

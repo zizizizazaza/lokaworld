@@ -63,6 +63,9 @@
   --cd-report-gap: clamp(24px, 2.4vw, 44px); /* gap between left zone + right col */
   --cd-gutter: clamp(64px, 5vw, 92px);   /* number gutter width (centered numeral) */
   --cd-body-gap: clamp(20px, 2vw, 32px); /* clear space between number/line + body */
+  /* Extra right-push for title + body so the big serif number's overflowing
+     second glyph doesn't crowd the chapter title (see .cd-chapter__head). */
+  --cd-num-clear: clamp(28px, 2.6vw, 40px);
   --cd-report-pt: clamp(48px, 7vw, 96px); /* .cd-report top padding (shared w/ seam fix) */
   /* Reading measures — narrative prose stays ~65ch for legibility; the dense
      report archive (tables, data) fills the right column instead. Cards/charts
@@ -866,6 +869,21 @@
   align-items: baseline;
   gap: 28px;
   margin-bottom: 28px;
+  /* The big serif number sits in an absolute gutter; its second glyph overflows
+     the gutter box to the right and was crowding the title. Nudge head + content
+     right by --cd-num-clear so the title clears the number's visual right edge
+     AND stays flush with the body copy beneath it. The 05 archive opts out below
+     (it has its own negative-margin measure tuned to clear the timeline). */
+  padding-left: var(--cd-num-clear);
+}
+.flow-screen--case .cd-chapter__content {
+  padding-left: var(--cd-num-clear);
+}
+/* 05 Full report archive keeps its own widened measure (negative-margin), but
+   still needs to clear the timeline on its left — give it a smaller pad than the
+   full num-clear so the wide archive card sits ~28px right of the gold line. */
+.flow-screen--case #ch-report .cd-chapter__content {
+  padding-left: 22px;
 }
 
 /* Number pulled back into the reserved gutter so its center aligns with the

@@ -1299,10 +1299,13 @@ export function createCaseDetail() {
       },
     ];
 
-    // A single chapter's markup (used for both light + dark rendering).
+    // A single chapter's markup (used for both light + dark rendering). The
+    // number's digits are each wrapped in a span so the report timeline can run
+    // through the visual GAP between them (measured), not the box's geometric
+    // centre — which for a serif "02" sits off the inter-digit gap.
     const chapterInner = (c) => `
       <div class="cd-chapter__head">
-        <span class="cd-chapter__num" aria-hidden="true">${c.num}</span>
+        <span class="cd-chapter__num" aria-hidden="true">${String(c.num).split('').map((d) => `<span class="cd-chapter__num-d">${d}</span>`).join('')}</span>
         <h2 class="cd-chapter__title reveal">${_esc(c.title)}</h2>
       </div>
       <div class="cd-chapter__content">${c.html}</div>`;
