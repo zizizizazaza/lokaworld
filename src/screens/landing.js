@@ -14,7 +14,7 @@ import '../dark-landing.css';
 import { openPilotForm } from '../components/pilot-form.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { isLoggedIn, getUser } from '../lib/auth.js';
-import { getDemoForIndex } from '../data/use_case_demos.js';
+import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
 import { mountDotGlobe } from '../components/dot-globe.js';
 
 // ── real content ─────────────────────────────────────────────────────────
@@ -97,10 +97,10 @@ export function createLanding(onStart, onDemo) {
       <button class="lw-logo" data-go="top">LokaWorld</button>
       <div class="lw-nav-links">
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
-        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
-        <button class="lw-btn" data-act="start">Start Simulation</button>
+        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-nav-link lw-signin" data-act="signin"></button>
+        <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
 
@@ -130,36 +130,38 @@ export function createLanding(onStart, onDemo) {
     <section class="lw-story" data-story>
       <div class="lw-sticky">
         <div class="lw-grain"></div>
-        <canvas class="lw-globe-cv" data-globe></canvas>
         <div class="lw-vignette"></div>
 
-        <nav class="lw-steps" data-steps>
-          ${['The question', 'Run the model', 'The report'].map((t, i) => `<div class="lw-step-dot"><i></i><span>0${i + 1}</span>${t}</div>`).join('')}
-        </nav>
+        <div class="lw-howit" data-steps>
+          <div class="lw-howit-title">How it works</div>
+          <nav class="lw-steps">
+            ${['Question', 'Run the model', 'The report'].map((t, i) => `<div class="lw-step-dot">${i > 0 ? '<span class="lw-step-line"></span>' : ''}<span class="lw-step-node">${i + 1}</span><span class="lw-step-t">${t}</span></div>`).join('')}
+          </nav>
+        </div>
 
         <!-- 01 · The question -->
         <div class="lw-layer lw-act" data-layer="q">
           <div class="lw-act-inner">
-            <div class="lw-act-kicker">National strategy · the decision</div>
-            <h2 class="lw-act-q">A Gulf economy stakes <em>$20B</em><br>on life after oil.</h2>
-            <p class="lw-act-sub">Diversify the economy, or stay hostage to the barrel? In reality a bet this size runs once. Here, it runs first.</p>
+            <div class="lw-ask">
+              <span class="lw-ask-prompt">You ask</span>
+              <div class="lw-ask-field">
+                <span class="lw-ask-q">If a Gulf economy stakes <em>$20B</em> on life after oil, does diversification actually work?</span>
+                <span class="lw-ask-caret"></span>
+              </div>
+            </div>
+            <p class="lw-act-sub">In reality a bet this size runs once. Here, it runs first.</p>
           </div>
         </div>
 
         <!-- 02 · Run the model -->
         <div class="lw-layer lw-act" data-layer="run">
+          <div class="lw-kg-host" data-kg-host aria-hidden="true"></div>
           <div class="lw-run">
-            <div class="lw-run-head">
-              <span class="lw-run-live">SIMULATING</span>
-              <span class="lw-mono lw-muted">2,000 agents · 60 rounds · input-output × CGE × Monte-Carlo</span>
-            </div>
-            <div class="lw-run-kpis">
-              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-gdp>0.0</span><span class="lw-kpi-lbl">pp · non-oil GDP share</span></div>
-              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-jobs>0</span><span class="lw-kpi-lbl">k · net private jobs</span></div>
-              <div class="lw-run-kpi"><span class="lw-kpi-num" data-kpi-fdi>0.0</span><span class="lw-kpi-lbl">$B · annual FDI</span></div>
-            </div>
-            <div class="lw-run-feed">
-              ${[['@freezone_jobs', 'New logistics hub is hiring hard — pay ~18% above my last role.'], ['@institutional', 'Holding our HQ decision until 100% foreign ownership is locked.'], ['@sme_voice', 'Anchor contracts still go to the big players — the benefit isn\'t reaching SMEs.']].map(([h, t], i) => `<div class="lw-feed-line lw-fl-${i + 1}"><span>${h}</span>${t}</div>`).join('')}
+            <div class="lw-run-panel">
+              <span class="lw-run-live">Growing the knowledge graph</span>
+              <div class="lw-run-stat"><b data-kg-nodes>0</b><span>entities mapped</span></div>
+              <div class="lw-run-stat"><b data-kg-edges>0</b><span>relationships</span></div>
+              <div class="lw-run-stat"><b>2,000</b><span>autonomous agents</span></div>
             </div>
           </div>
         </div>
@@ -281,45 +283,55 @@ export function createLanding(onStart, onDemo) {
   const layers = {};
   el.querySelectorAll('[data-layer]').forEach(l => { layers[l.dataset.layer] = l; });
   const stepDots = el.querySelectorAll('.lw-step-dot');
-  const feedLines = el.querySelectorAll('.lw-feed-line');
-  const kpiGDP = el.querySelector('[data-kpi-gdp]');
-  const kpiJobs = el.querySelector('[data-kpi-jobs]');
-  const kpiFDI = el.querySelector('[data-kpi-fdi]');
+  const kgHost = el.querySelector('[data-kg-host]');
+  const kgNodesOut = el.querySelector('[data-kg-nodes]');
+  const kgEdgesOut = el.querySelector('[data-kg-edges]');
   const reportDoc = el.querySelector('.lw-paper');
-  const globeCv = el.querySelector('[data-globe]');
-  const gctx = globeCv.getContext('2d');
 
   // hero dot-globe (2D ring point-cloud earth): slow horizontal spin +
   // per-ring twinkle. Charcoal gray on the light hero; auto-starts via RO.
   const heroGlobe = mountDotGlobe(el.querySelector('[data-hero-globe]'), { color: '#141519' });
 
-  function sizeGlobe() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    globeCv.width = Math.max(1, globeCv.clientWidth * dpr);
-    globeCv.height = Math.max(1, globeCv.clientHeight * dpr);
+  // Act-02 knowledge graph — the real Use-Case 3D force graph (kg-3d.js),
+  // grown in via its built-in grow() animation. Lazy-loaded (three.js) the
+  // first time the story is on screen; grow fires once act 2 is reached.
+  let kgApi = null, kgStarted = false;
+  async function ensureKG() {
+    if (kgApi) return kgApi;
+    const { mount3DGraph } = await import('./kg-3d.js');
+    // Seed the Gulf KG with a few extra government-department anchors so the
+    // graph reads as government-heavy, then densify to a larger node count.
+    const base = getDemoForIndex(0).kg || { nodes: [], edges: [] };
+    const anchorId = (base.nodes[0] || {}).id;
+    const govAnchors = [
+      { id: 'gov-econ', name: 'Ministry of Economy', type: 'GovernmentAgency' },
+      { id: 'gov-cbank', name: 'Central Bank', type: 'GovernmentAgency' },
+      { id: 'gov-reg', name: 'Regulatory Commission', type: 'GovernmentAgency' },
+      { id: 'gov-plan', name: 'Central Planning Authority', type: 'GovernmentAgency' },
+    ];
+    const govEdges = [];
+    govAnchors.forEach((g, i) => {
+      if (anchorId) govEdges.push({ from: g.id, to: anchorId });
+      if (i > 0) govEdges.push({ from: g.id, to: govAnchors[i - 1].id });
+    });
+    const kg = { nodes: [...base.nodes, ...govAnchors], edges: [...(base.edges || []), ...govEdges] };
+    const data = densifyKG(kg, 700);
+    // Detached stub as the click-modal target — node clicks stay harmless
+    // no-ops in the story (drag-to-rotate is the intended interaction).
+    kgApi = mount3DGraph(kgHost, document.createElement('div'), () => data, { theme: 'gold', totalDurationMs: 5200, noZoom: true, noAutoFit: true, background: 'rgba(5,5,6,0)' });
+    return kgApi;
   }
-  function drawGlobe(p, time) {
-    const w = globeCv.width, h = globeCv.height;
-    gctx.clearRect(0, 0, w, h);
-    if (p > 0.72) return;
-    // fade out into the report act; brighten + grow as the model "runs"
-    const fade = mapRange(p, 0.6, 0.72, 1, 0);
-    const cx = w / 2, cy = h / 2;
-    const R = Math.min(w, h) * 0.32 * mapRange(p, 0, 0.6, 1, 1.5);
-    const rot = time * 0.00006, tilt = 0.42;
-    const cr = Math.cos(rot), sr = Math.sin(rot), ct = Math.cos(tilt), st = Math.sin(tilt);
-    for (const pt of GLOBE_PTS) {
-      const X = pt.x * cr + pt.z * sr;
-      const Z = -pt.x * sr + pt.z * cr;
-      const Y2 = pt.y * ct - Z * st, Z2 = pt.y * st + Z * ct;
-      const depth = (Z2 + 1) / 2;
-      const sx = cx + X * R, sy = cy - Y2 * R;
-      const tw = 0.6 + 0.4 * Math.sin(time * 0.002 + pt.ph);
-      gctx.fillStyle = `rgba(244,244,245,${((0.09 + 0.66 * depth) * tw * fade).toFixed(3)})`;
-      const s = (pt.hub ? 1.9 : 0.85) * (0.5 + depth);
-      gctx.fillRect(sx - s, sy - 0.6, s * 2.8, 1.2);
-      if (pt.hub && depth > 0.55) { gctx.fillStyle = `rgba(244,244,245,${(0.5 * tw * fade).toFixed(3)})`; gctx.fillRect(sx - 1, sy - 1, 2, 2); }
-    }
+  function startKG() {
+    if (kgStarted) return; kgStarted = true;
+    ensureKG().then(api => {
+      let fitted = false;
+      api.grow({ totalDurationMs: 5200, onProgress: (pp, n, l) => {
+        kgNodesOut.textContent = String(n);
+        kgEdgesOut.textContent = String(l);
+        if (pp >= 1 && !fitted) { fitted = true; setTimeout(() => { try { api.fitCore ? api.fitCore(800) : api.reset(); } catch (_) {} }, 400); }
+      } });
+      api.startAutoRotate && api.startAutoRotate();
+    });
   }
 
   function renderStory(p) {
@@ -332,12 +344,8 @@ export function createLanding(onStart, onDemo) {
     const runOp = mapRange(p, 0.30, 0.38, 0, 1) * mapRange(p, 0.60, 0.68, 1, 0);
     layers.run.style.opacity = String(runOp);
     layers.run.style.transform = `translateY(${mapRange(p, 0.30, 0.42, 40, 0)}px)`;
-    // counters climb to the report's headline figures as the model runs
-    const rp = clamp01(mapRange(p, 0.38, 0.58, 0, 1));
-    kpiGDP.textContent = `+${(rp * 6.8).toFixed(1)}`;
-    kpiJobs.textContent = String(Math.round(rp * 140));
-    kpiFDI.textContent = `+${(rp * 4.2).toFixed(1)}`;
-    feedLines.forEach((f, i) => f.classList.toggle('is-in', p > 0.42 + i * 0.045));
+    // knowledge graph: kick off the real 3D graph's grow() once act 2 opens
+    if (p > 0.33 && p < 0.66) startKG();
 
     // ── Act 03 · the report ──
     const rOp = mapRange(p, 0.68, 0.80, 0, 1);
@@ -345,9 +353,9 @@ export function createLanding(onStart, onDemo) {
     reportDoc.style.transform = `translateY(${mapRange(p, 0.68, 0.86, 60, 0)}px)`;
     reportDoc.style.pointerEvents = rOp > 0.5 ? 'auto' : 'none';
 
-    // 3-dot progress: highlight the current act
+    // stepper: mark completed + current step
     const cur = p < 0.32 ? 0 : p < 0.66 ? 1 : 2;
-    stepDots.forEach((d, i) => d.classList.toggle('is-on', i === cur));
+    stepDots.forEach((d, i) => { d.classList.toggle('is-on', i === cur); d.classList.toggle('is-done', i < cur); });
   }
   // persistent loop while the story is on-screen (continuous globe rotation +
   // grain), reading scroll progress each frame so scrubbing stays live.
@@ -359,15 +367,14 @@ export function createLanding(onStart, onDemo) {
     const time = performance.now();
     const p = progress();
     renderStory(p);
-    drawGlobe(p, time);
     raf = requestAnimationFrame(loop);
   }
   const kick = () => { if (!raf && running) raf = requestAnimationFrame(loop); };
   const storyIO = new IntersectionObserver((entries) => {
-    entries.forEach(e => { running = e.isIntersecting; if (running) { sizeGlobe(); kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
+    entries.forEach(e => { running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
-  window.addEventListener('resize', () => { sizeGlobe(); if (running) renderStory(progress()); });
+  window.addEventListener("resize", () => { if (running) renderStory(progress()); });
 
   // ── reveals + pipeline progress ──
   const io = new IntersectionObserver((entries) => {
@@ -388,7 +395,7 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', onPipe, { passive: true });
 
   // kick once mounted
-  el._onActivate = () => { sizeGlobe(); running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
+  el._onActivate = () => { running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('scroll', onPipe);

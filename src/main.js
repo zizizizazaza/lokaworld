@@ -536,6 +536,16 @@ function init() {
     goToScreen(8);
     window.scrollTo(0, 0);
   });
+  // Benchmark-page nav links that point at landing sections: go home, then scroll.
+  window.addEventListener('loka:go-section', (e) => {
+    const section = e.detail && e.detail.section;
+    goToScreen(0);
+    setTimeout(() => {
+      const t = landing.querySelector(`[data-sec="${section}"]`);
+      if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  });
+  window.addEventListener('loka:open-signin', () => openLoginModal());
 
   // ── Use-case demo conductor ───────────────────────────────────────────
   // A landing use-case card dispatches loka:start-usecase-demo {index}. We

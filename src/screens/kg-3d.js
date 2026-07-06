@@ -140,7 +140,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   const Graph = ForceGraph3D()(container)
     // Tinted dark slate — slight cool cast keeps it from looking like a
     // black hole, still neutral enough that node colors stay accurate.
-    .backgroundColor(theme ? theme.background : '#14161D')
+    .backgroundColor(opts.background || (theme ? theme.background : '#14161D'))
     .showNavInfo(false)
     // Disable per-node drag — text sprites have wide invisible hitboxes that
     // hijacked empty-space drags and stopped camera rotation. Click still
@@ -364,6 +364,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   // post-growth cool-down fit never happens.
   let didInitialFit = false;
   Graph.onEngineStop(() => {
+    if (opts.noAutoFit) return;   // caller controls framing (e.g. fit once after grow)
     if (didInitialFit) return;
     const d = Graph.graphData();
     if (!d || !d.nodes || !d.nodes.length) return;
@@ -397,8 +398,17 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   // Seed with empty data so the first paint is dark + ready.
   Graph.graphData({ nodes: [], links: [] });
 
-  function grow(opts = {}) {
-    const totalDuration = opts.totalDurationMs ?? 9000;
+  // Optional: disable wheel-zoom so the graph can sit inside a scrolling page
+  // (drag-to-rotate still works; the mouse wheel scrolls the page as normal).
+  if (opts.noZoom) {
+    try {
+      const ctrls = Graph.controls();
+      if (ctrls) { ctrls.enableZoom = false; ctrls.noZoom = true; }
+    } catch (_) {}
+  }
+
+  function grow(gopts = {}) {
+    const totalDuration = gopts.totalDurationMs ?? 9000;
 
     const data = getData();
     if (!data || !data.nodes || !data.nodes.length) return;
@@ -459,11 +469,11 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         const maxIdx = target - 1;
         const visibleLinks = allLinks.filter((_, i) => linkVisibleAt[i] <= maxIdx);
         Graph.graphData({ nodes: visibleNodes, links: visibleLinks });
-        if (opts.onProgress) opts.onProgress(p, target, visibleLinks.length);
-      } else if (opts.onProgress) {
+        if (gopts.onProgress) gopts.onProgress(p, target, visibleLinks.length);
+      } else if (gopts.onProgress) {
         const cap = lastVisibleN - 1;
         const visEdges = allLinks.filter((_, i) => linkVisibleAt[i] <= cap).length;
-        opts.onProgress(p, lastVisibleN, visEdges);
+        gopts.onProgress(p, lastVisibleN, visEdges);
       }
 
       if (p < 1) {
