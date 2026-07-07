@@ -1728,6 +1728,11 @@ export function createAgents(onComplete) {
     // rebuild that actually has nodes — seamless handoff, no empty gap.
     _lastStatusMsg = '';
     _activeRunId = (e && e.detail && e.detail.runId) || null;
+    // Clear any PRIOR project's graph so a brand-new run doesn't flash the
+    // previous report's nodes (and trip the "Sandbox ready" fast-path, which
+    // would strand the planning sparkles over a stale graph). The live
+    // accumulator below becomes the sole data source for this run.
+    customGraphData = null;
     resetLiveAcc();
     _resetRightPanelToLive(el);
     liveTimeline.reset();
@@ -2034,6 +2039,13 @@ export function createAgents(onComplete) {
     // Loaded project (#agents?project=...): graph already hydrated — timeline
     // summary + enable launch; do not run the Taylor demo narrative.
     if (customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length) {
+      // A real graph is on screen — the planning sparkles must not linger.
+      // This path (loaded/prior project) bypasses schedCanvasRebuild, which is
+      // where the sparkles normally retire, so clear them explicitly. Without
+      // this, starting a NEW run after finishing one leaves the LokaWorld
+      // ambience stuck over the already-built graph.
+      planningActive = false;
+      _hidePlanningSparkles();
       liveTimeline.show();
       liveTimeline.reset();
       const rn = customGraphData.nodes.length;
@@ -2216,6 +2228,9 @@ export function createAgents(onComplete) {
       btn.style.pointerEvents = 'auto';
       btn.classList.add('is-ready');
     }
+    // Real project graph is loaded — retire any planning ambience.
+    planningActive = false;
+    _hidePlanningSparkles();
     const phaseTag2 = el.querySelector('#sim-phase-tag');
     const panelTitle2 = el.querySelector('#sim-panel-title');
     const panelSub2 = el.querySelector('#sim-panel-sub');
