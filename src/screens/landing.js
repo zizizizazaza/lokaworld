@@ -437,7 +437,7 @@ export function createLanding(onStart, onDemo) {
     const data = densifyKG(kg, 700);
     // Detached stub as the click-modal target — node clicks stay harmless
     // no-ops in the story (drag-to-rotate is the intended interaction).
-    kgApi = mount3DGraph(kgHost, document.createElement('div'), () => data, { theme: 'gold', totalDurationMs: 5200, noAutoFit: true, background: 'rgba(5,5,6,0)', initialCameraZ: 900 });
+    kgApi = mount3DGraph(kgHost, document.createElement('div'), () => data, { theme: 'gold', totalDurationMs: 5200, noZoom: true, noAutoFit: true, background: 'rgba(5,5,6,0)', initialCameraZ: 900 });
     return kgApi;
   }
   function startKG() {
