@@ -413,6 +413,11 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       if (ctrls) { ctrls.enableZoom = false; ctrls.noZoom = true; }
     } catch (_) {}
   }
+  // Park the camera far back during growth so the graph never balloons while
+  // it's small; the caller fits once growth completes.
+  if (opts.initialCameraZ) {
+    try { Graph.cameraPosition({ x: 0, y: 0, z: opts.initialCameraZ }); } catch (_) {}
+  }
 
   function grow(gopts = {}) {
     const totalDuration = gopts.totalDurationMs ?? 9000;
