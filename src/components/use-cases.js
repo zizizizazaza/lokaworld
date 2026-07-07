@@ -45,6 +45,10 @@ const ICONS = [
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 10h4v4h-4z"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/></svg>`,
   // Digital payments & remittances — cross-border transfer arrows
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h13l-3-3M21 15.5H8l3 3"/><circle cx="18.5" cy="8.5" r="2"/><circle cx="5.5" cy="15.5" r="2"/></svg>`,
+  // Labor & AI — neural node network
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="12" r="2.4"/><circle cx="19.5" cy="7" r="2"/><circle cx="19.5" cy="17" r="2"/><path d="M6.8 6.9 9.7 11M6.8 17.1 9.7 13M14.3 11l3.4-2.6M14.3 13l3.4 2.6"/></svg>`,
+  // Social safety net — shield with checkmark
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l7 2.5v5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5v-5z"/><path d="M9 12l2 2 4-4"/></svg>`,
 ];
 
 // Each case: a neutral domain tag, the scenario sentence, 3 headline
@@ -108,6 +112,18 @@ const CASES = [
     desc: 'Model stablecoin rails collapsing remittance costs.',
     points: ["<b>Example</b> — Honduras's $9B remittances, 6%→<1% fees", '<b>Result</b> — $450–540M/yr retained by households'],
   },
+  {
+    tag: 'Labor & AI',
+    title: 'Labor & AI disruption',
+    desc: 'Compare national policy responses to AI job automation.',
+    points: ['<b>Example</b> — AI automates 30% of white-collar work; US·CN·SG·UAE', '<b>Result</b> — 2.2–5.0% GDP growth gap, driven by policy not tech'],
+  },
+  {
+    tag: 'Social safety net',
+    title: 'AI-displacement buffers',
+    desc: 'Cost out how governments cushion AI job loss.',
+    points: ['<b>Example</b> — retraining vs AI-dividend vs wage insurance vs reallocation', '<b>Result</b> — $18–28K fiscal cost per job protected over 10 years'],
+  },
 ];
 
 // Which cases are ready to show on the gallery. Indices map 1:1 into both
@@ -122,7 +138,7 @@ const CASES = [
 // Display order = this array's order. Surface the three newest cases
 // (6 Cyberport, 7 Sovereign-AI, 8 Honduras) first to match the landing
 // gallery, then the original six.
-const VISIBLE_CASE_INDICES = [6, 7, 8, 0, 1, 2, 3, 4, 5];
+const VISIBLE_CASE_INDICES = [6, 7, 8, 9, 10, 0, 1, 2, 3, 4, 5];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -250,7 +266,7 @@ function _card(c, uc, cta = 'View the full report →') {
  */
 export function createUseCases({ includeTaylor = false, bare = false, cta = 'View the full report →' } = {}) {
   const list = [];
-  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 9 }); // Taylor = USE_CASE_DEMOS[9]
+  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 11 }); // Taylor = USE_CASE_DEMOS[11]
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
   // index so the click → getDemoForIndex(uc) mapping stays correct even though
   // some cards are hidden.

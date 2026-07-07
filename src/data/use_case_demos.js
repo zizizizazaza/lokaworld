@@ -27,6 +27,8 @@ import taylorSwiftReport from './reports/taylor-swift.js';
 import cyberportStablecoinReport from './reports/cyberport-stablecoin.js';
 import sovereignAiReport from './reports/sovereign-ai.js';
 import hondurasRemittanceReport from './reports/honduras-remittance.js';
+import aiWhitecollarReport from './reports/ai-whitecollar.js';
+import aiLaborBuffersReport from './reports/ai-labor-buffers.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -209,7 +211,45 @@ export const USE_CASE_DEMOS = [
     kg: hondurasRemittanceReport.kg,
   },
 
-  // ── 9 · Major events — Taylor Swift Eras Tour (Singapore) ─────────────
+  // ── 9 · Labor & AI — white-collar automation, 4-nation policy compare ──
+  {
+    id: 'ai-whitecollar',
+    scenario: 'AI automates 30% of white-collar work across advanced economies within five years. Model how the differing policy mixes of the United States, the United Arab Emirates, Singapore, and China shape their outcomes on GDP growth, unemployment, income inequality, and fiscal balance.',
+    params: { timeHorizon: '5y', agentCount: 2000 },
+    hero: [
+      { num: '<em>30</em>%', label: 'White-collar work automated<br><span>across advanced economies by 2031</span>' },
+      { num: '<em>4</em>', label: 'National policy paths compared<br><span>US · China · Singapore · UAE</span>' },
+      { num: '<em>2.2–5.0</em>%', label: 'Divergent 2031 GDP growth<br><span>gap driven by policy mix, not tech</span>' },
+    ],
+    feed: [
+      { name: 'Grace Tan', handle: '@sg_reskill', round: 12, text: "Singapore's SkillsFuture top-up landed — my whole team got AI-augmentation credits before the layoffs even started. Feels like the state is racing the disruption instead of cleaning up after it. #FutureOfWork", up: 1720, repost: 460, sentiment: 'POSITIVE' },
+      { name: 'BrookingsLabor', handle: '@labor_econ', round: 30, text: 'The 30% automation shock is the same everywhere — what differs is absorption. UAE/Singapore front-load reskilling + fiscal space; the US leans on the market and takes a sharper inequality hit. Same technology, four very different Gini outcomes.', up: 2610, repost: 1010, sentiment: 'NEUTRAL' },
+      { name: 'Marcus Reed', handle: '@midcareer_us', round: 47, text: '18 years in corporate finance and a model does my forecasting now. No national retraining scheme, COBRA runs out in months. "Productivity is up" means nothing when the gains skip the people who got displaced.', up: 1540, repost: 720, sentiment: 'NEGATIVE' },
+    ],
+    report: aiWhitecollarReport, // real generated report (./reports/ai-whitecollar.js)
+    kg: aiWhitecollarReport.kg,
+  },
+
+  // ── 10 · Labor & AI — government buffer strategies, 4-nation compare ───
+  {
+    id: 'ai-labor-buffers',
+    scenario: 'As AI displaces routine labor, four governments choose different buffer strategies — the United States leans on market retraining, the UAE on a sovereign AI-dividend, Singapore on wage insurance and skills subsidies, and China on state-directed reallocation. Model each approach\'s effect on structural unemployment, household income stability, and the fiscal cost per job protected over a ten-year transition.',
+    params: { timeHorizon: '10y', agentCount: 2000 },
+    hero: [
+      { num: '<em>4</em>', label: 'Buffer strategies compared<br><span>retraining · AI-dividend · wage insurance · reallocation</span>' },
+      { num: '$<em>18–28</em>K', label: 'Fiscal cost per job protected<br><span>range across the four regimes</span>' },
+      { num: '<em>10</em>-yr', label: 'Transition window modelled<br><span>structural unemployment + income stability</span>' },
+    ],
+    feed: [
+      { name: 'Wei Chen', handle: '@reallocated', round: 14, text: 'State reassigned me from back-office processing to a green-manufacturing line — no gap in pay, mandatory 3-month retrain. Blunt, but I never hit unemployment. The buffer works if you accept the state picking your next job.', up: 1610, repost: 470, sentiment: 'POSITIVE' },
+      { name: 'OECD Employment', handle: '@oecd_jobs', round: 31, text: 'The four buffers trade the same coin differently: Singapore\'s wage insurance is cheapest per job protected (~$18K) but needs deep fiscal space; US market-retraining is politically easy but leaves a structural-unemployment tail. No free lunch — someone bears the transition cost.', up: 2480, repost: 960, sentiment: 'NEUTRAL' },
+      { name: 'Dana Ellsworth', handle: '@retrain_gap', round: 46, text: 'The "market will retrain you" line is a fantasy at 45. Voucher covered a coding bootcamp I couldn\'t finish while working two gig jobs. A buffer that assumes you have time and savings isn\'t a buffer for the people who need it.', up: 1330, repost: 640, sentiment: 'NEGATIVE' },
+    ],
+    report: aiLaborBuffersReport, // real generated report (./reports/ai-labor-buffers.js)
+    kg: aiLaborBuffersReport.kg,
+  },
+
+  // ── 11 · Major events — Taylor Swift Eras Tour (Singapore) ────────────
   {
     id: 'taylor-swift',
     scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
