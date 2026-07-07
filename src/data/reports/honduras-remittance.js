@@ -74,6 +74,18 @@ export default {
         "summary": "Government agencies, central banks, and policy-making institutions that establish frameworks for ..."
       },
       {
+        "id": "CentralBank",
+        "name": "CentralBank",
+        "type": "GovernmentAgency",
+        "summary": "The national monetary authority: manages FX and reserves, sets the rules for stablecoin-based remittance corridors, and supervises settlement."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Owns fiscal and tax policy on inbound remittances and licensing incentives, shaping how much of each transfer reaches recipient households."
+      },
+      {
         "id": "AnalystInstitution",
         "name": "AnalystInstitution",
         "type": "AnalystInstitution",
@@ -105,6 +117,26 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "CentralBank",
+        "to": "FinancialInstitution",
+        "label": "SUPERVISES_SETTLEMENT"
+      },
+      {
+        "from": "CentralBank",
+        "to": "RegulatoryAuthority",
+        "label": "SETS_FX_RULES"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "CentralBank",
+        "label": "SETS_POLICY"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "FinancialInstitution",
+        "label": "SETS_TAX_INCENTIVES"
+      },
       {
         "from": "MediaOutlet",
         "to": "FinancialInstitution",

@@ -298,15 +298,23 @@
   margin: 0 auto;
   /* the perspective that makes rotateX read as real depth */
   perspective: 1400px;
-  flex: 1 1 auto;
+  /* Content-sized (not flex-grow): the screen's own aspect-ratio drives its
+     height, so the panel keeps its proportions regardless of how tall the title
+     block above it is. `flex: 1 1 auto` previously stretched it to fill leftover
+     column space, which flattened the panel when the meta line was removed. */
+  flex: 0 1 auto;
   min-height: 0;
 }
 
 .flow-screen--case .cd-hero-screen {
   position: relative;
   width: 100%;
-  height: 100%;
-  min-height: clamp(220px, 42vh, 460px);
+  /* Lock the device frame to a stable landscape ratio instead of stretching to
+     fill whatever vertical space the flex column leaves over — otherwise the
+     panel's proportions shift whenever the title/abstract length changes (e.g.
+     removing the meta line flattened it). */
+  aspect-ratio: 16 / 8.4;
+  height: auto;
   transform-style: preserve-3d;
   /* Rest state = strongly tilted back; JS lerps toward upright + scaled as you
      scroll. Stronger start tilt (28°) + a touch of scale = more depth/impact.
@@ -1373,6 +1381,8 @@
   font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--muted);
+  white-space: nowrap;  /* "1 / 5" must never wrap to two lines on a narrow card */
+  flex: none;
 }
 .flow-screen--case .cd-step__count span { color: var(--accent-ink); font-weight: 600; }
 
@@ -1409,12 +1419,31 @@
   .flow-screen--case .cd-step__btn--next:hover { background: var(--accent-2); border-color: var(--accent-2); }
 }
 
-/* Narrow screens: stack glyph above copy, keep the rail scrollable-tight. */
+/* Narrow screens: glyph sits inline above the copy (left-aligned, smaller — a
+   big centred disc wastes vertical space), the rail tightens, and the nav row
+   stays a single line with the count centred. */
 @media (max-width: 720px) {
-  .flow-screen--case .cd-step__panel { grid-template-columns: 1fr; gap: 18px; }
-  .flow-screen--case .cd-step__glyphwrap { width: 84px; }
-  .flow-screen--case .cd-step__dot { width: 32px; height: 32px; }
+  .flow-screen--case .cd-stepper { padding: 22px 18px; }
+
+  .flow-screen--case .cd-step__panel {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    align-items: start;      /* glyph flush-left, not vertically centred on the copy */
+    justify-items: start;
+  }
+  .flow-screen--case .cd-step__glyphwrap { width: 64px; }
+  .flow-screen--case .cd-step__stage { min-height: 0; }
+
+  /* Rail: let the dots breathe by capping connector reach + shrinking the dots
+     so 5 fit comfortably with the gold ring at the widest phone. */
+  .flow-screen--case .cd-step__rail { padding-bottom: 22px; }
+  .flow-screen--case .cd-step__dot { width: 30px; height: 30px; }
   .flow-screen--case .cd-step__dotnum { font-size: 12px; }
+  .flow-screen--case .cd-step__conn { margin: 0 5px; }
+
+  /* Nav: keep Back / count / Next on one line; the count no longer wraps. */
+  .flow-screen--case .cd-step__nav { gap: 10px; margin-top: 22px; padding-top: 16px; }
+  .flow-screen--case .cd-step__btn { padding: 9px 16px; font-size: 13px; }
 }
 
 /* ── 03 Evidence — STICKY STACKING CARDS (moved here from 02) ─────────────── */
@@ -2099,6 +2128,8 @@
 .flow-screen--case .cd-chart-echarts {
   display: none;
   width: 100%;
+  /* Height is set inline by _mountScenarioChart (responsive px) BEFORE
+     echarts.init, so the canvas never renders into a 0-height box. */
 }
 
 .flow-screen--case svg.cd-line {
@@ -2750,6 +2781,23 @@ body.is-case .flow-nav {
     grid-template-columns: 1fr;
   }
 
+  /* The scenario brief clamps to its 24px floor on a phone and, at 30ch, runs
+     8+ lines down almost the whole screen. Step it down and let it use the full
+     column width so it reads as a compact pull-quote, not a wall. */
+  .flow-screen--case .cd-scenario-quote--dark {
+    font-size: clamp(18px, 4.8vw, 22px);
+    line-height: 1.34;
+    max-width: none;
+    padding-top: 30px;
+  }
+  .flow-screen--case .cd-scenario-quote--dark::before {
+    font-size: clamp(56px, 15vw, 76px);
+  }
+  /* Light-band quotes (used elsewhere) get the same mobile step-down. */
+  .flow-screen--case .cd-scenario-quote {
+    font-size: clamp(18px, 4.8vw, 22px);
+  }
+
   /* Executive summary aside un-sticks and stacks. */
   .flow-screen--case .cd-summary-split {
     grid-template-columns: 1fr;
@@ -2827,6 +2875,38 @@ body.is-case .flow-nav {
     padding-left: 20px;
     padding-right: 20px;
   }
+
+  /* The clamp floor (32px) is too big for a ~390px phone: a long title wraps to
+     6 lines and shoves the 3D "screen" below the fold. Step it down and let it
+     use more of the line so the graph shares the first viewport as intended. */
+  .flow-screen--case .cd-hero-title {
+    font-size: clamp(25px, 6.4vw, 34px);
+    line-height: 1.12;
+    max-width: 20ch;
+  }
+
+  .flow-screen--case .cd-hero-lead {
+    margin-top: 14px;
+    font-size: clamp(14px, 3.8vw, 16px);
+    line-height: 1.55;
+    max-width: 42ch;
+  }
+
+  /* The "device" frame is proportioned for a wide desktop viewport; on a narrow
+     phone it stretches into a tall portrait void with the graph's dense core
+     floating small in the middle. Cap it to a compact ~4:3 frame and ease the
+     rest-tilt so it reads as a real object, not an empty column. */
+  .flow-screen--case .cd-hero-screen {
+    min-height: 0;
+    height: clamp(240px, 52vw, 320px);
+  }
+  .flow-screen--case .cd-hero-screen__bezel { padding: 11px; border-radius: 20px; }
+  .flow-screen--case .cd-hero-screen__label { font-size: 9.5px; letter-spacing: 0.1em; }
+  .flow-screen--case .cd-hero-screen__hint { font-size: 8px; }
+
+  /* 04 chart height is set responsively inline by JS (shorter on phones); here we
+     just tighten the panel padding. */
+  .flow-screen--case .cd-chart-panel { padding: 18px; }
 
   .flow-screen--case .cd-point-grid,
   .flow-screen--case .cd-card-grid,

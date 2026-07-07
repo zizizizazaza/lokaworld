@@ -10,6 +10,12 @@ import { getDemoForIndex, densifyKG, enrichReport } from '../data/use_case_demos
 import '../styles/case-detail-demo.css';
 import { mountCaseMagic } from './case-magic.js';
 
+// World-model size shown in the hero ("World model · N entities") and driving
+// the live 3D graph. densifyKG pads the ~10 real seed roles up to this target
+// with type-consistent satellite nodes. 720 reads denser than the old 480
+// without the frame-rate hit a 1000-node force layout takes on weak hardware.
+const KG_TARGET = 720;
+
 // A static, dark "snapshot" of the simulated knowledge graph, drawn from the
 // case's anchor entities (deterministic layout — no WebGL, no randomness).
 const KG_COLORS = ['#c2a15a', '#d4b872', '#a9853f', '#c9b489', '#c2a15a', '#b89750', '#d4b872'];
@@ -45,6 +51,17 @@ function _kgSnapshot(demo) {
 }
 
 function _esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// Decode the handful of HTML entities that appear in hero metric strings (e.g.
+// "6→&lt;1%"). Hero stats render via innerHTML so the browser decodes these for
+// free, but the ECharts endpoint label is drawn as PLAIN text — without this it
+// would show a literal "&lt;". Applied wherever a metric is parsed to a string.
+function _decodeEntities(s) {
+  return String(s == null ? '' : s)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ')
+    .replace(/&#x27;/g, "'").replace(/&quot;/g, '"');
+}
 
 // Refined schematic illustrations for each modelling stage — the pinned left
 // visual of the 02 split-screen. On-brand (gold/navy, no external images), drawn
@@ -190,7 +207,7 @@ function _methodStageArt(i, ctx = {}) {
 function _countParts(raw) {
   // Strip tags WITHOUT inserting whitespace, so "<em>58–62</em>%" → "58–62%"
   // (not "58–62 %"). Then collapse any real runs of spaces.
-  const final = String(raw || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  const final = _decodeEntities(String(raw || '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
   const m = final.match(/-?\d+(?:\.\d+)?/);
   return { first: m ? m[0] : null, final };
 }
@@ -333,7 +350,7 @@ function _horizonTicks(horizon) {
 // label the endpoint and pick a percentage vs indexed y-axis.
 function _metricTarget(num) {
   // Strip tags WITHOUT inserting whitespace so "<em>58–62</em>%" → "58–62%".
-  const clean = String(num || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); // e.g. "58–62%", "$9.2B", "3×"
+  const clean = _decodeEntities(String(num || '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim(); // e.g. "58–62%", "$9.2B", "3×"
   const nums = (clean.match(/\d+(?:\.\d+)?/g) || []).map(parseFloat);
   const isPct = /%/.test(clean) && !/\$/.test(clean);
   const isX = /×|x\b/i.test(clean);
@@ -367,18 +384,9 @@ function _initScenarioChart(svg, chartData) {
   // metrics ($, ×, counts) use an honest indexed axis: 0 → 100% of the Year-N
   // target, so we never invent fake intermediate absolute numbers.
   const pctMode = !!cd.isPct && Number.isFinite(cd.target);
-  let yMin, yMax, yFmt, centralEnd;
-  if (pctMode) {
-    const tgt = cd.target;
-    yMin = Math.max(0, Math.floor((tgt - 22) / 5) * 5);
-    yMax = Math.ceil((tgt + 8) / 5) * 5;
-    yFmt = (v) => `${Math.round(v)}%`;
-    centralEnd = cd.endLabel;
-  } else {
-    yMin = 0; yMax = 100;
-    yFmt = (v) => `${Math.round(v)}%`;
-    centralEnd = cd.endLabel; // real endpoint string at the top of the curve
-  }
+  const yFmt = (v) => `${Math.round(v)}%`;
+  const centralEnd = cd.endLabel;
+  const yMin = pctMode ? Math.max(0, Math.floor((cd.target - 22) / 5) * 5) : 0;
   const yAxisLabel = pctMode ? '' : `% of ${labels[last] || 'target'} target`;
 
   // Normalised progress curves (0..1) shared by both modes; mapped into the
@@ -389,6 +397,11 @@ function _initScenarioChart(svg, chartData) {
   const toRange = (p) => pctMode
     ? (yMin + p * (cd.target - yMin) + p * 6) // percentage: start low, rise toward target (+headroom for upside)
     : (p * 100);                              // indexed: 0..100
+  // yMax fits the actual curve top (+headroom) so the trajectories fill the
+  // frame — not the old `target + 8`, which left small-target cases half-empty.
+  const yMax = pctMode
+    ? Math.min(100, Math.max(yMin + 2, Math.ceil((Math.max(toRange(1), toRange(0.95)) * 1.12) / 2) * 2))
+    : 100;
   const clampY = (v) => Math.min(yMax, Math.max(yMin, v));
 
   // Endpoint labels: central = the real metric string; up/down = scaled variants
@@ -527,9 +540,20 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
   hostEl.style.display = 'block';
   hostEl.removeAttribute('aria-hidden');
   hostEl.style.width = '100%';
-  // Taller chart — 05 is the climax "big-picture" act, so give the trajectories
-  // real vertical room (was a cramped 300px).
-  hostEl.style.height = 'clamp(360px, 46vh, 460px)';
+  // Height must be an explicit inline px value BEFORE echarts.init reads the
+  // container — a CSS-class height isn't laid out in time and echarts renders
+  // into a 0-height canvas (blank chart). Shorter on phones: a desktop-tall
+  // chart squashes the curves at the bottom of an even taller panel on narrow
+  // screens.
+  const isPhone = matchMedia('(max-width: 760px)').matches;
+  const setChartHeight = () => {
+    const vh = window.innerHeight || 800;
+    const h = isPhone
+      ? Math.max(260, Math.min(320, window.innerWidth * 0.62))
+      : Math.max(360, Math.min(460, vh * 0.46));
+    hostEl.style.height = `${Math.round(h)}px`;
+  };
+  setChartHeight();
 
   const cd = chartData || {};
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -538,17 +562,24 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
 
   // Same normalized curves + mapping as _initScenarioChart.
   const pctMode = !!cd.isPct && Number.isFinite(cd.target);
-  let yMin, yMax;
-  if (pctMode) {
-    yMin = Math.max(0, Math.floor((cd.target - 22) / 5) * 5);
-    yMax = Math.ceil((cd.target + 8) / 5) * 5;
-  } else {
-    yMin = 0; yMax = 100;
-  }
   const up = [0, 0.30, 0.55, 0.74, 0.89, 1.0];
   const ce = [0, 0.24, 0.46, 0.64, 0.82, 0.95];
   const dn = [0, 0.18, 0.33, 0.45, 0.54, 0.60];
+  let yMin;
+  if (pctMode) {
+    yMin = Math.max(0, Math.floor((cd.target - 22) / 5) * 5);
+  } else {
+    yMin = 0;
+  }
   const toRange = (p) => pctMode ? (yMin + p * (cd.target - yMin) + p * 6) : (p * 100);
+  // Derive yMax from the ACTUAL top of the plotted curves (upside peaks at p=1)
+  // plus a little headroom, then round to a clean tick. The old `target + 8`
+  // formula ignored the curve shape: for a small target like 1% it left the
+  // curves sitting in the lower half with the whole top of the frame empty.
+  const rawTop = pctMode ? Math.max(toRange(1), toRange(0.95)) : 100;
+  let yMax = pctMode
+    ? Math.min(100, Math.max(yMin + 2, Math.ceil((rawTop * 1.12) / 2) * 2)) // headroom, snap to 2s, never >100%
+    : 100;
   const clampY = (v) => Math.min(yMax, Math.max(yMin, v));
   const map = (arr) => arr.slice(0, labels.length).map((p) => Math.round(clampY(toRange(p)) * 10) / 10);
   const upV = map(up), ceV = map(ce), dnV = map(dn);
@@ -686,7 +717,7 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
     chartIO.observe(hostEl);
   }
 
-  const onResize = () => chart.resize();
+  const onResize = () => { setChartHeight(); chart.resize(); };
   window.addEventListener('resize', onResize, { passive: true });
   return () => {
     window.removeEventListener('resize', onResize);
@@ -1004,7 +1035,7 @@ export function createCaseDetail() {
         import('../components/agent-modal.js'),
       ]);
       if (!host.isConnected || kgApi) return;
-      const data = densifyKG(demo.kg || { nodes: [], edges: [] });
+      const data = densifyKG(demo.kg || { nodes: [], edges: [] }, KG_TARGET);
       kgModal = createAgentModal();
       document.body.appendChild(kgModal);
       host.innerHTML = ''; // clear the static-snapshot fallback before the live graph
@@ -1075,7 +1106,7 @@ export function createCaseDetail() {
     currentDemo = demo;
     el._caseIndex = index;
     const r = enrichReport(demo);
-    const kg = densifyKG(demo.kg || { nodes: [], edges: [] });
+    const kg = densifyKG(demo.kg || { nodes: [], edges: [] }, KG_TARGET);
     const agents = (demo.params && demo.params.agentCount) || 2000;
     const horizon = (demo.params && demo.params.timeHorizon) || '—';
     const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : [])
@@ -1397,7 +1428,6 @@ export function createCaseDetail() {
             <h1 class="cd-hero-title reveal d1">${reportTitle}</h1>
             ${abstractHtml}
             <div class="cd-hero-actions reveal d2">
-              <span class="cd-hero-meta">${agents.toLocaleString()} agents · ${_esc(String(horizon))} horizon</span>
               <a class="cd-hero-cue" href="#ch-question">Explore
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
               </a>

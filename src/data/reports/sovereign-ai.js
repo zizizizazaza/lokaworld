@@ -56,6 +56,24 @@ export default {
         "summary": "Government ministers, regulatory authorities, and policy-makers responsible for AI infrastructure..."
       },
       {
+        "id": "MinistryOfDigitalEconomy",
+        "name": "MinistryOfDigitalEconomy",
+        "type": "GovernmentAgency",
+        "summary": "The lead ministry for the sovereign-AI mandate: sets the national compute strategy, licenses data-centre capacity, and negotiates the anchor tech relocations."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Owns the fiscal envelope and incentive package — capital allocation, tax holidays, and sovereign-fund co-investment behind the AI infrastructure build-out."
+      },
+      {
+        "id": "MinistryOfEducation",
+        "name": "MinistryOfEducation",
+        "type": "GovernmentAgency",
+        "summary": "Runs the AI-talent pipeline: university programmes, reskilling, and research grants that determine whether the local workforce can staff the new AI sector."
+      },
+      {
         "id": "StartupFounder",
         "name": "StartupFounder",
         "type": "StartupFounder",
@@ -184,6 +202,36 @@ export default {
         "from": "GovernmentOfficial",
         "to": "Organization",
         "label": "FORMULATES_POLICY"
+      },
+      {
+        "from": "MinistryOfDigitalEconomy",
+        "to": "InfrastructureOperator",
+        "label": "LICENSES_COMPUTE"
+      },
+      {
+        "from": "MinistryOfDigitalEconomy",
+        "to": "TechExecutive",
+        "label": "NEGOTIATES_RELOCATION"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "MinistryOfDigitalEconomy",
+        "label": "FUNDS_MANDATE"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "VentureCapitalist",
+        "label": "CO_INVESTS"
+      },
+      {
+        "from": "MinistryOfEducation",
+        "to": "ResearchInstitution",
+        "label": "FUNDS_TALENT_PIPELINE"
+      },
+      {
+        "from": "MinistryOfEducation",
+        "to": "StartupFounder",
+        "label": "SUPPLIES_TALENT"
       },
       {
         "from": "ResearchInstitution",
