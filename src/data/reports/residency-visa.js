@@ -62,6 +62,24 @@ export default {
         "summary": "Government ministries, regulatory agencies, and policy-making authorities that design and enforce..."
       },
       {
+        "id": "MinistryOfInterior",
+        "name": "MinistryOfInterior",
+        "type": "GovernmentAgency",
+        "summary": "Runs the residency-visa regime itself: eligibility criteria, issuance volumes, and the immigration processing that gates skilled-worker inflows."
+      },
+      {
+        "id": "MinistryOfEconomy",
+        "name": "MinistryOfEconomy",
+        "type": "GovernmentAgency",
+        "summary": "Owns the talent-attraction strategy and FDI targets that the visa programme is designed to serve."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Sets the tax and fee structure of the programme and books the fiscal and FDI returns from the inflow of skilled residents and capital."
+      },
+      {
         "id": "RealEstateFirm",
         "name": "RealEstateFirm",
         "type": "RealEstateFirm",
@@ -105,6 +123,31 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "MinistryOfInterior",
+        "to": "Person",
+        "label": "ISSUES_VISAS"
+      },
+      {
+        "from": "MinistryOfInterior",
+        "to": "GovernmentBody",
+        "label": "ADMINISTERS_PROGRAMME"
+      },
+      {
+        "from": "MinistryOfEconomy",
+        "to": "TechCompany",
+        "label": "ATTRACTS_TALENT"
+      },
+      {
+        "from": "MinistryOfEconomy",
+        "to": "FinancialServices",
+        "label": "TARGETS_FDI"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "MinistryOfInterior",
+        "label": "SETS_FEES"
+      },
       {
         "from": "TechCompany",
         "to": "Person",

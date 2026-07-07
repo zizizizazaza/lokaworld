@@ -74,6 +74,24 @@ export default {
         "summary": "National, regional, and municipal government bodies, regulators, and policy-makers overseeing exp..."
       },
       {
+        "id": "MinistryOfTourism",
+        "name": "MinistryOfTourism",
+        "type": "GovernmentAgency",
+        "summary": "Lead ministry for the exposition: drives visitor targets, aviation and hotel-capacity coordination, and the post-event repeat-demand strategy."
+      },
+      {
+        "id": "MinistryOfCulture",
+        "name": "MinistryOfCulture",
+        "type": "GovernmentAgency",
+        "summary": "Owns the cultural programming and national-brand narrative of the year-long exposition and its legacy assets."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Funds the event budget and infrastructure spend and books the direct-plus-indirect GDP contribution against it."
+      },
+      {
         "id": "InfrastructureOperator",
         "name": "InfrastructureOperator",
         "type": "InfrastructureOperator",
@@ -105,6 +123,31 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "MinistryOfTourism",
+        "to": "HospitalityProvider",
+        "label": "COORDINATES_CAPACITY"
+      },
+      {
+        "from": "MinistryOfTourism",
+        "to": "AviationOperator",
+        "label": "COORDINATES_CAPACITY"
+      },
+      {
+        "from": "MinistryOfCulture",
+        "to": "GovernmentAuthority",
+        "label": "PROGRAMMES_EVENT"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "InfrastructureOperator",
+        "label": "FUNDS_BUILD_OUT"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "MinistryOfTourism",
+        "label": "ALLOCATES_BUDGET"
+      },
       {
         "from": "MediaOrganization",
         "to": "Person",

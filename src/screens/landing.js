@@ -1,607 +1,569 @@
-import { createHomeDemo } from '../components/home-demo.js';
-import { createUseCases } from '../components/use-cases.js';
-import { createResearch } from '../components/research.js';
+// Landing — LokaWorld dark cinematic home (feat/dark-landing).
+// Faithful to the pasted concept: fixed mix-blend nav → text hero → a pinned
+// scroll story (globe → map → city → agents → KPIs → report) → use cases →
+// research → pipeline → footer. Pure SVG/CSS/DOM — no WebGL, no video.
+// Content is real (6 use cases, the lab's real papers, the Gulf report) and
+// wired into the app flow. All markup is lw- classed + scoped by src/dark-landing.css.
+//
+// createLanding(onStart, onDemo):
+//   onStart — "Start simulation" CTAs (login gate handled in main.js)
+//   onDemo  — kept for signature compatibility; use-case cards open the
+//             case-detail page directly via the loka:open-case-detail event.
+
+import '../dark-landing.css';
 import { openPilotForm } from '../components/pilot-form.js';
-import { isLoggedIn, getUser, logout } from '../lib/auth.js';
 import { openLoginModal } from '../components/login_modal.js';
+import { isLoggedIn, getUser } from '../lib/auth.js';
+import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
+import { mountDotGlobe } from '../components/dot-globe.js';
+import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 
-// Landing — LokaWorld Home v3 (editorial b&w + particle globe + ticker + pipeline)
-//
-// Self-contained module that returns the landing root <div>. Three.js is loaded
-// from a CDN <script> tag in index.html, so we read it from `window.THREE`.
-//
-// Exit hooks (passed by main.js):
-//   onStart — the "Start simulation" CTAs (nav + end). May route through
-//             login when Privy is configured.
-//   onDemo  — demo entry points (Fig. 02 live demo, Fig. 04 use cases).
-//             Always drops straight into the demo flow, no login wall.
-//             Falls back to onStart when not supplied.
-
-const FONT_OPTIONS = [
-  { id: 'familjen',     name: 'Familjen Grotesk · nordic',           family: "'Familjen Grotesk', system-ui, sans-serif", weight: 700, style: 'normal', tracking: '-0.035em' },
-  { id: 'inter-tight',  name: 'Inter Tight · baseline',              family: "'Inter Tight', system-ui, sans-serif",      weight: 800, style: 'normal', tracking: '-0.04em'  },
+// ── real content ─────────────────────────────────────────────────────────
+// Every card is a FORWARD-LOOKING simulation, not a backtest. The overlay tag
+// carries the case's DOMAIN (distinct per card, so it's information not a
+// repeated decoration); the single meta chip states the forward-projection
+// horizon. `horizon` mirrors use_case_demos.js timeHorizon.
+const USE_CASES = [
+  { i: 6, domain: 'Fintech', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
+  { i: 7, domain: 'Sovereign AI', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
+  { i: 8, domain: 'Payments', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
+  { i: 0, domain: 'Macro policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
+  { i: 1, domain: 'Infrastructure', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
+  { i: 2, domain: 'Tourism', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 3, domain: 'Financial inclusion', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
+  { i: 4, domain: 'Immigration', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 5, domain: 'Climate', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
-// Event organizers, sports federations, governments and concert promoters —
-// the kinds of authorities whose decisions Loka can simulate the impact of
-// (e.g. Taylor Swift's Eras Tour x Singapore, FIFA World Cup, Olympics).
+const PAPERS = [
+  { date: 'OSDI ’16', pill: 'Published', title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
+  { date: 'SIGCOMM ’23', pill: 'Published', title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
+  { date: 'USENIX ATC ’25', pill: 'Published', title: 'Resource Multiplexing in Tuning & Serving LLMs', abstract: 'LLMStation spatially and temporally multiplexes concurrent fine-tuning and inference, delivering 1.38×–14.77× the throughput of prior systems while holding inference latency SLOs.', url: 'https://www.usenix.org/system/files/atc25-he-yongjun.pdf' },
+  { date: 'arXiv', pill: 'Preprint', title: 'Chrono: A P2P Network with Verifiable Causality', abstract: 'The Decaying Onion Bloom Clock scales independently of network size; incrementally verifiable computation proves each clock’s construction — verifiable causal ordering in a permissionless network.', url: 'https://arxiv.org/pdf/2310.08373' },
+  { date: 'arXiv', pill: 'Preprint', title: 'Building a Verifiable Logical Clock for P2P Networks', abstract: 'Redefines causality under the Byzantine failure model with a customizable validator abstraction, outperforming state-of-the-art BFT total-order protocols at marginal overhead.', url: 'https://arxiv.org/pdf/2405.13349' },
+  { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
+];
+
+const PIPELINE = [
+  ['01 // INGESTION', 'Scenario Definition', 'A natural-language scenario — a policy change, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
+  ['02 // INITIALIZATION', 'Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions, each carrying occupation, income band, balance sheet and behavioural profile.'],
+  ['03 // EXECUTION', 'Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no top-down hardcoded rules.'],
+  ['04 // EXTRACTION', 'Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo (n=10,000) layers into macro-metrics with confidence intervals.'],
+];
+
+// Authorities whose decisions Loka can simulate the impact of. Marks are
+// inline stroke SVGs, restyled by the ticker CSS (14px, hairline stroke,
+// muted ink) so they read as quiet glyphs, not cartoon icons.
 const TICKER_ICONS = {
-  FIFA:                    `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18"/></svg>`,
-  'Formula 1':             `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17h7l4-4h7M3 17l3-3h6"/><circle cx="6" cy="19" r="1.4" fill="currentColor"/><circle cx="18" cy="19" r="1.4" fill="currentColor"/></svg>`,
-  IOC:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="6" cy="10" r="3"/><circle cx="12" cy="10" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="9" cy="15" r="3"/><circle cx="15" cy="15" r="3"/></svg>`,
-  UEFA:                    `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M5 8l7 4 7-4M5 16l7-4 7 4"/></svg>`,
-  NBA:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12c3 0 6 3 9 3s6-3 9-3M12 3c0 3 3 6 3 9s-3 6-3 9M12 3c0 3-3 6-3 9s3 6 3 9"/></svg>`,
-  'Live Nation':           `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V6l11 6-11 6z"/><path d="M4 5v14"/></svg>`,
-  AEG:                     `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19L12 4l8 15"/><path d="M7 14h10"/></svg>`,
-  Ticketmaster:            `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M11 7v10"/></svg>`,
-  'Red Bull':              `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 13c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6z"/><path d="M9 11l3 5 3-5"/></svg>`,
-  'Singapore Tourism Board': `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20c2-6 6-9 8-9s6 3 8 9"/><circle cx="12" cy="6" r="2.5"/><path d="M4 20h16"/></svg>`,
-  'Monetary Authority of Singapore': `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10l9-6 9 6"/><path d="M5 10v9M19 10v9M9 10v9M15 10v9M3 19h18"/></svg>`,
-  'Marina Bay Sands':      `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 18V8M12 18V6M19 18V8"/><path d="M3 18h18"/><path d="M3 8c4-1 14-1 18 0"/></svg>`,
-  Coachella:               `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 19l9-14 9 14"/><path d="M7 19v-4M17 19v-4"/></svg>`,
-  Glastonbury:             `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20l8-12 8 12"/><path d="M9 20v-5h6v5"/></svg>`,
-  'Universal Music':       `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M9 8v6a2 2 0 0 0 4 0V8M13 8v6a2 2 0 0 0 4 0V8"/></svg>`,
-  'NFL':                   `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="12" rx="9" ry="5" transform="rotate(-20 12 12)"/><path d="M9 11l6 2M10 9l4 6"/></svg>`,
-  'Olympic Games':         `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 7l7-4 7 4-7 4-7-4z"/><path d="M5 7v6l7 4 7-4V7"/></svg>`,
-  'World Expo':            `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12c3-3 15-3 18 0M3 12c3 3 15 3 18 0M12 3v18"/></svg>`,
+  FIFA:                    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M6 6l12 12M18 6L6 18"/></svg>`,
+  'Formula 1':             `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 17h7l4-4h7M3 17l3-3h6"/><circle cx="6" cy="19" r="1.4" fill="currentColor"/><circle cx="18" cy="19" r="1.4" fill="currentColor"/></svg>`,
+  IOC:                     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="6" cy="10" r="3"/><circle cx="12" cy="10" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="9" cy="15" r="3"/><circle cx="15" cy="15" r="3"/></svg>`,
+  UEFA:                    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M5 8l7 4 7-4M5 16l7-4 7 4"/></svg>`,
+  NBA:                     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3 12c3 0 6 3 9 3s6-3 9-3M12 3c0 3 3 6 3 9s-3 6-3 9M12 3c0 3-3 6-3 9s3 6 3 9"/></svg>`,
+  'Live Nation':           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 18V6l11 6-11 6z"/><path d="M4 5v14"/></svg>`,
+  AEG:                     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19L12 4l8 15"/><path d="M7 14h10"/></svg>`,
+  Ticketmaster:            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z"/><path d="M11 7v10"/></svg>`,
+  'Red Bull':              `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 13c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6z"/><path d="M9 11l3 5 3-5"/></svg>`,
+  'Singapore Tourism Board': `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 20c2-6 6-9 8-9s6 3 8 9"/><circle cx="12" cy="6" r="2.5"/><path d="M4 20h16"/></svg>`,
+  'Monetary Authority of Singapore': `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10l9-6 9 6"/><path d="M5 10v9M19 10v9M9 10v9M15 10v9M3 19h18"/></svg>`,
+  'Marina Bay Sands':      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 18V8M12 18V6M19 18V8"/><path d="M3 18h18"/><path d="M3 8c4-1 14-1 18 0"/></svg>`,
+  Coachella:               `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 19l9-14 9 14"/><path d="M7 19v-4M17 19v-4"/></svg>`,
+  Glastonbury:             `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 20l8-12 8 12"/><path d="M9 20v-5h6v5"/></svg>`,
+  'Universal Music':       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M9 8v6a2 2 0 0 0 4 0V8M13 8v6a2 2 0 0 0 4 0V8"/></svg>`,
+  'NFL':                   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="12" rx="9" ry="5" transform="rotate(-20 12 12)"/><path d="M9 11l6 2M10 9l4 6"/></svg>`,
+  'Olympic Games':         `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 7l7-4 7 4-7 4-7-4z"/><path d="M5 7v6l7 4 7-4V7"/></svg>`,
+  'World Expo':            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3 12c3-3 15-3 18 0M3 12c3 3 15 3 18 0M12 3v18"/></svg>`,
 };
 
-const PARTNER_ICONS = {
-  data: [
-    ['Bloomberg', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M3 15h18M9 4v16M15 4v16"/></svg>`],
-    ['Reuters', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12a9 9 0 0 0 18 0"/><path d="M12 3v18"/></svg>`],
-    ['S&amp;P Global', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17 L9 11 L13 14 L21 6"/><path d="M15 6h6v6"/></svg>`],
-    ['MSCI', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M7 16V8l5 5 5-5v8"/></svg>`],
-    ['FactSet', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="5" width="16" height="14" rx="1"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>`],
-    ['Refinitiv', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 19V8l7-4 7 4v11"/><path d="M9 19v-6h6v6"/></svg>`],
-  ],
-  chain: [
-    ['Ethereum', `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2 5 12.5 12 16l7-3.5L12 2z" opacity="0.6"/><path d="M12 17 5 13.5 12 22l7-8.5L12 17z"/></svg>`],
-    ['Solana', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M6 7l4-3h8l-4 3H6z" fill="currentColor"/><path d="M6 13l4-3h8l-4 3H6z" fill="currentColor"/><path d="M6 19l4-3h8l-4 3H6z" fill="currentColor"/></svg>`],
-    ['Chainlink', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/></svg>`],
-    ['Polygon', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M9 4l-5 3v6l5 3 6-3 5 3V10l-5-3-6 3z"/></svg>`],
-    ['The Graph', `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="4"/><circle cx="18" cy="18" r="3"/><path d="M12 12l4 4"/><path d="M19 4l-2 2"/></svg>`],
-    ['Avalanche', `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3 L21 19 H15 L13 16 H11 L9 19 H3 L12 3z"/></svg>`],
-  ],
-};
+const clamp01 = v => Math.max(0, Math.min(v, 1));
+const mapRange = (v, a, b, o1, o2) => { const t = clamp01((v - a) / (b - a)); return o1 + (o2 - o1) * t; };
+const hash = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+// dense point-cloud sphere (fibonacci) — drawn on canvas each frame as
+// tiny horizontal scan-dashes, à la Aaru's "human granularity".
+const GLOBE_N = 1150;
+const GLOBE_PTS = [];
+for (let i = 0; i < GLOBE_N; i++) {
+  const y = 1 - 2 * (i + 0.5) / GLOBE_N;
+  const rr = Math.sqrt(Math.max(0, 1 - y * y));
+  const th = Math.PI * (1 + Math.sqrt(5)) * i;
+  GLOBE_PTS.push({ x: Math.cos(th) * rr, y, z: Math.sin(th) * rr, ph: hash(i) * 6.283, hub: i % 23 === 0 });
+}
 
 export function createLanding(onStart, onDemo) {
   onDemo = onDemo || onStart;
+  const openCase = (i) => window.dispatchEvent(new CustomEvent('loka:open-case-detail', { detail: { index: i } }));
+
   const el = document.createElement('div');
-  el.className = 'screen landing-v3';
+  el.className = 'screen lw';
   el.id = 'screen-landing';
-
-  const dataPartners = PARTNER_ICONS.data.map(([name, svg]) => `<span class="lv3-partner">${svg}<span>${name}</span></span>`).join('');
-  const chainPartners = PARTNER_ICONS.chain.map(([name, svg]) => `<span class="lv3-partner">${svg}<span>${name}</span></span>`).join('');
-
   el.innerHTML = `
-    <div class="lv3-root">
-      <!-- nav -->
-      <nav class="lv3-nav">
-        <div class="lv3-nav__brand">
-          LokaWorld
-          <span class="lv3-nav__brand-badge"
-                title="LokaWorld is in beta — features and accuracy are still evolving.">
-            BETA
-          </span>
-        </div>
-        <div class="lv3-nav__links">
-          <a href="#use-cases" data-scroll="use-cases">Use Case</a>
-          <a href="#blog" data-scroll="blog">Blog</a>
-        </div>
-        <div class="lv3-nav__right">
-          <button class="lv3-nav__cta" data-action="start">Start simulation →</button>
-          <div class="lv3-nav__auth" id="lv3-auth"></div>
-        </div>
-      </nav>
-
-      <!-- HERO -->
-      <section class="lv3-hero">
-        <div class="lv3-hero__left">
-          <span class="lv3-hero__badge">World model · Economic simulation</span>
-          <h1 class="lv3-hero__title">
-            Simulate the <em>economy</em>.
-          </h1>
-          <p class="lv3-hero__sub">
-            Loka deploys <strong>thousands of autonomous AI agents</strong> against a real-world economic scenario, then returns <strong>institutional-grade quantitative simulations</strong> with confidence intervals — not text, but actionable numbers.
-          </p>
-          <div class="lv3-hero__cta-row">
-            <button class="lv3-btn lv3-btn--primary" data-action="pilot">Request a pilot →</button>
-            <button class="lv3-btn lv3-btn--ghost" data-action="learn">Learn more ↓</button>
-          </div>
-        </div>
-
-        <div class="lv3-hero__center">
-          <div class="lv3-aperture__rings lv3-aperture__rings--2"></div>
-          <div class="lv3-aperture__rings"></div>
-          <div class="lv3-aperture">
-            <div class="lv3-canvas-container"></div>
-            <div class="lv3-aperture-overlay">
-              <div class="lv3-aperture__brand">Loka World</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="lv3-hero__right">
-          <div class="lv3-stat-block">
-            <div class="lv3-stat-block__label">Agent profiles</div>
-            <div class="lv3-stat-block__value" data-count="2000" data-suffix="+">0+</div>
-            <div class="lv3-stat-block__sub">Sampled from real demographic statistics</div>
-          </div>
-          <div class="lv3-stat-block">
-            <div class="lv3-stat-block__label">Industries</div>
-            <div class="lv3-stat-block__value" data-count="200" data-suffix="+">0+</div>
-            <div class="lv3-stat-block__sub">Sectors covered across 67 financial categories</div>
-          </div>
-          <div class="lv3-stat-block">
-            <div class="lv3-stat-block__label">Backtest accuracy</div>
-            <div class="lv3-stat-block__value" data-count="94" data-suffix="%">0%</div>
-            <div class="lv3-stat-block__sub">Validated against historical events</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ticker -->
-      <div class="lv3-ticker">
-        <div class="lv3-ticker__track"></div>
+    <nav class="lw-nav">
+      <button class="lw-logo" data-go="top">LokaWorld</button>
+      <div class="lw-nav-links">
+        <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
+        <button class="lw-nav-link" data-scroll="research">Research</button>
+        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
+        <button class="lw-nav-link lw-signin" data-act="signin"></button>
+        <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
+    </nav>
 
-      <!-- PIPELINE -->
-      <section class="lv3-section lv3-section--pipe" id="how">
-        <div class="lv3-pipe-head">
-          <div class="lv3-pipe-head__left">
-            <span class="lv3-section__label">Architecture</span>
-            <h2 class="lv3-section__title">From a sentence to a structured forecast — in five stages.</h2>
-          </div>
-          <div class="lv3-pipe-head__right">
-            <p class="lv3-pipe-head__desc">Loka's MiroFish pipeline turns one line of plain English into a fully visualized, quantitative report. Each stage is grounded in a different model — language, knowledge graph, agent swarm, econometric, generative.</p>
-            <div class="lv3-pipe-head__meta">
-              <div><span class="lv3-pipe-head__metaLabel">Runtime</span><span class="lv3-pipe-head__metaVal">10–30 min</span></div>
-              <div><span class="lv3-pipe-head__metaLabel">Backtest</span><span class="lv3-pipe-head__metaVal">94.0%</span></div>
-              <div><span class="lv3-pipe-head__metaLabel">Agents</span><span class="lv3-pipe-head__metaVal">up to 10K</span></div>
-            </div>
-          </div>
+    <section class="lw-hero">
+      <div class="lw-hero-globe" aria-hidden="true">
+        <canvas data-hero-globe></canvas>
+      </div>
+      <div class="lw-hero-content">
+        <h1 class="lw-display">Simulate the<br>Economy.</h1>
+        <p class="lw-hero-desc">Run thousands of autonomous agents to see how a policy, tariff, or shock plays out — before you commit. Predicted before. Proven after.</p>
+        <div class="lw-hero-ctas">
+          <button class="lw-btn" data-act="start">Start Simulation</button>
+          <button class="lw-btn lw-btn--ghost" data-act="benchmark">See the benchmark <span aria-hidden="true">→</span></button>
         </div>
+      </div>
+      <div class="lw-hero-stats">
+        <div class="lw-stat-group"><span class="lw-mono lw-muted">Agents</span><span class="lw-stat-val">2,000+</span></div>
+        <div class="lw-stat-group"><span class="lw-mono lw-muted">Industries</span><span class="lw-stat-val">200+</span></div>
+        <div class="lw-stat-group"><span class="lw-mono lw-muted">Backtest accuracy</span><span class="lw-stat-val">94.2%</span></div>
+      </div>
+      <div class="lw-ticker" aria-hidden="true">
+        <span class="lw-ticker__label">Simulated for</span>
+        <div class="lw-ticker__viewport"><div class="lw-ticker__track" data-ticker></div></div>
+      </div>
+    </section>
 
-        <div class="lv3-rail">
-          <svg class="lv3-rail__line" viewBox="0 0 1200 120" preserveAspectRatio="none" aria-hidden="true">
-            <defs><marker id="lv3-arrowEnd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 Z" fill="#000"/></marker></defs>
-            <path d="M30,60 L1170,60" stroke="#000" stroke-width="1" fill="none" marker-end="url(#lv3-arrowEnd)"/>
-          </svg>
-          <div class="lv3-rail__row">
-            <div class="lv3-stage">
-              <div class="lv3-stage__viz lv3-stage__viz--input">
-                <div class="lv3-kbd">"</div>
-                <div class="lv3-kbd-line"><span></span><span></span><span></span></div>
-                <div class="lv3-kbd-line"><span></span><span></span></div>
-                <div class="lv3-cursor"></div>
-              </div>
-              <div class="lv3-stage__num">01</div>
-              <h4 class="lv3-stage__title">Scenario parsing</h4>
-              <p class="lv3-stage__desc">One sentence → event, geography, time horizon, industries.</p>
-              <div class="lv3-stage__tag">LLM ontology</div>
+    <section class="lw-story lw-story--split" data-story>
+      <div class="lw-sticky">
+        <div class="lw-split lw-container">
+
+          <!-- LEFT · heading + steps with a horizontal progress divider each -->
+          <div class="lw-split-left">
+            <div class="lw-split-head">
+              <h2 class="lw-split-title lw-display">Test any decision<br>before you make it.</h2>
+              <p class="lw-split-lead">From the first question to a decision-ready report — no consultants, no months of waiting.</p>
             </div>
-            <div class="lv3-stage">
-              <div class="lv3-stage__viz lv3-stage__viz--grid" data-viz="agents"></div>
-              <div class="lv3-stage__num">02</div>
-              <h4 class="lv3-stage__title">World construction</h4>
-              <p class="lv3-stage__desc">Sample 500 – 10,000 agents from real population data.</p>
-              <div class="lv3-stage__tag">Zep knowledge graph</div>
-            </div>
-            <div class="lv3-stage">
-              <div class="lv3-stage__viz lv3-stage__viz--net">
-                <svg viewBox="0 0 120 120" data-viz="net"></svg>
-              </div>
-              <div class="lv3-stage__num">03</div>
-              <h4 class="lv3-stage__title">Agent simulation</h4>
-              <p class="lv3-stage__desc">OASIS swarm. Dual-scenario, 40–200 rounds with persistent memory.</p>
-              <div class="lv3-stage__tag">Camel-OASIS</div>
-            </div>
-            <div class="lv3-stage">
-              <div class="lv3-stage__viz lv3-stage__viz--dist">
-                <svg viewBox="0 0 120 120" preserveAspectRatio="none">
-                  <path d="M0,110 C20,110 30,40 60,40 C90,40 100,110 120,110 L120,120 L0,120 Z" fill="#000" opacity="0.08"/>
-                  <path d="M0,110 C20,110 30,40 60,40 C90,40 100,110 120,110" stroke="#000" stroke-width="1.2" fill="none"/>
-                  <line x1="60" y1="20" x2="60" y2="115" stroke="#000" stroke-dasharray="2,3" stroke-width="0.8"/>
-                  <line x1="40" y1="115" x2="40" y2="95" stroke="#000" stroke-width="0.8"/>
-                  <line x1="80" y1="115" x2="80" y2="95" stroke="#000" stroke-width="0.8"/>
-                </svg>
-              </div>
-              <div class="lv3-stage__num">04</div>
-              <h4 class="lv3-stage__title">Quantitative engine</h4>
-              <p class="lv3-stage__desc">IO + CGE + Monte Carlo (10K). Behavior → GDP metrics with CI.</p>
-              <div class="lv3-stage__tag">IO + CGE + MC</div>
-            </div>
-            <div class="lv3-stage">
-              <div class="lv3-stage__viz lv3-stage__viz--report">
-                <div class="lv3-rep-bar"><span style="width:78%"></span></div>
-                <div class="lv3-rep-bar"><span style="width:54%"></span></div>
-                <div class="lv3-rep-bar"><span style="width:88%"></span></div>
-                <div class="lv3-rep-bar"><span style="width:32%"></span></div>
-                <div class="lv3-rep-tile"></div>
-              </div>
-              <div class="lv3-stage__num">05</div>
-              <h4 class="lv3-stage__title">Visualization</h4>
-              <p class="lv3-stage__desc">Heatmaps, flows, confidence intervals, recommendations — six interactive screens.</p>
-              <div class="lv3-stage__tag">ReportAgent ReAct</div>
+            <div class="lw-vsteps">
+              ${[
+                ['Ask the question', 'Frame any decision as a question — a real event, a what-if, a policy, or a shock.'],
+                ['Build the knowledge graph', 'The question becomes a knowledge graph — the institutions it touches, and the individual agents inside each.'],
+                ['Run the model', 'Thousands of autonomous agents simulate the economy across a live knowledge graph.'],
+                ['Get the report', 'A quantified forecast with confidence bands — ready to act on.'],
+              ].map(([t, d], i) => `<div class="lw-vstep" data-vstep="${i}"><span class="lw-vbar"><span class="lw-vbar-fill"></span></span><div class="lw-vstep-row"><h3>${t}</h3><span class="lw-vstep-num">0${i + 1}</span></div><p class="lw-vstep-desc">${d}</p></div>`).join('')}
             </div>
           </div>
-        </div>
 
-        <!-- IO row -->
-        <div class="lv3-iorow" id="io">
-          <div class="lv3-iorow__col">
-            <div class="lv3-iorow__label">Input</div>
-            <div class="lv3-iorow__card lv3-iorow__card--input">
-              <div class="lv3-iorow__text">Singapore unveils a $5B tourism stimulus<br>over the next 18 months.</div>
+          <!-- RIGHT · dark stage, visuals crossfade with the active step -->
+          <div class="lw-split-right">
+            <div class="lw-stage">
+
+              <!-- visual 0 · the question -->
+              <div class="lw-visual" data-visual="0">
+                <div class="lw-ask">
+                  <div class="lw-ask-field">
+                    <span class="lw-ask-q">If a Gulf economy stakes <em>$20B</em> on life after oil, does diversification actually work?</span>
+                    <span class="lw-ask-caret"></span>
+                    <button class="lw-ask-send" aria-label="Run simulation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                  </div>
+                </div>
+                <div class="lw-qchips">
+                  ${[
+                    ['Predict a real event', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/></svg>'],
+                    ['Explore a what-if', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 4v5"/><path d="M12 9c0 3.2-4.5 4-4.5 8"/><path d="M12 9c0 3.2 4.5 4 4.5 8"/></svg>'],
+                    ['Simulate a policy', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="6" y="4" width="12" height="16" rx="1.6"/><path d="M9 9h6M9 12.5h6M9 16h4"/></svg>'],
+                    ['Stress-test a shock', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13 3 5 13h6l-1 8 8-11h-6z"/></svg>'],
+                    ['Compare options', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 20v-9M12 20V4M17 20v-6"/></svg>'],
+                  ].map(([t, ic]) => `<span class="lw-qchip"><span class="lw-qchip-ic">${ic}</span>${t}</span>`).join('')}
+                </div>
+              </div>
+
+              <!-- visual 1 · decompose the task: institutions → scrolling agent profiles -->
+              <div class="lw-visual" data-visual="1">
+                <div class="lw-decomp">
+                  <div class="lw-decomp-kicker">One question → 7 institutions → 2,000 agents</div>
+                  <div class="lw-decomp-config">${['4-week horizon', '12 rounds', 'hourly ticks'].map(t => `<span>${t}</span>`).join('')}</div>
+                  <div class="lw-decomp-groups">
+                    ${[
+                      ['Ministry of Finance', 386, '#2547f4', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10m4.5 11V10m5 11V10M19 21V10M3 10l9-6 9 6z"/></svg>'],
+                      ['Central Bank', 208, '#0e9f6e', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9 9.5c0-1.4 1.3-2 3-2s3 .8 3 2-1.5 1.8-3 2.2-3 .9-3 2.3 1.3 2 3 2 3-.7 3-2"/></svg>'],
+                      ['Ministry of Economy', 332, '#d97706', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="1.3"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/></svg>'],
+                      ['Sovereign Fund', 176, '#7c3aed', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>'],
+                      ['Tourism Authority', 274, '#0891b2', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.7 7-11a7 7 0 1 0-14 0c0 5.3 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'],
+                      ['Ministry of Trade', 308, '#db2777', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>'],
+                      ['Ministry of Labour', 316, '#4f46e5', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 5.5a3 3 0 0 1 0 6M20.5 20c0-2.6-1.4-4.3-3.5-4.8"/></svg>'],
+                    ].map(([n, c, col, ic]) => `<div class="lw-decomp-group"><span class="lw-decomp-gic" style="background:color-mix(in srgb, ${col} 14%, transparent);color:${col}">${ic}</span><h5>${n}</h5><span class="lw-decomp-gcount">${c} agents</span></div>`).join('')}
+                  </div>
+                  <div class="lw-decomp-agents">
+                    ${(() => {
+                      const people = [
+                        ['Fatima', 'Fatima Al-Sayed', 'Policy Analyst', 'Finance', '#2547f4'],
+                        ['Omar', 'Omar Hassan', 'Budget Director', 'Finance', '#2547f4'],
+                        ['Layla', 'Layla Ahmadi', 'Trade Economist', 'Trade', '#db2777'],
+                        ['Yusuf', 'Yusuf Rahman', 'Rates Advisor', 'Central Bank', '#0e9f6e'],
+                        ['Noor', 'Noor Khalid', 'Investment Officer', 'Sov. Fund', '#7c3aed'],
+                        ['Sami', 'Sami Mansour', 'Tourism Strategist', 'Tourism', '#0891b2'],
+                        ['Huda', 'Huda Aziz', 'Labour Economist', 'Labour', '#4f46e5'],
+                        ['Tariq', 'Tariq Farouk', 'Fiscal Planner', 'Finance', '#2547f4'],
+                        ['Mariam', 'Mariam Rashid', 'FDI Specialist', 'Economy', '#d97706'],
+                        ['Khalid', 'Khalid Zayed', 'Sector Lead', 'Economy', '#d97706'],
+                        ['Aisha', 'Aisha Nazari', 'Data Scientist', 'Economy', '#d97706'],
+                        ['Rami', 'Rami Suleiman', 'Trade Negotiator', 'Trade', '#db2777'],
+                        ['Salma', 'Salma Idris', 'Monetary Analyst', 'Central Bank', '#0e9f6e'],
+                        ['Faisal', 'Faisal Otaibi', 'Planning Officer', 'Sov. Fund', '#7c3aed'],
+                        ['Dana', 'Dana Habib', 'Market Researcher', 'Tourism', '#0891b2'],
+                      ];
+                      const card = ([seed, n, r, inst, col]) => `<div class="lw-agent"><img class="lw-agent-av" style="box-shadow:0 0 0 2px ${col}" src="https://api.dicebear.com/7.x/notionists/svg?seed=${seed}&backgroundColor=eef1fb" alt="" loading="lazy"><div class="lw-agent-txt"><b>${n}</b><span>${r} · <i style="color:${col}">${inst}</i></span></div></div>`;
+                      return [['a', 0], ['b', 5], ['c', 10]].map(([row, s]) => {
+                        const seq = [...people.slice(s), ...people.slice(0, s)];
+                        const cards = seq.map(card).join('');
+                        return `<div class="lw-decomp-marq"><div class="lw-decomp-track lw-decomp-track--${row}">${cards}${cards}</div></div>`;
+                      }).join('');
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              <!-- visual 2 · run the model -->
+              <div class="lw-visual" data-visual="2">
+                <div class="lw-kg-host" data-kg-host aria-hidden="true"></div>
+                <div class="lw-run-panel">
+                  <div class="lw-run-stat"><b data-kg-nodes>0</b><span>entities mapped</span></div>
+                  <div class="lw-run-stat"><b data-kg-edges>0</b><span>relationships</span></div>
+                  <div class="lw-run-stat"><b>2,000</b><span>autonomous agents</span></div>
+                </div>
+              </div>
+
+              <!-- visual 3 · the report -->
+              <div class="lw-visual" data-visual="3">
+                <div class="lw-paper">
+                  <div class="lw-paper-head">
+                    <div class="lw-paper-meta"><span>LOKA_SIM_REPORT</span><span>HORIZON: 5Y</span></div>
+                    <h2 class="lw-paper-title">Economic Diversification of a Gulf Petro-Economy</h2>
+                  </div>
+                  <div class="lw-paper-body">
+                    <p>Baseline lifts the non-oil share of GDP by 6.8pp, creates ~140,000 net private-sector jobs and attracts $4.2B in incremental annual FDI over five years.</p>
+                    <br>
+                    <p>The decisive constraint is skilled labour, not capital — and FDI steps up only once 100% foreign ownership is credible. You saw why before you spent a dirham.</p>
+                  </div>
+                  <div class="lw-paper-btn" data-act="case">READ THE FULL REPORT →</div>
+                </div>
+              </div>
+
             </div>
           </div>
-          <div class="lv3-iorow__arrow" aria-hidden="true">
-            <svg viewBox="0 0 80 16" preserveAspectRatio="none">
-              <path d="M0,8 L72,8" stroke="#000" stroke-width="1" fill="none"/>
-              <path d="M64,2 L72,8 L64,14" stroke="#000" stroke-width="1" fill="none"/>
-            </svg>
+
+        </div>
+      </div>
+    </section>
+
+    <section class="lw-proof" data-sec="proof">
+      <div class="lw-container">
+        <div class="lw-proof-head lw-reveal">
+          <span class="lw-mono lw-muted">Benchmark</span>
+          <h2 class="lw-display lw-sechead">Predicted before.<br>Proven after.</h2>
+          <p class="lw-proof-lead">We ran LokaWorld on real historical decisions using only the data available beforehand — then checked the forecast against what actually happened.</p>
+        </div>
+        <div class="lw-proof-metrics lw-reveal">
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.dirPct}%</span>
+            <span class="lw-proof-label">Directional accuracy</span>
+            <span class="lw-proof-sub">${BENCHMARK_SUMMARY.dirCorrect} / ${BENCHMARK_SUMMARY.total} cases called the right way</span>
           </div>
-          <div class="lv3-iorow__col">
-            <div class="lv3-iorow__label">Output</div>
-            <div class="lv3-iorow__card lv3-iorow__card--output">
-              <div class="lv3-iorow__metric">
-                <div class="lv3-iorow__metricVal">+1.42<span>%</span></div>
-                <div class="lv3-iorow__metricLabel">GDP impact, 18 mo (95% CI: 1.18 – 1.71%)</div>
-              </div>
-              <div class="lv3-iorow__sectors">
-                <div><span>Tourism</span><b>+8.4%</b></div>
-                <div><span>F&amp;B</span><b>+3.1%</b></div>
-                <div><span>Retail</span><b>+2.6%</b></div>
-                <div><span>Transport</span><b>+1.9%</b></div>
-              </div>
-            </div>
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.medianErr}%</span>
+            <span class="lw-proof-label">Median error</span>
+            <span class="lw-proof-sub">Typical gap between forecast and reality</span>
+          </div>
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.ciHit} / ${BENCHMARK_SUMMARY.ciTotal}</span>
+            <span class="lw-proof-label">Within confidence band</span>
+            <span class="lw-proof-sub">Outcomes landed inside the predicted range</span>
           </div>
         </div>
-      </section>
-
-      <!-- PARTNERS -->
-      <section class="lv3-section lv3-section--partners" id="partners">
-        <div class="lv3-partners-head">
-          <span class="lv3-section__label">Ecosystem</span>
-          <h2 class="lv3-section__title">Data infrastructure &amp; settlement partners.</h2>
-          <p class="lv3-partners-head__desc">Loka integrates with leading data platforms and blockchain settlement layers for transparent, auditable simulations.</p>
+        <div class="lw-proof-cta lw-reveal">
+          <button class="lw-btn" data-act="benchmark">See all ${BENCHMARK_SUMMARY.total} cases <span aria-hidden="true">→</span></button>
         </div>
-        <div class="lv3-partner-block">
-          <div class="lv3-partner-block__label">Data providers</div>
-          <div class="lv3-partner-block__items">${dataPartners}</div>
-        </div>
-        <div class="lv3-partner-block">
-          <div class="lv3-partner-block__label">Blockchain &amp; settlement</div>
-          <div class="lv3-partner-block__items">${chainPartners}</div>
-        </div>
-      </section>
 
-      <!-- END CTA -->
-      <section class="lv3-end-cta">
-        <h2 class="lv3-end-cta__title">Start your<br><em>first simulation.</em></h2>
-        <p class="lv3-end-cta__sub">Run a multi-agent simulation against your own scenario, get a structured analysis report — all from a clone-and-go web UI.</p>
-        <button class="lv3-btn lv3-btn--primary" data-action="start">Start simulation →</button>
-      </section>
+        <div class="lw-compare lw-reveal">
+          <div class="lw-compare-col lw-compare-col--old">
+            <span class="lw-compare-tag">The old way</span>
+            <h3 class="lw-compare-name">Traditional analysis</h3>
+            <ul class="lw-compare-list">
+              <li><span>Timeline</span><b>Weeks to months per study</b></li>
+              <li><span>Scenarios</span><b>One assumption at a time</b></li>
+              <li><span>Cost</span><b>Six-figure consulting engagements</b></li>
+              <li><span>Output</span><b>A static report</b></li>
+              <li><span>Behavior</span><b>Aggregate averages, no interaction</b></li>
+            </ul>
+          </div>
+          <div class="lw-compare-col lw-compare-col--new">
+            <span class="lw-compare-tag">With LokaWorld</span>
+            <h3 class="lw-compare-name">Agent-based simulation</h3>
+            <ul class="lw-compare-list">
+              <li><span>Timeline</span><b>Results in minutes</b></li>
+              <li><span>Scenarios</span><b>Unlimited counterfactuals side by side</b></li>
+              <li><span>Cost</span><b>Run as many as you need</b></li>
+              <li><span>Output</span><b>A live model you can interrogate</b></li>
+              <li><span>Behavior</span><b>Thousands of agents that react to each other</b></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
 
-      <footer class="lv3-foot">
-        <div>LokaWorld · 2026</div>
-        <div>Self-hosted · open-source · agentic intelligence</div>
-      </footer>
-    </div>
+    <section class="lw-usecases" data-sec="uc">
+      <div class="lw-container">
+        <h2 class="lw-display lw-sechead lw-reveal">One engine,<br>many decisions.</h2>
+        <div class="lw-uc-grid">
+          ${USE_CASES.map((c, k) => `
+            <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
+              <div class="lw-uc-thumb">
+                <img src="${c.img}" alt="" loading="lazy" onerror="this.style.display='none'">
+              </div>
+              <div class="lw-uc-body">
+                <h3 class="lw-uc-title">${c.title}</h3>
+                <div class="lw-uc-row" style="margin:1.4rem 0 0.5rem"><span>SCENARIO</span><span class="lw-uc-val">${c.scenario}</span></div>
+                <div class="lw-uc-row"><span>OUTPUT</span><span class="lw-uc-val">${c.output}</span></div>
+                <div class="lw-uc-meta">
+                  <span class="lw-uc-chip"><span class="lw-uc-chip__dot"></span>${c.domain}</span>
+                  <span class="lw-uc-chip lw-uc-chip--ghost">Horizon · ${c.horizon}</span>
+                </div>
+              </div>
+            </button>`).join('')}
+        </div>
+      </div>
+    </section>
+
+    <section class="lw-research" data-sec="research">
+      <div class="lw-container">
+        <h2 class="lw-mono lw-muted" style="margin-bottom:3rem">Research</h2>
+        <div class="lw-paperlist">
+          ${PAPERS.map(p => `
+            <a class="lw-paperrow lw-reveal" href="${p.url}" target="_blank" rel="noopener noreferrer">
+              <div class="lw-papermeta"><span class="lw-mono lw-muted">${p.date}</span><span class="lw-pill">${p.pill}</span></div>
+              <div><h3 class="lw-papertitle">${p.title}</h3><p class="lw-abstract">${p.abstract}</p></div>
+              <div class="lw-paperarrow">→</div>
+            </a>`).join('')}
+        </div>
+      </div>
+    </section>
+
+    <section class="lw-pipeline">
+      <div class="lw-container">
+        <h2 class="lw-display lw-sechead lw-reveal">The intelligence pipeline.</h2>
+        <div class="lw-pipe" data-pipe>
+          <div class="lw-pipeline-line"></div>
+          <div class="lw-pipe-bar" data-pipe-bar></div>
+          <div class="lw-pipe-steps">
+            ${PIPELINE.map(([n, t, d]) => `
+              <div class="lw-pipe-step"><div class="lw-step-num">${n}</div><h3 class="lw-step-title lw-display">${t}</h3><p class="lw-muted">${d}</p></div>`).join('')}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="lw-footer">
+      <div class="lw-container">
+        <h2 class="lw-footer-cta lw-display">Ready to simulate?</h2>
+        <button class="lw-btn" style="font-size:0.85rem;padding:1rem 3rem" data-act="start">Request Platform Access</button>
+        <div class="lw-footer-meta">
+          <span>© 2026 Advaita Lab · LokaWorld</span>
+          <span>SYS_STATUS: OPERATIONAL</span>
+          <span>Terms &amp; Privacy</span>
+        </div>
+      </div>
+    </footer>
   `;
 
-  // ─── Wire CTA buttons ───
-  el.querySelectorAll('[data-action="start"]').forEach(btn => {
-    btn.addEventListener('click', () => onStart && onStart());
-  });
-  el.querySelectorAll('[data-action="pilot"]').forEach(btn => {
-    btn.addEventListener('click', openPilotForm);
-  });
+  // ── wiring ──
+  el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
+  el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
+  el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
 
-  // ─── Inject home demo (Fig. 02 · Live demo) between ticker and pipeline ───
-  const pipeSection = el.querySelector('.lv3-section--pipe');
-  if (pipeSection) {
-    const demo = createHomeDemo({ onStart: onDemo });
-    pipeSection.parentNode.insertBefore(demo, pipeSection);
-  }
+  // partner/authority ticker — content doubled for a seamless loop
+  const tickerTrack = el.querySelector('[data-ticker]');
+  const tickerHtml = Object.entries(TICKER_ICONS)
+    .map(([name, svg]) => `<span class="lw-ticker__item">${svg}<span>${name.replace('&', '&amp;')}</span></span>`).join('');
+  tickerTrack.innerHTML = tickerHtml + tickerHtml;
+  el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
+  el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
+  el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  el.querySelectorAll('[data-scroll]').forEach(b => b.addEventListener('click', () => {
+    const t = el.querySelector(`[data-sec="${b.dataset.scroll}"]`);
+    if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
 
-  // ─── Inject use-case gallery (Fig. 03) right after Live Demo, before the
-  //     pipeline. (demo was inserted just before pipeSection above, so
-  //     inserting here lands use-cases between demo and pipeline.) ───
-  if (pipeSection) {
-    const useCases = createUseCases({ onStart: onDemo });
-    pipeSection.parentNode.insertBefore(useCases, pipeSection);
-  }
-
-  // ─── Inject Research module after Use Cases, before the pipeline ───
-  if (pipeSection) {
-    const research = createResearch();
-    pipeSection.parentNode.insertBefore(research, pipeSection);
-  }
-  el.querySelector('[data-action="learn"]')?.addEventListener('click', () => {
-    el.querySelector('#how')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-  el.querySelectorAll('.lv3-nav__links a').forEach(a => {
-    a.addEventListener('click', e => {
-      e.preventDefault();
-      const t = el.querySelector(a.getAttribute('href'));
-      if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  });
-
-  // ─── Homepage login state (top-right) — the profile/workbench entry,
-  //     kept entirely separate from the Scenario→Report flow ───
-  const authEl = el.querySelector('#lv3-auth');
+  // auth chip (sign in / signed-in handle)
+  const signin = el.querySelector('[data-act="signin"]');
   function renderAuth() {
-    if (!authEl) return;
     if (isLoggedIn()) {
       const u = getUser() || {};
-      const email = u.email || 'Account';
-      const initial = (email[0] || 'U').toUpperCase();
-      let handle = email.split('@')[0];
-      if (handle.length > 14) handle = handle.slice(0, 13) + '…';
-      authEl.innerHTML = `
-        <button type="button" class="lv3-user" id="lv3-user-btn" title="${email}">
-          <span class="lv3-user__av">${initial}</span>
-          <span class="lv3-user__email">${handle}</span>
-          <span class="lv3-user__caret">▾</span>
-        </button>
-        <div class="lv3-user__menu" id="lv3-user-menu" style="display:none;">
-          <button type="button" data-act="profile">Profile</button>
-          <button type="button" data-act="logout">Sign out</button>
-        </div>`;
-      const btn = authEl.querySelector('#lv3-user-btn');
-      const menu = authEl.querySelector('#lv3-user-menu');
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
-      });
-      document.addEventListener('click', () => { if (menu) menu.style.display = 'none'; });
-      authEl.querySelector('[data-act="profile"]').addEventListener('click', () => {
-        window.dispatchEvent(new CustomEvent('loka:goto-dashboard'));
-      });
-      authEl.querySelector('[data-act="logout"]').addEventListener('click', () => logout());
+      let h = (u.email || 'Account').split('@')[0];
+      if (h.length > 12) h = h.slice(0, 11) + '…';
+      signin.textContent = h;
+      signin.onclick = () => onStart && onStart();
     } else {
-      authEl.innerHTML = `<button type="button" class="lv3-nav__signin" id="lv3-signin">Sign in</button>`;
-      authEl.querySelector('#lv3-signin').addEventListener('click', () => openLoginModal());
+      signin.textContent = 'Sign in';
+      signin.onclick = () => openLoginModal();
     }
   }
   renderAuth();
   window.addEventListener('loka:auth-changed', renderAuth);
 
-  // ─── Build ticker ───
-  const tickerTrack = el.querySelector('.lv3-ticker__track');
-  const partners = Object.keys(TICKER_ICONS);
-  const partnerHtml = partners.map(p => `<span class="lv3-ticker__item">${TICKER_ICONS[p]}<span class="sym">${p.replace('&', '&amp;')}</span></span>`).join('');
-  tickerTrack.innerHTML = partnerHtml + partnerHtml;
+  // ── scroll story driver (scroll position = playhead) ──
+  const story = el.querySelector('[data-story]');
+  const vsteps = el.querySelectorAll('.lw-vstep');
+  const visuals = el.querySelectorAll('.lw-visual');
+  const kgHost = el.querySelector('[data-kg-host]');
+  const kgNodesOut = el.querySelector('[data-kg-nodes]');
+  const kgEdgesOut = el.querySelector('[data-kg-edges]');
 
-  // ─── Build agent grid (stage 2) ───
-  const grid = el.querySelector('[data-viz="agents"]');
-  if (grid) {
-    for (let i = 0; i < 100; i++) {
-      const d = document.createElement('div');
-      const r = Math.random();
-      if (r < 0.3)      d.style.opacity = '0.18';
-      else if (r < 0.55) d.style.opacity = '0.45';
-      else if (r < 0.8)  d.style.opacity = '0.75';
-      else               d.style.opacity = '1';
-      grid.appendChild(d);
-    }
+  // hero dot-globe (2D ring point-cloud earth): slow horizontal spin +
+  // per-ring twinkle. Charcoal gray on the light hero; auto-starts via RO.
+  const heroGlobe = mountDotGlobe(el.querySelector('[data-hero-globe]'), { color: '#141519' });
+
+  // Act-02 knowledge graph — the real Use-Case 3D force graph (kg-3d.js),
+  // grown in via its built-in grow() animation. Lazy-loaded (three.js) the
+  // first time the story is on screen; grow fires once act 2 is reached.
+  let kgApi = null, kgStarted = false;
+  async function ensureKG() {
+    if (kgApi) return kgApi;
+    const { mount3DGraph } = await import('./kg-3d.js');
+    // Seed the Gulf KG with a few extra government-department anchors so the
+    // graph reads as government-heavy, then densify to a larger node count.
+    const base = getDemoForIndex(0).kg || { nodes: [], edges: [] };
+    const anchorId = (base.nodes[0] || {}).id;
+    const govAnchors = [
+      { id: 'gov-econ', name: 'Ministry of Economy', type: 'GovernmentAgency' },
+      { id: 'gov-cbank', name: 'Central Bank', type: 'GovernmentAgency' },
+      { id: 'gov-reg', name: 'Regulatory Commission', type: 'GovernmentAgency' },
+      { id: 'gov-plan', name: 'Central Planning Authority', type: 'GovernmentAgency' },
+    ];
+    const govEdges = [];
+    govAnchors.forEach((g, i) => {
+      if (anchorId) govEdges.push({ from: g.id, to: anchorId });
+      if (i > 0) govEdges.push({ from: g.id, to: govAnchors[i - 1].id });
+    });
+    const kg = { nodes: [...base.nodes, ...govAnchors], edges: [...(base.edges || []), ...govEdges] };
+    const data = densifyKG(kg, 700);
+    // Detached stub as the click-modal target — node clicks stay harmless
+    // no-ops in the story (drag-to-rotate is the intended interaction).
+    kgApi = mount3DGraph(kgHost, document.createElement('div'), () => data, { theme: 'gold', totalDurationMs: 5200, noZoom: true, noAutoFit: true, background: 'rgba(5,5,6,0)', initialCameraZ: 900 });
+    return kgApi;
   }
-  // ─── Build network (stage 3) ───
-  const net = el.querySelector('[data-viz="net"]');
-  if (net) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const N = 14;
-    const nodes = [];
-    for (let i = 0; i < N; i++) {
-      nodes.push({ x: 12 + Math.random() * 96, y: 12 + Math.random() * 96 });
-    }
-    for (let i = 0; i < N; i++) {
-      const dists = nodes.map((n, j) => ({ j, d: (n.x - nodes[i].x) ** 2 + (n.y - nodes[i].y) ** 2 }))
-        .filter(o => o.j !== i).sort((a, b) => a.d - b.d).slice(0, 2);
-      dists.forEach(o => {
-        const l = document.createElementNS(ns, 'line');
-        l.setAttribute('x1', nodes[i].x);
-        l.setAttribute('y1', nodes[i].y);
-        l.setAttribute('x2', nodes[o.j].x);
-        l.setAttribute('y2', nodes[o.j].y);
-        net.appendChild(l);
-      });
-    }
-    nodes.forEach((n, i) => {
-      const c = document.createElementNS(ns, 'circle');
-      c.setAttribute('cx', n.x);
-      c.setAttribute('cy', n.y);
-      c.setAttribute('r', i === 5 || i === 9 ? 3 : 2);
-      net.appendChild(c);
+  function startKG() {
+    if (kgStarted) return; kgStarted = true;
+    ensureKG().then(api => {
+      let fitted = false;
+      api.grow({ totalDurationMs: 5200, onProgress: (pp, n, l) => {
+        kgNodesOut.textContent = String(n);
+        kgEdgesOut.textContent = String(l);
+        if (pp >= 1 && !fitted) { fitted = true; setTimeout(() => { try { api.fitCore ? api.fitCore(800) : api.reset(); } catch (_) {} }, 400); }
+      } });
+      api.startAutoRotate && api.startAutoRotate();
     });
   }
 
-  // ─── Counter animation when visible ───
-  const obs = new IntersectionObserver(entries => {
-    entries.forEach(e => {
-      if (e.isIntersecting) {
-        animateCount(e.target);
-        obs.unobserve(e.target);
-      }
+  function renderStory(p) {
+    // crossfade the four right-stage visuals as the playhead advances
+    const op = [
+      mapRange(p, 0.22, 0.27, 1, 0),
+      mapRange(p, 0.23, 0.28, 0, 1) * mapRange(p, 0.47, 0.52, 1, 0),
+      mapRange(p, 0.48, 0.53, 0, 1) * mapRange(p, 0.72, 0.77, 1, 0),
+      mapRange(p, 0.73, 0.78, 0, 1),
+    ];
+    visuals.forEach((v, i) => { v.style.opacity = String(op[i]); v.style.pointerEvents = op[i] > 0.5 ? 'auto' : 'none'; });
+    // knowledge graph: kick off the real 3D graph's grow() once step 3 (run) opens
+    if (p > 0.50 && p < 0.78) startKG();
+
+    // left rail: each step's horizontal divider fills as the playhead crosses it
+    const seg = 1 / 4;
+    const cur = p < 0.25 ? 0 : p < 0.5 ? 1 : p < 0.75 ? 2 : 3;
+    // decompose visual replays its staged entrance each time step 2 is active
+    visuals[1].classList.toggle('is-live', cur === 1);
+    vsteps.forEach((d, i) => {
+      const local = clamp01((p - i * seg) / seg);
+      const fill = d.querySelector('.lw-vbar-fill');
+      if (fill) fill.style.width = `${local * 100}%`;
+      d.classList.toggle('is-active', i === cur);
+      d.classList.toggle('is-done', i < cur);
     });
-  }, { threshold: 0.4 });
-  el.querySelectorAll('[data-count]').forEach(node => obs.observe(node));
-
-  function animateCount(node) {
-    const target = parseInt(node.dataset.count, 10);
-    const suffix = node.dataset.suffix || '';
-    const dur = 1800;
-    const start = performance.now();
-    function frame(now) {
-      const t = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const v = Math.round(target * eased);
-      node.textContent = v.toLocaleString() + suffix;
-      if (t < 1) requestAnimationFrame(frame);
-    }
-    requestAnimationFrame(frame);
   }
+  // persistent loop while the story is on-screen (continuous globe rotation +
+  // grain), reading scroll progress each frame so scrubbing stays live.
+  const progress = () => clamp01((window.scrollY - story.offsetTop) / Math.max(1, story.offsetHeight - window.innerHeight));
+  let running = false, raf = null;
+  function loop() {
+    raf = null;
+    if (!running) return;
+    const time = performance.now();
+    const p = progress();
+    renderStory(p);
+    raf = requestAnimationFrame(loop);
+  }
+  const kick = () => { if (!raf && running) raf = requestAnimationFrame(loop); };
+  const storyIO = new IntersectionObserver((entries) => {
+    entries.forEach(e => { running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
+  }, { rootMargin: '200px 0px' });
+  storyIO.observe(story);
+  window.addEventListener("resize", () => { if (running) renderStory(progress()); });
 
-  // ─── Particle globe (initialised lazily — and only once container is
-  // actually visible / has real dimensions) ───────────────────────────
-  // Why this is more careful than a plain `setTimeout(start, 400)`:
-  // when the user lands on an inner screen first (logged-in users start
-  // on the dashboard, /#agents deep links, etc.), the landing screen is
-  // mounted but kept `display:none`. A naive timeout would fire while
-  // the canvas container has 0×0 size — Three.js then captures the 400px
-  // fallback and the globe is forever stuck in a 400×400 corner of the
-  // real container. Using a ResizeObserver, we wait for the container
-  // to actually get a layout box, then init exactly once.
-  let globeStarted = false;
-  const globeContainer = el.querySelector('.lv3-canvas-container');
+  // clicking a step jumps the playhead to the middle of that step's segment
+  vsteps.forEach((step, i) => {
+    step.addEventListener('click', () => {
+      const p = (i + 0.5) / vsteps.length;
+      const target = story.offsetTop + p * (story.offsetHeight - window.innerHeight);
+      window.scrollTo({ top: target, behavior: 'smooth' });
+    });
+  });
 
-  const tryStartGlobe = () => {
-    if (globeStarted || !globeContainer) return;
-    const w = globeContainer.clientWidth;
-    const h = globeContainer.clientHeight;
-    if (!w || !h) return;          // not visible yet — wait for next tick
-    globeStarted = true;
-    initGlobe(el);                 // sets up its own ResizeObserver inside
+  // settle-on-rest: if scrolling stops inside a crossfade zone (near a step
+  // boundary), nudge to the nearest step centre so we never rest on a half-
+  // faded frame. Holds and the section edges are left alone so entering/
+  // leaving the story stays free.
+  let settleTimer = null;
+  const settle = () => {
+    if (!running) return;
+    const p = progress();
+    const nearBoundary = Math.min(Math.abs(p - 0.25), Math.abs(p - 0.5), Math.abs(p - 0.75));
+    if (nearBoundary >= 0.06) return; // on a step hold or at the edges — leave it
+    const i = Math.min(3, Math.max(0, Math.round(p * 4 - 0.5)));
+    const centre = (i + 0.5) / 4;
+    const target = story.offsetTop + centre * (story.offsetHeight - window.innerHeight);
+    if (Math.abs(window.scrollY - target) > 6) window.scrollTo({ top: target, behavior: 'smooth' });
+  };
+  window.addEventListener('scroll', () => {
+    if (!running) return;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, 160);
+  }, { passive: true });
+
+  // ── reveals + pipeline progress ──
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
+  }, { threshold: 0.15 });
+  el.querySelectorAll('.lw-reveal, .lw-pipe-step').forEach(n => io.observe(n));
+
+  const pipe = el.querySelector('[data-pipe]');
+  const pipeBar = el.querySelector('[data-pipe-bar]');
+  const onPipe = () => {
+    const r = pipe.getBoundingClientRect();
+    const wh = window.innerHeight;
+    if (r.top < wh && r.bottom > 0) {
+      let p = clamp01((wh - r.top) / (wh + r.height));
+      pipeBar.style.height = `${(p * p * (3 - 2 * p)) * 100}%`;
+    }
+  };
+  window.addEventListener('scroll', onPipe, { passive: true });
+
+  // kick once mounted
+  el._onActivate = () => { running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
+
+  el._destroy = () => {
+    window.removeEventListener('scroll', onPipe);
+    window.removeEventListener('loka:auth-changed', renderAuth);
+    running = false; if (raf) cancelAnimationFrame(raf);
+    io.disconnect(); storyIO.disconnect();
   };
 
-  if (globeContainer && typeof ResizeObserver !== 'undefined') {
-    // Fires once immediately with current size, then on every change —
-    // including the display:none → display:block transition that happens
-    // when the user navigates back to home.
-    const initRO = new ResizeObserver(() => tryStartGlobe());
-    initRO.observe(globeContainer);
-  }
-
-  // Belt-and-suspenders: also try on initial activation hook so we don't
-  // depend solely on RO timing.
-  el._runAnimation = tryStartGlobe;
-  el._onActivate = tryStartGlobe;
-  // And one rAF in case landing IS the initial active screen — RO will
-  // catch it too, but this keeps the first-paint fast.
-  requestAnimationFrame(tryStartGlobe);
-
   return el;
-}
-
-function initGlobe(el) {
-  const container = el.querySelector('.lv3-canvas-container');
-  if (!container || !window.THREE) return;
-  const THREE = window.THREE;
-
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
-  camera.position.z = 150;
-
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  // Caller (tryStartGlobe) only invokes us once container has real
-  // dimensions, so these reads are valid — no 400px fallback dance.
-  const initW = container.clientWidth;
-  const initH = container.clientHeight;
-  renderer.setSize(initW, initH);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  container.appendChild(renderer.domElement);
-
-  const particleCount = 2200;
-  const particlesGeometry = new THREE.BufferGeometry();
-  const particlesPosition = new Float32Array(particleCount * 3);
-  const velocities = [];
-
-  for (let i = 0; i < particleCount * 3; i += 3) {
-    const r = 100 * Math.cbrt(Math.random());
-    const theta = Math.random() * 2 * Math.PI;
-    const phi = Math.acos(2 * Math.random() - 1);
-    particlesPosition[i]     = r * Math.sin(phi) * Math.cos(theta);
-    particlesPosition[i + 1] = r * Math.sin(phi) * Math.sin(theta);
-    particlesPosition[i + 2] = r * Math.cos(phi);
-    velocities.push({
-      x: (Math.random() - 0.5) * 0.18,
-      y: (Math.random() - 0.5) * 0.18,
-      z: (Math.random() - 0.5) * 0.18,
-    });
-  }
-  particlesGeometry.setAttribute('position', new THREE.BufferAttribute(particlesPosition, 3));
-
-  const particleMaterial = new THREE.PointsMaterial({
-    color: 0x000000, size: 1.4, transparent: true, opacity: 0.8,
-  });
-  const particleSystem = new THREE.Points(particlesGeometry, particleMaterial);
-  scene.add(particleSystem);
-
-  const lineMaterial = new THREE.LineBasicMaterial({
-    color: 0x000000, transparent: true, opacity: 0.15,
-  });
-  const lineGeometry = new THREE.BufferGeometry();
-  const linePositions = [];
-  const maxDistance = 15;
-  for (let i = 0; i < particleCount; i++) {
-    for (let j = i + 1; j < particleCount; j++) {
-      const ix = i*3, iy = i*3+1, iz = i*3+2;
-      const jx = j*3, jy = j*3+1, jz = j*3+2;
-      const dx = particlesPosition[ix] - particlesPosition[jx];
-      const dy = particlesPosition[iy] - particlesPosition[jy];
-      const dz = particlesPosition[iz] - particlesPosition[jz];
-      const distSq = dx*dx + dy*dy + dz*dz;
-      if (distSq < maxDistance * maxDistance) {
-        if (Math.random() > 0.8) continue;
-        linePositions.push(
-          particlesPosition[ix], particlesPosition[iy], particlesPosition[iz],
-          particlesPosition[jx], particlesPosition[jy], particlesPosition[jz],
-        );
-      }
-    }
-  }
-  lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
-  const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
-  scene.add(lines);
-
-  let time = 0;
-  function animate() {
-    requestAnimationFrame(animate);
-    time += 0.005;
-    particleSystem.rotation.y = time * 0.5;
-    particleSystem.rotation.x = time * 0.2;
-    lines.rotation.y = time * 0.5;
-    lines.rotation.x = time * 0.2;
-    const positions = particleSystem.geometry.attributes.position.array;
-    for (let i = 0; i < particleCount; i++) {
-      const i3 = i * 3;
-      positions[i3]     += velocities[i].x;
-      positions[i3 + 1] += velocities[i].y;
-      positions[i3 + 2] += velocities[i].z;
-      const d = positions[i3]*positions[i3] + positions[i3+1]*positions[i3+1] + positions[i3+2]*positions[i3+2];
-      if (d > 12000) {
-        velocities[i].x *= -1;
-        velocities[i].y *= -1;
-        velocities[i].z *= -1;
-      }
-    }
-    particleSystem.geometry.attributes.position.needsUpdate = true;
-    renderer.render(scene, camera);
-  }
-  animate();
-
-  function sizeGlobe() {
-    const w = container.clientWidth, h = container.clientHeight;
-    if (!w || !h) return;            // hidden again — keep current size
-    renderer.setSize(w, h);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  }
-
-  // ResizeObserver fires for ANY container size change: viewport resize,
-  // CSS layout shift, font load, display toggle when navigating between
-  // screens. Replaces the previous (unreliable) window-resize listener
-  // plus the two one-shot setTimeout/rAF resize attempts.
-  if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(sizeGlobe);
-    ro.observe(container);
-  } else {
-    // Legacy fallback
-    window.addEventListener('resize', sizeGlobe);
-    requestAnimationFrame(sizeGlobe);
-    setTimeout(sizeGlobe, 300);
-  }
 }

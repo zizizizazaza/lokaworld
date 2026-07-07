@@ -205,7 +205,7 @@ export function createInput(onSubmit) {
 
             <div class="sc-submit-row">
               <button type="button" class="flow-btn flow-btn--lg" id="btn-generate-plan">
-                Generate plan <span aria-hidden="true">→</span>
+                Run simulation <span aria-hidden="true">→</span>
               </button>
             </div>
           </div>
@@ -463,6 +463,24 @@ export function createInput(onSubmit) {
     const uploadOn = uploadCheck && uploadCheck.classList.contains('is-on');
     const hasFile = uploadInput && uploadInput.files && uploadInput.files[0];
     const docText = (uploadOn && hasFile) ? extractedDocText : '';
+
+    // Light confirm before committing: the run takes minutes and consumes
+    // the account's single concurrent-run slot, so we no longer have the old
+    // Plan-screen preview as a natural pause. One sentence, then go.
+    try {
+      const { showConfirmModal } = await import('../components/confirm_modal.js');
+      const ok = await showConfirmModal({
+        title: 'Run this simulation?',
+        body: `Loka will plan and run a multi-agent simulation for this scenario (${agentCount.toLocaleString()} agents). It takes a few minutes and uses your one concurrent run slot.`,
+        confirmText: 'Run simulation',
+        cancelText: 'Keep editing',
+        tone: 'info',
+      });
+      if (!ok) return; // user backed out — stay on Scenario
+    } catch (e) {
+      console.warn('run-confirm modal failed, proceeding:', e);
+    }
+
     onSubmit && onSubmit(scenario, {
       agentCount,
       maxRounds,

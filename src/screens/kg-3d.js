@@ -140,7 +140,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   const Graph = ForceGraph3D()(container)
     // Tinted dark slate — slight cool cast keeps it from looking like a
     // black hole, still neutral enough that node colors stay accurate.
-    .backgroundColor(theme ? theme.background : '#14161D')
+    .backgroundColor(opts.background || (theme ? theme.background : '#14161D'))
     .showNavInfo(false)
     // Disable per-node drag — text sprites have wide invisible hitboxes that
     // hijacked empty-space drags and stopped camera rotation. Click still
@@ -245,6 +245,9 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       // Highlight the selected node's connections; clears on background click.
       selectedId = node.id;
       Graph.refresh();
+      // The fly-to below moves the camera; pause the orbit through the flight
+      // and resync afterward so it continues from the new vantage, no snap.
+      pauseAutoRotate(2500);
       // Move the camera *toward* the clicked node but stop well before it —
       // 320 world units leaves enough room to see its neighbours. Going
       // closer (the old 90) glued the camera to the sphere.
@@ -259,6 +262,10 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     })
     .onNodeHover((node) => {
       container.style.cursor = node ? 'pointer' : 'default';
+      // Hovering a node holds the orbit still so it can be inspected; the orbit
+      // resumes a beat after the pointer leaves (and resyncs its angle to the
+      // current camera, so there's no jump-back).
+      if (node) pauseAutoRotate(1400);
       const id = node ? node.id : null;
       if (id === hoverId) return;
       // Reveal the hovered node's label (tiered mode hides non-hub labels);
@@ -364,6 +371,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   // post-growth cool-down fit never happens.
   let didInitialFit = false;
   Graph.onEngineStop(() => {
+    if (opts.noAutoFit) return;   // caller controls framing (e.g. fit once after grow)
     if (didInitialFit) return;
     const d = Graph.graphData();
     if (!d || !d.nodes || !d.nodes.length) return;
@@ -397,8 +405,22 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   // Seed with empty data so the first paint is dark + ready.
   Graph.graphData({ nodes: [], links: [] });
 
-  function grow(opts = {}) {
-    const totalDuration = opts.totalDurationMs ?? 9000;
+  // Optional: disable wheel-zoom so the graph can sit inside a scrolling page
+  // (drag-to-rotate still works; the mouse wheel scrolls the page as normal).
+  if (opts.noZoom) {
+    try {
+      const ctrls = Graph.controls();
+      if (ctrls) { ctrls.enableZoom = false; ctrls.noZoom = true; }
+    } catch (_) {}
+  }
+  // Park the camera far back during growth so the graph never balloons while
+  // it's small; the caller fits once growth completes.
+  if (opts.initialCameraZ) {
+    try { Graph.cameraPosition({ x: 0, y: 0, z: opts.initialCameraZ }); } catch (_) {}
+  }
+
+  function grow(gopts = {}) {
+    const totalDuration = gopts.totalDurationMs ?? 9000;
 
     const data = getData();
     if (!data || !data.nodes || !data.nodes.length) return;
@@ -459,11 +481,11 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         const maxIdx = target - 1;
         const visibleLinks = allLinks.filter((_, i) => linkVisibleAt[i] <= maxIdx);
         Graph.graphData({ nodes: visibleNodes, links: visibleLinks });
-        if (opts.onProgress) opts.onProgress(p, target, visibleLinks.length);
-      } else if (opts.onProgress) {
+        if (gopts.onProgress) gopts.onProgress(p, target, visibleLinks.length);
+      } else if (gopts.onProgress) {
         const cap = lastVisibleN - 1;
         const visEdges = allLinks.filter((_, i) => linkVisibleAt[i] <= cap).length;
-        opts.onProgress(p, lastVisibleN, visEdges);
+        gopts.onProgress(p, lastVisibleN, visEdges);
       }
 
       if (p < 1) {
@@ -543,12 +565,26 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   let orbitId = 0;
   let orbitPaused = false;
   let resumeTimer = null;
+  // Re-derive the orbit angle from the live camera on the next active frame.
+  // Set whenever something OTHER than the orbit moved the camera (hover pause,
+  // node-click fly-to, zoom) so resuming never snaps from a stale cached angle.
+  let orbitResync = true;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Pause the orbit and schedule a resume `delay` ms after the last call. Also
+  // flags a resync so the angle is recomputed from wherever the camera ended up.
+  function pauseAutoRotate(delay = 2500) {
+    orbitPaused = true;
+    orbitResync = true;
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => { orbitPaused = false; }, delay);
+  }
+
   function startAutoRotate(secondsPerTurn = 48) {
     if (reduceMotion) return;
     const speed = (Math.PI * 2) / (secondsPerTurn * 1000); // rad/ms
     let last = null;
-    let angle = null;
+    let angle = 0;
     function frame(ts) {
       if (last == null) last = ts;
       const dt = ts - last;
@@ -556,7 +592,10 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       if (!orbitPaused) {
         const cam = Graph.cameraPosition();
         const radius = Math.hypot(cam.x, cam.z) || 300;
-        if (angle == null) angle = Math.atan2(cam.z, cam.x);
+        // After any external camera move, snap our tracked angle to the
+        // camera's ACTUAL heading before advancing — otherwise the first
+        // active frame teleports the camera to the stale cached angle.
+        if (orbitResync) { angle = Math.atan2(cam.z, cam.x); orbitResync = false; }
         angle += speed * dt;
         Graph.cameraPosition({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius }, undefined, 0);
       } else {
@@ -567,14 +606,9 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     orbitId = requestAnimationFrame(frame);
     // Pause on user interaction with the canvas; resume ~2.5s after they stop.
     const dom = Graph.renderer && Graph.renderer().domElement;
-    const pause = () => {
-      orbitPaused = true;
-      if (resumeTimer) clearTimeout(resumeTimer);
-      resumeTimer = setTimeout(() => { orbitPaused = false; }, 2500);
-    };
     if (dom) {
       ['pointerdown', 'wheel', 'touchstart'].forEach((ev) =>
-        dom.addEventListener(ev, pause, { passive: true }));
+        dom.addEventListener(ev, () => pauseAutoRotate(2500), { passive: true }));
     }
   }
   function stopAutoRotate() {
@@ -598,6 +632,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       const next = Math.max(40, Math.min(2000, len / factor));
       const k = next / len;
       Graph.cameraPosition({ x: cam.x * k, y: cam.y * k, z: cam.z * k }, undefined, 250);
+      orbitResync = true; // radius changed — recompute angle on next orbit frame
     },
     reset: () => {
       try { Graph.zoomToFit(600, 60); } catch (_) {}

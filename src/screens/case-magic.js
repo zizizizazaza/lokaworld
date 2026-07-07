@@ -387,6 +387,22 @@ function initReportTimeline(main, screen) {
     main.style.setProperty('--cd-band-x', `${x}px`);
   }
 
+  // Viewport x of a chapter number's VISUAL centreline. For a two-digit number
+  // (01, 02…) that's the gap BETWEEN the digits — measured as the midpoint of
+  // the first digit's right edge and the second digit's left edge — so the bar
+  // threads the "0 2" gap, not the box's geometric centre (which for a serif
+  // pair sits off the gap). Single digit / no digit spans → box centre.
+  function numMidViewportX(numEl) {
+    const digits = numEl.querySelectorAll('.cd-chapter__num-d');
+    if (digits.length >= 2) {
+      const a = digits[0].getBoundingClientRect();
+      const b = digits[1].getBoundingClientRect();
+      return (a.right + b.left) / 2;
+    }
+    const r = numEl.getBoundingClientRect();
+    return r.left + r.width / 2;
+  }
+
   function measure() {
     measureBandOffset();
     // getComputedStyle guards the hidden (<760px) state — skip work if hidden.
@@ -399,10 +415,9 @@ function initReportTimeline(main, screen) {
     const botY = (lr.top - mRect.top) + lr.height / 2;
     spanTop = topY;
     spanH = Math.max(1, botY - topY);
-    // Left: run the bar through the horizontal CENTER of the big serif number
-    // (bar is 3px wide → offset by half). The number's own left padding keeps
-    // the body content clear of the line.
-    const leftX = (fr.left - mRect.left) + fr.width / 2 - 1.5;
+    // Left: thread the bar through the number's VISUAL centreline (the inter-digit
+    // gap for a two-digit number), minus half the 3px bar width.
+    const leftX = (numMidViewportX(first.num) - mRect.left) - 1.5;
     tl.style.top = `${topY}px`;
     tl.style.height = `${spanH}px`;
     tl.style.left = `${Math.max(0, leftX)}px`;
@@ -481,10 +496,20 @@ function initReportTimeline(main, screen) {
   setTimeout(relayout, 400);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayout).catch(() => {});
 
-  // The timeline's left/top/height are measured from the chapter numbers, so ANY
-  // late reflow (font swap, async media, a --maxw change reshaping the grid) moves
-  // the numbers and leaves the line stale until the next scroll/resize. Observe
-  // .cd-main's box and re-measure whenever it changes — the robust catch-all.
+  // The timeline's left is measured from the CENTER of the big serif chapter
+  // number, so anything that changes that number's box width leaves the line
+  // stale. The nastiest case is a WEB-FONT SWAP: on a cold load the serif "02"
+  // first lays out in a fallback face, then reflows narrower/wider when Source
+  // Serif 4 arrives — but the number sits in a fixed-width gutter, so .cd-main's
+  // overall box may NOT change, and a ResizeObserver on main never fires. This
+  // was the Mac/Retina "line floats left of the number" bug: fonts.ready had
+  // already resolved (page switched in, not first load) so its one-shot
+  // re-measure missed the reflow.
+  //
+  // Fix: observe the actual measured elements — the first chapter number (its
+  // width IS the timeline's x anchor) AND .cd-main (catches grid/media reflow).
+  // Any box change on either → re-measure. Belt-and-suspenders with a few late
+  // timeouts so a slow font on a switched-in page still lands correctly.
   let ro = null;
   if (typeof ResizeObserver !== 'undefined') {
     let roQueued = false;
@@ -494,12 +519,17 @@ function initReportTimeline(main, screen) {
       requestAnimationFrame(() => { roQueued = false; relayout(); });
     });
     ro.observe(main);
+    if (first && first.num) ro.observe(first.num);
   }
+  // Late fallbacks: a serif web font can arrive well after fonts.ready resolved
+  // on a page that was switched in (font already cached ≠ this DOM measured).
+  const lateTimers = [700, 1200, 2000].map((ms) => setTimeout(relayout, ms));
 
   return () => {
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('resize', relayout);
     if (ro) ro.disconnect();
+    lateTimers.forEach(clearTimeout);
   };
 }
 

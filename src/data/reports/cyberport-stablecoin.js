@@ -92,6 +92,18 @@ export default {
         "summary": "Government-designated fintech clusters, innovation hubs, and specialized economic zones that serv..."
       },
       {
+        "id": "MonetaryAuthority",
+        "name": "MonetaryAuthority",
+        "type": "GovernmentAgency",
+        "summary": "The central-banking authority that runs the stablecoin licensing regime, sets reserve and redemption rules, and supervises issuers."
+      },
+      {
+        "id": "FinancialServicesBureau",
+        "name": "FinancialServicesBureau",
+        "type": "GovernmentAgency",
+        "summary": "The policy ministry for financial services: crafts the legislative framework and positions the jurisdiction as a regulated digital-asset hub."
+      },
+      {
         "id": "Person",
         "name": "Person",
         "type": "Person",
@@ -105,6 +117,26 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "MonetaryAuthority",
+        "to": "FinitechCompany",
+        "label": "LICENSES_ISSUER"
+      },
+      {
+        "from": "MonetaryAuthority",
+        "to": "TraditionalFinancialInstitution",
+        "label": "SUPERVISES_RESERVES"
+      },
+      {
+        "from": "FinancialServicesBureau",
+        "to": "MonetaryAuthority",
+        "label": "SETS_POLICY"
+      },
+      {
+        "from": "FinancialServicesBureau",
+        "to": "GovernmentEcosystemHub",
+        "label": "DIRECTS_MANDATE"
+      },
       {
         "from": "FinitechCompany",
         "to": "RegulatoryAuthority",

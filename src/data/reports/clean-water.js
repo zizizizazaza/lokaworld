@@ -50,6 +50,24 @@ export default {
         "summary": "Federal, state, or intergovernmental regulatory and policy body with official mandate over water,..."
       },
       {
+        "id": "MinistryOfHealth",
+        "name": "MinistryOfHealth",
+        "type": "GovernmentAgency",
+        "summary": "Owns the public-health mandate behind the WASH programme: sets water-quality standards and books the disease-burden and productivity gains."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Controls the capital envelope and the ring-fenced O&M funding whose continuity determines whether the systems keep delivering."
+      },
+      {
+        "id": "WaterUtilityRegulator",
+        "name": "WaterUtilityRegulator",
+        "type": "GovernmentAgency",
+        "summary": "Sets tariffs and connection-fee rules and enforces service obligations, deciding whether the poorest households actually get connected."
+      },
+      {
         "id": "MultilateralOrganization",
         "name": "MultilateralOrganization",
         "type": "MultilateralOrganization",
@@ -105,6 +123,31 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "MinistryOfHealth",
+        "to": "GovernmentAgency",
+        "label": "SETS_STANDARDS"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "WaterInfrastructureCompany",
+        "label": "FUNDS_CAPEX"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "GovernmentAgency",
+        "label": "ALLOCATES_BUDGET"
+      },
+      {
+        "from": "WaterUtilityRegulator",
+        "to": "WaterInfrastructureCompany",
+        "label": "SETS_TARIFFS"
+      },
+      {
+        "from": "WaterUtilityRegulator",
+        "to": "Person",
+        "label": "GOVERNS_ACCESS"
+      },
       {
         "from": "GovernmentAgency",
         "to": "WaterInfrastructureCompany",

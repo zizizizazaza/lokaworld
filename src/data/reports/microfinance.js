@@ -98,6 +98,24 @@ export default {
         "summary": "Government officials, regulatory bodies, and policy institutions shaping microfinance regulation ..."
       },
       {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Sets the fiscal and tax framework for microfinance and the subsidy/guarantee schemes that shape lender risk appetite toward women entrepreneurs."
+      },
+      {
+        "id": "CentralBank",
+        "name": "CentralBank",
+        "type": "GovernmentAgency",
+        "summary": "The monetary authority: licenses microfinance institutions, sets interest-rate and consumer-protection rules, and supervises the sector."
+      },
+      {
+        "id": "FinancialRegulator",
+        "name": "FinancialRegulator",
+        "type": "GovernmentAgency",
+        "summary": "Enforces conduct, capital, and disclosure standards on lenders, guarding against over-indebtedness while widening access."
+      },
+      {
         "id": "Person",
         "name": "Person",
         "type": "Person",
@@ -105,6 +123,26 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "CentralBank",
+        "to": "FinancialInstitution",
+        "label": "LICENSES_LENDERS"
+      },
+      {
+        "from": "FinancialRegulator",
+        "to": "FinancialInstitution",
+        "label": "ENFORCES_CONDUCT"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "PolicyMaker",
+        "label": "SETS_FISCAL_FRAMEWORK"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "CentralBank",
+        "label": "COORDINATES_POLICY"
+      },
       {
         "from": "MediaOutlet",
         "to": "CommercialBusiness",

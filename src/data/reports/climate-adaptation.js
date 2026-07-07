@@ -68,6 +68,24 @@ export default {
         "summary": "National, regional, and local government bodies, regulatory agencies, and policy-making instituti..."
       },
       {
+        "id": "MinistryOfEnvironment",
+        "name": "MinistryOfEnvironment",
+        "type": "GovernmentAgency",
+        "summary": "Lead ministry for the adaptation plan: sets resilience standards, coastal-zoning rules, and the national climate-risk targets the programme is measured against."
+      },
+      {
+        "id": "MinistryOfFinance",
+        "name": "MinistryOfFinance",
+        "type": "GovernmentAgency",
+        "summary": "Funds adaptation capex and the climate-risk provisioning, weighing the avoided-loss return against the up-front resilience spend."
+      },
+      {
+        "id": "DisasterManagementAuthority",
+        "name": "DisasterManagementAuthority",
+        "type": "GovernmentAgency",
+        "summary": "Runs early-warning, emergency response, and recovery coordination — the operational arm that determines how much damage each climate event actually causes."
+      },
+      {
         "id": "Influencer",
         "name": "Influencer",
         "type": "Influencer",
@@ -105,6 +123,36 @@ export default {
       }
     ],
     "edges": [
+      {
+        "from": "MinistryOfEnvironment",
+        "to": "GovernmentAgency",
+        "label": "SETS_RESILIENCE_STANDARDS"
+      },
+      {
+        "from": "MinistryOfEnvironment",
+        "to": "Company",
+        "label": "REGULATES_ADAPTATION"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "MinistryOfEnvironment",
+        "label": "FUNDS_ADAPTATION"
+      },
+      {
+        "from": "MinistryOfFinance",
+        "to": "FinancialInstitution",
+        "label": "SETS_RISK_PROVISIONING"
+      },
+      {
+        "from": "DisasterManagementAuthority",
+        "to": "CommunityGroup",
+        "label": "COORDINATES_RESPONSE"
+      },
+      {
+        "from": "DisasterManagementAuthority",
+        "to": "HospitalityBusiness",
+        "label": "ISSUES_WARNINGS"
+      },
       {
         "from": "FinancialInstitution",
         "to": "Company",
