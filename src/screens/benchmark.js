@@ -20,7 +20,7 @@
 
 import '../dark-landing.css';
 import { BENCHMARK, BENCHMARK_SUMMARY } from '../data/benchmark.js';
-import { echarts, buildOption } from './benchmarkChart.js';
+import { echarts, buildOption, buildCombinedOption } from './benchmarkChart.js';
 
 const smooth = (t) => t * t * (3 - 2 * t);
 
@@ -100,11 +100,21 @@ function _wordPanel(c, which) {
     </div>`;
 }
 
-function _twin(c) {
+// Simulated + Reality on a single combined chart (curve cases). Match-type
+// cases have no curve, so they keep the two word panels.
+function _combined(c) {
   const hasCurve = c.viz && c.viz.curve;
-  const L = hasCurve ? _chartPanel(c, 'pred') : _wordPanel(c, 'pred');
-  const R = hasCurve ? _chartPanel(c, 'act') : _wordPanel(c, 'act');
-  return `<div class="lw-bm-twin">${L}${R}</div>`;
+  if (!hasCurve) return `<div class="lw-bm-twin">${_wordPanel(c, 'pred')}${_wordPanel(c, 'act')}</div>`;
+  const v = c.viz, cu = v.curve;
+  return `
+    <div class="lw-bm-combo">
+      <div class="lw-bm-combo-head">
+        <span class="lw-bm-leg lw-bm-leg--pred"><i></i>Simulated <b>${v.predLabel}</b></span>
+        <span class="lw-bm-leg lw-bm-leg--act"><i></i>Reality <b>${v.actLabel}</b></span>
+        ${cu.what ? `<span class="lw-bm-combo-what">${cu.what}</span>` : ''}
+      </div>
+      <div class="lw-bm-echart lw-bm-echart--combo" data-case="${c.id}" data-which="combined" aria-hidden="true"></div>
+    </div>`;
 }
 
 // Verdict badge — a bullseye target with a checkmark punched dead-centre
@@ -220,7 +230,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
                 ${_seal(c)}
               </div>
               <p class="lw-bm-q">${c.question}</p>
-              ${_twin(c)}
+              ${_combined(c)}
               <p class="lw-bm-close">${_closeness(c)}</p>
               <div class="lw-bm-foot">
                 <span class="lw-bm-ev-kicker">Evidence</span>
@@ -262,9 +272,13 @@ export function createBenchmark({ onHome, onStart } = {}) {
       if (!c) return;
       let cached = seriesCache.get(id);
       if (!cached) { cached = { pred: seriesFor(c, 'pred'), act: seriesFor(c, 'act') }; seriesCache.set(id, cached); }
-      const { ys, ciBands } = cached[which];
       const chart = echarts.init(node, null, { renderer: 'canvas' });
-      chart.setOption(buildOption({ c, which, ys, ciBands }));
+      if (which === 'combined') {
+        chart.setOption(buildCombinedOption({ c, pred: cached.pred, act: cached.act }));
+      } else {
+        const { ys, ciBands } = cached[which];
+        chart.setOption(buildOption({ c, which, ys, ciBands }));
+      }
       charts.push(chart);
     });
     window.addEventListener('resize', onResize);

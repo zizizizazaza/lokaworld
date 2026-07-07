@@ -16,6 +16,7 @@ import { openLoginModal } from '../components/login_modal.js';
 import { isLoggedIn, getUser } from '../lib/auth.js';
 import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
 import { mountDotGlobe } from '../components/dot-globe.js';
+import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 
 // ── real content ─────────────────────────────────────────────────────────
 // Every card is a FORWARD-LOOKING simulation, not a backtest. The overlay tag
@@ -113,11 +114,11 @@ export function createLanding(onStart, onDemo) {
         <canvas data-hero-globe></canvas>
       </div>
       <div class="lw-hero-content">
-        <h1 class="lw-display">Simulate the<br>economy.</h1>
-        <p class="lw-hero-desc">Deploy thousands of autonomous AI agents against real-world economic scenarios to generate institutional-grade quantitative forecasts.</p>
+        <h1 class="lw-display">Simulate the<br>Economy.</h1>
+        <p class="lw-hero-desc">Run thousands of autonomous agents to see how a policy, tariff, or shock plays out — before you commit. Predicted before. Proven after.</p>
         <div class="lw-hero-ctas">
-          <button class="lw-btn" data-act="pilot">Request a Pilot</button>
-          <button class="lw-nav-link" data-scroll="research">Read the Research</button>
+          <button class="lw-btn" data-act="start">Start Simulation</button>
+          <button class="lw-btn lw-btn--ghost" data-act="benchmark">See the benchmark <span aria-hidden="true">→</span></button>
         </div>
       </div>
       <div class="lw-hero-stats">
@@ -131,58 +132,179 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
-    <section class="lw-story" data-story>
+    <section class="lw-story lw-story--split" data-story>
       <div class="lw-sticky">
-        <div class="lw-grain"></div>
-        <div class="lw-vignette"></div>
+        <div class="lw-split lw-container">
 
-        <div class="lw-howit" data-steps>
-          <div class="lw-howit-title">How it works</div>
-          <nav class="lw-steps">
-            ${['Question', 'Run the model', 'The report'].map((t, i) => `<div class="lw-step-dot">${i > 0 ? '<span class="lw-step-line"></span>' : ''}<span class="lw-step-node">${i + 1}</span><span class="lw-step-t">${t}</span></div>`).join('')}
-          </nav>
-        </div>
+          <!-- LEFT · heading + steps with a horizontal progress divider each -->
+          <div class="lw-split-left">
+            <div class="lw-split-head">
+              <h2 class="lw-split-title lw-display">Test any decision<br>before you make it.</h2>
+              <p class="lw-split-lead">From the first question to a decision-ready report — no consultants, no months of waiting.</p>
+            </div>
+            <div class="lw-vsteps">
+              ${[
+                ['Ask the question', 'Frame any decision as a question — a real event, a what-if, a policy, or a shock.'],
+                ['Build the knowledge graph', 'The question becomes a knowledge graph — the institutions it touches, and the individual agents inside each.'],
+                ['Run the model', 'Thousands of autonomous agents simulate the economy across a live knowledge graph.'],
+                ['Get the report', 'A quantified forecast with confidence bands — ready to act on.'],
+              ].map(([t, d], i) => `<div class="lw-vstep" data-vstep="${i}"><span class="lw-vbar"><span class="lw-vbar-fill"></span></span><div class="lw-vstep-row"><h3>${t}</h3><span class="lw-vstep-num">0${i + 1}</span></div><p class="lw-vstep-desc">${d}</p></div>`).join('')}
+            </div>
+          </div>
 
-        <!-- 01 · The question -->
-        <div class="lw-layer lw-act" data-layer="q">
-          <div class="lw-act-inner">
-            <div class="lw-ask">
-              <span class="lw-ask-prompt">You ask</span>
-              <div class="lw-ask-field">
-                <span class="lw-ask-q">If a Gulf economy stakes <em>$20B</em> on life after oil, does diversification actually work?</span>
-                <span class="lw-ask-caret"></span>
+          <!-- RIGHT · dark stage, visuals crossfade with the active step -->
+          <div class="lw-split-right">
+            <div class="lw-stage">
+
+              <!-- visual 0 · the question -->
+              <div class="lw-visual" data-visual="0">
+                <div class="lw-ask">
+                  <div class="lw-ask-field">
+                    <span class="lw-ask-q">If a Gulf economy stakes <em>$20B</em> on life after oil, does diversification actually work?</span>
+                    <span class="lw-ask-caret"></span>
+                    <button class="lw-ask-send" aria-label="Run simulation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+                  </div>
+                </div>
+                <div class="lw-qchips">
+                  ${[
+                    ['Predict a real event', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/></svg>'],
+                    ['Explore a what-if', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 4v5"/><path d="M12 9c0 3.2-4.5 4-4.5 8"/><path d="M12 9c0 3.2 4.5 4 4.5 8"/></svg>'],
+                    ['Simulate a policy', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="6" y="4" width="12" height="16" rx="1.6"/><path d="M9 9h6M9 12.5h6M9 16h4"/></svg>'],
+                    ['Stress-test a shock', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13 3 5 13h6l-1 8 8-11h-6z"/></svg>'],
+                    ['Compare options', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 20v-9M12 20V4M17 20v-6"/></svg>'],
+                  ].map(([t, ic]) => `<span class="lw-qchip"><span class="lw-qchip-ic">${ic}</span>${t}</span>`).join('')}
+                </div>
               </div>
+
+              <!-- visual 1 · decompose the task: institutions → scrolling agent profiles -->
+              <div class="lw-visual" data-visual="1">
+                <div class="lw-decomp">
+                  <div class="lw-decomp-kicker">One question → 7 institutions → 2,000 agents</div>
+                  <div class="lw-decomp-config">${['4-week horizon', '12 rounds', 'hourly ticks'].map(t => `<span>${t}</span>`).join('')}</div>
+                  <div class="lw-decomp-groups">
+                    ${[
+                      ['Ministry of Finance', 386, '#2547f4', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V10m4.5 11V10m5 11V10M19 21V10M3 10l9-6 9 6z"/></svg>'],
+                      ['Central Bank', 208, '#0e9f6e', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9 9.5c0-1.4 1.3-2 3-2s3 .8 3 2-1.5 1.8-3 2.2-3 .9-3 2.3 1.3 2 3 2 3-.7 3-2"/></svg>'],
+                      ['Ministry of Economy', 332, '#d97706', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="1.3"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/></svg>'],
+                      ['Sovereign Fund', 176, '#7c3aed', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>'],
+                      ['Tourism Authority', 274, '#0891b2', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.7 7-11a7 7 0 1 0-14 0c0 5.3 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>'],
+                      ['Ministry of Trade', 308, '#db2777', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>'],
+                      ['Ministry of Labour', 316, '#4f46e5', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 5.5a3 3 0 0 1 0 6M20.5 20c0-2.6-1.4-4.3-3.5-4.8"/></svg>'],
+                    ].map(([n, c, col, ic]) => `<div class="lw-decomp-group"><span class="lw-decomp-gic" style="background:color-mix(in srgb, ${col} 14%, transparent);color:${col}">${ic}</span><h5>${n}</h5><span class="lw-decomp-gcount">${c} agents</span></div>`).join('')}
+                  </div>
+                  <div class="lw-decomp-agents">
+                    ${(() => {
+                      const people = [
+                        ['Fatima', 'Fatima Al-Sayed', 'Policy Analyst', 'Finance', '#2547f4'],
+                        ['Omar', 'Omar Hassan', 'Budget Director', 'Finance', '#2547f4'],
+                        ['Layla', 'Layla Ahmadi', 'Trade Economist', 'Trade', '#db2777'],
+                        ['Yusuf', 'Yusuf Rahman', 'Rates Advisor', 'Central Bank', '#0e9f6e'],
+                        ['Noor', 'Noor Khalid', 'Investment Officer', 'Sov. Fund', '#7c3aed'],
+                        ['Sami', 'Sami Mansour', 'Tourism Strategist', 'Tourism', '#0891b2'],
+                        ['Huda', 'Huda Aziz', 'Labour Economist', 'Labour', '#4f46e5'],
+                        ['Tariq', 'Tariq Farouk', 'Fiscal Planner', 'Finance', '#2547f4'],
+                        ['Mariam', 'Mariam Rashid', 'FDI Specialist', 'Economy', '#d97706'],
+                        ['Khalid', 'Khalid Zayed', 'Sector Lead', 'Economy', '#d97706'],
+                        ['Aisha', 'Aisha Nazari', 'Data Scientist', 'Economy', '#d97706'],
+                        ['Rami', 'Rami Suleiman', 'Trade Negotiator', 'Trade', '#db2777'],
+                        ['Salma', 'Salma Idris', 'Monetary Analyst', 'Central Bank', '#0e9f6e'],
+                        ['Faisal', 'Faisal Otaibi', 'Planning Officer', 'Sov. Fund', '#7c3aed'],
+                        ['Dana', 'Dana Habib', 'Market Researcher', 'Tourism', '#0891b2'],
+                      ];
+                      const card = ([seed, n, r, inst, col]) => `<div class="lw-agent"><img class="lw-agent-av" style="box-shadow:0 0 0 2px ${col}" src="https://api.dicebear.com/7.x/notionists/svg?seed=${seed}&backgroundColor=eef1fb" alt="" loading="lazy"><div class="lw-agent-txt"><b>${n}</b><span>${r} · <i style="color:${col}">${inst}</i></span></div></div>`;
+                      return [['a', 0], ['b', 5], ['c', 10]].map(([row, s]) => {
+                        const seq = [...people.slice(s), ...people.slice(0, s)];
+                        const cards = seq.map(card).join('');
+                        return `<div class="lw-decomp-marq"><div class="lw-decomp-track lw-decomp-track--${row}">${cards}${cards}</div></div>`;
+                      }).join('');
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              <!-- visual 2 · run the model -->
+              <div class="lw-visual" data-visual="2">
+                <div class="lw-kg-host" data-kg-host aria-hidden="true"></div>
+                <div class="lw-run-panel">
+                  <div class="lw-run-stat"><b data-kg-nodes>0</b><span>entities mapped</span></div>
+                  <div class="lw-run-stat"><b data-kg-edges>0</b><span>relationships</span></div>
+                  <div class="lw-run-stat"><b>2,000</b><span>autonomous agents</span></div>
+                </div>
+              </div>
+
+              <!-- visual 3 · the report -->
+              <div class="lw-visual" data-visual="3">
+                <div class="lw-paper">
+                  <div class="lw-paper-head">
+                    <div class="lw-paper-meta"><span>LOKA_SIM_REPORT</span><span>HORIZON: 5Y</span></div>
+                    <h2 class="lw-paper-title">Economic Diversification of a Gulf Petro-Economy</h2>
+                  </div>
+                  <div class="lw-paper-body">
+                    <p>Baseline lifts the non-oil share of GDP by 6.8pp, creates ~140,000 net private-sector jobs and attracts $4.2B in incremental annual FDI over five years.</p>
+                    <br>
+                    <p>The decisive constraint is skilled labour, not capital — and FDI steps up only once 100% foreign ownership is credible. You saw why before you spent a dirham.</p>
+                  </div>
+                  <div class="lw-paper-btn" data-act="case">READ THE FULL REPORT →</div>
+                </div>
+              </div>
+
             </div>
-            <p class="lw-act-sub">In reality a bet this size runs once. Here, it runs first.</p>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <section class="lw-proof" data-sec="proof">
+      <div class="lw-container">
+        <div class="lw-proof-head lw-reveal">
+          <span class="lw-mono lw-muted">Benchmark</span>
+          <h2 class="lw-display lw-sechead">Predicted before.<br>Proven after.</h2>
+          <p class="lw-proof-lead">We ran LokaWorld on real historical decisions using only the data available beforehand — then checked the forecast against what actually happened.</p>
+        </div>
+        <div class="lw-proof-metrics lw-reveal">
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.dirPct}%</span>
+            <span class="lw-proof-label">Directional accuracy</span>
+            <span class="lw-proof-sub">${BENCHMARK_SUMMARY.dirCorrect} / ${BENCHMARK_SUMMARY.total} cases called the right way</span>
+          </div>
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.medianErr}%</span>
+            <span class="lw-proof-label">Median error</span>
+            <span class="lw-proof-sub">Typical gap between forecast and reality</span>
+          </div>
+          <div class="lw-proof-metric">
+            <span class="lw-proof-num">${BENCHMARK_SUMMARY.ciHit} / ${BENCHMARK_SUMMARY.ciTotal}</span>
+            <span class="lw-proof-label">Within confidence band</span>
+            <span class="lw-proof-sub">Outcomes landed inside the predicted range</span>
           </div>
         </div>
-
-        <!-- 02 · Run the model -->
-        <div class="lw-layer lw-act" data-layer="run">
-          <div class="lw-kg-host" data-kg-host aria-hidden="true"></div>
-          <div class="lw-run">
-            <div class="lw-run-panel">
-              <div class="lw-run-stat"><b data-kg-nodes>0</b><span>entities mapped</span></div>
-              <div class="lw-run-stat"><b data-kg-edges>0</b><span>relationships</span></div>
-              <div class="lw-run-stat"><b>2,000</b><span>autonomous agents</span></div>
-            </div>
-          </div>
+        <div class="lw-proof-cta lw-reveal">
+          <button class="lw-btn" data-act="benchmark">See all ${BENCHMARK_SUMMARY.total} cases <span aria-hidden="true">→</span></button>
         </div>
 
-        <!-- 03 · The report -->
-        <div class="lw-layer lw-act" data-layer="report">
-          <div class="lw-paper">
-            <div class="lw-paper-head">
-              <div class="lw-paper-meta"><span>LOKA_SIM_REPORT</span><span>HORIZON: 5Y</span></div>
-              <h2 class="lw-paper-title">Economic Diversification of a Gulf Petro-Economy</h2>
-            </div>
-            <div class="lw-paper-body">
-              <p>Baseline lifts the non-oil share of GDP by 6.8pp, creates ~140,000 net private-sector jobs and attracts $4.2B in incremental annual FDI over five years.</p>
-              <br>
-              <p>The decisive constraint is skilled labour, not capital — and FDI steps up only once 100% foreign ownership is credible. You saw why before you spent a dirham.</p>
-            </div>
-            <div class="lw-paper-btn" data-act="case">READ THE FULL REPORT →</div>
-            <div class="lw-paper-btn lw-paper-btn--ghost" data-act="start">START YOUR OWN SIMULATION</div>
+        <div class="lw-compare lw-reveal">
+          <div class="lw-compare-col lw-compare-col--old">
+            <span class="lw-compare-tag">The old way</span>
+            <h3 class="lw-compare-name">Traditional analysis</h3>
+            <ul class="lw-compare-list">
+              <li><span>Timeline</span><b>Weeks to months per study</b></li>
+              <li><span>Scenarios</span><b>One assumption at a time</b></li>
+              <li><span>Cost</span><b>Six-figure consulting engagements</b></li>
+              <li><span>Output</span><b>A static report</b></li>
+              <li><span>Behavior</span><b>Aggregate averages, no interaction</b></li>
+            </ul>
+          </div>
+          <div class="lw-compare-col lw-compare-col--new">
+            <span class="lw-compare-tag">With LokaWorld</span>
+            <h3 class="lw-compare-name">Agent-based simulation</h3>
+            <ul class="lw-compare-list">
+              <li><span>Timeline</span><b>Results in minutes</b></li>
+              <li><span>Scenarios</span><b>Unlimited counterfactuals side by side</b></li>
+              <li><span>Cost</span><b>Run as many as you need</b></li>
+              <li><span>Output</span><b>A live model you can interrogate</b></li>
+              <li><span>Behavior</span><b>Thousands of agents that react to each other</b></li>
+            </ul>
           </div>
         </div>
       </div>
@@ -289,13 +411,11 @@ export function createLanding(onStart, onDemo) {
 
   // ── scroll story driver (scroll position = playhead) ──
   const story = el.querySelector('[data-story]');
-  const layers = {};
-  el.querySelectorAll('[data-layer]').forEach(l => { layers[l.dataset.layer] = l; });
-  const stepDots = el.querySelectorAll('.lw-step-dot');
+  const vsteps = el.querySelectorAll('.lw-vstep');
+  const visuals = el.querySelectorAll('.lw-visual');
   const kgHost = el.querySelector('[data-kg-host]');
   const kgNodesOut = el.querySelector('[data-kg-nodes]');
   const kgEdgesOut = el.querySelector('[data-kg-edges]');
-  const reportDoc = el.querySelector('.lw-paper');
 
   // hero dot-globe (2D ring point-cloud earth): slow horizontal spin +
   // per-ring twinkle. Charcoal gray on the light hero; auto-starts via RO.
@@ -344,27 +464,29 @@ export function createLanding(onStart, onDemo) {
   }
 
   function renderStory(p) {
-    // ── Act 01 · the question ──
-    const qOp = mapRange(p, 0.24, 0.32, 1, 0);
-    layers.q.style.opacity = String(qOp);
-    layers.q.style.transform = `translateY(${mapRange(p, 0, 0.32, 0, -40)}px)`;
+    // crossfade the four right-stage visuals as the playhead advances
+    const op = [
+      mapRange(p, 0.22, 0.27, 1, 0),
+      mapRange(p, 0.23, 0.28, 0, 1) * mapRange(p, 0.47, 0.52, 1, 0),
+      mapRange(p, 0.48, 0.53, 0, 1) * mapRange(p, 0.72, 0.77, 1, 0),
+      mapRange(p, 0.73, 0.78, 0, 1),
+    ];
+    visuals.forEach((v, i) => { v.style.opacity = String(op[i]); v.style.pointerEvents = op[i] > 0.5 ? 'auto' : 'none'; });
+    // knowledge graph: kick off the real 3D graph's grow() once step 3 (run) opens
+    if (p > 0.50 && p < 0.78) startKG();
 
-    // ── Act 02 · run the model ──
-    const runOp = mapRange(p, 0.30, 0.38, 0, 1) * mapRange(p, 0.60, 0.68, 1, 0);
-    layers.run.style.opacity = String(runOp);
-    layers.run.style.transform = `translateY(${mapRange(p, 0.30, 0.42, 40, 0)}px)`;
-    // knowledge graph: kick off the real 3D graph's grow() once act 2 opens
-    if (p > 0.33 && p < 0.66) startKG();
-
-    // ── Act 03 · the report ──
-    const rOp = mapRange(p, 0.68, 0.80, 0, 1);
-    layers.report.style.opacity = String(rOp);
-    reportDoc.style.transform = `translateY(${mapRange(p, 0.68, 0.86, 60, 0)}px)`;
-    reportDoc.style.pointerEvents = rOp > 0.5 ? 'auto' : 'none';
-
-    // stepper: mark completed + current step
-    const cur = p < 0.32 ? 0 : p < 0.66 ? 1 : 2;
-    stepDots.forEach((d, i) => { d.classList.toggle('is-on', i === cur); d.classList.toggle('is-done', i < cur); });
+    // left rail: each step's horizontal divider fills as the playhead crosses it
+    const seg = 1 / 4;
+    const cur = p < 0.25 ? 0 : p < 0.5 ? 1 : p < 0.75 ? 2 : 3;
+    // decompose visual replays its staged entrance each time step 2 is active
+    visuals[1].classList.toggle('is-live', cur === 1);
+    vsteps.forEach((d, i) => {
+      const local = clamp01((p - i * seg) / seg);
+      const fill = d.querySelector('.lw-vbar-fill');
+      if (fill) fill.style.width = `${local * 100}%`;
+      d.classList.toggle('is-active', i === cur);
+      d.classList.toggle('is-done', i < cur);
+    });
   }
   // persistent loop while the story is on-screen (continuous globe rotation +
   // grain), reading scroll progress each frame so scrubbing stays live.
@@ -384,6 +506,36 @@ export function createLanding(onStart, onDemo) {
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
   window.addEventListener("resize", () => { if (running) renderStory(progress()); });
+
+  // clicking a step jumps the playhead to the middle of that step's segment
+  vsteps.forEach((step, i) => {
+    step.addEventListener('click', () => {
+      const p = (i + 0.5) / vsteps.length;
+      const target = story.offsetTop + p * (story.offsetHeight - window.innerHeight);
+      window.scrollTo({ top: target, behavior: 'smooth' });
+    });
+  });
+
+  // settle-on-rest: if scrolling stops inside a crossfade zone (near a step
+  // boundary), nudge to the nearest step centre so we never rest on a half-
+  // faded frame. Holds and the section edges are left alone so entering/
+  // leaving the story stays free.
+  let settleTimer = null;
+  const settle = () => {
+    if (!running) return;
+    const p = progress();
+    const nearBoundary = Math.min(Math.abs(p - 0.25), Math.abs(p - 0.5), Math.abs(p - 0.75));
+    if (nearBoundary >= 0.06) return; // on a step hold or at the edges — leave it
+    const i = Math.min(3, Math.max(0, Math.round(p * 4 - 0.5)));
+    const centre = (i + 0.5) / 4;
+    const target = story.offsetTop + centre * (story.offsetHeight - window.innerHeight);
+    if (Math.abs(window.scrollY - target) > 6) window.scrollTo({ top: target, behavior: 'smooth' });
+  };
+  window.addEventListener('scroll', () => {
+    if (!running) return;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, 160);
+  }, { passive: true });
 
   // ── reveals + pipeline progress ──
   const io = new IntersectionObserver((entries) => {
