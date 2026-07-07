@@ -18,16 +18,20 @@ import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
 import { mountDotGlobe } from '../components/dot-globe.js';
 
 // ── real content ─────────────────────────────────────────────────────────
+// Every card is a FORWARD-LOOKING simulation, not a backtest. The overlay tag
+// carries the case's DOMAIN (distinct per card, so it's information not a
+// repeated decoration); the single meta chip states the forward-projection
+// horizon. `horizon` mirrors use_case_demos.js timeHorizon.
 const USE_CASES = [
-  { i: 6, title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', img: '/case-media/case-6-place.jpg' },
-  { i: 7, title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', img: '/case-media/case-7-place.jpg' },
-  { i: 8, title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', img: '/case-media/case-8-place.jpg' },
-  { i: 0, title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 1, title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', img: 'https://images.unsplash.com/photo-1509391366360-2e959784a276?q=80&w=1600&auto=format&fit=crop' },
-  { i: 2, title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
-  { i: 3, title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', img: 'https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 4, title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 5, title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', img: 'https://images.unsplash.com/photo-1502920917128-1aa500764cbd?q=80&w=1600&auto=format&fit=crop' },
+  { i: 6, domain: 'Fintech', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
+  { i: 7, domain: 'Sovereign AI', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
+  { i: 8, domain: 'Payments', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
+  { i: 0, domain: 'Macro policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 1, domain: 'Infrastructure', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
+  { i: 2, domain: 'Tourism', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 3, domain: 'Financial inclusion', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
+  { i: 4, domain: 'Immigration', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 5, domain: 'Climate', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
 const PAPERS = [
@@ -190,11 +194,17 @@ export function createLanding(onStart, onDemo) {
         <div class="lw-uc-grid">
           ${USE_CASES.map((c, k) => `
             <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
-              <div class="lw-uc-thumb"><img src="${c.img}" alt="" loading="lazy" onerror="this.style.display='none'"></div>
-              <div>
+              <div class="lw-uc-thumb">
+                <img src="${c.img}" alt="" loading="lazy" onerror="this.style.display='none'">
+              </div>
+              <div class="lw-uc-body">
                 <h3 class="lw-uc-title">${c.title}</h3>
                 <div class="lw-uc-row" style="margin:1.4rem 0 0.5rem"><span>SCENARIO</span><span class="lw-uc-val">${c.scenario}</span></div>
                 <div class="lw-uc-row"><span>OUTPUT</span><span class="lw-uc-val">${c.output}</span></div>
+                <div class="lw-uc-meta">
+                  <span class="lw-uc-chip"><span class="lw-uc-chip__dot"></span>${c.domain}</span>
+                  <span class="lw-uc-chip lw-uc-chip--ghost">Horizon · ${c.horizon}</span>
+                </div>
               </div>
             </button>`).join('')}
         </div>

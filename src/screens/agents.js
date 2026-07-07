@@ -47,6 +47,11 @@ function _agentsKimiDemoFromHash() {
 // When true, _runAnimation short-circuits the mock — the right panel
 // shows a Kimi-style live timeline fed by `loka:run-event`.
 let progressiveRunActive = false;
+// Flag: true from loka:run-planning until the run starts/ends. Guards the
+// empty-state branch of _onActivate against a timing race — _onActivate
+// awaits setupKG(), so main.js can fire run-planning DURING that await; when
+// _onActivate resumes it must NOT fall through to "No simulation running".
+let planningActive = false;
 
 // Live accumulator — populated by loka:run-event for the KG canvas,
 // sim-feed, and legacy hidden #stat-* fields. Reset per run.
@@ -1654,10 +1659,73 @@ export function createAgents(onComplete) {
     });
   }
 
+  // ── Planning-phase sparkles ambience ───────────────────────────────────
+  // A tsparticles field shown over the (empty) KG canvas while main.js plans
+  // the run. Lazy-imported so tsparticles isn't in the initial bundle.
+  let _sparkles = null;
+  let _sparklesPending = false;
+  function _showPlanningSparkles(rootEl) {
+    if (_sparkles || _sparklesPending) return;
+    const wrap = rootEl.querySelector('.sandbox-kg-wrap') || rootEl.querySelector('#kg-canvas');
+    if (!wrap) return;
+    _sparklesPending = true;
+    import('../components/sparkles.js')
+      .then(({ mountSparkles }) => mountSparkles(wrap, {
+        color: '#E7C878',
+        density: 220,           // denser band reads better once masked to the centre
+        speed: 3,
+        title: 'LokaWorld',
+        subtitle: 'Compiling world model',
+      }))
+      .then((handle) => {
+        _sparklesPending = false;
+        // If planning already ended while we were loading, don't show it.
+        if (!planningActive && !progressiveRunActive) { handle.destroy(); return; }
+        _sparkles = handle;
+      })
+      .catch((err) => { _sparklesPending = false; console.warn('sparkles mount failed:', err); });
+  }
+  function _hidePlanningSparkles() {
+    _sparklesPending = false;
+    if (_sparkles) { _sparkles.fadeOut(700); _sparkles = null; }
+  }
+
   // External listener: when a real run starts, flag progressiveRunActive
   // so the next _runAnimation call skips the mock and shows live state.
+  // Planning phase (fired by main.js startNewRun before a run_id exists):
+  // the Plan screen is gone, so this is where the user first sees that work
+  // has begun. Show the live panel + a "compiling" line instead of the idle
+  // "no simulation running" empty state.
+  window.addEventListener('loka:run-planning', (e) => {
+    planningActive = true;
+    const _emptyP = el.querySelector('#sim-empty');
+    if (_emptyP) _emptyP.style.display = 'none';
+    liveTimeline.show();
+    const tag = el.querySelector('#sim-phase-tag');
+    const title = el.querySelector('#sim-panel-title');
+    const sub = el.querySelector('#sim-panel-sub');
+    if (tag) tag.textContent = 'Planning';
+    if (title) title.innerHTML = 'Compiling <em>the plan</em>';
+    if (sub) sub.textContent = 'The Manager Agent is decomposing your scenario into a workflow…';
+    // Ambience for the ~10-60s planning wait: a tsparticles sparkles field
+    // (docs/新特效参考.md) layered over the empty graph canvas, so the frame
+    // shimmers instead of sitting black. Faded out once the real run starts.
+    _showPlanningSparkles(el);
+    const kgPhase = el.querySelector('#sim-kg-phase');
+    if (kgPhase) kgPhase.innerHTML = `Forming world model<span style="opacity:0.5">…</span>`;
+    const msg = (e && e.detail && e.detail.message) || 'Compiling plan…';
+    if (msg !== _lastStatusMsg) {
+      _lastStatusMsg = msg;
+      liveTimeline.appendNarrative(msg, { muted: true });
+    }
+  });
   window.addEventListener('loka:run-started', (e) => {
     progressiveRunActive = true;
+    planningActive = false;
+    // NOTE: do NOT hide the sparkles here. run-started fires before any node
+    // exists, so retiring the ambience now leaves an empty canvas until the
+    // first stakeholder arrives. schedCanvasRebuild() fades it out on the first
+    // rebuild that actually has nodes — seamless handoff, no empty gap.
     _lastStatusMsg = '';
     _activeRunId = (e && e.detail && e.detail.runId) || null;
     resetLiveAcc();
@@ -1678,6 +1746,8 @@ export function createAgents(onComplete) {
   });
   window.addEventListener('loka:run-completed', () => {
     progressiveRunActive = false;
+    planningActive = false;
+    _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);
     if (liveAcc) {
@@ -1693,11 +1763,13 @@ export function createAgents(onComplete) {
     const sub = el.querySelector('#sim-panel-sub');
     if (tag) tag.textContent = 'Complete';
     if (title) title.innerHTML = 'Workflow <em>complete</em>';
-    if (sub) sub.textContent = 'Report will open when ready — or start a new run from Plan.';
+    if (sub) sub.textContent = 'Report will open when ready — or start a new run from the Scenario page.';
     // Keep Kimi timeline + completion card visible — do not swap back to the legacy 3-step panel.
   });
   window.addEventListener('loka:run-failed', (e) => {
     progressiveRunActive = false;
+    planningActive = false;
+    _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);
     liveTimeline.complete(false, (e.detail || {}).error || 'unknown');
@@ -1706,13 +1778,15 @@ export function createAgents(onComplete) {
     const subF = el.querySelector('#sim-panel-sub');
     if (tagF) tagF.textContent = 'Failed';
     if (titleF) titleF.innerHTML = 'Workflow <em>stopped</em>';
-    if (subF) subF.textContent = 'Fix the issue and start a new run from Plan when ready.';
+    if (subF) subF.textContent = 'Fix the issue and start a new run from the Scenario page when ready.';
   });
   // User-initiated cancel terminal event — fired by plan.js when the
   // status poll observes status=cancelled. Distinct copy from "failed"
   // so the user sees their intent reflected.
   window.addEventListener('loka:run-cancelled', () => {
     progressiveRunActive = false;
+    planningActive = false;
+    _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);
     liveTimeline.complete(false, 'Cancelled by you');
@@ -1759,6 +1833,13 @@ export function createAgents(onComplete) {
     requestAnimationFrame(() => {
       _canvasRebuildPending = false;
       if (el._cosmosRebuild) el._cosmosRebuild();
+      // The planning sparkles stay up through run-start and only retire ONCE
+      // the live graph has real nodes — so there's no empty-canvas gap between
+      // "ambience gone" and "first node arrives".
+      if (_sparkles) {
+        const g = _liveAccToGraphData();
+        if (g && g.nodes && g.nodes.length > 0) _hidePlanningSparkles();
+      }
     });
   }
 
@@ -1981,6 +2062,21 @@ export function createAgents(onComplete) {
         btnP.style.pointerEvents = 'auto';
         btnP.classList.add('is-ready');
       }
+      return;
+    }
+
+    // A run is being planned/started (main.js fired run-planning during our
+    // await setupKG above): the run-planning handler already put the panel in
+    // "Compiling the plan" — do NOT fall through to the empty state, or the
+    // user sees "No simulation running" contradicting the live planning panel.
+    if (planningActive || progressiveRunActive) {
+      liveTimeline.show();
+      const _emptyR = el.querySelector('#sim-empty');
+      if (_emptyR) _emptyR.style.display = 'none';
+      // setupKG just finished — if we're still planning, ensure the sparkles
+      // ambience is up (covers the race where run-planning fired before the
+      // KG wrapper existed and the earlier mount attempt no-op'd).
+      if (planningActive && !progressiveRunActive) _showPlanningSparkles(el);
       return;
     }
 
@@ -2325,6 +2421,9 @@ async function setupKG(el, modal) {
         ? { nodes: adapted.nodes, edges: adapted.edges }
         : { nodes: [], edges: [] };
     }
+    // Planning phase: the 3D graph stays empty (dark) — a tsparticles sparkles
+    // field is layered ON TOP as the "world model forming" ambience instead
+    // (see the loka:run-planning handler). Keeps the two effects decoupled.
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     if (fromCustom && fromCustom.nodes.length) {
       return { nodes: fromCustom.nodes, edges: fromCustom.edges };
@@ -2358,6 +2457,14 @@ async function setupKG(el, modal) {
     const nc = el.querySelector('#kg-node-count');
     const ec = el.querySelector('#kg-edge-count');
     const ac = el.querySelector('#kg-agent-count');
+    // Planning phase: the dust field is ambience, NOT data. Show a dash so the
+    // pills never claim "34 agents" before the run has actually produced any.
+    if (planningActive && !progressiveRunActive) {
+      if (nc) nc.textContent = '—';
+      if (ec) ec.textContent = '—';
+      if (ac) ac.textContent = '—';
+      return;
+    }
     if (nc) nc.textContent = liveNodeCount;
     if (ec) ec.textContent = liveEdgeCount;
     // Agent count: prefer the legacy hidden #stat-agents value (set by
@@ -2426,6 +2533,10 @@ async function setupKG(el, modal) {
   // Expose programmatic zoom for the +/- buttons in the chrome.
   el._zoomKG  = (factor) => cosmos.zoom(factor);
   el._resetKG = () => cosmos.reset();
+  // Slow orbit — used to animate the planning-phase ambient cloud.
+  el._startKgAutoRotate = () => {
+    try { if (cosmos.startAutoRotate) cosmos.startAutoRotate(60); } catch {}
+  };
 
   return { rebuildKG, nodeCount: produceData().nodes.length, edgeCount: produceData().edges.length };
 }

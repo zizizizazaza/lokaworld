@@ -58,3 +58,4 @@ secrets/
 Thumbs.db
 
 .kite-passport/
+.playwright-mcp/

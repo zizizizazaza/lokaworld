@@ -44,11 +44,9 @@ navbar.innerHTML = `
   <div class="flow-nav__steps" id="nav-steps">
     <button class="flow-nav__step is-active" data-screen="1"><span class="flow-nav__step-num">01</span><span>Scenario</span></button>
     <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="2"><span class="flow-nav__step-num">02</span><span>Plan</span></button>
+    <button class="flow-nav__step" data-screen="3"><span class="flow-nav__step-num">02</span><span>Simulation</span></button>
     <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="3"><span class="flow-nav__step-num">03</span><span>Simulation</span></button>
-    <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">04</span><span>Report</span></button>
+    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">03</span><span>Report</span></button>
   </div>
   <div class="flow-nav__right" style="display:flex; align-items:center; gap:10px;">
     <button class="flow-nav__cta" data-screen="1">Start simulation →</button>
@@ -248,7 +246,10 @@ _navSignin.addEventListener('click', () => openLoginModal());
 //   4 report
 //   5 login           (no navbar, gates entry when not authenticated)
 //   6 dashboard       (home screen for logged-in users)
-const SCREEN_HASHES = ['', '#scenario', '#plan', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
+// Index 2 (Plan) is retired from the flow — its slot stays so screen indices
+// don't shift, but it has no hash: a stale `#plan` deep-link falls through to
+// Scenario via the router below rather than opening the orphaned screen.
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
 
 function _hashForIndex(index) {
   // Preserve query-string suffix (?project=xxx) when navigating between
@@ -452,9 +453,165 @@ function init() {
     // both flows go through the same DAG path — the uploaded file's
     // extracted text rides in `params.docText` and gets injected into
     // stakeholder_expander's extra_context server-side.
-    if (plan._setScenario) plan._setScenario(scenario, params);
-    goToScreen(2);
+    // Plan screen is gone from the flow: go straight to Simulation and run
+    // the plan→run pipeline in the background. The invite gate + a light
+    // confirm already fired in input.js before this handler was called.
+    goToScreen(3);
+    startNewRun(scenario, params);
   });
+
+  // Plan + run a brand-new scenario, then hand progress to the Simulation
+  // screen (screen 3). Extracted from the old Plan screen's "Start run" flow.
+  // Mode is always 'sandbox' (the participation modes never did anything);
+  // the invite code rides through workflow_client's authFetch + gated
+  // endpoints re-validate it, so no separate gate is needed here.
+  async function startNewRun(scenario, params = {}) {
+    const [
+      { planWorkflow, runWorkflow, replanAndRun, pollRun, fetchRunTimeline },
+      { setCurrentDag, getCurrentDag, clearCurrentDag, setActiveRun, clearActiveRun },
+      { paceEvent, flushEvents },
+    ] = await Promise.all([
+      import('./lib/workflow_client.js'),
+      import('./lib/participation_state.js'),
+      import('./lib/event_pacer.js'),
+    ]);
+
+    // Before a run_id exists, agents.js ignores run-status (it gates on an
+    // active run), so use a dedicated planning event for the "compiling" phase.
+    const emitPlanning = (message) =>
+      window.dispatchEvent(new CustomEvent('loka:run-planning', {
+        detail: { message },
+      }));
+
+    try {
+      emitPlanning('Compiling simulation plan…');
+      // Reuse a cached DAG when the scenario + tunables are unchanged.
+      let dag = getCurrentDag();
+      const cacheValid = dag
+        && dag.question === scenario
+        && dag.agent_count === params.agentCount
+        && dag.max_rounds === params.maxRounds
+        && dag.time_horizon === params.timeHorizon
+        && dag.confidence_level === params.confidenceLevel
+        && dag.scenario_mode === params.scenarioMode
+        && JSON.stringify(dag.economic_models || []) === JSON.stringify(params.economicModels || [])
+        && (dag.doc_text || '') === (params.docText || '');
+      if (!cacheValid) {
+        dag = await planWorkflow({
+          question: scenario,
+          mode: 'sandbox',
+          agentCount: params.agentCount,
+          maxRounds: params.maxRounds,
+          timeHorizon: params.timeHorizon,
+          confidenceLevel: params.confidenceLevel,
+          scenarioMode: params.scenarioMode,
+          economicModels: params.economicModels,
+          docText: params.docText,
+        });
+        setCurrentDag(dag);
+      }
+
+      emitPlanning(`Plan ready · ${dag.nodes.length} stages · starting run…`);
+
+      let runStartData;
+      try {
+        runStartData = await runWorkflow(dag.workflow_id, { dag });
+      } catch (err) {
+        if (err.code === 'concurrent_run_blocked') {
+          const { showConfirmModal } = await import('./components/confirm_modal.js');
+          const goToActive = await showConfirmModal({
+            title: 'Simulation already in progress',
+            body: 'You have one simulation running already. To start a new one, open that run and cancel it first — only one simulation per account at a time.',
+            confirmText: 'Open running simulation',
+            cancelText: 'Stay here',
+            tone: 'info',
+          });
+          if (goToActive && err.activeRunId) {
+            window.dispatchEvent(new CustomEvent('loka:reattach-run', {
+              detail: { runId: err.activeRunId },
+            }));
+          }
+          return;
+        }
+        if (!err.recoverable) throw err;
+        // Backend redeployed; cached DAG invalid — replan + retry.
+        clearCurrentDag();
+        const fresh = await replanAndRun(dag, {});
+        dag = fresh.dag;
+        setCurrentDag(dag);
+        runStartData = { run_id: fresh.run_id };
+      }
+
+      const runId = runStartData.run_id;
+      setActiveRun(runId, dag);
+      window.dispatchEvent(new CustomEvent('loka:run-started', {
+        detail: { runId, dag },
+      }));
+
+      // Timeline poll → paced event stream for the Simulation screen.
+      let timelineAbort = false;
+      const stopTimeline = () => { timelineAbort = true; };
+      window.addEventListener('loka:run-completed', stopTimeline, { once: true });
+      window.addEventListener('loka:run-failed', stopTimeline, { once: true });
+      window.addEventListener('loka:run-cancelled', stopTimeline, { once: true });
+      (async () => {
+        let cursor = 0, backoff = 1500;
+        while (!timelineAbort) {
+          try {
+            const data = await fetchRunTimeline(runId, cursor);
+            if (data && Array.isArray(data.events)) {
+              for (const ev of data.events) paceEvent(ev);
+              cursor = Math.max(cursor, data.cursor || cursor);
+              backoff = data.events.length ? 1200 : 2200;
+            } else backoff = 2200;
+          } catch { backoff = 4000; }
+          if (!timelineAbort) await new Promise(r => setTimeout(r, backoff));
+        }
+        flushEvents();
+      })();
+
+      // Status poll → completion / failure routing.
+      pollRun(runId, (status) => {
+        window.dispatchEvent(new CustomEvent('loka:run-status', {
+          detail: { runId, status },
+        }));
+      }, { intervalMs: 2500 })
+        .then((final) => {
+          clearActiveRun();
+          window.dispatchEvent(new CustomEvent('loka:run-completed', {
+            detail: { runId, status: final },
+          }));
+          if (final && final.project_id) {
+            window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
+              detail: { projectId: final.project_id },
+            }));
+          }
+        })
+        .catch((err) => {
+          clearActiveRun();
+          if (err.cancelled) {
+            window.dispatchEvent(new CustomEvent('loka:run-cancelled', { detail: { runId } }));
+            return;
+          }
+          window.dispatchEvent(new CustomEvent('loka:run-failed', {
+            detail: { runId, error: err.message, nodeId: err.nodeId },
+          }));
+          window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
+            detail: { error: err.message, nodeId: err.nodeId, runId },
+          }));
+        });
+    } catch (err) {
+      console.error('startNewRun failed:', err);
+      // run-failed clears the Simulation screen's planning state (in case the
+      // user is still on it); show-run-failed routes to the report error view.
+      window.dispatchEvent(new CustomEvent('loka:run-failed', {
+        detail: { runId: null, error: err.message || 'Could not start the simulation.' },
+      }));
+      window.dispatchEvent(new CustomEvent('loka:show-run-failed', {
+        detail: { error: err.message || 'Could not start the simulation.' },
+      }));
+    }
+  }
 
   // Legacy multipart pipeline (used when user uploads a file).
   // Imports lazily so no penalty when the new DAG path is chosen.

@@ -162,9 +162,22 @@
 .lw-uc-thumb { width: 100%; height: 170px; overflow: hidden; position: relative; background: #111; }
 .lw-uc-thumb img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(100%) contrast(1.15); transition: transform 1s var(--ease-out-expo), filter 1s ease; }
 .lw-uc:hover .lw-uc-thumb img { transform: scale(1.06); filter: grayscale(0%) contrast(1); }
+/* Body fills the card below the thumbnail and lays out as a column so the meta
+   chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
+   to two lines), so without this the chip lands at a different height per card. */
+.lw-uc-body { flex: 1; display: flex; flex-direction: column; }
 .lw-uc-title { font-family: var(--font-display); font-size: 2rem; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
 .lw-uc-row { display: flex; justify-content: space-between; gap: 1rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
 .lw-uc-val { color: var(--text-main); text-align: right; }
+
+/* Meta row under the card body: category (solid, primary) + horizon (ghost,
+   secondary) chips. The thumbnail is left clean — the domain moved here where
+   it sits with its sibling metadata, and the amber pip stays as the one warm
+   accent so the category still reads as a live signal. */
+.lw-uc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 1.3rem; }
+.lw-uc-chip { display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.12em; text-transform: uppercase; padding: 5px 10px; border-radius: 2px; background: rgba(232, 150, 63, 0.1); color: #e8b46a; border: 1px solid rgba(232, 150, 70, 0.24); }
+.lw-uc-chip__dot { width: 5px; height: 5px; border-radius: 50%; background: #e8963f; box-shadow: 0 0 7px rgba(232, 150, 63, 0.9); flex: none; }
+.lw-uc-chip--ghost { background: transparent; color: var(--text-muted); border-color: var(--border-light); }
 
 /* research */
 .lw-research { padding: 15vh 0; background: var(--bg-base); }
