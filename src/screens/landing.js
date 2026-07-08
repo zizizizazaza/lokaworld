@@ -45,12 +45,6 @@ const PAPERS = [
   { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
 ];
 
-const PIPELINE = [
-  ['01 // INGESTION', 'Scenario Definition', 'A natural-language scenario — a policy change, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
-  ['02 // INITIALIZATION', 'Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions, each carrying occupation, income band, balance sheet and behavioural profile.'],
-  ['03 // EXECUTION', 'Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no top-down hardcoded rules.'],
-  ['04 // EXTRACTION', 'Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo (n=10,000) layers into macro-metrics with confidence intervals.'],
-];
 
 // Authorities whose decisions Loka can simulate the impact of. Marks are
 // inline stroke SVGs, restyled by the ticker CSS (14px, hairline stroke,
@@ -145,10 +139,10 @@ export function createLanding(onStart, onDemo) {
             </div>
             <div class="lw-vsteps">
               ${[
-                ['Ask the question', 'Frame any decision as a question — a real event, a what-if, a policy, or a shock.'],
-                ['Build the knowledge graph', 'The question becomes a knowledge graph — the institutions it touches, and the individual agents inside each.'],
-                ['Run the model', 'Thousands of autonomous agents simulate the economy across a live knowledge graph.'],
-                ['Get the report', 'A quantified forecast with confidence bands — ready to act on.'],
+                ['Scenario Definition', 'A natural-language scenario — a policy, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
+                ['Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions — each with occupation, income band, balance sheet and behaviour.'],
+                ['Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no hardcoded rules.'],
+                ['Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo layers into macro-metrics with confidence intervals.'],
               ].map(([t, d], i) => `<div class="lw-vstep" data-vstep="${i}"><span class="lw-vbar"><span class="lw-vbar-fill"></span></span><div class="lw-vstep-row"><h3>${t}</h3><span class="lw-vstep-num">0${i + 1}</span></div><p class="lw-vstep-desc">${d}</p></div>`).join('')}
             </div>
           </div>
@@ -375,19 +369,6 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
-    <section class="lw-pipeline">
-      <div class="lw-container">
-        <h2 class="lw-display lw-sechead lw-reveal">The intelligence pipeline.</h2>
-        <div class="lw-pipe" data-pipe>
-          <div class="lw-pipeline-line"></div>
-          <div class="lw-pipe-bar" data-pipe-bar></div>
-          <div class="lw-pipe-steps">
-            ${PIPELINE.map(([n, t, d]) => `
-              <div class="lw-pipe-step"><div class="lw-step-num">${n}</div><h3 class="lw-step-title lw-display">${t}</h3><p class="lw-muted">${d}</p></div>`).join('')}
-          </div>
-        </div>
-      </div>
-    </section>
 
     <footer class="lw-footer">
       <div class="lw-container">
@@ -565,23 +546,11 @@ export function createLanding(onStart, onDemo) {
     settleTimer = setTimeout(settle, 160);
   }, { passive: true });
 
-  // ── reveals + pipeline progress ──
+  // ── reveals ──
   const io = new IntersectionObserver((entries) => {
     entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
   }, { threshold: 0.15 });
-  el.querySelectorAll('.lw-reveal, .lw-pipe-step').forEach(n => io.observe(n));
-
-  const pipe = el.querySelector('[data-pipe]');
-  const pipeBar = el.querySelector('[data-pipe-bar]');
-  const onPipe = () => {
-    const r = pipe.getBoundingClientRect();
-    const wh = window.innerHeight;
-    if (r.top < wh && r.bottom > 0) {
-      let p = clamp01((wh - r.top) / (wh + r.height));
-      pipeBar.style.height = `${(p * p * (3 - 2 * p)) * 100}%`;
-    }
-  };
-  window.addEventListener('scroll', onPipe, { passive: true });
+  el.querySelectorAll('.lw-reveal').forEach(n => io.observe(n));
 
   // research focus list — the paper row nearest the viewport centre is sharp,
   // the rest blur back (Aaru-style). Recomputed on scroll (rAF-throttled).
@@ -604,7 +573,7 @@ export function createLanding(onStart, onDemo) {
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-pipeline', 'light'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {
@@ -619,10 +588,9 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('resize', updateNavTone);
 
   // kick once mounted
-  el._onActivate = () => { running = true; kick(); onPipe(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
+  el._onActivate = () => { running = true; kick(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
-    window.removeEventListener('scroll', onPipe);
     window.removeEventListener('loka:auth-changed', renderAuth);
     running = false; if (raf) cancelAnimationFrame(raf);
     io.disconnect(); storyIO.disconnect();

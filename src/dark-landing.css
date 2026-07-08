@@ -121,7 +121,7 @@
 .lw-vstep-row h3 { font-family: var(--font-sans); font-weight: 600; font-size: 1.02rem; letter-spacing: -0.01em; color: #101116; margin: 0; }
 .lw-vstep-num { flex: none; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.05em; color: #a2a2a8; }
 .lw-vstep-desc { font-family: var(--font-sans); font-size: 0.87rem; line-height: 1.55; color: #6b6b72; margin: 0; max-height: 0; opacity: 0; overflow: hidden; transition: max-height .45s var(--ease-out-expo), opacity .35s var(--ease-out-expo), margin .45s var(--ease-out-expo); }
-.lw-vstep.is-active .lw-vstep-desc { max-height: 6rem; opacity: 1; margin-top: 0.6rem; }
+.lw-vstep.is-active .lw-vstep-desc { max-height: 9rem; opacity: 1; margin-top: 0.6rem; }
 
 /* visual 1 — decomposition: institution groups + scrolling agent profiles */
 .lw-decomp { display: flex; flex-direction: column; align-items: center; gap: 1.6rem; width: 100%; max-width: 780px; }
