@@ -38,11 +38,10 @@ const USE_CASES = [
 ];
 
 const PAPERS = [
-  { date: 'OSDI ’16', pill: 'Published', title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
-  { date: 'SIGCOMM ’23', pill: 'Published', title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
+  { date: 'OSDI ’16', pill: 'Published', featured: true, title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
+  { date: 'SIGCOMM ’23', pill: 'Published', featured: true, title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
   { date: 'USENIX ATC ’25', pill: 'Published', title: 'Resource Multiplexing in Tuning & Serving LLMs', abstract: 'LLMStation spatially and temporally multiplexes concurrent fine-tuning and inference, delivering 1.38×–14.77× the throughput of prior systems while holding inference latency SLOs.', url: 'https://www.usenix.org/system/files/atc25-he-yongjun.pdf' },
   { date: 'arXiv', pill: 'Preprint', title: 'Chrono: A P2P Network with Verifiable Causality', abstract: 'The Decaying Onion Bloom Clock scales independently of network size; incrementally verifiable computation proves each clock’s construction — verifiable causal ordering in a permissionless network.', url: 'https://arxiv.org/pdf/2310.08373' },
-  { date: 'arXiv', pill: 'Preprint', title: 'Building a Verifiable Logical Clock for P2P Networks', abstract: 'Redefines causality under the Byzantine failure model with a customizable validator abstraction, outperforming state-of-the-art BFT total-order protocols at marginal overhead.', url: 'https://arxiv.org/pdf/2405.13349' },
   { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
 ];
 
@@ -337,14 +336,25 @@ export function createLanding(onStart, onDemo) {
 
     <section class="lw-research" data-sec="research">
       <div class="lw-container">
-        <h2 class="lw-mono lw-muted" style="margin-bottom:3rem">Research</h2>
-        <div class="lw-paperlist">
-          ${PAPERS.map(p => `
-            <a class="lw-paperrow lw-reveal" href="${p.url}" target="_blank" rel="noopener noreferrer">
-              <div class="lw-papermeta"><span class="lw-mono lw-muted">${p.date}</span><span class="lw-pill">${p.pill}</span></div>
-              <div><h3 class="lw-papertitle">${p.title}</h3><p class="lw-abstract">${p.abstract}</p></div>
-              <div class="lw-paperarrow">→</div>
-            </a>`).join('')}
+        <div class="lw-research-head">
+          <span class="lw-mono lw-muted">Research</span>
+          <h2 class="lw-display lw-sechead lw-reveal">Grounded in<br>peer-reviewed science.</h2>
+          <p class="lw-research-lead lw-reveal">Not a black box. The work behind LokaWorld is published, reviewed and cited — at OSDI, SIGCOMM and USENIX — and open for you to read.</p>
+        </div>
+        <div class="lw-paperlist" data-prlist>
+          ${PAPERS.map((p, i) => {
+            const accents = ['#e5484d', '#c8e64a', '#2547f4', '#12a594', '#8e4ec6', '#f76b15'];
+            const acc = accents[i % accents.length];
+            return `
+            <a class="lw-pr" data-pr href="${p.url}" target="_blank" rel="noopener noreferrer" style="--acc:${acc}">
+              <span class="lw-pr-tag"><i></i>${p.date}${p.featured ? ' · Flagship' : ''}</span>
+              <div class="lw-pr-main">
+                <h3 class="lw-pr-title">${p.title}</h3>
+                <p class="lw-pr-abstract">${p.abstract}</p>
+              </div>
+              <span class="lw-pr-cta">Read paper <span aria-hidden="true">→</span></span>
+            </a>`;
+          }).join('')}
         </div>
       </div>
     </section>
@@ -557,8 +567,43 @@ export function createLanding(onStart, onDemo) {
   };
   window.addEventListener('scroll', onPipe, { passive: true });
 
+  // research focus list — the paper row nearest the viewport centre is sharp,
+  // the rest blur back (Aaru-style). Recomputed on scroll (rAF-throttled).
+  const prRows = [...el.querySelectorAll('[data-pr]')];
+  let prRaf = 0;
+  const updatePrFocus = () => {
+    prRaf = 0;
+    const mid = window.innerHeight / 2;
+    let best = null, bestDist = Infinity;
+    for (const r of prRows) {
+      const rect = r.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      const dist = Math.abs(rect.top + rect.height / 2 - mid);
+      if (dist < bestDist) { bestDist = dist; best = r; }
+    }
+    prRows.forEach(r => r.classList.toggle('is-focus', r === best));
+  };
+  window.addEventListener('scroll', () => { if (!prRaf) prRaf = requestAnimationFrame(updatePrFocus); }, { passive: true });
+  window.addEventListener('resize', updatePrFocus);
+
+  // adaptive nav tone — light bar over light sections, dark over dark ones
+  const navEl = el.querySelector('.lw-nav');
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'dark'], ['.lw-research', 'dark'], ['.lw-pipeline', 'dark'], ['.lw-footer', 'dark']]
+    .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
+  let navRaf = 0;
+  const updateNavTone = () => {
+    navRaf = 0;
+    let tone = 'light';
+    for (const [sec, t] of navTones) { const r = sec.getBoundingClientRect(); if (r.top <= 34 && r.bottom > 34) { tone = t; break; } }
+    navEl.classList.toggle('is-dark', tone === 'dark');
+    navEl.classList.toggle('is-light', tone === 'light');
+  };
+  updateNavTone();
+  window.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(updateNavTone); }, { passive: true });
+  window.addEventListener('resize', updateNavTone);
+
   // kick once mounted
-  el._onActivate = () => { running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
+  el._onActivate = () => { running = true; kick(); onPipe(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('scroll', onPipe);
