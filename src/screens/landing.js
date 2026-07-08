@@ -401,7 +401,6 @@ export function createLanding(onStart, onDemo) {
         </div>
         <div class="lw-foot-meta">
           <span>© 2026 Advaita Lab · LokaWorld</span>
-          <span>SYS_STATUS: OPERATIONAL</span>
           <span>Terms &amp; Privacy</span>
         </div>
       </div>

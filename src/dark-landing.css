@@ -348,7 +348,7 @@
 
 /* footer */
 /* closing CTA — its own dark-indigo block */
-.lw-cta { background: #0d1130; padding: 17vh 4vw; text-align: center; }
+.lw-cta { background: #08080a; padding: 17vh 4vw; text-align: center; }
 .lw-cta-title { font-size: clamp(2.6rem, 5vw, 4.4rem); color: var(--text-main); margin-bottom: 1.1rem; }
 .lw-cta-sub { font-family: var(--font-sans); font-size: 1.05rem; line-height: 1.6; color: var(--text-muted); max-width: 44ch; margin: 0 auto 2.6rem; }
 .lw-cta .lw-btn { font-size: 0.85rem; padding: 1rem 3rem; }
