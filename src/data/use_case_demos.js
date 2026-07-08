@@ -29,6 +29,7 @@ import sovereignAiReport from './reports/sovereign-ai.js';
 import hondurasRemittanceReport from './reports/honduras-remittance.js';
 import aiWhitecollarReport from './reports/ai-whitecollar.js';
 import aiLaborBuffersReport from './reports/ai-labor-buffers.js';
+import sovereignAiFundsReport from './reports/sovereign-ai-funds.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -249,7 +250,26 @@ export const USE_CASE_DEMOS = [
     kg: aiLaborBuffersReport.kg,
   },
 
-  // ── 11 · Major events — Taylor Swift Eras Tour (Singapore) ────────────
+  // ── 11 · Sovereign tech / AI — $300B SWF AI allocation, 3-nation ──────
+  {
+    id: 'sovereign-ai-funds',
+    scenario: 'Three sovereign wealth funds each commit $100B to AI over ten years — the UAE prioritizing infrastructure and energy, Singapore prioritizing talent and research, and Saudi Arabia prioritizing domestic startups and semiconductors. Model how each allocation shapes total factor productivity, high-skill employment, technology exports, and strategic autonomy over a fifteen-year horizon.',
+    params: { timeHorizon: '15y', agentCount: 2000 },
+    hero: [
+      { num: '$<em>300</em>B', label: 'Combined SWF commitment<br><span>three funds, $100B each over 10 years</span>' },
+      { num: '<em>3</em>', label: 'Allocation strategies compared<br><span>infrastructure · talent · semiconductors</span>' },
+      { num: '<em>15</em>-yr', label: 'Impact horizon modelled<br><span>TFP, high-skill jobs, tech exports, autonomy</span>' },
+    ],
+    feed: [
+      { name: 'Aisha Nakamura', handle: '@compute_uae', round: 12, text: 'UAE went all-in on data centers and cheap energy — my model-training costs here are a third of what they\'d be in Singapore. Infrastructure-first is a real moat if you have the power to spare.', up: 1720, repost: 480, sentiment: 'POSITIVE' },
+      { name: 'ASEAN Macro Desk', handle: '@asean_macro', round: 30, text: 'Three $100B bets, three different theories of victory: UAE buys compute, Singapore buys brains, Saudi buys a supply chain. On a 15-yr view the talent play compounds hardest on TFP — but semiconductors are the only one that buys strategic autonomy. You can\'t have both cheaply.', up: 2610, repost: 1040, sentiment: 'NEUTRAL' },
+      { name: 'Raj Menon', handle: '@fab_reality', round: 47, text: "Saudi's semiconductor push assumes you can buy a fab ecosystem with capital. You can't — TSMC took 30 years and a talent pipeline no cheque replaces. $100B risks a stranded fab and no exports if the engineers never come.", up: 1290, repost: 620, sentiment: 'NEGATIVE' },
+    ],
+    report: sovereignAiFundsReport, // real generated report (./reports/sovereign-ai-funds.js)
+    kg: sovereignAiFundsReport.kg,
+  },
+
+  // ── 12 · Major events — Taylor Swift Eras Tour (Singapore) ────────────
   {
     id: 'taylor-swift',
     scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",

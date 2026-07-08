@@ -1722,10 +1722,12 @@ export function createAgents(onComplete) {
   window.addEventListener('loka:run-started', (e) => {
     progressiveRunActive = true;
     planningActive = false;
-    // NOTE: do NOT hide the sparkles here. run-started fires before any node
-    // exists, so retiring the ambience now leaves an empty canvas until the
-    // first stakeholder arrives. schedCanvasRebuild() fades it out on the first
-    // rebuild that actually has nodes — seamless handoff, no empty gap.
+    // Re-arm the one-shot grow-in for this run: schedCanvasRebuild plays the
+    // batched reveal the first time this run's live data lands, and retires the
+    // sparkles at that same moment (no empty gap, no all-at-once pop-in).
+    _liveGrowStarted = false;
+    // NOTE: sparkles are NOT hidden here — run-started fires before any node
+    // exists. schedCanvasRebuild hides them on the first render with data.
     _lastStatusMsg = '';
     _activeRunId = (e && e.detail && e.detail.runId) || null;
     // Clear any PRIOR project's graph so a brand-new run doesn't flash the
@@ -1832,18 +1834,25 @@ export function createAgents(onComplete) {
   // Many agent_spawned events in a burst shouldn't trash the d3 simulation
   // 50× per frame — rAF coalesces canvas rebuilds.
   let _canvasRebuildPending = false;
+  let _liveGrowStarted = false;   // first live render plays the grow-in once
   function schedCanvasRebuild() {
     if (_canvasRebuildPending) return;
     _canvasRebuildPending = true;
     requestAnimationFrame(() => {
       _canvasRebuildPending = false;
-      if (el._cosmosRebuild) el._cosmosRebuild();
-      // The planning sparkles stay up through run-start and only retire ONCE
-      // the live graph has real nodes — so there's no empty-canvas gap between
-      // "ambience gone" and "first node arrives".
-      if (_sparkles) {
-        const g = _liveAccToGraphData();
-        if (g && g.nodes && g.nodes.length > 0) _hidePlanningSparkles();
+      // Does the (densified) live graph have anything to show yet?
+      const hasNodes = !!(_liveAccToGraphData().nodes || []).length;
+      if (hasNodes && !_liveGrowStarted) {
+        // First time real data arrives: retire the planning ambience and play
+        // the batched grow-in ONCE, so the densified graph reveals gradually
+        // instead of the whole ~460-node set popping in at once.
+        _liveGrowStarted = true;
+        _hidePlanningSparkles();
+        if (el._startKgGrowth) el._startKgGrowth(4000);
+        else if (el._cosmosRebuild) el._cosmosRebuild();
+      } else {
+        // Subsequent live updates: graph is already visible — plain refresh.
+        if (el._cosmosRebuild) el._cosmosRebuild();
       }
     });
   }
@@ -2430,8 +2439,11 @@ async function setupKG(el, modal) {
     const W = wrapper.clientWidth || 800;
     const H = wrapper.clientHeight || 600;
     if (progressiveRunActive) {
+      // REAL data only — no densify/padding. The graph fills up honestly as
+      // the run generates agents (Agent-population slider, 100–2000), so the
+      // node count on screen matches what actually ran.
       const live = _liveAccToGraphData();
-      const adapted = buildKgFromCustomGraph(live, W, H, { maxNodes: 1600 });
+      const adapted = buildKgFromCustomGraph(live, W, H, { maxNodes: 2400 });
       return adapted && adapted.nodes.length
         ? { nodes: adapted.nodes, edges: adapted.edges }
         : { nodes: [], edges: [] };
@@ -2453,9 +2465,13 @@ async function setupKG(el, modal) {
     return { nodes: [], edges: [] };
   }
 
-  const cosmos = mount3DGraph(host, modal, produceData);
+  // theme:'sim' → case-hero layout/framing (fitCore centre-dense view, tiered
+  // labels, hover focus) while keeping the per-entity-type node colours.
+  const cosmos = mount3DGraph(host, modal, produceData, { theme: 'sim' });
   el._cosmosRebuild = () => {
     cosmos.rebuild();
+    // Real data now (no padding) → the graph's own counts are honest, so keep
+    // the pills in sync with what's actually on the canvas.
     const data = produceData();
     if (progressiveRunActive && data.nodes.length) {
       const nc = el.querySelector('#kg-node-count');
@@ -2523,10 +2539,12 @@ async function setupKG(el, modal) {
       },
     });
   }
-  // Auto-start growth as soon as KG mounts. Phase 1 build lasts ~9s
-  // which lines up with the existing 3-step status animation.
-  startGrowth();
   el._startKgGrowth = startGrowth;
+  // Auto-grow at mount ONLY when there's already data to reveal (loaded
+  // project / demo). For a fresh live run the graph is still empty here —
+  // schedCanvasRebuild fires the grow-in when the run's first data lands, so
+  // growing now would just animate an empty set (and cause a later pop-in).
+  if (produceData().nodes.length) startGrowth();
 
   // Public rebuild fn — used by the Refresh button and by the
   // _loadProject hook to swap in a real graph once it's fetched.

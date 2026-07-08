@@ -200,7 +200,6 @@ export function createBenchmark({ onHome, onStart } = {}) {
         <button class="lw-nav-link" data-section="uc">Use Cases</button>
         <button class="lw-nav-link" data-section="research">Research</button>
         <button class="lw-nav-link is-current" data-go="top">Benchmark</button>
-        <button class="lw-nav-link lw-signin" data-act="signin">Sign in</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>

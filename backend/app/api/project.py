@@ -372,9 +372,12 @@ def project_extract_doc_text():
           length:   int   (final char count after caps)
       } }
 
-    Files are NOT persisted — this is extraction-only. The text comes
-    back in the response body; the user's plan call carries it forward
-    via the `doc_text` field on /api/workflow/plan.
+    The extracted TEXT comes back in the response body; the user's plan
+    call carries it forward via the `doc_text` field on /api/workflow/plan.
+
+    The original file IS archived to disk (see below) under
+    uploads/user_files/<uid>/<date>/ for audit + product analytics. There
+    is no auto-purge — retention is an ops-level decision.
     """
     import os
     if "file" not in request.files:

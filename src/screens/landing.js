@@ -24,34 +24,28 @@ import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 // repeated decoration); the single meta chip states the forward-projection
 // horizon. `horizon` mirrors use_case_demos.js timeHorizon.
 const USE_CASES = [
-  { i: 6, domain: 'Fintech', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
-  { i: 7, domain: 'Sovereign AI', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
-  { i: 8, domain: 'Payments', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
-  { i: 9, domain: 'Labor & AI', title: 'The White-Collar Shock', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
-  { i: 10, domain: 'Social safety net', title: 'Cushioning the Fallout', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
-  { i: 0, domain: 'Macro policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
-  { i: 1, domain: 'Infrastructure', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
-  { i: 2, domain: 'Tourism', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
-  { i: 3, domain: 'Financial inclusion', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
-  { i: 4, domain: 'Immigration', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 5, domain: 'Climate', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
+  { i: 6, type: 'Predict a real event', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
+  { i: 7, type: 'Explore a what-if', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
+  { i: 8, type: 'Simulate a policy', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
+  { i: 9, type: 'Stress-test a shock', title: 'The White-Collar Shock', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
+  { i: 10, type: 'Compare options', title: 'Cushioning the Fallout', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
+  { i: 11, type: 'Compare options', title: 'Sovereign AI Funds', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
+  { i: 0, type: 'Simulate a policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
+  { i: 1, type: 'Simulate a policy', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
+  { i: 2, type: 'Predict a real event', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 3, type: 'Simulate a policy', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
+  { i: 4, type: 'Simulate a policy', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 5, type: 'Stress-test a shock', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
 const PAPERS = [
-  { date: 'OSDI ’16', pill: 'Published', title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
-  { date: 'SIGCOMM ’23', pill: 'Published', title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
+  { date: 'OSDI ’16', pill: 'Published', featured: true, title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
+  { date: 'SIGCOMM ’23', pill: 'Published', featured: true, title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
   { date: 'USENIX ATC ’25', pill: 'Published', title: 'Resource Multiplexing in Tuning & Serving LLMs', abstract: 'LLMStation spatially and temporally multiplexes concurrent fine-tuning and inference, delivering 1.38×–14.77× the throughput of prior systems while holding inference latency SLOs.', url: 'https://www.usenix.org/system/files/atc25-he-yongjun.pdf' },
   { date: 'arXiv', pill: 'Preprint', title: 'Chrono: A P2P Network with Verifiable Causality', abstract: 'The Decaying Onion Bloom Clock scales independently of network size; incrementally verifiable computation proves each clock’s construction — verifiable causal ordering in a permissionless network.', url: 'https://arxiv.org/pdf/2310.08373' },
-  { date: 'arXiv', pill: 'Preprint', title: 'Building a Verifiable Logical Clock for P2P Networks', abstract: 'Redefines causality under the Byzantine failure model with a customizable validator abstraction, outperforming state-of-the-art BFT total-order protocols at marginal overhead.', url: 'https://arxiv.org/pdf/2405.13349' },
   { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
 ];
 
-const PIPELINE = [
-  ['01 // INGESTION', 'Scenario Definition', 'A natural-language scenario — a policy change, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
-  ['02 // INITIALIZATION', 'Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions, each carrying occupation, income band, balance sheet and behavioural profile.'],
-  ['03 // EXECUTION', 'Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no top-down hardcoded rules.'],
-  ['04 // EXTRACTION', 'Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo (n=10,000) layers into macro-metrics with confidence intervals.'],
-];
 
 // Authorities whose decisions Loka can simulate the impact of. Marks are
 // inline stroke SVGs, restyled by the ticker CSS (14px, hairline stroke,
@@ -106,7 +100,6 @@ export function createLanding(onStart, onDemo) {
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
         <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-nav-link lw-signin" data-act="signin"></button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
@@ -146,10 +139,10 @@ export function createLanding(onStart, onDemo) {
             </div>
             <div class="lw-vsteps">
               ${[
-                ['Ask the question', 'Frame any decision as a question — a real event, a what-if, a policy, or a shock.'],
-                ['Build the knowledge graph', 'The question becomes a knowledge graph — the institutions it touches, and the individual agents inside each.'],
-                ['Run the model', 'Thousands of autonomous agents simulate the economy across a live knowledge graph.'],
-                ['Get the report', 'A quantified forecast with confidence bands — ready to act on.'],
+                ['Scenario Definition', 'Your question — a policy, shock or reform — is parsed into structured entities and relationships.'],
+                ['Agent Instantiation', 'Thousands of agents are drawn from real demographic and firm-level data, each with its own goals and behaviour.'],
+                ['Temporal Simulation', 'Agents interact over many rounds; market dynamics emerge — no hardcoded rules.'],
+                ['Quantitative Synthesis', 'Micro-behaviour is aggregated into macro-metrics with confidence intervals.'],
               ].map(([t, d], i) => `<div class="lw-vstep" data-vstep="${i}"><span class="lw-vbar"><span class="lw-vbar-fill"></span></span><div class="lw-vstep-row"><h3>${t}</h3><span class="lw-vstep-num">0${i + 1}</span></div><p class="lw-vstep-desc">${d}</p></div>`).join('')}
             </div>
           </div>
@@ -257,6 +250,32 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
+    <section class="lw-compare-sec" data-sec="compare">
+      <div class="lw-container">
+        <div class="lw-compare-head lw-reveal">
+          <span class="lw-mono lw-muted">The comparison</span>
+          <h2 class="lw-display lw-sechead">Traditional <span class="lw-vs">vs.</span> LokaWorld.</h2>
+        </div>
+        <div class="lw-compare-viz lw-reveal">
+          <div class="lw-cmp-table">
+            <div class="lw-cmp-trow lw-cmp-thead">
+              <span class="lw-cmp-dim"></span>
+              <span class="lw-cmp-trad">Traditional</span>
+              <span class="lw-cmp-loka lw-cmp-loka--head">LokaWorld</span>
+            </div>
+            ${[
+              ['Timeline', 'Weeks to months per study', 'Minutes'],
+              ['Method', 'Human analysts & consultants', 'Thousands of agents across diverse model bases, reacting to each other'],
+              ['Accuracy', 'Rarely backtested against reality', `Backtested on real outcomes · ~${BENCHMARK_SUMMARY.medianErr}% median error`],
+              ['Scenarios', 'One assumption at a time', 'Unlimited, side by side'],
+              ['Cost', 'Six-figure per study', 'Run as many as you need'],
+              ['Output', 'A static report', 'A live model you can interrogate'],
+            ].map(([dim, trad, loka]) => `<div class="lw-cmp-trow"><span class="lw-cmp-dim">${dim}</span><span class="lw-cmp-trad">${trad}</span><span class="lw-cmp-loka"><span class="lw-cmp-arrow" aria-hidden="true">→</span>${loka}</span></div>`).join('')}
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="lw-proof" data-sec="proof">
       <div class="lw-container">
         <div class="lw-proof-head lw-reveal">
@@ -284,36 +303,12 @@ export function createLanding(onStart, onDemo) {
         <div class="lw-proof-cta lw-reveal">
           <button class="lw-btn" data-act="benchmark">See all ${BENCHMARK_SUMMARY.total} cases <span aria-hidden="true">→</span></button>
         </div>
-
-        <div class="lw-compare lw-reveal">
-          <div class="lw-compare-col lw-compare-col--old">
-            <span class="lw-compare-tag">The old way</span>
-            <h3 class="lw-compare-name">Traditional analysis</h3>
-            <ul class="lw-compare-list">
-              <li><span>Timeline</span><b>Weeks to months per study</b></li>
-              <li><span>Scenarios</span><b>One assumption at a time</b></li>
-              <li><span>Cost</span><b>Six-figure consulting engagements</b></li>
-              <li><span>Output</span><b>A static report</b></li>
-              <li><span>Behavior</span><b>Aggregate averages, no interaction</b></li>
-            </ul>
-          </div>
-          <div class="lw-compare-col lw-compare-col--new">
-            <span class="lw-compare-tag">With LokaWorld</span>
-            <h3 class="lw-compare-name">Agent-based simulation</h3>
-            <ul class="lw-compare-list">
-              <li><span>Timeline</span><b>Results in minutes</b></li>
-              <li><span>Scenarios</span><b>Unlimited counterfactuals side by side</b></li>
-              <li><span>Cost</span><b>Run as many as you need</b></li>
-              <li><span>Output</span><b>A live model you can interrogate</b></li>
-              <li><span>Behavior</span><b>Thousands of agents that react to each other</b></li>
-            </ul>
-          </div>
-        </div>
       </div>
     </section>
 
     <section class="lw-usecases" data-sec="uc">
       <div class="lw-container">
+        <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
         <h2 class="lw-display lw-sechead lw-reveal">One engine,<br>many decisions.</h2>
         <div class="lw-uc-grid">
           ${USE_CASES.map((c, k) => `
@@ -326,7 +321,7 @@ export function createLanding(onStart, onDemo) {
                 <div class="lw-uc-row" style="margin:1.4rem 0 0.5rem"><span>SCENARIO</span><span class="lw-uc-val">${c.scenario}</span></div>
                 <div class="lw-uc-row"><span>OUTPUT</span><span class="lw-uc-val">${c.output}</span></div>
                 <div class="lw-uc-meta">
-                  <span class="lw-uc-chip"><span class="lw-uc-chip__dot"></span>${c.domain}</span>
+                  <span class="lw-uc-chip"><span class="lw-uc-chip__dot"></span>${c.type}</span>
                   <span class="lw-uc-chip lw-uc-chip--ghost">Horizon · ${c.horizon}</span>
                 </div>
               </div>
@@ -337,39 +332,75 @@ export function createLanding(onStart, onDemo) {
 
     <section class="lw-research" data-sec="research">
       <div class="lw-container">
-        <h2 class="lw-mono lw-muted" style="margin-bottom:3rem">Research</h2>
-        <div class="lw-paperlist">
-          ${PAPERS.map(p => `
-            <a class="lw-paperrow lw-reveal" href="${p.url}" target="_blank" rel="noopener noreferrer">
-              <div class="lw-papermeta"><span class="lw-mono lw-muted">${p.date}</span><span class="lw-pill">${p.pill}</span></div>
-              <div><h3 class="lw-papertitle">${p.title}</h3><p class="lw-abstract">${p.abstract}</p></div>
-              <div class="lw-paperarrow">→</div>
-            </a>`).join('')}
+        <div class="lw-research-top">
+          <div class="lw-research-head">
+            <span class="lw-mono lw-muted">Research</span>
+            <h2 class="lw-display lw-sechead lw-reveal">Grounded in<br>peer-reviewed science.</h2>
+            <p class="lw-research-lead lw-reveal">Not a black box. The team is drawn from the labs that defined modern distributed systems and formal verification — the work behind LokaWorld is published, reviewed and cited, and open for you to read.</p>
+          </div>
+          <div class="lw-affil lw-reveal">
+            <span class="lw-affil-cap">Built by pioneers in formal verification, distributed systems, and economic modelling.</span>
+            <div class="lw-affil-grid">
+              ${[
+                ['A.M.', 'Turing Award'],
+                ['USENIX · OSDI', 'Best Paper'],
+                ['Cambridge, MA', 'Harvard'],
+                ['Cambridge, MA', 'MIT'],
+                ['Singapore', 'NUS'],
+              ].map(([k, n]) => `<div class="lw-affil-item"><span class="lw-affil-k">${k}</span><span class="lw-affil-n">${n}</span></div>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="lw-paperlist" data-prlist>
+          ${PAPERS.map((p, i) => {
+            const accents = ['#e5484d', '#c8e64a', '#2547f4', '#12a594', '#8e4ec6', '#f76b15'];
+            const acc = accents[i % accents.length];
+            return `
+            <a class="lw-pr" data-pr href="${p.url}" target="_blank" rel="noopener noreferrer" style="--acc:${acc}">
+              <span class="lw-pr-tag"><i></i>${p.date}${p.featured ? ' · Flagship' : ''}</span>
+              <div class="lw-pr-main">
+                <h3 class="lw-pr-title">${p.title}</h3>
+                <p class="lw-pr-abstract">${p.abstract}</p>
+              </div>
+              <span class="lw-pr-cta">Read paper <span aria-hidden="true">→</span></span>
+            </a>`;
+          }).join('')}
         </div>
       </div>
     </section>
 
-    <section class="lw-pipeline">
+
+    <section class="lw-cta">
       <div class="lw-container">
-        <h2 class="lw-display lw-sechead lw-reveal">The intelligence pipeline.</h2>
-        <div class="lw-pipe" data-pipe>
-          <div class="lw-pipeline-line"></div>
-          <div class="lw-pipe-bar" data-pipe-bar></div>
-          <div class="lw-pipe-steps">
-            ${PIPELINE.map(([n, t, d]) => `
-              <div class="lw-pipe-step"><div class="lw-step-num">${n}</div><h3 class="lw-step-title lw-display">${t}</h3><p class="lw-muted">${d}</p></div>`).join('')}
-          </div>
-        </div>
+        <h2 class="lw-cta-title lw-display lw-reveal">Ready to simulate?</h2>
+        <p class="lw-cta-sub lw-reveal">See how a policy, tariff or shock plays out — before you commit to it.</p>
+        <button class="lw-btn lw-reveal" data-act="start">Request Platform Access</button>
       </div>
     </section>
 
     <footer class="lw-footer">
       <div class="lw-container">
-        <h2 class="lw-footer-cta lw-display">Ready to simulate?</h2>
-        <button class="lw-btn" style="font-size:0.85rem;padding:1rem 3rem" data-act="start">Request Platform Access</button>
-        <div class="lw-footer-meta">
+        <div class="lw-foot-top">
+          <div class="lw-foot-brand">
+            <span class="lw-foot-logo">LokaWorld</span>
+            <p class="lw-foot-tag">Simulate the economy before you decide. Built by Advaita Lab.</p>
+          </div>
+          <nav class="lw-foot-cols">
+            <div class="lw-foot-col">
+              <span class="lw-foot-h">Explore</span>
+              <button data-scroll="uc">Use Cases</button>
+              <button data-scroll="research">Research</button>
+              <button data-act="benchmark">Benchmark</button>
+            </div>
+            <div class="lw-foot-col">
+              <span class="lw-foot-h">Get started</span>
+              <button data-act="start">Start Simulation</button>
+              <button data-act="pilot">Request a pilot</button>
+            </div>
+          </nav>
+        </div>
+        <div class="lw-foot-meta">
           <span>© 2026 Advaita Lab · LokaWorld</span>
-          <span>SYS_STATUS: OPERATIONAL</span>
           <span>Terms &amp; Privacy</span>
         </div>
       </div>
@@ -394,9 +425,11 @@ export function createLanding(onStart, onDemo) {
     if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
 
-  // auth chip (sign in / signed-in handle)
+  // auth chip (sign in / signed-in handle) — sign-in was removed from nav+footer;
+  // users authenticate via Start Simulation, so this is a no-op unless present.
   const signin = el.querySelector('[data-act="signin"]');
   function renderAuth() {
+    if (!signin) return;
     if (isLoggedIn()) {
       const u = getUser() || {};
       let h = (u.email || 'Account').split('@')[0];
@@ -539,29 +572,51 @@ export function createLanding(onStart, onDemo) {
     settleTimer = setTimeout(settle, 160);
   }, { passive: true });
 
-  // ── reveals + pipeline progress ──
+  // ── reveals ──
   const io = new IntersectionObserver((entries) => {
     entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
   }, { threshold: 0.15 });
-  el.querySelectorAll('.lw-reveal, .lw-pipe-step').forEach(n => io.observe(n));
+  el.querySelectorAll('.lw-reveal').forEach(n => io.observe(n));
 
-  const pipe = el.querySelector('[data-pipe]');
-  const pipeBar = el.querySelector('[data-pipe-bar]');
-  const onPipe = () => {
-    const r = pipe.getBoundingClientRect();
-    const wh = window.innerHeight;
-    if (r.top < wh && r.bottom > 0) {
-      let p = clamp01((wh - r.top) / (wh + r.height));
-      pipeBar.style.height = `${(p * p * (3 - 2 * p)) * 100}%`;
+  // research focus list — the paper row nearest the viewport centre is sharp,
+  // the rest blur back (Aaru-style). Recomputed on scroll (rAF-throttled).
+  const prRows = [...el.querySelectorAll('[data-pr]')];
+  let prRaf = 0;
+  const updatePrFocus = () => {
+    prRaf = 0;
+    const mid = window.innerHeight / 2;
+    let best = null, bestDist = Infinity;
+    for (const r of prRows) {
+      const rect = r.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      const dist = Math.abs(rect.top + rect.height / 2 - mid);
+      if (dist < bestDist) { bestDist = dist; best = r; }
     }
+    prRows.forEach(r => r.classList.toggle('is-focus', r === best));
   };
-  window.addEventListener('scroll', onPipe, { passive: true });
+  window.addEventListener('scroll', () => { if (!prRaf) prRaf = requestAnimationFrame(updatePrFocus); }, { passive: true });
+  window.addEventListener('resize', updatePrFocus);
+
+  // adaptive nav tone — light bar over light sections, dark over dark ones
+  const navEl = el.querySelector('.lw-nav');
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+    .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
+  let navRaf = 0;
+  const updateNavTone = () => {
+    navRaf = 0;
+    let tone = 'light';
+    for (const [sec, t] of navTones) { const r = sec.getBoundingClientRect(); if (r.top <= 34 && r.bottom > 34) { tone = t; break; } }
+    navEl.classList.toggle('is-dark', tone === 'dark');
+    navEl.classList.toggle('is-light', tone === 'light');
+  };
+  updateNavTone();
+  window.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(updateNavTone); }, { passive: true });
+  window.addEventListener('resize', updateNavTone);
 
   // kick once mounted
-  el._onActivate = () => { running = true; kick(); onPipe(); renderAuth(); heroGlobe.start(); };
+  el._onActivate = () => { running = true; kick(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
-    window.removeEventListener('scroll', onPipe);
     window.removeEventListener('loka:auth-changed', renderAuth);
     running = false; if (raf) cancelAnimationFrame(raf);
     io.disconnect(); storyIO.disconnect();

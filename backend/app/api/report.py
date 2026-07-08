@@ -79,6 +79,12 @@ def generate_report():
             str(m).lower()[:8] for m in _raw_models
             if str(m).lower() in _ALLOWED_MODELS
         ]
+        # User-uploaded document text (baseline anchor, B). Forwarded to
+        # ReportAgent so the report cites the user's real figures and
+        # contrasts them with model-projected values.
+        run_doc_text = data.get('doc_text') or ''
+        if not isinstance(run_doc_text, str):
+            run_doc_text = ''
 
         # 获取模拟信息
         manager = SimulationManager()
@@ -168,6 +174,7 @@ def generate_report():
                     max_rounds=run_max_rounds,
                     scenario_mode=run_scenario_mode,
                     economic_models=run_economic_models,
+                    user_doc=run_doc_text,
                 )
                 
                 # 进度回调
