@@ -979,7 +979,11 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "scenario_mode": ctx.scenario_mode,
                          "economic_models": list(ctx.economic_models or []),
                          "time_horizon": ctx.time_horizon,
-                         "confidence_level": ctx.confidence_level})
+                         "confidence_level": ctx.confidence_level,
+                         # Baseline anchor (B): forward the user's uploaded
+                         # doc so the report cites their real figures and
+                         # contrasts them with model-projected values.
+                         "doc_text": ctx.doc_text or ""})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]

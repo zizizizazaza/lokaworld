@@ -115,7 +115,7 @@ export function createInput(onSubmit) {
                   <span class="sc-check__box"><svg viewBox="0 0 16 16"><polyline points="3,9 7,12 13,5"/></svg></span>
                   <span class="sc-check__body">
                     <span class="sc-check__name">Upload my own data</span>
-                    <span class="sc-check__desc">Attach PDFs, CSVs, or spreadsheets to ground the analysis.</span>
+                    <span class="sc-check__desc">Attach PDFs, CSVs, or spreadsheets as context. Loka reads them to ground the scenario and cite your baseline figures — projected numbers are model-generated, not copied from the file.</span>
                   </span>
                 </label>
               </div>
@@ -150,17 +150,17 @@ export function createInput(onSubmit) {
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Simulation rounds</span>
-                      <span class="sc-param__value" id="val-rounds">1</span>
+                      <span class="sc-param__value" id="val-rounds">10</span>
                     </div>
-                    <input type="range" min="1" max="50" value="1" step="1" id="slider-rounds" />
+                    <input type="range" min="10" max="100" value="10" step="5" id="slider-rounds" />
                     <div class="sc-param__hint">Higher = more precise, longer runtime.</div>
                   </div>
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Agent population</span>
-                      <span class="sc-param__value" id="val-agents">5</span>
+                      <span class="sc-param__value" id="val-agents">100</span>
                     </div>
-                    <input type="range" min="5" max="300" value="5" step="5" id="slider-agents" />
+                    <input type="range" min="100" max="2000" value="100" step="100" id="slider-agents" />
                     <div class="sc-param__hint">Heterogeneous agents in the sandbox.</div>
                   </div>
                   <div class="sc-param">
@@ -375,7 +375,7 @@ export function createInput(onSubmit) {
         }
         extractedDocText = body.data.text || '';
         fileName.textContent =
-          `${file.name} · ${sizeStr} · ${body.data.length.toLocaleString()} chars extracted`;
+          `${file.name} · ${sizeStr} · ${body.data.length.toLocaleString()} chars read for context`;
       } catch (e) {
         console.warn('doc extraction failed:', e);
         extractedDocText = '';
@@ -429,7 +429,7 @@ export function createInput(onSubmit) {
       console.warn('invite gate check failed, allowing through:', e);
     }
 
-    const agentCount = parseInt(sliderA.value, 10) || 200;
+    const agentCount = parseInt(sliderA.value, 10) || 100;
     const maxRounds  = parseInt(sliderR.value, 10) || 10;
     // Now real: time horizon (e.g. "4w") tunes simulation length + report
     // labels. Confidence level (e.g. "80") drives the CI width baked into

@@ -44,7 +44,8 @@ _MODEL_LABELS = {
 
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
-                         economic_models: List[str]) -> str:
+                         economic_models: List[str],
+                         user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
     section doesn't intersect with any of the configured options.
@@ -110,6 +111,36 @@ def _build_config_hints(section_title: str,
                 f"attribute it to one of these methodologies (e.g. "
                 f"'per the Input-Output estimate'). Do not over-cite."
             )
+
+    # Baseline anchor (B): the user attached a document with real figures.
+    # Ground the report in those numbers and, crucially, CONTRAST them with
+    # the model's projected values — so a mismatch reads as an insight
+    # ("+54% over baseline"), not an unexplained discrepancy.
+    if user_doc:
+        # Situation Assessment / Executive Summary / Core Findings benefit
+        # most from an explicit baseline; every section may reference it.
+        wants_baseline = any(k in title_lower for k in (
+            "situation", "executive", "summary", "core findings",
+            "baseline", "assessment",
+        ))
+        anchor = (
+            "[User baseline data] The user attached a source document. "
+            "Its extracted content is below. Treat the user's own figures "
+            "as the BASELINE and cite them explicitly (e.g. 'the client "
+            "reports 2024 revenue of X'). Where a model-projected value "
+            "differs from the user's figure, present the delta as a finding "
+            "(baseline → projected, with the % change), NOT as a correction. "
+            "Never silently overwrite the user's numbers with model outputs. "
+            "If the document lacks a figure a section needs, say so rather "
+            "than inventing one.\n\n"
+            f"--- USER DOCUMENT (verbatim excerpt) ---\n{user_doc}\n--- END ---"
+        )
+        # Front-load it for baseline-heavy sections; still available (softer)
+        # elsewhere so the whole report stays consistent with the user's data.
+        if wants_baseline:
+            out.insert(0, anchor)
+        else:
+            out.append(anchor)
 
     return "\n\n".join(out)
 
@@ -1521,16 +1552,21 @@ class ReportAgent:
         max_rounds: Optional[int] = None,
         scenario_mode: str = "dual",
         economic_models: Optional[List[str]] = None,
+        user_doc: Optional[str] = None,
     ):
         """
         初始化Report Agent
-        
+
         Args:
             graph_id: 图谱ID
             simulation_id: 模拟ID
             simulation_requirement: 模拟需求描述
             llm_client: LLM客户端（可选）
             zep_tools: Zep工具服务（可选）
+            user_doc: 用户上传文档的抽取文本（可选）。作为"基线对照锚"注入
+                      章节生成 prompt —— 报告会显式引用用户提供的真实数字，
+                      并与模型推演值对照（B 方案：数字不一致 → 变成洞察，
+                      而非无解释的偏差）。
         """
         self.graph_id = graph_id
         self.simulation_id = simulation_id
@@ -1567,6 +1603,11 @@ class ReportAgent:
             scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
         )
         self.economic_models = list(economic_models or [])
+
+        # User-uploaded document text (baseline anchor). Trimmed here; the
+        # section prompt builder injects it with an instruction to cite the
+        # user's real figures and contrast them against model-projected values.
+        self.user_doc = (user_doc or "").strip()[:6000] or None
 
         # Per-section + per-tool timing, captured in generate_section /
         # _execute_tool. Dumped to disk via _flush_timings() at end of
@@ -2182,6 +2223,7 @@ class ReportAgent:
             section_title=section.title,
             scenario_mode=self.scenario_mode,
             economic_models=self.economic_models,
+            user_doc=self.user_doc,
         )
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"

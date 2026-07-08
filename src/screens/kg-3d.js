@@ -73,6 +73,24 @@ const THEMES = {
     // whole grown graph inside the frustum with a little air.
     fitPad: 70,
   },
+  // Simulation theme — inherits ALL of gold's LAYOUT/FRAMING/interaction wins
+  // (fitCore camera on the dense core instead of the flat ring, tiered labels
+  // so only hubs are labelled, neighbourhood focus on hover, degree-scaled
+  // hubs) but KEEPS the multicolour per-entity-type node colours (colorOf),
+  // not the gold ramp. So the simulation graph reads like the case hero —
+  // centre-dense, radiating — while its Person/Gov/Media/… colours stay.
+  sim: {
+    background: '#14161D',
+    colorOf,                                   // per-type multicolour, unchanged
+    // Cool neutral links to match the multicolour palette (gold would clash).
+    linkDim: 'rgba(186,194,222,0.16)',
+    linkCore: 'rgba(186,194,222,0.42)',
+    linkSel: 'rgba(230,236,255,0.9)',
+    linkFar: 'rgba(186,194,222,0.05)',
+    particle: 'rgba(230,236,255,0.95)',
+    nodeDim: '#3a3f4a',
+    fitPad: 70,
+  },
 };
 
 // densifyKG pads the graph with clone nodes ("Ministry of Finance II", "…III").

@@ -49,6 +49,8 @@ const ICONS = [
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="12" r="2.4"/><circle cx="19.5" cy="7" r="2"/><circle cx="19.5" cy="17" r="2"/><path d="M6.8 6.9 9.7 11M6.8 17.1 9.7 13M14.3 11l3.4-2.6M14.3 13l3.4 2.6"/></svg>`,
   // Social safety net — shield with checkmark
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l7 2.5v5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5v-5z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  // Strategic AI capital — a fund splitting into three allocations
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.4"/><path d="M12 7.4v3M12 10.4L5.5 14M12 10.4L18.5 14M12 10.4v3.6"/><circle cx="5" cy="16.5" r="2"/><circle cx="12" cy="16.5" r="2"/><circle cx="19" cy="16.5" r="2"/></svg>`,
 ];
 
 // Each case: a neutral domain tag, the scenario sentence, 3 headline
@@ -124,6 +126,12 @@ const CASES = [
     desc: 'Cost out how governments cushion AI job loss.',
     points: ['<b>Example</b> — retraining vs AI-dividend vs wage insurance vs reallocation', '<b>Result</b> — $18–28K fiscal cost per job protected over 10 years'],
   },
+  {
+    tag: 'Strategic AI capital',
+    title: 'Sovereign AI funds',
+    desc: 'Compare how nations deploy AI investment capital.',
+    points: ['<b>Example</b> — UAE·SG·KSA each commit $100B; infra vs talent vs chips', '<b>Result</b> — divergent TFP, tech exports & strategic autonomy over 15y'],
+  },
 ];
 
 // Which cases are ready to show on the gallery. Indices map 1:1 into both
@@ -138,7 +146,7 @@ const CASES = [
 // Display order = this array's order. Surface the three newest cases
 // (6 Cyberport, 7 Sovereign-AI, 8 Honduras) first to match the landing
 // gallery, then the original six.
-const VISIBLE_CASE_INDICES = [6, 7, 8, 9, 10, 0, 1, 2, 3, 4, 5];
+const VISIBLE_CASE_INDICES = [6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5];
 
 // ── Mini-chart SVG generators ───────────────────────────────────────────
 // Monochrome, crafted, varied. INK = charcoal, baseline = muted dashed.
@@ -266,7 +274,7 @@ function _card(c, uc, cta = 'View the full report →') {
  */
 export function createUseCases({ includeTaylor = false, bare = false, cta = 'View the full report →' } = {}) {
   const list = [];
-  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 11 }); // Taylor = USE_CASE_DEMOS[11]
+  if (includeTaylor) list.push({ card: TAYLOR_CARD, uc: 12 }); // Taylor = USE_CASE_DEMOS[12]
   // Only render whitelisted cases; `uc` keeps the original CASES/USE_CASE_DEMOS
   // index so the click → getDemoForIndex(uc) mapping stays correct even though
   // some cards are hidden.
