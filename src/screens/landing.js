@@ -99,7 +99,6 @@ export function createLanding(onStart, onDemo) {
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
         <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-nav-link lw-signin" data-act="signin"></button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
@@ -395,7 +394,7 @@ export function createLanding(onStart, onDemo) {
             <div class="lw-foot-col">
               <span class="lw-foot-h">Get started</span>
               <button data-act="start">Start Simulation</button>
-              <button data-act="signin">Sign in</button>
+              <button data-act="pilot">Request a pilot</button>
             </div>
           </nav>
         </div>
@@ -411,7 +410,6 @@ export function createLanding(onStart, onDemo) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
   el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
-  el.querySelectorAll('.lw-foot-col [data-act="signin"]').forEach(b => b.addEventListener('click', () => (isLoggedIn() ? onStart && onStart() : openLoginModal())));
 
   // partner/authority ticker — content doubled for a seamless loop
   const tickerTrack = el.querySelector('[data-ticker]');
@@ -426,9 +424,11 @@ export function createLanding(onStart, onDemo) {
     if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
 
-  // auth chip (sign in / signed-in handle)
+  // auth chip (sign in / signed-in handle) — sign-in was removed from nav+footer;
+  // users authenticate via Start Simulation, so this is a no-op unless present.
   const signin = el.querySelector('[data-act="signin"]');
   function renderAuth() {
+    if (!signin) return;
     if (isLoggedIn()) {
       const u = getUser() || {};
       let h = (u.email || 'Account').split('@')[0];
