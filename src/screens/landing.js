@@ -139,10 +139,10 @@ export function createLanding(onStart, onDemo) {
             </div>
             <div class="lw-vsteps">
               ${[
-                ['Scenario Definition', 'A natural-language scenario — a policy, shock or structural shift — is parsed by an LLM into structured entities, parameters and relationships.'],
-                ['Agent Instantiation', 'Thousands of agents are sampled from real demographic and firm-level distributions — each with occupation, income band, balance sheet and behaviour.'],
-                ['Temporal Simulation', 'Agents interact over the OASIS engine across many rounds, forming and revising expectations. Market dynamics emerge — no hardcoded rules.'],
-                ['Quantitative Synthesis', 'Micro-behaviour is aggregated through input-output, CGE and Monte-Carlo layers into macro-metrics with confidence intervals.'],
+                ['Scenario Definition', 'Your question — a policy, shock or reform — is parsed into structured entities and relationships.'],
+                ['Agent Instantiation', 'Thousands of agents are drawn from real demographic and firm-level data, each with its own goals and behaviour.'],
+                ['Temporal Simulation', 'Agents interact over many rounds; market dynamics emerge — no hardcoded rules.'],
+                ['Quantitative Synthesis', 'Micro-behaviour is aggregated into macro-metrics with confidence intervals.'],
               ].map(([t, d], i) => `<div class="lw-vstep" data-vstep="${i}"><span class="lw-vbar"><span class="lw-vbar-fill"></span></span><div class="lw-vstep-row"><h3>${t}</h3><span class="lw-vstep-num">0${i + 1}</span></div><p class="lw-vstep-desc">${d}</p></div>`).join('')}
             </div>
           </div>
@@ -370,11 +370,36 @@ export function createLanding(onStart, onDemo) {
     </section>
 
 
+    <section class="lw-cta">
+      <div class="lw-container">
+        <h2 class="lw-cta-title lw-display lw-reveal">Ready to simulate?</h2>
+        <p class="lw-cta-sub lw-reveal">See how a policy, tariff or shock plays out — before you commit to it.</p>
+        <button class="lw-btn lw-reveal" data-act="start">Request Platform Access</button>
+      </div>
+    </section>
+
     <footer class="lw-footer">
       <div class="lw-container">
-        <h2 class="lw-footer-cta lw-display">Ready to simulate?</h2>
-        <button class="lw-btn" style="font-size:0.85rem;padding:1rem 3rem" data-act="start">Request Platform Access</button>
-        <div class="lw-footer-meta">
+        <div class="lw-foot-top">
+          <div class="lw-foot-brand">
+            <span class="lw-foot-logo">LokaWorld</span>
+            <p class="lw-foot-tag">Simulate the economy before you decide. Built by Advaita Lab.</p>
+          </div>
+          <nav class="lw-foot-cols">
+            <div class="lw-foot-col">
+              <span class="lw-foot-h">Explore</span>
+              <button data-scroll="uc">Use Cases</button>
+              <button data-scroll="research">Research</button>
+              <button data-act="benchmark">Benchmark</button>
+            </div>
+            <div class="lw-foot-col">
+              <span class="lw-foot-h">Get started</span>
+              <button data-act="start">Start Simulation</button>
+              <button data-act="signin">Sign in</button>
+            </div>
+          </nav>
+        </div>
+        <div class="lw-foot-meta">
           <span>© 2026 Advaita Lab · LokaWorld</span>
           <span>SYS_STATUS: OPERATIONAL</span>
           <span>Terms &amp; Privacy</span>
@@ -387,6 +412,7 @@ export function createLanding(onStart, onDemo) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
   el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
+  el.querySelectorAll('.lw-foot-col [data-act="signin"]').forEach(b => b.addEventListener('click', () => (isLoggedIn() ? onStart && onStart() : openLoginModal())));
 
   // partner/authority ticker — content doubled for a seamless loop
   const tickerTrack = el.querySelector('[data-ticker]');
@@ -573,7 +599,7 @@ export function createLanding(onStart, onDemo) {
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {

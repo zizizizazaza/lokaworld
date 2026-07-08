@@ -347,9 +347,25 @@
 .lw-step-title { font-family: var(--font-display); font-size: 2rem; margin-bottom: 1rem; }
 
 /* footer */
-.lw-footer { padding: 12vh 4vw 4vw; background: #0d1130; border-top: 1px solid var(--border-light); text-align: center; }
-.lw-footer-cta { font-family: var(--font-display); font-size: clamp(2.6rem, 5vw, 4.2rem); margin-bottom: 2rem; }
-.lw-footer-meta { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); margin-top: 10vh; gap: 1rem; flex-wrap: wrap; }
+/* closing CTA — its own dark-indigo block */
+.lw-cta { background: #0d1130; padding: 17vh 4vw; text-align: center; }
+.lw-cta-title { font-size: clamp(2.6rem, 5vw, 4.4rem); color: var(--text-main); margin-bottom: 1.1rem; }
+.lw-cta-sub { font-family: var(--font-sans); font-size: 1.05rem; line-height: 1.6; color: var(--text-muted); max-width: 44ch; margin: 0 auto 2.6rem; }
+.lw-cta .lw-btn { font-size: 0.85rem; padding: 1rem 3rem; }
+
+/* footer — near-black to match Research, fuller layout */
+.lw-footer { padding: 10vh 4vw 4vh; background: #08080a; border-top: 1px solid var(--border-light); }
+.lw-foot-top { display: flex; justify-content: space-between; gap: 3rem; flex-wrap: wrap; padding-bottom: 6vh; border-bottom: 1px solid var(--border-light); }
+.lw-foot-brand { max-width: 320px; }
+.lw-foot-logo { font-family: var(--font-sans); font-weight: 600; font-size: 1.3rem; letter-spacing: -0.03em; color: var(--text-main); }
+.lw-foot-tag { font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.6; color: var(--text-muted); margin: 1rem 0 0; }
+.lw-foot-cols { display: flex; gap: clamp(3rem, 8vw, 7rem); }
+.lw-foot-col { display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; }
+.lw-foot-h { font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 0.3rem; }
+.lw-foot-col button, .lw-foot-col a { background: none; border: none; padding: 0; font: inherit; font-family: var(--font-sans); font-size: 0.92rem; color: var(--text-main); opacity: 0.72; cursor: pointer; text-decoration: none; transition: opacity .3s var(--ease-out-expo); }
+.lw-foot-col button:hover, .lw-foot-col a:hover { opacity: 1; }
+.lw-foot-meta { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 4vh; font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.05em; color: var(--text-muted); }
+@media (max-width: 640px) { .lw-foot-top { flex-direction: column; } }
 
 /* scroll reveal */
 .lw-reveal { opacity: 0; transform: translateY(40px); transition: opacity 1s var(--ease-out-expo), transform 1s var(--ease-out-expo); }
