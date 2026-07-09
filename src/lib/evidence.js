@@ -263,6 +263,9 @@ export function collectEvidence(docEl) {
     const secTitle = sectionEl
       ? ((sectionEl.querySelector('.report-section__h')
           || sectionEl.querySelector('.cd-report-section__h'))?.textContent || '').trim()
+          // Strip the leading chapter numeral (e.g. "04Scenario…" → "Scenario…"),
+          // which lives in a <span> inside the heading and glues onto textContent.
+          .replace(/^\d{1,2}(?=[A-Z])/, '')
       : '';
     sim.push({ text: (bq.textContent || '').trim(), section: secTitle });
   });
@@ -288,12 +291,19 @@ export function renderEvidenceSummaryHtml(ev) {
     `<div class="ev-sum__stat"><div class="ev-sum__stat-num">${num}</div>` +
     `<div class="ev-sum__stat-lbl">${label}</div></div>`;
 
-  const realRows = ev.real.map(r => `
+  const realRows = ev.real.map(r => {
+    const dom = escapeHtml(r.domain || '');
+    // Favicon via Google's service. onerror hides the <img> so the row degrades
+    // to text-only when a domain has no icon / the service is unreachable.
+    const fav = dom
+      ? `<img class="ev-sum__fav" src="https://www.google.com/s2/favicons?domain=${dom}&sz=64" alt="" loading="lazy" onerror="this.remove()">`
+      : '';
+    return `
     <li class="ev-sum__row">
-      <span class="ev-sum__ico" aria-hidden="true">🔗</span>
-      <a class="ev-sum__link" href="${r.href}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.label)}</a>
-      ${r.count > 1 ? `<span class="ev-sum__count">cited ${r.count}×</span>` : ''}
-    </li>`).join('');
+      <a class="ev-sum__link" href="${r.href}" target="_blank" rel="noopener noreferrer">${fav}<span class="ev-sum__dom">${escapeHtml(r.label)}</span></a>
+      <span class="ev-sum__count">${r.count}×</span>
+    </li>`;
+  }).join('');
 
   const simRows = ev.sim.length ? ev.sim.map(s => `
     <li class="ev-sum__simrow">
@@ -309,12 +319,12 @@ export function renderEvidenceSummaryHtml(ev) {
         ${statCard(t.simCitations, 'simulation-grounded quotes')}
       </div>
       <div class="ev-sum__group">
-        <h3 class="ev-sum__gh"><span class="ev-sum__gh-ico">🔗</span> Real-world sources</h3>
+        <h3 class="ev-sum__gh">Real-world sources</h3>
         <ol class="ev-sum__list">${realRows || '<li class="ev-sum__empty">No external sources detected.</li>'}</ol>
       </div>
       ${simRows ? `
       <div class="ev-sum__group">
-        <h3 class="ev-sum__gh"><span class="ev-sum__gh-ico">🧪</span> Simulation-grounded evidence</h3>
+        <h3 class="ev-sum__gh">Simulation-grounded evidence</h3>
         <ul class="ev-sum__list ev-sum__list--sim">${simRows}</ul>
       </div>` : ''}
     </div>`;
