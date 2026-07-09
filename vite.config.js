@@ -18,6 +18,8 @@ export default defineConfig({
     include: ['three', '3d-force-graph', 'three-spritetext'],
   },
   server: {
+    port: 3000,
+    strictPort: true,
     proxy: {
       '/api': {
         target: backendTarget,
