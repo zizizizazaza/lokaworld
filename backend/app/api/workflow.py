@@ -117,6 +117,18 @@ def workflow_plan():
             if str(m).lower() in _ALLOWED_MODELS
         ]
 
+        analysis_focus = body.get("analysis_focus") or []
+        if not isinstance(analysis_focus, list):
+            analysis_focus = []
+        # Sanitize: keep only known focus dimension keys (must match the
+        # chips' data-val in input.js).
+        _ALLOWED_FOCUS = {"economic", "risk", "strategy", "social",
+                          "markets", "stakeholders", "policy"}
+        analysis_focus = [
+            str(f).lower()[:16] for f in analysis_focus
+            if str(f).lower() in _ALLOWED_FOCUS
+        ]
+
         # Optional uploaded-document text. Frontend extracts it via
         # /api/project/extract-doc-text and forwards the result here.
         # Capped at 20k chars defensively — stakeholder_expander will
@@ -134,6 +146,7 @@ def workflow_plan():
             confidence_level=confidence_level,
             scenario_mode=scenario_mode,
             economic_models=economic_models,
+            analysis_focus=analysis_focus,
         )
         # plan_workflow doesn't take doc_text directly (the planner only
         # needs the question), but we want it available at run time. So

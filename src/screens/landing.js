@@ -349,8 +349,10 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
-    <!-- Architecture: the layered system (data → world model → simulation → decisions). -->
-    <section class="lw-arch" data-sec="arch">
+    <!-- Architecture: the layered system (data → world model → simulation → decisions).
+         Hidden for now (per request) — markup kept so it can be restored by
+         removing style="display:none". -->
+    <section class="lw-arch" data-sec="arch" style="display:none">
       <div class="lw-container">
         <div class="lw-arch-head lw-reveal">
           <span class="lw-mono lw-muted">Architecture</span>

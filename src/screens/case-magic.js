@@ -791,10 +791,110 @@ function initRailOnDark(main, screen) {
 // Turns the long-form report from a grey text scroll into a designed document,
 // using ONLY structure the report already emits. Two passes, both scoped to
 // #ch-report so no other chapter is touched.
+// Build the ECharts option for a data-viz line/bar figure in the archive's
+// editorial gold language: lead series = bold gold line with an end-value
+// label; context series = thin grey. Bars = gold, horizontal, value labels at
+// the tail. Frameless, mono axis labels, faint gridlines — matches the tables.
+function _dvChartOption(echarts, spec, reduce) {
+  const GOLD = '#a9853f';
+  const INK = '#7a8494';
+  const GRID = 'rgba(28,37,48,0.10)';
+  const GREY = '#9aa0a8';
+  const base = {
+    backgroundColor: 'transparent',
+    animation: !reduce,
+    animationDuration: reduce ? 0 : 900,
+    animationEasing: 'cubicOut',
+    textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+    tooltip: {
+      trigger: spec.type === 'bar' ? 'item' : 'axis',
+      backgroundColor: 'rgba(255,255,255,0.96)',
+      borderColor: 'rgba(169,133,63,0.4)',
+      borderWidth: 1,
+      textStyle: { color: '#1c2530', fontSize: 12 },
+      extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
+    },
+  };
+
+  if (spec.type === 'bar') {
+    const bars = (spec.bars || []).filter((b) => Number.isFinite(b.value));
+    const cats = bars.map((b) => b.label);
+    const vals = bars.map((b) => b.value);
+    const disp = bars.map((b) => (b.display != null ? b.display : String(b.value)));
+    return {
+      ...base,
+      grid: { left: 4, right: 56, top: 6, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', show: false },
+      yAxis: {
+        type: 'category', data: cats, inverse: true,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: '#14202e', fontSize: 12, fontWeight: 600 },
+      },
+      series: [{
+        type: 'bar', data: vals, barWidth: '52%',
+        itemStyle: { color: GOLD, opacity: 0.85, borderRadius: [0, 2, 2, 0] },
+        emphasis: { itemStyle: { color: GOLD, opacity: 1 } },
+        label: {
+          show: true, position: 'right',
+          formatter: (p) => disp[p.dataIndex],
+          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28',
+        },
+      }],
+    };
+  }
+
+  // line
+  const xs = spec.x || [];
+  const series = (spec.series || []).filter((s) => Array.isArray(s.values) && s.values.length);
+  return {
+    ...base,
+    grid: { left: 6, right: 40, top: 12, bottom: 22, containLabel: true },
+    legend: series.length > 1 ? {
+      data: series.map((s) => s.name), right: 0, top: 0,
+      textStyle: { color: INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+      itemWidth: 14, itemHeight: 8,
+    } : undefined,
+    xAxis: {
+      type: 'category', data: xs, boundaryGap: false,
+      axisLine: { lineStyle: { color: GRID } }, axisTick: { show: false },
+      axisLabel: { color: INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+    },
+    yAxis: {
+      type: 'value', scale: true,
+      splitLine: { lineStyle: { color: GRID } },
+      axisLabel: { color: INK, fontSize: 10 },
+      axisLine: { show: false }, axisTick: { show: false },
+    },
+    series: series.map((s) => {
+      const lead = !!s.lead;
+      return {
+        name: s.name, type: 'line', data: s.values, smooth: 0.35,
+        showSymbol: false,
+        lineStyle: { color: lead ? GOLD : GREY, width: lead ? 2.8 : 1.6 },
+        z: lead ? 3 : 1,
+        emphasis: { focus: 'series' },
+        endLabel: {
+          show: true,
+          formatter: () => (s.endLabel != null ? s.endLabel : String(s.values[s.values.length - 1])),
+          color: lead ? '#14202e' : INK,
+          fontFamily: lead ? 'Georgia, serif' : 'JetBrains Mono, monospace',
+          fontWeight: lead ? 700 : 400,
+          fontSize: lead ? 14 : 10,
+        },
+      };
+    }),
+  };
+}
+
 function initReportArchive(main) {
   const report = main.querySelector('#ch-report');
   if (!report) return () => {};
   const reduce = prefersReducedMotion();
+  // ECharts instances mounted asynchronously (line/bar data-viz charts); tracked
+  // so the returned cleanup can dispose them and drop the resize listener.
+  const chartInstances = [];
+  let resizeHandler = null;
+  let disposed = false;
 
   // ── Section opener: first paragraph becomes a stand-first lede + drop cap ──
   report.querySelectorAll('.cd-report-section__body').forEach((body) => {
@@ -856,6 +956,10 @@ function initReportArchive(main) {
       if (text != null) n.textContent = text;
       return n;
     };
+    // line/bar figures render via ECharts, mounted asynchronously after the
+    // synchronous DOM build (so anchor placement is unaffected). buildFig just
+    // drops a host <div> and registers it here.
+    const chartHosts = [];
     const buildFig = (f) => {
       const side = f.place !== 'full-after';
       const fig = el('figure', `cd-dv${side ? ' cd-dv--side' : ''}`);
@@ -883,6 +987,24 @@ function initReportArchive(main) {
           r.append(dots);
           fig.append(r);
         });
+      } else if (f.type === 'line') {
+        // Multi-series line chart. The `lead` series is the gold hero line with
+        // end-value labels; the rest are thin grey context lines. Real values
+        // only — see CASE_DATAVIZ. Rendered by ECharts (mounted async below).
+        fig.classList.add('cd-dv-chart');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
+      } else if (f.type === 'bar') {
+        // Horizontal bar chart — ECharts (mounted async below). Real values only.
+        fig.classList.add('cd-dv-chart', 'cd-dv-chart--bar');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
       } else {
         return null;
       }
@@ -895,24 +1017,27 @@ function initReportArchive(main) {
     // already-used targets so two figures with overlapping anchors don't stack
     // on the same block. Returns null if the anchor isn't in the prose at all.
     const used = new Set();
-    const resolveTarget = (anchor) => {
-      const direct = paras.find((p) => !used.has(p) && (p.textContent || '').includes(anchor));
+    const bodies = [...report.querySelectorAll('.cd-report-section__body')];
+    // Resolve an anchor to a body-level block. First pass prefers an UNUSED block
+    // (so distinct figures spread out); if every match is already used, fall back
+    // to reusing it (allowUsed) — two figures sharing an anchor should STACK on
+    // that paragraph, not silently vanish. Returns null only if the anchor is
+    // absent from the prose entirely.
+    const resolveTarget = (anchor, allowUsed) => {
+      const direct = paras.find((p) => (allowUsed || !used.has(p)) && (p.textContent || '').includes(anchor));
       if (direct) return direct;
-      const bodies = [...report.querySelectorAll('.cd-report-section__body')];
       for (const body of bodies) {
         if (!(body.textContent || '').includes(anchor)) continue;
-        // deepest descendant that still contains the anchor, then climb to a
-        // direct child of the body.
         let hit = [...body.querySelectorAll('*')].find((n) => (n.textContent || '').includes(anchor)) || body;
         while (hit.parentNode && hit.parentNode !== body) hit = hit.parentNode;
-        if (hit && hit.parentNode === body && !used.has(hit)) return hit;
+        if (hit && hit.parentNode === body && (allowUsed || !used.has(hit))) return hit;
       }
       return null;
     };
     if (Array.isArray(figs)) {
       figs.forEach((f) => {
         if (!f || !f.anchor) return;
-        const p = resolveTarget(f.anchor);
+        const p = resolveTarget(f.anchor, false) || resolveTarget(f.anchor, true);
         if (!p) return; // prose reworded → skip quietly
         used.add(p);
         const fig = buildFig(f);
@@ -923,7 +1048,92 @@ function initReportArchive(main) {
         else p.parentNode.insertBefore(fig, p); // side figures: before, float right
       });
     }
+
+    // ── Async ECharts render for line/bar chart hosts ────────────────────────
+    // Dynamic import (case-page only; same pattern as _mountScenarioChart).
+    // A load failure just leaves the host empty — the surrounding prose stands
+    // on its own. Instances are disposed in the cleanup returned below.
+    if (chartHosts.length) {
+      import('echarts').then((mod) => {
+        if (disposed) return;
+        const echarts = mod.default || mod;
+        if (!echarts || !echarts.init) return;
+        chartHosts.forEach((host) => {
+          if (disposed || !host.isConnected) return;
+          const spec = host._ecSpec;
+          // Height must be an explicit px BEFORE init (a CSS-class height isn't
+          // laid out yet → 0-height canvas). Side charts sit in a 300px column.
+          const side = spec.place !== 'full-after';
+          host.style.height = side ? '150px' : '220px';
+          const chart = echarts.init(host, null, { renderer: 'canvas' });
+          chart.setOption(_dvChartOption(echarts, spec, reduce));
+          chartInstances.push(chart);
+        });
+      }).catch(() => { /* echarts unavailable → hosts stay empty, prose carries */ });
+
+      const onResize = () => chartInstances.forEach((c) => { try { c.resize(); } catch { /* noop */ } });
+      window.addEventListener('resize', onResize, { passive: true });
+      resizeHandler = onResize;
+    }
   }
+
+  // ── Qualitative tables → editorial entry list ──────────────────────────────
+  // Reports emit two table kinds: DATA tables (short figure cells — issuer
+  // counts, %, $) and QUALITATIVE matrices (condition → action → impact, every
+  // cell a sentence). A grid of prose cells reads as a heavy "spec sheet"; the
+  // data tables stay as tables (and some become charts), but the prose matrices
+  // are re-set as a de-carded entry list: row-1 cell = the entry title, the
+  // remaining columns = labelled sub-rows under it. No fabricated data — same
+  // words, better-suited layout. Detection = MOST body cells are long prose.
+  report.querySelectorAll('.cd-report-section__body table').forEach((table) => {
+    if (table.dataset.qualDone) return;
+    const headCells = [...table.querySelectorAll('thead th')].map((th) => (th.textContent || '').trim());
+    const bodyRows = [...table.querySelectorAll('tbody tr')];
+    if (bodyRows.length < 2 || headCells.length < 2) return;
+    // A cell is "prose" if it's long and not figure-dense (inverse of isDataCell).
+    const isProse = (txt) => {
+      const t = (txt || '').trim();
+      const digits = (t.match(/\d/g) || []).length;
+      return t.length > 40 && digits / Math.max(1, t.length) < 0.12;
+    };
+    const allCells = bodyRows.flatMap((tr) => [...tr.children].slice(1).map((td) => td.textContent));
+    const proseShare = allCells.filter(isProse).length / Math.max(1, allCells.length);
+    if (proseShare < 0.6) return; // genuine data table → leave as-is
+
+    const list = document.createElement('div');
+    list.className = 'cd-qual';
+    bodyRows.forEach((tr) => {
+      const cells = [...tr.children];
+      if (!cells.length) return;
+      const entry = document.createElement('div');
+      entry.className = 'cd-qual__entry';
+      const title = document.createElement('div');
+      title.className = 'cd-qual__title';
+      title.textContent = (cells[0].textContent || '').trim();
+      entry.appendChild(title);
+      cells.slice(1).forEach((td, i) => {
+        const field = document.createElement('div');
+        field.className = 'cd-qual__field';
+        const label = headCells[i + 1] || '';
+        if (label) {
+          const lab = document.createElement('span');
+          lab.className = 'cd-qual__lbl';
+          lab.textContent = label;
+          field.appendChild(lab);
+        }
+        const val = document.createElement('span');
+        val.className = 'cd-qual__val';
+        val.textContent = (td.textContent || '').trim();
+        field.appendChild(val);
+        entry.appendChild(field);
+      });
+      list.appendChild(entry);
+    });
+    table.dataset.qualDone = '1';
+    // Replace the table (and its .report-data-table wrapper, if any) with the list.
+    const wrap = table.closest('.report-data-table');
+    (wrap || table).replaceWith(list);
+  });
 
   // ── Editorial number highlight (replaces the old value-bar treatment) ──
   // Wrap standalone data figures inside table cells in <span class="cd-num">
@@ -954,7 +1164,12 @@ function initReportArchive(main) {
   // read as "the data failed to load" rather than a flourish. The .cd-num gold
   // mono highlight is enough emphasis on its own.
 
-  return () => {};
+  return () => {
+    disposed = true;
+    if (resizeHandler) window.removeEventListener('resize', resizeHandler);
+    chartInstances.forEach((c) => { try { c.dispose(); } catch { /* noop */ } });
+    chartInstances.length = 0;
+  };
 }
 
 export function mountCaseMagic({ screen, main }) {

@@ -27,9 +27,16 @@ class LLMClient:
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")
         
+        # Explicit timeout + retries. Without these the SDK waits up to its
+        # 600s default per request, so one slow response hangs the whole
+        # report_generation node for ~10 min before erroring ("Request timed
+        # out."). A shorter per-request timeout + a few retries fails fast and
+        # recovers from transient endpoint slowness instead of killing the run.
         self.client = OpenAI(
             api_key=self.api_key,
-            base_url=self.base_url
+            base_url=self.base_url,
+            timeout=Config.LLM_TIMEOUT,
+            max_retries=Config.LLM_MAX_RETRIES,
         )
     
     def chat(

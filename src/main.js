@@ -483,6 +483,7 @@ function init() {
         confidenceLevel: params && params.confidenceLevel,
         scenarioMode: params && params.scenarioMode,
         economicModels: params && params.economicModels,
+        analysisFocus: params && params.analysisFocus,
         docText: params && params.docText,
       });
     });
@@ -540,6 +541,7 @@ function init() {
         && dag.confidence_level === params.confidenceLevel
         && dag.scenario_mode === params.scenarioMode
         && JSON.stringify(dag.economic_models || []) === JSON.stringify(params.economicModels || [])
+        && JSON.stringify(dag.analysis_focus || []) === JSON.stringify(params.analysisFocus || [])
         && (dag.doc_text || '') === (params.docText || '');
       if (!cacheValid) {
         dag = await planWorkflow({
@@ -551,6 +553,7 @@ function init() {
           confidenceLevel: params.confidenceLevel,
           scenarioMode: params.scenarioMode,
           economicModels: params.economicModels,
+          analysisFocus: params.analysisFocus,
           docText: params.docText,
         });
         setCurrentDag(dag);

@@ -477,7 +477,34 @@ def prepare_simulation():
                 "success": False,
                 "error": t('api.projectMissingRequirement')
             }), 400
-        
+
+        # Analysis focus: append the user's emphasis dimensions to the
+        # requirement so downstream hot_topics / event-config generation
+        # steers agent conversation toward them. Sanitised against a known
+        # set; silently ignored if empty or unrecognised.
+        _raw_focus = data.get('analysis_focus') or []
+        if isinstance(_raw_focus, list):
+            _FOCUS_LABELS = {
+                'economic': 'economic impact (GDP, revenue, jobs)',
+                'risk': 'risks and resilience',
+                'strategy': 'strategy and decisions',
+                'social': 'social and distributional effects',
+                'markets': 'markets and capital flows',
+                'stakeholders': 'stakeholder behavior and responses',
+                'policy': 'policy and regulation',
+            }
+            _focus_labels = [
+                _FOCUS_LABELS[str(f).lower()]
+                for f in _raw_focus
+                if str(f).lower() in _FOCUS_LABELS
+            ]
+            if _focus_labels:
+                simulation_requirement = (
+                    f"{simulation_requirement}\n\n"
+                    f"分析重点 / Analysis focus: emphasise "
+                    f"{', '.join(_focus_labels)} in agent discussion and topics."
+                )
+
         # 获取文档文本
         document_text = ProjectManager.get_extracted_text(state.project_id) or ""
         

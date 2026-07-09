@@ -45,6 +45,7 @@ _MODEL_LABELS = {
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
+                         analysis_focus: Optional[List[str]] = None,
                          user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
@@ -111,6 +112,29 @@ def _build_config_hints(section_title: str,
                 f"attribute it to one of these methodologies (e.g. "
                 f"'per the Input-Output estimate'). Do not over-cite."
             )
+
+    # Analysis focus: the emphasis dimensions the user selected on the
+    # Scenario page. Every section gets a nudge to weight the chosen lenses;
+    # the section most aligned with a focus gets the strongest directive.
+    if analysis_focus:
+        _FOCUS_GUIDANCE = {
+            "economic":    "quantified economic impact — GDP, revenue, jobs, multipliers",
+            "risk":        "risks, resilience, downside scenarios and mitigations",
+            "strategy":    "strategic decisions, options, and recommended actions",
+            "social":      "social and distributional effects across groups",
+            "markets":     "market and capital-flow effects — prices, investment, liquidity",
+            "stakeholders": "how key stakeholders behave and respond",
+            "policy":      "policy and regulatory implications and levers",
+        }
+        lenses = [_FOCUS_GUIDANCE.get(f, f) for f in analysis_focus]
+        lens_text = "; ".join(lenses)
+        out.append(
+            "[Analysis focus] The user asked the analysis to emphasise these "
+            f"dimensions: {lens_text}. Weight this section toward them where "
+            "relevant — surface findings, figures, and implications along these "
+            "lenses first. Do not omit the section's core purpose, but let these "
+            "priorities shape what you lead with and how much depth you give."
+        )
 
     # Baseline anchor (B): the user attached a document with real figures.
     # Ground the report in those numbers and, crucially, CONTRAST them with
@@ -1563,6 +1587,7 @@ class ReportAgent:
         max_rounds: Optional[int] = None,
         scenario_mode: str = "dual",
         economic_models: Optional[List[str]] = None,
+        analysis_focus: Optional[List[str]] = None,
         user_doc: Optional[str] = None,
     ):
         """
@@ -1614,6 +1639,10 @@ class ReportAgent:
             scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
         )
         self.economic_models = list(economic_models or [])
+        # Analysis-focus dimensions the user emphasised. Passed into
+        # _build_config_hints so each section prompt is nudged to weight the
+        # chosen dimensions (risk / strategy / social / …).
+        self.analysis_focus = list(analysis_focus or [])
 
         # User-uploaded document text (baseline anchor). Trimmed here; the
         # section prompt builder injects it with an instruction to cite the
@@ -2234,6 +2263,7 @@ class ReportAgent:
             section_title=section.title,
             scenario_mode=self.scenario_mode,
             economic_models=self.economic_models,
+            analysis_focus=self.analysis_focus,
             user_doc=self.user_doc,
         )
         if config_hints:

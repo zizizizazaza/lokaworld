@@ -295,6 +295,7 @@ def plan_workflow(
     confidence_level: int = 80,
     scenario_mode: str = "dual",
     economic_models: list | None = None,
+    analysis_focus: list | None = None,
     llm: LLMClient | None = None,
 ) -> WorkflowDAG:
     """Ask the Manager Agent to plan a workflow for `question`.
@@ -310,6 +311,7 @@ def plan_workflow(
     that ReportAgent will reference in its methodology section.
     """
     economic_models = list(economic_models or [])
+    analysis_focus = list(analysis_focus or [])
     client = llm or LLMClient()
     system = _build_system_prompt(mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
@@ -317,7 +319,7 @@ def plan_workflow(
     # Append the new hints as a short addendum so existing prompt text
     # stays unchanged. Keeps the planner's deterministic schema-output
     # behaviour while feeding the additional context.
-    if scenario_mode != "dual" or economic_models:
+    if scenario_mode != "dual" or economic_models or analysis_focus:
         addendum = ["\n\nAdditional planning context:"]
         if scenario_mode == "single":
             addendum.append("  - Scenario mode: SINGLE — describe one most-likely outcome path only.")
@@ -334,6 +336,17 @@ def plan_workflow(
             addendum.append(f"  - Economic models requested: {human}. "
                             f"ReportAgent will reference these methodologies "
                             f"in the methodology section.")
+        if analysis_focus:
+            _focus_names = {
+                "economic": "Economic impact", "risk": "Risk & resilience",
+                "strategy": "Strategy & decisions", "social": "Social & distribution",
+                "markets": "Markets & capital", "stakeholders": "Stakeholder behavior",
+                "policy": "Policy & regulation",
+            }
+            human = ", ".join(_focus_names.get(f, f) for f in analysis_focus)
+            addendum.append(f"  - Analysis focus: {human}. Weight the workflow "
+                            f"and report toward these dimensions — the simulation "
+                            f"topics and report sections should emphasise them.")
         system = system + "\n".join(addendum)
     user = f"Question: {question.strip()}\n\nProduce the WorkflowDAG JSON now."
 
@@ -363,6 +376,7 @@ def plan_workflow(
             # planning decisions, so we overwrite whatever the LLM put.
             raw["scenario_mode"] = scenario_mode
             raw["economic_models"] = economic_models
+            raw["analysis_focus"] = analysis_focus
             dag = _parse_and_validate(raw, workflow_id)
             logger.info(f"planned workflow {workflow_id} on attempt {attempt} "
                         f"({len(dag.nodes)} nodes, est {dag.total_est_minutes}m)")
@@ -379,6 +393,7 @@ def plan_workflow(
                                     confidence_level=confidence_level)
     default["scenario_mode"] = scenario_mode
     default["economic_models"] = economic_models
+    default["analysis_focus"] = analysis_focus
     return _parse_and_validate(default, workflow_id)
 
 

@@ -18,8 +18,11 @@ export default defineConfig({
     include: ['three', '3d-force-graph', 'three-spritetext'],
   },
   server: {
-    port: 3000,
-    strictPort: true,
+    // Fixed to 5173 to match the Docker port mapping (docker-compose.yml maps
+    // host 5173 → container 5173). A teammate had changed this to 3000 +
+    // strictPort on feat/benchmark, which made `localhost:5173` return
+    // ERR_EMPTY_RESPONSE in Docker (Vite was listening on 3000). Keep it 5173.
+    port: 5173,
     proxy: {
       '/api': {
         target: backendTarget,

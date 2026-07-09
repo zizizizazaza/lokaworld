@@ -79,6 +79,15 @@ def generate_report():
             str(m).lower()[:8] for m in _raw_models
             if str(m).lower() in _ALLOWED_MODELS
         ]
+        _raw_focus = data.get('analysis_focus') or []
+        if not isinstance(_raw_focus, list):
+            _raw_focus = []
+        _ALLOWED_FOCUS = {'economic', 'risk', 'strategy', 'social',
+                          'markets', 'stakeholders', 'policy'}
+        run_analysis_focus = [
+            str(f).lower()[:16] for f in _raw_focus
+            if str(f).lower() in _ALLOWED_FOCUS
+        ]
         # User-uploaded document text (baseline anchor, B). Forwarded to
         # ReportAgent so the report cites the user's real figures and
         # contrasts them with model-projected values.
@@ -174,6 +183,7 @@ def generate_report():
                     max_rounds=run_max_rounds,
                     scenario_mode=run_scenario_mode,
                     economic_models=run_economic_models,
+                    analysis_focus=run_analysis_focus,
                     user_doc=run_doc_text,
                 )
                 

@@ -786,6 +786,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         confidence_level=dag.confidence_level,
         scenario_mode=getattr(dag, 'scenario_mode', 'dual'),
         economic_models=list(getattr(dag, 'economic_models', []) or []),
+        analysis_focus=list(getattr(dag, 'analysis_focus', []) or []),
         doc_text=getattr(dag, 'doc_text', None),
     )
 
