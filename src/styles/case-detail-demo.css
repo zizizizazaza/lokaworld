@@ -2262,6 +2262,33 @@
   margin-bottom: 8px;
 }
 
+/* Editorial infographics inside the report archive: framed like a plate,
+   full column width, with a mono caption marking it a simulation output. */
+.flow-screen--case .cd-infographic {
+  margin: 30px 0;
+  padding: 0;
+  border: 1px solid var(--line-light);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #f5f0e6;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 14px 34px rgba(20, 30, 45, 0.08);
+}
+.flow-screen--case .cd-infographic__img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.flow-screen--case .cd-infographic__cap {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: rgba(28, 37, 48, 0.02);
+}
+
 /* Cited sources as FRAMELESS editorial pull-quotes — a top ink rule, serif
    italic body, and the source domain reading as a quiet attribution line.
    Was a cream bubble (gold left-stripe + rounded card + shadow); that read as

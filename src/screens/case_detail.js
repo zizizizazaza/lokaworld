@@ -1192,15 +1192,41 @@ export function createCaseDetail() {
         source: 'Knowledge graph extraction',
       },
     ];
+    // Editorial infographics (AI-generated, per case) dropped into the archive.
+    // Each self-removes via onerror when the per-case asset is absent, so cases
+    // without figures render exactly as before — no empty frames.
+    //   fig-a →章首总览 (prepended to the stack)
+    //   fig-b → Scenario Analysis section
+    //   fig-c → Risk Register section
+    const infographic = (suffix, alt) => `
+      <figure class="cd-infographic reveal" data-shot>
+        <img class="cd-infographic__img" src="/case-media/case-${index}-fig-${suffix}.png" alt="${_esc(alt)}"
+             loading="lazy" onerror="this.closest('.cd-infographic').remove()">
+        <figcaption class="cd-infographic__cap">Multi-agent simulation · forward projection</figcaption>
+      </figure>`;
+
     let secUid = 0;
+    let figBUsed = false;
+    let figCUsed = false;
     const reportSectionsHtml = (r.sections || []).map(s => {
       const sid = `cd-sec-${secUid++}`;
+      const title = s.title || '';
+      // Append the matching infographic INTO the section it illustrates —
+      // each figure at most ONCE (first matching section wins).
+      let fig = '';
+      if (!figBUsed && /scenario|outlook|trajector|forecast/i.test(title)) {
+        fig = infographic('b', 'Scenario comparison — simulated'); figBUsed = true;
+      } else if (!figCUsed && /\brisk\b|threat/i.test(title)) {
+        fig = infographic('c', 'Risk matrix — simulated'); figCUsed = true;
+      }
       return `
       <section class="report-section cd-report-section">
         <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>
-        <div class="report-section__body cd-report-section__body">${s.body || ''}</div>
+        <div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>
       </section>`;
     }).join('');
+    // Overview infographic leads the whole archive.
+    const reportStackHtml = infographic('a', 'How the licensing regime builds a hub — simulated') + reportSectionsHtml;
 
     // Scenario chart, derived from the headline metric + horizon (per case).
     const chartData = _chartData(demo);
@@ -1346,7 +1372,7 @@ export function createCaseDetail() {
       },
       {
         id: 'ch-report', num: '05', toc: 'Full report archive', title: 'Full report archive', band: 'light',
-        html: `<div class="cd-report-stack">${reportSectionsHtml}</div>`,
+        html: `<div class="cd-report-stack">${reportStackHtml}</div>`,
       },
       {
         id: 'ch-confidence', num: '06', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
