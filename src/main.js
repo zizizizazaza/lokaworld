@@ -10,6 +10,7 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
+import { createStudio } from './screens/studio.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -253,7 +254,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -717,7 +718,9 @@ function init() {
       return goToScreen(1);
     },
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark);
+  // Index 9: studio — the new two-pane (chat + workbench) session prototype.
+  const studio = createStudio(() => goToScreen(0));
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the

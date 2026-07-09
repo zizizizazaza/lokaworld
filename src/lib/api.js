@@ -11,7 +11,7 @@
 // global fetch — simpler but more invasive. Going with explicit
 // imports for clarity.
 
-import { getToken, logout, refreshSession } from './auth.js';
+import { getToken, logout, refreshSession, DEV_BYPASS_TOKEN } from './auth.js';
 
 let _authExpiredFired = false;
 // Single in-flight refresh so a burst of 401s (dashboard polling, KG
@@ -39,7 +39,10 @@ function _resolveUrl(input) {
 
 function _attachAuth(headers) {
   const token = getToken();
-  if (token && !headers.has('Authorization')) {
+  // Dev bypass token is local-only — never send it to the backend, which
+  // would reject it as "invalid token". Omitting it lets the backend's
+  // ALLOW_ANON path handle the request.
+  if (token && token !== DEV_BYPASS_TOKEN && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
   // Tell the backend's i18n layer (utils/locale.py) which language to
