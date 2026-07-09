@@ -229,7 +229,60 @@ def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     ValidationError if it's malformed."""
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
-    return WorkflowDAG.model_validate(payload)
+    dag = WorkflowDAG.model_validate(payload)
+    return _fix_dependencies(dag)
+
+
+def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
+    """Repair cross-node dependencies the Pydantic schema can't catch.
+
+    entity_extraction consumes the graph_id that graph_construction produces
+    (workflow_nodes.handle_entity_extraction requires ctx.graph_id). The LLM
+    planner sometimes emits entity_extraction WITHOUT a preceding
+    graph_construction — which used to blow the whole run up at runtime
+    ("entity_extraction requires graph_id"). The node handler now degrades
+    gracefully, but a dangling entity_extraction node is dead weight in the
+    timeline, so drop it here and rewire its edges so the DAG stays connected.
+    """
+    tools = {n.id: n.tool for n in dag.nodes}
+    has_graph_build = any(t == "graph_construction" for t in tools.values())
+    if has_graph_build:
+        return dag
+    orphan_ids = {nid for nid, t in tools.items() if t == "entity_extraction"}
+    if not orphan_ids:
+        return dag
+
+    logger.warning(
+        f"planner emitted entity_extraction without graph_construction "
+        f"({sorted(orphan_ids)}); dropping the orphan node(s) and rewiring."
+    )
+    # Rewire: for each orphan O, connect every predecessor P (edge P->O) to
+    # every successor S (edge O->S) so the chain isn't broken, then drop all
+    # edges touching O and O itself.
+    kept_nodes = [n for n in dag.nodes if n.id not in orphan_ids]
+    new_edges: list = []
+    for o in orphan_ids:
+        preds = [a for (a, b) in dag.edges if b == o and a not in orphan_ids]
+        succs = [b for (a, b) in dag.edges if a == o and b not in orphan_ids]
+        for p in preds:
+            for s in succs:
+                new_edges.append((p, s))
+    # Keep edges that don't touch any orphan, plus the bridged ones.
+    for (a, b) in dag.edges:
+        if a in orphan_ids or b in orphan_ids:
+            continue
+        new_edges.append((a, b))
+    # De-dup while preserving order.
+    seen = set()
+    deduped = []
+    for e in new_edges:
+        key = tuple(e)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(e)
+
+    return dag.model_copy(update={"nodes": kept_nodes, "edges": deduped})
 
 
 def plan_workflow(

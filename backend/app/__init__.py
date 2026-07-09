@@ -140,9 +140,20 @@ def create_app(config_class=Config):
     @app.route('/health')
     def health():
         return {'status': 'ok', 'service': 'MiroFish Backend'}
-    
+
+    # Heal orphaned runs left 'running' on disk by a previous process. On a
+    # fresh process the in-memory run registry is empty, so any status file
+    # still reading 'running' is a ghost — mark it 'interrupted' so the
+    # frontend stops reattaching to it (which caused stale progress to collide
+    # with new runs). Best-effort; never blocks startup.
+    try:
+        from .services.workflow_executor import reconcile_orphan_runs
+        reconcile_orphan_runs()
+    except Exception as e:  # pragma: no cover
+        logger.warning(f"orphan-run reconcile skipped: {e}")
+
     if should_log_startup:
         logger.info("MiroFish Backend 启动完成")
-    
+
     return app
 

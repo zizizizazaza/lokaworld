@@ -6782,7 +6782,7 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 .sc-adv__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px 40px; }
 
 .sc-param__head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; min-height: 24px; }
-.sc-param__label { font-family: 'JetBrains Mono', monospace; font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--flow-muted-soft); }
+.sc-param__label { font-family: 'Inter Tight', sans-serif; font-size: 0.88rem; font-weight: 500; color: var(--flow-fg); }
 .sc-param__value { font-family: 'Source Serif 4', serif; font-weight: 500; font-size: 1.4rem; letter-spacing: -0.005em; color: var(--flow-fg); }
 .sc-param__hint { font-family: 'Inter Tight', sans-serif; font-size: 0.85rem; color: var(--flow-muted); margin-top: 8px; line-height: 1.55; }
 .sc-param input[type="range"] {

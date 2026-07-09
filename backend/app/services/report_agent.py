@@ -714,7 +714,9 @@ TOOL_DESC_WEB_SEARCH = """\
 【关键使用规则】
 - 写报告时引用「研究机构」「数据来源」「政府声明」「新闻事件」 → 必须用这个工具
 - 不要再用 "ResearchFirm #1" / "GovernmentAgency #1" 这种占位名 — 用真实名字
-- 同时给出引文时必须标注真实 URL（结果里有 url 字段）
+- 引文括号里必须放**完整 URL**（结果里的 url 字段 / `(cite as: …)` 行），
+  例如 `(IMF 2025, https://imf.org/…/full/path)` —— **不能只写域名** `(imf.org)`，
+  否则读者点进去只到网站首页，找不到你引用的那篇原文
 
 【使用场景】
 - 需要为论点找真实数据支撑（GDP 数据、贸易统计、行业报告）
@@ -1193,8 +1195,8 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    - `[SIM]` 用于其他模拟世界工具（见"可用检索工具"清单）返回的内容
    - 格式示例：
 
-     正确（真实数据）：
-     > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (worldbank.org/...): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
+     正确（真实数据 —— 括号里放 web_search 给的完整 URL，不是光域名）：
+     > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (https://worldbank.org/reports/asean-hsr-2024): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
 
      正确（模拟数据）：
      > [SIM] 某地方政府代表（采访自模拟）："我们最担心的是建设期的就业稳定问题..."
@@ -1227,8 +1229,14 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
      不能出现在给读者看的报告里。
 
    **正确写法（替代 `(XXX #N)` 的全部合法形式）**：
-   · 引用真实机构（来自 web_search）：`(World Bank 2024)` / `(Eurostat)` /
-     `(IISS strategic comments)` / `(Reuters)` / `(IMF working paper)`
+   · 引用真实机构（来自 web_search）：**必须带完整 URL**，格式
+     `(机构名 年份, 完整URL)`，直接抄 web_search 结果里 `(cite as: ...)`
+     那一行给的 URL。例如：
+       `(World Bank 2024, https://worldbank.org/reports/asean-hsr-2024)`
+       `(IMF WEO, https://imf.org/en/Publications/WEO/Issues/2025/01/...)`
+       `(Reuters, https://reuters.com/business/autos/eu-tariff-2024-11-…)`
+     ⚠️ 只写域名（如 `(worldbank.org)`）是**不合格**的 —— 读者点不到原文。
+     web_search 结果里每条都给了完整 URL，务必原样抄进括号里。
    · 引用角色身份（不要编号）：`(a German automaker executive)` /
      `(an EU trade analyst)` / `(an industry association representative)` /
      `(a Chinese EV exporter)` / `(a supply chain manager)`
@@ -1240,6 +1248,9 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    · ❌ `(ResearchFirm #2)` / `(SupplyChainFirm #3)` / `(IndustryAssociation #1)`
    · ❌ `(Agent #7 reported)` ← Agent 内部 ID
    · ❌ `(Source #4)` / `(Expert #2)` ← 任何带 #数字 的"匿名引用"
+   · ❌ `(oecd.org)` / `(imf.org)` / `(worldbank.org)` ← 光秃秃的域名，没有
+     完整 URL —— 读者点进去只能到网站首页，找不到你引用的具体文章。
+     有 web_search 数据时必须补全成 `(OECD 2025, https://oecd.org/…完整路径)`。
 
    **检查清单（写完每段必做）**：
    1. 扫一遍这一段，查找所有 `#` 字符

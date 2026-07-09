@@ -453,6 +453,60 @@ def read_run_status(run_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+# States that mean "the worker thread should still be alive". Anything in one
+# of these on disk WITHOUT a matching in-memory _RUNS entry is an orphan — its
+# worker died (process restart / crash) but the status file was frozen at its
+# last write. The frontend would keep reattaching to it forever, so we heal it.
+_LIVE_STATUSES = {"running", "queued", "planning",
+                  "awaiting_decision", "awaiting_community"}
+
+
+def reconcile_orphan_runs() -> int:
+    """Mark every on-disk run that LOOKS live but has no in-memory worker as
+    'interrupted'. Called once at app startup: the process just (re)started, so
+    the in-memory _RUNS dict is empty and any status file still reading
+    'running' is a ghost from a previous process. Returns the number healed.
+
+    This is the fix for: after a backend restart, dozens of _run_*.status.json
+    files stay frozen at 'running / 90%'. The frontend reattaches to one, reads
+    'running', and pipes its stale progress into the live UI — colliding with a
+    genuinely new run and making the progress bar jump.
+    """
+    healed = 0
+    try:
+        uploads = _uploads_dir()
+    except Exception:
+        return 0
+    for path in uploads.glob("_run_*.status.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if data.get("status") not in _LIVE_STATUSES:
+            continue  # already terminal — leave it
+        run_id = data.get("run_id") or ""
+        with _RUNS_LOCK:
+            alive = run_id in _RUNS
+        if alive:
+            continue  # a real worker owns this one — don't touch
+        # Orphan: freeze it as interrupted so it stops looking live.
+        data["status"] = "interrupted"
+        data["error"] = (data.get("error")
+                         or "run interrupted (backend restarted; worker lost)")
+        if data.get("finished_at") is None:
+            data["finished_at"] = time.time()
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+            healed += 1
+        except Exception:
+            continue
+    if healed:
+        logger.info(f"reconcile_orphan_runs: healed {healed} orphan run(s) "
+                    f"to 'interrupted' on startup")
+    return healed
+
+
 # ---------------------------------------------------------------- Topological sort
 
 
