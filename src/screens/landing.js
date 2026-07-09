@@ -38,14 +38,113 @@ const USE_CASES = [
   { i: 5, type: 'Stress-test a shock', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
-const PAPERS = [
-  { date: 'OSDI ’16', pill: 'Published', featured: true, title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
-  { date: 'SIGCOMM ’23', pill: 'Published', featured: true, title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
-  { date: 'USENIX ATC ’25', pill: 'Published', title: 'Resource Multiplexing in Tuning & Serving LLMs', abstract: 'LLMStation spatially and temporally multiplexes concurrent fine-tuning and inference, delivering 1.38×–14.77× the throughput of prior systems while holding inference latency SLOs.', url: 'https://www.usenix.org/system/files/atc25-he-yongjun.pdf' },
-  { date: 'arXiv', pill: 'Preprint', title: 'Chrono: A P2P Network with Verifiable Causality', abstract: 'The Decaying Onion Bloom Clock scales independently of network size; incrementally verifiable computation proves each clock’s construction — verifiable causal ordering in a permissionless network.', url: 'https://arxiv.org/pdf/2310.08373' },
-  { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
+// Research is grouped by direction. Each group ties a body of published
+// work to the researcher / institution behind it, then lists that group's
+// papers as compact linked rows. Full reference list lives in the lab's
+// public doc; these are the canonical entries.
+const PAPER_GROUPS = [
+  {
+    key: 'formal', label: 'Formal Verification', lead: 'Joseph Sifakis · A.M. Turing Award',
+    papers: [
+      { venue: 'CACM', year: '2009', title: 'Model checking: algorithmic verification and debugging', authors: 'Clarke, Emerson & Sifakis', url: 'https://dl.acm.org/doi/10.1145/1592761.1592781' },
+      { venue: 'LNCS', year: '1982', title: 'Specification and verification of concurrent systems in CESAR', authors: 'Queille & Sifakis', url: 'https://sifakis.net/' },
+      { venue: 'ACM TECS', year: '2023', title: 'Trustworthy Autonomous System Development', authors: 'Sifakis & Harel', url: 'https://dl.acm.org/doi/10.1145/3545178' },
+      { venue: 'arXiv', year: '2024', title: 'Safe by Design Autonomous Driving Systems', authors: 'Bozga & Sifakis', url: 'https://arxiv.org/abs/2405.11995' },
+    ],
+  },
+  {
+    key: 'systems', label: 'Systems & Consensus', lead: 'Jialin Li · NUS',
+    papers: [
+      { venue: 'OSDI', year: '2016', title: 'Just Say NO to Paxos Overhead: Replacing Consensus with Network Ordering', authors: 'Li, Michael, Sharma, Szekeres & Ports', url: 'https://www.usenix.org/conference/osdi16/technical-sessions/presentation/li' },
+      { venue: 'SOSP', year: '2017', title: 'Eris: Coordination-Free Consistent Transactions Using In-Network Concurrency Control', authors: 'Li, Michael & Ports', url: 'https://www.comp.nus.edu.sg/~lijl/' },
+      { venue: 'SIGCOMM', year: '2023', title: 'NeoBFT: Accelerating Byzantine Fault Tolerance Using Authenticated In-Network Ordering', authors: 'Sun, Jiang, Khooi, Li & Li', url: 'https://doi.org/10.1145/3603269.3604874' },
+    ],
+  },
+  {
+    key: 'economics', label: 'Economics', lead: 'Frey · Oberholzer-Gee · Harvard',
+    papers: [
+      { venue: 'American Economic Review', year: '1997', title: 'The Cost of Price Incentives: Motivation Crowding-Out', authors: 'Frey & Oberholzer-Gee', url: 'https://ideas.repec.org/a/aea/aecrev/v87y1997i4p746-55.html' },
+      { venue: 'J. Political Economy', year: '2007', title: 'The Effect of File Sharing on Record Sales', authors: 'Oberholzer-Gee & Strumpf', url: 'https://doi.org/10.1086/511995' },
+      { venue: 'J. Political Economy', year: '1996', title: 'The Old Lady Visits Your Backyard: A Tale of Morals and Markets', authors: 'Frey, Oberholzer-Gee & Eichenberger', url: 'https://www.hbs.edu/faculty/Pages/profile.aspx?facId=251462' },
+    ],
+  },
+  {
+    key: 'data', label: 'Data & AI Systems', lead: 'Yao Lu',
+    papers: [
+      { venue: 'Tech Report', year: '2023', title: 'Computing in the Era of Large Generative Models: From Cloud-Native to AI-Native', authors: 'Lu et al.', url: 'https://yao.lu/ai_native.pdf' },
+      { venue: 'ACM SoCC', year: '2016', title: 'Optasia: A Relational Platform for Efficient Large-Scale Video Analytics', authors: 'Lu, Chowdhery & Kandula', url: 'http://yao.lu/socc16.pdf' },
+    ],
+  },
 ];
 
+
+// Line-art emblems (generic academic marks — NOT official institution logos;
+// swap in trademarked logos once clearance is in hand). Thin single-stroke,
+// restyled by CSS (currentColor) so they read as quiet glyphs.
+const EMBLEMS = {
+  laurel:  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15"/><path d="M12 19c-3.2 0-5.4-2.1-5.4-5.4 2.1 0 4.3 1.1 5.4 3.2"/><path d="M12 19c3.2 0 5.4-2.1 5.4-5.4-2.1 0-4.3 1.1-5.4 3.2"/><path d="M12 14.5c-2.7 0-4.5-1.7-4.5-4.5 1.8 0 3.6 1 4.5 2.7"/><path d="M12 14.5c2.7 0 4.5-1.7 4.5-4.5-1.8 0-3.6 1-4.5 2.7"/><path d="M9.5 21h5"/></svg>`,
+  shield:  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6l7-3z"/><path d="M9 11.5l2 2 4-4.2"/></svg>`,
+  columns: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4.5L21 8"/><path d="M5.5 8.5v9M9.5 8.5v9M14.5 8.5v9M18.5 8.5v9"/><path d="M4 18.5h16"/></svg>`,
+  gate:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9l8-5 8 5v11"/><path d="M3.2 9h17.6"/><path d="M9.5 20v-5.5h5V20"/></svg>`,
+  star:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7l1.5 3.2 3.5.4-2.6 2.4.7 3.5L12 15.2 8.9 16.9l.7-3.5L7 11l3.5-.4z"/></svg>`,
+  network: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="7" r="1.9"/><circle cx="18" cy="7" r="1.9"/><circle cx="12" cy="17" r="1.9"/><path d="M7.6 8.4l3.2 7M16.4 8.4l-3.2 7M7.7 7h8.6"/></svg>`,
+  chart:   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7 15l3.2-4.2 3 2L20 6"/></svg>`,
+  data:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>`,
+};
+
+// Institution / honor wall shown ABOVE the papers. Emblems are generic
+// line marks (see EMBLEMS). VERIFY the list — Tsinghua + MIT need a real
+// affiliation source before launch.
+// Real affiliations, using the processed logos from advaita.xyz (dropped
+// into public/logos/). Curated subset — the full set is in public/logos/.
+const INSTITUTIONS = [
+  { name: 'Harvard', logo: '/logos/color/harvard.png' },
+  { name: 'MIT', logo: '/logos/color/mit.png' },
+  { name: 'Stanford', logo: '/logos/color/stanford.png' },
+  { name: 'Princeton', logo: '/logos/color/princeton.png' },
+  { name: 'UC Berkeley', logo: '/logos/color/uc-berkeley.png' },
+  { name: 'NUS', logo: '/logos/color/nus.png' },
+];
+
+// Researchers behind the work. First entry is featured as the Turing hero.
+// No avatars — a field emblem stands in. Keep honors verifiable.
+// `photo`: drop a LICENSED headshot into public/ and set its path here
+// (e.g. '/team/sifakis.jpg'). Empty → falls back to the initials monogram.
+// Do NOT use the ACM Turing-site photo directly — it's copyrighted.
+const RESEARCHERS = [
+  { mark: 'laurel', initials: 'JS', photo: '/team/sifakis.jpg', name: 'Joseph Sifakis', field: 'Formal Verification', honor: 'A.M. Turing Award · 2007', note: 'Co-invented model checking — the formal-verification method behind mission-critical systems worldwide.' },
+  { mark: 'network', initials: 'JL', photo: '', name: 'Jialin Li', field: 'Distributed Systems', honor: 'NUS', note: 'In-network consensus and Byzantine fault tolerance — OSDI, SOSP, SIGCOMM.' },
+  { mark: 'chart', initials: 'OF', photo: '', name: 'Oberholzer-Gee · Frey', field: 'Economics', honor: 'Harvard', note: 'Motivation crowding, markets, and behaviour.' },
+  { mark: 'data', initials: 'YL', photo: '', name: 'Yao Lu', field: 'Data & AI Systems', honor: 'AI-native systems', note: 'Large-scale analytics and AI-native infrastructure.' },
+];
+
+// Avatar: a licensed photo if provided, else an initials monogram. If the
+// photo path 404s (file not dropped in yet), onerror swaps back to monogram.
+const avatarHtml = (r, cls) => r.photo
+  ? `<img class="${cls}" src="${r.photo}" alt="${r.name}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls}',textContent:'${r.initials}'}))">`
+  : `<span class="${cls}">${r.initials}</span>`;
+
+// Per-category card backgrounds for the papers marquee. Dark gradients as
+// placeholders — drop in real imagery (background-image URLs) later.
+const CAT_BG = {
+  'Formal Verification': 'linear-gradient(150deg, #22307a 0%, #0a1230 78%)',
+  'Systems & Consensus': 'linear-gradient(150deg, #0e5a52 0%, #04211d 78%)',
+  'Economics':           'linear-gradient(150deg, #6b4512 0%, #241503 78%)',
+  'Data & AI Systems':   'linear-gradient(150deg, #4a2270 0%, #160726 78%)',
+};
+// Free-license (Unsplash) topical photos per category, cycled across the
+// papers in that category. Files live in public/paper-bg/.
+const CAT_BG_IMGS = {
+  'Formal Verification': ['/paper-bg/arch-waves.jpg', '/paper-bg/arch-glass.jpg', '/paper-bg/skyscrapers.jpg', '/paper-bg/arch-orange.jpg'],
+  'Systems & Consensus': ['/paper-bg/towers-fog.jpg', '/paper-bg/facade.jpg', '/paper-bg/city.jpg'],
+  'Economics':           ['/paper-bg/grad-soft.jpg', '/paper-bg/grad-teal.jpg', '/paper-bg/bokeh.jpg'],
+  'Data & AI Systems':   ['/paper-bg/office.jpg', '/paper-bg/paint.jpg'],
+};
+// Flat list of every paper with its category + a topical background photo.
+const ALL_PAPERS = PAPER_GROUPS.flatMap((g) => {
+  const imgs = CAT_BG_IMGS[g.label] || [];
+  return g.papers.map((p, i) => ({ ...p, cat: g.label, bg: imgs[i % (imgs.length || 1)] || '' }));
+});
 
 // Authorities whose decisions Loka can simulate the impact of. Marks are
 // inline stroke SVGs, restyled by the ticker CSS (14px, hairline stroke,
@@ -250,6 +349,59 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
+    <!-- Architecture: the layered system (data → world model → simulation → decisions).
+         Hidden for now (per request) — markup kept so it can be restored by
+         removing style="display:none". -->
+    <section class="lw-arch" data-sec="arch" style="display:none">
+      <div class="lw-container">
+        <div class="lw-arch-head lw-reveal">
+          <span class="lw-mono lw-muted">Architecture</span>
+          <h2 class="lw-display lw-sechead lw-sechead--sm">From data to decisions.</h2>
+          <p class="lw-arch-lead">A causal economic world model — grounded in real data, simulated forward, checked for correctness, with humans in the loop at every step.</p>
+        </div>
+
+        <div class="lw-arch-grid lw-reveal">
+          <aside class="lw-arch-rail lw-arch-rail--human">
+            <span class="lw-arch-rail-t">Human in the loop</span>
+            <ul>
+              ${['Expert input & knowledge', 'Interactive steering', 'Review & approval', 'Feedback & learning'].map((x) => `<li>${x}</li>`).join('')}
+            </ul>
+          </aside>
+
+          <div class="lw-arch-stack">
+            ${[
+              { k: 'decision', t: 'Decision Intelligence', s: 'Generate, evaluate, and recommend actions', items: ['Scenario Generation', 'Policy Optimization', 'Counterfactual Analysis', 'Decision Recommendation'] },
+              { k: 'engine', t: 'Economic Simulation Engine', s: 'Simulate how the world evolves', items: ['Behavioral Agents', 'Institution Dynamics', 'Market Dynamics', 'Shock Propagation', 'Scenario Execution'] },
+              { k: 'model', t: 'Economic World Model', s: 'A structured, causal representation of the economy', items: ['Ontology', 'Behavior Models', 'Causal Structure', 'Institution Models', 'Constraints & Rules'] },
+              { k: 'data', t: 'Data Foundation', s: 'Diverse, high-quality, and continuously updated', items: ['Time-Series Data', 'Documents & Reports', 'Structured Data', 'Real-time Events', 'APIs & External Data'] },
+            ].map((L, i) => `
+              <div class="lw-arch-layer lw-arch-layer--${L.k}">
+                <div class="lw-arch-layer-h">
+                  <h3>${L.t}</h3>
+                  <span>${L.s}</span>
+                </div>
+                <div class="lw-arch-items">
+                  ${L.items.map((it) => `<span class="lw-arch-item">${it}</span>`).join('')}
+                </div>
+              </div>
+              ${i === 2 ? '<div class="lw-arch-state"><span>World State</span><small>Shared state representation</small></div>' : ''}
+            `).join('')}
+          </div>
+
+          <aside class="lw-arch-rail lw-arch-rail--verify">
+            <span class="lw-arch-rail-t">Formal Verification</span>
+            <ul>
+              ${['Invariants & constraints', 'Temporal logic', 'Model checking', 'Safety & correctness'].map((x) => `<li>${x}</li>`).join('')}
+            </ul>
+          </aside>
+        </div>
+
+        <div class="lw-arch-tags lw-reveal">
+          ${['Causally grounded', 'Behaviorally realistic', 'Formally verified', 'Human-centered'].map((t) => `<span>${t}</span>`).join('')}
+        </div>
+      </div>
+    </section>
+
     <section class="lw-compare-sec" data-sec="compare">
       <div class="lw-container">
         <div class="lw-compare-head lw-reveal">
@@ -309,7 +461,7 @@ export function createLanding(onStart, onDemo) {
     <section class="lw-usecases" data-sec="uc">
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
-        <h2 class="lw-display lw-sechead lw-reveal">One engine,<br>many decisions.</h2>
+        <h2 class="lw-display lw-sechead lw-sechead--sm lw-reveal">One engine,<br>many decisions.</h2>
         <div class="lw-uc-grid">
           ${USE_CASES.map((c, k) => `
             <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
@@ -330,41 +482,94 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
+    <!-- Pedigree: frameless bento on light — Turing laureate (left),
+         affiliations (top-right), other researchers (right). -->
     <section class="lw-research" data-sec="research">
-      <div class="lw-container">
-        <div class="lw-research-top">
-          <div class="lw-research-head">
-            <span class="lw-mono lw-muted">Research</span>
-            <h2 class="lw-display lw-sechead lw-reveal">Grounded in<br>peer-reviewed science.</h2>
-            <p class="lw-research-lead lw-reveal">Not a black box. The team is drawn from the labs that defined modern distributed systems and formal verification — the work behind LokaWorld is published, reviewed and cited, and open for you to read.</p>
-          </div>
-          <div class="lw-affil lw-reveal">
-            <span class="lw-affil-cap">Built by pioneers in formal verification, distributed systems, and economic modelling.</span>
-            <div class="lw-affil-grid">
-              ${[
-                ['A.M.', 'Turing Award'],
-                ['USENIX · OSDI', 'Best Paper'],
-                ['Cambridge, MA', 'Harvard'],
-                ['Cambridge, MA', 'MIT'],
-                ['Singapore', 'NUS'],
-              ].map(([k, n]) => `<div class="lw-affil-item"><span class="lw-affil-k">${k}</span><span class="lw-affil-n">${n}</span></div>`).join('')}
+      <div class="lw-rwrap">
+        <div class="lw-rhead lw-reveal">
+          <span class="lw-mono">Research</span>
+          <h2 class="lw-rhead-title">Built on frontier research.</h2>
+          <p class="lw-rhead-desc">A Turing Award laureate and researchers from the world's leading labs stand behind LokaWorld — with published, peer-reviewed work that defines the frontier of simulation science.</p>
+        </div>
+
+        <div class="lw-rlogos lw-reveal">
+          ${INSTITUTIONS.map((it) => `<img class="lw-rlogo" src="${it.logo}" alt="${it.name}" loading="lazy">`).join('')}
+        </div>
+
+        <div class="lw-lb">
+          <div class="lw-lb-grid">
+            <!-- stat -->
+            <div class="lw-lb-tile lw-lb-stat lw-reveal" style="grid-area:stat">
+              <div class="lw-lb-statnum"><span class="lw-lb-num">12+</span><span class="lw-lb-statlab">papers at top-tier venues</span></div>
+              <div class="lw-lb-areas">Formal verification · Systems · Economics · Data</div>
             </div>
+
+            <!-- award "logo" -->
+            <div class="lw-lb-tile lw-lb-logo lw-reveal" style="grid-area:award">
+              <span class="lw-lb-award-mark"><img src="/logos/turing.webp" alt="A.M. Turing Award" loading="lazy"></span>
+              <span class="lw-lb-award-name">A.M. Turing Award</span>
+            </div>
+
+            <!-- Sifakis testimonial -->
+            <div class="lw-lb-tile lw-lb-quote lw-lb-feat lw-reveal" style="grid-area:sifakis">
+              ${avatarHtml(RESEARCHERS[0], 'lw-lb-ava')}
+              <div class="lw-lb-quote-body">
+                <p class="lw-lb-quote-text">${RESEARCHERS[0].note}</p>
+                <span class="lw-lb-quote-name">${RESEARCHERS[0].name}</span>
+                <span class="lw-lb-quote-role">${RESEARCHERS[0].honor}</span>
+              </div>
+            </div>
+
+            <!-- Jialin Li testimonial -->
+            <div class="lw-lb-tile lw-lb-quote lw-reveal" style="grid-area:jialin">
+              ${avatarHtml(RESEARCHERS[1], 'lw-lb-ava')}
+              <div class="lw-lb-quote-body">
+                <p class="lw-lb-quote-text">${RESEARCHERS[1].note}</p>
+                <span class="lw-lb-quote-name">${RESEARCHERS[1].name}</span>
+                <span class="lw-lb-quote-role">${RESEARCHERS[1].honor} · ${RESEARCHERS[1].field}</span>
+              </div>
+            </div>
+
+            <!-- other researchers — one card each -->
+            ${[['frey', RESEARCHERS[2]], ['yao', RESEARCHERS[3]]].map(([area, r]) => `
+              <div class="lw-lb-tile lw-lb-person lw-reveal" style="grid-area:${area}">
+                ${avatarHtml(r, 'lw-lb-pava')}
+                <div class="lw-lb-pbody">
+                  <h3 class="lw-lb-pname">${r.name}</h3>
+                  <span class="lw-lb-prole">${r.honor} · ${r.field}</span>
+                  <p class="lw-lb-pnote">${r.note}</p>
+                </div>
+              </div>`).join('')}
           </div>
         </div>
-        <div class="lw-paperlist" data-prlist>
-          ${PAPERS.map((p, i) => {
-            const accents = ['#e5484d', '#c8e64a', '#2547f4', '#12a594', '#8e4ec6', '#f76b15'];
-            const acc = accents[i % accents.length];
-            return `
-            <a class="lw-pr" data-pr href="${p.url}" target="_blank" rel="noopener noreferrer" style="--acc:${acc}">
-              <span class="lw-pr-tag"><i></i>${p.date}${p.featured ? ' · Flagship' : ''}</span>
-              <div class="lw-pr-main">
-                <h3 class="lw-pr-title">${p.title}</h3>
-                <p class="lw-pr-abstract">${p.abstract}</p>
+      </div>
+    </section>
+
+    <!-- Papers: one horizontally-scrollable row per direction. -->
+    <section class="lw-papers" data-sec="papers">
+      <div class="lw-container">
+        <div class="lw-papers-head lw-reveal">
+          <span class="lw-mono lw-muted">Publications</span>
+          <h2 class="lw-display lw-sechead lw-sechead--sm">Read the papers.</h2>
+        </div>
+      </div>
+      <!-- Continuous auto-scrolling marquee of image-backed paper cards.
+           Track holds the list twice for a seamless loop; pauses on hover. -->
+      <div class="lw-marquee">
+        <div class="lw-marquee-track">
+          ${[...ALL_PAPERS, ...ALL_PAPERS].map((p, i) => `
+            <a class="lw-pcard2" href="${p.url}" target="_blank" rel="noopener noreferrer"
+               style="background-image:url('${p.bg}'); background-color:#0a0a0a"
+               ${i >= ALL_PAPERS.length ? 'aria-hidden="true" tabindex="-1"' : ''}>
+              <div class="lw-pcard2-top">
+                <span class="lw-pcard2-tag">${p.cat}</span>
+                <span class="lw-pcard2-title">${p.title}</span>
               </div>
-              <span class="lw-pr-cta">Read paper <span aria-hidden="true">→</span></span>
-            </a>`;
-          }).join('')}
+              <div class="lw-pcard2-foot">
+                <span class="lw-pcard2-role">${p.venue} · ${p.year}</span>
+                <span class="lw-pcard2-org">${p.authors}</span>
+              </div>
+            </a>`).join('')}
         </div>
       </div>
     </section>
@@ -578,28 +783,9 @@ export function createLanding(onStart, onDemo) {
   }, { threshold: 0.15 });
   el.querySelectorAll('.lw-reveal').forEach(n => io.observe(n));
 
-  // research focus list — the paper row nearest the viewport centre is sharp,
-  // the rest blur back (Aaru-style). Recomputed on scroll (rAF-throttled).
-  const prRows = [...el.querySelectorAll('[data-pr]')];
-  let prRaf = 0;
-  const updatePrFocus = () => {
-    prRaf = 0;
-    const mid = window.innerHeight / 2;
-    let best = null, bestDist = Infinity;
-    for (const r of prRows) {
-      const rect = r.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
-      const dist = Math.abs(rect.top + rect.height / 2 - mid);
-      if (dist < bestDist) { bestDist = dist; best = r; }
-    }
-    prRows.forEach(r => r.classList.toggle('is-focus', r === best));
-  };
-  window.addEventListener('scroll', () => { if (!prRaf) prRaf = requestAnimationFrame(updatePrFocus); }, { passive: true });
-  window.addEventListener('resize', updatePrFocus);
-
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {
@@ -614,7 +800,7 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('resize', updateNavTone);
 
   // kick once mounted
-  el._onActivate = () => { running = true; kick(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
+  el._onActivate = () => { running = true; kick(); updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('loka:auth-changed', renderAuth);

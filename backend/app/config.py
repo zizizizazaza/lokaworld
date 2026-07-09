@@ -31,6 +31,14 @@ class Config:
     LLM_API_KEY = os.environ.get('LLM_API_KEY')
     LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'https://api.openai.com/v1')
     LLM_MODEL_NAME = os.environ.get('LLM_MODEL_NAME', 'gpt-4o-mini')
+    # Per-request timeout (seconds) for LLM calls. The OpenAI SDK default is
+    # 600s (10 min) — far too long: a single slow/hung request stalls the whole
+    # report_generation node until it finally errors. 120s fails fast enough to
+    # let max_retries kick in while still allowing long report sections.
+    LLM_TIMEOUT = float(os.environ.get('LLM_TIMEOUT', '120'))
+    # How many times the SDK retries a timed-out / transient request before
+    # giving up. Each retry uses a fresh timeout window.
+    LLM_MAX_RETRIES = int(os.environ.get('LLM_MAX_RETRIES', '3'))
     
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')

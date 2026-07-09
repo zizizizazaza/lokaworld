@@ -27,6 +27,7 @@ export async function planWorkflow({
   confidenceLevel = 80,
   scenarioMode = 'dual',
   economicModels = [],
+  analysisFocus = [],
   docText = '',
 }) {
   const payload = {
@@ -47,6 +48,10 @@ export async function planWorkflow({
     // Methodology hint: array of model keys (io, cge, mc, dsge, var)
     // the user wants ReportAgent to ground its analysis in.
     economic_models: economicModels,
+    // Analysis focus: array of dimension keys (economic, risk, strategy,
+    // social, markets, stakeholder, policy) the user emphasised. Steers
+    // report emphasis AND simulation topics.
+    analysis_focus: analysisFocus,
   };
   // Optional: extracted text from a user-uploaded document on the
   // Scenario page. Backend stamps it on the DAG so the

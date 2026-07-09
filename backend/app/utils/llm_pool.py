@@ -48,7 +48,15 @@ class LLMEndpoint:
     model: str
 
     def create_client(self) -> OpenAI:
-        return OpenAI(api_key=self.api_key, base_url=self.base_url)
+        # Same explicit timeout + retries as LLMClient — without them pooled
+        # requests use the SDK's 600s default, so a slow endpoint hangs the
+        # report/profile nodes until they error ("Request timed out.").
+        return OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=Config.LLM_TIMEOUT,
+            max_retries=Config.LLM_MAX_RETRIES,
+        )
 
 
 class LLMPool:

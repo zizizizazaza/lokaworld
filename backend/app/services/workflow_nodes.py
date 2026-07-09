@@ -80,6 +80,11 @@ class NodeContext:
     confidence_level: Optional[int] = None
     scenario_mode: str = "dual"
     economic_models: List[str] = field(default_factory=list)
+    # Analysis-focus dimensions (e.g. ['economic', 'risk']) the user
+    # emphasised. Consumed two ways: profile_generation appends them to the
+    # simulation_requirement (steers agent topics), and report_generation
+    # forwards them to ReportAgent (steers section emphasis).
+    analysis_focus: List[str] = field(default_factory=list)
     # Plain-text content extracted from the user's uploaded document
     # (see /api/project/extract-doc-text). When non-empty, the
     # stakeholder_expansion node forwards it as extra_context to the
@@ -688,6 +693,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         "use_llm_for_profiles": True,
         "parallel_profile_count": pool.suggested_parallel,
         "target_agent_count": ctx.agent_count,
+        # Steer agent topics toward the user's analysis-focus dimensions.
+        # simulation.py appends these to the simulation_requirement, which
+        # drives hot_topics / event config generation downstream.
+        "analysis_focus": list(ctx.analysis_focus or []),
     })
     if not prep.get("success"):
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
@@ -1332,6 +1341,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "max_rounds": ctx.max_rounds,
                          "scenario_mode": ctx.scenario_mode,
                          "economic_models": list(ctx.economic_models or []),
+                         "analysis_focus": list(ctx.analysis_focus or []),
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded

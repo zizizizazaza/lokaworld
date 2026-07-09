@@ -2364,6 +2364,47 @@
   padding-bottom: 10px;
 }
 
+/* ── Qualitative matrix tables re-set as an editorial entry list (built by
+   initReportArchive). A prose "condition → action → impact" grid reads as a
+   heavy spec sheet; this de-cards it into hairline-separated entries — a serif
+   title with labelled sub-rows beneath — matching the frameless language. ──── */
+.flow-screen--case .cd-qual { margin: 28px 0; border-top: 2px solid var(--ink); }
+.flow-screen--case .cd-qual__entry {
+  padding: 20px 0;
+  border-bottom: 1px solid var(--line);
+}
+.flow-screen--case .cd-qual__entry:last-child { border-bottom: 0; }
+.flow-screen--case .cd-qual__title {
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 12px;
+  letter-spacing: -0.01em;
+}
+.flow-screen--case .cd-qual__field {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 18px;
+  padding: 5px 0;
+}
+.flow-screen--case .cd-qual__lbl {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 2px;
+}
+.flow-screen--case .cd-qual__val {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+@media (max-width: 640px) {
+  .flow-screen--case .cd-qual__field { grid-template-columns: 1fr; gap: 3px; }
+}
+
 /* Editorial number highlight: standalone numeric values inside cells (money,
    percentages, ranges, multipliers) are wrapped in .cd-num by initReportArchive
    and set in mono + accent ink, so the figures jump out of prose the way a
@@ -2527,9 +2568,7 @@
 }
 .flow-screen--case .cd-report-kpi__item {
   padding: 18px 24px 16px 0;
-  border-right: 1px solid var(--line);
 }
-.flow-screen--case .cd-report-kpi__item:last-child { border-right: 0; }
 .flow-screen--case .cd-report-kpi__v {
   font-family: var(--serif);
   font-weight: 700;
@@ -2575,6 +2614,21 @@
   width: 300px;
   margin: 6px 0 20px 34px;
 }
+/* A full-width data-viz figure (line/timeline placed full-after) must NOT wrap
+   beside a leftover right-float from earlier in the section — otherwise it
+   squashes into a narrow column next to a stacked sidebar and the whole section
+   misaligns (the index=2 collision). Clear any prior float first. Tables and
+   the KPI band get the same treatment for the same reason. */
+.flow-screen--case .cd-dv:not(.cd-dv--side),
+.flow-screen--case .cd-report-section__body > table,
+.flow-screen--case .cd-report-section__body .report-data-table,
+.flow-screen--case .cd-report-kpi {
+  clear: both;
+}
+/* Never let more than a couple of side figures stack in one column: a 3rd+
+   consecutive right-float clears below the previous one so they don't overhang
+   past the prose into the next block. */
+.flow-screen--case .cd-dv--side + .cd-dv--side + .cd-dv--side { clear: right; }
 @media (max-width: 760px) {
   .flow-screen--case .cd-dv--side { float: none; width: auto; margin: 24px 0; }
 }
@@ -2626,6 +2680,19 @@
 .flow-screen--case .cd-dv-mx__dots { display: inline-flex; gap: 4px; }
 .flow-screen--case .cd-dv-mx__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
 .flow-screen--case .cd-dv-mx__dot.is-on { background: var(--accent); }
+
+/* ── Data-viz coordinate charts (line + bar) — rendered by ECharts into a host
+   div, editorial gold. Same frameless top-rule + mono-caption language as the
+   tables/KPI band. Chart colours/labels are set in the ECharts option (see
+   _dvChartOption in case-magic.js). ─────────────────────────────────────────── */
+.flow-screen--case .cd-dv-chart { border-top: 2px solid var(--ink); padding-top: 14px; }
+.flow-screen--case .cd-dv-chart__cap {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 12px;
+}
+/* ECharts host — height is set inline (px) by the mount pass BEFORE init so the
+   canvas isn't laid out at 0 height. Width fills the figure / side column. */
+.flow-screen--case .cd-dv-chart__ec { width: 100%; }
 
 /* ── Full report archive — WIDE reading measure ──────────────────────────────
    The one long-form reading chapter. Every other chapter keeps the tighter
