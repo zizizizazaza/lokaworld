@@ -787,9 +787,180 @@ function initRailOnDark(main, screen) {
 }
 
 /* ── Orchestrator ────────────────────────────────────────────────────────── */
+/* ── Full report archive polish (Tier-1 data bars + Tier-2 lede) ─────────── */
+// Turns the long-form report from a grey text scroll into a designed document,
+// using ONLY structure the report already emits. Two passes, both scoped to
+// #ch-report so no other chapter is touched.
+function initReportArchive(main) {
+  const report = main.querySelector('#ch-report');
+  if (!report) return () => {};
+  const reduce = prefersReducedMotion();
+
+  // ── Section opener: first paragraph becomes a stand-first lede + drop cap ──
+  report.querySelectorAll('.cd-report-section__body').forEach((body) => {
+    // First direct-child <p> with real prose (skip empty / chart wrappers).
+    const p = [...body.children].find(
+      (el) => el.tagName === 'P' && (el.textContent || '').trim().length > 40,
+    );
+    if (!p) return;
+    p.classList.add('cd-lede-para');
+    // Drop cap only when the paragraph actually starts with a letter (::first-
+    // letter would land on a digit/quote otherwise, which reads as a typo).
+    if (/^[A-Za-z]/.test((p.textContent || '').trimStart())) {
+      p.classList.add('cd-dropcap');
+    }
+  });
+
+  // ── First section only: hand-authored KPI headline band ────────────────────
+  // Report tables are too heterogeneous to auto-extract a clean "key metric"
+  // set, so the KPI band is hand-curated per case and injected once, above the
+  // opening section's body. Data lives on #ch-report[data-kpi] as JSON:
+  //   [{ v: "+8–12", l: "New licensed issuers", s: "Months 1–12" }, ...]
+  // Absent attribute → no band (every other case keeps the plain opener).
+  const firstBody = report.querySelector('.cd-report-section .cd-report-section__body');
+  const kpiRaw = report.getAttribute('data-kpi');
+  if (firstBody && kpiRaw && !report.querySelector('.cd-report-kpi')) {
+    let kpis = null;
+    try { kpis = JSON.parse(decodeURIComponent(kpiRaw)); } catch { kpis = null; }
+    if (Array.isArray(kpis) && kpis.length) {
+      const band = document.createElement('div');
+      band.className = 'cd-report-kpi';
+      band.innerHTML = kpis.slice(0, 3).map((k) => (
+        `<div class="cd-report-kpi__item">`
+        + `<div class="cd-report-kpi__v">${k.v ?? ''}</div>`
+        + `<div class="cd-report-kpi__l">${k.l ?? ''}</div>`
+        + (k.s ? `<div class="cd-report-kpi__s">${k.s}</div>` : '')
+        + `</div>`
+      )).join('');
+      // After the lede paragraph if present, else at the top of the body.
+      const lede = firstBody.querySelector('p.cd-lede-para');
+      if (lede && lede.nextSibling) firstBody.insertBefore(band, lede.nextSibling);
+      else firstBody.insertBefore(band, firstBody.firstChild);
+    }
+  }
+
+  // ── Editorial data-viz figures — hand-curated real-data figures paired with
+  // prose ("图文配套"). Spec lives on #ch-report[data-viz] as JSON (see
+  // CASE_DATAVIZ in use_case_demos.js). Each figure names an `anchor` substring;
+  // it's placed relative to the first paragraph containing it, so if a report
+  // regeneration rewords the prose the figure quietly drops rather than landing
+  // in the wrong place. Built with textContent (data is trusted + in-repo). ──
+  const vizRaw = report.getAttribute('data-viz');
+  if (vizRaw && !report.querySelector('.cd-dv')) {
+    let figs = null;
+    try { figs = JSON.parse(decodeURIComponent(vizRaw)); } catch { figs = null; }
+    const paras = [...report.querySelectorAll('.cd-report-section__body > p')];
+    const el = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    const buildFig = (f) => {
+      const side = f.place !== 'full-after';
+      const fig = el('figure', `cd-dv${side ? ' cd-dv--side' : ''}`);
+      if (f.type === 'big') {
+        fig.classList.add('cd-dv-big');
+        fig.append(el('div', 'cd-dv-big__v', f.v));
+        if (f.l) fig.append(el('div', 'cd-dv-big__l', f.l));
+        if (f.s) fig.append(el('figcaption', 'cd-dv-big__s', f.s));
+      } else if (f.type === 'timeline') {
+        fig.classList.add('cd-dv-tl');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-tl__cap', f.cap));
+        (f.rows || []).forEach((row) => {
+          const r = el('div', 'cd-dv-tl__row');
+          r.append(el('div', 'cd-dv-tl__t', row.t), el('div', 'cd-dv-tl__d', row.d));
+          fig.append(r);
+        });
+      } else if (f.type === 'matrix') {
+        fig.classList.add('cd-dv-mx');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-mx__cap', f.cap));
+        (f.rows || []).forEach((row) => {
+          const r = el('div', 'cd-dv-mx__row');
+          r.append(el('span', `cd-dv-mx__name${row.lead ? ' is-lead' : ''}`, row.name));
+          const dots = el('span', 'cd-dv-mx__dots');
+          for (let i = 0; i < 3; i++) dots.append(el('span', `cd-dv-mx__dot${i < (row.level || 0) ? ' is-on' : ''}`));
+          r.append(dots);
+          fig.append(r);
+        });
+      } else {
+        return null;
+      }
+      return fig;
+    };
+    // Resolve an anchor to a body-level block to place the figure against.
+    // Prefer a direct-child <p>; else fall back to ANY descendant containing the
+    // anchor and climb to its top-level child of the section body (so anchors
+    // that live in a <strong> lead-in, a list, or a table still place). Tracks
+    // already-used targets so two figures with overlapping anchors don't stack
+    // on the same block. Returns null if the anchor isn't in the prose at all.
+    const used = new Set();
+    const resolveTarget = (anchor) => {
+      const direct = paras.find((p) => !used.has(p) && (p.textContent || '').includes(anchor));
+      if (direct) return direct;
+      const bodies = [...report.querySelectorAll('.cd-report-section__body')];
+      for (const body of bodies) {
+        if (!(body.textContent || '').includes(anchor)) continue;
+        // deepest descendant that still contains the anchor, then climb to a
+        // direct child of the body.
+        let hit = [...body.querySelectorAll('*')].find((n) => (n.textContent || '').includes(anchor)) || body;
+        while (hit.parentNode && hit.parentNode !== body) hit = hit.parentNode;
+        if (hit && hit.parentNode === body && !used.has(hit)) return hit;
+      }
+      return null;
+    };
+    if (Array.isArray(figs)) {
+      figs.forEach((f) => {
+        if (!f || !f.anchor) return;
+        const p = resolveTarget(f.anchor);
+        if (!p) return; // prose reworded → skip quietly
+        used.add(p);
+        const fig = buildFig(f);
+        if (!fig) return;
+        // side-before / side-after float and must precede the paragraph so the
+        // text wraps beside them; full-after sits after the paragraph as a block.
+        if (f.place === 'full-after') p.parentNode.insertBefore(fig, p.nextSibling);
+        else p.parentNode.insertBefore(fig, p); // side figures: before, float right
+      });
+    }
+  }
+
+  // ── Editorial number highlight (replaces the old value-bar treatment) ──
+  // Wrap standalone data figures inside table cells in <span class="cd-num">
+  // so money / percentages / ranges / multipliers read in mono accent ink —
+  // the figures pop the way a well-set financial table reads, without bars or
+  // fills (which looked like half-loaded blocks on text-heavy tables).
+  // Matches: $28B · 58–62% · 1.7× · +6.5pp · 120–160M · 2,000 · 3.6x
+  const NUM_RE = /(?<![A-Za-z])(?:[$£€]\s?)?[+-]?\d[\d,]*(?:\.\d+)?(?:\s?[–-]\s?[+-]?\d[\d,]*(?:\.\d+)?)?\s?(?:%|pp|bn|B|M|K|GW|×|x)?\b/g;
+  const skip = new Set(['TD-DONE']);
+  report.querySelectorAll('.cd-report-section__body td').forEach((td) => {
+    // Only touch leaf cells with no child elements (avoid double-wrapping /
+    // clobbering links). One text pass, replace bare figures with spans.
+    if (td.children.length || td.dataset.numDone) return;
+    const raw = td.textContent;
+    if (!raw || !/\d/.test(raw)) return;
+    // Require the cell to be data-like: short-ish and figure-dense. Long prose
+    // cells ("80–85% of displaced workers re-employed within 18 months…") are
+    // left as plain text — highlighting every number there would be noise.
+    const digits = (raw.match(/\d/g) || []).length;
+    const isDataCell = raw.length <= 32 || digits / raw.length > 0.18;
+    if (!isDataCell) return;
+    td.dataset.numDone = '1';
+    td.innerHTML = raw.replace(NUM_RE, (m) => (/\d/.test(m) ? `<span class="cd-num">${m}</span>` : m));
+  });
+
+  // Table figures are shown STATICALLY — no count-up. The animation left most
+  // numeric columns sitting in a greyed "not yet arrived" state on load, which
+  // read as "the data failed to load" rather than a flourish. The .cd-num gold
+  // mono highlight is enough emphasis on its own.
+
+  return () => {};
+}
+
 export function mountCaseMagic({ screen, main }) {
   const cleanups = [];
   cleanups.push(initReveal(main));
+  cleanups.push(initReportArchive(main));
   cleanups.push(initCountUp(main));
   cleanups.push(initTextScrub(main, screen));
   cleanups.push(initReadingProgress(main, screen));

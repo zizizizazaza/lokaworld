@@ -8,6 +8,7 @@ import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.
 import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
 import { getDemoCase } from '../lib/participation_state.js';
 import { enrichReport } from '../data/use_case_demos.js';
+import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 
 const SECTIONS = [
   { id: 'rs-abstract', toc: 'Executive Brief' },
@@ -294,6 +295,199 @@ export function createReport() {
         background: rgba(251,124,77,0.10);
         color: #c2410c;
         border: 1px solid rgba(251,124,77,0.35);
+      }
+
+      /* ── Evidence layer (A/B/C) ──────────────────────────────────────
+         A. Inline citation pills — every "(mckinsey.com)" style citation
+            becomes a small clickable blue chip so the grounding is visible
+            in-line instead of vanishing into grey serif prose. */
+      #screen-report .ev-cite {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin: 0 1px;
+        padding: 0.5px 7px 0.5px 5px;
+        border-radius: 999px;
+        background: rgba(14,165,233,0.09);
+        border: 1px solid rgba(14,165,233,0.28);
+        color: #0369a1 !important;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 0.78em;
+        font-weight: 500;
+        font-style: normal;
+        line-height: 1.3;
+        text-decoration: none;
+        white-space: nowrap;
+        vertical-align: baseline;
+        transition: background 0.13s ease, border-color 0.13s ease, transform 0.08s ease;
+      }
+      #screen-report .ev-cite:hover {
+        background: rgba(14,165,233,0.16);
+        border-color: rgba(14,165,233,0.5);
+      }
+      #screen-report .ev-cite:active { transform: translateY(0.5px); }
+      /* Deep-link citations (backfilled full article URL) read as solid +
+         slightly bolder so they're visibly stronger than home-page-only
+         domain citations. */
+      #screen-report .ev-cite--deep {
+        background: rgba(14,165,233,0.16);
+        border-color: rgba(14,165,233,0.45);
+        font-weight: 600;
+      }
+      #screen-report .ev-cite--deep:hover {
+        background: rgba(14,165,233,0.24);
+      }
+      #screen-report .ev-cite__ico { font-size: 0.82em; line-height: 1; }
+      #screen-report .ev-cite__txt {
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* B. Per-section evidence bar — sits under each <h2>. */
+      #screen-report .ev-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: -6px 0 20px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: rgba(15,23,42,0.025);
+        border: 1px solid rgba(15,23,42,0.06);
+      }
+      #screen-report .ev-bar__label {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #94a3b8;
+        margin-right: 2px;
+      }
+      #screen-report .ev-bar__chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      #screen-report .ev-bar__chip--real {
+        background: rgba(14,165,233,0.10);
+        color: #0369a1;
+        border: 1px solid rgba(14,165,233,0.30);
+      }
+      #screen-report .ev-bar__chip--sim {
+        background: rgba(251,124,77,0.10);
+        color: #c2410c;
+        border: 1px solid rgba(251,124,77,0.32);
+      }
+      #screen-report .ev-bar__ico { font-size: 12px; line-height: 1; }
+
+      /* C. Evidence summary section (appended at end of report). */
+      #screen-report .ev-sum__stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 0 0 26px;
+      }
+      #screen-report .ev-sum__stat {
+        padding: 18px 20px;
+        border-radius: 10px;
+        background: linear-gradient(180deg, #fef9f3 0%, #fdf4ec 100%);
+        border: 1px solid rgba(251,124,77,0.18);
+        text-align: center;
+      }
+      #screen-report .ev-sum__stat-num {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-size: 32px;
+        line-height: 1;
+        color: #ea6a3c;
+        font-weight: 600;
+      }
+      #screen-report .ev-sum__stat-lbl {
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 12px;
+        color: #64748b;
+        margin-top: 8px;
+        line-height: 1.35;
+      }
+      #screen-report .ev-sum__group { margin-bottom: 22px; }
+      #screen-report .ev-sum__gh {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: #334155;
+        margin: 0 0 12px;
+      }
+      #screen-report .ev-sum__gh-ico { font-size: 15px; }
+      #screen-report .ev-sum__list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      #screen-report .ev-sum__list--sim {
+        flex-direction: column;
+        gap: 10px;
+      }
+      #screen-report .ev-sum__row {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(14,165,233,0.07);
+        border: 1px solid rgba(14,165,233,0.22);
+      }
+      #screen-report .ev-sum__ico { font-size: 12px; line-height: 1; }
+      #screen-report .ev-sum__link {
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 500;
+        color: #0369a1;
+        text-decoration: none;
+      }
+      #screen-report .ev-sum__link:hover { text-decoration: underline; }
+      #screen-report .ev-sum__count {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10.5px;
+        color: #64748b;
+      }
+      #screen-report .ev-sum__simrow {
+        padding: 12px 16px;
+        border-radius: 8px;
+        background: rgba(251,124,77,0.06);
+        border-left: 3px solid rgba(251,124,77,0.5);
+      }
+      #screen-report .ev-sum__simtext {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-style: italic;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #1e293b;
+      }
+      #screen-report .ev-sum__simsec {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #c2410c;
+        margin-top: 8px;
+      }
+      #screen-report .ev-sum__empty { color: #94a3b8; font-size: 13px; }
+      @media (max-width: 560px) {
+        #screen-report .ev-sum__stats { grid-template-columns: 1fr; }
       }
       /* On narrow screens collapse the badge to icon-only so it doesn't
          eat the quote's top line. */
@@ -1140,6 +1334,9 @@ export function createReport() {
       docEl.querySelectorAll('.report-data-table th').forEach(th => {
         th.style.color = '#0f172a';
       });
+
+      // Evidence layer: highlight citations, per-section bars, summary section.
+      _applyEvidence(docEl);
     } catch (err) {
       console.warn('report._loadProject failed:', err);
     }
@@ -1219,6 +1416,9 @@ export function createReport() {
         return `<li><a href="#${id}">${s.num ? s.num + '. ' : ''}${s.title || ''}</a></li>`;
       }).join('');
     }
+
+    // Evidence layer: highlight citations, per-section bars, summary section.
+    _applyEvidence(docEl);
   };
 
   // Whenever the report screen is shown during a use-case demo, render the
@@ -1398,6 +1598,57 @@ export function createReport() {
     // replays the full hero/planning animations from scratch instead
     // of bumping into a stale state from the run we're walking away from.
     window.dispatchEvent(new CustomEvent('loka:new-analysis'));
+  }
+
+  // ── Evidence layer (A + B + C) ───────────────────────────────────────
+  // Shared by BOTH render paths (_loadProject / _loadDemoReport). Runs after
+  // the doc HTML is in place: highlights inline citations into pills (A),
+  // stamps a per-section evidence bar (B), and appends an "Evidence" summary
+  // section + TOC entry aggregating every de-duped source (C). Idempotent —
+  // the evidence.js helpers guard against double-application, and we drop any
+  // previously-appended Evidence section before rebuilding.
+  function _applyEvidence(docEl) {
+    if (!docEl) return;
+    try {
+      // Clear a stale Evidence section if this doc is being re-rendered.
+      const stale = docEl.querySelector('#report-evidence-section');
+      if (stale) stale.remove();
+
+      const ev = applyEvidence(docEl);
+      if (!ev || (ev.totals.uniqueSources === 0 && ev.totals.simCitations === 0)) return;
+
+      // (C) Append the Evidence summary as a final section so it prints in
+      // the PDF and scroll-spies like any other section.
+      const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
+      const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 8px;color:#0f172a;font-weight:600;";
+      const evSection = document.createElement('section');
+      evSection.className = 'report-section';
+      evSection.id = 'report-evidence-section';
+      evSection.setAttribute('style', SECTION_STYLE);
+      evSection.innerHTML =
+        `<h2 class="report-section__h" style="${H2_STYLE}">` +
+        `<span class="report-section__num" style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;">E</span>` +
+        `Evidence &amp; Sources</h2>` +
+        `<p style="font-family:'Source Serif 4',serif;font-size:14px;line-height:1.6;color:#64748b;margin:0 0 18px;">` +
+        `Every claim in this report is grounded. Below is the de-duplicated list of ` +
+        `real-world sources cited throughout, plus the simulation-derived evidence ` +
+        `drawn directly from the multi-agent run.</p>` +
+        renderEvidenceSummaryHtml(ev);
+      // Insert before the footer if present, else append.
+      const foot = docEl.querySelector('.report-doc__foot');
+      if (foot) docEl.insertBefore(evSection, foot);
+      else docEl.appendChild(evSection);
+
+      // Add a TOC entry pointing at it.
+      const tocList = el.querySelector('#report-toc-list');
+      if (tocList && !tocList.querySelector('a[href="#report-evidence-section"]')) {
+        const li = document.createElement('li');
+        li.innerHTML = `<a href="#report-evidence-section">E. Evidence &amp; Sources</a>`;
+        tocList.appendChild(li);
+      }
+    } catch (e) {
+      console.warn('[report] evidence layer failed:', e);
+    }
   }
 
   function _wireDocActions() {

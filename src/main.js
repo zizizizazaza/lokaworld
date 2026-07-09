@@ -138,7 +138,11 @@ navbar.querySelector('.flow-nav__brand-link').addEventListener('click', () => {
   goToScreen(0);
 });
 navbar.querySelectorAll('.flow-nav__step').forEach(btn => {
-  btn.addEventListener('click', () => goToScreen(parseInt(btn.dataset.screen)));
+  // Step tabs (Scenario / Simulation / Report) switch screens WITHIN the
+  // current project — keep the url's ?project= / ?run= so tabbing between
+  // Simulation and Report keeps showing the same run's data. (Non-project
+  // destinations like Scenario are scrubbed by _buildScreenUrl anyway.)
+  btn.addEventListener('click', () => goToScreen(parseInt(btn.dataset.screen), { keepParams: true }));
 });
 const _flowNavWb = navbar.querySelector('.flow-nav__workbench');
 if (_flowNavWb) {
@@ -251,16 +255,44 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Scenario via the router below rather than opening the orphaned screen.
 const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
 
-function _hashForIndex(index) {
-  // Preserve query-string suffix (?project=xxx) when navigating between
-  // screens so a refresh on Simulation/Report keeps loading the same
-  // project bundle.
+// Only these screens are allowed to carry a ?project= in their hash. Any
+// other destination gets a bare hash — this is what stops a stale
+// #agents?project=X or #report?project=X from riding along to Home/Scenario.
+const PROJECT_SCREENS = new Set([3, 4]); // 3=Simulation, 4=Report
+
+// Build the full URL for a destination screen from an explicit param model,
+// NEVER by inheriting the current location.search / hash query. Callers state
+// what the destination should carry:
+//   opts.project — a project id to attach as #<screen>?project=<id>
+//   opts.run     — a run id to attach as ?run=<id> in location.search
+//   opts.keepParams — legacy: reuse the CURRENT url's project/run (only used
+//                     where the existing URL is already known-correct)
+// If neither project nor run (and not keepParams) is given, the URL is clean:
+// no ?run=, no ?project=. This is the desired default for Home/Scenario/etc.
+function _buildScreenUrl(index, opts = {}) {
   const base = SCREEN_HASHES[index] || '';
-  if (!base) return '';
-  const cur = window.location.hash || '';
-  const qIdx = cur.indexOf('?');
-  if (qIdx >= 0) return base + cur.slice(qIdx);
-  return base;
+
+  // Resolve which project / run the destination URL should carry.
+  let project = opts.project || null;
+  let run = opts.run || null;
+  if (opts.keepParams) {
+    if (!project) {
+      const m = (window.location.hash || '').match(/project=([^&]+)/);
+      project = m && m[1] ? decodeURIComponent(m[1]) : null;
+    }
+    if (!run) {
+      try { run = new URL(window.location.href).searchParams.get('run'); } catch {}
+    }
+  }
+  // Backward-compat: clearProject means "no project/run at all".
+  if (opts.clearProject) { project = null; run = null; }
+  // Guard: only Simulation/Report may carry a project in the hash.
+  if (!PROJECT_SCREENS.has(index)) { project = null; run = null; }
+
+  const search = run ? `?run=${encodeURIComponent(run)}` : '';
+  let hash = base;
+  if (base && project) hash = `${base}?project=${encodeURIComponent(project)}`;
+  return window.location.pathname + search + hash;
 }
 
 function _indexForHash(hash) {
@@ -298,8 +330,14 @@ function goToScreen(index, opts = {}) {
   // `pushState` adds a history entry (browser back returns to previous
   // screen), `replaceState` doesn't (used when responding to popstate).
   if (!opts.skipHistory) {
-    const newHash = _hashForIndex(index);
-    const fullUrl = window.location.pathname + window.location.search + newHash;
+    // Declarative URL model: the URL's ?run= / ?project= are rebuilt from
+    // scratch based on what the DESTINATION screen should carry — we never
+    // inherit whatever happened to be on location.search/hash before. This
+    // is the single choke-point that prevents stale-param residue no matter
+    // which call site triggered the navigation.
+    //   - opts.project: attach ?project=<id> in the hash (Report/Simulation)
+    //   - opts.run:     attach ?run=<id> in location.search (live Simulation)
+    const fullUrl = _buildScreenUrl(index, opts);
     try {
       if (opts.replaceHistory) {
         history.replaceState({ screen: index }, '', fullUrl);
@@ -309,7 +347,10 @@ function goToScreen(index, opts = {}) {
     } catch {
       // Some embed environments (sandboxed iframes) reject history calls;
       // fall back to direct hash assignment which still updates the bar.
-      window.location.hash = newHash;
+      // fullUrl already encodes the correct hash (+ any ?params); take the
+      // part from '#' on so we don't try to set a cross-origin location.
+      const hIdx = fullUrl.indexOf('#');
+      window.location.hash = hIdx >= 0 ? fullUrl.slice(hIdx) : '';
     }
   }
 
@@ -456,7 +497,10 @@ function init() {
     // Plan screen is gone from the flow: go straight to Simulation and run
     // the plan→run pipeline in the background. The invite gate + a light
     // confirm already fired in input.js before this handler was called.
-    goToScreen(3);
+    // clearProject: this is a BRAND-NEW run — drop any ?project= left over
+    // from a previous run so the fresh Simulation screen doesn't
+    // auto-hydrate the old project's knowledge graph.
+    goToScreen(3, { clearProject: true });
     startNewRun(scenario, params);
   });
 
@@ -626,7 +670,8 @@ function init() {
     // Hop to the agents (simulation) screen so the user sees progress.
     // Without a DAG we can't show the live timeline panel, but agents.js
     // already has _loadProject which will hydrate once project_id appears.
-    goToScreen(3);
+    // clearProject: brand-new run — drop any stale ?run=/?project=.
+    goToScreen(3, { clearProject: true });
     const final = await pollPipeline(runId, () => {
       /* progress events broadcast via main.js event system later */
     });
@@ -640,23 +685,24 @@ function init() {
     onSubmit: () => goToScreen(3),
     onBack:   () => goToScreen(1),
   });
-  const agents    = createAgents(() => goToScreen(4));
+  // agents' "skip sim" / "view analytics" buttons jump to Report for the
+  // SAME project the user is currently viewing — keep the current url params.
+  const agents    = createAgents(() => goToScreen(4, { keepParams: true }));
   const report    = createReport();
   const login     = createLogin();
   const dashboard = createDashboard({
     onNewAnalysis:    () => goToScreen(1),
     onOpenSimulation: (pid) => {
-      // Re-attach to a running plan: jump to Simulation with project hash
-      const url = `${window.location.pathname}${window.location.search}#agents?project=${encodeURIComponent(pid)}`;
-      try { history.replaceState({ screen: 3 }, '', url); } catch {}
+      // Re-attach to a running plan: jump to Simulation with project hash.
+      // Route through goToScreen's declarative URL builder (project: pid) so
+      // any stale ?run= from a previous run is dropped — do NOT inherit
+      // location.search here.
       loadProjectIntoAllScreens(pid);
-      goToScreen(3, { skipHistory: true });
+      goToScreen(3, { replaceHistory: true, project: pid });
     },
     onOpenReport: (pid) => {
-      const url = `${window.location.pathname}${window.location.search}#report?project=${encodeURIComponent(pid)}`;
-      try { history.replaceState({ screen: 4 }, '', url); } catch {}
       loadProjectIntoAllScreens(pid);
-      goToScreen(4, { skipHistory: true });
+      goToScreen(4, { replaceHistory: true, project: pid });
     },
   });
 
@@ -759,24 +805,11 @@ function init() {
   window.addEventListener('loka:navigate-to-report', (e) => {
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
-    // Stamp the report URL with the COMPLETED run's project id before
-    // navigating. goToScreen(4) alone would keep whatever ?project= /
-    // ?run= was already on the URL (via _hashForIndex), which is the
-    // PREVIOUS run's id — so the address bar showed a stale project even
-    // though _loadProject above rendered the correct (new) one. Write the
-    // fresh id and drop the now-finished ?run= so the URL matches content.
-    if (projectId) {
-      try {
-        const u = new URL(window.location.href);
-        u.searchParams.delete('run');
-        u.hash = `#report?project=${encodeURIComponent(projectId)}`;
-        history.replaceState({ screen: 4 }, '', u.pathname + u.search + u.hash);
-      } catch {}
-      // skipHistory so goToScreen doesn't overwrite the URL we just set.
-      goToScreen(4, { skipHistory: true });
-    } else {
-      goToScreen(4);
-    }
+    // Go to Report stamped with the COMPLETED run's project id. The
+    // declarative builder attaches ONLY ?project=<new id> and drops the
+    // now-finished ?run= — so the address bar always matches the content
+    // _loadProject just rendered (no stale previous-run id lingering).
+    goToScreen(4, { replaceHistory: true, project: projectId || undefined });
   });
 
   // ── Live-run id in the URL ──────────────────────────────────────────
@@ -795,7 +828,12 @@ function init() {
   }
   window.addEventListener('loka:run-started', (e) => {
     const runId = e.detail && e.detail.runId;
-    if (runId) _setUrlRunId(runId);
+    // `silent` runs are background re-attachments on a CLEAN url (user opened
+    // the home page while a run happens to be alive elsewhere). Don't stamp
+    // ?run= onto the address bar in that case — the user didn't ask to be on
+    // a run URL. Foreground starts / refreshes of a run URL leave silent
+    // unset, so they stamp as before.
+    if (runId && !(e.detail && e.detail.silent)) _setUrlRunId(runId);
   });
   ['loka:run-completed', 'loka:run-failed', 'loka:run-cancelled'].forEach(evt => {
     window.addEventListener(evt, () => _setUrlRunId(null));
@@ -847,10 +885,10 @@ function init() {
   });
 
   // If the page loads with #agents?project=xxx / #report?project=xxx /
-  // #plan / #scenario already in the URL, route there. The query-string
-  // suffix `?project=xxx` is preserved through subsequent goToScreen
-  // calls (see _hashForIndex) so a refresh on Simulation/Report keeps
-  // loading the same project bundle.
+  // #plan / #scenario already in the URL, route there. The boot handler
+  // below passes the parsed project id explicitly into goToScreen (see
+  // _buildScreenUrl) so a refresh on Simulation/Report keeps loading the
+  // same project bundle, while non-project screens stay clean.
   // Share-link boot — `?share=<token>` on the URL means a read-only
   // visitor with no Privy session. Bypass login + dashboard entirely
   // and route straight to Report once we have the project id from
@@ -893,7 +931,7 @@ function init() {
       // call lands on undefined.
       setTimeout(() => {
         loadProjectIntoAllScreens(pid);
-        goToScreen(4, { replaceHistory: true });
+        goToScreen(4, { replaceHistory: true, project: pid });
       }, 0);
     } else {
       console.warn('share mode: missing project_id in hash');
@@ -911,7 +949,8 @@ function init() {
         loadProjectIntoAllScreens(pid);
         // Replace history (don't push) so back-button doesn't return to
         // the empty initial state — user expects "back" to leave the app.
-        goToScreen(targetScreen ?? 4, { replaceHistory: true });
+        // Carry the project from the hash so the rebuilt URL matches it.
+        goToScreen(targetScreen ?? 4, { replaceHistory: true, project: pid });
       }, 150);
     } else if (targetScreen === 7 && !shareActive) {
       const idxMatch = hash.match(/index=([^&]+)/);
@@ -922,8 +961,10 @@ function init() {
         window.scrollTo(0, 0);
       }, 100);
     } else if (targetScreen != null && targetScreen > 0 && !shareActive) {
-      // Hash but no project — just route to the named screen.
-      setTimeout(() => goToScreen(targetScreen, { replaceHistory: true }), 100);
+      // Hash but no project — route to the named screen. keepParams so a
+      // live `#agents?run=X` boot keeps its ?run= (the reattach IIFE below
+      // reconnects to it); a bare hash stays bare.
+      setTimeout(() => goToScreen(targetScreen, { replaceHistory: true, keepParams: true }), 100);
     }
   }
 
@@ -931,13 +972,14 @@ function init() {
   // (e.g. init probe + dashboard click) doesn't spawn duplicate polls.
   const _attached = new Set();
 
-  async function reattachToRun(runId, { navigateToSim = false } = {}) {
+  async function reattachToRun(runId, { navigateToSim = false, silent = false } = {}) {
     if (!runId) return;
     if (_attached.has(runId)) {
-      // Already polling this run — just bring the user to the live view.
-      if (navigateToSim) goToScreen(3, { replaceHistory: true });
+      // Already polling this run — just bring the user to the live view,
+      // stamping the run id onto the URL so a refresh reconnects.
+      if (navigateToSim) goToScreen(3, { replaceHistory: true, run: runId });
       window.dispatchEvent(new CustomEvent('loka:run-started', {
-        detail: { runId, dag: null, resuming: true },
+        detail: { runId, dag: null, resuming: true, silent },
       }));
       return;
     }
@@ -948,28 +990,43 @@ function init() {
     if (!r.ok) { clearActiveRun(); return; }
     const body = await r.json();
     const status = body && body.data;
-    if (!status) return;
-    if (status.status === 'completed' && status.project_id) {
+    // No parseable status → treat as dead, not live. Returning without
+    // clearing used to leave a stale localStorage active-run that would be
+    // re-probed on every load; clear it so we don't keep chasing a ghost.
+    if (!status || !status.status) { clearActiveRun(); return; }
+
+    const st = status.status;
+    if (st === 'completed') {
       clearActiveRun();
-      loadProjectIntoAllScreens(status.project_id);
-      goToScreen(4, { replaceHistory: true });
+      // Only jump to the report if we actually have a project to show.
+      if (status.project_id) {
+        loadProjectIntoAllScreens(status.project_id);
+        goToScreen(4, { replaceHistory: true, project: status.project_id });
+      }
       return;
     }
-    if (status.status === 'failed' || status.status === 'error') {
-      clearActiveRun();
-      return;
-    }
-    if (status.status === 'cancelled') {
+    // Whitelist the states that are genuinely still in flight. ANYTHING
+    // else (failed / error / cancelled / an unknown or empty value) is
+    // treated as terminal — we clear the active-run record and bail WITHOUT
+    // dispatching loka:run-started. This is the fix for a cancelled/finished
+    // run leaving progressiveRunActive=true (the "LIVE RUN / Hold tight"
+    // ghost over 222 stale nodes when the URL was a clean #agents).
+    const LIVE_STATES = new Set([
+      'running', 'queued', 'planning',
+      'awaiting_decision', 'awaiting_community',
+    ]);
+    if (!LIVE_STATES.has(st)) {
       clearActiveRun();
       return;
     }
 
     _attached.add(runId);
     setActiveRun(runId, null);
-    if (navigateToSim) goToScreen(3, { replaceHistory: true });
+    // Live run: go to Simulation with ?run= so a refresh reconnects.
+    if (navigateToSim) goToScreen(3, { replaceHistory: true, run: runId });
     console.log('[main] reattaching to live run', runId);
     window.dispatchEvent(new CustomEvent('loka:run-started', {
-      detail: { runId, dag: null, resuming: true },
+      detail: { runId, dag: null, resuming: true, silent },
     }));
 
     const { pollRun, fetchRunTimeline } =
@@ -1027,26 +1084,40 @@ function init() {
       });
   }
 
-  // Refresh-during-run recovery: re-attach to a still-alive run. Prefer
-  // the run id carried on the URL (`?run=<id>` — set by _setUrlRunId when
-  // the run started, so a shared link / refreshed Simulation tab can
-  // reconnect), then fall back to the localStorage active-run record.
+  // Refresh-during-run recovery: re-attach to a still-alive run.
+  //
+  // We ONLY auto-navigate to the Simulation screen when the URL itself
+  // carries `?run=<id>` — i.e. the user refreshed a Simulation/live URL and
+  // clearly expects to land back on the live view. When the URL is clean
+  // (e.g. the user deliberately opened `localhost:5173` to reach the home
+  // page), we still reconnect to any localStorage active-run SILENTLY in the
+  // background (so completion/report events still fire) but do NOT drag the
+  // user off the page they asked for.
   (async () => {
     try {
-      let runId = null;
-      try { runId = new URL(window.location.href).searchParams.get('run'); } catch {}
-      if (!runId) {
-        const { getActiveRun } = await import('./lib/participation_state.js');
-        const active = getActiveRun();
-        runId = active && active.runId;
-      }
-      if (runId) {
-        await reattachToRun(runId);
-        // If user landed on a non-Simulation screen, jump them to it so
-        // they see the live progress.
+      let urlRunId = null;
+      try { urlRunId = new URL(window.location.href).searchParams.get('run'); } catch {}
+
+      if (urlRunId) {
+        // URL says "I'm on a run" — reconnect and jump to the live view,
+        // keeping the ?run= that's already there.
+        await reattachToRun(urlRunId);
         if (currentScreen !== 3 && currentScreen !== 4) {
-          goToScreen(3, { replaceHistory: true });
+          goToScreen(3, { replaceHistory: true, run: urlRunId });
         }
+        return;
+      }
+
+      // No ?run= on the URL — reconnect to a background run without
+      // hijacking navigation. reattachToRun defaults navigateToSim:false,
+      // so the user stays wherever they landed (home / dashboard / etc.).
+      const { getActiveRun } = await import('./lib/participation_state.js');
+      const active = getActiveRun();
+      const bgRunId = active && active.runId;
+      if (bgRunId) {
+        // silent: reconnect for completion events, but don't navigate AND
+        // don't stamp ?run= onto the clean url the user asked for.
+        await reattachToRun(bgRunId, { silent: true });
       }
     } catch (e) {
       console.warn('[main] reattach probe failed:', e);

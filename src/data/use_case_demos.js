@@ -400,15 +400,24 @@ export function densifyKG(kg, target = 480) {
 export function enrichReport(demo) {
   if (!demo || !demo.report) return demo && demo.report;
   const r = demo.report;
-  const agents = (demo.params && demo.params.agentCount) || 2000;
   const horizon = (demo.params && demo.params.timeHorizon) || 'the modelled horizon';
   const sections = (r.sections || []).slice();
+
+  // Entity count = the SAME number the hero shows ("World model · N entities"):
+  // densifyKG padded to the shared 720 target. Kept in lockstep with the hero so
+  // the Methodology figure never contradicts it. (KG_TARGET=720 also lives in
+  // case_detail.js; keep the two in sync if that changes.) We describe it as the
+  // world model's ENTITIES — not "agents" — because that's what the graph counts.
+  const entityCount = (() => {
+    try { return densifyKG(demo.kg || { nodes: [], edges: [] }, 720).nodes.length; }
+    catch { return 720; }
+  })();
 
   // Insert Methodology right after the Executive Summary (index 1).
   const methodology = {
     num: 'M',
     title: 'Methodology',
-    body: `<p>This analysis was produced by the Loka world-model engine, not by closed-form econometrics alone. We instantiate <strong>${agents.toLocaleString()} autonomous agents</strong> sampled from real demographic and firm-level distributions for the relevant economy, each carrying occupation, income band, balance-sheet posture, and a behavioural profile. Agents interact over the OASIS multi-agent engine across a dual-scenario run, forming and revising expectations as the policy or event unfolds.</p>
+    body: `<p>This analysis was produced by the Loka world-model engine, not by closed-form econometrics alone. We instantiate a <strong>${entityCount.toLocaleString()}-entity world model</strong> — actors, institutions, policy levers, and indicators sampled from real demographic and firm-level distributions for the relevant economy, each carrying occupation, income band, balance-sheet posture, and a behavioural profile. These entities interact over the OASIS multi-agent engine across a dual-scenario run, forming and revising expectations as the policy or event unfolds.</p>
 <p>Agent-level behaviour is then aggregated and passed through three quantitative layers: an input-output model (sectoral linkages and multipliers), a computable general-equilibrium (CGE) layer (price and factor-market feedback), and a Monte-Carlo pass (n=10,000) that propagates uncertainty into the confidence intervals reported here. Outputs are reconciled against historical analogues where available, which is what lets us separate net-new value from substitution and report figures over ${horizon}.</p>` ,
   };
 
@@ -423,5 +432,363 @@ export function enrichReport(demo) {
   const out = sections.slice();
   out.splice(1, 0, methodology); // after Executive Summary
   out.push(limits);
-  return { ...r, sections: out };
+  return {
+    ...r,
+    sections: out,
+    kpis: r.kpis || CASE_KPIS[demo.id] || null,
+    dataviz: r.dataviz || CASE_DATAVIZ[demo.id] || null,
+  };
 }
+
+// Hand-curated headline figures for the archive's opening KPI band, keyed by
+// case id. Deliberately NOT in the auto-generated report files (which carry a
+// "do not hand-edit" banner and would drop these on regeneration) and NOT
+// auto-extracted — report tables are too heterogeneous for a clean rule, so
+// each set is picked by hand from the case's Executive Summary. Only cases
+// listed here get a band; the rest keep a plain prose opener. Rendered by
+// initReportArchive in case-magic.js off #ch-report[data-kpi].
+const CASE_KPIS = {
+  'cyberport-stablecoin': [
+    { v: '+8–12', l: 'New licensed issuers', s: 'Months 1–12 · projected' },
+    { v: '15–25%', l: 'Fintech employment growth', s: 'Stablecoin-adjacent roles' },
+    { v: '$2–4T', l: 'HK-settled volume / yr', s: 'Baseline by Month 36' },
+  ],
+  'diversification': [
+    { v: '$28–36B', l: 'Total economic activity unlocked', s: '5-year · multiplier 1.4–1.8x' },
+    { v: '58–62%', l: 'Non-oil GDP share by Year 5', s: 'Base case · up from ~50–55%' },
+    { v: '320–420K', l: 'Net private-sector jobs', s: '5-year horizon · central case' },
+  ],
+  'clean-water': [
+    { v: '$4.30', l: 'Return per dollar invested', s: 'WHO/UN-Water · 10-year basis' },
+    { v: '5-to-1', l: 'Economic return multiple', s: 'Aggregate 10-year program' },
+    { v: '300–600K', l: 'Cumulative DALYs averted', s: '2M-beneficiary cohort' },
+  ],
+  'cultural-expo': [
+    { v: '$2.8–4.2B', l: 'Incremental GDP contribution', s: 'Year-long · multiplier effect' },
+    { v: '8–12M', l: 'Total visitor volume', s: '60–65% international' },
+    { v: '82–88%', l: 'Average hotel occupancy', s: 'vs. baseline 72–78%' },
+  ],
+  'microfinance': [
+    { v: '20–40%', l: 'Household income uplift', s: 'With paired training' },
+    { v: '2.2–2.8x', l: 'Economic multiplier effect', s: '24–36 month cumulative' },
+    { v: '65–85%', l: '24-month business survival', s: 'Credit + training' },
+  ],
+  'residency-visa': [
+    { v: '15–25%', l: 'FDI increase, knowledge sectors', s: 'Within 2–3 years' },
+    { v: '3.2–3.8%', l: 'Cumulative skilled inflow', s: 'By Year 10 · of workforce' },
+    { v: '35–50%', l: 'Housing price rise, gateway cities', s: 'Year 1–10 cumulative' },
+  ],
+  'climate-adaptation': [
+    { v: '$10.50', l: 'Benefits per dollar invested', s: 'By 2040 · adaptation baseline' },
+    { v: '$12.5B', l: 'Total losses avoided', s: 'By 2040 · cumulative' },
+    { v: '18,500', l: 'Resilient jobs created', s: '2026–2040 · all phases' },
+  ],
+  'sovereign-ai': [
+    { v: '$25B', l: 'Seven-year infrastructure commitment', s: 'Sovereign AI initiative' },
+    { v: '8→18%', l: 'Digital economy share, non-oil GDP', s: 'By 2033 · projected' },
+    { v: '12,000+', l: 'High-skill jobs created', s: 'Direct + indirect · 7 years' },
+  ],
+  'honduras-remittance': [
+    { v: '$450–540M', l: 'Annual household savings', s: 'Cost cut · 2.5M households' },
+    { v: '25.7%', l: 'Remittances as share of GDP', s: '2024 · Honduras' },
+    { v: '1.2–1.4x', l: 'GDP multiplier per dollar saved', s: 'Five-year horizon' },
+  ],
+  'ai-whitecollar': [
+    { v: '30%', l: 'White-collar jobs automated', s: 'By 2031 · four economies' },
+    { v: '1.8–2.1%', l: 'US GDP growth projected', s: '2026–2031 CAGR' },
+    { v: '+2.1–3.2pp', l: 'Inequality surge potential', s: 'Gini increase' },
+  ],
+  'ai-labor-buffers': [
+    { v: '6–7%', l: 'US workforce facing displacement', s: 'Goldman Sachs · 2026–2036' },
+    { v: '12–18mo', l: 'Income gap during retraining', s: 'Market-led US model' },
+    { v: '4.1–4.6%', l: 'Structural unemployment, Year 10', s: 'US baseline' },
+  ],
+  'sovereign-ai-funds': [
+    { v: '$320B', l: 'AI economic value by 2030', s: 'Middle East region' },
+    { v: '3x', l: 'Growth per employee, AI-heavy industry', s: '2-year measured' },
+    { v: '121%', l: 'UAE AI talent growth rate', s: 'Global-leading' },
+  ],
+  'taylor-swift': [
+    { v: 'S$400–600M', l: 'Direct visitor spending', s: 'Five key channels' },
+    { v: '1.8–2.2x', l: 'GDP multiplier effect', s: 'Cascading sectors' },
+    { v: 'S$720M–1.3B', l: 'Total GDP contribution', s: '0.3–0.6pp annual growth' },
+  ],
+};
+
+// Hand-curated EDITORIAL DATA-VIZ figures for the archive, keyed by case id.
+// Leadership asked for "图文配套" (figure-with-text pairing); AI illustration
+// would clash with the report's editorial voice and read as slop, so instead we
+// pair prose with real-data figures — a big number, a milestone timeline, a
+// competitor comparison. Same hand-authored-per-case constraint as CASE_KPIS:
+// which figure suits which paragraph is an editorial call, not auto-extractable.
+//
+// Each figure: { type, anchor, place, ...typeFields }
+//   type:   'big' | 'timeline' | 'matrix'
+//   anchor: a verbatim substring of the target paragraph's text — the figure is
+//           placed relative to the FIRST paragraph containing it (see
+//           initReportArchive). If no paragraph matches, the figure is skipped
+//           (so a report regeneration that reworded the prose degrades quietly).
+//   place:  'side-before' | 'side-after' (float right) | 'full-after' (full width)
+// Rendered by initReportArchive in case-magic.js off #ch-report[data-viz].
+const CASE_DATAVIZ = {
+  // One figure per body section, varied by type so the archive reads as a
+  // designed document rather than a repeated template. Every value is a real
+  // figure taken from that section's own prose. Anchors are chosen inside the
+  // matching section so the figures land spread through the report, not bunched.
+  'cyberport-stablecoin': [
+    // 00 Executive Summary — global market scale
+    {
+      type: 'big', place: 'side-before', anchor: 'exceeded $33 trillion',
+      v: '$33T', l: 'Global stablecoin transaction volume', s: 'End of 2025 · Plasma',
+    },
+    // 00 Executive Summary — competitive positioning
+    {
+      type: 'matrix', place: 'side-before', anchor: 'Singapore has progressed',
+      cap: 'Stablecoin issuer-licensing maturity',
+      rows: [
+        { name: 'Hong Kong', level: 3, lead: true },
+        { name: 'United States', level: 2 },
+        { name: 'European Union', level: 2 },
+        { name: 'Singapore', level: 1 },
+      ],
+    },
+    // 02 Situation Assessment — the 36-month window
+    {
+      type: 'timeline', place: 'full-after', anchor: 'legal gray zone',
+      cap: '36-month projection window',
+      rows: [
+        { t: 'Aug 1, 2025', d: 'Stablecoins Ordinance takes effect — HKMA licensing regime live' },
+        { t: 'Months 1–12', d: '+8–12 licensed issuers form at Cyberport' },
+        { t: 'Months 3–36', d: '15–25% employment growth in stablecoin-adjacent roles' },
+        { t: 'Aug 2028 · M36', d: '$2–4T annual HK-settled volume; self-reinforcing hub' },
+      ],
+    },
+    // 03 Core Findings — issuers licensed so far
+    {
+      type: 'big', place: 'side-before', anchor: 'lists exactly two entities',
+      v: '2', l: 'Licensed issuers on the HKMA register', s: 'Jun 2026 · HSBC + Anchorpoint',
+    },
+    // 04 Scenario Analysis — Bull / Base / Bear issuer counts by Y3
+    {
+      type: 'matrix', place: 'side-before', anchor: 'optimistic, baseline, and adverse',
+      cap: 'Licensed issuers by June 2029 · by scenario',
+      rows: [
+        { name: 'Bull case', level: 3, lead: true },
+        { name: 'Base case', level: 2 },
+        { name: 'Bear case', level: 1 },
+      ],
+    },
+    // 05 Risk Register — the three risk dimensions
+    {
+      type: 'matrix', place: 'side-before', anchor: 'regulatory tightening, competitive displacement',
+      cap: 'Risk exposure by dimension',
+      rows: [
+        { name: 'Regulatory tightening', level: 3 },
+        { name: 'Competitive displacement', level: 2 },
+        { name: 'Execution delivery', level: 2 },
+      ],
+    },
+    // 06 Recommendations — base-case target
+    {
+      type: 'big', place: 'side-before', anchor: '4–5 total licensed issuers',
+      v: '4–5', l: 'Target licensed issuers', s: 'Base case · by June 2029',
+    },
+  ],
+  'diversification': [
+    { type: 'matrix', place: 'side-before', anchor: 'non-oil GDP share reaches', cap: 'Gulf baseline economy profile', rows: [
+      { name: 'UAE non-oil GDP share', level: 3, lead: true },
+      { name: 'Saudi non-oil GDP share', level: 3 },
+      { name: 'Mid-tier diversifier baseline', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'blended multiplier', v: '1.48x', l: 'Blended multiplier across sectors', s: 'Compresses to 1.1–1.2x under delays' },
+    { type: 'matrix', place: 'side-before', anchor: 'Bull Case', cap: 'Scenario outcomes at Year 5', rows: [
+      { name: 'Bull: 63–65% non-oil', level: 3, lead: true },
+      { name: 'Base: 58–62% non-oil', level: 2 },
+      { name: 'Bear: 54–57% non-oil', level: 1 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'execution quality', cap: 'Execution roadmap & leading indicators', rows: [
+      { t: 'Year 1', d: 'Regulatory timelines published; SME supply-chain fund launched' },
+      { t: 'Year 2', d: 'Employment-quality clauses embedded; land-tenure reform enacted' },
+      { t: 'Year 3', d: 'First major project delivery; investor scorecard published' },
+      { t: 'Year 5', d: 'Full program evaluation: TFP, export complexity, FDI stickiness' },
+    ] },
+  ],
+  'clean-water': [
+    { type: 'big', place: 'side-before', anchor: 'avoidable deaths', v: '580', l: 'Avoidable deaths annually', s: 'Pre-intervention · 2M cohort' },
+    { type: 'timeline', place: 'full-after', anchor: 'productivity', cap: 'Productivity recovery inflection', rows: [
+      { t: 'Years 1–2', d: 'Healthcare cost avoidance dominates returns' },
+      { t: 'Years 3–5', d: 'Productivity gains accelerate across working-age population' },
+      { t: 'Years 6–10', d: 'Human-capital effects register in economic baseline' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'Bull', cap: 'Scenario return profiles', rows: [
+      { name: 'Bull case', level: 3, lead: true },
+      { name: 'Base case', level: 2 },
+      { name: 'Bear case', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'reverts', v: '4–7 yrs', l: 'Infrastructure reversion timeline', s: 'Without O&M funding · World Bank' },
+  ],
+  'cultural-expo': [
+    { type: 'matrix', place: 'side-before', anchor: 'Hospitality', cap: 'Sectoral GDP impact', rows: [
+      { name: 'Lodging (hotels)', level: 3, lead: true },
+      { name: 'Food & beverage', level: 2 },
+      { name: 'Aviation', level: 2 },
+      { name: 'Retail & transport', level: 1 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'visitor volume', cap: 'Visitor volume by quarter', rows: [
+      { t: 'Q1 (Jan–Mar)', d: 'Baseline-plus demand; occupancy 76–80%' },
+      { t: 'Q2–Q3 (Apr–Sep)', d: 'Peak programming; occupancy 84–92%' },
+      { t: 'Q4 (Oct–Dec)', d: 'Year-end holidays; occupancy 82–88%' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'Bull', cap: 'Scenario visitor outcomes', rows: [
+      { name: 'Bull: 12M visitors', level: 3, lead: true },
+      { name: 'Base: 9M visitors', level: 2 },
+      { name: 'Bear: 6.5M visitors', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'Airline capacity', v: '90–120K', l: 'Annual air-movement capacity lift', s: '4–6 weekly widebody rotations' },
+  ],
+  'microfinance': [
+    { type: 'matrix', place: 'side-before', anchor: 'credit amount', cap: 'Drivers of economic empowerment', rows: [
+      { name: 'Credit amount received', level: 3, lead: true },
+      { name: 'Number of training sessions', level: 3 },
+      { name: 'Age & education level', level: 2 },
+      { name: 'Prior business experience', level: 1 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'baseline monthly household income', cap: 'Business formation across 36 months', rows: [
+      { t: 'Months 1–6', d: 'Entry: loan disbursement + business registration' },
+      { t: 'Months 6–18', d: 'Stabilization: first revenue cycle, debt servicing' },
+      { t: 'Months 18–36', d: 'Scaling: hiring, input expansion, market reach' },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'business profit', v: '45–75%', l: 'Business profit increase', s: 'World Bank Zambia RCT' },
+    { type: 'matrix', place: 'side-before', anchor: 'scenario', cap: 'Scenario income outcomes', rows: [
+      { name: 'Optimistic: $180/mo gain', level: 3, lead: true },
+      { name: 'Base: $115/mo gain', level: 2 },
+      { name: 'Conservative: $65/mo gain', level: 1 },
+    ] },
+  ],
+  'residency-visa': [
+    { type: 'big', place: 'side-before', anchor: 'net skilled inflow', v: '0.8–1.2%', l: 'Year 1–2 skilled inflow rate', s: 'Of working-age population' },
+    { type: 'matrix', place: 'side-before', anchor: 'Housing demand pressure', cap: 'Gateway-city housing impact', rows: [
+      { name: 'Prime gateway (CBD/tech hub)', level: 3, lead: true },
+      { name: 'Secondary ring (6–10km)', level: 2 },
+      { name: 'Peripheral (15km+)', level: 1 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'Bull Case', cap: 'Scenario outcomes by Year 5', rows: [
+      { t: 'Bull case', d: '3.8–4.2% inflow; $18–24B greenfield FDI' },
+      { t: 'Base case', d: '2.1–2.8% inflow; $10–14B greenfield FDI' },
+      { t: 'Bear case', d: '0.9–1.3% inflow; $4–6B greenfield FDI' },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'vulnerabilities', v: '65–75%', l: 'Sectoral-concentration risk probability', s: 'Tech, finance, healthcare' },
+  ],
+  'climate-adaptation': [
+    { type: 'big', place: 'side-before', anchor: 'coastal port infrastructure', v: '40–60%', l: 'Port infrastructure at risk', s: 'By 2035–2040 · chronic flooding' },
+    { type: 'matrix', place: 'side-before', anchor: 'Bull Case', cap: 'Three scenarios: outcomes by 2040', rows: [
+      { name: 'Bull case', level: 3, lead: true },
+      { name: 'Base case', level: 2 },
+      { name: 'Bear case', level: 1 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'Phase 1', cap: 'Deployment roadmap through 2040', rows: [
+      { t: 'Years 1–3', d: 'Port surge barriers, mangrove pilots, early-warning systems' },
+      { t: 'Years 4–7', d: 'Property elevation, freshwater storage, energy hardening' },
+      { t: 'Years 8–14', d: 'Coverage completed; 6,500–8,200 permanent maintenance roles' },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'mangrove restoration projects fail', v: '70%', l: 'Global restoration project failures', s: 'Without sustained funding' },
+  ],
+  'sovereign-ai': [
+    { type: 'big', place: 'side-before', anchor: 'non-oil GDP', v: '$408B', l: 'Non-oil GDP (2025 baseline)', s: 'Current size to diversify' },
+    { type: 'timeline', place: 'full-after', anchor: '$25B', cap: 'Infrastructure rollout timeline', rows: [
+      { t: 'Q2 2027', d: 'Phase 1 operational: 200,000 TFLOPS compute' },
+      { t: 'Q4 2028', d: 'Phase 2 launch: 500,000 TFLOPS; firm relocation begins' },
+      { t: 'End 2030', d: 'Phase 3: 800,000–1.2M TFLOPS full capacity' },
+      { t: '2033', d: '40–60 global AI firms; digital economy at 18%+' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'execution pathways', cap: 'Scenario outcomes by 2033', rows: [
+      { name: 'Bull case', level: 3, lead: true },
+      { name: 'Base case', level: 2 },
+      { name: 'Bear case', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'AI/ML engineers', v: '400–500K', l: 'Global AI/ML engineers', s: 'Acute supply constraint · 2026' },
+  ],
+  'honduras-remittance': [
+    { type: 'big', place: 'side-before', anchor: '25.7%', v: '$9B', l: 'Annual remittance inflows', s: '2024 baseline · Honduras' },
+    { type: 'timeline', place: 'full-after', anchor: 'three channels', cap: 'Multiplier transmission · 5-year', rows: [
+      { t: 'Year 1–2', d: 'Household income rises as fees fall; consumption increases' },
+      { t: 'Year 2–3', d: 'Formal adoption lifts loan origination; deposits expand lending' },
+      { t: 'Year 3–5', d: 'Microfinance borrowers hire, invest, drive retail activity' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'adoption trajectories', cap: 'Year-5 stablecoin penetration', rows: [
+      { name: 'Bull case', level: 3, lead: true },
+      { name: 'Base case', level: 2 },
+      { name: 'Bear case', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'risk clusters', v: '55–65%', l: 'Probability a major risk materializes', s: 'Monte Carlo simulation' },
+  ],
+  'ai-whitecollar': [
+    { type: 'timeline', place: 'full-after', anchor: 'white-collar displacement', cap: 'Automation wave timeline', rows: [
+      { t: '2026–2027', d: 'Finance, legal, admin face 25–35% automation probability' },
+      { t: '2027–2028', d: 'Mid-career professionals face delayed but significant displacement' },
+      { t: '2028–2030', d: 'Retraining bottleneck peaks; unemployment spikes' },
+      { t: '2029–2031', d: 'Paths diverge by policy: stabilization vs. demand collapse' },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'economic trajectories', v: '0.5–1.5pp', l: 'GDP growth swing by policy', s: 'Vs. market-only path' },
+    { type: 'matrix', place: 'side-before', anchor: 'Unemployment', cap: 'Pessimistic-scenario unemployment', rows: [
+      { name: 'United States', level: 3, lead: true },
+      { name: 'China (urban)', level: 3 },
+      { name: 'Singapore', level: 2 },
+      { name: 'UAE (citizens)', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'fiscal', v: '0.3–0.8%', l: 'Annual retraining cost required', s: '% of GDP · prevents cascade' },
+  ],
+  'ai-labor-buffers': [
+    { type: 'big', place: 'side-before', anchor: 'automation exposure', v: '20%', l: 'US employment, high automation', s: '50%+ task displacement' },
+    { type: 'matrix', place: 'side-before', anchor: 'retraining', cap: 'Buffer regimes by outcome', rows: [
+      { name: 'Singapore (wage insurance)', level: 1, lead: true },
+      { name: 'China (state reallocation)', level: 1 },
+      { name: 'US (market retraining)', level: 2 },
+      { name: 'UAE (sovereign dividend)', level: 3 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'trigger', cap: 'Sequential trigger activation', rows: [
+      { t: 'Year 1–2 (early)', d: 'Unemployment +0.5pp; retraining grants, wage-insurance pilots' },
+      { t: 'Year 3–5 (moderate)', d: 'Unemployment +1.0–1.5pp; full retraining, dividend scaling' },
+      { t: 'Year 6–10 (acute)', d: 'Structural unemployment >5.5%; emergency income support' },
+    ] },
+  ],
+  'sovereign-ai-funds': [
+    { type: 'matrix', place: 'side-before', anchor: 'sovereign wealth funds', cap: 'Capital-allocation philosophies', rows: [
+      { name: 'UAE infrastructure', level: 2, lead: true },
+      { name: 'Singapore research', level: 3 },
+      { name: 'Saudi startup', level: 2 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'technology companies are reporting', v: '20%', l: 'UAE tech job growth', s: '2025–2026 · build + ops roles' },
+    { type: 'timeline', place: 'full-after', anchor: 'bifurcate', cap: 'Scenario divergence: Year 5–7', rows: [
+      { t: 'Year 1–3', d: 'Infrastructure deployment; talent recruitment; startups launch' },
+      { t: 'Year 4–5', d: 'First research cohorts graduate; compute platforms operational' },
+      { t: 'Year 5–7', d: 'Bifurcation point: Bull / Base / Bear trajectories solidify' },
+      { t: 'Year 8–10', d: 'Infrastructure maturity; ecosystem effects compound' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'Risk', cap: 'Risk severity by pathway', rows: [
+      { name: 'UAE infrastructure', level: 3, lead: true },
+      { name: 'Singapore research', level: 2 },
+      { name: 'Saudi startup', level: 3 },
+    ] },
+  ],
+  'taylor-swift': [
+    { type: 'matrix', place: 'side-before', anchor: 'constrained supply', cap: 'Tourism capacity entering 2026', rows: [
+      { name: 'Changi Airport', level: 3, lead: true },
+      { name: 'Hotel inventory', level: 3 },
+      { name: 'National Stadium', level: 2 },
+      { name: 'Ground transport', level: 2 },
+    ] },
+    { type: 'timeline', place: 'full-after', anchor: 'multiplier', cap: 'Economic transmission across rounds', rows: [
+      { t: 'Round 1', d: 'Fans spend S$500M: accommodation, F&B, retail, aviation' },
+      { t: 'Round 2', d: 'Businesses buy from domestic suppliers: S$180–220M secondary' },
+      { t: 'Round 3', d: 'Employees spend wages: S$140–180M tertiary' },
+      { t: 'Net impact', d: 'GDP contribution reaches S$900M–1.1B after leakage' },
+    ] },
+    { type: 'matrix', place: 'side-before', anchor: 'three distinct scenarios', cap: 'Bull · Base · Bear outcomes', rows: [
+      { name: 'Bull: S$650–750M', level: 3, lead: true },
+      { name: 'Base: S$450–550M', level: 2 },
+      { name: 'Bear: S$300–400M', level: 1 },
+    ] },
+    { type: 'big', place: 'side-before', anchor: 'three channels', v: 'S$630–950M', l: 'Residual impact with mitigation', s: '80% successful risk management' },
+  ],
+};

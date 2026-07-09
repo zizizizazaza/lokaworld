@@ -251,18 +251,26 @@ def format_results_for_llm(payload: Dict[str, Any], *,
     inclusion in a system / context prompt — no tables, no JSON, no
     HTML, since some downstream pipelines don't pass markdown through.
 
+    The result line inlines the FULL url — not just the host — because the
+    report LLM copies whatever citation shape it sees here into its prose. If
+    we only show "(worldbank.org)" the model writes "(worldbank.org)"; if we
+    show the full deep link it writes the deep link, which is what makes the
+    frontend citation pills actually clickable to the source article.
+
     Example output:
         Search results for "ASEAN HSR economic impact":
 
         Summary: The Bangkok-Kuala Lumpur-Singapore corridor is
         projected to add 1.8-2.4% to regional GDP by 2030...
 
-        [1] World Bank (worldbank.org) — 2024-08
+        [1] World Bank — 2024-08
+            (cite as: World Bank 2024, https://worldbank.org/reports/asean-hsr-2024)
             Bangkok-KL Rail Corridor: Macroeconomic Impact Assessment.
             The corridor is estimated to lift cross-border trade by
             12-18% within 5 years of operation...
 
-        [2] ASEAN Secretariat (asean.org) — 2024-05
+        [2] ASEAN Secretariat — 2024-05
+            (cite as: ASEAN Secretariat, https://asean.org/statements/connectivity-2024)
             Joint Statement on Infrastructure Connectivity. Member
             states reaffirmed commitment to the 2030 rail integration
             target with revised cost estimates of $74B-$92B...
@@ -276,15 +284,24 @@ def format_results_for_llm(payload: Dict[str, Any], *,
         lines.append(f"Summary: {payload['answer']}")
     for i, r in enumerate(payload.get("results", []) or [], start=1):
         lines.append("")
-        host = r["url"].split("/")[2] if r.get("url") and "//" in r["url"] else ""
+        title = r.get("title", "(untitled)")
         date = r.get("published_date") or ""
         suffix = f" — {date}" if date else ""
-        lines.append(f"[{i}] {r.get('title', '(untitled)')} ({host}){suffix}")
+        lines.append(f"[{i}] {title}{suffix}")
+        # Give the LLM a ready-made citation string with the FULL url so it
+        # copies the deep link verbatim into its prose / blockquotes.
+        url = r.get("url") or ""
+        if url:
+            # Short publisher label from the host, e.g. "worldbank.org".
+            host = url.split("/")[2] if "//" in url else ""
+            label_bits = [title.split(" - ")[0].split(":")[0].strip()[:60]]
+            if date:
+                label_bits.append(date[:4])  # year only
+            cite_label = ", ".join([b for b in label_bits if b]) or host
+            lines.append(f"    (cite as: {cite_label}, {url})")
         snippet = (r.get("content") or "").replace("\n", " ").strip()
         if len(snippet) > 600:
             snippet = snippet[:600] + "…"
         if snippet:
             lines.append(f"    {snippet}")
-        if r.get("url"):
-            lines.append(f"    URL: {r['url']}")
     return "\n".join(lines)

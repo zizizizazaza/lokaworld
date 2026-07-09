@@ -2262,33 +2262,97 @@
   margin-bottom: 8px;
 }
 
+/* Cited sources as FRAMELESS editorial pull-quotes — a top ink rule, serif
+   italic body, and the source domain reading as a quiet attribution line.
+   Was a cream bubble (gold left-stripe + rounded card + shadow); that read as
+   a sticky-note and clashed with the hard editorial voice the drop cap sets.
+   The top rule + wide serif italic is the FT / Economist long-form treatment:
+   authority without decoration. */
 .flow-screen--case .cd-report-section__body blockquote {
-  margin: 20px 0;
-  padding: 16px 20px;
-  border-left: 3px solid var(--accent-2);
-  background: rgba(169, 133, 63, 0.07);
-  border-radius: 0 8px 8px 0;
+  position: relative;
+  margin: 34px 0;
+  padding: 20px 0 0 0;
+  border: 0;
+  border-top: 2px solid var(--ink);
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: clamp(17px, 1.6vw, 20px);
+  line-height: 1.6;
+  color: #2a2f36;
+  max-width: 64ch;
 }
+/* No oversized quote glyph — the rule + italic already frame it as a citation. */
+.flow-screen--case .cd-report-section__body blockquote::before { content: none; }
 
 .flow-screen--case .cd-report-section__body table {
   width: 100%;
   border-collapse: collapse;
-  margin: 20px 0;
+  margin: 28px 0;
   font-size: 14px;
   display: block;
   overflow-x: auto;
+  /* FRAMELESS editorial table: no card, no rounding, no shadow. A SINGLE ink
+     rule under the header carries the top edge — no separate table border-top
+     (that made a heavy double line bracketing the header row). Hairline rows
+     below, the way a report appendix or an FT data table reads. */
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .flow-screen--case .cd-report-section__body th,
 .flow-screen--case .cd-report-section__body td {
-  border: 1px solid var(--line);
-  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 13px 16px;
   text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.flow-screen--case .cd-report-section__body tr:last-child td { border-bottom: 0; }
+/* No zebra — hairline rows + hover carry the scanning; zebra fill reads busy
+   against the frameless look. Gold hover kept for row tracking. */
+.flow-screen--case .cd-report-section__body tbody tr:hover td {
+  background: rgba(169, 133, 63, 0.05);
+}
+/* First column = the row label, given weight; numeric columns stay tabular. */
+.flow-screen--case .cd-report-section__body tbody td:first-child {
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .flow-screen--case .cd-report-section__body th {
-  background: rgba(28, 37, 48, 0.05);
+  background: none;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
   font-weight: 600;
+  white-space: nowrap;
+  padding-top: 8px;
+  padding-bottom: 10px;
+}
+
+/* Editorial number highlight: standalone numeric values inside cells (money,
+   percentages, ranges, multipliers) are wrapped in .cd-num by initReportArchive
+   and set in mono + accent ink, so the figures jump out of prose the way a
+   well-set financial table reads — no bars, no fills, just typographic weight. */
+.flow-screen--case .cd-report-section__body .cd-num {
+  font-family: var(--mono);
+  font-size: 0.94em;
+  font-weight: 600;
+  color: var(--accent-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* First-column labels never get the treatment — they're names, not data. */
+.flow-screen--case .cd-report-section__body tbody td:first-child .cd-num {
+  font-family: inherit;
+  color: inherit;
 }
 
 /* Recolor the report's own markup (reports emit .report-data-table + .inline-
@@ -2299,60 +2363,43 @@
   color: var(--ink-soft);
 }
 
+/* The report's own .report-data-table wrapper — match the frameless bare
+   <table> treatment above so both markup paths read identically. */
 .flow-screen--case .report-data-table {
-  margin: 22px 0;
+  margin: 28px 0;
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 0;
+  border-radius: 0;
 }
 
 .flow-screen--case .report-data-table table {
-  background: rgba(255, 255, 255, 0.4);
+  background: none;
   color: var(--ink-soft);
   font-family: var(--body);
 }
 
 .flow-screen--case .report-data-table th,
 .flow-screen--case .report-data-table td {
-  border: 1px solid var(--line);
+  border: 0;
+  border-bottom: 1px solid var(--line);
   color: var(--ink-soft);
 }
 
 .flow-screen--case .report-data-table th {
-  color: var(--accent-ink);
+  color: var(--muted);
   font-family: var(--mono);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  background: rgba(28, 37, 48, 0.05);
+  background: none;
+  border-bottom: 2px solid var(--ink);
 }
 
-.flow-screen--case .inline-chart {
-  border: 1px dashed var(--line);
-  background: rgba(255, 255, 255, 0.28);
-  border-radius: 10px;
-}
-
-/* Rendered state (a figure was injected — see _renderInlineCharts): solid
-   panel, no placeholder dashes. */
-.flow-screen--case .inline-chart--rendered {
-  border: 1px solid var(--line-light);
-  background: rgba(255, 255, 255, 0.55);
-  padding: 14px 16px 8px;
-  margin: 22px 0;
-}
-.flow-screen--case .inline-chart--rendered svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-/* Interactive ECharts host that upgrades an inline figure (see
-   _renderInlineCharts). Fixed height so ECharts can size its canvas; the SVG
-   fallback beside it is hidden inline when this mounts. */
-.flow-screen--case .inline-chart__ec {
-  display: block;
-  width: 100%;
-  height: 240px;
+/* Charts are hidden in the archive. Leadership rejected the inline line charts;
+   the section's prose + data table carry the point, and a mediocre figure
+   dragged the chapter down. Both the SVG-fallback and the upgraded ECharts host
+   live inside .inline-chart, so hiding the wrapper removes either. */
+.flow-screen--case .cd-report-section__body .inline-chart {
+  display: none;
 }
 
 /* Hold the long archive in a soft elevated panel so it isn't flat grey text. */
@@ -2370,6 +2417,188 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* Section lede — the first paragraph reads as a larger stand-first (magazine
+   opener), lifting the eye into the section. Applied by initReportArchive. */
+.flow-screen--case .cd-report-section__body > p.cd-lede-para {
+  font-family: var(--display);
+  font-size: clamp(17px, 1.7vw, 20px);
+  line-height: 1.6;
+  color: var(--ink);
+  font-weight: 500;
+  margin-bottom: 20px;
+}
+.flow-screen--case .cd-report-section__body > p.cd-lede-para strong {
+  font-weight: 700;
+}
+
+/* ── Drop cap — magazine opener on each section's first prose paragraph ──────
+   A gold serif initial ~3 lines tall. Deliberately NOT a numeral: the chapter
+   already carries a giant "05" in its head, and a per-section number would
+   collide with it (both read as "the section number"). The drop cap is a
+   typographic accent, not a counter, so the two never compete. Applied by
+   initReportArchive to the .cd-lede-para (the first real paragraph). */
+.flow-screen--case .cd-report-section__body > p.cd-dropcap::first-letter {
+  float: left;
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 4.4em;
+  line-height: 0.76;
+  padding: 6px 14px 0 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+/* A hairline gold rule closes each section head — an editorial finish that
+   pairs with the drop cap below it. */
+.flow-screen--case .cd-report-section__h::after {
+  content: '';
+  display: block;
+  width: 52px;
+  height: 2px;
+  margin-top: 12px;
+  background: var(--accent);
+}
+
+/* ── Source domain citations — quiet editorial ink, not sky-blue pills ───────
+   The .ev-cite pill is sky-cyan globally; inside the archive that blue fought
+   the gold/ink palette. Recolour to a restrained gold pill inline in prose,
+   and — inside a blockquote — flatten to a plain mono attribution with a gold
+   underline so the quote's source reads as a byline, not a UI chip. */
+.flow-screen--case .cd-report-section__body .ev-cite {
+  background: rgba(169, 133, 63, 0.08) !important;
+  border-color: rgba(169, 133, 63, 0.30) !important;
+  color: var(--accent-ink) !important;
+  font-family: var(--mono);
+  font-size: 0.72em;
+}
+.flow-screen--case .cd-report-section__body .ev-cite:hover {
+  background: rgba(169, 133, 63, 0.16) !important;
+  border-color: rgba(169, 133, 63, 0.5) !important;
+}
+.flow-screen--case .cd-report-section__body blockquote .ev-cite {
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  border-bottom: 1px solid var(--accent) !important;
+  padding: 0 1px !important;
+  color: var(--ink) !important;
+  font-style: normal;
+}
+.flow-screen--case .cd-report-section__body blockquote .ev-cite__ico { display: none; }
+
+/* ── First-section KPI band — hand-authored headline figures on Executive
+   Summary only (report tables are too heterogeneous to auto-extract). Built by
+   initReportArchive from a data-kpi attribute. Frameless, same ink-rule +
+   mono-caption language as the tables — deliberately NOT a shadowed SaaS
+   metric-card grid. */
+.flow-screen--case .cd-report-kpi {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+  margin: 26px 0 30px;
+  border-top: 2px solid var(--ink);
+}
+.flow-screen--case .cd-report-kpi__item {
+  padding: 18px 24px 16px 0;
+  border-right: 1px solid var(--line);
+}
+.flow-screen--case .cd-report-kpi__item:last-child { border-right: 0; }
+.flow-screen--case .cd-report-kpi__v {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: clamp(30px, 3.4vw, 40px);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.flow-screen--case .cd-report-kpi__l {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.flow-screen--case .cd-report-kpi__s {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .flow-screen--case .cd-report-kpi { grid-template-columns: 1fr; }
+  .flow-screen--case .cd-report-kpi__item {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding-right: 0;
+  }
+  .flow-screen--case .cd-report-kpi__item:last-child { border-bottom: 0; }
+}
+
+/* ── Editorial data-viz figures — real-data "图文配套" pairing prose with a
+   figure (a big number, a milestone timeline, a competitor matrix). Built by
+   initReportArchive from #ch-report[data-viz]. Same frameless ink-rule + mono-
+   caption language as the tables/KPI band — deliberately NOT AI illustration
+   (which would clash with the editorial voice and read as slop). ──────────── */
+.flow-screen--case .cd-dv { margin: 26px 0; }
+/* Side figures float right so prose wraps beside them (magazine sidebar). */
+.flow-screen--case .cd-dv--side {
+  float: right;
+  width: 300px;
+  margin: 6px 0 20px 34px;
+}
+@media (max-width: 760px) {
+  .flow-screen--case .cd-dv--side { float: none; width: auto; margin: 24px 0; }
+}
+
+/* big number */
+.flow-screen--case .cd-dv-big { border-top: 2px solid var(--ink); padding-top: 14px; }
+.flow-screen--case .cd-dv-big__v {
+  font-family: var(--serif); font-weight: 700;
+  font-size: clamp(40px, 5vw, 52px); line-height: 0.95; letter-spacing: -0.02em;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.flow-screen--case .cd-dv-big__l { margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.35; }
+.flow-screen--case .cd-dv-big__s {
+  margin-top: 6px; font-family: var(--mono); font-size: 11px;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
+}
+
+/* timeline */
+.flow-screen--case .cd-dv-tl { border-top: 2px solid var(--ink); padding-top: 16px; }
+.flow-screen--case .cd-dv-tl__cap {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 16px;
+}
+.flow-screen--case .cd-dv-tl__row { position: relative; padding-left: 26px; padding-bottom: 18px; }
+.flow-screen--case .cd-dv-tl__row:last-child { padding-bottom: 0; }
+.flow-screen--case .cd-dv-tl__row::before {
+  content: ''; position: absolute; left: 4px; top: 2px;
+  width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+}
+.flow-screen--case .cd-dv-tl__row:not(:last-child)::after {
+  content: ''; position: absolute; left: 8px; top: 11px; bottom: 0; width: 1px; background: var(--line);
+}
+.flow-screen--case .cd-dv-tl__t { font-family: var(--mono); font-size: 11px; color: var(--accent-ink); font-weight: 600; }
+.flow-screen--case .cd-dv-tl__d { font-size: 13.5px; color: var(--ink); margin-top: 2px; line-height: 1.4; }
+
+/* comparison matrix */
+.flow-screen--case .cd-dv-mx { border-top: 2px solid var(--ink); padding-top: 14px; }
+.flow-screen--case .cd-dv-mx__cap {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 12px;
+}
+.flow-screen--case .cd-dv-mx__row {
+  display: grid; grid-template-columns: 1fr auto; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+}
+.flow-screen--case .cd-dv-mx__row:last-child { border-bottom: 0; }
+.flow-screen--case .cd-dv-mx__name { font-size: 14px; color: var(--ink); font-weight: 600; }
+.flow-screen--case .cd-dv-mx__name.is-lead { color: var(--accent-ink); }
+.flow-screen--case .cd-dv-mx__dots { display: inline-flex; gap: 4px; }
+.flow-screen--case .cd-dv-mx__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.flow-screen--case .cd-dv-mx__dot.is-on { background: var(--accent); }
 
 /* ── Full report archive — WIDE reading measure ──────────────────────────────
    The one long-form reading chapter. Every other chapter keeps the tighter
@@ -3091,4 +3320,192 @@ body.is-case .flow-nav {
   opacity: 0.09;
   filter: grayscale(0.4) saturate(0.7);
   pointer-events: none;
+}
+
+/* ── Evidence layer (A/B/C) ─────────────────────────────────────────────
+   Mirrors the report screen's evidence styling, scoped to the case-detail
+   screen. A: inline citation pills; B: per-section evidence bar; C: the
+   appended "Evidence & Sources" summary section. */
+#screen-case-detail .ev-cite {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 1px;
+  padding: 0.5px 7px 0.5px 5px;
+  border-radius: 999px;
+  background: rgba(14,165,233,0.09);
+  border: 1px solid rgba(14,165,233,0.28);
+  color: #0369a1 !important;
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 0.78em;
+  font-weight: 500;
+  font-style: normal;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+  vertical-align: baseline;
+  transition: background 0.13s ease, border-color 0.13s ease, transform 0.08s ease;
+}
+#screen-case-detail .ev-cite:hover {
+  background: rgba(14,165,233,0.16);
+  border-color: rgba(14,165,233,0.5);
+}
+#screen-case-detail .ev-cite:active { transform: translateY(0.5px); }
+#screen-case-detail .ev-cite--deep {
+  background: rgba(14,165,233,0.16);
+  border-color: rgba(14,165,233,0.45);
+  font-weight: 600;
+}
+#screen-case-detail .ev-cite--deep:hover {
+  background: rgba(14,165,233,0.24);
+}
+#screen-case-detail .ev-cite__ico { font-size: 0.82em; line-height: 1; }
+#screen-case-detail .ev-cite__txt {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#screen-case-detail .ev-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 22px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(15,23,42,0.025);
+  border: 1px solid rgba(15,23,42,0.06);
+}
+#screen-case-detail .ev-bar__label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-right: 2px;
+}
+#screen-case-detail .ev-bar__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+#screen-case-detail .ev-bar__chip--real {
+  background: rgba(14,165,233,0.10);
+  color: #0369a1;
+  border: 1px solid rgba(14,165,233,0.30);
+}
+#screen-case-detail .ev-bar__chip--sim {
+  background: rgba(251,124,77,0.10);
+  color: #c2410c;
+  border: 1px solid rgba(251,124,77,0.32);
+}
+#screen-case-detail .ev-bar__ico { font-size: 12px; line-height: 1; }
+
+#screen-case-detail .ev-sum__stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 0 0 26px;
+}
+#screen-case-detail .ev-sum__stat {
+  padding: 18px 20px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(194,161,90,0.10) 0%, rgba(194,161,90,0.05) 100%);
+  border: 1px solid rgba(194,161,90,0.28);
+  text-align: center;
+}
+#screen-case-detail .ev-sum__stat-num {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-size: 32px;
+  line-height: 1;
+  color: #a9853f;
+  font-weight: 600;
+}
+#screen-case-detail .ev-sum__stat-lbl {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 8px;
+  line-height: 1.35;
+}
+#screen-case-detail .ev-sum__group { margin-bottom: 22px; }
+#screen-case-detail .ev-sum__gh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #334155;
+  margin: 0 0 12px;
+}
+#screen-case-detail .ev-sum__gh-ico { font-size: 15px; }
+#screen-case-detail .ev-sum__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#screen-case-detail .ev-sum__list--sim {
+  flex-direction: column;
+  gap: 10px;
+}
+#screen-case-detail .ev-sum__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(14,165,233,0.07);
+  border: 1px solid rgba(14,165,233,0.22);
+}
+#screen-case-detail .ev-sum__ico { font-size: 12px; line-height: 1; }
+#screen-case-detail .ev-sum__link {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  color: #0369a1;
+  text-decoration: none;
+}
+#screen-case-detail .ev-sum__link:hover { text-decoration: underline; }
+#screen-case-detail .ev-sum__count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: #64748b;
+}
+#screen-case-detail .ev-sum__simrow {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: rgba(251,124,77,0.06);
+  border-left: 3px solid rgba(251,124,77,0.5);
+}
+#screen-case-detail .ev-sum__simtext {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-style: italic;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1e293b;
+}
+#screen-case-detail .ev-sum__simsec {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #c2410c;
+  margin-top: 8px;
+}
+#screen-case-detail .ev-sum__empty { color: #94a3b8; font-size: 13px; }
+@media (max-width: 560px) {
+  #screen-case-detail .ev-sum__stats { grid-template-columns: 1fr; }
 }
