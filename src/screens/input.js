@@ -4,7 +4,6 @@
 // tray. Below, the same use-case cards from the landing (plus a Taylor
 // Swift starter) let the visitor pre-fill the input with one click.
 
-import { createUseCases } from '../components/use-cases.js';
 
 const STARTER_EXAMPLES = [
   {
@@ -101,6 +100,19 @@ export function createInput(onSubmit) {
             </div>
 
             <div class="sc-field">
+              <span class="sc-field__label">Analysis focus</span>
+              <div class="sc-param__chips sc-focus-chips" id="seg-analysis-focus">
+                <button type="button" class="sc-param__chip is-on" data-val="economic">Economic impact</button>
+                <button type="button" class="sc-param__chip" data-val="risk">Risk &amp; resilience</button>
+                <button type="button" class="sc-param__chip" data-val="strategy">Strategy &amp; decisions</button>
+                <button type="button" class="sc-param__chip" data-val="social">Social &amp; distribution</button>
+                <button type="button" class="sc-param__chip" data-val="markets">Markets &amp; capital</button>
+                <button type="button" class="sc-param__chip" data-val="stakeholders">Stakeholder behavior</button>
+                <button type="button" class="sc-param__chip" data-val="policy">Policy &amp; regulation</button>
+              </div>
+            </div>
+
+            <div class="sc-field">
               <span class="sc-field__label">Data sources</span>
               <p class="sc-field__hint">Choose where the agents pull data from. You can pick both.</p>
               <div class="sc-checkboxes">
@@ -137,15 +149,11 @@ export function createInput(onSubmit) {
               </div>
             </div>
 
-            <button type="button" class="sc-adv-trigger" id="advanced-toggle">
-              <span class="caret">▾</span>
-              <span>Advanced settings</span>
-            </button>
-
-            <!-- Advanced tray now lives inside the card so it disclosure-expands
-                 in place rather than as a full-bleed strip below the grid. -->
-            <div class="sc-adv" id="advanced">
+            <!-- Advanced tray — always shown; the section title sits inside
+                 the panel (top-left) instead of a separate toggle pill. -->
+            <div class="sc-adv is-open" id="advanced">
               <div class="sc-adv__inner">
+                <div class="sc-adv__title" style="font-family:'Inter Tight',sans-serif; font-size:0.95rem; font-weight:600; color:var(--flow-fg,#101116); margin:0 0 1.1rem;">Advanced settings</div>
                 <div class="sc-adv__grid">
                   <div class="sc-param">
                     <div class="sc-param__head">
@@ -210,25 +218,19 @@ export function createInput(onSubmit) {
             </div>
           </div>
         </div>
-
-        <div class="sc-starters-block">
-          <div class="sc-starters-block__head">Or start from an example</div>
-          <div id="sc-starter-cards"></div>
-        </div>
       </div>
     </div>
   `;
 
   const ta         = el.querySelector('#scenario-input');
   const charCount  = el.querySelector('#char-count');
-  const advToggle  = el.querySelector('#advanced-toggle');
-  const adv        = el.querySelector('#advanced');
   const submitBtn  = el.querySelector('#btn-generate-plan');
   const sliderR    = el.querySelector('#slider-rounds');
   const valR       = el.querySelector('#val-rounds');
   const sliderA    = el.querySelector('#slider-agents');
   const valA       = el.querySelector('#val-agents');
   const seg        = el.querySelector('#seg-scenario-mode');
+  const focusSeg   = el.querySelector('#seg-analysis-focus');
   const checks     = el.querySelectorAll('.sc-check');
   const uploadArea = el.querySelector('#upload-area');
   let scenarioMode = 'dual';
@@ -239,28 +241,21 @@ export function createInput(onSubmit) {
   }
 
   // ── Fold horizon / confidence / data-sources into the Advanced tray ─────
-  // so the first view is just the big input + run button + example cards.
-  // Then place the submit button directly under the input.
+  // so the main view reads top-to-bottom: scenario input → analysis focus →
+  // Advanced settings → Run button at the very bottom. The submit row keeps
+  // its template position (after the advanced tray), so no reordering of it.
   (() => {
-    const card = el.querySelector('.sc-card');
     const advInner = el.querySelector('.sc-adv__inner');
+    const advGrid = el.querySelector('.sc-adv__grid');
     const grid2 = el.querySelector('.sc-grid-2');
     const dataField = uploadArea && uploadArea.closest('.sc-field');
-    const submitRow = el.querySelector('.sc-submit-row');
-    if (advInner && grid2) advInner.prepend(grid2);
-    if (advInner && dataField) advInner.insertBefore(dataField, advInner.children[1] || null);
-    if (card && submitRow && advToggle) card.insertBefore(submitRow, advToggle);
+    // Insert horizon/confidence + data-sources AFTER the "Advanced settings"
+    // title (which is advInner's first child) and BEFORE the params grid, so
+    // the title stays pinned to the top of the panel.
+    if (advInner && grid2 && advGrid) advInner.insertBefore(grid2, advGrid);
+    if (advInner && dataField && advGrid) advInner.insertBefore(dataField, advGrid);
   })();
 
-  // ── Example cards (same whitelisted gallery as the landing page) ──────
-  // Clicking one launches that case's themed walkthrough — straight into the
-  // Simulation step (via main.js's loka:start-usecase-demo conductor).
-  // includeTaylor is true now that the Taylor case is backed by a real
-  // generated report (./reports/taylor-swift.js), same as the other six.
-  const cardsHost = el.querySelector('#sc-starter-cards');
-  if (cardsHost) {
-    cardsHost.appendChild(createUseCases({ bare: true, includeTaylor: false, cta: 'Run →' }));
-  }
   function bindSlider(slider, valEl) {
     slider.addEventListener('input', () => {
       valEl.textContent = parseInt(slider.value, 10).toLocaleString();
@@ -272,11 +267,6 @@ export function createInput(onSubmit) {
   bindSlider(sliderR, valR);
   bindSlider(sliderA, valA);
 
-  advToggle.addEventListener('click', () => {
-    advToggle.classList.toggle('is-open');
-    adv.classList.toggle('is-open');
-  });
-
   seg.querySelectorAll('button').forEach(btn => {
     btn.addEventListener('click', () => {
       seg.querySelectorAll('button').forEach(b => b.classList.remove('is-on'));
@@ -284,6 +274,14 @@ export function createInput(onSubmit) {
       scenarioMode = btn.dataset.val;
     });
   });
+
+  // Analysis focus — multi-select: pick any dimensions the analysis should
+  // emphasise. Collected into an array at submit time (like economicModels).
+  if (focusSeg) {
+    focusSeg.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => btn.classList.toggle('is-on'));
+    });
+  }
 
   el.querySelectorAll('#model-chips .sc-param__chip').forEach(chip => {
     chip.addEventListener('click', () => chip.classList.toggle('is-on'));
@@ -454,6 +452,12 @@ export function createInput(onSubmit) {
       if (k) economicModels.push(k);
     });
 
+    // Analysis focus — the emphasis chips the user toggled on (multi-select).
+    const analysisFocus = [];
+    el.querySelectorAll('#seg-analysis-focus .sc-param__chip.is-on').forEach(chip => {
+      if (chip.dataset.val) analysisFocus.push(chip.dataset.val);
+    });
+
     // File upload (NEW pipeline): when the user attached a file, the
     // text was already extracted server-side at pick time and lives in
     // `extractedDocText`. We forward only that text — not the file
@@ -488,6 +492,7 @@ export function createInput(onSubmit) {
       confidenceLevel,
       scenarioMode: scenarioModeValue,
       economicModels,
+      analysisFocus,
       docText,
     });
   });
