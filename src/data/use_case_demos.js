@@ -637,6 +637,30 @@ const CASE_DATAVIZ = {
         { label: 'Bear', value: 6, display: '4–8' },
       ],
     },
+    // 03 Core Findings — quarterly HK-settled volume RAMP as a trajectory line
+    // (base-case midpoints from the same projection table: 30–60 → 100–250 →
+    // 400–800 → 800–1,200 HKD B). Complements the discrete bar above with the
+    // shape of the ramp.
+    {
+      type: 'line', place: 'full-after', anchor: 'Long-term (2029)',
+      cap: 'Quarterly HK-settled volume · base case (HKD B)',
+      x: ['H2 2026', 'H1 2027', 'H2 2027–28', '2029'],
+      series: [
+        { name: 'HK-settled volume', values: [45, 175, 600, 1000], lead: true, endLabel: '800–1,200' },
+      ],
+    },
+    // 03 Core Findings — stablecoin-adjacent employment growth trajectory, base
+    // case (%). Endpoint = the report's 15–25% employment-growth band (Months
+    // 3–36 row / hero metric), charted to the 20% base-case midpoint across the
+    // four projection periods.
+    {
+      type: 'line', place: 'side-before', anchor: 'Employment Concentration Dynamics',
+      cap: 'Fintech employment growth · base case (%)',
+      x: ['H2 2026', 'H1 2027', 'H2 2027–28', '2029'],
+      series: [
+        { name: 'Employment growth', values: [0, 8, 15, 20], lead: true, endLabel: '15–25%' },
+      ],
+    },
   ],
   'diversification': [
     { type: 'matrix', place: 'side-before', anchor: 'non-oil GDP share reaches', cap: 'Gulf baseline economy profile', rows: [
@@ -702,6 +726,28 @@ const CASE_DATAVIZ = {
         { label: 'Manufacturing', value: 1.5, display: '1.5x' },
         { label: 'Healthcare & Education', value: 1.2, display: '1.2x' },
       ] },
+    // 04 Scenario Analysis — base-case Year 1–5 trajectories from the report's
+    // own projection table (Non-Oil GDP Share row is already charted by-scenario
+    // above; these three are the OTHER real rows of that same table: jobs, FDI,
+    // and the blended multiplier — base-case midpoints of the stated ranges).
+    { type: 'line', place: 'full-after', anchor: 'private-sector jobs in the base case',
+      cap: 'Cumulative private-sector jobs · base case (000s)',
+      x: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'],
+      series: [
+        { name: 'Jobs created', values: [35, 85, 155, 230, 305], lead: true, endLabel: '290–320k' },
+      ] },
+    { type: 'line', place: 'side-before', anchor: 'employment modeling projects',
+      cap: 'Annual incremental FDI · base case ($B/yr)',
+      x: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'],
+      series: [
+        { name: 'Incremental FDI', values: [1.0, 2.2, 3.5, 4.8, 6.0], lead: true, endLabel: '$5.5–6.5B' },
+      ] },
+    { type: 'line', place: 'side-before', anchor: 'blended multiplier used in this projection',
+      cap: 'Blended GDP multiplier · base case (×)',
+      x: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'],
+      series: [
+        { name: 'Blended multiplier', values: [1.2, 1.35, 1.45, 1.50, 1.55], lead: true, endLabel: '1.55×' },
+      ] },
   ],
   'clean-water': [
     { type: 'big', place: 'side-before', anchor: 'avoidable deaths', v: '580', l: 'Avoidable deaths annually', s: 'Pre-intervention · 2M cohort' },
@@ -740,6 +786,24 @@ const CASE_DATAVIZ = {
         { label: 'Diarrheal disease', value: 450, display: '300–600k' },
         { label: 'Child under-5 mortality', value: 90, display: '60–120k' },
         { label: 'Helminth infections', value: 60, display: '40–80k' },
+      ] },
+    // 05 Risk Register — 10-year return multiple across the four risk scenarios
+    // (real table: Full mitigation 5.5–7.0x / Partial 3.5–5.0x / O&M failure
+    // 2.0–3.0x / Compounded 1.2–1.8x).
+    { type: 'bar', place: 'side-before', anchor: 'Full mitigation', cap: '10-year return multiple · by risk scenario (×)',
+      bars: [
+        { label: 'Full mitigation', value: 6.25, display: '5.5–7.0x' },
+        { label: 'Partial (base)', value: 4.25, display: '3.5–5.0x' },
+        { label: 'O&M failure', value: 2.5, display: '2.0–3.0x' },
+        { label: 'Compounded failure', value: 1.5, display: '1.2–1.8x' },
+      ] },
+    // 04 Scenario Analysis — cumulative DALYs averted by scenario over 10 years
+    // (real table: 650–800k / 350–550k / 80–180k for the 2M-person cohort).
+    { type: 'bar', place: 'side-before', anchor: 'Cumulative DALYs averted', cap: 'Cumulative DALYs averted · by scenario (000s)',
+      bars: [
+        { label: 'Bull case', value: 725, display: '650–800k' },
+        { label: 'Base case', value: 450, display: '350–550k' },
+        { label: 'Bear case', value: 130, display: '80–180k' },
       ] },
   ],
   'cultural-expo': [
@@ -784,6 +848,13 @@ const CASE_DATAVIZ = {
         { label: 'Heritage / museum', value: 33, display: '33%' },
         { label: 'Culinary / wellness', value: 18, display: '18%' },
         { label: 'Educational / group', value: 13, display: '13%' },
+      ] },
+    // 03 Core Findings — incremental room revenue is unevenly distributed: the
+    // report states 4–5 star hotels capture 55–65%, 3-star + budget 25–35%.
+    { type: 'bar', place: 'side-before', anchor: 'star hotels capture', cap: 'Incremental room revenue · by hotel class (%)',
+      bars: [
+        { label: 'Luxury (4–5 star)', value: 60, display: '55–65%' },
+        { label: '3-star + budget', value: 30, display: '25–35%' },
       ] },
   ],
   'microfinance': [
@@ -1013,6 +1084,14 @@ const CASE_DATAVIZ = {
       series: [
         { name: 'Cumulative lift', values: [180, 520, 980, 1540, 2180], lead: true },
       ] },
+    // 01 Executive Summary — the OTHER real column of the same five-year table:
+    // the annual stablecoin multiplier effect on GDP growth (%), 2026–2030.
+    { type: 'line', place: 'side-before', anchor: 'The Five-Year Consumption Multiplier',
+      cap: 'Stablecoin multiplier effect on GDP growth (%)',
+      x: ['2026', '2027', '2028', '2029', '2030'],
+      series: [
+        { name: 'Multiplier effect', values: [0.3, 1.1, 1.6, 1.8, 1.9], lead: true, endLabel: '+1.9%' },
+      ] },
   ],
   'ai-whitecollar': [
     { type: 'timeline', place: 'full-after', anchor: 'white-collar displacement', cap: 'Automation wave timeline', rows: [
@@ -1112,6 +1191,23 @@ const CASE_DATAVIZ = {
         { label: 'Customer service', value: 55, display: '45–65%' },
         { label: 'Sales / relationship', value: 40, display: '30–50%' },
       ] },
+    // Income-Recovery-Pathways table: two more real regime comparisons not yet
+    // charted — permanent wage scarring and Year-5 household consumption vs
+    // baseline, across the four policy regimes (US / UAE / Singapore / China).
+    { type: 'bar', place: 'side-before', anchor: 'Permanent wage scarring', cap: 'Permanent wage scarring post-recovery (%)',
+      bars: [
+        { label: 'China reallocation', value: 15, display: '12–18%' },
+        { label: 'US market retraining', value: 10, display: '8–12%' },
+        { label: 'Singapore wage insurance', value: 3, display: '2–4%' },
+        { label: 'UAE dividend', value: 0, display: 'None' },
+      ] },
+    { type: 'bar', place: 'side-before', anchor: 'fiscal-stability frontier', cap: 'Year-5 household consumption vs baseline (%)',
+      bars: [
+        { label: 'UAE dividend', value: 100, display: '98–102%' },
+        { label: 'Singapore wage insurance', value: 96.5, display: '95–98%' },
+        { label: 'US market retraining', value: 90, display: '88–92%' },
+        { label: 'China reallocation', value: 85, display: '82–88%' },
+      ] },
   ],
   'sovereign-ai-funds': [
     { type: 'matrix', place: 'side-before', anchor: 'sovereign wealth funds', cap: 'Capital-allocation philosophies', rows: [
@@ -1143,6 +1239,24 @@ const CASE_DATAVIZ = {
         { label: 'UAE infrastructure', value: 100, display: '$100B' },
         { label: 'Singapore research', value: 100, display: '$100B' },
         { label: 'Saudi startup', value: 100, display: '$100B' },
+      ] },
+    // 15-year scenario table — three more real fund-specific outcomes not yet
+    // charted: UAE compute-export revenue, Singapore researcher retention, and
+    // Saudi startup-exit rate (Bull vs Base columns from the same table).
+    { type: 'bar', place: 'side-before', anchor: 'compute export', cap: 'UAE compute-export revenue · Yr 15 ($B)',
+      bars: [
+        { label: 'Bull case', value: 10, display: '$8–12B' },
+        { label: 'Base case', value: 5, display: '$4–6B' },
+      ] },
+    { type: 'bar', place: 'side-before', anchor: 'Researcher retention', cap: 'Singapore researcher retention (%)',
+      bars: [
+        { label: 'Bull case', value: 75, display: '75%' },
+        { label: 'Base case', value: 57.5, display: '55–60%' },
+      ] },
+    { type: 'bar', place: 'side-before', anchor: 'Startup exit rate', cap: 'Saudi startup-exit rate · 15-yr (%)',
+      bars: [
+        { label: 'Bull case', value: 50, display: '50%+' },
+        { label: 'Base case', value: 35, display: '30–40%' },
       ] },
   ],
   'taylor-swift': [
