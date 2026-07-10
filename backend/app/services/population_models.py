@@ -139,21 +139,31 @@ class Demographics(BaseModel):
 
 
 class Psychographics(BaseModel):
-    """L2 — LLM-generated conditioned on L1, distribution-checked."""
-    big_five:       Dict[str, float] = Field(default_factory=dict)  # 5 dims, 0..1
-    risk_appetite:  Optional[float]  = None
-    values:         List[str]        = Field(default_factory=list)  # Schwartz-ish
-    religiosity:    Optional[str]    = None
-    political_axis: Optional[Dict[str, float]] = None  # e.g. {econ: -0.3, social: 0.2}
+    """L2 — LLM-generated conditioned on L1, distribution-checked. Deep schema."""
+    big_five:            Dict[str, float] = Field(default_factory=dict)  # 5 dims, 0..1
+    risk_appetite:       Optional[float]  = None
+    values:              List[str]        = Field(default_factory=list)  # Schwartz-ish
+    life_goals:          List[str]        = Field(default_factory=list)
+    religiosity:         Optional[str]    = None
+    political_axis:      Optional[Dict[str, float]] = None  # {econ: -0.3, social: 0.2}
+    political_lean:      Optional[str]    = None  # left / center / right
+    institutional_trust: Optional[float]  = None  # 0..1
+    social_trust:        Optional[float]  = None  # 0..1
+    openness_to_change:  Optional[float]  = None  # 0..1
 
 
 class BehaviorProfile(BaseModel):
-    """L3 — behavior & media, LLM-generated + rule-calibrated."""
-    media_diet:       Dict[str, float] = Field(default_factory=dict)  # channel→hours
-    shopping_channels: List[str]       = Field(default_factory=list)
-    brand_leanings:    List[str]       = Field(default_factory=list)
-    social_activity:   Optional[float] = None
-    decision_style:    Optional[str]   = None
+    """L3 — behavior & media, LLM-generated + rule-calibrated. Deep schema."""
+    media_diet:        Dict[str, float] = Field(default_factory=dict)  # channel→hours
+    info_sources:      List[str]        = Field(default_factory=list)
+    shopping_channels: List[str]        = Field(default_factory=list)
+    brand_leanings:    List[str]        = Field(default_factory=list)
+    social_activity:   Optional[float]  = None
+    decision_style:    Optional[str]    = None
+    price_sensitivity: Optional[float]  = None  # 0..1
+    brand_loyalty:     Optional[float]  = None  # 0..1
+    tech_adoption:     Optional[str]    = None  # early / mainstream / late
+    purchase_frequency: Optional[str]   = None
 
 
 class Provenance(BaseModel):
@@ -173,6 +183,9 @@ class SyntheticPersona(BaseModel):
     psychographics: Psychographics = Field(default_factory=Psychographics)
     behavior:       BehaviorProfile = Field(default_factory=BehaviorProfile)
     narrative:      str            = ""    # L4 first-person bio (compiled from L1-L3)
+    # topic -> {"stance": -1..1, "reason": str, "seen": int} — updated by the
+    # media-diet pipeline as the persona consumes news over time.
+    attitude:       Dict[str, Any] = Field(default_factory=dict)
     provenance:     Provenance     = Field(default_factory=Provenance)
 
 

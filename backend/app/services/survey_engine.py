@@ -82,9 +82,15 @@ def _system_prompt(p: SyntheticPersona) -> str:
         f"收入{d.income_band}" if d.income_band else "",
         f"职业{d.occupation}" if d.occupation else "",
     ]))
+    attitude = ""
+    if getattr(p, "attitude", None):
+        parts = [f"{t}: 立场{v.get('stance')}（{v.get('reason','')}）"
+                 for t, v in p.attitude.items() if isinstance(v, dict)]
+        if parts:
+            attitude = "\n【近期态度】" + "；".join(parts)
     return (
         "你就是下面这个人，请始终以其身份、价值观和处境回答，不要跳出角色。\n"
-        f"【小传】{bio}\n【背景】{facts}\n"
+        f"【小传】{bio}\n【背景】{facts}{attitude}\n"
         "你正在接受一次匿名调研。只输出 JSON，不要任何多余文字。"
     )
 
