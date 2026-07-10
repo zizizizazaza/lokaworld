@@ -661,6 +661,39 @@ const CASE_DATAVIZ = {
         { name: 'Employment growth', values: [0, 8, 15, 20], lead: true, endLabel: '15–25%' },
       ],
     },
+    // 03 Core Findings — net hiring splits across four functional buckets
+    // (report: "Growth concentrates in four functional buckets: Compliance 40%,
+    // Blockchain engineering 30%, Legal 20%, Finance/treasury 10%"). Real
+    // part-of-whole → donut.
+    {
+      type: 'pie', place: 'side-before', anchor: 'Compliance and regulatory',
+      cap: 'Fintech net hiring · by function (%)',
+      slices: [
+        { label: 'Compliance & regulatory', value: 40, display: '40%' },
+        { label: 'Blockchain engineering', value: 30, display: '30%' },
+        { label: 'Legal & advisory', value: 20, display: '20%' },
+        { label: 'Finance & treasury', value: 10, display: '10%' },
+      ],
+    },
+    // 04 Scenario Analysis — Cyberport fintech employment by 2029, three cases
+    // (Metric×scenario table: Bull 3,800–4,200 / Base 2,200–2,600 / Bear
+    // 1,200–1,400). The issuer-count row of this table is already a bar; this is
+    // the employment row.
+    { type: 'bar', place: 'side-before', anchor: 'Cyberport fintech employment', cap: 'Cyberport fintech employment · 2029 by scenario',
+      bars: [
+        { label: 'Bull', value: 4000, display: '3,800–4,200' },
+        { label: 'Base', value: 2400, display: '2,200–2,600' },
+        { label: 'Bear', value: 1300, display: '1,200–1,400' },
+      ] },
+    // 06 Recommendations — talent-pipeline programs' contribution to the
+    // employment projection (Talent Initiative table: Fellowship +150–200,
+    // Curriculum +250–300, Recruitment +100–150 dedicated roles).
+    { type: 'bar', place: 'side-before', anchor: 'Cyberport Fintech Fellowship', cap: 'Talent-program contribution · roles added',
+      bars: [
+        { label: 'University curriculum', value: 275, display: '+250–300' },
+        { label: 'Fintech fellowship', value: 175, display: '+150–200' },
+        { label: 'Regional recruitment', value: 125, display: '+100–150' },
+      ] },
   ],
   'diversification': [
     { type: 'matrix', place: 'side-before', anchor: 'non-oil GDP share reaches', cap: 'Gulf baseline economy profile', rows: [
@@ -747,6 +780,30 @@ const CASE_DATAVIZ = {
       x: ['Y1', 'Y2', 'Y3', 'Y4', 'Y5'],
       series: [
         { name: 'Blended multiplier', values: [1.2, 1.35, 1.45, 1.50, 1.55], lead: true, endLabel: '1.55×' },
+      ] },
+    // 01 Executive Summary — the 320–420k net jobs split across sectors (prose:
+    // "tourism and hospitality ~35% ... manufacturing 28% ... technology and
+    // financial services the remaining 37%"). Real part-of-whole → donut.
+    { type: 'pie', place: 'side-before', anchor: 'tourism and hospitality accounting for approximately 35%',
+      cap: 'Net private-sector jobs · by sector (%)',
+      slices: [
+        { label: 'Tech & financial services', value: 37, display: '37%' },
+        { label: 'Tourism & hospitality', value: 35, display: '35%' },
+        { label: 'Manufacturing & industry', value: 28, display: '28%' },
+      ] },
+    // 01 Executive Summary — non-oil sector growth rate by scenario (table row).
+    { type: 'bar', place: 'side-before', anchor: 'Non-oil GDP growth rate', cap: 'Non-oil sector growth · by scenario (% p.a.)',
+      bars: [
+        { label: 'Upside', value: 7.4, display: '7.4%' },
+        { label: 'Base', value: 5.1, display: '5.1%' },
+        { label: 'Downside', value: 3.2, display: '3.2%' },
+      ] },
+    // 01 Executive Summary — incremental FDI contribution to GDP by scenario.
+    { type: 'bar', place: 'side-before', anchor: 'FDI as % of GDP uplift', cap: 'FDI contribution · % of GDP uplift by scenario',
+      bars: [
+        { label: 'Upside', value: 1.5, display: '+1.5pp' },
+        { label: 'Base', value: 0.9, display: '+0.9pp' },
+        { label: 'Downside', value: 0.4, display: '+0.4pp' },
       ] },
   ],
   'clean-water': [
@@ -945,6 +1002,15 @@ const CASE_DATAVIZ = {
         { name: 'Tier-1 developed', values: [65, 55, 45], lead: true },
         { name: 'Tier-2 emerging', values: [20, 35, 45] },
       ] },
+    // Base-case trajectory table — housing affordability index (100 = baseline)
+    // erodes over the program: Y1–2 92–96, Y3–5 65–75, Y6–7 58–68. Real 3-point
+    // series, midpoints charted.
+    { type: 'line', place: 'side-before', anchor: 'Affordability Index (100 = baseline)',
+      cap: 'Housing affordability index · base case (100 = baseline)',
+      x: ['Year 1–2', 'Year 3–5', 'Year 6–7'],
+      series: [
+        { name: 'Affordability index', values: [94, 70, 63], lead: true, endLabel: '58–68' },
+      ] },
   ],
   'climate-adaptation': [
     { type: 'big', place: 'side-before', anchor: 'coastal port infrastructure', v: '40–60%', l: 'Port infrastructure at risk', s: 'By 2035–2040 · chronic flooding' },
@@ -1039,9 +1105,27 @@ const CASE_DATAVIZ = {
         { label: 'Base', value: 225, display: '200–250' },
         { label: 'Bear', value: 100, display: '80–120' },
       ] },
+    // 03 Core Findings — the 12,000+ cumulative high-skill jobs break down by
+    // source (report: direct infra 3,000 + venture-backed 4,500 + inbound 2,500
+    // + supporting services 2,000 = 12,000). Real part-of-whole → donut.
+    { type: 'pie', place: 'side-before', anchor: 'lower-middle scenario', cap: 'High-skill jobs · by source (of 12,000+)',
+      slices: [
+        { label: 'Venture-backed firms', value: 4500, display: '4,500' },
+        { label: 'Direct infrastructure', value: 3000, display: '3,000' },
+        { label: 'Inbound firm expansion', value: 2500, display: '2,500' },
+        { label: 'Supporting services', value: 2000, display: '2,000' },
+      ] },
   ],
   'honduras-remittance': [
     { type: 'big', place: 'side-before', anchor: '25.7%', v: '$9B', l: 'Annual remittance inflows', s: '2024 baseline · Honduras' },
+    // 02 Situation — current remittance flow splits formal vs informal (report:
+    // "65–70% through formal channels ... 30–35% through informal channels").
+    // Real part-of-whole → donut.
+    { type: 'pie', place: 'side-before', anchor: 'through formal channels', cap: 'Remittance flow · by channel today (%)',
+      slices: [
+        { label: 'Formal (banks, MTOs)', value: 67.5, display: '65–70%' },
+        { label: 'Informal (coyotes, networks)', value: 32.5, display: '30–35%' },
+      ] },
     { type: 'timeline', place: 'full-after', anchor: 'three channels', cap: 'Multiplier transmission · 5-year', rows: [
       { t: 'Year 1–2', d: 'Household income rises as fees fall; consumption increases' },
       { t: 'Year 2–3', d: 'Formal adoption lifts loan origination; deposits expand lending' },
@@ -1311,6 +1395,16 @@ const CASE_DATAVIZ = {
         { label: 'Bull', value: 96.5, display: '~96%' },
         { label: 'Base', value: 94, display: '92–96%' },
         { label: 'Bear', value: 88.5, display: '85–92%' },
+      ] },
+    // Accommodation multiplier — a S$150 nightly room rate cascades into local
+    // supplier spend (report: laundry S$45–60, food S$35–45, maintenance
+    // S$20–25, wages S$30–40 → midpoints sum to S$150). Real part-of-whole.
+    { type: 'pie', place: 'side-before', anchor: 'hotel remits', cap: 'How a S$150 room rate cascades (S$)',
+      slices: [
+        { label: 'Laundry services', value: 52.5, display: 'S$45–60' },
+        { label: 'Food suppliers', value: 40, display: 'S$35–45' },
+        { label: 'Direct wages', value: 35, display: 'S$30–40' },
+        { label: 'Maintenance', value: 22.5, display: 'S$20–25' },
       ] },
   ],
 };

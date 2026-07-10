@@ -24,18 +24,18 @@ import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 // repeated decoration); the single meta chip states the forward-projection
 // horizon. `horizon` mirrors use_case_demos.js timeHorizon.
 const USE_CASES = [
-  { i: 6, type: 'Predict a real event', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
-  { i: 7, type: 'Explore a what-if', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
-  { i: 8, type: 'Simulate a policy', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
-  { i: 9, type: 'Stress-test a shock', title: 'The White-Collar Shock', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
-  { i: 10, type: 'Compare options', title: 'Cushioning the Fallout', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
-  { i: 11, type: 'Compare options', title: 'Sovereign AI Funds', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
-  { i: 0, type: 'Simulate a policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
-  { i: 1, type: 'Simulate a policy', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
-  { i: 2, type: 'Predict a real event', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
-  { i: 3, type: 'Simulate a policy', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
-  { i: 4, type: 'Simulate a policy', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 5, type: 'Stress-test a shock', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
+  { i: 6, type: 'Predict a real event', title: 'The Stablecoin Ordinance and Fintech Job Growth in Hong Kong', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
+  { i: 7, type: 'Explore a what-if', title: 'A $25B Sovereign AI Buildout and Digital-Economy Expansion', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
+  { i: 8, type: 'Simulate a policy', title: 'Cutting Remittance Fees Toward Zero: Household Income in Honduras', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
+  { i: 9, type: 'Stress-test a shock', title: 'Automating 30% of White-Collar Work: A Cross-Country GDP Gap', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
+  { i: 10, type: 'Compare options', title: 'Cushioning AI Displacement: The Fiscal Cost per Job Protected', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
+  { i: 11, type: 'Compare options', title: 'Allocating a $100B Sovereign AI Fund: Infrastructure, Talent, or Chips', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
+  { i: 0, type: 'Simulate a policy', title: 'A $20B Non-Oil Program and Its Effect on GDP and Jobs', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
+  { i: 1, type: 'Simulate a policy', title: 'Water Access for Two Million People: A Ten-Year Return', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
+  { i: 2, type: 'Predict a real event', title: 'Hosting a Year-Long World Expo: Tourism and GDP Effects', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 3, type: 'Simulate a policy', title: 'Microfinance for 100K Women and Household Income Growth', scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
+  { i: 4, type: 'Simulate a policy', title: 'A 10-Year Skilled-Residency Visa: Talent Inflows and FDI', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 5, type: 'Stress-test a shock', title: '$3B in Coastal Adaptation: Losses Avoided by 2040', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
 // Research is grouped by direction. Each group ties a body of published
@@ -345,59 +345,6 @@ export function createLanding(onStart, onDemo) {
             </div>
           </div>
 
-        </div>
-      </div>
-    </section>
-
-    <!-- Architecture: the layered system (data → world model → simulation → decisions).
-         Hidden for now (per request) — markup kept so it can be restored by
-         removing style="display:none". -->
-    <section class="lw-arch" data-sec="arch" style="display:none">
-      <div class="lw-container">
-        <div class="lw-arch-head lw-reveal">
-          <span class="lw-mono lw-muted">Architecture</span>
-          <h2 class="lw-display lw-sechead lw-sechead--sm">From data to decisions.</h2>
-          <p class="lw-arch-lead">A causal economic world model — grounded in real data, simulated forward, checked for correctness, with humans in the loop at every step.</p>
-        </div>
-
-        <div class="lw-arch-grid lw-reveal">
-          <aside class="lw-arch-rail lw-arch-rail--human">
-            <span class="lw-arch-rail-t">Human in the loop</span>
-            <ul>
-              ${['Expert input & knowledge', 'Interactive steering', 'Review & approval', 'Feedback & learning'].map((x) => `<li>${x}</li>`).join('')}
-            </ul>
-          </aside>
-
-          <div class="lw-arch-stack">
-            ${[
-              { k: 'decision', t: 'Decision Intelligence', s: 'Generate, evaluate, and recommend actions', items: ['Scenario Generation', 'Policy Optimization', 'Counterfactual Analysis', 'Decision Recommendation'] },
-              { k: 'engine', t: 'Economic Simulation Engine', s: 'Simulate how the world evolves', items: ['Behavioral Agents', 'Institution Dynamics', 'Market Dynamics', 'Shock Propagation', 'Scenario Execution'] },
-              { k: 'model', t: 'Economic World Model', s: 'A structured, causal representation of the economy', items: ['Ontology', 'Behavior Models', 'Causal Structure', 'Institution Models', 'Constraints & Rules'] },
-              { k: 'data', t: 'Data Foundation', s: 'Diverse, high-quality, and continuously updated', items: ['Time-Series Data', 'Documents & Reports', 'Structured Data', 'Real-time Events', 'APIs & External Data'] },
-            ].map((L, i) => `
-              <div class="lw-arch-layer lw-arch-layer--${L.k}">
-                <div class="lw-arch-layer-h">
-                  <h3>${L.t}</h3>
-                  <span>${L.s}</span>
-                </div>
-                <div class="lw-arch-items">
-                  ${L.items.map((it) => `<span class="lw-arch-item">${it}</span>`).join('')}
-                </div>
-              </div>
-              ${i === 2 ? '<div class="lw-arch-state"><span>World State</span><small>Shared state representation</small></div>' : ''}
-            `).join('')}
-          </div>
-
-          <aside class="lw-arch-rail lw-arch-rail--verify">
-            <span class="lw-arch-rail-t">Formal Verification</span>
-            <ul>
-              ${['Invariants & constraints', 'Temporal logic', 'Model checking', 'Safety & correctness'].map((x) => `<li>${x}</li>`).join('')}
-            </ul>
-          </aside>
-        </div>
-
-        <div class="lw-arch-tags lw-reveal">
-          ${['Causally grounded', 'Behaviorally realistic', 'Formally verified', 'Human-centered'].map((t) => `<span>${t}</span>`).join('')}
         </div>
       </div>
     </section>
@@ -785,7 +732,7 @@ export function createLanding(onStart, onDemo) {
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {

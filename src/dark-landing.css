@@ -289,7 +289,7 @@
    chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
-.lw-uc-title { font-family: var(--font-display); font-size: 2rem; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
+.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 500; font-size: 1.4rem; line-height: 1.28; letter-spacing: -0.01em; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
 .lw-uc-row { display: flex; justify-content: space-between; gap: 1rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
 .lw-uc-val { color: var(--text-main); text-align: right; }
 
@@ -399,46 +399,6 @@
 .lw-pcard2-role { display: block; font-family: var(--font-sans); font-size: 0.8rem; color: rgba(255,255,255,0.62); margin-bottom: 0.15rem; }
 .lw-pcard2-org { display: block; font-family: var(--font-sans); font-size: 0.9rem; color: #fff; }
 @media (max-width: 560px) { .lw-pcard2 { width: 250px; min-height: 340px; } }
-
-/* Architecture — layered system diagram (dark). */
-.lw-arch { background: #0a0d16; padding: 15vh 0; }
-.lw-arch-head { text-align: center; max-width: 760px; margin: 0 auto clamp(2.5rem, 5vh, 4rem); }
-.lw-arch-head .lw-mono { display: block; color: #7c8194; margin-bottom: 0.9rem; }
-.lw-arch-head .lw-sechead { color: #f4f4f5; margin: 0 auto 0.9rem; }
-.lw-arch-lead { font-family: var(--font-sans); font-size: 1rem; line-height: 1.6; color: #9aa0b2; margin: 0 auto; max-width: 60ch; }
-.lw-arch-grid { display: grid; grid-template-columns: 210px 1fr 210px; gap: 1.4rem; align-items: stretch; }
-/* side rails */
-.lw-arch-rail { display: flex; flex-direction: column; gap: 1rem; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 1.5rem 1.3rem; }
-.lw-arch-rail-t { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; }
-.lw-arch-rail ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.9rem; }
-.lw-arch-rail li { font-family: var(--font-sans); font-size: 0.86rem; line-height: 1.35; color: #b7bccb; }
-.lw-arch-rail--human { border-color: rgba(251,124,77,0.35); }
-.lw-arch-rail--human .lw-arch-rail-t { color: #fb7c4d; }
-.lw-arch-rail--verify { border-color: rgba(62,207,142,0.35); }
-.lw-arch-rail--verify .lw-arch-rail-t { color: #3ecf8e; }
-/* centre stack */
-.lw-arch-stack { display: flex; flex-direction: column; gap: 0.9rem; }
-.lw-arch-layer { border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 1.4rem 1.6rem; background: rgba(255,255,255,0.02); }
-.lw-arch-layer-h { text-align: center; margin-bottom: 1.1rem; }
-.lw-arch-layer-h h3 { font-family: var(--font-sans); font-weight: 600; font-size: 1.15rem; margin: 0 0 0.25rem; }
-.lw-arch-layer-h span { font-family: var(--font-sans); font-size: 0.82rem; color: #9aa0b2; }
-.lw-arch-items { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.55rem; }
-.lw-arch-item { font-family: var(--font-sans); font-size: 0.76rem; color: #cdd2df; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 0.5rem 0.85rem; background: rgba(255,255,255,0.02); }
-.lw-arch-layer--decision { border-color: rgba(139,127,245,0.4); } .lw-arch-layer--decision h3 { color: #a99bff; }
-.lw-arch-layer--engine   { border-color: rgba(111,128,251,0.4); } .lw-arch-layer--engine h3 { color: #8b9bff; }
-.lw-arch-layer--model    { border-color: rgba(62,207,142,0.4); }  .lw-arch-layer--model h3 { color: #4bd99a; }
-.lw-arch-layer--data     { border-color: rgba(74,158,255,0.4); }  .lw-arch-layer--data h3 { color: #62a6ff; }
-.lw-arch-state { align-self: center; text-align: center; border: 1px solid rgba(255,255,255,0.22); border-radius: 30px; padding: 0.55rem 1.5rem; }
-.lw-arch-state span { display: block; font-family: var(--font-sans); font-weight: 600; font-size: 0.9rem; color: #f4f4f5; }
-.lw-arch-state small { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.06em; text-transform: uppercase; color: #7c8194; }
-/* tagline */
-.lw-arch-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem 1.8rem; margin-top: clamp(2rem, 4vh, 3.2rem); }
-.lw-arch-tags span { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: #7c8194; }
-@media (max-width: 940px) {
-  .lw-arch-grid { grid-template-columns: 1fr; }
-  .lw-arch-rail { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.4rem; }
-  .lw-arch-rail ul { flex-direction: row; flex-wrap: wrap; gap: 0.6rem 1.4rem; }
-}
 
 /* pipeline */
 .lw-pipeline { padding: 15vh 0; background: #f4f3ef; }

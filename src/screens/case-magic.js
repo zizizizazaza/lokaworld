@@ -843,6 +843,56 @@ function _dvChartOption(echarts, spec, reduce) {
     };
   }
 
+  if (spec.type === 'pie') {
+    // Donut composition chart. Slices are real shares (see CASE_DATAVIZ). Gold
+    // ramp for the palette so it reads as part of the archive's editorial voice,
+    // lead slice (first, or the one flagged) in the boldest gold. `display`
+    // overrides the tooltip/label text (keeps the source range string intact).
+    const slices = (spec.slices || []).filter((s) => Number.isFinite(s.value));
+    // Warmest → faintest gold ramp; enough steps for up to 6 slices.
+    const RAMP = ['#a9853f', '#c2a15a', '#d4b872', '#9aa0a8', '#b9a06a', '#cbb583'];
+    const data = slices.map((s, i) => ({
+      name: s.label,
+      value: s.value,
+      itemStyle: { color: RAMP[i % RAMP.length] },
+      _disp: s.display != null ? s.display : `${s.value}%`,
+    }));
+    // Side figures sit in a narrow (~300px) column, so a donut-left + legend-
+    // right split reads cramped and off-centre. Stack instead: the ring centred
+    // in the upper area, a horizontal wrapped legend pinned to the bottom.
+    const side = spec.place !== 'full-after';
+    return {
+      ...base,
+      tooltip: {
+        ...base.tooltip, trigger: 'item',
+        formatter: (p) => `${p.name}<br/><b>${p.data._disp}</b> · ${p.percent}%`,
+      },
+      legend: side
+        ? {
+          orient: 'horizontal', bottom: 0, left: 'center',
+          textStyle: { color: INK, fontSize: 10.5, fontFamily: 'Inter, system-ui, sans-serif' },
+          itemWidth: 11, itemHeight: 11, itemGap: 10,
+        }
+        : {
+          orient: 'vertical', right: '4%', top: 'middle',
+          textStyle: { color: INK, fontSize: 12, fontFamily: 'Inter, system-ui, sans-serif' },
+          itemWidth: 12, itemHeight: 12, itemGap: 10,
+        },
+      series: [{
+        type: 'pie',
+        radius: side ? ['42%', '64%'] : ['46%', '72%'],
+        // Side: centred horizontally, lifted above the bottom legend. Full: ring
+        // on the left half, vertical legend on the right.
+        center: side ? ['50%', '42%'] : ['30%', '50%'],
+        avoidLabelOverlap: true, data,
+        label: { show: false },
+        labelLine: { show: false },
+        itemStyle: { borderColor: '#efece6', borderWidth: 2 },
+        emphasis: { scale: true, scaleSize: 4, itemStyle: { shadowBlur: 10, shadowColor: 'rgba(20,30,45,.18)' } },
+      }],
+    };
+  }
+
   // line
   const xs = spec.x || [];
   const series = (spec.series || []).filter((s) => Array.isArray(s.values) && s.values.length);
@@ -1005,6 +1055,15 @@ function initReportArchive(main) {
         host._ecSpec = f;
         fig.append(host);
         chartHosts.push(host);
+      } else if (f.type === 'pie') {
+        // Donut/pie composition chart — ECharts (mounted async below). Real
+        // shares only (see CASE_DATAVIZ). Same host pattern as line/bar.
+        fig.classList.add('cd-dv-chart', 'cd-dv-chart--pie');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
       } else {
         return null;
       }
@@ -1063,8 +1122,10 @@ function initReportArchive(main) {
           const spec = host._ecSpec;
           // Height must be an explicit px BEFORE init (a CSS-class height isn't
           // laid out yet → 0-height canvas). Side charts sit in a 300px column.
+          // Pie/donut needs a touch more room for the ring + side legend.
           const side = spec.place !== 'full-after';
-          host.style.height = side ? '150px' : '220px';
+          if (spec.type === 'pie') host.style.height = side ? '190px' : '260px';
+          else host.style.height = side ? '150px' : '220px';
           const chart = echarts.init(host, null, { renderer: 'canvas' });
           chart.setOption(_dvChartOption(echarts, spec, reduce));
           chartInstances.push(chart);
