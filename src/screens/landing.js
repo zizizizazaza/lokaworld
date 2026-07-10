@@ -641,7 +641,9 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
         <h2 class="lw-display lw-sechead lw-sechead--sm lw-reveal">One engine,<br>many decisions.</h2>
-        <div class="lw-uc-grid">
+        <!-- Desktop: 3-col grid. Mobile: this becomes a horizontal scroll-snap
+             carousel (see dark-landing.css @900px) — the dots below track it. -->
+        <div class="lw-uc-grid" data-uc-scroller>
           ${USE_CASES.map((c, k) => `
             <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
               <div class="lw-uc-thumb">
@@ -657,6 +659,9 @@ export function createLanding(onStart, onDemo) {
                 </div>
               </div>
             </button>`).join('')}
+        </div>
+        <div class="lw-uc-dots" data-uc-dots aria-hidden="true">
+          ${USE_CASES.map((_, k) => `<button class="lw-uc-dot${k === 0 ? ' is-active' : ''}" data-uc-dot="${k}" tabindex="-1"></button>`).join('')}
         </div>
       </div>
     </section>
@@ -920,8 +925,24 @@ export function createLanding(onStart, onDemo) {
     raf = requestAnimationFrame(loop);
   }
   const kick = () => { if (!raf && running) raf = requestAnimationFrame(loop); };
+  // On phones the section is flattened (see dark-landing.css @900px): it's no
+  // longer a 400vh pinned scrollytelling, so the scroll playhead never sweeps
+  // through the step ranges. The rAF crossfade loop is pointless there and the
+  // two scroll-gated beats — the agent-decomposition entrance (is-live) and the
+  // KG grow() — would never fire. So on mobile we skip the loop and instead
+  // trigger those beats once, when the section first scrolls into view.
+  const isFlat = () => window.matchMedia('(max-width: 900px)').matches;
   const storyIO = new IntersectionObserver((entries) => {
-    entries.forEach(e => { running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
+    entries.forEach(e => {
+      if (isFlat()) {
+        // flattened layout: all visuals are shown inline via CSS; just fire the
+        // one-shot entrance + KG grow when the section becomes visible
+        if (e.isIntersecting) { visuals[1].classList.add('is-live'); startKG(); }
+        running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }
+        return;
+      }
+      running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; }
+    });
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
   window.addEventListener("resize", () => { if (running) renderStory(progress()); });
@@ -929,6 +950,7 @@ export function createLanding(onStart, onDemo) {
   // clicking a step jumps the playhead to the middle of that step's segment
   vsteps.forEach((step, i) => {
     step.addEventListener('click', () => {
+      if (isFlat()) return; // flattened layout has no scroll playhead to jump to
       const p = (i + 0.5) / vsteps.length;
       const target = story.offsetTop + p * (story.offsetHeight - window.innerHeight);
       window.scrollTo({ top: target, behavior: 'smooth' });
@@ -962,6 +984,29 @@ export function createLanding(onStart, onDemo) {
   }, { threshold: 0.15 });
   el.querySelectorAll('.lw-reveal').forEach(n => io.observe(n));
 
+  // ── use-case carousel dots (mobile only; the grid is a horizontal scroll-
+  // snap track ≤900px). Active dot follows the scrolled card; tapping a dot
+  // scrolls that card into view. No-op on desktop where the track doesn't
+  // scroll horizontally. ──
+  const ucScroller = el.querySelector('[data-uc-scroller]');
+  const ucDots = [...el.querySelectorAll('[data-uc-dot]')];
+  const ucCards = ucScroller ? [...ucScroller.querySelectorAll('.lw-uc')] : [];
+  if (ucScroller && ucDots.length) {
+    let ucRaf = 0;
+    const syncDots = () => {
+      ucRaf = 0;
+      // index whose left edge is nearest the scroller's scroll offset
+      const x = ucScroller.scrollLeft;
+      let best = 0, bestD = Infinity;
+      ucCards.forEach((c, i) => { const d = Math.abs(c.offsetLeft - ucScroller.offsetLeft - x); if (d < bestD) { bestD = d; best = i; } });
+      ucDots.forEach((dt, i) => dt.classList.toggle('is-active', i === best));
+    };
+    ucScroller.addEventListener('scroll', () => { if (!ucRaf) ucRaf = requestAnimationFrame(syncDots); }, { passive: true });
+    ucDots.forEach((dt, i) => dt.addEventListener('click', () => {
+      const c = ucCards[i]; if (c) ucScroller.scrollTo({ left: c.offsetLeft - ucScroller.offsetLeft, behavior: 'smooth' });
+    }));
+  }
+
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
   const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
@@ -978,8 +1023,10 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(updateNavTone); }, { passive: true });
   window.addEventListener('resize', updateNavTone);
 
-  // kick once mounted
-  el._onActivate = () => { running = true; kick(); updateNavTone(); renderAuth(); heroGlobe.start(); };
+  // kick once mounted — the story rAF loop only runs on the pinned desktop
+  // layout; on the flattened mobile layout the IntersectionObserver handles the
+  // one-shot beats instead (see storyIO above)
+  el._onActivate = () => { if (!isFlat()) { running = true; kick(); } updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('loka:auth-changed', renderAuth);
