@@ -289,7 +289,7 @@
    chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
-.lw-uc-title { font-family: var(--font-display); font-size: 2rem; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
+.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 500; font-size: 1.4rem; line-height: 1.28; letter-spacing: -0.01em; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
 .lw-uc-row { display: flex; justify-content: space-between; gap: 1rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
 .lw-uc-val { color: var(--text-main); text-align: right; }
 
