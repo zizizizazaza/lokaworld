@@ -143,9 +143,12 @@ export function createScoping() {
         body: JSON.stringify({ marginals, size: 500, population_id: popId }),
       });
       status('跑调研中…');
+      const topic = topicEl.value.trim();
       const questions = [{
         qid: 'q1', type: 'single_choice',
-        text: '就上述话题，你的立场是？', options: ['支持', '中立', '反对'],
+        text: `关于「${topic}」，你的立场是？`,
+        options: ['支持', '中立', '反对'],
+        context: topic,   // ← 把真实话题喂给每个受访者，否则模型只会答"中立"
       }];
       const run = await authFetchJson('/api/survey/run', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
