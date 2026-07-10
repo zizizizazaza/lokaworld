@@ -602,7 +602,7 @@ class ReportSection:
     role: str = "analyst"
     # PR1: which pre-computed charts the writer should try to embed as
     #      [[chart:xxx]] placeholders. Valid IDs: gdp, industry, flow,
-    #      heatmap, sentiment
+    #      heatmap, sentiment, actionmix, topvoices
     expected_charts: List[str] = None
 
     def __post_init__(self):
@@ -841,7 +841,7 @@ PLAN_SYSTEM_PROMPT = """\
 【可用的图表 ID (expected_charts)】
 ═══════════════════════════════════════════════════════════════
 
-每个 section 的 `expected_charts` 字段从下面这 5 个 ID 里选 0-3 个:
+每个 section 的 `expected_charts` 字段从下面这 7 个 ID 里选 0-3 个:
 
 - **"gdp"**       ← 时间序列,显示随模拟回合演化的影响趋势
                      适合: Exec Summary / Scenarios
@@ -853,6 +853,10 @@ PLAN_SYSTEM_PROMPT = """\
                      适合: Situation Assessment(如果是地理场景)
 - **"sentiment"** ← 情绪演化曲线
                      适合: Risk Register / Core Findings
+- **"actionmix"** ← 智能体动作类型分布饼图(创作 vs 传播 vs 反应)
+                     适合: 讨论如何展开 / 舆论动态 / How-simulated 类章节
+- **"topvoices"** ← 最活跃主体排行柱状图(谁主导了讨论)
+                     适合: 利益相关方行为 / 关键参与者 类章节
 
 如果当前场景没有地理维度(比如宏观金融、科技财报),不要放 heatmap。
 
@@ -885,7 +889,7 @@ PLAN_SYSTEM_PROMPT = """\
 2. 每个 section 必须有 `title`, `role`, `description`, `expected_charts` 四个字段
 3. `title` 必须反映当前预测场景的具体内容,不要直接用 "Executive Summary"
    这种泛标题 —— 可以写 "Executive Summary: 泰勒·斯威夫特演唱会对新加坡的经济冲击"
-4. `expected_charts` 里的 ID 必须从上面列出的 5 个里选
+4. `expected_charts` 里的 ID 必须从上面列出的 7 个里选
 5. 整个 JSON 必须能被 json.loads() 解析,不要 markdown fence"""
 
 PLAN_USER_PROMPT_TEMPLATE = """\
@@ -916,7 +920,7 @@ PLAN_USER_PROMPT_TEMPLATE = """\
    Findings / Scenario Analysis / Risk Register / Recommendations)
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
-4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment] 里选"""
+4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment, actionmix, topvoices] 里选"""
 
 # ── 章节生成 prompt ──
 
@@ -1000,13 +1004,17 @@ CHART_PLACEHOLDER_GUIDANCE = """\
     [[chart:flow]]
     [[chart:heatmap]]
     [[chart:sentiment]]
+    [[chart:actionmix]]
+    [[chart:topvoices]]
 
-【5 个可用图表 — 选最贴本章主题的】
+【7 个可用图表 — 选最贴本章主题的】
 - `gdp`       : 时间序列折线图（随模拟回合演化的趋势）
 - `industry`  : 行业影响条形图
 - `flow`      : 地区/国家来源饼图
 - `heatmap`   : 地理热力图（仅当场景有地理维度时）
 - `sentiment` : 情绪演化曲线
+- `actionmix` : 智能体动作类型分布饼图（创作 vs 传播 vs 反应）——适合"讨论如何展开/舆论动态"章节
+- `topvoices` : 最活跃主体排行条形图（谁主导了讨论）——适合"利益相关方行为/关键参与者"章节
 
 【硬性规则】
 1. 占位符**必须独占一行**，前后有空行（不然不会被识别）：
@@ -2151,7 +2159,8 @@ class ReportAgent:
                 progress_callback("planning", 80, t('progress.parsingOutline'))
             
             # 解析大纲 — consulting template schema with role + expected_charts
-            valid_charts = {"gdp", "industry", "flow", "heatmap", "sentiment"}
+            valid_charts = {"gdp", "industry", "flow", "heatmap", "sentiment",
+                            "actionmix", "topvoices"}
             valid_roles = {"strategist", "analyst", "risk_officer", "finance", "policy"}
             sections = []
             for section_data in response.get("sections", []):
