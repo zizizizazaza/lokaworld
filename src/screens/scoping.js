@@ -6,12 +6,12 @@
 import { authFetchJson } from '../lib/api.js';
 import { panelReportCard } from './report-view.js';
 
+// Neutral, country-agnostic placeholder. The real, topic-appropriate marginals
+// (US regions/party for a US election, etc.) come from /api/scoping/analyze —
+// never hard-code one country's demographics for every topic.
 const SAMPLE_MARGINALS = {
-  age: { '18-24': 0.13, '25-34': 0.21, '35-49': 0.28, '50-64': 0.24, '65+': 0.14 },
+  age: { '18-24': 0.12, '25-34': 0.18, '35-49': 0.25, '50-64': 0.25, '65+': 0.20 },
   gender: { male: 0.49, female: 0.51 },
-  region: { '华东': 0.3, '华南': 0.2, '华北': 0.2, '西部': 0.15, '其他': 0.15 },
-  education: { '高中及以下': 0.5, '大专本科': 0.4, '研究生': 0.1 },
-  income: { low: 0.3, mid: 0.5, high: 0.2 },
 };
 
 const ANGLES = [
@@ -71,6 +71,7 @@ export function createScoping() {
   const marginalsEl = $('#sc-marginals');
   marginalsEl.value = JSON.stringify(SAMPLE_MARGINALS, null, 2);
   let angle = 'population';
+  let poll = null;          // topic-appropriate {question, options} from analyze
   let orgTree = null;
   const orgEdits = { remove: [], add: [] };   // user edits to the org tree
 
@@ -93,28 +94,37 @@ export function createScoping() {
 
   const status = (msg) => { $('#sc-status').textContent = msg || ''; };
 
-  // ① analyze
-  $('#sc-analyze').addEventListener('click', async () => {
+  // ① analyze — the SINGLE source of the population's marginals + poll question.
+  // Everything is topic-derived here; nothing about the question/options is
+  // hard-coded per scenario (no canned 支持/中立/反对 anywhere).
+  async function runAnalyze() {
     const topic = topicEl.value.trim();
-    if (!topic) return;
-    status('');
-    $('#sc-analyze').textContent = '分析中…';
-    try {
-      const r = await authFetchJson('/api/scoping/analyze', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic }),
-      });
-      const a = r.data || {};
-      angle = a.suggested_angle || 'population';
-      $('#sc-analysis').innerHTML =
-        `<div style="${_pre}">建议角度：<b style="color:#60a5fa;">${angle}</b>　规模：${a.scale || '-'}　领域：${(a.domains || []).join('、')}\n${a.summary || ''}</div>`;
-      $('#sc-scope-box').style.display = 'block';
-      highlightAngle();
-    } catch (e) {
-      $('#sc-analysis').innerHTML = `<span style="color:#f87171;">分析失败：${e}</span>`;
-    } finally {
-      $('#sc-analyze').textContent = '分析话题';
+    if (!topic) throw new Error('empty topic');
+    const r = await authFetchJson('/api/scoping/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic }),
+    });
+    const a = r.data || {};
+    angle = a.suggested_angle || 'population';
+    if (a.marginals && Object.keys(a.marginals).length) {
+      marginalsEl.value = JSON.stringify(a.marginals, null, 2);
     }
+    poll = (a.poll && Array.isArray(a.poll.options) && a.poll.options.length >= 2) ? a.poll : null;
+    const pollLine = poll ? `\n调研问题：${poll.question}\n选项：${poll.options.join(' / ')}` : '';
+    $('#sc-analysis').innerHTML =
+      `<div style="${_pre}">建议角度：<b style="color:#60a5fa;">${angle}</b>　规模：${a.scale || '-'}　领域：${(a.domains || []).join('、')}\n${a.summary || ''}${pollLine}</div>`;
+    $('#sc-scope-box').style.display = 'block';
+    highlightAngle();
+    return a;
+  }
+
+  $('#sc-analyze').addEventListener('click', async () => {
+    if (!topicEl.value.trim()) return;
+    $('#sc-analyze').textContent = '分析中…';
+    status('');
+    try { await runAnalyze(); }
+    catch (e) { $('#sc-analysis').innerHTML = `<span style="color:#f87171;">分析失败：${e}</span>`; }
+    finally { $('#sc-analyze').textContent = '分析话题'; }
   });
 
   // ② build scope (angle + org tree)
@@ -270,55 +280,66 @@ export function createScoping() {
     es.onerror = () => { line('❌ 连接中断（检查后端/EventSource 支持）'); status(''); es.close(); };
   });
 
-  // ③ build population + run survey (population path)
+  // ③ build population + run survey (population path) — STREAMING, shows process.
+  // The poll question/options are ALWAYS topic-derived (from analyze); if the
+  // user hasn't analyzed yet we analyze first. No hard-coded stance options.
   $('#sc-run').addEventListener('click', async () => {
+    const topic = topicEl.value.trim();
+    if (!topic) { status('先填写话题'); return; }
+    if (!poll) {
+      status('先分析话题以得到人群与调研问题…');
+      try { await runAnalyze(); } catch (e) { status(`分析失败：${e}`); return; }
+    }
+    if (!poll) { status('未能从话题得到调研问题，请重试"分析话题"'); return; }
     let marginals;
     try { marginals = JSON.parse(marginalsEl.value); }
-    catch (e) { status('边缘分布 JSON 格式错误'); return; }
+    catch (e) { status('人口分布 JSON 格式错误'); return; }
+    const q = poll;
 
-    const popId = 'wiz-' + Date.now();
-    status('构建人群中…');
-    try {
-      await authFetchJson('/api/population/build', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ marginals, size: 500, population_id: popId }),
-      });
-      status('跑调研中…');
-      const topic = topicEl.value.trim();
-      const questions = [{
-        qid: 'q1', type: 'single_choice',
-        text: `关于「${topic}」，你的立场是？`,
-        options: ['支持', '中立', '反对'],
-        context: topic,   // ← 把真实话题喂给每个受访者，否则模型只会答"中立"
-      }];
-      const run = await authFetchJson('/api/survey/run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ population_id: popId, questions }),
-      });
-      const sid = run.data.survey_id;
-      const res = await authFetchJson(`/api/survey/${sid}/results`);
-      renderResults(res.data);
-      status('');
-    } catch (e) {
-      status('');
-      $('#sc-results').innerHTML = `<span style="color:#f87171;">失败：${e}（后端需设置 LLM_API_KEY）</span>`;
-      $('#sc-results-box').style.display = 'block';
-    }
+    const params = new URLSearchParams({
+      topic, marginals: JSON.stringify(marginals),
+      question: q.question, options: JSON.stringify(q.options), size: '300',
+    });
+    $('#sc-results-box').style.display = 'block';
+    $('#sc-results').innerHTML =
+      `<div style="${_box}background:#0a0a0c;">
+         <div id="sc-pop-log" style="font-family:monospace;font-size:12px;color:#cbd5e1;white-space:pre-wrap;max-height:220px;overflow:auto;"></div>
+         <div id="sc-pop-final" style="margin-top:12px;"></div>
+       </div>`;
+    const logEl = $('#sc-pop-log');
+    const line = (t) => { logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
+    status('运行中（实时过程）…');
+    const es = new EventSource('/api/survey/stream?' + params.toString());
+    es.onmessage = (e) => {
+      let ev; try { ev = JSON.parse(e.data); } catch { return; }
+      if (ev.type === 'start') line(`▸ 构建合成人群 ${ev.size} 人…`);
+      else if (ev.type === 'built') line(`  ✓ 人群就绪（${ev.n} 人；维度：${(ev.axes || []).join(' / ')}）`);
+      else if (ev.type === 'progress') line(`  … 采访中 ${ev.done}/${ev.total}`);
+      else if (ev.type === 'done') { line('✅ 完成，汇总结果'); status(''); es.close(); renderPollResult(ev, $('#sc-pop-final')); }
+      else if (ev.type === 'error') { line('❌ 失败：' + ev.error + '（后端需 LLM_API_KEY）'); status(''); es.close(); }
+    };
+    es.onerror = () => { line('❌ 连接中断（检查后端/EventSource）'); status(''); es.close(); };
   });
 
-  function renderResults(data) {
-    const q = (data.questions || {}).q1 || {};
-    const dist = q.distribution || {};
-    let html = '';
-    Object.entries(dist).forEach(([opt, p]) => {
+  function renderPollResult(ev, target) {
+    const qq = ((ev.summary || {}).questions || {}).q1 || {};
+    const dist = qq.distribution || {};
+    const entries = Object.entries(dist).sort((a, b) => b[1] - a[1]);
+    const rows = entries.map(([opt, p]) => {
       const pct = Math.round(p * 100);
-      html += `<div style="margin:6px 0;">
-        <span style="display:inline-block;width:60px;">${opt}</span>
-        <span style="display:inline-block;height:14px;width:${Math.max(2, pct * 2)}px;background:#3b82f6;border-radius:3px;vertical-align:middle;"></span>
-        <span style="margin-left:8px;color:#94a3b8;">${pct}%</span></div>`;
-    });
-    $('#sc-results').innerHTML = html || '<span style="color:#94a3b8;">无结果</span>';
-    $('#sc-results-box').style.display = 'block';
+      return `<div style="display:flex;align-items:center;gap:10px;margin:7px 0;">
+        <span style="width:150px;color:#cbd5e1;font-size:13px;">${opt}</span>
+        <span style="flex:1;height:10px;background:#161821;border-radius:5px;overflow:hidden;">
+          <i style="display:block;height:100%;width:${pct}%;background:#2547f4;"></i></span>
+        <span style="width:44px;text-align:right;color:#f4f4f5;font-variant-numeric:tabular-nums;font-size:13px;">${pct}%</span>
+      </div>`;
+    }).join('');
+    (target || $('#sc-pop-final')).innerHTML =
+      `<div style="border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:16px;background:#0a0a0c;">
+         <div style="font-size:14px;color:#f4f4f5;margin-bottom:12px;">${ev.question}</div>
+         ${rows || '<span style="color:#8a8a93;">无结果</span>'}
+         <div style="color:#8a8a93;font-size:11px;margin-top:10px;">n=${ev.n} · 合成人群加权分布</div>
+       </div>`;
   }
 
   return el;

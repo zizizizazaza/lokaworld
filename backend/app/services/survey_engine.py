@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import random
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -79,6 +79,9 @@ def _system_prompt(p: SyntheticPersona) -> str:
     facts = "、".join(filter(None, [
         f"年龄段{d.age_band}", f"性别{d.gender}",
         f"地区{d.region}" if d.region else "",
+        f"党派/群体{d.party_or_seg}" if d.party_or_seg else "",   # decisive for elections — must surface
+        f"族裔{d.ethnicity}" if d.ethnicity else "",
+        f"教育{d.education}" if d.education else "",
         f"收入{d.income_band}" if d.income_band else "",
         f"职业{d.occupation}" if d.occupation else "",
     ]))
@@ -194,11 +197,13 @@ def run_survey(
     *,
     max_workers: int = 8,
     rng_seed: int = 0,
+    progress_cb=None,
 ) -> List[SurveyResponse]:
     """
     Run `survey` over `personas`. If `sample_size` is set and smaller than the
     population, draw an unbiased random subset (weights are carried through to
     the aggregator). Each condition produces a separate response per persona.
+    `progress_cb({"done","total"})` fires as interviews complete (for streaming).
     """
     pool_personas = personas
     if survey.sample_size and survey.sample_size < len(personas):
@@ -207,9 +212,20 @@ def run_survey(
 
     conditions: List[Optional[str]] = survey.conditions or [None]
     tasks = [(p, c) for p in pool_personas for c in conditions]
+    total = len(tasks) or 1
 
-    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(tasks) or 1))) as pool:
-        responses = list(pool.map(
-            lambda t: _survey_one(t[0], t[1], survey, llm_call), tasks
-        ))
+    if progress_cb is None:   # fast path: ordered map
+        with ThreadPoolExecutor(max_workers=max(1, min(max_workers, total))) as pool:
+            return list(pool.map(lambda t: _survey_one(t[0], t[1], survey, llm_call), tasks))
+
+    responses: List[SurveyResponse] = []
+    step = max(1, total // 20)
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, total))) as pool:
+        futs = [pool.submit(_survey_one, p, c, survey, llm_call) for (p, c) in tasks]
+        done = 0
+        for fut in as_completed(futs):
+            responses.append(fut.result())
+            done += 1
+            if done % step == 0 or done == total:
+                progress_cb({"done": done, "total": total})
     return responses

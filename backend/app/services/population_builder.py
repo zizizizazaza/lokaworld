@@ -34,6 +34,12 @@ DIM_TO_FIELD: Dict[str, str] = {
     "marital": "marital_status", "marital_status": "marital_status",
     "ethnicity": "ethnicity", "race": "ethnicity",
     "party": "party_or_seg", "segment": "party_or_seg", "party_or_seg": "party_or_seg",
+    "party_lean": "party_or_seg", "partisanship": "party_or_seg",
+    # Chinese axis-name aliases (analyze prompt is Chinese, so keys may be zh)
+    "年龄": "age_band", "性别": "gender", "地区": "region", "区域": "region",
+    "教育": "education", "学历": "education", "收入": "income_band",
+    "职业": "occupation", "族裔": "ethnicity", "种族": "ethnicity",
+    "党派": "party_or_seg", "党派倾向": "party_or_seg", "群体": "party_or_seg", "细分": "party_or_seg",
 }
 
 Marginals = Dict[str, Dict[str, float]]

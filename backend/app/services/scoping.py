@@ -30,8 +30,15 @@ AnalyzeFn = Callable[[str, str], str]   # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 _ANALYZE_SYS = (
-    "你是模拟需求分析助手。阅读一个话题，判断它该从什么角度模拟、涉及哪些领域、"
-    "地理粒度，以及是否需要模拟民众反应。只输出 JSON，不要多余文字。"
+    "你是模拟需求分析助手。阅读一个话题，判断模拟角度、领域、地理粒度、是否需要民众反应，"
+    "并【为人群模拟设计与该话题真实相符的人口边缘分布和投票问题】。\n"
+    "关键约束：\n"
+    "1) marginals 必须匹配话题所属【国家/地区/人群】——美国话题就用美国的地区划分"
+    "(Northeast/Midwest/South/West)、党派倾向(Democrat/Republican/Independent)、种族等，"
+    "绝不能套用中国的华东/华南等；每个维度各桶占比之和≈1。\n"
+    "2) poll 必须是该话题真实的选择题——选举就用真实的候选人/党派 + 未决定，"
+    "不要用无意义的『支持/中立/反对』；定价话题用会买/可能/不买；政策话题才用支持/反对。\n"
+    "只输出 JSON，不要多余文字。"
 )
 
 
@@ -44,7 +51,9 @@ def _analyze_user(topic: str) -> str:
         '  "domains": ["<相关领域>"],\n'
         '  "suggested_angle": "population|company|government|institution",\n'
         '  "suggested_geo_level": "none|country|state|district",\n'
-        '  "needs_population": true|false\n'
+        '  "needs_population": true|false,\n'
+        '  "marginals": {"<维度>": {"<桶>": <占比0~1>}},  // 贴合该国真实人口，含地区/年龄/性别等，选举可加党派\n'
+        '  "poll": {"question": "<面向受访者的真实问题>", "options": ["<真实选项>"]}\n'
         "}"
     )
 
@@ -56,7 +65,7 @@ def analyze_topic(topic: str, *, analyze_fn: Optional[AnalyzeFn] = None) -> Dict
     """
     default = {"summary": topic, "scale": "medium", "domains": [],
                "suggested_angle": "population", "suggested_geo_level": "none",
-               "needs_population": True}
+               "needs_population": True, "marginals": {}, "poll": {}}
     if analyze_fn is None:
         try:
             from .llm_adapter import complete as analyze_fn  # type: ignore

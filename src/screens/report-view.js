@@ -39,7 +39,9 @@ function forecastStrip(entry, c) {
   if (!entry) return '';
   let v;
   if (c.type === 'match') {
-    v = `<b>${esc(entry.choice)}</b>`;
+    // show the full option label, not the normalized token ("retreat" → "Insurers retreat")
+    const opt = (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice || '').toLowerCase()));
+    v = `<b>${esc(opt || entry.choice)}</b>`;
   } else {
     v = `<b>${fmtVal(entry.pred, c.unit)}</b> <span class="lwr-ci">${fmtCI(entry.ci, c.unit)}</span>`;
   }
@@ -79,6 +81,20 @@ export function reportCard(model) {
 // Benchmark: a competitor's report for one case → card.
 export function competitorCard({ comp, entry, c, win }) {
   const r = entry.report || {};
+  // a competitor whose live call failed (no prediction) — render a slim,
+  // honest "did not complete" card instead of an empty/ugly one.
+  const failed = (!r.angles || !r.angles.length) && /^\(failed/.test(r.summary || '');
+  if (failed) {
+    const why = (r.summary || '').replace(/^\(failed:\s*/, '').replace(/\)$/, '');
+    return `<article class="lwr-card ${comp.kind === 'agent' ? 'lwr-card--agent' : ''}">
+      <header class="lwr-head">
+        <div class="lwr-id"><span class="lwr-name">${esc(comp.name)}</span>
+          <span class="lwr-tag">Frontier model · single-shot</span></div>
+        <span class="lwr-verdict is-miss"><i>–</i>Did not complete</span>
+      </header>
+      <p class="lwr-method" style="color:#8b6b6b">未返回预测（${esc(why)}）— 重跑可补上。</p>
+    </article>`;
+  }
   return reportCard({
     name: comp.name, tagline: comp.tagline, kind: comp.kind, win,
     verdictHTML: verdictChip(entry, c),

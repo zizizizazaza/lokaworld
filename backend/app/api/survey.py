@@ -18,16 +18,18 @@ from __future__ import annotations
 
 import uuid
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
 try:  # in-app
     from ..services import population_store as store
     from ..services import survey_aggregator as agg
+    from ..services import population_builder as pb
     from ..services.survey_engine import Survey, run_survey
     from ..services.population_models import GeoScope
 except ImportError:  # standalone (tests)
     import population_store as store
     import survey_aggregator as agg
+    import population_builder as pb
     from survey_engine import Survey, run_survey
     from population_models import GeoScope
 
@@ -93,6 +95,69 @@ def run():
                       base=_survey_base())
     return jsonify({"success": True,
                     "data": {"survey_id": survey_id, "n_responses": len(responses)}})
+
+
+@survey_bp.route("/stream", methods=["GET"])
+def stream():
+    """SSE: build a calibrated population from marginals, run the poll with live
+    progress, then aggregate — so the population path shows its process too.
+
+    Query: topic, marginals(JSON), question, options(JSON), size.
+    """
+    import json
+    import queue
+    import threading
+
+    llm_call = _resolve_llm_call()
+    if llm_call is None:
+        return jsonify({"success": False, "error": "no LLM available (set LLM_API_KEY)"}), 503
+
+    topic = (request.args.get("topic") or "").strip()
+    try:
+        marginals = json.loads(request.args.get("marginals") or "{}")
+    except (ValueError, TypeError):
+        marginals = {}
+    try:
+        options = json.loads(request.args.get("options") or "[]")
+    except (ValueError, TypeError):
+        options = []
+    question = (request.args.get("question") or "").strip() or f"关于「{topic}」，你的选择是？"
+    if not (isinstance(options, list) and len(options) >= 2):
+        return jsonify({"success": False, "error": "need >=2 poll options"}), 400
+    if not marginals:
+        return jsonify({"success": False, "error": "need marginals (run analyze first)"}), 400
+    size = max(20, min(int(request.args.get("size", 300)), 1000))
+
+    q: "queue.Queue" = queue.Queue()
+
+    def worker():
+        try:
+            q.put({"type": "start", "size": size})
+            personas, _ = pb.build_population(marginals, size, population_id="stream")
+            q.put({"type": "built", "n": len(personas), "axes": list(marginals.keys())})
+            survey = Survey(survey_id="stream", population_id="stream", questions=[{
+                "qid": "q1", "type": "single_choice", "text": question,
+                "options": options, "context": topic}])
+            responses = run_survey(survey, personas, llm_call,
+                                   progress_cb=lambda ev: q.put({"type": "progress", **ev}))
+            summary = agg.summarize(survey, responses, personas=personas)
+            q.put({"type": "done", "summary": summary, "n": len(responses),
+                   "question": question, "options": options})
+        except Exception as e:  # noqa: BLE001
+            q.put({"type": "error", "error": str(e)})
+        q.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def gen():
+        while True:
+            ev = q.get()
+            if ev is None:
+                break
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 def _load_survey_and_pop(survey_id):

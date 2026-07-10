@@ -69,7 +69,8 @@ def run():
         org_tree = ob.localize_org_tree(org_tree, body["locale"], complete_fn=complete_fn)
     if body.get("focus"):   # boundary: only scenario-relevant departments
         org_tree = ob.select_relevant_subtree(topic, org_tree, complete_fn=complete_fn)
-    report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn)
+    lang = "en" if str(body.get("lang", "")).lower().startswith("en") else "zh"
+    report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn, lang=lang)
     report["org_tree"] = org_tree.model_dump()
     return jsonify({"success": True, "data": report})
 
@@ -128,6 +129,7 @@ def simulate_stream():
     n = max(1, min(int(request.args.get("n", osim.DEFAULT_N)), 50))
     locale = request.args.get("locale") or None
     focus = (request.args.get("focus") or "").lower() in ("1", "true", "yes")
+    lang = "en" if str(request.args.get("lang", "")).lower().startswith("en") else "zh"
     _oe = request.args.get("org_user_edits")
     try:
         edits = json.loads(_oe) if _oe else None
@@ -146,7 +148,7 @@ def simulate_stream():
             # analysis-report path: each department analyzes from its mandate →
             # chief-analyst synthesis → professional report (not a stance vote).
             report = op.run_org_panel(topic, tree, angle=angle.value,
-                                      complete_fn=complete_fn,
+                                      complete_fn=complete_fn, lang=lang,
                                       progress_cb=lambda ev: q.put(ev))
             report["org_tree"] = tree.model_dump()
             q.put({"type": "done", "report": report})
