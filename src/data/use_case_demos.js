@@ -1362,11 +1362,14 @@ const CASE_DATAVIZ = {
       { name: 'Bear: S$300–400M', level: 1 },
     ] },
     { type: 'big', place: 'side-before', anchor: 'three channels', v: 'S$630–950M', l: 'Residual impact with mitigation', s: '80% successful risk management' },
-    { type: 'line', place: 'full-after', anchor: 'multiplier', cap: 'GDP contribution · S$M by scenario',
-      x: ['Bear', 'Base', 'Bull'],
-      series: [
-        { name: 'Direct spending', values: [350, 500, 700] },
-        { name: 'GDP impact', values: [585, 1000, 1655], lead: true },
+    // Bear/Base/Bull are SCENARIOS, not time — a line falsely implies a smooth
+    // progression between them. Rendered as a bar (categorical comparison). The
+    // GDP-impact figure is the headline; direct-spending shown via `display`.
+    { type: 'bar', place: 'full-after', anchor: 'multiplier', cap: 'GDP contribution · S$M by scenario',
+      bars: [
+        { label: 'Bull', value: 1655, display: 'S$1,655M' },
+        { label: 'Base', value: 1000, display: 'S$1,000M' },
+        { label: 'Bear', value: 585, display: 'S$585M' },
       ] },
     { type: 'bar', place: 'side-before', anchor: 'F&B', cap: 'F&B revenue by channel · S$M',
       bars: [

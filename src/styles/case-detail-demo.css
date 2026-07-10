@@ -2239,6 +2239,16 @@
   font-size: 14px;
 }
 
+/* Contrast fix, scoped to the LIGHT report archive. The global --muted
+   (#7c8794) sits ~3.0:1 on this chapter's #e9eaec paper — below the 4.5:1 min
+   for the many small mono labels here (chart captions, table headers, qual
+   labels, KPI subtitles). Deepen it to ~5.4:1 for THIS chapter only; the global
+   token stays lighter for labels that sit on the dark bands (where deepening
+   would instead reduce contrast). */
+.flow-screen--case #ch-report {
+  --muted: #5c6675;
+}
+
 .flow-screen--case .cd-report-section__body {
   font-size: 16px;
   line-height: 1.7;
@@ -2297,12 +2307,15 @@
    authority without decoration. */
 .flow-screen--case .cd-report-section__body blockquote {
   position: relative;
+  clear: both; /* never jam into the narrow gap beside a floated side figure */
   margin: 34px 0;
-  /* Was a 2px top rule; that read as a heavy horizontal bar mid-prose. Swapped
-     for a quiet left gold rule + indent — still clearly a citation, no bar. */
-  padding: 2px 0 2px 22px;
+  /* Frameless citation: pure left indent + italic serif, signalled by a hanging
+     gold quote glyph (::before) — NOT a left border rule. A >1px coloured
+     side-stripe is an anti-pattern; earlier revisions cycled through a heavy top
+     rule and then a gold left stripe, both wrong. The indent + oversized quote
+     mark is the FT/Economist pull-quote treatment. */
+  padding: 2px 0 2px 28px;
   border: 0;
-  border-left: 2px solid rgba(194, 161, 90, 0.55);
   background: none;
   border-radius: 0;
   box-shadow: none;
@@ -2311,10 +2324,20 @@
   font-size: clamp(17px, 1.6vw, 20px);
   line-height: 1.6;
   color: #2a2f36;
-  max-width: 64ch;
+  max-width: 72ch;
 }
-/* No oversized quote glyph — the left rule + italic already frame it as a citation. */
-.flow-screen--case .cd-report-section__body blockquote::before { content: none; }
+.flow-screen--case .cd-report-section__body blockquote::before {
+  content: '\201C'; /* “ — a quiet gold opening quote in the indent gutter */
+  position: absolute;
+  left: -2px;
+  top: 0.24em;
+  font-family: var(--serif);
+  font-style: normal;
+  font-size: 2.4em;
+  line-height: 1;
+  color: var(--accent);
+  opacity: 0.5;
+}
 
 .flow-screen--case .cd-report-section__body table {
   width: 100%;
@@ -2518,16 +2541,10 @@
   margin-top: 2px;
   color: var(--accent);
 }
-/* A hairline gold rule closes each section head — an editorial finish that
-   pairs with the drop cap below it. */
-.flow-screen--case .cd-report-section__h::after {
-  content: '';
-  display: block;
-  width: 52px;
-  height: 2px;
-  margin-top: 12px;
-  background: var(--accent);
-}
+/* (Removed) A 52px gold ::after rule used to trail every section head. It
+   rendered beside the title (not under it) and, repeated on every one of the
+   ~7 archive sections, read as clutter. The evidence line + drop cap already
+   close the header, so no decorative rule is needed. */
 
 /* ── Source domain citations — quiet editorial ink, not sky-blue pills ───────
    The .ev-cite pill is sky-cyan globally; inside the archive that blue fought
@@ -3462,47 +3479,39 @@ body.is-case .flow-nav {
   text-overflow: ellipsis;
 }
 
+/* Per-section evidence line. Was a pale rounded box with sky-blue + peach
+   pills and emoji icons — the old "AI dashboard" look that clashed with the
+   archive's warm editorial voice (same look the Evidence & Sources block below
+   already shed). Now: a frameless mono metadata line under the header — a
+   caption label, then gold (real) / muted-ink (sim) counts marked by a small
+   dot, no box, no emoji. */
+/* Per-section evidence credit. Earlier versions were a boxed sky-blue pill,
+   then a mono ALL-CAPS eyebrow + count chips — both read as a repeated
+   "dashboard" widget bolted under every heading (the eyebrow-on-every-section
+   AI tell). Rewritten as ONE quiet editorial credit line, the way a journal
+   sets a figure source: small serif-adjacent prose in muted ink, with only the
+   figure itself weighted in gold. No box, no dot, no rule, no caps — it sits
+   between the heading and the drop-cap opener as a whisper, not a control. */
 #screen-case-detail .ev-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 22px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: rgba(15,23,42,0.025);
-  border: 1px solid rgba(15,23,42,0.06);
+  margin: -4px 0 20px;
 }
-#screen-case-detail .ev-bar__label {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #94a3b8;
-  margin-right: 2px;
+#screen-case-detail .ev-bar__text {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  letter-spacing: 0.005em;
 }
-#screen-case-detail .ev-bar__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-family: 'Inter Tight', system-ui, sans-serif;
-  font-size: 12px;
+/* The count is the one emphasised token: upright, gold, semibold — a small
+   figure that catches the eye without shouting. */
+#screen-case-detail .ev-bar__n {
+  font-style: normal;
   font-weight: 600;
-  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  padding: 0 0.5px;
 }
-#screen-case-detail .ev-bar__chip--real {
-  background: rgba(14,165,233,0.10);
-  color: #0369a1;
-  border: 1px solid rgba(14,165,233,0.30);
-}
-#screen-case-detail .ev-bar__chip--sim {
-  background: rgba(251,124,77,0.10);
-  color: #c2410c;
-  border: 1px solid rgba(251,124,77,0.32);
-}
-#screen-case-detail .ev-bar__ico { font-size: 12px; line-height: 1; }
 
 /* ── Evidence & Sources — EDITORIAL, matches the archive's frameless language.
    Was a wall of sky-blue source pills + gold gradient stat cards + peach

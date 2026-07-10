@@ -193,25 +193,22 @@ export function annotateSectionEvidence(sectionEl) {
   const simCount = simQuotes;
   if (realCount === 0 && simCount === 0) return; // nothing to show
 
+  // Rendered as one quiet editorial credit line, not a labelled widget. The
+  // count is the only emphasised token (gold); the words around it are plain
+  // small prose — a journal-style "Sourced from N references · M simulation
+  // citations". `n()` wraps just the figure so CSS can weight it alone.
   const bar = document.createElement('div');
   bar.className = 'ev-bar';
-  const parts = [];
+  const n = (v) => `<b class="ev-bar__n">${v}</b>`;
+  const clauses = [];
   if (realCount > 0) {
-    parts.push(
-      `<span class="ev-bar__chip ev-bar__chip--real">` +
-      `<span class="ev-bar__ico" aria-hidden="true">🔗</span>` +
-      `${realCount} real-world source${realCount > 1 ? 's' : ''}</span>`
-    );
+    clauses.push(`${n(realCount)} real-world reference${realCount > 1 ? 's' : ''}`);
   }
   if (simCount > 0) {
-    parts.push(
-      `<span class="ev-bar__chip ev-bar__chip--sim">` +
-      `<span class="ev-bar__ico" aria-hidden="true">🧪</span>` +
-      `${simCount} simulation citation${simCount > 1 ? 's' : ''}</span>`
-    );
+    clauses.push(`${n(simCount)} simulation citation${simCount > 1 ? 's' : ''}`);
   }
-  bar.innerHTML =
-    `<span class="ev-bar__label">Evidence in this section</span>` + parts.join('');
+  // "Sourced from 6 real-world references" / "... · 2 simulation citations".
+  bar.innerHTML = `<span class="ev-bar__text">Sourced from ${clauses.join(' · ')}</span>`;
 
   const h2 = sectionEl.querySelector('.report-section__h')
     || sectionEl.querySelector('.cd-report-section__h')
