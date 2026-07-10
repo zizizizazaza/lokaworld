@@ -74,6 +74,27 @@ def test_root_cannot_be_removed():
     assert any(n.node_id == "root" for n in t.nodes)
 
 
+def test_select_relevant_subtree_prunes():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)              # root + 7 ministries
+    pruned = ob.select_relevant_subtree(
+        "碳税", tree, select_fn=lambda scenario, cands: ["mof", "moe"])
+    ids = {n.node_id for n in pruned.nodes}
+    assert ids == {"root", "mof", "moe"}                       # only relevant + root
+
+
+def test_select_via_llm_complete_fn():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    pruned = ob.select_relevant_subtree(
+        "外交事件", tree, complete_fn=lambda s, u: '相关部门：["mofa"]')
+    assert {n.node_id for n in pruned.nodes} == {"root", "mofa"}
+
+
+def test_select_empty_keeps_full_tree():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    pruned = ob.select_relevant_subtree("x", tree, select_fn=lambda s, c: [])
+    assert len(pruned.nodes) == len(tree.nodes)                # fallback: no prune-to-empty
+
+
 def test_orphan_nodes_dropped():
     def extend(angle, topic, existing):
         return [{"node_id": "orphan", "level": 2, "kind": "team",

@@ -124,6 +124,65 @@ def build_org_tree(
 
 # ── optional LLM-backed extension (wired to llm_adapter) ──────
 
+_SELECT_SYS = (
+    "你是分析调度员。给定情景和一组部门（含职责），只选出与该情景【直接相关】的部门，"
+    "排除无关的（这是为了给 agent 划边界、不让无关部门瞎分析）。只输出 JSON 数组（部门 id）。"
+)
+
+
+def select_relevant_subtree(scenario: str, org_tree: OrgTree, *,
+                            select_fn=None, complete_fn=None) -> OrgTree:
+    """
+    Prune the org tree to only the top-level departments relevant to the
+    scenario (+ their descendants + root). This is the third boundary: only
+    relevant departments participate. `select_fn(scenario, candidates)->ids`
+    is injectable; default asks the LLM. Falls back to the full tree if the
+    selection is empty/unavailable.
+    """
+    import json as _json
+    import re as _re
+    root = next((n for n in org_tree.nodes if n.kind == "angle_root"), None)
+    candidates = (org_tree.children_of(root.node_id) if root
+                  else [n for n in org_tree.nodes if not n.parent_id])
+    if not candidates:
+        return org_tree
+
+    if select_fn is not None:
+        chosen = set(select_fn(scenario, candidates))
+    else:
+        if complete_fn is None:
+            try:
+                from .llm_adapter import complete as complete_fn  # type: ignore
+            except ImportError:
+                from llm_adapter import complete as complete_fn  # type: ignore
+        listing = [{"id": c.node_id, "name": c.name, "mandate": c.mandate or ""} for c in candidates]
+        user = (f"情景：{scenario}\n部门：{_json.dumps(listing, ensure_ascii=False)}\n"
+                "输出相关部门 id 的 JSON 数组。")
+        chosen = set()
+        try:
+            m = _re.search(r"\[.*\]", complete_fn(_SELECT_SYS, user) or "", _re.DOTALL)
+            if m:
+                chosen = set(_json.loads(m.group(0)))
+        except Exception:
+            chosen = set()
+
+    if not chosen:
+        return org_tree   # fallback: don't prune to empty
+
+    keep = {root.node_id} if root else set()
+
+    def _add(nid):
+        keep.add(nid)
+        for c in org_tree.children_of(nid):
+            _add(c.node_id)
+
+    for c in candidates:
+        if c.node_id in chosen or c.name in chosen:
+            _add(c.node_id)
+    return OrgTree(tree_id=org_tree.tree_id, angle=org_tree.angle,
+                   nodes=[n for n in org_tree.nodes if n.node_id in keep])
+
+
 _EXTEND_SYS = (
     "你是组织架构专家。给定一个角度、一个话题和已有的组织节点，"
     "补充与该话题最相关的下级部门/组织（只补相关的，别堆砌）。只输出 JSON 数组。"
