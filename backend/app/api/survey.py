@@ -1,0 +1,131 @@
+"""
+Survey API (Phase 1).
+
+Run a parallel "AI interview" over a stored population and read aggregated
+results.
+
+    POST /api/survey/run            {population_id, questions[], conditions?, sample_size?, survey_id?}
+    GET  /api/survey/<id>/results   weighted distributions / CI / condition compare
+    GET  /api/survey/<id>/responses ?offset&limit  (paged raw answers)
+
+The LLM call is resolved from app config key `SURVEY_LLM_CALL` (a callable
+`(system, user) -> str`); tests inject a mock. In the real app it is wired to
+the LLMPool. If unavailable, /run returns 503 rather than crashing.
+`POPULATION_BASE` / `SURVEY_BASE` config keys override storage roots.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from flask import Blueprint, current_app, jsonify, request
+
+try:  # in-app
+    from ..services import population_store as store
+    from ..services import survey_aggregator as agg
+    from ..services.survey_engine import Survey, run_survey
+except ImportError:  # standalone (tests)
+    import population_store as store
+    import survey_aggregator as agg
+    from survey_engine import Survey, run_survey
+
+survey_bp = Blueprint("survey", __name__)
+
+
+def _pop_base():
+    return current_app.config.get("POPULATION_BASE")
+
+
+def _survey_base():
+    return current_app.config.get("SURVEY_BASE") or current_app.config.get("POPULATION_BASE")
+
+
+def _resolve_llm_call():
+    """Mock/real LLM call from config, else lazily from LLMPool, else None."""
+    fn = current_app.config.get("SURVEY_LLM_CALL")
+    if fn is not None:
+        return fn
+    try:  # real app path — lazy so missing keys/deps don't break import
+        from ..utils.llm_pool import get_pool
+        pool = get_pool()
+        return lambda system, user: pool.chat(
+            messages=[{"role": "system", "content": system},
+                      {"role": "user", "content": user}])
+    except Exception:
+        return None
+
+
+@survey_bp.route("/run", methods=["POST"])
+def run():
+    body = request.get_json(force=True, silent=True) or {}
+    population_id = body.get("population_id")
+    questions = body.get("questions")
+    if not population_id or not questions:
+        return jsonify({"success": False, "error": "population_id and questions required"}), 400
+
+    try:
+        personas, _ = store.load_population(population_id, base=_pop_base())
+    except FileNotFoundError:
+        return jsonify({"success": False, "error": f"population not found: {population_id}"}), 404
+
+    llm_call = _resolve_llm_call()
+    if llm_call is None:
+        return jsonify({"success": False, "error": "no LLM available (set SURVEY_LLM_CALL or LLMPool keys)"}), 503
+
+    survey_id = body.get("survey_id") or f"sv-{uuid.uuid4().hex[:8]}"
+    try:
+        survey = Survey(survey_id=survey_id, population_id=population_id,
+                        questions=questions, conditions=body.get("conditions"),
+                        sample_size=body.get("sample_size"))
+    except Exception as e:  # bad question schema
+        return jsonify({"success": False, "error": f"invalid survey: {e}"}), 400
+
+    responses = run_survey(survey, personas, llm_call,
+                           rng_seed=int(body.get("rng_seed", 0)))
+    store.save_survey(survey_id, responses,
+                      meta={"population_id": population_id, "survey": survey.model_dump()},
+                      base=_survey_base())
+    return jsonify({"success": True,
+                    "data": {"survey_id": survey_id, "n_responses": len(responses)}})
+
+
+def _load_survey_and_pop(survey_id):
+    responses = store.load_survey_responses(survey_id, base=_survey_base())
+    import json
+    manifest = json.loads(
+        (store.survey_dir(survey_id, _survey_base()) / "manifest.json").read_text(encoding="utf-8"))
+    survey = Survey.model_validate(manifest["survey"])
+    personas = []
+    try:
+        personas, _ = store.load_population(manifest.get("population_id", ""), base=_pop_base())
+    except (FileNotFoundError, KeyError):
+        pass
+    return responses, survey, personas
+
+
+@survey_bp.route("/<survey_id>/results", methods=["GET"])
+def results(survey_id):
+    try:
+        responses, survey, personas = _load_survey_and_pop(survey_id)
+    except FileNotFoundError:
+        return jsonify({"success": False, "error": "not found"}), 404
+    summary = agg.summarize(survey, responses, personas=personas or None)
+    if survey.conditions:
+        for q in survey.questions:
+            if q.type in ("single_choice", "multi_choice"):
+                summary["questions"][q.qid]["conditions"] = agg.compare_conditions(
+                    responses, q.qid, options=q.options)
+    return jsonify({"success": True, "data": summary})
+
+
+@survey_bp.route("/<survey_id>/responses", methods=["GET"])
+def responses(survey_id):
+    try:
+        rs = store.load_survey_responses(survey_id, base=_survey_base())
+    except FileNotFoundError:
+        return jsonify({"success": False, "error": "not found"}), 404
+    offset = max(0, request.args.get("offset", 0, type=int))
+    limit = min(500, max(1, request.args.get("limit", 50, type=int)))
+    return jsonify({"success": True,
+                    "data": {"total": len(rs), "offset": offset, "limit": limit,
+                             "responses": [r.model_dump() for r in rs[offset:offset + limit]]}})
