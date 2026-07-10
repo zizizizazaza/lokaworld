@@ -31,6 +31,8 @@ AVAILABLE_TOOLS = [
     "simulation_run",           # simulation_runner.py (OASIS)
     "chart_aggregation",        # chart_aggregator.py
     "report_generation",        # report_agent.py
+    "population_build",         # population_service.py (Aaru-style survey path)
+    "survey_run",               # survey_engine.py
 ]
 
 RunMode = Literal["sandbox", "community", "user"]
