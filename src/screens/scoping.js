@@ -8,6 +8,8 @@ import { authFetchJson } from '../lib/api.js';
 const SAMPLE_MARGINALS = {
   age: { '18-24': 0.13, '25-34': 0.21, '35-49': 0.28, '50-64': 0.24, '65+': 0.14 },
   gender: { male: 0.49, female: 0.51 },
+  region: { '华东': 0.3, '华南': 0.2, '华北': 0.2, '西部': 0.15, '其他': 0.15 },
+  education: { '高中及以下': 0.5, '大专本科': 0.4, '研究生': 0.1 },
   income: { low: 0.3, mid: 0.5, high: 0.2 },
 };
 

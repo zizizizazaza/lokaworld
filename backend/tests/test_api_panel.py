@@ -26,6 +26,8 @@ def _mock(system, user):
     if "各部门分析" in user:                       # synthesis
         return ('{"cross_cutting":"权衡","headline":{"summary":"积极","net_assessment":"positive",'
                 '"confidence":0.7},"prediction":{"direction":"positive","confidence":0.7,"rationale":"r"}}')
+    if "下级结论" in user:                          # org-sim head synthesis
+        return '{"stance":"支持","rationale":"综合支持","confidence":0.6}'
     if "数组" in user:                             # org-sim staff generation
         return ('[{"role":"处长","narrative":"甲"},{"role":"科员","narrative":"乙"},'
                 '{"role":"顾问","narrative":"丙"}]')
@@ -76,7 +78,7 @@ def test_panel_simulate_government():
     assert r.status_code == 200
     data = r.get_json()["data"]
     assert len(data["departments"]) == 7
-    assert data["overall"]["n_total"] == 21       # 7 × 3 staff
+    assert data["overall"]["stance"] == "支持"     # root head synthesis
     assert data["n_per_leaf"] == 3 and "org_tree" in data
 
 

@@ -10,10 +10,8 @@ import population_models as pm  # noqa: E402
 
 
 def _mock(system, user):
-    if "各部门分析" in user:                                   # synthesis
-        return ('{"cross_cutting":"权衡","headline":{"summary":"总体支持",'
-                '"net_assessment":"positive","confidence":0.6},'
-                '"prediction":{"direction":"positive","confidence":0.6,"rationale":"r"}}')
+    if "下级结论" in user:                                      # head synthesis
+        return '{"stance":"支持","rationale":"综合下级后支持","confidence":0.6}'
     if "数组" in user:                                          # staff generation
         return ('[{"role":"处长","seniority":"高","lean":"支持","narrative":"我是甲"},'
                 '{"role":"科员","seniority":"中","lean":"中立","narrative":"我是乙"},'
@@ -40,11 +38,10 @@ def test_run_org_simulation_rolls_up():
     tree = ob.build_org_tree(pm.Angle.GOVERNMENT)             # 7 ministries
     rep = osim.run_org_simulation("卡塔尔办世界杯", tree, n=3,
                                   angle="government", complete_fn=_mock)
-    assert len(rep["departments"]) == 7
-    d0 = rep["departments"][0]
+    assert len(rep["departments"]) == 7                       # root's children (ministries)
+    d0 = rep["departments"][0]                                # each ministry is a leaf here
     assert d0["n"] == 3 and d0["distribution"]["支持"] == 1.0 and d0["stance"] == "支持"
-    assert rep["overall"]["n_total"] == 21                    # 7 depts × 3 staff
-    assert rep["overall"]["stance"] == "支持"
+    assert rep["overall"]["stance"] == "支持"                  # root head synthesis
     assert rep["headline"]["net_assessment"] == "positive"
-    assert rep["prediction"]["confidence"] == 0.6
+    assert rep["prediction"]["direction"] == "支持"
     assert rep["n_per_leaf"] == 3
