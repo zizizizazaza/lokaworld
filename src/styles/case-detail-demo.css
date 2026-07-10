@@ -2298,9 +2298,11 @@
 .flow-screen--case .cd-report-section__body blockquote {
   position: relative;
   margin: 34px 0;
-  padding: 20px 0 0 0;
+  /* Was a 2px top rule; that read as a heavy horizontal bar mid-prose. Swapped
+     for a quiet left gold rule + indent — still clearly a citation, no bar. */
+  padding: 2px 0 2px 22px;
   border: 0;
-  border-top: 2px solid var(--ink);
+  border-left: 2px solid rgba(194, 161, 90, 0.55);
   background: none;
   border-radius: 0;
   box-shadow: none;
@@ -2311,7 +2313,7 @@
   color: #2a2f36;
   max-width: 64ch;
 }
-/* No oversized quote glyph — the rule + italic already frame it as a citation. */
+/* No oversized quote glyph — the left rule + italic already frame it as a citation. */
 .flow-screen--case .cd-report-section__body blockquote::before { content: none; }
 
 .flow-screen--case .cd-report-section__body table {
