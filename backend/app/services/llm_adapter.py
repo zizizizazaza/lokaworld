@@ -49,6 +49,35 @@ def survey_llm_call(system: str, user: str) -> str:
     return complete(system, user, temperature=0.2, max_tokens=400)
 
 
+def _pool_client():
+    try:
+        from ..utils.llm_pool import get_pool
+    except ImportError:  # standalone
+        from llm_pool import get_pool  # type: ignore
+    return get_pool().next().create_client()
+
+
+def complete_for(model_id: str, *, client_factory=None,
+                 temperature: float = 0.3, max_tokens: int = 800) -> CompleteFn:
+    """
+    Return a (system,user)->str completion fn bound to a SPECIFIC model, via the
+    same Praka key/base_url as the pool (only the model name changes). Used for
+    multi-model arena comparison — run the same simulation with gpt-5.4 /
+    claude-opus-4-6 / grok-4.3-fast and score each. `client_factory` is
+    injectable for tests.
+    """
+    def _fn(system: str, user: str) -> str:
+        client = client_factory() if client_factory else _pool_client()
+        resp = client.chat.completions.create(
+            model=model_id,
+            messages=[{"role": "system", "content": system},
+                      {"role": "user", "content": user}],
+            temperature=temperature, max_tokens=max_tokens,
+        )
+        return resp.choices[0].message.content or ""
+    return _fn
+
+
 # ── persona upper-layer generation (L2/L3/L4) ─────────────────
 
 _PERSONA_SYS = (

@@ -28,7 +28,8 @@ except ImportError:  # standalone (tests)
 panel_bp = Blueprint("panel", __name__)
 
 
-def _resolve_complete():
+def _resolve_complete(model=None):
+    """Complete fn: test override → specific model (arena) → pool default → None."""
     fn = current_app.config.get("PANEL_COMPLETE_FN")
     if fn is not None:
         return fn
@@ -36,13 +37,13 @@ def _resolve_complete():
     if not (os.environ.get("LLM_API_KEY") or os.environ.get("LLM_POOL_ENDPOINTS")):
         return None
     try:
-        from ..services.llm_adapter import complete
+        from ..services import llm_adapter as la
     except ImportError:
         try:
-            from llm_adapter import complete
+            import llm_adapter as la
         except ImportError:
             return None
-    return complete
+    return la.complete_for(model) if model else la.complete
 
 
 @panel_bp.route("/run", methods=["POST"])
@@ -58,7 +59,7 @@ def run():
                         "error": "panel needs an organization angle "
                                  "(government/company/institution)"}), 400
 
-    complete_fn = _resolve_complete()
+    complete_fn = _resolve_complete(body.get("model"))
     if complete_fn is None:
         return jsonify({"success": False, "error": "no LLM available (set LLM_API_KEY)"}), 503
 
@@ -86,7 +87,7 @@ def simulate():
         return jsonify({"success": False,
                         "error": "simulate needs an organization angle"}), 400
 
-    complete_fn = _resolve_complete()
+    complete_fn = _resolve_complete(body.get("model"))
     if complete_fn is None:
         return jsonify({"success": False, "error": "no LLM available (set LLM_API_KEY)"}), 503
 

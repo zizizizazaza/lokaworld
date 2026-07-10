@@ -44,6 +44,36 @@ def test_generate_uppers_tolerates_garbage():
     assert ups[0]["psychographics"].values == []      # parsed to empty, no crash
 
 
+def test_complete_for_binds_model():
+    # fake OpenAI-style client that records the model it was called with
+    calls = {}
+
+    class _Resp:
+        class choices:
+            class _c:
+                class message:
+                    content = "hi"
+            _c = _c
+        choices = [type("m", (), {"message": type("x", (), {"content": "hi"})})()]
+
+    class _Client:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(model, messages, **kw):
+                    calls["model"] = model
+                    return type("R", (), {"choices": [
+                        type("c", (), {"message": type("m", (), {"content": "ok"})})()]})()
+
+    fn = la.complete_for("gpt-5.4", client_factory=lambda: _Client())
+    out = fn("sys", "user")
+    assert out == "ok" and calls["model"] == "gpt-5.4"
+
+    fn2 = la.complete_for("grok-4.3-fast", client_factory=lambda: _Client())
+    fn2("s", "u")
+    assert calls["model"] == "grok-4.3-fast"
+
+
 def test_upper_hook_integrates_with_build_population():
     import population_builder as pb
     marg = {"age": {"25-34": 1.0}, "gender": {"female": 1.0}}
