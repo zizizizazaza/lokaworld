@@ -168,6 +168,51 @@ def calibration_report(personas: List[SyntheticPersona],
 # Build
 # ─────────────────────────────────────────────
 
+def persona_distribution_report(personas: List[SyntheticPersona]) -> Dict[str, Any]:
+    """
+    Post-hoc check on generated upper layers (L2/L3): coverage + means, plus
+    a `warnings` list flagging degenerate distributions (e.g. every persona
+    got the same big-five value — a sign the LLM stopped varying).
+    """
+    n = len(personas) or 1
+    dims = ["openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"]
+    big_five_means: Dict[str, float] = {}
+    for d in dims:
+        vals = [p.psychographics.big_five.get(d) for p in personas
+                if p.psychographics.big_five.get(d) is not None]
+        if vals:
+            big_five_means[d] = round(sum(vals) / len(vals), 3)
+
+    lean: Dict[str, int] = {}
+    for p in personas:
+        k = p.psychographics.political_lean or "unknown"
+        lean[k] = lean.get(k, 0) + 1
+
+    narrative_fill = sum(1 for p in personas if p.narrative) / n
+    values_cov = sum(1 for p in personas if p.psychographics.values) / n
+    media_cov = sum(1 for p in personas if p.behavior.media_diet) / n
+
+    warnings: List[str] = []
+    if personas and not big_five_means:
+        warnings.append("no big_five values generated (L2 empty)")
+    for d, m in big_five_means.items():
+        distinct = {round(p.psychographics.big_five.get(d, -1), 2) for p in personas}
+        if len(distinct) == 1:
+            warnings.append(f"big_five.{d} is constant across the population")
+    if narrative_fill < 0.5:
+        warnings.append(f"narrative fill rate low ({narrative_fill:.0%})")
+
+    return {
+        "n": len(personas),
+        "big_five_means": big_five_means,
+        "political_lean": lean,
+        "coverage": {"narrative": round(narrative_fill, 3),
+                     "values": round(values_cov, 3),
+                     "media_diet": round(media_cov, 3)},
+        "warnings": warnings,
+    }
+
+
 def build_population(
     marginals: Marginals,
     size: int,
