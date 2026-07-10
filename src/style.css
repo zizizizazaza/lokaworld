@@ -7488,6 +7488,18 @@ body.is-dark .flow-nav__cta:hover { background: #fff; }
     display: none !important;
   }
   .flow-nav { padding: 12px 20px; }
+
+  /* Phones: the logged-in user chip shows a long wallet/user ID next to the
+     avatar (e.g. "1069324346"), which overflowed the nav on narrow screens.
+     Collapse the chip to just the avatar — hide the label + the ▾ caret and
+     shrink the button to a round avatar-only control. */
+  #nav-user-email { display: none !important; }
+  #nav-user-btn > span:last-child { display: none !important; }   /* ▾ caret */
+  #nav-user-btn {
+    gap: 0 !important;
+    padding: 4px !important;
+    border-radius: 999px !important;
+  }
 }
 
 /* Hide flow-nav on landing — landing has its own .lv3-nav */

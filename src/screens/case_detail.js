@@ -549,8 +549,10 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
   const isPhone = matchMedia('(max-width: 760px)').matches;
   const setChartHeight = () => {
     const vh = window.innerHeight || 800;
+    // Phones: shorter chart so the whole scenario CARD stays compact (the panel
+    // was ~400px tall — too much scroll). 200–240px reads fine at this width.
     const h = isPhone
-      ? Math.max(260, Math.min(320, window.innerWidth * 0.62))
+      ? Math.max(200, Math.min(240, window.innerWidth * 0.52))
       : Math.max(360, Math.min(460, vh * 0.46));
     hostEl.style.height = `${Math.round(h)}px`;
   };
@@ -650,7 +652,13 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
   const option = {
     backgroundColor: 'transparent',
     animation: !reduce,
-    grid: { left: 46, right: 74, top: 24, bottom: 34, containLabel: false },
+    // Phones: the fixed 46/74 side margins ate ~120px of a ~280px-wide host, so
+    // the plot squeezed into a narrow strip and the curves bunched up. Tighten
+    // the gutters (containLabel keeps the axis labels visible) so the chart
+    // uses the full card width and breathes like the 05 figures.
+    grid: isPhone
+      ? { left: 4, right: 44, top: 18, bottom: 26, containLabel: true }
+      : { left: 46, right: 74, top: 24, bottom: 34, containLabel: false },
     tooltip: {
       trigger: 'axis',
       backgroundColor: 'rgba(11,18,28,.92)',

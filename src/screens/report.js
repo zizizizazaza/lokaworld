@@ -526,6 +526,44 @@ export function createReport() {
         }
         .report-fab svg { width: 16px; height: 16px; }
       }
+      /* ── Report layout — responsive ────────────────────────────────────
+         The shell is a 3-col grid (TOC · doc · chat). The old breakpoint
+         targeted a stale class name (.report-layout) so it NEVER fired — on
+         tablet/phone the 220px TOC + chat column stayed, squeezing the doc
+         into a narrow strip (worst on shared links opened on mobile). These
+         rules actually collapse it. */
+      /* Tablet: drop the chat column; TOC + doc share the width. */
+      @media (max-width: 1080px) {
+        #screen-report .report-shell {
+          grid-template-columns: 200px minmax(0, 1fr);
+        }
+        #screen-report .report-chat { display: none; }
+      }
+      /* Phone: single column — hide the TOC rail, let the doc go full-width,
+         tighten the reading padding so prose isn't crushed. */
+      @media (max-width: 760px) {
+        #screen-report .report-shell {
+          grid-template-columns: 1fr;
+          padding-top: 12px;
+        }
+        #screen-report .report-toc { display: none; }
+        #screen-report .report-doc {
+          padding: 28px 20px 60px;
+          border-left: 0;
+          border-right: 0;
+          font-size: 1rem;
+        }
+        #screen-report .report-doc__head { padding: 8px 0 24px; }
+        /* Hero stats stack vertically instead of 3 cramped columns. */
+        #screen-report .report-doc__hero-stats { grid-template-columns: 1fr; }
+        #screen-report .report-doc__hs { border-right: 0; border-bottom: 1px solid rgba(0,0,0,0.06); }
+        #screen-report .report-doc__hs:last-child { border-bottom: 0; }
+        /* Section body padding was 32px 48px — far too wide for a phone. */
+        #screen-report .report-section { padding-left: 0 !important; padding-right: 0 !important; }
+        /* Action buttons wrap instead of overflowing off-screen. */
+        #screen-report .report-doc__actions { flex-wrap: wrap; }
+      }
+
       /* Share-link viewers don't have a session — strip every piece
          of chrome that implies "you can act on this report" so the
          page reads as a static, finished artifact. */
@@ -534,6 +572,17 @@ export function createReport() {
       body.loka-share-mode #screen-report .report-shell {
         grid-template-columns: 220px minmax(0, 1fr);
         padding-top: 56px;
+      }
+      /* Share mode on phone: same single-column collapse as the logged-in
+         report. This rule needs the share-mode specificity to beat the 2-col
+         rule above (which otherwise wins over the plain @media rule and leaves
+         the 220px TOC squeezing the doc — the exact mobile-share breakage). */
+      @media (max-width: 760px) {
+        body.loka-share-mode #screen-report .report-shell {
+          grid-template-columns: 1fr;
+          padding-top: 8px;
+        }
+        body.loka-share-mode #screen-report .report-toc { display: none; }
       }
       /* Real DOM banner (injected by main.js) replaces the previous
          ::before pseudo-element. Need a real element so the left side
