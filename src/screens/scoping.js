@@ -56,6 +56,7 @@ export function createScoping() {
         <span id="sc-status" style="margin-left:10px;color:#94a3b8;font-size:13px;"></span>
       </div>
       <div id="sc-scope" style="margin-top:12px;"></div>
+      <div id="sc-org-edit" style="margin-top:6px;"></div>
       <div id="sc-panel-out" style="margin-top:12px;"></div>
     </div>
 
@@ -70,6 +71,8 @@ export function createScoping() {
   const marginalsEl = $('#sc-marginals');
   marginalsEl.value = JSON.stringify(SAMPLE_MARGINALS, null, 2);
   let angle = 'population';
+  let orgTree = null;
+  const orgEdits = { remove: [], add: [] };   // user edits to the org tree
 
   // angle chips
   const anglesWrap = $('#sc-angles');
@@ -123,13 +126,11 @@ export function createScoping() {
         body: JSON.stringify({ topic: topicEl.value.trim(), angle }),
       });
       const s = r.data || {};
-      let html = `<div style="${_pre}">角度：${s.angle}　引擎：${s.engine}　附加人群：${s.attach_population}`;
-      if (s.org_tree && s.org_tree.nodes) {
-        html += '\n组织架构：\n' + s.org_tree.nodes.map(n =>
-          `  ${'· '.repeat(n.level)}${n.name} [${n.source}]`).join('\n');
-      }
-      html += '</div>';
-      $('#sc-scope').innerHTML = html;
+      orgTree = s.org_tree || null;
+      orgEdits.remove = []; orgEdits.add = [];
+      $('#sc-scope').innerHTML =
+        `<div style="${_pre}">角度：${s.angle}　引擎：${s.engine}　附加人群：${s.attach_population}</div>`;
+      renderOrgEditor();
       status('');
     } catch (e) {
       $('#sc-scope').innerHTML = `<span style="color:#f87171;">生成失败：${e}</span>`;
@@ -148,7 +149,7 @@ export function createScoping() {
     try {
       const r = await authFetchJson('/api/panel/run', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: topicEl.value.trim(), angle }),
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
       });
       renderPanel(r.data || {});
       status('');
@@ -192,7 +193,7 @@ export function createScoping() {
     try {
       const r = await authFetchJson('/api/panel/simulate', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: topicEl.value.trim(), angle, n: 3 }),
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle, n: 3, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
       });
       renderSim(r.data || {});
       status('');
@@ -209,6 +210,48 @@ export function createScoping() {
       return `<span style="display:inline-block;width:${Math.max(2, p)}px;height:12px;background:${c};" title="${k} ${p}%"></span>`;
     }).join('') + ` <span style="color:#94a3b8;font-size:11px;">支${Math.round((dist['支持']||0)*100)}/中${Math.round((dist['中立']||0)*100)}/反${Math.round((dist['反对']||0)*100)}</span>`;
   }
+
+  function currentDepts() {
+    if (!orgTree) return [];
+    const removed = new Set(orgEdits.remove);
+    const root = orgTree.nodes.find(n => n.kind === 'angle_root');
+    const base = orgTree.nodes.filter(n => root ? n.parent_id === root.node_id : n.level === 1);
+    return base.filter(n => !removed.has(n.node_id)).concat(orgEdits.add);
+  }
+
+  function renderOrgEditor() {
+    const box = $('#sc-org-edit');
+    if (!orgTree) { box.innerHTML = ''; return; }
+    const chips = currentDepts().map(n =>
+      `<span style="display:inline-flex;align-items:center;gap:6px;background:#0d1117;border:1px solid #2a2f3a;border-radius:8px;padding:4px 8px;margin:3px;font-size:12px;color:#cbd5e1;">
+         ${n.name}${n.source === 'user' ? ' <span style="color:#a78bfa;">(新增)</span>' : ''}
+         <button data-remove="${n.node_id}" title="删除" style="background:none;border:none;color:#f87171;cursor:pointer;font-size:14px;line-height:1;">×</button>
+       </span>`).join('');
+    box.innerHTML =
+      `<div style="color:#94a3b8;font-size:12px;margin-bottom:4px;">组织架构（可增删部门，模拟时生效）：</div>
+       <div>${chips}</div>
+       <div style="margin-top:8px;">
+         <input id="sc-org-add" placeholder="新增部门名，如 旅游部" style="background:#0d1117;color:#e5e7eb;border:1px solid #2a2f3a;border-radius:6px;padding:6px 8px;font-size:12px;width:180px;">
+         <button id="sc-org-add-btn" style="${_btn}padding:6px 12px;font-size:12px;margin-left:4px;">添加部门</button>
+       </div>`;
+    box.querySelectorAll('[data-remove]').forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.remove;
+      const ai = orgEdits.add.findIndex(x => x.node_id === id);
+      if (ai >= 0) orgEdits.add.splice(ai, 1);
+      else if (!orgEdits.remove.includes(id)) orgEdits.remove.push(id);
+      renderOrgEditor();
+    }));
+    $('#sc-org-add-btn').addEventListener('click', () => {
+      const inp = $('#sc-org-add'); const name = (inp.value || '').trim();
+      if (!name) return;
+      const root = orgTree.nodes.find(n => n.kind === 'angle_root');
+      orgEdits.add.push({ node_id: 'u_' + Date.now(), name, level: 1, kind: 'department',
+                          parent_id: root ? root.node_id : 'root', source: 'user' });
+      inp.value = ''; renderOrgEditor();
+    });
+  }
+
+  function hasOrgEdits() { return orgEdits.remove.length || orgEdits.add.length; }
 
   function renderSim(d) { renderSimInto(d, $('#sc-panel-out')); }
   function renderSimInto(d, target) {
@@ -238,6 +281,7 @@ export function createScoping() {
     const topic = topicEl.value.trim();
     if (!topic) return;
     const params = new URLSearchParams({ topic, angle, n: '3' });
+    if (hasOrgEdits()) params.set('org_user_edits', JSON.stringify(orgEdits));
     $('#sc-panel-out').innerHTML =
       `<div style="${_box}background:#160f26;">
          <div id="sc-stream-log" style="font-family:monospace;font-size:12px;color:#cbd5e1;white-space:pre-wrap;max-height:260px;overflow:auto;"></div>

@@ -128,12 +128,17 @@ def simulate_stream():
     n = max(1, min(int(request.args.get("n", osim.DEFAULT_N)), 50))
     locale = request.args.get("locale") or None
     focus = (request.args.get("focus") or "").lower() in ("1", "true", "yes")
+    _oe = request.args.get("org_user_edits")
+    try:
+        edits = json.loads(_oe) if _oe else None
+    except (ValueError, TypeError):
+        edits = None
 
     q: "queue.Queue" = queue.Queue()
 
     def worker():
         try:
-            tree = ob.build_org_tree(angle, topic=topic)
+            tree = ob.build_org_tree(angle, topic=topic, user_edits=edits)
             if locale:
                 tree = ob.localize_org_tree(tree, locale, complete_fn=complete_fn)
             if focus:
