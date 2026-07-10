@@ -18,34 +18,351 @@ import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
 import { mountDotGlobe } from '../components/dot-globe.js';
 import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 
+// ── Architecture: exploded isometric "stack" poster ───────────────────────
+// One composed SVG (Palantir-Foundry style): four layers exploded vertically,
+// threaded by dashed drop-lines and a rising flow arrow, each layer a distinct
+// wireframe form (cube field → wire globe → stacked grids → decision plane).
+// Numbered rail on the left, captions on the right. Pure SVG, no deps. The
+// whole poster scales to one viewport height via CSS (max-height on .af-poster).
+const _p = (x, y) => `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
+const _ln = (x1, y1, x2, y2, cls) => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="${cls}"/>`;
+
+// Three visible faces of an isometric box; (cx,cy) is the top-face centre.
+function isoCube(cx, cy, hw, h, extra = '') {
+  const hh = hw * 0.5;
+  const top = `${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}`;
+  const left = `${_p(cx - hw, cy)} ${_p(cx, cy + hh)} ${_p(cx, cy + hh + h)} ${_p(cx - hw, cy + h)}`;
+  const right = `${_p(cx, cy + hh)} ${_p(cx + hw, cy)} ${_p(cx + hw, cy + h)} ${_p(cx, cy + hh + h)}`;
+  return `<polygon points="${left}" class="af-side"/><polygon points="${right}" class="af-side"/><polygon points="${top}" class="af-top"/>${extra}`;
+}
+
+// An isometric grid plane (rhombus outline + ruled mesh).
+function isoGrid(cx, cy, hw, n, gridCls, edgeCls) {
+  const hh = hw * 0.5;
+  const Lx = cx - hw, Ly = cy, ux = hw, uy = -hh, vx = hw, vy = hh;
+  const outline = `<polygon points="${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}" class="${edgeCls}"/>`;
+  let g = '';
+  for (let i = 1; i < n; i++) {
+    const a = i / n;
+    g += _ln(Lx + a * ux, Ly + a * uy, Lx + a * ux + vx, Ly + a * uy + vy, gridCls);
+    g += _ln(Lx + a * vx, Ly + a * vy, Lx + a * vx + ux, Ly + a * vy + uy, gridCls);
+  }
+  return outline + g;
+}
+
+// Decision Intelligence (top) — a thin plane with a bright hub + satellites.
+function unitDecision(cx, cy) {
+  const hw = 74, hh = hw * 0.5;
+  const plane = `<polygon points="${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}" class="af-top"/>`;
+  const pts = [[cx, cy], [cx - 40, cy - 5], [cx + 42, cy - 8], [cx - 20, cy + 15], [cx + 24, cy + 16]];
+  const links = pts.slice(1).map((p) => _ln(cx, cy, p[0], p[1], 'af-link')).join('');
+  const nodes = pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 4.8 : 3}" class="af-node${i === 0 ? ' af-node--hub' : ''}"/>`).join('');
+  return plane + links + nodes;
+}
+
+// Simulation Engine — stacked translucent grid planes (worlds simulated forward).
+function unitEngine(cx, cy) {
+  const N = 13, s = 7, A = 15, gap = 16, LAYERS = 2; // dense multi-peak wave field
+  // Several crests + a diagonal ripple → an undulating "swell", not one hump.
+  const wave = (i, j) => A * (0.6 * Math.sin(i * 0.85) * Math.cos(j * 0.6) + 0.4 * Math.sin(i * 0.42 + j * 0.75));
+  const sheet = (oy, cls) => {
+    const pt = (i, j) => {
+      const gx = i - N / 2, gy = j - N / 2;
+      const px = cx + (gx - gy) * s;
+      const py = cy + oy + (gx + gy) * (s * 0.5) - wave(i, j);
+      return `${px.toFixed(1)},${py.toFixed(1)}`;
+    };
+    let l = '';
+    for (let i = 0; i <= N; i++) { const row = []; for (let j = 0; j <= N; j++) row.push(pt(i, j)); l += `<polyline points="${row.join(' ')}" class="${cls}"/>`; }
+    for (let j = 0; j <= N; j++) { const col = []; for (let i = 0; i <= N; i++) col.push(pt(i, j)); l += `<polyline points="${col.join(' ')}" class="${cls}"/>`; }
+    return l;
+  };
+  let out = '';
+  for (let k = LAYERS - 1; k >= 1; k--) out += `<g class="af-dimlayer">${sheet(-k * gap, 'af-grid-faint')}</g>`; // faint upper echo
+  out += sheet(0, 'af-grid'); // solid base surface
+  return out;
+}
+
+// Economic World Model — an isometric wireframe globe (the "world").
+function unitModel(cx, cy, r) {
+  let s = `<ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${(r * 0.42).toFixed(1)}" class="af-globe"/>`;
+  for (const f of [-0.66, -0.33, 0.33, 0.66]) {
+    const rx = (r * Math.sqrt(1 - f * f)).toFixed(1);
+    const ry = (r * Math.sqrt(1 - f * f) * 0.42).toFixed(1);
+    s += `<ellipse cx="${cx}" cy="${(cy + f * r).toFixed(1)}" rx="${rx}" ry="${ry}" class="af-globe-faint"/>`;
+  }
+  s += `<circle cx="${cx}" cy="${cy}" r="${r}" class="af-globe"/>`;
+  for (const gx of [0.4, 0.75]) s += `<ellipse cx="${cx}" cy="${cy}" rx="${(r * gx).toFixed(1)}" ry="${r}" class="af-globe-faint"/>`;
+  s += _ln(cx, cy - r, cx, cy + r, 'af-globe-faint');
+  return s;
+}
+
+// Data Foundation (bottom) — a field of small cubes (diverse sources).
+function unitData(cx, cy) {
+  const N = 4, step = 15, hw = 12;
+  const cells = [];
+  for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) cells.push([a, b]);
+  cells.sort((p, q) => (p[0] + p[1]) - (q[0] + q[1]));
+  return cells.map(([a, b]) => {
+    const px = cx + (a - b) * step;
+    const py = cy + ((a + b) - (N - 1)) * (step * 0.5);
+    const h = 11 + ((a * 3 + b * 5) % 4) * 4;
+    return isoCube(px, py, hw, h);
+  }).join('');
+}
+
+const ARCH_LAYERS = [
+  { k: 'decision', n: '04', t: 'Decision Intelligence', s: 'Generate, evaluate, and recommend actions', ac: '#3a5cff', items: ['Scenario Generation', 'Policy Optimization', 'Counterfactual Analysis', 'Decision Recommendation'] },
+  { k: 'engine', n: '03', t: 'Economic Simulation Engine', s: 'Simulate how the world evolves', ac: '#3a5cff', items: ['Behavioral Agents', 'Institution Dynamics', 'Market Dynamics', 'Shock Propagation', 'Scenario Execution'] },
+  { k: 'model', n: '02', t: 'Economic World Model', s: 'A structured, causal representation of the economy', ac: '#3a5cff', items: ['Ontology & Relations', 'Behavior Models', 'Causal Structure', 'Institution Models', 'Constraints & Rules'] },
+  { k: 'data', n: '01', t: 'Data Foundation', s: 'Diverse, high-quality, and continuously updated', ac: '#3a5cff', items: ['Time-Series Data', 'Documents & Reports', 'Structured Data', 'Real-time Events', 'APIs & External Data'] },
+];
+
+// Compose the exploded-stack poster: iso shapes threaded by dashed drop-lines
+// and a rising arrow (left), with a numbered rail and a per-layer caption block
+// (title · subtitle · item list) on the right.
+function buildArchPoster() {
+  const cx = 700;
+  const ys = [150, 372, 594, 812]; // decision · engine · model · data
+  const titleR = 430, numX = 510, railX = 526, itemX = 970; // left titles · number · rail · centred shapes · right items (pushed outward, symmetric about centre)
+  const S = 1.2; // shape enlargement
+  const scaleAt = (inner, y) => `<g transform="translate(${cx},${y}) scale(${S}) translate(${-cx},${-y})">${inner}</g>`;
+  let dash = '';
+  for (const dx of [-52, -18, 18, 52]) dash += `<line x1="${cx + dx}" y1="176" x2="${cx + dx}" y2="836" class="af-dash"/>`;
+  const rail = `<line x1="${railX}" y1="140" x2="${railX}" y2="838" class="af-rail"/>`
+    + ys.map((y) => _ln(railX, y, railX + 14, y, 'af-rail')).join('');
+  const aY = 250; // rising flow, decision ← engine
+  const arrow = `<polygon points="${cx},${aY - 28} ${cx + 21},${aY - 8} ${cx + 9},${aY - 8} ${cx + 9},${aY + 20} ${cx - 9},${aY + 20} ${cx - 9},${aY - 8} ${cx - 21},${aY - 8}" class="af-arrow"/>`;
+  const rise = (inner, d) => `<g class="af-rise" style="animation-delay:${d}ms">${inner}</g>`;
+  const gfx = rise(scaleAt(unitData(cx, ys[3]), ys[3]), 0)
+    + rise(scaleAt(unitModel(cx, ys[2], 66), ys[2]), 130)
+    + rise(scaleAt(unitEngine(cx, ys[1]), ys[1]), 260)
+    + rise(arrow, 330)
+    + rise(scaleAt(unitDecision(cx, ys[0]), ys[0]), 390);
+  let labels = '';
+  ARCH_LAYERS.forEach((L, i) => {
+    const y = ys[i];
+    // left: big title + subtitle (right-aligned), number pushed right toward the rail
+    labels += `<text x="${numX}" y="${y + 5}" text-anchor="end" class="af-num">${L.n}</text>`;
+    labels += `<text x="${titleR}" y="${y - 6}" text-anchor="end" class="af-cap-t">${L.t}</text>`;
+    labels += `<text x="${titleR}" y="${y + 19}" text-anchor="end" class="af-cap-s" fill="${L.ac}">${L.s}</text>`;
+    // right: item descriptions, vertically centred on the shape
+    const n = L.items.length, step = 21;
+    const start = y - ((n - 1) * step) / 2 + 6;
+    labels += `<line x1="${itemX - 16}" y1="${(start - 16).toFixed(1)}" x2="${itemX - 16}" y2="${(start + (n - 1) * step + 5).toFixed(1)}" stroke="${L.ac}" stroke-width="2" opacity="0.85"/>`;
+    L.items.forEach((it, j) => { labels += `<text x="${itemX}" y="${start + j * step}" class="af-cap-i">${it}</text>`; });
+  });
+  return `<svg viewBox="0 0 1400 900" fill="none" class="af-poster">${dash}${rail}${gfx}${labels}</svg>`;
+}
+
+// Panel concept diagrams — Aaru-style isometric technical illustrations:
+// thin line art, small node dots, faint connector/grid lines. Not flat icons.
+const _r1 = (n) => Math.round(n * 10) / 10;
+const _dot = (x, y, rad) => `<circle cx="${_r1(x)}" cy="${_r1(y)}" r="${rad}" fill="currentColor" stroke="none"/>`;
+
+// 03 — crossing orbital paths with travelling nodes and a masked person hub.
+function pgOrbits() {
+  const cx = 60, cy = 62, rx = 43, ry = 17;
+  const rot = (deg) => (deg * Math.PI) / 180;
+  const ptOn = (rotDeg, tDeg) => {
+    const t = rot(tDeg), a = rot(rotDeg);
+    const x0 = rx * Math.cos(t), y0 = ry * Math.sin(t);
+    return [cx + x0 * Math.cos(a) - y0 * Math.sin(a), cy + x0 * Math.sin(a) + y0 * Math.cos(a)];
+  };
+  const e1 = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" transform="rotate(-20 ${cx} ${cy})"/>`;
+  const e2 = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" transform="rotate(20 ${cx} ${cy})"/>`;
+  const n1 = ptOn(-20, 205), n2 = ptOn(20, 15), n3 = ptOn(-20, 340);
+  const nodes = _dot(n1[0], n1[1], 3) + _dot(n2[0], n2[1], 2.4) + _dot(n3[0], n3[1], 2);
+  const mask = `<circle cx="${cx}" cy="${cy}" r="13" class="af-fill"/>`;
+  const person = `<circle cx="${cx}" cy="${cy - 4.5}" r="5.2"/><path d="M${cx - 8} ${cy + 10.5}c0-6 3.5-9.5 8-9.5s8 3.5 8 9.5"/>`;
+  return e1 + e2 + nodes + mask + person;
+}
+
+// 02 — isometric hex lattice: hub node spoked out to six vertices.
+function pgHexLattice() {
+  const cx = 60, cy = 58, R = 31;
+  const pts = [-90, -30, 30, 90, 150, 210].map((d) => {
+    const a = (d * Math.PI) / 180;
+    return [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+  });
+  const hex = `<polygon points="${pts.map((p) => `${_r1(p[0])},${_r1(p[1])}`).join(' ')}"/>`;
+  const spokes = pts.map((p) => `<line x1="${cx}" y1="${cy}" x2="${_r1(p[0])}" y2="${_r1(p[1])}" class="af-grid-thin"/>`).join('');
+  const nodes = pts.map((p, i) => _dot(p[0], p[1], i % 2 === 0 ? 3 : 2.2)).join('');
+  const hub = _dot(cx, cy, 4);
+  const tickTop = `<line x1="${_r1(pts[0][0])}" y1="${_r1(pts[0][1])}" x2="${_r1(pts[0][0])}" y2="${_r1(pts[0][1] - 9)}"/>`;
+  const tickBot = `<line x1="${_r1(pts[3][0])}" y1="${_r1(pts[3][1])}" x2="${_r1(pts[3][0])}" y2="${_r1(pts[3][1] + 9)}"/>`;
+  return hex + spokes + nodes + hub + tickTop + tickBot;
+}
+
+// 01 — isometric platform with a recorded trace: pegs of varying height, dot at each top.
+function pgTraceTrack() {
+  const cx = 60, cy = 90, hw = 41, hh = 15;
+  const Lx = cx - hw, Ly = cy, ux = hw, uy = -hh, vx = hw, vy = hh;
+  const platform = `<polygon points="${_r1(cx)},${_r1(cy - hh)} ${_r1(cx + hw)},${_r1(cy)} ${_r1(cx)},${_r1(cy + hh)} ${_r1(cx - hw)},${_r1(cy)}"/>`;
+  let grid = '';
+  for (let i = 1; i < 3; i++) {
+    const a = i / 3;
+    grid += `<line x1="${_r1(Lx + a * ux)}" y1="${_r1(Ly + a * uy)}" x2="${_r1(Lx + a * ux + vx)}" y2="${_r1(Ly + a * uy + vy)}" class="af-grid-thin"/>`;
+    grid += `<line x1="${_r1(Lx + a * vx)}" y1="${_r1(Ly + a * vy)}" x2="${_r1(Lx + a * vx + ux)}" y2="${_r1(Ly + a * vy + uy)}" class="af-grid-thin"/>`;
+  }
+  const As = [0.1, 0.3, 0.5, 0.7, 0.9], heights = [11, 24, 16, 31, 19];
+  const pegs = As.map((a, i) => {
+    const bx = Lx + a * ux, by = Ly + a * uy;
+    return { base: [bx, by], top: [bx, by - heights[i]] };
+  });
+  const pegLines = pegs.map((p) => `<line x1="${_r1(p.base[0])}" y1="${_r1(p.base[1])}" x2="${_r1(p.top[0])}" y2="${_r1(p.top[1])}" class="af-grid-thin"/>`).join('');
+  const trace = `<polyline points="${pegs.map((p) => `${_r1(p.top[0])},${_r1(p.top[1])}`).join(' ')}"/>`;
+  const dots = pegs.map((p, i) => _dot(p.top[0], p.top[1], i === pegs.length - 1 ? 3.4 : 2.2)).join('');
+  return platform + grid + pegLines + trace + dots;
+}
+
+// The two guardrail modules that wrap the stack — shown as panels below it.
+const ARCH_SIDE = [
+  { k: 'human', n: '01', t: 'Human in the Loop', d: 'Domain experts contribute knowledge, steer runs interactively, and review and approve every output — the model never acts unchecked, and each correction feeds back into the loop.',
+    g: pgOrbits() },
+  { k: 'verify', n: '02', t: 'Formal Verification', d: 'Four governance gates and model-checking-grounded verification enforce invariants, temporal logic, and safety — results are proven correct and consistent before they inform a decision.',
+    g: pgHexLattice() },
+  { k: 'summary', n: '03', t: 'Auditable & Replayable', d: 'Every quantitative claim carries a typed causal record, and every run replays from a signed manifest — so any decision can be traced, reproduced, and defended.',
+    g: pgTraceTrack() },
+];
+function buildArchSide() {
+  return ARCH_SIDE.map((C) => `
+    <div class="lw-arch-panel lw-arch-panel--${C.k}">
+      <div class="lw-arch-panel-top">
+        <svg viewBox="0 0 120 120" fill="none" class="lw-arch-panel-gfx">${C.g}</svg>
+        <span class="lw-arch-panel-kick">${C.n}</span>
+      </div>
+      <div class="lw-arch-panel-foot"><h3>${C.t}</h3><p>${C.d}</p></div>
+    </div>`).join('');
+}
+
 // ── real content ─────────────────────────────────────────────────────────
 // Every card is a FORWARD-LOOKING simulation, not a backtest. The overlay tag
 // carries the case's DOMAIN (distinct per card, so it's information not a
 // repeated decoration); the single meta chip states the forward-projection
 // horizon. `horizon` mirrors use_case_demos.js timeHorizon.
 const USE_CASES = [
-  { i: 6, type: 'Predict a real event', title: 'Digital Assets & Fintech', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
-  { i: 7, type: 'Explore a what-if', title: 'Sovereign Tech & AI', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
-  { i: 8, type: 'Simulate a policy', title: 'Payments & Remittances', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
-  { i: 9, type: 'Stress-test a shock', title: 'The White-Collar Shock', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
-  { i: 10, type: 'Compare options', title: 'Cushioning the Fallout', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
-  { i: 11, type: 'Compare options', title: 'Sovereign AI Funds', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
-  { i: 0, type: 'Simulate a policy', title: 'Gulf Diversification', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
-  { i: 1, type: 'Simulate a policy', title: 'Water & Sanitation', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
-  { i: 2, type: 'Predict a real event', title: 'Cultural Exposition', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
-  { i: 3, type: 'Simulate a policy', title: "Women's Microfinance", scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
-  { i: 4, type: 'Simulate a policy', title: 'Skilled-Residency Visa', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 5, type: 'Stress-test a shock', title: 'Coastal Adaptation', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
+  { i: 6, type: 'Predict a real event', title: 'The Stablecoin Ordinance and Fintech Job Growth in Hong Kong', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
+  { i: 7, type: 'Explore a what-if', title: 'A $25B Sovereign AI Buildout and Digital-Economy Expansion', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
+  { i: 8, type: 'Simulate a policy', title: 'Cutting Remittance Fees Toward Zero: Household Income in Honduras', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
+  { i: 9, type: 'Stress-test a shock', title: 'Automating 30% of White-Collar Work: A Cross-Country GDP Gap', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
+  { i: 10, type: 'Compare options', title: 'Cushioning AI Displacement: The Fiscal Cost per Job Protected', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
+  { i: 11, type: 'Compare options', title: 'Allocating a $100B Sovereign AI Fund: Infrastructure, Talent, or Chips', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
+  { i: 0, type: 'Simulate a policy', title: 'A $20B Non-Oil Program and Its Effect on GDP and Jobs', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
+  { i: 1, type: 'Simulate a policy', title: 'Water Access for Two Million People: A Ten-Year Return', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
+  { i: 2, type: 'Predict a real event', title: 'Hosting a Year-Long World Expo: Tourism and GDP Effects', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 3, type: 'Simulate a policy', title: 'Microfinance for 100K Women and Household Income Growth', scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
+  { i: 4, type: 'Simulate a policy', title: 'A 10-Year Skilled-Residency Visa: Talent Inflows and FDI', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 5, type: 'Stress-test a shock', title: '$3B in Coastal Adaptation: Losses Avoided by 2040', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
 ];
 
-const PAPERS = [
-  { date: 'OSDI ’16', pill: 'Published', featured: true, title: 'NOPaxos: Replacing Consensus with Network Ordering', abstract: 'Co-designs state-machine replication with the datacenter network — an Ordered Unreliable Multicast primitive lets the network order requests, reaching strong consistency without replica coordination.', url: 'https://www.comp.nus.edu.sg/~lijl/papers/nopaxos-osdi16.pdf' },
-  { date: 'SIGCOMM ’23', pill: 'Published', featured: true, title: 'NeoBFT: Authenticated In-Network Ordering', abstract: 'An authenticated ordered multicast primitive on programmable switches gives transferable authentication and non-equivocation, so correct replicas deliver in the same order even under Byzantine faults.', url: 'https://dl.acm.org/doi/pdf/10.1145/3603269.3604874' },
-  { date: 'USENIX ATC ’25', pill: 'Published', title: 'Resource Multiplexing in Tuning & Serving LLMs', abstract: 'LLMStation spatially and temporally multiplexes concurrent fine-tuning and inference, delivering 1.38×–14.77× the throughput of prior systems while holding inference latency SLOs.', url: 'https://www.usenix.org/system/files/atc25-he-yongjun.pdf' },
-  { date: 'arXiv', pill: 'Preprint', title: 'Chrono: A P2P Network with Verifiable Causality', abstract: 'The Decaying Onion Bloom Clock scales independently of network size; incrementally verifiable computation proves each clock’s construction — verifiable causal ordering in a permissionless network.', url: 'https://arxiv.org/pdf/2310.08373' },
-  { date: 'Preprint', pill: 'Preprint', title: 'Cloud-Native to AI-Native', abstract: 'A forward-looking piece on how infrastructure, scheduling and data systems must evolve as AI models — not web services — become the datacenter’s primary tenant.', url: 'https://yao.lu/ai_native.pdf' },
+// Research is grouped by direction. Each group ties a body of published
+// work to the researcher / institution behind it, then lists that group's
+// papers as compact linked rows. Full reference list lives in the lab's
+// public doc; these are the canonical entries.
+const PAPER_GROUPS = [
+  {
+    key: 'formal', label: 'Formal Verification', lead: 'Joseph Sifakis · A.M. Turing Award',
+    papers: [
+      { venue: 'CACM', year: '2009', title: 'Model checking: algorithmic verification and debugging', authors: 'Clarke, Emerson & Sifakis', url: 'https://dl.acm.org/doi/10.1145/1592761.1592781' },
+      { venue: 'LNCS', year: '1982', title: 'Specification and verification of concurrent systems in CESAR', authors: 'Queille & Sifakis', url: 'https://sifakis.net/' },
+      { venue: 'ACM TECS', year: '2023', title: 'Trustworthy Autonomous System Development', authors: 'Sifakis & Harel', url: 'https://dl.acm.org/doi/10.1145/3545178' },
+      { venue: 'arXiv', year: '2024', title: 'Safe by Design Autonomous Driving Systems', authors: 'Bozga & Sifakis', url: 'https://arxiv.org/abs/2405.11995' },
+    ],
+  },
+  {
+    key: 'systems', label: 'Systems & Consensus', lead: 'Jialin Li · NUS',
+    papers: [
+      { venue: 'OSDI', year: '2016', title: 'Just Say NO to Paxos Overhead: Replacing Consensus with Network Ordering', authors: 'Li, Michael, Sharma, Szekeres & Ports', url: 'https://www.usenix.org/conference/osdi16/technical-sessions/presentation/li' },
+      { venue: 'SOSP', year: '2017', title: 'Eris: Coordination-Free Consistent Transactions Using In-Network Concurrency Control', authors: 'Li, Michael & Ports', url: 'https://www.comp.nus.edu.sg/~lijl/' },
+      { venue: 'SIGCOMM', year: '2023', title: 'NeoBFT: Accelerating Byzantine Fault Tolerance Using Authenticated In-Network Ordering', authors: 'Sun, Jiang, Khooi, Li & Li', url: 'https://doi.org/10.1145/3603269.3604874' },
+    ],
+  },
+  {
+    key: 'economics', label: 'Economics', lead: 'Frey · Oberholzer-Gee · Harvard',
+    papers: [
+      { venue: 'American Economic Review', year: '1997', title: 'The Cost of Price Incentives: Motivation Crowding-Out', authors: 'Frey & Oberholzer-Gee', url: 'https://ideas.repec.org/a/aea/aecrev/v87y1997i4p746-55.html' },
+      { venue: 'J. Political Economy', year: '2007', title: 'The Effect of File Sharing on Record Sales', authors: 'Oberholzer-Gee & Strumpf', url: 'https://doi.org/10.1086/511995' },
+      { venue: 'J. Political Economy', year: '1996', title: 'The Old Lady Visits Your Backyard: A Tale of Morals and Markets', authors: 'Frey, Oberholzer-Gee & Eichenberger', url: 'https://www.hbs.edu/faculty/Pages/profile.aspx?facId=251462' },
+    ],
+  },
+  {
+    key: 'data', label: 'Data & AI Systems', lead: 'Yao Lu',
+    papers: [
+      { venue: 'Tech Report', year: '2023', title: 'Computing in the Era of Large Generative Models: From Cloud-Native to AI-Native', authors: 'Lu et al.', url: 'https://yao.lu/ai_native.pdf' },
+      { venue: 'ACM SoCC', year: '2016', title: 'Optasia: A Relational Platform for Efficient Large-Scale Video Analytics', authors: 'Lu, Chowdhery & Kandula', url: 'http://yao.lu/socc16.pdf' },
+    ],
+  },
 ];
 
+
+// Line-art emblems (generic academic marks — NOT official institution logos;
+// swap in trademarked logos once clearance is in hand). Thin single-stroke,
+// restyled by CSS (currentColor) so they read as quiet glyphs.
+const EMBLEMS = {
+  laurel:  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15"/><path d="M12 19c-3.2 0-5.4-2.1-5.4-5.4 2.1 0 4.3 1.1 5.4 3.2"/><path d="M12 19c3.2 0 5.4-2.1 5.4-5.4-2.1 0-4.3 1.1-5.4 3.2"/><path d="M12 14.5c-2.7 0-4.5-1.7-4.5-4.5 1.8 0 3.6 1 4.5 2.7"/><path d="M12 14.5c2.7 0 4.5-1.7 4.5-4.5-1.8 0-3.6 1-4.5 2.7"/><path d="M9.5 21h5"/></svg>`,
+  shield:  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6l7-3z"/><path d="M9 11.5l2 2 4-4.2"/></svg>`,
+  columns: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4.5L21 8"/><path d="M5.5 8.5v9M9.5 8.5v9M14.5 8.5v9M18.5 8.5v9"/><path d="M4 18.5h16"/></svg>`,
+  gate:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9l8-5 8 5v11"/><path d="M3.2 9h17.6"/><path d="M9.5 20v-5.5h5V20"/></svg>`,
+  star:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7l1.5 3.2 3.5.4-2.6 2.4.7 3.5L12 15.2 8.9 16.9l.7-3.5L7 11l3.5-.4z"/></svg>`,
+  network: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="7" r="1.9"/><circle cx="18" cy="7" r="1.9"/><circle cx="12" cy="17" r="1.9"/><path d="M7.6 8.4l3.2 7M16.4 8.4l-3.2 7M7.7 7h8.6"/></svg>`,
+  chart:   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7 15l3.2-4.2 3 2L20 6"/></svg>`,
+  data:    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>`,
+};
+
+// Institution / honor wall shown ABOVE the papers. Emblems are generic
+// line marks (see EMBLEMS). VERIFY the list — Tsinghua + MIT need a real
+// affiliation source before launch.
+// Real affiliations, using the processed logos from advaita.xyz (dropped
+// into public/logos/). Curated subset — the full set is in public/logos/.
+const INSTITUTIONS = [
+  { name: 'Harvard', logo: '/logos/color/harvard.png' },
+  { name: 'MIT', logo: '/logos/color/mit.png' },
+  { name: 'Stanford', logo: '/logos/color/stanford.png' },
+  { name: 'Princeton', logo: '/logos/color/princeton.png' },
+  { name: 'UC Berkeley', logo: '/logos/color/uc-berkeley.png' },
+  { name: 'NUS', logo: '/logos/color/nus.png' },
+];
+
+// Researchers behind the work. First entry is featured as the Turing hero.
+// No avatars — a field emblem stands in. Keep honors verifiable.
+// `photo`: drop a LICENSED headshot into public/ and set its path here
+// (e.g. '/team/sifakis.jpg'). Empty → falls back to the initials monogram.
+// Do NOT use the ACM Turing-site photo directly — it's copyrighted.
+const RESEARCHERS = [
+  { mark: 'laurel', initials: 'JS', photo: '/team/sifakis.jpg', name: 'Joseph Sifakis', field: 'Formal Verification', honor: 'A.M. Turing Award · 2007', note: 'Co-invented model checking — the formal-verification method behind mission-critical systems worldwide.' },
+  { mark: 'network', initials: 'JL', photo: '', name: 'Jialin Li', field: 'Distributed Systems', honor: 'NUS', note: 'In-network consensus and Byzantine fault tolerance — OSDI, SOSP, SIGCOMM.' },
+  { mark: 'chart', initials: 'OF', photo: '', name: 'Oberholzer-Gee · Frey', field: 'Economics', honor: 'Harvard', note: 'Motivation crowding, markets, and behaviour.' },
+  { mark: 'data', initials: 'YL', photo: '', name: 'Yao Lu', field: 'Data & AI Systems', honor: 'AI-native systems', note: 'Large-scale analytics and AI-native infrastructure.' },
+];
+
+// Avatar: a licensed photo if provided, else an initials monogram. If the
+// photo path 404s (file not dropped in yet), onerror swaps back to monogram.
+const avatarHtml = (r, cls) => r.photo
+  ? `<img class="${cls}" src="${r.photo}" alt="${r.name}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls}',textContent:'${r.initials}'}))">`
+  : `<span class="${cls}">${r.initials}</span>`;
+
+// Per-category card backgrounds for the papers marquee. Dark gradients as
+// placeholders — drop in real imagery (background-image URLs) later.
+const CAT_BG = {
+  'Formal Verification': 'linear-gradient(150deg, #22307a 0%, #0a1230 78%)',
+  'Systems & Consensus': 'linear-gradient(150deg, #0e5a52 0%, #04211d 78%)',
+  'Economics':           'linear-gradient(150deg, #6b4512 0%, #241503 78%)',
+  'Data & AI Systems':   'linear-gradient(150deg, #4a2270 0%, #160726 78%)',
+};
+// Free-license (Unsplash) topical photos per category, cycled across the
+// papers in that category. Files live in public/paper-bg/.
+const CAT_BG_IMGS = {
+  'Formal Verification': ['/paper-bg/arch-waves.jpg', '/paper-bg/arch-glass.jpg', '/paper-bg/skyscrapers.jpg', '/paper-bg/arch-orange.jpg'],
+  'Systems & Consensus': ['/paper-bg/towers-fog.jpg', '/paper-bg/facade.jpg', '/paper-bg/city.jpg'],
+  'Economics':           ['/paper-bg/grad-soft.jpg', '/paper-bg/grad-teal.jpg', '/paper-bg/bokeh.jpg'],
+  'Data & AI Systems':   ['/paper-bg/office.jpg', '/paper-bg/paint.jpg'],
+};
+// Flat list of every paper with its category + a topical background photo.
+const ALL_PAPERS = PAPER_GROUPS.flatMap((g) => {
+  const imgs = CAT_BG_IMGS[g.label] || [];
+  return g.papers.map((p, i) => ({ ...p, cat: g.label, bg: imgs[i % (imgs.length || 1)] || '' }));
+});
 
 // Authorities whose decisions Loka can simulate the impact of. Marks are
 // inline stroke SVGs, restyled by the ticker CSS (14px, hairline stroke,
@@ -250,6 +567,20 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
+    <!-- Architecture: isometric line-art floors (data → model → engine → decisions). -->
+    <section class="lw-arch" data-sec="arch">
+      <div class="lw-container">
+        <div class="lw-arch-head lw-reveal">
+          <span class="lw-mono lw-muted">Architecture</span>
+          <h2 class="lw-display lw-sechead lw-sechead--sm">A modular, composable stack.</h2>
+          <p class="lw-arch-lead">From raw data to real decisions — one continuous, causal pipeline.</p>
+        </div>
+
+        <div class="lw-arch-stage lw-reveal">${buildArchPoster()}</div>
+      </div>
+      <div class="lw-arch-side lw-reveal">${buildArchSide()}</div>
+    </section>
+
     <section class="lw-compare-sec" data-sec="compare">
       <div class="lw-container">
         <div class="lw-compare-head lw-reveal">
@@ -309,8 +640,10 @@ export function createLanding(onStart, onDemo) {
     <section class="lw-usecases" data-sec="uc">
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
-        <h2 class="lw-display lw-sechead lw-reveal">One engine,<br>many decisions.</h2>
-        <div class="lw-uc-grid">
+        <h2 class="lw-display lw-sechead lw-sechead--sm lw-reveal">One engine,<br>many decisions.</h2>
+        <!-- Desktop: 3-col grid. Mobile: this becomes a horizontal scroll-snap
+             carousel (see dark-landing.css @900px) — the dots below track it. -->
+        <div class="lw-uc-grid" data-uc-scroller>
           ${USE_CASES.map((c, k) => `
             <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
               <div class="lw-uc-thumb">
@@ -327,44 +660,100 @@ export function createLanding(onStart, onDemo) {
               </div>
             </button>`).join('')}
         </div>
+        <div class="lw-uc-dots" data-uc-dots aria-hidden="true">
+          ${USE_CASES.map((_, k) => `<button class="lw-uc-dot${k === 0 ? ' is-active' : ''}" data-uc-dot="${k}" tabindex="-1"></button>`).join('')}
+        </div>
       </div>
     </section>
 
+    <!-- Pedigree: frameless bento on light — Turing laureate (left),
+         affiliations (top-right), other researchers (right). -->
     <section class="lw-research" data-sec="research">
-      <div class="lw-container">
-        <div class="lw-research-top">
-          <div class="lw-research-head">
-            <span class="lw-mono lw-muted">Research</span>
-            <h2 class="lw-display lw-sechead lw-reveal">Grounded in<br>peer-reviewed science.</h2>
-            <p class="lw-research-lead lw-reveal">Not a black box. The team is drawn from the labs that defined modern distributed systems and formal verification — the work behind LokaWorld is published, reviewed and cited, and open for you to read.</p>
-          </div>
-          <div class="lw-affil lw-reveal">
-            <span class="lw-affil-cap">Built by pioneers in formal verification, distributed systems, and economic modelling.</span>
-            <div class="lw-affil-grid">
-              ${[
-                ['A.M.', 'Turing Award'],
-                ['USENIX · OSDI', 'Best Paper'],
-                ['Cambridge, MA', 'Harvard'],
-                ['Cambridge, MA', 'MIT'],
-                ['Singapore', 'NUS'],
-              ].map(([k, n]) => `<div class="lw-affil-item"><span class="lw-affil-k">${k}</span><span class="lw-affil-n">${n}</span></div>`).join('')}
+      <div class="lw-rwrap">
+        <div class="lw-rhead lw-reveal">
+          <span class="lw-mono">Research</span>
+          <h2 class="lw-rhead-title">Built on frontier research.</h2>
+          <p class="lw-rhead-desc">A Turing Award laureate and researchers from the world's leading labs stand behind LokaWorld — with published, peer-reviewed work that defines the frontier of simulation science.</p>
+        </div>
+
+        <div class="lw-rlogos lw-reveal">
+          ${INSTITUTIONS.map((it) => `<img class="lw-rlogo" src="${it.logo}" alt="${it.name}" loading="lazy">`).join('')}
+        </div>
+
+        <div class="lw-lb">
+          <div class="lw-lb-grid">
+            <!-- stat -->
+            <div class="lw-lb-tile lw-lb-stat lw-reveal" style="grid-area:stat">
+              <div class="lw-lb-statnum"><span class="lw-lb-num">12+</span><span class="lw-lb-statlab">papers at top-tier venues</span></div>
+              <div class="lw-lb-areas">Formal verification · Systems · Economics · Data</div>
             </div>
+
+            <!-- award "logo" -->
+            <div class="lw-lb-tile lw-lb-logo lw-reveal" style="grid-area:award">
+              <span class="lw-lb-award-mark"><img src="/logos/turing.webp" alt="A.M. Turing Award" loading="lazy"></span>
+              <span class="lw-lb-award-name">A.M. Turing Award</span>
+            </div>
+
+            <!-- Sifakis testimonial -->
+            <div class="lw-lb-tile lw-lb-quote lw-lb-feat lw-reveal" style="grid-area:sifakis">
+              ${avatarHtml(RESEARCHERS[0], 'lw-lb-ava')}
+              <div class="lw-lb-quote-body">
+                <p class="lw-lb-quote-text">${RESEARCHERS[0].note}</p>
+                <span class="lw-lb-quote-name">${RESEARCHERS[0].name}</span>
+                <span class="lw-lb-quote-role">${RESEARCHERS[0].honor}</span>
+              </div>
+            </div>
+
+            <!-- Jialin Li testimonial -->
+            <div class="lw-lb-tile lw-lb-quote lw-reveal" style="grid-area:jialin">
+              ${avatarHtml(RESEARCHERS[1], 'lw-lb-ava')}
+              <div class="lw-lb-quote-body">
+                <p class="lw-lb-quote-text">${RESEARCHERS[1].note}</p>
+                <span class="lw-lb-quote-name">${RESEARCHERS[1].name}</span>
+                <span class="lw-lb-quote-role">${RESEARCHERS[1].honor} · ${RESEARCHERS[1].field}</span>
+              </div>
+            </div>
+
+            <!-- other researchers — one card each -->
+            ${[['frey', RESEARCHERS[2]], ['yao', RESEARCHERS[3]]].map(([area, r]) => `
+              <div class="lw-lb-tile lw-lb-person lw-reveal" style="grid-area:${area}">
+                ${avatarHtml(r, 'lw-lb-pava')}
+                <div class="lw-lb-pbody">
+                  <h3 class="lw-lb-pname">${r.name}</h3>
+                  <span class="lw-lb-prole">${r.honor} · ${r.field}</span>
+                  <p class="lw-lb-pnote">${r.note}</p>
+                </div>
+              </div>`).join('')}
           </div>
         </div>
-        <div class="lw-paperlist" data-prlist>
-          ${PAPERS.map((p, i) => {
-            const accents = ['#e5484d', '#c8e64a', '#2547f4', '#12a594', '#8e4ec6', '#f76b15'];
-            const acc = accents[i % accents.length];
-            return `
-            <a class="lw-pr" data-pr href="${p.url}" target="_blank" rel="noopener noreferrer" style="--acc:${acc}">
-              <span class="lw-pr-tag"><i></i>${p.date}${p.featured ? ' · Flagship' : ''}</span>
-              <div class="lw-pr-main">
-                <h3 class="lw-pr-title">${p.title}</h3>
-                <p class="lw-pr-abstract">${p.abstract}</p>
+      </div>
+    </section>
+
+    <!-- Papers: one horizontally-scrollable row per direction. -->
+    <section class="lw-papers" data-sec="papers">
+      <div class="lw-container">
+        <div class="lw-papers-head lw-reveal">
+          <span class="lw-mono lw-muted">Publications</span>
+          <h2 class="lw-display lw-sechead lw-sechead--sm">Read the papers.</h2>
+        </div>
+      </div>
+      <!-- Continuous auto-scrolling marquee of image-backed paper cards.
+           Track holds the list twice for a seamless loop; pauses on hover. -->
+      <div class="lw-marquee">
+        <div class="lw-marquee-track">
+          ${[...ALL_PAPERS, ...ALL_PAPERS].map((p, i) => `
+            <a class="lw-pcard2" href="${p.url}" target="_blank" rel="noopener noreferrer"
+               style="background-image:url('${p.bg}'); background-color:#0a0a0a"
+               ${i >= ALL_PAPERS.length ? 'aria-hidden="true" tabindex="-1"' : ''}>
+              <div class="lw-pcard2-top">
+                <span class="lw-pcard2-tag">${p.cat}</span>
+                <span class="lw-pcard2-title">${p.title}</span>
               </div>
-              <span class="lw-pr-cta">Read paper <span aria-hidden="true">→</span></span>
-            </a>`;
-          }).join('')}
+              <div class="lw-pcard2-foot">
+                <span class="lw-pcard2-role">${p.venue} · ${p.year}</span>
+                <span class="lw-pcard2-org">${p.authors}</span>
+              </div>
+            </a>`).join('')}
         </div>
       </div>
     </section>
@@ -536,8 +925,24 @@ export function createLanding(onStart, onDemo) {
     raf = requestAnimationFrame(loop);
   }
   const kick = () => { if (!raf && running) raf = requestAnimationFrame(loop); };
+  // On phones the section is flattened (see dark-landing.css @900px): it's no
+  // longer a 400vh pinned scrollytelling, so the scroll playhead never sweeps
+  // through the step ranges. The rAF crossfade loop is pointless there and the
+  // two scroll-gated beats — the agent-decomposition entrance (is-live) and the
+  // KG grow() — would never fire. So on mobile we skip the loop and instead
+  // trigger those beats once, when the section first scrolls into view.
+  const isFlat = () => window.matchMedia('(max-width: 900px)').matches;
   const storyIO = new IntersectionObserver((entries) => {
-    entries.forEach(e => { running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; } });
+    entries.forEach(e => {
+      if (isFlat()) {
+        // flattened layout: all visuals are shown inline via CSS; just fire the
+        // one-shot entrance + KG grow when the section becomes visible
+        if (e.isIntersecting) { visuals[1].classList.add('is-live'); startKG(); }
+        running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }
+        return;
+      }
+      running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; }
+    });
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
   window.addEventListener("resize", () => { if (running) renderStory(progress()); });
@@ -545,6 +950,7 @@ export function createLanding(onStart, onDemo) {
   // clicking a step jumps the playhead to the middle of that step's segment
   vsteps.forEach((step, i) => {
     step.addEventListener('click', () => {
+      if (isFlat()) return; // flattened layout has no scroll playhead to jump to
       const p = (i + 0.5) / vsteps.length;
       const target = story.offsetTop + p * (story.offsetHeight - window.innerHeight);
       window.scrollTo({ top: target, behavior: 'smooth' });
@@ -578,28 +984,32 @@ export function createLanding(onStart, onDemo) {
   }, { threshold: 0.15 });
   el.querySelectorAll('.lw-reveal').forEach(n => io.observe(n));
 
-  // research focus list — the paper row nearest the viewport centre is sharp,
-  // the rest blur back (Aaru-style). Recomputed on scroll (rAF-throttled).
-  const prRows = [...el.querySelectorAll('[data-pr]')];
-  let prRaf = 0;
-  const updatePrFocus = () => {
-    prRaf = 0;
-    const mid = window.innerHeight / 2;
-    let best = null, bestDist = Infinity;
-    for (const r of prRows) {
-      const rect = r.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight) continue;
-      const dist = Math.abs(rect.top + rect.height / 2 - mid);
-      if (dist < bestDist) { bestDist = dist; best = r; }
-    }
-    prRows.forEach(r => r.classList.toggle('is-focus', r === best));
-  };
-  window.addEventListener('scroll', () => { if (!prRaf) prRaf = requestAnimationFrame(updatePrFocus); }, { passive: true });
-  window.addEventListener('resize', updatePrFocus);
+  // ── use-case carousel dots (mobile only; the grid is a horizontal scroll-
+  // snap track ≤900px). Active dot follows the scrolled card; tapping a dot
+  // scrolls that card into view. No-op on desktop where the track doesn't
+  // scroll horizontally. ──
+  const ucScroller = el.querySelector('[data-uc-scroller]');
+  const ucDots = [...el.querySelectorAll('[data-uc-dot]')];
+  const ucCards = ucScroller ? [...ucScroller.querySelectorAll('.lw-uc')] : [];
+  if (ucScroller && ucDots.length) {
+    let ucRaf = 0;
+    const syncDots = () => {
+      ucRaf = 0;
+      // index whose left edge is nearest the scroller's scroll offset
+      const x = ucScroller.scrollLeft;
+      let best = 0, bestD = Infinity;
+      ucCards.forEach((c, i) => { const d = Math.abs(c.offsetLeft - ucScroller.offsetLeft - x); if (d < bestD) { bestD = d; best = i; } });
+      ucDots.forEach((dt, i) => dt.classList.toggle('is-active', i === best));
+    };
+    ucScroller.addEventListener('scroll', () => { if (!ucRaf) ucRaf = requestAnimationFrame(syncDots); }, { passive: true });
+    ucDots.forEach((dt, i) => dt.addEventListener('click', () => {
+      const c = ucCards[i]; if (c) ucScroller.scrollTo({ left: c.offsetLeft - ucScroller.offsetLeft, behavior: 'smooth' });
+    }));
+  }
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {
@@ -613,8 +1023,10 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(updateNavTone); }, { passive: true });
   window.addEventListener('resize', updateNavTone);
 
-  // kick once mounted
-  el._onActivate = () => { running = true; kick(); updatePrFocus(); updateNavTone(); renderAuth(); heroGlobe.start(); };
+  // kick once mounted — the story rAF loop only runs on the pinned desktop
+  // layout; on the flattened mobile layout the IntersectionObserver handles the
+  // one-shot beats instead (see storyIO above)
+  el._onActivate = () => { if (!isFlat()) { running = true; kick(); } updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('loka:auth-changed', renderAuth);

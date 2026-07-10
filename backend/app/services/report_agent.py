@@ -45,6 +45,7 @@ _MODEL_LABELS = {
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
+                         analysis_focus: Optional[List[str]] = None,
                          user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
@@ -111,6 +112,29 @@ def _build_config_hints(section_title: str,
                 f"attribute it to one of these methodologies (e.g. "
                 f"'per the Input-Output estimate'). Do not over-cite."
             )
+
+    # Analysis focus: the emphasis dimensions the user selected on the
+    # Scenario page. Every section gets a nudge to weight the chosen lenses;
+    # the section most aligned with a focus gets the strongest directive.
+    if analysis_focus:
+        _FOCUS_GUIDANCE = {
+            "economic":    "quantified economic impact — GDP, revenue, jobs, multipliers",
+            "risk":        "risks, resilience, downside scenarios and mitigations",
+            "strategy":    "strategic decisions, options, and recommended actions",
+            "social":      "social and distributional effects across groups",
+            "markets":     "market and capital-flow effects — prices, investment, liquidity",
+            "stakeholders": "how key stakeholders behave and respond",
+            "policy":      "policy and regulatory implications and levers",
+        }
+        lenses = [_FOCUS_GUIDANCE.get(f, f) for f in analysis_focus]
+        lens_text = "; ".join(lenses)
+        out.append(
+            "[Analysis focus] The user asked the analysis to emphasise these "
+            f"dimensions: {lens_text}. Weight this section toward them where "
+            "relevant — surface findings, figures, and implications along these "
+            "lenses first. Do not omit the section's core purpose, but let these "
+            "priorities shape what you lead with and how much depth you give."
+        )
 
     # Baseline anchor (B): the user attached a document with real figures.
     # Ground the report in those numbers and, crucially, CONTRAST them with
@@ -578,7 +602,7 @@ class ReportSection:
     role: str = "analyst"
     # PR1: which pre-computed charts the writer should try to embed as
     #      [[chart:xxx]] placeholders. Valid IDs: gdp, industry, flow,
-    #      heatmap, sentiment
+    #      heatmap, sentiment, actionmix, topvoices
     expected_charts: List[str] = None
 
     def __post_init__(self):
@@ -714,7 +738,9 @@ TOOL_DESC_WEB_SEARCH = """\
 【关键使用规则】
 - 写报告时引用「研究机构」「数据来源」「政府声明」「新闻事件」 → 必须用这个工具
 - 不要再用 "ResearchFirm #1" / "GovernmentAgency #1" 这种占位名 — 用真实名字
-- 同时给出引文时必须标注真实 URL（结果里有 url 字段）
+- 引文括号里必须放**完整 URL**（结果里的 url 字段 / `(cite as: …)` 行），
+  例如 `(IMF 2025, https://imf.org/…/full/path)` —— **不能只写域名** `(imf.org)`，
+  否则读者点进去只到网站首页，找不到你引用的那篇原文
 
 【使用场景】
 - 需要为论点找真实数据支撑（GDP 数据、贸易统计、行业报告）
@@ -815,7 +841,7 @@ PLAN_SYSTEM_PROMPT = """\
 【可用的图表 ID (expected_charts)】
 ═══════════════════════════════════════════════════════════════
 
-每个 section 的 `expected_charts` 字段从下面这 5 个 ID 里选 0-3 个:
+每个 section 的 `expected_charts` 字段从下面这 7 个 ID 里选 0-3 个:
 
 - **"gdp"**       ← 时间序列,显示随模拟回合演化的影响趋势
                      适合: Exec Summary / Scenarios
@@ -827,6 +853,10 @@ PLAN_SYSTEM_PROMPT = """\
                      适合: Situation Assessment(如果是地理场景)
 - **"sentiment"** ← 情绪演化曲线
                      适合: Risk Register / Core Findings
+- **"actionmix"** ← 智能体动作类型分布饼图(创作 vs 传播 vs 反应)
+                     适合: 讨论如何展开 / 舆论动态 / How-simulated 类章节
+- **"topvoices"** ← 最活跃主体排行柱状图(谁主导了讨论)
+                     适合: 利益相关方行为 / 关键参与者 类章节
 
 如果当前场景没有地理维度(比如宏观金融、科技财报),不要放 heatmap。
 
@@ -859,7 +889,7 @@ PLAN_SYSTEM_PROMPT = """\
 2. 每个 section 必须有 `title`, `role`, `description`, `expected_charts` 四个字段
 3. `title` 必须反映当前预测场景的具体内容,不要直接用 "Executive Summary"
    这种泛标题 —— 可以写 "Executive Summary: 泰勒·斯威夫特演唱会对新加坡的经济冲击"
-4. `expected_charts` 里的 ID 必须从上面列出的 5 个里选
+4. `expected_charts` 里的 ID 必须从上面列出的 7 个里选
 5. 整个 JSON 必须能被 json.loads() 解析,不要 markdown fence"""
 
 PLAN_USER_PROMPT_TEMPLATE = """\
@@ -890,7 +920,7 @@ PLAN_USER_PROMPT_TEMPLATE = """\
    Findings / Scenario Analysis / Risk Register / Recommendations)
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
-4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment] 里选"""
+4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment, actionmix, topvoices] 里选"""
 
 # ── 章节生成 prompt ──
 
@@ -974,13 +1004,17 @@ CHART_PLACEHOLDER_GUIDANCE = """\
     [[chart:flow]]
     [[chart:heatmap]]
     [[chart:sentiment]]
+    [[chart:actionmix]]
+    [[chart:topvoices]]
 
-【5 个可用图表 — 选最贴本章主题的】
+【7 个可用图表 — 选最贴本章主题的】
 - `gdp`       : 时间序列折线图（随模拟回合演化的趋势）
 - `industry`  : 行业影响条形图
 - `flow`      : 地区/国家来源饼图
 - `heatmap`   : 地理热力图（仅当场景有地理维度时）
 - `sentiment` : 情绪演化曲线
+- `actionmix` : 智能体动作类型分布饼图（创作 vs 传播 vs 反应）——适合"讨论如何展开/舆论动态"章节
+- `topvoices` : 最活跃主体排行条形图（谁主导了讨论）——适合"利益相关方行为/关键参与者"章节
 
 【硬性规则】
 1. 占位符**必须独占一行**，前后有空行（不然不会被识别）：
@@ -1193,8 +1227,8 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    - `[SIM]` 用于其他模拟世界工具（见"可用检索工具"清单）返回的内容
    - 格式示例：
 
-     正确（真实数据）：
-     > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (worldbank.org/...): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
+     正确（真实数据 —— 括号里放 web_search 给的完整 URL，不是光域名）：
+     > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (https://worldbank.org/reports/asean-hsr-2024): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
 
      正确（模拟数据）：
      > [SIM] 某地方政府代表（采访自模拟）："我们最担心的是建设期的就业稳定问题..."
@@ -1227,8 +1261,14 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
      不能出现在给读者看的报告里。
 
    **正确写法（替代 `(XXX #N)` 的全部合法形式）**：
-   · 引用真实机构（来自 web_search）：`(World Bank 2024)` / `(Eurostat)` /
-     `(IISS strategic comments)` / `(Reuters)` / `(IMF working paper)`
+   · 引用真实机构（来自 web_search）：**必须带完整 URL**，格式
+     `(机构名 年份, 完整URL)`，直接抄 web_search 结果里 `(cite as: ...)`
+     那一行给的 URL。例如：
+       `(World Bank 2024, https://worldbank.org/reports/asean-hsr-2024)`
+       `(IMF WEO, https://imf.org/en/Publications/WEO/Issues/2025/01/...)`
+       `(Reuters, https://reuters.com/business/autos/eu-tariff-2024-11-…)`
+     ⚠️ 只写域名（如 `(worldbank.org)`）是**不合格**的 —— 读者点不到原文。
+     web_search 结果里每条都给了完整 URL，务必原样抄进括号里。
    · 引用角色身份（不要编号）：`(a German automaker executive)` /
      `(an EU trade analyst)` / `(an industry association representative)` /
      `(a Chinese EV exporter)` / `(a supply chain manager)`
@@ -1240,6 +1280,9 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    · ❌ `(ResearchFirm #2)` / `(SupplyChainFirm #3)` / `(IndustryAssociation #1)`
    · ❌ `(Agent #7 reported)` ← Agent 内部 ID
    · ❌ `(Source #4)` / `(Expert #2)` ← 任何带 #数字 的"匿名引用"
+   · ❌ `(oecd.org)` / `(imf.org)` / `(worldbank.org)` ← 光秃秃的域名，没有
+     完整 URL —— 读者点进去只能到网站首页，找不到你引用的具体文章。
+     有 web_search 数据时必须补全成 `(OECD 2025, https://oecd.org/…完整路径)`。
 
    **检查清单（写完每段必做）**：
    1. 扫一遍这一段，查找所有 `#` 字符
@@ -1552,6 +1595,7 @@ class ReportAgent:
         max_rounds: Optional[int] = None,
         scenario_mode: str = "dual",
         economic_models: Optional[List[str]] = None,
+        analysis_focus: Optional[List[str]] = None,
         user_doc: Optional[str] = None,
     ):
         """
@@ -1603,6 +1647,10 @@ class ReportAgent:
             scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
         )
         self.economic_models = list(economic_models or [])
+        # Analysis-focus dimensions the user emphasised. Passed into
+        # _build_config_hints so each section prompt is nudged to weight the
+        # chosen dimensions (risk / strategy / social / …).
+        self.analysis_focus = list(analysis_focus or [])
 
         # User-uploaded document text (baseline anchor). Trimmed here; the
         # section prompt builder injects it with an instruction to cite the
@@ -2111,7 +2159,8 @@ class ReportAgent:
                 progress_callback("planning", 80, t('progress.parsingOutline'))
             
             # 解析大纲 — consulting template schema with role + expected_charts
-            valid_charts = {"gdp", "industry", "flow", "heatmap", "sentiment"}
+            valid_charts = {"gdp", "industry", "flow", "heatmap", "sentiment",
+                            "actionmix", "topvoices"}
             valid_roles = {"strategist", "analyst", "risk_officer", "finance", "policy"}
             sections = []
             for section_data in response.get("sections", []):
@@ -2223,6 +2272,7 @@ class ReportAgent:
             section_title=section.title,
             scenario_mode=self.scenario_mode,
             economic_models=self.economic_models,
+            analysis_focus=self.analysis_focus,
             user_doc=self.user_doc,
         )
         if config_hints:

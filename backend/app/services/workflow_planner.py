@@ -229,7 +229,60 @@ def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     ValidationError if it's malformed."""
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
-    return WorkflowDAG.model_validate(payload)
+    dag = WorkflowDAG.model_validate(payload)
+    return _fix_dependencies(dag)
+
+
+def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
+    """Repair cross-node dependencies the Pydantic schema can't catch.
+
+    entity_extraction consumes the graph_id that graph_construction produces
+    (workflow_nodes.handle_entity_extraction requires ctx.graph_id). The LLM
+    planner sometimes emits entity_extraction WITHOUT a preceding
+    graph_construction — which used to blow the whole run up at runtime
+    ("entity_extraction requires graph_id"). The node handler now degrades
+    gracefully, but a dangling entity_extraction node is dead weight in the
+    timeline, so drop it here and rewire its edges so the DAG stays connected.
+    """
+    tools = {n.id: n.tool for n in dag.nodes}
+    has_graph_build = any(t == "graph_construction" for t in tools.values())
+    if has_graph_build:
+        return dag
+    orphan_ids = {nid for nid, t in tools.items() if t == "entity_extraction"}
+    if not orphan_ids:
+        return dag
+
+    logger.warning(
+        f"planner emitted entity_extraction without graph_construction "
+        f"({sorted(orphan_ids)}); dropping the orphan node(s) and rewiring."
+    )
+    # Rewire: for each orphan O, connect every predecessor P (edge P->O) to
+    # every successor S (edge O->S) so the chain isn't broken, then drop all
+    # edges touching O and O itself.
+    kept_nodes = [n for n in dag.nodes if n.id not in orphan_ids]
+    new_edges: list = []
+    for o in orphan_ids:
+        preds = [a for (a, b) in dag.edges if b == o and a not in orphan_ids]
+        succs = [b for (a, b) in dag.edges if a == o and b not in orphan_ids]
+        for p in preds:
+            for s in succs:
+                new_edges.append((p, s))
+    # Keep edges that don't touch any orphan, plus the bridged ones.
+    for (a, b) in dag.edges:
+        if a in orphan_ids or b in orphan_ids:
+            continue
+        new_edges.append((a, b))
+    # De-dup while preserving order.
+    seen = set()
+    deduped = []
+    for e in new_edges:
+        key = tuple(e)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(e)
+
+    return dag.model_copy(update={"nodes": kept_nodes, "edges": deduped})
 
 
 def plan_workflow(
@@ -242,6 +295,7 @@ def plan_workflow(
     confidence_level: int = 80,
     scenario_mode: str = "dual",
     economic_models: list | None = None,
+    analysis_focus: list | None = None,
     llm: LLMClient | None = None,
 ) -> WorkflowDAG:
     """Ask the Manager Agent to plan a workflow for `question`.
@@ -257,6 +311,7 @@ def plan_workflow(
     that ReportAgent will reference in its methodology section.
     """
     economic_models = list(economic_models or [])
+    analysis_focus = list(analysis_focus or [])
     client = llm or LLMClient()
     system = _build_system_prompt(mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
@@ -264,7 +319,7 @@ def plan_workflow(
     # Append the new hints as a short addendum so existing prompt text
     # stays unchanged. Keeps the planner's deterministic schema-output
     # behaviour while feeding the additional context.
-    if scenario_mode != "dual" or economic_models:
+    if scenario_mode != "dual" or economic_models or analysis_focus:
         addendum = ["\n\nAdditional planning context:"]
         if scenario_mode == "single":
             addendum.append("  - Scenario mode: SINGLE — describe one most-likely outcome path only.")
@@ -281,6 +336,17 @@ def plan_workflow(
             addendum.append(f"  - Economic models requested: {human}. "
                             f"ReportAgent will reference these methodologies "
                             f"in the methodology section.")
+        if analysis_focus:
+            _focus_names = {
+                "economic": "Economic impact", "risk": "Risk & resilience",
+                "strategy": "Strategy & decisions", "social": "Social & distribution",
+                "markets": "Markets & capital", "stakeholders": "Stakeholder behavior",
+                "policy": "Policy & regulation",
+            }
+            human = ", ".join(_focus_names.get(f, f) for f in analysis_focus)
+            addendum.append(f"  - Analysis focus: {human}. Weight the workflow "
+                            f"and report toward these dimensions — the simulation "
+                            f"topics and report sections should emphasise them.")
         system = system + "\n".join(addendum)
     user = f"Question: {question.strip()}\n\nProduce the WorkflowDAG JSON now."
 
@@ -310,6 +376,7 @@ def plan_workflow(
             # planning decisions, so we overwrite whatever the LLM put.
             raw["scenario_mode"] = scenario_mode
             raw["economic_models"] = economic_models
+            raw["analysis_focus"] = analysis_focus
             dag = _parse_and_validate(raw, workflow_id)
             logger.info(f"planned workflow {workflow_id} on attempt {attempt} "
                         f"({len(dag.nodes)} nodes, est {dag.total_est_minutes}m)")
@@ -326,6 +393,7 @@ def plan_workflow(
                                     confidence_level=confidence_level)
     default["scenario_mode"] = scenario_mode
     default["economic_models"] = economic_models
+    default["analysis_focus"] = analysis_focus
     return _parse_and_validate(default, workflow_id)
 
 

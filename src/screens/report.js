@@ -8,6 +8,7 @@ import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.
 import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
 import { getDemoCase } from '../lib/participation_state.js';
 import { enrichReport } from '../data/use_case_demos.js';
+import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 
 const SECTIONS = [
   { id: 'rs-abstract', toc: 'Executive Brief' },
@@ -284,27 +285,219 @@ export function createReport() {
         line-height: 1;
       }
       #screen-report blockquote[data-source="web"]::before {
-        content: '🔗  Real-world source';
-        background: rgba(14,165,233,0.10);
-        color: #0369a1;
-        border: 1px solid rgba(14,165,233,0.35);
+        content: 'Real-world source';
+        background: rgba(169,133,63,0.09);
+        color: #8a6d2f;
+        border: 1px solid rgba(169,133,63,0.32);
       }
       #screen-report blockquote[data-source="sim"]::before {
-        content: '🧪  Simulation';
-        background: rgba(251,124,77,0.10);
-        color: #c2410c;
-        border: 1px solid rgba(251,124,77,0.35);
+        content: 'Simulation';
+        background: rgba(124,149,189,0.10);
+        color: #4a5568;
+        border: 1px solid rgba(124,149,189,0.34);
       }
-      /* On narrow screens collapse the badge to icon-only so it doesn't
-         eat the quote's top line. */
+
+      /* ── Evidence layer (A/B/C) ──────────────────────────────────────
+         A. Inline citation pills — every "(mckinsey.com)" style citation
+            becomes a small clickable blue chip so the grounding is visible
+            in-line instead of vanishing into grey serif prose. */
+      #screen-report .ev-cite {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin: 0 1px;
+        padding: 0.5px 7px 0.5px 5px;
+        border-radius: 999px;
+        background: rgba(169,133,63,0.09);
+        border: 1px solid rgba(169,133,63,0.28);
+        color: #8a6d2f !important;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 0.78em;
+        font-weight: 500;
+        font-style: normal;
+        line-height: 1.3;
+        text-decoration: none;
+        white-space: nowrap;
+        vertical-align: baseline;
+        transition: background 0.13s ease, border-color 0.13s ease, transform 0.08s ease;
+      }
+      #screen-report .ev-cite:hover {
+        background: rgba(169,133,63,0.16);
+        border-color: rgba(169,133,63,0.5);
+      }
+      #screen-report .ev-cite:active { transform: translateY(0.5px); }
+      /* Deep-link citations (backfilled full article URL) read as solid +
+         slightly bolder so they're visibly stronger than home-page-only
+         domain citations. */
+      #screen-report .ev-cite--deep {
+        background: rgba(169,133,63,0.16);
+        border-color: rgba(169,133,63,0.45);
+        font-weight: 600;
+      }
+      #screen-report .ev-cite--deep:hover {
+        background: rgba(169,133,63,0.24);
+      }
+      #screen-report .ev-cite__ico { font-size: 0.82em; line-height: 1; }
+      #screen-report .ev-cite__txt {
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* B. Per-section evidence credit — one quiet editorial line under each
+         h2 (matches the case-page treatment). evidence.js emits a "Sourced
+         from N real-world references" sentence where only the figure (.ev-bar__n)
+         is weighted, in gold. No box, no caps, no pills. */
+      #screen-report .ev-bar {
+        margin: -2px 0 20px;
+      }
+      #screen-report .ev-bar__text {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-style: italic;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #475569;
+        letter-spacing: 0.005em;
+      }
+      #screen-report .ev-bar__n {
+        font-style: normal;
+        font-weight: 600;
+        color: #a9853f;
+        font-variant-numeric: tabular-nums;
+        padding: 0 0.5px;
+      }
+      #screen-report .ev-bar__ico { display: none; }
+
+      /* C. Evidence summary section (appended at end of report). */
+      #screen-report .ev-sum__stats {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 0 0 26px;
+      }
+      #screen-report .ev-sum__stat {
+        padding: 18px 20px;
+        border-radius: 10px;
+        background: rgba(169,133,63,0.05);
+        border: 1px solid rgba(169,133,63,0.18);
+        text-align: center;
+      }
+      #screen-report .ev-sum__stat-num {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-size: 32px;
+        line-height: 1;
+        color: #8a6d2f;
+        font-weight: 600;
+      }
+      #screen-report .ev-sum__stat-lbl {
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 12px;
+        color: #64748b;
+        margin-top: 8px;
+        line-height: 1.35;
+      }
+      #screen-report .ev-sum__group { margin-bottom: 22px; }
+      #screen-report .ev-sum__gh {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: #334155;
+        margin: 0 0 12px;
+      }
+      #screen-report .ev-sum__gh-ico { font-size: 15px; }
+      #screen-report .ev-sum__list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      #screen-report .ev-sum__list--sim {
+        flex-direction: column;
+        gap: 10px;
+      }
+      #screen-report .ev-sum__row {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(169,133,63,0.06);
+        border: 1px solid rgba(169,133,63,0.22);
+      }
+      #screen-report .ev-sum__ico { font-size: 12px; line-height: 1; }
+      #screen-report .ev-sum__link {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        font-family: 'Inter Tight', system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 500;
+        color: #8a6d2f;
+        text-decoration: none;
+      }
+      #screen-report .ev-sum__link:hover { text-decoration: underline; }
+      /* Favicon — was unconstrained, so 64px source logos blew the pills apart.
+         Pin to a small square, contained + rounded, like a source mark. */
+      #screen-report .ev-sum__fav {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        object-fit: contain;
+      }
+      #screen-report .ev-sum__dom {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #screen-report .ev-sum__count {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10.5px;
+        color: #64748b;
+      }
+      #screen-report .ev-sum__simrow {
+        padding: 2px 0 2px 18px;
+        border-radius: 0;
+        background: none;
+        border-left: 0;
+      }
+      #screen-report .ev-sum__simtext {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-style: italic;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #1e293b;
+      }
+      #screen-report .ev-sum__simsec {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #4a5568;
+        margin-top: 8px;
+      }
+      #screen-report .ev-sum__empty { color: #94a3b8; font-size: 13px; }
+      @media (max-width: 560px) {
+        #screen-report .ev-sum__stats { grid-template-columns: 1fr; }
+      }
+      /* On narrow screens shorten the badge label so it doesn't eat the
+         quote's top line (no emoji — the desktop badge dropped them too). */
       @media (max-width: 540px) {
         #screen-report blockquote[data-source="web"]::before {
-          content: '🔗';
-          padding: 4px 6px;
+          content: 'Source';
+          padding: 3px 8px;
         }
         #screen-report blockquote[data-source="sim"]::before {
-          content: '🧪';
-          padding: 4px 6px;
+          content: 'Sim';
+          padding: 3px 8px;
         }
       }
 
@@ -333,6 +526,44 @@ export function createReport() {
         }
         .report-fab svg { width: 16px; height: 16px; }
       }
+      /* ── Report layout — responsive ────────────────────────────────────
+         The shell is a 3-col grid (TOC · doc · chat). The old breakpoint
+         targeted a stale class name (.report-layout) so it NEVER fired — on
+         tablet/phone the 220px TOC + chat column stayed, squeezing the doc
+         into a narrow strip (worst on shared links opened on mobile). These
+         rules actually collapse it. */
+      /* Tablet: drop the chat column; TOC + doc share the width. */
+      @media (max-width: 1080px) {
+        #screen-report .report-shell {
+          grid-template-columns: 200px minmax(0, 1fr);
+        }
+        #screen-report .report-chat { display: none; }
+      }
+      /* Phone: single column — hide the TOC rail, let the doc go full-width,
+         tighten the reading padding so prose isn't crushed. */
+      @media (max-width: 760px) {
+        #screen-report .report-shell {
+          grid-template-columns: 1fr;
+          padding-top: 12px;
+        }
+        #screen-report .report-toc { display: none; }
+        #screen-report .report-doc {
+          padding: 28px 20px 60px;
+          border-left: 0;
+          border-right: 0;
+          font-size: 1rem;
+        }
+        #screen-report .report-doc__head { padding: 8px 0 24px; }
+        /* Hero stats stack vertically instead of 3 cramped columns. */
+        #screen-report .report-doc__hero-stats { grid-template-columns: 1fr; }
+        #screen-report .report-doc__hs { border-right: 0; border-bottom: 1px solid rgba(0,0,0,0.06); }
+        #screen-report .report-doc__hs:last-child { border-bottom: 0; }
+        /* Section body padding was 32px 48px — far too wide for a phone. */
+        #screen-report .report-section { padding-left: 0 !important; padding-right: 0 !important; }
+        /* Action buttons wrap instead of overflowing off-screen. */
+        #screen-report .report-doc__actions { flex-wrap: wrap; }
+      }
+
       /* Share-link viewers don't have a session — strip every piece
          of chrome that implies "you can act on this report" so the
          page reads as a static, finished artifact. */
@@ -341,6 +572,17 @@ export function createReport() {
       body.loka-share-mode #screen-report .report-shell {
         grid-template-columns: 220px minmax(0, 1fr);
         padding-top: 56px;
+      }
+      /* Share mode on phone: same single-column collapse as the logged-in
+         report. This rule needs the share-mode specificity to beat the 2-col
+         rule above (which otherwise wins over the plain @media rule and leaves
+         the 220px TOC squeezing the doc — the exact mobile-share breakage). */
+      @media (max-width: 760px) {
+        body.loka-share-mode #screen-report .report-shell {
+          grid-template-columns: 1fr;
+          padding-top: 8px;
+        }
+        body.loka-share-mode #screen-report .report-toc { display: none; }
       }
       /* Real DOM banner (injected by main.js) replaces the previous
          ::before pseudo-element. Need a real element so the left side
@@ -933,7 +1175,7 @@ export function createReport() {
       const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
       const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
       const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
-      const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+      const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;";
 
       const sectionsHtml = (adapted.sections || []).map(s => `
         <section class="report-section" style="${SECTION_STYLE}">
@@ -984,11 +1226,22 @@ export function createReport() {
         return true;
       };
       const filteredRefs = (adapted.references || []).filter(_refHasValue);
-      const refsHtml = filteredRefs.length ? `
+      // A lone "Project ID: …" / "Simulation ID: …" is report METADATA, not a
+      // real external reference — it already appears in the header + Cite string.
+      // If nothing but metadata survives the filter, the References section is an
+      // empty shell (a formal heading over a single ID line), which reads as
+      // "this report has no sources" and undercuts the real inline citations in
+      // the prose. Drop the whole section in that case.
+      const _isMetaRef = (r) => {
+        const txt = typeof r === 'string' ? r : (r.text || r.title || '');
+        return /^\s*(project|simulation|run|scenario)\s*id\s*:/i.test(txt);
+      };
+      const realRefs = filteredRefs.filter((r) => !_isMetaRef(r));
+      const refsHtml = realRefs.length ? `
         <section class="report-section" style="${SECTION_STYLE}">
           <h2 class="report-section__h" style="${H2_STYLE}">References</h2>
           <ol style="${BODY_STYLE}padding-left:24px;">
-            ${filteredRefs.map(r => {
+            ${realRefs.map(r => {
               const txt = typeof r === 'string' ? r : (r.text || r.title || JSON.stringify(r));
               return `<li style="margin:6px 0;">${_inlineMd(txt)}</li>`;
             }).join('')}
@@ -1051,7 +1304,7 @@ export function createReport() {
           </div>
           <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
           ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
-          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${adapted.abstract}</div>` : ''}
+          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${adapted.abstract}</div>` : ''}
         </header>
         ${sectionsHtml}
         ${risksHtml}
@@ -1140,8 +1393,14 @@ export function createReport() {
       docEl.querySelectorAll('.report-data-table th').forEach(th => {
         th.style.color = '#0f172a';
       });
+
+      // Evidence layer: highlight citations, per-section bars, summary section.
+      _applyEvidence(docEl);
     } catch (err) {
       console.warn('report._loadProject failed:', err);
+      // Fetch failed — don't leave the loading spinner spinning forever. Fall
+      // back to the empty state so the user has a way out (Workbench / new run).
+      if (el._showEmpty) el._showEmpty();
     }
   };
 
@@ -1157,7 +1416,7 @@ export function createReport() {
     const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
     const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
     const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
-    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;";
 
     const sectionsHtml = (rd.sections || []).map(s => `
       <section class="report-section" style="${SECTION_STYLE}">
@@ -1192,7 +1451,7 @@ export function createReport() {
         </div>
         <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${rd.title || 'Loka Analysis Report'}</h1>
         ${rd.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${rd.subtitle}</span></p>` : ''}
-        ${rd.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${rd.abstract}</div>` : ''}
+        ${rd.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${rd.abstract}</div>` : ''}
         ${heroHtml}
       </header>
       ${sectionsHtml}
@@ -1219,6 +1478,9 @@ export function createReport() {
         return `<li><a href="#${id}">${s.num ? s.num + '. ' : ''}${s.title || ''}</a></li>`;
       }).join('');
     }
+
+    // Evidence layer: highlight citations, per-section bars, summary section.
+    _applyEvidence(docEl);
   };
 
   // Whenever the report screen is shown during a use-case demo, render the
@@ -1228,12 +1490,51 @@ export function createReport() {
   // load fired showed the empty default template ("title + a few lines").
   el._onActivate = () => {
     if (el._projectId) return; // a real backend project is loaded — leave it
+    // On a refresh with #report?project=xxx, main.js kicks off _loadProject on
+    // the next tick (setTimeout 0). Until that async fetch resolves, the static
+    // "No report selected." empty state would flash. If the URL names a project,
+    // swap the empty state for a loading placeholder NOW (synchronously) so the
+    // user never sees the misleading "no report" copy.
+    const hasProjectInUrl = /[?&]project=/.test(window.location.hash || '');
+    if (hasProjectInUrl && el._showLoading) { el._showLoading(); return; }
     try {
       const dc = getDemoCase && getDemoCase();
       if (dc && dc.report) {
         el._loadDemoReport({ ...enrichReport(dc), hero: dc.hero });
       }
     } catch (e) { console.warn('report demo activate failed:', e); }
+  };
+
+  // Replace the empty state with a quiet loading placeholder while the report
+  // is being fetched (prevents the "No report selected." flash on refresh).
+  el._showLoading = () => {
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (!docEl) return;
+    docEl.innerHTML = `
+      <div class="report-doc__loading" style="
+           display:flex; flex-direction:column; align-items:center;
+           justify-content:center; min-height:60vh; gap:18px;
+           font-family:'Inter Tight',system-ui,sans-serif; color:#94a3b8;">
+        <div aria-hidden="true" style="
+             width:34px; height:34px; border-radius:50%;
+             border:3px solid rgba(251,124,77,0.18);
+             border-top-color:#fb7c4d; animation:report-spin 0.8s linear infinite;"></div>
+        <div style="font-size:14px; letter-spacing:0.01em;">Loading report…</div>
+      </div>
+      <style>@keyframes report-spin{to{transform:rotate(360deg)}}
+        @media (prefers-reduced-motion: reduce){.report-doc__loading div[aria-hidden]{animation:none}}
+      </style>`;
+  };
+
+  // Snapshot the original empty-state markup so a failed load can restore it
+  // (instead of leaving the loading spinner stuck).
+  const _emptyStateHTML = (el.querySelector('.report-doc') || {}).innerHTML || '';
+  el._showEmpty = () => {
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (docEl && _emptyStateHTML) {
+      docEl.innerHTML = _emptyStateHTML;
+      if (typeof _wireEmptyState === 'function') { try { _wireEmptyState(); } catch (e) {} }
+    }
   };
 
   // Failure state hook — main.js calls this on loka:show-run-failed
@@ -1398,6 +1699,57 @@ export function createReport() {
     // replays the full hero/planning animations from scratch instead
     // of bumping into a stale state from the run we're walking away from.
     window.dispatchEvent(new CustomEvent('loka:new-analysis'));
+  }
+
+  // ── Evidence layer (A + B + C) ───────────────────────────────────────
+  // Shared by BOTH render paths (_loadProject / _loadDemoReport). Runs after
+  // the doc HTML is in place: highlights inline citations into pills (A),
+  // stamps a per-section evidence bar (B), and appends an "Evidence" summary
+  // section + TOC entry aggregating every de-duped source (C). Idempotent —
+  // the evidence.js helpers guard against double-application, and we drop any
+  // previously-appended Evidence section before rebuilding.
+  function _applyEvidence(docEl) {
+    if (!docEl) return;
+    try {
+      // Clear a stale Evidence section if this doc is being re-rendered.
+      const stale = docEl.querySelector('#report-evidence-section');
+      if (stale) stale.remove();
+
+      const ev = applyEvidence(docEl);
+      if (!ev || (ev.totals.uniqueSources === 0 && ev.totals.simCitations === 0)) return;
+
+      // (C) Append the Evidence summary as a final section so it prints in
+      // the PDF and scroll-spies like any other section.
+      const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
+      const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 8px;color:#0f172a;font-weight:600;";
+      const evSection = document.createElement('section');
+      evSection.className = 'report-section';
+      evSection.id = 'report-evidence-section';
+      evSection.setAttribute('style', SECTION_STYLE);
+      evSection.innerHTML =
+        `<h2 class="report-section__h" style="${H2_STYLE}">` +
+        `<span class="report-section__num" style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;">E</span>` +
+        `Evidence &amp; Sources</h2>` +
+        `<p style="font-family:'Source Serif 4',serif;font-size:14px;line-height:1.6;color:#64748b;margin:0 0 18px;">` +
+        `Every claim in this report is grounded. Below is the de-duplicated list of ` +
+        `real-world sources cited throughout, plus the simulation-derived evidence ` +
+        `drawn directly from the multi-agent run.</p>` +
+        renderEvidenceSummaryHtml(ev);
+      // Insert before the footer if present, else append.
+      const foot = docEl.querySelector('.report-doc__foot');
+      if (foot) docEl.insertBefore(evSection, foot);
+      else docEl.appendChild(evSection);
+
+      // Add a TOC entry pointing at it.
+      const tocList = el.querySelector('#report-toc-list');
+      if (tocList && !tocList.querySelector('a[href="#report-evidence-section"]')) {
+        const li = document.createElement('li');
+        li.innerHTML = `<a href="#report-evidence-section">E. Evidence &amp; Sources</a>`;
+        tocList.appendChild(li);
+      }
+    } catch (e) {
+      console.warn('[report] evidence layer failed:', e);
+    }
   }
 
   function _wireDocActions() {

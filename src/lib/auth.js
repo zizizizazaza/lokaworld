@@ -16,6 +16,30 @@
 const STORAGE_KEY = 'loka:auth:v1';
 const PRIVY_API_BASE = 'https://auth.privy.io/api/v1';
 
+// DEV-ONLY login bypass. When true (dev server only — never in a
+// production `vite build`, where import.meta.env.DEV is false), the app
+// treats you as logged in with a fake local session so you can skip Privy
+// while its dashboard origin whitelist is being sorted out.
+// To disable: set to false, or run a production build.
+const DEV_BYPASS_AUTH = import.meta.env.DEV;
+// Sentinel token value. api.js recognises it and does NOT send it to the
+// backend as a Bearer header — the backend rejects unknown tokens with
+// "invalid token" (401), whereas with NO token it falls back to its
+// ALLOW_ANON path. So the UI sees "logged in" locally while backend calls
+// go through anonymously.
+export const DEV_BYPASS_TOKEN = 'dev-bypass-token';
+const DEV_FAKE_AUTH = {
+  token: DEV_BYPASS_TOKEN,
+  identity_token: DEV_BYPASS_TOKEN,
+  user: {
+    id: 'dev-local-user',
+    email: 'dev@lokaworld.local',
+    handle: null,
+    displayName: 'dev@lokaworld.local',
+    loginMethod: 'email',
+  },
+};
+
 // App ID injected at build time via Vite (VITE_PRIVY_APP_ID env var).
 // import.meta.env.* is statically replaced by Vite, so this evaluates
 // to a literal string at bundle time.
@@ -261,10 +285,10 @@ export async function refreshSession() {
 export function getAuth() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) return DEV_BYPASS_AUTH ? DEV_FAKE_AUTH : null;
     return JSON.parse(raw);
   } catch {
-    return null;
+    return DEV_BYPASS_AUTH ? DEV_FAKE_AUTH : null;
   }
 }
 

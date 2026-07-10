@@ -61,6 +61,9 @@ function resetLiveAcc() {
     stakeholders: [],          // {name, summary}
     ontologyTypes: new Map(),  // name → {description, color}
     ontologyEdges: [],         // {from, to, label}
+    agentEdges: [],            // {from, to, relation} — real interaction edges, agent uuids
+    agentEdgeKeys: new Set(),  // dedup key "uuidA|uuidB" (unordered) so repeat interactions don't stack
+    agentByName: new Map(),    // agent name → `agent:${id}` uuid (for round_action targets)
     agents: [],                // {id, name, type, summary}
     agentsActualTotal: 0,
     agentsTargetTotal: 0,
@@ -157,6 +160,70 @@ function _liveAccToGraphData() {
       });
     }
   });
+
+  // agent↔agent edges from REAL simulated interactions (round_action:
+  // A follows/likes/comments on B). Stored as {from, to} agent uuids by the
+  // round_action handler, which resolves target_name → uuid at event time.
+  // Dedup so repeat interactions between the same pair don't stack thousands
+  // of parallel edges (which would blow up the force sim and the edge count).
+  const agentIds = new Set(liveAcc.agents.map(a => `agent:${a.id}`));
+  const seenPair = new Set();
+  const addEdge = (a, b, relation) => {
+    // Shared guard: skip self-loops, unknown endpoints, and duplicate pairs
+    // (so a real interaction always wins over a later affinity edge for the
+    // same pair, and no pair is drawn twice).
+    if (!a || !b || a === b) return false;
+    if (!agentIds.has(a) || !agentIds.has(b)) return false;
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    if (seenPair.has(key)) return false;
+    seenPair.add(key);
+    edges.push({ source: a, target: b, relation });
+    return true;
+  };
+
+  // 1) REAL interaction edges first (round_action) — highest priority.
+  for (const e of liveAcc.agentEdges) {
+    if (!e || !e.from || !e.to) continue;
+    addEdge(e.from, e.to, e.relation || 'interacted with');
+  }
+
+  // 2) AFFINITY edges — weave the graph into a network using REAL profile
+  // attributes. Nodes are all real agents; these edges are inferred from
+  // shared type / profession / country / primary interest. Simulations tend
+  // to produce mostly broadcast actions (few targeted interactions), so
+  // without this the graph is a hollow sphere of isolated dots. Each
+  // attribute group is linked hub-and-spoke, and large groups are chunked so
+  // one hub doesn't become a giant spiky star — chunks form layered clusters,
+  // and an agent's membership in several groups cross-links clusters into a
+  // real mesh.
+  const CHUNK = 12; // members per sub-hub before starting a new chunk
+  const weaveByKey = (keyFn, relation) => {
+    const groups = new Map(); // attr value → [agent uuid]
+    for (const a of liveAcc.agents) {
+      const k = keyFn(a);
+      if (!k) continue;
+      const uuid = `agent:${a.id}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(uuid);
+    }
+    for (const members of groups.values()) {
+      if (members.length < 2) continue; // a lone member has nothing to link to
+      const subHubs = [];
+      for (let i = 0; i < members.length; i += CHUNK) {
+        const chunk = members.slice(i, i + CHUNK);
+        const hub = chunk[0];
+        subHubs.push(hub);
+        for (let j = 1; j < chunk.length; j++) addEdge(hub, chunk[j], relation);
+      }
+      // Chain sub-hubs so a big group stays one connected cluster.
+      for (let i = 1; i < subHubs.length; i++) addEdge(subHubs[i - 1], subHubs[i], relation);
+    }
+  };
+
+  weaveByKey(a => a.type && a.type !== 'Agent' ? `type:${a.type}` : '', 'same type');
+  weaveByKey(a => a.profession ? `prof:${a.profession}` : '', 'same profession');
+  weaveByKey(a => a.country ? `country:${a.country}` : '', 'same country');
+  weaveByKey(a => (a.interests && a.interests.length) ? `topic:${a.interests[0]}` : '', 'shared interest');
 
   return { nodes, edges };
 }
@@ -1674,7 +1741,7 @@ export function createAgents(onComplete) {
         color: '#E7C878',
         density: 220,           // denser band reads better once masked to the centre
         speed: 3,
-        title: 'LokaWorld',
+        title: 'Building LokaWorld',
         subtitle: 'Compiling world model',
       }))
       .then((handle) => {
@@ -1698,6 +1765,14 @@ export function createAgents(onComplete) {
   // "no simulation running" empty state.
   window.addEventListener('loka:run-planning', (e) => {
     planningActive = true;
+    // Brand-new run is being planned: drop any PRIOR project's cached graph
+    // NOW (this fires before the Simulation screen's _runAnimation/produceData
+    // runs), so the "Forming world model…" phase starts from an empty canvas
+    // instead of flashing the previous report's nodes. run-started clears it
+    // again later, but that's too late — the first render already happened.
+    customGraphData = null;
+    resetLiveAcc();
+    if (el._cosmosRebuild) { try { el._cosmosRebuild(); } catch (_) {} }
     const _emptyP = el.querySelector('#sim-empty');
     if (_emptyP) _emptyP.style.display = 'none';
     liveTimeline.show();
@@ -1739,6 +1814,18 @@ export function createAgents(onComplete) {
     _resetRightPanelToLive(el);
     liveTimeline.reset();
     liveTimeline.show();
+    // Force the progress bar back to 0% for the new run. We can't rely on
+    // _resetRightPanelToLive to do it — that function guards its progress
+    // reset behind `if (!progressiveRunActive)`, and we just set the flag
+    // to true above, so its reset branch is skipped. Without this explicit
+    // zero the bar keeps the PREVIOUS run's percent (e.g. 98%), then the
+    // new run's status events (e.g. 11%) fight it → the jumping bar bug.
+    const _pfStart = el.querySelector('#sim-progress-fill');
+    const _plStart = el.querySelector('#sim-progress-label');
+    const _ppStart = el.querySelector('#sim-progress-pct');
+    if (_pfStart) _pfStart.style.width = '0%';
+    if (_plStart) _plStart.textContent = 'Build progress';
+    if (_ppStart) _ppStart.textContent = '0%';
     // A real run just started — dismiss any "No simulation running"
     // empty-state overlay so the live KG + timeline are visible.
     const _emptyA = el.querySelector('#sim-empty');
@@ -1914,10 +2001,21 @@ export function createAgents(onComplete) {
         break;
       case 'agent_spawned':
         if (d.id) {
+          const aname = d.name || d.id;
           liveAcc.agents.push({
-            id: d.id, name: d.name || d.id,
+            id: d.id, name: aname,
             type: d.type || 'Agent', summary: d.summary || '',
+            // Real profile attributes — used to weave affinity edges between
+            // related agents (same type/profession/country/interests) so the
+            // graph reads as a network. Nodes stay 100% real; only the edges
+            // are inferred from these attributes.
+            country: d.country || '',
+            profession: d.profession || '',
+            interests: Array.isArray(d.interests) ? d.interests : [],
           });
+          // Index by name so round_action's target_name can be resolved to a
+          // node uuid (interactions reference the target by name, not id).
+          liveAcc.agentByName.set(aname, `agent:${d.id}`);
           const total = liveAcc.agentsTargetTotal || liveAcc.agents.length;
           _setBoth(statA, kgA, total);
           if (liveAcc.agents.length % 5 === 1) {
@@ -1942,10 +2040,61 @@ export function createAgents(onComplete) {
         const rc = el.querySelector('#round-counter');
         if (rc) rc.textContent = String(liveAcc.rounds);
         break;
-      case 'round_action':
+      case 'round_action': {
         liveAcc.actions += 1;
         _appendSimFeedAction(feedEl, d);
+        // Turn a REAL interaction (agent d.agent_id acted on d.target_name)
+        // into a real agent↔agent edge. This is what grows the live graph
+        // into an organic network — active agents accrue edges and become
+        // hubs, densely-interacting agents cluster — all from actual sim
+        // behaviour, no synthetic padding. Only edges whose target resolves
+        // to a spawned node are kept (targets beyond SHOW_CAP are dropped).
+        const src = d.agent_id ? `agent:${d.agent_id}` : null;
+        const tgt = d.target_name ? liveAcc.agentByName.get(d.target_name) : null;
+        if (src && tgt && src !== tgt) {
+          const key = src < tgt ? `${src}|${tgt}` : `${tgt}|${src}`;
+          if (!liveAcc.agentEdgeKeys.has(key)) {
+            liveAcc.agentEdgeKeys.add(key);
+            liveAcc.agentEdges.push({
+              from: src, to: tgt,
+              relation: ACTION_LABELS[d.action_type] || 'interacted with',
+            });
+            // Edge pill is set from the RENDERED total (real + affinity) by
+            // _cosmosRebuild, which this canvasDirty flag triggers — don't set
+            // it here or it'd flash the smaller interaction-only count.
+            canvasDirty = true;
+          }
+        }
         break;
+      }
+      case 'interaction_edges': {
+        // Batches of REAL interactions streamed every poll during the run
+        // (A follows/likes/comments on B). Both ends are agent NAMES; resolve
+        // to uuids via agentByName and dedup unordered pairs so repeat
+        // interactions between the same two agents don't stack thousands of
+        // parallel edges. This densifies the live graph round-by-round.
+        const incoming = Array.isArray(d.edges) ? d.edges : [];
+        let added = 0;
+        for (const e of incoming) {
+          if (!e || !e.from_name || !e.to_name) continue;
+          const s = liveAcc.agentByName.get(e.from_name);
+          const t = liveAcc.agentByName.get(e.to_name);
+          if (!s || !t || s === t) continue;
+          const key = s < t ? `${s}|${t}` : `${t}|${s}`;
+          if (liveAcc.agentEdgeKeys.has(key)) continue;
+          liveAcc.agentEdgeKeys.add(key);
+          liveAcc.agentEdges.push({
+            from: s, to: t,
+            relation: ACTION_LABELS[e.relation] || 'interacted with',
+          });
+          added++;
+        }
+        if (added) {
+          // Edge pill set from RENDERED total by _cosmosRebuild (canvasDirty).
+          canvasDirty = true;
+        }
+        break;
+      }
       case 'log':
         break;
       case 'report_section_start': {
@@ -2141,6 +2290,82 @@ export function createAgents(onComplete) {
       btnEmpty.style.pointerEvents = 'none';
     }
     return;
+  };
+
+  // Called by main.js EVERY time the Simulation screen is shown (unlike
+  // _runAnimation, which only fires once, gated on _animated). This is the
+  // choke-point that stops a PREVIOUS run's leftovers from lingering when the
+  // user re-enters #agents with no live run — e.g. after cancelling a run and
+  // navigating back, which used to show "World model assembled / 222 nodes"
+  // and a stale LIVE-RUN timeline (the module-level liveAcc / timeline / DOM
+  // were never cleared because _runAnimation was already spent).
+  el._onActivate = () => {
+    // The URL is the source of truth for whether there's anything live:
+    //   #agents?project=<id> → a loaded project; _loadProject (+ main.js
+    //     auto-hydrate) owns the graph, don't touch it.
+    //   ?run=<id>           → a live-run context; the reattach path owns it.
+    // A bare #agents with neither means "no active run".
+    const hash = window.location.hash || '';
+    let hasRunParam = false;
+    try { hasRunParam = !!new URL(window.location.href).searchParams.get('run'); } catch (_) {}
+    const urlHasContext = /[?&]project=/.test(hash) || hasRunParam;
+
+    // If the URL says there IS a run/project, defer to the owning path
+    // (live streaming or project load) and leave the UI alone.
+    if (urlHasContext) return;
+
+    // URL is bare. If the module flags still say "live", that's a STALE
+    // residue — a real live run always carries ?run= in the URL. So a bare
+    // #agents + progressiveRunActive=true is contradictory and means a prior
+    // run's state was never torn down (e.g. a cancelled/finished run whose
+    // terminal event we missed). Fall through and scrub, rather than trust
+    // the flag and return. (Without this, the "LIVE RUN / 222 nodes" ghost
+    // survives because the early return protected it.)
+    progressiveRunActive = false;
+    planningActive = false;
+    _activeRunId = null;
+
+    // Wipe the previous run's residue so it doesn't masquerade as a
+    // current world model.
+    customGraphData = null;
+    resetLiveAcc();
+    _hidePlanningSparkles();
+    liveTimeline.reset();
+    liveTimeline.hide();
+    if (el._cosmosRebuild) { try { el._cosmosRebuild(); } catch (_) {} }
+
+    // Reset the KG header + counters + right panel to the "no run" look.
+    const phase = el.querySelector('#sim-kg-phase');
+    if (phase) phase.textContent = 'No active run';
+    ['#kg-node-count', '#kg-edge-count', '#kg-agent-count'].forEach(s => {
+      const c = el.querySelector(s);
+      if (c) c.textContent = '0';
+    });
+    const tag = el.querySelector('#sim-phase-tag');
+    const title = el.querySelector('#sim-panel-title');
+    const sub = el.querySelector('#sim-panel-sub');
+    if (tag) tag.textContent = 'Idle';
+    if (title) title.innerHTML = 'No simulation <em>running</em>';
+    if (sub) sub.textContent = 'Start a run from the Scenario page to see the live world model here.';
+    _setCancelBtnVisible(false);
+
+    // Show the empty-state overlay + wire its CTAs (idempotent).
+    const emptyEl = el.querySelector('#sim-empty');
+    if (emptyEl) {
+      emptyEl.style.display = 'flex';
+      const goNew = emptyEl.querySelector('#btn-sim-empty-new');
+      const goWb = emptyEl.querySelector('#btn-sim-empty-wb');
+      if (goNew && !goNew._wired) {
+        goNew._wired = true;
+        goNew.addEventListener('click', () =>
+          window.dispatchEvent(new CustomEvent('loka:goto-scenario')));
+      }
+      if (goWb && !goWb._wired) {
+        goWb._wired = true;
+        goWb.addEventListener('click', () =>
+          window.dispatchEvent(new CustomEvent('loka:goto-dashboard')));
+      }
+    }
   };
 
   // Marker: the original mock-build animation that used to play here is
@@ -2440,8 +2665,9 @@ async function setupKG(el, modal) {
     const H = wrapper.clientHeight || 600;
     if (progressiveRunActive) {
       // REAL data only — no densify/padding. The graph fills up honestly as
-      // the run generates agents (Agent-population slider, 100–2000), so the
-      // node count on screen matches what actually ran.
+      // the run generates agents. The backend draws one node per generated
+      // agent (Agent population, 5–10000), clamped to 2400 for render
+      // performance — matched by the maxNodes: 2400 below.
       const live = _liveAccToGraphData();
       const adapted = buildKgFromCustomGraph(live, W, H, { maxNodes: 2400 });
       return adapted && adapted.nodes.length
@@ -2451,6 +2677,14 @@ async function setupKG(el, modal) {
     // Planning phase: the 3D graph stays empty (dark) — a tsparticles sparkles
     // field is layered ON TOP as the "world model forming" ambience instead
     // (see the loka:run-planning handler). Keeps the two effects decoupled.
+    // Do NOT fall through to customGraphData here: while planning a brand-new
+    // run, customGraphData may still hold a previously-loaded project's graph,
+    // which would flash the old nodes under the sparkles.
+    if (planningActive) {
+      return { nodes: [], edges: [] };
+    }
+    // Not planning, not running: this is a loaded, completed project — render
+    // its real Zep graph.
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     if (fromCustom && fromCustom.nodes.length) {
       return { nodes: fromCustom.nodes, edges: fromCustom.edges };

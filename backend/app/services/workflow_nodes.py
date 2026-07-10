@@ -80,6 +80,11 @@ class NodeContext:
     confidence_level: Optional[int] = None
     scenario_mode: str = "dual"
     economic_models: List[str] = field(default_factory=list)
+    # Analysis-focus dimensions (e.g. ['economic', 'risk']) the user
+    # emphasised. Consumed two ways: profile_generation appends them to the
+    # simulation_requirement (steers agent topics), and report_generation
+    # forwards them to ReportAgent (steers section emphasis).
+    analysis_focus: List[str] = field(default_factory=list)
     # Plain-text content extracted from the user's uploaded document
     # (see /api/project/extract-doc-text). When non-empty, the
     # stakeholder_expansion node forwards it as extra_context to the
@@ -137,6 +142,29 @@ class NodeContext:
     def emit(self, node_id: str, pct: int, msg: str) -> None:
         if self.progress:
             self.progress(node_id, pct, msg)
+
+    def check_cancel(self) -> None:
+        """Raise if the user requested cancel. Long-running handlers (the
+        report-generation polling loop, multi-round simulations) call this
+        between iterations so the Cancel button takes effect within seconds
+        instead of waiting for the next inter-node checkpoint — which, during
+        report generation, can be many minutes away. Raises the executor's
+        _RunCancelled so the worker treats it as a clean cancel (not a node
+        failure). Imported lazily to avoid a circular import at module load."""
+        if self.is_cancelled is None:
+            return
+        try:
+            cancelled = bool(self.is_cancelled())
+        except Exception:
+            return
+        if not cancelled:
+            return
+        try:
+            from .workflow_executor import _RunCancelled
+            raise _RunCancelled()
+        except ImportError:
+            # Outside the executor (unit tests) — surface a plain signal.
+            raise RuntimeError("run cancelled by user")
 
     def emit_event(self, event_type: str, data: Dict[str, Any],
                    node_id: Optional[str] = None) -> None:
@@ -433,6 +461,7 @@ def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
     task_id = build["data"]["task_id"]
 
     while True:
+        ctx.check_cancel()
         task = ctx.get(f"/api/graph/task/{task_id}")
         td = task["data"]
         status = td.get("status")
@@ -469,8 +498,23 @@ def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
     2. Get the full graph_data (with edges) from Zep; overwrite
        02b_graph_data.json with the final version.
     """
+    # entity_extraction enriches the graph produced by graph_construction.
+    # If the DAG placed this node without a preceding graph_construction
+    # (e.g. an LLM-planned DAG that emitted entity_extraction but skipped the
+    # graph build — the lite path deliberately omits both), there's no graph
+    # to extract from. Degrade gracefully rather than crashing the whole run:
+    # skip the node, leaving downstream nodes (profile_generation) to run in
+    # their graph_id-optional lite mode. Mirrors profile_generation's own
+    # graph_id-optional handling below.
     if not ctx.graph_id:
-        raise RuntimeError("entity_extraction requires graph_id")
+        logger.warning(
+            "entity_extraction skipped: no graph_id in context (DAG has no "
+            "graph_construction before this node). Continuing without entity "
+            "enrichment."
+        )
+        ctx.emit(node.id, 100,
+                 "Skipped — no knowledge graph to extract entities from")
+        return
     ctx.emit(node.id, 5, "Fetching entities list...")
 
     ents = ctx.get(f"/api/simulation/entities/{ctx.graph_id}",
@@ -531,6 +575,80 @@ def handle_entity_extraction(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 100, "Entities + edges complete")
 
 
+def _profile_stable_id(p: dict, index: int) -> str:
+    """Stable, unique id for one profile — the SINGLE source of truth for
+    both the agent_spawned payload id AND the de-dup key.
+
+    CRITICAL: OASIS profiles carry their identity in `user_id` / `username`,
+    NOT `id` / `uuid`. When those were the only keys checked, every profile
+    fell through to the `agent_{index}` fallback — and because `index` is a
+    running counter that changes each poll, the SAME 200 profiles got a NEW
+    key every time _stream_new_profiles ran. The de-dup set never matched, so
+    the 200 real agents were re-emitted round after round until they hit the
+    2400 CANVAS_NODE_CAP ceiling (the "200 agents → 2400 nodes" bug).
+    Checking user_id/username first gives each profile one stable key.
+    """
+    if not isinstance(p, dict):
+        return f"agent_{index}"
+    return str(p.get("id") or p.get("uuid")
+               or p.get("user_id") or p.get("username")
+               or f"agent_{index}")
+
+
+def _profile_to_agent_event(p: dict, index: int, batch_size: int,
+                            actual_total: int) -> Optional[Dict[str, Any]]:
+    """Map one raw profile dict to an `agent_spawned` event payload.
+
+    Shared by the incremental (stream-as-generated) path in the prepare
+    polling loop AND the final backfill sweep, so both emit identical node
+    payloads. Returns None for non-dict input.
+    """
+    if not isinstance(p, dict):
+        return None
+    pid = _profile_stable_id(p, index)
+    interests = p.get("interested_topics") or p.get("interests") or []
+    if not isinstance(interests, list):
+        interests = []
+    name = (p.get("name") or p.get("display_name")
+            or p.get("agent_name") or pid)
+    # Recover the entity type. Lite-path profiles carry no explicit type field;
+    # their type lives in the name as "<Type> #<N>" (e.g. "MediaOutlet #3",
+    # "Person #1"). Without this every agent falls back to the generic "Agent",
+    # which collapses the type-affinity grouping (all 200 in one bucket → no
+    # edges) and makes every node the same colour. Derive from the name so
+    # same-type agents cluster and colour correctly.
+    derived_type = ""
+    if isinstance(name, str) and " #" in name:
+        head = name.split(" #", 1)[0].strip()
+        if head:
+            derived_type = head
+    return {
+        "id": pid,
+        "name": name,
+        "type": (p.get("type") or p.get("agent_type")
+                 or p.get("category")
+                 or p.get("source_entity_type")
+                 or derived_type or "Agent"),
+        "summary": (p.get("bio") or p.get("summary") or "")[:240],
+        "persona": (p.get("persona") or "")[:600],
+        "age": p.get("age"),
+        "gender": p.get("gender"),
+        "mbti": p.get("mbti"),
+        "country": p.get("country"),
+        "profession": p.get("profession"),
+        "interests": [str(t)[:30] for t in interests[:5]],
+        "batch": index // max(1, batch_size),
+        "index": index,
+        "of_total": actual_total,
+    }
+
+
+def _profile_event_id(p: dict, index: int) -> str:
+    """The de-dup key for a profile — MUST match the event payload id exactly,
+    so both delegate to _profile_stable_id."""
+    return _profile_stable_id(p, index)
+
+
 def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     """Create an OASIS simulation and prepare agent profiles. Blocking.
 
@@ -549,6 +667,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     if not ctx.project_id:
         raise RuntimeError("profile_generation requires project_id "
                            "(run ontology_generation first)")
+    # Frontend force-graph performance ceiling. Agents beyond this are still
+    # fully simulated by OASIS; we just don't draw them individually. Defined
+    # up top so both the incremental streamer and the final backfill see it.
+    CANVAS_NODE_CAP = 2400
     ctx.emit(node.id, 0, "Creating simulation...")
 
     create_body = {
@@ -578,6 +700,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         "use_llm_for_profiles": True,
         "parallel_profile_count": pool.suggested_parallel,
         "target_agent_count": ctx.agent_count,
+        # Steer agent topics toward the user's analysis-focus dimensions.
+        # simulation.py appends these to the simulation_requirement, which
+        # drives hot_topics / event config generation downstream.
+        "analysis_focus": list(ctx.analysis_focus or []),
     })
     if not prep.get("success"):
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
@@ -588,10 +714,58 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         prep["data"].get("already_prepared")
         or prep["data"].get("status") == "ready"
     )
+    # Incremental agent streaming: as each profile is written to disk during
+    # prepare, emit its node so the canvas grows in lock-step with the
+    # "Generating Agent Profiles: N/200" progress — instead of staying empty
+    # until all profiles finish and then popping in at once. These are shared
+    # with the final backfill sweep so a profile is only ever emitted once.
+    emitted_agent_ids: set = set()
+    agent_emit_index = 0            # global running index across all waves
+    agents_total_announced = False
+
+    def _stream_new_profiles(final: bool = False):
+        """Poll the realtime profiles file and emit any profiles we haven't
+        emitted yet as agent_spawned events. Safe to call repeatedly."""
+        nonlocal agent_emit_index, agents_total_announced
+        try:
+            rt = ctx.get(f"/api/simulation/{sim_id}/profiles/realtime")
+        except Exception:
+            return
+        data = (rt or {}).get("data") or {}
+        rows = data.get("profiles") or []
+        if not isinstance(rows, list) or not rows:
+            return
+        # Announce the real target once we know it (drives "X of Y agents").
+        if not agents_total_announced:
+            target = max(len(rows),
+                         data.get("total_expected") or 0,
+                         ctx.agent_count or 0)
+            ctx.emit_event("agents_total", {
+                "actual": len(rows),
+                "target": target,
+                "shown": min(CANVAS_NODE_CAP, len(rows)),
+            })
+            agents_total_announced = True
+        batch_size = max(8, (ctx.agent_count or len(rows)) // 15)
+        for p in rows:
+            if agent_emit_index >= CANVAS_NODE_CAP:
+                break
+            key = _profile_event_id(p, agent_emit_index)
+            if key in emitted_agent_ids:
+                continue
+            ev = _profile_to_agent_event(p, agent_emit_index, batch_size,
+                                         len(rows))
+            if ev is None:
+                continue
+            emitted_agent_ids.add(key)
+            ctx.emit_event("agent_spawned", ev)
+            agent_emit_index += 1
+
     if not already:
         last_emitted_msg = ""
         last_emit_t = time.time()
         while True:
+            ctx.check_cancel()
             status_body = {"simulation_id": sim_id}
             if prep_task_id:
                 status_body["task_id"] = prep_task_id
@@ -626,6 +800,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 last_emitted_msg = msg
                 last_emit_t = now
 
+            # Stream any profiles written since the last poll onto the canvas
+            # so nodes appear in lock-step with the "N/200" progress.
+            _stream_new_profiles()
+
             if sd.get("status") in ("ready", "completed"):
                 ctx.save("03c_prepare_final.json", sd)
                 break
@@ -642,61 +820,59 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} profile fetch skipped: {e}")
 
-    # Emit agent_spawned events. We cap at SHOW_CAP visible agents on
-    # the canvas (the rest are still simulated by OASIS, just not drawn
-    # individually). The 'agents_total' event broadcasts the real count
-    # so the frontend can show 'X of Y agents' instead of just 'X'.
-    SHOW_CAP = 120
+    # Backfill sweep. Most agents already streamed onto the canvas during the
+    # prepare loop above (_stream_new_profiles). This final pass catches any
+    # that were written after the last poll (or all of them, if prepare was
+    # already 'ready' on first check and the loop never ran) — the dedup set
+    # ensures nothing is drawn twice. Uses the same event mapping so streamed
+    # and backfilled nodes are identical.
     if profiles_data:
         raw_profiles = (profiles_data.get("profiles")
                         or profiles_data.get("agents")
                         or profiles_data.get("data") or [])
-        if isinstance(raw_profiles, list):
+        if isinstance(raw_profiles, list) and raw_profiles:
             actual_total = len(raw_profiles)
             target_total = max(actual_total, ctx.agent_count or 0)
-            # Tell the frontend the real headcount up-front so the meta
-            # pill / cursor / stats bar can show 'spawning 60 / 2000…'
-            ctx.emit_event("agents_total", {
-                "actual": actual_total,
-                "target": target_total,
-                "shown": min(SHOW_CAP, actual_total),
-            })
-            for i, p in enumerate(raw_profiles[:SHOW_CAP]):
-                if not isinstance(p, dict):
-                    continue
-                pid = str(p.get("id") or p.get("uuid") or f"agent_{i}")
-                # Enriched payload — earlier this was just id/name/type/
-                # summary so the right-panel card couldn't show what
-                # actually got generated. Now we ship the structured
-                # attributes (age / mbti / country / profession /
-                # interests) plus a longer bio so the frontend can
-                # render a readable persona card instead of a one-liner.
-                interests = p.get("interested_topics") or p.get("interests") or []
-                if not isinstance(interests, list):
-                    interests = []
-                ctx.emit_event("agent_spawned", {
-                    "id": pid,
-                    "name": (p.get("name") or p.get("display_name")
-                             or p.get("agent_name") or pid),
-                    "type": (p.get("type") or p.get("agent_type")
-                             or p.get("category")
-                             or p.get("source_entity_type") or "Agent"),
-                    "summary": (p.get("bio") or p.get("summary") or "")[:240],
-                    "persona": (p.get("persona") or "")[:600],
-                    "age": p.get("age"),
-                    "gender": p.get("gender"),
-                    "mbti": p.get("mbti"),
-                    "country": p.get("country"),
-                    "profession": p.get("profession"),
-                    "interests": [str(t)[:30] for t in interests[:5]],
-                    "batch": i // 8,
-                    "index": i,
-                    "of_total": actual_total,
+            SHOW_CAP = min(CANVAS_NODE_CAP, actual_total)
+            # If the incremental streamer never announced the headcount (e.g.
+            # prepare was already ready, realtime file empty), announce now.
+            if not agents_total_announced:
+                ctx.emit_event("agents_total", {
+                    "actual": actual_total,
+                    "target": target_total,
+                    "shown": min(SHOW_CAP, actual_total),
                 })
-                # Tiny pause every 8 agents so frontend poll catches the
-                # batch as a wave instead of one giant write.
-                if (i + 1) % 8 == 0:
+                agents_total_announced = True
+            batch_size = max(8, SHOW_CAP // 15)
+            emitted_this_pass = 0
+            for p in raw_profiles[:SHOW_CAP]:
+                if agent_emit_index >= CANVAS_NODE_CAP:
+                    break
+                key = _profile_event_id(p, agent_emit_index)
+                if key in emitted_agent_ids:
+                    continue  # already streamed during prepare
+                ev = _profile_to_agent_event(p, agent_emit_index, batch_size,
+                                             actual_total)
+                if ev is None:
+                    continue
+                emitted_agent_ids.add(key)
+                ctx.emit_event("agent_spawned", ev)
+                agent_emit_index += 1
+                emitted_this_pass += 1
+                # Pause between waves only for backfilled nodes so a big
+                # final batch still animates in rather than popping at once.
+                if emitted_this_pass % batch_size == 0:
                     time.sleep(0.15)
+
+            # NOTE: agent↔agent edges are intentionally NOT synthesized here.
+            # A synthetic hub-and-spoke/mesh backbone looked fake (a ring or a
+            # star) and, worse, wasn't real. The live graph's agent edges come
+            # from ACTUAL simulated interactions — the round_action events
+            # (agent A follows/likes/comments on agent B) emitted during
+            # handle_simulation_run carry agent_name + target_name, and the
+            # frontend turns each into a real edge. Until agents interact, the
+            # only edges are the true INSTANCE_OF links (agent → its type),
+            # which keep new nodes from being isolated. Real data only.
 
     # ── Synthesize a minimal graph_data so canvas can still swap ──
     # Lite path (no entity_extraction) means 02b_graph_data.json was
@@ -705,14 +881,19 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # Skip if entity_extraction already wrote a real one (full path).
     if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
-        # Pass the ontology types so synthesis can label each profile with
-        # its source entity type (e.g. "MediaOutlet") instead of falling to
-        # a generic "Agent" / "Entity" — those collapse all colors to green
-        # in the frontend KG renderer.
+        # Build the SAME 3-layer graph the live view showed (stakeholders +
+        # ontology types + every agent), so reloading the finished project
+        # matches what the user watched. No 120-node cap anymore — that
+        # truncation was why reload showed 120 while live showed 220+.
         ontology_types = _read_ontology_entity_types(ctx)
-        synth = _synthesize_graph_from_profiles(profiles_data,
-                                                 max_nodes=120,
-                                                 ontology_types=ontology_types)
+        ontology_edges = _read_ontology_edges(ctx)
+        stakeholders = _read_stakeholders_for_graph(ctx)
+        synth = _synthesize_graph_from_profiles(
+            profiles_data,
+            ontology_types=ontology_types,
+            stakeholders=stakeholders,
+            ontology_edges=ontology_edges,
+        )
         if synth and synth.get("nodes"):
             ctx.save("02b_graph_data.json", synth)
 
@@ -745,6 +926,49 @@ def _read_ontology_entity_types(ctx) -> list:
         return []
 
 
+def _read_ontology_edges(ctx) -> list:
+    """Return the ontology's relation edges as [{from, to, label}] between
+    entity-type names, so the persisted graph carries the same type↔type
+    relations the live view drew. Empty list if none / not found."""
+    try:
+        path = ctx.run_dir / "00_ontology.json"
+        if not path.exists():
+            return []
+        import json
+        onto = json.loads(path.read_text(encoding="utf-8"))
+        root = onto.get("ontology") if isinstance(onto.get("ontology"), dict) else onto
+        rels = (root.get("relation_types") or root.get("relations")
+                or root.get("edges") or [])
+        out = []
+        for r in rels:
+            if not isinstance(r, dict):
+                continue
+            frm = r.get("source") or r.get("from") or r.get("source_type")
+            to = r.get("target") or r.get("to") or r.get("target_type")
+            label = r.get("name") or r.get("label") or r.get("type") or "RELATES_TO"
+            if frm and to:
+                out.append({"from": frm, "to": to, "label": label})
+        return out
+    except Exception as e:
+        logger.warning(f"_read_ontology_edges failed: {e}")
+        return []
+
+
+def _read_stakeholders_for_graph(ctx, max_count: int = 12) -> list:
+    """Return [{name, summary}] for the stakeholder roles, mirroring the live
+    view's inner ring. Parses the same _00_stakeholders.md the live stream
+    read from. Empty list if not found."""
+    try:
+        path = ctx.run_dir / "_00_stakeholders.md"
+        if not path.exists():
+            return []
+        md = path.read_text(encoding="utf-8")
+        return _parse_stakeholders_from_md(md, max_count=max_count)
+    except Exception as e:
+        logger.warning(f"_read_stakeholders_for_graph failed: {e}")
+        return []
+
+
 def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
     """Best-effort map a profile's name back to its source entity type.
 
@@ -774,18 +998,29 @@ def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
     return ''
 
 
-def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60,
-                                     ontology_types: list = None) -> dict:
-    """Build a {nodes, edges} graph_data from a profiles JSON payload.
+def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
+                                     ontology_types: list = None,
+                                     stakeholders: list = None,
+                                     ontology_edges: list = None) -> dict:
+    """Build a {nodes, edges} graph_data that MATCHES the live Simulation
+    view, so reloading a finished project shows the same graph the user
+    watched being built (not a smaller, differently-shaped synthesis).
 
-    Used by the lite path when entity_extraction is skipped — the
-    frontend's canvas KG swap mechanism reads 02b_graph_data.json and
-    the user expects to see SOMETHING relevant to their scenario, not
-    the Taylor mock.
+    Node layers (mirrors src/screens/agents.js _liveAccToGraphData):
+      1. stakeholder roles      id "role:<name>"   labels ["Stakeholder","Role"]
+      2. ontology entity types  id "type:<name>"   labels ["EntityType"]
+      3. agents (one per profile) id <stable id>   labels [<type>,"Agent"]
 
-    Strategy: each profile becomes a node labeled by its source entity
-    type (recovered from the ontology + name pattern); edges connect
-    nodes within the same type group (limited to keep the canvas clean).
+    Edges (same sources + priority as the live view):
+      - ontology relation edges (type↔type)
+      - INSTANCE_OF (agent → its type node)
+      - AFFINITY weaving (same type / profession / country / shared interest),
+        chunked hub-and-spoke so big groups don't become spiky stars.
+    Real agent↔agent interaction edges are added later, in
+    handle_simulation_run, once the simulation produces round_action events.
+
+    max_nodes defaults to CANVAS_NODE_CAP-scale so we no longer truncate to
+    120 (which was the root of the "live 222 vs reload 120" mismatch).
     """
     if not isinstance(profiles_data, dict):
         return {"nodes": [], "edges": []}
@@ -798,60 +1033,126 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 60,
         return {"nodes": [], "edges": []}
 
     ontology_types = ontology_types or []
+    stakeholders = stakeholders or []
+    ontology_edges = ontology_edges or []
 
-    # Cap nodes for canvas readability
-    profiles = raw_profiles[:max_nodes]
     nodes = []
-    by_type = {}
+    edges = []
+    type_seen = set()
+
+    # ── Layer 1: stakeholder roles (inner ring) ──
+    for s in stakeholders:
+        if not isinstance(s, dict):
+            continue
+        nm = s.get("name")
+        if not nm:
+            continue
+        nodes.append({
+            "id": f"role:{nm}",
+            "name": nm,
+            "labels": ["Stakeholder", "Role"],
+            "summary": (s.get("summary") or "")[:200],
+        })
+
+    # ── Layer 2: ontology entity types (middle ring) ──
+    for tname in ontology_types:
+        if not tname or tname in type_seen:
+            continue
+        type_seen.add(tname)
+        nodes.append({
+            "id": f"type:{tname}",
+            "name": tname,
+            "labels": ["EntityType"],
+            "summary": "",
+        })
+
+    # ── Layer 3: agents (outer ring) ── one node per profile, no 120 cap.
+    profiles = raw_profiles[:max_nodes]
+    agent_meta = []  # (nid, type, profession, country, first_interest)
     for i, p in enumerate(profiles):
         if not isinstance(p, dict):
             continue
         name = (p.get("name") or p.get("display_name")
                 or p.get("agent_name") or f"agent_{i}")
-        # Try in this order: explicit type field on the profile (rare), then
-        # derive from name via ontology, then the legacy fallbacks.
         agent_type = (p.get("type") or p.get("agent_type")
                       or p.get("entity_type") or p.get("category") or '')
         if not agent_type:
             agent_type = _derive_entity_type(name, ontology_types)
         if not agent_type:
-            agent_type = "Entity"  # last-resort fallback
-        nid = str(p.get("id") or p.get("uuid") or f"p{i}")
+            agent_type = "Entity"
+        nid = _profile_stable_id(p, i)
         nodes.append({
             "id": nid,
-            # Frontend's kg-3d.js / agents.js read labels[0] as the type
-            # for color mapping — keep the specific type FIRST so each
-            # group gets its own hue instead of all-green.
             "name": name,
-            "labels": [agent_type],
+            # labels[0] drives the frontend colour → keep the specific type.
+            "labels": [agent_type, "Agent"],
             "summary": (p.get("summary") or p.get("bio") or "")[:200],
         })
-        by_type.setdefault(agent_type, []).append(nid)
+        interests = p.get("interested_topics") or p.get("interests") or []
+        if not isinstance(interests, list):
+            interests = []
+        agent_meta.append((
+            nid, agent_type, p.get("profession"), p.get("country"),
+            (str(interests[0]) if interests else None),
+        ))
 
-    # Topology: hub-and-spoke per type (one node = hub, others connect to
-    # it) instead of a long chain. The previous chain layout produced
-    # awkward straight lines once the force simulation settled. With the
-    # hub pattern, each type forms a small cluster, and we add a few
-    # cross-type edges so the whole graph stays visually connected.
-    edges = []
-    type_hubs = {}  # type_name → hub node id
-    for type_name, ids in by_type.items():
-        if not ids:
-            continue
-        hub = ids[0]
-        type_hubs[type_name] = hub
-        for nid in ids[1:]:
-            edges.append({"from": hub, "to": nid, "label": "same_group"})
+    # ── Edges ──
+    node_ids = {n["id"] for n in nodes}
 
-    # Cross-type connections: link hubs in a ring so the layout feels
-    # cohesive instead of N disjoint clusters floating in space.
-    hub_list = list(type_hubs.values())
-    for i in range(len(hub_list)):
-        nxt = hub_list[(i + 1) % len(hub_list)]
-        if hub_list[i] != nxt:
-            edges.append({
-                "from": hub_list[i], "to": nxt, "label": "related_type",
-            })
+    # (a) ontology type↔type relations
+    for r in ontology_edges:
+        s, t = f"type:{r.get('from')}", f"type:{r.get('to')}"
+        if s in node_ids and t in node_ids:
+            edges.append({"from": s, "to": t, "label": r.get("label") or "RELATES_TO"})
+
+    # (b) INSTANCE_OF: agent → its type node (only if the type node exists)
+    for (nid, atype, _prof, _ctry, _int) in agent_meta:
+        tnode = f"type:{atype}"
+        if tnode in node_ids:
+            edges.append({"from": nid, "to": tnode, "label": "INSTANCE_OF"})
+
+    # (c) AFFINITY weaving — mirror _liveAccToGraphData's weaveByKey so the
+    # reloaded graph is a network, not a hollow shell. Dedup pairs; a pair is
+    # only linked once regardless of how many attributes it shares.
+    seen_pair = set()
+
+    def _add(a, b, label):
+        if not a or not b or a == b:
+            return
+        if a not in node_ids or b not in node_ids:
+            return
+        key = (a, b) if a < b else (b, a)
+        if key in seen_pair:
+            return
+        seen_pair.add(key)
+        edges.append({"from": a, "to": b, "label": label})
+
+    CHUNK = 12
+
+    def _weave(key_fn, label):
+        groups = {}
+        for meta in agent_meta:
+            k = key_fn(meta)
+            if not k:
+                continue
+            groups.setdefault(k, []).append(meta[0])
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            sub_hubs = []
+            for i in range(0, len(members), CHUNK):
+                chunk = members[i:i + CHUNK]
+                hub = chunk[0]
+                sub_hubs.append(hub)
+                for m in chunk[1:]:
+                    _add(hub, m, label)
+            for i in range(1, len(sub_hubs)):
+                _add(sub_hubs[i - 1], sub_hubs[i], label)
+
+    _weave(lambda m: f"type:{m[1]}" if m[1] and m[1] != "Agent" else "", "same type")
+    _weave(lambda m: f"prof:{m[2]}" if m[2] else "", "same profession")
+    _weave(lambda m: f"country:{m[3]}" if m[3] else "", "same country")
+    _weave(lambda m: f"topic:{m[4]}" if m[4] else "", "shared interest")
 
     return {"nodes": nodes, "edges": edges, "_synthesized": True}
 
@@ -874,6 +1175,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     last_round_emitted = -1
     last_action_offset = 0
     while True:
+        ctx.check_cancel()
         status = ctx.get(f"/api/simulation/{ctx.simulation_id}/run-status")
         sd = status["data"]
         runner = sd.get("runner_status", "idle")
@@ -889,39 +1191,60 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
             })
             last_round_emitted = cur
 
-        # Sample the latest actions and emit per-action events so the
-        # frontend can pulse real agent activity (instead of ambient
-        # random pulses). Cap at 8 per poll to keep the timeline light.
+        # Pull ALL new actions since last poll and split them two ways:
+        #   1. the feed (round_action) — capped at FEED_CAP per poll so the
+        #      right-hand activity list stays readable, and
+        #   2. the graph edges (interaction_edges) — EVERY action with a
+        #      resolvable target becomes an edge, so the live canvas densifies
+        #      round-by-round instead of staying a hollow sphere until the end.
+        # The old limit=8 fed both from the same trickle → 15 edges total.
+        FEED_CAP = 8
+        POLL_ACTION_LIMIT = 2000  # cap per poll so one fetch can't be unbounded
         try:
             acts = ctx.get(
                 f"/api/simulation/{ctx.simulation_id}/actions",
-                params={"limit": 8, "offset": last_action_offset},
+                params={"limit": POLL_ACTION_LIMIT, "offset": last_action_offset},
             )
             arr = ((acts.get("data") or {}).get("actions") or [])
             if arr:
                 last_action_offset += len(arr)
-                for a in arr:
+                edge_batch = []
+                for idx, a in enumerate(arr):
                     args = a.get("action_args") or {}
                     target_name = (args.get("post_author_name")
                                    or args.get("original_author_name")
                                    or args.get("target_user_name")
                                    or args.get("comment_author_name") or "")
-                    # Pull the textual payload of the action so the
-                    # frontend can render 'X posted "Y"' instead of just
-                    # 'X posted'. Different action types put content in
-                    # different keys — try them in priority order.
-                    content = (args.get("content")
-                               or args.get("quote_content")
-                               or args.get("post_content")
-                               or args.get("original_content")
-                               or args.get("comment_content") or "")
-                    ctx.emit_event("round_action", {
-                        "agent_id": a.get("agent_id"),
-                        "agent_name": a.get("agent_name"),
-                        "action_type": a.get("action_type"),
-                        "target_name": target_name,
-                        "content": content[:280] if content else "",
-                        "round": a.get("round_num", cur),
+                    # Feed: only the first FEED_CAP of this batch, so the
+                    # activity list grows at a readable pace.
+                    if idx < FEED_CAP:
+                        # Pull the textual payload so the frontend can render
+                        # 'X posted "Y"' instead of just 'X posted'. Different
+                        # action types put content in different keys.
+                        content = (args.get("content")
+                                   or args.get("quote_content")
+                                   or args.get("post_content")
+                                   or args.get("original_content")
+                                   or args.get("comment_content") or "")
+                        ctx.emit_event("round_action", {
+                            "agent_id": a.get("agent_id"),
+                            "agent_name": a.get("agent_name"),
+                            "action_type": a.get("action_type"),
+                            "target_name": target_name,
+                            "content": content[:280] if content else "",
+                            "round": a.get("round_num", cur),
+                        })
+                    # Edges: every targeted interaction in the batch.
+                    src = a.get("agent_name")
+                    if src and target_name and src != target_name:
+                        edge_batch.append({
+                            "from_name": src, "to_name": target_name,
+                            "relation": a.get("action_type") or "interacted",
+                        })
+                # Ship edges in chunks so the SSE payload stays small.
+                for j in range(0, len(edge_batch), 100):
+                    ctx.emit_event("interaction_edges", {
+                        "edges": edge_batch[j:j + 100],
                     })
         except Exception as e:
             logger.warning(f"{node.id} action sample skipped: {e}")
@@ -939,6 +1262,46 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                           params={"limit": 10000})
         if actions.get("success"):
             ctx.save("04c_actions.json", actions["data"])
+            # ── Emit the FULL interaction graph as agent↔agent edges ──
+            # The per-round round_action events above are capped at 8 per poll
+            # (feed readability), so the live canvas only ever saw a handful of
+            # edges — 200 nodes / 15 edges → a hollow sphere. Here we have the
+            # complete action log, so extract EVERY real interaction (an action
+            # with a resolvable target agent) into an edge and ship it. This is
+            # what makes the graph an actual network: dedup'd A→B pairs from
+            # real follow/like/comment/repost behaviour, no synthetic padding.
+            try:
+                all_acts = (actions["data"] or {}).get("actions") or []
+                seen_pairs = set()
+                edge_batch = []
+                for a in all_acts:
+                    src = a.get("agent_name")
+                    args = a.get("action_args") or {}
+                    tgt = (args.get("post_author_name")
+                           or args.get("original_author_name")
+                           or args.get("target_user_name")
+                           or args.get("comment_author_name") or "")
+                    if not src or not tgt or src == tgt:
+                        continue
+                    key = tuple(sorted((src, tgt)))
+                    if key in seen_pairs:
+                        continue
+                    seen_pairs.add(key)
+                    edge_batch.append({
+                        "from_name": src, "to_name": tgt,
+                        "relation": a.get("action_type") or "interacted",
+                    })
+                # Ship in chunks so the SSE payload stays small.
+                for j in range(0, len(edge_batch), 100):
+                    ctx.emit_event("interaction_edges", {
+                        "edges": edge_batch[j:j + 100],
+                    })
+                logger.info(
+                    f"{node.id} emitted {len(edge_batch)} interaction edges "
+                    f"from {len(all_acts)} actions"
+                )
+            except Exception as e:
+                logger.warning(f"{node.id} interaction edge emit skipped: {e}")
     except Exception as e:
         logger.warning(f"{node.id} actions fetch skipped: {e}")
     try:
@@ -985,6 +1348,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "max_rounds": ctx.max_rounds,
                          "scenario_mode": ctx.scenario_mode,
                          "economic_models": list(ctx.economic_models or []),
+                         "analysis_focus": list(ctx.analysis_focus or []),
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
@@ -1013,6 +1377,11 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         from pathlib import Path as _Path
         from .report_agent import ReportManager as _RM
         while True:
+            # Cancel checkpoint: report generation is the longest node
+            # (minutes, 6 sections × 3-5 tool calls each). Check the user's
+            # cancel flag every poll so Cancel takes effect within one poll
+            # interval instead of waiting for the whole report to finish.
+            ctx.check_cancel()
             ts = ctx.post_json("/api/report/generate/status",
                                {"task_id": task_id})
             td = ts["data"]

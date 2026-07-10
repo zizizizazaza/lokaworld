@@ -148,9 +148,32 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       nbrMap.get(l.source).add(l.target);
       nbrMap.get(l.target).add(l.source);
     });
+    // Carry over the LIVE positions of nodes ForceGraph is already
+    // displaying. Incremental updates (agent_spawned streaming) call
+    // adapt()+graphData() repeatedly; if we hand back fresh position-less
+    // node objects each time, ForceGraph resets every existing node to the
+    // origin and re-lays-out the WHOLE graph — the "regenerates on every new
+    // node" flicker. By copying x/y/z (+ velocities) from the current graph
+    // onto same-id nodes, existing nodes stay put and only genuinely-new
+    // nodes fall in from the origin.
+    const prevPos = new Map();
+    try {
+      const cur = Graph && Graph.graphData ? Graph.graphData() : null;
+      for (const pn of (cur && cur.nodes) || []) {
+        if (pn && pn.id != null && pn.x != null) prevPos.set(pn.id, pn);
+      }
+    } catch (_) {}
     const ggNodes = nodes.map(n => {
-      const { x, y, vx, vy, fx, fy, ...rest } = n;
-      return { ...rest, _deg: deg[n.id] || 0 };
+      // Drop any incoming layout fields (the live accumulator's objects have
+      // none anyway) then re-apply the previous frame's resolved position.
+      const { x, y, z, vx, vy, vz, fx, fy, fz, ...rest } = n;
+      const out = { ...rest, _deg: deg[n.id] || 0 };
+      const prev = prevPos.get(n.id);
+      if (prev) {
+        out.x = prev.x; out.y = prev.y; out.z = prev.z;
+        out.vx = prev.vx; out.vy = prev.vy; out.vz = prev.vz;
+      }
+      return out;
     });
     return { nodes: ggNodes, links };
   }
@@ -353,18 +376,21 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     }
   } catch (_) {}
 
-  // Tuned for the "large-graph" look — clusters in 3D volume, not flat blobs.
-  // Stronger repulsion + longer links pushes the natural d3 force layout
-  // into the multi-cluster sphere arrangement the user wanted.
-  Graph.d3Force('charge').strength(-120).distanceMax(400);
-  Graph.d3Force('link').distance(35);
+  // Organic network layout. The live graph's structure comes from REAL agent
+  // interactions (round_action edges), so the forces just need to let that
+  // structure express itself: active agents accrue edges and settle as hubs,
+  // densely-interacting agents cluster. Gentle repulsion (-140) keeps clusters
+  // readable without flinging isolated nodes to the rim; longer link distance
+  // gives each cluster room. (-200 was too strong — it pushed nodes into an
+  // even circle.)
+  Graph.d3Force('charge').strength(-140).distanceMax(500);
+  Graph.d3Force('link').distance(40);
 
-  // Custom radial bound: any node drifting beyond `BOUND_R` from the origin
-  // gets pulled back, so the overall cluster volume stays sphere-shaped
-  // instead of stretching into a long ribbon. Pulling force ramps with how
-  // far past the boundary the node is — gentle near the edge, firm far
-  // outside, so internal cluster geometry isn't squished.
-  const BOUND_R = 320;
+  // Custom radial bound: a soft outer limit so the graph can't stretch into an
+  // infinite ribbon, but roomy enough that clusters aren't crushed into a
+  // ball. 420 with a gentle pull leaves the network room to spread while
+  // keeping it framed. Pull ramps with how far past the boundary a node drifts.
+  const BOUND_R = 420;
   function radialBound() {
     let nodes;
     const force = (alpha) => {
@@ -373,7 +399,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         const d = Math.hypot(x, y, z);
         if (d <= BOUND_R || d === 0) continue;
         const overshoot = (d - BOUND_R) / BOUND_R;
-        const k = Math.min(0.25, overshoot * 0.18) * alpha;
+        const k = Math.min(0.18, overshoot * 0.12) * alpha;
         n.vx = (n.vx || 0) - x * k / d * BOUND_R;
         n.vy = (n.vy || 0) - y * k / d * BOUND_R;
         n.vz = (n.vz || 0) - z * k / d * BOUND_R;
@@ -403,13 +429,59 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   });
 
   let rebuildZoomTimer = null;
+  let _prevNodeCount = 0;
   function rebuild() {
     const data = getData();
     if (!data || !data.nodes || !data.nodes.length) return;
     lastNodes = data.nodes;
     lastLinks = data.edges;
     const adapted = adapt(data.nodes, data.edges);
+
+    // Is this an incremental update (nodes were added to an already-drawn
+    // graph) or a full (re)build? Incremental updates get gentle handling so
+    // existing nodes don't shake and the camera doesn't re-fit on every wave.
+    const isIncremental = _prevNodeCount > 0
+      && adapted.nodes.length >= _prevNodeCount;
+    _prevNodeCount = adapted.nodes.length;
+
+    // Damp the simulation kick that graphData() triggers. A full graphData()
+    // reheats d3 to alpha=1, which flings already-placed nodes around. Bump
+    // alpha/velocity decay so existing nodes settle almost immediately while
+    // the newcomers still find a spot — the same trick grow() uses.
+    const prevAlphaDecay = Graph.d3AlphaDecay && Graph.d3AlphaDecay();
+    const prevVelDecay   = Graph.d3VelocityDecay && Graph.d3VelocityDecay();
+    if (isIncremental) {
+      try {
+        Graph.d3AlphaDecay && Graph.d3AlphaDecay(0.15);
+        Graph.d3VelocityDecay && Graph.d3VelocityDecay(0.7);
+      } catch (_) {}
+    }
+
     Graph.graphData(adapted);
+
+    if (isIncremental) {
+      // Only a small warm nudge so newcomers ease in, not a full reheat.
+      try { Graph.d3ReheatSimulation && Graph.d3ReheatSimulation(); } catch (_) {}
+      // Restore the normal decay after the newcomers have found their place,
+      // so a later full rebuild / user interaction still animates normally.
+      setTimeout(() => {
+        try {
+          if (prevAlphaDecay !== undefined) Graph.d3AlphaDecay(prevAlphaDecay);
+          if (prevVelDecay   !== undefined) Graph.d3VelocityDecay(prevVelDecay);
+        } catch (_) {}
+      }, 1200);
+      // Don't re-fit the camera on every incremental wave — that's the other
+      // half of the "whole view regenerates" feeling. Fit once, lazily, well
+      // after the stream is likely done.
+      if (rebuildZoomTimer) clearTimeout(rebuildZoomTimer);
+      rebuildZoomTimer = setTimeout(() => {
+        rebuildZoomTimer = null;
+        try { if (theme) fitCore(720); else Graph.zoomToFit(720, 110); } catch (_) {}
+      }, 1500);
+      return;
+    }
+
+    // Full (re)build: fit the camera as before.
     if (rebuildZoomTimer) clearTimeout(rebuildZoomTimer);
     rebuildZoomTimer = setTimeout(() => {
       rebuildZoomTimer = null;

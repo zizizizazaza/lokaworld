@@ -20,6 +20,13 @@
   font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  /* Backstop against horizontal scroll: the marquee tracks (ticker, agent
+     decomposition, papers) are intentionally thousands of px wide and rely on
+     their viewport wrappers to clip them. On narrow screens a few px slipped
+     past (negative-margin bands, vw padding), so the whole page could scroll
+     sideways and the hero/nav got pushed off-screen. Clip at the root. */
+  overflow-x: hidden;
+  max-width: 100vw;
 }
 .lw * { box-sizing: border-box; }
 
@@ -192,9 +199,48 @@
 @keyframes lwCaret { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
 
 @media (max-width: 900px) {
-  .lw-split { grid-template-columns: 1fr; gap: 2rem; }
-  .lw-split-title { margin-bottom: 1.6rem; }
-  .lw-stage { height: 52vh; }
+  /* ── Flatten the scroll-pinned story on small screens ───────────────────────
+     Desktop turns this section into a 400vh scrollytelling module: .lw-story is
+     4 screens tall, .lw-sticky pins to the viewport, and the JS driver crossfades
+     the four absolutely-positioned .lw-visual overlays as you scroll (setting
+     inline opacity/pointer-events — hence the !important overrides below).
+     On a phone that reads as broken: the content pins and you scroll through ~3
+     empty screens where "nothing changes", i.e. the page looks stuck. So on
+     mobile we drop the pin entirely and let the four steps + four visuals lay
+     out in normal top-to-bottom flow, matching the reduced-motion fallback. */
+  .lw-story { height: auto; }
+  .lw-sticky { position: relative; height: auto; min-height: 0; overflow: visible; display: block; padding: 4rem 0; }
+  .lw-story--split .lw-container { padding: 0 5vw; }
+
+  .lw-split { grid-template-columns: 1fr; gap: 2.4rem; align-items: start; }
+  .lw-split-left { min-height: 0; }
+  .lw-split-title { margin-bottom: 0; }
+  .lw-vsteps { margin-top: 1.6rem; }
+  /* every step is shown in full (no active-only expansion) and the progress bar
+     rail reads as complete rather than empty when there's no scroll playhead */
+  .lw-vstep { opacity: 1; cursor: default; }
+  .lw-vstep-desc { max-height: none !important; opacity: 1 !important; margin-top: 0.6rem !important; overflow: visible; }
+  .lw-vbar-fill { width: 100% !important; background: rgba(16,17,22,0.28) !important; }
+
+  /* Visuals stop being stacked overlays and flow in a column — each gets its own
+     stage box. Kill the JS-driven inline opacity/pointer-events so all four show. */
+  .lw-stage { height: auto; display: flex; flex-direction: column; gap: 1.25rem; background: none; border-radius: 0; overflow: visible; }
+  .lw-stage::before { display: none; }
+  .lw-visual {
+    position: relative; inset: auto; opacity: 1 !important; pointer-events: auto !important;
+    min-height: 360px; border-radius: 20px; padding: 2rem 1.4rem;
+    background: linear-gradient(150deg, #eef1fb 0%, #dde5f6 52%, #e7ebf8 100%);
+    overflow: hidden;
+  }
+  .lw-visual[data-visual="2"] { background: linear-gradient(158deg, #191c27 0%, #0b0c12 100%); }
+  .lw-qchips { gap: 0.5rem; }
+  /* the KG canvas is positioned absolute inside its visual — give it a fixed
+     height to draw into now that the visual isn't a full-height overlay */
+  .lw-visual[data-visual="2"] .lw-kg-host { height: 360px; }
+  /* 7 institution cards in one nowrap row are unreadable on a phone (labels
+     collapse to "Central Bank of…") — wrap them into a grid instead */
+  .lw-decomp-groups { display: grid; grid-template-columns: repeat(3, 1fr); flex-wrap: wrap; gap: 0.5rem; }
+  .lw-decomp-group { padding: 0.8rem 0.4rem; }
 }
 
 /* act 02 · running model — KG canvas fills the stage, text overlays */
@@ -274,9 +320,11 @@
 /* use cases */
 /* light modules — override the dark tokens so every child rule flips to light */
 .lw-usecases, .lw-pipeline, .lw-compare-sec { --bg-base: #ffffff; --bg-surface: #f4f3ef; --text-main: #101116; --text-muted: #6b6b72; --border-light: rgba(0,0,0,0.09); --border-med: rgba(0,0,0,0.16); color: #101116; }
-.lw-compare-sec { background: #e7e7e4; padding: 15vh 0; }
+.lw-compare-sec { background: #e7e7e4; padding: 21vh 0 15vh; }
 .lw-usecases { padding: 15vh 0; background: #f4f3ef; position: relative; z-index: 10; }
 .lw-sechead { margin-bottom: 5rem; max-width: 640px; font-size: clamp(2.6rem, 5vw, 4.4rem); }
+/* smaller section heading — matches the Research title size */
+.lw-sechead--sm { font-size: clamp(1.9rem, 3.6vw, 3rem); }
 .lw-uc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--border-light); border: 1px solid var(--border-light); }
 .lw-uc { background: var(--bg-surface); padding: 2.5rem; display: flex; flex-direction: column; gap: 2rem; transition: background 0.4s ease; position: relative; overflow: hidden; cursor: pointer; text-align: left; border: none; color: inherit; font: inherit; }
 .lw-uc:hover { background: var(--bg-base); }
@@ -287,7 +335,7 @@
    chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
-.lw-uc-title { font-family: var(--font-display); font-size: 2rem; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
+.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 500; font-size: 1.4rem; line-height: 1.28; letter-spacing: -0.01em; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
 .lw-uc-row { display: flex; justify-content: space-between; gap: 1rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
 .lw-uc-val { color: var(--text-main); text-align: right; }
 
@@ -300,39 +348,187 @@
 .lw-uc-chip__dot { width: 6px; height: 6px; border-radius: 50%; background: #2547f4; box-shadow: 0 0 7px rgba(37,71,244,0.7); flex: none; }
 .lw-uc-chip--ghost { background: transparent; color: var(--text-muted); border-color: var(--border-light); font-family: var(--font-mono); font-weight: 400; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; }
 
+/* Carousel dots — only shown on the mobile horizontal-scroll layout (@900px). */
+.lw-uc-dots { display: none; }
+.lw-uc-dot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; background: rgba(16,17,22,0.18); cursor: pointer; transition: background .3s var(--ease-out-expo), transform .3s var(--ease-out-expo); }
+.lw-uc-dot.is-active { background: #2547f4; transform: scale(1.25); }
+
 /* research */
-.lw-research { padding: 15vh 0; background: #08080a; }
-/* Aaru-style focus list: the row nearest viewport centre is sharp; the rest
-   blur back. Focus is driven from JS (nearest-to-centre) — no scroll-snap, so
-   scrolling stays smooth. */
-.lw-research-top { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: clamp(2.5rem, 5vw, 5rem); align-items: center; margin-bottom: 6rem; }
-.lw-research-head { margin-bottom: 0; }
-.lw-research-head .lw-mono { display: block; margin-bottom: 1.4rem; }
-.lw-research-head .lw-sechead { margin-bottom: 1.6rem; }
-.lw-research-lead { font-family: var(--font-sans); font-size: 1.05rem; line-height: 1.65; color: var(--text-muted); max-width: 52ch; }
-/* affiliations — where the team's work comes from (text wordmarks; swap in
-   official logos once assets + trademark clearance are in hand) */
-.lw-affil-cap { display: block; font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.6; color: var(--text-muted); max-width: 40ch; margin-bottom: 2.2rem; }
-.lw-affil-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 1.6rem 1.4rem; }
-.lw-affil-item { display: flex; flex-direction: column; gap: 0.35rem; padding-left: 0.95rem; border-left: 1px solid rgba(255,255,255,0.16); }
-.lw-affil-k { font-family: var(--font-mono); font-size: 0.56rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
-.lw-affil-n { font-family: var(--font-display); font-size: 1.4rem; line-height: 1.1; color: var(--text-main); }
-@media (max-width: 860px) { .lw-research-top { grid-template-columns: 1fr; gap: 2.5rem; } }
-.lw-paperlist { border-top: 1px solid var(--border-light); }
-.lw-pr { display: grid; grid-template-columns: 210px 1fr auto; gap: 2.5rem; align-items: start; padding: 2.6rem 0; border-bottom: 1px solid var(--border-light); text-decoration: none; color: inherit; opacity: 0.22; filter: blur(6.5px); transition: opacity .55s var(--ease-out-expo), filter .55s var(--ease-out-expo); }
-.lw-pr.is-focus { opacity: 1; filter: none; }
-.lw-pr-tag { display: inline-flex; align-items: center; gap: 0.65rem; padding-top: 0.55rem; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); transition: color .45s var(--ease-out-expo); }
-.lw-pr-tag i { width: 9px; height: 9px; flex: none; background: var(--text-muted); transition: background .45s var(--ease-out-expo); }
-.lw-pr.is-focus .lw-pr-tag { color: var(--acc); }
-.lw-pr.is-focus .lw-pr-tag i { background: var(--acc); }
-.lw-pr-title { font-family: var(--font-display); font-size: clamp(1.7rem, 3vw, 2.9rem); line-height: 1.12; margin: 0; color: var(--text-main); }
-.lw-pr-abstract { font-family: var(--font-sans); font-size: 0.95rem; line-height: 1.6; color: var(--text-muted); margin: 0; max-width: 62ch; max-height: 0; opacity: 0; overflow: hidden; transition: max-height .55s var(--ease-out-expo), opacity .45s var(--ease-out-expo), margin .55s var(--ease-out-expo); }
-.lw-pr.is-focus .lw-pr-abstract { max-height: 9rem; opacity: 1; margin-top: 1.1rem; }
-.lw-pr-cta { padding-top: 0.55rem; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-main); white-space: nowrap; opacity: 0; transform: translateX(-6px); transition: opacity .45s var(--ease-out-expo), transform .45s var(--ease-out-expo); }
-.lw-pr.is-focus .lw-pr-cta { opacity: 1; transform: none; }
-.lw-pr-cta span { display: inline-block; transition: transform .4s var(--ease-out-expo); }
-.lw-pr:hover .lw-pr-cta span { transform: translateX(4px); }
-@media (max-width: 720px) { .lw-pr { grid-template-columns: 1fr; gap: 0.9rem; } .lw-pr-cta { padding-top: 0; } }
+/* Research — frameless bento on light: Turing laureate + logos + profiles. */
+.lw-research { min-height: 100vh; display: flex; align-items: center; padding: calc(64px + 4vh) 3vw 6vh; box-sizing: border-box; background: #f4f3ef; }
+.lw-rwrap { width: 100%; max-width: 1480px; margin: 0 auto; }
+.lw-rhead { margin-bottom: clamp(2.5rem, 6vh, 5rem); text-align: center; }
+.lw-rhead .lw-mono { display: block; color: #6b6f7a; margin-bottom: 0.9rem; }
+.lw-rhead-title { font-family: var(--font-display); font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.04; margin: 0 0 0.8rem; color: #101116; }
+.lw-rhead-desc { font-family: var(--font-sans); font-size: 0.98rem; line-height: 1.55; color: #5f636e; margin: 0 auto; max-width: 62ch; }
+/* institution logo strip under the header (dark logos on the light bg) */
+.lw-rlogos { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1.6rem 2.8rem; margin: clamp(1.8rem, 4vh, 3rem) auto clamp(2.5rem, 6vh, 4rem); max-width: 900px; }
+.lw-rlogo { height: 36px; width: auto; max-width: 100%; display: block; object-fit: contain; }
+/* Listen-style bento panel (title stays outside, above). */
+.lw-lb { border-radius: 14px; padding: clamp(1rem, 1.8vw, 1.5rem); background: linear-gradient(158deg, #e9edf4 0%, #f3f2ee 60%, #edf0f6 100%); }
+.lw-lb-grid { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, minmax(clamp(260px, 32vh, 340px), 1fr)); gap: clamp(0.9rem, 1.4vw, 1.3rem);
+  grid-template-areas: "stat award sifakis sifakis" "jialin jialin frey yao"; }
+.lw-lb-tile { background: rgba(255,255,255,0.82); border: 1px solid rgba(255,255,255,0.9); border-radius: 10px; padding: clamp(1.3rem, 2vw, 1.9rem); box-shadow: 0 1px 3px rgba(16,17,22,0.04); display: flex; flex-direction: column; overflow: hidden; }
+/* staggered entrance for the bento tiles */
+.lw-lb-tile.lw-reveal { transition: opacity .8s var(--ease-out-expo), transform .8s var(--ease-out-expo); }
+.lw-lb-tile:nth-child(1) { transition-delay: .04s; }
+.lw-lb-tile:nth-child(2) { transition-delay: .12s; }
+.lw-lb-tile:nth-child(3) { transition-delay: .20s; }
+.lw-lb-tile:nth-child(4) { transition-delay: .28s; }
+.lw-lb-tile:nth-child(5) { transition-delay: .36s; }
+.lw-lb-tile:nth-child(6) { transition-delay: .44s; }
+/* layering: featured Joseph tile carries the bright accent blue (gradient,
+   no border); some tiles go translucent so the panel shows through */
+.lw-lb-feat { background: linear-gradient(135deg, #3a5cff 0%, #2547f4 58%, #1e3fd8 100%); border-color: transparent; }
+.lw-lb-feat .lw-lb-quote-text { color: rgba(255,255,255,0.92); }
+.lw-lb-feat .lw-lb-quote-name { color: #fff; }
+.lw-lb-feat .lw-lb-quote-role { color: rgba(255,255,255,0.7); }
+.lw-lb-feat .lw-lb-ava { background: rgba(255,255,255,0.16); }
+.lw-lb-stat, .lw-lb-roster { background: rgba(255,255,255,0.42); border-color: rgba(255,255,255,0.6); }
+/* stat */
+.lw-lb-stat { justify-content: space-between; }
+.lw-lb-num { display: block; font-family: var(--font-sans); font-weight: 300; font-size: clamp(3.4rem, 5.5vw, 5rem); line-height: 0.9; letter-spacing: -0.02em; color: #101116; }
+.lw-lb-statlab { display: block; font-family: var(--font-sans); font-size: 0.95rem; color: #6b6f7a; margin-top: 0.6rem; }
+.lw-lb-areas { font-family: var(--font-sans); font-size: 0.82rem; line-height: 1.5; color: #8a8e98; }
+/* award "logo" (centered) */
+.lw-lb-logo { align-items: center; justify-content: center; gap: 1rem; }
+.lw-lb-award-mark { color: #2547f4; }
+.lw-lb-award-mark svg { width: clamp(52px, 6vw, 76px); height: auto; display: block; }
+.lw-lb-award-mark img { height: clamp(64px, 8vw, 104px); width: auto; display: block; object-fit: contain; }
+.lw-lb-award-name { font-family: 'Kaushan Script', cursive; font-size: clamp(1.7rem, 2.6vw, 2.5rem); line-height: 1.1; color: #2547f4; text-align: center; }
+/* testimonial */
+.lw-lb-quote { flex-direction: row; align-items: center; gap: clamp(1rem, 1.8vw, 1.6rem); }
+.lw-lb-ava { width: 74px; height: 74px; flex: none; border-radius: 50%; background: #101116; color: #fff; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 1.15rem; object-fit: cover; }
+.lw-lb-quote-body { min-width: 0; }
+.lw-lb-quote-text { font-family: var(--font-sans); font-size: 0.95rem; line-height: 1.5; color: #2b2e36; margin: 0 0 0.9rem; }
+.lw-lb-quote-name { display: block; font-family: var(--font-sans); font-weight: 500; font-size: 1.18rem; line-height: 1.1; color: #101116; }
+.lw-lb-quote-role { display: block; font-family: var(--font-sans); font-size: 0.82rem; line-height: 1.4; color: #6b6f7a; margin-top: 0.35rem; }
+/* roster */
+.lw-lb-cap { font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.09em; text-transform: uppercase; color: #9a9ea8; }
+.lw-lb-roster { gap: 1.1rem; justify-content: center; }
+.lw-lb-minis { display: flex; flex-direction: column; gap: 1rem; }
+.lw-lb-mini { display: flex; align-items: center; gap: 0.8rem; }
+.lw-lb-mini-ava { width: 40px; height: 40px; flex: none; border-radius: 50%; background: #e3e1da; color: #101116; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 0.68rem; object-fit: cover; }
+.lw-lb-mini-body { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.lw-lb-mini-name { font-family: var(--font-sans); font-weight: 500; font-size: 1.08rem; line-height: 1.05; color: #101116; }
+.lw-lb-mini-role { font-family: var(--font-sans); font-size: 0.78rem; line-height: 1.35; color: #6b6f7a; }
+/* other-researcher cards (Frey, Yao Lu) — one each, no colour */
+.lw-lb-person { justify-content: center; gap: 1.1rem; }
+.lw-lb-pava { width: 52px; height: 52px; flex: none; border-radius: 50%; background: #ebedf2; color: #101116; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 0.82rem; object-fit: cover; }
+.lw-lb-pname { font-family: var(--font-sans); font-weight: 500; font-size: 1.25rem; line-height: 1.1; margin: 0 0 0.35rem; color: #101116; }
+.lw-lb-prole { display: block; font-family: var(--font-sans); font-size: 0.8rem; color: #6b6f7a; margin-bottom: 0.7rem; }
+.lw-lb-pnote { font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.5; color: #4a4e57; margin: 0; }
+/* affiliations — blue tile (matches Joseph) with white (knocked-out) logos */
+.lw-lb-badges { justify-content: center; background: linear-gradient(135deg, #3a5cff 0%, #2547f4 58%, #1e3fd8 100%); border-color: transparent; }
+.lw-lb-afflist { display: flex; flex-wrap: wrap; align-items: center; gap: 1.4rem 1.8rem; }
+.lw-lb-aff { display: inline-flex; align-items: center; }
+.lw-lb-afflogo { height: 30px; width: auto; max-width: 100%; display: block; object-fit: contain; filter: brightness(0) invert(1); opacity: 0.95; }
+.lw-lb-afftext { font-family: var(--font-display); font-size: clamp(1.1rem, 1.6vw, 1.5rem); line-height: 1.15; color: #fff; }
+@media (max-width: 900px) {
+  .lw-research { min-height: 0; padding: calc(64px + 3vh) 6vw 7vh; }
+  .lw-lb-grid { grid-template-columns: 1fr 1fr; grid-template-rows: none; grid-template-areas: "sifakis sifakis" "stat award" "jialin jialin" "frey yao"; }
+}
+@media (max-width: 560px) {
+  .lw-lb-grid { grid-template-columns: 1fr; grid-template-areas: "sifakis" "stat" "award" "jialin" "frey" "yao"; }
+  .lw-lb-quote { flex-direction: column; align-items: flex-start; }
+}
+
+/* Publications — Sana-style: image-backed cards in a continuous marquee. */
+.lw-papers { padding: 8vh 0 15vh; background: #08080a; overflow: hidden; }
+.lw-papers-head { margin-bottom: 3rem; }
+.lw-papers-head .lw-mono { display: block; margin-bottom: 1rem; }
+.lw-marquee { overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+.lw-marquee-track { display: flex; gap: 1.2rem; width: max-content; animation: lw-marq 70s linear infinite; }
+.lw-marquee:hover .lw-marquee-track { animation-play-state: paused; }
+@keyframes lw-marq { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.lw-pcard2 { position: relative; flex: none; width: 300px; min-height: 380px; border-radius: 18px; overflow: hidden; background-size: cover; background-position: center; display: flex; flex-direction: column; justify-content: space-between; padding: 1.6rem; text-decoration: none; color: #fff; transition: transform .35s var(--ease-out-expo); }
+.lw-pcard2::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,8,10,0.62) 0%, rgba(8,8,10,0.28) 46%, rgba(8,8,10,0.9) 100%); z-index: 0; }
+.lw-pcard2:hover { transform: translateY(-4px); }
+.lw-pcard2-top, .lw-pcard2-foot { position: relative; z-index: 1; }
+.lw-pcard2-tag { display: inline-block; font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.09em; text-transform: uppercase; color: rgba(255,255,255,0.72); margin-bottom: 0.9rem; }
+.lw-pcard2-title { display: block; font-family: var(--font-sans); font-size: 1.08rem; line-height: 1.42; color: #fff; }
+.lw-pcard2-role { display: block; font-family: var(--font-sans); font-size: 0.8rem; color: rgba(255,255,255,0.62); margin-bottom: 0.15rem; }
+.lw-pcard2-org { display: block; font-family: var(--font-sans); font-size: 0.9rem; color: #fff; }
+@media (max-width: 560px) { .lw-pcard2 { width: 250px; min-height: 340px; } }
+
+/* Architecture — exploded isometric stack poster (dark). */
+.lw-arch { background: #0a0d16; --arch-bg: #0a0d16; --arch-accent: #3a5cff; padding: 8vh 0 0; }
+.lw-arch-head { text-align: center; max-width: 820px; margin: 0 auto clamp(1.5rem, 3vh, 2.5rem); }
+.lw-arch-head .lw-mono { display: block; color: #6b6f7a; margin-bottom: 0.9rem; }
+.lw-arch-head .lw-sechead { color: #f4f4f5; margin: 0 auto 1rem; }
+.lw-arch-lead { font-family: var(--font-sans); font-size: 1rem; line-height: 1.6; color: #9aa0b2; margin: 0 auto; max-width: 58ch; }
+
+/* iso solids used inside each band's signature shape */
+.af-top { stroke: rgba(255,255,255,0.9); stroke-width: 1.2; fill: var(--arch-bg); }
+.af-side { stroke: rgba(255,255,255,0.42); stroke-width: 1; fill: var(--arch-bg); stroke-linejoin: round; }
+.af-edge-faint { stroke: rgba(255,255,255,0.32); stroke-width: 1; fill: none; }
+.af-grid { stroke: rgba(255,255,255,0.5); stroke-width: 0.7; fill: none; }
+.af-grid-faint { stroke: rgba(255,255,255,0.22); stroke-width: 0.7; fill: none; }
+.af-dimlayer { opacity: 0.55; }
+.af-globe { stroke: rgba(255,255,255,0.72); stroke-width: 1; fill: none; }
+.af-globe-faint { stroke: rgba(255,255,255,0.3); stroke-width: 0.8; fill: none; }
+.af-link { stroke: rgba(255,255,255,0.3); stroke-width: 0.8; }
+.af-node { fill: var(--arch-bg); stroke: rgba(255,255,255,0.85); stroke-width: 1.2; }
+.af-node--hub { stroke: var(--arch-accent, #3a5cff); stroke-width: 1.6; }
+
+/* poster (moderate, centred) */
+.lw-arch-stage { display: flex; justify-content: center; width: 100%; }
+.af-poster { display: block; width: 100%; max-width: 1130px; height: auto; margin: 0 auto; }
+
+/* full-bleed three-panel band: solid colour blocks, no radius, no border */
+.lw-arch-side { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; margin-top: clamp(3.5rem, 8vh, 7rem); }
+.lw-arch-panel { display: flex; flex-direction: column; min-height: 400px; padding: clamp(2rem, 3.4vw, 3.2rem); background: var(--pbg); }
+.lw-arch-panel--human   { --pbg: #7fdfce; --pfg: #0a1a17; --pmut: rgba(10,26,23,0.6); }
+.lw-arch-panel--verify  { --pbg: #3a5cff; --pfg: #ffffff; --pmut: rgba(255,255,255,0.72); }
+.lw-arch-panel--summary { --pbg: #ededea; --pfg: #12141a; --pmut: rgba(18,20,26,0.6); }
+.lw-arch-panel-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.lw-arch-panel-gfx { width: 116px; height: 116px; color: var(--pfg); stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; opacity: 0.88; }
+.lw-arch-panel-gfx .af-fill { fill: var(--pbg); stroke: none; }
+.lw-arch-panel-gfx .af-grid-thin { stroke: currentColor; stroke-width: 0.9; opacity: 0.4; }
+.lw-arch-panel-kick { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.14em; color: var(--pmut); padding-top: 0.3rem; }
+.lw-arch-panel-foot { margin-top: auto; }
+.lw-arch-panel-foot h3 { font-family: var(--font-sans); font-weight: 700; font-size: clamp(1.5rem, 2vw, 1.95rem); line-height: 1.1; letter-spacing: -0.02em; color: var(--pfg); margin: 0 0 0.9rem; }
+.lw-arch-panel-foot p { font-family: var(--font-sans); font-size: 0.92rem; line-height: 1.6; color: var(--pmut); margin: 0; max-width: 42ch; }
+
+/* entrance: poster shapes rise in, staggered bottom → top */
+.af-rise { opacity: 0; }
+@keyframes afRise { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: none; } }
+.lw-arch-stage.is-in .af-rise { animation: afRise 0.75s var(--ease-out-expo) forwards; }
+
+/* entrance: panels slide in from the right, staggered (block itself stays put) */
+.lw-arch-side.lw-reveal { opacity: 1; transform: none; }
+.lw-arch-panel { opacity: 0; transform: translateX(56px); transition: opacity 0.7s var(--ease-out-expo), transform 0.7s var(--ease-out-expo); }
+.lw-arch-side.is-in .lw-arch-panel { opacity: 1; transform: none; }
+.lw-arch-side.is-in .lw-arch-panel:nth-child(2) { transition-delay: 0.13s; }
+.lw-arch-side.is-in .lw-arch-panel:nth-child(3) { transition-delay: 0.26s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .af-rise, .lw-arch-panel { opacity: 1; transform: none; animation: none; transition: none; }
+}
+
+@media (max-width: 860px) {
+  .lw-arch-side { grid-template-columns: 1fr; }
+  .lw-arch-panel { min-height: 260px; }
+  .af-poster { max-width: 100%; }
+}
+.af-dash { stroke: rgba(255,255,255,0.13); stroke-width: 1; stroke-dasharray: 2 6; }
+.af-arrow { fill: #3a5cff; stroke: none; }
+.af-rail { stroke: rgba(255,255,255,0.2); stroke-width: 1; }
+/* caption text */
+.af-num { fill: rgba(255,255,255,0.4); font-family: var(--font-mono); font-size: 17px; font-weight: 600; }
+.af-cap-t { fill: #f4f4f5; font-family: var(--font-sans); font-size: 27px; font-weight: 700; letter-spacing: -0.01em; }
+.af-cap-s { font-family: var(--font-sans); font-size: 15px; }
+.af-cap-i { fill: #aeb4c4; font-family: var(--font-sans); font-size: 15px; }
+
+/* tagline */
+.lw-arch-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem 1.8rem; margin-top: clamp(2.5rem, 5vh, 4rem); }
+.lw-arch-tags span { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase; color: #7c8194; }
+
+@media (max-width: 760px) {
+  .af-poster { max-width: 100%; }
+  .af-cap-t { font-size: 19px; }
+  .af-cap-i { font-size: 15px; }
+}
 
 /* pipeline */
 .lw-pipeline { padding: 15vh 0; background: #f4f3ef; }
@@ -372,7 +568,29 @@
 .lw-reveal.is-in { opacity: 1; transform: translateY(0); }
 
 @media (max-width: 900px) {
-  .lw-uc-grid { grid-template-columns: 1fr; }
+  /* Use cases → horizontal scroll-snap carousel. 12 stacked cards was ~8.5
+     screens of scroll; horizontal browsing fits the section in ~1 screen and
+     reads as a "flip through the case library" gesture. Cards are 85vw with the
+     next one's edge peeking to signal there's more; each snaps to the start.
+     The grid-gap hairline trick doesn't apply horizontally, so cards get their
+     own border + rounding here. Negative margin + matching padding lets the
+     first/last card sit flush with the container edge while still scrolling to
+     a clean snap. */
+  .lw-uc-grid {
+    display: flex; grid-template-columns: none; gap: 0.9rem;
+    background: none; border: none;
+    overflow-x: auto; scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    margin: 0 -5vw; padding: 0 5vw 0.5rem;
+  }
+  .lw-uc-grid::-webkit-scrollbar { display: none; }
+  .lw-uc {
+    flex: 0 0 85%; scroll-snap-align: start;
+    border: 1px solid var(--border-light); border-radius: 14px;
+    padding: 1.6rem; gap: 1.4rem;
+  }
+  .lw-uc-thumb { height: 150px; border-radius: 8px; }
+  .lw-uc-dots { display: flex; justify-content: center; gap: 9px; margin-top: 1.8rem; }
   .lw-paperrow { grid-template-columns: 1fr; gap: 1rem; }
   .lw-paperarrow { display: none; }
   .lw-agent { width: min(320px, 80vw); }
@@ -528,3 +746,29 @@
 .lw-bm-page { padding: 15vh 0 12vh; }
 .lw-bm-cta { text-align: center; margin-top: 5rem; padding-top: 4rem; border-top: 1px solid rgba(0,0,0,0.16); }
 .lw-bm-cta h2 { font-size: clamp(2rem, 4vw, 3.2rem); margin-bottom: 2rem; }
+
+/* ── Mobile fixes (appended last so source order beats the base rules; media
+   queries don't add specificity, so a responsive override must come AFTER the
+   default it replaces) ─────────────────────────────────────────────────────── */
+/* Proof metrics: the base is repeat(3,1fr); at ~390px the 3rd metric ("8/8
+   within confidence band") was pushed off the right edge. Collapse to 2 cols
+   on tablet, 1 col on phones. */
+@media (max-width: 900px) {
+  .lw-proof-metrics { grid-template-columns: 1fr 1fr; gap: 2.5rem 1.5rem; margin: 4rem 0 3rem; }
+  .lw-proof { padding: 12vh 0; }
+  /* base is margin-bottom: 9rem (desktop breathing room before use cases); on
+     mobile that's a dead gap under the CTA button. */
+  .lw-proof-cta { margin-bottom: 0; }
+  /* Center the whole benchmark block on mobile. Left-aligned, the big numbers
+     with a short label + sub under each read as loose fragments stacked at the
+     edge; on a narrow column a symmetric centre axis makes it read as one
+     "scorecard / proof" — more intentional and ceremonial. */
+  .lw-proof-head { margin-inline: auto; text-align: center; }
+  .lw-proof-lead { margin-inline: auto; }
+  .lw-proof-metric { align-items: center; text-align: center; }
+  .lw-proof-sub { max-width: 24ch; }
+  .lw-proof-cta { text-align: center; }
+}
+@media (max-width: 560px) {
+  .lw-proof-metrics { grid-template-columns: 1fr; gap: 2.25rem; }
+}

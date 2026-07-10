@@ -787,9 +787,456 @@ function initRailOnDark(main, screen) {
 }
 
 /* ── Orchestrator ────────────────────────────────────────────────────────── */
+/* ── Full report archive polish (Tier-1 data bars + Tier-2 lede) ─────────── */
+// Turns the long-form report from a grey text scroll into a designed document,
+// using ONLY structure the report already emits. Two passes, both scoped to
+// #ch-report so no other chapter is touched.
+// Build the ECharts option for a data-viz line/bar figure in the archive's
+// editorial gold language: lead series = bold gold line with an end-value
+// label; context series = thin grey. Bars = gold, horizontal, value labels at
+// the tail. Frameless, mono axis labels, faint gridlines — matches the tables.
+function _dvChartOption(echarts, spec, reduce) {
+  const GOLD = '#a9853f';
+  const INK = '#7a8494';
+  const GRID = 'rgba(28,37,48,0.10)';
+  const GREY = '#9aa0a8';
+  const base = {
+    backgroundColor: 'transparent',
+    animation: !reduce,
+    animationDuration: reduce ? 0 : 900,
+    animationEasing: 'cubicOut',
+    textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+    tooltip: {
+      trigger: spec.type === 'bar' ? 'item' : 'axis',
+      backgroundColor: 'rgba(255,255,255,0.96)',
+      borderColor: 'rgba(169,133,63,0.4)',
+      borderWidth: 1,
+      textStyle: { color: '#1c2530', fontSize: 12 },
+      extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
+    },
+  };
+
+  if (spec.type === 'bar') {
+    const bars = (spec.bars || []).filter((b) => Number.isFinite(b.value));
+    const cats = bars.map((b) => b.label);
+    const vals = bars.map((b) => b.value);
+    const disp = bars.map((b) => (b.display != null ? b.display : String(b.value)));
+    return {
+      ...base,
+      grid: { left: 4, right: 56, top: 6, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', show: false },
+      yAxis: {
+        type: 'category', data: cats, inverse: true,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: '#14202e', fontSize: 12, fontWeight: 600 },
+      },
+      series: [{
+        type: 'bar', data: vals, barWidth: '52%',
+        itemStyle: { color: GOLD, opacity: 0.85, borderRadius: [0, 2, 2, 0] },
+        emphasis: { itemStyle: { color: GOLD, opacity: 1 } },
+        label: {
+          show: true, position: 'right',
+          formatter: (p) => disp[p.dataIndex],
+          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28',
+        },
+      }],
+    };
+  }
+
+  if (spec.type === 'pie') {
+    // Donut composition chart. Slices are real shares (see CASE_DATAVIZ). Gold
+    // ramp for the palette so it reads as part of the archive's editorial voice,
+    // lead slice (first, or the one flagged) in the boldest gold. `display`
+    // overrides the tooltip/label text (keeps the source range string intact).
+    const slices = (spec.slices || []).filter((s) => Number.isFinite(s.value));
+    // Warmest → faintest gold ramp; enough steps for up to 6 slices.
+    const RAMP = ['#a9853f', '#c2a15a', '#d4b872', '#9aa0a8', '#b9a06a', '#cbb583'];
+    const data = slices.map((s, i) => ({
+      name: s.label,
+      value: s.value,
+      itemStyle: { color: RAMP[i % RAMP.length] },
+      _disp: s.display != null ? s.display : `${s.value}%`,
+    }));
+    // Side figures sit in a narrow (~300px) column, so a donut-left + legend-
+    // right split reads cramped and off-centre. Stack instead: the ring centred
+    // in the upper area, a horizontal wrapped legend pinned to the bottom.
+    const side = spec.place !== 'full-after';
+    return {
+      ...base,
+      tooltip: {
+        ...base.tooltip, trigger: 'item',
+        formatter: (p) => `${p.name}<br/><b>${p.data._disp}</b> · ${p.percent}%`,
+      },
+      legend: side
+        ? {
+          orient: 'horizontal', bottom: 0, left: 'center',
+          textStyle: { color: INK, fontSize: 10.5, fontFamily: 'Inter, system-ui, sans-serif' },
+          itemWidth: 11, itemHeight: 11, itemGap: 10,
+        }
+        : {
+          orient: 'vertical', right: '4%', top: 'middle',
+          textStyle: { color: INK, fontSize: 12, fontFamily: 'Inter, system-ui, sans-serif' },
+          itemWidth: 12, itemHeight: 12, itemGap: 10,
+        },
+      series: [{
+        type: 'pie',
+        radius: side ? ['42%', '64%'] : ['46%', '72%'],
+        // Side: centred horizontally, lifted above the bottom legend. Full: ring
+        // on the left half, vertical legend on the right.
+        center: side ? ['50%', '42%'] : ['30%', '50%'],
+        avoidLabelOverlap: true, data,
+        label: { show: false },
+        labelLine: { show: false },
+        itemStyle: { borderColor: '#efece6', borderWidth: 2 },
+        emphasis: { scale: true, scaleSize: 4, itemStyle: { shadowBlur: 10, shadowColor: 'rgba(20,30,45,.18)' } },
+      }],
+    };
+  }
+
+  // line
+  const xs = spec.x || [];
+  const series = (spec.series || []).filter((s) => Array.isArray(s.values) && s.values.length);
+  return {
+    ...base,
+    grid: { left: 6, right: 40, top: 12, bottom: 22, containLabel: true },
+    legend: series.length > 1 ? {
+      data: series.map((s) => s.name), right: 0, top: 0,
+      textStyle: { color: INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+      itemWidth: 14, itemHeight: 8,
+    } : undefined,
+    xAxis: {
+      type: 'category', data: xs, boundaryGap: false,
+      axisLine: { lineStyle: { color: GRID } }, axisTick: { show: false },
+      axisLabel: { color: INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+    },
+    yAxis: {
+      type: 'value', scale: true,
+      splitLine: { lineStyle: { color: GRID } },
+      axisLabel: { color: INK, fontSize: 10 },
+      axisLine: { show: false }, axisTick: { show: false },
+    },
+    series: series.map((s) => {
+      const lead = !!s.lead;
+      return {
+        name: s.name, type: 'line', data: s.values, smooth: 0.35,
+        showSymbol: false,
+        lineStyle: { color: lead ? GOLD : GREY, width: lead ? 2.8 : 1.6 },
+        z: lead ? 3 : 1,
+        emphasis: { focus: 'series' },
+        endLabel: {
+          show: true,
+          formatter: () => (s.endLabel != null ? s.endLabel : String(s.values[s.values.length - 1])),
+          color: lead ? '#14202e' : INK,
+          fontFamily: lead ? 'Georgia, serif' : 'JetBrains Mono, monospace',
+          fontWeight: lead ? 700 : 400,
+          fontSize: lead ? 14 : 10,
+        },
+      };
+    }),
+  };
+}
+
+function initReportArchive(main) {
+  const report = main.querySelector('#ch-report');
+  if (!report) return () => {};
+  const reduce = prefersReducedMotion();
+  // ECharts instances mounted asynchronously (line/bar data-viz charts); tracked
+  // so the returned cleanup can dispose them and drop the resize listener.
+  const chartInstances = [];
+  let resizeHandler = null;
+  let disposed = false;
+
+  // ── Section opener: first paragraph becomes a stand-first lede + drop cap ──
+  report.querySelectorAll('.cd-report-section__body').forEach((body) => {
+    // First direct-child <p> with real prose (skip empty / chart wrappers).
+    const p = [...body.children].find(
+      (el) => el.tagName === 'P' && (el.textContent || '').trim().length > 40,
+    );
+    if (!p) return;
+    p.classList.add('cd-lede-para');
+    // Drop cap only when the paragraph actually starts with a letter (::first-
+    // letter would land on a digit/quote otherwise, which reads as a typo).
+    if (/^[A-Za-z]/.test((p.textContent || '').trimStart())) {
+      p.classList.add('cd-dropcap');
+    }
+  });
+
+  // ── First section only: hand-authored KPI headline band ────────────────────
+  // Report tables are too heterogeneous to auto-extract a clean "key metric"
+  // set, so the KPI band is hand-curated per case and injected once, above the
+  // opening section's body. Data lives on #ch-report[data-kpi] as JSON:
+  //   [{ v: "+8–12", l: "New licensed issuers", s: "Months 1–12" }, ...]
+  // Absent attribute → no band (every other case keeps the plain opener).
+  const firstBody = report.querySelector('.cd-report-section .cd-report-section__body');
+  const kpiRaw = report.getAttribute('data-kpi');
+  if (firstBody && kpiRaw && !report.querySelector('.cd-report-kpi')) {
+    let kpis = null;
+    try { kpis = JSON.parse(decodeURIComponent(kpiRaw)); } catch { kpis = null; }
+    if (Array.isArray(kpis) && kpis.length) {
+      const band = document.createElement('div');
+      band.className = 'cd-report-kpi';
+      band.innerHTML = kpis.slice(0, 3).map((k) => (
+        `<div class="cd-report-kpi__item">`
+        + `<div class="cd-report-kpi__v">${k.v ?? ''}</div>`
+        + `<div class="cd-report-kpi__l">${k.l ?? ''}</div>`
+        + (k.s ? `<div class="cd-report-kpi__s">${k.s}</div>` : '')
+        + `</div>`
+      )).join('');
+      // After the lede paragraph if present, else at the top of the body.
+      const lede = firstBody.querySelector('p.cd-lede-para');
+      if (lede && lede.nextSibling) firstBody.insertBefore(band, lede.nextSibling);
+      else firstBody.insertBefore(band, firstBody.firstChild);
+    }
+  }
+
+  // ── Editorial data-viz figures — hand-curated real-data figures paired with
+  // prose ("图文配套"). Spec lives on #ch-report[data-viz] as JSON (see
+  // CASE_DATAVIZ in use_case_demos.js). Each figure names an `anchor` substring;
+  // it's placed relative to the first paragraph containing it, so if a report
+  // regeneration rewords the prose the figure quietly drops rather than landing
+  // in the wrong place. Built with textContent (data is trusted + in-repo). ──
+  const vizRaw = report.getAttribute('data-viz');
+  if (vizRaw && !report.querySelector('.cd-dv')) {
+    let figs = null;
+    try { figs = JSON.parse(decodeURIComponent(vizRaw)); } catch { figs = null; }
+    const paras = [...report.querySelectorAll('.cd-report-section__body > p')];
+    const el = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    // line/bar figures render via ECharts, mounted asynchronously after the
+    // synchronous DOM build (so anchor placement is unaffected). buildFig just
+    // drops a host <div> and registers it here.
+    const chartHosts = [];
+    const buildFig = (f) => {
+      const side = f.place !== 'full-after';
+      const fig = el('figure', `cd-dv${side ? ' cd-dv--side' : ''}`);
+      if (f.type === 'big') {
+        fig.classList.add('cd-dv-big');
+        fig.append(el('div', 'cd-dv-big__v', f.v));
+        if (f.l) fig.append(el('div', 'cd-dv-big__l', f.l));
+        if (f.s) fig.append(el('figcaption', 'cd-dv-big__s', f.s));
+      } else if (f.type === 'timeline') {
+        fig.classList.add('cd-dv-tl');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-tl__cap', f.cap));
+        (f.rows || []).forEach((row) => {
+          const r = el('div', 'cd-dv-tl__row');
+          r.append(el('div', 'cd-dv-tl__t', row.t), el('div', 'cd-dv-tl__d', row.d));
+          fig.append(r);
+        });
+      } else if (f.type === 'matrix') {
+        fig.classList.add('cd-dv-mx');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-mx__cap', f.cap));
+        (f.rows || []).forEach((row) => {
+          const r = el('div', 'cd-dv-mx__row');
+          r.append(el('span', `cd-dv-mx__name${row.lead ? ' is-lead' : ''}`, row.name));
+          const dots = el('span', 'cd-dv-mx__dots');
+          for (let i = 0; i < 3; i++) dots.append(el('span', `cd-dv-mx__dot${i < (row.level || 0) ? ' is-on' : ''}`));
+          r.append(dots);
+          fig.append(r);
+        });
+      } else if (f.type === 'line') {
+        // Multi-series line chart. The `lead` series is the gold hero line with
+        // end-value labels; the rest are thin grey context lines. Real values
+        // only — see CASE_DATAVIZ. Rendered by ECharts (mounted async below).
+        fig.classList.add('cd-dv-chart');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
+      } else if (f.type === 'bar') {
+        // Horizontal bar chart — ECharts (mounted async below). Real values only.
+        fig.classList.add('cd-dv-chart', 'cd-dv-chart--bar');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
+      } else if (f.type === 'pie') {
+        // Donut/pie composition chart — ECharts (mounted async below). Real
+        // shares only (see CASE_DATAVIZ). Same host pattern as line/bar.
+        fig.classList.add('cd-dv-chart', 'cd-dv-chart--pie');
+        if (f.cap) fig.append(el('figcaption', 'cd-dv-chart__cap', f.cap));
+        const host = el('div', 'cd-dv-chart__ec');
+        host._ecSpec = f;
+        fig.append(host);
+        chartHosts.push(host);
+      } else {
+        return null;
+      }
+      return fig;
+    };
+    // Resolve an anchor to a body-level block to place the figure against.
+    // Prefer a direct-child <p>; else fall back to ANY descendant containing the
+    // anchor and climb to its top-level child of the section body (so anchors
+    // that live in a <strong> lead-in, a list, or a table still place). Tracks
+    // already-used targets so two figures with overlapping anchors don't stack
+    // on the same block. Returns null if the anchor isn't in the prose at all.
+    const used = new Set();
+    const bodies = [...report.querySelectorAll('.cd-report-section__body')];
+    // Resolve an anchor to a body-level block. First pass prefers an UNUSED block
+    // (so distinct figures spread out); if every match is already used, fall back
+    // to reusing it (allowUsed) — two figures sharing an anchor should STACK on
+    // that paragraph, not silently vanish. Returns null only if the anchor is
+    // absent from the prose entirely.
+    const resolveTarget = (anchor, allowUsed) => {
+      const direct = paras.find((p) => (allowUsed || !used.has(p)) && (p.textContent || '').includes(anchor));
+      if (direct) return direct;
+      for (const body of bodies) {
+        if (!(body.textContent || '').includes(anchor)) continue;
+        let hit = [...body.querySelectorAll('*')].find((n) => (n.textContent || '').includes(anchor)) || body;
+        while (hit.parentNode && hit.parentNode !== body) hit = hit.parentNode;
+        if (hit && hit.parentNode === body && (allowUsed || !used.has(hit))) return hit;
+      }
+      return null;
+    };
+    if (Array.isArray(figs)) {
+      figs.forEach((f) => {
+        if (!f || !f.anchor) return;
+        const p = resolveTarget(f.anchor, false) || resolveTarget(f.anchor, true);
+        if (!p) return; // prose reworded → skip quietly
+        used.add(p);
+        const fig = buildFig(f);
+        if (!fig) return;
+        // side-before / side-after float and must precede the paragraph so the
+        // text wraps beside them; full-after sits after the paragraph as a block.
+        if (f.place === 'full-after') p.parentNode.insertBefore(fig, p.nextSibling);
+        else p.parentNode.insertBefore(fig, p); // side figures: before, float right
+      });
+    }
+
+    // ── Async ECharts render for line/bar chart hosts ────────────────────────
+    // Dynamic import (case-page only; same pattern as _mountScenarioChart).
+    // A load failure just leaves the host empty — the surrounding prose stands
+    // on its own. Instances are disposed in the cleanup returned below.
+    if (chartHosts.length) {
+      import('echarts').then((mod) => {
+        if (disposed) return;
+        const echarts = mod.default || mod;
+        if (!echarts || !echarts.init) return;
+        chartHosts.forEach((host) => {
+          if (disposed || !host.isConnected) return;
+          const spec = host._ecSpec;
+          // Height must be an explicit px BEFORE init (a CSS-class height isn't
+          // laid out yet → 0-height canvas). Side charts sit in a 300px column.
+          // Pie/donut needs a touch more room for the ring + side legend.
+          const side = spec.place !== 'full-after';
+          if (spec.type === 'pie') host.style.height = side ? '190px' : '260px';
+          else host.style.height = side ? '150px' : '220px';
+          const chart = echarts.init(host, null, { renderer: 'canvas' });
+          chart.setOption(_dvChartOption(echarts, spec, reduce));
+          chartInstances.push(chart);
+        });
+      }).catch(() => { /* echarts unavailable → hosts stay empty, prose carries */ });
+
+      const onResize = () => chartInstances.forEach((c) => { try { c.resize(); } catch { /* noop */ } });
+      window.addEventListener('resize', onResize, { passive: true });
+      resizeHandler = onResize;
+    }
+  }
+
+  // ── Qualitative tables → editorial entry list ──────────────────────────────
+  // Reports emit two table kinds: DATA tables (short figure cells — issuer
+  // counts, %, $) and QUALITATIVE matrices (condition → action → impact, every
+  // cell a sentence). A grid of prose cells reads as a heavy "spec sheet"; the
+  // data tables stay as tables (and some become charts), but the prose matrices
+  // are re-set as a de-carded entry list: row-1 cell = the entry title, the
+  // remaining columns = labelled sub-rows under it. No fabricated data — same
+  // words, better-suited layout. Detection = MOST body cells are long prose.
+  report.querySelectorAll('.cd-report-section__body table').forEach((table) => {
+    if (table.dataset.qualDone) return;
+    const headCells = [...table.querySelectorAll('thead th')].map((th) => (th.textContent || '').trim());
+    const bodyRows = [...table.querySelectorAll('tbody tr')];
+    if (bodyRows.length < 2 || headCells.length < 2) return;
+    // A cell is "prose" if it's long and not figure-dense (inverse of isDataCell).
+    const isProse = (txt) => {
+      const t = (txt || '').trim();
+      const digits = (t.match(/\d/g) || []).length;
+      return t.length > 40 && digits / Math.max(1, t.length) < 0.12;
+    };
+    const allCells = bodyRows.flatMap((tr) => [...tr.children].slice(1).map((td) => td.textContent));
+    const proseShare = allCells.filter(isProse).length / Math.max(1, allCells.length);
+    if (proseShare < 0.6) return; // genuine data table → leave as-is
+
+    const list = document.createElement('div');
+    list.className = 'cd-qual';
+    bodyRows.forEach((tr) => {
+      const cells = [...tr.children];
+      if (!cells.length) return;
+      const entry = document.createElement('div');
+      entry.className = 'cd-qual__entry';
+      const title = document.createElement('div');
+      title.className = 'cd-qual__title';
+      title.textContent = (cells[0].textContent || '').trim();
+      entry.appendChild(title);
+      cells.slice(1).forEach((td, i) => {
+        const field = document.createElement('div');
+        field.className = 'cd-qual__field';
+        const label = headCells[i + 1] || '';
+        if (label) {
+          const lab = document.createElement('span');
+          lab.className = 'cd-qual__lbl';
+          lab.textContent = label;
+          field.appendChild(lab);
+        }
+        const val = document.createElement('span');
+        val.className = 'cd-qual__val';
+        val.textContent = (td.textContent || '').trim();
+        field.appendChild(val);
+        entry.appendChild(field);
+      });
+      list.appendChild(entry);
+    });
+    table.dataset.qualDone = '1';
+    // Replace the table (and its .report-data-table wrapper, if any) with the list.
+    const wrap = table.closest('.report-data-table');
+    (wrap || table).replaceWith(list);
+  });
+
+  // ── Editorial number highlight (replaces the old value-bar treatment) ──
+  // Wrap standalone data figures inside table cells in <span class="cd-num">
+  // so money / percentages / ranges / multipliers read in mono accent ink —
+  // the figures pop the way a well-set financial table reads, without bars or
+  // fills (which looked like half-loaded blocks on text-heavy tables).
+  // Matches: $28B · 58–62% · 1.7× · +6.5pp · 120–160M · 2,000 · 3.6x
+  const NUM_RE = /(?<![A-Za-z])(?:[$£€]\s?)?[+-]?\d[\d,]*(?:\.\d+)?(?:\s?[–-]\s?[+-]?\d[\d,]*(?:\.\d+)?)?\s?(?:%|pp|bn|B|M|K|GW|×|x)?\b/g;
+  const skip = new Set(['TD-DONE']);
+  report.querySelectorAll('.cd-report-section__body td').forEach((td) => {
+    // Only touch leaf cells with no child elements (avoid double-wrapping /
+    // clobbering links). One text pass, replace bare figures with spans.
+    if (td.children.length || td.dataset.numDone) return;
+    const raw = td.textContent;
+    if (!raw || !/\d/.test(raw)) return;
+    // Require the cell to be data-like: short-ish and figure-dense. Long prose
+    // cells ("80–85% of displaced workers re-employed within 18 months…") are
+    // left as plain text — highlighting every number there would be noise.
+    const digits = (raw.match(/\d/g) || []).length;
+    const isDataCell = raw.length <= 32 || digits / raw.length > 0.18;
+    if (!isDataCell) return;
+    td.dataset.numDone = '1';
+    td.innerHTML = raw.replace(NUM_RE, (m) => (/\d/.test(m) ? `<span class="cd-num">${m}</span>` : m));
+  });
+
+  // Table figures are shown STATICALLY — no count-up. The animation left most
+  // numeric columns sitting in a greyed "not yet arrived" state on load, which
+  // read as "the data failed to load" rather than a flourish. The .cd-num gold
+  // mono highlight is enough emphasis on its own.
+
+  return () => {
+    disposed = true;
+    if (resizeHandler) window.removeEventListener('resize', resizeHandler);
+    chartInstances.forEach((c) => { try { c.dispose(); } catch { /* noop */ } });
+    chartInstances.length = 0;
+  };
+}
+
 export function mountCaseMagic({ screen, main }) {
   const cleanups = [];
   cleanups.push(initReveal(main));
+  cleanups.push(initReportArchive(main));
   cleanups.push(initCountUp(main));
   cleanups.push(initTextScrub(main, screen));
   cleanups.push(initReadingProgress(main, screen));

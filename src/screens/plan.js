@@ -191,6 +191,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
         currentConfidenceLevel = cached.confidenceLevel;
         if (cached.scenarioMode) currentScenarioMode = cached.scenarioMode;
         if (Array.isArray(cached.economicModels)) currentEconomicModels = cached.economicModels;
+        if (Array.isArray(cached.analysisFocus)) currentAnalysisFocus = cached.analysisFocus;
         if (typeof cached.docText === 'string') currentDocText = cached.docText;
       }
     }
@@ -225,6 +226,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
         && dag.confidence_level === currentConfidenceLevel
         && dag.scenario_mode === currentScenarioMode
         && JSON.stringify(dag.economic_models || []) === JSON.stringify(currentEconomicModels)
+        && JSON.stringify(dag.analysis_focus || []) === JSON.stringify(currentAnalysisFocus)
         // Invalidate the cached plan if the user changed their upload —
         // stakeholder expansion uses doc_text as extra_context so a
         // different file should re-run the planner.
@@ -240,6 +242,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
           confidenceLevel: currentConfidenceLevel,
           scenarioMode: currentScenarioMode,
           economicModels: currentEconomicModels,
+          analysisFocus: currentAnalysisFocus,
           docText: currentDocText,
         });
         setCurrentDag(dag);
@@ -435,6 +438,11 @@ export function createPlan({ onSubmit, onBack } = {}) {
   // (Scenario Analysis section + Methodology references).
   let currentScenarioMode     = 'dual';
   let currentEconomicModels   = [];
+  // Analysis-focus dimensions the user toggled on the Scenario page
+  // (e.g. ['economic','risk']). Forwarded to /api/workflow/plan as
+  // `analysis_focus`; steers both the report emphasis (ReportAgent) and
+  // the simulation topics (appended to simulation_requirement).
+  let currentAnalysisFocus    = [];
   // User-uploaded document text (already extracted server-side by
   // input.js on file pick). Forwarded to /api/workflow/plan as the
   // `doc_text` field so stakeholder_expander can ground its output
@@ -457,6 +465,7 @@ export function createPlan({ onSubmit, onBack } = {}) {
     if (typeof params.confidenceLevel === 'number') currentConfidenceLevel = params.confidenceLevel;
     if (typeof params.scenarioMode === 'string')    currentScenarioMode = params.scenarioMode;
     if (Array.isArray(params.economicModels))       currentEconomicModels = params.economicModels;
+    if (Array.isArray(params.analysisFocus))        currentAnalysisFocus = params.analysisFocus;
     if (typeof params.docText === 'string')         currentDocText = params.docText;
     started = false;          // gate inside runRealPlanning
     el._animated = false;     // gate inside main.js's goToScreen

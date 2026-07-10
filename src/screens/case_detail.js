@@ -9,6 +9,7 @@
 import { getDemoForIndex, densifyKG, enrichReport } from '../data/use_case_demos.js';
 import '../styles/case-detail-demo.css';
 import { mountCaseMagic } from './case-magic.js';
+import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 
 // World-model size shown in the hero ("World model · N entities") and driving
 // the live 3D graph. densifyKG pads the ~10 real seed roles up to this target
@@ -548,8 +549,10 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
   const isPhone = matchMedia('(max-width: 760px)').matches;
   const setChartHeight = () => {
     const vh = window.innerHeight || 800;
+    // Phones: shorter chart so the whole scenario CARD stays compact (the panel
+    // was ~400px tall — too much scroll). 200–240px reads fine at this width.
     const h = isPhone
-      ? Math.max(260, Math.min(320, window.innerWidth * 0.62))
+      ? Math.max(200, Math.min(240, window.innerWidth * 0.52))
       : Math.max(360, Math.min(460, vh * 0.46));
     hostEl.style.height = `${Math.round(h)}px`;
   };
@@ -649,7 +652,13 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
   const option = {
     backgroundColor: 'transparent',
     animation: !reduce,
-    grid: { left: 46, right: 74, top: 24, bottom: 34, containLabel: false },
+    // Phones: the fixed 46/74 side margins ate ~120px of a ~280px-wide host, so
+    // the plot squeezed into a narrow strip and the curves bunched up. Tighten
+    // the gutters (containLabel keeps the axis labels visible) so the chart
+    // uses the full card width and breathes like the 05 figures.
+    grid: isPhone
+      ? { left: 4, right: 44, top: 18, bottom: 26, containLabel: true }
+      : { left: 46, right: 74, top: 24, bottom: 34, containLabel: false },
     tooltip: {
       trigger: 'axis',
       backgroundColor: 'rgba(11,18,28,.92)',
@@ -932,6 +941,50 @@ function _inlineEChartsOption(echarts, kind, seed, chartData, reduce) {
   };
 }
 
+// Evidence layer for the case-detail archive. Wraps the shared evidence.js
+// helpers: pill-ify inline citations + per-section bars across the case page's
+// .cd-report-section bodies, then append an "Evidence & Sources" section into
+// the report column and a matching sub-row into the archive's rail TOC so it
+// scroll-spies like the other archive sections.
+function _applyCaseEvidence(main) {
+  if (!main) return;
+  try {
+    const ev = applyEvidence(main, { sectionSelector: '.cd-report-section' });
+    if (!ev || (ev.totals.uniqueSources === 0 && ev.totals.simCitations === 0)) return;
+
+    const col = main.querySelector('.cd-report__col');
+    if (!col || col.querySelector('#cd-sec-evidence')) return;
+
+    // (C) Evidence section — matches the .cd-report-section markup so it
+    // inherits the archive's typography and anchor behaviour.
+    const sec = document.createElement('section');
+    sec.className = 'report-section cd-report-section';
+    sec.innerHTML =
+      `<h2 class="cd-report-section__h cd-anchor" id="cd-sec-evidence"><span>E</span>Evidence &amp; Sources</h2>` +
+      `<div class="report-section__body cd-report-section__body">` +
+      `<p>Every claim in this report is grounded. Below is the de-duplicated list of ` +
+      `real-world sources cited throughout, plus the simulation-derived evidence ` +
+      `drawn directly from the multi-agent run.</p>` +
+      renderEvidenceSummaryHtml(ev) +
+      `</div>`;
+    col.appendChild(sec);
+
+    // Rail TOC sub-row pointing at it (mirrors archiveTocHtml rows).
+    const subgroup = main.querySelector('.cd-toc__sub[data-toc-subgroup]');
+    if (subgroup && !subgroup.querySelector('a[href="#cd-sec-evidence"]')) {
+      const a = document.createElement('a');
+      a.className = 'cd-toc__subrow';
+      a.href = '#cd-sec-evidence';
+      a.setAttribute('data-toc-sub', 'cd-sec-evidence');
+      a.innerHTML =
+        `<span class="cd-toc__subnum" aria-hidden="true">E</span><span>Evidence</span>`;
+      subgroup.appendChild(a);
+    }
+  } catch (e) {
+    console.warn('[case_detail] evidence layer failed:', e);
+  }
+}
+
 // Render each inline report figure: draw the SVG fallback immediately (so it's
 // never an empty box), then lazily upgrade visible ones to an interactive
 // ECharts chart. Returns a teardown that disposes charts + drops the observer.
@@ -1147,15 +1200,41 @@ export function createCaseDetail() {
         source: 'Knowledge graph extraction',
       },
     ];
+    // Editorial infographics (AI-generated, per case) dropped into the archive.
+    // Each self-removes via onerror when the per-case asset is absent, so cases
+    // without figures render exactly as before — no empty frames.
+    //   fig-a →章首总览 (prepended to the stack)
+    //   fig-b → Scenario Analysis section
+    //   fig-c → Risk Register section
+    const infographic = (suffix, alt) => `
+      <figure class="cd-infographic reveal" data-shot>
+        <img class="cd-infographic__img" src="/case-media/case-${index}-fig-${suffix}.png" alt="${_esc(alt)}"
+             loading="lazy" onerror="this.closest('.cd-infographic').remove()">
+        <figcaption class="cd-infographic__cap">Multi-agent simulation · forward projection</figcaption>
+      </figure>`;
+
     let secUid = 0;
+    let figBUsed = false;
+    let figCUsed = false;
     const reportSectionsHtml = (r.sections || []).map(s => {
       const sid = `cd-sec-${secUid++}`;
+      const title = s.title || '';
+      // Append the matching infographic INTO the section it illustrates —
+      // each figure at most ONCE (first matching section wins).
+      let fig = '';
+      if (!figBUsed && /scenario|outlook|trajector|forecast/i.test(title)) {
+        fig = infographic('b', 'Scenario comparison — simulated'); figBUsed = true;
+      } else if (!figCUsed && /\brisk\b|threat/i.test(title)) {
+        fig = infographic('c', 'Risk matrix — simulated'); figCUsed = true;
+      }
       return `
       <section class="report-section cd-report-section">
         <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>
-        <div class="report-section__body cd-report-section__body">${s.body || ''}</div>
+        <div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>
       </section>`;
     }).join('');
+    // Overview infographic leads the whole archive.
+    const reportStackHtml = infographic('a', 'How the licensing regime builds a hub — simulated') + reportSectionsHtml;
 
     // Scenario chart, derived from the headline metric + horizon (per case).
     const chartData = _chartData(demo);
@@ -1301,7 +1380,7 @@ export function createCaseDetail() {
       },
       {
         id: 'ch-report', num: '05', toc: 'Full report archive', title: 'Full report archive', band: 'light',
-        html: `<div class="cd-report-stack">${reportSectionsHtml}</div>`,
+        html: `<div class="cd-report-stack">${reportStackHtml}</div>`,
       },
       {
         id: 'ch-confidence', num: '06', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
@@ -1370,10 +1449,25 @@ export function createCaseDetail() {
           <figcaption class="cd-place__cap">${_esc(placeCaption)}</figcaption>
         </figure>`;
 
+    // Hand-authored KPI headline band for the archive's opening section — only
+    // when the report data supplies `kpis` (an array of {v,l,s}); case-magic's
+    // initReportArchive reads this off #ch-report and injects the band. Absent
+    // → the opener stays plain prose. Kept per-case because report tables are
+    // too heterogeneous to auto-extract a clean headline set.
+    const reportKpis = r.kpis || null;
+    // URI-encode the JSON so quotes/en-dashes survive as an HTML attribute
+    // value intact (HTML-escaping the JSON breaks it on read-back).
+    const kpiAttr = (Array.isArray(reportKpis) && reportKpis.length)
+      ? ` data-kpi="${encodeURIComponent(JSON.stringify(reportKpis.slice(0, 3)))}"` : '';
+    const reportViz = r.dataviz || null;
+    const vizAttr = (Array.isArray(reportViz) && reportViz.length)
+      ? ` data-viz="${encodeURIComponent(JSON.stringify(reportViz))}"` : '';
+
     const chaptersHtml = chapters.map(c => {
       const dark = c.band === 'dark';
+      const extraAttr = c.id === 'ch-report' ? kpiAttr + vizAttr : '';
       return `
-        <section class="cd-chapter${dark ? ' cd-chapter--dark' : ''}" id="${c.id}" data-chapter="${c.id}">${chapterInner(c)}</section>${c.id === 'ch-scenario' ? placeStripHtml : ''}`;
+        <section class="cd-chapter${dark ? ' cd-chapter--dark' : ''}" id="${c.id}" data-chapter="${c.id}"${extraAttr}>${chapterInner(c)}</section>${c.id === 'ch-scenario' ? placeStripHtml : ''}`;
     }).join('');
 
     const flowHtml = `
@@ -1488,6 +1582,13 @@ export function createCaseDetail() {
       .catch(() => {});
     _initRiskGauges(main); // confidence meter arc
     inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
+
+    // ── Evidence layer (A + B + C) ──────────────────────────────────────
+    // Same shared helpers the report screen uses. Highlights inline
+    // citations into pills (A), stamps a per-section evidence bar (B), and
+    // appends an "Evidence & Sources" section + rail TOC entry (C). The case
+    // page renders bodies inside .cd-report-section, so pass that selector.
+    _applyCaseEvidence(main);
 
     if (el.classList.contains('active')) el._onActivate();
 

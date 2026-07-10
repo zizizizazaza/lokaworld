@@ -132,6 +132,14 @@ class WorkflowDAG(BaseModel):
         description="Methodology hints (e.g. ['io', 'cge', 'mc']) "
                     "surfaced in the report's methodology section.",
     )
+    # Analysis-focus dimensions the user emphasised on the Scenario page.
+    # Steers report emphasis (ReportAgent) and simulation topics
+    # (appended to simulation_requirement in profile_generation).
+    analysis_focus: List[str] = Field(
+        default_factory=list,
+        description="Focus dimension keys (e.g. ['economic', 'risk']) "
+                    "steering report emphasis and simulation topics.",
+    )
     # Optional document text the user uploaded on the Scenario page.
     # Extracted server-side via /api/project/extract-doc-text (PDF/CSV/
     # XLSX/JSON → plain text) and injected into stakeholder_expander's
