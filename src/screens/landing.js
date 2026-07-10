@@ -155,20 +155,81 @@ function buildArchPoster() {
   return `<svg viewBox="0 0 1400 900" fill="none" class="af-poster">${dash}${rail}${gfx}${labels}</svg>`;
 }
 
+// Panel concept diagrams — Aaru-style isometric technical illustrations:
+// thin line art, small node dots, faint connector/grid lines. Not flat icons.
+const _r1 = (n) => Math.round(n * 10) / 10;
+const _dot = (x, y, rad) => `<circle cx="${_r1(x)}" cy="${_r1(y)}" r="${rad}" fill="currentColor" stroke="none"/>`;
+
+// 03 — crossing orbital paths with travelling nodes and a masked person hub.
+function pgOrbits() {
+  const cx = 60, cy = 62, rx = 43, ry = 17;
+  const rot = (deg) => (deg * Math.PI) / 180;
+  const ptOn = (rotDeg, tDeg) => {
+    const t = rot(tDeg), a = rot(rotDeg);
+    const x0 = rx * Math.cos(t), y0 = ry * Math.sin(t);
+    return [cx + x0 * Math.cos(a) - y0 * Math.sin(a), cy + x0 * Math.sin(a) + y0 * Math.cos(a)];
+  };
+  const e1 = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" transform="rotate(-20 ${cx} ${cy})"/>`;
+  const e2 = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" transform="rotate(20 ${cx} ${cy})"/>`;
+  const n1 = ptOn(-20, 205), n2 = ptOn(20, 15), n3 = ptOn(-20, 340);
+  const nodes = _dot(n1[0], n1[1], 3) + _dot(n2[0], n2[1], 2.4) + _dot(n3[0], n3[1], 2);
+  const mask = `<circle cx="${cx}" cy="${cy}" r="13" class="af-fill"/>`;
+  const person = `<circle cx="${cx}" cy="${cy - 4.5}" r="5.2"/><path d="M${cx - 8} ${cy + 10.5}c0-6 3.5-9.5 8-9.5s8 3.5 8 9.5"/>`;
+  return e1 + e2 + nodes + mask + person;
+}
+
+// 02 — isometric hex lattice: hub node spoked out to six vertices.
+function pgHexLattice() {
+  const cx = 60, cy = 58, R = 31;
+  const pts = [-90, -30, 30, 90, 150, 210].map((d) => {
+    const a = (d * Math.PI) / 180;
+    return [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+  });
+  const hex = `<polygon points="${pts.map((p) => `${_r1(p[0])},${_r1(p[1])}`).join(' ')}"/>`;
+  const spokes = pts.map((p) => `<line x1="${cx}" y1="${cy}" x2="${_r1(p[0])}" y2="${_r1(p[1])}" class="af-grid-thin"/>`).join('');
+  const nodes = pts.map((p, i) => _dot(p[0], p[1], i % 2 === 0 ? 3 : 2.2)).join('');
+  const hub = _dot(cx, cy, 4);
+  const tickTop = `<line x1="${_r1(pts[0][0])}" y1="${_r1(pts[0][1])}" x2="${_r1(pts[0][0])}" y2="${_r1(pts[0][1] - 9)}"/>`;
+  const tickBot = `<line x1="${_r1(pts[3][0])}" y1="${_r1(pts[3][1])}" x2="${_r1(pts[3][0])}" y2="${_r1(pts[3][1] + 9)}"/>`;
+  return hex + spokes + nodes + hub + tickTop + tickBot;
+}
+
+// 01 — isometric platform with a recorded trace: pegs of varying height, dot at each top.
+function pgTraceTrack() {
+  const cx = 60, cy = 90, hw = 41, hh = 15;
+  const Lx = cx - hw, Ly = cy, ux = hw, uy = -hh, vx = hw, vy = hh;
+  const platform = `<polygon points="${_r1(cx)},${_r1(cy - hh)} ${_r1(cx + hw)},${_r1(cy)} ${_r1(cx)},${_r1(cy + hh)} ${_r1(cx - hw)},${_r1(cy)}"/>`;
+  let grid = '';
+  for (let i = 1; i < 3; i++) {
+    const a = i / 3;
+    grid += `<line x1="${_r1(Lx + a * ux)}" y1="${_r1(Ly + a * uy)}" x2="${_r1(Lx + a * ux + vx)}" y2="${_r1(Ly + a * uy + vy)}" class="af-grid-thin"/>`;
+    grid += `<line x1="${_r1(Lx + a * vx)}" y1="${_r1(Ly + a * vy)}" x2="${_r1(Lx + a * vx + ux)}" y2="${_r1(Ly + a * vy + uy)}" class="af-grid-thin"/>`;
+  }
+  const As = [0.1, 0.3, 0.5, 0.7, 0.9], heights = [11, 24, 16, 31, 19];
+  const pegs = As.map((a, i) => {
+    const bx = Lx + a * ux, by = Ly + a * uy;
+    return { base: [bx, by], top: [bx, by - heights[i]] };
+  });
+  const pegLines = pegs.map((p) => `<line x1="${_r1(p.base[0])}" y1="${_r1(p.base[1])}" x2="${_r1(p.top[0])}" y2="${_r1(p.top[1])}" class="af-grid-thin"/>`).join('');
+  const trace = `<polyline points="${pegs.map((p) => `${_r1(p.top[0])},${_r1(p.top[1])}`).join(' ')}"/>`;
+  const dots = pegs.map((p, i) => _dot(p.top[0], p.top[1], i === pegs.length - 1 ? 3.4 : 2.2)).join('');
+  return platform + grid + pegLines + trace + dots;
+}
+
 // The two guardrail modules that wrap the stack — shown as panels below it.
 const ARCH_SIDE = [
   { k: 'human', n: '01', t: 'Human in the Loop', d: 'Domain experts contribute knowledge, steer runs interactively, and review and approve every output — the model never acts unchecked, and each correction feeds back into the loop.',
-    g: '<path d="M18 38.5A29 29 0 0 1 74 38.5"/><path d="M0 0L-9 -4.6 -9 4.6Z" fill="currentColor" stroke="none" transform="translate(74 38.5) rotate(75)"/><path d="M74 53.5A29 29 0 0 1 18 53.5"/><path d="M0 0L-9 -4.6 -9 4.6Z" fill="currentColor" stroke="none" transform="translate(18 53.5) rotate(255)"/><circle cx="46" cy="42" r="6.5"/><path d="M33.5 62c0-7 5.4-11.5 12.5-11.5s12.5 4.5 12.5 11.5"/>' },
+    g: pgOrbits() },
   { k: 'verify', n: '02', t: 'Formal Verification', d: 'Four governance gates and model-checking-grounded verification enforce invariants, temporal logic, and safety — results are proven correct and consistent before they inform a decision.',
-    g: '<polygon points="46,24 73,39 46,54 19,39"/><line x1="19" y1="39" x2="19" y2="61"/><line x1="46" y1="54" x2="46" y2="76"/><line x1="73" y1="39" x2="73" y2="61"/><line x1="19" y1="61" x2="46" y2="76"/><line x1="46" y1="76" x2="73" y2="61"/><path d="M40 39l4.6 4.6 9.4-11"/>' },
+    g: pgHexLattice() },
   { k: 'summary', n: '03', t: 'Auditable & Replayable', d: 'Every quantitative claim carries a typed causal record, and every run replays from a signed manifest — so any decision can be traced, reproduced, and defended.',
-    g: '<polygon points="37,26 57,46 37,66 17,46"/><polygon points="55,26 75,46 55,66 35,46"/><circle cx="46" cy="46" r="13.5" class="af-fill"/><path d="M37.5 41A10 10 0 0 1 54.5 41"/><path d="M0 0L-6 -3.1 -6 3.1Z" fill="currentColor" stroke="none" transform="translate(54.5 41) rotate(59)"/><path d="M54.5 51A10 10 0 0 1 37.5 51"/><path d="M0 0L-6 -3.1 -6 3.1Z" fill="currentColor" stroke="none" transform="translate(37.5 51) rotate(239)"/>' },
+    g: pgTraceTrack() },
 ];
 function buildArchSide() {
   return ARCH_SIDE.map((C) => `
     <div class="lw-arch-panel lw-arch-panel--${C.k}">
       <div class="lw-arch-panel-top">
-        <svg viewBox="0 0 92 92" fill="none" class="lw-arch-panel-gfx">${C.g}</svg>
+        <svg viewBox="0 0 120 120" fill="none" class="lw-arch-panel-gfx">${C.g}</svg>
         <span class="lw-arch-panel-kick">${C.n}</span>
       </div>
       <div class="lw-arch-panel-foot"><h3>${C.t}</h3><p>${C.d}</p></div>
