@@ -349,59 +349,6 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
-    <!-- Architecture: the layered system (data → world model → simulation → decisions).
-         Hidden for now (per request) — markup kept so it can be restored by
-         removing style="display:none". -->
-    <section class="lw-arch" data-sec="arch" style="display:none">
-      <div class="lw-container">
-        <div class="lw-arch-head lw-reveal">
-          <span class="lw-mono lw-muted">Architecture</span>
-          <h2 class="lw-display lw-sechead lw-sechead--sm">From data to decisions.</h2>
-          <p class="lw-arch-lead">A causal economic world model — grounded in real data, simulated forward, checked for correctness, with humans in the loop at every step.</p>
-        </div>
-
-        <div class="lw-arch-grid lw-reveal">
-          <aside class="lw-arch-rail lw-arch-rail--human">
-            <span class="lw-arch-rail-t">Human in the loop</span>
-            <ul>
-              ${['Expert input & knowledge', 'Interactive steering', 'Review & approval', 'Feedback & learning'].map((x) => `<li>${x}</li>`).join('')}
-            </ul>
-          </aside>
-
-          <div class="lw-arch-stack">
-            ${[
-              { k: 'decision', t: 'Decision Intelligence', s: 'Generate, evaluate, and recommend actions', items: ['Scenario Generation', 'Policy Optimization', 'Counterfactual Analysis', 'Decision Recommendation'] },
-              { k: 'engine', t: 'Economic Simulation Engine', s: 'Simulate how the world evolves', items: ['Behavioral Agents', 'Institution Dynamics', 'Market Dynamics', 'Shock Propagation', 'Scenario Execution'] },
-              { k: 'model', t: 'Economic World Model', s: 'A structured, causal representation of the economy', items: ['Ontology', 'Behavior Models', 'Causal Structure', 'Institution Models', 'Constraints & Rules'] },
-              { k: 'data', t: 'Data Foundation', s: 'Diverse, high-quality, and continuously updated', items: ['Time-Series Data', 'Documents & Reports', 'Structured Data', 'Real-time Events', 'APIs & External Data'] },
-            ].map((L, i) => `
-              <div class="lw-arch-layer lw-arch-layer--${L.k}">
-                <div class="lw-arch-layer-h">
-                  <h3>${L.t}</h3>
-                  <span>${L.s}</span>
-                </div>
-                <div class="lw-arch-items">
-                  ${L.items.map((it) => `<span class="lw-arch-item">${it}</span>`).join('')}
-                </div>
-              </div>
-              ${i === 2 ? '<div class="lw-arch-state"><span>World State</span><small>Shared state representation</small></div>' : ''}
-            `).join('')}
-          </div>
-
-          <aside class="lw-arch-rail lw-arch-rail--verify">
-            <span class="lw-arch-rail-t">Formal Verification</span>
-            <ul>
-              ${['Invariants & constraints', 'Temporal logic', 'Model checking', 'Safety & correctness'].map((x) => `<li>${x}</li>`).join('')}
-            </ul>
-          </aside>
-        </div>
-
-        <div class="lw-arch-tags lw-reveal">
-          ${['Causally grounded', 'Behaviorally realistic', 'Formally verified', 'Human-centered'].map((t) => `<span>${t}</span>`).join('')}
-        </div>
-      </div>
-    </section>
-
     <section class="lw-compare-sec" data-sec="compare">
       <div class="lw-container">
         <div class="lw-compare-head lw-reveal">
@@ -785,7 +732,7 @@ export function createLanding(onStart, onDemo) {
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {
