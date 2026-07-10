@@ -4,6 +4,7 @@
 // Talks to the camel-free backend: /api/scoping, /api/population, /api/survey.
 
 import { authFetchJson } from '../lib/api.js';
+import { simReportCard } from './report-view.js';
 
 const SAMPLE_MARGINALS = {
   age: { '18-24': 0.13, '25-34': 0.21, '35-49': 0.28, '50-64': 0.24, '65+': 0.14 },
@@ -20,7 +21,6 @@ const ANGLES = [
   ['institution', '机构 / NGO / 基金会'],
 ];
 
-const STANCE_BARS = [['支持', '#10b981'], ['中立', '#64748b'], ['反对', '#ef4444']];
 
 const _box = 'border:1px solid #2a2f3a;border-radius:10px;padding:16px;margin:12px 0;background:#141821;';
 const _btn = 'padding:10px 18px;border-radius:8px;border:none;background:#3b82f6;color:#fff;cursor:pointer;font-size:14px;';
@@ -204,13 +204,6 @@ export function createScoping() {
     }
   });
 
-  function _bar(dist) {
-    return STANCE_BARS.map(([k, c]) => {
-      const p = Math.round((dist[k] || 0) * 100);
-      return `<span style="display:inline-block;width:${Math.max(2, p)}px;height:12px;background:${c};" title="${k} ${p}%"></span>`;
-    }).join('') + ` <span style="color:#94a3b8;font-size:11px;">支${Math.round((dist['支持']||0)*100)}/中${Math.round((dist['中立']||0)*100)}/反${Math.round((dist['反对']||0)*100)}</span>`;
-  }
-
   function currentDepts() {
     if (!orgTree) return [];
     const removed = new Set(orgEdits.remove);
@@ -255,21 +248,8 @@ export function createScoping() {
 
   function renderSim(d) { renderSimInto(d, $('#sc-panel-out')); }
   function renderSimInto(d, target) {
-    const ov = d.overall || {};
-    const h = d.headline || {};
-    let html = `<div style="${_box}background:#1a1030;">`;
-    html += `<div style="font-size:15px;">总体：<b style="color:#c084fc;">${ov.stance || '-'}</b>（${ov.n_total || 0} 人）　净研判 <b>${h.net_assessment || '-'}</b></div>`;
-    html += `<div style="color:#cbd5e1;font-size:13px;margin:4px 0 10px;">${h.summary || ''}</div>`;
-    (d.departments || []).forEach(dep => {
-      html += `<div style="border-top:1px solid #2a2f3a;padding:7px 0;">
-        <b style="color:#d8b4fe;">${dep.department}</b>
-        <span style="color:#64748b;font-size:12px;">（${dep.n}人 → ${dep.stance}）</span><br>
-        <div style="margin-top:3px;">${_bar(dep.distribution || {})}</div>
-      </div>`;
-    });
-    if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;
-    html += '</div>';
-    (target || $('#sc-panel-out')).innerHTML = html;
+    // Same professional report card the Benchmark page uses.
+    (target || $('#sc-panel-out')).innerHTML = simReportCard(d || {}, { title: 'LokaWorld' });
   }
 
   // ②d streaming org-simulation — show the process live via SSE
