@@ -183,6 +183,69 @@ def select_relevant_subtree(scenario: str, org_tree: OrgTree, *,
                    nodes=[n for n in org_tree.nodes if n.node_id in keep])
 
 
+_LOCALIZE_SYS = (
+    "你要把通用组织架构适配到具体国家或行业。给定通用顶层部门列表和一个国家/行业，"
+    "补充该国家/行业【特有的、通用列表里没有的】顶层部门（只补特有的，别重复已有）。"
+    "只输出 JSON 数组，每项 {\"node_id\",\"name\",\"mandate\"}。"
+)
+
+
+def localize_org_tree(org_tree: OrgTree, locale: str, *,
+                      adapt_fn=None, complete_fn=None) -> OrgTree:
+    """
+    Overlay country/industry-specific top-level departments onto the generic
+    template (e.g. 卡塔尔→旅游部突出；某科技公司→AI 研究院）. `adapt_fn(locale,
+    existing_nodes)->[node dicts]` is injectable; default asks the LLM. New
+    nodes are added under the root, deduped by id/name, capped at ORG_MAX_NODES.
+    """
+    import json as _json
+    import re as _re
+    if not locale:
+        return org_tree
+    root = next((n for n in org_tree.nodes if n.kind == "angle_root"), None)
+    if root is None:
+        return org_tree
+    existing_names = {n.name for n in org_tree.nodes}
+    existing_ids = {n.node_id for n in org_tree.nodes}
+
+    if adapt_fn is not None:
+        extras = adapt_fn(locale, list(org_tree.nodes)) or []
+    else:
+        if complete_fn is None:
+            try:
+                from .llm_adapter import complete as complete_fn  # type: ignore
+            except ImportError:
+                from llm_adapter import complete as complete_fn  # type: ignore
+        top = [{"name": n.name, "mandate": n.mandate or ""}
+               for n in org_tree.children_of(root.node_id)]
+        user = (f"国家/行业：{locale}\n通用顶层部门：{_json.dumps(top, ensure_ascii=False)}\n"
+                "输出该国家/行业特有的顶层部门 JSON 数组。")
+        extras = []
+        try:
+            m = _re.search(r"\[.*\]", complete_fn(_LOCALIZE_SYS, user) or "", _re.DOTALL)
+            if m:
+                extras = _json.loads(m.group(0))
+        except Exception:
+            extras = []
+
+    nodes = list(org_tree.nodes)
+    for raw in (extras if isinstance(extras, list) else []):
+        if len(nodes) >= ORG_MAX_NODES:
+            break
+        raw = raw if isinstance(raw, dict) else {}
+        nid, name = str(raw.get("node_id") or ""), str(raw.get("name") or "")
+        if not name or name in existing_names or nid in existing_ids:
+            continue
+        node = _to_node({"node_id": nid or f"loc_{len(nodes)}", "level": 1,
+                         "kind": "ministry", "name": name, "parent_id": root.node_id,
+                         "mandate": raw.get("mandate")}, "llm")
+        if node:
+            nodes.append(node)
+            existing_names.add(name)
+            existing_ids.add(node.node_id)
+    return OrgTree(tree_id=org_tree.tree_id, angle=org_tree.angle, nodes=nodes)
+
+
 _EXTEND_SYS = (
     "你是组织架构专家。给定一个角度、一个话题和已有的组织节点，"
     "补充与该话题最相关的下级部门/组织（只补相关的，别堆砌）。只输出 JSON 数组。"

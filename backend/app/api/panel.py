@@ -64,6 +64,8 @@ def run():
 
     org_tree = ob.build_org_tree(angle, topic=topic,
                                  user_edits=body.get("org_user_edits"))
+    if body.get("locale"):   # country/industry-specific departments
+        org_tree = ob.localize_org_tree(org_tree, body["locale"], complete_fn=complete_fn)
     if body.get("focus"):   # boundary: only scenario-relevant departments
         org_tree = ob.select_relevant_subtree(topic, org_tree, complete_fn=complete_fn)
     report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn)
@@ -90,6 +92,8 @@ def simulate():
 
     n = max(1, min(int(body.get("n", osim.DEFAULT_N)), 50))
     org_tree = ob.build_org_tree(angle, topic=topic, user_edits=body.get("org_user_edits"))
+    if body.get("locale"):   # country/industry-specific departments
+        org_tree = ob.localize_org_tree(org_tree, body["locale"], complete_fn=complete_fn)
     if body.get("focus"):   # boundary: only scenario-relevant departments simulate
         org_tree = ob.select_relevant_subtree(topic, org_tree, complete_fn=complete_fn)
     report = osim.run_org_simulation(topic, org_tree, n=n, angle=angle.value,

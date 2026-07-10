@@ -97,6 +97,34 @@ def test_select_empty_keeps_full_tree():
     assert len(pruned.nodes) == len(tree.nodes)                # fallback: no prune-to-empty
 
 
+def test_localize_adds_country_specific():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    localized = ob.localize_org_tree(
+        tree, "卡塔尔",
+        adapt_fn=lambda locale, nodes: [
+            {"node_id": "qta_tour", "name": "旅游部", "mandate": "旅游与大型赛事"},
+            {"node_id": "dup", "name": "财政部", "mandate": "x"},   # dup name → skipped
+        ])
+    names = {n.name for n in localized.nodes}
+    assert "旅游部" in names
+    tour = next(n for n in localized.nodes if n.name == "旅游部")
+    assert tour.source == "llm" and tour.parent_id == "root"
+    # 财政部 not duplicated
+    assert sum(1 for n in localized.nodes if n.name == "财政部") == 1
+
+
+def test_localize_via_llm_complete_fn():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    out = ob.localize_org_tree(tree, "石油国",
+                               complete_fn=lambda s, u: '[{"node_id":"swf","name":"主权基金","mandate":"m"}]')
+    assert any(n.name == "主权基金" for n in out.nodes)
+
+
+def test_localize_empty_locale_noop():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    assert len(ob.localize_org_tree(tree, "").nodes) == len(tree.nodes)
+
+
 def test_orphan_nodes_dropped():
     def extend(angle, topic, existing):
         return [{"node_id": "orphan", "level": 2, "kind": "team",
