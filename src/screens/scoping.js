@@ -18,6 +18,8 @@ const ANGLES = [
   ['institution', '机构 / NGO / 基金会'],
 ];
 
+const STANCE_BARS = [['支持', '#10b981'], ['中立', '#64748b'], ['反对', '#ef4444']];
+
 const _box = 'border:1px solid #2a2f3a;border-radius:10px;padding:16px;margin:12px 0;background:#141821;';
 const _btn = 'padding:10px 18px;border-radius:8px;border:none;background:#3b82f6;color:#fff;cursor:pointer;font-size:14px;';
 const _pre = 'white-space:pre-wrap;font-size:12px;color:#cbd5e1;max-height:280px;overflow:auto;';
@@ -46,6 +48,7 @@ export function createScoping() {
       <div style="margin-top:10px;">
         <button id="sc-build" style="${_btn}">生成圈定方案</button>
         <button id="sc-panel" style="${_btn}background:#8b5cf6;margin-left:8px;">跑部门多维分析</button>
+        <button id="sc-sim" style="${_btn}background:#a855f7;margin-left:8px;">部门群体模拟(3人/部门)</button>
         <button id="sc-run" style="${_btn}background:#10b981;margin-left:8px;">构建人群并跑调研</button>
         <span id="sc-status" style="margin-left:10px;color:#94a3b8;font-size:13px;"></span>
       </div>
@@ -168,6 +171,53 @@ export function createScoping() {
         <div style="color:#e5e7eb;font-size:13px;margin:4px 0;">${dim.perspective || ''}</div>
         <div style="color:#94a3b8;font-size:12px;">${imp}</div>
         ${(dim.risks && dim.risks.length) ? `<div style="color:#fca5a5;font-size:12px;">风险：${dim.risks.join('；')}</div>` : ''}
+      </div>`;
+    });
+    if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;
+    html += '</div>';
+    $('#sc-panel-out').innerHTML = html;
+  }
+
+  // ②c org-simulation: N staff per department simulate → roll up
+  $('#sc-sim').addEventListener('click', async () => {
+    if (angle === 'population') {
+      $('#sc-panel-out').innerHTML =
+        '<span style="color:#f59e0b;">部门群体模拟需要"组织"角度（政府/公司/机构）。</span>';
+      return;
+    }
+    status('部门群体模拟中（每部门 3 人，稍候）…');
+    try {
+      const r = await authFetchJson('/api/panel/simulate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle, n: 3 }),
+      });
+      renderSim(r.data || {});
+      status('');
+    } catch (e) {
+      status('');
+      $('#sc-panel-out').innerHTML =
+        `<span style="color:#f87171;">模拟失败：${e}（后端需 LLM_API_KEY）</span>`;
+    }
+  });
+
+  function _bar(dist) {
+    return STANCE_BARS.map(([k, c]) => {
+      const p = Math.round((dist[k] || 0) * 100);
+      return `<span style="display:inline-block;width:${Math.max(2, p)}px;height:12px;background:${c};" title="${k} ${p}%"></span>`;
+    }).join('') + ` <span style="color:#94a3b8;font-size:11px;">支${Math.round((dist['支持']||0)*100)}/中${Math.round((dist['中立']||0)*100)}/反${Math.round((dist['反对']||0)*100)}</span>`;
+  }
+
+  function renderSim(d) {
+    const ov = d.overall || {};
+    const h = d.headline || {};
+    let html = `<div style="${_box}background:#1a1030;">`;
+    html += `<div style="font-size:15px;">总体：<b style="color:#c084fc;">${ov.stance || '-'}</b>（${ov.n_total || 0} 人）　净研判 <b>${h.net_assessment || '-'}</b></div>`;
+    html += `<div style="color:#cbd5e1;font-size:13px;margin:4px 0 10px;">${h.summary || ''}</div>`;
+    (d.departments || []).forEach(dep => {
+      html += `<div style="border-top:1px solid #2a2f3a;padding:7px 0;">
+        <b style="color:#d8b4fe;">${dep.department}</b>
+        <span style="color:#64748b;font-size:12px;">（${dep.n}人 → ${dep.stance}）</span><br>
+        <div style="margin-top:3px;">${_bar(dep.distribution || {})}</div>
       </div>`;
     });
     if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;

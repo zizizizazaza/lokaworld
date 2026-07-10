@@ -23,9 +23,14 @@ from flask import Flask  # noqa: E402
 
 
 def _mock(system, user):
-    if "各部门分析" in user:
+    if "各部门分析" in user:                       # synthesis
         return ('{"cross_cutting":"权衡","headline":{"summary":"积极","net_assessment":"positive",'
                 '"confidence":0.7},"prediction":{"direction":"positive","confidence":0.7,"rationale":"r"}}')
+    if "数组" in user:                             # org-sim staff generation
+        return ('[{"role":"处长","narrative":"甲"},{"role":"科员","narrative":"乙"},'
+                '{"role":"顾问","narrative":"丙"}]')
+    if "你的立场是" in user:                        # org-sim stance survey
+        return '{"choice":"支持","reason":"r"}'
     return ('{"perspective":"立场","impacts":[{"aspect":"经济","direction":"正","magnitude":"高",'
             '"rationale":"r"}],"risks":["r1"],"assessment":"判断","confidence":0.6}')
 
@@ -63,3 +68,18 @@ def test_panel_rejects_population_angle():
 def test_panel_no_llm_503():
     r = _client(with_llm=False).post("/api/panel/run", json={"topic": "x", "angle": "government"})
     assert r.status_code == 503
+
+
+def test_panel_simulate_government():
+    r = _client().post("/api/panel/simulate",
+                       json={"topic": "卡塔尔办世界杯", "angle": "government", "n": 3})
+    assert r.status_code == 200
+    data = r.get_json()["data"]
+    assert len(data["departments"]) == 7
+    assert data["overall"]["n_total"] == 21       # 7 × 3 staff
+    assert data["n_per_leaf"] == 3 and "org_tree" in data
+
+
+def test_simulate_rejects_population_angle():
+    r = _client().post("/api/panel/simulate", json={"topic": "x", "angle": "population"})
+    assert r.status_code == 400

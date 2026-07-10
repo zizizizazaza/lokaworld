@@ -17,10 +17,12 @@ from flask import Blueprint, current_app, jsonify, request
 try:  # in-app
     from ..services import org_builder as ob
     from ..services import org_panel as op
+    from ..services import org_simulation as osim
     from ..services.scoping import resolve_angle
 except ImportError:  # standalone (tests)
     import org_builder as ob
     import org_panel as op
+    import org_simulation as osim
     from scoping import resolve_angle
 
 panel_bp = Blueprint("panel", __name__)
@@ -63,5 +65,30 @@ def run():
     org_tree = ob.build_org_tree(angle, topic=topic,
                                  user_edits=body.get("org_user_edits"))
     report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn)
+    report["org_tree"] = org_tree.model_dump()
+    return jsonify({"success": True, "data": report})
+
+
+@panel_bp.route("/simulate", methods=["POST"])
+def simulate():
+    """Multi-agent org simulation: N staff per leaf → survey → roll up the tree."""
+    body = request.get_json(force=True, silent=True) or {}
+    topic = (body.get("topic") or "").strip()
+    if not topic:
+        return jsonify({"success": False, "error": "topic required"}), 400
+
+    angle = resolve_angle(body.get("angle"))
+    if not angle.is_organization:
+        return jsonify({"success": False,
+                        "error": "simulate needs an organization angle"}), 400
+
+    complete_fn = _resolve_complete()
+    if complete_fn is None:
+        return jsonify({"success": False, "error": "no LLM available (set LLM_API_KEY)"}), 503
+
+    n = max(1, min(int(body.get("n", osim.DEFAULT_N)), 50))
+    org_tree = ob.build_org_tree(angle, topic=topic, user_edits=body.get("org_user_edits"))
+    report = osim.run_org_simulation(topic, org_tree, n=n, angle=angle.value,
+                                     complete_fn=complete_fn)
     report["org_tree"] = org_tree.model_dump()
     return jsonify({"success": True, "data": report})
