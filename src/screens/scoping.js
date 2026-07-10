@@ -51,6 +51,7 @@ export function createScoping() {
         <button id="sc-build" style="${_btn}">生成圈定方案</button>
         <button id="sc-panel" style="${_btn}background:#8b5cf6;margin-left:8px;">跑部门多维分析</button>
         <button id="sc-sim" style="${_btn}background:#a855f7;margin-left:8px;">部门群体模拟(3人/部门)</button>
+        <button id="sc-sim-stream" style="${_btn}background:#7c3aed;margin-left:8px;">流式模拟(看过程)</button>
         <button id="sc-run" style="${_btn}background:#10b981;margin-left:8px;">构建人群并跑调研</button>
         <span id="sc-status" style="margin-left:10px;color:#94a3b8;font-size:13px;"></span>
       </div>
@@ -209,7 +210,8 @@ export function createScoping() {
     }).join('') + ` <span style="color:#94a3b8;font-size:11px;">支${Math.round((dist['支持']||0)*100)}/中${Math.round((dist['中立']||0)*100)}/反${Math.round((dist['反对']||0)*100)}</span>`;
   }
 
-  function renderSim(d) {
+  function renderSim(d) { renderSimInto(d, $('#sc-panel-out')); }
+  function renderSimInto(d, target) {
     const ov = d.overall || {};
     const h = d.headline || {};
     let html = `<div style="${_box}background:#1a1030;">`;
@@ -224,8 +226,45 @@ export function createScoping() {
     });
     if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;
     html += '</div>';
-    $('#sc-panel-out').innerHTML = html;
+    (target || $('#sc-panel-out')).innerHTML = html;
   }
+
+  // ②d streaming org-simulation — show the process live via SSE
+  $('#sc-sim-stream').addEventListener('click', () => {
+    if (angle === 'population') {
+      $('#sc-panel-out').innerHTML = '<span style="color:#f59e0b;">流式模拟需要"组织"角度。</span>';
+      return;
+    }
+    const topic = topicEl.value.trim();
+    if (!topic) return;
+    const params = new URLSearchParams({ topic, angle, n: '3' });
+    $('#sc-panel-out').innerHTML =
+      `<div style="${_box}background:#160f26;">
+         <div id="sc-stream-log" style="font-family:monospace;font-size:12px;color:#cbd5e1;white-space:pre-wrap;max-height:260px;overflow:auto;"></div>
+         <div id="sc-stream-final" style="margin-top:10px;"></div>
+       </div>`;
+    const logEl = $('#sc-stream-log');
+    const line = (t) => { logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
+    status('模拟中（实时过程）…');
+    const es = new EventSource('/api/panel/simulate/stream?' + params.toString());
+    es.onmessage = (e) => {
+      let ev; try { ev = JSON.parse(e.data); } catch { return; }
+      if (ev.type === 'start') line(`▸ 开始：${ev.leaves} 个部门 × ${ev.n_per_leaf} 人`);
+      else if (ev.type === 'leaf') line(`  ✓ ${ev.name} → ${ev.stance}   ${JSON.stringify(ev.distribution || {})}`);
+      else if (ev.type === 'synthesis') line(`⚑ ${ev.name}（负责人综合）→ ${ev.stance}`);
+      else if (ev.type === 'done') {
+        line('✅ 完成');
+        status('');
+        es.close();
+        const prev = $('#sc-panel-out'); // renderSim writes into #sc-panel-out; keep the log by rendering into final
+        renderSimInto(ev.report, $('#sc-stream-final'));
+      } else if (ev.type === 'error') {
+        line('❌ 失败：' + ev.error + '（后端需 LLM_API_KEY）');
+        status(''); es.close();
+      }
+    };
+    es.onerror = () => { line('❌ 连接中断（检查后端/EventSource 支持）'); status(''); es.close(); };
+  });
 
   // ③ build population + run survey (population path)
   $('#sc-run').addEventListener('click', async () => {

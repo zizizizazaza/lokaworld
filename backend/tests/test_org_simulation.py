@@ -48,3 +48,15 @@ def test_run_org_simulation_rolls_up():
     # 财政部 now has sub-bureaus → it's a synthesis node (per-level synthesis at depth)
     mof = next(d for d in rep["departments"] if d["name"] == "财政部")
     assert mof["kind"] == "synthesis" and len(mof["children"]) == 2 and mof["stance"] == "支持"
+
+
+def test_progress_cb_emits_events():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    events = []
+    osim.run_org_simulation("话题", tree, n=2, angle="government",
+                            complete_fn=_mock, progress_cb=events.append)
+    types = [e["type"] for e in events]
+    assert types[0] == "start"                       # start first
+    assert "leaf" in types and "synthesis" in types  # per-department events streamed
+    leaf_ev = next(e for e in events if e["type"] == "leaf")
+    assert leaf_ev["name"] and leaf_ev["stance"] == "支持"

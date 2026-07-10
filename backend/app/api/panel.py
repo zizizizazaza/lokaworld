@@ -12,7 +12,7 @@ Needs an organization angle (government / company / institution) and an LLM
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 
 try:  # in-app
     from ..services import org_builder as ob
@@ -101,3 +101,60 @@ def simulate():
                                      complete_fn=complete_fn)
     report["org_tree"] = org_tree.model_dump()
     return jsonify({"success": True, "data": report})
+
+
+@panel_bp.route("/simulate/stream", methods=["GET"])
+def simulate_stream():
+    """SSE: stream the org simulation process (per-department events) live.
+
+    EventSource is GET-only, so params come via query string. The heavy work
+    runs in a worker thread that pushes progress events onto a queue; the
+    response generator drains the queue as `data:` SSE frames.
+    """
+    import json
+    import queue
+    import threading
+
+    topic = (request.args.get("topic") or "").strip()
+    if not topic:
+        return jsonify({"success": False, "error": "topic required"}), 400
+    angle = resolve_angle(request.args.get("angle"))
+    if not angle.is_organization:
+        return jsonify({"success": False, "error": "simulate needs an organization angle"}), 400
+    complete_fn = _resolve_complete(request.args.get("model"))
+    if complete_fn is None:
+        return jsonify({"success": False, "error": "no LLM available (set LLM_API_KEY)"}), 503
+
+    n = max(1, min(int(request.args.get("n", osim.DEFAULT_N)), 50))
+    locale = request.args.get("locale") or None
+    focus = (request.args.get("focus") or "").lower() in ("1", "true", "yes")
+
+    q: "queue.Queue" = queue.Queue()
+
+    def worker():
+        try:
+            tree = ob.build_org_tree(angle, topic=topic)
+            if locale:
+                tree = ob.localize_org_tree(tree, locale, complete_fn=complete_fn)
+            if focus:
+                tree = ob.select_relevant_subtree(topic, tree, complete_fn=complete_fn)
+            report = osim.run_org_simulation(topic, tree, n=n, angle=angle.value,
+                                             complete_fn=complete_fn,
+                                             progress_cb=lambda ev: q.put(ev))
+            report["org_tree"] = tree.model_dump()
+            q.put({"type": "done", "report": report})
+        except Exception as e:  # noqa: BLE001
+            q.put({"type": "error", "error": str(e)})
+        q.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def stream():
+        while True:
+            ev = q.get()
+            if ev is None:
+                break
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return Response(stream(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

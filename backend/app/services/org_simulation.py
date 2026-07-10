@@ -129,25 +129,42 @@ def synthesize_node(node, child_results: List[Dict[str, Any]], scenario: str,
             "children": child_results}
 
 
-def _sim_node(node, org_tree: OrgTree, scenario: str, n: int, complete_fn: CompleteFn) -> Dict[str, Any]:
+def _sim_node(node, org_tree: OrgTree, scenario: str, n: int, complete_fn: CompleteFn,
+              progress_cb=None) -> Dict[str, Any]:
     children = org_tree.children_of(node.node_id)
     if not children:
-        return simulate_leaf(node, scenario, n, complete_fn)
-    child_results = [_sim_node(c, org_tree, scenario, n, complete_fn) for c in children]
-    return synthesize_node(node, child_results, scenario, complete_fn)
+        r = simulate_leaf(node, scenario, n, complete_fn)
+        if progress_cb:
+            progress_cb({"type": "leaf", "name": node.name, "stance": r["stance"],
+                         "distribution": r["distribution"]})
+        return r
+    child_results = [_sim_node(c, org_tree, scenario, n, complete_fn, progress_cb)
+                     for c in children]
+    r = synthesize_node(node, child_results, scenario, complete_fn)
+    if progress_cb and node.kind != "angle_root":
+        progress_cb({"type": "synthesis", "name": node.name, "stance": r.get("stance")})
+    return r
 
 
 def run_org_simulation(scenario: str, org_tree: OrgTree, *, n: int = DEFAULT_N,
                        angle: Optional[str] = None,
-                       complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
-    """Recursive bottom-up sim: leaves simulate, every upper level synthesizes."""
+                       complete_fn: Optional[CompleteFn] = None,
+                       progress_cb=None) -> Dict[str, Any]:
+    """
+    Recursive bottom-up sim: leaves simulate, every upper level synthesizes.
+    `progress_cb(event: dict)` is called as each department/level finishes, so
+    the caller (e.g. an SSE endpoint) can stream the simulation process.
+    """
     fn = complete_fn or _default_complete()
     roots = ([nd for nd in org_tree.nodes if nd.kind == "angle_root"]
              or [nd for nd in org_tree.nodes if nd.parent_id is None])
     if not roots:
         return {"scenario": scenario, "angle": angle, "n_per_leaf": n,
                 "departments": [], "overall": {}, "headline": {}, "prediction": {}}
-    root_result = _sim_node(roots[0], org_tree, scenario, n, fn)
+    leaf_total = len([l for l in org_tree.leaves() if l.kind != "angle_root"])
+    if progress_cb:
+        progress_cb({"type": "start", "leaves": leaf_total, "n_per_leaf": n})
+    root_result = _sim_node(roots[0], org_tree, scenario, n, fn, progress_cb)
     departments = root_result.get("children", [])   # level-1 nodes
     stance = root_result.get("stance")
     conf = root_result.get("confidence")
