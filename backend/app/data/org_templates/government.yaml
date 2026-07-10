@@ -1,10 +1,17 @@
 angle: government
 nodes:
   - {node_id: root,   level: 0, kind: angle_root, name: 政府}
-  - {node_id: mofa,   level: 1, kind: ministry, name: 外交部, parent_id: root}
-  - {node_id: mof,    level: 1, kind: ministry, name: 财政部, parent_id: root}
-  - {node_id: cbank,  level: 1, kind: ministry, name: 央行,   parent_id: root}
-  - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, parent_id: root}
-  - {node_id: moe,    level: 1, kind: ministry, name: 能源部, parent_id: root}
-  - {node_id: moc,    level: 1, kind: ministry, name: 商务部, parent_id: root}
-  - {node_id: moj,    level: 1, kind: ministry, name: 司法部, parent_id: root}
+  - {node_id: mofa,   level: 1, kind: ministry, name: 外交部, parent_id: root,
+     mandate: "对外关系、国际形象与软实力、双多边外交、领事事务"}
+  - {node_id: mof,    level: 1, kind: ministry, name: 财政部, parent_id: root,
+     mandate: "财政预算、公共投资与支出、税收、债务与宏观财政可持续性"}
+  - {node_id: cbank,  level: 1, kind: ministry, name: 央行,   parent_id: root,
+     mandate: "货币政策、通胀与汇率、金融稳定、银行体系监管"}
+  - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, parent_id: root,
+     mandate: "公共卫生、医疗体系承载力、大型活动的卫生与安全"}
+  - {node_id: moe,    level: 1, kind: ministry, name: 能源部, parent_id: root,
+     mandate: "能源供应与安全、油气/电力、能源相关收入与转型"}
+  - {node_id: moc,    level: 1, kind: ministry, name: 商务部, parent_id: root,
+     mandate: "贸易与投资、旅游与会展、消费与本地产业、就业与中小企业"}
+  - {node_id: moi,    level: 1, kind: ministry, name: 基建与交通部, parent_id: root,
+     mandate: "基础设施与场馆建设、交通与物流、城市承载力与赛后利用"}

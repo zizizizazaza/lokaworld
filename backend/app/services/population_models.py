@@ -99,6 +99,7 @@ class OrgNode(BaseModel):
     name:              str
     parent_id:         Optional[str] = None
     source:            NodeSource    = "template"
+    mandate:           Optional[str] = None   # 职责范围 → drives the analyst prompt
     stance_hint:       Optional[str] = None   # → agent hard-boundary persona
     agent_count:       Optional[int] = None   # leaf: how many agents
     sub_population_id: Optional[str] = None   # leaf: attached sub-population

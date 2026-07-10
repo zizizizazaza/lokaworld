@@ -27,3 +27,4 @@ from .dashboard import dashboard_bp  # noqa: E402, F401
 from .population import population_bp  # noqa: E402, F401
 from .survey import survey_bp  # noqa: E402, F401
 from .scoping import scoping_bp  # noqa: E402, F401
+from .panel import panel_bp  # noqa: E402, F401

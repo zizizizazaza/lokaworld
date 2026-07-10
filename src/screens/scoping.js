@@ -45,10 +45,12 @@ export function createScoping() {
       <textarea id="sc-marginals" rows="6" style="width:100%;margin-top:6px;background:#0d1117;color:#e5e7eb;border:1px solid #2a2f3a;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;"></textarea>
       <div style="margin-top:10px;">
         <button id="sc-build" style="${_btn}">生成圈定方案</button>
+        <button id="sc-panel" style="${_btn}background:#8b5cf6;margin-left:8px;">跑部门多维分析</button>
         <button id="sc-run" style="${_btn}background:#10b981;margin-left:8px;">构建人群并跑调研</button>
         <span id="sc-status" style="margin-left:10px;color:#94a3b8;font-size:13px;"></span>
       </div>
       <div id="sc-scope" style="margin-top:12px;"></div>
+      <div id="sc-panel-out" style="margin-top:12px;"></div>
     </div>
 
     <div id="sc-results-box" style="${_box}display:none;">
@@ -128,6 +130,50 @@ export function createScoping() {
       status('');
     }
   });
+
+  // ②b org-panel: each department analyzes from its mandate → multi-angle report
+  $('#sc-panel').addEventListener('click', async () => {
+    if (angle === 'population') {
+      $('#sc-panel-out').innerHTML =
+        '<span style="color:#f59e0b;">部门多维分析需要"组织"角度（政府/公司/机构），当前是人群角度。</span>';
+      return;
+    }
+    status('部门分析中（每个部门一次 LLM，稍候）…');
+    try {
+      const r = await authFetchJson('/api/panel/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle }),
+      });
+      renderPanel(r.data || {});
+      status('');
+    } catch (e) {
+      status('');
+      $('#sc-panel-out').innerHTML =
+        `<span style="color:#f87171;">分析失败：${e}（后端需 LLM_API_KEY）</span>`;
+    }
+  });
+
+  function renderPanel(d) {
+    const h = d.headline || {};
+    let html = `<div style="${_box}background:#171326;">`;
+    html += `<div style="font-size:15px;margin-bottom:6px;">净研判：<b style="color:#a78bfa;">${h.net_assessment || '-'}</b>`;
+    html += `　置信度 ${h.confidence ?? '-'}</div>`;
+    html += `<div style="color:#cbd5e1;font-size:13px;margin-bottom:10px;">${h.summary || ''}</div>`;
+    (d.dimensions || []).forEach(dim => {
+      const imp = (dim.impacts || []).map(i =>
+        `　• [${i.direction || '?'}] ${i.aspect || ''}${i.magnitude ? '（' + i.magnitude + '）' : ''}：${i.rationale || ''}`).join('<br>');
+      html += `<div style="border-top:1px solid #2a2f3a;padding:8px 0;">
+        <b style="color:#c4b5fd;">${dim.department}</b>
+        <span style="color:#64748b;font-size:12px;">｜${dim.mandate || ''}</span>
+        <div style="color:#e5e7eb;font-size:13px;margin:4px 0;">${dim.perspective || ''}</div>
+        <div style="color:#94a3b8;font-size:12px;">${imp}</div>
+        ${(dim.risks && dim.risks.length) ? `<div style="color:#fca5a5;font-size:12px;">风险：${dim.risks.join('；')}</div>` : ''}
+      </div>`;
+    });
+    if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;
+    html += '</div>';
+    $('#sc-panel-out').innerHTML = html;
+  }
 
   // ③ build population + run survey (population path)
   $('#sc-run').addEventListener('click', async () => {

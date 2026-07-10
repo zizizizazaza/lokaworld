@@ -53,6 +53,7 @@ def _to_node(raw: Dict[str, Any], source: str) -> Optional[OrgNode]:
             name=str(raw["name"]),
             parent_id=raw.get("parent_id"),
             source=source,
+            mandate=raw.get("mandate"),
             stance_hint=raw.get("stance_hint"),
             agent_count=raw.get("agent_count"),
         )

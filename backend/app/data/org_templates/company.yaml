@@ -1,10 +1,17 @@
 angle: company
 nodes:
-  - {node_id: root,   level: 0, kind: angle_root,  name: 公司}
-  - {node_id: rnd,    level: 1, kind: department, name: 研发,       parent_id: root}
-  - {node_id: mkt,    level: 1, kind: department, name: 市场,       parent_id: root}
-  - {node_id: sales,  level: 1, kind: department, name: 销售,       parent_id: root}
-  - {node_id: fin,    level: 1, kind: department, name: 财务,       parent_id: root}
-  - {node_id: legal,  level: 1, kind: department, name: 法务,       parent_id: root}
-  - {node_id: ops,    level: 1, kind: department, name: 供应链与运营, parent_id: root}
-  - {node_id: hr,     level: 1, kind: department, name: 人力资源,    parent_id: root}
+  - {node_id: root,  level: 0, kind: angle_root, name: 公司}
+  - {node_id: rnd,   level: 1, kind: department, name: 研发, parent_id: root,
+     mandate: "产品与技术研发、创新路线、技术可行性与投入"}
+  - {node_id: mkt,   level: 1, kind: department, name: 市场, parent_id: root,
+     mandate: "品牌、市场定位、需求与舆情、营销投放效果"}
+  - {node_id: sales, level: 1, kind: department, name: 销售, parent_id: root,
+     mandate: "收入与渠道、客户获取与留存、定价落地"}
+  - {node_id: fin,   level: 1, kind: department, name: 财务, parent_id: root,
+     mandate: "盈亏与现金流、投资回报、成本与预算、财务风险"}
+  - {node_id: legal, level: 1, kind: department, name: 法务, parent_id: root,
+     mandate: "合规、监管与法律风险、合同与知识产权"}
+  - {node_id: ops,   level: 1, kind: department, name: 供应链与运营, parent_id: root,
+     mandate: "生产与交付、供应链、产能与运营效率"}
+  - {node_id: hr,    level: 1, kind: department, name: 人力资源, parent_id: root,
+     mandate: "人才与组织、招聘与用工成本、员工影响"}
