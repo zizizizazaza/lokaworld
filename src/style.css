@@ -1578,9 +1578,13 @@ button { font-family: var(--font-sans); cursor: pointer; border: none; outline: 
   letter-spacing: 0.01em; margin: 22px 0 8px;
 }
 .report-section__body blockquote {
-  margin: 16px 0; padding: 12px 18px;
-  border-left: 3px solid #fb7c4d; background: #fef9f3;
-  font-style: italic; color: #334155; border-radius: 0 6px 6px 0;
+  /* Frameless citation: left indent + italic, no coloured left stripe.
+     A >1px side-stripe accent is an anti-pattern; the indent + serif italic
+     carries the citation, matching the case-page report treatment. (No
+     ::before quote glyph here — the data-source badge owns ::before.) */
+  margin: 20px 0; padding: 4px 0 4px 22px;
+  border: 0; background: none; border-radius: 0;
+  font-style: italic; color: #334155;
 }
 .report-section__body blockquote cite {
   display: block; margin-top: 6px; font-style: normal; font-size: 12px;
@@ -2980,12 +2984,14 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 }
 
 /* Data tables — premium with hover rows */
+/* Frameless editorial table (aligns the standalone report page with the
+   case-page archive): no outer frame / radius / gradient header / zebra /
+   blue hover. A single ink underline carries the header; hairline row rules
+   carry the body — the way a well-set financial table reads.
+   (The case page keeps its own scoped .flow-screen--case override below.) */
 .report-data-table {
   overflow-x: auto;
-  margin: 16px 0;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  overflow: hidden;
+  margin: 20px 0;
 }
 .report-data-table table {
   width: 100%;
@@ -2993,35 +2999,26 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
   font-size: 12px;
 }
 .report-data-table th {
-  padding: 10px 12px;
+  padding: 10px 12px 8px;
   text-align: left;
   font-weight: 700;
-  font-size: 11px;
-  color: var(--text-primary);
-  background: linear-gradient(135deg, var(--bg-secondary), rgba(35,131,226,0.03));
-  border-bottom: 2px solid var(--border-strong);
-  letter-spacing: 0.3px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  color: #5c6675;
+  background: none;
+  border-bottom: 2px solid var(--text-primary);
+  letter-spacing: 0.08em;
 }
 .report-data-table td {
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--text-secondary);
-  transition: background 0.15s ease;
-}
-.report-data-table tr:hover td {
-  background: rgba(35,131,226,0.02);
-}
-.report-data-table tbody tr:nth-child(even) td {
-  background: rgba(0,0,0,0.008);
-}
-.report-data-table tbody tr:nth-child(even):hover td {
-  background: rgba(35,131,226,0.03);
 }
 .report-data-table tfoot td {
   font-weight: 700;
   color: var(--text-primary);
-  border-top: 2px solid var(--border-strong);
-  background: linear-gradient(135deg, var(--bg-secondary), rgba(35,131,226,0.03));
+  border-top: 2px solid var(--text-primary);
+  background: none;
 }
 .param-table-title {
   margin-top: 20px;
@@ -7118,17 +7115,21 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 .report-doc { padding: 56px 64px 80px; background: #fffefa; border-left: 1px solid rgba(0,0,0,0.05); border-right: 1px solid rgba(0,0,0,0.05); min-width: 0; font-family: 'Source Serif 4', serif; color: #1a1a1a; font-size: 1.05rem; line-height: 1.7; }
 .report-doc__head { border-bottom: 1px solid rgba(0,0,0,0.08); padding-bottom: 36px; margin-bottom: 36px; }
 .report-doc__meta { font-family: 'JetBrains Mono', monospace; font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--flow-muted); display: inline-flex; gap: 10px; flex-wrap: wrap; margin-bottom: 22px; }
-.report-doc__class { color: var(--flow-accent); font-weight: 600; }
+/* Reading-surface accents overridden to the archive GOLD (not the flow-system
+   orange var --flow-accent, which also drives the scenario form / chat / buttons
+   and must stay orange). Keeps the report's prose accents aligned with the case
+   page without touching app chrome. */
+.report-doc__class { color: #a9853f; font-weight: 600; }
 .report-doc__sep { opacity: 0.4; }
 .report-doc__title { font-family: 'Source Serif 4', serif; font-weight: 400; font-size: clamp(2.2rem, 4vw, 3.2rem); line-height: 1.1; letter-spacing: -0.018em; color: var(--flow-fg); margin-bottom: 18px; }
-.report-doc__title em { font-style: italic; color: var(--flow-accent); font-weight: 400; }
+.report-doc__title em { font-style: italic; color: #a9853f; font-weight: 400; }
 .report-doc__byline { font-family: 'Inter Tight', sans-serif; font-size: 0.92rem; color: var(--flow-muted); }
 .report-doc__byline b { color: var(--flow-fg); font-weight: 600; }
 .report-doc__hero-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 32px; border: 1px solid rgba(0,0,0,0.08); border-radius: var(--flow-r-md); overflow: hidden; background: #fff; }
 .report-doc__hs { padding: 22px 24px; border-right: 1px solid rgba(0,0,0,0.06); }
 .report-doc__hs:last-child { border-right: none; }
 .report-doc__hs-num { font-family: 'Source Serif 4', serif; font-weight: 400; font-size: 2rem; line-height: 1.1; letter-spacing: -0.015em; color: var(--flow-fg); margin-bottom: 6px; }
-.report-doc__hs-num em { font-style: italic; color: var(--flow-accent); font-weight: 500; margin: 0 1px; }
+.report-doc__hs-num em { font-style: italic; color: #a9853f; font-weight: 500; margin: 0 1px; }
 .report-doc__hs-lbl { font-family: 'Inter Tight', sans-serif; font-size: 0.84rem; color: var(--flow-fg); line-height: 1.45; }
 .report-doc__hs-lbl span { display: block; color: var(--flow-muted); font-size: 0.78rem; margin-top: 3px; }
 
@@ -7140,8 +7141,8 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 .report-section__lead { font-size: 1.15rem; line-height: 1.6; color: var(--flow-fg); margin-bottom: 16px; }
 .report-section b { font-weight: 600; }
 
-.report-callout { margin: 22px 0; padding: 18px 22px; background: #fff8ee; border-left: 3px solid var(--flow-accent); border-radius: 0 var(--flow-r-md) var(--flow-r-md) 0; }
-.report-callout__label { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--flow-accent); margin-bottom: 6px; font-weight: 600; }
+.report-callout { margin: 22px 0; padding: 16px 20px; background: rgba(169,133,63,0.06); border: 1px solid rgba(169,133,63,0.22); border-radius: var(--flow-r-md); }
+.report-callout__label { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; letter-spacing: 0.14em; text-transform: uppercase; color: #8a6d2f; margin-bottom: 6px; font-weight: 600; }
 .report-callout p { margin: 0; font-family: 'Inter Tight', sans-serif; font-size: 0.92rem; line-height: 1.55; color: var(--flow-fg); }
 
 .report-finding { display: grid; grid-template-columns: 56px 1fr; gap: 20px; margin: 24px 0; padding: 20px 0; border-top: 1px solid rgba(0,0,0,0.06); }

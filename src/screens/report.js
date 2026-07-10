@@ -285,16 +285,16 @@ export function createReport() {
         line-height: 1;
       }
       #screen-report blockquote[data-source="web"]::before {
-        content: '🔗  Real-world source';
-        background: rgba(14,165,233,0.10);
-        color: #0369a1;
-        border: 1px solid rgba(14,165,233,0.35);
+        content: 'Real-world source';
+        background: rgba(169,133,63,0.09);
+        color: #8a6d2f;
+        border: 1px solid rgba(169,133,63,0.32);
       }
       #screen-report blockquote[data-source="sim"]::before {
-        content: '🧪  Simulation';
-        background: rgba(251,124,77,0.10);
-        color: #c2410c;
-        border: 1px solid rgba(251,124,77,0.35);
+        content: 'Simulation';
+        background: rgba(124,149,189,0.10);
+        color: #4a5568;
+        border: 1px solid rgba(124,149,189,0.34);
       }
 
       /* ── Evidence layer (A/B/C) ──────────────────────────────────────
@@ -308,9 +308,9 @@ export function createReport() {
         margin: 0 1px;
         padding: 0.5px 7px 0.5px 5px;
         border-radius: 999px;
-        background: rgba(14,165,233,0.09);
-        border: 1px solid rgba(14,165,233,0.28);
-        color: #0369a1 !important;
+        background: rgba(169,133,63,0.09);
+        border: 1px solid rgba(169,133,63,0.28);
+        color: #8a6d2f !important;
         font-family: 'Inter Tight', system-ui, sans-serif;
         font-size: 0.78em;
         font-weight: 500;
@@ -322,20 +322,20 @@ export function createReport() {
         transition: background 0.13s ease, border-color 0.13s ease, transform 0.08s ease;
       }
       #screen-report .ev-cite:hover {
-        background: rgba(14,165,233,0.16);
-        border-color: rgba(14,165,233,0.5);
+        background: rgba(169,133,63,0.16);
+        border-color: rgba(169,133,63,0.5);
       }
       #screen-report .ev-cite:active { transform: translateY(0.5px); }
       /* Deep-link citations (backfilled full article URL) read as solid +
          slightly bolder so they're visibly stronger than home-page-only
          domain citations. */
       #screen-report .ev-cite--deep {
-        background: rgba(14,165,233,0.16);
-        border-color: rgba(14,165,233,0.45);
+        background: rgba(169,133,63,0.16);
+        border-color: rgba(169,133,63,0.45);
         font-weight: 600;
       }
       #screen-report .ev-cite--deep:hover {
-        background: rgba(14,165,233,0.24);
+        background: rgba(169,133,63,0.24);
       }
       #screen-report .ev-cite__ico { font-size: 0.82em; line-height: 1; }
       #screen-report .ev-cite__txt {
@@ -344,48 +344,29 @@ export function createReport() {
         text-overflow: ellipsis;
       }
 
-      /* B. Per-section evidence bar — sits under each <h2>. */
+      /* B. Per-section evidence credit — one quiet editorial line under each
+         h2 (matches the case-page treatment). evidence.js emits a "Sourced
+         from N real-world references" sentence where only the figure (.ev-bar__n)
+         is weighted, in gold. No box, no caps, no pills. */
       #screen-report .ev-bar {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin: -6px 0 20px;
-        padding: 8px 12px;
-        border-radius: 8px;
-        background: rgba(15,23,42,0.025);
-        border: 1px solid rgba(15,23,42,0.06);
+        margin: -2px 0 20px;
       }
-      #screen-report .ev-bar__label {
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 10px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: #94a3b8;
-        margin-right: 2px;
+      #screen-report .ev-bar__text {
+        font-family: 'Source Serif 4', Georgia, serif;
+        font-style: italic;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #475569;
+        letter-spacing: 0.005em;
       }
-      #screen-report .ev-bar__chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 3px 10px;
-        border-radius: 999px;
-        font-family: 'Inter Tight', system-ui, sans-serif;
-        font-size: 12px;
+      #screen-report .ev-bar__n {
+        font-style: normal;
         font-weight: 600;
-        line-height: 1;
+        color: #a9853f;
+        font-variant-numeric: tabular-nums;
+        padding: 0 0.5px;
       }
-      #screen-report .ev-bar__chip--real {
-        background: rgba(14,165,233,0.10);
-        color: #0369a1;
-        border: 1px solid rgba(14,165,233,0.30);
-      }
-      #screen-report .ev-bar__chip--sim {
-        background: rgba(251,124,77,0.10);
-        color: #c2410c;
-        border: 1px solid rgba(251,124,77,0.32);
-      }
-      #screen-report .ev-bar__ico { font-size: 12px; line-height: 1; }
+      #screen-report .ev-bar__ico { display: none; }
 
       /* C. Evidence summary section (appended at end of report). */
       #screen-report .ev-sum__stats {
@@ -397,15 +378,15 @@ export function createReport() {
       #screen-report .ev-sum__stat {
         padding: 18px 20px;
         border-radius: 10px;
-        background: linear-gradient(180deg, #fef9f3 0%, #fdf4ec 100%);
-        border: 1px solid rgba(251,124,77,0.18);
+        background: rgba(169,133,63,0.05);
+        border: 1px solid rgba(169,133,63,0.18);
         text-align: center;
       }
       #screen-report .ev-sum__stat-num {
         font-family: 'Source Serif 4', Georgia, serif;
         font-size: 32px;
         line-height: 1;
-        color: #ea6a3c;
+        color: #8a6d2f;
         font-weight: 600;
       }
       #screen-report .ev-sum__stat-lbl {
@@ -447,8 +428,8 @@ export function createReport() {
         gap: 6px;
         padding: 6px 12px;
         border-radius: 999px;
-        background: rgba(14,165,233,0.07);
-        border: 1px solid rgba(14,165,233,0.22);
+        background: rgba(169,133,63,0.06);
+        border: 1px solid rgba(169,133,63,0.22);
       }
       #screen-report .ev-sum__ico { font-size: 12px; line-height: 1; }
       #screen-report .ev-sum__link {
@@ -459,7 +440,7 @@ export function createReport() {
         font-family: 'Inter Tight', system-ui, sans-serif;
         font-size: 13px;
         font-weight: 500;
-        color: #0369a1;
+        color: #8a6d2f;
         text-decoration: none;
       }
       #screen-report .ev-sum__link:hover { text-decoration: underline; }
@@ -483,10 +464,10 @@ export function createReport() {
         color: #64748b;
       }
       #screen-report .ev-sum__simrow {
-        padding: 12px 16px;
-        border-radius: 8px;
-        background: rgba(251,124,77,0.06);
-        border-left: 3px solid rgba(251,124,77,0.5);
+        padding: 2px 0 2px 18px;
+        border-radius: 0;
+        background: none;
+        border-left: 0;
       }
       #screen-report .ev-sum__simtext {
         font-family: 'Source Serif 4', Georgia, serif;
@@ -500,23 +481,23 @@ export function createReport() {
         font-size: 10px;
         letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: #c2410c;
+        color: #4a5568;
         margin-top: 8px;
       }
       #screen-report .ev-sum__empty { color: #94a3b8; font-size: 13px; }
       @media (max-width: 560px) {
         #screen-report .ev-sum__stats { grid-template-columns: 1fr; }
       }
-      /* On narrow screens collapse the badge to icon-only so it doesn't
-         eat the quote's top line. */
+      /* On narrow screens shorten the badge label so it doesn't eat the
+         quote's top line (no emoji — the desktop badge dropped them too). */
       @media (max-width: 540px) {
         #screen-report blockquote[data-source="web"]::before {
-          content: '🔗';
-          padding: 4px 6px;
+          content: 'Source';
+          padding: 3px 8px;
         }
         #screen-report blockquote[data-source="sim"]::before {
-          content: '🧪';
-          padding: 4px 6px;
+          content: 'Sim';
+          padding: 3px 8px;
         }
       }
 
@@ -1145,7 +1126,7 @@ export function createReport() {
       const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
       const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
       const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
-      const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+      const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;";
 
       const sectionsHtml = (adapted.sections || []).map(s => `
         <section class="report-section" style="${SECTION_STYLE}">
@@ -1196,11 +1177,22 @@ export function createReport() {
         return true;
       };
       const filteredRefs = (adapted.references || []).filter(_refHasValue);
-      const refsHtml = filteredRefs.length ? `
+      // A lone "Project ID: …" / "Simulation ID: …" is report METADATA, not a
+      // real external reference — it already appears in the header + Cite string.
+      // If nothing but metadata survives the filter, the References section is an
+      // empty shell (a formal heading over a single ID line), which reads as
+      // "this report has no sources" and undercuts the real inline citations in
+      // the prose. Drop the whole section in that case.
+      const _isMetaRef = (r) => {
+        const txt = typeof r === 'string' ? r : (r.text || r.title || '');
+        return /^\s*(project|simulation|run|scenario)\s*id\s*:/i.test(txt);
+      };
+      const realRefs = filteredRefs.filter((r) => !_isMetaRef(r));
+      const refsHtml = realRefs.length ? `
         <section class="report-section" style="${SECTION_STYLE}">
           <h2 class="report-section__h" style="${H2_STYLE}">References</h2>
           <ol style="${BODY_STYLE}padding-left:24px;">
-            ${filteredRefs.map(r => {
+            ${realRefs.map(r => {
               const txt = typeof r === 'string' ? r : (r.text || r.title || JSON.stringify(r));
               return `<li style="margin:6px 0;">${_inlineMd(txt)}</li>`;
             }).join('')}
@@ -1263,7 +1255,7 @@ export function createReport() {
           </div>
           <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
           ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
-          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${adapted.abstract}</div>` : ''}
+          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${adapted.abstract}</div>` : ''}
         </header>
         ${sectionsHtml}
         ${risksHtml}
@@ -1372,7 +1364,7 @@ export function createReport() {
     const SECTION_STYLE = 'padding:32px 48px;border-top:1px solid #e2e8f0;opacity:1;transform:none;';
     const H2_STYLE = "font-family:'Source Serif 4',serif;font-size:24px;margin:0 0 18px;color:#0f172a;font-weight:600;";
     const BODY_STYLE = "font-family:'Source Serif 4',serif;font-size:15px;line-height:1.75;color:#1e293b;";
-    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;";
+    const NUM_STYLE = "font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;";
 
     const sectionsHtml = (rd.sections || []).map(s => `
       <section class="report-section" style="${SECTION_STYLE}">
@@ -1407,7 +1399,7 @@ export function createReport() {
         </div>
         <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${rd.title || 'Loka Analysis Report'}</h1>
         ${rd.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${rd.subtitle}</span></p>` : ''}
-        ${rd.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:20px;background:#fef9f3;border-left:3px solid #fb7c4d;margin-top:24px;">${rd.abstract}</div>` : ''}
+        ${rd.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${rd.abstract}</div>` : ''}
         ${heroHtml}
       </header>
       ${sectionsHtml}
@@ -1645,7 +1637,7 @@ export function createReport() {
       evSection.setAttribute('style', SECTION_STYLE);
       evSection.innerHTML =
         `<h2 class="report-section__h" style="${H2_STYLE}">` +
-        `<span class="report-section__num" style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#fb7c4d;margin-right:12px;letter-spacing:0.04em;">E</span>` +
+        `<span class="report-section__num" style="font-family:'JetBrains Mono',monospace;font-size:13px;color:#c2a15a;margin-right:12px;letter-spacing:0.04em;">E</span>` +
         `Evidence &amp; Sources</h2>` +
         `<p style="font-family:'Source Serif 4',serif;font-size:14px;line-height:1.6;color:#64748b;margin:0 0 18px;">` +
         `Every claim in this report is grounded. Below is the de-duplicated list of ` +
