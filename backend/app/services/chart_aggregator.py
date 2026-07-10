@@ -1,5 +1,5 @@
 """
-Chart data aggregator — turns raw OASIS action streams into the 5 chart
+Chart data aggregator — turns raw OASIS action streams into the 7 chart
 datasets that the Loka analytics screen expects.
 
 This is a pure-function port of scripts/aggregate_stage4.py so the same
@@ -415,6 +415,67 @@ def aggregate_sentiment(actions: List[Dict]) -> Dict:
     return {"timeline": timeline}
 
 
+# Friendly labels + display order for OASIS action types. Grouped intent:
+# CREATE_* = original voice, REPOST/QUOTE = amplification, LIKE/DISLIKE = react.
+_ACTION_LABELS = {
+    "CREATE_POST":    "Posts",
+    "CREATE_COMMENT": "Comments",
+    "QUOTE_POST":     "Quotes",
+    "REPOST":         "Reposts",
+    "LIKE_POST":      "Likes",
+    "LIKE_COMMENT":   "Comment likes",
+    "DISLIKE_POST":   "Dislikes",
+    "DISLIKE_COMMENT": "Comment dislikes",
+    "FOLLOW":         "Follows",
+    "SEARCH_POSTS":   "Searches",
+    "TREND":          "Trend checks",
+}
+# Warm palette echoing the report's gold system (matches inline-charts _GOLD_RAMP).
+_ACTION_COLORS = ["#a9853f", "#c2a15a", "#8c6e38", "#d4b872", "#7a5f28", "#e7c878"]
+
+
+def aggregate_action_mix(actions: List[Dict]) -> List[Dict]:
+    """
+    Count how many of each action type occurred → "is the crowd CREATING
+    opinion (posts/comments) or SPREADING it (reposts/likes)?". A slice per
+    action type, sorted by count. Skips DO_NOTHING / REFRESH (non-signal).
+    """
+    counts: Dict[str, int] = defaultdict(int)
+    skip = {"DO_NOTHING", "REFRESH", "SIGN_UP"}
+    for a in actions:
+        t = str(a.get("action_type") or a.get("type") or "").upper()
+        if not t or t in skip:
+            continue
+        counts[t] += 1
+    rows = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+    out = []
+    for i, (t, n) in enumerate(rows):
+        out.append({
+            "label": _ACTION_LABELS.get(t, t.replace("_", " ").title()),
+            "value": n,
+            "color": _ACTION_COLORS[i % len(_ACTION_COLORS)],
+        })
+    return out
+
+
+def aggregate_top_voices(actions: List[Dict], top_n: int = 10) -> List[Dict]:
+    """
+    Rank agents by how many actions they took → "who drove this conversation".
+    agent_name carries the entity type ("MediaOutlet #5"), so the ranking also
+    shows WHICH KIND of actor dominated. Returns Top-N by action count.
+    """
+    counts: Dict[str, int] = defaultdict(int)
+    for a in actions:
+        name = a.get("agent_name") or (
+            f"Agent {a.get('agent_id')}" if a.get("agent_id") is not None else None
+        )
+        if not name:
+            continue
+        counts[str(name)] += 1
+    rows = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:top_n]
+    return [{"label": name, "value": n} for name, n in rows]
+
+
 def aggregate_all(
     actions: List[Dict],
     custom_keywords: Dict[str, Any] = None,
@@ -450,6 +511,9 @@ def aggregate_all(
         "industry": _aggregate_industry_with(actions, industries),
         "flow": _aggregate_flow_with(actions, countries),
         "sentiment": aggregate_sentiment(actions),
+        # New: derived purely from action metadata (type + agent), no keywords.
+        "actionmix": aggregate_action_mix(actions),
+        "topvoices": aggregate_top_voices(actions),
     }
 
 

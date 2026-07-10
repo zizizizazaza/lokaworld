@@ -1349,6 +1349,9 @@ export function createReport() {
       _applyEvidence(docEl);
     } catch (err) {
       console.warn('report._loadProject failed:', err);
+      // Fetch failed — don't leave the loading spinner spinning forever. Fall
+      // back to the empty state so the user has a way out (Workbench / new run).
+      if (el._showEmpty) el._showEmpty();
     }
   };
 
@@ -1438,12 +1441,51 @@ export function createReport() {
   // load fired showed the empty default template ("title + a few lines").
   el._onActivate = () => {
     if (el._projectId) return; // a real backend project is loaded — leave it
+    // On a refresh with #report?project=xxx, main.js kicks off _loadProject on
+    // the next tick (setTimeout 0). Until that async fetch resolves, the static
+    // "No report selected." empty state would flash. If the URL names a project,
+    // swap the empty state for a loading placeholder NOW (synchronously) so the
+    // user never sees the misleading "no report" copy.
+    const hasProjectInUrl = /[?&]project=/.test(window.location.hash || '');
+    if (hasProjectInUrl && el._showLoading) { el._showLoading(); return; }
     try {
       const dc = getDemoCase && getDemoCase();
       if (dc && dc.report) {
         el._loadDemoReport({ ...enrichReport(dc), hero: dc.hero });
       }
     } catch (e) { console.warn('report demo activate failed:', e); }
+  };
+
+  // Replace the empty state with a quiet loading placeholder while the report
+  // is being fetched (prevents the "No report selected." flash on refresh).
+  el._showLoading = () => {
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (!docEl) return;
+    docEl.innerHTML = `
+      <div class="report-doc__loading" style="
+           display:flex; flex-direction:column; align-items:center;
+           justify-content:center; min-height:60vh; gap:18px;
+           font-family:'Inter Tight',system-ui,sans-serif; color:#94a3b8;">
+        <div aria-hidden="true" style="
+             width:34px; height:34px; border-radius:50%;
+             border:3px solid rgba(251,124,77,0.18);
+             border-top-color:#fb7c4d; animation:report-spin 0.8s linear infinite;"></div>
+        <div style="font-size:14px; letter-spacing:0.01em;">Loading report…</div>
+      </div>
+      <style>@keyframes report-spin{to{transform:rotate(360deg)}}
+        @media (prefers-reduced-motion: reduce){.report-doc__loading div[aria-hidden]{animation:none}}
+      </style>`;
+  };
+
+  // Snapshot the original empty-state markup so a failed load can restore it
+  // (instead of leaving the loading spinner stuck).
+  const _emptyStateHTML = (el.querySelector('.report-doc') || {}).innerHTML || '';
+  el._showEmpty = () => {
+    const docEl = el.querySelector('.report-doc') || el.querySelector('.flow-doc');
+    if (docEl && _emptyStateHTML) {
+      docEl.innerHTML = _emptyStateHTML;
+      if (typeof _wireEmptyState === 'function') { try { _wireEmptyState(); } catch (e) {} }
+    }
   };
 
   // Failure state hook — main.js calls this on loka:show-run-failed

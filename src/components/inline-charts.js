@@ -283,9 +283,9 @@ const RENDERERS = {
 // ── ECharts (gold editorial) — aligns the report page's inline figures with
 // the case-page archive. Same warm palette + frameless axes. Built from the
 // SAME analytics payload the Canvas renderers use, so no data path changes.
-// heatmap stays on Canvas (a geographic hotspot map isn't a clean ECharts type
-// and is usually empty for non-geographic scenarios). Any load/build failure
-// falls back to the original Canvas renderer, so a figure never goes blank.
+// heatmap is an ECharts bubble-scatter (hotspots as intensity-sized circles on
+// normalised x/y — not a real map). Any load/build failure falls back to the
+// original Canvas renderer, so a figure never goes blank.
 const _GOLD = '#a9853f';
 const _GOLD2 = '#c2a15a';
 const _INK = '#5c6675';
@@ -372,6 +372,101 @@ function _echOption(echarts, chartId, a) {
         markLine: { silent: true, symbol: 'none', data: [{ yAxis: 50 }], lineStyle: { color: _INK, type: 'dashed', opacity: 0.5 }, label: { formatter: 'neutral', color: _INK, fontSize: 9 } } }],
     };
   }
+
+  if (chartId === 'heatmap') {
+    // Bubble scatter: each hotspot is a circle sized by intensity, placed by
+    // the normalised x/y (0..1) proxy coords. No real map — a clean ECharts
+    // scatter matching the other four charts, with labels + hover tooltip.
+    const spots = (a.heatmap && a.heatmap.hotspots) || [];
+    if (!spots.length) return null;
+    const maxI = Math.max(...spots.map((s) => s.intensity || 0), 0.0001);
+    const data = spots.map((s) => ({
+      name: s.label,
+      // y flipped (1 - y): source coords are screen-space (y grows downward).
+      value: [s.x, 1 - s.y, s.intensity || 0],
+    }));
+    return {
+      ...base,
+      // One muted explainer line (the outer "Geographic Heatmap" caption is the
+      // title; this says how to READ it — users couldn't tell before).
+      title: {
+        left: 0, top: 0,
+        text: 'Bigger bubble = mentioned more often by agents = hotter activity',
+        textStyle: { color: '#8a8378', fontSize: 10.5, fontWeight: 400, fontFamily: 'Inter, system-ui, sans-serif' },
+      },
+      tooltip: {
+        ...base.tooltip, trigger: 'item',
+        formatter: (p) => `${p.data.name}<br/><b>${Math.round((p.data.value[2] / maxI) * 100)}%</b> of peak activity`,
+      },
+      // Extra top room for the title; a size legend pinned bottom-right.
+      graphic: [{
+        type: 'group', right: 8, bottom: 6,
+        children: [
+          { type: 'circle', shape: { cx: 0, cy: 0, r: 4 }, style: { fill: _GOLD, opacity: 0.55 } },
+          { type: 'circle', shape: { cx: 22, cy: 0, r: 9 }, style: { fill: _GOLD, opacity: 0.55 } },
+          { type: 'text', style: { x: 36, y: -5, text: 'less  →  more mentioned', fill: '#8a8378', font: '10px Inter, system-ui, sans-serif' } },
+        ],
+      }],
+      grid: { left: 12, right: 12, top: 34, bottom: 26, containLabel: false },
+      xAxis: { type: 'value', min: 0, max: 1, show: false },
+      yAxis: { type: 'value', min: 0, max: 1, show: false },
+      series: [{
+        type: 'scatter',
+        data,
+        // radius scales with intensity (14–46px), like the old canvas gradient
+        symbolSize: (v) => 14 + (v[2] / maxI) * 32,
+        itemStyle: {
+          color: _GOLD,
+          opacity: 0.55,
+          shadowBlur: 14,
+          shadowColor: 'rgba(169,133,63,0.5)',
+        },
+        emphasis: { itemStyle: { opacity: 0.85 } },
+        label: {
+          show: true, position: 'bottom', distance: 6,
+          formatter: (p) => p.data.name,
+          // Hotter spots (≥60% of peak) get a bolder, darker label so the eye
+          // reads the hierarchy — the big bubbles ARE the takeaway.
+          color: (p) => (p.data.value[2] / maxI >= 0.6 ? _INK : '#9a938a'),
+          fontWeight: (p) => (p.data.value[2] / maxI >= 0.6 ? 600 : 400),
+          fontSize: 10, fontFamily: 'Inter, system-ui, sans-serif',
+        },
+        labelLayout: { hideOverlap: true },  // drop labels that would collide
+      }],
+    };
+  }
+
+  if (chartId === 'actionmix') {
+    // Donut of action types — is the crowd CREATING opinion or SPREADING it?
+    const rows = (Array.isArray(a.actionmix) ? a.actionmix : []).filter((d) => Number.isFinite(d.value) && d.value > 0);
+    if (!rows.length) return null;
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.name}<br/><b>${p.value}</b> (${p.percent}%)` },
+      legend: { orient: 'vertical', right: 0, top: 'middle', textStyle: { color: _INK, fontSize: 11 }, itemWidth: 12, itemHeight: 12, itemGap: 8 },
+      series: [{ type: 'pie', radius: ['46%', '72%'], center: ['30%', '50%'], avoidLabelOverlap: true,
+        label: { show: false }, labelLine: { show: false }, itemStyle: { borderColor: '#fffefa', borderWidth: 2 },
+        data: rows.map((d, i) => ({ name: d.label, value: d.value, itemStyle: { color: d.color || _GOLD_RAMP[i % _GOLD_RAMP.length] } })) }],
+    };
+  }
+
+  if (chartId === 'topvoices') {
+    // Horizontal bar — who took the most actions (agent_name carries the type).
+    const rows = (Array.isArray(a.topvoices) ? a.topvoices : []).filter((d) => Number.isFinite(d.value));
+    if (!rows.length) return null;
+    const sorted = [...rows].sort((x, y) => (y.value || 0) - (x.value || 0));
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.name}<br/><b>${p.value}</b> actions` },
+      grid: { left: 4, right: 40, top: 6, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', show: false },
+      yAxis: { type: 'category', data: sorted.map((d) => d.label), inverse: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#14202e', fontSize: 11.5, fontWeight: 500 } },
+      series: [{ type: 'bar', data: sorted.map((d) => d.value), barWidth: '56%',
+        itemStyle: { color: _GOLD, opacity: 0.85, borderRadius: [0, 2, 2, 0] },
+        label: { show: true, position: 'right', formatter: (p) => `${p.value}`, fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28' } }],
+    };
+  }
+
   return null;
 }
 
@@ -382,8 +477,10 @@ export function renderInlineChart(chartId, canvas, analyticsPayload) {
     if (!fn) { drawEmpty(canvas, `Unknown chart: ${chartId}`); return; }
     fn(canvas, a);
   };
-  // heatmap → keep the Canvas renderer (no clean ECharts equivalent).
-  if (chartId === 'heatmap' || !canvas) { canvasFallback(); return; }
+  // heatmap now has an ECharts bubble-scatter option (_echOption), so it goes
+  // through the ECharts path like the rest. The Canvas renderHeatmapChart stays
+  // as the fallback if ECharts fails to load or produces no option.
+  if (!canvas) { canvasFallback(); return; }
 
   // Try ECharts (gold, matches the case page). Mount into the canvas's parent
   // host; hide the canvas. Fall back to Canvas on any failure — never blank.
@@ -426,7 +523,7 @@ export function renderInlineChart(chartId, canvas, analyticsPayload) {
 //   gdp:       data.series (preferred) or data.withConcert (legacy)
 //   industry:  data.industries / data.values arrays
 //   flow:      data.origins / data.values arrays
-//   heatmap:   data.cells array
+//   heatmap:   data.hotspots array
 //   sentiment: data.series or data.values
 // When in doubt we err on the side of showing — better to display a
 // "No data" placeholder than silently drop a real chart.
@@ -448,10 +545,21 @@ export function hasChartData(chartId, analyticsPayload) {
           || (Array.isArray(a.values) && a.values.length > 0)
           || (Array.isArray(a.segments) && a.segments.length > 0);
     case 'heatmap':
-      return Array.isArray(a.cells) && a.cells.length > 0;
+      // Backend's aggregate_heatmap returns `hotspots` (see chart_aggregator),
+      // and renderHeatmapChart reads `data.hotspots` too — but this guard used
+      // to check `cells`, which never exists, so the heatmap was ALWAYS judged
+      // "no data" and hidden. Check the real field. (`cells` kept as a fallback
+      // in case a future aggregator emits that shape.)
+      return (Array.isArray(a.hotspots) && a.hotspots.length > 0)
+          || (Array.isArray(a.cells) && a.cells.length > 0);
     case 'sentiment':
       return (Array.isArray(a.series) && a.series.length > 0)
           || (Array.isArray(a.values) && a.values.length > 0);
+    case 'actionmix':
+    case 'topvoices':
+      // These aggregators return a bare array of {label,value}. `a` IS that
+      // array — show if it has at least one positive-valued row.
+      return Array.isArray(a) && a.some(d => Number.isFinite(d && d.value) && d.value > 0);
     default:
       // Unknown chart id — fall back to "render anyway" so users can
       // still see what the LLM asked for, even if the renderer paints
@@ -466,4 +574,6 @@ export const CHART_TITLES = {
   flow: 'Visitor Origin',
   heatmap: 'Geographic Heatmap',
   sentiment: 'Sentiment Timeline',
+  actionmix: 'Discussion Activity',
+  topvoices: 'Most Active Participants',
 };

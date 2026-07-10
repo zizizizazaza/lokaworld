@@ -471,6 +471,30 @@ def _dedupe_chart_tokens(md: str) -> str:
     return re.sub(r'\[\[chart:([a-zA-Z0-9_-]+)\]\]', _drop, md)
 
 
+def _strip_orphan_emphasis(md: str) -> str:
+    """Drop stray/empty emphasis markers the LLM sometimes leaves behind.
+
+    ReportAgent occasionally opens a bold run (`**`) it never closes, or emits
+    a line that is nothing but `**` / `*` / `__`. markdown-it can't pair these,
+    so they render as literal asterisks — e.g. a lone `**` floating under a
+    section heading. We (a) delete lines that are ONLY emphasis punctuation, and
+    (b) if a line has an ODD number of `**`, strip a single trailing/leading
+    orphan `**` that hugs a line boundary (the common unclosed-run case).
+    """
+    out = []
+    for ln in md.split("\n"):
+        s = ln.strip()
+        # (a) whole line is just emphasis punctuation → drop it
+        if s and re.fullmatch(r'(?:\*{1,3}|_{1,3})+', s):
+            continue
+        # (b) a lone `**` at the very start/end of a line with no partner
+        if ln.count("**") % 2 == 1:
+            ln = re.sub(r'^\s*\*\*(?=\S)', '', ln)   # unclosed run opening a line
+            ln = re.sub(r'(?<=\S)\*\*\s*$', '', ln)  # unclosed run closing a line
+        out.append(ln)
+    return "\n".join(out)
+
+
 def _strip_bilingual_quotes(text: str) -> str:
     """Remove the bilingual-quote pattern ReportAgent occasionally emits.
 
@@ -635,9 +659,11 @@ def md_body_to_html(md: str) -> str:
 
     Pipeline:
       1. _strip_machine_ids   — remove legacy LLM-leaked OASIS usernames
-      2. _strip_bilingual_quotes — drop the "中文" (English) pattern that
+      2. _strip_orphan_emphasis — drop stray/unclosed `**` markers that would
+         otherwise render as literal asterisks
+      3. _strip_bilingual_quotes — drop the "中文" (English) pattern that
          occasionally slips past the English-only directive
-      3. Swap [[chart:xxx]] placeholders for an opaque sentinel so the
+      4. Swap [[chart:xxx]] placeholders for an opaque sentinel so the
          markdown parser carries them through as plain text
       4. Render via markdown-it-py (gfm-like, no linkify)
       5. Swap the sentinel back to `<div class="inline-chart" data-chart=...>`
@@ -650,6 +676,7 @@ def md_body_to_html(md: str) -> str:
     the trusted div in a final post-process step.
     """
     md_text = _strip_machine_ids(md)
+    md_text = _strip_orphan_emphasis(md_text)
     md_text = _strip_bilingual_quotes(md_text)
     if not md_text:
         return ""
