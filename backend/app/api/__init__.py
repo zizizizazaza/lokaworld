@@ -26,3 +26,4 @@ from .dashboard import dashboard_bp  # noqa: E402, F401
 # Population / survey simulation endpoints (Aaru-style subsystem).
 from .population import population_bp  # noqa: E402, F401
 from .survey import survey_bp  # noqa: E402, F401
+from .scoping import scoping_bp  # noqa: E402, F401
