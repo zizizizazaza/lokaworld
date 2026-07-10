@@ -452,6 +452,10 @@ export function createReport() {
       }
       #screen-report .ev-sum__ico { font-size: 12px; line-height: 1; }
       #screen-report .ev-sum__link {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
         font-family: 'Inter Tight', system-ui, sans-serif;
         font-size: 13px;
         font-weight: 500;
@@ -459,6 +463,20 @@ export function createReport() {
         text-decoration: none;
       }
       #screen-report .ev-sum__link:hover { text-decoration: underline; }
+      /* Favicon — was unconstrained, so 64px source logos blew the pills apart.
+         Pin to a small square, contained + rounded, like a source mark. */
+      #screen-report .ev-sum__fav {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        object-fit: contain;
+      }
+      #screen-report .ev-sum__dom {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       #screen-report .ev-sum__count {
         font-family: 'JetBrains Mono', monospace;
         font-size: 10.5px;
