@@ -280,13 +280,137 @@ const RENDERERS = {
   sentiment: (canvas, a) => renderSentimentChart(canvas, a.sentiment),
 };
 
+// ── ECharts (gold editorial) — aligns the report page's inline figures with
+// the case-page archive. Same warm palette + frameless axes. Built from the
+// SAME analytics payload the Canvas renderers use, so no data path changes.
+// heatmap stays on Canvas (a geographic hotspot map isn't a clean ECharts type
+// and is usually empty for non-geographic scenarios). Any load/build failure
+// falls back to the original Canvas renderer, so a figure never goes blank.
+const _GOLD = '#a9853f';
+const _GOLD2 = '#c2a15a';
+const _INK = '#5c6675';
+const _GRID = 'rgba(28,37,48,0.10)';
+const _GREY = '#9aa0a8';
+const _GOLD_RAMP = ['#a9853f', '#c2a15a', '#d4b872', '#9aa0a8', '#b9a06a', '#cbb583'];
+
+function _echOption(echarts, chartId, a) {
+  const base = {
+    backgroundColor: 'transparent',
+    textStyle: { fontFamily: 'Inter, system-ui, sans-serif' },
+    tooltip: {
+      backgroundColor: 'rgba(255,255,255,0.96)',
+      borderColor: 'rgba(169,133,63,0.4)', borderWidth: 1,
+      textStyle: { color: '#1c2530', fontSize: 12 },
+      extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
+    },
+  };
+  const axisLabel = { color: _INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' };
+
+  if (chartId === 'gdp') {
+    const series = (a.gdp && a.gdp.series) || (a.gdp && Array.isArray(a.gdp.withConcert)
+      ? [{ name: 'Base', values: a.gdp.withConcert }] : []);
+    if (!series.length) return null;
+    const n = Math.max(...series.map((s) => (s.values || []).length));
+    const xs = Array.from({ length: n }, (_, i) => `Y${i + 1}`);
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'axis' },
+      legend: series.length > 1 ? { data: series.map((s) => s.name), right: 0, top: 0,
+        textStyle: { color: _INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }, itemWidth: 14, itemHeight: 8 } : undefined,
+      grid: { left: 6, right: 40, top: 14, bottom: 22, containLabel: true },
+      xAxis: { type: 'category', data: xs, boundaryGap: false, axisLine: { lineStyle: { color: _GRID } }, axisTick: { show: false }, axisLabel },
+      yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: _GRID } }, axisLabel, axisLine: { show: false }, axisTick: { show: false } },
+      series: series.map((s, i) => {
+        const lead = i === 0;
+        return { name: s.name, type: 'line', data: s.values, smooth: 0.35, showSymbol: false,
+          lineStyle: { color: lead ? _GOLD : _GREY, width: lead ? 2.8 : 1.6 }, z: lead ? 3 : 1, emphasis: { focus: 'series' } };
+      }),
+    };
+  }
+
+  if (chartId === 'industry') {
+    const rows = (Array.isArray(a.industry) ? a.industry : []).filter((d) => Number.isFinite(d.value));
+    if (!rows.length) return null;
+    const sorted = [...rows].sort((x, y) => (y.value || 0) - (x.value || 0));
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'item' },
+      grid: { left: 4, right: 56, top: 6, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', show: false },
+      yAxis: { type: 'category', data: sorted.map((d) => d.label), inverse: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#14202e', fontSize: 12, fontWeight: 600 } },
+      series: [{ type: 'bar', data: sorted.map((d) => d.value), barWidth: '52%',
+        itemStyle: { color: _GOLD, opacity: 0.85, borderRadius: [0, 2, 2, 0] },
+        label: { show: true, position: 'right', formatter: (p) => `$${Math.round(p.value)}M`, fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28' } }],
+    };
+  }
+
+  if (chartId === 'flow') {
+    const src = (a.flow && a.flow.sources) || [];
+    if (!src.length) return null;
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.name}<br/><b>${p.percent}%</b>` },
+      legend: { orient: 'vertical', right: 0, top: 'middle', textStyle: { color: _INK, fontSize: 11 }, itemWidth: 12, itemHeight: 12, itemGap: 8 },
+      series: [{ type: 'pie', radius: ['46%', '72%'], center: ['30%', '50%'], avoidLabelOverlap: true,
+        label: { show: false }, labelLine: { show: false }, itemStyle: { borderColor: '#fffefa', borderWidth: 2 },
+        data: src.map((s, i) => ({ name: s.label, value: s.value, itemStyle: { color: _GOLD_RAMP[i % _GOLD_RAMP.length] } })) }],
+    };
+  }
+
+  if (chartId === 'sentiment') {
+    const tl = (a.sentiment && a.sentiment.timeline) || [];
+    if (tl.length < 3) return null;
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'axis' },
+      grid: { left: 6, right: 16, top: 14, bottom: 22, containLabel: true },
+      xAxis: { type: 'category', data: tl.map((p) => `R${p.round}`), boundaryGap: false, axisLine: { lineStyle: { color: _GRID } }, axisTick: { show: false }, axisLabel },
+      yAxis: { type: 'value', min: 0, max: 100, splitLine: { lineStyle: { color: _GRID } }, axisLabel, axisLine: { show: false }, axisTick: { show: false } },
+      series: [{ type: 'line', data: tl.map((p) => (p.score == null ? 50 : p.score)), smooth: 0.3, showSymbol: false,
+        lineStyle: { color: _GOLD, width: 2.6 },
+        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: 'rgba(169,133,63,0.18)' }, { offset: 1, color: 'rgba(169,133,63,0)' }]) },
+        markLine: { silent: true, symbol: 'none', data: [{ yAxis: 50 }], lineStyle: { color: _INK, type: 'dashed', opacity: 0.5 }, label: { formatter: 'neutral', color: _INK, fontSize: 9 } } }],
+    };
+  }
+  return null;
+}
+
 export function renderInlineChart(chartId, canvas, analyticsPayload) {
   const fn = RENDERERS[chartId];
-  if (!fn) {
-    drawEmpty(canvas, `Unknown chart: ${chartId}`);
-    return;
-  }
-  fn(canvas, analyticsPayload || {});
+  const a = analyticsPayload || {};
+  const canvasFallback = () => {
+    if (!fn) { drawEmpty(canvas, `Unknown chart: ${chartId}`); return; }
+    fn(canvas, a);
+  };
+  // heatmap → keep the Canvas renderer (no clean ECharts equivalent).
+  if (chartId === 'heatmap' || !canvas) { canvasFallback(); return; }
+
+  // Try ECharts (gold, matches the case page). Mount into the canvas's parent
+  // host; hide the canvas. Fall back to Canvas on any failure — never blank.
+  const host = canvas.parentElement;
+  if (!host) { canvasFallback(); return; }
+  import('echarts').then((mod) => {
+    const echarts = mod.default || mod;
+    if (!echarts || !echarts.init) { canvasFallback(); return; }
+    const option = _echOption(echarts, chartId, a);
+    if (!option) { canvasFallback(); return; } // insufficient data → let Canvas show its message
+    const div = document.createElement('div');
+    div.className = 'inline-chart__ec';
+    div.style.width = '100%';
+    div.style.height = (canvas.clientHeight ? canvas.clientHeight + 'px' : '220px');
+    canvas.style.display = 'none';
+    host.appendChild(div);
+    try {
+      const chart = echarts.init(div, null, { renderer: 'canvas' });
+      chart.setOption(option);
+      const onResize = () => { try { chart.resize(); } catch (e) { /* noop */ } };
+      window.addEventListener('resize', onResize, { passive: true });
+    } catch (e) {
+      div.remove();
+      canvas.style.display = '';
+      canvasFallback();
+    }
+  }).catch(canvasFallback);
 }
 
 // Returns true iff the analytics payload contains enough data for the
