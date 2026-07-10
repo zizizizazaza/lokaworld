@@ -18,6 +18,163 @@ import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
 import { mountDotGlobe } from '../components/dot-globe.js';
 import { BENCHMARK_SUMMARY } from '../data/benchmark.js';
 
+// ── Architecture: exploded isometric "stack" poster ───────────────────────
+// One composed SVG (Palantir-Foundry style): four layers exploded vertically,
+// threaded by dashed drop-lines and a rising flow arrow, each layer a distinct
+// wireframe form (cube field → wire globe → stacked grids → decision plane).
+// Numbered rail on the left, captions on the right. Pure SVG, no deps. The
+// whole poster scales to one viewport height via CSS (max-height on .af-poster).
+const _p = (x, y) => `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
+const _ln = (x1, y1, x2, y2, cls) => `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="${cls}"/>`;
+
+// Three visible faces of an isometric box; (cx,cy) is the top-face centre.
+function isoCube(cx, cy, hw, h, extra = '') {
+  const hh = hw * 0.5;
+  const top = `${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}`;
+  const left = `${_p(cx - hw, cy)} ${_p(cx, cy + hh)} ${_p(cx, cy + hh + h)} ${_p(cx - hw, cy + h)}`;
+  const right = `${_p(cx, cy + hh)} ${_p(cx + hw, cy)} ${_p(cx + hw, cy + h)} ${_p(cx, cy + hh + h)}`;
+  return `<polygon points="${left}" class="af-side"/><polygon points="${right}" class="af-side"/><polygon points="${top}" class="af-top"/>${extra}`;
+}
+
+// An isometric grid plane (rhombus outline + ruled mesh).
+function isoGrid(cx, cy, hw, n, gridCls, edgeCls) {
+  const hh = hw * 0.5;
+  const Lx = cx - hw, Ly = cy, ux = hw, uy = -hh, vx = hw, vy = hh;
+  const outline = `<polygon points="${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}" class="${edgeCls}"/>`;
+  let g = '';
+  for (let i = 1; i < n; i++) {
+    const a = i / n;
+    g += _ln(Lx + a * ux, Ly + a * uy, Lx + a * ux + vx, Ly + a * uy + vy, gridCls);
+    g += _ln(Lx + a * vx, Ly + a * vy, Lx + a * vx + ux, Ly + a * vy + uy, gridCls);
+  }
+  return outline + g;
+}
+
+// Decision Intelligence (top) — a thin plane with a bright hub + satellites.
+function unitDecision(cx, cy) {
+  const hw = 74, hh = hw * 0.5;
+  const plane = `<polygon points="${_p(cx, cy - hh)} ${_p(cx + hw, cy)} ${_p(cx, cy + hh)} ${_p(cx - hw, cy)}" class="af-top"/>`;
+  const pts = [[cx, cy], [cx - 40, cy - 5], [cx + 42, cy - 8], [cx - 20, cy + 15], [cx + 24, cy + 16]];
+  const links = pts.slice(1).map((p) => _ln(cx, cy, p[0], p[1], 'af-link')).join('');
+  const nodes = pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="${i === 0 ? 4.8 : 3}" class="af-node${i === 0 ? ' af-node--hub' : ''}"/>`).join('');
+  return plane + links + nodes;
+}
+
+// Simulation Engine — stacked translucent grid planes (worlds simulated forward).
+function unitEngine(cx, cy) {
+  const N = 13, s = 7, A = 15, gap = 16, LAYERS = 2; // dense multi-peak wave field
+  // Several crests + a diagonal ripple → an undulating "swell", not one hump.
+  const wave = (i, j) => A * (0.6 * Math.sin(i * 0.85) * Math.cos(j * 0.6) + 0.4 * Math.sin(i * 0.42 + j * 0.75));
+  const sheet = (oy, cls) => {
+    const pt = (i, j) => {
+      const gx = i - N / 2, gy = j - N / 2;
+      const px = cx + (gx - gy) * s;
+      const py = cy + oy + (gx + gy) * (s * 0.5) - wave(i, j);
+      return `${px.toFixed(1)},${py.toFixed(1)}`;
+    };
+    let l = '';
+    for (let i = 0; i <= N; i++) { const row = []; for (let j = 0; j <= N; j++) row.push(pt(i, j)); l += `<polyline points="${row.join(' ')}" class="${cls}"/>`; }
+    for (let j = 0; j <= N; j++) { const col = []; for (let i = 0; i <= N; i++) col.push(pt(i, j)); l += `<polyline points="${col.join(' ')}" class="${cls}"/>`; }
+    return l;
+  };
+  let out = '';
+  for (let k = LAYERS - 1; k >= 1; k--) out += `<g class="af-dimlayer">${sheet(-k * gap, 'af-grid-faint')}</g>`; // faint upper echo
+  out += sheet(0, 'af-grid'); // solid base surface
+  return out;
+}
+
+// Economic World Model — an isometric wireframe globe (the "world").
+function unitModel(cx, cy, r) {
+  let s = `<ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${(r * 0.42).toFixed(1)}" class="af-globe"/>`;
+  for (const f of [-0.66, -0.33, 0.33, 0.66]) {
+    const rx = (r * Math.sqrt(1 - f * f)).toFixed(1);
+    const ry = (r * Math.sqrt(1 - f * f) * 0.42).toFixed(1);
+    s += `<ellipse cx="${cx}" cy="${(cy + f * r).toFixed(1)}" rx="${rx}" ry="${ry}" class="af-globe-faint"/>`;
+  }
+  s += `<circle cx="${cx}" cy="${cy}" r="${r}" class="af-globe"/>`;
+  for (const gx of [0.4, 0.75]) s += `<ellipse cx="${cx}" cy="${cy}" rx="${(r * gx).toFixed(1)}" ry="${r}" class="af-globe-faint"/>`;
+  s += _ln(cx, cy - r, cx, cy + r, 'af-globe-faint');
+  return s;
+}
+
+// Data Foundation (bottom) — a field of small cubes (diverse sources).
+function unitData(cx, cy) {
+  const N = 4, step = 15, hw = 12;
+  const cells = [];
+  for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) cells.push([a, b]);
+  cells.sort((p, q) => (p[0] + p[1]) - (q[0] + q[1]));
+  return cells.map(([a, b]) => {
+    const px = cx + (a - b) * step;
+    const py = cy + ((a + b) - (N - 1)) * (step * 0.5);
+    const h = 11 + ((a * 3 + b * 5) % 4) * 4;
+    return isoCube(px, py, hw, h);
+  }).join('');
+}
+
+const ARCH_LAYERS = [
+  { k: 'decision', n: '04', t: 'Decision Intelligence', s: 'Generate, evaluate, and recommend actions', ac: '#3a5cff', items: ['Scenario Generation', 'Policy Optimization', 'Counterfactual Analysis', 'Decision Recommendation'] },
+  { k: 'engine', n: '03', t: 'Economic Simulation Engine', s: 'Simulate how the world evolves', ac: '#3a5cff', items: ['Behavioral Agents', 'Institution Dynamics', 'Market Dynamics', 'Shock Propagation', 'Scenario Execution'] },
+  { k: 'model', n: '02', t: 'Economic World Model', s: 'A structured, causal representation of the economy', ac: '#3a5cff', items: ['Ontology & Relations', 'Behavior Models', 'Causal Structure', 'Institution Models', 'Constraints & Rules'] },
+  { k: 'data', n: '01', t: 'Data Foundation', s: 'Diverse, high-quality, and continuously updated', ac: '#3a5cff', items: ['Time-Series Data', 'Documents & Reports', 'Structured Data', 'Real-time Events', 'APIs & External Data'] },
+];
+
+// Compose the exploded-stack poster: iso shapes threaded by dashed drop-lines
+// and a rising arrow (left), with a numbered rail and a per-layer caption block
+// (title · subtitle · item list) on the right.
+function buildArchPoster() {
+  const cx = 700;
+  const ys = [150, 372, 594, 812]; // decision · engine · model · data
+  const titleR = 430, numX = 510, railX = 526, itemX = 970; // left titles · number · rail · centred shapes · right items (pushed outward, symmetric about centre)
+  const S = 1.2; // shape enlargement
+  const scaleAt = (inner, y) => `<g transform="translate(${cx},${y}) scale(${S}) translate(${-cx},${-y})">${inner}</g>`;
+  let dash = '';
+  for (const dx of [-52, -18, 18, 52]) dash += `<line x1="${cx + dx}" y1="176" x2="${cx + dx}" y2="836" class="af-dash"/>`;
+  const rail = `<line x1="${railX}" y1="140" x2="${railX}" y2="838" class="af-rail"/>`
+    + ys.map((y) => _ln(railX, y, railX + 14, y, 'af-rail')).join('');
+  const aY = 250; // rising flow, decision ← engine
+  const arrow = `<polygon points="${cx},${aY - 28} ${cx + 21},${aY - 8} ${cx + 9},${aY - 8} ${cx + 9},${aY + 20} ${cx - 9},${aY + 20} ${cx - 9},${aY - 8} ${cx - 21},${aY - 8}" class="af-arrow"/>`;
+  const rise = (inner, d) => `<g class="af-rise" style="animation-delay:${d}ms">${inner}</g>`;
+  const gfx = rise(scaleAt(unitData(cx, ys[3]), ys[3]), 0)
+    + rise(scaleAt(unitModel(cx, ys[2], 66), ys[2]), 130)
+    + rise(scaleAt(unitEngine(cx, ys[1]), ys[1]), 260)
+    + rise(arrow, 330)
+    + rise(scaleAt(unitDecision(cx, ys[0]), ys[0]), 390);
+  let labels = '';
+  ARCH_LAYERS.forEach((L, i) => {
+    const y = ys[i];
+    // left: big title + subtitle (right-aligned), number pushed right toward the rail
+    labels += `<text x="${numX}" y="${y + 5}" text-anchor="end" class="af-num">${L.n}</text>`;
+    labels += `<text x="${titleR}" y="${y - 6}" text-anchor="end" class="af-cap-t">${L.t}</text>`;
+    labels += `<text x="${titleR}" y="${y + 19}" text-anchor="end" class="af-cap-s" fill="${L.ac}">${L.s}</text>`;
+    // right: item descriptions, vertically centred on the shape
+    const n = L.items.length, step = 21;
+    const start = y - ((n - 1) * step) / 2 + 6;
+    labels += `<line x1="${itemX - 16}" y1="${(start - 16).toFixed(1)}" x2="${itemX - 16}" y2="${(start + (n - 1) * step + 5).toFixed(1)}" stroke="${L.ac}" stroke-width="2" opacity="0.85"/>`;
+    L.items.forEach((it, j) => { labels += `<text x="${itemX}" y="${start + j * step}" class="af-cap-i">${it}</text>`; });
+  });
+  return `<svg viewBox="0 0 1400 900" fill="none" class="af-poster">${dash}${rail}${gfx}${labels}</svg>`;
+}
+
+// The two guardrail modules that wrap the stack — shown as panels below it.
+const ARCH_SIDE = [
+  { k: 'human', n: '01', t: 'Human in the Loop', d: 'Domain experts contribute knowledge, steer runs interactively, and review and approve every output — the model never acts unchecked, and each correction feeds back into the loop.',
+    g: '<path d="M18 38.5A29 29 0 0 1 74 38.5"/><path d="M0 0L-9 -4.6 -9 4.6Z" fill="currentColor" stroke="none" transform="translate(74 38.5) rotate(75)"/><path d="M74 53.5A29 29 0 0 1 18 53.5"/><path d="M0 0L-9 -4.6 -9 4.6Z" fill="currentColor" stroke="none" transform="translate(18 53.5) rotate(255)"/><circle cx="46" cy="42" r="6.5"/><path d="M33.5 62c0-7 5.4-11.5 12.5-11.5s12.5 4.5 12.5 11.5"/>' },
+  { k: 'verify', n: '02', t: 'Formal Verification', d: 'Four governance gates and model-checking-grounded verification enforce invariants, temporal logic, and safety — results are proven correct and consistent before they inform a decision.',
+    g: '<polygon points="46,24 73,39 46,54 19,39"/><line x1="19" y1="39" x2="19" y2="61"/><line x1="46" y1="54" x2="46" y2="76"/><line x1="73" y1="39" x2="73" y2="61"/><line x1="19" y1="61" x2="46" y2="76"/><line x1="46" y1="76" x2="73" y2="61"/><path d="M40 39l4.6 4.6 9.4-11"/>' },
+  { k: 'summary', n: '03', t: 'Auditable & Replayable', d: 'Every quantitative claim carries a typed causal record, and every run replays from a signed manifest — so any decision can be traced, reproduced, and defended.',
+    g: '<polygon points="37,26 57,46 37,66 17,46"/><polygon points="55,26 75,46 55,66 35,46"/><circle cx="46" cy="46" r="13.5" class="af-fill"/><path d="M37.5 41A10 10 0 0 1 54.5 41"/><path d="M0 0L-6 -3.1 -6 3.1Z" fill="currentColor" stroke="none" transform="translate(54.5 41) rotate(59)"/><path d="M54.5 51A10 10 0 0 1 37.5 51"/><path d="M0 0L-6 -3.1 -6 3.1Z" fill="currentColor" stroke="none" transform="translate(37.5 51) rotate(239)"/>' },
+];
+function buildArchSide() {
+  return ARCH_SIDE.map((C) => `
+    <div class="lw-arch-panel lw-arch-panel--${C.k}">
+      <div class="lw-arch-panel-top">
+        <svg viewBox="0 0 92 92" fill="none" class="lw-arch-panel-gfx">${C.g}</svg>
+        <span class="lw-arch-panel-kick">${C.n}</span>
+      </div>
+      <div class="lw-arch-panel-foot"><h3>${C.t}</h3><p>${C.d}</p></div>
+    </div>`).join('');
+}
+
 // ── real content ─────────────────────────────────────────────────────────
 // Every card is a FORWARD-LOOKING simulation, not a backtest. The overlay tag
 // carries the case's DOMAIN (distinct per card, so it's information not a
@@ -347,6 +504,20 @@ export function createLanding(onStart, onDemo) {
 
         </div>
       </div>
+    </section>
+
+    <!-- Architecture: isometric line-art floors (data → model → engine → decisions). -->
+    <section class="lw-arch" data-sec="arch">
+      <div class="lw-container">
+        <div class="lw-arch-head lw-reveal">
+          <span class="lw-mono lw-muted">Architecture</span>
+          <h2 class="lw-display lw-sechead lw-sechead--sm">A modular, composable stack.</h2>
+          <p class="lw-arch-lead">From raw data to real decisions — one continuous, causal pipeline.</p>
+        </div>
+
+        <div class="lw-arch-stage lw-reveal">${buildArchPoster()}</div>
+      </div>
+      <div class="lw-arch-side lw-reveal">${buildArchSide()}</div>
     </section>
 
     <section class="lw-compare-sec" data-sec="compare">
@@ -732,7 +903,7 @@ export function createLanding(onStart, onDemo) {
 
   // adaptive nav tone — light bar over light sections, dark over dark ones
   const navEl = el.querySelector('.lw-nav');
-  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
+  const navTones = [['.lw-hero', 'light'], ['.lw-story', 'light'], ['.lw-arch', 'dark'], ['.lw-compare-sec', 'light'], ['.lw-proof', 'dark'], ['.lw-usecases', 'light'], ['.lw-research', 'light'], ['.lw-papers', 'dark'], ['.lw-cta', 'dark'], ['.lw-footer', 'dark']]
     .map(([sel, t]) => [el.querySelector(sel), t]).filter(([n]) => n);
   let navRaf = 0;
   const updateNavTone = () => {

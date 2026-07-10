@@ -274,7 +274,7 @@
 /* use cases */
 /* light modules — override the dark tokens so every child rule flips to light */
 .lw-usecases, .lw-pipeline, .lw-compare-sec { --bg-base: #ffffff; --bg-surface: #f4f3ef; --text-main: #101116; --text-muted: #6b6b72; --border-light: rgba(0,0,0,0.09); --border-med: rgba(0,0,0,0.16); color: #101116; }
-.lw-compare-sec { background: #e7e7e4; padding: 15vh 0; }
+.lw-compare-sec { background: #e7e7e4; padding: 21vh 0 15vh; }
 .lw-usecases { padding: 15vh 0; background: #f4f3ef; position: relative; z-index: 10; }
 .lw-sechead { margin-bottom: 5rem; max-width: 640px; font-size: clamp(2.6rem, 5vw, 4.4rem); }
 /* smaller section heading — matches the Research title size */
@@ -399,6 +399,84 @@
 .lw-pcard2-role { display: block; font-family: var(--font-sans); font-size: 0.8rem; color: rgba(255,255,255,0.62); margin-bottom: 0.15rem; }
 .lw-pcard2-org { display: block; font-family: var(--font-sans); font-size: 0.9rem; color: #fff; }
 @media (max-width: 560px) { .lw-pcard2 { width: 250px; min-height: 340px; } }
+
+/* Architecture — exploded isometric stack poster (dark). */
+.lw-arch { background: #0a0d16; --arch-bg: #0a0d16; --arch-accent: #3a5cff; padding: 8vh 0 0; }
+.lw-arch-head { text-align: center; max-width: 820px; margin: 0 auto clamp(1.5rem, 3vh, 2.5rem); }
+.lw-arch-head .lw-mono { display: block; color: #6b6f7a; margin-bottom: 0.9rem; }
+.lw-arch-head .lw-sechead { color: #f4f4f5; margin: 0 auto 1rem; }
+.lw-arch-lead { font-family: var(--font-sans); font-size: 1rem; line-height: 1.6; color: #9aa0b2; margin: 0 auto; max-width: 58ch; }
+
+/* iso solids used inside each band's signature shape */
+.af-top { stroke: rgba(255,255,255,0.9); stroke-width: 1.2; fill: var(--arch-bg); }
+.af-side { stroke: rgba(255,255,255,0.42); stroke-width: 1; fill: var(--arch-bg); stroke-linejoin: round; }
+.af-edge-faint { stroke: rgba(255,255,255,0.32); stroke-width: 1; fill: none; }
+.af-grid { stroke: rgba(255,255,255,0.5); stroke-width: 0.7; fill: none; }
+.af-grid-faint { stroke: rgba(255,255,255,0.22); stroke-width: 0.7; fill: none; }
+.af-dimlayer { opacity: 0.55; }
+.af-globe { stroke: rgba(255,255,255,0.72); stroke-width: 1; fill: none; }
+.af-globe-faint { stroke: rgba(255,255,255,0.3); stroke-width: 0.8; fill: none; }
+.af-link { stroke: rgba(255,255,255,0.3); stroke-width: 0.8; }
+.af-node { fill: var(--arch-bg); stroke: rgba(255,255,255,0.85); stroke-width: 1.2; }
+.af-node--hub { stroke: var(--arch-accent, #3a5cff); stroke-width: 1.6; }
+
+/* poster (moderate, centred) */
+.lw-arch-stage { display: flex; justify-content: center; width: 100%; }
+.af-poster { display: block; width: 100%; max-width: 1130px; height: auto; margin: 0 auto; }
+
+/* full-bleed three-panel band: solid colour blocks, no radius, no border */
+.lw-arch-side { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; margin-top: clamp(3.5rem, 8vh, 7rem); }
+.lw-arch-panel { display: flex; flex-direction: column; min-height: 400px; padding: clamp(2rem, 3.4vw, 3.2rem); background: var(--pbg); }
+.lw-arch-panel--human   { --pbg: #7fdfce; --pfg: #0a1a17; --pmut: rgba(10,26,23,0.6); }
+.lw-arch-panel--verify  { --pbg: #3a5cff; --pfg: #ffffff; --pmut: rgba(255,255,255,0.72); }
+.lw-arch-panel--summary { --pbg: #ededea; --pfg: #12141a; --pmut: rgba(18,20,26,0.6); }
+.lw-arch-panel-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.lw-arch-panel-gfx { width: 86px; height: 86px; color: var(--pfg); stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
+.lw-arch-panel-gfx .af-fill { fill: var(--pbg); stroke: none; }
+.lw-arch-panel-kick { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.14em; color: var(--pmut); padding-top: 0.3rem; }
+.lw-arch-panel-foot { margin-top: auto; }
+.lw-arch-panel-foot h3 { font-family: var(--font-sans); font-weight: 700; font-size: clamp(1.5rem, 2vw, 1.95rem); line-height: 1.1; letter-spacing: -0.02em; color: var(--pfg); margin: 0 0 0.9rem; }
+.lw-arch-panel-foot p { font-family: var(--font-sans); font-size: 0.92rem; line-height: 1.6; color: var(--pmut); margin: 0; max-width: 42ch; }
+
+/* entrance: poster shapes rise in, staggered bottom → top */
+.af-rise { opacity: 0; }
+@keyframes afRise { from { opacity: 0; transform: translateY(30px); } to { opacity: 1; transform: none; } }
+.lw-arch-stage.is-in .af-rise { animation: afRise 0.75s var(--ease-out-expo) forwards; }
+
+/* entrance: panels slide in from the right, staggered (block itself stays put) */
+.lw-arch-side.lw-reveal { opacity: 1; transform: none; }
+.lw-arch-panel { opacity: 0; transform: translateX(56px); transition: opacity 0.7s var(--ease-out-expo), transform 0.7s var(--ease-out-expo); }
+.lw-arch-side.is-in .lw-arch-panel { opacity: 1; transform: none; }
+.lw-arch-side.is-in .lw-arch-panel:nth-child(2) { transition-delay: 0.13s; }
+.lw-arch-side.is-in .lw-arch-panel:nth-child(3) { transition-delay: 0.26s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .af-rise, .lw-arch-panel { opacity: 1; transform: none; animation: none; transition: none; }
+}
+
+@media (max-width: 860px) {
+  .lw-arch-side { grid-template-columns: 1fr; }
+  .lw-arch-panel { min-height: 260px; }
+  .af-poster { max-width: 100%; }
+}
+.af-dash { stroke: rgba(255,255,255,0.13); stroke-width: 1; stroke-dasharray: 2 6; }
+.af-arrow { fill: #3a5cff; stroke: none; }
+.af-rail { stroke: rgba(255,255,255,0.2); stroke-width: 1; }
+/* caption text */
+.af-num { fill: rgba(255,255,255,0.4); font-family: var(--font-mono); font-size: 17px; font-weight: 600; }
+.af-cap-t { fill: #f4f4f5; font-family: var(--font-sans); font-size: 27px; font-weight: 700; letter-spacing: -0.01em; }
+.af-cap-s { font-family: var(--font-sans); font-size: 15px; }
+.af-cap-i { fill: #aeb4c4; font-family: var(--font-sans); font-size: 15px; }
+
+/* tagline */
+.lw-arch-tags { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem 1.8rem; margin-top: clamp(2.5rem, 5vh, 4rem); }
+.lw-arch-tags span { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase; color: #7c8194; }
+
+@media (max-width: 760px) {
+  .af-poster { max-width: 100%; }
+  .af-cap-t { font-size: 19px; }
+  .af-cap-i { font-size: 15px; }
+}
 
 /* pipeline */
 .lw-pipeline { padding: 15vh 0; background: #f4f3ef; }
