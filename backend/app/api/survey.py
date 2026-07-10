@@ -24,10 +24,12 @@ try:  # in-app
     from ..services import population_store as store
     from ..services import survey_aggregator as agg
     from ..services.survey_engine import Survey, run_survey
+    from ..services.population_models import GeoScope
 except ImportError:  # standalone (tests)
     import population_store as store
     import survey_aggregator as agg
     from survey_engine import Survey, run_survey
+    from population_models import GeoScope
 
 survey_bp = Blueprint("survey", __name__)
 
@@ -99,21 +101,23 @@ def _load_survey_and_pop(survey_id):
     manifest = json.loads(
         (store.survey_dir(survey_id, _survey_base()) / "manifest.json").read_text(encoding="utf-8"))
     survey = Survey.model_validate(manifest["survey"])
-    personas = []
+    personas, geo = [], None
     try:
-        personas, _ = store.load_population(manifest.get("population_id", ""), base=_pop_base())
+        personas, pop_manifest = store.load_population(manifest.get("population_id", ""), base=_pop_base())
+        if pop_manifest.get("geo"):
+            geo = GeoScope.model_validate(pop_manifest["geo"])
     except (FileNotFoundError, KeyError):
         pass
-    return responses, survey, personas
+    return responses, survey, personas, geo
 
 
 @survey_bp.route("/<survey_id>/results", methods=["GET"])
 def results(survey_id):
     try:
-        responses, survey, personas = _load_survey_and_pop(survey_id)
+        responses, survey, personas, geo = _load_survey_and_pop(survey_id)
     except FileNotFoundError:
         return jsonify({"success": False, "error": "not found"}), 404
-    summary = agg.summarize(survey, responses, personas=personas or None)
+    summary = agg.summarize(survey, responses, personas=personas or None, geo_scope=geo)
     if survey.conditions:
         for q in survey.questions:
             if q.type in ("single_choice", "multi_choice"):

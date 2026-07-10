@@ -17,22 +17,45 @@ root (used by tests).
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 
 from flask import Blueprint, current_app, jsonify, request
 
 try:  # in-app
-    from ..services import population_builder as pb
     from ..services import population_store as store
+    from ..services import population_service as ps
 except ImportError:  # standalone (tests load this module by path)
-    import population_builder as pb
     import population_store as store
+    import population_service as ps
 
 population_bp = Blueprint("population", __name__)
 
 
 def _base():
     return current_app.config.get("POPULATION_BASE")
+
+
+def _resolve_complete():
+    """A (system,user)->str completion fn for deep persona generation, or None."""
+    fn = current_app.config.get("POPULATION_COMPLETE_FN")
+    if fn is not None:
+        return fn
+    import os
+    if not (os.environ.get("LLM_API_KEY") or os.environ.get("LLM_POOL_ENDPOINTS")):
+        return None
+    try:
+        from ..services.llm_adapter import complete
+    except ImportError:
+        try:
+            from llm_adapter import complete
+        except ImportError:
+            return None
+    return complete
+
+
+def _run_async(fn, *args, **kwargs):
+    threading.Thread(target=fn, args=args, kwargs=kwargs, daemon=True).start()
 
 
 @population_bp.route("/build", methods=["POST"])
@@ -47,18 +70,55 @@ def build():
         return jsonify({"success": False, "error": "size must be an int"}), 400
 
     pop_id = body.get("population_id") or f"pop-{uuid.uuid4().hex[:8]}"
-    personas, report = pb.build_population(
-        marginals, size,
-        geo_id=body.get("geo_id"),
-        population_id=pop_id,
-        rng_seed=int(body.get("rng_seed", 0)),
-    )
-    store.save_population(pop_id, personas, report, marginals=marginals,
-                          meta={"region": body.get("region")}, base=_base())
+    deep = bool(body.get("deep"))
+    complete_fn = _resolve_complete() if deep else None
+    if deep and complete_fn is None:
+        return jsonify({"success": False,
+                        "error": "deep=true needs an LLM (set LLM_API_KEY)"}), 503
+
+    kwargs = dict(geo_id=body.get("geo_id"), deep=deep, complete_fn=complete_fn,
+                  base=_base(), rng_seed=int(body.get("rng_seed", 0)),
+                  meta={"region": body.get("region")})
+
+    # Large / deep builds run in the background so the request returns fast.
+    if bool(body.get("async")) or size > 1500 or deep:
+        _run_async(ps.build_population_job, pop_id, marginals, size, **kwargs)
+        return jsonify({"success": True,
+                        "data": {"population_id": pop_id, "status": "building"}})
+
+    result = ps.build_population_job(pop_id, marginals, size, **kwargs)
+    if result.get("status") == "failed":
+        return jsonify({"success": False, "error": result.get("error")}), 500
     _, manifest = store.load_population(pop_id, base=_base())
-    return jsonify({"success": True,
-                    "data": {"population_id": pop_id, "manifest": manifest,
-                             "calibration": report}})
+    return jsonify({"success": True, "data": {"population_id": pop_id, "manifest": manifest}})
+
+
+@population_bp.route("/build-geo", methods=["POST"])
+def build_geo():
+    """Build one sub-population per GeoScope leaf, under a single population id."""
+    body = request.get_json(force=True, silent=True) or {}
+    geo = body.get("geo")
+    unit_marginals = body.get("unit_marginals")
+    if not geo or not isinstance(unit_marginals, dict) or not unit_marginals:
+        return jsonify({"success": False, "error": "geo and unit_marginals required"}), 400
+
+    pop_id = body.get("population_id") or f"pop-{uuid.uuid4().hex[:8]}"
+    deep = bool(body.get("deep"))
+    complete_fn = _resolve_complete() if deep else None
+    if deep and complete_fn is None:
+        return jsonify({"success": False, "error": "deep=true needs an LLM (set LLM_API_KEY)"}), 503
+
+    kwargs = dict(sizes=body.get("sizes"), default_size=int(body.get("default_size", 500)),
+                  deep=deep, complete_fn=complete_fn, base=_base(),
+                  rng_seed=int(body.get("rng_seed", 0)))
+
+    if bool(body.get("async", True)):   # multi-geo defaults to async (heavier)
+        _run_async(ps.build_geo_population_job, pop_id, geo, unit_marginals, **kwargs)
+        return jsonify({"success": True, "data": {"population_id": pop_id, "status": "building"}})
+
+    result = ps.build_geo_population_job(pop_id, geo, unit_marginals, **kwargs)
+    status = 200 if result.get("status") == "completed" else 500
+    return jsonify({"success": result.get("status") == "completed", "data": result}), status
 
 
 @population_bp.route("/<pop_id>", methods=["GET"])
