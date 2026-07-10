@@ -1,0 +1,130 @@
+"""
+LLM adapter (Phase 1.5) — camel-free bridge from the population/survey subsystem
+to Loka's LLMPool.
+
+LLMPool imports only `openai` (no camel/Zep), so this whole subsystem runs on
+Python 3.13 with just: openai + flask + pydantic + pyyaml + python-dotenv.
+Set LLM_API_KEY / LLM_BASE_URL / LLM_MODEL_NAME (reuse the AegeanBench key).
+
+Every function takes an injectable `complete_fn` so parsing/assembly is unit-
+testable without a real model; the default hits LLMPool.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, Dict, List, Optional
+
+try:
+    from .population_models import BehaviorProfile, Demographics, Psychographics
+except ImportError:  # standalone (tests)
+    from population_models import BehaviorProfile, Demographics, Psychographics
+
+CompleteFn = Callable[[str, str], str]   # (system, user) -> text
+_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def complete(system: str, user: str, *, temperature: float = 0.3,
+             max_tokens: int = 800) -> str:
+    """One chat completion via the next LLMPool endpoint (round-robin)."""
+    try:
+        from ..utils.llm_pool import get_pool
+    except ImportError:  # standalone
+        from llm_pool import get_pool  # type: ignore
+    ep = get_pool().next()
+    client = ep.create_client()
+    resp = client.chat.completions.create(
+        model=ep.model,
+        messages=[{"role": "system", "content": system},
+                  {"role": "user", "content": user}],
+        temperature=temperature, max_tokens=max_tokens,
+    )
+    return resp.choices[0].message.content or ""
+
+
+def survey_llm_call(system: str, user: str) -> str:
+    """The (system,user)->str callable Survey Engine expects."""
+    return complete(system, user, temperature=0.2, max_tokens=400)
+
+
+# ── persona upper-layer generation (L2/L3/L4) ─────────────────
+
+_PERSONA_SYS = (
+    "你是人口合成助手。给定一个人的硬人口学画像，生成其心理/行为画像与一段小传，"
+    "要与人口学一致、真实可信。只输出 JSON，不要多余文字。"
+)
+
+
+def _persona_user(d: Demographics) -> str:
+    facts = f"年龄段{d.age_band}、性别{d.gender}"
+    for label, val in (("地区", d.region), ("收入", d.income_band),
+                       ("教育", d.education), ("职业", d.occupation)):
+        if val:
+            facts += f"、{label}{val}"
+    return (
+        f"此人：{facts}。\n输出 JSON：\n"
+        "{\n"
+        '  "big_five": {"openness":0-1,"conscientiousness":0-1,"extraversion":0-1,'
+        '"agreeableness":0-1,"neuroticism":0-1},\n'
+        '  "values": ["<2-4个价值观关键词>"],\n'
+        '  "media_diet": {"<渠道>": <每日小时数>},\n'
+        '  "decision_style": "<一句话>",\n'
+        '  "narrative": "<150-300字第一人称小传>"\n'
+        "}"
+    )
+
+
+def _parse_upper(raw: str) -> Dict:
+    m = _JSON_RE.search(raw or "")
+    obj: Dict = {}
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+        except (ValueError, TypeError):
+            obj = {}
+    psy = Psychographics(
+        big_five={k: float(v) for k, v in (obj.get("big_five") or {}).items()
+                  if _is_num(v)},
+        values=list(obj.get("values") or []),
+    )
+    beh = BehaviorProfile(
+        media_diet={k: float(v) for k, v in (obj.get("media_diet") or {}).items()
+                    if _is_num(v)},
+        decision_style=obj.get("decision_style"),
+    )
+    return {"psychographics": psy, "behavior": beh,
+            "narrative": str(obj.get("narrative") or "")}
+
+
+def _is_num(v) -> bool:
+    try:
+        float(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def generate_persona_uppers(
+    demographics: List[Demographics], *,
+    complete_fn: Optional[CompleteFn] = None,
+    max_workers: int = 8,
+) -> List[Dict]:
+    """
+    Fill L2/L3/L4 for a batch of L1 demographics. Returns one dict per input
+    (aligned) with keys {psychographics, behavior, narrative} suitable as
+    build_population's `upper_layer_fn` output. A per-persona failure yields
+    empty L2/L3 rather than aborting the batch.
+    """
+    fn = complete_fn or complete
+
+    def _one(d: Demographics) -> Dict:
+        try:
+            return _parse_upper(fn(_PERSONA_SYS, _persona_user(d)))
+        except Exception:
+            return {"psychographics": Psychographics(), "behavior": BehaviorProfile(),
+                    "narrative": ""}
+
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(demographics) or 1))) as pool:
+        return list(pool.map(_one, demographics))

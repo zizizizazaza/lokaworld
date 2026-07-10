@@ -41,18 +41,22 @@ def _survey_base():
 
 
 def _resolve_llm_call():
-    """Mock/real LLM call from config, else lazily from LLMPool, else None."""
+    """Mock/real LLM call from config, else the LLMPool-backed adapter, else None."""
     fn = current_app.config.get("SURVEY_LLM_CALL")
     if fn is not None:
         return fn
-    try:  # real app path — lazy so missing keys/deps don't break import
-        from ..utils.llm_pool import get_pool
-        pool = get_pool()
-        return lambda system, user: pool.chat(
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": user}])
-    except Exception:
+    import os
+    # No credentials configured → signal 503 rather than silently blank answers.
+    if not (os.environ.get("LLM_API_KEY") or os.environ.get("LLM_POOL_ENDPOINTS")):
         return None
+    try:
+        from ..services.llm_adapter import survey_llm_call
+    except ImportError:
+        try:
+            from llm_adapter import survey_llm_call
+        except ImportError:
+            return None
+    return survey_llm_call
 
 
 @survey_bp.route("/run", methods=["POST"])
