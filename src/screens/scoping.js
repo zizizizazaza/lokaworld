@@ -4,7 +4,7 @@
 // Talks to the camel-free backend: /api/scoping, /api/population, /api/survey.
 
 import { authFetchJson } from '../lib/api.js';
-import { simReportCard } from './report-view.js';
+import { panelReportCard } from './report-view.js';
 
 const SAMPLE_MARGINALS = {
   age: { '18-24': 0.13, '25-34': 0.21, '35-49': 0.28, '50-64': 0.24, '65+': 0.14 },
@@ -160,42 +160,26 @@ export function createScoping() {
     }
   });
 
-  function renderPanel(d) {
-    const h = d.headline || {};
-    let html = `<div style="${_box}background:#171326;">`;
-    html += `<div style="font-size:15px;margin-bottom:6px;">净研判：<b style="color:#a78bfa;">${h.net_assessment || '-'}</b>`;
-    html += `　置信度 ${h.confidence ?? '-'}</div>`;
-    html += `<div style="color:#cbd5e1;font-size:13px;margin-bottom:10px;">${h.summary || ''}</div>`;
-    (d.dimensions || []).forEach(dim => {
-      const imp = (dim.impacts || []).map(i =>
-        `　• [${i.direction || '?'}] ${i.aspect || ''}${i.magnitude ? '（' + i.magnitude + '）' : ''}：${i.rationale || ''}`).join('<br>');
-      html += `<div style="border-top:1px solid #2a2f3a;padding:8px 0;">
-        <b style="color:#c4b5fd;">${dim.department}</b>
-        <span style="color:#64748b;font-size:12px;">｜${dim.mandate || ''}</span>
-        <div style="color:#e5e7eb;font-size:13px;margin:4px 0;">${dim.perspective || ''}</div>
-        <div style="color:#94a3b8;font-size:12px;">${imp}</div>
-        ${(dim.risks && dim.risks.length) ? `<div style="color:#fca5a5;font-size:12px;">风险：${dim.risks.join('；')}</div>` : ''}
-      </div>`;
-    });
-    if (d.cross_cutting) html += `<div style="margin-top:8px;color:#cbd5e1;font-size:13px;">跨部门研判：${d.cross_cutting}</div>`;
-    html += '</div>';
-    $('#sc-panel-out').innerHTML = html;
+  function renderPanel(d, target) {
+    // The professional analysis report card (same as the Benchmark page).
+    (target || $('#sc-panel-out')).innerHTML = panelReportCard(d || {}, { title: 'LokaWorld' });
   }
 
-  // ②c org-simulation: N staff per department simulate → roll up
+  // ②c run simulation (non-streaming): each department analyzes from its
+  // mandate → chief-analyst synthesis → professional report.
   $('#sc-sim').addEventListener('click', async () => {
     if (angle === 'population') {
       $('#sc-panel-out').innerHTML =
-        '<span style="color:#f59e0b;">部门群体模拟需要"组织"角度（政府/公司/机构）。</span>';
+        '<span style="color:#f59e0b;">部门分析需要"组织"角度（政府/公司/机构）。</span>';
       return;
     }
-    status('部门群体模拟中（每部门 3 人，稍候）…');
+    status('运行模拟中（各部门按职责分析，稍候）…');
     try {
-      const r = await authFetchJson('/api/panel/simulate', {
+      const r = await authFetchJson('/api/panel/run', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: topicEl.value.trim(), angle, n: 3, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
       });
-      renderSim(r.data || {});
+      renderPanel(r.data || {});
       status('');
     } catch (e) {
       status('');
@@ -246,11 +230,6 @@ export function createScoping() {
 
   function hasOrgEdits() { return orgEdits.remove.length || orgEdits.add.length; }
 
-  function renderSim(d) { renderSimInto(d, $('#sc-panel-out')); }
-  function renderSimInto(d, target) {
-    // Same professional report card the Benchmark page uses.
-    (target || $('#sc-panel-out')).innerHTML = simReportCard(d || {}, { title: 'LokaWorld' });
-  }
 
   // ②d streaming org-simulation — show the process live via SSE
   $('#sc-sim-stream').addEventListener('click', () => {
@@ -269,19 +248,20 @@ export function createScoping() {
        </div>`;
     const logEl = $('#sc-stream-log');
     const line = (t) => { logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
-    status('模拟中（实时过程）…');
+    status('运行模拟中（实时过程）…');
     const es = new EventSource('/api/panel/simulate/stream?' + params.toString());
     es.onmessage = (e) => {
       let ev; try { ev = JSON.parse(e.data); } catch { return; }
-      if (ev.type === 'start') line(`▸ 开始：${ev.leaves} 个部门 × ${ev.n_per_leaf} 人`);
-      else if (ev.type === 'leaf') line(`  ✓ ${ev.name} → ${ev.stance}   ${JSON.stringify(ev.distribution || {})}`);
-      else if (ev.type === 'synthesis') line(`⚑ ${ev.name}（负责人综合）→ ${ev.stance}`);
+      if (ev.type === 'start') line(`▸ 开始分析 ${ev.departments} 个部门（各按职责范围）…`);
+      else if (ev.type === 'analysis') {
+        const p = ev.perspective ? '：' + ev.perspective : '';
+        line(`  ✓ ${ev.department}${p}`);
+      } else if (ev.type === 'synthesis') line('⚑ 首席分析师综合中…');
       else if (ev.type === 'done') {
-        line('✅ 完成');
+        line('✅ 完成，生成报告');
         status('');
         es.close();
-        const prev = $('#sc-panel-out'); // renderSim writes into #sc-panel-out; keep the log by rendering into final
-        renderSimInto(ev.report, $('#sc-stream-final'));
+        renderPanel(ev.report, $('#sc-stream-final'));   // professional report card
       } else if (ev.type === 'error') {
         line('❌ 失败：' + ev.error + '（后端需 LLM_API_KEY）');
         status(''); es.close();

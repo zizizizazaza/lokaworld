@@ -143,9 +143,11 @@ def simulate_stream():
                 tree = ob.localize_org_tree(tree, locale, complete_fn=complete_fn)
             if focus:
                 tree = ob.select_relevant_subtree(topic, tree, complete_fn=complete_fn)
-            report = osim.run_org_simulation(topic, tree, n=n, angle=angle.value,
-                                             complete_fn=complete_fn,
-                                             progress_cb=lambda ev: q.put(ev))
+            # analysis-report path: each department analyzes from its mandate →
+            # chief-analyst synthesis → professional report (not a stance vote).
+            report = op.run_org_panel(topic, tree, angle=angle.value,
+                                      complete_fn=complete_fn,
+                                      progress_cb=lambda ev: q.put(ev))
             report["org_tree"] = tree.model_dump()
             q.put({"type": "done", "report": report})
         except Exception as e:  # noqa: BLE001

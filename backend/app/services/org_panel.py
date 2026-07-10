@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Optional
 
 try:
@@ -91,13 +91,34 @@ def analyze_department(node, scenario: str, complete_fn: CompleteFn) -> Dict[str
     }
 
 
+def _dept_net(r: Dict[str, Any]) -> str:
+    """Coarse per-department direction from its impact list (for streaming)."""
+    pos = neg = 0
+    for imp in r.get("impacts", []):
+        d = str(imp.get("direction", ""))
+        pos += "正" in d
+        neg += "负" in d
+    return "positive" if pos > neg else "negative" if neg > pos else "mixed"
+
+
 def analyze_departments(scenario: str, org_tree: OrgTree, complete_fn: CompleteFn,
-                        *, max_workers: int = 8) -> List[Dict[str, Any]]:
+                        *, max_workers: int = 8, progress_cb=None) -> List[Dict[str, Any]]:
     nodes = _dept_nodes(org_tree)
     if not nodes:
         return []
+    results: List[Optional[Dict[str, Any]]] = [None] * len(nodes)
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(nodes)))) as pool:
-        return list(pool.map(lambda n: analyze_department(n, scenario, complete_fn), nodes))
+        fut_to_i = {pool.submit(analyze_department, n, scenario, complete_fn): i
+                    for i, n in enumerate(nodes)}
+        for fut in as_completed(fut_to_i):
+            i = fut_to_i[fut]
+            r = fut.result()
+            results[i] = r
+            if progress_cb:
+                progress_cb({"type": "analysis", "department": r.get("department", ""),
+                             "perspective": r.get("perspective") or r.get("assessment") or "",
+                             "net": _dept_net(r)})
+    return [r for r in results if r is not None]
 
 
 # ─────────────────────────────────────────────
@@ -150,10 +171,19 @@ def synthesize_report(scenario: str, angle: Optional[str],
 # ─────────────────────────────────────────────
 
 def run_org_panel(scenario: str, org_tree: OrgTree, *, angle: Optional[str] = None,
-                  complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
-    """Full org-panel run: per-department analysis → synthesis → report dict."""
+                  complete_fn: Optional[CompleteFn] = None, progress_cb=None) -> Dict[str, Any]:
+    """
+    Full org-panel run: per-department analysis → synthesis → report dict.
+    `progress_cb(event)` streams readable progress: {"type":"start"} →
+    {"type":"analysis", department, perspective, net} per dept →
+    {"type":"synthesis"} before the chief-analyst pass.
+    """
     fn = complete_fn or _default_complete()
-    dimensions = analyze_departments(scenario, org_tree, fn)
+    if progress_cb:
+        progress_cb({"type": "start", "departments": len(_dept_nodes(org_tree))})
+    dimensions = analyze_departments(scenario, org_tree, fn, progress_cb=progress_cb)
+    if progress_cb:
+        progress_cb({"type": "synthesis"})
     synth = synthesize_report(scenario, angle, dimensions, fn)
     return {"scenario": scenario, "angle": angle,
             "dimensions": dimensions, **synth}

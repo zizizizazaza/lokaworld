@@ -89,7 +89,72 @@ export function competitorCard({ comp, entry, c, win }) {
   });
 }
 
-// ── run simulation → the same report card ──────────────────────────────
+// ── org-panel analysis report → report card (the run-simulation output) ─
+const NET = {
+  positive: { label: 'Net positive', color: '#34d399' },
+  negative: { label: 'Net negative', color: '#f87171' },
+  mixed: { label: 'Mixed', color: '#e9c46a' },
+};
+const DIR_COLOR = (d) => {
+  const s = String(d || '');
+  if (s.includes('正') || /pos/i.test(s)) return '#34d399';
+  if (s.includes('负') || /neg/i.test(s)) return '#f87171';
+  return '#94a3b8';
+};
+
+// d = org-panel report: { headline:{summary,net_assessment,confidence},
+//   dimensions:[{department,mandate,perspective,impacts,risks,assessment,confidence}],
+//   cross_cutting, prediction:{direction,point_estimate,unit,ci_80,confidence,rationale} }
+export function panelReportCard(d, { title = 'LokaWorld' } = {}) {
+  d = d || {};
+  const h = d.headline || {};
+  const dims = d.dimensions || [];
+  const pred = d.prediction || {};
+  const net = NET[h.net_assessment] || NET.mixed;
+
+  const angleHTML = dims.map(dim => {
+    const impacts = (dim.impacts || []).map(im => `
+      <li><span style="color:${DIR_COLOR(im.direction)};font-weight:600">[${esc(im.direction || '·')}]</span>
+        ${esc(im.aspect || '')}${im.magnitude ? ` <span class="lwr-mag">(${esc(im.magnitude)})</span>` : ''}
+        ${im.rationale ? ` — ${esc(im.rationale)}` : ''}</li>`).join('');
+    const risks = (dim.risks && dim.risks.length)
+      ? `<p class="lwr-risk">Risks: ${dim.risks.map(esc).join('; ')}</p>` : '';
+    return `
+      <div class="lwr-angle">
+        <span class="lwr-angle-name">${esc(dim.department)}${dim.mandate ? ` <span class="lwr-mandate">· ${esc(dim.mandate)}</span>` : ''}</span>
+        ${dim.perspective ? `<p>${esc(dim.perspective)}</p>` : ''}
+        ${impacts ? `<ul class="lwr-impacts">${impacts}</ul>` : ''}
+        ${dim.assessment ? `<p class="lwr-assess">${esc(dim.assessment)}</p>` : ''}
+        ${risks}
+      </div>`;
+  }).join('');
+
+  const forecast = (pred.direction || pred.point_estimate != null)
+    ? `<div class="lwr-forecast"><span class="lwr-forecast-k">Forecast</span>
+        <span class="lwr-forecast-v"><b>${esc(pred.direction || '')}${pred.point_estimate != null ? ' ' + esc(pred.point_estimate) + (pred.unit ? esc(pred.unit) : '') : ''}</b>
+        ${Array.isArray(pred.ci_80) ? `<span class="lwr-ci">CI [${pred.ci_80.map(esc).join(' – ')}]</span>` : ''}
+        ${pred.confidence != null ? `<span class="lwr-conf">confidence ${Number(pred.confidence).toFixed(2)}</span>` : ''}</span></div>`
+    : '';
+
+  return `
+    <article class="lwr-card lwr-card--agent">
+      <header class="lwr-head">
+        <div class="lwr-id">
+          <span class="lwr-name">${esc(title)}</span>
+          <span class="lwr-tag lwr-tag--agent">Multi-agent simulation</span>
+        </div>
+        <span class="lwr-verdict" style="color:${net.color};background:${net.color}1a">
+          <i>●</i>${net.label}${h.confidence != null ? ` · ${Number(h.confidence).toFixed(2)}` : ''}</span>
+      </header>
+      <p class="lwr-method">${esc(`${dims.length} department${dims.length === 1 ? '' : 's'} analysed from mandate → chief-analyst synthesis`)}</p>
+      ${h.summary ? `<p class="lwr-summary">${esc(h.summary)}</p>` : ''}
+      ${angleHTML ? `<div class="lwr-angles">${angleHTML}</div>` : ''}
+      ${d.cross_cutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(d.cross_cutting)}</p></div>` : ''}
+      ${forecast}
+    </article>`;
+}
+
+// ── org-simulation (stance-vote) → report card [legacy / not in the main UI] ─
 const STANCE_COLOR = { '支持': '#34d399', '中立': '#94a3b8', '反对': '#f87171' };
 function distText(dist) {
   if (!dist) return '';
