@@ -45,3 +45,6 @@ def test_run_org_simulation_rolls_up():
     assert rep["headline"]["net_assessment"] == "positive"
     assert rep["prediction"]["direction"] == "支持"
     assert rep["n_per_leaf"] == 3
+    # 财政部 now has sub-bureaus → it's a synthesis node (per-level synthesis at depth)
+    mof = next(d for d in rep["departments"] if d["name"] == "财政部")
+    assert mof["kind"] == "synthesis" and len(mof["children"]) == 2 and mof["stance"] == "支持"

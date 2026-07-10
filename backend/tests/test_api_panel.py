@@ -49,7 +49,7 @@ def test_panel_run_government():
     r = _client().post("/api/panel/run", json={"topic": "卡塔尔办世界杯", "angle": "government"})
     assert r.status_code == 200
     data = r.get_json()["data"]
-    assert len(data["dimensions"]) == 7          # 7 ministries analyzed
+    assert len(data["dimensions"]) == 11         # 7 ministries + 4 sub-bureaus
     assert data["headline"]["net_assessment"] == "positive"
     assert "org_tree" in data and data["angle"] == "government"
 

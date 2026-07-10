@@ -32,7 +32,7 @@ def test_run_org_panel_government_end_to_end():
     tree = ob.build_org_tree(pm.Angle.GOVERNMENT)     # 7 ministries + root
     report = op.run_org_panel("卡塔尔举办2022世界杯的影响", tree,
                               angle="government", complete_fn=_mock)
-    assert len(report["dimensions"]) == 7             # one per ministry (root excluded)
+    assert len(report["dimensions"]) == 11            # 7 ministries + 4 sub-bureaus (root excluded)
     assert all(dim["perspective"] for dim in report["dimensions"])
     assert report["headline"]["net_assessment"] == "positive"
     assert report["prediction"]["confidence"] == 0.7

@@ -15,7 +15,7 @@ def test_government_template_seed():
     names = {n.name for n in t.nodes}
     assert "政府" in names and "财政部" in names
     assert all(n.source == "template" for n in t.nodes)
-    assert t.max_depth() == 1
+    assert t.max_depth() == 2                                  # 部委→局
     assert t.angle == pm.Angle.GOVERNMENT
 
 
@@ -79,7 +79,9 @@ def test_select_relevant_subtree_prunes():
     pruned = ob.select_relevant_subtree(
         "碳税", tree, select_fn=lambda scenario, cands: ["mof", "moe"])
     ids = {n.node_id for n in pruned.nodes}
-    assert ids == {"root", "mof", "moe"}                       # only relevant + root
+    # relevant ministries + their sub-bureaus + root; unrelated ministries dropped
+    assert ids == {"root", "mof", "mof_budget", "mof_tax", "moe", "moe_oil", "moe_power"}
+    assert "mofa" not in ids and "cbank" not in ids
 
 
 def test_select_via_llm_complete_fn():

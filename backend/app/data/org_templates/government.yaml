@@ -5,12 +5,20 @@ nodes:
      mandate: "对外关系、国际形象与软实力、双多边外交、领事事务"}
   - {node_id: mof,    level: 1, kind: ministry, name: 财政部, parent_id: root,
      mandate: "财政预算、公共投资与支出、税收、债务与宏观财政可持续性"}
+  - {node_id: mof_budget, level: 2, kind: department, name: 预算局, parent_id: mof,
+     mandate: "预算编制与执行、公共投资规模与优先级"}
+  - {node_id: mof_tax,    level: 2, kind: department, name: 税政局, parent_id: mof,
+     mandate: "税收政策与征管、税负与激励"}
   - {node_id: cbank,  level: 1, kind: ministry, name: 央行,   parent_id: root,
      mandate: "货币政策、通胀与汇率、金融稳定、银行体系监管"}
   - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, parent_id: root,
      mandate: "公共卫生、医疗体系承载力、大型活动的卫生与安全"}
   - {node_id: moe,    level: 1, kind: ministry, name: 能源部, parent_id: root,
      mandate: "能源供应与安全、油气/电力、能源相关收入与转型"}
+  - {node_id: moe_oil,   level: 2, kind: department, name: 油气局, parent_id: moe,
+     mandate: "油气生产、出口与收入、上游投资"}
+  - {node_id: moe_power, level: 2, kind: department, name: 电力局, parent_id: moe,
+     mandate: "电力供应与电网、可再生能源与转型"}
   - {node_id: moc,    level: 1, kind: ministry, name: 商务部, parent_id: root,
      mandate: "贸易与投资、旅游与会展、消费与本地产业、就业与中小企业"}
   - {node_id: moi,    level: 1, kind: ministry, name: 基建与交通部, parent_id: root,
