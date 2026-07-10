@@ -135,7 +135,7 @@ export function createInput(onSubmit) {
                 ↑ Drop files, or click to browse — PDF · CSV · XLSX · JSON · max 50 MB / file
               </div>
               <input type="file" id="scenario-file-input"
-                     accept=".pdf,.csv,.xlsx,.xls,.json,.txt,.md"
+                     accept=".pdf,.csv,.xlsx,.json,.txt,.md"
                      style="display:none;">
               <div id="upload-file-info" style="display:none; margin-top:8px;
                    padding:10px 14px; background:rgba(34,197,94,0.06);

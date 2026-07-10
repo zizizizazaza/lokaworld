@@ -14,6 +14,7 @@ import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedir
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
 import { getDemoForIndex, densifyKG, enrichReport } from './data/use_case_demos.js';
+import { getShareToken } from './lib/share_mode.js';
 
 const app = document.querySelector('#app');
 let currentScreen = 0;
@@ -289,7 +290,20 @@ function _buildScreenUrl(index, opts = {}) {
   // Guard: only Simulation/Report may carry a project in the hash.
   if (!PROJECT_SCREENS.has(index)) { project = null; run = null; }
 
-  const search = run ? `?run=${encodeURIComponent(run)}` : '';
+  // Preserve ?share=<token> across URL rewrites so a shared read-only link
+  // keeps working after goToScreen replaceState (and survives a refresh).
+  // Read from the cached share token (frozen at boot) — the live URL may have
+  // already been cleaned by an earlier rewrite. Only carry it on project
+  // screens (Report/Simulation) and never when clearProject asks for a clean
+  // URL — so "go home" from a shared report doesn't drag the token along.
+  let shareQ = '';
+  if (!opts.clearProject && PROJECT_SCREENS.has(index)) {
+    try {
+      const tok = getShareToken();
+      if (tok) shareQ = `${run ? '&' : '?'}share=${encodeURIComponent(tok)}`;
+    } catch {}
+  }
+  const search = (run ? `?run=${encodeURIComponent(run)}` : '') + shareQ;
   let hash = base;
   if (base && project) hash = `${base}?project=${encodeURIComponent(project)}`;
   return window.location.pathname + search + hash;
@@ -899,6 +913,11 @@ function init() {
   // before the report loads.
   const shareActive = (window.location.search || '').includes('share=');
   if (shareActive) {
+    // FREEZE the share token NOW, while the URL still carries ?share=<token>.
+    // getShareToken() caches on first call; goToScreen() below rewrites the URL
+    // via replaceState (dropping ?share=), so if we let fetchProjectData be the
+    // first caller it would read the already-cleaned URL → null token → 401.
+    getShareToken();
     document.body.classList.add('loka-share-mode');
     // Inject the share banner — replaces the previous CSS ::before
     // pseudo-element so we can host an actual clickable logo. Clicking
