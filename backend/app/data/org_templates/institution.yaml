@@ -1,0 +1,9 @@
+angle: institution
+nodes:
+  - {node_id: root,      level: 0, kind: angle_root,   name: 机构}
+  - {node_id: board,     level: 1, kind: organization, name: 理事会, parent_id: root}
+  - {node_id: programs,  level: 1, kind: organization, name: 项目部, parent_id: root}
+  - {node_id: fundraise, level: 1, kind: organization, name: 筹款部, parent_id: root}
+  - {node_id: comms,     level: 1, kind: organization, name: 传播部, parent_id: root}
+  - {node_id: compliance,level: 1, kind: organization, name: 合规部, parent_id: root}
+  - {node_id: ops,       level: 1, kind: organization, name: 运营部, parent_id: root}

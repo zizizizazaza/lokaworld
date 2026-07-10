@@ -1,0 +1,10 @@
+angle: company
+nodes:
+  - {node_id: root,   level: 0, kind: angle_root,  name: 公司}
+  - {node_id: rnd,    level: 1, kind: department, name: 研发,       parent_id: root}
+  - {node_id: mkt,    level: 1, kind: department, name: 市场,       parent_id: root}
+  - {node_id: sales,  level: 1, kind: department, name: 销售,       parent_id: root}
+  - {node_id: fin,    level: 1, kind: department, name: 财务,       parent_id: root}
+  - {node_id: legal,  level: 1, kind: department, name: 法务,       parent_id: root}
+  - {node_id: ops,    level: 1, kind: department, name: 供应链与运营, parent_id: root}
+  - {node_id: hr,     level: 1, kind: department, name: 人力资源,    parent_id: root}

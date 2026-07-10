@@ -1,0 +1,10 @@
+angle: government
+nodes:
+  - {node_id: root,   level: 0, kind: angle_root, name: 政府}
+  - {node_id: mofa,   level: 1, kind: ministry, name: 外交部, parent_id: root}
+  - {node_id: mof,    level: 1, kind: ministry, name: 财政部, parent_id: root}
+  - {node_id: cbank,  level: 1, kind: ministry, name: 央行,   parent_id: root}
+  - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, parent_id: root}
+  - {node_id: moe,    level: 1, kind: ministry, name: 能源部, parent_id: root}
+  - {node_id: moc,    level: 1, kind: ministry, name: 商务部, parent_id: root}
+  - {node_id: moj,    level: 1, kind: ministry, name: 司法部, parent_id: root}
