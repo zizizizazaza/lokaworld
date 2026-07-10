@@ -431,8 +431,9 @@
 .lw-arch-panel--verify  { --pbg: #3a5cff; --pfg: #ffffff; --pmut: rgba(255,255,255,0.72); }
 .lw-arch-panel--summary { --pbg: #ededea; --pfg: #12141a; --pmut: rgba(18,20,26,0.6); }
 .lw-arch-panel-top { display: flex; justify-content: space-between; align-items: flex-start; }
-.lw-arch-panel-gfx { width: 86px; height: 86px; color: var(--pfg); stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.9; }
+.lw-arch-panel-gfx { width: 116px; height: 116px; color: var(--pfg); stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; opacity: 0.88; }
 .lw-arch-panel-gfx .af-fill { fill: var(--pbg); stroke: none; }
+.lw-arch-panel-gfx .af-grid-thin { stroke: currentColor; stroke-width: 0.9; opacity: 0.4; }
 .lw-arch-panel-kick { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.14em; color: var(--pmut); padding-top: 0.3rem; }
 .lw-arch-panel-foot { margin-top: auto; }
 .lw-arch-panel-foot h3 { font-family: var(--font-sans); font-weight: 700; font-size: clamp(1.5rem, 2vw, 1.95rem); line-height: 1.1; letter-spacing: -0.02em; color: var(--pfg); margin: 0 0 0.9rem; }
