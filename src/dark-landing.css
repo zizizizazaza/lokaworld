@@ -20,6 +20,13 @@
   font-family: var(--font-sans);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  /* Backstop against horizontal scroll: the marquee tracks (ticker, agent
+     decomposition, papers) are intentionally thousands of px wide and rely on
+     their viewport wrappers to clip them. On narrow screens a few px slipped
+     past (negative-margin bands, vw padding), so the whole page could scroll
+     sideways and the hero/nav got pushed off-screen. Clip at the root. */
+  overflow-x: hidden;
+  max-width: 100vw;
 }
 .lw * { box-sizing: border-box; }
 
@@ -192,9 +199,48 @@
 @keyframes lwCaret { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
 
 @media (max-width: 900px) {
-  .lw-split { grid-template-columns: 1fr; gap: 2rem; }
-  .lw-split-title { margin-bottom: 1.6rem; }
-  .lw-stage { height: 52vh; }
+  /* ── Flatten the scroll-pinned story on small screens ───────────────────────
+     Desktop turns this section into a 400vh scrollytelling module: .lw-story is
+     4 screens tall, .lw-sticky pins to the viewport, and the JS driver crossfades
+     the four absolutely-positioned .lw-visual overlays as you scroll (setting
+     inline opacity/pointer-events — hence the !important overrides below).
+     On a phone that reads as broken: the content pins and you scroll through ~3
+     empty screens where "nothing changes", i.e. the page looks stuck. So on
+     mobile we drop the pin entirely and let the four steps + four visuals lay
+     out in normal top-to-bottom flow, matching the reduced-motion fallback. */
+  .lw-story { height: auto; }
+  .lw-sticky { position: relative; height: auto; min-height: 0; overflow: visible; display: block; padding: 4rem 0; }
+  .lw-story--split .lw-container { padding: 0 5vw; }
+
+  .lw-split { grid-template-columns: 1fr; gap: 2.4rem; align-items: start; }
+  .lw-split-left { min-height: 0; }
+  .lw-split-title { margin-bottom: 0; }
+  .lw-vsteps { margin-top: 1.6rem; }
+  /* every step is shown in full (no active-only expansion) and the progress bar
+     rail reads as complete rather than empty when there's no scroll playhead */
+  .lw-vstep { opacity: 1; cursor: default; }
+  .lw-vstep-desc { max-height: none !important; opacity: 1 !important; margin-top: 0.6rem !important; overflow: visible; }
+  .lw-vbar-fill { width: 100% !important; background: rgba(16,17,22,0.28) !important; }
+
+  /* Visuals stop being stacked overlays and flow in a column — each gets its own
+     stage box. Kill the JS-driven inline opacity/pointer-events so all four show. */
+  .lw-stage { height: auto; display: flex; flex-direction: column; gap: 1.25rem; background: none; border-radius: 0; overflow: visible; }
+  .lw-stage::before { display: none; }
+  .lw-visual {
+    position: relative; inset: auto; opacity: 1 !important; pointer-events: auto !important;
+    min-height: 360px; border-radius: 20px; padding: 2rem 1.4rem;
+    background: linear-gradient(150deg, #eef1fb 0%, #dde5f6 52%, #e7ebf8 100%);
+    overflow: hidden;
+  }
+  .lw-visual[data-visual="2"] { background: linear-gradient(158deg, #191c27 0%, #0b0c12 100%); }
+  .lw-qchips { gap: 0.5rem; }
+  /* the KG canvas is positioned absolute inside its visual — give it a fixed
+     height to draw into now that the visual isn't a full-height overlay */
+  .lw-visual[data-visual="2"] .lw-kg-host { height: 360px; }
+  /* 7 institution cards in one nowrap row are unreadable on a phone (labels
+     collapse to "Central Bank of…") — wrap them into a grid instead */
+  .lw-decomp-groups { display: grid; grid-template-columns: repeat(3, 1fr); flex-wrap: wrap; gap: 0.5rem; }
+  .lw-decomp-group { padding: 0.8rem 0.4rem; }
 }
 
 /* act 02 · running model — KG canvas fills the stage, text overlays */
@@ -301,6 +347,11 @@
 .lw-uc-chip { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans); font-weight: 600; font-size: 0.78rem; letter-spacing: 0; text-transform: none; padding: 6px 12px; border-radius: 7px; background: rgba(37,71,244,0.1); color: #2547f4; border: 1px solid rgba(37,71,244,0.22); }
 .lw-uc-chip__dot { width: 6px; height: 6px; border-radius: 50%; background: #2547f4; box-shadow: 0 0 7px rgba(37,71,244,0.7); flex: none; }
 .lw-uc-chip--ghost { background: transparent; color: var(--text-muted); border-color: var(--border-light); font-family: var(--font-mono); font-weight: 400; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* Carousel dots — only shown on the mobile horizontal-scroll layout (@900px). */
+.lw-uc-dots { display: none; }
+.lw-uc-dot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; background: rgba(16,17,22,0.18); cursor: pointer; transition: background .3s var(--ease-out-expo), transform .3s var(--ease-out-expo); }
+.lw-uc-dot.is-active { background: #2547f4; transform: scale(1.25); }
 
 /* research */
 /* Research — frameless bento on light: Turing laureate + logos + profiles. */
@@ -517,7 +568,29 @@
 .lw-reveal.is-in { opacity: 1; transform: translateY(0); }
 
 @media (max-width: 900px) {
-  .lw-uc-grid { grid-template-columns: 1fr; }
+  /* Use cases → horizontal scroll-snap carousel. 12 stacked cards was ~8.5
+     screens of scroll; horizontal browsing fits the section in ~1 screen and
+     reads as a "flip through the case library" gesture. Cards are 85vw with the
+     next one's edge peeking to signal there's more; each snaps to the start.
+     The grid-gap hairline trick doesn't apply horizontally, so cards get their
+     own border + rounding here. Negative margin + matching padding lets the
+     first/last card sit flush with the container edge while still scrolling to
+     a clean snap. */
+  .lw-uc-grid {
+    display: flex; grid-template-columns: none; gap: 0.9rem;
+    background: none; border: none;
+    overflow-x: auto; scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    margin: 0 -5vw; padding: 0 5vw 0.5rem;
+  }
+  .lw-uc-grid::-webkit-scrollbar { display: none; }
+  .lw-uc {
+    flex: 0 0 85%; scroll-snap-align: start;
+    border: 1px solid var(--border-light); border-radius: 14px;
+    padding: 1.6rem; gap: 1.4rem;
+  }
+  .lw-uc-thumb { height: 150px; border-radius: 8px; }
+  .lw-uc-dots { display: flex; justify-content: center; gap: 9px; margin-top: 1.8rem; }
   .lw-paperrow { grid-template-columns: 1fr; gap: 1rem; }
   .lw-paperarrow { display: none; }
   .lw-agent { width: min(320px, 80vw); }
@@ -673,3 +746,29 @@
 .lw-bm-page { padding: 15vh 0 12vh; }
 .lw-bm-cta { text-align: center; margin-top: 5rem; padding-top: 4rem; border-top: 1px solid rgba(0,0,0,0.16); }
 .lw-bm-cta h2 { font-size: clamp(2rem, 4vw, 3.2rem); margin-bottom: 2rem; }
+
+/* ── Mobile fixes (appended last so source order beats the base rules; media
+   queries don't add specificity, so a responsive override must come AFTER the
+   default it replaces) ─────────────────────────────────────────────────────── */
+/* Proof metrics: the base is repeat(3,1fr); at ~390px the 3rd metric ("8/8
+   within confidence band") was pushed off the right edge. Collapse to 2 cols
+   on tablet, 1 col on phones. */
+@media (max-width: 900px) {
+  .lw-proof-metrics { grid-template-columns: 1fr 1fr; gap: 2.5rem 1.5rem; margin: 4rem 0 3rem; }
+  .lw-proof { padding: 12vh 0; }
+  /* base is margin-bottom: 9rem (desktop breathing room before use cases); on
+     mobile that's a dead gap under the CTA button. */
+  .lw-proof-cta { margin-bottom: 0; }
+  /* Center the whole benchmark block on mobile. Left-aligned, the big numbers
+     with a short label + sub under each read as loose fragments stacked at the
+     edge; on a narrow column a symmetric centre axis makes it read as one
+     "scorecard / proof" — more intentional and ceremonial. */
+  .lw-proof-head { margin-inline: auto; text-align: center; }
+  .lw-proof-lead { margin-inline: auto; }
+  .lw-proof-metric { align-items: center; text-align: center; }
+  .lw-proof-sub { max-width: 24ch; }
+  .lw-proof-cta { text-align: center; }
+}
+@media (max-width: 560px) {
+  .lw-proof-metrics { grid-template-columns: 1fr; gap: 2.25rem; }
+}
