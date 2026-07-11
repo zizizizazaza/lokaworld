@@ -244,7 +244,9 @@ _AXES_SYS = (
     "phrased for THIS topic (voters by state/party for an election; tourists by "
     "origin for a mega-event; customers by segment for a product).\n"
     "- Each axis is one concrete line an LLM can list 40-80 NAMED stakeholders "
-    "under.\nOutput ONLY the JSON array."
+    "under, and MUST name 3-5 example stakeholders in parentheses — e.g. "
+    "'commercial banks exposed to the rate gap (ICBC, CCB, HSBC China...)' — "
+    "so a human reviewer can judge the axis at a glance.\nOutput ONLY the JSON array."
 )
 
 

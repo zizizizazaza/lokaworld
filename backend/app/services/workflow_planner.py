@@ -155,11 +155,11 @@ Rules:
      modes this flag is ignored.
   7. Keep names <= 80 chars, descriptions <= 300 chars.
   8. The default linear DAG for complex multi-stakeholder questions is:
-     stakeholders → ontology → profiles → simulation → charts → report
-     (6 nodes; graph_construction + entity_extraction tools are OPTIONAL
-     and only useful when the user explicitly wants a deep Zep-backed
-     knowledge graph. Skipping them halves Zep API usage and avoids
-     the most common failure point.)
+     stakeholders → ontology → graph_construction → entity_extraction →
+     profiles → simulation → charts → report (8 nodes). The Zep knowledge
+     graph is a core product surface (the live graph the user watches) —
+     include graph_construction + entity_extraction BY DEFAULT. Only omit
+     them when the deployment has no Zep key (the runtime will tell you).
      You may skip steps or reorder if the question doesn't need them.
   9. Emit ONLY the JSON object, no prose before or after."""
 
@@ -316,6 +316,12 @@ def plan_workflow(
     system = _build_system_prompt(mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
                                     confidence_level=confidence_level)
+    # Zep availability check — graph nodes are default-on, but a deployment
+    # without a key must not plan nodes that can only fail.
+    import os as _os
+    if not (_os.environ.get("ZEP_API_KEY") or "").strip():
+        system += ("\nRUNTIME NOTE: this deployment has NO Zep key — OMIT "
+                   "graph_construction and entity_extraction from the DAG.")
     # Append the new hints as a short addendum so existing prompt text
     # stays unchanged. Keeps the planner's deterministic schema-output
     # behaviour while feeding the additional context.

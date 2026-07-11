@@ -633,15 +633,21 @@ def workflow_analyze_topic():
         return jsonify({"success": False, "error": "question is required"}), 400
     try:
         from ..services.scoping import analyze_topic, propose_structure
+        from ..services.stakeholder_expander import generate_axes
         analysis = analyze_topic(question) or {}
         angle = analysis.get("suggested_angle") or "population"
         structure = propose_structure(question, angle,
                                       marginals=analysis.get("marginals"))
+        # Expansion-axes preview (each line = title + example names) — the
+        # user can delete/add axes on the confirm card; edited axes ride the
+        # DAG and replace run-time axis generation verbatim.
+        axes = generate_axes(question, angle=angle, structure=structure) or []
         return jsonify({"success": True, "data": {
             "angle": angle,
             "summary": analysis.get("summary", ""),
             "marginals": analysis.get("marginals") or {},
             "structure": structure,
+            "axes": axes,
         }})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-topic failed: {e}", exc_info=True)

@@ -228,6 +228,14 @@ export function createInput(onSubmit) {
                 <input id="sc-add-name" placeholder="Add a unit, e.g. Ministry of Tourism" style="border:1px solid rgba(0,0,0,0.12); border-radius:8px; padding:7px 10px; font-size:0.82rem; width:240px;">
                 <button type="button" id="sc-add-btn" class="sc-param__chip" style="margin-left:6px;">Add</button>
               </div>
+              <div id="sc-axes-wrap" style="display:none; margin-top:14px; border-top:1px dashed rgba(0,0,0,0.10); padding-top:12px;">
+                <div style="font-family:'Inter Tight',sans-serif; font-size:0.85rem; font-weight:600; color:var(--flow-fg,#101116);">Expansion axes <span style="font-weight:400; color:var(--flow-muted,#787774);">— each axis grows 40-80 named stakeholders</span></div>
+                <div id="sc-axes-list" style="margin-top:8px; display:flex; flex-direction:column; gap:5px;"></div>
+                <div style="margin-top:8px;">
+                  <input id="sc-axis-add-input" placeholder="Add an axis, e.g. 跨境电商平台（Temu、Shein、速卖通…）" style="border:1px solid rgba(0,0,0,0.12); border-radius:8px; padding:7px 10px; font-size:0.82rem; width:340px;">
+                  <button type="button" id="sc-axis-add-btn" class="sc-param__chip" style="margin-left:6px;">Add axis</button>
+                </div>
+              </div>
               <div style="margin-top:14px; display:flex; gap:10px; align-items:center;">
                 <button type="button" class="flow-btn" id="btn-confirm-run">Confirm &amp; run →</button>
                 <button type="button" id="btn-skip-confirm" style="background:none; border:none; color:var(--flow-muted,#787774); font-size:0.82rem; cursor:pointer; text-decoration:underline;">Skip — run without confirming</button>
@@ -504,7 +512,33 @@ export function createInput(onSubmit) {
   // hierarchy; the run starts from Confirm & run (edits applied) or Skip.
   let confirmStructure = [];   // org: [{name,mandate,children}]; person: segments
   let confirmAngle = 'population';
+  let confirmAxes = [];        // expansion axes (title + example names per line)
   const confirmBox = el.querySelector('#sc-confirm');
+
+  function renderAxes() {
+    const wrap = el.querySelector('#sc-axes-wrap');
+    const list = el.querySelector('#sc-axes-list');
+    if (!confirmAxes.length) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    list.innerHTML = confirmAxes.map((a, i) => `
+      <div style="display:flex; align-items:baseline; gap:8px; font-size:0.8rem; color:var(--flow-fg,#101116); line-height:1.5;">
+        <span style="font-family:'JetBrains Mono',monospace; font-size:0.7rem; color:var(--flow-muted,#787774);">${String(i + 1).padStart(2, '0')}</span>
+        <span style="flex:1;">${a.replace(/</g, '&lt;')}</span>
+        <b data-axis-del="${i}" style="cursor:pointer; color:#dc2626; font-weight:600;">×</b>
+      </div>`).join('');
+    list.querySelectorAll('[data-axis-del]').forEach(b => b.addEventListener('click', () => {
+      confirmAxes.splice(parseInt(b.dataset.axisDel, 10), 1);
+      renderAxes();
+    }));
+  }
+  el.querySelector('#sc-axis-add-btn').addEventListener('click', () => {
+    const inp = el.querySelector('#sc-axis-add-input');
+    const v = (inp.value || '').trim();
+    if (!v) return;
+    confirmAxes.push(v);
+    inp.value = '';
+    renderAxes();
+  });
 
   function renderTree() {
     const tree = el.querySelector('#sc-confirm-tree');
@@ -551,12 +585,14 @@ export function createInput(onSubmit) {
       const d = (r && r.data) || {};
       confirmAngle = d.angle || 'population';
       confirmStructure = Array.isArray(d.structure) ? d.structure : [];
+      confirmAxes = Array.isArray(d.axes) ? d.axes.slice() : [];
       el.querySelector('#sc-confirm-angle').textContent = `· ${confirmAngle}`;
       el.querySelector('#sc-confirm-sum').textContent = d.summary || '';
       confirmBox.style.display = '';
       confirmBox._marginals = d.marginals || {};
       confirmBox._summary = d.summary || '';
       renderTree();
+      renderAxes();
       confirmBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } catch (err) {
       // analysis unavailable (offline / auth) — run exactly as before
@@ -576,6 +612,7 @@ export function createInput(onSubmit) {
       summary: confirmBox._summary || '',
       marginals: confirmBox._marginals || {},
       structure: confirmStructure,
+      axes: confirmAxes,
     });
   });
   el.querySelector('#btn-skip-confirm').addEventListener('click', () => {

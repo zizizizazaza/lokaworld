@@ -135,7 +135,7 @@ function _liveAccToGraphData() {
       uuid: `agent:${a.id}`,
       name: a.name,
       labels: [a.type || 'Agent', 'Agent'],
-      summary: a.summary || '',
+      summary: (a.department ? `[${a.department}] ` : '') + (a.summary || ''),
     });
   });
 
@@ -220,6 +220,9 @@ function _liveAccToGraphData() {
     }
   };
 
+  // Department clusters first — org-angle runs group staff around their
+  // ministry/department so the confirmed hierarchy is VISIBLE in the graph.
+  weaveByKey(a => a.department ? `dept:${a.department}` : '', 'same department');
   weaveByKey(a => a.type && a.type !== 'Agent' ? `type:${a.type}` : '', 'same type');
   weaveByKey(a => a.profession ? `prof:${a.profession}` : '', 'same profession');
   weaveByKey(a => a.country ? `country:${a.country}` : '', 'same country');
@@ -2011,6 +2014,7 @@ export function createAgents(onComplete) {
             // are inferred from these attributes.
             country: d.country || '',
             profession: d.profession || '',
+            department: d.department || '',
             interests: Array.isArray(d.interests) ? d.interests : [],
           });
           // Index by name so round_action's target_name can be resolved to a

@@ -266,12 +266,19 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
     # for government/company topics the first axes ARE the org hierarchy).
     _axes = None
-    try:
-        _axes = stakeholder_expander.generate_axes(
-            ctx.requirement, angle=topic_analysis.get("suggested_angle"),
-            structure=topic_analysis.get("structure"))
-    except Exception as e:
-        logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
+    _confirmed_axes = topic_analysis.get("axes")
+    if isinstance(_confirmed_axes, list) and len(_confirmed_axes) >= 3:
+        # user reviewed (and possibly edited) the axes on the confirm card —
+        # use them verbatim, no re-generation
+        _axes = [str(a) for a in _confirmed_axes if str(a).strip()]
+        logger.info(f"{node.id} using {len(_axes)} user-confirmed axes")
+    else:
+        try:
+            _axes = stakeholder_expander.generate_axes(
+                ctx.requirement, angle=topic_analysis.get("suggested_angle"),
+                structure=topic_analysis.get("structure"))
+        except Exception as e:
+            logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
 
     # Run the keyword extractor in PARALLEL with the stakeholder axes.
     # Sequentially these were ~60s + ~20s = ~80s; in parallel the
@@ -674,6 +681,7 @@ def _profile_to_agent_event(p: dict, index: int, batch_size: int,
                  or p.get("category")
                  or p.get("source_entity_type")
                  or derived_type or "Agent"),
+        "department": p.get("department") or "",
         "summary": (p.get("bio") or p.get("summary") or "")[:240],
         "persona": (p.get("persona") or "")[:600],
         "age": p.get("age"),

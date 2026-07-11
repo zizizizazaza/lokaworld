@@ -50,6 +50,9 @@ class OasisAgentProfile:
     mbti: Optional[str] = None
     country: Optional[str] = None
     profession: Optional[str] = None
+    # Org affiliation (org-angle runs): the department/unit this agent belongs
+    # to — drives KG clustering and agent-panel grouping in the frontend.
+    department: Optional[str] = None
     interested_topics: List[str] = field(default_factory=list)
     
     # 来源实体信息
@@ -81,6 +84,8 @@ class OasisAgentProfile:
             profile["country"] = self.country
         if self.profession:
             profile["profession"] = self.profession
+        if self.department:
+            profile["department"] = self.department
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
         
@@ -111,6 +116,8 @@ class OasisAgentProfile:
             profile["country"] = self.country
         if self.profession:
             profile["profession"] = self.profession
+        if self.department:
+            profile["department"] = self.department
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
         
@@ -133,6 +140,7 @@ class OasisAgentProfile:
             "mbti": self.mbti,
             "country": self.country,
             "profession": self.profession,
+            "department": self.department,
             "interested_topics": self.interested_topics,
             "source_entity_uuid": self.source_entity_uuid,
             "source_entity_type": self.source_entity_type,
@@ -1371,6 +1379,7 @@ class OasisProfileGenerator:
             mbti=data.get("mbti"),
             country=data.get("country", country),
             profession=data.get("profession"),
+            department=base_name if org_bounded else None,
             interested_topics=data.get("interested_topics", []),
             source_entity_uuid=entity.uuid,
             source_entity_type=entity_type,
