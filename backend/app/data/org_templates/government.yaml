@@ -1,25 +1,36 @@
 angle: government
 nodes:
-  - {node_id: root,   level: 0, kind: angle_root, name: 政府}
-  - {node_id: mofa,   level: 1, kind: ministry, name: 外交部, parent_id: root,
-     mandate: "对外关系、国际形象与软实力、双多边外交、领事事务"}
-  - {node_id: mof,    level: 1, kind: ministry, name: 财政部, parent_id: root,
-     mandate: "财政预算、公共投资与支出、税收、债务与宏观财政可持续性"}
-  - {node_id: mof_budget, level: 2, kind: department, name: 预算局, parent_id: mof,
-     mandate: "预算编制与执行、公共投资规模与优先级"}
-  - {node_id: mof_tax,    level: 2, kind: department, name: 税政局, parent_id: mof,
-     mandate: "税收政策与征管、税负与激励"}
-  - {node_id: cbank,  level: 1, kind: ministry, name: 央行,   parent_id: root,
-     mandate: "货币政策、通胀与汇率、金融稳定、银行体系监管"}
-  - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, parent_id: root,
-     mandate: "公共卫生、医疗体系承载力、大型活动的卫生与安全"}
-  - {node_id: moe,    level: 1, kind: ministry, name: 能源部, parent_id: root,
-     mandate: "能源供应与安全、油气/电力、能源相关收入与转型"}
-  - {node_id: moe_oil,   level: 2, kind: department, name: 油气局, parent_id: moe,
-     mandate: "油气生产、出口与收入、上游投资"}
-  - {node_id: moe_power, level: 2, kind: department, name: 电力局, parent_id: moe,
-     mandate: "电力供应与电网、可再生能源与转型"}
-  - {node_id: moc,    level: 1, kind: ministry, name: 商务部, parent_id: root,
-     mandate: "贸易与投资、旅游与会展、消费与本地产业、就业与中小企业"}
-  - {node_id: moi,    level: 1, kind: ministry, name: 基建与交通部, parent_id: root,
-     mandate: "基础设施与场馆建设、交通与物流、城市承载力与赛后利用"}
+  - {node_id: root,   level: 0, kind: angle_root, name: 政府, name_en: Government}
+  - {node_id: mofa,   level: 1, kind: ministry, name: 外交部, name_en: Ministry of Foreign Affairs, parent_id: root,
+     mandate: "对外关系、国际形象与软实力、双多边外交、领事事务",
+     mandate_en: "foreign relations, international image and soft power, bilateral/multilateral diplomacy, consular affairs"}
+  - {node_id: mof,    level: 1, kind: ministry, name: 财政部, name_en: Ministry of Finance, parent_id: root,
+     mandate: "财政预算、公共投资与支出、税收、债务与宏观财政可持续性",
+     mandate_en: "fiscal budget, public investment and spending, taxation, debt and macro-fiscal sustainability"}
+  - {node_id: mof_budget, level: 2, kind: department, name: 预算局, name_en: Budget Bureau, parent_id: mof,
+     mandate: "预算编制与执行、公共投资规模与优先级",
+     mandate_en: "budget formulation and execution, public investment scale and priorities"}
+  - {node_id: mof_tax,    level: 2, kind: department, name: 税政局, name_en: Tax Policy Bureau, parent_id: mof,
+     mandate: "税收政策与征管、税负与激励",
+     mandate_en: "tax policy and administration, tax burden and incentives"}
+  - {node_id: cbank,  level: 1, kind: ministry, name: 央行, name_en: Central Bank,   parent_id: root,
+     mandate: "货币政策、通胀与汇率、金融稳定、银行体系监管",
+     mandate_en: "monetary policy, inflation and exchange rate, financial stability, banking supervision"}
+  - {node_id: moh,    level: 1, kind: ministry, name: 卫生部, name_en: Ministry of Health, parent_id: root,
+     mandate: "公共卫生、医疗体系承载力、大型活动的卫生与安全",
+     mandate_en: "public health, healthcare system capacity, health and safety at mass events"}
+  - {node_id: moe,    level: 1, kind: ministry, name: 能源部, name_en: Ministry of Energy, parent_id: root,
+     mandate: "能源供应与安全、油气/电力、能源相关收入与转型",
+     mandate_en: "energy supply and security, oil/gas and power, energy revenue and transition"}
+  - {node_id: moe_oil,   level: 2, kind: department, name: 油气局, name_en: Oil & Gas Bureau, parent_id: moe,
+     mandate: "油气生产、出口与收入、上游投资",
+     mandate_en: "oil and gas production, exports and revenue, upstream investment"}
+  - {node_id: moe_power, level: 2, kind: department, name: 电力局, name_en: Electricity Bureau, parent_id: moe,
+     mandate: "电力供应与电网、可再生能源与转型",
+     mandate_en: "power supply and the grid, renewables and transition"}
+  - {node_id: moc,    level: 1, kind: ministry, name: 商务部, name_en: Ministry of Commerce, parent_id: root,
+     mandate: "贸易与投资、旅游与会展、消费与本地产业、就业与中小企业",
+     mandate_en: "trade and investment, tourism and MICE, consumption and local industry, jobs and SMEs"}
+  - {node_id: moi,    level: 1, kind: ministry, name: 基建与交通部, name_en: Ministry of Infrastructure & Transport, parent_id: root,
+     mandate: "基础设施与场馆建设、交通与物流、城市承载力与赛后利用",
+     mandate_en: "infrastructure and venue construction, transport and logistics, urban capacity and legacy use"}

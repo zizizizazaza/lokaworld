@@ -49,13 +49,36 @@ def _stance_to_net(stance: Optional[str]) -> str:
 
 # ─────────────── leaf: N staff personas simulate ───────────────
 
+# Deterministic diversity skeleton. N personas from one free-form prompt are
+# near-clones of the same LLM prior — voting them is one call plus noise. The
+# skeleton forces each slot onto a distinct (seniority × risk appetite) cell,
+# so disagreement inside a department comes from real, stated differences.
+_DIVERSITY_AXES = [
+    {"seniority": "资深（15年以上，见过失败案例）", "risk": "保守，先问下行风险"},
+    {"seniority": "中层（负责落地执行）",           "risk": "务实，关心可操作性"},
+    {"seniority": "新人（入职1-3年，视角新）",       "risk": "积极，倾向抓住机会"},
+    {"seniority": "资深（部门元老，握有话语权）",     "risk": "激进，敢于下重注"},
+    {"seniority": "中层（跨部门协调背景）",           "risk": "中性，看证据说话"},
+    {"seniority": "外聘顾问（行业老兵）",             "risk": "保守，警惕机构惯性"},
+]
+
+
+def _skeleton(n: int) -> List[Dict[str, str]]:
+    return [_DIVERSITY_AXES[i % len(_DIVERSITY_AXES)] for i in range(n)]
+
+
 def build_department_staff(node, n: int, complete_fn: CompleteFn) -> List[SyntheticPersona]:
-    """Generate N distinct staff personas for a department (one LLM call)."""
+    """Generate N staff personas for a department, one per diversity-skeleton slot."""
     mandate = node.mandate or node.name
-    system = (f"你为「{node.name}」（职责：{mandate}）生成 {n} 名有差异的在职人员画像："
-              "不同职级、不同立场倾向，务实真实。只输出 JSON 数组。")
+    skeleton = _skeleton(n)
+    skel_txt = "\n".join(f"{i+1}. 资历：{s['seniority']}；风险偏好：{s['risk']}"
+                         for i, s in enumerate(skeleton))
+    system = (f"你为「{node.name}」（职责：{mandate}）生成 {n} 名在职人员画像。"
+              f"每人必须严格对应下面骨架的一条（顺序一致），画像间的差异要真实可信：\n{skel_txt}\n"
+              "只输出 JSON 数组。")
     user = ('输出 JSON 数组，每项：'
-            '{"role":"岗位","seniority":"资历","lean":"立场倾向","narrative":"80字内第一人称自述"}')
+            '{"role":"岗位","seniority":"资历","lean":"立场倾向","narrative":"80字内第一人称自述，'
+            '要体现该条骨架的资历与风险偏好"}')
     staff: List[SyntheticPersona] = []
     try:
         m = _JSON_ARR_RE.search(complete_fn(system, user) or "")
@@ -64,19 +87,24 @@ def build_department_staff(node, n: int, complete_fn: CompleteFn) -> List[Synthe
         items = []
     for i, it in enumerate(items[:n] if isinstance(items, list) else []):
         it = it if isinstance(it, dict) else {}
+        sk = skeleton[i]
+        narrative = it.get("narrative") or f"{node.name}的{it.get('role','工作人员')}（{it.get('seniority','')}）"
+        # make the skeleton traits part of the persona the survey actually sees,
+        # even when the LLM's narrative under-specifies them
+        narrative += f"（{sk['seniority']}；{sk['risk']}）"
         staff.append(SyntheticPersona(
             persona_id=f"{node.node_id}-{i:02d}", org_node_id=node.node_id,
             demographics=Demographics(age_band="unknown", gender="unknown",
                                       occupation=it.get("role")),
-            narrative=(it.get("narrative")
-                       or f"{node.name}的{it.get('role','工作人员')}（{it.get('seniority','')}）"),
+            narrative=narrative,
             provenance=Provenance(sampled_from=node.node_id, gen_model="org-sim")))
-    while len(staff) < n:  # fallback so the sim never runs empty
+    while len(staff) < n:  # fallback so the sim never runs empty — still diverse
         i = len(staff)
+        sk = skeleton[i]
         staff.append(SyntheticPersona(
             persona_id=f"{node.node_id}-{i:02d}", org_node_id=node.node_id,
             demographics=Demographics(age_band="unknown", gender="unknown"),
-            narrative=f"{node.name}的工作人员{i}"))
+            narrative=f"{node.name}的工作人员{i}（{sk['seniority']}；{sk['risk']}）"))
     return staff
 
 

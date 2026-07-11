@@ -10,19 +10,19 @@ const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // ── number formatting for benchmark forecasts ──────────────────────────
-function fmtVal(v, unit) {
+export function fmtVal(v, unit) {
   if (v === null || v === undefined) return '—';
   if (unit === 'k') return Math.abs(v) >= 1000 ? (v / 1000).toFixed(2) + 'M' : v + 'k';
   if (unit === '%') return (v > 0 ? '+' : '') + v + '%';
   return String(v);
 }
-function fmtCI(ci, unit) {
+export function fmtCI(ci, unit) {
   if (!ci) return '';
   return `CI [${fmtVal(Math.min(...ci), unit)} – ${fmtVal(Math.max(...ci), unit)}]`;
 }
 
 // ── verdict chip (benchmark only) ──────────────────────────────────────
-function verdictChip(entry, c) {
+export function verdictChip(entry, c) {
   if (!entry || (entry.correct === undefined)) return '';
   const hit = !!entry.correct;
   const bits = [hit ? 'Correct' : (c.type === 'match' ? 'Wrong' : 'Off band')];
@@ -39,15 +39,134 @@ function forecastStrip(entry, c) {
   if (!entry) return '';
   let v;
   if (c.type === 'match') {
-    // show the full option label, not the normalized token ("retreat" → "Insurers retreat")
-    const opt = (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice || '').toLowerCase()));
-    v = `<b>${esc(opt || entry.choice)}</b>`;
+    // show the full option label, not the normalized token ("retreat" → "Insurers retreat");
+    // a null/empty choice means "no parseable prediction" — never match an option.
+    const opt = entry.choice
+      ? (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice).toLowerCase()))
+      : null;
+    v = `<b>${esc(opt || entry.choice || '—')}</b>`;
   } else {
     v = `<b>${fmtVal(entry.pred, c.unit)}</b> <span class="lwr-ci">${fmtCI(entry.ci, c.unit)}</span>`;
   }
-  const conf = entry.confidence != null ? `<span class="lwr-conf">confidence ${entry.confidence.toFixed(2)}</span>` : '';
+  // calConf = observed hit rate of this competitor's confidence bin, fitted
+  // from the arena's accumulated history — shown once enough samples exist.
+  const cal = entry.calConf != null ? ` · calibrated ${Number(entry.calConf).toFixed(2)}` : '';
+  const conf = entry.confidence != null ? `<span class="lwr-conf">confidence ${entry.confidence.toFixed(2)}${cal}</span>` : '';
   return `<div class="lwr-forecast"><span class="lwr-forecast-k">Forecast</span>
     <span class="lwr-forecast-v">${v} ${conf}</span></div>`;
+}
+
+// ── shared rich-report fragments ───────────────────────────────────────
+const paragraphs = (s) => String(s || '').split(/\n{2,}/).filter(Boolean)
+  .map(p => `<p>${esc(p.trim())}</p>`).join('');
+
+// One angle/department section. Handles both the thin shape {name,text} and
+// the rich shape {name,mandate,perspective,text,impacts,risks,confidence}.
+function richAngleHTML(a) {
+  const impacts = (a.impacts || []).map(im => `
+    <li><span style="color:${DIR_COLOR(im.direction)};font-weight:600">[${esc(im.direction || '·')}]</span>
+      ${esc(im.aspect || '')}${im.magnitude ? ` <span class="lwr-mag">(${esc(im.magnitude)})</span>` : ''}
+      ${im.rationale ? ` — ${esc(im.rationale)}` : ''}</li>`).join('');
+  const risks = (a.risks && a.risks.length)
+    ? `<p class="lwr-risk">Risks: ${a.risks.map(esc).join('; ')}</p>` : '';
+  const conf = a.confidence != null ? ` <span class="lwr-mandate">· conf ${Number(a.confidence).toFixed(2)}</span>` : '';
+  return `
+    <div class="lwr-angle">
+      <span class="lwr-angle-name">${esc(a.name)}${a.mandate ? ` <span class="lwr-mandate">· ${esc(a.mandate)}</span>` : ''}${conf}</span>
+      ${a.perspective && a.perspective !== a.text ? `<p class="lwr-persp">${esc(a.perspective)}</p>` : ''}
+      ${impacts ? `<ul class="lwr-impacts">${impacts}</ul>` : ''}
+      ${a.text ? `<p>${esc(a.text)}</p>` : ''}
+      ${risks}
+    </div>`;
+}
+
+const keyFindingsHTML = (kf) => (kf && kf.length)
+  ? `<div class="lwr-kf"><span class="lwr-angle-name">Key findings</span>
+      <ul>${kf.map(f => `<li>${esc(f)}</li>`).join('')}</ul></div>`
+  : '';
+
+// Full professional report — the drill-down (modal) view of one competitor's
+// report for one case. Renders every field the arena captured; degrades
+// gracefully on the old thin schema.
+export function fullReportHTML({ comp, entry, c, win }) {
+  const r = entry.report || {};
+  const tag = comp.kind === 'agent'
+    ? `<span class="lwr-tag lwr-tag--agent">${esc(comp.tagline || 'Multi-agent simulation')}</span>`
+    : `<span class="lwr-tag">Frontier model · single-shot</span>`;
+  const net = r.net ? NET[r.net] || null : null;
+  return `
+    <header class="lwr-head">
+      <div class="lwr-id">
+        ${win ? '<span class="lwr-rank">Best</span>' : ''}
+        <span class="lwr-name">${esc(comp.name)}</span>${tag}
+      </div>
+      ${verdictChip(entry, c)}
+    </header>
+    ${r.method ? `<p class="lwr-method">${esc(r.method)}</p>` : ''}
+    ${forecastStrip(entry, c)}
+    ${r.summary ? `<div class="lwr-exec"><span class="lwr-angle-name">Executive summary</span>${paragraphs(r.summary)}</div>` : ''}
+    ${keyFindingsHTML(r.keyFindings)}
+    ${(r.angles && r.angles.length) ? `<div class="lwr-angles">${r.angles.map(richAngleHTML).join('')}</div>` : ''}
+    ${r.crossCutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(r.crossCutting)}</p></div>` : ''}
+    ${(r.risks && r.risks.length) ? `<p class="lwr-risk" style="margin-top:1rem">Risks to this forecast: ${r.risks.map(esc).join('; ')}</p>` : ''}
+    ${r.rationale && r.rationale !== r.summary ? `<div class="lwr-exec" style="margin-top:1rem"><span class="lwr-angle-name">Why this number</span><p>${esc(r.rationale)}</p></div>` : ''}`;
+}
+
+// Simulation-process replay — how LokaWorld reached the answer: each
+// department analyses in parallel from its mandate, then the chief analyst
+// synthesizes. Rebuilt from the captured per-department structure.
+export function processReplayHTML({ comp, entry, c }) {
+  const r = entry.report || {};
+  const angles = r.angles || [];
+  const netOf = (a) => {
+    let pos = 0, neg = 0;
+    (a.impacts || []).forEach(im => {
+      const d = String(im.direction || '').toLowerCase();
+      if (d.includes('正') || d.includes('pos')) pos++;
+      if (d.includes('负') || d.includes('neg')) neg++;
+    });
+    return pos > neg ? 'positive' : neg > pos ? 'negative' : 'mixed';
+  };
+  const steps = [];
+  steps.push({ k: 'DISPATCH', body: `<p>Topic framed as <b>${esc(c.tag || '')}</b> — ${angles.length} departments briefed, each constrained to its own mandate. All analyse in parallel.</p>` });
+  angles.forEach((a, i) => {
+    const net = NET[netOf(a)] || NET.mixed;
+    steps.push({
+      k: `ANALYST ${String(i + 1).padStart(2, '0')}`,
+      title: `${esc(a.name)}${a.mandate ? ` <span class="lwr-mandate">· ${esc(a.mandate)}</span>` : ''}`,
+      dot: net.color,
+      body: `${a.perspective ? `<p class="lwr-persp">“${esc(a.perspective)}”</p>` : ''}
+             ${a.text && a.text !== a.perspective ? `<p>${esc(a.text)}</p>` : ''}
+             ${(a.risks && a.risks.length) ? `<p class="lwr-risk">flags: ${a.risks.map(esc).join('; ')}</p>` : ''}`,
+    });
+  });
+  // cross-department hearing: departments that revised after seeing conflicting peers
+  angles.filter(a => a.revised).forEach(a => steps.push({
+    k: 'HEARING', dot: '#e9c46a',
+    title: `${esc(a.name)} — revised after the cross-department hearing`,
+    body: a.revisionNote ? `<p>${esc(a.revisionNote)}</p>` : '',
+  }));
+  const net = r.net ? (NET[r.net] || NET.mixed) : null;
+  // old-schema runs carried only a one-line summary — use it as the headline
+  const headline = r.headline || (r.summary && r.summary.length <= 220 ? r.summary : '');
+  steps.push({
+    k: 'SYNTHESIS', dot: net ? net.color : null,
+    title: 'Chief analyst — cross-department synthesis',
+    body: `${r.crossCutting ? `<p>${esc(r.crossCutting)}</p>` : ''}
+           ${headline ? `<p class="lwr-persp">→ ${esc(headline)}</p>` : ''}`,
+  });
+  return `
+    <p class="lwr-proc-intro">Replay of the live run — no script, no retries: what each department reported, in the order the synthesis received it.</p>
+    <div class="lwr-proc">
+      ${steps.map((s, i) => `
+        <div class="lwr-proc-step" style="--i:${i}">
+          <span class="lwr-proc-k">${s.k}${s.dot ? ` <i style="background:${s.dot}"></i>` : ''}</span>
+          <div class="lwr-proc-b">
+            ${s.title ? `<span class="lwr-proc-t">${s.title}</span>` : ''}
+            ${s.body}
+          </div>
+        </div>`).join('')}
+    </div>`;
 }
 
 // ── the report card ────────────────────────────────────────────────────
@@ -164,6 +283,8 @@ export function panelReportCard(d, { title = 'LokaWorld' } = {}) {
       </header>
       <p class="lwr-method">${esc(`${dims.length} department${dims.length === 1 ? '' : 's'} analysed from mandate → chief-analyst synthesis`)}</p>
       ${h.summary ? `<p class="lwr-summary">${esc(h.summary)}</p>` : ''}
+      ${d.executive_summary ? `<div class="lwr-exec"><span class="lwr-angle-name">Executive summary</span>${paragraphs(d.executive_summary)}</div>` : ''}
+      ${keyFindingsHTML(d.key_findings)}
       ${angleHTML ? `<div class="lwr-angles">${angleHTML}</div>` : ''}
       ${d.cross_cutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(d.cross_cutting)}</p></div>` : ''}
       ${forecast}

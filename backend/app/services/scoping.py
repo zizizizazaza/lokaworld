@@ -32,6 +32,10 @@ _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ANALYZE_SYS = (
     "你是模拟需求分析助手。阅读一个话题，判断模拟角度、领域、地理粒度、是否需要民众反应，"
     "并【为人群模拟设计与该话题真实相符的人口边缘分布和投票问题】。\n"
+    "角度选择原则：看【谁的行为决定结果】——民意/消费/选举由人群决定用 population；"
+    "政策由政府部门决定用 government；企业经营决策用 company；NGO/基金会用 institution；"
+    "IPO 涨跌、资产价格、资金流向由投资者群体决定，用 market（投委会/买方研究/宏观策略/"
+    "风控/交易做市/散户情绪），不要套 institution。\n"
     "关键约束：\n"
     "1) marginals 必须匹配话题所属【国家/地区/人群】——美国话题就用美国的地区划分"
     "(Northeast/Midwest/South/West)、党派倾向(Democrat/Republican/Independent)、种族等，"
@@ -49,7 +53,7 @@ def _analyze_user(topic: str) -> str:
         '  "summary": "<一句话概括>",\n'
         '  "scale": "small|medium|large",\n'
         '  "domains": ["<相关领域>"],\n'
-        '  "suggested_angle": "population|company|government|institution",\n'
+        '  "suggested_angle": "population|company|government|institution|market",\n'
         '  "suggested_geo_level": "none|country|state|district",\n'
         '  "needs_population": true|false,\n'
         '  "marginals": {"<维度>": {"<桶>": <占比0~1>}},  // 贴合该国真实人口，含地区/年龄/性别等，选举可加党派\n'

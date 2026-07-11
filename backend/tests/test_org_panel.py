@@ -55,3 +55,76 @@ def test_no_departments_returns_empty_dimensions():
                       nodes=[pm.OrgNode(node_id="root", level=0, kind="angle_root", name="政府")])
     report = op.run_org_panel("x", tree, angle="government", complete_fn=_mock)
     assert report["dimensions"] == []
+
+
+# ── shared facts + cross-department hearing (new) ──────────────────────────
+
+def test_facts_injected_into_department_prompt():
+    node = pm.OrgNode(node_id="mof", level=1, kind="ministry", name="财政部",
+                      mandate="财政预算与投资")
+    seen = []
+    def spy(system, user):
+        seen.append(user)
+        return _mock(system, user)
+    op.analyze_department(node, "办世界杯", spy, facts="- 酒店房间约3万间（官方）")
+    assert any("共享事实清单" in u and "酒店房间约3万间" in u for u in seen)
+
+
+def test_run_org_panel_carries_fact_sheet():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    report = op.run_org_panel("话题", tree, angle="government", complete_fn=_mock,
+                              facts="- 基准事实X（来源Y）")
+    assert report["fact_sheet"] == "- 基准事实X（来源Y）"
+
+
+def test_hearing_round_revises_only_conflicted():
+    analyses = [
+        {"department": "A", "perspective": "看多", "assessment": "利大于弊",
+         "impacts": [{"aspect": "x", "direction": "正"}], "risks": [], "confidence": 0.8},
+        {"department": "B", "perspective": "看空", "assessment": "弊大于利",
+         "impacts": [{"aspect": "y", "direction": "负"}], "risks": [], "confidence": 0.7},
+        {"department": "C", "perspective": "看多", "assessment": "同样利大于弊",
+         "impacts": [{"aspect": "z", "direction": "正"}], "risks": [], "confidence": 0.6},
+    ]
+    calls = []
+    def revise_mock(system, user):
+        calls.append(user)
+        return ('{"perspective":"修订后立场","impacts":[{"aspect":"x","direction":"正"}],'
+                '"risks":[],"assessment":"听证后修订","confidence":0.65,'
+                '"revision_note":"对方数据说服了我一部分"}')
+    events = []
+    out = op.hearing_round("话题", analyses, revise_mock, progress_cb=events.append)
+    assert len(out) == 3
+    assert all(o.get("revised") for o in out)            # every dept had a conflicting peer
+    assert all("冲突方分析" in u for u in calls)
+    assert all(e["type"] == "hearing" for e in events) and len(events) == 3
+    assert out[0]["revision_note"] == "对方数据说服了我一部分"
+
+
+def test_hearing_skipped_when_unanimous():
+    analyses = [
+        {"department": "A", "impacts": [{"aspect": "x", "direction": "正"}], "confidence": 0.8},
+        {"department": "B", "impacts": [{"aspect": "y", "direction": "正"}], "confidence": 0.7},
+    ]
+    def boom(system, user):
+        raise AssertionError("no LLM call expected when all departments agree")
+    out = op.hearing_round("话题", analyses, boom)
+    assert out == analyses
+
+
+def test_market_angle_template_loads():
+    tree = ob.build_org_tree(pm.Angle.MARKET)
+    names = {n.name for n in tree.nodes}
+    assert "机构投委会" in names and "散户与舆情" in names
+    assert pm.Angle.MARKET.is_organization is True
+
+
+def test_en_run_uses_english_department_names():
+    tree = ob.build_org_tree(pm.Angle.GOVERNMENT)
+    mof = next(n for n in tree.nodes if n.node_id == "mof")
+    d = op.analyze_department(mof, "topic", _mock, lang="en")
+    assert d["department"] == "Ministry of Finance"
+    assert "fiscal budget" in d["mandate"]
+    # zh runs keep the Chinese name
+    d_zh = op.analyze_department(mof, "话题", _mock, lang="zh")
+    assert d_zh["department"] == "财政部"

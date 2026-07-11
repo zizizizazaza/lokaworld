@@ -758,6 +758,21 @@ function init() {
     goToScreen(8);
     window.scrollTo(0, 0);
   });
+  // Scoping wizard (hierarchy/population simulation) — screen 9. Reached from
+  // the landing nav ("Scoping Lab") and from the Scenario screen's "Fast"
+  // engine, which passes {topic, autorun} so the analysis starts immediately.
+  window.addEventListener('loka:open-scoping', (e) => {
+    goToScreen(9);
+    window.scrollTo(0, 0);
+    const d = (e && e.detail) || {};
+    if (d.topic && typeof scoping._prefill === 'function') {
+      scoping._prefill(d.topic, { autorun: !!d.autorun });
+    }
+  });
+  window.addEventListener('loka:go-home', () => {
+    goToScreen(0);
+    window.scrollTo(0, 0);
+  });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.
   window.addEventListener('loka:go-section', (e) => {
     const section = e.detail && e.detail.section;

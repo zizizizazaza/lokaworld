@@ -1,17 +1,24 @@
 angle: company
 nodes:
-  - {node_id: root,  level: 0, kind: angle_root, name: 公司}
-  - {node_id: rnd,   level: 1, kind: department, name: 研发, parent_id: root,
-     mandate: "产品与技术研发、创新路线、技术可行性与投入"}
-  - {node_id: mkt,   level: 1, kind: department, name: 市场, parent_id: root,
-     mandate: "品牌、市场定位、需求与舆情、营销投放效果"}
-  - {node_id: sales, level: 1, kind: department, name: 销售, parent_id: root,
-     mandate: "收入与渠道、客户获取与留存、定价落地"}
-  - {node_id: fin,   level: 1, kind: department, name: 财务, parent_id: root,
-     mandate: "盈亏与现金流、投资回报、成本与预算、财务风险"}
-  - {node_id: legal, level: 1, kind: department, name: 法务, parent_id: root,
-     mandate: "合规、监管与法律风险、合同与知识产权"}
-  - {node_id: ops,   level: 1, kind: department, name: 供应链与运营, parent_id: root,
-     mandate: "生产与交付、供应链、产能与运营效率"}
-  - {node_id: hr,    level: 1, kind: department, name: 人力资源, parent_id: root,
-     mandate: "人才与组织、招聘与用工成本、员工影响"}
+  - {node_id: root,  level: 0, kind: angle_root, name: 公司, name_en: Company}
+  - {node_id: rnd,   level: 1, kind: department, name: 研发, name_en: R&D, parent_id: root,
+     mandate: "产品与技术研发、创新路线、技术可行性与投入",
+     mandate_en: "product and technology development, innovation roadmap, technical feasibility and investment"}
+  - {node_id: mkt,   level: 1, kind: department, name: 市场, name_en: Marketing, parent_id: root,
+     mandate: "品牌、市场定位、需求与舆情、营销投放效果",
+     mandate_en: "brand, positioning, demand and public sentiment, campaign effectiveness"}
+  - {node_id: sales, level: 1, kind: department, name: 销售, name_en: Sales, parent_id: root,
+     mandate: "收入与渠道、客户获取与留存、定价落地",
+     mandate_en: "revenue and channels, customer acquisition and retention, pricing execution"}
+  - {node_id: fin,   level: 1, kind: department, name: 财务, name_en: Finance, parent_id: root,
+     mandate: "盈亏与现金流、投资回报、成本与预算、财务风险",
+     mandate_en: "P&L and cash flow, return on investment, cost and budget, financial risk"}
+  - {node_id: legal, level: 1, kind: department, name: 法务, name_en: Legal, parent_id: root,
+     mandate: "合规、监管与法律风险、合同与知识产权",
+     mandate_en: "compliance, regulatory and legal risk, contracts and IP"}
+  - {node_id: ops,   level: 1, kind: department, name: 供应链与运营, name_en: Supply Chain & Operations, parent_id: root,
+     mandate: "生产与交付、供应链、产能与运营效率",
+     mandate_en: "production and delivery, supply chain, capacity and operational efficiency"}
+  - {node_id: hr,    level: 1, kind: department, name: 人力资源, name_en: Human Resources, parent_id: root,
+     mandate: "人才与组织、招聘与用工成本、员工影响",
+     mandate_en: "talent and organization, hiring and labor cost, employee impact"}

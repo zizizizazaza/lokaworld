@@ -37,10 +37,13 @@ class Angle(str, Enum):
     COMPANY     = "company"       # enterprise org hierarchy
     GOVERNMENT  = "government"    # government ministry/agency hierarchy
     INSTITUTION = "institution"   # NGO / foundation / alliance
+    MARKET      = "market"        # investor/market ecosystem — for questions whose
+                                  # outcome is decided by investor behaviour (IPOs,
+                                  # asset prices, capital flows), not by one org
 
     @property
     def is_organization(self) -> bool:
-        return self in {Angle.COMPANY, Angle.GOVERNMENT, Angle.INSTITUTION}
+        return self in {Angle.COMPANY, Angle.GOVERNMENT, Angle.INSTITUTION, Angle.MARKET}
 
 
 # ─────────────────────────────────────────────
@@ -97,12 +100,20 @@ class OrgNode(BaseModel):
     level:             int
     kind:              OrgKind
     name:              str
+    name_en:           Optional[str] = None   # English display name (en-language runs)
     parent_id:         Optional[str] = None
     source:            NodeSource    = "template"
     mandate:           Optional[str] = None   # 职责范围 → drives the analyst prompt
+    mandate_en:        Optional[str] = None   # English mandate (en-language runs)
     stance_hint:       Optional[str] = None   # → agent hard-boundary persona
     agent_count:       Optional[int] = None   # leaf: how many agents
     sub_population_id: Optional[str] = None   # leaf: attached sub-population
+
+    def display_name(self, lang: str = "zh") -> str:
+        return (self.name_en or self.name) if lang == "en" else self.name
+
+    def display_mandate(self, lang: str = "zh") -> Optional[str]:
+        return (self.mandate_en or self.mandate) if lang == "en" else self.mandate
 
 
 class OrgTree(BaseModel):

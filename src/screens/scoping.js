@@ -1,10 +1,20 @@
-// Scoping Wizard screen — the population/organization simulation front door.
-// Flow: topic → analyze → pick angle → build scope → (population) build a
-// synthetic population, run a quick survey, show weighted results + geo roll-up.
-// Talks to the camel-free backend: /api/scoping, /api/population, /api/survey.
+// Scoping Lab — the population/organization simulation front door, styled to
+// the dark-landing (.lw) system (same visual world as the Benchmark page).
+//
+// Flow: topic → analyze → confirm the frame (angle / marginals / org tree) →
+// run. Two engines behind one surface:
+//   organization angles → /api/panel/simulate/stream (SSE, live process,
+//                         shared fact base + cross-department hearing on)
+//   population angle    → /api/survey/stream (SSE, build population → interview)
+//
+// Talks to the camel-free backend: /api/scoping, /api/panel, /api/survey.
 
+import '../dark-landing.css';
 import { authFetchJson } from '../lib/api.js';
 import { panelReportCard } from './report-view.js';
+
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // Neutral, country-agnostic placeholder. The real, topic-appropriate marginals
 // (US regions/party for a US election, etc.) come from /api/scoping/analyze —
@@ -15,55 +25,184 @@ const SAMPLE_MARGINALS = {
 };
 
 const ANGLES = [
-  ['population', '人群 / 选民 / 消费者'],
-  ['government', '政府（部委层级）'],
-  ['company', '公司（部门层级）'],
-  ['institution', '机构 / NGO / 基金会'],
+  ['population', 'Population', 'voters / consumers / the public'],
+  ['government', 'Government', 'ministry & agency hierarchy'],
+  ['company', 'Company', 'corporate departments'],
+  ['institution', 'Institution', 'NGO / foundation / alliance'],
+  ['market', 'Market', 'investors: IC / research / trading'],
 ];
 
-
-const _box = 'border:1px solid #2a2f3a;border-radius:10px;padding:16px;margin:12px 0;background:#141821;';
-const _btn = 'padding:10px 18px;border-radius:8px;border:none;background:#3b82f6;color:#fff;cursor:pointer;font-size:14px;';
-const _pre = 'white-space:pre-wrap;font-size:12px;color:#cbd5e1;max-height:280px;overflow:auto;';
+const NET_DOT = { positive: '#34d399', negative: '#f87171', mixed: '#e9c46a' };
 
 export function createScoping() {
   const el = document.createElement('section');
-  el.className = 'screen scoping-screen';
-  el.style.cssText = 'max-width:900px;margin:0 auto;padding:32px 20px;color:#e5e7eb;';
+  el.className = 'screen lw lw-sc-screen';
+  el.id = 'screen-scoping';
   el.innerHTML = `
-    <h1 style="font-size:24px;margin-bottom:4px;">合成人群 / 组织模拟 · 圈定向导</h1>
-    <p style="color:#94a3b8;font-size:14px;">输入一个话题，系统分析并帮你圈定模拟范围，再对合成人群做一次快速调研。</p>
+    <style>
+      .lw-sc-screen { background: var(--bg-base); color: var(--text-main); min-height: 100vh; }
+      .lw-sc-page { padding: 16vh 0 12vh; }
+      .lw-sc-narrow { max-width: 880px; margin: 0 auto; padding: 0 4vw; }
 
-    <div style="${_box}">
-      <label style="font-size:13px;color:#94a3b8;">① 话题</label>
-      <textarea id="sc-topic" rows="2" style="width:100%;margin-top:6px;background:#0d1117;color:#e5e7eb;border:1px solid #2a2f3a;border-radius:8px;padding:10px;"
-        placeholder="例如：美国 2028 大选选情 / 对某国征收碳税的影响 / 新品定价 25 美元的市场接受度"></textarea>
-      <button id="sc-analyze" style="${_btn}margin-top:10px;">分析话题</button>
-      <div id="sc-analysis" style="margin-top:12px;"></div>
-    </div>
+      .lw-sch .lw-mono { display: block; color: var(--text-muted); margin-bottom: 1.4rem; }
+      .lw-sch-title { font-size: clamp(2.4rem, 5.5vw, 4rem); letter-spacing: -0.02em; margin: 0 0 1.4rem; }
+      .lw-sch-title em { font-style: italic; color: #2547f4; }
+      .lw-sch-sub { color: var(--text-muted); font-size: 1.02rem; line-height: 1.7; max-width: 620px; }
 
-    <div id="sc-scope-box" style="${_box}display:none;">
-      <label style="font-size:13px;color:#94a3b8;">② 角度</label>
-      <div id="sc-angles" style="display:flex;flex-wrap:wrap;gap:10px;margin:8px 0;"></div>
-      <label style="font-size:13px;color:#94a3b8;">③ 人群边缘分布（population 角度用；可编辑 JSON）</label>
-      <textarea id="sc-marginals" rows="6" style="width:100%;margin-top:6px;background:#0d1117;color:#e5e7eb;border:1px solid #2a2f3a;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;"></textarea>
-      <div style="margin-top:10px;">
-        <button id="sc-build" style="${_btn}">生成圈定方案</button>
-        <button id="sc-panel" style="${_btn}background:#8b5cf6;margin-left:8px;">跑部门多维分析</button>
-        <button id="sc-sim" style="${_btn}background:#a855f7;margin-left:8px;">部门群体模拟(3人/部门)</button>
-        <button id="sc-sim-stream" style="${_btn}background:#7c3aed;margin-left:8px;">流式模拟(看过程)</button>
-        <button id="sc-run" style="${_btn}background:#10b981;margin-left:8px;">构建人群并跑调研</button>
-        <span id="sc-status" style="margin-left:10px;color:#94a3b8;font-size:13px;"></span>
+      .lw-sc-step { margin: 4.5rem 0 0; padding-top: 2.2rem; border-top: 1px solid var(--border-light); }
+      .lw-sc-step > .lw-mono { display: block; color: #2547f4; margin-bottom: 1.1rem; }
+
+      .lw-sc-ta {
+        width: 100%; background: var(--bg-surface); color: var(--text-main);
+        border: 1px solid var(--border-med); padding: 0.9rem 1rem;
+        font-family: var(--font-sans); font-size: 0.95rem; line-height: 1.6;
+        resize: vertical; transition: border-color 0.2s ease-out;
+      }
+      .lw-sc-ta:focus { outline: none; border-color: #2547f4; }
+      .lw-sc-ta--mono { font-family: var(--font-mono); font-size: 0.78rem; }
+
+      .lw-sc-btn {
+        font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase;
+        background: none; border: 1px solid var(--border-med); color: var(--text-main);
+        padding: 0.7rem 1.3rem; cursor: pointer; transition: all 0.25s var(--ease-out-expo, ease-out);
+      }
+      .lw-sc-btn:hover { border-color: rgba(255,255,255,0.45); }
+      .lw-sc-btn--primary { background: #2547f4; border-color: #2547f4; color: #fff; }
+      .lw-sc-btn--primary:hover { background: #1d3ad0; border-color: #1d3ad0; }
+      .lw-sc-btn[disabled] { opacity: 0.4; cursor: default; }
+
+      .lw-sc-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; align-items: center; }
+      .lw-sc-status { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.04em; color: var(--text-muted); }
+
+      .lw-sc-analysis { margin-top: 1.4rem; padding-left: 1.2rem; border-left: 2px solid #2547f4; display: none; }
+      .lw-sc-analysis .lw-mono { display: block; color: var(--text-muted); margin-bottom: 0.5rem; }
+      .lw-sc-analysis p { margin: 0.3rem 0; color: #c9c9d0; font-size: 0.92rem; line-height: 1.6; }
+      .lw-sc-analysis b { color: var(--text-main); }
+
+      .lw-sc-chips { display: flex; flex-wrap: wrap; gap: 0.55rem; margin: 0.6rem 0 1.4rem; }
+      .lw-sc-chip {
+        background: var(--bg-surface); border: 1px solid var(--border-med); color: #c9c9d0;
+        padding: 0.6rem 0.9rem; cursor: pointer; text-align: left;
+        transition: all 0.2s ease-out; min-width: 10.5rem;
+      }
+      .lw-sc-chip b { display: block; font-size: 0.88rem; color: var(--text-main); font-weight: 600; }
+      .lw-sc-chip i { font-style: normal; font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }
+      .lw-sc-chip.is-on { border-color: #2547f4; box-shadow: inset 2px 0 0 #2547f4; }
+
+      .lw-sc-lbl { display: block; font-family: var(--font-mono); font-size: 0.64rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); margin: 1.4rem 0 0.45rem; }
+
+      .lw-sc-org { margin-top: 0.4rem; }
+      .lw-sc-org-chip {
+        display: inline-flex; align-items: center; gap: 0.45rem;
+        background: var(--bg-surface); border: 1px solid var(--border-light);
+        padding: 0.35rem 0.6rem; margin: 0.2rem 0.25rem 0.2rem 0;
+        font-size: 0.8rem; color: #c9c9d0;
+      }
+      .lw-sc-org-chip .is-user { color: #7d96ff; font-family: var(--font-mono); font-size: 0.58rem; text-transform: uppercase; }
+      .lw-sc-org-chip button { background: none; border: none; color: #f4776b; cursor: pointer; font-size: 0.9rem; line-height: 1; padding: 0; }
+      .lw-sc-org-add { display: flex; gap: 0.5rem; margin-top: 0.7rem; }
+      .lw-sc-org-add input {
+        background: var(--bg-surface); border: 1px solid var(--border-med); color: var(--text-main);
+        padding: 0.5rem 0.7rem; font-size: 0.8rem; width: 15rem;
+      }
+      .lw-sc-org-add input:focus { outline: none; border-color: #2547f4; }
+
+      /* live process log — same visual grammar as the benchmark process replay */
+      .lw-sc-stream { margin-top: 1.6rem; border: 1px solid var(--border-light); background: var(--bg-surface); padding: 1.4rem 1.6rem; display: none; }
+      .lw-sc-stream .lw-mono { display: block; color: var(--text-muted); margin-bottom: 0.9rem; }
+      .lw-sc-log { display: grid; gap: 0.5rem; max-height: 340px; overflow-y: auto; }
+      .lw-sc-log-line {
+        display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.9rem; align-items: baseline;
+        opacity: 0; transform: translateY(6px); animation: lwScIn 0.4s cubic-bezier(0.16,1,0.3,1) forwards;
+      }
+      @keyframes lwScIn { to { opacity: 1; transform: none; } }
+      .lw-sc-log-k { font-family: var(--font-mono); font-size: 0.6rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); display: inline-flex; align-items: center; gap: 0.35rem; }
+      .lw-sc-log-k i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+      .lw-sc-log-b { font-size: 0.84rem; color: #c9c9d0; line-height: 1.55; border-left: 1px solid var(--border-light); padding-left: 0.8rem; min-width: 0; }
+      .lw-sc-log-b b { color: var(--text-main); }
+      .lw-sc-final { margin-top: 1.4rem; }
+
+      /* survey result bars */
+      .lw-sc-poll { border: 1px solid var(--border-light); background: var(--bg-surface); padding: 1.4rem 1.6rem; }
+      .lw-sc-poll-q { font-size: 0.98rem; color: var(--text-main); margin: 0 0 1rem; }
+      .lw-sc-bar { display: flex; align-items: center; gap: 0.8rem; margin: 0.5rem 0; }
+      .lw-sc-bar span:first-child { width: 11rem; color: #c9c9d0; font-size: 0.82rem; }
+      .lw-sc-bar-track { flex: 1; height: 8px; background: rgba(255,255,255,0.06); overflow: hidden; }
+      .lw-sc-bar-track i { display: block; height: 100%; background: #2547f4; }
+      .lw-sc-bar b { width: 3rem; text-align: right; font-size: 0.82rem; font-feature-settings: 'tnum' 1; color: var(--text-main); }
+      .lw-sc-poll-n { font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.05em; color: var(--text-muted); margin-top: 0.9rem; text-transform: uppercase; }
+
+      .lw-sc-err { color: #f4776b; font-size: 0.85rem; }
+      .lw-sc-warn { color: #e9c46a; font-size: 0.85rem; }
+
+      @media (max-width: 640px) {
+        .lw-sc-log-line { grid-template-columns: 1fr; gap: 0.15rem; }
+      }
+    </style>
+
+    <nav class="lw-nav lw-nav--dark">
+      <button class="lw-logo" data-go="home">LokaWorld</button>
+      <div class="lw-nav-links">
+        <button class="lw-nav-link" data-go="benchmark">Benchmark</button>
+        <button class="lw-nav-link is-current">Scoping Lab</button>
       </div>
-      <div id="sc-scope" style="margin-top:12px;"></div>
-      <div id="sc-org-edit" style="margin-top:6px;"></div>
-      <div id="sc-panel-out" style="margin-top:12px;"></div>
-    </div>
+    </nav>
 
-    <div id="sc-results-box" style="${_box}display:none;">
-      <label style="font-size:13px;color:#94a3b8;">④ 调研结果（加权分布 / 均值）</label>
-      <div id="sc-results" style="margin-top:8px;"></div>
-    </div>
+    <main class="lw-sc-page">
+      <div class="lw-sc-narrow">
+        <header class="lw-sch">
+          <span class="lw-mono">Scoping Lab · frame it before you simulate</span>
+          <h1 class="lw-sch-title lw-display">Scope the world.<br><em>Then</em> run it.</h1>
+          <p class="lw-sch-sub">Type a topic. The system decides who actually determines the outcome — a population, a government, a company, an investor market — draws the boundary, and simulates only inside it. Every agent is framed by a mandate; nobody free-associates.</p>
+        </header>
+
+        <section class="lw-sc-step">
+          <span class="lw-mono">01 · Topic</span>
+          <textarea id="sc-topic" class="lw-sc-ta" rows="2"
+            placeholder="e.g. US 2028 election outlook / impact of a national carbon tax / market acceptance of a $25 price point"></textarea>
+          <div class="lw-sc-actions">
+            <button id="sc-analyze" class="lw-sc-btn lw-sc-btn--primary">Analyze topic</button>
+            <span id="sc-status" class="lw-sc-status"></span>
+          </div>
+          <div id="sc-analysis" class="lw-sc-analysis"></div>
+        </section>
+
+        <section class="lw-sc-step" id="sc-scope-box" style="display:none;">
+          <span class="lw-mono">02 · Frame</span>
+          <span class="lw-sc-lbl" style="margin-top:0;">Angle — who decides the outcome</span>
+          <div id="sc-angles" class="lw-sc-chips"></div>
+
+          <div id="sc-org-wrap">
+            <span class="lw-sc-lbl">Organization structure — edit before running</span>
+            <div id="sc-org-edit" class="lw-sc-org"></div>
+          </div>
+
+          <div id="sc-marg-wrap">
+            <span class="lw-sc-lbl">Population marginals (population angle · editable JSON)</span>
+            <textarea id="sc-marginals" class="lw-sc-ta lw-sc-ta--mono" rows="6"></textarea>
+          </div>
+
+          <div class="lw-sc-actions">
+            <button id="sc-build" class="lw-sc-btn">Draft scope</button>
+            <button id="sc-sim-stream" class="lw-sc-btn lw-sc-btn--primary">Run simulation ▸ watch live</button>
+            <button id="sc-panel" class="lw-sc-btn">Quick report (no stream)</button>
+            <button id="sc-run" class="lw-sc-btn">Build population &amp; survey</button>
+          </div>
+          <div id="sc-scope" style="margin-top:0.9rem;"></div>
+
+          <div id="sc-stream" class="lw-sc-stream">
+            <span class="lw-mono" id="sc-stream-title">Simulation process · live</span>
+            <div id="sc-stream-log" class="lw-sc-log"></div>
+            <div id="sc-stream-final" class="lw-sc-final"></div>
+          </div>
+        </section>
+
+        <section class="lw-sc-step" id="sc-results-box" style="display:none;">
+          <span class="lw-mono">03 · Survey result</span>
+          <div id="sc-results"></div>
+        </section>
+      </div>
+    </main>
   `;
 
   const $ = (id) => el.querySelector(id);
@@ -75,28 +214,38 @@ export function createScoping() {
   let orgTree = null;
   const orgEdits = { remove: [], add: [] };   // user edits to the org tree
 
+  // nav
+  el.querySelector('[data-go="home"]').addEventListener('click', () =>
+    window.dispatchEvent(new CustomEvent('loka:go-home')));
+  el.querySelector('[data-go="benchmark"]').addEventListener('click', () =>
+    window.dispatchEvent(new CustomEvent('loka:open-benchmark')));
+
   // angle chips
   const anglesWrap = $('#sc-angles');
-  ANGLES.forEach(([val, label]) => {
+  ANGLES.forEach(([val, label, hint]) => {
     const b = document.createElement('button');
-    b.textContent = label;
+    b.className = 'lw-sc-chip';
     b.dataset.angle = val;
-    b.style.cssText = 'padding:8px 12px;border-radius:8px;border:1px solid #2a2f3a;background:#0d1117;color:#cbd5e1;cursor:pointer;font-size:13px;';
-    b.addEventListener('click', () => {
-      angle = val;
-      anglesWrap.querySelectorAll('button').forEach(x =>
-        x.style.borderColor = x.dataset.angle === val ? '#3b82f6' : '#2a2f3a');
-    });
+    b.innerHTML = `<b>${label}</b><i>${hint}</i>`;
+    b.addEventListener('click', () => { angle = val; syncAngleUI(); });
     anglesWrap.appendChild(b);
   });
-  const highlightAngle = () => anglesWrap.querySelectorAll('button').forEach(x =>
-    x.style.borderColor = x.dataset.angle === angle ? '#3b82f6' : '#2a2f3a');
+  function syncAngleUI() {
+    anglesWrap.querySelectorAll('.lw-sc-chip').forEach(x =>
+      x.classList.toggle('is-on', x.dataset.angle === angle));
+    const isOrg = angle !== 'population';
+    $('#sc-org-wrap').style.display = isOrg ? '' : 'none';
+    $('#sc-marg-wrap').style.display = isOrg ? 'none' : '';
+    $('#sc-sim-stream').disabled = !isOrg;
+    $('#sc-panel').disabled = !isOrg;
+    $('#sc-run').disabled = isOrg;
+  }
+  syncAngleUI();
 
   const status = (msg) => { $('#sc-status').textContent = msg || ''; };
+  const err = (target, msg) => { target.innerHTML = `<span class="lw-sc-err">${esc(msg)}</span>`; };
 
   // ① analyze — the SINGLE source of the population's marginals + poll question.
-  // Everything is topic-derived here; nothing about the question/options is
-  // hard-coded per scenario (no canned 支持/中立/反对 anywhere).
   async function runAnalyze() {
     const topic = topicEl.value.trim();
     if (!topic) throw new Error('empty topic');
@@ -110,26 +259,30 @@ export function createScoping() {
       marginalsEl.value = JSON.stringify(a.marginals, null, 2);
     }
     poll = (a.poll && Array.isArray(a.poll.options) && a.poll.options.length >= 2) ? a.poll : null;
-    const pollLine = poll ? `\n调研问题：${poll.question}\n选项：${poll.options.join(' / ')}` : '';
-    $('#sc-analysis').innerHTML =
-      `<div style="${_pre}">建议角度：<b style="color:#60a5fa;">${angle}</b>　规模：${a.scale || '-'}　领域：${(a.domains || []).join('、')}\n${a.summary || ''}${pollLine}</div>`;
+    const box = $('#sc-analysis');
+    box.style.display = 'block';
+    box.innerHTML = `
+      <span class="lw-mono">Analysis</span>
+      <p>Suggested angle — <b>${esc(angle)}</b> · scale ${esc(a.scale || '—')} · ${esc((a.domains || []).join(', ') || '—')}</p>
+      ${a.summary ? `<p>${esc(a.summary)}</p>` : ''}
+      ${poll ? `<p>Poll — <b>${esc(poll.question)}</b> · ${poll.options.map(esc).join(' / ')}</p>` : ''}`;
     $('#sc-scope-box').style.display = 'block';
-    highlightAngle();
+    syncAngleUI();
     return a;
   }
 
   $('#sc-analyze').addEventListener('click', async () => {
-    if (!topicEl.value.trim()) return;
-    $('#sc-analyze').textContent = '分析中…';
+    if (!topicEl.value.trim()) { topicEl.focus(); return; }
+    $('#sc-analyze').textContent = 'Analyzing…';
     status('');
     try { await runAnalyze(); }
-    catch (e) { $('#sc-analysis').innerHTML = `<span style="color:#f87171;">分析失败：${e}</span>`; }
-    finally { $('#sc-analyze').textContent = '分析话题'; }
+    catch (e) { $('#sc-analysis').style.display = 'block'; err($('#sc-analysis'), `Analysis failed: ${e}`); }
+    finally { $('#sc-analyze').textContent = 'Analyze topic'; }
   });
 
-  // ② build scope (angle + org tree)
+  // ② draft scope (angle + org tree preview)
   $('#sc-build').addEventListener('click', async () => {
-    status('生成中…');
+    status('Drafting scope…');
     try {
       const r = await authFetchJson('/api/scoping/build', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -139,63 +292,10 @@ export function createScoping() {
       orgTree = s.org_tree || null;
       orgEdits.remove = []; orgEdits.add = [];
       $('#sc-scope').innerHTML =
-        `<div style="${_pre}">角度：${s.angle}　引擎：${s.engine}　附加人群：${s.attach_population}</div>`;
+        `<span class="lw-sc-status">angle ${esc(s.angle)} · engine ${esc(s.engine)} · attach population ${esc(String(s.attach_population))}</span>`;
       renderOrgEditor();
       status('');
-    } catch (e) {
-      $('#sc-scope').innerHTML = `<span style="color:#f87171;">生成失败：${e}</span>`;
-      status('');
-    }
-  });
-
-  // ②b org-panel: each department analyzes from its mandate → multi-angle report
-  $('#sc-panel').addEventListener('click', async () => {
-    if (angle === 'population') {
-      $('#sc-panel-out').innerHTML =
-        '<span style="color:#f59e0b;">部门多维分析需要"组织"角度（政府/公司/机构），当前是人群角度。</span>';
-      return;
-    }
-    status('部门分析中（每个部门一次 LLM，稍候）…');
-    try {
-      const r = await authFetchJson('/api/panel/run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: topicEl.value.trim(), angle, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
-      });
-      renderPanel(r.data || {});
-      status('');
-    } catch (e) {
-      status('');
-      $('#sc-panel-out').innerHTML =
-        `<span style="color:#f87171;">分析失败：${e}（后端需 LLM_API_KEY）</span>`;
-    }
-  });
-
-  function renderPanel(d, target) {
-    // The professional analysis report card (same as the Benchmark page).
-    (target || $('#sc-panel-out')).innerHTML = panelReportCard(d || {}, { title: 'LokaWorld' });
-  }
-
-  // ②c run simulation (non-streaming): each department analyzes from its
-  // mandate → chief-analyst synthesis → professional report.
-  $('#sc-sim').addEventListener('click', async () => {
-    if (angle === 'population') {
-      $('#sc-panel-out').innerHTML =
-        '<span style="color:#f59e0b;">部门分析需要"组织"角度（政府/公司/机构）。</span>';
-      return;
-    }
-    status('运行模拟中（各部门按职责分析，稍候）…');
-    try {
-      const r = await authFetchJson('/api/panel/run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic: topicEl.value.trim(), angle, org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
-      });
-      renderPanel(r.data || {});
-      status('');
-    } catch (e) {
-      status('');
-      $('#sc-panel-out').innerHTML =
-        `<span style="color:#f87171;">模拟失败：${e}（后端需 LLM_API_KEY）</span>`;
-    }
+    } catch (e) { err($('#sc-scope'), `Draft failed: ${e}`); status(''); }
   });
 
   function currentDepts() {
@@ -208,19 +308,16 @@ export function createScoping() {
 
   function renderOrgEditor() {
     const box = $('#sc-org-edit');
-    if (!orgTree) { box.innerHTML = ''; return; }
+    if (!orgTree) { box.innerHTML = '<span class="lw-sc-status">draft the scope first — the department tree appears here</span>'; return; }
     const chips = currentDepts().map(n =>
-      `<span style="display:inline-flex;align-items:center;gap:6px;background:#0d1117;border:1px solid #2a2f3a;border-radius:8px;padding:4px 8px;margin:3px;font-size:12px;color:#cbd5e1;">
-         ${n.name}${n.source === 'user' ? ' <span style="color:#a78bfa;">(新增)</span>' : ''}
-         <button data-remove="${n.node_id}" title="删除" style="background:none;border:none;color:#f87171;cursor:pointer;font-size:14px;line-height:1;">×</button>
-       </span>`).join('');
-    box.innerHTML =
-      `<div style="color:#94a3b8;font-size:12px;margin-bottom:4px;">组织架构（可增删部门，模拟时生效）：</div>
-       <div>${chips}</div>
-       <div style="margin-top:8px;">
-         <input id="sc-org-add" placeholder="新增部门名，如 旅游部" style="background:#0d1117;color:#e5e7eb;border:1px solid #2a2f3a;border-radius:6px;padding:6px 8px;font-size:12px;width:180px;">
-         <button id="sc-org-add-btn" style="${_btn}padding:6px 12px;font-size:12px;margin-left:4px;">添加部门</button>
-       </div>`;
+      `<span class="lw-sc-org-chip">${esc(n.name)}${n.source === 'user' ? ' <span class="is-user">added</span>' : ''}
+         <button data-remove="${esc(n.node_id)}" title="remove">×</button></span>`).join('');
+    box.innerHTML = `
+      <div>${chips}</div>
+      <div class="lw-sc-org-add">
+        <input id="sc-org-add" placeholder="Add a department, e.g. Ministry of Tourism">
+        <button id="sc-org-add-btn" class="lw-sc-btn">Add</button>
+      </div>`;
     box.querySelectorAll('[data-remove]').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.remove;
       const ai = orgEdits.add.findIndex(x => x.node_id === id);
@@ -237,89 +334,145 @@ export function createScoping() {
       inp.value = ''; renderOrgEditor();
     });
   }
+  renderOrgEditor();
 
   function hasOrgEdits() { return orgEdits.remove.length || orgEdits.add.length; }
 
-
-  // ②d streaming org-simulation — show the process live via SSE
-  $('#sc-sim-stream').addEventListener('click', () => {
-    if (angle === 'population') {
-      $('#sc-panel-out').innerHTML = '<span style="color:#f59e0b;">流式模拟需要"组织"角度。</span>';
-      return;
+  // ②b quick report (non-streaming) — same engine, no live process
+  $('#sc-panel').addEventListener('click', async () => {
+    if (angle === 'population') return;
+    status('Running departments (one LLM call each)…');
+    showStream('Report · quick run');
+    try {
+      const r = await authFetchJson('/api/panel/run', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: topicEl.value.trim(), angle,
+                               facts: true, hearing: true,
+                               org_user_edits: hasOrgEdits() ? orgEdits : undefined }),
+      });
+      $('#sc-stream-final').innerHTML = panelReportCard(r.data || {}, { title: 'LokaWorld' });
+      status('');
+    } catch (e) {
+      err($('#sc-stream-final'), `Run failed: ${e} (backend needs LLM_API_KEY)`);
+      status('');
     }
+  });
+
+  // ②c the hero action: streaming simulation — shared fact base, per-department
+  // analysis, cross-department hearing, synthesis. Every step lands as a log line.
+  let logIdx = 0;
+  function showStream(title) {
+    $('#sc-stream').style.display = 'block';
+    $('#sc-stream-title').textContent = title;
+    $('#sc-stream-log').innerHTML = '';
+    $('#sc-stream-final').innerHTML = '';
+    logIdx = 0;
+  }
+  function logLine(k, body, dot) {
+    const log = $('#sc-stream-log');
+    const div = document.createElement('div');
+    div.className = 'lw-sc-log-line';
+    div.style.animationDelay = `${Math.min(logIdx * 40, 400)}ms`;
+    div.innerHTML = `<span class="lw-sc-log-k">${k}${dot ? ` <i style="background:${dot}"></i>` : ''}</span>
+                     <span class="lw-sc-log-b">${body}</span>`;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    logIdx++;
+  }
+
+  $('#sc-sim-stream').addEventListener('click', () => {
+    if (angle === 'population') return;
     const topic = topicEl.value.trim();
-    if (!topic) return;
-    const params = new URLSearchParams({ topic, angle, n: '3' });
+    if (!topic) { topicEl.focus(); return; }
+    const params = new URLSearchParams({ topic, angle, n: '3', facts: '1', hearing: '1' });
     if (hasOrgEdits()) params.set('org_user_edits', JSON.stringify(orgEdits));
-    $('#sc-panel-out').innerHTML =
-      `<div style="${_box}background:#160f26;">
-         <div id="sc-stream-log" style="font-family:monospace;font-size:12px;color:#cbd5e1;white-space:pre-wrap;max-height:260px;overflow:auto;"></div>
-         <div id="sc-stream-final" style="margin-top:10px;"></div>
-       </div>`;
-    const logEl = $('#sc-stream-log');
-    const line = (t) => { logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
-    status('运行模拟中（实时过程）…');
+    showStream('Simulation process · live');
+    status('Simulation running…');
+    let analystNo = 0;
     const es = new EventSource('/api/panel/simulate/stream?' + params.toString());
     es.onmessage = (e) => {
       let ev; try { ev = JSON.parse(e.data); } catch { return; }
-      if (ev.type === 'start') line(`▸ 开始分析 ${ev.departments} 个部门（各按职责范围）…`);
-      else if (ev.type === 'analysis') {
-        const p = ev.perspective ? '：' + ev.perspective : '';
-        line(`  ✓ ${ev.department}${p}`);
-      } else if (ev.type === 'synthesis') line('⚑ 首席分析师综合中…');
-      else if (ev.type === 'done') {
-        line('✅ 完成，生成报告');
+      if (ev.type === 'start') {
+        logLine('DISPATCH', `<b>${ev.departments}</b> departments briefed — each constrained to its own mandate, analysing in parallel.`);
+      } else if (ev.type === 'facts') {
+        logLine('FACTS', 'Shared fact base compiled — every department anchors on the same numbers.');
+      } else if (ev.type === 'analysis') {
+        analystNo++;
+        const dot = NET_DOT[ev.net] || NET_DOT.mixed;
+        logLine(`ANALYST ${String(analystNo).padStart(2, '0')}`,
+                `<b>${esc(ev.department)}</b>${ev.perspective ? ' — ' + esc(ev.perspective) : ''}`, dot);
+      } else if (ev.type === 'hearing') {
+        logLine('HEARING',
+                `<b>${esc(ev.department)}</b> ${ev.revised ? 'revised its position' : 'holds its position'}${ev.note ? ' — ' + esc(ev.note) : ''}`,
+                ev.revised ? '#e9c46a' : '#8a8a93');
+      } else if (ev.type === 'synthesis') {
+        logLine('SYNTHESIS', 'Chief analyst weighing the departments…');
+      } else if (ev.type === 'done') {
+        logLine('DONE', 'Report ready.');
         status('');
         es.close();
-        renderPanel(ev.report, $('#sc-stream-final'));   // professional report card
+        $('#sc-stream-final').innerHTML = panelReportCard(ev.report, { title: 'LokaWorld' });
       } else if (ev.type === 'error') {
-        line('❌ 失败：' + ev.error + '（后端需 LLM_API_KEY）');
+        logLine('ERROR', `<span class="lw-sc-err">${esc(ev.error)} (backend needs LLM_API_KEY)</span>`);
         status(''); es.close();
       }
     };
-    es.onerror = () => { line('❌ 连接中断（检查后端/EventSource 支持）'); status(''); es.close(); };
+    es.onerror = () => {
+      logLine('ERROR', '<span class="lw-sc-err">connection dropped — check the backend / EventSource support</span>');
+      status(''); es.close();
+    };
   });
 
-  // ③ build population + run survey (population path) — STREAMING, shows process.
-  // The poll question/options are ALWAYS topic-derived (from analyze); if the
-  // user hasn't analyzed yet we analyze first. No hard-coded stance options.
+  // ③ population path: build population + run survey — STREAMING.
+  // The poll question/options are ALWAYS topic-derived (from analyze).
   $('#sc-run').addEventListener('click', async () => {
     const topic = topicEl.value.trim();
-    if (!topic) { status('先填写话题'); return; }
+    if (!topic) { topicEl.focus(); return; }
     if (!poll) {
-      status('先分析话题以得到人群与调研问题…');
-      try { await runAnalyze(); } catch (e) { status(`分析失败：${e}`); return; }
+      status('Analyzing topic first (for population + poll)…');
+      try { await runAnalyze(); } catch (e) { status(`Analysis failed: ${e}`); return; }
     }
-    if (!poll) { status('未能从话题得到调研问题，请重试"分析话题"'); return; }
+    if (!poll) { status('No poll derived from the topic — retry Analyze.'); return; }
     let marginals;
     try { marginals = JSON.parse(marginalsEl.value); }
-    catch (e) { status('人口分布 JSON 格式错误'); return; }
-    const q = poll;
+    catch { status('Marginals JSON is invalid'); return; }
 
     const params = new URLSearchParams({
       topic, marginals: JSON.stringify(marginals),
-      question: q.question, options: JSON.stringify(q.options), size: '300',
+      question: poll.question, options: JSON.stringify(poll.options), size: '300',
     });
-    $('#sc-results-box').style.display = 'block';
-    $('#sc-results').innerHTML =
-      `<div style="${_box}background:#0a0a0c;">
-         <div id="sc-pop-log" style="font-family:monospace;font-size:12px;color:#cbd5e1;white-space:pre-wrap;max-height:220px;overflow:auto;"></div>
-         <div id="sc-pop-final" style="margin-top:12px;"></div>
-       </div>`;
-    const logEl = $('#sc-pop-log');
-    const line = (t) => { logEl.textContent += t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
-    status('运行中（实时过程）…');
+    showStream('Population survey · live');
+    status('Survey running…');
     const es = new EventSource('/api/survey/stream?' + params.toString());
     es.onmessage = (e) => {
       let ev; try { ev = JSON.parse(e.data); } catch { return; }
-      if (ev.type === 'start') line(`▸ 构建合成人群 ${ev.size} 人…`);
-      else if (ev.type === 'built') line(`  ✓ 人群就绪（${ev.n} 人；维度：${(ev.axes || []).join(' / ')}）`);
-      else if (ev.type === 'progress') line(`  … 采访中 ${ev.done}/${ev.total}`);
-      else if (ev.type === 'done') { line('✅ 完成，汇总结果'); status(''); es.close(); renderPollResult(ev, $('#sc-pop-final')); }
-      else if (ev.type === 'error') { line('❌ 失败：' + ev.error + '（后端需 LLM_API_KEY）'); status(''); es.close(); }
+      if (ev.type === 'start') logLine('BUILD', `Sampling a synthetic population of <b>${ev.size}</b>…`);
+      else if (ev.type === 'built') logLine('READY', `Population ready — <b>${ev.n}</b> personas · axes: ${(ev.axes || []).map(esc).join(' / ')}`);
+      else if (ev.type === 'progress') logLine('INTERVIEW', `${ev.done}/${ev.total} respondents interviewed`);
+      else if (ev.type === 'done') {
+        logLine('DONE', 'Aggregating weighted results.');
+        status(''); es.close();
+        $('#sc-results-box').style.display = 'block';
+        renderPollResult(ev, $('#sc-results'));
+        $('#sc-results-box').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (ev.type === 'error') {
+        logLine('ERROR', `<span class="lw-sc-err">${esc(ev.error)} (backend needs LLM_API_KEY)</span>`);
+        status(''); es.close();
+      }
     };
-    es.onerror = () => { line('❌ 连接中断（检查后端/EventSource）'); status(''); es.close(); };
+    es.onerror = () => {
+      logLine('ERROR', '<span class="lw-sc-err">connection dropped — check the backend / EventSource support</span>');
+      status(''); es.close();
+    };
   });
+
+  // Entry-convergence hook: the Scenario screen's "Fast" engine hands its
+  // topic here (loka:open-scoping detail) and we auto-start the analysis.
+  el._prefill = (topic, { autorun = false } = {}) => {
+    if (!topic) return;
+    topicEl.value = topic;
+    if (autorun) $('#sc-analyze').click();
+  };
 
   function renderPollResult(ev, target) {
     const qq = ((ev.summary || {}).questions || {}).q1 || {};
@@ -327,19 +480,18 @@ export function createScoping() {
     const entries = Object.entries(dist).sort((a, b) => b[1] - a[1]);
     const rows = entries.map(([opt, p]) => {
       const pct = Math.round(p * 100);
-      return `<div style="display:flex;align-items:center;gap:10px;margin:7px 0;">
-        <span style="width:150px;color:#cbd5e1;font-size:13px;">${opt}</span>
-        <span style="flex:1;height:10px;background:#161821;border-radius:5px;overflow:hidden;">
-          <i style="display:block;height:100%;width:${pct}%;background:#2547f4;"></i></span>
-        <span style="width:44px;text-align:right;color:#f4f4f5;font-variant-numeric:tabular-nums;font-size:13px;">${pct}%</span>
+      return `<div class="lw-sc-bar">
+        <span>${esc(opt)}</span>
+        <span class="lw-sc-bar-track"><i style="width:${pct}%"></i></span>
+        <b>${pct}%</b>
       </div>`;
     }).join('');
-    (target || $('#sc-pop-final')).innerHTML =
-      `<div style="border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:16px;background:#0a0a0c;">
-         <div style="font-size:14px;color:#f4f4f5;margin-bottom:12px;">${ev.question}</div>
-         ${rows || '<span style="color:#8a8a93;">无结果</span>'}
-         <div style="color:#8a8a93;font-size:11px;margin-top:10px;">n=${ev.n} · 合成人群加权分布</div>
-       </div>`;
+    target.innerHTML = `
+      <div class="lw-sc-poll">
+        <p class="lw-sc-poll-q">${esc(ev.question)}</p>
+        ${rows || '<span class="lw-sc-status">no results</span>'}
+        <div class="lw-sc-poll-n">n = ${ev.n} · weighted distribution over the synthetic population</div>
+      </div>`;
   }
 
   return el;

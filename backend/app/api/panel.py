@@ -57,7 +57,7 @@ def run():
     if not angle.is_organization:
         return jsonify({"success": False,
                         "error": "panel needs an organization angle "
-                                 "(government/company/institution)"}), 400
+                                 "(government/company/institution/market)"}), 400
 
     complete_fn = _resolve_complete(body.get("model"))
     if complete_fn is None:
@@ -70,7 +70,9 @@ def run():
     if body.get("focus"):   # boundary: only scenario-relevant departments
         org_tree = ob.select_relevant_subtree(topic, org_tree, complete_fn=complete_fn)
     lang = "en" if str(body.get("lang", "")).lower().startswith("en") else "zh"
-    report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn, lang=lang)
+    report = op.run_org_panel(topic, org_tree, angle=angle.value, complete_fn=complete_fn, lang=lang,
+                              gather_facts=bool(body.get("facts")),
+                              hearing=bool(body.get("hearing")))
     report["org_tree"] = org_tree.model_dump()
     return jsonify({"success": True, "data": report})
 
@@ -128,7 +130,10 @@ def simulate_stream():
 
     n = max(1, min(int(request.args.get("n", osim.DEFAULT_N)), 50))
     locale = request.args.get("locale") or None
-    focus = (request.args.get("focus") or "").lower() in ("1", "true", "yes")
+    _flag = lambda k: (request.args.get(k) or "").lower() in ("1", "true", "yes")  # noqa: E731
+    focus = _flag("focus")
+    facts = _flag("facts")      # shared fact base for all departments
+    hearing = _flag("hearing")  # cross-department revision round
     lang = "en" if str(request.args.get("lang", "")).lower().startswith("en") else "zh"
     _oe = request.args.get("org_user_edits")
     try:
@@ -149,6 +154,7 @@ def simulate_stream():
             # chief-analyst synthesis → professional report (not a stance vote).
             report = op.run_org_panel(topic, tree, angle=angle.value,
                                       complete_fn=complete_fn, lang=lang,
+                                      gather_facts=facts, hearing=hearing,
                                       progress_cb=lambda ev: q.put(ev))
             report["org_tree"] = tree.model_dump()
             q.put({"type": "done", "report": report})

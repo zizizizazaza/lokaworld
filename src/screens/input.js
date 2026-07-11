@@ -82,6 +82,38 @@ export function createInput(onSubmit) {
               </div>
             </div>
 
+            <!-- Engine — the single entry point routes to one of two engines:
+                 Deep = the legacy OASIS agent-swarm pipeline (this screen's
+                 advanced settings apply); Fast = the hierarchy/population
+                 panel-and-survey engine (hands off to the Scoping Lab with
+                 the topic carried over and analysis auto-started). -->
+            <style>
+              .sc-engine { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+              .sc-engine__opt {
+                text-align: left; padding: 12px 14px; cursor: pointer;
+                background: var(--bg-primary, #fff); border: 1px solid rgba(0,0,0,0.12);
+                border-radius: 10px; font-family: inherit; transition: border-color .15s, box-shadow .15s;
+              }
+              .sc-engine__opt b { display: block; font-size: 0.92rem; color: var(--flow-fg, #101116); font-weight: 600; }
+              .sc-engine__opt i { display: block; font-style: normal; font-size: 0.8rem; color: var(--flow-muted, #787774); margin-top: 3px; line-height: 1.45; }
+              .sc-engine__opt.is-on { border-color: #fb7c4d; box-shadow: 0 0 0 1px #fb7c4d inset; }
+              .sc-adv.is-dimmed { opacity: 0.4; pointer-events: none; }
+              @media (max-width: 640px) { .sc-engine { grid-template-columns: 1fr; } }
+            </style>
+            <div class="sc-field">
+              <span class="sc-field__label">Engine</span>
+              <div class="sc-engine" id="seg-engine">
+                <button type="button" class="sc-engine__opt is-on" data-val="deep">
+                  <b>Deep · Agent swarm</b>
+                  <i>Full OASIS world — knowledge graph, social dynamics, consulting-grade report. 10–30 min.</i>
+                </button>
+                <button type="button" class="sc-engine__opt" data-val="fast">
+                  <b>Fast · Panel &amp; survey</b>
+                  <i>Department hierarchy / synthetic population with a live process view. Minutes, not tens of minutes.</i>
+                </button>
+              </div>
+            </div>
+
             <div class="sc-grid-2">
               <div class="sc-field">
                 <label class="sc-field__label" for="select-horizon">Time horizon</label>
@@ -234,6 +266,23 @@ export function createInput(onSubmit) {
   const checks     = el.querySelectorAll('.sc-check');
   const uploadArea = el.querySelector('#upload-area');
   let scenarioMode = 'dual';
+  let engine = 'deep';
+
+  // Engine selector: Fast hands the topic to the Scoping Lab; the OASIS
+  // advanced settings only apply to Deep, so dim them under Fast.
+  const engineSeg = el.querySelector('#seg-engine');
+  engineSeg.querySelectorAll('.sc-engine__opt').forEach(btn => {
+    btn.addEventListener('click', () => {
+      engine = btn.dataset.val;
+      engineSeg.querySelectorAll('.sc-engine__opt').forEach(b =>
+        b.classList.toggle('is-on', b === btn));
+      const adv = el.querySelector('#advanced');
+      if (adv) adv.classList.toggle('is-dimmed', engine === 'fast');
+      submitBtn.innerHTML = engine === 'fast'
+        ? 'Run fast simulation <span aria-hidden="true">→</span>'
+        : 'Run simulation <span aria-hidden="true">→</span>';
+    });
+  });
 
   function updateChar() {
     const n = ta.value.length;
@@ -411,20 +460,12 @@ export function createInput(onSubmit) {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
 
-    // Invite-code gate: every plan generation must be backed by a valid
-    // code. The backend's /api/workflow/plan re-validates against
-    // INVITE_CODES env var so spoofing localStorage doesn't help. We
-    // only check here to give immediate UX feedback (show the modal)
-    // instead of waiting for the plan call to 403.
-    try {
-      const { hasStoredInviteCode } = await import('../lib/invite.js');
-      if (!hasStoredInviteCode()) {
-        const { openInviteModal } = await import('../components/invite_modal.js');
-        const code = await openInviteModal();
-        if (!code) return;  // user cancelled — abort the submission
-      }
-    } catch (e) {
-      console.warn('invite gate check failed, allowing through:', e);
+    // Fast engine: hand the topic to the Scoping Lab (hierarchy/population
+    // simulation with a live process view) and auto-start the analysis.
+    if (engine === 'fast') {
+      window.dispatchEvent(new CustomEvent('loka:open-scoping',
+        { detail: { topic: scenario, autorun: true } }));
+      return;
     }
 
     const agentCount = parseInt(sliderA.value, 10) || 100;

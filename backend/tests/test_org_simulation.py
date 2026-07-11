@@ -25,13 +25,18 @@ def test_build_department_staff():
     staff = osim.build_department_staff(node, 3, _mock)
     assert len(staff) == 3
     assert all(p.org_node_id == "mof" for p in staff)
-    assert staff[0].narrative == "我是甲"
+    # narrative = LLM text + diversity-skeleton traits (seniority × risk), so the
+    # survey persona always carries real, stated differences between staff
+    assert staff[0].narrative.startswith("我是甲")
+    assert "资深" in staff[0].narrative and "保守" in staff[0].narrative
+    assert staff[0].narrative[3:] != staff[1].narrative[3:]   # different skeleton cells
 
 
 def test_staff_fallback_when_llm_empty():
     node = pm.OrgNode(node_id="x", level=1, kind="ministry", name="某部")
     staff = osim.build_department_staff(node, 3, lambda s, u: "no json")
     assert len(staff) == 3                                     # still N generic members
+    assert "保守" in staff[0].narrative                        # skeleton applied to fallbacks too
 
 
 def test_run_org_simulation_rolls_up():
