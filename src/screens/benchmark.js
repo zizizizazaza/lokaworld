@@ -37,6 +37,7 @@ function leaderboardHTML() {
       <span class="bm-lb-acc">${m.accuracy}<i>%</i><span class="bm-lb-frac">${m.correct}/${m.n}</span></span>
       <span class="bm-lb-cell">${m.medianErr === null ? '—' : m.medianErr + '%'}</span>
       <span class="bm-lb-cell">${m.ciPct === null ? '—' : m.ciPct + '%'}</span>
+      <span class="bm-lb-cell" title="Avg memorization gap vs anonymized twins — near 0 = genuine reasoning, high = reciting training data">${m.memGap == null ? '—' : m.memGap}</span>
     </div>`).join('');
   return `
     <section class="bm-lb">
@@ -46,6 +47,7 @@ function leaderboardHTML() {
         <span class="bm-lb-acc">Accuracy</span>
         <span class="bm-lb-cell">Median error</span>
         <span class="bm-lb-cell">Within 80% CI</span>
+        <span class="bm-lb-cell">Mem. gap</span>
       </div>
       ${rows}
     </section>`;
@@ -82,7 +84,7 @@ function resultRowHTML(comp, entry, c) {
       <span class="bm-res-name">${esc(comp.name)}${badge}</span>
       <span class="bm-res-fc">${fc}</span>
       <span class="bm-res-conf">${entry.confidence != null ? Number(entry.confidence).toFixed(2) : '—'}${entry.calConf != null ? `<i class="bm-res-cal" title="calibrated: observed hit rate of this confidence bin">→${Number(entry.calConf).toFixed(2)}</i>` : ''}</span>
-      ${verdictChip(entry, c)}
+      <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}</span>
       <span class="bm-res-acts">
         ${proc}
         <button class="bm-res-btn" data-open="report" data-comp="${comp.id}">Report →</button>
@@ -96,7 +98,7 @@ function caseHTML(c) {
   return `
     <article class="bm-case" data-case="${c.id}">
       <div class="bm-case-top">
-        <span class="bm-eyebrow">${c.tag}</span>
+        <span class="bm-eyebrow">${c.tag}${c.anonymized ? ' <span class="bm-anon" title="Competitors received an anonymized prompt: identifying names scrubbed, every number and constraint preserved — so a memorized outcome cannot simply be recited.">🛡 anonymized prompt</span>' : ''}</span>
         <span class="bm-when">as of ${c.asOf} · horizon ${c.horizon}</span>
       </div>
       <h3 class="bm-case-title">${c.entity}</h3>
@@ -165,7 +167,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
       /* leaderboard */
       .bm-lb { margin: 56px 0 0; border-top: 1px solid rgba(0,0,0,0.08); }
       .bm-lb-row {
-        display: grid; grid-template-columns: 3rem 1fr 8rem 8rem 8rem; align-items: baseline;
+        display: grid; grid-template-columns: 3rem 1fr 7rem 7rem 7rem 6rem; align-items: baseline;
         gap: 1rem; padding: 18px 8px; border-bottom: 1px solid rgba(0,0,0,0.06);
       }
       .bm-lb-row--head { padding: 12px 8px; }
@@ -190,6 +192,11 @@ export function createBenchmark({ onHome, onStart } = {}) {
       .bm-case-top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
       .bm-eyebrow { font-family: 'JetBrains Mono', monospace; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.08em; color: #2383E2; }
       .bm-when { font-family: 'JetBrains Mono', monospace; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9B9A97; }
+      .bm-anon {
+        font-family: 'JetBrains Mono', monospace; font-size: 0.58rem; letter-spacing: 0.05em;
+        text-transform: uppercase; color: #0F7B6C; background: rgba(15,123,108,0.10);
+        padding: 2px 7px; border-radius: 4px; margin-left: 8px; cursor: help;
+      }
       .bm-case-title { font-family: 'Source Serif 4', Georgia, serif; font-size: clamp(1.4rem, 2.8vw, 2rem); margin: 8px 0 0; }
       .bm-case-q { color: #57534E; font-size: 0.98rem; line-height: 1.65; font-style: italic; max-width: 740px; margin: 10px 0 0; }
 
@@ -221,6 +228,14 @@ export function createBenchmark({ onHome, onStart } = {}) {
       .bm-res-conf { font-family: 'JetBrains Mono', monospace; font-size: 0.76rem; color: #57534E; font-feature-settings: 'tnum' 1; }
       .bm-res-cal { font-style: normal; font-size: 0.62rem; color: #2383E2; margin-left: 3px; }
       .bm-res-why { font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; color: #9B9A97; }
+      .bm-verd { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .bm-gap {
+        font-style: normal; font-family: 'JetBrains Mono', monospace; font-size: 0.56rem;
+        letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 6px; border-radius: 4px;
+      }
+      .bm-gap--low { color: #0F7B6C; background: rgba(15,123,108,0.10); }
+      .bm-gap--medium { color: #B45309; background: rgba(180,83,9,0.10); }
+      .bm-gap--high { color: #DC2626; background: rgba(220,38,38,0.10); }
       .bm-res-acts { display: flex; gap: 6px; justify-content: flex-end; }
       .bm-res-btn {
         font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; letter-spacing: 0.05em; text-transform: uppercase;
@@ -318,7 +333,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
           <span class="bm-mono">Benchmark · predicted before, proven after</span>
           <h1 class="bm-title">LokaWorld <em>vs.</em> frontier models</h1>
           <p class="bm-sub">We ask real historical questions <em>before the outcome was known</em> and have every competitor commit to a number. LokaWorld runs a live multi-agent simulation across stakeholders; the raw models answer in a single shot. Every forecast is laid beside reality and scored — open any row for the full report and the simulation that produced it.</p>
-          <div class="bm-note">Model predictions are produced by live runs — LokaWorld via its multi-agent simulation, raw models single-shot. Real outcomes and sources are the historical record.</div>
+          <div class="bm-note"><b>Anonymized prompts.</b> Every competitor answers a de-identified version of each question — names that would let a model recite the known outcome are scrubbed, while every number and constraint is preserved. Predictions come from live runs (LokaWorld via multi-agent simulation, raw models single-shot); real outcomes and sources are the historical record.</div>
         </header>
 
         ${leaderboardHTML()}
