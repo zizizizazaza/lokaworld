@@ -106,6 +106,7 @@ export function fullReportHTML({ comp, entry, c, win }) {
     ${forecastStrip(entry, c)}
     ${r.summary ? `<div class="lwr-exec"><span class="lwr-angle-name">Executive summary</span>${paragraphs(r.summary)}</div>` : ''}
     ${keyFindingsHTML(r.keyFindings)}
+    ${r.factSheet ? `<details class="lwr-facts"><summary class="lwr-angle-name">Shared fact base (inputs given to every department)</summary><pre>${esc(r.factSheet)}</pre></details>` : ''}
     ${(r.angles && r.angles.length) ? `<div class="lwr-angles">${r.angles.map(richAngleHTML).join('')}</div>` : ''}
     ${r.crossCutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(r.crossCutting)}</p></div>` : ''}
     ${(r.risks && r.risks.length) ? `<p class="lwr-risk" style="margin-top:1rem">Risks to this forecast: ${r.risks.map(esc).join('; ')}</p>` : ''}
@@ -129,6 +130,13 @@ export function processReplayHTML({ comp, entry, c }) {
   };
   const steps = [];
   steps.push({ k: 'DISPATCH', body: `<p>Topic framed as <b>${esc(c.tag || '')}</b> — ${angles.length} departments briefed, each constrained to its own mandate. All analyse in parallel.</p>` });
+  if (r.factSheet) {
+    steps.push({
+      k: 'FACTS',
+      title: 'Shared fact base compiled — identical inputs for every department',
+      body: `<pre class="lwr-facts-pre">${esc(r.factSheet)}</pre>`,
+    });
+  }
   angles.forEach((a, i) => {
     const net = NET[netOf(a)] || NET.mixed;
     steps.push({

@@ -84,6 +84,16 @@
 .lwr-kf li { color: #d6d6db; font-size: 0.88rem; line-height: 1.6; margin: 0.3rem 0; }
 .lwr-persp { font-style: italic; color: #b7b7bf !important; }
 
+/* shared fact base (collapsible in the report; inline in the process view) */
+.lwr-facts { margin: 1.25rem 0; }
+.lwr-facts summary { cursor: pointer; }
+.lwr-facts pre, .lwr-facts-pre {
+  margin: 0.5rem 0 0; padding: 0.9rem 1rem; overflow-x: auto;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--lwr-line);
+  font-family: var(--font-mono, monospace); font-size: 0.72rem; line-height: 1.7;
+  color: #c9c9d0; white-space: pre-wrap;
+}
+
 /* simulation-process replay (drill-down view) */
 .lwr-proc-intro {
   font-family: var(--font-mono, monospace); font-size: 0.7rem; letter-spacing: 0.03em;

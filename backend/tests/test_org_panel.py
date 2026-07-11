@@ -67,7 +67,7 @@ def test_facts_injected_into_department_prompt():
         seen.append(user)
         return _mock(system, user)
     op.analyze_department(node, "办世界杯", spy, facts="- 酒店房间约3万间（官方）")
-    assert any("共享事实清单" in u and "酒店房间约3万间" in u for u in seen)
+    assert any("共享输入事实" in u and "酒店房间约3万间" in u for u in seen)
 
 
 def test_run_org_panel_carries_fact_sheet():
@@ -128,3 +128,35 @@ def test_en_run_uses_english_department_names():
     # zh runs keep the Chinese name
     d_zh = op.analyze_department(mof, "话题", _mock, lang="zh")
     assert d_zh["department"] == "财政部"
+
+
+def test_hearing_ignores_mixed_vs_positive():
+    # mixed vs positive is NOT a conflict — without a strict positive/negative
+    # split the hearing must not fire at all (no second pass, no consensus drift)
+    analyses = [
+        {"department": "A", "impacts": [{"aspect": "x", "direction": "正"}], "confidence": 0.8},
+        {"department": "B", "impacts": [{"aspect": "y", "direction": "正"},
+                                          {"aspect": "z", "direction": "负"}], "confidence": 0.7},  # mixed
+    ]
+    def boom(system, user):
+        raise AssertionError("no hearing expected without strict pos-vs-neg opposition")
+    assert op.hearing_round("话题", analyses, boom) == analyses
+
+
+def test_hearing_revised_flag_requires_actual_change():
+    analyses = [
+        {"department": "A", "perspective": "看多", "assessment": "利大于弊",
+         "impacts": [{"aspect": "x", "direction": "正"}], "risks": [], "confidence": 0.8},
+        {"department": "B", "perspective": "看空", "assessment": "弊大于利",
+         "impacts": [{"aspect": "y", "direction": "负"}], "risks": [], "confidence": 0.7},
+    ]
+    def hold_mock(system, user):
+        # each department re-states its ORIGINAL position (holds its ground)
+        prior = "看多" if "看多" in user.split("冲突方分析")[0] else "看空"
+        assess = "利大于弊" if prior == "看多" else "弊大于利"
+        return ('{"perspective":"' + prior + '","impacts":[],"risks":[],'
+                '"assessment":"' + assess + '","confidence":0.8,'
+                '"revision_note":"对方论据不足，维持原判"}')
+    out = op.hearing_round("话题", analyses, hold_mock)
+    assert all(not o.get("revised") for o in out)          # held ≠ revised
+    assert all(o.get("revision_note") for o in out)        # but the note is kept

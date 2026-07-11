@@ -71,10 +71,16 @@ def build_fact_sheet(scenario: str, complete_fn: CompleteFn, lang: str = "zh",
     if lang == "en":
         system = (
             "You are a research assistant preparing a SHARED FACT SHEET that every department "
-            "analyst will receive before analyzing a scenario. List 5-10 quantitative anchors: "
-            "capacities, historical analogies with numbers, base rates, key dates/prices. "
-            "One line per fact, each ending with its source in parentheses — use the provided "
-            "search snippets' URLs when they support a fact, otherwise write (unverified prior). "
+            "analyst will receive before analyzing a scenario. List 5-10 quantitative INPUT "
+            "facts: capacities, official targets/plans, ticket/booking/registration data, "
+            "historical analogies with numbers, base rates, key dates/prices.\n"
+            "HARD RULES:\n"
+            "1. NEVER include an estimate or forecast of the quantity the scenario asks about — "
+            "that would anchor every analyst to one number and defeat the panel. Inputs only.\n"
+            "2. One line per fact, ending with its source in parentheses — use the provided "
+            "search snippets' URLs when they support a fact. Without snippet support, include "
+            "ONLY widely reported official figures you are highly confident of, marked "
+            "(unverified — treat as weak evidence). If unsure, omit: 4 solid facts beat 10 shaky ones.\n"
             "Facts only, no analysis, no conclusions. Plain text lines, no JSON."
         )
         user = (f"Scenario: {scenario}\n"
@@ -82,10 +88,15 @@ def build_fact_sheet(scenario: str, complete_fn: CompleteFn, lang: str = "zh",
                 + "Write the fact sheet now.")
     else:
         system = (
-            "你是研究助理，为所有部门分析员准备一份【共享事实清单】。列 5-10 条量化锚点："
-            "容量/承载力、带数字的历史类比、基准率、关键日期/价格。每条一行，行尾用括号标注来源——"
-            "有检索片段支持的用其 URL，否则标注（未经验证的先验）。只给事实，不给分析和结论。"
-            "输出纯文本行，不要 JSON。"
+            "你是研究助理，为所有部门分析员准备一份【共享事实清单】。列 5-10 条量化【输入项】："
+            "容量/承载力、官方目标/规划、票务/预订/报名数据、带数字的历史类比、基准率、关键日期/价格。\n"
+            "硬性规则：\n"
+            "1. 绝对不要给出情景所问目标量本身的估计或预测——那会把所有分析员锚到同一个数字上，"
+            "让专家组失去意义。只给输入项。\n"
+            "2. 每条一行，行尾括号标注来源——有检索片段支持的用其 URL；没有检索支持时，"
+            "只写你高度确信的、被广泛报道的官方数字，并标注（未经验证——按弱证据对待）。"
+            "拿不准就不写：4 条扎实的事实胜过 10 条飘的。\n"
+            "只给事实，不给分析和结论。输出纯文本行，不要 JSON。"
         )
         user = (f"情景：{scenario}\n"
                 + (f"检索片段：\n{snippets}\n" if snippets else "")
@@ -124,10 +135,13 @@ def _facts_block(facts: Optional[str], lang: str) -> str:
     if not facts:
         return ""
     if lang == "en":
-        return ("\nShared fact base (identical for every department — anchor your numbers "
-                f"on these, and say so when you deviate):\n{facts}\n")
-    return ("\n共享事实清单（所有部门拿到的完全相同——你的数字要锚定在这些事实上，"
-            f"偏离时要说明理由）：\n{facts}\n")
+        return ("\nShared INPUT facts (identical for every department — capacities, official "
+                "targets, precedents). Ground your reasoning in them, but the judgment is "
+                "YOURS: weigh facts marked unverified as weak evidence, and never treat the "
+                f"fact sheet itself as a forecast:\n{facts}\n")
+    return ("\n共享输入事实（所有部门拿到的完全相同——容量、官方目标、历史先例）。"
+            "用它们打底，但判断是你自己的：标注了未经验证的按弱证据对待，"
+            f"绝不要把事实清单本身当成预测结论：\n{facts}\n")
 
 
 def analyze_department(node, scenario: str, complete_fn: CompleteFn, lang: str = "zh",
@@ -273,6 +287,13 @@ def revise_department(prior: Dict[str, Any], opposing: List[Dict[str, Any]], sce
     if not obj.get("assessment") and not obj.get("perspective"):
         return prior  # unusable revision — keep the original
     conf = obj.get("confidence")
+    # "revised" means the position actually MOVED — a department that heard
+    # the opposition and held its ground is not a revision, and the process
+    # view should not claim it was.
+    changed = bool(
+        (obj.get("perspective") and obj.get("perspective") != prior.get("perspective"))
+        or (obj.get("assessment") and obj.get("assessment") != prior.get("assessment"))
+    )
     revised = dict(prior)
     revised.update({
         "perspective": obj.get("perspective") or prior.get("perspective", ""),
@@ -280,7 +301,7 @@ def revise_department(prior: Dict[str, Any], opposing: List[Dict[str, Any]], sce
         "risks": obj.get("risks") or prior.get("risks") or [],
         "assessment": obj.get("assessment") or prior.get("assessment", ""),
         "confidence": float(conf) if isinstance(conf, (int, float)) else prior.get("confidence"),
-        "revised": True,
+        "revised": changed,
         "revision_note": obj.get("revision_note", ""),
     })
     return revised
@@ -289,14 +310,23 @@ def revise_department(prior: Dict[str, Any], opposing: List[Dict[str, Any]], sce
 def hearing_round(scenario: str, dept_analyses: List[Dict[str, Any]], complete_fn: CompleteFn,
                   *, max_workers: int = 8, progress_cb=None, lang: str = "zh",
                   max_opposing: int = 2) -> List[Dict[str, Any]]:
-    """One revision round for departments whose net direction conflicts with others."""
+    """One revision round — ONLY for strict positive-vs-negative opposition.
+
+    "mixed" does not count as a conflict: most departments have mixed impact
+    lists, so treating any net difference as a conflict turns the hearing into
+    a full second pass for every department — doubling cost and, worse,
+    homogenizing the panel toward consensus (the exact groupthink the hearing
+    exists to interrogate). A department is heard only when another department
+    concluded the OPPOSITE direction.
+    """
     nets = [_dept_net(r) for r in dept_analyses]
-    if len(set(nets)) <= 1:
-        return dept_analyses   # unanimous — nothing to hear
+    if not ({"positive", "negative"} <= set(nets)):
+        return dept_analyses   # no strict opposition anywhere — nothing to hear
     results = list(dept_analyses)
 
     def _oppose(i: int) -> List[Dict[str, Any]]:
-        others = [(j, r) for j, r in enumerate(dept_analyses) if j != i and nets[j] != nets[i]]
+        others = [(j, r) for j, r in enumerate(dept_analyses)
+                  if j != i and {nets[j], nets[i]} == {"positive", "negative"}]
         others.sort(key=lambda t: -(t[1].get("confidence") or 0))
         return [_brief(r) for _, r in others[:max_opposing]]
 
@@ -336,6 +366,11 @@ def synthesize_report(scenario: str, angle: Optional[str],
             "(where departments disagree, say who and why, and how you resolved it).\n"
             "- headline: a single sentence + net_assessment (positive|mixed|negative) + confidence.\n"
             "- prediction: machine-readable; rationale must cite the drivers behind the number.\n"
+            "ANCHOR DISCIPLINE: identify the strongest external anchor in the analyses (official "
+            "target/plan, ticket/booking data, closest historical analogy). If your point_estimate "
+            "deviates from that anchor by more than ~20%, the rationale MUST name the specific "
+            "binding constraint that justifies the gap (e.g. hard capacity limit with numbers). "
+            "Never apply a generic contrarian discount to official figures.\n"
             "Never pad; every sentence must carry information. Respond ONLY with JSON, every value "
             "in English."
         )
@@ -361,6 +396,10 @@ def synthesize_report(scenario: str, angle: Optional[str],
             "你如何裁决）。\n"
             "- headline：一句话总结 + 净研判(positive|mixed|negative) + 置信度。\n"
             "- prediction：机读预测块，rationale 必须说明数字背后的驱动因素。\n"
+            "锚点纪律：先找出各部门分析中最强的外部锚（官方目标/规划、票务/预订数据、"
+            "最接近的历史类比）。你的 point_estimate 偏离该锚超过约 20% 时，rationale 必须"
+            "点名造成缺口的具体硬约束（比如带数字的容量上限），禁止对官方数字做无依据的"
+            "逆向折扣。\n"
             "禁止凑字数，每句话都要有信息量。只输出 JSON。"
         )
         user = (

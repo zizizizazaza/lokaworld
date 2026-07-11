@@ -876,7 +876,13 @@ function init() {
   // On workflow failure, route the user to the report screen and show
   // the real error reason (not the Taylor mock).
   window.addEventListener('loka:show-run-failed', (e) => {
-    const { error, nodeId } = e.detail || {};
+    const { error, nodeId, runId } = e.detail || {};
+    // Planning-phase failures (no run ever started — e.g. /plan returned 403
+    // because INVITE_CODES is set server-side, or the LLM key is missing)
+    // stay on the Simulation screen: agents.js already flips it to the
+    // "Workflow stopped" state with the reason. Jumping to the report error
+    // view for an instant failure reads as "clicked run → landed on report".
+    if (!runId) return;
     if (report._setRunFailed) {
       const msg = nodeId ? `Failed at "${nodeId}": ${error}` : error;
       report._setRunFailed(msg);
