@@ -520,12 +520,20 @@ export function createInput(onSubmit) {
     const list = el.querySelector('#sc-axes-list');
     if (!confirmAxes.length) { wrap.style.display = 'none'; return; }
     wrap.style.display = '';
+    // Each axis is an EDITABLE line: the member names live in the text
+    // (e.g. "商业银行（工商银行、建设银行…）"), and the expansion stage treats
+    // every named member as REQUIRED — so editing the line = pinning/removing
+    // specific banks/media/companies, same control depth as the department tree.
     list.innerHTML = confirmAxes.map((a, i) => `
-      <div style="display:flex; align-items:baseline; gap:8px; font-size:0.8rem; color:var(--flow-fg,#101116); line-height:1.5;">
+      <div style="display:flex; align-items:center; gap:8px;">
         <span style="font-family:'JetBrains Mono',monospace; font-size:0.7rem; color:var(--flow-muted,#787774);">${String(i + 1).padStart(2, '0')}</span>
-        <span style="flex:1;">${a.replace(/</g, '&lt;')}</span>
+        <input class="sc-axis-input" data-axis-i="${i}" value="${a.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
+               style="flex:1; border:1px solid rgba(0,0,0,0.10); border-radius:6px; padding:5px 8px; font-size:0.8rem; color:var(--flow-fg,#101116); background:#fff;">
         <b data-axis-del="${i}" style="cursor:pointer; color:#dc2626; font-weight:600;">×</b>
       </div>`).join('');
+    list.querySelectorAll('.sc-axis-input').forEach(inp => inp.addEventListener('change', () => {
+      confirmAxes[parseInt(inp.dataset.axisI, 10)] = inp.value.trim();
+    }));
     list.querySelectorAll('[data-axis-del]').forEach(b => b.addEventListener('click', () => {
       confirmAxes.splice(parseInt(b.dataset.axisDel, 10), 1);
       renderAxes();
@@ -612,7 +620,8 @@ export function createInput(onSubmit) {
       summary: confirmBox._summary || '',
       marginals: confirmBox._marginals || {},
       structure: confirmStructure,
-      axes: confirmAxes,
+      // read the live input values — covers edits without a blur/change event
+      axes: [...el.querySelectorAll('.sc-axis-input')].map(i => i.value.trim()).filter(Boolean),
     });
   });
   el.querySelector('#btn-skip-confirm').addEventListener('click', () => {

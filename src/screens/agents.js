@@ -2493,6 +2493,65 @@ export function createAgents(onComplete) {
    * new data when the user next navigates to this screen. The KG canvas
    * auto-uses customGraphData via rebuildGraph().
    */
+  // Rebuild the live-run graph by replaying the persisted timeline. The
+  // stored a.graphData bundle only carries the Zep entity layer; the graph
+  // the user watched during the run also had stakeholder roles, ontology
+  // types, every agent, and real interaction edges — all preserved in the
+  // run's timeline file. Feeding the same accumulator the live path uses
+  // makes the reloaded canvas match what the run looked like.
+  async function _replayTimelineIntoKg(runId) {
+    if (!runId) return false;
+    const { fetchRunTimeline } = await import('../lib/workflow_client.js');
+    const tl = await fetchRunTimeline(runId, 0);
+    const evs = (tl && tl.events) || [];
+    if (!evs.some(ev => ev && ev.type === 'agent_spawned')) return false;
+    resetLiveAcc();
+    for (const ev of evs) {
+      const d = (ev && ev.data) || {};
+      switch (ev.type) {
+        case 'stakeholder_added':
+          liveAcc.stakeholders.push({ name: d.name, summary: d.summary });
+          break;
+        case 'ontology_entity_type':
+          if (d.name && !liveAcc.ontologyTypes.has(d.name)) liveAcc.ontologyTypes.set(d.name, d);
+          break;
+        case 'ontology_relation_type':
+          if (d.from && d.to) liveAcc.ontologyEdges.push(d);
+          break;
+        case 'agent_spawned':
+          if (d.id) {
+            const aname = d.name || d.id;
+            liveAcc.agents.push({
+              id: d.id, name: aname, type: d.type || 'Agent', summary: d.summary || '',
+              country: d.country || '', profession: d.profession || '',
+              department: d.department || '',
+              interests: Array.isArray(d.interests) ? d.interests : [],
+            });
+            liveAcc.agentByName.set(aname, `agent:${d.id}`);
+          }
+          break;
+        case 'round_action': {
+          const src = d.agent_id ? `agent:${d.agent_id}` : null;
+          const tgt = d.target_name ? liveAcc.agentByName.get(d.target_name) : null;
+          if (src && tgt && src !== tgt) {
+            const key = src < tgt ? `${src}|${tgt}` : `${tgt}|${src}`;
+            if (!liveAcc.agentEdgeKeys.has(key)) {
+              liveAcc.agentEdgeKeys.add(key);
+              liveAcc.agentEdges.push({
+                from: src, to: tgt,
+                relation: ACTION_LABELS[d.action_type] || 'interacted with',
+              });
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    return true;
+  }
+
   el._loadProject = async (projectId) => {
     if (!projectId) return;
     // Hide the "No simulation running" empty-state overlay — we're
@@ -2515,6 +2574,22 @@ export function createAgents(onComplete) {
       }
       if (a.graphData && Array.isArray(a.graphData.nodes) && a.graphData.nodes.length) {
         customGraphData = a.graphData;
+      }
+      // Prefer the FULL live-run graph (timeline replay) over the sparse
+      // stored bundle whenever the run's timeline is still on disk.
+      try {
+        const replayRunId = data.run_id
+          || new URLSearchParams(window.location.search).get('run');
+        if (await _replayTimelineIntoKg(replayRunId)) {
+          customGraphData = null;   // canvas renders from the replayed accumulator
+        } else {
+          // no timeline for THIS project — clear any stale accumulator from a
+          // previous run so the canvas falls back to this project's stored graph
+          resetLiveAcc();
+        }
+      } catch (err) {
+        console.warn('timeline replay skipped (using stored graph):', err);
+        resetLiveAcc();
       }
 
       if (Array.isArray(s.simulationPosts) && s.simulationPosts.length) {
@@ -2687,8 +2762,16 @@ async function setupKG(el, modal) {
     if (planningActive) {
       return { nodes: [], edges: [] };
     }
-    // Not planning, not running: this is a loaded, completed project — render
-    // its real Zep graph.
+    // Not planning, not running: this is a loaded, completed project. Prefer
+    // the replayed live-run accumulator (full graph: stakeholders + types +
+    // agents + interactions) over the sparse stored Zep bundle.
+    const replayed = _liveAccToGraphData();
+    if (replayed.nodes.length) {
+      const adaptedReplay = buildKgFromCustomGraph(replayed, W, H, { maxNodes: 2400 });
+      if (adaptedReplay && adaptedReplay.nodes.length) {
+        return { nodes: adaptedReplay.nodes, edges: adaptedReplay.edges };
+      }
+    }
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     if (fromCustom && fromCustom.nodes.length) {
       return { nodes: fromCustom.nodes, edges: fromCustom.edges };

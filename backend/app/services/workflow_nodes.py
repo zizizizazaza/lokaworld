@@ -245,6 +245,8 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         ctx.emit_event("topic_classified", {
             "angle": topic_analysis.get("suggested_angle") or "population",
             "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
+            "axes_count": len(topic_analysis.get("axes") or []),
             "confirmed_by_user": True,
         })
         logger.info(f"{node.id} using user-confirmed angle: "
@@ -258,6 +260,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         ctx.emit_event("topic_classified", {
             "angle": topic_analysis.get("suggested_angle") or "population",
             "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
         })
         logger.info(f"{node.id} topic angle: {topic_analysis.get('suggested_angle')}")
       except Exception as e:

@@ -156,6 +156,16 @@ B. **具体类型（8个，根据文本内容设计）**：
 **组织类（兜底）**：
 - Organization: 任何组织机构（不属于上述具体类型时使用）
 
+## 实体类型规则（重要）
+
+上面的类型列表只是【格式参考和兜底】，不是必选菜单：
+1. 必须优先根据文档内容定义【贴合本话题】的具体类型——加息话题该有 CentralBank、
+   CommercialBank、RatingAgency；AI 话题该有 CloudProvider、AILab、ChipMaker——
+   而不是把所有组织都塞进 GovernmentAgency/Organization 兜底；
+2. 类型总数控制在 8-15 个；
+3. 同一类东西全程复用同一个类型名，禁止 GovernmentAgency 与 GovernmentRegulator
+   这类近义重复（这会让图谱标签中途漂移）。
+
 ## 关系类型参考
 
 - WORKS_FOR: 工作于

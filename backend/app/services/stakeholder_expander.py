@@ -338,7 +338,11 @@ def expand_parallel(
         ep = pool.next()
         client = ep.create_client()
         user_msg = (
-            f"Focus specifically on stakeholders in this category: **{axis}**.\n\n"
+            f"Focus specifically on stakeholders in this category: **{axis}**.\n"
+            "If the category text NAMES specific stakeholders (e.g. in "
+            "parentheses), every named one is REQUIRED — give each its own "
+            "bullet first, then extend with more of the same kind. Never "
+            "silently drop a named stakeholder.\n\n"
             f"Scenario: {requirement}\n\n"
         )
         if ctx_snippet:

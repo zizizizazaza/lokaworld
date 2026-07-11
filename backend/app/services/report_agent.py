@@ -2869,6 +2869,34 @@ class ReportAgent:
             
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
+
+            # ── AegeanBench benchmark mode: machine-readable prediction ──
+            # When LOKA_EMIT_PREDICTION is set, append an HTML-comment block
+            # the arena's extract_prediction() parses — this is what lets the
+            # DEEP pipeline itself be scored against recorded real outcomes.
+            import os as _os
+            if (_os.environ.get("LOKA_EMIT_PREDICTION") or "").lower() in ("1", "true", "yes"):
+                try:
+                    from .llm_adapter import complete as _complete
+                    import re as _re
+                    import json as _json
+                    _sys = ("Extract the report's central forecast as strict JSON only: "
+                            '{"direction":"up/down or the chosen option token",'
+                            '"point_estimate":<number or null>,"unit":"<unit or null>",'
+                            '"ci_80":[low,high] or null,"confidence":0.0-1.0,'
+                            '"rationale":"one line citing the decisive drivers"}')
+                    _raw = _complete(_sys, report.markdown_content[:12000])
+                    _m = _re.search(r"\{.*\}", _raw or "", _re.DOTALL)
+                    if _m:
+                        _json.loads(_m.group(0))  # validate before appending
+                        report.markdown_content += (
+                            "\n\n<!-- AEGEANBENCH:PREDICTION_START -->\n"
+                            + _m.group(0)
+                            + "\n<!-- AEGEANBENCH:PREDICTION_END -->\n")
+                        logger.info("benchmark prediction block appended")
+                except Exception as _pe:
+                    logger.warning(f"prediction block emission failed: {_pe}")
+
             report.status = ReportStatus.COMPLETED
             report.completed_at = datetime.now().isoformat()
             

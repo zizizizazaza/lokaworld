@@ -789,10 +789,24 @@ def project_data(project_id: str):
     elif isinstance(profiles, list):
         profile_count = len(profiles)
 
+    # run_id lets the frontend replay the persisted timeline to rebuild the
+    # FULL live-run graph (stakeholders + types + agents + interaction edges);
+    # the stored graphData bundle alone is only the Zep entity layer.
+    run_id_for_replay = None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as _s:
+            _proj = _s.get(Project, project_id)
+            run_id_for_replay = _proj.run_id if _proj else None
+    except Exception:
+        run_id_for_replay = None
+
     return jsonify({
         "success": True,
         "data": {
             "project_id": project_id,
+            "run_id": run_id_for_replay,
             "requirement": requirement,
             "agents": agents_payload,
             "simulation": simulation_payload,

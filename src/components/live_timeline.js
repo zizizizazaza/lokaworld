@@ -1157,6 +1157,24 @@ export function mountLiveTimeline(panelBody) {
         });
         break;
       }
+      case 'topic_classified': {
+        // The step-0 frame: angle + the user-confirmed decision-core tree.
+        // Without this case the event was silently dropped and the confirmed
+        // hierarchy never appeared in the run's process output.
+        const units = Array.isArray(d.structure) ? d.structure : [];
+        const tree = units.map(u => {
+          const kids = (u.children || []).length ? `（${u.children.join(' / ')}）` : '';
+          return `${u.name}${kids}`;
+        }).join(' · ');
+        addRow(nid, {
+          icon: 'users',
+          primary: `Topic framed as **${d.angle || 'population'}**` +
+                   (d.confirmed_by_user ? ' · structure confirmed by you' : ''),
+          sub: (tree ? `Decision core: ${tree}` : '') +
+               (d.summary ? `${tree ? ' — ' : ''}${d.summary}` : ''),
+        });
+        break;
+      }
       case 'round_progress': {
         const t = d.total || 120;
         const r = d.round || 0;
