@@ -869,10 +869,47 @@ class OasisProfileGenerator:
         {"country": "India", "tag": "south-asia-IN"},
     ]
 
+    # Org angles whose group entities are DEPARTMENTS: amplified personas are
+    # staff members hard-bounded to the unit's remit ("只从本部门职责发言").
+    ORG_ANGLES = {"government", "company", "institution", "market"}
+
+    @staticmethod
+    def _segments_from_marginals(marginals: Optional[dict], slots: int = 24) -> Optional[List[dict]]:
+        """
+        Topic-appropriate demographic segments from the step-0 classifier's
+        marginals — replaces the hardcoded APAC country list (a Taylor-Swift-
+        demo leftover) for person-angle topics. Buckets repeat proportionally
+        to their weight so the round-robin assignment in _amplify_entities
+        approximates the real distribution (US election → states/parties;
+        mega-event → tourist origins; product → customer segments).
+        """
+        if not isinstance(marginals, dict) or not marginals:
+            return None
+        # prefer the most place/affiliation-like dimension
+        key, buckets = next(iter(marginals.items()))
+        for k, b in marginals.items():
+            if str(k).lower() in ("region", "country", "state", "geo", "party",
+                                  "origin", "segment"):
+                key, buckets = k, b
+                break
+        if not isinstance(buckets, dict) or not buckets:
+            return None
+        total = sum(v for v in buckets.values()
+                    if isinstance(v, (int, float)) and v > 0) or 1.0
+        segs: List[dict] = []
+        for label, w in buckets.items():
+            try:
+                n = max(1, round(slots * float(w or 0) / total))
+            except (TypeError, ValueError):
+                n = 1
+            segs.extend([{"country": str(label), "tag": f"{key}-{label}"}] * n)
+        return segs or None
+
     def _amplify_entities(
         self,
         entities: List[EntityNode],
         target_count: int,
+        segments: Optional[List[dict]] = None,
     ) -> List[dict]:
         """
         Expand the entity list into *target_count* agent slots.
@@ -908,12 +945,13 @@ class OasisProfileGenerator:
         per_group = max(1, remaining // len(group_entities))
         extra = remaining - per_group * len(group_entities)
 
+        seg_list = segments or self.AMPLIFY_SEGMENTS
         amplified_slots = []
         for i, ent in enumerate(group_entities):
             count = per_group + (1 if i < extra else 0)
             # Always keep at least 1 (the entity itself)
             for v in range(count):
-                seg = self.AMPLIFY_SEGMENTS[v % len(self.AMPLIFY_SEGMENTS)]
+                seg = seg_list[v % len(seg_list)]
                 amplified_slots.append({
                     "entity": ent,
                     "variant": v,
@@ -938,6 +976,7 @@ class OasisProfileGenerator:
         realtime_output_path: Optional[str] = None,
         output_platform: str = "reddit",
         target_agent_count: Optional[int] = None,
+        analysis: Optional[dict] = None,
     ) -> List[OasisAgentProfile]:
         """
         批量从实体生成Agent Profile（支持并行生成 + 实体扩增）
@@ -970,9 +1009,26 @@ class OasisProfileGenerator:
             logger.info(f"LLM pool has {pool.size} endpoints, "
                         f"auto-scaling parallel_count to {parallel_count}")
 
+        # ── Angle-aware amplification (step-0 classification routes this) ──
+        # person topics: group entities diversify across TOPIC-APPROPRIATE
+        #   demographic segments (classifier marginals), not the hardcoded list;
+        # org topics (government/company/…): group entities are departments —
+        #   amplified personas become STAFF with a hard mandate boundary.
+        angle = str((analysis or {}).get("suggested_angle") or "").lower()
+        self.org_bounded = angle in self.ORG_ANGLES
+        segments = None
+        if not self.org_bounded:
+            segments = self._segments_from_marginals((analysis or {}).get("marginals"))
+            if segments:
+                logger.info(f"amplify: using {len(set(s['tag'] for s in segments))} "
+                            f"topic-derived segments (angle={angle or 'person'})")
+        else:
+            logger.info(f"amplify: org angle '{angle}' — staffing departments "
+                        f"with mandate-bounded personas")
+
         # ── Amplification: expand entities to reach target_agent_count ──
         if target_agent_count and target_agent_count > len(entities):
-            slots = self._amplify_entities(entities, target_agent_count)
+            slots = self._amplify_entities(entities, target_agent_count, segments=segments)
         else:
             slots = [{"entity": e, "variant": 0, "segment": None} for e in entities]
 
@@ -1199,27 +1255,61 @@ class OasisProfileGenerator:
         # Build context from the parent entity
         context = self._build_entity_context(entity)
 
-        prompt = (
-            f"You are creating a UNIQUE individual persona for an agent-based "
-            f"economic simulation.\n\n"
-            f"This agent belongs to the group: **{base_name}** ({entity_type}).\n"
-            f"Demographic segment: **{country}** (tag: {tag})\n"
-            f"Variant number: {variant} (make this person distinct from others "
-            f"in the same group)\n\n"
-            f"Context about the group:\n{context[:2000]}\n\n"
-            f"Generate a JSON object with these fields:\n"
-            f'- "bio": 1-2 sentence public bio\n'
-            f'- "persona": 200-400 word detailed persona (background, habits, '
-            f'spending patterns, social media behavior, opinions)\n'
-            f'- "age": integer 18-65\n'
-            f'- "gender": "male" or "female"\n'
-            f'- "mbti": one of the 16 MBTI types\n'
-            f'- "country": "{country}"\n'
-            f'- "profession": specific job title\n'
-            f'- "interested_topics": list of 3-5 topic strings\n\n'
-            f"Make this person feel REAL and UNIQUE. Give them a realistic name "
-            f"from {country}, specific hobbies, and distinctive opinions."
-        )
+        org_bounded = bool(getattr(self, "org_bounded", False)) and \
+            self._is_group_entity(entity_type)
+        if org_bounded:
+            # Org topics: the group entity IS a department/agency — amplified
+            # personas are its STAFF, hard-bounded to the unit's remit. This is
+            # the "给 agent 划边界、不让胡说" constraint, carried by the persona
+            # into the OASIS simulation itself.
+            seniority = ["senior leadership", "mid-level manager",
+                         "frontline staff", "veteran advisor"][variant % 4]
+            prompt = (
+                f"You are creating a UNIQUE STAFF persona for an organizational "
+                f"simulation.\n\n"
+                f"This agent works inside: **{base_name}** ({entity_type}).\n"
+                f"Seniority for this variant: **{seniority}** (variant {variant}; "
+                f"make them distinct from colleagues)\n\n"
+                f"Unit context (its remit, from the knowledge graph):\n{context[:2000]}\n\n"
+                f"Generate a JSON object with these fields:\n"
+                f'- "bio": 1-2 sentence public bio (role inside {base_name})\n'
+                f'- "persona": 200-400 word detailed persona: their role and remit '
+                f'inside {base_name}, work style, risk appetite, and how they '
+                f'discuss this unit\'s domain. The persona MUST state a hard '
+                f'boundary: this person speaks ONLY from {base_name}\'s remit and '
+                f'never opines on matters outside it.\n'
+                f'- "age": integer 25-62\n'
+                f'- "gender": "male" or "female"\n'
+                f'- "mbti": one of the 16 MBTI types\n'
+                f'- "country": the country this organization operates in\n'
+                f'- "profession": specific job title inside {base_name}\n'
+                f'- "interested_topics": list of 3-5 topic strings, all within '
+                f'{base_name}\'s remit\n\n'
+                f"Make this person feel REAL — a plausible official/employee, "
+                f"not a mouthpiece."
+            )
+        else:
+            prompt = (
+                f"You are creating a UNIQUE individual persona for an agent-based "
+                f"economic simulation.\n\n"
+                f"This agent belongs to the group: **{base_name}** ({entity_type}).\n"
+                f"Demographic segment: **{country}** (tag: {tag})\n"
+                f"Variant number: {variant} (make this person distinct from others "
+                f"in the same group)\n\n"
+                f"Context about the group:\n{context[:2000]}\n\n"
+                f"Generate a JSON object with these fields:\n"
+                f'- "bio": 1-2 sentence public bio\n'
+                f'- "persona": 200-400 word detailed persona (background, habits, '
+                f'spending patterns, social media behavior, opinions)\n'
+                f'- "age": integer 18-65\n'
+                f'- "gender": "male" or "female"\n'
+                f'- "mbti": one of the 16 MBTI types\n'
+                f'- "country": "{country}"\n'
+                f'- "profession": specific job title\n'
+                f'- "interested_topics": list of 3-5 topic strings\n\n'
+                f"Make this person feel REAL and UNIQUE. Give them a realistic name "
+                f"from {country}, specific hobbies, and distinctive opinions."
+            )
 
         try:
             if endpoint:
@@ -1252,6 +1342,16 @@ class OasisProfileGenerator:
                 entity_attributes=entity.attributes or {},
             )
             data["country"] = country
+
+        # Belt-and-braces: even if the LLM under-specifies the boundary in its
+        # prose, append it explicitly so it always reaches the OASIS agent's
+        # system persona.
+        if org_bounded:
+            data["persona"] = (str(data.get("persona") or "") +
+                               f"\n[Mandate boundary] I am part of {base_name}. "
+                               f"In every discussion I speak strictly from "
+                               f"{base_name}'s remit and perspective; I do not "
+                               f"comment on matters outside it.")
 
         # Use the LLM-generated name if available, otherwise use variant_name
         display_name = data.get("name", variant_name)

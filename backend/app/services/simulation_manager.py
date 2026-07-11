@@ -355,6 +355,7 @@ class SimulationManager:
         progress_callback: Optional[callable] = None,
         parallel_profile_count: int = 3,
         target_agent_count: Optional[int] = None,
+        topic_analysis: Optional[dict] = None,
     ) -> SimulationState:
         """
         准备模拟环境（全程自动化）
@@ -499,6 +500,7 @@ class SimulationManager:
                 realtime_output_path=realtime_output_path,  # 实时保存路径
                 output_platform=realtime_platform,  # 输出格式
                 target_agent_count=target_agent_count,  # 目标agent数量（扩增）
+                analysis=topic_analysis,  # 第0步分类：决定放大维度与职责边界
             )
             
             state.profiles_count = len(profiles)

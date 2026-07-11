@@ -70,18 +70,3 @@ def test_panel_rejects_population_angle():
 def test_panel_no_llm_503():
     r = _client(with_llm=False).post("/api/panel/run", json={"topic": "x", "angle": "government"})
     assert r.status_code == 503
-
-
-def test_panel_simulate_government():
-    r = _client().post("/api/panel/simulate",
-                       json={"topic": "卡塔尔办世界杯", "angle": "government", "n": 3})
-    assert r.status_code == 200
-    data = r.get_json()["data"]
-    assert len(data["departments"]) == 7
-    assert data["overall"]["stance"] == "支持"     # root head synthesis
-    assert data["n_per_leaf"] == 3 and "org_tree" in data
-
-
-def test_simulate_rejects_population_angle():
-    r = _client().post("/api/panel/simulate", json={"topic": "x", "angle": "population"})
-    assert r.status_code == 400

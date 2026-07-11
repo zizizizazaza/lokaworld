@@ -197,6 +197,12 @@ def workflow_plan():
         if doc_text:
             dag.doc_text = doc_text
 
+        # User-confirmed topic analysis (angle + edited structure) from the
+        # Scenario page's confirm step — rides the DAG into the run.
+        _ta = body.get("topic_analysis")
+        if isinstance(_ta, dict) and _ta:
+            dag.topic_analysis = _ta
+
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
         _persist_dag(dag)
@@ -613,4 +619,30 @@ def workflow_run_cancel(run_id: str):
         }), 409
     except Exception as e:
         logger.error(f"cancel failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/analyze-topic", methods=["POST"])
+@login_required
+def workflow_analyze_topic():
+    """Pre-run classification + proposed structure, shown on the Scenario page
+    for the user to edit (add/remove/rename units) before starting the run."""
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    try:
+        from ..services.scoping import analyze_topic, propose_structure
+        analysis = analyze_topic(question) or {}
+        angle = analysis.get("suggested_angle") or "population"
+        structure = propose_structure(question, angle,
+                                      marginals=analysis.get("marginals"))
+        return jsonify({"success": True, "data": {
+            "angle": angle,
+            "summary": analysis.get("summary", ""),
+            "marginals": analysis.get("marginals") or {},
+            "structure": structure,
+        }})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"analyze-topic failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500

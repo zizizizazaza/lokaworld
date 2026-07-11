@@ -867,6 +867,9 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         analysis_focus=list(getattr(dag, 'analysis_focus', []) or []),
         doc_text=getattr(dag, 'doc_text', None),
     )
+    # User-confirmed step-0 analysis (angle + edited hierarchy): the
+    # stakeholder node trusts it instead of re-classifying.
+    ctx.topic_analysis = getattr(dag, 'topic_analysis', None)
 
     # Apply per-node decision-owner overrides. We mutate the node specs
     # in-place because this DAG instance is scoped to this run — not the

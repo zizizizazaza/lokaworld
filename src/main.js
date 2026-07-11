@@ -10,7 +10,6 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
-import { createScoping } from './screens/scoping.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -255,7 +254,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#scoping'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -569,7 +568,8 @@ function init() {
           economicModels: params.economicModels,
           analysisFocus: params.analysisFocus,
           docText: params.docText,
-        });
+          topicAnalysis: params.topicAnalysis || null,
+      });
         setCurrentDag(dag);
       }
 
@@ -735,8 +735,7 @@ function init() {
       return goToScreen(1);
     },
   });
-  const scoping = createScoping();   // index 9 — appended so existing indices don't shift
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, scoping);
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -756,21 +755,6 @@ function init() {
   // The landing nav "Benchmark" link opens the standalone benchmark screen.
   window.addEventListener('loka:open-benchmark', () => {
     goToScreen(8);
-    window.scrollTo(0, 0);
-  });
-  // Scoping wizard (hierarchy/population simulation) — screen 9. Reached from
-  // the landing nav ("Scoping Lab") and from the Scenario screen's "Fast"
-  // engine, which passes {topic, autorun} so the analysis starts immediately.
-  window.addEventListener('loka:open-scoping', (e) => {
-    goToScreen(9);
-    window.scrollTo(0, 0);
-    const d = (e && e.detail) || {};
-    if (d.topic && typeof scoping._prefill === 'function') {
-      scoping._prefill(d.topic, { autorun: !!d.autorun });
-    }
-  });
-  window.addEventListener('loka:go-home', () => {
-    goToScreen(0);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.

@@ -1,6 +1,6 @@
 // Shared professional-report view. ONE report format used in two places:
 //   1. the Benchmark page — each competitor's report for a historical case
-//   2. run simulation (#scoping) — LokaWorld's live report for a new topic
+//   2. the arena pipeline — LokaWorld's live panel report per benchmark case
 // A report = verdict (benchmark only) + method + executive summary +
 // angle-by-angle analysis + a forecast strip. Text-forward, not charts.
 
@@ -295,58 +295,6 @@ export function panelReportCard(d, { title = 'LokaWorld' } = {}) {
       ${keyFindingsHTML(d.key_findings)}
       ${angleHTML ? `<div class="lwr-angles">${angleHTML}</div>` : ''}
       ${d.cross_cutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(d.cross_cutting)}</p></div>` : ''}
-      ${forecast}
-    </article>`;
-}
-
-// ── org-simulation (stance-vote) → report card [legacy / not in the main UI] ─
-const STANCE_COLOR = { '支持': '#34d399', '中立': '#94a3b8', '反对': '#f87171' };
-function distText(dist) {
-  if (!dist) return '';
-  return ['支持', '中立', '反对'].map(k => {
-    const p = Math.round((dist[k] || 0) * 100);
-    return `<span style="color:${STANCE_COLOR[k]}">${k} ${p}%</span>`;
-  }).join(' · ');
-}
-
-// Normalise an org-simulation (or org-panel) report into a report card model.
-export function simReportCard(d, { title = 'LokaWorld' } = {}) {
-  d = d || {};
-  const overall = d.overall || {};
-  const headline = d.headline || {};
-  const depts = d.departments || [];
-  const nPer = d.n_per_leaf || d.n || null;
-
-  // reportCard escapes text; sim angles carry inline stance markup, so build
-  // the angle block here directly.
-  const angleHTML = depts.map(dep => {
-    const name = esc(dep.name || dep.department || 'Department');
-    const stance = dep.stance ? ` — <b style="color:${STANCE_COLOR[dep.stance] || '#cbd5e1'}">${esc(dep.stance)}</b>` : '';
-    const body = dep.kind === 'synthesis' ? esc(dep.rationale || '') : distText(dep.distribution);
-    return `<div class="lwr-angle"><span class="lwr-angle-name">${name}${stance}</span><p>${body}</p></div>`;
-  }).join('');
-
-  const forecast = overall.stance
-    ? `<div class="lwr-forecast"><span class="lwr-forecast-k">Position</span>
-        <span class="lwr-forecast-v"><b style="color:${STANCE_COLOR[overall.stance] || '#e5e7eb'}">${esc(overall.stance)}</b>
-        ${overall.confidence != null ? `<span class="lwr-conf">confidence ${Number(overall.confidence).toFixed(2)}</span>` : ''}</span></div>`
-    : '';
-
-  const method = `Multi-agent simulation · ${depts.length} department${depts.length === 1 ? '' : 's'}`
-    + (nPer ? ` × ${nPer} personas → bottom-up synthesis` : ' → synthesis');
-
-  return `
-    <article class="lwr-card lwr-card--agent">
-      <header class="lwr-head">
-        <div class="lwr-id">
-          <span class="lwr-name">${esc(title)}</span>
-          <span class="lwr-tag lwr-tag--agent">Multi-agent simulation</span>
-        </div>
-      </header>
-      <p class="lwr-method">${esc(method)}</p>
-      ${headline.summary || overall.rationale ? `<p class="lwr-summary">${esc(headline.summary || overall.rationale)}</p>` : ''}
-      ${angleHTML ? `<div class="lwr-angles">${angleHTML}</div>` : ''}
-      ${d.cross_cutting ? `<p class="lwr-summary" style="opacity:.85"><b>Cross-cutting:</b> ${esc(d.cross_cutting)}</p>` : ''}
       ${forecast}
     </article>`;
 }

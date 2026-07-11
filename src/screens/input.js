@@ -82,38 +82,6 @@ export function createInput(onSubmit) {
               </div>
             </div>
 
-            <!-- Engine — the single entry point routes to one of two engines:
-                 Deep = the legacy OASIS agent-swarm pipeline (this screen's
-                 advanced settings apply); Fast = the hierarchy/population
-                 panel-and-survey engine (hands off to the Scoping Lab with
-                 the topic carried over and analysis auto-started). -->
-            <style>
-              .sc-engine { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-              .sc-engine__opt {
-                text-align: left; padding: 12px 14px; cursor: pointer;
-                background: var(--bg-primary, #fff); border: 1px solid rgba(0,0,0,0.12);
-                border-radius: 10px; font-family: inherit; transition: border-color .15s, box-shadow .15s;
-              }
-              .sc-engine__opt b { display: block; font-size: 0.92rem; color: var(--flow-fg, #101116); font-weight: 600; }
-              .sc-engine__opt i { display: block; font-style: normal; font-size: 0.8rem; color: var(--flow-muted, #787774); margin-top: 3px; line-height: 1.45; }
-              .sc-engine__opt.is-on { border-color: #fb7c4d; box-shadow: 0 0 0 1px #fb7c4d inset; }
-              .sc-adv.is-dimmed { opacity: 0.4; pointer-events: none; }
-              @media (max-width: 640px) { .sc-engine { grid-template-columns: 1fr; } }
-            </style>
-            <div class="sc-field">
-              <span class="sc-field__label">Engine</span>
-              <div class="sc-engine" id="seg-engine">
-                <button type="button" class="sc-engine__opt is-on" data-val="deep">
-                  <b>Deep · Agent swarm</b>
-                  <i>Full OASIS world — knowledge graph, social dynamics, consulting-grade report. 10–30 min.</i>
-                </button>
-                <button type="button" class="sc-engine__opt" data-val="fast">
-                  <b>Fast · Panel &amp; survey</b>
-                  <i>Department hierarchy / synthetic population with a live process view. Minutes, not tens of minutes.</i>
-                </button>
-              </div>
-            </div>
-
             <div class="sc-grid-2">
               <div class="sc-field">
                 <label class="sc-field__label" for="select-horizon">Time horizon</label>
@@ -248,6 +216,23 @@ export function createInput(onSubmit) {
                 Run simulation <span aria-hidden="true">→</span>
               </button>
             </div>
+
+            <!-- Step-0 confirm panel: classification + editable hierarchy.
+                 Filled after the first click on Run simulation; the run only
+                 starts from [Confirm & run] (or Skip). -->
+            <div id="sc-confirm" style="display:none; margin-top:14px; border:1px solid rgba(0,0,0,0.10); border-radius:12px; padding:16px 18px; background:#fbfaf8;">
+              <div style="font-family:'Inter Tight',sans-serif; font-size:0.95rem; font-weight:600; color:var(--flow-fg,#101116);">Simulation frame <span id="sc-confirm-angle" style="color:#fb7c4d;"></span></div>
+              <p id="sc-confirm-sum" style="font-size:0.85rem; color:var(--flow-muted,#787774); margin:6px 0 10px;"></p>
+              <div id="sc-confirm-tree" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+              <div id="sc-confirm-add" style="display:none; margin-top:10px;">
+                <input id="sc-add-name" placeholder="Add a unit, e.g. Ministry of Tourism" style="border:1px solid rgba(0,0,0,0.12); border-radius:8px; padding:7px 10px; font-size:0.82rem; width:240px;">
+                <button type="button" id="sc-add-btn" class="sc-param__chip" style="margin-left:6px;">Add</button>
+              </div>
+              <div style="margin-top:14px; display:flex; gap:10px; align-items:center;">
+                <button type="button" class="flow-btn" id="btn-confirm-run">Confirm &amp; run →</button>
+                <button type="button" id="btn-skip-confirm" style="background:none; border:none; color:var(--flow-muted,#787774); font-size:0.82rem; cursor:pointer; text-decoration:underline;">Skip — run without confirming</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -266,23 +251,6 @@ export function createInput(onSubmit) {
   const checks     = el.querySelectorAll('.sc-check');
   const uploadArea = el.querySelector('#upload-area');
   let scenarioMode = 'dual';
-  let engine = 'deep';
-
-  // Engine selector: Fast hands the topic to the Scoping Lab; the OASIS
-  // advanced settings only apply to Deep, so dim them under Fast.
-  const engineSeg = el.querySelector('#seg-engine');
-  engineSeg.querySelectorAll('.sc-engine__opt').forEach(btn => {
-    btn.addEventListener('click', () => {
-      engine = btn.dataset.val;
-      engineSeg.querySelectorAll('.sc-engine__opt').forEach(b =>
-        b.classList.toggle('is-on', b === btn));
-      const adv = el.querySelector('#advanced');
-      if (adv) adv.classList.toggle('is-dimmed', engine === 'fast');
-      submitBtn.innerHTML = engine === 'fast'
-        ? 'Run fast simulation <span aria-hidden="true">→</span>'
-        : 'Run simulation <span aria-hidden="true">→</span>';
-    });
-  });
 
   function updateChar() {
     const n = ta.value.length;
@@ -456,17 +424,9 @@ export function createInput(onSubmit) {
   const uploadInput    = el.querySelector('#scenario-file-input');
   const uploadCheck    = el.querySelector('#pill-upload');
 
-  submitBtn.addEventListener('click', async () => {
+  async function doSubmit(topicAnalysis) {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
-
-    // Fast engine: hand the topic to the Scoping Lab (hierarchy/population
-    // simulation with a live process view) and auto-start the analysis.
-    if (engine === 'fast') {
-      window.dispatchEvent(new CustomEvent('loka:open-scoping',
-        { detail: { topic: scenario, autorun: true } }));
-      return;
-    }
 
     const agentCount = parseInt(sliderA.value, 10) || 100;
     const maxRounds  = parseInt(sliderR.value, 10) || 10;
@@ -535,7 +495,92 @@ export function createInput(onSubmit) {
       economicModels,
       analysisFocus,
       docText,
+      topicAnalysis,
     });
+  }
+
+  // ── Step-0 confirm flow: analyze → show editable structure → run ──────
+  // First click on Run simulation fetches the classification + proposed
+  // hierarchy; the run starts from Confirm & run (edits applied) or Skip.
+  let confirmStructure = [];   // org: [{name,mandate,children}]; person: segments
+  let confirmAngle = 'population';
+  const confirmBox = el.querySelector('#sc-confirm');
+
+  function renderTree() {
+    const tree = el.querySelector('#sc-confirm-tree');
+    const isOrg = confirmAngle !== 'population';
+    el.querySelector('#sc-confirm-add').style.display = isOrg ? '' : 'none';
+    if (!confirmStructure.length) {
+      tree.innerHTML = `<span style="font-size:0.82rem;color:var(--flow-muted,#787774);">${isOrg ? 'No structure proposed — the run will derive it dynamically.' : 'Person-level simulation — agents are sampled per round exactly like the original pipeline.'}</span>`;
+      return;
+    }
+    tree.innerHTML = confirmStructure.map((u, i) => {
+      if (!isOrg) {
+        return `<span class="sc-param__chip is-on" style="cursor:default;">${u.name}${u.share != null ? ` · ${Math.round(u.share * 100)}%` : ''}</span>`;
+      }
+      const kids = (u.children || []).length ? ` <i style="font-style:normal;color:var(--flow-muted,#787774);">(${u.children.join(' / ')})</i>` : '';
+      return `<span class="sc-param__chip is-on" title="${(u.mandate || '').replace(/"/g, '&quot;')}" style="cursor:default;">${u.name}${kids}
+        <b data-del="${i}" style="cursor:pointer;color:#dc2626;margin-left:4px;font-weight:600;">×</b></span>`;
+    }).join('');
+    tree.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      confirmStructure.splice(parseInt(b.dataset.del, 10), 1);
+      renderTree();
+    }));
+  }
+
+  el.querySelector('#sc-add-btn').addEventListener('click', () => {
+    const inp = el.querySelector('#sc-add-name');
+    const name = (inp.value || '').trim();
+    if (!name) return;
+    confirmStructure.push({ name, mandate: '', children: [] });
+    inp.value = '';
+    renderTree();
+  });
+
+  submitBtn.addEventListener('click', async () => {
+    const scenario = ta.value.trim();
+    if (!scenario) { ta.focus(); return; }
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Analyzing topic…';
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const r = await authFetchJson('/api/workflow/analyze-topic', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: scenario }),
+      });
+      const d = (r && r.data) || {};
+      confirmAngle = d.angle || 'population';
+      confirmStructure = Array.isArray(d.structure) ? d.structure : [];
+      el.querySelector('#sc-confirm-angle').textContent = `· ${confirmAngle}`;
+      el.querySelector('#sc-confirm-sum').textContent = d.summary || '';
+      confirmBox.style.display = '';
+      confirmBox._marginals = d.marginals || {};
+      confirmBox._summary = d.summary || '';
+      renderTree();
+      confirmBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (err) {
+      // analysis unavailable (offline / auth) — run exactly as before
+      console.warn('analyze-topic failed, running unconfirmed:', err);
+      await doSubmit(null);
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = 'Run simulation <span aria-hidden="true">→</span>';
+    }
+  });
+
+  el.querySelector('#btn-confirm-run').addEventListener('click', () => {
+    confirmBox.style.display = 'none';
+    doSubmit({
+      angle: confirmAngle,
+      suggested_angle: confirmAngle,
+      summary: confirmBox._summary || '',
+      marginals: confirmBox._marginals || {},
+      structure: confirmStructure,
+    });
+  });
+  el.querySelector('#btn-skip-confirm').addEventListener('click', () => {
+    confirmBox.style.display = 'none';
+    doSubmit(null);
   });
 
   ta.addEventListener('keydown', e => {

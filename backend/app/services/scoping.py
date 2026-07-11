@@ -149,3 +149,54 @@ def scope_from_topic(
     angle = resolve_angle(analysis.get("suggested_angle"))
     scope = build_scope(topic, angle, analysis=analysis, **build_kwargs)
     return {"analysis": analysis, "scope": scope}
+
+
+_STRUCT_SYS = (
+    "你为组织级模拟提议决策核心的层级结构。给定话题和角度，输出 JSON 数组，"
+    "每项 {\"name\":\"单位名\",\"mandate\":\"职责一句话\",\"children\":[\"下属局/组名\"]}。"
+    "规则：单位必须是该话题所属国家/公司【真实相关】的部委/部门（≤10 个，"
+    "children 只给最相关的下属单位，可为空数组）；与话题无关的不要列。只输出 JSON 数组。"
+)
+
+
+def propose_structure(topic: str, angle: Any, *, marginals: Optional[Dict[str, Any]] = None,
+                      complete_fn: Optional[AnalyzeFn] = None) -> list:
+    """The editable hierarchy shown to the user before a run.
+
+    Org angles → LLM-proposed ministries/departments (+sub-units) for THIS
+    topic. Population angle → the demographic segments implied by the
+    classifier's marginals (the user sees who the crowd is). Empty list on
+    failure — the run then proceeds exactly as an unconfirmed run would.
+    """
+    a = str(getattr(angle, "value", angle) or "").lower()
+    if a in ("population", "", "person"):
+        segs = []
+        for dim, buckets in (marginals or {}).items():
+            if isinstance(buckets, dict):
+                for label, w in buckets.items():
+                    try:
+                        segs.append({"name": str(label), "dim": str(dim),
+                                     "share": round(float(w or 0), 3)})
+                    except (TypeError, ValueError):
+                        continue
+        return segs
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            return []
+    try:
+        raw = complete_fn(_STRUCT_SYS, f"话题：{topic}\n角度：{a}\n输出 JSON 数组。")
+        m = _JSON_RE.search(raw or "")
+        # structure is an array — search for it explicitly
+        import re as _re
+        m2 = _re.search(r"\[.*\]", raw or "", _re.DOTALL)
+        arr = json.loads(m2.group(0)) if m2 else []
+    except Exception:
+        return []
+    out = []
+    for it in arr if isinstance(arr, list) else []:
+        if isinstance(it, dict) and it.get("name"):
+            out.append({"name": str(it["name"]), "mandate": str(it.get("mandate") or ""),
+                        "children": [str(c) for c in (it.get("children") or []) if str(c).strip()]})
+    return out[:12]

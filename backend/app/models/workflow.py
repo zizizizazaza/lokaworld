@@ -31,8 +31,6 @@ AVAILABLE_TOOLS = [
     "simulation_run",           # simulation_runner.py (OASIS)
     "chart_aggregation",        # chart_aggregator.py
     "report_generation",        # report_agent.py
-    "population_build",         # population_service.py (Aaru-style survey path)
-    "survey_run",               # survey_engine.py
 ]
 
 RunMode = Literal["sandbox", "community", "user"]
@@ -152,6 +150,10 @@ class WorkflowDAG(BaseModel):
         description="Pre-extracted text from a user-uploaded document, "
                     "used to ground stakeholder expansion.",
     )
+    # Step-0 classification + the user-CONFIRMED structure from the Scenario
+    # page ({angle, summary, marginals, structure}). Stamped on the DAG so the
+    # executor forwards it to the stakeholder/profile nodes at run time.
+    topic_analysis: Optional[dict] = Field(default=None)
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

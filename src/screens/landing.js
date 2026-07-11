@@ -417,7 +417,6 @@ export function createLanding(onStart, onDemo) {
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
         <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-nav-link" data-act="scoping">Scoping Lab</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
@@ -801,7 +800,6 @@ export function createLanding(onStart, onDemo) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
   el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
-  el.querySelectorAll('[data-act="scoping"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-scoping'))));
 
   // partner/authority ticker — content doubled for a seamless loop
   const tickerTrack = el.querySelector('[data-ticker]');

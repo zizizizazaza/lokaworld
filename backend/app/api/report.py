@@ -144,6 +144,21 @@ def generate_report():
             or getattr(state, 'requirement', None)
             or 'Generate a report from the simulation actions.'
         )
+
+        # Step-0 classification: org-level topics get an organizational
+        # roll-up requirement — per-department stances aggregated bottom-up
+        # from the simulated agents (bureau → ministry/department → whole org).
+        topic_angle = str(data.get('topic_angle') or '').lower()
+        if topic_angle in ('government', 'company', 'institution', 'market'):
+            simulation_requirement += (
+                f"\n\n[REPORT STRUCTURE REQUIREMENT] This topic was classified at "
+                f"the organizational ({topic_angle}) level. The report MUST include "
+                f"an organizational roll-up: aggregate the simulated agents' "
+                f"positions per department/agency (bottom-up: sub-unit → "
+                f"department/ministry → whole organization), present each unit's "
+                f"stance with evidence from the simulation actions, and explicitly "
+                f"name where units diverge and why."
+            )
         
         # 提前生成 report_id，以便立即返回给前端
         import uuid

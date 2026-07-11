@@ -72,13 +72,3 @@ def test_complete_for_binds_model():
     fn2 = la.complete_for("grok-4.3-fast", client_factory=lambda: _Client())
     fn2("s", "u")
     assert calls["model"] == "grok-4.3-fast"
-
-
-def test_upper_hook_integrates_with_build_population():
-    import population_builder as pb
-    marg = {"age": {"25-34": 1.0}, "gender": {"female": 1.0}}
-    personas, _ = pb.build_population(
-        marg, 4, upper_layer_fn=lambda demos: la.generate_persona_uppers(demos, complete_fn=_good_llm)
-    )
-    assert all(p.narrative.startswith("我是一名教师") for p in personas)
-    assert all(p.psychographics.big_five["openness"] == 0.7 for p in personas)

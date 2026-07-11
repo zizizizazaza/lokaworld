@@ -229,6 +229,50 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 0, "Expanding stakeholder map...")
     from . import stakeholder_expander  # local import: heavy deps
 
+    # ── Step 0: topic classification (person / company / country / market) ──
+    # The angle decides HOW this run is organised: which expansion axes are
+    # generated (hierarchy core first for government/company topics), and how
+    # group entities are amplified into agents downstream (topic-appropriate
+    # demographic segments vs department staffing with mandate boundaries).
+    # It routes the SAME pipeline — it never switches to a different system.
+    topic_analysis = getattr(ctx, "topic_analysis", None) or {}
+    if topic_analysis:
+        # user confirmed (and possibly edited) the structure on the Scenario
+        # page — trust it verbatim, no re-classification.
+        if "suggested_angle" not in topic_analysis and topic_analysis.get("angle"):
+            topic_analysis["suggested_angle"] = topic_analysis["angle"]
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+            "confirmed_by_user": True,
+        })
+        logger.info(f"{node.id} using user-confirmed angle: "
+                    f"{topic_analysis.get('suggested_angle')}")
+    else:
+      try:
+        from .scoping import analyze_topic
+        topic_analysis = analyze_topic(ctx.requirement) or {}
+        ctx.topic_analysis = topic_analysis   # picked up by the sim + report nodes
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+        })
+        logger.info(f"{node.id} topic angle: {topic_analysis.get('suggested_angle')}")
+      except Exception as e:
+        logger.warning(f"{node.id} topic classification failed (using defaults): {e}")
+
+    # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
+    # for government/company topics the first axes ARE the org hierarchy).
+    _axes = None
+    try:
+        _axes = stakeholder_expander.generate_axes(
+            ctx.requirement, angle=topic_analysis.get("suggested_angle"),
+            structure=topic_analysis.get("structure"))
+    except Exception as e:
+        logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
+
     # Run the keyword extractor in PARALLEL with the stakeholder axes.
     # Sequentially these were ~60s + ~20s = ~80s; in parallel the
     # keyword call (~20s) finishes inside the axes' wait window so we
@@ -267,6 +311,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         expanded_md = stakeholder_expander.expand_parallel(
             requirement=ctx.requirement,
             extra_context=_extra,
+            axes=_axes,
         )
     except Exception as e:
         logger.warning(f"{node.id} stakeholder expansion failed: {e}; "
@@ -704,6 +749,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         # simulation.py appends these to the simulation_requirement, which
         # drives hot_topics / event config generation downstream.
         "analysis_focus": list(ctx.analysis_focus or []),
+        # Step-0 classification: routes amplification — person topics get
+        # topic-appropriate demographic segments (from marginals), org topics
+        # get department staffing with hard mandate boundaries per persona.
+        "topic_analysis": getattr(ctx, "topic_analysis", None),
     })
     if not prep.get("success"):
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
@@ -1354,7 +1403,10 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          # Baseline anchor (B): forward the user's uploaded
                          # doc so the report cites their real figures and
                          # contrasts them with model-projected values.
-                         "doc_text": ctx.doc_text or ""})
+                         "doc_text": ctx.doc_text or "",
+                         # Step-0 classification: org-level topics make the
+                         # report include a per-department bottom-up roll-up.
+                         "topic_angle": (getattr(ctx, "topic_analysis", {}) or {}).get("suggested_angle") or ""})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]
@@ -1578,49 +1630,6 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
 # ------------------------------------------------------------------ Dispatch table
 
 
-def handle_population_build(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Build a synthetic population (Aaru-style survey path). No-op if no spec."""
-    spec = ctx.population_spec or {}
-    has_geo = bool(spec.get("geo") and spec.get("unit_marginals"))
-    if not spec.get("marginals") and not has_geo:
-        ctx.emit(node.id, 100, "population_build skipped: no population_spec")
-        return
-    ctx.emit(node.id, 0, "Building synthetic population...")
-    pop_id = spec.get("population_id") or f"{ctx.project_id or 'wf'}-pop"
-    if has_geo:
-        r = ctx.post_json("/api/population/build-geo", {
-            "geo": spec["geo"], "unit_marginals": spec["unit_marginals"],
-            "population_id": pop_id, "default_size": spec.get("default_size", 500),
-            "deep": bool(spec.get("deep")), "async": False})
-    else:
-        r = ctx.post_json("/api/population/build", {
-            "marginals": spec["marginals"], "size": spec.get("size", 1000),
-            "geo_id": spec.get("geo_id"), "population_id": pop_id,
-            "deep": bool(spec.get("deep"))})
-    if not r.get("success"):
-        raise RuntimeError(f"population build failed: {r.get('error')}")
-    ctx.population_id = pop_id
-    ctx.artifacts["population_id"] = pop_id
-    ctx.emit(node.id, 100, f"Population {pop_id} ready")
-
-
-def handle_survey_run(ctx: NodeContext, node: WorkflowNode) -> None:
-    """Run a parallel survey over the built population. No-op if prerequisites absent."""
-    spec = ctx.survey_spec or {}
-    if not ctx.population_id or not spec.get("questions"):
-        ctx.emit(node.id, 100, "survey_run skipped: need population + questions")
-        return
-    ctx.emit(node.id, 0, "Running survey...")
-    r = ctx.post_json("/api/survey/run", {
-        "population_id": ctx.population_id, "questions": spec["questions"],
-        "conditions": spec.get("conditions"), "sample_size": spec.get("sample_size")})
-    if not r.get("success"):
-        raise RuntimeError(f"survey run failed: {r.get('error')}")
-    ctx.survey_id = (r.get("data") or {}).get("survey_id")
-    ctx.artifacts["survey_id"] = ctx.survey_id
-    ctx.emit(node.id, 100, f"Survey {ctx.survey_id} done")
-
-
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "stakeholder_expansion":  handle_stakeholder_expansion,
     "ontology_generation":    handle_ontology_generation,
@@ -1630,8 +1639,6 @@ HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "simulation_run":         handle_simulation_run,
     "chart_aggregation":      handle_chart_aggregation,
     "report_generation":      handle_report_generation,
-    "population_build":       handle_population_build,
-    "survey_run":             handle_survey_run,
 }
 
 
