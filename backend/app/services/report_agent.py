@@ -2881,10 +2881,15 @@ class ReportAgent:
                     import re as _re
                     import json as _json
                     _sys = ("Extract the report's central forecast as strict JSON only: "
-                            '{"direction":"up/down or the chosen option token",'
-                            '"point_estimate":<number or null>,"unit":"<unit or null>",'
-                            '"ci_80":[low,high] or null,"confidence":0.0-1.0,'
-                            '"rationale":"one line citing the decisive drivers"}')
+                            '{"direction":"...","point_estimate":<number or null>,'
+                            '"unit":"<unit or null>","ci_80":[low,high] or null,'
+                            '"confidence":0.0-1.0,'
+                            '"rationale":"one line citing the decisive drivers"}. '
+                            "direction rules: if the question offers explicit options "
+                            "(e.g. 'Choose one: X / Y'), copy the chosen option VERBATIM "
+                            "in the question's language; otherwise use up/down. "
+                            "point_estimate must be the forecast of the asked quantity "
+                            "itself, null if the question is purely categorical.")
                     _raw = _complete(_sys, report.markdown_content[:12000])
                     _m = _re.search(r"\{.*\}", _raw or "", _re.DOTALL)
                     if _m:

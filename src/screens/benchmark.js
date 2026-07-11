@@ -84,7 +84,7 @@ function resultRowHTML(comp, entry, c) {
       <span class="bm-res-name">${esc(comp.name)}${badge}</span>
       <span class="bm-res-fc">${fc}</span>
       <span class="bm-res-conf">${entry.confidence != null ? Number(entry.confidence).toFixed(2) : '—'}${entry.calConf != null ? `<i class="bm-res-cal" title="calibrated: observed hit rate of this confidence bin">→${Number(entry.calConf).toFixed(2)}</i>` : ''}</span>
-      <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}</span>
+      <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}${(c.type === 'range' && entry.errPct === 0) ? `<i class="bm-gap bm-gap--high" title="This forecast matches the RECORDED outcome exactly (0% error). On a world-famous historical event this pattern is consistent with training-data recall rather than forward reasoning — even under an anonymized prompt, famous events remain identifiable from their constraints. Flag applies to every competitor equally.">⚠ exact-recall pattern</i>` : ''}</span>
       <span class="bm-res-acts">
         ${proc}
         <button class="bm-res-btn" data-open="report" data-comp="${comp.id}">Report →</button>
@@ -333,7 +333,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
           <span class="bm-mono">Benchmark · predicted before, proven after</span>
           <h1 class="bm-title">LokaWorld <em>vs.</em> frontier models</h1>
           <p class="bm-sub">We ask real historical questions <em>before the outcome was known</em> and have every competitor commit to a number. LokaWorld runs a live multi-agent simulation across stakeholders; the raw models answer in a single shot. Every forecast is laid beside reality and scored — open any row for the full report and the simulation that produced it.</p>
-          <div class="bm-note"><b>Anonymized prompts.</b> Every competitor answers a de-identified version of each question — names that would let a model recite the known outcome are scrubbed, while every number and constraint is preserved. Predictions come from live runs (LokaWorld via multi-agent simulation, raw models single-shot); real outcomes and sources are the historical record.</div>
+          <div class="bm-note"><b>Anonymized prompts.</b> Every competitor answers a de-identified version of each question — names that would let a model recite the known outcome are scrubbed, while every number and constraint is preserved. Predictions come from live runs (LokaWorld via multi-agent simulation, raw models single-shot); real outcomes and sources are the historical record. Forecasts that hit the recorded outcome <b>exactly</b> (0% error) are flagged: on famous events that pattern indicates training-data recall, not forward reasoning.</div>
         </header>
 
         ${leaderboardHTML()}
