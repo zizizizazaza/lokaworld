@@ -559,6 +559,20 @@ def reconcile_orphan_runs() -> int:
             healed += 1
         except Exception:
             continue
+        # Also heal the DB row. The concurrency gate ("one active run per
+        # owner", /api/workflow/run → 429) reads Project.status — a placeholder
+        # row stuck at 'running' after a worker died blocks that owner's every
+        # future run forever, including benchmark arena runs.
+        try:
+            from ..db import session_scope
+            from ..models_db import Project
+            with session_scope() as s_db:
+                for prow in s_db.query(Project).filter_by(
+                        run_id=run_id, status="running").all():
+                    prow.status = "failed"
+        except Exception as db_err:  # noqa: BLE001
+            logger.warning(f"reconcile: could not heal Project row for "
+                           f"{run_id}: {db_err}")
     if healed:
         logger.info(f"reconcile_orphan_runs: healed {healed} orphan run(s) "
                     f"to 'interrupted' on startup")
