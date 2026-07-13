@@ -7,9 +7,13 @@
 //   simulating → live agent instantiation + progress
 //   report     → KPIs, chart, adjustable assumptions
 //
-// Everything here is a FRONT-END PROTOTYPE running on fake data. There is
-// no backend call — the "re-simulation" is a scripted animation. The goal
-// is to let us feel the interaction before wiring it to the real workflow.
+// The RUN flow is a front-end mock (scripted animation, no real run). But
+// the two OUTPUT tabs are wired READ-ONLY to the real backend: when a real
+// completed project is available (via `#studio?project=<id>`, else the
+// newest from listProjects()), the Causal Graph tab renders its real Zep
+// graph and the Report tab renders its real generated sections. With no
+// project (e.g. anon/dev), both fall back to the mock.
+import { fetchProjectData, listProjects, adaptReportForFrontend } from '../lib/project_client.js';
 //
 // Three ideas this prototype demonstrates:
 //   1. Role/perspective — the system asks "individual vs organization",
@@ -130,6 +134,9 @@ const KG_LEGEND = [
   ['Person', '#F38BA8'], ['Company', '#89B4FA'], ['Entity', '#A6E3A1'],
   ['GovAgency', '#CBA6F7'], ['MediaOutlet', '#F9E2AF'],
 ];
+// Canvas background for the causal graph — a deep navy (not pure black) so
+// it reads as an intentional tinted surface and the pastel nodes pop warmer.
+const KG_BG = '#0e1a2e';
 const KG_NODE_COUNT = 30;
 function mockKGData() {
   const types = KG_LEGEND.map(([t]) => t);
@@ -163,10 +170,23 @@ const MOCK_AGENTS = [
   { name: 'Merchant_085', handle: '@sme_shop', role: 'SME merchant', desc: 'A small merchant deciding whether to accept stablecoin payments for lower fees.', tags: ['payments', 'fees', 'adoption'] },
 ];
 
+// Local-dev last-resort project for the read-only tabs: the anonymous local
+// session has an empty project list, so on localhost we fall back to the
+// newest on-disk run to show a REAL causal graph out of the box. Override
+// via localStorage['loka:studio-project']. Only ever used on localhost, and
+// only when nothing else resolves; a missing id simply falls back to mock.
+const DEV_FALLBACK_PROJECT = (() => {
+  try { return localStorage.getItem('loka:studio-project') || '_run_2f1bf976e06d'; } catch { return '_run_2f1bf976e06d'; }
+})();
+
 export function createStudio(onExit) {
   const el = document.createElement('div');
   el.className = 'screen flow-screen flow-screen--studio';
   el.id = 'screen-studio';
+
+  // Capture any ?project=<id> from the URL at boot, before the router can
+  // rewrite the hash — the robust source for the read-only real data.
+  const _bootProjectId = ((window.location.hash || '').match(/project=([^&]+)/) || [])[1];
 
   _injectStyles();
 
@@ -193,6 +213,12 @@ export function createStudio(onExit) {
     procBuilding: false,          // true while the graph builds (shows the live ticker)
     procStartMs: 0,               // build start timestamp for the elapsed ticker
     agentCards: 0,                // how many agent-persona cards have streamed in (stage 4a)
+    lastRun: null,                // snapshot of the config the current analysis was built from
+    reports: [],                  // history of generated reports (one per completed analysis)
+    activeReport: null,           // id of the report currently shown in the Report tab
+    realGraph: null,              // READ-ONLY: real Zep graph {nodes, edges} from a completed project
+    realReport: null,             // READ-ONLY: real report {title, sections[], ...} from a completed project
+    realProjectId: null,          // the project the real data came from
   };
 
   el.innerHTML = `
@@ -219,6 +245,48 @@ export function createStudio(onExit) {
   const askSlot = el.querySelector(`#${NS}-ask`);
   const input = el.querySelector(`#${NS}-input`);
   const sendBtn = el.querySelector(`#${NS}-send`);
+
+  // ── Report history ────────────────────────────────────────────────────
+  // Each completed analysis produces a report card that lives IN the
+  // conversation (a message, not pinned to the composer). Clicking it opens
+  // that report, which renders from its own snapshot so old ones stay put.
+  function activeReportEntry() {
+    if (!state.reports.length) return null;
+    return state.reports.find((r) => r.id === state.activeReport) || state.reports[state.reports.length - 1];
+  }
+  function recordReport() {
+    const n = state.reports.length + 1;
+    const entry = {
+      id: `r${n}`, n,
+      scenario: state.scenario || 'Untitled scenario',
+      role: state.role, lens: state.lens, mode: state.config.mode,
+      seed: 0, horizon: state.assumptions.horizon, delay: state.assumptions.delay,
+    };
+    state.reports.push(entry);
+    state.activeReport = entry.id;
+    const lens = LENSES[entry.lens] || LENSES.investor;
+    const row = document.createElement('div');
+    row.className = `${NS}-msg ${NS}-msg--report`;
+    row.innerHTML = `<button type="button" class="${NS}-rcard is-active" data-report="${entry.id}">
+        <span class="${NS}-rcard-ico">▤</span>
+        <span class="${NS}-rcard-body">
+          <span class="${NS}-rcard-eyebrow">Simulation report</span>
+          <b class="${NS}-rcard-title">${_esc(entry.scenario)}</b>
+          <span class="${NS}-rcard-sub">${lens.headline} · for ${entry.role === 'organization' ? 'an organization' : 'an individual'} · 6 sections</span>
+        </span>
+        <span class="${NS}-rcard-open">Open →</span>
+      </button>`;
+    row.querySelector(`.${NS}-rcard`).addEventListener('click', () => openReport(entry.id));
+    thread.appendChild(row);
+    thread.scrollTop = thread.scrollHeight;
+  }
+  function openReport(id) {
+    state.activeReport = id;
+    state.tab = 'report';
+    renderWork();
+    // Highlight the active card among all report cards in the conversation.
+    thread.querySelectorAll(`.${NS}-rcard`).forEach((c) => c.classList.toggle('is-active', c.dataset.report === id));
+  }
 
   // ── Chat helpers ───────────────────────────────────────────────────
   function bubble(kind, html) {
@@ -333,6 +401,9 @@ export function createStudio(onExit) {
     state.procStep = 0;
     state.procBuilding = false;
     state.agentCards = 0;
+    state.reports = [];
+    state.activeReport = null;
+    state.lastRun = null;
     state.role = null;
     state.scenario = '';
     state.analysisFocus = [];
@@ -489,10 +560,32 @@ export function createStudio(onExit) {
     });
   }
 
+  // Snapshot the inputs this analysis is built from, so a later Config edit
+  // can tell a NEW analysis (scenario / role / focus changed → full rebuild)
+  // from a config UPDATE (agents / rounds / confidence / mode / models →
+  // same analysis, light re-sim).
+  function snapshotRun() {
+    state.lastRun = {
+      scenario: state.scenario,
+      role: state.role,
+      analysisFocus: state.analysisFocus.slice(),
+      config: JSON.parse(JSON.stringify(state.config)),
+    };
+  }
+  function configChangeKind() {
+    const lr = state.lastRun;
+    if (!lr) return 'new';
+    const focusSame = lr.analysisFocus.length === state.analysisFocus.length
+      && lr.analysisFocus.every((f) => state.analysisFocus.includes(f));
+    const structural = lr.scenario !== state.scenario || lr.role !== state.role || !focusSame;
+    return structural ? 'new' : 'update';
+  }
+
   function runSimulation() {
     clearKGTimers();
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
+    snapshotRun();                // this analysis is now built from the current config
     state.stageIdx = 0;
     state.simStarted = true;
     state.simProgress = 0;
@@ -507,6 +600,8 @@ export function createStudio(onExit) {
       state.procBuilding = false; // Phase 1 done → "World model assembled"
       state.stageIdx = 4;         // stages 0–3 (world construction) complete
       refreshProc1();
+      refreshKgOverlay();         // graph tab (if open) flips from "Forming…" to settled
+      if (kgHandle) kgHandle.pause(); // freeze the built graph so it stops starving the agent-counter loop
       procCard2El = newProcCard(); // Phase 2 gets its own separate card
       refreshProc2();
       // Drive stages 5–6 (profile generation → simulation run); on finish, the report.
@@ -516,7 +611,8 @@ export function createStudio(onExit) {
         el.classList.remove(`${NS}-running`); // run done → restore the composer
         renderWork();
         const lens = LENSES[state.lens];
-        bubble('sys', `Ran <strong>2,400 agents</strong> across 30 rounds. The 6-section report is on the Report tab — framed for a <strong>${lens.label.toLowerCase()}</strong>. Ask a follow-up or adjust the assumptions anytime.`);
+        bubble('sys', `Ran <strong>2,400 agents</strong> across 30 rounds. The report is on the Report tab — framed for a <strong>${lens.label.toLowerCase()}</strong>. Open it anytime from the card below, or ask a follow-up.`);
+        recordReport();             // drop the report card into the conversation, right after the summary
       });
     }, KG_PHASE_MS));
   }
@@ -528,7 +624,7 @@ export function createStudio(onExit) {
     const badge = work.querySelector(`.${NS}-updated`);
     if (badge) { badge.classList.add('is-live'); badge.textContent = 'updating…'; }
     setTimeout(() => {
-      state.resimSeed += 1;
+      const e = activeReportEntry(); if (e) e.seed += 1;
       renderWork();
       const b2 = work.querySelector(`.${NS}-updated`);
       if (b2) { b2.classList.add('is-live'); }
@@ -602,25 +698,25 @@ export function createStudio(onExit) {
   // Workbench header: a small "window title" for the floating card, plus
   // the persistent progress pill — prepended to every renderXWork() so both
   // stay put across the scenario/simulating/report morph.
+  // One compact header row: tabs on the left (once a run starts), the Task
+  // Progress status line on the right. No separate title row.
   function workHeaderHtml() {
     return `<div class="${NS}-work-head">
-        <div class="${NS}-work-title">Loka Simulation Table</div>
+        ${state.simStarted ? tabsHtml() : `<span class="${NS}-head-spacer"></span>`}
         ${progressHtml()}
-      </div>`
-      + (state.simStarted ? tabsHtml() : '');
+      </div>`;
   }
 
-  // Right panel = visual OUTPUTS only (Kimi-style): the causal graph and the
-  // report. The run PROCESS streams in the left conversation, not here.
+  // Right panel tabs: the two visual outputs first, then the editable Config
+  // record. The run PROCESS streams in the chat, not here.
   const TABS = [
     { k: 'graph', label: 'Causal Graph' },
     { k: 'report', label: 'Report' },
+    { k: 'config', label: 'Config' },
   ];
   function tabsHtml() {
     return `<div class="${NS}-tabs" role="tablist">
-      ${TABS.map((t) => `
-        <button type="button" role="tab" class="${NS}-tab ${t.k === state.tab ? 'is-on' : ''}" data-tab="${t.k}">${t.label}</button>
-      `).join('')}
+      ${TABS.map((t) => `<button type="button" role="tab" class="${NS}-tab ${t.k === state.tab ? 'is-on' : ''}" data-tab="${t.k}">${t.label}</button>`).join('')}
     </div>`;
   }
   function wireTabs() {
@@ -701,7 +797,15 @@ export function createStudio(onExit) {
   // Before a run: the scenario empty-state / review card (no tabs).
   // Once a run starts: three switchable tabs — process / graph / report.
   function renderWork() {
+    // Causal Graph → the whole workbench goes dark and the graph fills it
+    // edge-to-edge (Kimi-style), so the header sits ON the dark canvas with
+    // no white seam. Report/scenario stay light. Bare (pre-run) drops the
+    // header divider so the lone progress line doesn't float over a rule.
+    const dark = state.simStarted && state.tab === 'graph';
+    work.classList.toggle(`${NS}-work--dark`, dark);
+    work.classList.toggle(`${NS}-work--bare`, !state.simStarted);
     if (!state.simStarted) return renderScenarioWork();
+    if (state.tab === 'config') return renderConfigWork();
     if (state.tab === 'report') return renderReportWork();
     return renderKGWork();   // default output view during a run = the causal graph
   }
@@ -726,8 +830,47 @@ export function createStudio(onExit) {
   // The old Scenario page's fields, resurfaced here as a final review —
   // the chat already collected scenario/role/focus; everything else is a
   // sensible adjustable default. One deliberate click runs the simulation.
-  function reviewHtml() {
+  // Shared advanced-config fields (horizon / confidence / rounds / agents /
+  // scenario mode / economic models) — reused by the first-run review form
+  // and the persistent Config tab.
+  function configAdvancedHtml() {
     const cfg = state.config;
+    return `
+      <div class="${NS}-review-grid">
+        <label class="${NS}-review-field">
+          <span>Time horizon</span>
+          <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        </label>
+        <label class="${NS}-review-field">
+          <span>Confidence level</span>
+          <select id="${NS}-cfg-confidence">${CONFIDENCE_OPTIONS.map((c) => `<option value="${c}"${+c === cfg.confidence ? ' selected' : ''}>${c}%</option>`).join('')}</select>
+        </label>
+      </div>
+      <label class="${NS}-slider">
+        <span>Simulation rounds</span>
+        <input type="range" min="10" max="100" step="5" value="${cfg.rounds}" id="${NS}-cfg-rounds">
+        <b id="${NS}-cfg-rounds-v">${cfg.rounds}</b>
+      </label>
+      <label class="${NS}-slider">
+        <span>Agent population</span>
+        <input type="range" min="100" max="2000" step="100" value="${cfg.agents}" id="${NS}-cfg-agents">
+        <b id="${NS}-cfg-agents-v">${cfg.agents}</b>
+      </label>
+      <div class="${NS}-review-field">
+        <span>Scenario mode <i class="${NS}-info" tabindex="0" data-tip="How many outcome paths the report explores — Single (most-likely), Dual (optimistic + pessimistic), or Triple (bull / base / bear).">i</i></span>
+        <div class="${NS}-review-seg" id="${NS}-cfg-mode">
+          ${['single', 'dual', 'triple'].map((m) => `<button type="button" data-val="${m}" class="${m === cfg.mode ? 'is-on' : ''}">${m[0].toUpperCase()}${m.slice(1)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="${NS}-review-field">
+        <span>Economic models <i class="${NS}-info" tabindex="0" data-tip="Which economic methods the analysis is grounded in — Input-Output & CGE (economy-wide ripple effects), Monte Carlo (uncertainty ranges), DSGE & VAR (forecasting).">i</i></span>
+        <div class="${NS}-review-chips" id="${NS}-cfg-models">
+          ${MODEL_OPTIONS.map(([k, l]) => `<button type="button" data-key="${k}" class="${cfg.models.includes(k) ? 'is-on' : ''}">${l}</button>`).join('')}
+        </div>
+      </div>`;
+  }
+
+  function reviewHtml() {
     return `
       <div class="${NS}-review">
         <div class="${NS}-review-head">
@@ -742,63 +885,140 @@ export function createStudio(onExit) {
           <span class="${NS}-review-tag">${state.role === 'organization' ? '🏛 Organization' : '👤 Individual'}</span>
           ${state.analysisFocus.map((f) => `<span class="${NS}-review-tag">${FOCUS_LABELS[f] || f}</span>`).join('')}
         </div>
-        <div class="${NS}-review-grid">
-          <label class="${NS}-review-field">
-            <span>Time horizon</span>
-            <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
-          </label>
-          <label class="${NS}-review-field">
-            <span>Confidence level</span>
-            <select id="${NS}-cfg-confidence">${CONFIDENCE_OPTIONS.map((c) => `<option value="${c}"${+c === cfg.confidence ? ' selected' : ''}>${c}%</option>`).join('')}</select>
-          </label>
-        </div>
-        <label class="${NS}-slider">
-          <span>Simulation rounds</span>
-          <input type="range" min="10" max="100" step="5" value="${cfg.rounds}" id="${NS}-cfg-rounds">
-          <b id="${NS}-cfg-rounds-v">${cfg.rounds}</b>
-        </label>
-        <label class="${NS}-slider">
-          <span>Agent population</span>
-          <input type="range" min="100" max="2000" step="100" value="${cfg.agents}" id="${NS}-cfg-agents">
-          <b id="${NS}-cfg-agents-v">${cfg.agents}</b>
-        </label>
-        <div class="${NS}-review-field">
-          <span>Scenario mode</span>
-          <div class="${NS}-review-seg" id="${NS}-cfg-mode">
-            ${['single', 'dual', 'triple'].map((m) => `<button type="button" data-val="${m}" class="${m === cfg.mode ? 'is-on' : ''}">${m[0].toUpperCase()}${m.slice(1)}</button>`).join('')}
-          </div>
-        </div>
-        <div class="${NS}-review-field">
-          <span>Economic models</span>
-          <div class="${NS}-review-chips" id="${NS}-cfg-models">
-            ${MODEL_OPTIONS.map(([k, l]) => `<button type="button" data-key="${k}" class="${cfg.models.includes(k) ? 'is-on' : ''}">${l}</button>`).join('')}
-          </div>
-        </div>
+        ${configAdvancedHtml()}
         <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
       </div>`;
   }
 
-  function wireReview() {
-    const runBtn = el.querySelector(`#${NS}-run`);
-    if (runBtn) runBtn.addEventListener('click', () => { bubble('user', 'Run simulation →'); runSimulation(); });
+  // Wire the shared advanced fields. `el` scope is fine — only one config
+  // form (review or Config tab) is in the DOM at a time.
+  function wireConfigFields(onChange) {
+    const ch = () => { if (typeof onChange === 'function') onChange(); };
     const h = el.querySelector(`#${NS}-cfg-horizon`);
-    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; });
+    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; ch(); });
     const c = el.querySelector(`#${NS}-cfg-confidence`);
-    if (c) c.addEventListener('change', () => { state.config.confidence = +c.value; });
+    if (c) c.addEventListener('change', () => { state.config.confidence = +c.value; ch(); });
     const rSlider = el.querySelector(`#${NS}-cfg-rounds`), rVal = el.querySelector(`#${NS}-cfg-rounds-v`);
-    if (rSlider) rSlider.addEventListener('input', () => { state.config.rounds = +rSlider.value; rVal.textContent = rSlider.value; });
+    if (rSlider) rSlider.addEventListener('input', () => { state.config.rounds = +rSlider.value; rVal.textContent = rSlider.value; ch(); });
     const aSlider = el.querySelector(`#${NS}-cfg-agents`), aVal = el.querySelector(`#${NS}-cfg-agents-v`);
-    if (aSlider) aSlider.addEventListener('input', () => { state.config.agents = +aSlider.value; aVal.textContent = aSlider.value; });
+    if (aSlider) aSlider.addEventListener('input', () => { state.config.agents = +aSlider.value; aVal.textContent = aSlider.value; ch(); });
     el.querySelectorAll(`#${NS}-cfg-mode button`).forEach((b) => b.addEventListener('click', () => {
       state.config.mode = b.dataset.val;
       el.querySelectorAll(`#${NS}-cfg-mode button`).forEach((x) => x.classList.toggle('is-on', x === b));
+      ch();
     }));
     el.querySelectorAll(`#${NS}-cfg-models button`).forEach((b) => b.addEventListener('click', () => {
       b.classList.toggle('is-on');
       const k = b.dataset.key;
       if (state.config.models.includes(k)) state.config.models = state.config.models.filter((x) => x !== k);
       else state.config.models.push(k);
+      ch();
     }));
+  }
+
+  function wireReview() {
+    const runBtn = el.querySelector(`#${NS}-run`);
+    if (runBtn) runBtn.addEventListener('click', () => { bubble('user', 'Run simulation →'); runSimulation(); });
+    wireConfigFields();
+  }
+
+  // Persistent Config tab: the full, EDITABLE record of the user's setup —
+  // scenario, individual/organization, analysis focus, and the advanced
+  // knobs. Edit anything and re-run.
+  function renderConfigWork() {
+    teardownKG();
+    // Full-width scroll pane so the scrollbar sits at the panel's right edge
+    // (not floating beside the centred 560px form like a stray progress bar).
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-config-pane">
+      <div class="${NS}-review ${NS}-config">
+        <div class="${NS}-review-head">
+          <h3>Configuration</h3>
+          <p>Your current setup — edit anything, then save or re-run.</p>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Scenario</span>
+          <textarea id="${NS}-cfg-scenario" class="${NS}-config-scn" rows="2">${_esc(state.scenario)}</textarea>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Who's asking?</span>
+          <div class="${NS}-review-seg" id="${NS}-cfg-role">
+            <button type="button" data-val="individual" class="${state.role !== 'organization' ? 'is-on' : ''}">👤 Individual</button>
+            <button type="button" data-val="organization" class="${state.role === 'organization' ? 'is-on' : ''}">🏛 Organization</button>
+          </div>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Analysis focus</span>
+          <div class="${NS}-review-chips" id="${NS}-cfg-focus">
+            ${FOCUS_OPTIONS.map((o) => `<button type="button" data-val="${o.val}" class="${state.analysisFocus.includes(o.val) ? 'is-on' : ''}">${o.label}</button>`).join('')}
+          </div>
+        </div>
+        ${configAdvancedHtml()}
+        <div class="${NS}-config-actions">
+          <button type="button" class="${NS}-config-save" id="${NS}-cfg-restore">↺ Restore Config</button>
+          <button type="button" class="${NS}-review-run" id="${NS}-run">Re-run simulation →</button>
+        </div>
+      </div>
+      </div>`;
+    wireProgress();
+    wireTabs();
+    // The run button's label reflects whether the edits make a NEW analysis
+    // (scenario / role / focus changed) or just UPDATE the current one.
+    const runBtn = el.querySelector(`#${NS}-run`);
+    function refreshRunLabel() {
+      if (!runBtn) return;
+      runBtn.textContent = configChangeKind() === 'new' ? 'Run new analysis →' : 'Update & re-run →';
+    }
+    wireConfigFields(refreshRunLabel);
+    // Scenario text
+    const scn = el.querySelector(`#${NS}-cfg-scenario`);
+    if (scn) scn.addEventListener('input', () => { state.scenario = scn.value; refreshRunLabel(); });
+    // Role (individual / organization) — a structural input (→ new analysis).
+    el.querySelectorAll(`#${NS}-cfg-role button`).forEach((b) => b.addEventListener('click', () => {
+      state.role = b.dataset.val;
+      state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+      el.querySelectorAll(`#${NS}-cfg-role button`).forEach((x) => x.classList.toggle('is-on', x === b));
+      refreshRunLabel();
+    }));
+    // Analysis focus (multi) — structural (→ new analysis).
+    el.querySelectorAll(`#${NS}-cfg-focus button`).forEach((b) => b.addEventListener('click', () => {
+      b.classList.toggle('is-on');
+      const v = b.dataset.val;
+      if (state.analysisFocus.includes(v)) state.analysisFocus = state.analysisFocus.filter((x) => x !== v);
+      else state.analysisFocus.push(v);
+      refreshRunLabel();
+    }));
+    refreshRunLabel();
+    // Restore — discard edits and revert to the config the current analysis
+    // was actually run with (the last-run snapshot).
+    const restoreBtn = el.querySelector(`#${NS}-cfg-restore`);
+    if (restoreBtn) {
+      if (!state.lastRun) restoreBtn.disabled = true;
+      restoreBtn.addEventListener('click', () => {
+        const lr = state.lastRun;
+        if (!lr) return;
+        state.scenario = lr.scenario;
+        state.role = lr.role;
+        state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+        state.analysisFocus = lr.analysisFocus.slice();
+        state.config = JSON.parse(JSON.stringify(lr.config));
+        renderConfigWork(); // re-render fields with the restored values
+      });
+    }
+    if (runBtn) runBtn.addEventListener('click', () => {
+      const kind = configChangeKind();
+      if (kind === 'new' || state.stageIdx < STAGES.length) {
+        // Structural change (or the prior run never finished) → full rebuild.
+        bubble('user', 'Run new analysis →');
+        runSimulation();
+      } else {
+        // Config-only change → same analysis, light re-sim of the outputs.
+        bubble('user', 'Update & re-run →');
+        state.tab = 'report';
+        snapshotRun();             // config is now the baseline for the next diff
+        resim('updated configuration');
+      }
+    });
   }
 
   let simTimer = null;
@@ -817,20 +1037,17 @@ export function createStudio(onExit) {
   let kgHandle = null;
   let kgModal = null;
 
-  function kgTitle() {
-    const s = (state.scenario || 'your scenario').trim();
-    const parts = s.split(/\s+/);
-    if (parts.length <= 9) return s;
-    return `${parts.slice(0, 9).join(' ')}…`;
-  }
-
   function renderKGWork() {
     // Overlay text tracks state: "building/forming" only while the graph is
     // still assembling (stages 0–1). Once past that it's a settled artifact.
     const forming = state.stageIdx < 2;
+    const g = state.realGraph;                       // real Zep graph if loaded
+    const nEntities = g ? g.nodes.length : KG_NODE_COUNT;
+    const nTypes = g ? new Set(g.nodes.map((n) => n.type)).size : KG_LEGEND.length;
+    const realTag = g ? ' · live data' : '';
     const overlay = forming
-      ? `<h2>Building <em>${_esc(kgTitle())}</em></h2><p>Forming world model…</p>`
-      : `<h2>${_esc(kgTitle())}</h2><p>Causal graph · ${KG_NODE_COUNT} entities · ${KG_LEGEND.length} types</p>`;
+      ? `<p>Forming world model…</p>`
+      : `<p>Causal graph · ${nEntities} entities · ${nTypes} types${realTag}</p>`;
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-kg">
         <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
@@ -842,6 +1059,18 @@ export function createStudio(onExit) {
     wireProgress();
     wireTabs();
     mountKG();
+  }
+
+  // Flip the graph overlay from "Building/forming" to its settled label in
+  // place — used when world construction finishes while the graph tab is open
+  // (the tab isn't otherwise re-rendered during the agent phase).
+  function refreshKgOverlay() {
+    const box = work.querySelector(`.${NS}-kg-overlay`);
+    if (!box || state.stageIdx < 2) return;
+    const g = state.realGraph;
+    const nEntities = g ? g.nodes.length : KG_NODE_COUNT;
+    const nTypes = g ? new Set(g.nodes.map((n) => n.type)).size : KG_LEGEND.length;
+    box.innerHTML = `<p>Causal graph · ${nEntities} entities · ${nTypes} types${g ? ' · live data' : ''}</p>`;
   }
 
   async function mountKG() {
@@ -856,13 +1085,75 @@ export function createStudio(onExit) {
     const stillHere = work.querySelector(`#${NS}-kg-canvas`);
     if (!stillHere) return;
     if (!kgModal) kgModal = createAgentModal();
-    const data = mockKGData();
-    kgHandle = mount3DGraph(stillHere, kgModal, () => data, { theme: 'sim' });
+    // Real Zep graph when a completed project is loaded; mock otherwise.
+    const data = state.realGraph || mockKGData();
+    kgHandle = mount3DGraph(stillHere, kgModal, () => data, { theme: 'sim', background: KG_BG });
     kgHandle.grow({ totalDurationMs: KG_PHASE_MS * 0.8 });
   }
 
   function teardownKG() {
     if (kgHandle) { try { kgHandle.destroy(); } catch { /* noop */ } kgHandle = null; }
+  }
+
+  // ── READ-ONLY real backend data (Causal Graph + Report tabs) ──────────
+  // Resolve a project id from the hash (#studio?project=<id>) or the newest
+  // completed project, fetch its bundle, and adapt the real graph + report.
+  function studioProjectId() {
+    const m = (window.location.hash || '').match(/project=([^&]+)/);
+    const raw = (m && m[1]) || _bootProjectId;
+    return raw ? decodeURIComponent(raw) : null;
+  }
+
+  function adaptRealGraph(graphData) {
+    const rawNodes = (graphData && graphData.nodes) || [];
+    const rawEdges = (graphData && graphData.edges) || [];
+    if (!rawNodes.length) return null;
+    const nodes = rawNodes.map((n, i) => ({
+      id: n.id || n.uuid || `n${i}`,
+      label: n.name || n.label || n.id || `Node ${i}`,
+      type: (Array.isArray(n.labels) && n.labels[0]) || n.type || 'Entity',
+      size: 8 + ((i * 7) % 5) * 2,
+    }));
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = rawEdges
+      .map((e) => ({ from: e.from || e.source, to: e.to || e.target, label: e.label || e.relation || '' }))
+      .filter((e) => ids.has(e.from) && ids.has(e.to));
+    return { nodes, edges };
+  }
+
+  async function loadRealData() {
+    try {
+      let pid = studioProjectId();
+      if (!pid) {
+        const projects = await listProjects().catch(() => []);
+        // Prefer a project that actually finished a report; else newest completed; else newest.
+        const pick = (projects || []).find((p) => p.has_report)
+          || (projects || []).find((p) => (p.status || '').toLowerCase() === 'completed')
+          || (projects || [])[0];
+        pid = pick && (pick.project_id || pick.id || pick.run_id);
+      }
+      // Dev-only last resort: the anonymous local session has an empty project
+      // list, so fall back to the newest on-disk run so localhost demos still
+      // show the REAL causal graph. Harmless in prod (id won't exist → mock).
+      if (!pid && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
+        pid = DEV_FALLBACK_PROJECT;
+      }
+      if (!pid) return; // nothing to load — tabs stay on mock
+      const bundle = await fetchProjectData(pid);
+      const graph = adaptRealGraph(bundle && bundle.agents && bundle.agents.graphData);
+      const report = adaptReportForFrontend(bundle);
+      const hasReport = report && Array.isArray(report.sections) && report.sections.length > 0;
+      state.realProjectId = pid;
+      if (graph) state.realGraph = graph;
+      if (hasReport) state.realReport = report;
+      // Re-render the currently-open output tab if it now has real data.
+      if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
+        renderWork();
+      }
+    } catch (e) {
+      // Read-only enrichment is best-effort — never break the demo.
+      console.debug('[studio] real data load skipped:', e && e.message);
+    }
   }
 
   function animateSimulation(done) {
@@ -915,25 +1206,36 @@ export function createStudio(onExit) {
 
   function renderReportWork() {
     teardownKG();
-    // The report tab is clickable during the run too — show a placeholder
-    // until the whole pipeline (all 7 stages) completes.
+    // Report is always clickable; before the run finishes it shows a calm
+    // "waiting for the simulation" state (not a disabled tab).
     if (state.stageIdx < STAGES.length) {
+      const running = state.simStarted;
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-empty">
           <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
             <rect x="18" y="14" width="36" height="46" rx="3"/>
             <path d="M26 30h20M26 40h20M26 50h12"/>
           </svg>
-          <h3>Report not ready</h3>
-          <p>The report generates once the simulation finishes synthesizing. Watch it build under the Process and Causal Graph tabs.</p>
+          <h3>${running ? 'Waiting for the simulation…' : 'No report yet'}</h3>
+          <p>${running
+            ? 'The report is synthesized once all agents finish — you can watch it build on the Causal Graph tab and in the conversation.'
+            : 'Run a simulation and its 6-section report will appear here.'}</p>
         </div>`;
       wireProgress();
       wireTabs();
       return;
     }
-    const lens = LENSES[state.lens];
-    const delayed = state.assumptions.delay > 0;
-    const seed = state.resimSeed;
+    // Real report from a completed project (read-only) takes precedence.
+    if (state.realReport) { renderRealReport(); return; }
+    // Render from the ACTIVE report snapshot so reopening a past report from
+    // history shows its own figures (not the latest live state).
+    const entry = activeReportEntry() || {
+      scenario: state.scenario, role: state.role, lens: state.lens,
+      mode: state.config.mode, seed: 0, horizon: state.assumptions.horizon, delay: state.assumptions.delay,
+    };
+    const lens = LENSES[entry.lens];
+    const delayed = entry.delay > 0;
+    const seed = entry.seed;
 
     // Fake assumption effects: a rollout delay softens the upside and
     // raises the risk read; each re-sim nudges figures a little.
@@ -962,12 +1264,13 @@ export function createStudio(onExit) {
       `<span style="height:${h}%; background:${i < 2 ? 'var(--st-line)' : (i < 4 ? 'var(--st-accent-soft)' : 'var(--st-accent)')}"></span>`
     ).join('');
 
+    const rn = activeReportEntry() ? ` #${activeReportEntry().n}` : '';
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt">
         <div class="${NS}-rpt-head">
           <div>
-            <h2>${_esc(state.scenario) || 'Simulation'}</h2>
-            <p class="${NS}-rpt-lens">${lens.headline} · for ${lens.role === 'organization' ? 'an organization' : 'an individual'}</p>
+            <h2>${_esc(entry.scenario) || 'Simulation'}</h2>
+            <p class="${NS}-rpt-lens">Report${rn} · ${lens.headline} · for ${lens.role === 'organization' ? 'an organization' : 'an individual'}</p>
           </div>
           <span class="${NS}-updated ${seed > 0 || delayed ? 'is-live' : ''}"><i>↻</i> ${seed > 0 || delayed ? 'updated' : 'live'}</span>
         </div>
@@ -982,7 +1285,7 @@ export function createStudio(onExit) {
           <div class="${NS}-sections-hd">Full report · ${REPORT_SECTIONS.length} sections</div>
           ${REPORT_SECTIONS.map((s) => {
             const sub = s.title === 'Scenario Analysis'
-              ? ` · ${SCENARIO_MODE_LABEL[state.config.mode] || SCENARIO_MODE_LABEL.dual}`
+              ? ` · ${SCENARIO_MODE_LABEL[entry.mode] || SCENARIO_MODE_LABEL.dual}`
               : '';
             return `<div class="${NS}-section-row">
               <span class="${NS}-section-n">${s.n}</span>
@@ -996,22 +1299,22 @@ export function createStudio(onExit) {
           <div class="${NS}-assume-hd">Assumptions — drag to re-simulate</div>
           <label class="${NS}-slider">
             <span>Time horizon</span>
-            <input type="range" min="1" max="7" value="${state.assumptions.horizon}" data-k="horizon">
-            <b>${state.assumptions.horizon} yr</b>
+            <input type="range" min="1" max="7" value="${entry.horizon}" data-k="horizon">
+            <b>${entry.horizon} yr</b>
           </label>
           <label class="${NS}-slider">
             <span>Rollout delay</span>
-            <input type="range" min="0" max="24" step="3" value="${state.assumptions.delay}" data-k="delay">
-            <b class="${delayed ? 'is-accent' : ''}">${state.assumptions.delay} mo</b>
+            <input type="range" min="0" max="24" step="3" value="${entry.delay}" data-k="delay">
+            <b class="${delayed ? 'is-accent' : ''}">${entry.delay} mo</b>
           </label>
         </div>
       </div>`;
 
-    // Slider wiring
+    // Slider wiring — mutate the ACTIVE report entry, then re-sim it.
     work.querySelectorAll(`.${NS}-slider input`).forEach(sl => {
       sl.addEventListener('input', () => {
         const k = sl.dataset.k;
-        state.assumptions[k] = parseInt(sl.value, 10);
+        const e = activeReportEntry(); if (e) e[k] = parseInt(sl.value, 10);
         const b = sl.parentElement.querySelector('b');
         b.textContent = `${sl.value} ${k === 'delay' ? 'mo' : 'yr'}`;
         b.classList.toggle('is-accent', k === 'delay' && +sl.value > 0);
@@ -1020,6 +1323,34 @@ export function createStudio(onExit) {
         resim(`${sl.dataset.k === 'delay' ? 'rollout delay' : 'horizon'} → ${sl.value}${sl.dataset.k === 'delay' ? 'mo' : 'yr'}`);
       });
     });
+    wireProgress();
+    wireTabs();
+  }
+
+  // Real generated report (read-only) — the backend's 6-section consulting
+  // template, rendered with its structured section bodies.
+  function renderRealReport() {
+    const r = state.realReport;
+    const sections = (r.sections || []).map((s) => `
+      <div class="${NS}-rr-sec">
+        <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">${_esc(String(s.num || ''))}</span>
+          <h3>${_esc(s.title || '')}</h3>
+          ${s.role ? `<span class="${NS}-rr-role">${_esc(s.role)}</span>` : ''}
+        </div>
+        <div class="${NS}-rr-body">${s.body || ''}</div>
+      </div>`).join('');
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-rpt ${NS}-rr">
+        <div class="${NS}-rpt-head">
+          <div>
+            <h2>${_esc(r.title || 'Analysis report')}</h2>
+            <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}${state.realProjectId ? ` · ${_esc(state.realProjectId)}` : ''}</p>
+          </div>
+          <span class="${NS}-updated is-live"><i>↻</i> live data</span>
+        </div>
+        ${r.abstract ? `<div class="${NS}-rr-abstract">${r.abstract}</div>` : ''}
+        ${sections}
+      </div>`;
     wireProgress();
     wireTabs();
   }
@@ -1034,6 +1365,7 @@ export function createStudio(onExit) {
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
     start();
+    loadRealData(); // read-only: enrich the Graph/Report tabs with real project data if available
   };
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
@@ -1078,7 +1410,11 @@ function _injectStyles() {
 
   .st-body{flex:1; display:grid; grid-template-columns:480px 1fr; min-height:0; background:var(--st-paper);}
   .st-chat{display:flex; flex-direction:column; min-height:0; background:transparent;}
-  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.5rem 1.4rem; display:flex; flex-direction:column; gap:.85rem;}
+  /* Fade content out toward the top so messages scrolling up dissolve
+     before they collide with the floating back button. */
+  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.5rem 1.4rem; display:flex; flex-direction:column; gap:.85rem;
+    -webkit-mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);
+    mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);}
   .st-msg{display:flex; gap:.55rem; max-width:100%;}
   .st-msg--sys .st-txt{background:var(--st-card); border:1px solid var(--st-line); color:var(--st-ink);
     border-radius:12px;}
@@ -1125,6 +1461,27 @@ function _injectStyles() {
      card; answering clears the slot and echoes the choice as a user bubble. */
   .st-ask-slot{padding:0 1.4rem .8rem;}
   .st-ask-slot:empty{display:none;}
+
+  /* Report card — a filled, coloured result card that lives IN the
+     conversation (solid accent block, not a thin outline). */
+  .st-msg--report{width:100%;}
+  .st-msg--report .st-rcard{flex:1;}
+  .st-rcard{display:flex; align-items:center; gap:.85rem; width:100%; text-align:left; border:0;
+    background:linear-gradient(135deg, #2547f4, #4f6bff); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
+    transition:.15s; box-shadow:0 6px 20px rgba(37,71,244,.22);}
+  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,71,244,.30); transform:translateY(-1px);}
+  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,71,244,.30);}
+  .st-rcard-ico{flex:none; width:42px; height:42px; border-radius:11px; background:rgba(255,255,255,.18); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:1.2rem;}
+  .st-rcard-body{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
+  .st-rcard-eyebrow{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.1em;
+    text-transform:uppercase; color:rgba(255,255,255,.75);}
+  .st-rcard-title{font-size:.96rem; font-weight:600; color:#fff; line-height:1.3;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-rcard-sub{font-size:.75rem; color:rgba(255,255,255,.8); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-rcard-open{flex:none; font-size:.76rem; color:var(--st-accent); font-weight:600; border:0;
+    background:#fff; padding:.42rem .85rem; border-radius:9px; transition:.12s;}
+  .st-rcard:hover .st-rcard-open{background:#fff; opacity:.92;}
   .st-ask{background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
     padding:1.1rem 1.2rem; box-shadow:0 4px 16px rgba(16,17,22,.055);}
   /* The review/confirm form, hosted in the ask-slot above the composer.
@@ -1195,17 +1552,17 @@ function _injectStyles() {
      the chat stays flat on the background, the workbench elevates). */
   .st-work{margin:16px 16px 16px 0; background:#fbfaf7; border-radius:20px;
     box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
-    overflow-x:hidden; padding:1.4rem 2rem 1.9rem; min-height:0; position:relative;
+    overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
-  /* Header stacks vertically (Kimi-style): a big title, then the full-width
-     Task Progress pill beneath it, then the tab bar below that. */
-  .st-work-head{flex:none; display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1rem;}
-  .st-work-title{font-family:'Source Serif 4',Georgia,serif; font-size:1.35rem; font-weight:600; color:var(--st-ink); line-height:1.1;}
+  /* One compact header row: tabs (left) + Task Progress (right) share it, with
+     a full-width divider under the whole row. No separate title row. */
+  .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
+    gap:1rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
+  .st-head-spacer{flex:1;}
 
-  /* Workbench tab bar — underline-style segmented control. margin-bottom:0
-     so the graph canvas below sits flush under the tab line (no white gap);
-     the lighter panes add their own top padding instead. */
-  .st-tabs{flex:none; display:flex; gap:.3rem; border-bottom:1px solid var(--st-line); margin-bottom:0;}
+  /* Workbench tabs — underline-style segmented control; the divider now lives
+     on the header row, so the tab strip itself is border-free. */
+  .st-tabs{flex:none; display:flex; gap:.3rem;}
   .st-tab{border:0; background:none; font:inherit; font-size:.84rem; color:var(--st-mut); cursor:pointer;
     padding:.55rem .2rem; margin-right:.9rem; position:relative; transition:color .12s;}
   .st-tab:hover{color:var(--st-ink);}
@@ -1237,27 +1594,58 @@ function _injectStyles() {
   .st-review-tag{font-size:.76rem; color:var(--st-accent); background:var(--st-accent-bg); padding:.3rem .65rem; border-radius:12px;}
   .st-review-grid{display:grid; grid-template-columns:1fr 1fr; gap:.8rem;}
   .st-review-field{display:flex; flex-direction:column; gap:.4rem; font-size:.8rem; color:var(--st-mut);}
+  /* Small info affordance — explanation lives in a hover/focus tooltip. */
+  .st-info{display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%;
+    border:1px solid var(--st-line); color:var(--st-mut); font-family:'JetBrains Mono',monospace; font-size:.62rem;
+    font-weight:600; font-style:normal; cursor:help; position:relative; vertical-align:middle; margin-left:.15rem; text-transform:none;}
+  .st-info:hover, .st-info:focus{color:var(--st-accent); border-color:var(--st-accent); outline:none;}
+  .st-info:hover::after, .st-info:focus::after{content:attr(data-tip); position:absolute; left:0; bottom:calc(100% + 8px);
+    width:250px; background:#1c2030; color:#e6e9f0; font-family:inherit; font-size:.72rem; font-weight:400; line-height:1.5;
+    letter-spacing:0; text-transform:none; padding:.6rem .75rem; border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,.22); z-index:40; pointer-events:none;}
+  .st-info:hover::before, .st-info:focus::before{content:''; position:absolute; left:5px; bottom:calc(100% + 3px);
+    border:5px solid transparent; border-top-color:#1c2030; z-index:40;}
   .st-review-field select{font:inherit; font-size:.85rem; color:var(--st-ink); background:var(--st-card);
-    border:1px solid var(--st-line); border-radius:9px; padding:.5rem .6rem; outline:none;}
+    border:1px solid #c7c3b8; border-radius:9px; padding:.5rem .6rem; outline:none;}
   .st-review-field select:focus{border-color:var(--st-accent);}
-  .st-review-seg{display:flex; gap:2px; background:var(--st-card); border:1px solid var(--st-line); border-radius:9px; padding:3px; width:fit-content;}
+  .st-review-seg{display:flex; gap:2px; background:var(--st-card); border:1px solid #c7c3b8; border-radius:9px; padding:3px; width:fit-content;}
   .st-review-seg button{border:0; background:none; font:inherit; font-size:.8rem; color:var(--st-mut);
     padding:5px 12px; border-radius:6px; cursor:pointer; transition:.15s;}
   .st-review-seg button.is-on{background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
   .st-review-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
-  .st-review-chips button{border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.78rem;
+  .st-review-chips button{border:1px solid #c7c3b8; background:var(--st-card); font:inherit; font-size:.78rem;
     color:var(--st-mut); padding:.4rem .7rem; border-radius:14px; cursor:pointer; transition:.15s;}
   .st-review-chips button.is-on{border-color:var(--st-accent); background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
   .st-review-run{align-self:flex-start; border:0; background:var(--st-accent); color:#fff; font:inherit;
     font-size:.9rem; font-weight:600; padding:.75rem 1.3rem; border-radius:11px; cursor:pointer; transition:opacity .15s;}
   .st-review-run:hover{opacity:.9;}
+  /* Config tab: full-width scroll pane (scrollbar hugs the panel edge, not
+     the centred form), editable scenario textarea, and the action row. */
+  .st-config-pane{flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; padding-top:1.3rem;}
+  .st-config-pane .st-review{flex:none; overflow:visible; padding-top:0;}
+  .st-config-scn{width:100%; resize:vertical; min-height:52px; font:inherit; font-size:.9rem; line-height:1.5;
+    color:var(--st-ink); background:var(--st-card); border:1px solid #c7c3b8; border-radius:10px;
+    padding:.6rem .75rem; outline:none;}
+  .st-config-scn:focus{border-color:var(--st-accent);}
+  /* The global .flow-screen input/select/textarea reset (style.css) strips
+     borders; win it back with an ID-scoped rule so the config controls have
+     a visible box. */
+  #screen-studio .st-review-field select,
+  #screen-studio .st-config-scn{border:1px solid #c7c3b8; background:var(--st-card);}
+  #screen-studio .st-review-field select:focus,
+  #screen-studio .st-config-scn:focus{border-color:var(--st-accent);}
+  .st-config-actions{display:flex; gap:.6rem; align-items:center; margin-top:.3rem;}
+  .st-config-save:disabled{opacity:.4; cursor:not-allowed;}
+  .st-config-save{border:1px solid #c7c3b8; background:var(--st-card); color:var(--st-ink); font:inherit;
+    font-size:.85rem; font-weight:500; padding:.7rem 1.1rem; border-radius:11px; cursor:pointer; transition:.15s;}
+  .st-config-save:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-config-save.is-saved{border-color:var(--st-ok); color:var(--st-ok);}
 
   /* Persistent pipeline progress — a compact "Task Progress N/5" summary
      with a dropdown of all 5 STAGES (done/active/pending), always at the
      top of the workbench during simulating/report (Kimi-style). */
   /* A lightweight status LINE under the title (Kimi-style) — a status dot +
      plain text, no border/box. Clickable to expand the stage list. */
-  .st-prog{position:relative; margin:0; min-width:0; max-width:62%;}
+  .st-prog{position:relative; margin:0 0 .5rem; min-width:0; max-width:min(48%, 430px); align-self:center;}
   .st-prog-sum{display:inline-flex; align-items:center; gap:.5rem; max-width:100%; background:none; border:0;
     padding:.1rem 0; cursor:pointer; color:inherit; transition:.12s;}
   .st-prog-ico{flex:none; width:9px; height:9px; border-radius:50%; background:#22c55e;
@@ -1268,7 +1656,8 @@ function _injectStyles() {
   .st-prog-txt b{font-size:.82rem; font-weight:600; flex:none; color:var(--st-ink);}
   .st-prog-txt span{font-size:.8rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   .st-prog-sum:hover .st-prog-txt b{color:var(--st-accent);}
-  .st-prog-chev{flex:none; font-style:normal; color:var(--st-mut); font-size:.7rem; transition:transform .15s; opacity:.6;}
+  /* Chevron hugs the text (small gap) and self-centers vertically. */
+  .st-prog-chev{flex:none; align-self:center; margin-left:-.15rem; font-style:normal; color:var(--st-mut); font-size:.72rem; transition:transform .15s; opacity:.55;}
   .st-prog-sum[aria-expanded="true"] .st-prog-chev{transform:rotate(180deg);}
   .st-prog-drop{position:absolute; top:calc(100% + 6px); left:auto; right:0; min-width:340px; z-index:20; background:var(--st-card);
     border:1px solid var(--st-line); border-radius:11px; box-shadow:0 12px 28px rgba(16,17,22,.12);
@@ -1288,18 +1677,40 @@ function _injectStyles() {
   /* Knowledge-graph forming view (stages 0–1) — full-bleed dark canvas,
      bleeding past .st-work's own padding to fill the card edge-to-edge,
      with the persistent progress pill still visible above it. */
-  /* Fills the remaining card height (flex:1) so there's no white gap below,
-     and bleeds past the card padding to sit flush with the card edges. */
-  .st-kg{position:relative; flex:1; min-height:300px; margin:0 -2rem -1.9rem;
-    background:#0a0d14; border-radius:0 0 20px 20px; overflow:hidden;}
+  /* A self-contained dark "canvas" panel inset inside the light card — even
+     gutters + rounded on all sides + a soft lift, so the light header reads
+     as a toolbar above a viewport rather than a white strip on a dark block. */
+  .st-kg{position:relative; flex:1; min-height:300px; margin:.85rem 0 0;
+    background:#0e1a2e; border-radius:16px; overflow:hidden;
+    box-shadow:0 6px 22px rgba(16,17,22,.12);}
   .st-kg-canvas{position:absolute; inset:0;}
-  .st-kg-overlay{position:absolute; left:2rem; top:1.8rem; right:2rem; pointer-events:none;}
-  .st-kg-overlay h2{font-family:'Source Serif 4',Georgia,serif; font-weight:500; font-size:1.5rem; color:#f4f4f5; margin:0 0 .3rem;}
-  .st-kg-overlay h2 em{font-style:italic; color:#8b9bff;}
+  .st-kg-overlay{position:absolute; left:1.3rem; top:1.2rem; right:1.3rem; pointer-events:none;}
   .st-kg-overlay p{font-family:'JetBrains Mono',monospace; font-size:.7rem; letter-spacing:.06em; text-transform:uppercase; color:#7c8194; margin:0;}
-  .st-kg-legend{position:absolute; left:2rem; bottom:1.5rem; display:flex; flex-direction:column; gap:.4rem;}
+  .st-kg-legend{position:absolute; left:1.3rem; bottom:1.2rem; display:flex; flex-direction:column; gap:.4rem;}
   .st-kg-legend span{display:flex; align-items:center; gap:.5rem; font-size:.76rem; color:#c7ccda;}
   .st-kg-legend i{width:8px; height:8px; border-radius:50%; display:inline-block;}
+
+  /* ── Causal Graph tab: whole workbench goes dark, graph fills edge-to-edge,
+     header becomes a dark toolbar on top (Kimi-style — no white seam). ── */
+  .st-work--dark{background:#0e1a2e;}
+  .st-work--dark .st-work-head{border-bottom-color:rgba(255,255,255,.10);}
+  .st-work--dark .st-tab{color:#8b90a0;}
+  .st-work--dark .st-tab:hover{color:#e6e9f0;}
+  .st-work--dark .st-tab.is-on{color:#a9b6ff;}
+  .st-work--dark .st-tab.is-on::after{background:#8b9bff;}
+  .st-work--dark .st-prog-txt b{color:#f0f2f7;}
+  .st-work--dark .st-prog-txt span{color:#8b90a0;}
+  .st-work--dark .st-prog-chev{color:#8b90a0;}
+  .st-work--dark .st-prog-drop{background:#161f30; border-color:rgba(255,255,255,.12);}
+  .st-work--dark .st-prog-name{color:#e6e9f0;}
+  .st-work--dark .st-prog-out{color:#8b90a0;}
+  /* Graph bleeds past the card padding to fill the dark card, rounded only at
+     the card's bottom corners; no inset shadow (it's on the same surface). */
+  .st-work--dark .st-kg{margin:.6rem -2rem -1.9rem; border-radius:0 0 20px 20px; background:transparent; box-shadow:none;}
+
+  /* Pre-run (no tabs): drop the header divider so the lone progress line
+     doesn't hang over an empty rule. */
+  .st-work--bare .st-work-head{border-bottom:0; margin-bottom:0; min-height:0;}
 
   .st-sim{max-width:560px; margin:1rem auto 0;}
   .st-sim-head{display:flex; align-items:baseline; gap:.5rem; margin-bottom:.8rem;}
@@ -1321,6 +1732,27 @@ function _injectStyles() {
   .st-rpt-head{display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:1.1rem;}
   .st-rpt-head h2{font-family:'Source Serif 4',Georgia,serif; font-size:1.35rem; font-weight:500; margin:0 0 .2rem; line-height:1.2;}
   .st-rpt-lens{font-size:.82rem; color:var(--st-mut); margin:0;}
+
+  /* Real generated report (read-only) — structured sections. */
+  .st-rr-abstract{font-size:.92rem; line-height:1.65; color:var(--st-ink); margin-bottom:1.4rem;
+    padding-bottom:1.2rem; border-bottom:1px solid var(--st-line);}
+  .st-rr-sec{margin-bottom:1.6rem;}
+  .st-rr-sec-hd{display:flex; align-items:baseline; gap:.6rem; margin-bottom:.6rem;}
+  .st-rr-num{font-family:'JetBrains Mono',monospace; font-size:.78rem; color:var(--st-accent); flex:none;}
+  .st-rr-sec-hd h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.12rem; font-weight:600; margin:0; flex:1; min-width:0;}
+  .st-rr-role{flex:none; font-size:.68rem; color:var(--st-mut); background:var(--st-paper); border:1px solid var(--st-line);
+    padding:.15rem .5rem; border-radius:10px; text-transform:capitalize;}
+  .st-rr-body{font-size:.9rem; line-height:1.7; color:var(--st-ink);}
+  .st-rr-body h1,.st-rr-body h2,.st-rr-body h3,.st-rr-body h4{font-family:'Source Serif 4',Georgia,serif; line-height:1.25; margin:1.1rem 0 .5rem;}
+  .st-rr-body h1{font-size:1.15rem;} .st-rr-body h2{font-size:1.05rem;} .st-rr-body h3{font-size:.98rem;}
+  .st-rr-body p{margin:0 0 .8rem;}
+  .st-rr-body ul,.st-rr-body ol{margin:0 0 .8rem 1.2rem; padding:0;}
+  .st-rr-body li{margin-bottom:.35rem;}
+  .st-rr-body strong{font-weight:600;}
+  .st-rr-body a{color:var(--st-accent); text-decoration:none; border-bottom:1px solid var(--st-accent-soft);}
+  .st-rr-body table{width:100%; border-collapse:collapse; font-size:.82rem; margin:0 0 .9rem;}
+  .st-rr-body th,.st-rr-body td{border:1px solid var(--st-line); padding:.4rem .55rem; text-align:left;}
+  .st-rr-body th{background:var(--st-paper); font-weight:600;}
   .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
   .st-updated i{font-style:normal;}

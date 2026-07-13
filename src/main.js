@@ -260,7 +260,7 @@ const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#da
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
 // #agents?project=X or #report?project=X from riding along to Home/Scenario.
-const PROJECT_SCREENS = new Set([3, 4]); // 3=Simulation, 4=Report
+const PROJECT_SCREENS = new Set([3, 4, 9]); // 3=Simulation, 4=Report, 9=Studio (read-only real graph/report)
 
 // Build the full URL for a destination screen from an explicit param model,
 // NEVER by inheriting the current location.search / hash query. Callers state

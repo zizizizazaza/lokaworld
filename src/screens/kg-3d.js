@@ -714,6 +714,10 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     fitCore,
     startAutoRotate,
     stopAutoRotate,
+    // Freeze/thaw the render loop entirely — freeing the main thread when the
+    // graph is on screen but not the focus (e.g. while other work animates).
+    pause: () => { try { stopAutoRotate(); } catch (_) {} try { Graph.pauseAnimation(); } catch (_) {} },
+    resume: () => { try { Graph.resumeAnimation(); } catch (_) {} },
     startPulse: () => {},
     stopPulse:  () => {},
     zoom: (factor) => {
