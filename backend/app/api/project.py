@@ -762,12 +762,28 @@ def project_data(project_id: str):
         or workflow_dag.get("scenario_mode")
         or "dual"
     )
+    # Confirmed decision-core hierarchy (Step-0 classification) — flatten its
+    # unit + sub-unit names so the department roll-up knows which departments
+    # ARE the decision core. Missing / person-level runs → empty list, which
+    # makes aggregate_department_positions fall back to "all departments".
+    topic_analysis = load_json("00_topic_analysis.json") or {}
+    core_depts = []
+    for _u in (topic_analysis.get("structure") or []):
+        if isinstance(_u, dict):
+            if _u.get("name"):
+                core_depts.append(str(_u["name"]))
+            for _c in (_u.get("children") or []):
+                if _c:
+                    core_depts.append(str(_c))
+
     analytics_payload = chart_aggregator.aggregate_all(
         actions,
         custom_keywords=custom_keywords,
         time_horizon=str(project_time_horizon),
         confidence_level=int(project_confidence),
         scenario_mode=str(project_scenario_mode),
+        profiles=profiles,
+        core_depts=core_depts,
     )
     report_payload = data_adapter.build_report_payload(
         report_md=report_md,

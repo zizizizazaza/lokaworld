@@ -260,6 +260,49 @@ export function renderSentimentChart(canvas, data) {
   }
 }
 
+// ——— Decision-core department sentiment (multi-line) —————————————————
+// One line per decision-core department, sentiment score (0-100) per round.
+// Shows how each unit's stance evolved over the simulation. Canvas fallback;
+// the ECharts path (_echOption) is the primary renderer.
+export function renderDeptSentimentChart(canvas, data) {
+  const rounds = (data && data.timeline && data.timeline.rounds) || [];
+  const series = (data && data.timeline && data.timeline.series) || [];
+  if (!canvas || rounds.length < 2 || !series.length) {
+    drawEmpty(canvas, 'Not enough per-department signal to chart');
+    return;
+  }
+  const { ctx, w, h } = setupDpr(canvas);
+  const pad = { top: 14, right: 16, bottom: 24, left: 36 };
+  const cw = w - pad.left - pad.right;
+  const ch = h - pad.top - pad.bottom;
+  const getX = (i) => pad.left + (cw / Math.max(1, rounds.length - 1)) * i;
+  const getY = (score) => pad.top + ch - (score / 100) * ch;
+
+  ctx.strokeStyle = 'rgba(55,53,47,0.06)'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + (ch / 4) * i;
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(w - pad.right, y); ctx.stroke();
+  }
+
+  series.forEach((s) => {
+    const pts = s.points || [];
+    ctx.beginPath();
+    let started = false;
+    pts.forEach((v, i) => {
+      if (v == null) { started = false; return; }
+      const x = getX(i); const y = getY(v);
+      if (!started) { ctx.moveTo(x, y); started = true; } else { ctx.lineTo(x, y); }
+    });
+    ctx.strokeStyle = s.color || '#a9853f'; ctx.lineWidth = 2.2; ctx.stroke();
+  });
+
+  ctx.font = '9px Inter'; ctx.fillStyle = '#9B9A97'; ctx.textAlign = 'center';
+  const step = Math.max(1, Math.floor(rounds.length / 6));
+  for (let i = 0; i < rounds.length; i += step) {
+    ctx.fillText(`R${rounds[i]}`, getX(i), h - 6);
+  }
+}
+
 // ——— Shared empty-state ——————————————————————————————————————————
 function drawEmpty(canvas, message) {
   if (!canvas) return;
@@ -278,6 +321,7 @@ const RENDERERS = {
   flow: (canvas, a) => renderFlowChart(canvas, a.flow),
   heatmap: (canvas, a) => renderHeatmapChart(canvas, a.heatmap),
   sentiment: (canvas, a) => renderSentimentChart(canvas, a.sentiment),
+  deptsentiment: (canvas, a) => renderDeptSentimentChart(canvas, a.department_positions),
 };
 
 // ── ECharts (gold editorial) — aligns the report page's inline figures with
@@ -370,6 +414,34 @@ function _echOption(echarts, chartId, a) {
         lineStyle: { color: _GOLD, width: 2.6 },
         areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: 'rgba(169,133,63,0.18)' }, { offset: 1, color: 'rgba(169,133,63,0)' }]) },
         markLine: { silent: true, symbol: 'none', data: [{ yAxis: 50 }], lineStyle: { color: _INK, type: 'dashed', opacity: 0.5 }, label: { formatter: 'neutral', color: _INK, fontSize: 9 } } }],
+    };
+  }
+
+  if (chartId === 'deptsentiment') {
+    // Multi-line: one decision-core department per line, sentiment 0-100 per
+    // round. `null` points break the line (a round where that unit was silent).
+    const dp = a.department_positions || {};
+    const rounds = (dp.timeline && dp.timeline.rounds) || [];
+    const series = (dp.timeline && dp.timeline.series) || [];
+    if (rounds.length < 2 || !series.length) return null;
+    const palette = ['#fb7c4d', '#2383E2', '#0F7B6C', '#a9853f', '#8b5cf6', '#e11d48'];
+    return {
+      ...base,
+      tooltip: { ...base.tooltip, trigger: 'axis' },
+      legend: { data: series.map((s) => s.department), top: 0, type: 'scroll',
+        textStyle: { color: _INK, fontSize: 10, fontFamily: 'JetBrains Mono, monospace' },
+        itemWidth: 14, itemHeight: 8 },
+      grid: { left: 6, right: 16, top: 26, bottom: 22, containLabel: true },
+      xAxis: { type: 'category', data: rounds.map((r) => `R${r}`), boundaryGap: false,
+        axisLine: { lineStyle: { color: _GRID } }, axisTick: { show: false }, axisLabel },
+      yAxis: { type: 'value', min: 0, max: 100, splitLine: { lineStyle: { color: _GRID } },
+        axisLabel, axisLine: { show: false }, axisTick: { show: false } },
+      series: series.map((s, i) => ({
+        name: s.department, type: 'line', data: s.points, connectNulls: false,
+        smooth: 0.3, showSymbol: false,
+        lineStyle: { color: s.color || palette[i % palette.length], width: 2.4 },
+        emphasis: { focus: 'series' },
+      })),
     };
   }
 
@@ -529,7 +601,11 @@ export function renderInlineChart(chartId, canvas, analyticsPayload) {
 // "No data" placeholder than silently drop a real chart.
 export function hasChartData(chartId, analyticsPayload) {
   if (!analyticsPayload) return false;
-  const a = analyticsPayload[chartId];
+  // The dept-sentiment chart's data lives under `department_positions`, not a
+  // key matching its chart id — remap so the guard reads the right object.
+  const a = chartId === 'deptsentiment'
+    ? analyticsPayload.department_positions
+    : analyticsPayload[chartId];
   if (!a || typeof a !== 'object') return false;
   switch (chartId) {
     case 'gdp':
@@ -555,6 +631,11 @@ export function hasChartData(chartId, analyticsPayload) {
     case 'sentiment':
       return (Array.isArray(a.series) && a.series.length > 0)
           || (Array.isArray(a.values) && a.values.length > 0);
+    case 'deptsentiment':
+      // Department roll-up: chartable only with ≥2 rounds and ≥1 series.
+      return !!(a.has_data && a.timeline
+                && Array.isArray(a.timeline.rounds) && a.timeline.rounds.length >= 2
+                && Array.isArray(a.timeline.series) && a.timeline.series.length > 0);
     case 'actionmix':
     case 'topvoices':
       // These aggregators return a bare array of {label,value}. `a` IS that
@@ -576,4 +657,5 @@ export const CHART_TITLES = {
   sentiment: 'Sentiment Timeline',
   actionmix: 'Discussion Activity',
   topvoices: 'Most Active Participants',
+  deptsentiment: 'Core Department Attitude Evolution',
 };

@@ -65,11 +65,26 @@ function resetLiveAcc() {
     agentEdgeKeys: new Set(),  // dedup key "uuidA|uuidB" (unordered) so repeat interactions don't stack
     agentByName: new Map(),    // agent name → `agent:${id}` uuid (for round_action targets)
     agents: [],                // {id, name, type, summary}
+    coreDepts: new Set(),      // confirmed decision-core unit/dept names (lowercased) → orange highlight
     agentsActualTotal: 0,
     agentsTargetTotal: 0,
     rounds: 0,
     actions: 0,
   };
+}
+
+// The confirmed decision-core hierarchy arrives as [{name, children[]}]; flatten
+// every unit + sub-unit name into liveAcc.coreDepts so an agent whose
+// `department` matches (case-insensitively) can be flagged as core and drawn in
+// the orange accent — making "decision core vs ecosystem" visible on the graph.
+function _absorbCoreStructure(structure) {
+  if (!liveAcc || !Array.isArray(structure)) return;
+  for (const u of structure) {
+    if (u && u.name) liveAcc.coreDepts.add(String(u.name).trim().toLowerCase());
+    for (const c of (u && u.children) || []) {
+      if (c) liveAcc.coreDepts.add(String(c).trim().toLowerCase());
+    }
+  }
 }
 
 const ACTION_LABELS = {
@@ -129,12 +144,19 @@ function _liveAccToGraphData() {
     });
     ti++;
   }
-  // Outer ring: agents — inherit their type's color via labels
+  // Outer ring: agents — inherit their type's color via labels. Agents whose
+  // department belongs to the CONFIRMED decision core carry `core: true` so the
+  // renderer can pull the cluster into the orange accent (decision core vs
+  // the rest of the ecosystem).
+  const hasCore = liveAcc.coreDepts && liveAcc.coreDepts.size > 0;
   liveAcc.agents.forEach((a) => {
+    const isCore = hasCore && a.department
+      && liveAcc.coreDepts.has(String(a.department).trim().toLowerCase());
     nodes.push({
       uuid: `agent:${a.id}`,
       name: a.name,
-      labels: [a.type || 'Agent', 'Agent'],
+      labels: isCore ? [a.type || 'Agent', 'Agent', 'CoreDept'] : [a.type || 'Agent', 'Agent'],
+      core: !!isCore,
       summary: (a.department ? `[${a.department}] ` : '') + (a.summary || ''),
     });
   });
@@ -566,6 +588,9 @@ function buildKgFromCustomGraph(graph, w, h, opts = {}) {
       vx: 0, vy: 0,
       summary: n.summary || '',
       realEntity: true,
+      // Confirmed decision-core member — renderer paints it in the orange
+      // accent so the core cluster stands out from the ecosystem.
+      core: !!(n.core || (n.labels || []).includes('CoreDept')),
     };
   });
 
@@ -2038,6 +2063,11 @@ export function createAgents(onComplete) {
           canvasDirty = true;
         }
         break;
+      case 'topic_classified':
+        // Confirmed decision-core hierarchy — remember its unit/dept names so
+        // agents spawned into those departments get the orange core highlight.
+        _absorbCoreStructure(d.structure);
+        break;
       case 'round_progress':
         liveAcc.rounds = d.round || 0;
         // Also bump the round counter in zizi's sim phase header if present
@@ -2517,6 +2547,11 @@ export function createAgents(onComplete) {
           break;
         case 'ontology_relation_type':
           if (d.from && d.to) liveAcc.ontologyEdges.push(d);
+          break;
+        case 'topic_classified':
+          // Same core-highlight path as the live run, so a replayed graph
+          // keeps its orange decision-core cluster.
+          _absorbCoreStructure(d.structure);
           break;
         case 'agent_spawned':
           if (d.id) {

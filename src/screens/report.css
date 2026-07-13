@@ -91,6 +91,24 @@
 .lwr-kf li { color: #d6d6db; font-size: 0.88rem; line-height: 1.6; margin: 0.3rem 0; }
 .lwr-persp { font-style: italic; color: #b7b7bf !important; }
 
+/* accordion sections (P1-5): a disclosure caret marks the summary as
+   clickable; default collapsed except the Executive summary. */
+.lwr-acc > summary {
+  cursor: pointer;
+  list-style: none;
+  position: relative;
+  padding-left: 1.1rem;
+}
+.lwr-acc > summary::-webkit-details-marker { display: none; }
+.lwr-acc > summary::before {
+  content: '▸';
+  position: absolute;
+  left: 0;
+  color: var(--lwr-accent-lt);
+  transition: transform 0.15s ease;
+}
+.lwr-acc[open] > summary::before { transform: rotate(90deg); }
+
 /* shared fact base (collapsible in the report; inline in the process view) */
 .lwr-facts { margin: 1.25rem 0; }
 .lwr-facts summary { cursor: pointer; }

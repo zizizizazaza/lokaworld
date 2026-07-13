@@ -1249,6 +1249,49 @@ export function createReport() {
         </section>
       ` : '';
 
+      // ── Decision core positions ─────────────────────────────────────
+      // Deterministic section built from the action log joined to profile
+      // departments (analytics.department_positions), NOT from LLM prose — so
+      // the "which unit pushed which way, backed by how many actions" table is
+      // grounded in real simulation behaviour. Rendered only when the run had
+      // department signal (org-angle topics); person-level runs skip it.
+      const _deptPos = (data.analytics || {}).department_positions || {};
+      const _deptRows = Array.isArray(_deptPos.rows) ? _deptPos.rows : [];
+      const _STANCE_COLOR = {
+        Supportive: '#0F7B6C', Opposed: '#dc2626', Mixed: '#c2a15a', Neutral: '#64748b',
+      };
+      const coreDeptsHtml = (_deptPos.has_data && _deptRows.length) ? `
+        <section class="report-section" style="${SECTION_STYLE}">
+          <h2 class="report-section__h" style="${H2_STYLE}">Decision Core Positions</h2>
+          <div class="report-section__body" style="${BODY_STYLE}">
+            <p style="margin:0 0 16px;">Where each decision-core unit landed once its staff and the wider world had interacted for the full run — stance inferred from the tone of that unit's actions, and the count of actions backing it.</p>
+            <table class="report-data-table" style="width:100%;border-collapse:collapse;font-family:'Inter Tight',sans-serif;font-size:14px;margin:0 0 22px;">
+              <thead>
+                <tr style="border-bottom:2px solid #e2e8f0;text-align:left;">
+                  <th style="padding:8px 10px;">Department</th>
+                  <th style="padding:8px 10px;">Stance</th>
+                  <th style="padding:8px 10px;text-align:right;">Supportive</th>
+                  <th style="padding:8px 10px;text-align:right;">Opposed</th>
+                  <th style="padding:8px 10px;text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${_deptRows.map(r => `
+                  <tr style="border-bottom:1px solid #eef2f7;">
+                    <td style="padding:8px 10px;font-weight:600;">${_esc(r.department)}</td>
+                    <td style="padding:8px 10px;"><span style="color:${_STANCE_COLOR[r.stance] || '#64748b'};font-weight:600;">${_esc(r.stance)}</span></td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.pos}</td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.neg}</td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.total_actions}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+            <div class="inline-chart" data-chart="deptsentiment"></div>
+          </div>
+        </section>
+      ` : '';
+
       docEl.innerHTML = `
         <header class="report-doc__head" style="padding:48px 48px 32px;">
           <div class="report-doc__top">
@@ -1307,6 +1350,7 @@ export function createReport() {
           ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${adapted.abstract}</div>` : ''}
         </header>
         ${sectionsHtml}
+        ${coreDeptsHtml}
         ${risksHtml}
         ${refsHtml}
         <footer class="report-doc__foot" style="padding:32px 48px;border-top:1px solid #e2e8f0;font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;">

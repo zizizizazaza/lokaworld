@@ -244,9 +244,13 @@ _AXES_SYS = (
     "phrased for THIS topic (voters by state/party for an election; tourists by "
     "origin for a mega-event; customers by segment for a product).\n"
     "- Each axis is one concrete line an LLM can list 40-80 NAMED stakeholders "
-    "under, and MUST name 3-5 example stakeholders in parentheses — e.g. "
-    "'commercial banks exposed to the rate gap (ICBC, CCB, HSBC China...)' — "
-    "so a human reviewer can judge the axis at a glance.\nOutput ONLY the JSON array."
+    "under, and MUST name 3-5 example stakeholders in parentheses.\n"
+    "- FORMAT every axis as 'ShortName: detailed description (examples)'. The "
+    "ShortName is a 2-4 word human label used as the axis title in the UI, so "
+    "keep it punchy and specific — e.g. 'Commercial banks: banks exposed to the "
+    "rate gap (ICBC, CCB, HSBC China...)' or 'Aviation ecosystem: airlines and "
+    "airports serving the corridor (Singapore Airlines, Changi Airport...)'. "
+    "Never let the ShortName exceed 4 words.\nOutput ONLY the JSON array."
 )
 
 

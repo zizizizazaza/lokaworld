@@ -56,6 +56,93 @@ function forecastStrip(entry, c) {
     <span class="lwr-forecast-v">${v} ${conf}</span></div>`;
 }
 
+// ── benchmark stat bar (P1-5) ──────────────────────────────────────────
+// A row of 3-4 BIG numbers pulled from the forecast + verdict so a reader
+// gets the whole story (predicted vs actual, how far off, how calibrated)
+// before reading a word of prose. Only shown for benchmark cases — the arena
+// pipeline has no ground truth to compare against, so it returns ''.
+export function benchStatBar(entry, c) {
+  if (!entry || !c || !c.actual || entry.correct === undefined) return '';
+  const stats = [];
+  if (c.type === 'match') {
+    const opt = entry.choice
+      ? (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice).toLowerCase()))
+      : null;
+    stats.push({ k: 'Predicted', v: esc(opt || entry.choice || '—') });
+    stats.push({ k: 'Actual', v: esc(c.actual.headline || c.actual.value || '—') });
+    stats.push({ k: 'Verdict', v: entry.correct ? 'Correct' : 'Wrong',
+                 tone: entry.correct ? 'ok' : 'bad' });
+  } else {
+    stats.push({ k: 'Predicted', v: fmtVal(entry.pred, c.unit) });
+    if (c.actual.value != null) stats.push({ k: 'Actual', v: fmtVal(c.actual.value, c.unit) });
+    if (entry.errPct != null && entry.errPct !== '') {
+      stats.push({ k: 'Error', v: `${entry.errPct}%`, tone: entry.correct ? 'ok' : 'bad' });
+    }
+  }
+  if (entry.calConf != null) {
+    stats.push({ k: 'Calibrated conf.', v: Number(entry.calConf).toFixed(2) });
+  } else if (entry.confidence != null) {
+    stats.push({ k: 'Confidence', v: Number(entry.confidence).toFixed(2) });
+  }
+  const shown = stats.slice(0, 4);
+  if (!shown.length) return '';
+  const toneColor = (t) => t === 'ok' ? '#0F7B6C' : t === 'bad' ? '#dc2626' : '#37352F';
+  return `<div class="lwr-statbar" style="display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 18px;">
+    ${shown.map(s => `
+      <div class="lwr-stat" style="flex:1 1 120px;min-width:110px;padding:12px 14px;border:1px solid rgba(0,0,0,0.08);border-radius:10px;background:#faf9f7;">
+        <div class="lwr-stat-v" style="font-family:'Inter Tight',sans-serif;font-size:1.35rem;font-weight:700;line-height:1.15;color:${toneColor(s.tone)};">${s.v}</div>
+        <div class="lwr-stat-k" style="font-family:'JetBrains Mono',monospace;font-size:0.6rem;letter-spacing:0.06em;text-transform:uppercase;color:#9B9A97;margin-top:5px;">${esc(s.k)}</div>
+      </div>`).join('')}
+  </div>`;
+}
+
+// Collapsible section wrapper (P1-5 accordion). Default collapsed; pass
+// open=true for the section that should be expanded on load (Executive
+// summary). The <summary> row reuses the report's section-name styling.
+function detailsBlock(title, innerHTML, open = false) {
+  if (!innerHTML) return '';
+  return `<details class="lwr-acc"${open ? ' open' : ''} style="margin:0 0 6px;border-top:1px solid rgba(0,0,0,0.06);padding-top:8px;">
+    <summary class="lwr-angle-name" style="cursor:pointer;list-style:none;user-select:none;">${esc(title)}</summary>
+    <div style="margin-top:8px;">${innerHTML}</div>
+  </details>`;
+}
+
+// Scenario Analysis → three columns (P1-5). Scans an angle's text for
+// bull / base / bear (or 牛市/基准/熊市, optimistic/base/pessimistic) labelled
+// blocks; renders 3 cards when it finds at least two. Returns null otherwise
+// so the caller falls back to the normal section body.
+function scenarioCardsHTML(text) {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+  const specs = [
+    { key: 'bull', color: '#0F7B6C', label: 'Bull / Optimistic',
+      re: /(bull|optimistic|upside|乐观|牛市|牛|best[- ]?case)/i },
+    { key: 'base', color: '#c2a15a', label: 'Base / Central',
+      re: /(base|baseline|central|中性|基准|基线|基|most[- ]?likely)/i },
+    { key: 'bear', color: '#dc2626', label: 'Bear / Pessimistic',
+      re: /(bear|pessimistic|downside|悲观|熊市|熊|worst[- ]?case)/i },
+  ];
+  // Split on blank-line paragraphs, tag each to the first scenario it names.
+  const blocks = t.split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+  const found = { bull: [], base: [], bear: [] };
+  let current = null;
+  for (const b of blocks) {
+    const head = b.split('\n')[0];
+    const hit = specs.find(s => s.re.test(head));
+    if (hit) { current = hit.key; found[hit.key].push(b); }
+    else if (current) { found[current].push(b); }
+  }
+  const filled = specs.filter(s => found[s.key].length);
+  if (filled.length < 2) return null;
+  return `<div class="lwr-scenarios" style="display:grid;grid-template-columns:repeat(${filled.length},1fr);gap:12px;margin:6px 0 4px;">
+    ${filled.map(s => `
+      <div style="border:1px solid rgba(0,0,0,0.08);border-top:3px solid ${s.color};border-radius:10px;padding:12px 14px;background:#fff;">
+        <div style="font-family:'JetBrains Mono',monospace;font-size:0.62rem;letter-spacing:0.06em;text-transform:uppercase;color:${s.color};font-weight:700;margin-bottom:8px;">${s.label}</div>
+        <div style="font-size:0.86rem;line-height:1.6;color:#44403C;">${sectionBody(found[s.key].join('\n\n'))}</div>
+      </div>`).join('')}
+  </div>`;
+}
+
 // ── shared rich-report fragments ───────────────────────────────────────
 const paragraphs = (s) => String(s || '').split(/\n{2,}/).filter(Boolean)
   .map(p => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
@@ -84,12 +171,19 @@ function richAngleHTML(a) {
   const risks = (a.risks && a.risks.length)
     ? `<p class="lwr-risk">Risks: ${a.risks.map(esc).join('; ')}</p>` : '';
   const conf = a.confidence != null ? ` <span class="lwr-mandate">· conf ${Number(a.confidence).toFixed(2)}</span>` : '';
+  // Scenario Analysis sections get the three-column bull/base/bear treatment
+  // when their text splits cleanly into scenarios; otherwise normal body.
+  const isScenario = /scenario|情景|情境/i.test(String(a.name || ''));
+  const scenarioCards = (isScenario && a.text) ? scenarioCardsHTML(a.text) : null;
+  const bodyHTML = a.text
+    ? (scenarioCards || `<div class="lwr-angle-body">${sectionBody(a.text)}</div>`)
+    : '';
   return `
     <div class="lwr-angle">
       <span class="lwr-angle-name">${esc(a.name)}${a.mandate ? ` <span class="lwr-mandate">· ${esc(a.mandate)}</span>` : ''}${conf}</span>
       ${a.perspective && a.perspective !== a.text ? `<p class="lwr-persp">${esc(a.perspective)}</p>` : ''}
       ${impacts ? `<ul class="lwr-impacts">${impacts}</ul>` : ''}
-      ${a.text ? `<div class="lwr-angle-body">${sectionBody(a.text)}</div>` : ''}
+      ${bodyHTML}
       ${risks}
     </div>`;
 }
@@ -117,14 +211,15 @@ export function fullReportHTML({ comp, entry, c, win }) {
       ${verdictChip(entry, c)}
     </header>
     ${r.method ? `<p class="lwr-method">${esc(r.method)}</p>` : ''}
+    ${benchStatBar(entry, c)}
     ${forecastStrip(entry, c)}
-    ${r.summary ? `<div class="lwr-exec"><span class="lwr-angle-name">Executive summary</span>${paragraphs(r.summary)}</div>` : ''}
+    ${r.summary ? `<details class="lwr-acc" open style="margin:0 0 6px;"><summary class="lwr-angle-name" style="cursor:pointer;list-style:none;user-select:none;">Executive summary</summary><div style="margin-top:8px;">${paragraphs(r.summary)}</div></details>` : ''}
     ${keyFindingsHTML(r.keyFindings)}
     ${r.factSheet ? `<details class="lwr-facts"><summary class="lwr-angle-name">Shared fact base (inputs given to every department)</summary><pre>${esc(r.factSheet)}</pre></details>` : ''}
-    ${(r.angles && r.angles.length) ? `<div class="lwr-angles">${r.angles.map(richAngleHTML).join('')}</div>` : ''}
-    ${r.crossCutting ? `<div class="lwr-cross"><span class="lwr-angle-name">Cross-cutting assessment</span><p>${esc(r.crossCutting)}</p></div>` : ''}
+    ${(r.angles && r.angles.length) ? detailsBlock('Department-by-department analysis', `<div class="lwr-angles">${r.angles.map(richAngleHTML).join('')}</div>`) : ''}
+    ${r.crossCutting ? detailsBlock('Cross-cutting assessment', `<div class="lwr-cross"><p>${esc(r.crossCutting)}</p></div>`) : ''}
     ${(r.risks && r.risks.length) ? `<p class="lwr-risk" style="margin-top:1rem">Risks to this forecast: ${r.risks.map(esc).join('; ')}</p>` : ''}
-    ${r.rationale && r.rationale !== r.summary ? `<div class="lwr-exec" style="margin-top:1rem"><span class="lwr-angle-name">Why this number</span><p>${esc(r.rationale)}</p></div>` : ''}`;
+    ${r.rationale && r.rationale !== r.summary ? detailsBlock('Why this number', `<div class="lwr-exec"><p>${esc(r.rationale)}</p></div>`) : ''}`;
 }
 
 // Simulation-process replay — how LokaWorld reached the answer: each
@@ -139,12 +234,20 @@ export function processReplayHTML({ comp, entry, c }) {
     const agents = mm ? mm[1] : '150';
     const rounds = mm ? mm[2] : '10';
     const secNames = (r.angles || []).map(a => esc(String(a.name).split(':')[0])).join(' · ');
+    // Per-step counts (P1-5). The arena carries these out of the run's
+    // status/meta when present (stakeholder / entity-type totals); until a
+    // run captures them they're absent and the steps read as before.
+    const meta = r.meta || {};
+    const nStake = r.stakeholderCount ?? meta.stakeholder_count ?? meta.stakeholders ?? null;
+    const nEnt = r.entityTypeCount ?? meta.entity_type_count ?? meta.entity_types ?? null;
+    const stakeTitle = nStake != null ? `Stakeholder map · ${Number(nStake).toLocaleString()} named` : 'Stakeholder map';
+    const entTitle = nEnt != null ? `Topic-specific entity types · ${Number(nEnt).toLocaleString()}` : 'Topic-specific entity types';
     const steps = [
       { k: 'CLASSIFY', title: 'Topic framed', dot: '#60A5FA',
         body: `<p>${esc(c.tag || '')} — angle classified, expansion axes generated for this topic.</p>` },
-      { k: 'EXPAND', title: 'Stakeholder map', dot: '#60A5FA',
+      { k: 'EXPAND', title: stakeTitle, dot: '#60A5FA',
         body: '<p>Hundreds of named stakeholders enumerated along topic-tailored axes (government, industry, finance, media, demographics).</p>' },
-      { k: 'ONTOLOGY', title: 'Topic-specific entity types', dot: '#60A5FA',
+      { k: 'ONTOLOGY', title: entTitle, dot: '#60A5FA',
         body: '<p>Entity types derived from the stakeholder corpus to structure the knowledge graph.</p>' },
       { k: 'AGENTS', title: `${agents} agents staffed`, dot: '#34d399',
         body: '<p>Group entities amplified into individual personas — each locked to its parent organization\'s mandate.</p>' },

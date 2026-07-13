@@ -228,11 +228,35 @@ def emit_run_event(run_id: str, event_type: str, data: Dict[str, Any],
             # an existing cursor still get the new tail
             state.timeline_events = state.timeline_events[-MAX_EVENTS:]
     _write_timeline(state)
+    # Append-only UNCAPPED archive — long runs (150 agents x 10 rounds emit
+    # >5000 events) overflow the capped buffer and silently lose the EARLY
+    # stakeholder/ontology/agent events, which is exactly what a post-run
+    # graph replay needs. The archive keeps everything.
+    try:
+        with (_uploads_dir() / f"_run_{run_id}.timeline.jsonl").open(
+                "a", encoding="utf-8") as _af:
+            _af.write(json.dumps(evt, ensure_ascii=False) + "\n")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"timeline archive append failed for {run_id}: {e}")
 
 
 def read_run_timeline(run_id: str, cursor: int = 0) -> Optional[Dict[str, Any]]:
     """Return events with id > cursor, plus the latest cursor.
     In-memory first; disk fallback after restart."""
+    # Full-replay requests (cursor=0) read the UNCAPPED archive so the
+    # rebuilt graph matches what the live run showed — the in-memory buffer
+    # keeps only the newest 5000 events.
+    if cursor == 0:
+        arch = _uploads_dir() / f"_run_{run_id}.timeline.jsonl"
+        if arch.is_file():
+            try:
+                events = [json.loads(l) for l in
+                          arch.read_text(encoding="utf-8").splitlines() if l]
+                if events:
+                    return {"events": events, "cursor": events[-1].get("id", 0)}
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"timeline archive read failed for {run_id}: {e}")
+
     with _RUNS_LOCK:
         state = _RUNS.get(run_id)
     if state is not None:

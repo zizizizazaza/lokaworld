@@ -1097,6 +1097,20 @@ export function mountLiveTimeline(panelBody) {
         });
         break;
       }
+      case 'axis_expanded': {
+        // One row per expansion axis: "AXIS 03 · Aviation ecosystem → 62
+        // named stakeholders". Makes the world-roster's breadth visible
+        // instead of hiding behind the 12-item stakeholder cap below.
+        const idx = String(d.index || 0).padStart(2, '0');
+        const short = stripOuterBold(d.short_name || 'Axis');
+        const cnt = Number(d.count) || 0;
+        addRow(nid, {
+          icon: 'users',
+          primary: `AXIS ${idx} · **${short}**`,
+          meta: `${cnt.toLocaleString()} named`,
+        });
+        break;
+      }
       case 'stakeholder_added': {
         const name = stripOuterBold(d.name || '—');
         addRow(nid, {

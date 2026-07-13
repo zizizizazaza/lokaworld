@@ -341,6 +341,20 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     })
     ctx.doc_path = path
 
+    # Per-axis roll-up for the timeline: expand_parallel emits one
+    # `## ShortName` section per axis (joined by `\n---\n`), so each section
+    # is one expansion axis and its `- ` bullets are its named stakeholders.
+    # Emitting an `axis_expanded` row per axis makes the "world roster grew
+    # along N directions" story legible in the live feed — otherwise the axes
+    # only ever surface as a flat stakeholder stream capped at 12.
+    for i, (short, cnt) in enumerate(_count_axes_from_md(expanded_md), start=1):
+        ctx.emit_event("axis_expanded", {
+            "index": i,
+            "short_name": short,
+            "count": cnt,
+        })
+        time.sleep(0.15)
+
     # Emit stakeholder events for the simulation page's L1 layer.
     # Parse the markdown for `## <Role>` headers (the expander emits one
     # section per stakeholder group). Cap at 12 to avoid swamping the UI.
@@ -370,6 +384,40 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
                 pass
 
     ctx.emit(node.id, 100, "Stakeholder map ready")
+
+
+def _count_axes_from_md(md: str):
+    """Roll the expanded markdown up per axis for the timeline's AXIS rows.
+
+    expand_parallel writes one `## ShortName` section per axis and joins them
+    with `\\n---\\n`, so each `## ` heading marks a new axis and the `- ` bullets
+    beneath it are its named stakeholders. Meta sections (Overview/Context/…)
+    are skipped so they don't masquerade as axes. Returns
+    [(short_name, bullet_count), …] in document (completion) order.
+    """
+    import re
+    SKIP = {"overview", "context", "summary", "background",
+            "introduction", "analysis brief", "prediction requirement"}
+    out = []
+    cur = None
+    count = 0
+    for line in md.splitlines():
+        h = re.match(r"^#{2,3}\s+(.+?)\s*$", line)
+        if h:
+            if cur is not None:
+                out.append((cur, count))
+            title = h.group(1).strip()
+            if title.lower().rstrip(":") in SKIP or len(title) > 80:
+                cur = None
+                count = 0
+            else:
+                cur = title
+                count = 0
+        elif cur is not None and re.match(r"^\s*[-*•]\s+", line):
+            count += 1
+    if cur is not None:
+        out.append((cur, count))
+    return [(s, c) for (s, c) in out if c > 0]
 
 
 def _parse_stakeholders_from_md(md: str, max_count: int = 12):
