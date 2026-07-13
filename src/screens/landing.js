@@ -932,20 +932,31 @@ export function createLanding(onStart, onDemo) {
   // KG grow() — would never fire. So on mobile we skip the loop and instead
   // trigger those beats once, when the section first scrolls into view.
   const isFlat = () => window.matchMedia('(max-width: 900px)').matches;
+  // Whether the story is currently intersecting the viewport (tracked by the IO
+  // so resize can re-evaluate the layout mode without waiting for a new entry).
+  let storyVisible = false;
+  // Bring the story driver into agreement with the current layout mode. Called
+  // by the IO on intersection changes AND on resize — crucial because CSS flips
+  // between the pinned (>900px) and flattened (≤900px) layouts at the same
+  // breakpoint, and if JS doesn't follow, a resize across it strands the section
+  // (pinned CSS with the rAF loop never (re)started → a dead, blank 400vh gap).
+  const syncStoryMode = () => {
+    if (isFlat()) {
+      // flattened layout: all visuals shown inline via CSS; fire the one-shot
+      // entrance + KG grow once the section is on screen, and stop the loop.
+      if (storyVisible) { visuals[1].classList.add('is-live'); startKG(); }
+      running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }
+    } else {
+      // pinned layout: run the rAF playhead loop while the section is visible.
+      running = storyVisible; if (running) kick(); else if (raf) { cancelAnimationFrame(raf); raf = null; }
+    }
+  };
   const storyIO = new IntersectionObserver((entries) => {
-    entries.forEach(e => {
-      if (isFlat()) {
-        // flattened layout: all visuals are shown inline via CSS; just fire the
-        // one-shot entrance + KG grow when the section becomes visible
-        if (e.isIntersecting) { visuals[1].classList.add('is-live'); startKG(); }
-        running = false; if (raf) { cancelAnimationFrame(raf); raf = null; }
-        return;
-      }
-      running = e.isIntersecting; if (running) { kick(); } else if (raf) { cancelAnimationFrame(raf); raf = null; }
-    });
+    entries.forEach(e => { storyVisible = e.isIntersecting; });
+    syncStoryMode();
   }, { rootMargin: '200px 0px' });
   storyIO.observe(story);
-  window.addEventListener("resize", () => { if (running) renderStory(progress()); });
+  window.addEventListener("resize", () => { syncStoryMode(); if (running) renderStory(progress()); });
 
   // clicking a step jumps the playhead to the middle of that step's segment
   vsteps.forEach((step, i) => {
@@ -1023,10 +1034,10 @@ export function createLanding(onStart, onDemo) {
   window.addEventListener('scroll', () => { if (!navRaf) navRaf = requestAnimationFrame(updateNavTone); }, { passive: true });
   window.addEventListener('resize', updateNavTone);
 
-  // kick once mounted — the story rAF loop only runs on the pinned desktop
-  // layout; on the flattened mobile layout the IntersectionObserver handles the
-  // one-shot beats instead (see storyIO above)
-  el._onActivate = () => { if (!isFlat()) { running = true; kick(); } updateNavTone(); renderAuth(); heroGlobe.start(); };
+  // kick once mounted — the story sits at the top of the page, so treat it as
+  // visible and let syncStoryMode() start the right thing for the current layout
+  // (pinned rAF loop on desktop, one-shot beats when flattened).
+  el._onActivate = () => { storyVisible = true; syncStoryMode(); updateNavTone(); renderAuth(); heroGlobe.start(); };
 
   el._destroy = () => {
     window.removeEventListener('loka:auth-changed', renderAuth);
