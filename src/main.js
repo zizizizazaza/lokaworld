@@ -45,9 +45,7 @@ navbar.innerHTML = `
   <div class="flow-nav__steps" id="nav-steps">
     <button class="flow-nav__step is-active" data-screen="1"><span class="flow-nav__step-num">01</span><span>Scenario</span></button>
     <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="3"><span class="flow-nav__step-num">02</span><span>Simulation</span></button>
-    <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">03</span><span>Report</span></button>
+    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">02</span><span>Report</span></button>
   </div>
   <div class="flow-nav__right" style="display:flex; align-items:center; gap:10px;">
     <button class="flow-nav__cta" data-screen="1">Start simulation →</button>
@@ -509,13 +507,12 @@ function init() {
     // both flows go through the same DAG path — the uploaded file's
     // extracted text rides in `params.docText` and gets injected into
     // stakeholder_expander's extra_context server-side.
-    // Plan screen is gone from the flow: go straight to Simulation and run
-    // the plan→run pipeline in the background. The invite gate + a light
-    // confirm already fired in input.js before this handler was called.
-    // clearProject: this is a BRAND-NEW run — drop any ?project= left over
-    // from a previous run so the fresh Simulation screen doesn't
-    // auto-hydrate the old project's knowledge graph.
-    goToScreen(3, { clearProject: true });
+    // Simulation screen is hidden from the flow (per request): the user never
+    // sees the live sim view. Instead we STAY on Scenario, show a waiting
+    // overlay, and run the plan→run pipeline in the background. When it
+    // finishes, loka:navigate-to-report jumps straight to the Report.
+    // The invite gate + light confirm already fired in input.js.
+    if (input._showRunWaiting) input._showRunWaiting();
     startNewRun(scenario, params);
   });
 
