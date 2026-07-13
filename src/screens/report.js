@@ -1260,8 +1260,11 @@ export function createReport() {
               <span>Project ${projectId}</span>
             </div>
             <div class="report-doc__actions" id="report-doc-actions">
+              <!-- TEMP: Download PDF hidden — html2canvas rasterizes long reports
+                   into a canvas taller than the browser limit, producing a blank
+                   PDF. Re-show once the chunked-render fix lands. -->
               <button type="button" class="report-doc__action-btn report-doc__action-btn--primary"
-                      id="btn-download-pdf-inline" title="Save the report as a PDF">
+                      id="btn-download-pdf-inline" title="Save the report as a PDF" style="display:none;">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -1445,7 +1448,8 @@ export function createReport() {
             <span>${rd.date || ''}</span>
           </div>
           <div class="report-doc__actions" id="report-doc-actions">
-            <button type="button" class="report-doc__action-btn report-doc__action-btn--primary" id="btn-download-pdf-inline" title="Save as PDF">Download PDF</button>
+            <!-- TEMP: Download PDF hidden (blank-PDF bug on long reports); re-show after the fix. -->
+            <button type="button" class="report-doc__action-btn report-doc__action-btn--primary" id="btn-download-pdf-inline" title="Save as PDF" style="display:none;">Download PDF</button>
             <button type="button" class="report-doc__action-btn" id="btn-restart-inline" title="New scenario">New scenario</button>
           </div>
         </div>
