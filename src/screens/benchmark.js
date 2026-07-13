@@ -70,7 +70,7 @@ function resultRowHTML(comp, entry, c) {
     const opt = entry.choice
       ? (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice).toLowerCase()))
       : null;
-    fc = `<b>${esc(opt || entry.choice || '—')}</b>`;
+    fc = `<b>${esc(opt || entry.choice || '—')}</b><span class="bm-res-ci">options: ${(c.options || []).map(esc).join(' / ')}</span>`;
   } else {
     fc = `<b>${fmtVal(entry.pred, c.unit)}</b><span class="bm-res-ci">${fmtCI(entry.ci, c.unit)}</span>`;
   }
@@ -113,7 +113,7 @@ function caseHTML(c) {
 
       <div class="bm-res">
         <div class="bm-res-row bm-res-row--head">
-          <span>Competitor</span><span>Forecast</span><span>Conf.</span><span>Verdict</span><span></span>
+          <span>Competitor</span><span>Forecast${c.type === 'match' ? ' · pick one' : c.unit === 'k' ? ' · thousands' : c.unit ? ` · ${c.unit} change` : ''}</span><span>Conf.</span><span>Verdict</span><span></span>
         </div>
         ${rows}
       </div>

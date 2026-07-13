@@ -132,6 +132,40 @@ export function fullReportHTML({ comp, entry, c, win }) {
 // synthesizes. Rebuilt from the captured per-department structure.
 export function processReplayHTML({ comp, entry, c }) {
   const r = entry.report || {};
+  // Deep OASIS entries: angles are REPORT SECTIONS, not departments — replay
+  // the pipeline stages instead of mislabeling sections as analysts.
+  if (/^Deep OASIS/i.test(r.method || '')) {
+    const mm = (r.method || '').match(/\((\d+) agents x (\d+) rounds\)/);
+    const agents = mm ? mm[1] : '150';
+    const rounds = mm ? mm[2] : '10';
+    const secNames = (r.angles || []).map(a => esc(String(a.name).split(':')[0])).join(' · ');
+    const steps = [
+      { k: 'CLASSIFY', title: 'Topic framed', dot: '#60A5FA',
+        body: `<p>${esc(c.tag || '')} — angle classified, expansion axes generated for this topic.</p>` },
+      { k: 'EXPAND', title: 'Stakeholder map', dot: '#60A5FA',
+        body: '<p>Hundreds of named stakeholders enumerated along topic-tailored axes (government, industry, finance, media, demographics).</p>' },
+      { k: 'ONTOLOGY', title: 'Topic-specific entity types', dot: '#60A5FA',
+        body: '<p>Entity types derived from the stakeholder corpus to structure the knowledge graph.</p>' },
+      { k: 'AGENTS', title: `${agents} agents staffed`, dot: '#34d399',
+        body: '<p>Group entities amplified into individual personas — each locked to its parent organization\'s mandate.</p>' },
+      { k: 'SIMULATE', title: `${rounds} rounds of social dynamics`, dot: '#34d399',
+        body: '<p>Each round samples active agents to post, comment and interact; positions evolve through the exchanges.</p>' },
+      { k: 'REPORT', title: 'Consulting report synthesized', dot: '#e9c46a',
+        body: `<p>${secNames}</p>` },
+    ];
+    return `
+    <p class="lwr-proc-intro">Pipeline replay of the deep simulation that produced this report.</p>
+    <div class="lwr-proc">
+      ${steps.map((s2, i) => `
+        <div class="lwr-proc-step" style="--i:${i}">
+          <span class="lwr-proc-k">${s2.k}${s2.dot ? ` <i style="background:${s2.dot}"></i>` : ''}</span>
+          <div class="lwr-proc-b">
+            <span class="lwr-proc-t">${s2.title}</span>
+            ${s2.body}
+          </div>
+        </div>`).join('')}
+    </div>`;
+  }
   const angles = r.angles || [];
   const netOf = (a) => {
     let pos = 0, neg = 0;
