@@ -24,8 +24,14 @@
      decomposition, papers) are intentionally thousands of px wide and rely on
      their viewport wrappers to clip them. On narrow screens a few px slipped
      past (negative-margin bands, vw padding), so the whole page could scroll
-     sideways and the hero/nav got pushed off-screen. Clip at the root. */
-  overflow-x: hidden;
+     sideways and the hero/nav got pushed off-screen. Clip at the root.
+     MUST be `clip`, not `hidden`: `overflow-x: hidden` forces the computed
+     `overflow-y` to `auto`, turning .lw into a scroll container — which breaks
+     the scroll-story's `position: sticky` (it would stick to .lw instead of the
+     viewport, so it never pins and the 400vh section becomes a blank gap).
+     `overflow-x: clip` clips overflow without creating a scroll container, so
+     descendant sticky keeps pinning to the viewport. */
+  overflow-x: clip;
   max-width: 100vw;
 }
 .lw * { box-sizing: border-box; }
