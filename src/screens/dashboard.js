@@ -29,7 +29,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
                                                 rgba(251,124,77,0.07),
                                                 rgba(251,124,77,0) 72%);"></div>
 
-    <div style="position:relative; z-index:1;
+    <div class="dash-container" style="position:relative; z-index:1;
                 max-width:1180px; margin:0 auto; padding:96px 32px 80px;
                 font-family:'Inter Tight', system-ui, sans-serif; color:#1e293b;">
 
@@ -260,6 +260,13 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         display:flex; flex-direction:column; gap:11px;
         position:relative;
         box-shadow: 0 1px 2px rgba(15,23,42,0.025);
+        /* Grid/flex items default to min-width:auto, which refuses to shrink
+           below their content's intrinsic width. The failed-card error line
+           uses white-space:nowrap on a 200-char string, so without this the
+           card is forced wider than its column and overflows the viewport
+           (horizontal scroll). min-width:0 lets the card honor its grid track
+           and lets the nowrap+ellipsis line truncate inside it. */
+        min-width:0;
       }
       #screen-dashboard .plan-card::before {
         content:''; position:absolute; left:0; top:14px; bottom:14px;
@@ -485,6 +492,16 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       }
 
       @media (max-width: 720px) {
+        /* The container's inline style sets padding:96px 32px 80px — a desktop
+           frame that eats too much of a narrow screen on the sides. Pull the
+           sides/bottom in for phones, but keep the TOP clearing the fixed
+           .flow-nav (~60px tall, position:fixed) plus a little breathing room —
+           otherwise the content scrolls UNDER the nav and the header looks like
+           it slides up behind the bar. (Inline styles win, so !important.) */
+        #screen-dashboard .dash-container {
+          padding:72px 20px 64px !important;
+        }
+
         #screen-dashboard #dash-stats {
           grid-template-columns:1fr !important;
           border-top:1px solid rgba(15,23,42,0.09);
@@ -495,6 +512,32 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
           border-bottom:1px solid rgba(15,23,42,0.07);
         }
         #screen-dashboard .stat:last-child { border-bottom:none; }
+
+        /* Report/plan cards: the base grid is minmax(320px, 1fr), so each
+           column holds a 320px MINIMUM. On a phone the usable width (viewport
+           minus the page's side padding) drops below 320px, and the card can't
+           shrink under its minimum — so it overflows to the right and its edge
+           (including "Open report") gets clipped. Collapse to a single
+           full-width column so cards fit the screen. */
+        #screen-dashboard .dash-grid {
+          grid-template-columns:1fr !important;
+        }
+
+        /* Header stacks (flex-wrap already), but the primary button wraps to a
+           cramped ~140px block floating under the title. Make the header CTA
+           full-width — the standard phone pattern — so it reads as a deliberate
+           action. (Scoped to the header so the centered empty-state CTA and
+           modal buttons keep their intrinsic width.) */
+        #screen-dashboard header.dash-anim { gap:18px; }
+        #screen-dashboard header.dash-anim .dash-btn-primary {
+          width:100%;
+          text-align:center;
+        }
+
+        /* Tighten the hero title so it doesn't dominate the small screen. */
+        #screen-dashboard header.dash-anim h1 {
+          font-size:2rem !important;
+        }
       }
     </style>
   `;
@@ -606,7 +649,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
                                  line-height:1.5; margin-top:2px;
                                  font-family:'JetBrains Mono', monospace;
                                  white-space:nowrap; overflow:hidden;
-                                 text-overflow:ellipsis;">
+                                 text-overflow:ellipsis; max-width:100%;">
           ${_esc(p.error.slice(0, 200))}
         </div>` : ''}
         <div style="margin-top:10px; font-size:11px; color:#f87171;

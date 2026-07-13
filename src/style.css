@@ -75,7 +75,16 @@ body {
   background: var(--bg-primary);
   color: var(--text-primary);
   line-height: 1.6;
-  overflow-x: hidden;
+  /* MUST be `clip`, not `hidden`. `overflow-x: hidden` forces the computed
+     `overflow-y` to `auto`, which turns <body> into a scroll container. When
+     the scroller is <body> (not the viewport), Chromium detaches
+     `position: fixed` from the viewport — so the fixed .flow-nav drifts and
+     gets clipped as the page scrolls instead of staying pinned to the top.
+     `overflow-x: clip` still blocks horizontal scroll (clamping the wide
+     marquee/decorative tracks) without creating a scroll container, so the
+     fixed nav pins to the viewport correctly. Same fix already applied to the
+     landing page's `.lw` root — see dark-landing.css. */
+  overflow-x: clip;
   min-height: 100vh;
 }
 #app { position: relative; min-height: 100vh; }
@@ -6820,6 +6829,51 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 @media (max-width: 720px) {
   .sc-adv__grid { grid-template-columns: 1fr; }
   .sc-grid-2 { grid-template-columns: 1fr; }
+
+  /* ── Scenario screen mobile adaptation ─────────────────────────────────
+     The desktop shell (.flow-stage) uses 96px 48px padding — the 48px sides
+     eat a phone's width. Pull the sides in; keep the top clearing the fixed
+     .flow-nav (~60px) plus breathing room. */
+  .flow-screen--scenario .flow-stage {
+    padding: 72px 18px 56px;
+  }
+
+  /* Tighten the hero title so it doesn't swallow the small screen. The
+     desktop clamp bottoms out at 2.4rem, still huge at 360px wide. */
+  .flow-screen--scenario .flow-head__title {
+    font-size: 2rem;
+    margin-bottom: 12px;
+  }
+  .flow-screen--scenario .flow-head__sub { font-size: 0.98rem; }
+
+  /* The "⌘ ↵ to submit" hint + char count is an absolutely-positioned
+     overlay pinned to the textarea's bottom. On a phone it sits ON TOP of
+     the wrapped scenario text (see the clipped "⌘↵ submit" over "…ism"),
+     and the keyboard chord is meaningless on touch anyway. Hide the overlay
+     and reclaim the bottom padding the textarea reserved for it. */
+  .sc-input-meta { display: none; }
+  .flow-scenario-grid--centered .sc-input,
+  .sc-input {
+    min-height: 132px;
+    padding: 16px 16px;
+    font-size: 16px;   /* ≥16px stops iOS/Android from zooming on focus */
+  }
+
+  /* Full-width primary CTA — the standard phone pattern. */
+  .flow-screen--scenario .sc-submit-row { padding-top: 4px; }
+  .flow-screen--scenario .sc-submit-row .flow-btn--lg {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* The Advanced tray animates open via max-height, capped at 1400px — a
+     value sized for the DESKTOP 3-column grid. On mobile every grid above
+     (.sc-adv__grid, .sc-grid-2) collapses to ONE column, so the stacked
+     content is far taller than 1400px. With overflow:hidden that cap CLIPS
+     the bottom rows (Economic models / Geographic scope) and the Run button
+     butts up against the clipped panel — which reads as the button covering
+     "Economic models". Raise the cap so the full single-column tray fits. */
+  .sc-adv.is-open { max-height: 4000px; }
 }
 
 /* ── PLAN ── */

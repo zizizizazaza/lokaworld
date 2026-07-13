@@ -142,11 +142,90 @@ class SimulationManager:
         os.makedirs(sim_dir, exist_ok=True)
         return sim_dir
 
+    def _generate_seed_bios(
+        self,
+        seed_specs: List[tuple],
+        scenario_context: str,
+    ) -> Dict[str, Dict[str, str]]:
+        """Path-B: give lite-path seed entities a DIFFERENTIATED display name +
+        bio via one LLM call, instead of the identical "{Type} #{N}" name and
+        "Seed instance of X (lite path)." stub summary.
+
+        Returns {seed_key -> {"name": <role-style display name>, "bio": <role
+        description>}}, keyed by the ORIGINAL stub name so the caller can match.
+        On any failure (no LLM key, timeout, malformed JSON) returns {} so the
+        caller falls back to the stub — enrichment is nice-to-have, never blocks.
+
+        Why generate the NAME here too: the LLM already reasons out what each
+        instance *is* (e.g. "#1 is a ride-hailing operator, #2 is public
+        transit") when writing the bio. Previously that insight only landed in
+        the bio, leaving the name as the generic "{Type} #{N}". Emitting a
+        role-style name alongside the bio uses that same reasoning, so the
+        display name becomes "Ride-hailing operator" instead of "Retail #1".
+
+        One batched call for ALL seeds keeps it cheap.
+        """
+        if not seed_specs:
+            return {}
+        try:
+            from ..utils.llm_client import LLMClient
+        except Exception as e:
+            logger.warning(f"seed-enrich: LLMClient import failed: {e}")
+            return {}
+
+        # Compact the roster the LLM must annotate: "name (type)" per line.
+        roster = "\n".join(f"- {name} ({type_name})"
+                           for name, type_name in seed_specs)
+        ctx = (scenario_context or "").strip()[:1200]
+        prompt = (
+            "You are seeding agents for a multi-agent economic simulation.\n"
+            f"Scenario:\n{ctx or '(general economic scenario)'}\n\n"
+            "For EACH agent below produce TWO things:\n"
+            '  1. "name": a short, human-readable ROLE name (<=40 chars) that '
+            "says what this agent IS in this scenario — e.g. "
+            '"Ride-hailing operator", "Public transit operator", '
+            '"F&B retail chain". Use a descriptive role, NOT a made-up real '
+            "brand/person name. Agents of the SAME type MUST get DIFFERENT "
+            "role names (distinct sub-roles), never an identical label.\n"
+            '  2. "bio": ONE concise, scenario-specific line (<=160 chars) on '
+            "its role/stake in THIS scenario.\n\n"
+            "Return STRICT JSON: an object mapping each EXACT agent name above "
+            'to an object {"name": ..., "bio": ...}. No prose, no markdown.\n\n'
+            f"Agents:\n{roster}"
+        )
+        try:
+            llm = LLMClient()
+            raw = llm.chat_json(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.8,   # higher → more variation across same-type agents
+                max_tokens=4096,
+            )
+            if not isinstance(raw, dict):
+                return {}
+            valid_names = {name for name, _ in seed_specs}
+            out: Dict[str, Dict[str, str]] = {}
+            for k, v in raw.items():
+                if k not in valid_names or not isinstance(v, dict):
+                    continue
+                name = str(v.get("name", "")).strip()[:60]
+                bio = str(v.get("bio", "")).strip()[:200]
+                if name or bio:
+                    out[k] = {"name": name, "bio": bio}
+            logger.info(
+                f"seed-enrich: LLM generated {len(out)}/{len(seed_specs)} "
+                f"name+bio pairs"
+            )
+            return out
+        except Exception as e:
+            logger.warning(f"seed-enrich: LLM generation failed, using stubs: {e}")
+            return {}
+
     def _stub_entities_from_ontology(
         self,
         state: 'SimulationState',
         defined_entity_types: Optional[List[str]] = None,
         target_agent_count: Optional[int] = None,
+        scenario_context: str = "",
     ) -> 'FilteredEntities':
         """Lite-path fallback: build a stub FilteredEntities from the
         project's ontology (00_ontology.json) so the LLM-only profile
@@ -243,13 +322,24 @@ class SimulationManager:
             seed_specs = [("Persona Seed", "Person")]
             types_seen = {"Person"}
 
+        # Path-B: generate a differentiated role-style NAME + bio per seed via
+        # one LLM call. Falls back to the original "{Type} #{N}" name and the
+        # stub summary whenever the map lacks an entry (LLM failure, or an
+        # entity the LLM didn't return).
+        seed_enrich = self._generate_seed_bios(seed_specs, scenario_context)
+
         entities = []
         for i, (name, type_name) in enumerate(seed_specs):
+            enrich = seed_enrich.get(name) or {}
+            # Display name: prefer the LLM role name ("Ride-hailing operator"),
+            # else keep the original stub name ("RetailAndTransportCompany #1").
+            display_name = enrich.get("name") or name
+            summary = enrich.get("bio") or f"Seed instance of {type_name} (lite path)."
             entities.append(EntityNode(
                 uuid=f"stub_{i}",
-                name=name,
+                name=display_name,
                 labels=[type_name, "Entity"],
-                summary=f"Seed instance of {type_name} (lite path).",
+                summary=summary,
                 attributes={},
             ))
 
@@ -418,6 +508,7 @@ class SimulationManager:
                     filtered = self._stub_entities_from_ontology(
                         state, defined_entity_types,
                         target_agent_count=target_agent_count,
+                        scenario_context=simulation_requirement,
                     )
             else:
                 logger.info(
@@ -428,6 +519,7 @@ class SimulationManager:
                 filtered = self._stub_entities_from_ontology(
                     state, defined_entity_types,
                     target_agent_count=target_agent_count,
+                    scenario_context=simulation_requirement,
                 )
 
             state.entities_count = filtered.filtered_count

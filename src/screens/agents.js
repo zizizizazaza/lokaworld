@@ -441,6 +441,18 @@ let metricsBaseline = staticMetricsBaseline;
 // so the KG canvas can render user data instead of the procedural mock.
 let customGraphData = null;
 
+// Amplified agents carry a technical suffix "_<segment-tag>_<variant>" on their
+// name (e.g. "RetailAndTransportCompany #1_local_0", "…#2_regional-MY_1") — the
+// tag/variant come from oasis_profile_generator's demographic amplification.
+// It's meaningless jargon to end users, so strip it for DISPLAY only. The
+// underlying node id / raw name are untouched (they may be used as identifiers).
+// Pattern: an underscore, then a segment tag (letters + optional "-XX" region
+// code), then "_", then the numeric variant, at the END of the string.
+export function prettifyAgentName(name) {
+  if (!name) return name;
+  return String(name).replace(/_[a-zA-Z]+(?:-[A-Za-z]{2,})?_\d+$/, '').trim();
+}
+
 /**
  * Convert a raw Zep graph_data payload into the shape the KG canvas loop
  * expects. Edges use the new {from, to, label} format. Positions are seeded
@@ -554,7 +566,11 @@ function buildKgFromCustomGraph(graph, w, h, opts = {}) {
     const typeLabel = specificLabel || deriveTypeFromName(n.name) || labels[0] || 'Entity';
     return {
       id: nid,
-      label: (n.name || 'Unknown').slice(0, 18),
+      // Keep the "#N" instance suffix (so instances stay distinguishable) but
+      // strip the technical "_local_0" amplification jargon via
+      // prettifyAgentName. Display-length truncation happens at render time
+      // (kg-3d.js SpriteText caps at 26 chars); this only cleans the value.
+      label: prettifyAgentName(n.name || 'Unknown'),
       size,
       color: pickColor(n),
       type: typeLabel,
