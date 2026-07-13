@@ -2889,8 +2889,22 @@ class ReportAgent:
                             "(e.g. 'Choose one: X / Y'), copy the chosen option VERBATIM "
                             "in the question's language; otherwise use up/down. "
                             "point_estimate must be the forecast of the asked quantity "
-                            "itself, null if the question is purely categorical.")
-                    _raw = _complete(_sys, report.markdown_content[:12000])
+                            "itself, null if the question is purely categorical.\n"
+                            "UNIT / SCALE — this is critical for scoring: if the QUESTION "
+                            "states a unit or scale for the quantity (e.g. 'in thousands', "
+                            "'in %', 'in billions', 'per capita'), you MUST express "
+                            "point_estimate AND ci_80 in exactly that unit/scale, and set "
+                            "\"unit\" to name it. Example: a report saying '1.2-1.4 million "
+                            "visitors' for a question asking 'in thousands' becomes "
+                            'point_estimate 1400, unit "thousands" (NOT 1400000). When the '
+                            "question states no unit, use the report's natural unit and "
+                            "name it in \"unit\" so the scale is never ambiguous.")
+                    # Give the extractor the actual question so it knows which unit
+                    # was requested — the report prose alone often drops the scale.
+                    _q = (getattr(self, "simulation_requirement", "") or "")[:1500]
+                    _user = (f"QUESTION (note any requested unit/scale):\n{_q}\n\n"
+                             f"REPORT:\n{report.markdown_content[:12000]}")
+                    _raw = _complete(_sys, _user)
                     _m = _re.search(r"\{.*\}", _raw or "", _re.DOTALL)
                     if _m:
                         _json.loads(_m.group(0))  # validate before appending

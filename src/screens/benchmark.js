@@ -34,6 +34,7 @@ function leaderboardHTML() {
       <span class="bm-lb-name">${m.name}${m.kind === 'agent'
         ? '<span class="bm-badge">Agent</span>'
         : '<span class="bm-kind">model</span>'}</span>
+      <span class="bm-lb-score" title="Memorization-adjusted score = accuracy discounted by the memorization gap. Being right only because you recognized the real event doesn't count.">${m.genScore == null ? '—' : m.genScore}</span>
       <span class="bm-lb-acc">${m.accuracy}<i>%</i><span class="bm-lb-frac">${m.correct}/${m.n}</span></span>
       <span class="bm-lb-cell">${m.medianErr === null ? '—' : m.medianErr + '%'}</span>
       <span class="bm-lb-cell">${m.ciPct === null ? '—' : m.ciPct + '%'}</span>
@@ -44,6 +45,7 @@ function leaderboardHTML() {
       <div class="bm-lb-row bm-lb-row--head">
         <span class="bm-lb-rank">#</span>
         <span class="bm-lb-name">Competitor</span>
+        <span class="bm-lb-score">Score</span>
         <span class="bm-lb-acc">Accuracy</span>
         <span class="bm-lb-cell">Median error</span>
         <span class="bm-lb-cell">Within 80% CI</span>
@@ -167,7 +169,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
       /* leaderboard */
       .bm-lb { margin: 56px 0 0; border-top: 1px solid rgba(0,0,0,0.08); }
       .bm-lb-row {
-        display: grid; grid-template-columns: 3rem 1fr 7rem 7rem 7rem 6rem; align-items: baseline;
+        display: grid; grid-template-columns: 3rem 1fr 5rem 7rem 7rem 7rem 6rem; align-items: baseline;
         gap: 1rem; padding: 18px 8px; border-bottom: 1px solid rgba(0,0,0,0.06);
       }
       .bm-lb-row--head { padding: 12px 8px; }
@@ -177,8 +179,12 @@ export function createBenchmark({ onHome, onStart } = {}) {
       .bm-lb-name { font-size: 1rem; font-weight: 600; display: flex; align-items: baseline; gap: 0.6rem; }
       .bm-badge { font-family: 'JetBrains Mono', monospace; font-size: 0.56rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #fff; background: #2383E2; padding: 2px 6px; border-radius: 3px; }
       .bm-kind { font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; color: #9B9A97; }
-      .bm-lb-acc { font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 600; letter-spacing: -0.02em; display: flex; align-items: baseline; gap: 0.45rem; font-feature-settings: 'tnum' 1; }
-      .bm-lb-row.is-win .bm-lb-acc { color: #2383E2; }
+      /* Score = memorization-adjusted ranking basis → the headline metric. */
+      .bm-lb-score { font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 700; letter-spacing: -0.02em; color: #37352F; font-feature-settings: 'tnum' 1; }
+      .bm-lb-row.is-win .bm-lb-score { color: #2383E2; }
+      /* Accuracy demoted to a secondary read now that Score leads. */
+      .bm-lb-acc { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: baseline; gap: 0.4rem; font-feature-settings: 'tnum' 1; color: #57534E; }
+      .bm-lb-row.is-win .bm-lb-acc { color: #37352F; }
       .bm-lb-acc i { font-style: normal; font-size: 0.85rem; font-weight: 500; color: #9B9A97; }
       .bm-lb-frac { font-family: 'JetBrains Mono', monospace; font-size: 0.7rem; color: #9B9A97; }
       .bm-lb-cell { font-size: 0.9rem; color: #57534E; font-feature-settings: 'tnum' 1; }
@@ -314,7 +320,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
 
       @media (max-width: 760px) {
         .bm-lb-row { grid-template-columns: 2rem 1fr 5rem; }
-        .bm-lb-row .bm-lb-cell { display: none; }
+        .bm-lb-row .bm-lb-cell, .bm-lb-row .bm-lb-acc { display: none; }
         .bm-res-row { grid-template-columns: 1fr auto; row-gap: 6px; }
         .bm-res-row--head, .bm-res-conf { display: none; }
         .bm-modal-panel { inset: 2vh 0 0 0; width: 100vw; border-radius: 12px 12px 0 0; }
@@ -334,7 +340,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
         <header class="bm-hero">
           <span class="bm-mono">Benchmark · predicted before, proven after</span>
           <h1 class="bm-title">LokaWorld <em>vs.</em> frontier models</h1>
-          <p class="bm-sub">We ask real historical questions <em>before the outcome was known</em> and have every competitor commit to a number. LokaWorld runs a live multi-agent simulation across stakeholders; the raw models answer in a single shot. Every forecast is laid beside reality and scored — open any row for the full report and the simulation that produced it.</p>
+          <p class="bm-sub">We ask real historical questions <em>before the outcome was known</em> and have every competitor commit to a number. LokaWorld runs a live multi-agent simulation across stakeholders; the raw models answer in a single shot. Every forecast is laid beside reality and scored — open any row for the full report and the simulation that produced it. <strong>Rank is by memorization-adjusted score</strong>: accuracy discounted by how much a competitor's edge vanishes once the names are scrubbed, so genuine forward reasoning beats reciting a known outcome.</p>
           <div class="bm-note"><b>Anonymized prompts.</b> Every competitor answers a de-identified version of each question — names that would let a model recite the known outcome are scrubbed, while every number and constraint is preserved. Predictions come from live runs (LokaWorld via multi-agent simulation, raw models single-shot); real outcomes and sources are the historical record. Forecasts that hit the recorded outcome <b>exactly</b> (0% error) are flagged: on famous events that pattern indicates training-data recall, not forward reasoning.</div>
         </header>
 
