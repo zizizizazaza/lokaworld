@@ -65,26 +65,16 @@ const LENSES = {
   },
 };
 
-// The simulation pipeline. Shown as a "queued" preview in the scenario
-// phase (so the workbench is never a dead placeholder — you see what's
-// about to happen), and later drives the live Simulating stages. Mirrors
-// the real backend pipeline (ontology → GraphRAG → agents → run → synth).
-// Mirrors the REAL backend pipeline (backend/app/services/pipeline_runner.py
-// STAGE_RANGES + workflow_nodes.py handlers): 7 sequential stages, real slugs.
+// The LokaWorld simulation narrative — 5 steps, in the order they stream:
+//   Frame the Core → Map the Ecosystem → Populate the World →
+//   Run the Simulation → Distill the Insights.
+// Drives the persistent "Task Progress N/5" header and the run choreography.
 const STAGES = [
-  { slug: 'expansion', name: 'Stakeholder expansion', out: 'LLM expands affected stakeholders across demographic, firm & institutional axes' },
-  { slug: 'ontology', name: 'Ontology generation', out: 'Derive the entity types and relation types' },
-  { slug: 'graph', name: 'Graph construction', out: 'Assemble the Zep knowledge graph from the ontology' },
-  { slug: 'entities', name: 'Entity extraction', out: 'Extract and enrich entity nodes and their edges' },
-  { slug: 'simulation_prepare', name: 'Profile generation', out: 'Instantiate agents with personas, goals and interests' },
-  { slug: 'simulation_run', name: 'Simulation run', out: 'OASIS multi-round agent interactions' },
-  { slug: 'report', name: 'Report generation', out: 'ReportAgent synthesizes the 6-section report' },
-];
-
-const STARTERS = [
-  "Predict the impact of Hong Kong's stablecoin ordinance",
-  'Model a 50bp Fed cut on Asian capital flows',
-  "Taylor Swift's Eras Tour on Singapore's GDP",
+  { slug: 'frame', name: 'Frame the Core', out: 'Lock the organizations that actually drive the outcome' },
+  { slug: 'ecosystem', name: 'Map the Ecosystem', out: 'Recruit every affected & vocal stakeholder around the core' },
+  { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core faction highlighted' },
+  { slug: 'simulate', name: 'Run the Simulation', out: 'Agents post, reply and influence each other across the rounds' },
+  { slug: 'distill', name: 'Distill the Insights', out: 'Aggregate the whole run into one decision report' },
 ];
 
 // The old Scenario page's config fields — now collected conversationally
@@ -108,21 +98,6 @@ const MODEL_OPTIONS = [
   ['io', 'Input-Output'], ['cge', 'CGE'], ['mc', 'Monte Carlo'], ['dsge', 'DSGE'], ['var', 'VAR / Bayesian'],
 ];
 
-// The real ReportAgent 6-section template (backend report_agent.py:2203).
-// The Scenario Analysis section's shape is driven by scenario_mode.
-const REPORT_SECTIONS = [
-  { n: '01', title: 'Executive Summary', role: 'strategist' },
-  { n: '02', title: 'Situation Assessment', role: 'analyst' },
-  { n: '03', title: 'Core Findings', role: 'analyst' },
-  { n: '04', title: 'Scenario Analysis', role: 'strategist' },
-  { n: '05', title: 'Risk Register', role: 'risk officer' },
-  { n: '06', title: 'Recommendations', role: 'strategist' },
-];
-const SCENARIO_MODE_LABEL = {
-  single: 'most-likely path',
-  dual: 'optimistic + pessimistic',
-  triple: 'Bull / Base / Bear',
-};
 
 // Knowledge-graph forming moment (stages 1–2) — reuses the REAL production
 // 3D graph renderer (kg-3d.js's mount3DGraph, the same engine agents.js
@@ -158,17 +133,109 @@ function mockKGData() {
   return { nodes, edges };
 }
 
-// Mock agent personas surfaced as cards during Profile Generation (stage 4a),
-// mirroring the real backend's `agent_spawned` events (name, handle, persona,
-// interests). mirofish-style: they stream in one at a time.
-const MOCK_AGENTS = [
-  { name: 'Household_112', handle: '@retail_saver', role: 'Retail saver', desc: 'A middle-income household weighing cross-border remittance costs against deposit safety.', tags: ['remittance', 'savings', 'risk-averse'] },
-  { name: 'Fintech_083', handle: '@stablecoin_co', role: 'Fintech issuer', desc: 'An early issuer racing to capture settlement share before incumbents react.', tags: ['issuance', 'growth', 'first-mover'] },
-  { name: 'Bank_037', handle: '@tier1_bank', role: 'Commercial bank', desc: 'A licensed bank re-pricing settlement flows and reserve requirements under the policy.', tags: ['settlement', 'compliance', 'liquidity'] },
-  { name: 'Regulator_010', handle: '@policy_desk', role: 'Regulator', desc: 'A supervisor balancing innovation against systemic and reserve-quality risk.', tags: ['supervision', 'systemic-risk', 'policy'] },
-  { name: 'Exchange_056', handle: '@spot_venue', role: 'Exchange operator', desc: 'A trading venue routing volume as on- and off-ramp demand shifts.', tags: ['liquidity', 'volume', 'on-ramp'] },
-  { name: 'Merchant_085', handle: '@sme_shop', role: 'SME merchant', desc: 'A small merchant deciding whether to accept stablecoin payments for lower fees.', tags: ['payments', 'fees', 'adoption'] },
-];
+// ── The demo dataset (real illustrative run) ──────────────────────────
+// A single canonical scenario whose data drives every step's UI. Replaces
+// the old generic mocks so the walkthrough tells ONE coherent story end to
+// end: the 2025-09 Fed 50bp cut and its 6-month effect on ASEAN-5 markets.
+const SIM = {
+  topic: '2025年9月美联储降息50bp后，未来6个月对ASEAN-5股市、汇率与跨境资本流动的影响',
+  meta: { angle: 'market · macro', horizon: '6 months', as_of: '2025-09-30', unit: 'USD bn', target_metric: 'ASEAN-5 外资股票组合净流入' },
+  step1_frame_the_core: {
+    narrative: '先锁定谁决定结果 → 构建整个生态 → 让他们真实推演',
+    decision_core: [
+      { name: 'US Federal Reserve (FOMC)', role: '设定联邦基金利率与降息节奏', units: ['FOMC 货币政策委员会', '纽约联储公开市场操作台'] },
+      { name: 'Monetary Authority of Singapore', role: '管理 SGD 名义有效汇率区间、金融稳定', units: ['货币政策与宏观经济部', '金融市场操作部'] },
+      { name: 'Bank Indonesia', role: '设定 BI 利率、印尼盾汇率干预', units: ['货币政策委员会', '外汇市场操作部'] },
+      { name: 'Bank of Thailand', role: '政策利率与资本流动管理', units: ['货币政策委员会', '储备管理部'] },
+    ],
+    expansion_directions: [
+      { short: 'Sovereign funds', desc: '主权与养老基金', eg: 'GIC, Temasek, Khazanah, EPF' },
+      { short: 'Global IBs', desc: '全球投行与买方研究', eg: 'Goldman Sachs, JPMorgan, Morgan Stanley, UBS' },
+      { short: 'Hedge funds', desc: '对冲基金与宏观量化', eg: 'Bridgewater, Citadel, 区域宏观基金' },
+      { short: 'Regional banks', desc: '区域商业银行', eg: 'DBS, OCBC, UOB, Bank Mandiri, Bangkok Bank' },
+      { short: 'FX desks', desc: '外汇与利率交易台', eg: '银行 FX/利率台, CME FX 期货' },
+      { short: 'Exporters', desc: '出口导向企业', eg: '电子, 棕榈油, 旅游' },
+      { short: 'Retail & media', desc: '散户与财经媒体', eg: 'Bloomberg, Reuters, 本地券商' },
+    ],
+  },
+  step2_map_the_ecosystem: {
+    summary: { total_stakeholders: 342, direction_count: 7 },
+    directions: [
+      { short: 'Sovereign funds', count: 34, examples: ['GIC', 'Temasek', 'Khazanah Nasional', 'EPF Malaysia', 'GPF Thailand'] },
+      { short: 'Global IBs', count: 41, examples: ['Goldman Sachs', 'JPMorgan', 'Morgan Stanley', 'UBS', 'Citi'] },
+      { short: 'Hedge funds', count: 38, examples: ['Bridgewater', 'Citadel', 'Millennium', 'Dymon Asia', 'APS Asset Mgmt'] },
+      { short: 'Regional banks', count: 52, examples: ['DBS', 'OCBC', 'UOB', 'Bank Mandiri', 'Bangkok Bank', 'Maybank'] },
+      { short: 'FX desks', count: 47, examples: ['DBS FX desk', 'Standard Chartered rates', 'CME USD/SGD futures'] },
+      { short: 'Exporters', count: 66, examples: ['Sea Ltd', 'Wilmar', 'Delta Electronics TH', 'Astra International'] },
+      { short: 'Retail & media', count: 64, examples: ['Bloomberg', 'Reuters', 'The Business Times', 'Stockbit', 'Moomoo SG'] },
+    ],
+  },
+  step3_populate_the_world: {
+    target_agents: 150,
+    shown_on_graph: 150,
+    factions: [
+      { name: 'US Federal Reserve (FOMC)', is_core: true, count: 6 },
+      { name: 'Monetary Authority of Singapore', is_core: true, count: 5 },
+      { name: 'Bank Indonesia', is_core: true, count: 5 },
+      { name: 'Bank of Thailand', is_core: true, count: 4 },
+      { name: 'Ecosystem · Sovereign funds', is_core: false, count: 18 },
+      { name: 'Ecosystem · Hedge funds', is_core: false, count: 20 },
+      { name: 'Ecosystem · Regional banks', is_core: false, count: 24 },
+      { name: 'Ecosystem · Retail & media', is_core: false, count: 28 },
+    ],
+    sample_agents: [
+      { id: 'a001', name: 'Jerome-style Chair', type: 'PolicyMaker', faction: 'US Federal Reserve (FOMC)', is_core: true, country: 'US', profession: '央行主席', bio: '确认 50bp 降息，强调数据依赖、留有后续宽松空间' },
+      { id: 'a014', name: 'Lim Wei Sheng', type: 'PolicyMaker', faction: 'Monetary Authority of Singapore', is_core: true, age: 47, gender: 'M', mbti: 'INTJ', country: 'SG', profession: '货币政策官员', bio: '维持 SGD NEER 区间，容忍小幅升值，警惕热钱' },
+      { id: 'a022', name: 'Siti Rahmawati', type: 'PolicyMaker', faction: 'Bank Indonesia', is_core: true, age: 51, gender: 'F', mbti: 'ESTJ', country: 'ID', profession: '货币政策委员', bio: '倾向跟随降息以保增长，担心印尼盾波动' },
+      { id: 'a061', name: 'GIC Asia Macro Desk', type: 'InstitutionalInvestor', faction: 'Ecosystem · Sovereign funds', is_core: false, country: 'SG', profession: '主权基金配置', bio: '增配 ASEAN 股票，看好利差收敛前的估值修复' },
+      { id: 'a088', name: 'Arjun Mehta', type: 'HedgeFundPM', faction: 'Ecosystem · Hedge funds', is_core: false, age: 39, gender: 'M', mbti: 'ENTP', country: 'SG', profession: '宏观基金经理', bio: '做多 IDR/做多雅加达指数，若区域央行跟随降息则减仓' },
+      { id: 'a119', name: 'Retail_Swiftie_Trader', type: 'RetailInvestor', faction: 'Ecosystem · Retail & media', is_core: false, age: 28, gender: 'F', country: 'MY', profession: '散户', bio: '跟风买入银行股，关注马币升值' },
+    ],
+  },
+  step4_run_the_simulation: {
+    round: 6, total_rounds: 10, progress: 0.6,
+    action_feed: [
+      { round: 6, agent: 'Jerome-style Chair', faction: 'US Federal Reserve (FOMC)', action: 'post', content: '50bp 降息落地；后续路径取决于就业与通胀数据' },
+      { round: 6, agent: 'GIC Asia Macro Desk', faction: 'Ecosystem · Sovereign funds', action: 'comment', target: 'Jerome-style Chair', content: '利差窗口打开，逐步增配 ASEAN 股票与本币债' },
+      { round: 6, agent: 'Siti Rahmawati', faction: 'Bank Indonesia', action: 'post', content: '考虑同步降息 25bp 以稳增长——会收窄对美利差' },
+      { round: 6, agent: 'Arjun Mehta', faction: 'Ecosystem · Hedge funds', action: 'comment', target: 'Siti Rahmawati', content: '若 BI 跟随降息，我会把印尼盾多头减半' },
+      { round: 6, agent: 'Lim Wei Sheng', faction: 'Monetary Authority of Singapore', action: 'post', content: '维持区间不变，容忍 SGD 温和升值，加强热钱监测' },
+    ],
+    graph: { node_count: 150, edge_count: 412 },
+  },
+  step5_distill_the_insights: {
+    stat_strip: [
+      { label: '外资净流入 (6mo)', value: '+$18.5B' },
+      { label: 'STI 指数', value: '+6.0%' },
+      { label: '雅加达指数 JCI', value: '+8.0%' },
+      { label: '置信度', value: '74%' },
+    ],
+    forecast: { point_estimate: 18.5, unit: 'USD bn', ci_80: [12.0, 24.0], confidence: 0.74, direction: 'up' },
+    report_sections: ['执行摘要', '现状评估', '核心发现', '情景分析', '风险清单', '行动建议'],
+    scenario_analysis: {
+      bull: { label: '牛市 · 区域央行按兵不动', inflow: 24.0, note: '利差维持宽，热钱持续流入，本币走强 3–4%' },
+      base: { label: '基准 · 印尼/泰国小幅跟随降息', inflow: 18.5, note: '流入稳健但趋缓，本币升值 2–3%' },
+      bear: { label: '熊市 · 全球风险偏好逆转', inflow: 12.0, note: '避险资金回流美元，ASEAN 股汇双弱' },
+    },
+    decision_core_positions: [
+      { department: 'US Federal Reserve (FOMC)', stance: 'Dovish · 触发', supporting_actions: 40, sentiment: 82 },
+      { department: 'Monetary Authority of Singapore', stance: 'Supportive · 维持区间', supporting_actions: 34, sentiment: 68 },
+      { department: 'Bank Indonesia', stance: 'Mixed · 跟随降息', supporting_actions: 28, sentiment: 55 },
+      { department: 'Bank of Thailand', stance: 'Supportive · 观望', supporting_actions: 22, sentiment: 63 },
+    ],
+    sentiment_timeline: {
+      rounds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      series: [
+        { department: 'US Federal Reserve (FOMC)', points: [70, 72, 75, 78, 80, 82, 82, 83, 83, 82] },
+        { department: 'Monetary Authority of Singapore', points: [60, 61, 63, 64, 66, 68, 69, 69, 68, 68] },
+        { department: 'Bank Indonesia', points: [58, 57, 56, 55, 54, 55, 55, 54, 55, 55] },
+        { department: 'Bank of Thailand', points: [62, 62, 63, 63, 64, 63, 63, 64, 63, 63] },
+      ],
+    },
+  },
+};
+// Total agents targeted across all factions (= the population the run fills).
+const SIM_AGENT_TOTAL = SIM.step3_populate_the_world.target_agents;
 
 // Local-dev last-resort project for the read-only tabs: the anonymous local
 // session has an empty project list, so on localhost we fall back to the
@@ -207,12 +274,13 @@ export function createStudio(onExit) {
     // auto-advances the active tab, but the user can click freely too.
     simStarted: false,
     tab: 'process',               // process | graph | report
-    simProgress: 0,               // 0..1 — agent-instantiation animation position (survives tab switches)
-    simLog: [],                   // process-tab log lines accumulated so far
-    procStep: 0,                  // 0..PROCESS_STEPS.length — completed causal-graph build sub-steps
-    procBuilding: false,          // true while the graph builds (shows the live ticker)
-    procStartMs: 0,               // build start timestamp for the elapsed ticker
-    agentCards: 0,                // how many agent-persona cards have streamed in (stage 4a)
+    simProgress: 0,               // 0..1 — Run-the-Simulation animation position (survives tab switches)
+    procBuilding: false,          // true while a beat is streaming (shows the live ticker)
+    procStartMs: 0,               // beat start timestamp for the elapsed ticker
+    ecoStep: 0,                   // Step 2 — expansion directions recruited so far
+    agentCards: 0,                // Step 3 — agent-persona cards streamed in so far
+    feedStep: 0,                  // Step 4 — action-feed lines streamed in so far
+    simRound: 0,                  // Step 4 — current simulation round (0..total_rounds)
     lastRun: null,                // snapshot of the config the current analysis was built from
     reports: [],                  // history of generated reports (one per completed analysis)
     activeReport: null,           // id of the report currently shown in the Report tab
@@ -264,15 +332,16 @@ export function createStudio(onExit) {
     };
     state.reports.push(entry);
     state.activeReport = entry.id;
-    const lens = LENSES[entry.lens] || LENSES.investor;
+    const S5 = SIM.step5_distill_the_insights;
+    const headline = S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
     row.className = `${NS}-msg ${NS}-msg--report`;
     row.innerHTML = `<button type="button" class="${NS}-rcard is-active" data-report="${entry.id}">
         <span class="${NS}-rcard-ico">▤</span>
         <span class="${NS}-rcard-body">
           <span class="${NS}-rcard-eyebrow">Simulation report</span>
-          <b class="${NS}-rcard-title">${_esc(entry.scenario)}</b>
-          <span class="${NS}-rcard-sub">${lens.headline} · for ${entry.role === 'organization' ? 'an organization' : 'an individual'} · 6 sections</span>
+          <b class="${NS}-rcard-title">${_esc(SIM.topic)}</b>
+          <span class="${NS}-rcard-sub">${_esc(headline)}</span>
         </span>
         <span class="${NS}-rcard-open">Open →</span>
       </button>`;
@@ -391,16 +460,17 @@ export function createStudio(onExit) {
     thread.innerHTML = '';
     askSlot.innerHTML = '';
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
-    procCard1El = null; procCard2El = null;
+    procCard1El = null; procCard2El = null; procCard3El = null;
     state.ready = false;
     state.simStarted = false;
     state.tab = 'graph';
     state.simProgress = 0;
-    state.simLog = [];
     state.stageIdx = 0;
-    state.procStep = 0;
+    state.ecoStep = 0;
     state.procBuilding = false;
     state.agentCards = 0;
+    state.feedStep = 0;
+    state.simRound = 0;
     state.reports = [];
     state.activeReport = null;
     state.lastRun = null;
@@ -409,8 +479,12 @@ export function createStudio(onExit) {
     state.analysisFocus = [];
     openForm = null;
     // Scenario is FREE TEXT, asked conversationally — no pop-up card. The user
-    // just types their scenario into the composer (handled in submitInput).
-    bubble('sys', "What would you like to simulate? Describe a real-world scenario, policy, or event in your own words — e.g. “Predict the impact of Hong Kong's stablecoin ordinance.”");
+    // just types their scenario into the composer (handled in submitInput). We
+    // pre-fill the demo scenario so the walkthrough flows straight into the
+    // canned dataset; clear it and type your own to override.
+    bubble('sys', 'What would you like to simulate? Describe a real-world scenario, policy, or event in your own words — the example below is pre-filled, just hit send.');
+    input.value = SIM.topic;
+    setTimeout(() => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; }, 0);
     setPhase('scenario');
   }
 
@@ -437,8 +511,9 @@ export function createStudio(onExit) {
 
   function onFocus(chosenList) {
     state.analysisFocus = chosenList.map((c) => c.val);
-    bubble('sys', 'Configuration ready — review it below, then run the simulation whenever you are.');
+    bubble('sys', 'Configuration ready — the decision core is previewed on the right. Review the config below, then run the simulation whenever you are.');
     state.ready = true;
+    renderWork();       // right panel swaps the empty state for the Frame-the-Core preview
     showReviewForm();   // the review/confirm form lives above the composer, not in the right panel
   }
 
@@ -459,24 +534,13 @@ export function createStudio(onExit) {
   // this array holds a mix (the process-card ticker is a setInterval).
   function clearKGTimers() { kgTimers.forEach((t) => { clearTimeout(t); clearInterval(t); }); kgTimers = []; }
 
-  // A mirofish-style running process log — a small card that fills in
-  // discrete sub-steps (with a live "working on X · Ns" ticker) instead of
-  // one flat text line, while the knowledge graph forms in the workbench.
-  // The 4 world-construction stages (backend stages 0–3), in real order.
-  const PROCESS_STEPS = [
-    { title: 'Stakeholder expansion', desc: 'Expanding the affected stakeholders across demographic, firm, and institutional axes.' },
-    { title: 'Ontology generation', desc: 'Deriving the entity types and the relation types between them.' },
-    { title: 'Graph construction', desc: 'Assembling the Zep knowledge graph from the ontology.' },
-    { title: 'Entity extraction', desc: 'Extracting and enriching entity nodes and their edges.' },
-  ];
-  const PROCESS_SLUGS = ['stakeholder_expansion', 'ontology_generation', 'graph_construction', 'entity_extraction'];
-
-  // The run PROCESS streams as ONE evolving card in the LEFT conversation
-  // (Kimi-style running log), not in the right panel. Phase 1 (world
-  // construction, 4 steps) then Phase 2 (multi-agent simulation) fill in.
-  // Two SEPARATE cards (own chat bubbles) so Phase 1 and Phase 2 read as
-  // distinct steps, not one long block.
-  let procCard1El = null, procCard2El = null;
+  // The run PROCESS streams as evolving cards in the LEFT conversation
+  // (Kimi-style running log), not in the right panel. One card per narrative
+  // step so they read as distinct beats, not one long block:
+  //   Card 1 — Step 2 · Map the Ecosystem  (expansion directions recruit in)
+  //   Card 2 — Step 3 · Populate the World (agent-persona cards stream in)
+  //   Card 3 — Step 4 · Run the Simulation (round progress + action feed)
+  let procCard1El = null, procCard2El = null, procCard3El = null;
 
   function newProcCard() {
     const d = document.createElement('div');
@@ -485,79 +549,166 @@ export function createStudio(onExit) {
     return d;
   }
 
-  // Phase 1 — world construction.
+  // Short faction label — drops the "Ecosystem · " prefix for compact tags.
+  function facShort(name) { return String(name).replace(/^Ecosystem\s*·\s*/, ''); }
+
+  // Card 1 — Step 2 · Map the Ecosystem: recruit stakeholders along each
+  // expansion direction, one row per completed axis (short name + count).
   function proc1Html() {
-    const worldSteps = PROCESS_STEPS.slice(0, state.procStep).map((s) =>
-      `<div class="${NS}-proc-step"><i>✓</i><div><b>${_esc(s.title)}</b><span>${_esc(s.desc)}</span></div></div>`
-    ).join('');
+    const dirs = SIM.step2_map_the_ecosystem.directions;
+    const rows = dirs.slice(0, state.ecoStep).map((d, i) =>
+      `<div class="${NS}-eco-row">
+         <span class="${NS}-eco-axis">AXIS ${String(i + 1).padStart(2, '0')}</span>
+         <span class="${NS}-eco-name">${_esc(d.short)}</span>
+         <span class="${NS}-eco-count">${d.count} stakeholders</span>
+       </div>`).join('');
+    const recruited = dirs.slice(0, state.ecoStep).reduce((s, d) => s + d.count, 0);
     const elapsed = state.procStartMs ? Math.max(0, Math.round((Date.now() - state.procStartMs) / 1000)) : 0;
+    const cur = dirs[Math.min(state.ecoStep, dirs.length - 1)];
     const footer = state.procBuilding
       ? `<div class="${NS}-proc-ticker">
            <span class="${NS}-proc-dots">●●●</span>
-           <span class="${NS}-proc-tickertxt">Working on ${PROCESS_SLUGS[Math.min(state.procStep, PROCESS_SLUGS.length - 1)]}</span>
+           <span class="${NS}-proc-tickertxt">Recruiting along ${_esc(cur.short)} · ${recruited} named so far</span>
            <b class="${NS}-proc-time">${elapsed}s</b>
          </div>`
-      : `<div class="${NS}-proc-done"><i>✓</i> World model assembled</div>`;
+      : `<div class="${NS}-proc-done"><i>✓</i> ${SIM.step2_map_the_ecosystem.summary.total_stakeholders} stakeholders across ${dirs.length} directions</div>`;
     return `
       <div class="${NS}-proc">
-        <div class="${NS}-proc-head"><i>◷</i><span>Phase 1 — World construction</span></div>
-        <div class="${NS}-proc-steps">${worldSteps}</div>
+        <div class="${NS}-proc-head"><i>◷</i><span>Step 2 · Map the Ecosystem</span></div>
+        <div class="${NS}-eco-rows">${rows}</div>
         ${footer}
       </div>`;
   }
 
-  // Phase 2 — multi-agent simulation (agent-persona cards stream in).
+  // Card 2 — Step 3 · Populate the World: agent-persona cards stream in,
+  // partitioned by faction (a divider when the faction changes), the four
+  // decision-core factions highlighted.
   function proc2Html() {
-    const total = DEPTS.reduce((s, [, n]) => s + n, 0);
-    const logs = state.simLog.map((l) =>
-      `<div class="${NS}-proc-step"><i>✓</i><div><b>${_esc(l)}</b></div></div>`
-    ).join('');
-    const cards = MOCK_AGENTS.slice(0, state.agentCards).map((a) => `
-      <div class="${NS}-agent">
-        <div class="${NS}-agent-hd"><b>${_esc(a.name)}</b><span>${_esc(a.handle)}</span></div>
-        <div class="${NS}-agent-role">${_esc(a.role)}</div>
-        <div class="${NS}-agent-desc">${_esc(a.desc)}</div>
-        <div class="${NS}-agent-tags">${a.tags.map((t) => `<span>${_esc(t)}</span>`).join('')}</div>
-      </div>`).join('');
-    const agentsGrid = state.agentCards > 0 ? `<div class="${NS}-agents">${cards}</div>` : '';
-    const done = state.stageIdx >= STAGES.length;
+    const agents = SIM.step3_populate_the_world.sample_agents;
+    const shown = agents.slice(0, state.agentCards);
+    let lastFac = null;
+    const body = shown.map((a) => {
+      const divider = a.faction !== lastFac
+        ? `<div class="${NS}-fac ${a.is_core ? 'is-core' : ''}">${_esc(facShort(a.faction))}${a.is_core ? '<em>decision core</em>' : ''}</div>` : '';
+      lastFac = a.faction;
+      const attrs = [a.age && `${a.age}`, a.gender, a.mbti, a.country].filter(Boolean);
+      return divider + `
+        <div class="${NS}-agent ${a.is_core ? 'is-core' : ''}">
+          <div class="${NS}-agent-hd"><b>${_esc(a.name)}</b><span>${_esc(a.type)}</span></div>
+          ${attrs.length ? `<div class="${NS}-agent-attrs">${attrs.map((t) => `<span>${_esc(t)}</span>`).join('')}</div>` : ''}
+          <div class="${NS}-agent-role">${_esc(a.profession)}</div>
+          <div class="${NS}-agent-desc">${_esc(a.bio)}</div>
+        </div>`;
+    }).join('');
+    const done = state.stageIdx >= 3;
     const footer = done
-      ? `<div class="${NS}-proc-done"><i>✓</i> Simulation complete · 2,400 agents · 30 rounds</div>`
+      ? `<div class="${NS}-proc-done"><i>✓</i> Targeting ${SIM_AGENT_TOTAL} agents · ${SIM_AGENT_TOTAL} shown on graph</div>`
       : `<div class="${NS}-proc-ticker">
            <span class="${NS}-proc-dots">●●●</span>
-           <span class="${NS}-proc-count">${Math.round(state.simProgress * total).toLocaleString()} agents active</span>
+           <span class="${NS}-proc-count">Instantiating personas — targeting ${SIM_AGENT_TOTAL} agents</span>
          </div>`;
     return `
       <div class="${NS}-proc">
-        <div class="${NS}-proc-head"><i>◷</i><span>Phase 2 — Multi-agent simulation</span></div>
-        ${logs}${agentsGrid}${footer}
+        <div class="${NS}-proc-head"><i>◷</i><span>Step 3 · Populate the World</span></div>
+        <div class="${NS}-agents">${body}</div>
+        <div class="${NS}-agents-note">Showing ${shown.length} representative of ${SIM_AGENT_TOTAL} agents</div>
+        ${footer}
+      </div>`;
+  }
+
+  // Card 3 — Step 4 · Run the Simulation: round progress bar + the live
+  // action feed (each line tagged with the actor's faction).
+  function proc3Html() {
+    const S4 = SIM.step4_run_the_simulation;
+    const feed = S4.action_feed;
+    const pct = Math.round((state.simRound / S4.total_rounds) * 100);
+    const lines = feed.slice(0, state.feedStep).map((f) => {
+      const verb = f.action === 'comment' ? `replied ▸ ${_esc(f.target || '')}` : 'posted';
+      return `<div class="${NS}-feed">
+          <div class="${NS}-feed-hd"><b>${_esc(f.agent)}</b><span class="${NS}-feed-fac">${_esc(facShort(f.faction))}</span><em>${verb}</em></div>
+          <div class="${NS}-feed-txt">${_esc(f.content)}</div>
+        </div>`;
+    }).join('');
+    const done = state.stageIdx >= 4;
+    const footer = done
+      ? `<div class="${NS}-proc-done"><i>✓</i> Run complete · ${SIM_AGENT_TOTAL} agents · ${S4.total_rounds} rounds · ${S4.graph.edge_count} interactions</div>`
+      : `<div class="${NS}-proc-ticker">
+           <span class="${NS}-proc-dots">●●●</span>
+           <span class="${NS}-proc-count">Agents posting, replying, reacting…</span>
+         </div>`;
+    return `
+      <div class="${NS}-proc">
+        <div class="${NS}-proc-head"><i>◷</i><span>Step 4 · Run the Simulation</span></div>
+        <div class="${NS}-round">
+          <div class="${NS}-round-lbl">Simulation round <b>${state.simRound}</b> / ${S4.total_rounds} · ${pct}%</div>
+          <div class="${NS}-round-bar"><span style="width:${pct}%"></span></div>
+        </div>
+        <div class="${NS}-feeds">${lines}</div>
+        ${footer}
       </div>`;
   }
 
   function refreshProc1() { if (procCard1El) { procCard1El.innerHTML = proc1Html(); thread.scrollTop = thread.scrollHeight; } }
   function refreshProc2() { if (procCard2El) { procCard2El.innerHTML = proc2Html(); thread.scrollTop = thread.scrollHeight; } }
+  function refreshProc3() { if (procCard3El) { procCard3El.innerHTML = proc3Html(); thread.scrollTop = thread.scrollHeight; } }
 
-  function startProcessTimeline() {
-    state.procStep = 0;
+  // Beat 1 — Map the Ecosystem: recruit stakeholders along each expansion
+  // direction across the KG-forming phase, then hand off to Populate.
+  function startEcosystem() {
+    state.ecoStep = 0;
     state.procBuilding = true;
     state.procStartMs = Date.now();
     procCard1El = newProcCard();
     refreshProc1();
-    // Live elapsed-seconds ticker for the Phase-1 footer.
     kgTimers.push(setInterval(() => {
       if (!state.procBuilding) return;
       const t = procCard1El && procCard1El.querySelector(`.${NS}-proc-time`);
       if (t) t.textContent = `${Math.round((Date.now() - state.procStartMs) / 1000)}s`;
     }, 1000));
-    // Reveal each sub-step across the KG phase.
-    PROCESS_STEPS.forEach((_, i) => {
+    const dirs = SIM.step2_map_the_ecosystem.directions;
+    dirs.forEach((_, i) => {
       kgTimers.push(setTimeout(() => {
-        state.procStep = i + 1;
-        state.stageIdx = i + 1;      // stages 1..4 = expansion/ontology/graph/entities done
-        updateProgressHeader();
+        state.ecoStep = i + 1;
         refreshProc1();
-      }, Math.round(KG_PHASE_MS * ((i + 1) / (PROCESS_STEPS.length + 1)))));
+      }, Math.round(KG_PHASE_MS * ((i + 1) / (dirs.length + 1)))));
     });
+    kgTimers.push(setTimeout(() => {
+      state.ecoStep = dirs.length;
+      state.procBuilding = false;   // → "342 stakeholders across 7 directions"
+      state.stageIdx = 2;           // Step 2 (Map the Ecosystem) complete
+      updateProgressHeader();
+      refreshProc1();
+      refreshKgOverlay();           // graph tab flips from "forming" to settled
+      if (kgHandle) kgHandle.pause(); // freeze the built graph so it stops starving the run loop
+      startPopulate();
+    }, KG_PHASE_MS));
+  }
+
+  // Beat 2 — Populate the World: stream the agent-persona sample cards.
+  function startPopulate() {
+    state.agentCards = 0;
+    procCard2El = newProcCard();
+    refreshProc2();
+    const agents = SIM.step3_populate_the_world.sample_agents;
+    const per = 520;
+    agents.forEach((_, i) => {
+      kgTimers.push(setTimeout(() => { state.agentCards = i + 1; refreshProc2(); }, per * (i + 1)));
+    });
+    kgTimers.push(setTimeout(() => {
+      state.agentCards = agents.length;
+      state.stageIdx = 3;           // Step 3 (Populate the World) complete
+      updateProgressHeader();
+      refreshProc2();
+      startRunSim();
+    }, per * (agents.length + 1)));
+  }
+
+  // Beat 3 — Run the Simulation: round progress + action feed, then report.
+  function startRunSim() {
+    state.feedStep = 0; state.simRound = 0; state.simProgress = 0;
+    procCard3El = newProcCard();
+    refreshProc3();
+    animateRun(() => startRunSimDone());
   }
 
   // Snapshot the inputs this analysis is built from, so a later Config edit
@@ -586,36 +737,30 @@ export function createStudio(onExit) {
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
     snapshotRun();                // this analysis is now built from the current config
-    state.stageIdx = 0;
+    state.stageIdx = 1;           // Step 1 (Frame the Core) locked in on Confirm & Run
     state.simStarted = true;
     state.simProgress = 0;
-    state.simLog = [];
+    state.ecoStep = 0; state.agentCards = 0; state.feedStep = 0; state.simRound = 0;
+    procCard1El = null; procCard2El = null; procCard3El = null;
     state.tab = 'graph';          // right panel shows the causal graph forming
     state.phase = 'simulating';
     renderWork();
-    startProcessTimeline();       // the run process streams in the conversation
-
-    kgTimers.push(setTimeout(() => {
-      state.procStep = PROCESS_STEPS.length;
-      state.procBuilding = false; // Phase 1 done → "World model assembled"
-      state.stageIdx = 4;         // stages 0–3 (world construction) complete
-      refreshProc1();
-      refreshKgOverlay();         // graph tab (if open) flips from "Forming…" to settled
-      if (kgHandle) kgHandle.pause(); // freeze the built graph so it stops starving the agent-counter loop
-      procCard2El = newProcCard(); // Phase 2 gets its own separate card
-      refreshProc2();
-      // Drive stages 5–6 (profile generation → simulation run); on finish, the report.
-      animateSimulation(() => {
-        state.phase = 'report';
-        state.tab = 'report';
-        el.classList.remove(`${NS}-running`); // run done → restore the composer
-        renderWork();
-        const lens = LENSES[state.lens];
-        bubble('sys', `Ran <strong>2,400 agents</strong> across 30 rounds. The report is on the Report tab — framed for a <strong>${lens.label.toLowerCase()}</strong>. Open it anytime from the card below, or ask a follow-up.`);
-        recordReport();             // drop the report card into the conversation, right after the summary
-      });
-    }, KG_PHASE_MS));
+    updateProgressHeader();
+    // Beat 1 → 2 → 3 chain (each hands off on completion); beat 3 finishes here.
+    startEcosystem();
+    startRunSimDone = () => {
+      state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
+      state.phase = 'report';
+      state.tab = 'report';
+      el.classList.remove(`${NS}-running`); // run done → restore the composer
+      renderWork();
+      const S4 = SIM.step4_run_the_simulation;
+      bubble('sys', `Ran <strong>${SIM_AGENT_TOTAL} agents</strong> across ${S4.total_rounds} rounds. The report is on the Report tab. Open it anytime from the card below, or ask a follow-up.`);
+      recordReport();             // drop the report card into the conversation, right after the summary
+    };
   }
+  // Bridges beat 3's completion (animateRun) back to the run finalizer above.
+  let startRunSimDone = () => {};
 
   function resim(reason) {
     // Fake incremental re-simulation: brief "updating" state, then bump the
@@ -812,17 +957,47 @@ export function createStudio(onExit) {
 
   function renderScenarioWork() {
     teardownKG();
-    // The right panel stays a calm placeholder through the whole scenario
-    // phase — the review/confirm form is anchored above the composer instead.
+    // Before the Q&A is done the panel is a calm placeholder. Once ready, it
+    // becomes the Step 1 · Frame the Core preview: the decision core (who
+    // actually drives the outcome) + the expansion axes we'll recruit along.
+    if (!state.ready) {
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-empty">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+            <circle cx="36" cy="36" r="25"/>
+            <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
+            <path d="M36 11v50" stroke-dasharray="2 5"/>
+          </svg>
+          <h3>Nothing running yet</h3>
+          <p>Answer on the left — once your configuration is ready, this panel previews the decision core, then comes alive with the live simulation and your report.</p>
+        </div>`;
+      wireProgress();
+      return;
+    }
+    const S1 = SIM.step1_frame_the_core;
+    const coreCards = S1.decision_core.map((c) => `
+      <div class="${NS}-core">
+        <b>${_esc(c.name)}</b>
+        <span class="${NS}-core-role">${_esc(c.role)}</span>
+        <div class="${NS}-core-units">${c.units.map((u) => `<span>${_esc(u)}</span>`).join('')}</div>
+      </div>`).join('');
+    const axes = S1.expansion_directions.map((d) => `
+      <div class="${NS}-axis">
+        <span class="${NS}-axis-name">${_esc(d.short)}</span>
+        <span class="${NS}-axis-desc">${_esc(d.desc)}</span>
+        <span class="${NS}-axis-eg">${_esc(d.eg)}</span>
+      </div>`).join('');
     work.innerHTML = workHeaderHtml() + `
-      <div class="${NS}-empty">
-        <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
-          <circle cx="36" cy="36" r="25"/>
-          <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
-          <path d="M36 11v50" stroke-dasharray="2 5"/>
-        </svg>
-        <h3>Nothing running yet</h3>
-        <p>Answer on the left — once your configuration is ready, hit Run and this panel comes alive with live agents, then your report.</p>
+      <div class="${NS}-frame">
+        <div class="${NS}-frame-narr">
+          <span>框定 Frame</span><i>→</i><span>扩张 Expand</span><i>→</i><span>推演 Simulate</span>
+        </div>
+        <div class="${NS}-frame-hd">Step 1 · Frame the Core</div>
+        <p class="${NS}-frame-sub">先锁定真正能左右结果的组织 — 用户可增删后开始。</p>
+        <div class="${NS}-frame-lbl">Decision core · who drives the outcome</div>
+        <div class="${NS}-cores">${coreCards}</div>
+        <div class="${NS}-frame-lbl">World-expansion axes · who we'll recruit around them</div>
+        <div class="${NS}-axes">${axes}</div>
       </div>`;
     wireProgress();
   }
@@ -1022,15 +1197,7 @@ export function createStudio(onExit) {
   }
 
   let simTimer = null;
-  const DEPTS = [
-    ['Households', 640], ['Banks', 210], ['Fintech firms', 480],
-    ['Regulator', 60], ['Exchanges', 320], ['Merchants', 490],
-  ];
-  // Process tab: the full run log — the causal-graph build timeline first,
-  // then (once agents start) the instantiation counters. Everything is seeded
-  // from state (procStep, simProgress, simLog) so switching tabs mid-run and
-  // back never resets the view.
-  // Stages 0–1: the knowledge graph forms. Reuses kg-3d.js's mount3DGraph
+  // Stages 1–2: the knowledge graph forms. Reuses kg-3d.js's mount3DGraph
   // (the same renderer agents.js uses) with mocked node data — full visual
   // fidelity with the real product's "building the world model" moment,
   // without a real backend run.
@@ -1156,52 +1323,37 @@ export function createStudio(onExit) {
     }
   }
 
-  function animateSimulation(done) {
-    // Covers STAGES[4..5] (Profile generation → Simulation run), streamed into
-    // the conversation's process card. The four world-construction stages
-    // (0–3) already ran as Phase 1 before this is called.
-    const total = DEPTS.reduce((s, [, n]) => s + n, 0);
-    // Two beats mapped to the real backend events: profile generation
-    // (agent_spawned) then the OASIS multi-round run (round_progress).
-    const LOG = [
-      'Generating agent profiles — personas, goals, interests',
-      'Round 1–30 · agents posting, replying, reacting',
-    ];
-    let t = 0, lastLi = -1;
-    const steps = 46;
+  // Beat 3's animation — ticks the round counter up to total_rounds and
+  // streams the action-feed lines in step, mirroring the real backend's
+  // round_progress + post/comment events. On completion → the report.
+  function animateRun(done) {
+    const S4 = SIM.step4_run_the_simulation;
+    const total = S4.total_rounds;
+    const feed = S4.action_feed;
+    let t = 0, lastRound = -1, lastFeed = -1;
+    const steps = 40;
     clearInterval(simTimer);
     simTimer = setInterval(() => {
       t += 1;
       const p = t / steps;
       state.simProgress = p;
-      // Update the live agent count in the Phase 2 card without a full re-render.
-      const c = procCard2El && procCard2El.querySelector(`.${NS}-proc-count`);
-      if (c) c.textContent = `${Math.round(p * total).toLocaleString()} agents active`;
-      const li = Math.min(LOG.length - 1, Math.floor(p * LOG.length));
-      // Stream agent-persona cards during the profile-gen beat (first half),
-      // all shown once the run moves on to the round-by-round beat.
-      const targetCards = li === 0
-        ? Math.min(MOCK_AGENTS.length, Math.floor((p / 0.5) * MOCK_AGENTS.length) + 1)
-        : MOCK_AGENTS.length;
+      const round = Math.min(total, Math.max(1, Math.ceil(p * total)));
+      const feedShown = Math.min(feed.length, Math.round(p * feed.length));
       let dirty = false;
-      if (li !== lastLi) {
-        lastLi = li;
-        state.stageIdx = 4 + li; // stage 5 (profile gen) active, then stage 6 (sim run)
-        state.simLog.push(LOG[li]);
-        updateProgressHeader();
-        dirty = true;
-      }
-      if (targetCards !== state.agentCards) { state.agentCards = targetCards; dirty = true; }
-      if (dirty) refreshProc2();
+      if (round !== lastRound) { lastRound = round; state.simRound = round; dirty = true; }
+      if (feedShown !== lastFeed) { lastFeed = feedShown; state.feedStep = feedShown; dirty = true; }
+      if (dirty) refreshProc3();
       if (t >= steps) {
         clearInterval(simTimer);
         state.simProgress = 1;
-        state.stageIdx = STAGES.length; // all 7 stages complete (report renders instantly)
+        state.simRound = total;
+        state.feedStep = feed.length;
+        state.stageIdx = 4;             // Step 4 (Run the Simulation) complete
         updateProgressHeader();
-        refreshProc2();
-        setTimeout(done, 350);
+        refreshProc3();
+        setTimeout(done, 400);
       }
-    }, 55);
+    }, 100);
   }
 
   function renderReportWork() {
@@ -1227,102 +1379,89 @@ export function createStudio(onExit) {
     }
     // Real report from a completed project (read-only) takes precedence.
     if (state.realReport) { renderRealReport(); return; }
-    // Render from the ACTIVE report snapshot so reopening a past report from
-    // history shows its own figures (not the latest live state).
-    const entry = activeReportEntry() || {
-      scenario: state.scenario, role: state.role, lens: state.lens,
-      mode: state.config.mode, seed: 0, horizon: state.assumptions.horizon, delay: state.assumptions.delay,
-    };
-    const lens = LENSES[entry.lens];
-    const delayed = entry.delay > 0;
-    const seed = entry.seed;
+    // Step 5 · Distill the Insights — the aggregated decision report, driven
+    // entirely by the SIM dataset (stat strip, forecast band, scenario paths,
+    // decision-core positions + sentiment timeline, and the 6-section index).
+    const S5 = SIM.step5_distill_the_insights;
+    const entry = activeReportEntry();
+    const rn = entry ? ` #${entry.n}` : '';
+    const changed = entry && entry.seed > 0;
 
-    // Fake assumption effects: a rollout delay softens the upside and
-    // raises the risk read; each re-sim nudges figures a little.
-    const kpiHtml = lens.kpis.map((m) => {
-      let val, changed = false;
-      if (m.text) {
-        val = m.text;
-        if (delayed && m.tone === 'warning') { val = m.text === 'Med' ? 'High' : (m.text === 'Watch' ? 'Elevated' : m.text); changed = true; }
-      } else {
-        let n = m.base;
-        if (delayed) { n = Math.round(n * 0.72); changed = true; }
-        n = n + (seed % 2 === 1 ? 1 : 0);
-        val = `${m.pre}${n}${m.unit}`;
-        if (seed > 0) changed = true;
-      }
-      return `
-        <div class="${NS}-kpi">
-          <div class="${NS}-kpi-k">${m.k}</div>
-          <div class="${NS}-kpi-v ${changed ? 'is-changed' : ''}">${val}</div>
-          <div class="${NS}-kpi-d ${NS}-tone-${m.tone}">${m.d}</div>
+    const statHtml = S5.stat_strip.map((s) => `
+      <div class="${NS}-stat">
+        <div class="${NS}-stat-v">${_esc(s.value)}</div>
+        <div class="${NS}-stat-k">${_esc(s.label)}</div>
+      </div>`).join('');
+
+    // Forecast band: 80% CI as the track, the point estimate as a marker.
+    const fc = S5.forecast;
+    const [lo, hi] = fc.ci_80;
+    const pos = Math.max(0, Math.min(100, ((fc.point_estimate - lo) / Math.max(0.1, hi - lo)) * 100));
+
+    // Scenario analysis (bull / base / bear) — bar width scaled to the widest.
+    const sa = S5.scenario_analysis;
+    const rows = [['bull', sa.bull], ['base', sa.base], ['bear', sa.bear]];
+    const maxInflow = Math.max(...rows.map(([, r]) => r.inflow));
+    const scenarioHtml = rows.map(([k, r]) => `
+      <div class="${NS}-scn ${NS}-scn--${k}">
+        <div class="${NS}-scn-top"><span class="${NS}-scn-lbl">${_esc(r.label)}</span><b>+$${r.inflow.toFixed(1)}B</b></div>
+        <div class="${NS}-scn-bar"><span style="width:${Math.round((r.inflow / maxInflow) * 100)}%"></span></div>
+        <div class="${NS}-scn-note">${_esc(r.note)}</div>
+      </div>`).join('');
+
+    // Sentiment sparkline (0–100 over the run's rounds), auto-scaled per series.
+    const spark = (pts) => {
+      const w = 120, h = 30, min = Math.min(...pts) - 4, max = Math.max(...pts) + 4, rng = Math.max(1, max - min);
+      const d = pts.map((p, i) => `${(i / (pts.length - 1) * w).toFixed(1)},${(h - ((p - min) / rng) * h).toFixed(1)}`).join(' ');
+      return `<svg viewBox="0 0 ${w} ${h}" class="${NS}-spark" preserveAspectRatio="none"><polyline points="${d}"/></svg>`;
+    };
+    const tl = S5.sentiment_timeline;
+    const dcHtml = S5.decision_core_positions.map((p) => {
+      const series = tl.series.find((s) => s.department === p.department);
+      return `<div class="${NS}-dc-row">
+          <div class="${NS}-dc-main"><b>${_esc(p.department)}</b><span>${_esc(p.stance)}</span></div>
+          <div class="${NS}-dc-spark">${series ? spark(series.points) : ''}</div>
+          <div class="${NS}-dc-meta">
+            <span class="${NS}-dc-act">${p.supporting_actions} actions</span>
+            <span class="${NS}-dc-sent"><i style="--w:${p.sentiment}%"></i><em>${p.sentiment}</em></span>
+          </div>
         </div>`;
     }).join('');
 
-    const bars = [30, 45, delayed ? 40 : 52, delayed ? 48 : 68, delayed ? 55 : 80, delayed ? 60 : 74, delayed ? 66 : 88];
-    const barHtml = bars.map((h, i) =>
-      `<span style="height:${h}%; background:${i < 2 ? 'var(--st-line)' : (i < 4 ? 'var(--st-accent-soft)' : 'var(--st-accent)')}"></span>`
-    ).join('');
-
-    const rn = activeReportEntry() ? ` #${activeReportEntry().n}` : '';
+    const m = SIM.meta;
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt">
         <div class="${NS}-rpt-head">
           <div>
-            <h2>${_esc(entry.scenario) || 'Simulation'}</h2>
-            <p class="${NS}-rpt-lens">Report${rn} · ${lens.headline} · for ${lens.role === 'organization' ? 'an organization' : 'an individual'}</p>
+            <h2>${_esc(SIM.topic)}</h2>
+            <p class="${NS}-rpt-lens">Report${rn} · ${_esc(m.angle)} · ${_esc(m.horizon)} · core: ${SIM.step1_frame_the_core.decision_core.length} 家央行</p>
           </div>
-          <span class="${NS}-updated ${seed > 0 || delayed ? 'is-live' : ''}"><i>↻</i> ${seed > 0 || delayed ? 'updated' : 'live'}</span>
+          <span class="${NS}-updated ${changed ? 'is-live' : 'is-live'}"><i>↻</i> ${changed ? 'updated' : 'live'}</span>
         </div>
 
-        <div class="${NS}-kpis">${kpiHtml}</div>
+        <div class="${NS}-stats">${statHtml}</div>
 
-        <div class="${NS}-chart"><div class="${NS}-chart-bars">${barHtml}</div></div>
+        <div class="${NS}-fc">
+          <div class="${NS}-fc-head"><span>6-month forecast · ${_esc(m.target_metric)}</span><b>+$${fc.point_estimate.toFixed(1)}B</b></div>
+          <div class="${NS}-fc-track"><span class="${NS}-fc-band"></span><span class="${NS}-fc-point" style="left:${pos}%"></span></div>
+          <div class="${NS}-fc-scale"><span>+$${lo.toFixed(1)}B</span><span>${Math.round(fc.confidence * 100)}% CI · point estimate</span><span>+$${hi.toFixed(1)}B</span></div>
+        </div>
 
-        <div class="${NS}-insight"><i>◆</i><span>${lens.insight}</span></div>
+        <div class="${NS}-block-hd">情景分析 · Scenario paths</div>
+        <div class="${NS}-scns">${scenarioHtml}</div>
+
+        <div class="${NS}-block-hd">决策核心立场 · Decision-core positions <em>sentiment over ${tl.rounds.length} rounds</em></div>
+        <div class="${NS}-dc">${dcHtml}</div>
 
         <div class="${NS}-sections">
-          <div class="${NS}-sections-hd">Full report · ${REPORT_SECTIONS.length} sections</div>
-          ${REPORT_SECTIONS.map((s) => {
-            const sub = s.title === 'Scenario Analysis'
-              ? ` · ${SCENARIO_MODE_LABEL[entry.mode] || SCENARIO_MODE_LABEL.dual}`
-              : '';
-            return `<div class="${NS}-section-row">
-              <span class="${NS}-section-n">${s.n}</span>
-              <span class="${NS}-section-t">${s.title}<em>${sub}</em></span>
-              <span class="${NS}-section-role">${s.role}</span>
-            </div>`;
-          }).join('')}
-        </div>
-
-        <div class="${NS}-assume">
-          <div class="${NS}-assume-hd">Assumptions — drag to re-simulate</div>
-          <label class="${NS}-slider">
-            <span>Time horizon</span>
-            <input type="range" min="1" max="7" value="${entry.horizon}" data-k="horizon">
-            <b>${entry.horizon} yr</b>
-          </label>
-          <label class="${NS}-slider">
-            <span>Rollout delay</span>
-            <input type="range" min="0" max="24" step="3" value="${entry.delay}" data-k="delay">
-            <b class="${delayed ? 'is-accent' : ''}">${entry.delay} mo</b>
-          </label>
+          <div class="${NS}-sections-hd">完整报告 · ${S5.report_sections.length} sections</div>
+          ${S5.report_sections.map((t, i) => `
+            <div class="${NS}-section-row">
+              <span class="${NS}-section-n">${String(i + 1).padStart(2, '0')}</span>
+              <span class="${NS}-section-t">${_esc(t)}</span>
+            </div>`).join('')}
         </div>
       </div>`;
-
-    // Slider wiring — mutate the ACTIVE report entry, then re-sim it.
-    work.querySelectorAll(`.${NS}-slider input`).forEach(sl => {
-      sl.addEventListener('input', () => {
-        const k = sl.dataset.k;
-        const e = activeReportEntry(); if (e) e[k] = parseInt(sl.value, 10);
-        const b = sl.parentElement.querySelector('b');
-        b.textContent = `${sl.value} ${k === 'delay' ? 'mo' : 'yr'}`;
-        b.classList.toggle('is-accent', k === 'delay' && +sl.value > 0);
-      });
-      sl.addEventListener('change', () => {
-        resim(`${sl.dataset.k === 'delay' ? 'rollout delay' : 'horizon'} → ${sl.value}${sl.dataset.k === 'delay' ? 'mo' : 'yr'}`);
-      });
-    });
     wireProgress();
     wireTabs();
   }
@@ -1445,16 +1584,49 @@ function _injectStyles() {
   .st-proc-done{flex:1; min-width:0; display:flex; align-items:center; gap:.4rem; font-family:'JetBrains Mono',monospace;
     font-size:.76rem; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:.7rem .9rem;}
 
-  /* Agent-persona cards streamed during Profile Generation (mirofish-style). */
-  .st-agents{display:grid; grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:.5rem; margin:.2rem 0 .7rem;}
+  /* Step 2 · Map the Ecosystem — one recruited direction per row. */
+  .st-eco-rows{display:flex; flex-direction:column; gap:.3rem; margin-bottom:.6rem;}
+  .st-eco-row{display:flex; align-items:center; gap:.55rem; font-size:.78rem; animation:st-fade .3s ease;}
+  .st-eco-axis{flex:none; font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.06em;
+    color:var(--st-accent); background:var(--st-accent-bg); border-radius:6px; padding:.14rem .4rem;}
+  .st-eco-name{flex:1; min-width:0; font-weight:600; color:var(--st-ink);}
+  .st-eco-count{flex:none; font-family:'JetBrains Mono',monospace; font-size:.72rem; color:var(--st-mut);}
+
+  /* Step 3 · Populate the World — persona cards partitioned by faction. */
+  .st-agents{display:flex; flex-direction:column; gap:.5rem; margin:.2rem 0 .5rem;}
+  .st-fac{font-size:.68rem; font-weight:600; color:var(--st-mut); text-transform:uppercase; letter-spacing:.05em;
+    display:flex; align-items:center; gap:.5rem; margin-top:.4rem; animation:st-fade .3s ease;}
+  .st-fac:first-child{margin-top:0;}
+  .st-fac.is-core{color:#c2790b;}
+  .st-fac em{font-style:normal; font-size:.58rem; font-weight:600; letter-spacing:.04em; color:#c2790b;
+    background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .35rem;}
   .st-agent{background:var(--st-paper); border:1px solid var(--st-line); border-radius:10px; padding:.6rem .7rem; animation:st-fade .3s ease;}
-  .st-agent-hd{display:flex; align-items:baseline; gap:.4rem; flex-wrap:wrap;}
-  .st-agent-hd b{font-size:.78rem; font-weight:600; color:var(--st-ink);}
-  .st-agent-hd span{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
-  .st-agent-role{font-size:.68rem; color:var(--st-accent); margin:.25rem 0 .35rem;}
-  .st-agent-desc{font-size:.72rem; line-height:1.45; color:var(--st-mut); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;}
-  .st-agent-tags{display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.45rem;}
-  .st-agent-tags span{font-size:.64rem; color:var(--st-accent); background:var(--st-accent-bg); border-radius:6px; padding:.12rem .4rem;}
+  .st-agent.is-core{background:#fffaf1; border-color:#f2d9a8;}
+  .st-agent-hd{display:flex; align-items:baseline; gap:.45rem; flex-wrap:wrap;}
+  .st-agent-hd b{font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-agent-hd span{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-agent-attrs{display:flex; flex-wrap:wrap; gap:.3rem; margin:.35rem 0;}
+  .st-agent-attrs span{font-size:.62rem; color:var(--st-mut); background:var(--st-card); border:1px solid var(--st-line);
+    border-radius:5px; padding:.06rem .38rem;}
+  .st-agent.is-core .st-agent-attrs span{background:#fff;}
+  .st-agent-role{font-size:.68rem; color:var(--st-accent); margin:.1rem 0 .3rem;}
+  .st-agent.is-core .st-agent-role{color:#c2790b;}
+  .st-agent-desc{font-size:.73rem; line-height:1.45; color:var(--st-mut);}
+  .st-agents-note{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut); margin-bottom:.6rem;}
+
+  /* Step 4 · Run the Simulation — round progress + action feed. */
+  .st-round{margin-bottom:.7rem;}
+  .st-round-lbl{font-size:.76rem; color:var(--st-ink); margin-bottom:.35rem;}
+  .st-round-lbl b{font-weight:700;}
+  .st-round-bar{height:6px; background:var(--st-line); border-radius:99px; overflow:hidden;}
+  .st-round-bar span{display:block; height:100%; background:var(--st-accent); border-radius:99px; transition:width .25s ease;}
+  .st-feeds{display:flex; flex-direction:column; gap:.5rem; margin-bottom:.6rem;}
+  .st-feed{border-left:2px solid var(--st-accent-soft); padding:.1rem 0 .1rem .65rem; animation:st-fade .3s ease;}
+  .st-feed-hd{display:flex; align-items:baseline; gap:.4rem; flex-wrap:wrap; margin-bottom:.15rem;}
+  .st-feed-hd b{font-size:.76rem; font-weight:600; color:var(--st-ink);}
+  .st-feed-fac{font-size:.62rem; color:var(--st-accent); background:var(--st-accent-bg); border-radius:5px; padding:.06rem .38rem;}
+  .st-feed-hd em{font-style:normal; font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-feed-txt{font-size:.74rem; line-height:1.45; color:var(--st-mut);}
 
   /* Ask-card: anchored above the composer (not stacked into the scrolling
      thread) — question header + options live together as one self-contained
@@ -1581,6 +1753,29 @@ function _injectStyles() {
   .st-empty-svg{width:64px; height:64px; stroke:var(--st-accent-soft); stroke-width:1.1; fill:none; opacity:.85;}
   .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
   .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
+
+  /* Step 1 · Frame the Core — decision-core cards + expansion axes preview. */
+  .st-frame{max-width:620px; margin:0 auto; padding:.4rem 0 1rem;}
+  .st-frame-narr{display:flex; align-items:center; gap:.5rem; font-family:'JetBrains Mono',monospace; font-size:.66rem;
+    color:var(--st-mut); margin-bottom:1rem;}
+  .st-frame-narr span{background:var(--st-card); border:1px solid var(--st-line); border-radius:7px; padding:.22rem .5rem;}
+  .st-frame-narr i{font-style:normal; color:var(--st-accent);}
+  .st-frame-hd{font-family:'Source Serif 4',Georgia,serif; font-size:1.3rem; font-weight:500; color:var(--st-ink); margin:0 0 .25rem;}
+  .st-frame-sub{font-size:.83rem; color:var(--st-mut); margin:0 0 1.2rem; line-height:1.5;}
+  .st-frame-lbl{font-family:'JetBrains Mono',monospace; font-size:.64rem; font-weight:600; letter-spacing:.07em; text-transform:uppercase;
+    color:var(--st-mut); margin:1.1rem 0 .55rem;}
+  .st-cores{display:grid; grid-template-columns:repeat(2,1fr); gap:.6rem;}
+  .st-core{background:var(--st-card); border:1px solid var(--st-line); border-left:3px solid #c2790b; border-radius:11px; padding:.75rem .85rem;}
+  .st-core b{display:block; font-size:.82rem; font-weight:600; color:var(--st-ink); line-height:1.3;}
+  .st-core-role{display:block; font-size:.72rem; color:var(--st-mut); margin:.3rem 0 .5rem; line-height:1.4;}
+  .st-core-units{display:flex; flex-wrap:wrap; gap:.3rem;}
+  .st-core-units span{font-size:.62rem; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.08rem .4rem;}
+  .st-axes{display:flex; flex-direction:column; gap:.4rem;}
+  .st-axis{display:flex; align-items:baseline; gap:.6rem; background:var(--st-card); border:1px solid var(--st-line);
+    border-radius:9px; padding:.5rem .75rem;}
+  .st-axis-name{flex:none; width:118px; font-size:.76rem; font-weight:600; color:var(--st-accent);}
+  .st-axis-desc{flex:none; font-size:.74rem; color:var(--st-ink);}
+  .st-axis-eg{flex:1; min-width:0; text-align:right; font-size:.68rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 
   /* Review/confirm card — the old Scenario page's fields, resurfaced for
      a final check before the simulation actually runs. */
@@ -1757,20 +1952,61 @@ function _injectStyles() {
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
   .st-updated i{font-style:normal;}
   .st-updated.is-live{background:#dcf5e5; color:var(--st-ok);}
-  .st-kpis{display:grid; grid-template-columns:repeat(3,1fr); gap:.6rem; margin-bottom:1rem;}
-  .st-kpi{background:var(--st-card); border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem;}
-  .st-kpi-k{font-size:.75rem; color:var(--st-mut); margin-bottom:.25rem;}
-  .st-kpi-v{font-family:'Source Serif 4',Georgia,serif; font-size:1.7rem; font-weight:500; line-height:1; font-variant-numeric:tabular-nums;}
-  .st-kpi-v.is-changed{animation:st-flash .9s ease;}
   @keyframes st-flash{0%{background:#fff3cf;}100%{background:transparent;}}
-  .st-kpi-d{font-size:.72rem; margin-top:.3rem;}
-  .st-tone-success{color:var(--st-ok);} .st-tone-warning{color:var(--st-warn);} .st-tone-muted{color:var(--st-mut);}
-  .st-chart{background:var(--st-card); border:1px solid var(--st-line); border-radius:11px; padding:.9rem; margin-bottom:1rem;}
-  .st-chart-bars{display:flex; align-items:flex-end; gap:.4rem; height:90px;}
-  .st-chart-bars span{flex:1; border-radius:3px 3px 0 0; transition:height .5s cubic-bezier(.22,1,.36,1);}
-  .st-insight{display:flex; gap:.55rem; background:var(--st-accent-bg); border-radius:11px; padding:.75rem .9rem; margin-bottom:1.1rem;}
-  .st-insight i{font-style:normal; color:var(--st-accent);}
-  .st-insight span{font-size:.85rem; line-height:1.5; color:#1c2b6b;}
+  /* Step 5 · Distill — headline stat strip. */
+  .st-stats{display:grid; grid-template-columns:repeat(4,1fr); gap:.55rem; margin-bottom:1.1rem;}
+  .st-stat{background:var(--st-card); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .75rem;}
+  .st-stat-v{font-family:'Source Serif 4',Georgia,serif; font-size:1.4rem; font-weight:500; line-height:1; color:var(--st-ink);
+    font-variant-numeric:tabular-nums;}
+  .st-stat-k{font-size:.68rem; color:var(--st-mut); margin-top:.35rem; line-height:1.3;}
+
+  /* Forecast band — point estimate within the 80% CI. */
+  .st-fc{background:var(--st-card); border:1px solid var(--st-line); border-radius:12px; padding:.85rem .95rem; margin-bottom:1.1rem;}
+  .st-fc-head{display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.75rem;}
+  .st-fc-head span{font-size:.76rem; color:var(--st-mut); min-width:0;}
+  .st-fc-head b{flex:none; font-family:'Source Serif 4',Georgia,serif; font-size:1.5rem; font-weight:500; color:var(--st-accent);}
+  .st-fc-track{position:relative; height:8px; background:var(--st-accent-bg); border-radius:99px;}
+  .st-fc-band{position:absolute; inset:0; border-radius:99px; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent));}
+  .st-fc-point{position:absolute; top:50%; width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--st-accent);
+    transform:translate(-50%,-50%); box-shadow:0 1px 4px rgba(37,71,244,.4);}
+  .st-fc-scale{display:flex; justify-content:space-between; margin-top:.5rem; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
+
+  /* Section headings inside the report. */
+  .st-block-hd{font-size:.82rem; font-weight:600; color:var(--st-ink); margin:0 0 .6rem; display:flex; align-items:baseline; gap:.5rem;}
+  .st-block-hd em{font-style:normal; font-size:.68rem; font-weight:400; color:var(--st-mut);}
+
+  /* Scenario paths — bull / base / bear. */
+  .st-scns{display:flex; flex-direction:column; gap:.55rem; margin-bottom:1.2rem;}
+  .st-scn{border:1px solid var(--st-line); border-left:3px solid var(--st-line); border-radius:10px; padding:.65rem .8rem; background:var(--st-card);}
+  .st-scn--bull{border-left-color:var(--st-ok);}
+  .st-scn--base{border-left-color:var(--st-accent);}
+  .st-scn--bear{border-left-color:var(--st-warn);}
+  .st-scn-top{display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.4rem;}
+  .st-scn-lbl{font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-scn-top b{flex:none; font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink);}
+  .st-scn-bar{height:5px; background:var(--st-line); border-radius:99px; overflow:hidden; margin-bottom:.4rem;}
+  .st-scn--bull .st-scn-bar span{background:var(--st-ok);}
+  .st-scn--base .st-scn-bar span{background:var(--st-accent);}
+  .st-scn--bear .st-scn-bar span{background:var(--st-warn);}
+  .st-scn-bar span{display:block; height:100%; border-radius:99px;}
+  .st-scn-note{font-size:.74rem; line-height:1.45; color:var(--st-mut);}
+
+  /* Decision-core positions + sentiment sparklines. */
+  .st-dc{display:flex; flex-direction:column; gap:.4rem; margin-bottom:1.2rem;}
+  .st-dc-row{display:grid; grid-template-columns:1fr 120px auto; align-items:center; gap:.7rem;
+    border:1px solid var(--st-line); border-radius:10px; padding:.55rem .75rem; background:var(--st-card);}
+  .st-dc-main{min-width:0;}
+  .st-dc-main b{display:block; font-size:.78rem; font-weight:600; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-dc-main span{font-size:.7rem; color:var(--st-mut);}
+  .st-dc-spark{width:120px; height:30px;}
+  .st-spark{width:100%; height:100%; overflow:visible;}
+  .st-spark polyline{fill:none; stroke:var(--st-accent); stroke-width:1.5; vector-effect:non-scaling-stroke;}
+  .st-dc-meta{display:flex; flex-direction:column; align-items:flex-end; gap:.25rem;}
+  .st-dc-act{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-dc-sent{display:flex; align-items:center; gap:.4rem;}
+  .st-dc-sent i{position:relative; display:block; width:56px; height:5px; background:var(--st-line); border-radius:99px; overflow:hidden;}
+  .st-dc-sent i::after{content:''; position:absolute; inset:0 auto 0 0; width:var(--w,0); background:var(--st-accent); border-radius:99px;}
+  .st-dc-sent em{flex:none; font-style:normal; font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-ink); width:16px; text-align:right;}
 
   /* Full-report table of contents — the real 6 ReportAgent sections. */
   .st-sections{border:1px solid var(--st-line); border-radius:12px; overflow:hidden; margin-bottom:1.1rem;}
