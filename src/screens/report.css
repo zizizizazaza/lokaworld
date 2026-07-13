@@ -76,6 +76,13 @@
 .lwr-cross { border-left: 1px solid var(--lwr-accent); padding-left: 0.95rem; margin: 1.4rem 0 0.5rem; }
 .lwr-cross p { margin: 0.3rem 0 0; color: var(--lwr-accent-lt); font-size: 0.9rem; }
 
+/* consulting-report section bodies */
+.lwr-angle-body p { margin: 0.55rem 0 0; color: #c9c9d0; font-size: 0.87rem; line-height: 1.65; }
+.lwr-subhead {
+  font-weight: 600 !important; color: var(--lwr-text) !important;
+  margin: 1rem 0 0 !important; font-size: 0.9rem !important;
+}
+
 /* executive summary + key findings (rich report) */
 .lwr-exec { margin: 1.25rem 0; }
 .lwr-exec p { margin: 0.45rem 0 0; color: var(--lwr-text); font-size: 0.95rem; line-height: 1.7; }

@@ -58,7 +58,21 @@ function forecastStrip(entry, c) {
 
 // ── shared rich-report fragments ───────────────────────────────────────
 const paragraphs = (s) => String(s || '').split(/\n{2,}/).filter(Boolean)
-  .map(p => `<p>${esc(p.trim())}</p>`).join('');
+  .map(p => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+
+// Consulting-report section body: blank lines separate paragraphs, and short
+// lines without terminal punctuation are sub-headings (the de-markdowned
+// report loses its ### markers, but the shape survives). Without this the
+// whole section renders as one unbroken wall of text.
+function sectionBody(t) {
+  return String(t || '').split(/\n{2,}/).filter(Boolean).map(b => {
+    b = b.trim();
+    const isHead = b.length < 90 && !b.includes('\n') && !/[.。;；,，]$/.test(b);
+    return isHead
+      ? `<p class="lwr-subhead">${esc(b)}</p>`
+      : `<p>${esc(b).replace(/\n/g, '<br>')}</p>`;
+  }).join('');
+}
 
 // One angle/department section. Handles both the thin shape {name,text} and
 // the rich shape {name,mandate,perspective,text,impacts,risks,confidence}.
@@ -75,7 +89,7 @@ function richAngleHTML(a) {
       <span class="lwr-angle-name">${esc(a.name)}${a.mandate ? ` <span class="lwr-mandate">· ${esc(a.mandate)}</span>` : ''}${conf}</span>
       ${a.perspective && a.perspective !== a.text ? `<p class="lwr-persp">${esc(a.perspective)}</p>` : ''}
       ${impacts ? `<ul class="lwr-impacts">${impacts}</ul>` : ''}
-      ${a.text ? `<p>${esc(a.text)}</p>` : ''}
+      ${a.text ? `<div class="lwr-angle-body">${sectionBody(a.text)}</div>` : ''}
       ${risks}
     </div>`;
 }

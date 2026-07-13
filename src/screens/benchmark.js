@@ -287,6 +287,8 @@ export function createBenchmark({ onHome, onStart } = {}) {
         --font-sans: 'Inter', system-ui, sans-serif; --font-mono: 'JetBrains Mono', monospace;
       }
       .bm-screen .lwr-card { --lwr-accent: #2383E2; --lwr-accent-lt: #1a6fc4; }
+      .bm-modal-body .lwr-angle-body p { color: #44403C; }
+      .bm-modal-body .lwr-subhead { color: #37352F !important; }
       .bm-modal-body .lwr-angle p, .bm-modal-body .lwr-impacts li,
       .bm-modal-body .lwr-proc-b p { color: #57534E; }
       .bm-modal-body .lwr-assess, .bm-modal-body .lwr-kf li { color: #44403C; }
