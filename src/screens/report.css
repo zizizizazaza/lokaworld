@@ -144,6 +144,26 @@
   margin-bottom: 0.25rem;
 }
 .lwr-proc-b p { margin: 0.3rem 0 0; color: #c9c9d0; font-size: 0.86rem; line-height: 1.6; }
+
+/* rich process replay: headline metric + mini-visual per step */
+.lwr-proc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.lwr-proc-metric {
+  font-family: var(--font-mono, monospace); font-size: 0.7rem; font-weight: 700;
+  color: #fb7c4d; background: rgba(251,124,77,0.12); border-radius: 99px;
+  padding: 1px 9px; white-space: nowrap;
+}
+.lwr-vz-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.lwr-vz-chip {
+  font-family: var(--font-mono, monospace); font-size: 0.62rem; color: #94a3b8;
+  background: rgba(148,163,184,0.12); border: 1px solid rgba(148,163,184,0.20);
+  border-radius: 6px; padding: 2px 7px;
+}
+.lwr-vz-chip.is-accent { color: #fb7c4d; background: rgba(251,124,77,0.12); border-color: rgba(251,124,77,0.30); }
+.lwr-vz-dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 8px; max-width: 300px; }
+.lwr-vz-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(148,163,184,0.35); }
+.lwr-vz-dots i.is-core { background: #fb7c4d; box-shadow: 0 0 6px rgba(251,124,77,0.55); }
+.lwr-vz-spark { width: 100%; max-width: 260px; height: 30px; margin-top: 8px; display: block; }
+.lwr-vz-spark polyline { fill: none; stroke: #34d399; stroke-width: 2; vector-effect: non-scaling-stroke; }
 @media (max-width: 640px) {
   .lwr-proc-step { grid-template-columns: 1fr; gap: 0.3rem; }
 }

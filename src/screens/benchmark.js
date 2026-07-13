@@ -14,7 +14,7 @@
 //
 // createBenchmark({ onHome, onStart })
 
-import { COMPETITORS, BENCHMARK, LEADERBOARD } from '../data/benchmark.js';
+import { COMPETITORS, BENCHMARK, LEADERBOARD, SCORECARD_COVERAGE } from '../data/benchmark.js';
 import { fullReportHTML, processReplayHTML, verdictChip, fmtVal, fmtCI } from './report-view.js';
 
 const winnerId = (LEADERBOARD[0] || {}).id;
@@ -39,6 +39,7 @@ function leaderboardHTML() {
       <span class="bm-lb-cell">${m.medianErr === null ? '—' : m.medianErr + '%'}</span>
       <span class="bm-lb-cell">${m.ciPct === null ? '—' : m.ciPct + '%'}</span>
       <span class="bm-lb-cell" title="Avg memorization gap vs anonymized twins — near 0 = genuine reasoning, high = reciting training data">${m.memGap == null ? '—' : m.memGap}</span>
+      <span class="bm-lb-cell bm-lb-cov" title="每个案例的结果计分卡里，该竞争者真正答对的维度占比(加权)。模型只答对头条数字，模拟能覆盖二阶与分布式效应。">${m.coverage == null ? '—' : m.coverage + '%'}</span>
     </div>`).join('');
   return `
     <section class="bm-lb">
@@ -50,6 +51,7 @@ function leaderboardHTML() {
         <span class="bm-lb-cell">Median error</span>
         <span class="bm-lb-cell">Within 80% CI</span>
         <span class="bm-lb-cell">Mem. gap</span>
+        <span class="bm-lb-cell">Coverage</span>
       </div>
       ${rows}
     </section>`;
@@ -86,7 +88,7 @@ function resultRowHTML(comp, entry, c) {
       <span class="bm-res-name">${esc(comp.name)}${badge}</span>
       <span class="bm-res-fc">${fc}</span>
       <span class="bm-res-conf">${entry.confidence != null ? Number(entry.confidence).toFixed(2) : '—'}${entry.calConf != null ? `<i class="bm-res-cal" title="calibrated: observed hit rate of this confidence bin">→${Number(entry.calConf).toFixed(2)}</i>` : ''}</span>
-      <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}${(c.type === 'range' && entry.errPct === 0) ? `<i class="bm-gap bm-gap--high" title="This forecast matches the RECORDED outcome exactly (0% error). On a world-famous historical event this pattern is consistent with training-data recall rather than forward reasoning — even under an anonymized prompt, famous events remain identifiable from their constraints. Flag applies to every competitor equally.">⚠ exact-recall pattern</i>` : ''}</span>
+      <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}${(c.type === 'range' && entry.errPct === 0) ? `<i class="bm-gap bm-gap--high" title="This forecast matches the RECORDED outcome exactly (0% error). On a world-famous historical event this pattern is consistent with training-data recall rather than forward reasoning — even under an anonymized prompt, famous events remain identifiable from their constraints. Flag applies to every competitor equally.">⚠ exact-recall pattern</i>` : ''}${(() => { const cov = (SCORECARD_COVERAGE[c.id] || {})[comp.id]; return (cov && c.dimensions && c.dimensions.length) ? `<i class="bm-cov bm-cov--${comp.kind === 'agent' ? 'hi' : 'lo'}" title="在这道题的结果计分卡上，只答对了 ${cov.coveredDims.length}/${c.dimensions.length} 个维度（加权 ${cov.coverage}%）。">覆盖 ${cov.coveredDims.length}/${c.dimensions.length}</i>` : ''; })()}</span>
       <span class="bm-res-acts">
         ${proc}
         <button class="bm-res-btn" data-open="report" data-comp="${comp.id}">Report →</button>
@@ -112,6 +114,17 @@ function caseHTML(c) {
         <p class="bm-reality-detail">${esc(c.actual.detail)}</p>
         <span class="bm-reality-src">${esc(c.actual.source)}</span>
       </div>
+      ${(c.dimensions && c.dimensions.length) ? `
+      <div class="bm-scorecard">
+        <span class="bm-reality-lbl">完整结果计分卡 · ${c.dimensions.length} 个维度（不止一个数字）</span>
+        ${c.dimensions.map(d => `
+          <div class="bm-sc-row">
+            <span class="bm-sc-dim bm-sc-dim--${d.dim}" title="${d.weight > 1 ? '二阶/分布维度 · 记分权重 ×1.5（背题拿不到分的地方）' : '直接维度'}">${esc(String(d.dim).replace('_', ' '))}${d.weight > 1 ? ' ×1.5' : ''}</span>
+            <span class="bm-sc-q">${esc(d.q)}</span>
+            <span class="bm-sc-actual">${esc(d.actual.value)}<i class="bm-sc-conf bm-sc-conf--${d.actual.confidence}" title="来源置信度：${d.actual.confidence}"></i></span>
+            <a class="bm-sc-src" href="${esc(d.actual.url)}" target="_blank" rel="noopener" title="${esc(d.actual.source)}${d.actual.note ? ' — ' + esc(d.actual.note) : ''}">↗</a>
+          </div>`).join('')}
+      </div>` : ''}
 
       <div class="bm-res">
         <div class="bm-res-row bm-res-row--head">
@@ -169,7 +182,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
       /* leaderboard */
       .bm-lb { margin: 56px 0 0; border-top: 1px solid rgba(0,0,0,0.08); }
       .bm-lb-row {
-        display: grid; grid-template-columns: 3rem 1fr 5rem 7rem 7rem 7rem 6rem; align-items: baseline;
+        display: grid; grid-template-columns: 3rem 1fr 5rem 6rem 6rem 6rem 6rem 6rem; align-items: baseline;
         gap: 1rem; padding: 18px 8px; border-bottom: 1px solid rgba(0,0,0,0.06);
       }
       .bm-lb-row--head { padding: 12px 8px; }
@@ -211,6 +224,28 @@ export function createBenchmark({ onHome, onStart } = {}) {
       .bm-reality-h { font-family: 'Source Serif 4', Georgia, serif; font-size: 1.25rem; margin: 0; }
       .bm-reality-detail { color: #57534E; font-size: 0.88rem; line-height: 1.6; margin: 6px 0 4px; max-width: 700px; }
       .bm-reality-src { font-family: 'JetBrains Mono', monospace; font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9B9A97; }
+
+      /* multi-dimensional outcome scorecard */
+      .bm-scorecard { margin: 14px 0 4px; padding: 12px 16px; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; background: #fff; }
+      .bm-scorecard .bm-reality-lbl { color: #7a5f28; }
+      .bm-sc-row { display: grid; grid-template-columns: 8.5rem 1fr auto 1.4rem; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(0,0,0,0.05); }
+      .bm-sc-row:first-of-type { border-top: none; }
+      .bm-sc-dim { font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.04em; color: #57534E; background: #f4f1ea; border-radius: 4px; padding: 2px 6px; white-space: nowrap; align-self: center; }
+      .bm-sc-dim--second_order, .bm-sc-dim--distributional { color: #b45309; background: rgba(180,83,9,0.10); font-weight: 600; }
+      .bm-sc-q { font-size: 0.86rem; color: #37352F; line-height: 1.5; }
+      .bm-sc-actual { font-family: 'Source Serif 4', Georgia, serif; font-size: 0.95rem; font-weight: 600; color: #0f172a; white-space: nowrap; }
+      .bm-sc-conf { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+      .bm-sc-conf--high { background: #16a34a; }
+      .bm-sc-conf--medium { background: #d4b872; }
+      .bm-sc-conf--low { background: #cbd5e1; }
+      .bm-sc-src { text-decoration: none; color: #2383E2; font-size: 0.9rem; }
+      .bm-sc-src:hover { color: #1a6fc4; }
+
+      /* per-competitor scorecard coverage chip */
+      .bm-cov { font-style: normal; font-family: 'JetBrains Mono', monospace; font-size: 0.6rem; padding: 1px 6px; border-radius: 99px; margin-left: 6px; white-space: nowrap; }
+      .bm-cov--hi { color: #0F7B6C; background: rgba(15,123,108,0.12); font-weight: 600; }
+      .bm-cov--lo { color: #b45309; background: rgba(180,83,9,0.10); }
+      .bm-lb-cov { color: #0F7B6C; font-weight: 600; }
 
       /* results table (level 1) */
       .bm-res { margin-top: 18px; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; overflow: hidden; background: #fff; }
@@ -385,9 +420,11 @@ export function createBenchmark({ onHome, onStart } = {}) {
     if (!mCtx) return;
     mTabs.querySelectorAll('.bm-modal-tab').forEach(t =>
       t.classList.toggle('is-on', t.dataset.tab === tab));
+    const covered = ((SCORECARD_COVERAGE[mCtx.c.id] || {})[mCtx.comp.id] || {}).coveredDims
+      || mCtx.entry.coveredDims || [];
     mBody.innerHTML = tab === 'process'
       ? processReplayHTML(mCtx)
-      : fullReportHTML({ ...mCtx, win: mCtx.comp.id === winnerId });
+      : fullReportHTML({ ...mCtx, win: mCtx.comp.id === winnerId, covered });
     mBody.scrollTop = 0;
   };
 

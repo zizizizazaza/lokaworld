@@ -1292,6 +1292,39 @@ export function createReport() {
         </section>
       ` : '';
 
+      // ── KPI band + BLUF (bottom-line-up-front) ──────────────────────
+      // Surface the simulation's scale + the headline call before any prose,
+      // consulting-report style. Each KPI renders only when its datum exists,
+      // so lite runs degrade cleanly.
+      const _an = data.analytics || {};
+      const _sTl = (_an.sentiment && _an.sentiment.timeline) || [];
+      const _kpis = [];
+      const _agents = data.profileCount || (data.agents && data.agents.total) || 0;
+      if (_agents) _kpis.push({ v: Number(_agents).toLocaleString(), k: 'Agents simulated' });
+      if (_sTl.length) _kpis.push({ v: String(_sTl.length), k: 'Interaction rounds' });
+      if (Array.isArray(_an.actionmix) && _an.actionmix.length) {
+        const _tot = _an.actionmix.reduce((a, b) => a + (Number(b.value) || 0), 0);
+        if (_tot) _kpis.push({ v: _tot.toLocaleString(), k: 'Agent actions' });
+      }
+      const _lastS = _sTl.length ? _sTl[_sTl.length - 1] : null;
+      if (_lastS && _lastS.score != null) {
+        _kpis.push({ v: `${Math.round(_lastS.score)}<span style="font-size:0.5em;color:#94a3b8;">/100</span>`, k: 'Crowd sentiment' });
+      }
+      const _shownKpis = _kpis.slice(0, 4);
+      const kpiBandHtml = _shownKpis.length ? `
+        <div class="report-doc__kpis" style="display:flex;flex-wrap:wrap;gap:0;border:1px solid #e2e8f0;border-radius:10px;margin-top:26px;overflow:hidden;">
+          ${_shownKpis.map((s, i) => `
+            <div style="flex:1 1 140px;min-width:130px;padding:18px 22px;${i < _shownKpis.length - 1 ? 'border-right:1px solid #e2e8f0;' : ''}">
+              <div style="font-family:'Source Serif 4',serif;font-size:30px;line-height:1.05;color:#0f172a;font-weight:600;">${s.v}</div>
+              <div style="font-family:'Inter Tight',sans-serif;font-size:12px;color:#64748b;margin-top:6px;letter-spacing:0.02em;">${s.k}</div>
+            </div>`).join('')}
+        </div>` : '';
+      const blufHtml = adapted.abstract ? `
+        <div class="report-doc__bluf" style="margin-top:24px;padding:16px 20px;border-left:4px solid #c2a15a;border-radius:0 10px 10px 0;background:#faf8f2;">
+          <span style="display:block;font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a9853f;margin-bottom:8px;">Bottom line</span>
+          <div style="${BODY_STYLE}font-style:normal;color:#1e293b;">${adapted.abstract}</div>
+        </div>` : '';
+
       docEl.innerHTML = `
         <header class="report-doc__head" style="padding:48px 48px 32px;">
           <div class="report-doc__top">
@@ -1347,7 +1380,8 @@ export function createReport() {
           </div>
           <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
           ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
-          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${adapted.abstract}</div>` : ''}
+          ${blufHtml}
+          ${kpiBandHtml}
         </header>
         ${sectionsHtml}
         ${coreDeptsHtml}

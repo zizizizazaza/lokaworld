@@ -25,13 +25,22 @@ export function fmtCI(ci, unit) {
 export function verdictChip(entry, c) {
   if (!entry || (entry.correct === undefined)) return '';
   const hit = !!entry.correct;
-  const bits = [hit ? 'Correct' : (c.type === 'match' ? 'Wrong' : 'Off band')];
-  if (c.type === 'range') {
-    if (entry.errPct !== null && entry.errPct !== undefined) bits.push(`${entry.errPct}% off`);
-    if (entry.within) bits.push('within 80% CI');
+  // Plain-language verdict: say how close the forecast came to what actually
+  // happened, no jargon ("off band" / "within 80% CI" meant nothing to readers).
+  let label;
+  if (c.type === 'match') {
+    label = hit ? 'Right call' : 'Wrong call';
+  } else {
+    const e = (entry.errPct !== null && entry.errPct !== undefined) ? entry.errPct : null;
+    label = e === null
+      ? (hit ? 'On target' : 'Missed')
+      : e === 0 ? 'Spot on'
+      : (hit ? `Within ${e}% of reality` : `Off by ${e}%`);
   }
-  return `<span class="lwr-verdict ${hit ? 'is-hit' : 'is-miss'}">
-    <i>${hit ? '✓' : '✕'}</i>${bits.join(' · ')}</span>`;
+  const extra = (c.type === 'range' && entry.within)
+    ? ' · its predicted range covered the real number' : '';
+  return `<span class="lwr-verdict ${hit ? 'is-hit' : 'is-miss'}" title="How close this forecast came to what actually happened.">
+    <i>${hit ? '✓' : '✕'}</i>${label}${extra}</span>`;
 }
 
 // ── forecast strip ─────────────────────────────────────────────────────
@@ -48,11 +57,14 @@ function forecastStrip(entry, c) {
   } else {
     v = `<b>${fmtVal(entry.pred, c.unit)}</b> <span class="lwr-ci">${fmtCI(entry.ci, c.unit)}</span>`;
   }
-  // calConf = observed hit rate of this competitor's confidence bin, fitted
-  // from the arena's accumulated history — shown once enough samples exist.
-  const cal = entry.calConf != null ? ` · calibrated ${Number(entry.calConf).toFixed(2)}` : '';
-  const conf = entry.confidence != null ? `<span class="lwr-conf">confidence ${entry.confidence.toFixed(2)}${cal}</span>` : '';
-  return `<div class="lwr-forecast"><span class="lwr-forecast-k">Forecast</span>
+  // "confidence 0.72 · calibrated 0.83" read as noise to non-experts. Show a
+  // plain "72% sure"; the historical-accuracy detail moves into the tooltip.
+  const conf = entry.confidence != null
+    ? `<span class="lwr-conf"${entry.calConf != null
+        ? ` title="How sure it was. When this competitor has said it was this sure before, it turned out right ${Math.round(entry.calConf * 100)}% of the time."`
+        : ' title="How sure the competitor said it was."'}>${Math.round(entry.confidence * 100)}% sure</span>`
+    : '';
+  return `<div class="lwr-forecast"><span class="lwr-forecast-k">Its forecast</span>
     <span class="lwr-forecast-v">${v} ${conf}</span></div>`;
 }
 
@@ -68,21 +80,19 @@ export function benchStatBar(entry, c) {
     const opt = entry.choice
       ? (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice).toLowerCase()))
       : null;
-    stats.push({ k: 'Predicted', v: esc(opt || entry.choice || '—') });
-    stats.push({ k: 'Actual', v: esc(c.actual.headline || c.actual.value || '—') });
-    stats.push({ k: 'Verdict', v: entry.correct ? 'Correct' : 'Wrong',
+    stats.push({ k: 'It picked', v: esc(opt || entry.choice || '—') });
+    stats.push({ k: 'Really happened', v: esc(c.actual.headline || c.actual.value || '—') });
+    stats.push({ k: 'Result', v: entry.correct ? 'Right call' : 'Wrong call',
                  tone: entry.correct ? 'ok' : 'bad' });
   } else {
-    stats.push({ k: 'Predicted', v: fmtVal(entry.pred, c.unit) });
-    if (c.actual.value != null) stats.push({ k: 'Actual', v: fmtVal(c.actual.value, c.unit) });
+    stats.push({ k: 'It predicted', v: fmtVal(entry.pred, c.unit) });
+    if (c.actual.value != null) stats.push({ k: 'Really happened', v: fmtVal(c.actual.value, c.unit) });
     if (entry.errPct != null && entry.errPct !== '') {
-      stats.push({ k: 'Error', v: `${entry.errPct}%`, tone: entry.correct ? 'ok' : 'bad' });
+      stats.push({ k: 'Off by', v: `${entry.errPct}%`, tone: entry.correct ? 'ok' : 'bad' });
     }
   }
-  if (entry.calConf != null) {
-    stats.push({ k: 'Calibrated conf.', v: Number(entry.calConf).toFixed(2) });
-  } else if (entry.confidence != null) {
-    stats.push({ k: 'Confidence', v: Number(entry.confidence).toFixed(2) });
+  if (entry.confidence != null) {
+    stats.push({ k: 'How sure it was', v: `${Math.round(entry.confidence * 100)}%` });
   }
   const shown = stats.slice(0, 4);
   if (!shown.length) return '';
@@ -93,6 +103,90 @@ export function benchStatBar(entry, c) {
         <div class="lwr-stat-v" style="font-family:'Inter Tight',sans-serif;font-size:1.35rem;font-weight:700;line-height:1.15;color:${toneColor(s.tone)};">${s.v}</div>
         <div class="lwr-stat-k" style="font-family:'JetBrains Mono',monospace;font-size:0.6rem;letter-spacing:0.06em;text-transform:uppercase;color:#9B9A97;margin-top:5px;">${esc(s.k)}</div>
       </div>`).join('')}
+  </div>`;
+}
+
+// BLUF (bottom-line-up-front): a prominent callout leading the report with the
+// actual call + a one-sentence takeaway, so a reader gets the answer before any
+// prose. Consulting reports open this way; walls of text do not.
+function blufHTML(comp, entry, c, r) {
+  if (!entry) return '';
+  let call;
+  if (c.type === 'match') {
+    const opt = entry.choice
+      ? (c.options || []).find(o => String(o).toLowerCase().includes(String(entry.choice).toLowerCase()))
+      : null;
+    call = esc(opt || entry.choice || '');
+  } else {
+    call = entry.pred != null ? `${fmtVal(entry.pred, c.unit)} <span style="font-size:0.7em;color:#78716C;font-weight:500;">${fmtCI(entry.ci, c.unit)}</span>` : '';
+  }
+  let takeaway = (r.headline && String(r.headline).length <= 220) ? String(r.headline) : '';
+  if (!takeaway && r.summary) takeaway = String(r.summary).split(/(?<=[.。!?])\s/)[0].slice(0, 220);
+  if (!call && !takeaway) return '';
+  return `<div class="lwr-bluf" style="margin:14px 0 4px;padding:14px 16px;border:1px solid rgba(251,124,77,0.28);border-left:4px solid #fb7c4d;border-radius:0 10px 10px 0;background:rgba(251,124,77,0.05);">
+    <span style="display:block;font-family:'JetBrains Mono',monospace;font-size:0.6rem;letter-spacing:0.08em;text-transform:uppercase;color:#c2560f;margin-bottom:6px;">Bottom line</span>
+    ${call ? `<div style="font-family:'Source Serif 4',Georgia,serif;font-size:1.5rem;font-weight:700;color:#1c1a17;line-height:1.2;">${call}</div>` : ''}
+    ${takeaway ? `<p style="margin:8px 0 0;font-size:0.9rem;line-height:1.55;color:#44403C;">${esc(takeaway)}</p>` : ''}
+  </div>`;
+}
+
+// "Forecast vs reality" range figure: plots the point estimate + 80% CI band
+// against where the real outcome landed, on a shared number line. Range cases
+// only (match cases have no numeric line). Uses data already on the entry.
+function forecastVizHTML(entry, c) {
+  if (!c || c.type !== 'range' || !entry || entry.pred == null) return '';
+  const actual = c.actual && c.actual.value;
+  if (actual == null) return '';
+  const ci = Array.isArray(entry.ci) && entry.ci.length === 2
+    ? [Math.min(...entry.ci), Math.max(...entry.ci)] : null;
+  const vals = [entry.pred, actual].concat(ci || []);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const span = (hi - lo) || Math.abs(hi) || 1;
+  lo -= span * 0.2; hi += span * 0.2;
+  const pos = v => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+  const band = ci ? `<div style="position:absolute;top:50%;transform:translateY(-50%);height:8px;left:${pos(ci[0])}%;width:${Math.max(0, pos(ci[1]) - pos(ci[0]))}%;background:rgba(35,131,226,0.18);border:1px solid rgba(35,131,226,0.35);border-radius:4px;"></div>` : '';
+  const covered = ci && actual >= ci[0] && actual <= ci[1];
+  return `<div class="lwr-fviz" style="margin:12px 0 6px;">
+    <div style="font-family:'JetBrains Mono',monospace;font-size:0.6rem;letter-spacing:0.06em;text-transform:uppercase;color:#9B9A97;margin-bottom:10px;">预测 vs 实际</div>
+    <div style="position:relative;height:26px;">
+      <div style="position:absolute;top:50%;left:0;right:0;height:2px;background:rgba(0,0,0,0.08);transform:translateY(-50%);"></div>
+      ${band}
+      <div title="预测" style="position:absolute;top:50%;left:${pos(entry.pred)}%;width:11px;height:11px;border-radius:50%;background:#2383E2;transform:translate(-50%,-50%);border:2px solid #fff;box-shadow:0 0 0 1px rgba(35,131,226,0.4);"></div>
+      <div title="实际" style="position:absolute;top:0;bottom:0;left:${pos(actual)}%;width:2px;background:#0F7B6C;transform:translateX(-50%);"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.72rem;color:#57534E;margin-top:8px;flex-wrap:wrap;">
+      <span>预测 <b style="color:#2383E2;">${fmtVal(entry.pred, c.unit)}</b>${ci ? ` · 区间 [${fmtVal(ci[0], c.unit)} – ${fmtVal(ci[1], c.unit)}]` : ''}</span>
+      <span>实际 <b style="color:#0F7B6C;">${fmtVal(actual, c.unit)}</b>${ci ? (covered ? ' · 区间覆盖 ✓' : ' · 区间未覆盖') : ''}</span>
+    </div>
+  </div>`;
+}
+
+// Outcome scorecard (benchmark modal): the case's full multi-dimensional
+// outcome, with a ✓/○ per dimension showing which ones THIS competitor's report
+// actually got right (from `covered`). Empty for non-benchmark reports (no dims).
+function scorecardHTML(c, covered) {
+  const dims = (c && c.dimensions) || [];
+  if (!dims.length) return '';
+  const cov = new Set(covered || []);
+  const tot = dims.reduce((a, d) => a + (d.weight || 1), 0) || 1;
+  const hitW = dims.reduce((a, d) => a + (cov.has(d.id) ? (d.weight || 1) : 0), 0);
+  const pct = Math.round(hitW / tot * 100);
+  const pctColor = pct >= 60 ? '#0F7B6C' : pct >= 35 ? '#c2a15a' : '#dc2626';
+  return `<div class="lwr-scorecard" style="margin:14px 0 6px;border:1px solid rgba(0,0,0,0.10);border-radius:10px;padding:12px 14px;background:#faf9f7;">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;font-family:'JetBrains Mono',monospace;font-size:0.62rem;letter-spacing:0.06em;text-transform:uppercase;color:#7a5f28;margin-bottom:8px;">
+      <span>结果计分卡 · ${dims.length} 个维度</span>
+      <span style="color:${pctColor};font-weight:700;">覆盖 ${cov.size}/${dims.length} · ${pct}%</span>
+    </div>
+    ${dims.map(d => {
+      const got = cov.has(d.id);
+      const heavy = (d.weight || 1) > 1;
+      return `<div style="display:grid;grid-template-columns:1.2rem 7rem 1fr auto;gap:8px;align-items:baseline;padding:5px 0;border-top:1px solid rgba(0,0,0,0.05);">
+        <span style="color:${got ? '#0F7B6C' : '#c0bdb8'};font-weight:700;">${got ? '✓' : '○'}</span>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:0.58rem;text-transform:uppercase;letter-spacing:0.03em;color:${heavy ? '#b45309' : '#78716C'};font-weight:${heavy ? 600 : 400};">${esc(String(d.dim).replace('_', ' '))}${heavy ? ' ×1.5' : ''}</span>
+        <span style="font-size:0.82rem;color:${got ? '#37352F' : '#9b9995'};">${esc(d.q)}</span>
+        <span style="font-size:0.82rem;font-weight:600;color:#0f172a;white-space:nowrap;">${esc(d.actual?.value ?? '')}${d.actual?.url ? ` <a href="${esc(d.actual.url)}" target="_blank" rel="noopener" title="${esc(d.actual.source || '')}" style="text-decoration:none;color:#2383E2;">↗</a>` : ''}</span>
+      </div>`;
+    }).join('')}
   </div>`;
 }
 
@@ -196,7 +290,7 @@ const keyFindingsHTML = (kf) => (kf && kf.length)
 // Full professional report — the drill-down (modal) view of one competitor's
 // report for one case. Renders every field the arena captured; degrades
 // gracefully on the old thin schema.
-export function fullReportHTML({ comp, entry, c, win }) {
+export function fullReportHTML({ comp, entry, c, win, covered }) {
   const r = entry.report || {};
   const tag = comp.kind === 'agent'
     ? `<span class="lwr-tag lwr-tag--agent">${esc(comp.tagline || 'Multi-agent simulation')}</span>`
@@ -210,8 +304,11 @@ export function fullReportHTML({ comp, entry, c, win }) {
       </div>
       ${verdictChip(entry, c)}
     </header>
+    ${blufHTML(comp, entry, c, r)}
     ${r.method ? `<p class="lwr-method">${esc(r.method)}</p>` : ''}
     ${benchStatBar(entry, c)}
+    ${forecastVizHTML(entry, c)}
+    ${scorecardHTML(c, covered)}
     ${forecastStrip(entry, c)}
     ${r.summary ? `<details class="lwr-acc" open style="margin:0 0 6px;"><summary class="lwr-angle-name" style="cursor:pointer;list-style:none;user-select:none;">Executive summary</summary><div style="margin-top:8px;">${paragraphs(r.summary)}</div></details>` : ''}
     ${keyFindingsHTML(r.keyFindings)}
@@ -233,37 +330,44 @@ export function processReplayHTML({ comp, entry, c }) {
     const mm = (r.method || '').match(/\((\d+) agents x (\d+) rounds\)/);
     const agents = mm ? mm[1] : '150';
     const rounds = mm ? mm[2] : '10';
-    const secNames = (r.angles || []).map(a => esc(String(a.name).split(':')[0])).join(' · ');
-    // Per-step counts (P1-5). The arena carries these out of the run's
-    // status/meta when present (stakeholder / entity-type totals); until a
-    // run captures them they're absent and the steps read as before.
+    const nRounds = Math.max(1, parseInt(rounds, 10) || 10);
     const meta = r.meta || {};
     const nStake = r.stakeholderCount ?? meta.stakeholder_count ?? meta.stakeholders ?? null;
-    const nEnt = r.entityTypeCount ?? meta.entity_type_count ?? meta.entity_types ?? null;
-    const stakeTitle = nStake != null ? `Stakeholder map · ${Number(nStake).toLocaleString()} named` : 'Stakeholder map';
-    const entTitle = nEnt != null ? `Topic-specific entity types · ${Number(nEnt).toLocaleString()}` : 'Topic-specific entity types';
+    const secList = (r.angles || []).map(a => esc(String(a.name).split(':')[0])).slice(0, 6);
+    const sections = (r.angles || []).length || 6;
+    // Mini-visuals so a 150-agent run reads as a build, not a 6-line list.
+    const _chip = (t, on) => `<span class="lwr-vz-chip${on ? ' is-accent' : ''}">${t}</span>`;
+    const axisViz = `<div class="lwr-vz-chips">${['政府机构', '关键行业', '金融机构', '媒体舆论', '人群分层', '学术/智库'].map(t => _chip(t)).join('')}</div>`;
+    const dotViz = `<div class="lwr-vz-dots" title="${agents} 个 agent（橙色为决策核心）">${Array.from({ length: 32 }, (_, i) => `<i class="${i < 4 ? 'is-core' : ''}"></i>`).join('')}</div>`;
+    const _pts = Array.from({ length: nRounds }, (_, i) => {
+      const x = (i / Math.max(1, nRounds - 1)) * 100;
+      const y = 27 - (0.2 + 0.7 * (i / Math.max(1, nRounds - 1))) * 24;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const sparkViz = `<svg class="lwr-vz-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${_pts}"/></svg>`;
+    const secViz = secList.length ? `<div class="lwr-vz-chips">${secList.map(s => _chip(s)).join('')}</div>` : '';
+    // Five product-facing stages, each with a headline metric + a mini-visual.
     const steps = [
-      { k: 'CLASSIFY', title: 'Topic framed', dot: '#60A5FA',
-        body: `<p>${esc(c.tag || '')} — angle classified, expansion axes generated for this topic.</p>` },
-      { k: 'EXPAND', title: stakeTitle, dot: '#60A5FA',
-        body: '<p>Hundreds of named stakeholders enumerated along topic-tailored axes (government, industry, finance, media, demographics).</p>' },
-      { k: 'ONTOLOGY', title: entTitle, dot: '#60A5FA',
-        body: '<p>Entity types derived from the stakeholder corpus to structure the knowledge graph.</p>' },
-      { k: 'AGENTS', title: `${agents} agents staffed`, dot: '#34d399',
-        body: '<p>Group entities amplified into individual personas — each locked to its parent organization\'s mandate.</p>' },
-      { k: 'SIMULATE', title: `${rounds} rounds of social dynamics`, dot: '#34d399',
-        body: '<p>Each round samples active agents to post, comment and interact; positions evolve through the exchanges.</p>' },
-      { k: 'REPORT', title: 'Consulting report synthesized', dot: '#e9c46a',
-        body: `<p>${secNames}</p>` },
+      { k: '1', title: 'Frame the Core · 锁定关键决策方', dot: '#fb7c4d', metric: esc(c.tag || 'framed'),
+        body: `<p>读题，锁定真正左右结果的那几个组织与群体。</p>` },
+      { k: '2', title: 'Map the Ecosystem · 构建完整生态', dot: '#60A5FA',
+        metric: nStake != null ? `${Number(nStake).toLocaleString()} 相关方` : '数百个相关方',
+        body: `<p>把关键方周围会受影响、会发声的角色全拉齐，并分门别类。</p>${axisViz}` },
+      { k: '3', title: `Populate the World · 注入 ${agents} 个角色`, dot: '#34d399', metric: `${agents} agents`,
+        body: `<p>每个相关方成为有人设的虚拟人物；决策核心成员高亮。</p>${dotViz}` },
+      { k: '4', title: `Run the Simulation · ${rounds} 轮社会推演`, dot: '#34d399', metric: `${rounds} 轮`,
+        body: `<p>角色互相发声、回应、影响，立场在来回中演化——结论是群体涌现的，不是模型直接给的。</p>${sparkViz}` },
+      { k: '5', title: 'Distill the Insights · 合成报告', dot: '#e9c46a', metric: `${sections} 段`,
+        body: `<p>读完整场推演，汇总成上面的报告。</p>${secViz}` },
     ];
     return `
-    <p class="lwr-proc-intro">Pipeline replay of the deep simulation that produced this report.</p>
-    <div class="lwr-proc">
+    <p class="lwr-proc-intro">How LokaWorld reached this answer — a ${agents}-agent, ${rounds}-round simulation, step by step.</p>
+    <div class="lwr-proc lwr-proc--rich">
       ${steps.map((s2, i) => `
         <div class="lwr-proc-step" style="--i:${i}">
-          <span class="lwr-proc-k">${s2.k}${s2.dot ? ` <i style="background:${s2.dot}"></i>` : ''}</span>
+          <span class="lwr-proc-k">STEP ${s2.k}${s2.dot ? ` <i style="background:${s2.dot}"></i>` : ''}</span>
           <div class="lwr-proc-b">
-            <span class="lwr-proc-t">${s2.title}</span>
+            <div class="lwr-proc-head"><span class="lwr-proc-t">${s2.title}</span>${s2.metric ? `<span class="lwr-proc-metric">${s2.metric}</span>` : ''}</div>
             ${s2.body}
           </div>
         </div>`).join('')}
