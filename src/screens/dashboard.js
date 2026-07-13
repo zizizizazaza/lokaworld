@@ -285,12 +285,6 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       }
       #screen-dashboard .plan-card--active {
         border-color:rgba(15,23,42,0.07);
-        cursor:default;   /* running cards aren't clickable — no sim view to open */
-      }
-      /* running card is not a link → no lift/shadow on hover (would imply click) */
-      #screen-dashboard .plan-card--active:hover { transform:none; box-shadow:none; }
-      #screen-dashboard .plan-card__action--muted {
-        color:#9a938a; font-style:normal;
       }
       #screen-dashboard .plan-card--failed { opacity:0.78; cursor:pointer; }
       #screen-dashboard .plan-card--failed:hover {
@@ -569,7 +563,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         </div>
         <div class="plan-card__footer">
           ${cancelBtn}
-          <div class="plan-card__action plan-card__action--muted">Report opens automatically when ready</div>
+          <div class="plan-card__action">View progress →</div>
         </div>
       </div>
     `;
@@ -853,11 +847,27 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       }
 
       // Card click handlers
-      // Active (running) cards are NOT clickable — the Simulation screen is
-      // hidden from the flow, so there's no live-progress view to open. The
-      // run finishes on its own and moves to the Completed list (report opens
-      // automatically). Only the per-card Cancel button below is actionable.
-      // (Whole-card click / "View progress" reattach removed on purpose.)
+      activeList.querySelectorAll('.plan-card').forEach(card => {
+        card.addEventListener('click', () => {
+          const pid = card.dataset.projectId;
+          // Active cards are running runs — reattach via the live-poll
+          // path instead of trying to load them as finished projects
+          // (which 404s and dumps the user into the "No simulation
+          // running" empty-state). The progress-fill child carries
+          // run_id from the dashboard payload.
+          const fill = card.querySelector('.plan-card__progress-fill');
+          const runId = fill && fill.dataset.runId;
+          if (runId) {
+            window.dispatchEvent(new CustomEvent('loka:reattach-run', {
+              detail: { runId, projectId: pid },
+            }));
+            return;
+          }
+          // No run_id on the card (unusual — older DB rows from before
+          // we stored run_id). Fall back to the original load path.
+          if (onOpenSimulation) onOpenSimulation(pid);
+        });
+      });
       // Per-card Cancel — same backend call as the in-Simulation button,
       // wrapped in the shared confirm modal so users get one consistent
       // destructive-action UX. stopPropagation so the card's click
