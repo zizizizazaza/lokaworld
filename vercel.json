@@ -10,7 +10,8 @@
       "destination": "http://54.179.155.13:5003/api/:path*"
     },
     {
-      "source": "/((?!api/).*)",
+      "//": "SPA fallback — route unknown paths to index.html, BUT exclude api/, assets/, and any request with a file extension (.js/.css/.png/...). Without those exclusions a missing hashed JS (e.g. a stale index-XXXX.js referenced by a cached old HTML) fell through to index.html and was served as text/html, tripping the browser's strict module MIME check ('Failed to load module script'). Excluded requests now correctly 404 instead of masquerading as HTML.",
+      "source": "/((?!api/|assets/|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
   ],

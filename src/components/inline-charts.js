@@ -139,6 +139,57 @@ export function renderIndustryChart(canvas, data) {
   });
 }
 
+// ——— Action-mix donut (canvas fallback for the ECharts version) ————————
+export function renderActionMixChart(canvas, data) {
+  const rows = (Array.isArray(data) ? data : []).filter(d => Number.isFinite(d && d.value) && d.value > 0);
+  if (!canvas || !rows.length) { drawEmpty(canvas, 'No activity data'); return; }
+  const { ctx, w, h } = setupDpr(canvas);
+  const cx = w * 0.34, cy = h / 2, r = Math.min(w * 0.3, h * 0.42), inner = r * 0.55;
+  const total = rows.reduce((s, d) => s + (d.value || 0), 0) || 1;
+  let a0 = -Math.PI / 2;
+  rows.forEach((d) => {
+    const slice = ((d.value || 0) / total) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a0 + slice); ctx.closePath();
+    ctx.fillStyle = d.color || '#a9853f'; ctx.fill();
+    a0 += slice;
+  });
+  // donut hole
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.arc(cx, cy, inner, 0, Math.PI * 2); ctx.fill();
+  ctx.globalCompositeOperation = 'source-over';
+  // legend
+  const lx = cx + r + 24; let ly = cy - (rows.length * 16) / 2;
+  rows.slice(0, 8).forEach((d) => {
+    ctx.fillStyle = d.color || '#a9853f'; ctx.fillRect(lx, ly, 10, 10);
+    ctx.font = '10px Inter'; ctx.fillStyle = '#37352F'; ctx.textAlign = 'left';
+    const pct = (((d.value || 0) / total) * 100).toFixed(0);
+    ctx.fillText(`${d.label} · ${pct}%`, lx + 14, ly + 9);
+    ly += 16;
+  });
+}
+
+// ——— Top-voices horizontal bars (canvas fallback for the ECharts version) —
+export function renderTopVoicesChart(canvas, data) {
+  const rows = (Array.isArray(data) ? data : []).filter(d => Number.isFinite(d && d.value));
+  if (!canvas || !rows.length) { drawEmpty(canvas, 'No participant data'); return; }
+  const { ctx, w, h } = setupDpr(canvas);
+  const pad = { top: 12, right: 44, bottom: 12, left: 150 };
+  const cw = w - pad.left - pad.right, ch = h - pad.top - pad.bottom;
+  const sorted = [...rows].sort((a, b) => (b.value || 0) - (a.value || 0));
+  const maxVal = Math.max(...sorted.map(d => d.value || 0)) * 1.1 || 1;
+  const barH = Math.min(20, (ch / sorted.length) - 5);
+  sorted.forEach((item, i) => {
+    const y = pad.top + (ch / sorted.length) * i + 2;
+    const barW = ((item.value || 0) / maxVal) * cw;
+    ctx.font = '11px Inter'; ctx.fillStyle = '#37352F'; ctx.textAlign = 'right';
+    ctx.fillText(String(item.label).slice(0, 22), pad.left - 8, y + barH / 2 + 4);
+    ctx.fillStyle = '#a9853f'; ctx.fillRect(pad.left, y, barW, barH);
+    ctx.font = '10px JetBrains Mono'; ctx.fillStyle = '#7a5f28'; ctx.textAlign = 'left';
+    ctx.fillText(String(item.value), pad.left + barW + 6, y + barH / 2 + 4);
+  });
+}
+
 // ——— Flow pie chart ————————————————————————————————————————————
 export function renderFlowChart(canvas, data) {
   if (!canvas || !data || !Array.isArray(data.sources) || !data.sources.length) {
@@ -278,6 +329,8 @@ const RENDERERS = {
   flow: (canvas, a) => renderFlowChart(canvas, a.flow),
   heatmap: (canvas, a) => renderHeatmapChart(canvas, a.heatmap),
   sentiment: (canvas, a) => renderSentimentChart(canvas, a.sentiment),
+  actionmix: (canvas, a) => renderActionMixChart(canvas, a.actionmix),
+  topvoices: (canvas, a) => renderTopVoicesChart(canvas, a.topvoices),
 };
 
 // ── ECharts (gold editorial) — aligns the report page's inline figures with
@@ -545,13 +598,11 @@ export function hasChartData(chartId, analyticsPayload) {
           || (Array.isArray(a.values) && a.values.length > 0)
           || (Array.isArray(a.segments) && a.segments.length > 0);
     case 'heatmap':
-      // Backend's aggregate_heatmap returns `hotspots` (see chart_aggregator),
-      // and renderHeatmapChart reads `data.hotspots` too — but this guard used
-      // to check `cells`, which never exists, so the heatmap was ALWAYS judged
-      // "no data" and hidden. Check the real field. (`cells` kept as a fallback
-      // in case a future aggregator emits that shape.)
-      return (Array.isArray(a.hotspots) && a.hotspots.length > 0)
-          || (Array.isArray(a.cells) && a.cells.length > 0);
+      // Geographic Heatmap is intentionally retired — the bubble-scatter proxy
+      // was confusing (not a real map) and added little over the other figures.
+      // Always report "no data" so report.js hides the placeholder + its caption
+      // wherever the LLM still asks for a [[chart:heatmap]].
+      return false;
     case 'sentiment':
       return (Array.isArray(a.series) && a.series.length > 0)
           || (Array.isArray(a.values) && a.values.length > 0);
@@ -561,10 +612,11 @@ export function hasChartData(chartId, analyticsPayload) {
       // array — show if it has at least one positive-valued row.
       return Array.isArray(a) && a.some(d => Number.isFinite(d && d.value) && d.value > 0);
     default:
-      // Unknown chart id — fall back to "render anyway" so users can
-      // still see what the LLM asked for, even if the renderer paints
-      // an Unknown badge.
-      return true;
+      // Unknown chart id (no Canvas/ECharts renderer for it) — hide the
+      // placeholder instead of rendering a grey "Unknown chart: xxx" box.
+      // We can only paint charts we have a renderer for, so if there's no
+      // entry in RENDERERS this id can never produce anything meaningful.
+      return false;
   }
 }
 
