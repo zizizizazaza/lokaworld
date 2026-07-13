@@ -1019,7 +1019,12 @@ export function createAgents(onComplete) {
           <input type="range" min="1" max="10" value="5" id="speed-slider"/>
           <span id="speed-label">5×</span>
         </div>
-        <button class="sim-control-btn sim-control-btn--primary" id="btn-start-sim" style="margin-left:auto;">Launch simulation →</button>
+        <!-- Launch simulation: legacy two-phase entry (World Build → manual
+             Launch → Phase 2). The current flow auto-runs plan→run, so this is
+             never needed. Hidden (not deleted) — the 6 call sites that toggle
+             its disabled/label state still resolve the element, no null guards
+             needed. Remove display:none to bring it back. -->
+        <button class="sim-control-btn sim-control-btn--primary" id="btn-start-sim" style="margin-left:auto;display:none;">Launch simulation →</button>
       </footer>
     </aside>
   `;
@@ -1765,13 +1770,20 @@ export function createAgents(onComplete) {
   // "no simulation running" empty state.
   window.addEventListener('loka:run-planning', (e) => {
     planningActive = true;
-    // Brand-new run is being planned: drop any PRIOR project's cached graph
-    // NOW (this fires before the Simulation screen's _runAnimation/produceData
-    // runs), so the "Forming world model…" phase starts from an empty canvas
-    // instead of flashing the previous report's nodes. run-started clears it
-    // again later, but that's too late — the first render already happened.
+    // Brand-new run is being planned: drop ALL prior-run residual state NOW
+    // (this fires before the Simulation screen's _runAnimation/produceData
+    // runs), so the "Forming world model…" phase starts from a truly empty
+    // canvas instead of flashing the previous run's nodes. Must reset THREE
+    // things or the sparkles+stale-nodes overlap bug returns:
+    //   • customGraphData  — a loaded project's cached graph
+    //   • _liveAcc         — the previous run's accumulated live nodes
+    //   • _liveGrowStarted — the one-shot grow-in flag; if it stays true (a
+    //       cancelled/failed run leaves it set), the next run's first real
+    //       node never fires the sparkles fade-out, so the sparkles and the
+    //       new nodes render on top of each other. This is the reported bug.
     customGraphData = null;
     resetLiveAcc();
+    _liveGrowStarted = false;
     if (el._cosmosRebuild) { try { el._cosmosRebuild(); } catch (_) {} }
     const _emptyP = el.querySelector('#sim-empty');
     if (_emptyP) _emptyP.style.display = 'none';
@@ -1841,6 +1853,7 @@ export function createAgents(onComplete) {
   window.addEventListener('loka:run-completed', () => {
     progressiveRunActive = false;
     planningActive = false;
+    _liveGrowStarted = false;   // re-arm grow-in so the NEXT run fades sparkles
     _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);
@@ -1863,6 +1876,7 @@ export function createAgents(onComplete) {
   window.addEventListener('loka:run-failed', (e) => {
     progressiveRunActive = false;
     planningActive = false;
+    _liveGrowStarted = false;   // re-arm grow-in so the NEXT run fades sparkles
     _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);
@@ -1880,6 +1894,7 @@ export function createAgents(onComplete) {
   window.addEventListener('loka:run-cancelled', () => {
     progressiveRunActive = false;
     planningActive = false;
+    _liveGrowStarted = false;   // re-arm grow-in so the NEXT run fades sparkles
     _hidePlanningSparkles();
     _activeRunId = null;
     _setCancelBtnVisible(false);

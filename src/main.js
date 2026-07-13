@@ -19,6 +19,11 @@ import { getShareToken } from './lib/share_mode.js';
 const app = document.querySelector('#app');
 let currentScreen = 0;
 const screens = [];
+// True while the user is viewing a COMPLETED report opened from Profile (not
+// reached via the live Scenario→Simulation→Report flow). In that case the nav
+// hides the Scenario step (see the nav-render block in goToScreen). Set by
+// onOpenReport; cleared by any navigation that isn't "land on Report".
+let _reportFromProfile = false;
 
 // Flow nav — matches the LokaWorld Flow design (sentence-case step pills,
 // Inter Tight 13.6px, JetBrains Mono numerals). Brand collapses to "← back"
@@ -45,7 +50,9 @@ navbar.innerHTML = `
   <div class="flow-nav__steps" id="nav-steps">
     <button class="flow-nav__step is-active" data-screen="1"><span class="flow-nav__step-num">01</span><span>Scenario</span></button>
     <div class="flow-nav__step-line"></div>
-    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">02</span><span>Report</span></button>
+    <button class="flow-nav__step" data-screen="3"><span class="flow-nav__step-num">02</span><span>Simulation</span></button>
+    <div class="flow-nav__step-line"></div>
+    <button class="flow-nav__step" data-screen="4"><span class="flow-nav__step-num">03</span><span>Report</span></button>
   </div>
   <div class="flow-nav__right" style="display:flex; align-items:center; gap:10px;">
     <button class="flow-nav__cta" data-screen="1">Start simulation →</button>
@@ -421,9 +428,34 @@ function goToScreen(index, opts = {}) {
     if (index === 6) wbBtn.setAttribute('aria-current', 'page');
     else wbBtn.removeAttribute('aria-current');
   }
+  // Profile-opened report: hide the Scenario step so the reader isn't shown a
+  // flow they didn't take. The flag stays set across THIS session — including
+  // when the user taps into Simulation from that report — so Scenario doesn't
+  // pop back. It only clears when they land on Scenario itself (screen 1) or
+  // leave the workflow entirely (Home / Profile / etc.).
+  if (index === 1 || index < 1 || index > 4) _reportFromProfile = false;
+  // Hide Scenario whenever the flag is set and we're inside the workflow
+  // (Report or the Simulation the user tapped into from that report).
+  const hideScenarioStep = _reportFromProfile && index >= 1 && index <= 4;
   navbar.querySelectorAll('.flow-nav__step').forEach((btn) => {
     const i = parseInt(btn.dataset.screen, 10);
     btn.classList.remove('is-active', 'is-done');
+    if (i === 1) {
+      // Scenario (data-screen="1") + its trailing connector line.
+      btn.style.display = hideScenarioStep ? 'none' : '';
+      const line = btn.nextElementSibling;
+      if (line && line.classList.contains('flow-nav__step-line')) {
+        line.style.display = hideScenarioStep ? 'none' : '';
+      }
+    }
+    // Renumber: when Scenario is hidden the visible steps become 01/02
+    // (Simulation, Report); otherwise restore the natural 01/02/03.
+    const numEl = btn.querySelector('.flow-nav__step-num');
+    if (numEl) {
+      const nat = { 1: '01', 3: '02', 4: '03' };      // natural (all shown)
+      const shifted = { 3: '01', 4: '02' };           // Scenario hidden
+      numEl.textContent = (hideScenarioStep ? shifted[i] : nat[i]) || numEl.textContent;
+    }
     if (index >= 1 && index <= 4) {
       if (i < index)      btn.classList.add('is-done');
       else if (i === index) btn.classList.add('is-active');
@@ -507,12 +539,12 @@ function init() {
     // both flows go through the same DAG path — the uploaded file's
     // extracted text rides in `params.docText` and gets injected into
     // stakeholder_expander's extra_context server-side.
-    // Simulation screen is hidden from the flow (per request): the user never
-    // sees the live sim view. Instead we STAY on Scenario, show a waiting
-    // overlay, and run the plan→run pipeline in the background. When it
-    // finishes, loka:navigate-to-report jumps straight to the Report.
-    // The invite gate + light confirm already fired in input.js.
-    if (input._showRunWaiting) input._showRunWaiting();
+    // Go straight to Simulation and run the plan→run pipeline in the
+    // background. The invite gate + light confirm already fired in input.js.
+    // clearProject: this is a BRAND-NEW run — drop any ?project= left over
+    // from a previous run so the fresh Simulation screen doesn't
+    // auto-hydrate the old project's knowledge graph.
+    goToScreen(3, { clearProject: true });
     startNewRun(scenario, params);
   });
 
@@ -715,6 +747,9 @@ function init() {
       goToScreen(3, { replaceHistory: true, project: pid });
     },
     onOpenReport: (pid) => {
+      // Opened a finished report from Profile → hide the Scenario step in the
+      // nav (this isn't the new-analysis flow, it's reading a past report).
+      _reportFromProfile = true;
       loadProjectIntoAllScreens(pid);
       goToScreen(4, { replaceHistory: true, project: pid });
     },

@@ -432,7 +432,18 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
   let _prevNodeCount = 0;
   function rebuild() {
     const data = getData();
-    if (!data || !data.nodes || !data.nodes.length) return;
+    // Empty data → actually CLEAR the scene (don't early-return). The old
+    // `return` left the previous run's nodes on screen: after cancelling a run
+    // and starting a new one, resetLiveAcc() emptied the data but the canvas
+    // kept the stale nodes — which then overlapped the planning sparkles. Wipe
+    // the graph and reset the incremental counter so the next real data draws
+    // as a fresh build.
+    if (!data || !data.nodes || !data.nodes.length) {
+      try { Graph.graphData({ nodes: [], links: [] }); } catch (_) {}
+      lastNodes = []; lastLinks = [];
+      _prevNodeCount = 0;
+      return;
+    }
     lastNodes = data.nodes;
     lastLinks = data.edges;
     const adapted = adapt(data.nodes, data.edges);
