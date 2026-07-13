@@ -146,23 +146,31 @@ class SimulationManager:
         self,
         seed_specs: List[tuple],
         scenario_context: str,
-    ) -> Dict[str, str]:
-        """Path-B: give lite-path seed entities DIFFERENTIATED bios via one LLM
-        call, instead of the identical "Seed instance of X (lite path)." stub.
+    ) -> Dict[str, Dict[str, str]]:
+        """Path-B: give lite-path seed entities a DIFFERENTIATED display name +
+        bio via one LLM call, instead of the identical "{Type} #{N}" name and
+        "Seed instance of X (lite path)." stub summary.
 
-        Returns a dict {seed_name -> bio}. On any failure (no LLM key, timeout,
-        malformed JSON) returns {} so the caller falls back to the stub summary
-        — bios are a nice-to-have, never block preparation.
+        Returns {seed_key -> {"name": <role-style display name>, "bio": <role
+        description>}}, keyed by the ORIGINAL stub name so the caller can match.
+        On any failure (no LLM key, timeout, malformed JSON) returns {} so the
+        caller falls back to the stub — enrichment is nice-to-have, never blocks.
 
-        One batched call for ALL seeds keeps it cheap: we ask the LLM to write
-        a short, scenario-specific one-liner per seed, keyed by name.
+        Why generate the NAME here too: the LLM already reasons out what each
+        instance *is* (e.g. "#1 is a ride-hailing operator, #2 is public
+        transit") when writing the bio. Previously that insight only landed in
+        the bio, leaving the name as the generic "{Type} #{N}". Emitting a
+        role-style name alongside the bio uses that same reasoning, so the
+        display name becomes "Ride-hailing operator" instead of "Retail #1".
+
+        One batched call for ALL seeds keeps it cheap.
         """
         if not seed_specs:
             return {}
         try:
             from ..utils.llm_client import LLMClient
         except Exception as e:
-            logger.warning(f"seed-bio: LLMClient import failed: {e}")
+            logger.warning(f"seed-enrich: LLMClient import failed: {e}")
             return {}
 
         # Compact the roster the LLM must annotate: "name (type)" per line.
@@ -172,12 +180,17 @@ class SimulationManager:
         prompt = (
             "You are seeding agents for a multi-agent economic simulation.\n"
             f"Scenario:\n{ctx or '(general economic scenario)'}\n\n"
-            "For EACH agent below, write ONE concise, scenario-specific bio "
-            "(<=160 chars) describing its role/stake in THIS scenario. Make "
-            "agents of the SAME type meaningfully DIFFERENT from each other "
-            "(different angle, segment, or motivation) — do not repeat a "
-            "template. Return STRICT JSON: an object mapping each exact agent "
-            "name to its bio string. No prose, no markdown.\n\n"
+            "For EACH agent below produce TWO things:\n"
+            '  1. "name": a short, human-readable ROLE name (<=40 chars) that '
+            "says what this agent IS in this scenario — e.g. "
+            '"Ride-hailing operator", "Public transit operator", '
+            '"F&B retail chain". Use a descriptive role, NOT a made-up real '
+            "brand/person name. Agents of the SAME type MUST get DIFFERENT "
+            "role names (distinct sub-roles), never an identical label.\n"
+            '  2. "bio": ONE concise, scenario-specific line (<=160 chars) on '
+            "its role/stake in THIS scenario.\n\n"
+            "Return STRICT JSON: an object mapping each EXACT agent name above "
+            'to an object {"name": ..., "bio": ...}. No prose, no markdown.\n\n'
             f"Agents:\n{roster}"
         )
         try:
@@ -189,19 +202,22 @@ class SimulationManager:
             )
             if not isinstance(raw, dict):
                 return {}
-            # Keep only string values for known seed names.
             valid_names = {name for name, _ in seed_specs}
-            bios = {
-                k: str(v).strip()[:200]
-                for k, v in raw.items()
-                if k in valid_names and isinstance(v, (str, int, float)) and str(v).strip()
-            }
+            out: Dict[str, Dict[str, str]] = {}
+            for k, v in raw.items():
+                if k not in valid_names or not isinstance(v, dict):
+                    continue
+                name = str(v.get("name", "")).strip()[:60]
+                bio = str(v.get("bio", "")).strip()[:200]
+                if name or bio:
+                    out[k] = {"name": name, "bio": bio}
             logger.info(
-                f"seed-bio: LLM generated {len(bios)}/{len(seed_specs)} bios"
+                f"seed-enrich: LLM generated {len(out)}/{len(seed_specs)} "
+                f"name+bio pairs"
             )
-            return bios
+            return out
         except Exception as e:
-            logger.warning(f"seed-bio: LLM generation failed, using stubs: {e}")
+            logger.warning(f"seed-enrich: LLM generation failed, using stubs: {e}")
             return {}
 
     def _stub_entities_from_ontology(
@@ -306,17 +322,22 @@ class SimulationManager:
             seed_specs = [("Persona Seed", "Person")]
             types_seen = {"Person"}
 
-        # Path-B: generate a differentiated bio per seed via one LLM call.
-        # Falls back to the old stub summary when the map lacks a name (LLM
-        # failure, or a name it didn't return).
-        seed_bios = self._generate_seed_bios(seed_specs, scenario_context)
+        # Path-B: generate a differentiated role-style NAME + bio per seed via
+        # one LLM call. Falls back to the original "{Type} #{N}" name and the
+        # stub summary whenever the map lacks an entry (LLM failure, or an
+        # entity the LLM didn't return).
+        seed_enrich = self._generate_seed_bios(seed_specs, scenario_context)
 
         entities = []
         for i, (name, type_name) in enumerate(seed_specs):
-            summary = seed_bios.get(name) or f"Seed instance of {type_name} (lite path)."
+            enrich = seed_enrich.get(name) or {}
+            # Display name: prefer the LLM role name ("Ride-hailing operator"),
+            # else keep the original stub name ("RetailAndTransportCompany #1").
+            display_name = enrich.get("name") or name
+            summary = enrich.get("bio") or f"Seed instance of {type_name} (lite path)."
             entities.append(EntityNode(
                 uuid=f"stub_{i}",
-                name=name,
+                name=display_name,
                 labels=[type_name, "Entity"],
                 summary=summary,
                 attributes={},
