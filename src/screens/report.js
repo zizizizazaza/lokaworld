@@ -1260,11 +1260,8 @@ export function createReport() {
               <span>Project ${projectId}</span>
             </div>
             <div class="report-doc__actions" id="report-doc-actions">
-              <!-- TEMP: Download PDF hidden — html2canvas rasterizes long reports
-                   into a canvas taller than the browser limit, producing a blank
-                   PDF. Re-show once the chunked-render fix lands. -->
               <button type="button" class="report-doc__action-btn report-doc__action-btn--primary"
-                      id="btn-download-pdf-inline" title="Save the report as a PDF" style="display:none;">
+                      id="btn-download-pdf-inline" title="Save the report as a PDF">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -1448,8 +1445,7 @@ export function createReport() {
             <span>${rd.date || ''}</span>
           </div>
           <div class="report-doc__actions" id="report-doc-actions">
-            <!-- TEMP: Download PDF hidden (blank-PDF bug on long reports); re-show after the fix. -->
-            <button type="button" class="report-doc__action-btn report-doc__action-btn--primary" id="btn-download-pdf-inline" title="Save as PDF" style="display:none;">Download PDF</button>
+            <button type="button" class="report-doc__action-btn report-doc__action-btn--primary" id="btn-download-pdf-inline" title="Save as PDF">Download PDF</button>
             <button type="button" class="report-doc__action-btn" id="btn-restart-inline" title="New scenario">New scenario</button>
           </div>
         </div>
@@ -1598,8 +1594,14 @@ export function createReport() {
   // idempotent. _wireDocActions is called both at mount time and from
   // _loadProject after the HTML is replaced.
   async function _doDownloadPdf(triggerBtn) {
+    // Re-entrancy guard. The button's `disabled` attribute stops user clicks,
+    // but NOT programmatic events (dispatchEvent, some AT/extensions, touch+
+    // click double-fire), so a second call could start a whole parallel render.
+    // A closure flag is the real lock — check it before any async work.
+    if (_doDownloadPdf._busy) return;
+    _doDownloadPdf._busy = true;
     const doc = el.querySelector('.report-doc');
-    if (!doc) return;
+    if (!doc) { _doDownloadPdf._busy = false; return; }
     // Lock the button + show a brief "generating" state so users
     // understand multi-page rendering takes a moment. Buttons with an
     // icon + <span> label only swap the span so the icon stays put.
@@ -1616,6 +1618,28 @@ export function createReport() {
     clone.querySelectorAll(
       '.report-doc__actions, .report-doc__empty, .report-fab-stack'
     ).forEach(n => n.remove());
+    // Drop cross-origin source favicons (Google/gstatic). They can't load
+    // under CORS during capture, so they only taint the canvas, slow the
+    // render, and spam the console with errors — the on-screen report keeps
+    // them, this only affects the print clone.
+    clone.querySelectorAll('img').forEach((img) => {
+      const src = img.getAttribute('src') || '';
+      if (/google\.com\/s2\/favicons|gstatic\.com\/faviconV2/.test(src)) img.remove();
+    });
+    // Drop inline charts from the PDF. They render onto a <canvas> at runtime;
+    // cloneNode copies the element but NOT its drawn bitmap, so the clone's
+    // charts are always blank — leaving an empty titled box. Remove the whole
+    // .inline-chart plus any trailing italic caption (a <p> starting with "*")
+    // that only makes sense next to a visible chart. (Mirrors the on-screen
+    // empty-chart cleanup during hydration.)
+    clone.querySelectorAll('.inline-chart').forEach((chart) => {
+      const next = chart.nextElementSibling;
+      if (next && next.tagName === 'P'
+          && (next.textContent || '').trim().startsWith('*')) {
+        next.remove();
+      }
+      chart.remove();
+    });
     // Force a clean white surface for printing — the cream page
     // background reads as muddy gray once rasterized.
     clone.style.background = '#ffffff';
@@ -1623,30 +1647,97 @@ export function createReport() {
     clone.style.maxWidth = '100%';
     clone.style.boxShadow = 'none';
     clone.style.border = 'none';
-    // Off-screen mount so html2canvas can measure real layout.
+    // Off-screen mount so html2canvas can measure real layout. Kept on-screen
+    // (left:0, opacity:0) rather than far off-screen — html2canvas can produce
+    // a blank raster for elements parked at large negative offsets.
+    const CONTENT_W = 794; // ~A4 width at 96dpi; matches the print column
     const stage = document.createElement('div');
     stage.style.cssText =
-      'position:fixed;left:-99999px;top:0;width:794px;' +
-      'background:#ffffff;z-index:-1;';
+      'position:fixed;left:0;top:0;width:' + CONTENT_W + 'px;' +
+      'background:#ffffff;z-index:-1;opacity:0;pointer-events:none;';
     stage.appendChild(clone);
     document.body.appendChild(stage);
     try {
-      const { default: html2pdf } = await import('html2pdf.js');
+      // Render page-by-page instead of html2pdf's single monolithic canvas.
+      // WHY: html2pdf rasterizes the WHOLE document into one canvas at scale 2.
+      // A long report (~22000px on screen → ~44000px+ canvas) exceeds the
+      // browser's max canvas dimension; the over-limit canvas allocates blank,
+      // toDataURL returns an empty image, and every PDF page comes out white —
+      // the "blank PDF" bug. Slicing keeps each canvas to ~one page tall.
+      const { default: html2canvas } = await import('html2canvas');
+      const { jsPDF } = await import('jspdf');
       const filename = ((el._reportTitle || 'Loka Report')
         .replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Loka Report') + '.pdf';
-      await html2pdf().set({
-        margin: [14, 12, 14, 12],
-        filename,
-        image: { type: 'jpeg', quality: 0.96 },
-        html2canvas: {
+
+      const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const MARGIN = 28; // ~10mm
+      const usableW = pageW - MARGIN * 2;
+      const usableH = pageH - MARGIN * 2;
+      const pxPerPt = CONTENT_W / usableW;          // css px ⇄ pdf pt at our width
+      const maxSliceHpx = Math.floor(usableH * pxPerPt); // most content one page holds
+      const fullH = clone.scrollHeight;
+
+      // Candidate cut lines = bottom edge of each block. Cutting on one of these
+      // keeps a page break between blocks, never through a text line or chart.
+      const cloneTop = clone.getBoundingClientRect().top;
+      const breaks = new Set([fullH]);
+      clone.querySelectorAll(
+        'p, li, h1, h2, h3, h4, tr, .inline-chart, blockquote, figure, table, section, div'
+      ).forEach((nd) => {
+        if (nd.getClientRects().length === 0) return; // not rendered
+        const b = Math.round(nd.getBoundingClientRect().bottom - cloneTop);
+        if (b > 0 && b <= fullH) breaks.add(b);
+      });
+      const sortedBreaks = [...breaks].sort((a, b) => a - b);
+
+      // Walk down the document: from y, take the LAST break that still fits in a
+      // page; if a single block is taller than a page, hard-cut at the page
+      // limit so we never loop forever.
+      const slices = [];
+      let y = 0, guard = 0;
+      while (y < fullH - 1 && guard++ < 2000) {
+        const limit = y + maxSliceHpx;
+        let cut = -1;
+        for (const b of sortedBreaks) { if (b > y && b <= limit) cut = b; }
+        if (cut < 0) cut = Math.min(limit, fullH);
+        slices.push([y, cut - y]);
+        y = cut;
+      }
+
+      // Each page is a separate html2canvas pass (~1s each), and those passes
+      // dominate total time (~97%). We can't make them much faster without
+      // dropping render quality, so instead we surface live progress — a
+      // "Rendering page i/N" label — so the wait reads as work-in-progress
+      // rather than a frozen button. html2canvas blocks the main thread, so we
+      // yield a frame before each pass to let the label actually repaint.
+      const total = slices.length;
+      for (let i = 0; i < total; i++) {
+        const [sy, hpx] = slices[i];
+        if (hpx <= 0) continue;
+        if (labelEl) {
+          labelEl.textContent = `Rendering ${i + 1}/${total}…`;
+          // paint the label before the blocking capture below
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
+        // Capture only this vertical window of the clone into a one-page canvas.
+        const canvas = await html2canvas(clone, {
           scale: 2,
           useCORS: true,
           backgroundColor: '#ffffff',
-          windowWidth: 794,
-        },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['css', 'legacy'], avoid: '.inline-chart, h1, h2, h3' },
-      }).from(clone).save();
+          windowWidth: CONTENT_W,
+          width: CONTENT_W,
+          height: hpx,
+          y: sy,
+          scrollY: -sy,
+        });
+        const img = canvas.toDataURL('image/jpeg', 0.92);
+        if (i > 0) pdf.addPage();
+        pdf.addImage(img, 'JPEG', MARGIN, MARGIN, usableW, hpx / pxPerPt);
+      }
+      if (labelEl) labelEl.textContent = 'Saving…';
+      pdf.save(filename);
       if (labelEl) {
         labelEl.textContent = 'Downloaded';
         setTimeout(() => {
@@ -1663,6 +1754,7 @@ export function createReport() {
         triggerBtn.disabled = false;
         delete triggerBtn.dataset.busy;
       }
+      _doDownloadPdf._busy = false;
     }
   }
 
