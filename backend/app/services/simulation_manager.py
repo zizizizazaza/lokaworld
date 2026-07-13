@@ -142,11 +142,74 @@ class SimulationManager:
         os.makedirs(sim_dir, exist_ok=True)
         return sim_dir
 
+    def _generate_seed_bios(
+        self,
+        seed_specs: List[tuple],
+        scenario_context: str,
+    ) -> Dict[str, str]:
+        """Path-B: give lite-path seed entities DIFFERENTIATED bios via one LLM
+        call, instead of the identical "Seed instance of X (lite path)." stub.
+
+        Returns a dict {seed_name -> bio}. On any failure (no LLM key, timeout,
+        malformed JSON) returns {} so the caller falls back to the stub summary
+        — bios are a nice-to-have, never block preparation.
+
+        One batched call for ALL seeds keeps it cheap: we ask the LLM to write
+        a short, scenario-specific one-liner per seed, keyed by name.
+        """
+        if not seed_specs:
+            return {}
+        try:
+            from ..utils.llm_client import LLMClient
+        except Exception as e:
+            logger.warning(f"seed-bio: LLMClient import failed: {e}")
+            return {}
+
+        # Compact the roster the LLM must annotate: "name (type)" per line.
+        roster = "\n".join(f"- {name} ({type_name})"
+                           for name, type_name in seed_specs)
+        ctx = (scenario_context or "").strip()[:1200]
+        prompt = (
+            "You are seeding agents for a multi-agent economic simulation.\n"
+            f"Scenario:\n{ctx or '(general economic scenario)'}\n\n"
+            "For EACH agent below, write ONE concise, scenario-specific bio "
+            "(<=160 chars) describing its role/stake in THIS scenario. Make "
+            "agents of the SAME type meaningfully DIFFERENT from each other "
+            "(different angle, segment, or motivation) — do not repeat a "
+            "template. Return STRICT JSON: an object mapping each exact agent "
+            "name to its bio string. No prose, no markdown.\n\n"
+            f"Agents:\n{roster}"
+        )
+        try:
+            llm = LLMClient()
+            raw = llm.chat_json(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.8,   # higher → more variation across same-type agents
+                max_tokens=4096,
+            )
+            if not isinstance(raw, dict):
+                return {}
+            # Keep only string values for known seed names.
+            valid_names = {name for name, _ in seed_specs}
+            bios = {
+                k: str(v).strip()[:200]
+                for k, v in raw.items()
+                if k in valid_names and isinstance(v, (str, int, float)) and str(v).strip()
+            }
+            logger.info(
+                f"seed-bio: LLM generated {len(bios)}/{len(seed_specs)} bios"
+            )
+            return bios
+        except Exception as e:
+            logger.warning(f"seed-bio: LLM generation failed, using stubs: {e}")
+            return {}
+
     def _stub_entities_from_ontology(
         self,
         state: 'SimulationState',
         defined_entity_types: Optional[List[str]] = None,
         target_agent_count: Optional[int] = None,
+        scenario_context: str = "",
     ) -> 'FilteredEntities':
         """Lite-path fallback: build a stub FilteredEntities from the
         project's ontology (00_ontology.json) so the LLM-only profile
@@ -243,13 +306,19 @@ class SimulationManager:
             seed_specs = [("Persona Seed", "Person")]
             types_seen = {"Person"}
 
+        # Path-B: generate a differentiated bio per seed via one LLM call.
+        # Falls back to the old stub summary when the map lacks a name (LLM
+        # failure, or a name it didn't return).
+        seed_bios = self._generate_seed_bios(seed_specs, scenario_context)
+
         entities = []
         for i, (name, type_name) in enumerate(seed_specs):
+            summary = seed_bios.get(name) or f"Seed instance of {type_name} (lite path)."
             entities.append(EntityNode(
                 uuid=f"stub_{i}",
                 name=name,
                 labels=[type_name, "Entity"],
-                summary=f"Seed instance of {type_name} (lite path).",
+                summary=summary,
                 attributes={},
             ))
 
@@ -418,6 +487,7 @@ class SimulationManager:
                     filtered = self._stub_entities_from_ontology(
                         state, defined_entity_types,
                         target_agent_count=target_agent_count,
+                        scenario_context=simulation_requirement,
                     )
             else:
                 logger.info(
@@ -428,6 +498,7 @@ class SimulationManager:
                 filtered = self._stub_entities_from_ontology(
                     state, defined_entity_types,
                     target_agent_count=target_agent_count,
+                    scenario_context=simulation_requirement,
                 )
 
             state.entities_count = filtered.filtered_count

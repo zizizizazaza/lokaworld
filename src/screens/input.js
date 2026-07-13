@@ -508,5 +508,60 @@ export function createInput(onSubmit) {
     if (text && ta) { ta.value = text; }
   };
 
+  // ── Run-waiting overlay (MOBILE ONLY) ───────────────────────────────────
+  // On phones the Simulation screen is skipped (main.js isMobile), so the run
+  // happens with the user parked here on Scenario. This overlay covers the
+  // page with a spinner + live status (fed by loka:run-status) so it doesn't
+  // look frozen; it clears when the run ends (report nav takes over) or fails.
+  let _waitEl = null;
+  let _waitWired = false;
+  const _fmtStatus = (s) => {
+    if (!s) return '';
+    const msg = s.message || s.status || '';
+    const pct = Number.isFinite(s.progress) ? ` · ${Math.round(s.progress)}%` : '';
+    return `${msg}${pct}`;
+  };
+  el._showRunWaiting = () => {
+    if (_waitEl) return;
+    _waitEl = document.createElement('div');
+    _waitEl.className = 'sc-run-wait';
+    _waitEl.innerHTML = `
+      <div class="sc-run-wait__box">
+        <div class="sc-run-wait__spin" aria-hidden="true"></div>
+        <h2 class="sc-run-wait__title">Running your simulation…</h2>
+        <p class="sc-run-wait__status" id="sc-run-wait-status">Compiling the plan…</p>
+        <p class="sc-run-wait__hint">This runs a multi-agent simulation and can take a few minutes. You'll be taken to the report automatically when it's ready.</p>
+      </div>
+      <style>
+        .sc-run-wait{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
+          background:rgba(247,246,243,0.94);backdrop-filter:blur(3px);font-family:'Inter Tight',system-ui,sans-serif;}
+        .sc-run-wait__box{max-width:440px;text-align:center;padding:0 28px;}
+        .sc-run-wait__spin{width:38px;height:38px;margin:0 auto 22px;border-radius:50%;
+          border:3px solid rgba(251,124,77,0.18);border-top-color:#fb7c4d;animation:sc-run-spin .8s linear infinite;}
+        .sc-run-wait__title{font-family:'Source Serif 4',Georgia,serif;font-size:23px;color:#101116;margin:0 0 10px;}
+        .sc-run-wait__status{font-family:'JetBrains Mono',monospace;font-size:12px;color:#fb7c4d;letter-spacing:0.02em;margin:0 0 14px;min-height:16px;}
+        .sc-run-wait__hint{font-size:13px;line-height:1.55;color:#8a8378;margin:0;}
+        @keyframes sc-run-spin{to{transform:rotate(360deg)}}
+        @media (prefers-reduced-motion: reduce){.sc-run-wait__spin{animation:none}}
+      </style>`;
+    el.appendChild(_waitEl);
+  };
+  el._hideRunWaiting = () => { if (_waitEl) { _waitEl.remove(); _waitEl = null; } };
+  const _setRunWaitStatus = (txt) => {
+    const s = _waitEl && _waitEl.querySelector('#sc-run-wait-status');
+    if (s && txt) s.textContent = txt;
+  };
+  if (!_waitWired) {
+    _waitWired = true;
+    window.addEventListener('loka:run-planning', (e) =>
+      _setRunWaitStatus((e.detail && e.detail.message) || 'Compiling the plan…'));
+    window.addEventListener('loka:run-status', (e) =>
+      _setRunWaitStatus(_fmtStatus(e.detail && e.detail.status)));
+    window.addEventListener('loka:run-started', () =>
+      _setRunWaitStatus('Simulation started — streaming agent activity…'));
+    ['loka:run-failed', 'loka:run-cancelled', 'loka:run-completed'].forEach(evt =>
+      window.addEventListener(evt, () => el._hideRunWaiting()));
+  }
+
   return el;
 }

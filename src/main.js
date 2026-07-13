@@ -25,6 +25,16 @@ const screens = [];
 // onOpenReport; cleared by any navigation that isn't "land on Report".
 let _reportFromProfile = false;
 
+// Mobile detection by viewport width. The Simulation screen (left 3D graph +
+// fixed 460px right panel) doesn't fit small screens, so on mobile we skip it:
+// the run happens in the background while the user waits on Scenario, then jumps
+// straight to the Report. Desktop keeps the full Simulation view. Checked live
+// (not cached) so rotating / resizing is respected.
+function isMobile() {
+  try { return window.matchMedia('(max-width: 768px)').matches; }
+  catch { return (window.innerWidth || 1024) <= 768; }
+}
+
 // Flow nav — matches the LokaWorld Flow design (sentence-case step pills,
 // Inter Tight 13.6px, JetBrains Mono numerals). Brand collapses to "← back"
 // on every screen except Home.
@@ -539,12 +549,19 @@ function init() {
     // both flows go through the same DAG path — the uploaded file's
     // extracted text rides in `params.docText` and gets injected into
     // stakeholder_expander's extra_context server-side.
-    // Go straight to Simulation and run the plan→run pipeline in the
-    // background. The invite gate + light confirm already fired in input.js.
-    // clearProject: this is a BRAND-NEW run — drop any ?project= left over
-    // from a previous run so the fresh Simulation screen doesn't
-    // auto-hydrate the old project's knowledge graph.
-    goToScreen(3, { clearProject: true });
+    // Mobile: the Simulation screen doesn't fit small viewports, so skip it —
+    // stay on Scenario with a waiting overlay while the run executes in the
+    // background; loka:navigate-to-report jumps straight to the Report when
+    // done. Desktop: go to the full Simulation view as usual.
+    // (The invite gate + light confirm already fired in input.js.)
+    if (isMobile()) {
+      if (input._showRunWaiting) input._showRunWaiting();
+    } else {
+      // clearProject: BRAND-NEW run — drop any ?project= left over from a
+      // previous run so the fresh Simulation screen doesn't auto-hydrate the
+      // old project's knowledge graph.
+      goToScreen(3, { clearProject: true });
+    }
     startNewRun(scenario, params);
   });
 

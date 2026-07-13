@@ -227,7 +227,26 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
 
   const meta    = NODE_TYPE_META[node.type] || NODE_TYPE_META['Entity'];
   const isCore  = !node.id.startsWith('n');
-  const insight = getNodeInsight(node);
+  // Role description priority:
+  //   1. the node's OWN summary (real agent bio) — unique per instance, so two
+  //      "Retail And Transport" agents show DIFFERENT roles;
+  //   2. demo hard-coded insight (NODE_INSIGHTS) — only for the curated case
+  //      demos, matched by label;
+  //   3. generic per-type description.
+  // Guard: lite-path seed instances carry a placeholder summary
+  // ("Seed instance of X (lite path).") — that's not a real bio, so skip it
+  // and fall through to the demo/type description instead of showing the stub.
+  const rawSummary = (node.summary || '').trim();
+  const isSeedStub = /^Seed instance of .* \(lite path\)\.?$/i.test(rawSummary);
+  const ownSummary = (rawSummary && !isSeedStub) ? rawSummary : '';
+  // NODE_INSIGHTS is hard-coded copy for the curated CASE DEMOS only. It must
+  // NOT leak onto real-run nodes: those carry realEntity=true, and its partial
+  // label match ("retail" ⊂ "Retail And Transport") was pasting the demo's
+  // "+S$45M incremental retail" blurb onto every real retail agent. For real
+  // nodes use their own bio, else a generic per-type description — never the
+  // demo table. Demo nodes (no realEntity flag) keep using NODE_INSIGHTS.
+  const demoInsight = node.realEntity ? '' : getNodeInsight(node);
+  const insight = ownSummary || demoInsight;
 
   // Connection list rendering — compact 2-col grid, filterable by direction & type
   const VISIBLE = 8;
