@@ -5,9 +5,22 @@
 // angle-by-angle analysis + a forecast strip. Text-forward, not charts.
 
 import './report.css';
+import { hasChartData, CHART_TITLES } from '../components/inline-charts.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Plain-language labels for scorecard dimension types (no jargon like
+// "distributional" / "second_order" leaking to the reader).
+export const DIM_LABEL = {
+  direct: '直接影响',
+  second_order: '衍生影响',
+  distributional: '分布影响',
+  structural: '结构',
+  timing: '时点',
+  risk: '风险',
+};
+export const dimLabel = (d) => DIM_LABEL[d] || String(d || '').replace(/_/g, ' ');
 
 // ── number formatting for benchmark forecasts ──────────────────────────
 export function fmtVal(v, unit) {
@@ -106,6 +119,29 @@ export function benchStatBar(entry, c) {
   </div>`;
 }
 
+// Simulation data charts (benchmark modal): render the analytics the arena
+// captured from the run (sim.analytics) — sentiment evolution, core-department
+// positions, industry impact, discussion mix. Emits empty `.inline-chart`
+// hosts; the benchmark screen hydrates them with real ECharts after mount
+// (same pattern as the main report). Empty when there's no captured analytics
+// (single-shot models, or pre-capture runs) → the block is skipped.
+function chartsHTML(analytics) {
+  if (!analytics) return '';
+  const ids = ['deptsentiment', 'sentiment', 'industry', 'actionmix', 'flow'];
+  const have = ids.filter(id => hasChartData(id, analytics));
+  if (!have.length) return '';
+  return `<div class="lwr-charts">
+    <span class="lwr-angle-name">模拟数据图表 · 全体行动聚合</span>
+    <div class="lwr-charts-grid">
+      ${have.map(id => `
+        <figure class="lwr-chart-card">
+          <figcaption class="lwr-chart-cap">${esc(CHART_TITLES[id] || id)}</figcaption>
+          <div class="inline-chart" data-chart="${id}"></div>
+        </figure>`).join('')}
+    </div>
+  </div>`;
+}
+
 // BLUF (bottom-line-up-front): a prominent callout leading the report with the
 // actual call + a one-sentence takeaway, so a reader gets the answer before any
 // prose. Consulting reports open this way; walls of text do not.
@@ -182,7 +218,7 @@ function scorecardHTML(c, covered) {
       const heavy = (d.weight || 1) > 1;
       return `<div style="display:grid;grid-template-columns:1.2rem 7rem 1fr auto;gap:8px;align-items:baseline;padding:5px 0;border-top:1px solid rgba(0,0,0,0.05);">
         <span style="color:${got ? '#0F7B6C' : '#c0bdb8'};font-weight:700;">${got ? '✓' : '○'}</span>
-        <span style="font-family:'JetBrains Mono',monospace;font-size:0.58rem;text-transform:uppercase;letter-spacing:0.03em;color:${heavy ? '#b45309' : '#78716C'};font-weight:${heavy ? 600 : 400};">${esc(String(d.dim).replace('_', ' '))}${heavy ? ' ×1.5' : ''}</span>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:0.58rem;text-transform:uppercase;letter-spacing:0.03em;color:${heavy ? '#b45309' : '#78716C'};font-weight:${heavy ? 600 : 400};">${esc(dimLabel(d.dim))}${heavy ? ' ×1.5' : ''}</span>
         <span style="font-size:0.82rem;color:${got ? '#37352F' : '#9b9995'};">${esc(d.q)}</span>
         <span style="font-size:0.82rem;font-weight:600;color:#0f172a;white-space:nowrap;">${esc(d.actual?.value ?? '')}${d.actual?.url ? ` <a href="${esc(d.actual.url)}" target="_blank" rel="noopener" title="${esc(d.actual.source || '')}" style="text-decoration:none;color:#2383E2;">↗</a>` : ''}</span>
       </div>`;
@@ -309,6 +345,7 @@ export function fullReportHTML({ comp, entry, c, win, covered }) {
     ${benchStatBar(entry, c)}
     ${forecastVizHTML(entry, c)}
     ${scorecardHTML(c, covered)}
+    ${chartsHTML(r.sim && r.sim.analytics)}
     ${forecastStrip(entry, c)}
     ${r.summary ? `<details class="lwr-acc" open style="margin:0 0 6px;"><summary class="lwr-angle-name" style="cursor:pointer;list-style:none;user-select:none;">Executive summary</summary><div style="margin-top:8px;">${paragraphs(r.summary)}</div></details>` : ''}
     ${keyFindingsHTML(r.keyFindings)}

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 # in backend/app/services/. When M2 builds the executor, each tool id
 # becomes a function dispatch.
 AVAILABLE_TOOLS = [
+    "world_building",           # world_builder.py + population_from_world.py
     "stakeholder_expansion",    # stakeholder_expander.py
     "ontology_generation",      # ontology_generator.py
     "graph_construction",       # graph_builder.py

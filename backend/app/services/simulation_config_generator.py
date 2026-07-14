@@ -79,8 +79,11 @@ class AgentActivityConfig:
     # 影响力权重（决定其发言被其他Agent看到的概率）
     influence_weight: float = 1.0
 
+    # 影响力图节点 id（apply_world_influence 匹配后填入）——供边驱动激活用
+    node_id: Optional[str] = None
 
-@dataclass  
+
+@dataclass
 class TimeSimulationConfig:
     """时间模拟配置（基于中国人作息习惯）"""
     # 模拟总时长（模拟小时数）
@@ -172,11 +175,15 @@ class SimulationParameters:
     # 生成元数据
     generated_at: str = field(default_factory=lambda: datetime.now().isoformat())
     generation_reasoning: str = ""  # LLM的推理说明
-    
+
+    # 影响力图的有向边（{from,to,strength}）——供 sim 的边驱动激活用；无世界时为空
+    world_edges: List[Dict[str, Any]] = field(default_factory=list)
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         time_dict = asdict(self.time_config)
         return {
+            "world_edges": self.world_edges,
             "simulation_id": self.simulation_id,
             "project_id": self.project_id,
             "graph_id": self.graph_id,
@@ -371,6 +378,7 @@ class SimulationConfigGenerator:
             reddit_config=reddit_config,
             llm_model=self.model_name,
             llm_base_url=self.base_url,
+            world_edges=((getattr(self, "world", None) or {}).get("edges") or []),
             generation_reasoning=" | ".join(reasoning_parts)
         )
         
@@ -902,9 +910,21 @@ class SimulationConfigGenerator:
                 influence_weight=cfg.get("influence_weight", 1.0)
             )
             configs.append(config)
-        
+
+        # World-driven reweighting (opt-in): if a world model was attached to this
+        # generator, let the influence graph override activity_level so the
+        # decision core dominates. No-op when self.world is unset (default) →
+        # existing runs are byte-identical.
+        world = getattr(self, "world", None)
+        if world:
+            try:
+                from .population_from_world import apply_world_influence
+                apply_world_influence(configs, world)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"world influence reweighting skipped: {e}")
+
         return configs
-    
+
     def _generate_agent_config_by_rule(self, entity: EntityNode) -> Dict[str, Any]:
         """基于规则生成单个Agent配置（中国人作息）"""
         entity_type = (entity.get_entity_type() or "Unknown").lower()

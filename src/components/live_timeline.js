@@ -1097,6 +1097,29 @@ export function mountLiveTimeline(panelBody) {
         });
         break;
       }
+      case 'world_built': {
+        // "Build the World" — the reconstructed social system, shown before any
+        // agent: decision core (upstream deciders), transmission channels, and
+        // the influence graph size.
+        const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+        const edges = Array.isArray(d.edges) ? d.edges : [];
+        addRow(nid, {
+          icon: 'box',
+          primary: `**世界已构建** · ${nodes.length} 个节点 / ${edges.length} 条影响链`,
+          sub: (d.domains || []).slice(0, 6).join(' · '),
+        });
+        if ((d.decision_core || []).length) {
+          addRow(nid, { icon: 'users', primary: `决策核心 · **${(d.decision_core || []).join(' / ')}**` });
+        }
+        const chans = nodes.filter(n => n && n.kind === 'channel').map(n => n.name);
+        if (chans.length) {
+          addRow(nid, { icon: 'link', primary: `传导变量 · ${chans.join(' · ')}` });
+        }
+        if ((d.key_variables || []).length) {
+          addRow(nid, { icon: 'pulse', primary: `关键变量 · ${(d.key_variables || []).slice(0, 8).join(' · ')}` });
+        }
+        break;
+      }
       case 'axis_expanded': {
         // One row per expansion axis: "AXIS 03 · Aviation ecosystem → 62
         // named stakeholders". Makes the world-roster's breadth visible

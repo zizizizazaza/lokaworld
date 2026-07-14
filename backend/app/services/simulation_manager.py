@@ -469,7 +469,23 @@ class SimulationManager:
             
             # 传入graph_id以启用Zep检索功能，获取更丰富的上下文
             generator = OasisProfileGenerator(graph_id=state.graph_id)
-            
+
+            # Attach the world model (if this run's build_world node produced one)
+            # so matched agents get their information boundary + upstream listeners
+            # prepended to their persona. Guarded: not found → no-op.
+            try:
+                _wup = Path(__file__).resolve().parents[2] / "uploads" / "projects"
+                _wcands = [_wup / state.project_id / "00_world.json"]
+                for _wd in _wup.glob("_run_*"):
+                    _wcands.append(_wd / "00_world.json")
+                for _wc in _wcands:
+                    if _wc.exists():
+                        generator.world = json.loads(_wc.read_text(encoding="utf-8"))
+                        logger.info(f"profile generator: attached world model ({_wc.parent.name})")
+                        break
+            except Exception as _we:  # noqa: BLE001
+                logger.warning(f"world model load skipped (profiles): {_we}")
+
             def profile_progress(current, total, msg):
                 if progress_callback:
                     progress_callback(
@@ -548,7 +564,24 @@ class SimulationManager:
                 )
             
             config_generator = SimulationConfigGenerator()
-            
+
+            # Attach the world model (if this run's build_world node produced one)
+            # so the influence graph reweights agent activity_level — the decision
+            # core then dominates the discourse. Guarded: not found → no-op, the
+            # run is byte-identical to before.
+            try:
+                _up = Path(__file__).resolve().parents[2] / "uploads" / "projects"
+                _cands = [_up / state.project_id / "00_world.json"]
+                for _d in _up.glob("_run_*"):
+                    _cands.append(_d / "00_world.json")
+                for _c in _cands:
+                    if _c.exists():
+                        config_generator.world = json.loads(_c.read_text(encoding="utf-8"))
+                        logger.info(f"config generator: attached world model ({_c.parent.name})")
+                        break
+            except Exception as _we:  # noqa: BLE001
+                logger.warning(f"world model load skipped: {_we}")
+
             if progress_callback:
                 progress_callback(
                     "generating_config", 30,

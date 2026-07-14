@@ -14,7 +14,7 @@ export const BENCHMARK = [
     horizon: "~6 mo", asOf: "2022-06-01", type: "range",
     unit: "k", 
     question: "As of 6 months before kickoff: a small, wealthy Gulf monarchy (population ~2.9M, ~30k hotel rooms plus cruise-ship and fan-village capacity, ~$200B spent on a decade of infrastructure) hosts the world's biggest football tournament — 64 matches over 4 weeks in Nov-Dec, ~3M tickets issued, strong shuttle-flight links to neighboring states. Forecast international visitors during the tournament window, in thousands, and the net national impact.",
-    actual: {"value": 1400, "headline": "≈ 1.4M international visitors", "detail": ">1.4M international visitors (Nov 20 – Dec 18); >US$200B on a decade of infrastructure; a soft-power lift alongside migrant-labour scrutiny.", "source": "Qatar GCO / Supreme Committee"},
+    actual: {"value": 1400, "headline": "≈ 1.4M international visitors", "detail": ">1.4M international visitors (Nov 20 – Dec 18, 2022); >US$200B on a decade of infrastructure; a soft-power lift alongside migrant-labour scrutiny.", "source": "Qatar GCO / Supreme Committee"},
     dimensions: [
       { id: "D1_visitors", dim: "direct", weight: 1.0, q: "赛事窗口国际访客数", actual: { value: "1.4M", confidence: "high", source: "Qatar Supreme Committee", url: "https://thepeninsulaqatar.com/article/19/12/2022/qatar-hosts-more-than-14-million-visitors-during-fifa-world-cup" } },
       { id: "D2_gdp_share", dim: "direct", weight: 1.0, q: "占全年 GDP 的直接贡献", actual: { value: "0.7–1.0%", confidence: "medium", source: "IMF (2024)", url: "https://www.imf.org/-/media/Files/Publications/Selected-Issues-Papers/2024/English/SIPEA2024011.ashx", note: "全年占比，非单季 ppt" } },
@@ -127,10 +127,20 @@ export const LEADERBOARD = COMPETITORS.map(m => {
   // a competitor with no measured gap keeps its full accuracy.
   const trust = Math.pow(1 - Math.min(1, memGap || 0), 2);
   const genScore = Math.round(accuracy * trust);
+  // Four-dimension rubric (Simulation Fidelity 40 / Prediction 30 / Reasoning 20 /
+  // Explainability 10), averaged over cases. Populated once a run scores them
+  // (arena capture); null here → leaderboard falls back to the memGap sort.
+  const _avg = (f) => { const xs = rows.map(f).filter(x => x != null && !isNaN(x)); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; };
+  const fidelity = _avg(r => r.fidelity);
+  const prediction = _avg(r => r.prediction);
+  const reasoning = _avg(r => r.reasoning);
+  const explainability = _avg(r => r.explainability);
+  const composite = _avg(r => r.composite);
   return { id: m.id, name: m.name, kind: m.kind, tagline: m.tagline,
     n, correct, accuracy, medianErr, memGap, genScore, coverage,
+    fidelity, prediction, reasoning, explainability, composite,
     ciHit, ciTotal: ciRows.length, ciPct: ciRows.length ? Math.round((ciHit / ciRows.length) * 100) : null };
-}).sort((a, b) => b.genScore - a.genScore || b.accuracy - a.accuracy || (a.medianErr ?? 999) - (b.medianErr ?? 999));
+}).sort((a, b) => (b.composite ?? -1) - (a.composite ?? -1) || b.genScore - a.genScore || b.accuracy - a.accuracy);
 
 export const BENCHMARK_SUMMARY = (() => {
   const top = LEADERBOARD[0] || { accuracy: 0, correct: 0, ciPct: 0, ciHit: 0, ciTotal: 0, medianErr: null, name: '—' };

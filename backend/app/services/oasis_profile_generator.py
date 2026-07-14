@@ -1202,7 +1202,19 @@ class OasisProfileGenerator:
         print(f"\n{'='*60}")
         print(f"人设生成完成！共生成 {len([p for p in profiles if p])} 个Agent")
         print(f"{'='*60}\n")
-        
+
+        # World-driven persona bounding (opt-in): if a world model was attached,
+        # prepend each matched agent's information boundary + upstream listeners
+        # so it reasons as a bounded social role. No-op when self.world is unset
+        # (default) → personas are byte-identical to before.
+        world = getattr(self, "world", None)
+        if world:
+            try:
+                from .population_from_world import apply_world_persona
+                apply_world_persona([p for p in profiles if p], world)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"world persona bounding skipped: {e}")
+
         return profiles
     
     def _print_generated_profile(self, entity_name: str, entity_type: str, profile: OasisAgentProfile):

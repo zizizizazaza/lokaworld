@@ -613,13 +613,15 @@ export function hasChartData(chartId, analyticsPayload) {
               && a.series.some(s => Array.isArray(s.values) && s.values.length))
           || (Array.isArray(a.withConcert) && a.withConcert.length > 0);
     case 'industry':
-      return (Array.isArray(a.industries) && a.industries.length > 0)
-          || (Array.isArray(a.values) && a.values.length > 0)
-          || (Array.isArray(a.bars) && a.bars.length > 0);
+      // aggregate_industry returns a BARE array [{label,value,...}] — `a` IS it.
+      // (Old guard checked a.industries/a.values, which never exist → the
+      // industry chart was always hidden even with real data.)
+      return (Array.isArray(a) && a.some(d => Number.isFinite(d && d.value)))
+          || (Array.isArray(a.industries) && a.industries.length > 0);
     case 'flow':
-      return (Array.isArray(a.origins) && a.origins.length > 0)
-          || (Array.isArray(a.values) && a.values.length > 0)
-          || (Array.isArray(a.segments) && a.segments.length > 0);
+      // aggregate_flow returns {sources:[...]} — check the real field.
+      return (Array.isArray(a.sources) && a.sources.length > 0)
+          || (Array.isArray(a.origins) && a.origins.length > 0);
     case 'heatmap':
       // Backend's aggregate_heatmap returns `hotspots` (see chart_aggregator),
       // and renderHeatmapChart reads `data.hotspots` too — but this guard used
@@ -629,7 +631,11 @@ export function hasChartData(chartId, analyticsPayload) {
       return (Array.isArray(a.hotspots) && a.hotspots.length > 0)
           || (Array.isArray(a.cells) && a.cells.length > 0);
     case 'sentiment':
-      return (Array.isArray(a.series) && a.series.length > 0)
+      // aggregate_sentiment returns {timeline:[{round,score}]}; the renderer
+      // needs ≥3 points. (Old guard checked a.series/a.values → sentiment was
+      // always hidden even with a full timeline.)
+      return (Array.isArray(a.timeline) && a.timeline.length >= 3)
+          || (Array.isArray(a.series) && a.series.length > 0)
           || (Array.isArray(a.values) && a.values.length > 0);
     case 'deptsentiment':
       // Department roll-up: chartable only with ≥2 rounds and ≥1 series.

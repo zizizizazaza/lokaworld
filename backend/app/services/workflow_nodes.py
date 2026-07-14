@@ -1689,7 +1689,65 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
 # ------------------------------------------------------------------ Dispatch table
 
 
+def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Topic → World. Reconstruct the social SYSTEM (institutions / groups /
+    transmission channels + a directed influence graph) BEFORE any agent, then
+    seed an organization-first population from it. Produces 00_world.json and
+    00_population.json and emits the world graph so the UI can show 'Build the
+    World' up front. Runs upstream of everything; nothing downstream depends on
+    it yet, so it can't break the existing pipeline."""
+    ctx.emit(node.id, 0, "Building the world…")
+    from . import world_builder, population_from_world
+
+    ta = getattr(ctx, "topic_analysis", None)
+    if not ta:
+        try:
+            from .scoping import analyze_topic
+            ta = analyze_topic(ctx.requirement) or {}
+            ctx.topic_analysis = ta
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} topic analysis failed: {e}")
+            ta = {}
+
+    try:
+        world = world_builder.build_world(ctx.requirement, ta)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} world build failed: {e}")
+        ctx.emit(node.id, 100, "World step skipped")
+        return
+
+    ctx.save("00_world.json", world)
+    ctx.world = world
+    try:
+        population = population_from_world.build_population(world, ctx.agent_count or 100)
+        ctx.save("00_population.json", population)
+        ctx.population = population
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population build failed: {e}")
+
+    core = world_builder.decision_core(world)
+    ctx.emit_event("world_built", {
+        "summary": world.get("summary", ""),
+        "domains": world.get("domains", []),
+        "countries": world.get("countries", []),
+        "key_variables": world.get("key_variables", []),
+        "decision_core": [n["name"] for n in core],
+        "nodes": [{"id": n["id"], "name": n["name"], "kind": n["kind"],
+                   "category": n["category"], "authority": n["authority"],
+                   "influence": n["influence"]} for n in world.get("nodes", [])],
+        "edges": [{"from": e["from"], "to": e["to"], "strength": e["strength"]}
+                  for e in world.get("edges", [])],
+    })
+    n_core = len(core)
+    n_chan = sum(1 for n in world.get("nodes", []) if n.get("kind") == "channel")
+    ctx.emit(node.id, 100,
+             f"World ready · {len(world.get('nodes', []))} nodes "
+             f"({n_core} decision-core, {n_chan} channels), "
+             f"{len(world.get('edges', []))} influence links")
+
+
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
+    "world_building":         handle_world_building,
     "stakeholder_expansion":  handle_stakeholder_expansion,
     "ontology_generation":    handle_ontology_generation,
     "graph_construction":     handle_graph_construction,

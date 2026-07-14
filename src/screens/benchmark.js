@@ -15,7 +15,8 @@
 // createBenchmark({ onHome, onStart })
 
 import { COMPETITORS, BENCHMARK, LEADERBOARD, SCORECARD_COVERAGE } from '../data/benchmark.js';
-import { fullReportHTML, processReplayHTML, verdictChip, fmtVal, fmtCI } from './report-view.js';
+import { fullReportHTML, processReplayHTML, verdictChip, fmtVal, fmtCI, dimLabel } from './report-view.js';
+import { renderInlineChart, hasChartData } from '../components/inline-charts.js';
 
 const winnerId = (LEADERBOARD[0] || {}).id;
 
@@ -28,6 +29,39 @@ const isFailed = (entry) => {
 };
 
 function leaderboardHTML() {
+  // Once a run has scored the four-dimension rubric (composite present), show
+  // it — that's the philosophy-aligned view where single-shot models can't win
+  // by recall (Fidelity is ~0 for them). Before that, fall back to the
+  // memorization-adjusted view so the page still works pre-rerun.
+  const hasRubric = LEADERBOARD.some(m => m.composite != null);
+  if (hasRubric) {
+    const cell = (v, suffix = '') => v == null ? '—' : v + suffix;
+    const rows = LEADERBOARD.map((m, i) => `
+      <div class="bm-lb-row${m.id === winnerId ? ' is-win' : ''}">
+        <span class="bm-lb-rank">${String(i + 1).padStart(2, '0')}</span>
+        <span class="bm-lb-name">${m.name}${m.kind === 'agent'
+          ? '<span class="bm-badge">Agent</span>'
+          : '<span class="bm-kind">model</span>'}</span>
+        <span class="bm-lb-score" title="四维加权总分 = 模拟保真度 40% + 预测准确 30% + 推理 20% + 可解释 10%">${cell(m.composite)}</span>
+        <span class="bm-lb-cell bm-lb-cov" title="模拟保真度：相关方覆盖、角色多样性、核心↔生态互动、观点演化。单次模型没有模拟 → 接近 0，这是它们结构上拿不到的 40 分。">${cell(m.fidelity)}</span>
+        <span class="bm-lb-cell" title="预测准确：数值误差 + 方向">${cell(m.prediction)}</span>
+        <span class="bm-lb-cell" title="推理质量：证据 / 因果链 / 一致性（评委判）">${cell(m.reasoning)}</span>
+        <span class="bm-lb-cell" title="可解释：结论能否追溯到具体角色 / 互动 / 事件（评委判）">${cell(m.explainability)}</span>
+      </div>`).join('');
+    return `
+      <section class="bm-lb bm-lb--rubric">
+        <div class="bm-lb-row bm-lb-row--head">
+          <span class="bm-lb-rank">#</span>
+          <span class="bm-lb-name">Competitor</span>
+          <span class="bm-lb-score">总分</span>
+          <span class="bm-lb-cell">模拟保真·40</span>
+          <span class="bm-lb-cell">预测·30</span>
+          <span class="bm-lb-cell">推理·20</span>
+          <span class="bm-lb-cell">可解释·10</span>
+        </div>
+        ${rows}
+      </section>`;
+  }
   const rows = LEADERBOARD.map((m, i) => `
     <div class="bm-lb-row${m.id === winnerId ? ' is-win' : ''}">
       <span class="bm-lb-rank">${String(i + 1).padStart(2, '0')}</span>
@@ -87,7 +121,7 @@ function resultRowHTML(comp, entry, c) {
     <div class="bm-res-row${comp.kind === 'agent' ? ' is-agent' : ''}" data-open="report" data-comp="${comp.id}" role="button" tabindex="0">
       <span class="bm-res-name">${esc(comp.name)}${badge}</span>
       <span class="bm-res-fc">${fc}</span>
-      <span class="bm-res-conf">${entry.confidence != null ? Number(entry.confidence).toFixed(2) : '—'}${entry.calConf != null ? `<i class="bm-res-cal" title="calibrated: observed hit rate of this confidence bin">→${Number(entry.calConf).toFixed(2)}</i>` : ''}</span>
+      <span class="bm-res-conf" title="${entry.calConf != null ? `它自报的把握 ${Math.round(entry.confidence * 100)}%；这一把握档位历史上真正命中 ${Math.round(entry.calConf * 100)}%` : '它自报的把握'}">${entry.confidence != null ? Math.round(entry.confidence * 100) + '%' : '—'}</span>
       <span class="bm-verd">${verdictChip(entry, c)}${entry.gapLevel ? `<i class="bm-gap bm-gap--${entry.gapLevel}" title="Memorization check: same question with names scrubbed. gap ${entry.memGap} — low = genuine reasoning, high = likely recall of the real event.">mem·${entry.gapLevel}</i>` : ''}${(c.type === 'range' && entry.errPct === 0) ? `<i class="bm-gap bm-gap--high" title="This forecast matches the RECORDED outcome exactly (0% error). On a world-famous historical event this pattern is consistent with training-data recall rather than forward reasoning — even under an anonymized prompt, famous events remain identifiable from their constraints. Flag applies to every competitor equally.">⚠ exact-recall pattern</i>` : ''}${(() => { const cov = (SCORECARD_COVERAGE[c.id] || {})[comp.id]; return (cov && c.dimensions && c.dimensions.length) ? `<i class="bm-cov bm-cov--${comp.kind === 'agent' ? 'hi' : 'lo'}" title="在这道题的结果计分卡上，只答对了 ${cov.coveredDims.length}/${c.dimensions.length} 个维度（加权 ${cov.coverage}%）。">覆盖 ${cov.coveredDims.length}/${c.dimensions.length}</i>` : ''; })()}</span>
       <span class="bm-res-acts">
         ${proc}
@@ -119,7 +153,7 @@ function caseHTML(c) {
         <span class="bm-reality-lbl">完整结果计分卡 · ${c.dimensions.length} 个维度（不止一个数字）</span>
         ${c.dimensions.map(d => `
           <div class="bm-sc-row">
-            <span class="bm-sc-dim bm-sc-dim--${d.dim}" title="${d.weight > 1 ? '二阶/分布维度 · 记分权重 ×1.5（背题拿不到分的地方）' : '直接维度'}">${esc(String(d.dim).replace('_', ' '))}${d.weight > 1 ? ' ×1.5' : ''}</span>
+            <span class="bm-sc-dim bm-sc-dim--${d.dim}" title="${d.weight > 1 ? '衍生/分布影响 · 记分权重 ×1.5（这是单看头条数字答不出、要靠系统推演的部分）' : '直接影响'}">${esc(dimLabel(d.dim))}${d.weight > 1 ? ' ×1.5' : ''}</span>
             <span class="bm-sc-q">${esc(d.q)}</span>
             <span class="bm-sc-actual">${esc(d.actual.value)}<i class="bm-sc-conf bm-sc-conf--${d.actual.confidence}" title="来源置信度：${d.actual.confidence}"></i></span>
             <a class="bm-sc-src" href="${esc(d.actual.url)}" target="_blank" rel="noopener" title="${esc(d.actual.source)}${d.actual.note ? ' — ' + esc(d.actual.note) : ''}">↗</a>
@@ -128,7 +162,7 @@ function caseHTML(c) {
 
       <div class="bm-res">
         <div class="bm-res-row bm-res-row--head">
-          <span>Competitor</span><span>Forecast${c.type === 'match' ? ' · pick one' : c.unit === 'k' ? ' · thousands' : c.unit ? ` · ${c.unit} change` : ''}</span><span>Conf.</span><span>Verdict</span><span></span>
+          <span>Competitor</span><span>Forecast${c.type === 'match' ? ' · pick one' : c.unit === 'k' ? ' · thousands' : c.unit ? ` · ${c.unit} change` : ''}</span><span>把握</span><span>Verdict</span><span></span>
         </div>
         ${rows}
       </div>
@@ -184,6 +218,9 @@ export function createBenchmark({ onHome, onStart } = {}) {
       .bm-lb-row {
         display: grid; grid-template-columns: 3rem 1fr 5rem 6rem 6rem 6rem 6rem 6rem; align-items: baseline;
         gap: 1rem; padding: 18px 8px; border-bottom: 1px solid rgba(0,0,0,0.06);
+      }
+      .bm-lb--rubric .bm-lb-row {
+        grid-template-columns: 3rem 1fr 6rem 6.5rem 6rem 6rem 6.5rem;
       }
       .bm-lb-row--head { padding: 12px 8px; }
       .bm-lb-row--head span { font-family: 'JetBrains Mono', monospace; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.08em; color: #9B9A97; }
@@ -426,6 +463,23 @@ export function createBenchmark({ onHome, onStart } = {}) {
       ? processReplayHTML(mCtx)
       : fullReportHTML({ ...mCtx, win: mCtx.comp.id === winnerId, covered });
     mBody.scrollTop = 0;
+    // Hydrate the report's simulation-data charts from the captured analytics
+    // (same pattern as the main report). No-op when there's no analytics.
+    if (tab !== 'process') {
+      const analytics = mCtx.entry.report?.sim?.analytics;
+      if (analytics) {
+        mBody.querySelectorAll('.inline-chart[data-chart]').forEach((host) => {
+          const chartId = host.getAttribute('data-chart');
+          if (!chartId || !hasChartData(chartId, analytics)) { host.style.display = 'none'; return; }
+          host.innerHTML = '<canvas class="inline-chart__canvas"></canvas>';
+          const canvas = host.querySelector('canvas');
+          requestAnimationFrame(() => {
+            try { renderInlineChart(chartId, canvas, analytics); }
+            catch (e) { console.warn('benchmark chart render failed', chartId, e); }
+          });
+        });
+      }
+    }
   };
 
   const openModal = (caseId, compId, tab) => {
