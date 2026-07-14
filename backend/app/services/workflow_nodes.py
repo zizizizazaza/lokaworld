@@ -1733,6 +1733,11 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
             _proj.simulation_requirement = ctx.requirement or ""
             _txt = "\n".join(filter(None, [
                 ctx.requirement or "", world.get("summary", "")]))
+            _proj.total_text_length = len(_txt)
+            # Persist to disk — get_project() reloads from project.json, so an
+            # in-memory attribute set is lost. prepare_simulation 400s with
+            # "projectMissingRequirement" unless this is saved.
+            ProjectManager.save_project(_proj)
             ProjectManager.save_extracted_text(_proj.project_id, _txt or ctx.requirement or "topic")
             ctx.project_id = _proj.project_id
             # Also drop the world into the exact project dir so the profile
