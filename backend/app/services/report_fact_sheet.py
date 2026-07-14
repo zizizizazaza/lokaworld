@@ -53,6 +53,7 @@ must quote. Chapters may not invent quantities that are not on this sheet.
 Produce STRICT JSON only (no prose, no markdown fences) with this shape:
 
 {
+  "topic_kind": "economic" | "other",
   "currency_unit": "<e.g. SGD million>",
   "metrics": [
     {"key": "<snake_case id>", "label": "<short human label>",
@@ -60,31 +61,47 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
      "source": "WEB" | "MODELED" | "ASSUMED",
      "note": "<one line: where it comes from / what it assumes>"}
   ],
+  "baseline_facts": [
+    {"key": "<snake_case id>", "label": "<real-world reference fact>",
+     "value": <number or [low, high]>, "unit": "<unit>",
+     "note": "<which provided search result confirms it>"}
+  ],
   "scenarios": {
     "bull": {"direct": [low, high], "indirect": [low, high],
               "total": [low, high], "multiplier": [low, high],
-              "probability": <0..1>},
+              "gdp_contribution": [low, high], "probability": <0..1>},
     "base": { same fields },
     "bear": { same fields }
   }
 }
 
 Rules — violations get the sheet rejected by a machine validator:
-1. 8-15 metrics covering everything chapters will need: headline total
-   impact, per-sector direct revenue split, attendance/visitors, jobs,
-   key baseline facts (capacity, tax rate, occupancy baseline). The
-   sector direct-revenue metrics must sum (midpoints) to roughly the
-   base-case "direct" range.
-2. scenarios: all three of bull/base/bear, in the SAME unit as
-   currency_unit. Arithmetic must hold IN EACH scenario:
-   direct + indirect = total (midpoints within 10%), and
-   multiplier = total / direct (midpoints within 10%).
-   Totals must be ordered bear < base < bull. Probabilities sum to ~1.
-3. source tags are honest: "WEB" only for facts in the provided search
+1. topic_kind: "economic" when the question asks for a quantitative
+   economic/market forecast; "other" for non-economic questions (policy
+   adoption, public opinion, election-style outcomes).
+2. 8-15 metrics covering everything chapters will need: headline total
+   impact, per-sector split, attendance/participants, jobs. The sector
+   direct-revenue metrics must sum (midpoints) to roughly the base-case
+   "direct" range.
+3. baseline_facts: 0-8 REAL-WORLD reference numbers the report will cite
+   (airport throughput, tax rates, venue capacity, host GDP size, ...).
+   ONLY include a fact if the provided search results support it — cite
+   which one in note. If the searches don't cover a fact, OMIT it; never
+   fill baseline_facts from memory.
+4. scenarios (REQUIRED when topic_kind is "economic"): all three of
+   bull/base/bear, in the SAME unit as currency_unit. Arithmetic must
+   hold IN EACH scenario: direct + indirect = total (midpoints within
+   10%), multiplier = total / direct (midpoints within 10%), and
+   gdp_contribution <= total (value-add can never exceed gross activity).
+   Totals AND gdp_contribution ordered bear < base < bull. Probabilities
+   sum to ~1. When topic_kind is "other", either omit scenarios or give
+   each of bull/base/bear only {"outcome": <number or [low, high]>,
+   "probability": <0..1>} in a unit named by a metrics entry.
+5. source tags are honest: "WEB" only for facts in the provided search
    results (cite them in note); "MODELED" for your estimate;
    "ASSUMED" for pure working assumptions.
-4. Use the language of the question for labels/notes; keys stay English.
-5. Be conservative: plausible ranges beat impressive point values. Sanity-
+6. Use the language of the question for labels/notes; keys stay English.
+7. Be conservative: plausible ranges beat impressive point values. Sanity-
    check magnitudes (e.g. tickets = attendance x realistic average price).
 """
 
@@ -138,12 +155,28 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
             if not isinstance(m, dict) or not m.get("key") or _midpoint(m.get("value")) is None:
                 errors.append(f"metrics[{i}] needs 'key' and a numeric 'value' (number or [low, high])")
 
+    for i, b in enumerate(fs.get("baseline_facts") or []):
+        if not isinstance(b, dict) or not b.get("key") or _midpoint(b.get("value")) is None:
+            errors.append(f"baseline_facts[{i}] needs 'key' and a numeric 'value'")
+
+    topic_kind = fs.get("topic_kind") or "economic"
     scen = fs.get("scenarios")
     if not isinstance(scen, dict):
-        errors.append("scenarios missing — need bull/base/bear objects")
+        # Non-economic topics may legitimately have no scenario economics;
+        # the metric locking + injection still applies.
+        if topic_kind == "economic":
+            errors.append("scenarios missing — required for economic topics "
+                          "(bull/base/bear objects)")
         return errors
 
+    # Outcome-shaped scenarios (non-economic): only ordering-free checks.
+    is_outcome_shape = all(
+        isinstance(scen.get(n), dict) and "direct" not in scen[n]
+        for n in ("bull", "base", "bear") if scen.get(n) is not None
+    ) and any("outcome" in (scen.get(n) or {}) for n in ("bull", "base", "bear"))
+
     totals: Dict[str, float] = {}
+    gdps: Dict[str, float] = {}
     prob_sum = 0.0
     has_probs = True
     for name in ("bull", "base", "bear"):
@@ -151,10 +184,21 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
         if not isinstance(s, dict):
             errors.append(f"scenarios.{name} missing")
             continue
+        p = s.get("probability")
+        if isinstance(p, (int, float)) and not isinstance(p, bool):
+            prob_sum += float(p)
+        else:
+            has_probs = False
+        if is_outcome_shape:
+            if _midpoint(s.get("outcome")) is None:
+                errors.append(f"scenarios.{name}: outcome must be numeric")
+            continue
+
         direct = _midpoint(s.get("direct"))
         indirect = _midpoint(s.get("indirect"))
         total = _midpoint(s.get("total"))
         mult = _midpoint(s.get("multiplier"))
+        gdp = _midpoint(s.get("gdp_contribution"))
         if None in (direct, indirect, total):
             errors.append(f"scenarios.{name}: direct/indirect/total must be numeric")
             continue
@@ -169,21 +213,37 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                 f"scenarios.{name}: multiplier says {mult:g} but total/direct "
                 f"= {total / direct:.2f} — must match within 10%"
             )
-        p = s.get("probability")
-        if isinstance(p, (int, float)) and not isinstance(p, bool):
-            prob_sum += float(p)
-        else:
-            has_probs = False
+        if topic_kind == "economic" and gdp is None:
+            errors.append(f"scenarios.{name}: gdp_contribution missing — chapters "
+                          f"WILL quote per-scenario GDP, so it must be locked here")
+        if gdp is not None:
+            gdps[name] = gdp
+            if gdp > total * 1.02:
+                errors.append(
+                    f"scenarios.{name}: gdp_contribution({gdp:g}) exceeds "
+                    f"total({total:g}) — value-add can never exceed gross activity"
+                )
 
     if len(totals) == 3 and not (totals["bear"] < totals["base"] < totals["bull"]):
         errors.append(
             f"scenario totals must be ordered bear < base < bull "
             f"(got bear={totals['bear']:g}, base={totals['base']:g}, bull={totals['bull']:g})"
         )
+    if len(gdps) == 3 and not (gdps["bear"] < gdps["base"] < gdps["bull"]):
+        errors.append(
+            f"scenario gdp_contribution must be ordered bear < base < bull "
+            f"(got bear={gdps['bear']:g}, base={gdps['base']:g}, bull={gdps['bull']:g})"
+        )
     if has_probs and prob_sum > 0 and not (0.8 <= prob_sum <= 1.2):
         errors.append(f"scenario probabilities sum to {prob_sum:.2f}, expected ~1.0")
 
     return errors
+
+
+def _fmt_value(v: Any) -> str:
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        return f"{v[0]:g}–{v[1]:g}"
+    return f"{v}" if v is not None else "—"
 
 
 def render_fact_sheet_md(fs: Dict[str, Any]) -> str:
@@ -192,46 +252,94 @@ def render_fact_sheet_md(fs: Dict[str, Any]) -> str:
     lines.append("| key | metric | value | unit | source | note |")
     lines.append("|---|---|---|---|---|---|")
     for m in fs.get("metrics", []) or []:
-        v = m.get("value")
-        v_str = f"{v[0]:g}–{v[1]:g}" if isinstance(v, (list, tuple)) and len(v) == 2 else f"{v}"
         lines.append(
-            f"| {m.get('key', '')} | {m.get('label', '')} | {v_str} "
+            f"| {m.get('key', '')} | {m.get('label', '')} | {_fmt_value(m.get('value'))} "
             f"| {m.get('unit', '')} | {m.get('source', '')} | {m.get('note', '')} |"
         )
+    baseline = fs.get("baseline_facts") or []
+    if baseline:
+        lines.append("")
+        lines.append("REAL-WORLD BASELINE FACTS (web-verified — the ONLY real-world "
+                     "numbers the report may cite):")
+        lines.append("| key | fact | value | unit | note |")
+        lines.append("|---|---|---|---|---|")
+        for b in baseline:
+            lines.append(
+                f"| {b.get('key', '')} | {b.get('label', '')} | {_fmt_value(b.get('value'))} "
+                f"| {b.get('unit', '')} | {b.get('note', '')} |"
+            )
     scen = fs.get("scenarios") or {}
     if scen:
+        names = [n for n in ("bull", "base", "bear") if isinstance(scen.get(n), dict)]
+        outcome_shape = names and all("direct" not in scen[n] for n in names)
         lines.append("")
-        lines.append("| scenario | direct | indirect | total | multiplier | probability |")
-        lines.append("|---|---|---|---|---|---|")
-        for name in ("bull", "base", "bear"):
-            s = scen.get(name) or {}
-
-            def rng(key):
-                v = s.get(key)
-                if isinstance(v, (list, tuple)) and len(v) == 2:
-                    return f"{v[0]:g}–{v[1]:g}"
-                return f"{v}" if v is not None else "—"
-
-            lines.append(
-                f"| {name} | {rng('direct')} | {rng('indirect')} | {rng('total')} "
-                f"| {rng('multiplier')} | {s.get('probability', '—')} |"
-            )
+        if outcome_shape:
+            lines.append("| scenario | outcome | probability |")
+            lines.append("|---|---|---|")
+            for name in names:
+                s = scen[name]
+                lines.append(f"| {name} | {_fmt_value(s.get('outcome'))} "
+                             f"| {s.get('probability', '—')} |")
+        else:
+            lines.append("| scenario | direct | indirect | total | multiplier "
+                         "| gdp_contribution | probability |")
+            lines.append("|---|---|---|---|---|---|---|")
+            for name in names:
+                s = scen[name]
+                lines.append(
+                    f"| {name} | {_fmt_value(s.get('direct'))} "
+                    f"| {_fmt_value(s.get('indirect'))} | {_fmt_value(s.get('total'))} "
+                    f"| {_fmt_value(s.get('multiplier'))} "
+                    f"| {_fmt_value(s.get('gdp_contribution'))} "
+                    f"| {s.get('probability', '—')} |"
+                )
     return "\n".join(lines)
 
 
-def collect_web_context(requirement: str) -> Optional[str]:
-    """One grounding web search for the fact-sheet pass. Best-effort."""
+_QUERY_PLAN_SYSTEM = """\
+A report is about to be written for the question below. List the REAL-WORLD
+reference facts its chapters will inevitably cite as numbers (venue/airport
+capacity, tax rates, host GDP size, market size, baseline statistics...).
+Output STRICT JSON only: {"queries": ["<web search query>", ...]} —
+1 to 3 queries, each targeting one verifiable baseline fact, phrased like a
+Google search in the question's main language."""
+
+
+def collect_web_context(requirement: str, llm=None) -> Optional[str]:
+    """Grounding web searches for the fact-sheet pass. With an llm, one cheap
+    call plans up to 3 baseline-fact queries (so baseline_facts can be
+    web-verified); always includes a search on the question itself.
+    Best-effort: any failure degrades to fewer/no results."""
     try:
         from .web_search import is_configured, search, format_results_for_llm
         if not is_configured():
             return None
-        payload = search(
-            (requirement or "")[:300], max_results=5, search_depth="basic",
-            include_answer=True, stage="fact-sheet",
-        )
-        if payload.get("error"):
-            return None
-        return format_results_for_llm(payload, header="Baseline search results")
+        queries = [(requirement or "")[:300]]
+        if llm is not None:
+            try:
+                plan = llm.chat_json(
+                    messages=[
+                        {"role": "system", "content": _QUERY_PLAN_SYSTEM},
+                        {"role": "user", "content": (requirement or "")[:1500]},
+                    ],
+                    temperature=0.1,
+                )
+                extra = [q for q in (plan or {}).get("queries", [])
+                         if isinstance(q, str) and q.strip()][:3]
+                queries.extend(q.strip()[:200] for q in extra)
+            except Exception as e:
+                logger.warning(f"fact sheet query planning skipped: {e}")
+        blocks = []
+        for i, q in enumerate(queries):
+            try:
+                payload = search(q, max_results=5, search_depth="basic",
+                                 include_answer=True, stage="fact-sheet")
+                if not payload.get("error"):
+                    blocks.append(format_results_for_llm(
+                        payload, header=f"Baseline search results ({i + 1})"))
+            except Exception as e:
+                logger.warning(f"fact sheet search '{q[:60]}' failed: {e}")
+        return "\n\n".join(blocks) or None
     except Exception as e:
         logger.warning(f"fact sheet web context skipped: {e}")
         return None
@@ -297,7 +405,15 @@ FACT_SHEET_SECTION_DIRECTIVE = """\
 2. 检索结果与上表冲突时：保留上表数字为准，可将差异作为洞察指出。
 3. 表中没有的数字：要么明确标注为假设（并保持与表内量级自洽），
    要么不写。禁止为了行文气势发明新的精确数字。
-4. 情景章节的 bull/base/bear 数字必须逐项等于上表 scenarios 中的值。"""
+4. 情景章节的 bull/base/bear 数字（含 gdp_contribution）必须逐项等于
+   上表 scenarios 中的值。
+5. 禁止编造推导算式。引用锁定值时直接引用；只有当算式的每个输入都
+   来自上表、且乘除结果与你写出的结论真实相符时，才允许展示计算
+   过程。为了"凑出"某个锁定值而逆向拼一条对不上的公式，是最严重
+   的违规。
+6. 现实世界的基线数字（机场吞吐量、税率、场馆容量、GDP 总量等）
+   只准引用 REAL-WORLD BASELINE FACTS 表中的值；不在该表中的现实
+   数字不要写出具体数值，用定性描述代替。"""
 
 
 # ── Per-section numeric digest (Phase 2) ────────────────────────────
@@ -385,3 +501,76 @@ def audit_report_consistency(
     except Exception as e:
         logger.warning(f"consistency audit failed: {e}")
     return None
+
+
+# ── Audit auto-fix v1 (surgical quote replacement) ──────────────────
+
+_AUTOFIX_SYSTEM = """\
+You fix ONE quoted fragment of a report. You get the fragment, what is wrong
+with it, a correction suggestion, and the locked fact sheet. Rewrite ONLY the
+fragment: same language, same markdown style, minimal change, numbers taken
+from the fact sheet (or removed if unavailable). Output ONLY the replacement
+text — no quotes around it, no explanation, no preamble."""
+
+# Only these issue types are mechanically safe to auto-fix: both are
+# violations of a machine-checkable source of truth. cross_section_conflict
+# and implausible_value need editorial judgement about WHICH statement is
+# right, so they stay findings-only.
+_AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict"}
+
+
+def apply_audit_autofix(
+    llm,
+    full_markdown: str,
+    audit: Dict[str, Any],
+    fact_sheet_md: Optional[str],
+) -> tuple:
+    """Surgically rewrite high-severity audited defects whose quote appears
+    EXACTLY ONCE in the report (unambiguous anchor). Returns
+    (new_markdown, results) where results is the audit's issues list with an
+    'autofix' outcome stamped on each. Never raises."""
+    issues = list((audit or {}).get("issues") or [])
+    for issue in issues:
+        issue["autofix"] = "skipped"
+        try:
+            if issue.get("severity") != "high":
+                continue
+            if issue.get("type") not in _AUTOFIXABLE_TYPES:
+                continue
+            quote = issue.get("quote") or ""
+            # Anchor safety: long enough to be meaningful, present exactly
+            # once so the replacement can't land on the wrong occurrence.
+            if len(quote) < 20 or full_markdown.count(quote) != 1:
+                issue["autofix"] = "skipped_no_anchor"
+                continue
+            replacement = llm.chat(
+                messages=[
+                    {"role": "system", "content": _AUTOFIX_SYSTEM},
+                    {"role": "user", "content": (
+                        f"FACT SHEET:\n{fact_sheet_md or '(none)'}\n\n"
+                        f"FRAGMENT TO FIX:\n{quote}\n\n"
+                        f"PROBLEM: {issue.get('problem', '')}\n"
+                        f"SUGGESTION: {issue.get('suggestion', '')}"
+                    )},
+                ],
+                temperature=0.1,
+                max_tokens=400,
+            )
+            replacement = (replacement or "").strip().strip('"')
+            # Reject rewrites that look degenerate: empty, exploded in size,
+            # or carrying meta-text instead of prose.
+            if (not replacement
+                    or len(replacement) > max(4 * len(quote), 400)
+                    or replacement.lower().startswith(("i ", "the fragment", "here is"))):
+                issue["autofix"] = "skipped_bad_rewrite"
+                continue
+            full_markdown = full_markdown.replace(quote, replacement, 1)
+            issue["autofix"] = "applied"
+            issue["replacement"] = replacement
+        except Exception as e:
+            logger.warning(f"autofix failed for issue "
+                           f"'{str(issue.get('quote', ''))[:60]}': {e}")
+            issue["autofix"] = "skipped_error"
+    applied = sum(1 for i in issues if i.get("autofix") == "applied")
+    logger.info(f"audit autofix: {applied}/{len(issues)} issue(s) applied")
+    return full_markdown, issues

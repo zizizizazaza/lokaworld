@@ -42,6 +42,20 @@ _MODEL_LABELS = {
 }
 
 
+def _ends_like_sentence(text: str) -> bool:
+    """Heuristic for 'this Final Answer finished cleanly'. Accepts sentence
+    punctuation (CJK + latin), closing quotes/brackets, and markdown table
+    rows / code fences — sections legitimately end on all of these. A bare
+    word/number ending (e.g. '...is **SGD 100') reads as max_tokens
+    truncation."""
+    tail = (text or "").rstrip()
+    # Trailing emphasis/heading markup shouldn't hide the real last char.
+    tail = tail.rstrip("*_#` \t")
+    if not tail:
+        return False
+    return tail[-1] in "。．.!?！?…;；\"”'’)）]】』|>-"
+
+
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
@@ -2542,6 +2556,34 @@ class ReportAgent:
 
                 # 正常结束
                 final_answer = response.split("Final Answer:")[-1].strip()
+
+                # Truncation guard: a Final Answer stopping mid-sentence
+                # almost always means max_tokens was hit (an Executive
+                # Summary once shipped ending on "The difference is **SGD
+                # 100"). One continuation round patches the tail; capped at
+                # one so a weird ending can't loop us.
+                if len(final_answer) > 500 and not _ends_like_sentence(final_answer):
+                    try:
+                        logger.info(
+                            f"section '{section.title[:40]}': Final Answer looks "
+                            f"truncated (ends ...{final_answer[-40:]!r}); requesting "
+                            f"one continuation")
+                        messages.append({"role": "assistant", "content": response})
+                        messages.append({"role": "user", "content": (
+                            "你的 Final Answer 在句子中间被截断了。请从截断处直接继续，"
+                            "补完剩余内容：不要重复已输出的文字，不要写 'Final Answer:' "
+                            "前缀，不要加任何说明。")})
+                        _cont = (self.llm.chat(messages=messages,
+                                               temperature=0.4,
+                                               max_tokens=4096) or "").strip()
+                        _cont = _cont.split("Final Answer:")[-1].strip()
+                        if _cont:
+                            final_answer = f"{final_answer}{_cont}" \
+                                if _cont[0] in ",.;:)]}%，。；：）】" \
+                                else f"{final_answer} {_cont}"
+                    except Exception as e:
+                        logger.warning(f"truncation continuation failed: {e}")
+
                 logger.info(t('report.sectionGenDone', title=section.title, count=tool_calls_count))
 
                 if self.report_logger:
@@ -2816,7 +2858,11 @@ class ReportAgent:
                     time_horizon=getattr(self, "time_horizon", "4w"),
                     scenario_mode=self.scenario_mode,
                     user_doc=self.user_doc,
-                    web_context=_fs_web_context(self.simulation_requirement),
+                    # llm enables baseline-fact query planning: up to 3 web
+                    # searches so real-world numbers (airport throughput, tax
+                    # rate, venue capacity) land in baseline_facts verified.
+                    web_context=_fs_web_context(self.simulation_requirement,
+                                                llm=self.llm),
                 )
                 if self.fact_sheet:
                     self.fact_sheet_md = _render_fact_sheet_md(self.fact_sheet)
@@ -2965,6 +3011,7 @@ class ReportAgent:
             from .report_fact_sheet import (
                 env_on as _audit_env_on,
                 audit_report_consistency as _audit_report,
+                apply_audit_autofix as _audit_autofix,
             )
             if _audit_env_on("REPORT_CONSISTENCY_AUDIT"):
                 if progress_callback:
@@ -2973,6 +3020,27 @@ class ReportAgent:
                 _audit = _audit_report(
                     self.llm, report.markdown_content, self.fact_sheet_md)
                 if _audit is not None:
+                    # Auto-fix v1: only high-severity arithmetic_error /
+                    # fact_sheet_conflict findings whose quote anchors
+                    # exactly once — surgical replacement, findings-only for
+                    # everything else. REPORT_AUDIT_AUTOFIX=0 to observe
+                    # without touching the text.
+                    if _audit_env_on("REPORT_AUDIT_AUTOFIX"):
+                        _fixed_md, _annotated = _audit_autofix(
+                            self.llm, report.markdown_content,
+                            _audit, self.fact_sheet_md)
+                        _audit["issues"] = _annotated
+                        if _fixed_md != report.markdown_content:
+                            report.markdown_content = _fixed_md
+                            try:
+                                _full_path = os.path.join(
+                                    ReportManager._get_report_folder(report_id),
+                                    "full_report.md")
+                                with open(_full_path, "w", encoding="utf-8") as f:
+                                    f.write(_fixed_md)
+                            except Exception as e:
+                                logger.warning(
+                                    f"autofix full_report.md rewrite failed: {e}")
                     try:
                         _audit_path = os.path.join(
                             ReportManager._get_report_folder(report_id),
@@ -2982,9 +3050,12 @@ class ReportAgent:
                         _issues = _audit.get("issues", [])
                         _high = sum(1 for x in _issues
                                     if x.get("severity") == "high")
+                        _fixed_n = sum(1 for x in _issues
+                                       if x.get("autofix") == "applied")
                         logger.info(
                             f"consistency audit: {len(_issues)} issue(s) "
-                            f"({_high} high) -> {_audit_path}")
+                            f"({_high} high, {_fixed_n} auto-fixed) "
+                            f"-> {_audit_path}")
                     except Exception as e:
                         logger.warning(f"consistency audit save failed: {e}")
 

@@ -25,6 +25,7 @@ for _name in ("openai", "zep_cloud", "zep_cloud.client",
     sys.modules.setdefault(_name, _AutoStub(_name))
 
 from app.services.report_fact_sheet import (  # noqa: E402
+    apply_audit_autofix,
     audit_report_consistency,
     build_fact_sheet,
     extract_numeric_digest,
@@ -35,6 +36,7 @@ from app.services.report_fact_sheet import (  # noqa: E402
 
 def _good_sheet():
     return {
+        "topic_kind": "economic",
         "currency_unit": "SGD million",
         "metrics": [
             {"key": "attendance", "label": "Attendance", "value": [300, 360],
@@ -48,18 +50,34 @@ def _good_sheet():
             {"key": "gst_rate", "label": "GST", "value": 9, "unit": "%",
              "source": "WEB", "note": "IRAS 2024"},
         ],
+        "baseline_facts": [
+            {"key": "stadium_capacity", "label": "National Stadium capacity",
+             "value": 55000, "unit": "seats", "note": "search result 1"},
+        ],
         "scenarios": {
             "bull": {"direct": [400, 500], "indirect": [500, 600],
                      "total": [900, 1100], "multiplier": [2.1, 2.3],
-                     "probability": 0.25},
+                     "gdp_contribution": [600, 700], "probability": 0.25},
             "base": {"direct": [300, 400], "indirect": [350, 450],
                      "total": [650, 850], "multiplier": [2.0, 2.2],
-                     "probability": 0.5},
+                     "gdp_contribution": [400, 500], "probability": 0.5},
             "bear": {"direct": [200, 250], "indirect": [200, 250],
                      "total": [400, 500], "multiplier": [1.9, 2.1],
-                     "probability": 0.25},
+                     "gdp_contribution": [250, 300], "probability": 0.25},
         },
     }
+
+
+def _outcome_sheet():
+    """Non-economic topic: outcome-shaped scenarios."""
+    fs = _good_sheet()
+    fs["topic_kind"] = "other"
+    fs["scenarios"] = {
+        "bull": {"outcome": [0.7, 0.8], "probability": 0.3},
+        "base": {"outcome": [0.5, 0.6], "probability": 0.5},
+        "bear": {"outcome": [0.2, 0.3], "probability": 0.2},
+    }
+    return fs
 
 
 class TestValidateFactSheet:
@@ -109,6 +127,52 @@ class TestValidateFactSheet:
         del fs["scenarios"]
         assert any("scenarios missing" in e for e in validate_fact_sheet(fs))
 
+    def test_economic_requires_gdp_contribution(self):
+        fs = _good_sheet()
+        del fs["scenarios"]["base"]["gdp_contribution"]
+        errs = validate_fact_sheet(fs)
+        assert any("gdp_contribution missing" in e for e in errs)
+
+    def test_gdp_contribution_cannot_exceed_total(self):
+        fs = _good_sheet()
+        fs["scenarios"]["base"]["gdp_contribution"] = [900, 1000]  # > total
+        errs = validate_fact_sheet(fs)
+        assert any("exceeds" in e for e in errs)
+
+    def test_gdp_contribution_must_be_ordered(self):
+        fs = _good_sheet()
+        fs["scenarios"]["bull"]["gdp_contribution"] = [200, 250]  # < bear's
+        errs = validate_fact_sheet(fs)
+        assert any("gdp_contribution must be ordered" in e for e in errs)
+
+    def test_non_economic_topic_allows_missing_scenarios(self):
+        fs = _good_sheet()
+        fs["topic_kind"] = "other"
+        del fs["scenarios"]
+        assert validate_fact_sheet(fs) == []
+
+    def test_outcome_shape_scenarios_pass(self):
+        assert validate_fact_sheet(_outcome_sheet()) == []
+
+    def test_outcome_shape_bad_probability_sum(self):
+        fs = _outcome_sheet()
+        for s in fs["scenarios"].values():
+            s["probability"] = 0.6
+        errs = validate_fact_sheet(fs)
+        assert any("probabilities sum" in e for e in errs)
+
+    def test_outcome_shape_requires_numeric_outcome(self):
+        fs = _outcome_sheet()
+        fs["scenarios"]["base"]["outcome"] = "high"
+        errs = validate_fact_sheet(fs)
+        assert any("outcome must be numeric" in e for e in errs)
+
+    def test_bad_baseline_fact_rejected(self):
+        fs = _good_sheet()
+        fs["baseline_facts"] = [{"label": "no key or value"}]
+        errs = validate_fact_sheet(fs)
+        assert any("baseline_facts[0]" in e for e in errs)
+
 
 class TestRenderFactSheetMd:
     def test_renders_metrics_and_scenarios(self):
@@ -117,6 +181,18 @@ class TestRenderFactSheetMd:
         assert "120–150" in md
         assert "| bull |" in md and "| bear |" in md
         assert "SGD million" in md
+
+    def test_renders_baseline_facts_and_gdp_column(self):
+        md = render_fact_sheet_md(_good_sheet())
+        assert "REAL-WORLD BASELINE FACTS" in md
+        assert "stadium_capacity" in md
+        assert "gdp_contribution" in md
+        assert "600–700" in md
+
+    def test_renders_outcome_shape(self):
+        md = render_fact_sheet_md(_outcome_sheet())
+        assert "| scenario | outcome | probability |" in md
+        assert "0.5–0.6" in md
 
 
 class _StubLLM:
@@ -205,3 +281,67 @@ class TestAuditReportConsistency:
     def test_none_on_llm_error(self):
         llm = _StubLLM(json_responses=[])
         assert audit_report_consistency(llm, "report", None) is None
+
+
+_QUOTE = "the GDP contribution equals SGD 65-75M by our formula"
+_DOC = f"Intro paragraph.\n\nAs computed, {_QUOTE}, which anchors the case.\n"
+
+
+def _issue(**over):
+    base = {"severity": "high", "type": "arithmetic_error", "quote": _QUOTE,
+            "problem": "formula does not reproduce the stated result",
+            "suggestion": "quote the locked 200-300M instead"}
+    base.update(over)
+    return base
+
+
+class TestApplyAuditAutofix:
+    def test_applies_high_severity_unique_quote(self):
+        llm = _StubLLM(chat_response="the GDP contribution is SGD 200-300M (locked)")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue()]}, "fact sheet md")
+        assert _QUOTE not in out
+        assert "SGD 200-300M (locked)" in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_skips_medium_severity(self):
+        llm = _StubLLM(chat_response="rewrite")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(severity="medium")]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped"
+
+    def test_skips_editorial_issue_types(self):
+        llm = _StubLLM(chat_response="rewrite")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(type="cross_section_conflict")]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped"
+
+    def test_skips_ambiguous_anchor(self):
+        doc = _DOC + f"\nRepeated: {_QUOTE}.\n"
+        llm = _StubLLM(chat_response="rewrite")
+        out, issues = apply_audit_autofix(llm, doc, {"issues": [_issue()]}, None)
+        assert out == doc
+        assert issues[0]["autofix"] == "skipped_no_anchor"
+
+    def test_skips_quote_not_in_document(self):
+        llm = _StubLLM(chat_response="rewrite")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(quote="totally absent quote text here")]},
+            None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_anchor"
+
+    def test_skips_degenerate_rewrite(self):
+        llm = _StubLLM(chat_response="")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_bad_rewrite"
+
+    def test_llm_error_never_raises(self):
+        llm = _StubLLM()
+        llm._chat = RuntimeError("boom")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_error"
