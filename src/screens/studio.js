@@ -70,9 +70,10 @@ const LENSES = {
 //   Run the Simulation → Distill the Insights.
 // Drives the persistent "Task Progress N/5" header and the run choreography.
 const STAGES = [
-  { slug: 'frame', name: 'Frame the Core', out: 'Lock the organizations that actually drive the outcome' },
-  { slug: 'ecosystem', name: 'Map the Ecosystem', out: 'Recruit every affected & vocal stakeholder around the core' },
-  { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core faction highlighted' },
+  { slug: 'groups', name: 'Create the Groups', out: 'Define the organizations / groups that drive the outcome' },
+  { slug: 'dimensions', name: 'Create the Dimensions', out: 'Define the analysis dimensions to expand along' },
+  { slug: 'ecosystem', name: 'Map the Ecosystem', out: 'Recruit every affected & vocal stakeholder along each dimension' },
+  { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core groups highlighted' },
   { slug: 'simulate', name: 'Run the Simulation', out: 'Agents post, reply and influence each other across the rounds' },
   { slug: 'distill', name: 'Distill the Insights', out: 'Aggregate the whole run into one decision report' },
 ];
@@ -264,6 +265,12 @@ export function createStudio(onExit) {
     lens: 'investor',             // active perspective in report
     scenario: '',
     analysisFocus: [],            // collected conversationally, shown in the review card
+    // Step 1 · Frame the Core — the user-editable decision core (organizations
+    // that drive the outcome) and expansion axes (how we recruit the world).
+    // Editable copies of the SIM defaults, mutated in the left Step-1 card.
+    decisionCore: [],
+    axes: [],
+    setupStep: 1,                 // 1 = Create the Groups · 2 = Create the Dimensions (left-side intake wizard)
     ready: false,                 // true once the chat Q&A is done — workbench swaps to the review/confirm card
     config: { horizon: '4w', confidence: 80, rounds: 10, agents: 100, mode: 'dual', models: ['io', 'cge', 'mc'] },
     assumptions: { horizon: 3, delay: 0 },
@@ -477,6 +484,10 @@ export function createStudio(onExit) {
     state.role = null;
     state.scenario = '';
     state.analysisFocus = [];
+    // Fresh editable copies of the Frame-the-Core defaults for this session.
+    state.decisionCore = SIM.step1_frame_the_core.decision_core.map((c) => ({ name: c.name, role: c.role, units: c.units.slice() }));
+    state.axes = SIM.step1_frame_the_core.expansion_directions.map((d) => ({ short: d.short, desc: d.desc, eg: d.eg }));
+    state.setupStep = 1;
     openForm = null;
     // Scenario is FREE TEXT, asked conversationally — no pop-up card. The user
     // just types their scenario into the composer (handled in submitInput). We
@@ -552,10 +563,22 @@ export function createStudio(onExit) {
   // Short faction label — drops the "Ecosystem · " prefix for compact tags.
   function facShort(name) { return String(name).replace(/^Ecosystem\s*·\s*/, ''); }
 
+  // The axes we actually recruit along = the user's edited Step-1 axes, each
+  // carrying a stakeholder count from the matching SIM direction (or a
+  // plausible default for a hand-added axis). Drives Map the Ecosystem so
+  // adding/removing an axis in Step 1 changes the run.
+  function ecoDirs() {
+    const byShort = {};
+    SIM.step2_map_the_ecosystem.directions.forEach((d) => { byShort[d.short] = d.count; });
+    return state.axes
+      .filter((a) => (a.short || '').trim())
+      .map((a) => ({ short: a.short.trim(), count: byShort[a.short.trim()] || 40 }));
+  }
+
   // Card 1 — Step 2 · Map the Ecosystem: recruit stakeholders along each
   // expansion direction, one row per completed axis (short name + count).
   function proc1Html() {
-    const dirs = SIM.step2_map_the_ecosystem.directions;
+    const dirs = ecoDirs();
     const rows = dirs.slice(0, state.ecoStep).map((d, i) =>
       `<div class="${NS}-eco-row">
          <span class="${NS}-eco-axis">AXIS ${String(i + 1).padStart(2, '0')}</span>
@@ -563,15 +586,16 @@ export function createStudio(onExit) {
          <span class="${NS}-eco-count">${d.count} stakeholders</span>
        </div>`).join('');
     const recruited = dirs.slice(0, state.ecoStep).reduce((s, d) => s + d.count, 0);
+    const total = dirs.reduce((s, d) => s + d.count, 0);
     const elapsed = state.procStartMs ? Math.max(0, Math.round((Date.now() - state.procStartMs) / 1000)) : 0;
-    const cur = dirs[Math.min(state.ecoStep, dirs.length - 1)];
+    const cur = dirs[Math.min(state.ecoStep, dirs.length - 1)] || { short: '' };
     const footer = state.procBuilding
       ? `<div class="${NS}-proc-ticker">
            <span class="${NS}-proc-dots">●●●</span>
            <span class="${NS}-proc-tickertxt">Recruiting along ${_esc(cur.short)} · ${recruited} named so far</span>
            <b class="${NS}-proc-time">${elapsed}s</b>
          </div>`
-      : `<div class="${NS}-proc-done"><i>✓</i> ${SIM.step2_map_the_ecosystem.summary.total_stakeholders} stakeholders across ${dirs.length} directions</div>`;
+      : `<div class="${NS}-proc-done"><i>✓</i> ${total} stakeholders across ${dirs.length} directions</div>`;
     return `
       <div class="${NS}-proc">
         <div class="${NS}-proc-head"><i>◷</i><span>Step 2 · Map the Ecosystem</span></div>
@@ -600,7 +624,7 @@ export function createStudio(onExit) {
           <div class="${NS}-agent-desc">${_esc(a.bio)}</div>
         </div>`;
     }).join('');
-    const done = state.stageIdx >= 3;
+    const done = state.stageIdx >= 4;
     const footer = done
       ? `<div class="${NS}-proc-done"><i>✓</i> Targeting ${SIM_AGENT_TOTAL} agents · ${SIM_AGENT_TOTAL} shown on graph</div>`
       : `<div class="${NS}-proc-ticker">
@@ -629,7 +653,7 @@ export function createStudio(onExit) {
           <div class="${NS}-feed-txt">${_esc(f.content)}</div>
         </div>`;
     }).join('');
-    const done = state.stageIdx >= 4;
+    const done = state.stageIdx >= 5;
     const footer = done
       ? `<div class="${NS}-proc-done"><i>✓</i> Run complete · ${SIM_AGENT_TOTAL} agents · ${S4.total_rounds} rounds · ${S4.graph.edge_count} interactions</div>`
       : `<div class="${NS}-proc-ticker">
@@ -665,7 +689,7 @@ export function createStudio(onExit) {
       const t = procCard1El && procCard1El.querySelector(`.${NS}-proc-time`);
       if (t) t.textContent = `${Math.round((Date.now() - state.procStartMs) / 1000)}s`;
     }, 1000));
-    const dirs = SIM.step2_map_the_ecosystem.directions;
+    const dirs = ecoDirs();
     dirs.forEach((_, i) => {
       kgTimers.push(setTimeout(() => {
         state.ecoStep = i + 1;
@@ -675,7 +699,7 @@ export function createStudio(onExit) {
     kgTimers.push(setTimeout(() => {
       state.ecoStep = dirs.length;
       state.procBuilding = false;   // → "342 stakeholders across 7 directions"
-      state.stageIdx = 2;           // Step 2 (Map the Ecosystem) complete
+      state.stageIdx = 3;           // Step 3 (Map the Ecosystem) complete
       updateProgressHeader();
       refreshProc1();
       refreshKgOverlay();           // graph tab flips from "forming" to settled
@@ -696,7 +720,7 @@ export function createStudio(onExit) {
     });
     kgTimers.push(setTimeout(() => {
       state.agentCards = agents.length;
-      state.stageIdx = 3;           // Step 3 (Populate the World) complete
+      state.stageIdx = 4;           // Step 4 (Populate the World) complete
       updateProgressHeader();
       refreshProc2();
       startRunSim();
@@ -737,7 +761,7 @@ export function createStudio(onExit) {
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
     snapshotRun();                // this analysis is now built from the current config
-    state.stageIdx = 1;           // Step 1 (Frame the Core) locked in on Confirm & Run
+    state.stageIdx = 2;           // Steps 1–2 (Groups + Dimensions) locked in on Run
     state.simStarted = true;
     state.simProgress = 0;
     state.ecoStep = 0; state.agentCards = 0; state.feedStep = 0; state.simRound = 0;
@@ -827,7 +851,13 @@ export function createStudio(onExit) {
       if (i === state.stageIdx) return 'active';
       return 'pending';
     }
-    return i === 0 ? 'active' : 'pending'; // scenario: stage 1 shown as "up next"
+    // Scenario phase: before the Q&A, stage 1 is "up next"; once the intake
+    // wizard is open, the active stage tracks the current setup step (1 or 2).
+    if (!state.ready) return i === 0 ? 'active' : 'pending';
+    const active = state.setupStep - 1;
+    if (i < active) return 'done';
+    if (i === active) return 'active';
+    return 'pending';
   }
 
   function progressSummary() {
@@ -837,7 +867,10 @@ export function createStudio(onExit) {
       const s = STAGES[Math.min(state.stageIdx, N - 1)];
       return { title: `Task Progress ${state.stageIdx}/${N}`, sub: `Stage ${Math.min(state.stageIdx + 1, N)}: ${s.name} — ${s.out}` };
     }
-    return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ready to start` };
+    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ready to start` };
+    const done = state.setupStep - 1;
+    const s = STAGES[Math.min(done, N - 1)];
+    return { title: `Task Progress ${done}/${N}`, sub: `Stage ${state.setupStep}: ${s.name} — ${s.out}` };
   }
 
   // Workbench header: a small "window title" for the floating card, plus
@@ -957,47 +990,17 @@ export function createStudio(onExit) {
 
   function renderScenarioWork() {
     teardownKG();
-    // Before the Q&A is done the panel is a calm placeholder. Once ready, it
-    // becomes the Step 1 · Frame the Core preview: the decision core (who
-    // actually drives the outcome) + the expansion axes we'll recruit along.
-    if (!state.ready) {
-      work.innerHTML = workHeaderHtml() + `
-        <div class="${NS}-empty">
-          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
-            <circle cx="36" cy="36" r="25"/>
-            <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
-            <path d="M36 11v50" stroke-dasharray="2 5"/>
-          </svg>
-          <h3>Nothing running yet</h3>
-          <p>Answer on the left — once your configuration is ready, this panel previews the decision core, then comes alive with the live simulation and your report.</p>
-        </div>`;
-      wireProgress();
-      return;
-    }
-    const S1 = SIM.step1_frame_the_core;
-    const coreCards = S1.decision_core.map((c) => `
-      <div class="${NS}-core">
-        <b>${_esc(c.name)}</b>
-        <span class="${NS}-core-role">${_esc(c.role)}</span>
-        <div class="${NS}-core-units">${c.units.map((u) => `<span>${_esc(u)}</span>`).join('')}</div>
-      </div>`).join('');
-    const axes = S1.expansion_directions.map((d) => `
-      <div class="${NS}-axis">
-        <span class="${NS}-axis-name">${_esc(d.short)}</span>
-        <span class="${NS}-axis-desc">${_esc(d.desc)}</span>
-        <span class="${NS}-axis-eg">${_esc(d.eg)}</span>
-      </div>`).join('');
+    // The right panel stays a calm placeholder through the whole scenario
+    // phase — Step 1 (Frame the Core) is edited on the LEFT, above the composer.
     work.innerHTML = workHeaderHtml() + `
-      <div class="${NS}-frame">
-        <div class="${NS}-frame-narr">
-          <span>框定 Frame</span><i>→</i><span>扩张 Expand</span><i>→</i><span>推演 Simulate</span>
-        </div>
-        <div class="${NS}-frame-hd">Step 1 · Frame the Core</div>
-        <p class="${NS}-frame-sub">先锁定真正能左右结果的组织 — 用户可增删后开始。</p>
-        <div class="${NS}-frame-lbl">Decision core · who drives the outcome</div>
-        <div class="${NS}-cores">${coreCards}</div>
-        <div class="${NS}-frame-lbl">World-expansion axes · who we'll recruit around them</div>
-        <div class="${NS}-axes">${axes}</div>
+      <div class="${NS}-empty">
+        <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+          <circle cx="36" cy="36" r="25"/>
+          <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
+          <path d="M36 11v50" stroke-dasharray="2 5"/>
+        </svg>
+        <h3>Nothing running yet</h3>
+        <p>Frame the decision core on the left — edit who drives the outcome and the axes we recruit along, then hit Run and this panel comes alive.</p>
       </div>`;
     wireProgress();
   }
@@ -1045,23 +1048,61 @@ export function createStudio(onExit) {
       </div>`;
   }
 
-  function reviewHtml() {
-    return `
-      <div class="${NS}-review">
-        <div class="${NS}-review-head">
-          <h3>Ready to run</h3>
-          <p>Review the configuration below, then start the simulation.</p>
+  // The editable Step-1 content: decision core (organizations that drive the
+  // outcome) + expansion axes (how we recruit the surrounding world). Both are
+  // add/edit/delete lists bound to state.decisionCore / state.axes.
+  function coreListHtml() {
+    return state.decisionCore.map((c, i) => `
+      <div class="${NS}-ce-core" data-i="${i}">
+        <div class="${NS}-ce-line">
+          <input class="${NS}-ce-name" data-i="${i}" value="${_esc(c.name)}" placeholder="Organization">
+          <button type="button" class="${NS}-ce-del" data-kind="core" data-i="${i}" aria-label="Remove">×</button>
         </div>
+        <input class="${NS}-ce-role" data-i="${i}" value="${_esc(c.role)}" placeholder="What it controls">
+        ${c.units && c.units.length ? `<div class="${NS}-core-units">${c.units.map((u) => `<span>${_esc(u)}</span>`).join('')}</div>` : ''}
+      </div>`).join('');
+  }
+  function axisListHtml() {
+    return state.axes.map((d, i) => `
+      <div class="${NS}-ce-axis" data-i="${i}">
+        <input class="${NS}-ce-axname" data-i="${i}" value="${_esc(d.short)}" placeholder="Axis">
+        <input class="${NS}-ce-axdesc" data-i="${i}" value="${_esc(d.desc)}" placeholder="Description">
+        <button type="button" class="${NS}-ce-del" data-kind="axis" data-i="${i}" aria-label="Remove">×</button>
+      </div>`).join('');
+  }
+
+  // The intake is a two-step wizard, each its own card in the left slot:
+  //   Step 1 · Create the Groups      — the organizations that drive the outcome
+  //   Step 2 · Create the Dimensions  — the analysis dimensions to expand along
+  function reviewHtml() {
+    if (state.setupStep === 2) {
+      return `
+        <div class="${NS}-review ${NS}-step1">
+          <div class="${NS}-review-head"><h3>Step 2 · Create the Dimensions</h3></div>
+          <div class="${NS}-ce-block">
+            <div class="${NS}-ce-hd">Analysis dimensions · axes we expand & recruit along</div>
+            <div class="${NS}-ce-list" id="${NS}-axis-list">${axisListHtml()}</div>
+            <button type="button" class="${NS}-ce-add" id="${NS}-axis-add">+ Add dimension</button>
+          </div>
+          <div class="${NS}-step-actions">
+            <button type="button" class="${NS}-step-back" id="${NS}-back-step">← Back</button>
+            <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="${NS}-review ${NS}-step1">
+        <div class="${NS}-review-head"><h3>Step 1 · Create the Groups</h3></div>
         <div class="${NS}-review-scn">
           <span class="${NS}-review-lbl">Scenario</span>
           <p>${_esc(state.scenario)}</p>
         </div>
-        <div class="${NS}-review-tags">
-          <span class="${NS}-review-tag">${state.role === 'organization' ? '🏛 Organization' : '👤 Individual'}</span>
-          ${state.analysisFocus.map((f) => `<span class="${NS}-review-tag">${FOCUS_LABELS[f] || f}</span>`).join('')}
+        <div class="${NS}-ce-block">
+          <div class="${NS}-ce-hd">Groups · organizations that drive the outcome</div>
+          <div class="${NS}-ce-list" id="${NS}-core-list">${coreListHtml()}</div>
+          <button type="button" class="${NS}-ce-add" id="${NS}-core-add">+ Add group</button>
         </div>
-        ${configAdvancedHtml()}
-        <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
+        <button type="button" class="${NS}-review-run" id="${NS}-next">Next: dimensions →</button>
       </div>`;
   }
 
@@ -1094,7 +1135,47 @@ export function createStudio(onExit) {
   function wireReview() {
     const runBtn = el.querySelector(`#${NS}-run`);
     if (runBtn) runBtn.addEventListener('click', () => { bubble('user', 'Run simulation →'); runSimulation(); });
-    wireConfigFields();
+    // Wizard navigation between the two intake steps.
+    const nextBtn = el.querySelector(`#${NS}-next`);
+    if (nextBtn) nextBtn.addEventListener('click', () => { state.setupStep = 2; renderWork(); showReviewForm(); });
+    const backBtn = el.querySelector(`#${NS}-back-step`);
+    if (backBtn) backBtn.addEventListener('click', () => { state.setupStep = 1; renderWork(); showReviewForm(); });
+    // Live-edit the decision core.
+    el.querySelectorAll(`.${NS}-ce-name`).forEach((inp) => inp.addEventListener('input', () => {
+      const c = state.decisionCore[+inp.dataset.i]; if (c) c.name = inp.value;
+    }));
+    el.querySelectorAll(`.${NS}-ce-role`).forEach((inp) => inp.addEventListener('input', () => {
+      const c = state.decisionCore[+inp.dataset.i]; if (c) c.role = inp.value;
+    }));
+    // Live-edit the expansion axes.
+    el.querySelectorAll(`.${NS}-ce-axname`).forEach((inp) => inp.addEventListener('input', () => {
+      const a = state.axes[+inp.dataset.i]; if (a) a.short = inp.value;
+    }));
+    el.querySelectorAll(`.${NS}-ce-axdesc`).forEach((inp) => inp.addEventListener('input', () => {
+      const a = state.axes[+inp.dataset.i]; if (a) a.desc = inp.value;
+    }));
+    // Delete a row (either list) → re-render the card.
+    el.querySelectorAll(`.${NS}-ce-del`).forEach((b) => b.addEventListener('click', () => {
+      const i = +b.dataset.i;
+      if (b.dataset.kind === 'core') state.decisionCore.splice(i, 1);
+      else state.axes.splice(i, 1);
+      showReviewForm();
+    }));
+    // Add a blank row, re-render, and focus the new first input.
+    const coreAdd = el.querySelector(`#${NS}-core-add`);
+    if (coreAdd) coreAdd.addEventListener('click', () => {
+      state.decisionCore.push({ name: '', role: '', units: [] });
+      showReviewForm();
+      const inputs = el.querySelectorAll(`.${NS}-ce-name`);
+      const last = inputs[inputs.length - 1]; if (last) last.focus();
+    });
+    const axisAdd = el.querySelector(`#${NS}-axis-add`);
+    if (axisAdd) axisAdd.addEventListener('click', () => {
+      state.axes.push({ short: '', desc: '', eg: '' });
+      showReviewForm();
+      const inputs = el.querySelectorAll(`.${NS}-ce-axname`);
+      const last = inputs[inputs.length - 1]; if (last) last.focus();
+    });
   }
 
   // Persistent Config tab: the full, EDITABLE record of the user's setup —
@@ -1207,7 +1288,7 @@ export function createStudio(onExit) {
   function renderKGWork() {
     // Overlay text tracks state: "building/forming" only while the graph is
     // still assembling (stages 0–1). Once past that it's a settled artifact.
-    const forming = state.stageIdx < 2;
+    const forming = state.stageIdx < 3;
     const g = state.realGraph;                       // real Zep graph if loaded
     const nEntities = g ? g.nodes.length : KG_NODE_COUNT;
     const nTypes = g ? new Set(g.nodes.map((n) => n.type)).size : KG_LEGEND.length;
@@ -1233,7 +1314,7 @@ export function createStudio(onExit) {
   // (the tab isn't otherwise re-rendered during the agent phase).
   function refreshKgOverlay() {
     const box = work.querySelector(`.${NS}-kg-overlay`);
-    if (!box || state.stageIdx < 2) return;
+    if (!box || state.stageIdx < 3) return;
     const g = state.realGraph;
     const nEntities = g ? g.nodes.length : KG_NODE_COUNT;
     const nTypes = g ? new Set(g.nodes.map((n) => n.type)).size : KG_LEGEND.length;
@@ -1348,7 +1429,7 @@ export function createStudio(onExit) {
         state.simProgress = 1;
         state.simRound = total;
         state.feedStep = feed.length;
-        state.stageIdx = 4;             // Step 4 (Run the Simulation) complete
+        state.stageIdx = 5;             // Step 5 (Run the Simulation) complete
         updateProgressHeader();
         refreshProc3();
         setTimeout(done, 400);
@@ -1434,7 +1515,7 @@ export function createStudio(onExit) {
         <div class="${NS}-rpt-head">
           <div>
             <h2>${_esc(SIM.topic)}</h2>
-            <p class="${NS}-rpt-lens">Report${rn} · ${_esc(m.angle)} · ${_esc(m.horizon)} · core: ${SIM.step1_frame_the_core.decision_core.length} 家央行</p>
+            <p class="${NS}-rpt-lens">Report${rn} · ${_esc(m.angle)} · ${_esc(m.horizon)} · core: ${state.decisionCore.length} orgs</p>
           </div>
           <span class="${NS}-updated ${changed ? 'is-live' : 'is-live'}"><i>↻</i> ${changed ? 'updated' : 'live'}</span>
         </div>
@@ -1658,8 +1739,10 @@ function _injectStyles() {
     padding:1.1rem 1.2rem; box-shadow:0 4px 16px rgba(16,17,22,.055);}
   /* The review/confirm form, hosted in the ask-slot above the composer.
      Compact enough to show in one view — no inner scroll. */
+  /* The Step-1 editor can grow tall (add rows) — cap it and scroll inside so
+     the composer below always stays on screen. */
   .st-ask--review{overflow:visible; padding:.9rem 1rem;}
-  .st-ask--review .st-review{flex:none; max-width:none; padding-top:0; overflow:visible; gap:.55rem;}
+  .st-ask--review .st-review{flex:none; max-width:none; padding-top:0; gap:.7rem; max-height:min(56vh,520px); overflow-y:auto;}
   .st-ask--review .st-review-head h3{font-size:1.02rem; margin:0;}
   .st-ask--review .st-review-head p{display:none;}
   .st-ask--review .st-review-scn{padding:.5rem .7rem; border-radius:9px;}
@@ -1754,28 +1837,37 @@ function _injectStyles() {
   .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
   .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
 
-  /* Step 1 · Frame the Core — decision-core cards + expansion axes preview. */
-  .st-frame{max-width:620px; margin:0 auto; padding:.4rem 0 1rem;}
-  .st-frame-narr{display:flex; align-items:center; gap:.5rem; font-family:'JetBrains Mono',monospace; font-size:.66rem;
-    color:var(--st-mut); margin-bottom:1rem;}
-  .st-frame-narr span{background:var(--st-card); border:1px solid var(--st-line); border-radius:7px; padding:.22rem .5rem;}
-  .st-frame-narr i{font-style:normal; color:var(--st-accent);}
-  .st-frame-hd{font-family:'Source Serif 4',Georgia,serif; font-size:1.3rem; font-weight:500; color:var(--st-ink); margin:0 0 .25rem;}
-  .st-frame-sub{font-size:.83rem; color:var(--st-mut); margin:0 0 1.2rem; line-height:1.5;}
-  .st-frame-lbl{font-family:'JetBrains Mono',monospace; font-size:.64rem; font-weight:600; letter-spacing:.07em; text-transform:uppercase;
-    color:var(--st-mut); margin:1.1rem 0 .55rem;}
-  .st-cores{display:grid; grid-template-columns:repeat(2,1fr); gap:.6rem;}
-  .st-core{background:var(--st-card); border:1px solid var(--st-line); border-left:3px solid #c2790b; border-radius:11px; padding:.75rem .85rem;}
-  .st-core b{display:block; font-size:.82rem; font-weight:600; color:var(--st-ink); line-height:1.3;}
-  .st-core-role{display:block; font-size:.72rem; color:var(--st-mut); margin:.3rem 0 .5rem; line-height:1.4;}
-  .st-core-units{display:flex; flex-wrap:wrap; gap:.3rem;}
+  /* Step 1 · Frame the Core — editable decision core + expansion axes, hosted
+     in the left card above the composer. Add / edit inline / delete each row. */
+  .st-core-units{display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.35rem;}
   .st-core-units span{font-size:.62rem; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.08rem .4rem;}
-  .st-axes{display:flex; flex-direction:column; gap:.4rem;}
-  .st-axis{display:flex; align-items:baseline; gap:.6rem; background:var(--st-card); border:1px solid var(--st-line);
-    border-radius:9px; padding:.5rem .75rem;}
-  .st-axis-name{flex:none; width:118px; font-size:.76rem; font-weight:600; color:var(--st-accent);}
-  .st-axis-desc{flex:none; font-size:.74rem; color:var(--st-ink);}
-  .st-axis-eg{flex:1; min-width:0; text-align:right; font-size:.68rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-ce-block{display:flex; flex-direction:column; gap:.4rem;}
+  .st-ce-hd{font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--st-mut);}
+  .st-ce-list{display:flex; flex-direction:column; gap:.4rem;}
+  .st-ce-core{background:var(--st-card); border:1px solid var(--st-line); border-left:3px solid #c2790b; border-radius:10px; padding:.55rem .6rem;}
+  .st-ce-line{display:flex; align-items:center; gap:.4rem;}
+  .st-ce-core .st-ce-name{flex:1; min-width:0; font-weight:600; color:var(--st-ink);}
+  .st-ce-axis{display:flex; align-items:center; gap:.4rem; background:var(--st-card); border:1px solid var(--st-line); border-radius:9px; padding:.4rem .55rem;}
+  .st-ce-axis .st-ce-axname{flex:none; width:120px; font-weight:600; color:var(--st-accent);}
+  .st-ce-axis .st-ce-axdesc{flex:1; min-width:0; color:var(--st-ink);}
+  .st-ce-core input, .st-ce-axis input{border:0; background:transparent; font:inherit; font-size:.78rem; padding:.15rem .1rem; color:var(--st-ink);
+    border-bottom:1px solid transparent; transition:.12s;}
+  .st-ce-core .st-ce-role{display:block; width:100%; font-size:.72rem; color:var(--st-mut); margin-top:.15rem;}
+  .st-ce-core input:focus, .st-ce-axis input:focus{outline:none; border-bottom-color:var(--st-accent);}
+  .st-ce-core input:hover, .st-ce-axis input:hover{border-bottom-color:var(--st-line);}
+  .st-ce-del{flex:none; border:0; background:transparent; color:var(--st-mut); font-size:1.05rem; line-height:1; cursor:pointer;
+    width:22px; height:22px; border-radius:6px; transition:.12s;}
+  .st-ce-del:hover{background:#fdecec; color:#dc2626;}
+  .st-ce-add{align-self:flex-start; border:1px dashed var(--st-line); background:transparent; font:inherit; font-size:.74rem;
+    color:var(--st-mut); padding:.35rem .7rem; border-radius:8px; cursor:pointer; transition:.12s;}
+  .st-ce-add:hover{border-color:var(--st-accent); color:var(--st-accent); background:var(--st-accent-bg);}
+  /* Wizard footer — Back + Run on the Dimensions step. */
+  .st-step-actions{display:flex; align-items:center; gap:.6rem;}
+  .st-step-actions .st-review-run{flex:1; margin:0;}
+  .st-step-back{flex:none; border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.8rem;
+    color:var(--st-mut); padding:.55rem .9rem; border-radius:10px; cursor:pointer; transition:.12s;}
+  .st-step-back:hover{border-color:var(--st-accent); color:var(--st-accent);}
 
   /* Review/confirm card — the old Scenario page's fields, resurfaced for
      a final check before the simulation actually runs. */
