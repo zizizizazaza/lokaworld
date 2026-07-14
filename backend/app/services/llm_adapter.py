@@ -26,6 +26,17 @@ CompleteFn = Callable[[str, str], str]   # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
+def _with_transient_retry(fn, what: str):
+    """Long-backoff retry on 429/5xx/timeouts (retry-after aware) — one
+    gateway hiccup must not kill a whole panel/arena run. Passthrough when
+    running standalone without the utils package."""
+    try:
+        from ..utils.llm_client import call_with_transient_retry
+    except ImportError:  # standalone (tests)
+        return fn()
+    return call_with_transient_retry(fn, what=what)
+
+
 def complete(system: str, user: str, *, temperature: float = 0.3,
              max_tokens: int = 800) -> str:
     """One chat completion via the next LLMPool endpoint (round-robin)."""
@@ -35,11 +46,14 @@ def complete(system: str, user: str, *, temperature: float = 0.3,
         from llm_pool import get_pool  # type: ignore
     ep = get_pool().next()
     client = ep.create_client()
-    resp = client.chat.completions.create(
-        model=ep.model,
-        messages=[{"role": "system", "content": system},
-                  {"role": "user", "content": user}],
-        temperature=temperature, max_tokens=max_tokens,
+    resp = _with_transient_retry(
+        lambda: client.chat.completions.create(
+            model=ep.model,
+            messages=[{"role": "system", "content": system},
+                      {"role": "user", "content": user}],
+            temperature=temperature, max_tokens=max_tokens,
+        ),
+        what="adapter.complete",
     )
     return resp.choices[0].message.content or ""
 
@@ -68,11 +82,14 @@ def complete_for(model_id: str, *, client_factory=None,
     """
     def _fn(system: str, user: str) -> str:
         client = client_factory() if client_factory else _pool_client()
-        resp = client.chat.completions.create(
-            model=model_id,
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": user}],
-            temperature=temperature, max_tokens=max_tokens,
+        resp = _with_transient_retry(
+            lambda: client.chat.completions.create(
+                model=model_id,
+                messages=[{"role": "system", "content": system},
+                          {"role": "user", "content": user}],
+                temperature=temperature, max_tokens=max_tokens,
+            ),
+            what=f"adapter.complete_for[{model_id}]",
         )
         return resp.choices[0].message.content or ""
     return _fn

@@ -39,6 +39,14 @@ class Config:
     # How many times the SDK retries a timed-out / transient request before
     # giving up. Each retry uses a fresh timeout window.
     LLM_MAX_RETRIES = int(os.environ.get('LLM_MAX_RETRIES', '3'))
+    # Application-level LONG-BACKOFF retries on top of the SDK's. The SDK's
+    # retries all fire within ~10s — useless against a gateway outage that
+    # Cloudflare says needs "back off at least 60 seconds" (origin 502s).
+    # After the SDK gives up on a retryable error (429/5xx/timeout), we wait
+    # retry-after (or LLM_TRANSIENT_BACKOFF * attempt) and try again, up to
+    # LLM_TRANSIENT_RETRIES extra attempts. 0 disables the extra layer.
+    LLM_TRANSIENT_RETRIES = int(os.environ.get('LLM_TRANSIENT_RETRIES', '2'))
+    LLM_TRANSIENT_BACKOFF = float(os.environ.get('LLM_TRANSIENT_BACKOFF', '60'))
     
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
