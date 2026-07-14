@@ -1720,6 +1720,34 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.save("00_world.json", world)
     ctx.world = world
 
+    # Establish the project identity here. Previously project_id was minted by
+    # ontology_generation, but that stage is dropped under LOKA_SKIP_ZEP — so
+    # world_building (which now always runs first) must create the project, or
+    # profile_generation fails with "requires project_id". Idempotent: if an
+    # upstream ontology_generation already set project_id, keep it.
+    if not ctx.project_id:
+        try:
+            from ..models.project import ProjectManager
+            _proj = ProjectManager.create_project(
+                name=(ctx.requirement or "Workflow")[:60])
+            _proj.simulation_requirement = ctx.requirement or ""
+            _txt = "\n".join(filter(None, [
+                ctx.requirement or "", world.get("summary", "")]))
+            ProjectManager.save_extracted_text(_proj.project_id, _txt or ctx.requirement or "topic")
+            ctx.project_id = _proj.project_id
+            # Also drop the world into the exact project dir so the profile
+            # generator matches it by project_id (candidate #1) rather than the
+            # ambiguous _run_* glob (which could pick a stale prior run).
+            try:
+                _pdir = Path(ProjectManager._get_project_dir(_proj.project_id))
+                (_pdir / "00_world.json").write_text(
+                    json.dumps(world, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info(f"{node.id} created project {_proj.project_id} (world path)")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} project creation failed: {e}")
+
     # Derive the ontology FROM the world and write it in the shape downstream
     # consumers (profile guidance, KG legend) already read — so the separate
     # ontology_generation step can be skipped and everything stays consistent
