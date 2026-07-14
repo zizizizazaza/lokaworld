@@ -733,6 +733,7 @@ def _profile_to_agent_event(p: dict, index: int, batch_size: int,
                  or p.get("source_entity_type")
                  or derived_type or "Agent"),
         "department": p.get("department") or "",
+        "node_id": p.get("node_id") or "",
         "summary": (p.get("bio") or p.get("summary") or "")[:240],
         "persona": (p.get("persona") or "")[:600],
         "age": p.get("age"),

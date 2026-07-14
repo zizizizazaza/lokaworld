@@ -137,8 +137,10 @@ function _liveAccToGraphData() {
       target: 'w:' + e.to,
       relation: e.mechanism || 'influences',
     }));
-    // Attach each agent to its world node (match by department / institution
-    // name). Unmatched agents still render — they just float free.
+    // Attach each agent to its world node. Agents generated from the world
+    // carry an exact node_id, so the graph connects by construction; we keep a
+    // fuzzy name match only as a fallback for legacy agents without node_id.
+    const hubIds = new Set(liveAcc.world.nodes.map((n) => 'w:' + n.id));
     const nameToHub = new Map();
     liveAcc.world.nodes.forEach((n) => nameToHub.set(String(n.name).trim().toLowerCase(), 'w:' + n.id));
     const coreHubs = new Set(liveAcc.world.nodes.filter(n => (n.authority || 0) >= 4).map(n => 'w:' + n.id));
@@ -154,7 +156,8 @@ function _liveAccToGraphData() {
     const anodes = [];
     const aedges = [];
     liveAcc.agents.forEach((a) => {
-      const hub = findHub(a.department || a.institution);
+      const byId = a.node_id ? 'w:' + a.node_id : null;
+      const hub = (byId && hubIds.has(byId)) ? byId : findHub(a.department || a.institution);
       anodes.push({
         uuid: `agent:${a.id}`,
         name: a.name,
@@ -2102,6 +2105,7 @@ export function createAgents(onComplete) {
             country: d.country || '',
             profession: d.profession || '',
             department: d.department || '',
+            node_id: d.node_id || '',
             interests: Array.isArray(d.interests) ? d.interests : [],
           });
           // Index by name so round_action's target_name can be resolved to a
@@ -2630,6 +2634,7 @@ export function createAgents(onComplete) {
               id: d.id, name: aname, type: d.type || 'Agent', summary: d.summary || '',
               country: d.country || '', profession: d.profession || '',
               department: d.department || '',
+              node_id: d.node_id || '',
               interests: Array.isArray(d.interests) ? d.interests : [],
             });
             liveAcc.agentByName.set(aname, `agent:${d.id}`);

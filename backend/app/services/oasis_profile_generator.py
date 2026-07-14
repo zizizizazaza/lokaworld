@@ -53,6 +53,10 @@ class OasisAgentProfile:
     # Org affiliation (org-angle runs): the department/unit this agent belongs
     # to — drives KG clustering and agent-panel grouping in the frontend.
     department: Optional[str] = None
+    # Influence-graph node this agent belongs to (set when the population is
+    # generated from a world model) → lets the KG attach agents to their hub
+    # by id, exactly, instead of fuzzy name matching.
+    node_id: Optional[str] = None
     interested_topics: List[str] = field(default_factory=list)
     
     # 来源实体信息
@@ -86,6 +90,8 @@ class OasisAgentProfile:
             profile["profession"] = self.profession
         if self.department:
             profile["department"] = self.department
+        if self.node_id:
+            profile["node_id"] = self.node_id
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
         
@@ -118,6 +124,8 @@ class OasisAgentProfile:
             profile["profession"] = self.profession
         if self.department:
             profile["department"] = self.department
+        if self.node_id:
+            profile["node_id"] = self.node_id
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
         
@@ -974,6 +982,53 @@ class OasisProfileGenerator:
         )
         return all_slots
 
+    def _profiles_from_world(self, world, target_count, output_platform,
+                             realtime_output_path, progress_callback):
+        """Generate the sim's agents FROM the world model (organization-first),
+        so every agent is bound to an influence-graph node (node_id) with an
+        information-bounded persona. This is what makes the KG connect by
+        construction and the simulation run INSIDE the reconstructed system —
+        instead of amplified stakeholder entities that don't map to the world."""
+        from .population_from_world import build_population, persona_prompt
+        seeds = build_population(world, target_count)
+        profiles = []
+        for i, sd in enumerate(seeds):
+            nm = sd.get("name") or f"agent{i}"
+            profiles.append(OasisAgentProfile(
+                user_id=i,
+                user_name=self._generate_username(nm),
+                name=nm,
+                bio=f"{sd.get('institution', '')} · {sd.get('role', '')}"[:200],
+                persona=persona_prompt(sd),
+                department=sd.get("institution"),
+                node_id=sd.get("node_id"),
+                profession=sd.get("role"),
+                interested_topics=(sd.get("listens_to") or [])[:5],
+                source_entity_type=sd.get("kind"),
+            ))
+        if realtime_output_path:
+            try:
+                if output_platform == "reddit":
+                    with open(realtime_output_path, "w", encoding="utf-8") as f:
+                        json.dump([p.to_reddit_format() for p in profiles], f,
+                                  ensure_ascii=False, indent=2)
+                else:
+                    import csv
+                    data = [p.to_twitter_format() for p in profiles]
+                    if data:
+                        with open(realtime_output_path, "w", encoding="utf-8", newline="") as f:
+                            w = csv.DictWriter(f, fieldnames=list(data[0].keys()))
+                            w.writeheader()
+                            w.writerows(data)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"world profiles realtime write failed: {e}")
+        if progress_callback:
+            progress_callback(len(profiles), len(profiles),
+                              f"world population: {len(profiles)} agents")
+        logger.info(f"profiles FROM WORLD: {len(profiles)} agents across "
+                    f"{len(world.get('nodes', []))} nodes")
+        return profiles
+
     def generate_profiles_from_entities(
         self,
         entities: List[EntityNode],
@@ -1009,6 +1064,16 @@ class OasisProfileGenerator:
         # 设置graph_id用于Zep检索
         if graph_id:
             self.graph_id = graph_id
+
+        # ── World-driven population (opt-in) ──
+        # When a world model is attached, the agents ARE the world's population
+        # (each bound to a node with an information-bounded persona), not
+        # amplified stakeholder entities. Guarded: no world → normal path.
+        world = getattr(self, "world", None)
+        if world and world.get("nodes"):
+            return self._profiles_from_world(
+                world, target_agent_count or len(entities) or 100,
+                output_platform, realtime_output_path, progress_callback)
 
         # ── LLM Pool: auto-scale parallelism ──
         pool = get_pool()
