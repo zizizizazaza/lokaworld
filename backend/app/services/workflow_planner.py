@@ -180,9 +180,9 @@ def _default_linear_dag(question: str, mode: RunMode,
         "confidence_level": confidence_level,
         "nodes": [
             {"id": "build_world", "name": "Build the World",
-             "description": "Reconstruct the social system behind the topic — institutions, groups, transmission channels, and the influence graph — before generating any agent.",
+             "description": "Instantiate the ontology into the concrete social system behind the topic — institutions, groups, transmission channels, and the influence graph — before generating any agent.",
              "type": "tool", "tool": "world_building",
-             "inputs": ["question"], "produces": ["world"],
+             "inputs": ["ontology"], "produces": ["world"],
              "decision_point": None, "est_minutes": 1},
             {"id": "stakeholders", "name": "Stakeholder expansion",
              "description": "Identify the groups of actors relevant to the question.",
@@ -195,9 +195,9 @@ def _default_linear_dag(question: str, mode: RunMode,
              "inputs": ["stakeholders"], "produces": ["ontology"],
              "decision_point": None, "est_minutes": 3},
             {"id": "profiles", "name": "Agent profile generation",
-             "description": f"Create {agent_count} OASIS agent profiles directly from the ontology + stakeholder map (no Zep graph required).",
+             "description": f"Create {agent_count} OASIS agent profiles from the world's population — each agent bound to an influence-graph node (no Zep graph required).",
              "type": "tool", "tool": "profile_generation",
-             "inputs": ["ontology"], "produces": ["profiles"],
+             "inputs": ["world"], "produces": ["profiles"],
              "decision_point": None, "est_minutes": 5},
             {"id": "simulation", "name": "Simulation run",
              "description": f"Run {max_rounds} rounds of OASIS multi-agent simulation.",
@@ -216,9 +216,12 @@ def _default_linear_dag(question: str, mode: RunMode,
              "decision_point": None, "est_minutes": 3},
         ],
         "edges": [
-            ["build_world", "stakeholders"],
+            # stakeholders → ontology → build_world → profiles → …
+            # build_world runs AFTER ontology so it instantiates the ontology
+            # (ontology → world) and reuses the project ontology set up.
             ["stakeholders", "ontology"],
-            ["ontology", "profiles"],
+            ["ontology", "build_world"],
+            ["build_world", "profiles"],
             ["profiles", "simulation"],
             ["simulation", "charts"],
             ["charts", "report"],
@@ -231,17 +234,20 @@ def _new_workflow_id() -> str:
 
 
 def _prepend_build_world(payload: Dict[str, Any]) -> None:
-    """Force a `build_world` node to run FIRST in every DAG — whether the plan
-    was LLM-generated or the default. The LLM planner doesn't know about the
+    """Force a `build_world` node into every DAG — whether the plan was
+    LLM-generated or the default. The LLM planner doesn't know about the
     world-building tool, so without this the 'Build the World' stage silently
-    never runs. Idempotent: skips if one is already present."""
+    never runs. Idempotent: skips if one is already present.
+
+    Placement: build_world runs RIGHT AFTER ontology_generation when that stage
+    exists, so it can consume the ontology (ontology → world) and reuse the
+    project ontology_generation already set up. If there's no ontology stage it
+    falls back to running first."""
     nodes = payload.get("nodes") or []
     if any(isinstance(n, dict) and n.get("tool") == "world_building" for n in nodes):
         return
-    edges = payload.get("edges") or []
-    node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]
-    targets = {e[1] for e in edges if isinstance(e, (list, tuple)) and len(e) == 2}
-    entries = [nid for nid in node_ids if nid not in targets] or node_ids[:1]
+    edges = [list(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
     bw = {
         "id": "build_world", "name": "Build the World",
         "description": "Reconstruct the social system behind the topic — "
@@ -251,17 +257,33 @@ def _prepend_build_world(payload: Dict[str, Any]) -> None:
         "inputs": ["question"], "produces": ["world"],
         "decision_point": None, "est_minutes": 1,
     }
-    payload["nodes"] = [bw] + nodes
-    payload["edges"] = [["build_world", nid] for nid in entries] + edges
+    onto_id = next((n.get("id") for n in nodes if isinstance(n, dict)
+                    and n.get("tool") == "ontology_generation"), None)
+    if onto_id:
+        # Splice build_world between ontology_generation and its successors:
+        #   ontology_generation → build_world → (former successors)
+        succ = [(a, b) for a, b in edges if a == onto_id]
+        rest = [[a, b] for a, b in edges if a != onto_id]
+        payload["nodes"] = nodes + [bw]
+        payload["edges"] = (rest + [[onto_id, "build_world"]]
+                            + [["build_world", b] for _, b in succ])
+    else:
+        node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]
+        targets = {b for _, b in edges}
+        entries = [nid for nid in node_ids if nid not in targets] or node_ids[:1]
+        payload["nodes"] = [bw] + nodes
+        payload["edges"] = [["build_world", nid] for nid in entries] + edges
 
 
 def _drop_zep_stages(payload: Dict[str, Any]) -> None:
-    """When LOKA_SKIP_ZEP is set, remove the slow / now-redundant graph stages
-    (graph_construction + entity_extraction + ontology_generation) and reconnect
-    edges around them. build_world already produces the influence graph AND a
-    derived ontology (00_ontology.json), so these steps are superseded — this
-    both speeds the run up (Zep is the main bottleneck) and keeps one consistent
-    representation. Off by default → current behaviour preserved."""
+    """When LOKA_SKIP_ZEP is set, remove ONLY the slow Zep-cloud graph stages
+    (graph_construction + entity_extraction) and reconnect edges around them.
+    These two are the ~40-min bottleneck.
+
+    ontology_generation is deliberately KEPT: it's a fast local LLM step that
+    also does essential project setup (mints project_id, stores the requirement
+    and extracted text) which everything downstream depends on. build_world then
+    consumes that ontology to construct the world. Off by default."""
     import os as _os
     if (_os.environ.get("LOKA_SKIP_ZEP") or "").lower() not in ("1", "true", "yes"):
         return
@@ -269,8 +291,7 @@ def _drop_zep_stages(payload: Dict[str, Any]) -> None:
     edges = [tuple(e) for e in (payload.get("edges") or [])
              if isinstance(e, (list, tuple)) and len(e) == 2]
     drop = {n.get("id") for n in nodes if isinstance(n, dict)
-            and n.get("tool") in ("graph_construction", "entity_extraction",
-                                   "ontology_generation")}
+            and n.get("tool") in ("graph_construction", "entity_extraction")}
     if not drop:
         return
     succs: Dict[str, list] = {}

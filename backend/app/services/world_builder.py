@@ -258,14 +258,51 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
     }
 
 
+def _ontology_hint(ontology: Optional[Dict[str, Any]]) -> str:
+    """Render the ontology's entity/edge types as grounding context for the
+    world prompt. Accepts either the raw ontology dict or one wrapped under an
+    'ontology' key. Returns '' when there's nothing usable."""
+    if not isinstance(ontology, dict):
+        return ""
+    root = ontology.get("ontology") if isinstance(ontology.get("ontology"), dict) else ontology
+    ents = root.get("entity_types") or root.get("entities") or []
+    edges = root.get("edge_types") or root.get("edges") or root.get("relations") or []
+    def _names(items):
+        out = []
+        for it in items:
+            if isinstance(it, dict):
+                nm = it.get("name") or it.get("type") or it.get("label")
+                if nm:
+                    out.append(str(nm))
+            elif it:
+                out.append(str(it))
+        return out
+    en, ed = _names(ents), _names(edges)
+    if not en and not ed:
+        return ""
+    parts = ["\nThis topic's ontology has already been generated. INSTANTIATE it —"
+             " the world's nodes should be concrete instances of these entity types,"
+             " and the influence edges should realise these relation types:"]
+    if en:
+        parts.append("Entity types: " + ", ".join(en[:30]))
+    if ed:
+        parts.append("Relation types: " + ", ".join(ed[:30]))
+    return "\n".join(parts)
+
+
 def build_world(topic: str,
                 analysis: Optional[Dict[str, Any]] = None,
-                complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+                complete_fn: Optional[CompleteFn] = None,
+                ontology: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Reconstruct the social world behind `topic`.
 
     `analysis` is the step-0 scoping output (angle / structure / axes / summary);
-    it seeds the fallback and gives the LLM context. `complete_fn(system, user)`
-    is injected for testability; defaults to the shared LLM adapter.
+    it seeds the fallback and gives the LLM context. `ontology` is the schema
+    produced by the ontology_generation step (entity_types / edge_types) — when
+    present it grounds the world so the concrete institutions/groups/channels
+    instantiate the ontology's types rather than being invented from scratch.
+    `complete_fn(system, user)` is injected for testability; defaults to the
+    shared LLM adapter.
 
     Always returns a world dict (never None) — falls back to a structural world
     assembled from `analysis` if the LLM is unavailable or returns junk, so the
@@ -286,6 +323,9 @@ def build_world(topic: str,
             ctx += ("\nThe decision core is already confirmed — these MUST be the "
                     "high-authority upstream nodes:\n"
                     + json.dumps(analysis["structure"], ensure_ascii=False))
+        _onto_ctx = _ontology_hint(ontology)
+        if _onto_ctx:
+            ctx += _onto_ctx
         user = (f"Topic: {topic}\nAnalysis angle: {angle}\n{ctx}\n"
                 "Build the world now. Output ONLY the JSON object.")
         try:

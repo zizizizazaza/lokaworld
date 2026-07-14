@@ -1710,8 +1710,19 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
             logger.warning(f"{node.id} topic analysis failed: {e}")
             ta = {}
 
+    # Load the ontology the ontology_generation step just produced, so the world
+    # INSTANTIATES it (ontology → world, per the design). None if that stage
+    # didn't run (then we derive an ontology from the world as a fallback below).
+    onto_in = None
     try:
-        world = world_builder.build_world(ctx.requirement, ta)
+        _op = ctx.run_dir / "00_ontology.json"
+        if _op.exists():
+            onto_in = json.loads(_op.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} ontology load skipped: {e}")
+
+    try:
+        world = world_builder.build_world(ctx.requirement, ta, ontology=onto_in)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} world build failed: {e}")
         ctx.emit(node.id, 100, "World step skipped")
@@ -1720,53 +1731,52 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.save("00_world.json", world)
     ctx.world = world
 
-    # Establish the project identity here. Previously project_id was minted by
-    # ontology_generation, but that stage is dropped under LOKA_SKIP_ZEP — so
-    # world_building (which now always runs first) must create the project, or
-    # profile_generation fails with "requires project_id". Idempotent: if an
-    # upstream ontology_generation already set project_id, keep it.
+    from ..models.project import ProjectManager
+    # Project identity. ontology_generation normally mints project_id already;
+    # only create one here as a fallback (that stage absent / failed), or
+    # profile_generation fails with "requires project_id".
     if not ctx.project_id:
         try:
-            from ..models.project import ProjectManager
             _proj = ProjectManager.create_project(
                 name=(ctx.requirement or "Workflow")[:60])
             _proj.simulation_requirement = ctx.requirement or ""
             _txt = "\n".join(filter(None, [
                 ctx.requirement or "", world.get("summary", "")]))
             _proj.total_text_length = len(_txt)
-            # Persist to disk — get_project() reloads from project.json, so an
-            # in-memory attribute set is lost. prepare_simulation 400s with
-            # "projectMissingRequirement" unless this is saved.
+            # Persist — get_project() reloads from project.json, so an in-memory
+            # set is lost and prepare_simulation 400s with projectMissingRequirement.
             ProjectManager.save_project(_proj)
             ProjectManager.save_extracted_text(_proj.project_id, _txt or ctx.requirement or "topic")
             ctx.project_id = _proj.project_id
-            # Also drop the world into the exact project dir so the profile
-            # generator matches it by project_id (candidate #1) rather than the
-            # ambiguous _run_* glob (which could pick a stale prior run).
-            try:
-                _pdir = Path(ProjectManager._get_project_dir(_proj.project_id))
-                (_pdir / "00_world.json").write_text(
-                    json.dumps(world, ensure_ascii=False, indent=2), encoding="utf-8")
-            except Exception:  # noqa: BLE001
-                pass
-            logger.info(f"{node.id} created project {_proj.project_id} (world path)")
+            logger.info(f"{node.id} created project {_proj.project_id} (world path, no ontology stage)")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"{node.id} project creation failed: {e}")
+    # Regardless of who created the project, drop the world into its exact dir so
+    # the profile generator matches it by project_id (candidate #1) rather than
+    # the ambiguous _run_* glob (which could pick a stale prior run).
+    if ctx.project_id:
+        try:
+            _pdir = Path(ProjectManager._get_project_dir(ctx.project_id))
+            _pdir.mkdir(parents=True, exist_ok=True)
+            (_pdir / "00_world.json").write_text(
+                json.dumps(world, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
 
-    # Derive the ontology FROM the world and write it in the shape downstream
-    # consumers (profile guidance, KG legend) already read — so the separate
-    # ontology_generation step can be skipped and everything stays consistent
-    # with the influence graph. Also emit the entity types for the KG legend.
-    try:
-        onto = world_builder.world_to_ontology(world)
-        ctx.save("00_ontology.json", {"ontology": onto})
-        for t in onto.get("entity_types", []):
-            ctx.emit_event("ontology_entity_type", {
-                "name": t.get("name", ""), "description": t.get("description", ""),
-            })
-            time.sleep(0.05)
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"{node.id} derived ontology failed: {e}")
+    # Only derive an ontology FROM the world when ontology_generation did NOT
+    # produce one (fallback). When it did, keep the real ontology intact — the
+    # world instantiates it — and don't re-emit (that handler already emitted).
+    if not onto_in:
+        try:
+            onto = world_builder.world_to_ontology(world)
+            ctx.save("00_ontology.json", {"ontology": onto})
+            for t in onto.get("entity_types", []):
+                ctx.emit_event("ontology_entity_type", {
+                    "name": t.get("name", ""), "description": t.get("description", ""),
+                })
+                time.sleep(0.05)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} derived ontology failed: {e}")
 
     try:
         population = population_from_world.build_population(world, ctx.agent_count or 100)
