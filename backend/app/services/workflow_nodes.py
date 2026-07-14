@@ -22,6 +22,7 @@ agent voting, a pause, and a resolver) land in M3.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -553,6 +554,16 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
 
 def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
     """Build the Zep knowledge graph from the ontology. Polls the task."""
+    # No Zep key → /api/graph/build can only 500, and raising here kills the
+    # whole run. The planner already strips graph nodes on keyless
+    # deployments, but a DAG can also arrive via the disk cache or a direct
+    # POST — skip here as the last line of defense, the same lite-mode shape
+    # as entity_extraction's no-graph_id skip. The live KG canvas is
+    # event-driven and unaffected; downstream nodes are graph_id-optional.
+    if not (os.environ.get("ZEP_API_KEY") or "").strip():
+        logger.warning("graph_construction skipped: no ZEP_API_KEY (lite mode)")
+        ctx.emit(node.id, 100, "Skipped — no Zep key (lite mode)")
+        return
     if not ctx.project_id:
         raise RuntimeError("graph_construction requires project_id "
                            "(run ontology_generation first)")

@@ -20,6 +20,7 @@ question is fuzzy.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from typing import Any, Dict, List, Tuple
 
@@ -236,7 +237,29 @@ def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
     dag = WorkflowDAG.model_validate(payload)
+    dag = _strip_zep_nodes_without_key(dag)
     return _fix_dependencies(dag)
+
+
+def _strip_zep_nodes_without_key(dag: WorkflowDAG) -> WorkflowDAG:
+    """Deterministically enforce the lite path when there is no Zep key.
+
+    The system prompt asks the planner to omit graph_construction on keyless
+    deployments (RUNTIME NOTE), but that is advisory — the LLM sometimes
+    plans the node anyway, and it can only fail at runtime (/api/graph/build
+    500s without a key). Dropping graph_construction here leaves any
+    entity_extraction orphaned; _fix_dependencies drops and rewires that.
+    """
+    if (os.environ.get("ZEP_API_KEY") or "").strip():
+        return dag
+    doomed = {n.id for n in dag.nodes if n.tool == "graph_construction"}
+    if not doomed:
+        return dag
+    logger.warning(
+        f"no ZEP_API_KEY — dropping graph node(s) {sorted(doomed)} from the "
+        f"planned DAG (lite mode)."
+    )
+    return _drop_and_rewire(dag, doomed)
 
 
 def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
@@ -262,20 +285,27 @@ def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
         f"planner emitted entity_extraction without graph_construction "
         f"({sorted(orphan_ids)}); dropping the orphan node(s) and rewiring."
     )
-    # Rewire: for each orphan O, connect every predecessor P (edge P->O) to
-    # every successor S (edge O->S) so the chain isn't broken, then drop all
-    # edges touching O and O itself.
-    kept_nodes = [n for n in dag.nodes if n.id not in orphan_ids]
+    return _drop_and_rewire(dag, orphan_ids)
+
+
+def _drop_and_rewire(dag: WorkflowDAG, drop_ids: set) -> WorkflowDAG:
+    """Remove nodes from the DAG, bridging predecessors to successors.
+
+    For each dropped node O, connect every predecessor P (edge P->O) to
+    every successor S (edge O->S) so the chain isn't broken, then drop all
+    edges touching O and O itself.
+    """
+    kept_nodes = [n for n in dag.nodes if n.id not in drop_ids]
     new_edges: list = []
-    for o in orphan_ids:
-        preds = [a for (a, b) in dag.edges if b == o and a not in orphan_ids]
-        succs = [b for (a, b) in dag.edges if a == o and b not in orphan_ids]
+    for o in drop_ids:
+        preds = [a for (a, b) in dag.edges if b == o and a not in drop_ids]
+        succs = [b for (a, b) in dag.edges if a == o and b not in drop_ids]
         for p in preds:
             for s in succs:
                 new_edges.append((p, s))
-    # Keep edges that don't touch any orphan, plus the bridged ones.
+    # Keep edges that don't touch any dropped node, plus the bridged ones.
     for (a, b) in dag.edges:
-        if a in orphan_ids or b in orphan_ids:
+        if a in drop_ids or b in drop_ids:
             continue
         new_edges.append((a, b))
     # De-dup while preserving order.
