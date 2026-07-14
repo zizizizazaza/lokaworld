@@ -247,9 +247,88 @@ const SIM_AGENT_TOTAL = SIM.step3_populate_the_world.target_agents;
 const ORG_PALETTE = ['#E8A33D', '#3DB0A8', '#8B7FE8', '#E86F9E', '#5B9BD5', '#6BBF59'];
 const MEMBER_COLOR = '#9aa3b5';
 
+// Line-style icons for the organization cards (soft-tile look). Keyed by kind;
+// `orgIconSvg` maps an org name → the best-fitting glyph.
+const ORG_ICONS = {
+  bank: '<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10.5v6.5M9 10.5v6.5M15 10.5v6.5M19 10.5v6.5"/><path d="M3.5 20h17"/>',
+  coins: '<ellipse cx="12" cy="5.5" rx="7" ry="2.6"/><path d="M5 5.5v9c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6v-9"/><path d="M5 10c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/>',
+  briefcase: '<rect x="3" y="7.5" width="18" height="12.5" rx="2"/><path d="M8 7.5V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1.5"/><path d="M3 13h18"/>',
+  trend: '<path d="M4 15.5l5-5 3 3 7.5-7.5"/><path d="M15 6h5v5"/>',
+  swap: '<path d="M6.5 8.5H18l-3.2-3.2"/><path d="M17.5 15.5H6l3.2 3.2"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16"/><path d="M12 4c2.6 2.6 2.6 13.4 0 16M12 4c-2.6 2.6-2.6 13.4 0 16"/>',
+  people: '<circle cx="9" cy="9" r="3"/><path d="M3.5 19c0-3 2.5-5.2 5.5-5.2S14.5 16 14.5 19"/><path d="M15.5 6.6a3 3 0 0 1 0 5.8"/><path d="M16 13.9c2.5.3 4.5 2.4 4.5 5.1"/>',
+  org: '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8"/><path d="M9 13h6M9 16.5h6"/>',
+};
+function orgIconSvg(name) {
+  const n = (name || '').toLowerCase();
+  const kind = /reserve|central bank|monetary authority|bank of|bank indonesia|regional|commercial bank/.test(n) ? 'bank'
+    : /hedge|macro|quant/.test(n) ? 'trend'
+      : /investment bank|global ib|buy-side|research/.test(n) ? 'briefcase'
+        : /sovereign|pension|fund/.test(n) ? 'coins'
+          : /fx|rates|desk|trading/.test(n) ? 'swap'
+            : /export|corporate|trade/.test(n) ? 'globe'
+              : /retail|media|investor|public/.test(n) ? 'people'
+                : 'org';
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ORG_ICONS[kind]}</svg>`;
+}
+// One organization card: soft icon tile + name + count, CORE badge on the core
+// orgs, and (for stakeholder groups) a footer linking back to the core org it
+// belongs to — tinted the same colour so the relationship stays visible.
+function orgCardHtml({ name, color, count, core, parent }) {
+  return `
+    <div class="${NS}-oc ${core ? `${NS}-oc--core` : ''}" style="--c:${color}">
+      ${core ? `<span class="${NS}-oc-core">core</span>` : ''}
+      <span class="${NS}-oc-ic">${orgIconSvg(name)}</span>
+      <span class="${NS}-oc-name">${_esc(name)}</span>
+      <span class="${NS}-oc-n">${count} agents</span>
+      ${parent ? `<span class="${NS}-oc-parent"><span class="${NS}-oc-pdot"></span>${_esc(parent)}</span>` : ''}
+    </div>`;
+}
+// Approximate agent headcount per organization (the population that fills the
+// world). The demo's core orgs (policymakers) + stakeholder groups sum to
+// SIM_AGENT_TOTAL; unknown/edited names fall back to a plausible default.
+const ORG_AGENT_COUNT = {
+  'US Federal Reserve (FOMC)': 6, 'Monetary Authority of Singapore': 5, 'Bank Indonesia': 5, 'Bank of Thailand': 4,
+  'Sovereign funds': 18, 'Global IBs': 16, 'Hedge funds': 20, 'Regional banks': 24, 'FX desks': 12, 'Exporters': 12, 'Retail & media': 28,
+};
+function orgAgentCount(name, core) {
+  const n = (name || '').trim();
+  if (ORG_AGENT_COUNT[n] != null) return ORG_AGENT_COUNT[n];
+  return core ? 5 : 15;
+}
+
 // Line-style persona avatar (DiceBear "notionists", same set the agents/landing
 // pages use) — deterministic per name so a given agent always gets one face.
 const AVATAR_URL = (name) => `https://api.dicebear.com/7.x/notionists/svg?seed=${encodeURIComponent(name || 'agent')}&backgroundColor=transparent`;
+
+// A pool of substantive opinions (in the SIM's finance context) used to fill
+// out each round's Discussion chat with a lively, multi-turn back-and-forth.
+const DISC_OPINIONS = [
+  '利差窗口打开,我会逐步增配 ASEAN 股票和本币债,但控制单一市场敞口。',
+  '若区域央行跟随降息,利差收窄,我把印尼盾多头减半,转向新元资产。',
+  '短期波动难免,但估值修复的方向没变,回调反而是加仓机会。',
+  '热钱流入偏快,要警惕后段一旦风险偏好逆转的踩踏风险。',
+  '散户情绪明显升温,银行股和地产被爆买,顺周期信号需要留意。',
+  '我更看重就业和通胀数据,不预设后续降息节奏,仓位保持灵活。',
+  '本币温和升值利于压低进口成本,但出口企业的利润会被挤压。',
+  '跨境资金都在找收益,ASEAN 的实际利率对长钱仍有吸引力。',
+  '干预窗口要备好,但以稳预期为主,不逆势去对抗趋势。',
+  '雅加达指数这波修复兑现得差不多了,我先获利了结一部分。',
+  '外资净流入能否持续,取决于美元走弱还能维持多久。',
+  '中小盘和地产链的弹性更大,但流动性风险也同步放大。',
+  '我担心政策沟通不一致,会让市场过度定价宽松。',
+  '棕榈油和电子出口对汇率的敏感度不同,得分开来看。',
+  '养老金这类长钱在逢低布局,不太在意短期噪音。',
+  '对冲基金的仓位已经比较拥挤了,注意反向波动。',
+  '本地券商的开户和成交量都在上升,散户确实在进场。',
+  '如果 STI 继续走强,被动配置盘会跟着增配新加坡。',
+  '我把久期拉长了一点,押注宽松周期还会延续。',
+  '汇率波动率下降利于套息交易,但一定要设好止损。',
+  '媒体口径偏乐观,这反而让我更谨慎一点。',
+  '监管对热钱的表态,会直接影响短端的资金面。',
+  '我的判断是资金温和回流,但节奏比市场想的更慢。',
+  '保留核心多头,用期权对冲尾部风险,进可攻退可守。',
+];
 
 // Local-dev last-resort project for the read-only tabs: the anonymous local
 // session has an empty project list, so on localhost we fall back to the
@@ -300,7 +379,7 @@ export function createStudio(onExit) {
     agentCards: 0,                // Populate — agent-persona sample cards streamed in so far
     agentGen: 0,                  // Populate — agents generated so far (ramps 0..target for the progress bar)
     agentFilter: 'all',           // Populate — filter the profile grid by faction/group
-    recordRound: 'all',           // Record tab — round filter (all | round number)
+    discView: 'list',             // Discussion tab — 'list' | round number (drill into one round) | 'summary'
     reportOpened: false,          // Report becomes a tab only once opened from its card
     feedStep: 0,                  // Run — action-feed lines streamed in so far
     simRound: 0,                  // Run — current simulation round (0..total_rounds)
@@ -589,7 +668,7 @@ export function createStudio(onExit) {
     state.agentCards = 0;
     state.agentGen = 0;
     state.agentFilter = 'all';
-    state.recordRound = 'all';
+    state.discView = 'list';
     state.reportOpened = false;
     state.feedStep = 0;
     state.simRound = 0;
@@ -742,11 +821,9 @@ export function createStudio(onExit) {
       'Ecosystem · Retail & media': { type: 'RetailInvestor', prof: '散户 / 自媒体', bio: '跟随热点与本币升值预期' },
     };
     const genders = ['M', 'F'], mbtis = ['INTJ', 'ENTP', 'ESTJ', 'INFJ', 'ISTP', 'ENFP'], countries = ['SG', 'ID', 'MY', 'TH', 'US', 'HK'];
-    // Unique name pool (distinct first+last combos) so no two members collide.
+    // Name pool with both first + last varied per entry (no runs of one surname).
     const pool = [];
-    for (let li = 0; li < last.length && pool.length < 60; li++) {
-      for (let fi = 0; fi < first.length && pool.length < 60; fi++) pool.push(`${first[(fi + li) % first.length]} ${last[li]}`);
-    }
+    for (let i = 0; i < 60; i++) pool.push(`${first[i % first.length]} ${last[(i * 7) % last.length]}`);
     let n = 0;
     factions.forEach((fac) => {
       const t = tpl[fac.name] || { type: 'Agent', prof: '参与者', bio: '参与讨论' };
@@ -839,7 +916,7 @@ export function createStudio(onExit) {
 
   // One round's block: each thrown topic = the initiator's post + a stacked
   // row of participant avatars + a reply count. Conclusion is hidden here.
-  function roundBlockHtml(g) {
+  function roundBlockHtml(g, clickable) {
     const items = g.topics.map((t) => {
       const faces = _faces.slice(0, 6).map((nm) => `<span class="${NS}-rb-face"><img src="${AVATAR_URL(nm)}" alt="" loading="lazy"></span>`).join('');
       const extra = Math.max(0, t.replyCount - 6);
@@ -858,9 +935,10 @@ export function createStudio(onExit) {
           </div>
         </div>`;
     }).join('');
+    const totalReplies = g.topics.reduce((s, t) => s + t.replyCount, 0);
     return `
-      <div class="${NS}-rb">
-        <div class="${NS}-rb-hd">Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}</div>
+      <div class="${NS}-rb ${clickable ? `${NS}-rb--link` : ''}" ${clickable ? `data-round="${g.round}" role="button" tabindex="0"` : ''}>
+        <div class="${NS}-rb-hd">Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}${clickable ? `<span class="${NS}-rb-open">${totalReplies} messages · open chat →</span>` : ''}</div>
         ${items}
       </div>`;
   }
@@ -1803,33 +1881,45 @@ export function createStudio(onExit) {
     }
   }
 
+  // Shared organization view — soft icon cards in two sections (core orgs, then
+  // every stakeholder group tagged with the core org it belongs to). Reused by
+  // the Population tab and the Step-2 summary card so both read identically.
+  function orgCounts() {
+    return {
+      coreCount: state.decisionCore.filter((c) => (c.name || '').trim()).length,
+      groupCount: state.axes.filter((a) => (a.short || '').trim()).length,
+    };
+  }
+  function orgSectionsHtml() {
+    const coreList = state.decisionCore
+      .map((c, i) => ({ c, i })).filter(({ c }) => (c.name || '').trim());
+    const groupList = state.axes
+      .map((a) => ({ a, oi: orgIdxById(a.by) }))
+      .filter(({ a }) => (a.short || '').trim());
+    const coreCards = coreList.map(({ c, i }) => orgCardHtml({
+      name: c.name,
+      color: ORG_PALETTE[i % ORG_PALETTE.length],
+      count: orgAgentCount(c.name, true),
+      core: true,
+    })).join('');
+    const groupCards = groupList.map(({ a, oi }) => orgCardHtml({
+      name: a.short,
+      color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
+      count: orgAgentCount(a.short, false),
+      parent: oi >= 0 ? state.decisionCore[oi].name : 'Unassigned',
+    })).join('');
+    return `
+      <div class="${NS}-pane-sec">Core organizations · ${coreList.length}</div>
+      <div class="${NS}-ocs">${coreCards}</div>
+      <div class="${NS}-pane-sec">Stakeholder groups · ${groupList.length}</div>
+      <div class="${NS}-ocs">${groupCards}</div>`;
+  }
+
   // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
   function renderPopulationWork() {
     teardownKG();
     const agents = populationAgents();
-    // Organizations, grouped by influence (like Step 2): each core org shows
-    // the stakeholder groups it influences. Counts: core orgs + all orgs.
-    const coreCount = state.decisionCore.filter((c) => (c.name || '').trim()).length;
-    const groupCount = state.axes.filter((a) => (a.short || '').trim()).length;
-    const orgSections = state.decisionCore
-      .map((c, i) => ({ c, i })).filter(({ c }) => (c.name || '').trim())
-      .map(({ c, i }) => {
-        const color = ORG_PALETTE[i % ORG_PALETTE.length];
-        const gs = state.axes.filter((a) => a.by === c.id && (a.short || '').trim());
-        const chips = gs.length
-          ? gs.map((a) => `<span>${_esc(a.short)}</span>`).join('')
-          : `<span class="${NS}-porg-none">no stakeholders</span>`;
-        return `
-          <div class="${NS}-porg" style="--c:${color}">
-            <div class="${NS}-porg-hd">
-              <span class="${NS}-porg-dot"></span>
-              <b>${_esc(c.name)}</b><em class="${NS}-poporg-core">core</em>
-              <span class="${NS}-porg-n">influences ${gs.length}</span>
-            </div>
-            <div class="${NS}-porg-role">${_esc(c.role)}</div>
-            <div class="${NS}-porg-groups">${chips}</div>
-          </div>`;
-      }).join('');
+    const org = orgCounts();
     // Persona group filter — every distinct faction present.
     const factions = [...new Set(agents.map((a) => a.faction))];
     const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
@@ -1845,9 +1935,8 @@ export function createStudio(onExit) {
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
         <div class="${NS}-pane-hd"><h2>Population</h2></div>
-        ${miniStatsHtml([{ n: coreCount, label: 'core orgs' }, { n: coreCount + groupCount, label: 'all orgs' }, { n: SIM_AGENT_TOTAL, label: 'agents' }])}
-        <div class="${NS}-pane-sec">Organizations · core → influenced stakeholders</div>
-        <div class="${NS}-porgs">${orgSections}</div>
+        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: SIM_AGENT_TOTAL, label: 'agents' }])}
+        ${orgSectionsHtml()}
         <div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Personas · ${list.length}</span>${dropdown}</div>
         <div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>
       </div>`;
@@ -1865,28 +1954,48 @@ export function createStudio(onExit) {
     }
   }
 
-  // ── Discussion tab — a forum-thread per thrown topic ──────────────────
-  // Each topic renders as: a highlighted TOPIC card (what was thrown out) →
-  // threaded replies → a closing SUMMARY. Filterable by round.
+  // ── Discussion tab — a chat room per thrown topic ─────────────────────
+  // A highlighted TOPIC → a lively group chat (the curated on-topic replies +
+  // many more voices from the population, with substantive lines) → a SUMMARY.
+  // Build a round's chat: the 2 curated replies, then fill out with varied
+  // voices from the population so it reads like a real busy discussion.
+  function topicChat(t) {
+    const pool = populationAgents().filter((a) => a.name !== t.agent.name);
+    const out = (t.replies || []).slice();
+    const target = Math.min(12, Math.max(9, Math.round(t.replyCount / 2)));
+    const base = t.round * 5;
+    let i = 0;
+    while (out.length < target && pool.length) {
+      const a = pool[(base + i * 3) % pool.length];
+      out.push({ agent: a, content: DISC_OPINIONS[(t.round * 3 + i) % DISC_OPINIONS.length] });
+      i += 1;
+    }
+    return out;
+  }
   function discThreadHtml(t) {
-    const post = (m, cls) => `
-      <div class="${NS}-dm ${cls || ''}">
-        <span class="${NS}-dm-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
-        <div class="${NS}-dm-body">
-          <div class="${NS}-dm-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span></div>
-          <div class="${NS}-dm-txt">${_esc(m.content)}</div>
+    const chat = topicChat(t).map((m) => `
+      <div class="${NS}-cmsg">
+        <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
+        <div class="${NS}-cmsg-body">
+          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span></div>
+          <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
         </div>
-      </div>`;
-    const replies = t.replies.map((r) => post(r, `${NS}-dm--reply`)).join('');
+      </div>`).join('');
     return `
       <div class="${NS}-dth">
         <div class="${NS}-dth-topic">
           <div class="${NS}-dth-tag">Topic · Round ${t.round}</div>
-          ${post({ agent: t.agent, content: t.topic })}
+          <div class="${NS}-dm">
+            <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
+            <div class="${NS}-dm-body">
+              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span></div>
+              <div class="${NS}-dm-txt">${_esc(t.topic)}</div>
+            </div>
+          </div>
         </div>
-        <div class="${NS}-dth-replies">
-          <div class="${NS}-dth-repcount">${t.replyCount} replies</div>
-          ${replies}
+        <div class="${NS}-chat">
+          <div class="${NS}-chat-count">${t.replyCount} messages</div>
+          ${chat}
         </div>
         <div class="${NS}-dth-sum">
           <div class="${NS}-dth-sum-tag">Summary · ${_esc(t.agent.name)}</div>
@@ -1894,25 +2003,68 @@ export function createStudio(onExit) {
         </div>
       </div>`;
   }
+  // How many rounds get their own detailed entry on the Discussion landing;
+  // the rest live behind the "conclusions" summary drill-down.
+  const DISC_ROUNDS_SHOWN = 4;
+  // Landing view — the first few rounds as compact, clickable blocks (post +
+  // participant avatars + reply count) plus one entry into the conclusions.
+  function discListHtml(groups) {
+    const shown = groups.slice(0, DISC_ROUNDS_SHOWN);
+    const blocks = shown.map((g) => roundBlockHtml(g, true)).join('');
+    const rest = Math.max(0, groups.length - shown.length);
+    const entry = `
+      <button type="button" class="${NS}-dsum-entry" data-view="summary">
+        <span class="${NS}-dsum-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
+        <span class="${NS}-dsum-tx"><b>Round-by-round conclusions</b><span>Each round's takeaway across all ${groups.length} rounds${rest ? ` · incl. ${rest} later rounds` : ''}</span></span>
+        <i class="${NS}-dsum-go">→</i>
+      </button>`;
+    return `<div class="${NS}-dths">${blocks}</div>${entry}`;
+  }
+  // Conclusions view — every round distilled to its one-line takeaway.
+  function discSummaryHtml(groups) {
+    const rows = groups.flatMap((g) => g.topics.map((t) => `
+      <div class="${NS}-dsc-row">
+        <div class="${NS}-dsc-rd">R${t.round}</div>
+        <div class="${NS}-dsc-main">
+          <div class="${NS}-dsc-topic"><span class="${NS}-dsc-dot" style="--c:${agentColor(t.agent)}"></span>${_esc(t.topic)}</div>
+          <div class="${NS}-dsc-concl">${_esc(t.summary)}</div>
+        </div>
+      </div>`)).join('');
+    return `
+      <button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
+      <div class="${NS}-dsc">${rows}</div>`;
+  }
   function renderRecordWork() {
     teardownKG();
     const topics = simTopics();
-    const rounds = [...new Set(topics.map((t) => t.round))];
-    const filtered = state.recordRound === 'all' ? topics : topics.filter((t) => t.round === state.recordRound);
-    const chips = `<button type="button" class="${NS}-rchip ${state.recordRound === 'all' ? 'is-on' : ''}" data-round="all">All rounds</button>`
-      + rounds.map((r) => `<button type="button" class="${NS}-rchip ${state.recordRound === r ? 'is-on' : ''}" data-round="${r}">R${r}</button>`).join('');
+    const groups = roundGroups();
+    const view = state.discView;
+    let body;
+    if (view === 'summary') {
+      body = discSummaryHtml(groups);
+    } else if (typeof view === 'number') {
+      const g = groups.find((x) => x.round === view);
+      const threads = g ? g.topics.map(discThreadHtml).join('') : '';
+      body = `<button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
+        <div class="${NS}-dths">${threads}</div>`;
+    } else {
+      body = discListHtml(groups);
+    }
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
-        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${rounds.length} rounds</p></div>
-        <div class="${NS}-rchips">${chips}</div>
-        <div class="${NS}-dths">${filtered.map(discThreadHtml).join('')}</div>
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} rounds</p></div>
+        ${body}
       </div>`;
     wireProgress();
     wireTabs();
-    work.querySelectorAll(`.${NS}-rchip`).forEach((b) => b.addEventListener('click', () => {
-      state.recordRound = b.dataset.round === 'all' ? 'all' : (+b.dataset.round);
-      renderWork();
-    }));
+    const open = (v) => { state.discView = v; renderWork(); };
+    work.querySelectorAll(`.${NS}-rb--link`).forEach((b) => {
+      b.addEventListener('click', () => open(+b.dataset.round));
+      b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(+b.dataset.round); } });
+    });
+    const sum = work.querySelector(`.${NS}-dsum-entry`);
+    if (sum) sum.addEventListener('click', () => open('summary'));
+    work.querySelectorAll(`.${NS}-dback`).forEach((b) => b.addEventListener('click', () => open('list')));
   }
 
   function renderReportWork() {
@@ -2190,8 +2342,8 @@ function _injectStyles() {
   /* Agent = a person profile card: avatar (initials, faction-tinted) + details. */
   /* Profile card: avatar + name on the header row, then the details span the
      full width beneath (no empty column under the avatar). */
-  .st-agent{display:flex; flex-direction:column; gap:.3rem; height:166px; overflow:hidden; background:var(--st-paper); border:1px solid var(--st-line);
-    border-radius:10px; padding:.7rem .8rem; animation:st-fade .3s ease;}
+  .st-agent{display:flex; flex-direction:column; gap:.3rem; overflow:hidden; background:var(--st-paper); border:1px solid var(--st-line);
+    border-radius:10px; padding:.6rem .8rem; animation:st-fade .3s ease;}
   .st-agent.is-core{background:#fffaf1; border-color:#f2d9a8;}
   .st-agent-top{display:flex; align-items:center; gap:.55rem;}
   .st-agent-av{flex:none; width:34px; height:34px; border-radius:50%; overflow:hidden; background:#fff;
@@ -2216,7 +2368,12 @@ function _injectStyles() {
   .st-round-bar span{display:block; height:100%; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent)); border-radius:99px; transition:width .25s ease;}
   .st-rounds{display:flex; flex-direction:column; gap:.7rem;}
   .st-rb{border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem; background:var(--st-paper); animation:st-fade .35s ease;}
-  .st-rb-hd{font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.07em; color:var(--st-accent); margin-bottom:.55rem;}
+  .st-rb-hd{font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.07em; color:var(--st-accent); margin-bottom:.55rem;
+    display:flex; align-items:center;}
+  .st-rb-open{margin-left:auto; text-transform:none; letter-spacing:0; color:var(--st-mut); font-weight:500; opacity:0; transition:opacity .15s;}
+  .st-rb--link{cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s;}
+  .st-rb--link:hover{border-color:var(--st-accent); box-shadow:0 6px 18px rgba(16,17,22,.07); transform:translateY(-1px);}
+  .st-rb--link:hover .st-rb-open{opacity:1; color:var(--st-accent);}
   .st-rb-post{display:flex; gap:.6rem; align-items:flex-start;}
   .st-rb-av{flex:none; width:32px; height:32px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-rb-av img{width:100%; height:100%; display:block; object-fit:cover;}
@@ -2252,27 +2409,51 @@ function _injectStyles() {
   .st-pane-hd p{font-size:.8rem; color:var(--st-mut); margin:0 0 1.1rem;}
   .st-pane-sec{font-size:.72rem; font-weight:600; color:var(--st-mut); margin:.4rem 0 .55rem;}
   .st-pane-sec--row{display:flex; align-items:center; justify-content:space-between; margin-top:1.2rem;}
-  /* Organizations grouped by influence — core org + the stakeholders it drives. */
-  .st-porgs{display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:.6rem;}
-  .st-porg{background:var(--st-card); border:1px solid var(--st-line); border-left:3px solid var(--c,#ccc); border-radius:11px; padding:.7rem .8rem;}
-  .st-porg-hd{display:flex; align-items:center; gap:.4rem;}
-  .st-porg-dot{flex:none; width:9px; height:9px; border-radius:50%; background:var(--c,#ccc);}
-  .st-porg-hd b{font-size:.82rem; font-weight:600; color:var(--st-ink); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-  .st-porg-n{margin-left:auto; flex:none; font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut);}
-  .st-porg-role{font-size:.72rem; color:var(--st-mut); margin:.3rem 0 .5rem; line-height:1.4;}
-  .st-porg-groups{display:flex; flex-wrap:wrap; gap:.3rem;}
-  .st-porg-groups span{font-size:.68rem; color:var(--st-ink); background:color-mix(in srgb, var(--c,#ccc) 12%, var(--st-paper));
-    border:1px solid color-mix(in srgb, var(--c,#ccc) 30%, var(--st-line)); border-radius:6px; padding:.14rem .45rem;}
-  .st-porg-none{color:var(--st-mut) !important; background:var(--st-paper) !important;}
-  .st-poporg-core{font-style:normal; font-size:.54rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:#c2790b;
-    background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.04rem .3rem; vertical-align:middle;}
+  /* Organizations — soft icon cards in two sections (core orgs, then every
+     stakeholder group tagged with the core org it belongs to). */
+  .st-ocs{display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:.6rem; margin-bottom:.2rem;}
+  .st-oc{position:relative; display:flex; flex-direction:column; align-items:center; text-align:center; gap:.45rem;
+    background:var(--st-card); border:1px solid var(--st-line); border-radius:16px; padding:1.05rem .7rem .9rem;
+    box-shadow:0 1px 3px rgba(16,17,22,.04); transition:box-shadow .15s, transform .15s;}
+  .st-oc:hover{box-shadow:0 6px 18px rgba(16,17,22,.08); transform:translateY(-1px);}
+  .st-oc--core{background:color-mix(in srgb, var(--c,#ccc) 6%, var(--st-card)); border-color:color-mix(in srgb, var(--c,#ccc) 28%, var(--st-line));}
+  .st-oc-ic{width:46px; height:46px; border-radius:14px; display:flex; align-items:center; justify-content:center;
+    color:var(--c,#89B4FA); background:color-mix(in srgb, var(--c,#89B4FA) 15%, #fff);}
+  .st-oc-ic svg{width:24px; height:24px;}
+  .st-oc-name{font-size:.82rem; font-weight:700; color:var(--st-ink); line-height:1.25;}
+  .st-oc-n{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-oc-core{position:absolute; top:.55rem; right:.55rem; font-size:.5rem; font-weight:700; letter-spacing:.05em;
+    text-transform:uppercase; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .3rem;}
+  .st-oc-parent{display:inline-flex; align-items:center; gap:.32rem; margin-top:.15rem; padding-top:.5rem;
+    border-top:1px dashed var(--st-line); width:100%; justify-content:center; font-size:.62rem; color:var(--st-mut);}
+  .st-oc-pdot{flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,#ccc);}
   .st-agents--pop{max-height:none;}
   /* Record — round chips + tweet-style message list. */
-  .st-rchips{display:flex; flex-wrap:wrap; gap:.35rem; margin-bottom:1rem;}
-  .st-rchip{border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.72rem; color:var(--st-mut);
-    padding:.28rem .6rem; border-radius:99px; cursor:pointer; transition:.12s;}
-  .st-rchip:hover{border-color:var(--st-accent); color:var(--st-accent);}
-  .st-rchip.is-on{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
+  /* Discussion landing: a few round blocks + a "conclusions" drill-down. */
+  .st-dsum-entry{display:flex; align-items:center; gap:.75rem; width:100%; text-align:left; margin-top:1rem; font:inherit; cursor:pointer;
+    background:var(--st-card); border:1px solid var(--st-line); border-radius:14px; padding:.85rem 1rem; transition:border-color .15s, box-shadow .15s, transform .15s;}
+  .st-dsum-entry:hover{border-color:var(--st-accent); box-shadow:0 6px 18px rgba(16,17,22,.07); transform:translateY(-1px);}
+  .st-dsum-ic{flex:none; width:38px; height:38px; border-radius:11px; display:flex; align-items:center; justify-content:center;
+    color:var(--st-accent); background:var(--st-accent-bg);}
+  .st-dsum-ic svg{width:20px; height:20px;}
+  .st-dsum-tx{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
+  .st-dsum-tx b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
+  .st-dsum-tx span{font-size:.7rem; color:var(--st-mut);}
+  .st-dsum-go{flex:none; font-style:normal; color:var(--st-mut); font-size:1rem;}
+  .st-dsum-entry:hover .st-dsum-go{color:var(--st-accent);}
+  /* Back link (round detail / conclusions → landing). */
+  .st-dback{display:inline-flex; align-items:center; font:inherit; font-size:.76rem; color:var(--st-mut); background:transparent;
+    border:0; cursor:pointer; padding:.1rem 0; margin-bottom:1rem; transition:color .12s;}
+  .st-dback:hover{color:var(--st-accent);}
+  /* Conclusions list — round → one-line takeaway. */
+  .st-dsc{display:flex; flex-direction:column;}
+  .st-dsc-row{display:flex; gap:.85rem; padding:.85rem 0; border-top:1px solid var(--st-line);}
+  .st-dsc-row:first-child{border-top:0;}
+  .st-dsc-rd{flex:none; width:34px; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:600; color:var(--st-accent); padding-top:.05rem;}
+  .st-dsc-main{flex:1; min-width:0;}
+  .st-dsc-topic{display:flex; align-items:center; gap:.4rem; font-size:.8rem; font-weight:600; color:var(--st-ink); line-height:1.4;}
+  .st-dsc-dot{flex:none; width:8px; height:8px; border-radius:50%; background:var(--c,#ccc);}
+  .st-dsc-concl{font-size:.76rem; color:var(--st-mut); line-height:1.5; margin-top:.25rem;}
   /* Discussion — one forum thread per topic: topic banner → replies → summary. */
   .st-dths{display:flex; flex-direction:column; gap:1.3rem;}
   .st-dth{border:1px solid var(--st-line); border-radius:14px; overflow:hidden; background:var(--st-card);}
@@ -2280,24 +2461,31 @@ function _injectStyles() {
     color:var(--st-accent); padding:.6rem .85rem .1rem;}
   .st-dth-topic{background:var(--st-accent-bg); border-bottom:1px solid var(--st-line); padding-bottom:.7rem;}
   .st-dth-topic .st-dm-txt{font-size:.85rem; font-weight:500; color:#1c2b6b;}
-  .st-dth-replies{padding:.7rem .85rem .2rem;}
-  .st-dth-repcount{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut); margin-bottom:.6rem;}
   .st-dth-sum{background:#f7f6f2; border-top:1px solid var(--st-line); padding:.6rem .85rem .75rem;}
   .st-dth-sum-tag{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
     color:#15803d; margin-bottom:.3rem;}
   .st-dth-sum p{font-size:.78rem; line-height:1.5; color:var(--st-ink); margin:0;}
-  /* One message (post or reply). */
-  .st-dm{display:flex; gap:.55rem; align-items:flex-start;}
-  .st-dth-topic .st-dm{padding:.15rem .85rem 0;}
-  .st-dm--reply{margin-bottom:.7rem; padding-left:1.1rem; position:relative;}
-  .st-dm--reply::before{content:''; position:absolute; left:.3rem; top:0; bottom:.2rem; width:2px; background:var(--st-line);}
+  /* The thrown topic post. */
+  .st-dm{display:flex; gap:.55rem; align-items:flex-start; padding:.15rem .85rem 0;}
   .st-dm-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-dm-av img{width:100%; height:100%; display:block; object-fit:cover;}
   .st-dm-body{flex:1; min-width:0;}
   .st-dm-hd{font-size:.74rem; line-height:1.2;}
   .st-dm-hd b{font-weight:600; color:var(--st-ink);}
   .st-dm-hd span{color:var(--st-accent); font-size:.66rem; margin-left:.15rem;}
-  .st-dm-txt{font-size:.78rem; line-height:1.5; color:var(--st-ink); margin-top:.2rem;}
+  .st-dm-txt{font-size:.85rem; font-weight:500; line-height:1.5; color:#1c2b6b; margin-top:.2rem;}
+  /* Chat room — the round's group discussion. */
+  .st-chat{padding:.75rem .85rem .3rem; display:flex; flex-direction:column; gap:.75rem;}
+  .st-chat-count{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut);}
+  .st-cmsg{display:flex; gap:.55rem; align-items:flex-start;}
+  .st-cmsg-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
+  .st-cmsg-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-cmsg-body{flex:1; min-width:0;}
+  .st-cmsg-hd{font-size:.72rem; line-height:1.2; margin-bottom:.25rem;}
+  .st-cmsg-hd b{font-weight:600; color:var(--st-ink);}
+  .st-cmsg-hd span{color:var(--st-accent); font-size:.64rem; margin-left:.15rem;}
+  .st-cmsg-bubble{display:inline-block; font-size:.78rem; line-height:1.5; color:var(--st-ink);
+    background:var(--st-paper); border:1px solid var(--st-line); border-radius:3px 13px 13px 13px; padding:.5rem .7rem;}
 
   /* Ask-card: anchored above the composer (not stacked into the scrolling
      thread) — question header + options live together as one self-contained
