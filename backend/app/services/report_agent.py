@@ -1459,7 +1459,8 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 泛泛而谈的段落（不绑定具体预测需求）= 废话 = 必须删除。"""
 
 SECTION_USER_PROMPT_TEMPLATE = """\
-已完成的章节内容（请仔细阅读，避免重复）：
+已完成章节的要点与数字摘要（请仔细阅读：所有数字必须与摘要中的口径
+一致，且避免重复已写过的内容）：
 {previous_content}
 
 ═══════════════════════════════════════════════════════════════
@@ -1656,6 +1657,14 @@ class ReportAgent:
         # section prompt builder injects it with an instruction to cite the
         # user's real figures and contrast them against model-projected values.
         self.user_doc = (user_doc or "").strip()[:6000] or None
+
+        # Numeric fact sheet — the single source of truth for every
+        # quantity in the report. Built once in generate_report (before
+        # section generation) and injected into every section's system
+        # prompt; None when the pass is disabled or failed, in which case
+        # sections behave exactly as before.
+        self.fact_sheet: Optional[Dict[str, Any]] = None
+        self.fact_sheet_md: Optional[str] = None
 
         # Per-section + per-tool timing, captured in generate_section /
         # _execute_tool. Dumped to disk via _flush_timings() at end of
@@ -2278,17 +2287,31 @@ class ReportAgent:
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"
 
+        # Numeric discipline: every section quotes the SAME locked fact
+        # sheet instead of inventing its own economics. This is the fix
+        # for cross-chapter number drift (three different "final answers"
+        # in one report).
+        if self.fact_sheet_md:
+            from .report_fact_sheet import FACT_SHEET_SECTION_DIRECTIVE
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                f"{FACT_SHEET_SECTION_DIRECTIVE.format(fact_sheet_md=self.fact_sheet_md)}"
+            )
+
         system_prompt = (
             f"{system_prompt}\n\n{_current_date_directive()}"
             f"\n\n{_strict_language_directive()}"
         )
 
-        # 构建用户prompt - 每个已完成章节各传入最大4000字
+        # 构建用户prompt。previous_sections 现在是各章的"数字摘要"
+        # （extract_numeric_digest 的产物，每章约几百字）而不是原文 —
+        # 旧的 [:4000] 截断恰好把章节中后部的数字表格全部切掉，是跨章
+        # 数字漂移的直接来源。这里保留一个安全上限以防摘要生成降级
+        # 回退到原文片段。
         if previous_sections:
             previous_parts = []
             for sec in previous_sections:
-                # 每个章节最多4000字
-                truncated = sec[:4000] + "..." if len(sec) > 4000 else sec
+                truncated = sec[:3000] + "..." if len(sec) > 3000 else sec
                 previous_parts.append(truncated)
             previous_content = "\n\n---\n\n".join(previous_parts)
         else:
@@ -2765,16 +2788,73 @@ class ReportAgent:
             ReportManager.save_report(report)
             
             logger.info(t('report.outlineSavedToFile', reportId=report_id))
-            
+
+            # 阶段1.5: 数字事实表 — 在任何章节动笔之前锁定全报告的数字
+            # 口径（总量/分行业/三情景/就业等），代码侧校验算术，之后每个
+            # 章节的 system prompt 都携带这张表。失败时静默跳过，章节
+            # 生成回退到旧行为。开关：REPORT_FACT_SHEET（默认开）。
+            from .report_fact_sheet import (
+                env_on as _fs_env_on,
+                build_fact_sheet as _build_fact_sheet,
+                collect_web_context as _fs_web_context,
+                render_fact_sheet_md as _render_fact_sheet_md,
+            )
+            self.fact_sheet = None
+            self.fact_sheet_md = None
+            if _fs_env_on("REPORT_FACT_SHEET"):
+                ReportManager.update_progress(
+                    report_id, "planning", 17,
+                    "Locking numeric baseline (fact sheet)...",
+                    completed_sections=[]
+                )
+                if progress_callback:
+                    progress_callback("planning", 17,
+                                      "Locking numeric baseline (fact sheet)...")
+                self.fact_sheet = _build_fact_sheet(
+                    self.llm,
+                    self.simulation_requirement,
+                    time_horizon=getattr(self, "time_horizon", "4w"),
+                    scenario_mode=self.scenario_mode,
+                    user_doc=self.user_doc,
+                    web_context=_fs_web_context(self.simulation_requirement),
+                )
+                if self.fact_sheet:
+                    self.fact_sheet_md = _render_fact_sheet_md(self.fact_sheet)
+                    try:
+                        _fs_path = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "fact_sheet.json")
+                        with open(_fs_path, "w", encoding="utf-8") as f:
+                            json.dump(self.fact_sheet, f, ensure_ascii=False, indent=2)
+                        logger.info(f"fact sheet saved: {_fs_path}")
+                    except Exception as e:
+                        logger.warning(f"fact sheet save failed (non-fatal): {e}")
+                else:
+                    logger.warning("fact sheet unavailable — sections will "
+                                   "generate without numeric locking")
+
             # 阶段2: 逐章节生成（分章节保存）
             report.status = ReportStatus.GENERATING
-            
+
             total_sections = len(outline.sections)
-            generated_sections = []  # 保存内容用于上下文
-            
-            for i, section in enumerate(outline.sections):
+            generated_sections = []  # 各章数字摘要，作为后续章节的上下文
+
+            # 生成顺序：Executive Summary（若为第一章）推迟到最后生成 —
+            # 摘要要给出"最终答案"，必须在情景/风险等章节的数字确定之后
+            # 再写，否则摘要数字与后文对不上是结构注定的。展示顺序不变：
+            # save_section 用的是大纲原始序号，assemble 按序号拼装。
+            gen_order = list(range(total_sections))
+            if total_sections > 1 and re.search(
+                    r'executive\s+summary|执行摘要|摘要',
+                    outline.sections[0].title or '', re.IGNORECASE):
+                gen_order = gen_order[1:] + [0]
+                logger.info("Executive Summary deferred to last in "
+                            "generation order (display order unchanged)")
+
+            for loop_pos, i in enumerate(gen_order):
+                section = outline.sections[i]
                 section_num = i + 1
-                base_progress = 20 + int((i / total_sections) * 70)
+                base_progress = 20 + int((loop_pos / total_sections) * 70)
                 
                 # 更新进度
                 ReportManager.update_progress(
@@ -2831,7 +2911,14 @@ class ReportAgent:
                 )
                 
                 section.content = section_content
-                generated_sections.append(f"## {section.title}\n\n{section_content}")
+                # 后续章节的上下文用"数字摘要"而不是原文 — 旧的原文前
+                # 4000 字截断恰好切掉中后部的数字表格，是跨章数字漂移的
+                # 帮凶。摘要失败时该函数自动回退为原文片段。
+                from .report_fact_sheet import extract_numeric_digest
+                _digest = extract_numeric_digest(
+                    self.llm, section.title, section_content)
+                generated_sections.append(
+                    f"## {section.title}\n\n{_digest}")
 
                 # 保存章节
                 ReportManager.save_section(report_id, section_num, section)
@@ -2869,6 +2956,37 @@ class ReportAgent:
             
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
+
+            # ── 阶段3.5: 数字一致性审计（只落盘，不自动改文）──
+            # 全文 + 事实表交给 LLM 审计：与事实表冲突 / 跨章矛盾 /
+            # 算术错误 / 量级失真。结果存 consistency_audit.json，先
+            # 观察审计准确率，之后再考虑自动修正。
+            # 开关：REPORT_CONSISTENCY_AUDIT（默认开）。
+            from .report_fact_sheet import (
+                env_on as _audit_env_on,
+                audit_report_consistency as _audit_report,
+            )
+            if _audit_env_on("REPORT_CONSISTENCY_AUDIT"):
+                if progress_callback:
+                    progress_callback("generating", 96,
+                                      "Auditing numeric consistency...")
+                _audit = _audit_report(
+                    self.llm, report.markdown_content, self.fact_sheet_md)
+                if _audit is not None:
+                    try:
+                        _audit_path = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "consistency_audit.json")
+                        with open(_audit_path, "w", encoding="utf-8") as f:
+                            json.dump(_audit, f, ensure_ascii=False, indent=2)
+                        _issues = _audit.get("issues", [])
+                        _high = sum(1 for x in _issues
+                                    if x.get("severity") == "high")
+                        logger.info(
+                            f"consistency audit: {len(_issues)} issue(s) "
+                            f"({_high} high) -> {_audit_path}")
+                    except Exception as e:
+                        logger.warning(f"consistency audit save failed: {e}")
 
             # ── AegeanBench benchmark mode: machine-readable prediction ──
             # When LOKA_EMIT_PREDICTION is set, append an HTML-comment block
