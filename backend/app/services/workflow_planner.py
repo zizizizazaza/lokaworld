@@ -257,15 +257,26 @@ def _prepend_build_world(payload: Dict[str, Any]) -> None:
         "inputs": ["question"], "produces": ["world"],
         "decision_point": None, "est_minutes": 1,
     }
-    onto_id = next((n.get("id") for n in nodes if isinstance(n, dict)
-                    and n.get("tool") == "ontology_generation"), None)
-    if onto_id:
-        # Splice build_world between ontology_generation and its successors:
-        #   ontology_generation → build_world → (former successors)
-        succ = [(a, b) for a, b in edges if a == onto_id]
-        rest = [[a, b] for a, b in edges if a != onto_id]
+    # Anchor: splice build_world RIGHT AFTER the last document-processing stage
+    # that exists, so it can consume that stage's output as grounding:
+    #   entity_extraction (Zep pulled real doc entities) > graph_construction >
+    #   ontology_generation. When Zep is enabled, this puts build_world after
+    #   entity_extraction so the world is grounded in the extracted entities.
+    #   When Zep is skipped, _drop_zep_stages (which runs next) removes those two
+    #   stages and bridges — collapsing this back to ontology → build_world.
+    _by_tool = {}
+    for n in nodes:
+        if isinstance(n, dict) and n.get("tool"):
+            _by_tool.setdefault(n["tool"], n.get("id"))
+    anchor = (_by_tool.get("entity_extraction") or _by_tool.get("graph_construction")
+              or _by_tool.get("ontology_generation"))
+    if anchor:
+        # Splice build_world between the anchor and its successors:
+        #   anchor → build_world → (former successors)
+        succ = [(a, b) for a, b in edges if a == anchor]
+        rest = [[a, b] for a, b in edges if a != anchor]
         payload["nodes"] = nodes + [bw]
-        payload["edges"] = (rest + [[onto_id, "build_world"]]
+        payload["edges"] = (rest + [[anchor, "build_world"]]
                             + [["build_world", b] for _, b in succ])
     else:
         node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]

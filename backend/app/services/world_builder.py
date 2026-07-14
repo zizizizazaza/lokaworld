@@ -290,10 +290,50 @@ def _ontology_hint(ontology: Optional[Dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
+def _document_grounding(doc_text: Optional[str] = None,
+                        real_entities: Optional[List[str]] = None) -> str:
+    """Build the grounding block that ties the world to the user's uploaded data.
+
+    Two sources, one channel — this is the single place external data enters the
+    world (build_world stays the ONLY graph; nothing else draws a competing one):
+      • real_entities — concrete names a heavier extractor (e.g. Zep) pulled from
+        a long document; strongest signal, listed first.
+      • doc_text — raw document text (truncated); used directly for short/medium
+        documents the LLM can read in one shot.
+    Returns '' when neither is present (topic-only run → generic world)."""
+    parts: List[str] = []
+    if real_entities:
+        names = [str(e).strip() for e in real_entities if str(e).strip()]
+        # de-dup preserving order
+        seen = set()
+        uniq = [n for n in names if not (n.lower() in seen or seen.add(n.lower()))]
+        if uniq:
+            parts.append(
+                "\nThese REAL entities were extracted from the user's uploaded "
+                "document. PREFER them as the world's nodes and route the influence "
+                "edges through the relationships among them (add outside actors only "
+                "if essential to the causal chain):\n" + ", ".join(uniq[:80]))
+    if doc_text:
+        txt = str(doc_text).strip()
+        if txt:
+            snippet = txt[:6000]
+            parts.append(
+                "\nThe user uploaded a document — GROUND the world in it: prefer the "
+                "institutions, organizations and people actually named below as the "
+                "world's nodes, and base influence edges on relationships it "
+                "describes, rather than building a generic world from topic "
+                "knowledge alone.\n--- DOCUMENT (verbatim) ---\n" + snippet
+                + ("\n…(truncated)" if len(txt) > 6000 else "")
+                + "\n--- END DOCUMENT ---")
+    return "".join(parts)
+
+
 def build_world(topic: str,
                 analysis: Optional[Dict[str, Any]] = None,
                 complete_fn: Optional[CompleteFn] = None,
-                ontology: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                ontology: Optional[Dict[str, Any]] = None,
+                doc_text: Optional[str] = None,
+                real_entities: Optional[List[str]] = None) -> Dict[str, Any]:
     """Reconstruct the social world behind `topic`.
 
     `analysis` is the step-0 scoping output (angle / structure / axes / summary);
@@ -301,6 +341,13 @@ def build_world(topic: str,
     produced by the ontology_generation step (entity_types / edge_types) — when
     present it grounds the world so the concrete institutions/groups/channels
     instantiate the ontology's types rather than being invented from scratch.
+    `doc_text` is the plain text of the user's uploaded document — when present
+    the world is GROUNDED in it: the LLM is told to prefer the real institutions,
+    organizations and people actually named in the document as the world's nodes,
+    and to base influence edges on relationships it describes, instead of building
+    a generic world from topic knowledge alone. (This is the single grounding
+    channel: a heavier extractor like Zep, for very long documents, would feed
+    real entities in HERE rather than building a competing graph.)
     `complete_fn(system, user)` is injected for testability; defaults to the
     shared LLM adapter.
 
@@ -326,6 +373,9 @@ def build_world(topic: str,
         _onto_ctx = _ontology_hint(ontology)
         if _onto_ctx:
             ctx += _onto_ctx
+        _doc_ctx = _document_grounding(doc_text, real_entities)
+        if _doc_ctx:
+            ctx += _doc_ctx
         user = (f"Topic: {topic}\nAnalysis angle: {angle}\n{ctx}\n"
                 "Build the world now. Output ONLY the JSON object.")
         try:

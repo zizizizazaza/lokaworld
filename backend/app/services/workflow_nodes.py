@@ -983,38 +983,37 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             # only edges are the true INSTANCE_OF links (agent → its type),
             # which keep new nodes from being isolated. Real data only.
 
-    # ── Synthesize a minimal graph_data so canvas can still swap ──
-    # Lite path (no entity_extraction) means 02b_graph_data.json was
-    # never written. Build one from the profile names so the agents-screen
-    # canvas can switch from Taylor mock to scenario-relevant nodes.
-    # Skip if entity_extraction already wrote a real one (full path).
-    if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
+    # ── Build the canvas graph_data (02b_graph_data.json) ──
+    # The WORLD is the single knowledge graph. If a world exists we ALWAYS build
+    # the graph from it (influence skeleton + agents on their nodes) and OVERWRITE
+    # whatever entity_extraction may have written — even when Zep ran, its entities
+    # only GROUND the world (upstream), they never draw a competing graph here.
+    # Only when there is no world do we fall back: reuse Zep's 02b if present, else
+    # synthesize the legacy 3-layer graph from profiles.
+    world = getattr(ctx, "world", None)
+    if not world:
+        try:
+            _wp = ctx.run_dir / "00_world.json"
+            if _wp.exists():
+                world = json.loads(_wp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            world = None
+    if profiles_data and world and world.get("nodes"):
+        ctx.emit(node.id, 96, "Building canvas graph from the world…")
+        synth = _synthesize_graph_from_world(world, profiles_data)
+        if synth and synth.get("nodes"):
+            ctx.save("02b_graph_data.json", synth)   # world wins, overwrite
+    elif profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
-        # Prefer the WORLD skeleton (influence graph + agents on their nodes) so
-        # the reloaded/stored graph matches the live world view and CONNECTS by
-        # construction. Fall back to the legacy 3-layer synthesis only when no
-        # world was built.
-        world = getattr(ctx, "world", None)
-        if not world:
-            try:
-                _wp = ctx.run_dir / "00_world.json"
-                if _wp.exists():
-                    world = json.loads(_wp.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
-                world = None
-        synth = None
-        if world and world.get("nodes"):
-            synth = _synthesize_graph_from_world(world, profiles_data)
-        if not (synth and synth.get("nodes")):
-            ontology_types = _read_ontology_entity_types(ctx)
-            ontology_edges = _read_ontology_edges(ctx)
-            stakeholders = _read_stakeholders_for_graph(ctx)
-            synth = _synthesize_graph_from_profiles(
-                profiles_data,
-                ontology_types=ontology_types,
-                stakeholders=stakeholders,
-                ontology_edges=ontology_edges,
-            )
+        ontology_types = _read_ontology_entity_types(ctx)
+        ontology_edges = _read_ontology_edges(ctx)
+        stakeholders = _read_stakeholders_for_graph(ctx)
+        synth = _synthesize_graph_from_profiles(
+            profiles_data,
+            ontology_types=ontology_types,
+            stakeholders=stakeholders,
+            ontology_edges=ontology_edges,
+        )
         if synth and synth.get("nodes"):
             ctx.save("02b_graph_data.json", synth)
 
@@ -1803,8 +1802,32 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} ontology load skipped: {e}")
 
+    # Ground the world in the user's uploaded document. Two sources feed the SAME
+    # single graph (build_world stays the only graph builder — nothing draws a
+    # competing one):
+    #   • real_entities: concrete names a heavier extractor (Zep) pulled from a
+    #     long doc. When Zep is enabled, entity_extraction runs BEFORE build_world
+    #     (see workflow_planner ordering) and leaves them in 02b_graph_data.json.
+    #   • doc_text: the raw document text, for short/medium docs read in one shot.
+    real_entities = None
     try:
-        world = world_builder.build_world(ctx.requirement, ta, ontology=onto_in)
+        _gp = ctx.run_dir / "02b_graph_data.json"
+        if _gp.exists():
+            _gd = json.loads(_gp.read_text(encoding="utf-8"))
+            _names = [n.get("name") for n in (_gd.get("nodes") or [])
+                      if isinstance(n, dict) and n.get("name")
+                      and not str(n.get("id", "")).startswith("w:")]  # skip our own world hubs
+            real_entities = _names or None
+            if real_entities:
+                logger.info(f"{node.id} grounding world in {len(real_entities)} "
+                            f"Zep-extracted entities from the document")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} entity grounding skipped: {e}")
+
+    try:
+        world = world_builder.build_world(
+            ctx.requirement, ta, ontology=onto_in,
+            doc_text=getattr(ctx, "doc_text", None), real_entities=real_entities)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} world build failed: {e}")
         ctx.emit(node.id, 100, "World step skipped")
