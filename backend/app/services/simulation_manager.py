@@ -475,14 +475,29 @@ class SimulationManager:
             # prepended to their persona. Guarded: not found → no-op.
             try:
                 _wup = Path(__file__).resolve().parents[2] / "uploads" / "projects"
-                _wcands = [_wup / state.project_id / "00_world.json"]
-                for _wd in _wup.glob("_run_*"):
-                    _wcands.append(_wd / "00_world.json")
+                _wcands = []
+                if state.project_id:                       # exact project dir first
+                    _wcands.append(_wup / state.project_id / "00_world.json")
+                # Fallback: the most-recently-written run world (newest first),
+                # in case the project-dir copy is missing.
+                _runs = sorted(_wup.glob("_run_*/00_world.json"),
+                               key=lambda p: p.stat().st_mtime, reverse=True)
+                _wcands.extend(_runs)
+                _loaded = False
                 for _wc in _wcands:
                     if _wc.exists():
                         generator.world = json.loads(_wc.read_text(encoding="utf-8"))
-                        logger.info(f"profile generator: attached world model ({_wc.parent.name})")
+                        logger.info(
+                            f"profile generator: ATTACHED world model from "
+                            f"{_wc.parent.name} "
+                            f"({len((generator.world or {}).get('nodes', []))} nodes)")
+                        _loaded = True
                         break
+                if not _loaded:
+                    logger.warning(
+                        f"profile generator: NO world model found for project "
+                        f"{state.project_id} — agents fall back to the legacy "
+                        f"amplification path (this is why the KG won't connect)")
             except Exception as _we:  # noqa: BLE001
                 logger.warning(f"world model load skipped (profiles): {_we}")
 
@@ -571,9 +586,11 @@ class SimulationManager:
             # run is byte-identical to before.
             try:
                 _up = Path(__file__).resolve().parents[2] / "uploads" / "projects"
-                _cands = [_up / state.project_id / "00_world.json"]
-                for _d in _up.glob("_run_*"):
-                    _cands.append(_d / "00_world.json")
+                _cands = []
+                if state.project_id:
+                    _cands.append(_up / state.project_id / "00_world.json")
+                _cands.extend(sorted(_up.glob("_run_*/00_world.json"),
+                                     key=lambda p: p.stat().st_mtime, reverse=True))
                 for _c in _cands:
                     if _c.exists():
                         config_generator.world = json.loads(_c.read_text(encoding="utf-8"))

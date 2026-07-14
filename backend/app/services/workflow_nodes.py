@@ -990,19 +990,31 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # Skip if entity_extraction already wrote a real one (full path).
     if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
-        # Build the SAME 3-layer graph the live view showed (stakeholders +
-        # ontology types + every agent), so reloading the finished project
-        # matches what the user watched. No 120-node cap anymore — that
-        # truncation was why reload showed 120 while live showed 220+.
-        ontology_types = _read_ontology_entity_types(ctx)
-        ontology_edges = _read_ontology_edges(ctx)
-        stakeholders = _read_stakeholders_for_graph(ctx)
-        synth = _synthesize_graph_from_profiles(
-            profiles_data,
-            ontology_types=ontology_types,
-            stakeholders=stakeholders,
-            ontology_edges=ontology_edges,
-        )
+        # Prefer the WORLD skeleton (influence graph + agents on their nodes) so
+        # the reloaded/stored graph matches the live world view and CONNECTS by
+        # construction. Fall back to the legacy 3-layer synthesis only when no
+        # world was built.
+        world = getattr(ctx, "world", None)
+        if not world:
+            try:
+                _wp = ctx.run_dir / "00_world.json"
+                if _wp.exists():
+                    world = json.loads(_wp.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                world = None
+        synth = None
+        if world and world.get("nodes"):
+            synth = _synthesize_graph_from_world(world, profiles_data)
+        if not (synth and synth.get("nodes")):
+            ontology_types = _read_ontology_entity_types(ctx)
+            ontology_edges = _read_ontology_edges(ctx)
+            stakeholders = _read_stakeholders_for_graph(ctx)
+            synth = _synthesize_graph_from_profiles(
+                profiles_data,
+                ontology_types=ontology_types,
+                stakeholders=stakeholders,
+                ontology_edges=ontology_edges,
+            )
         if synth and synth.get("nodes"):
             ctx.save("02b_graph_data.json", synth)
 
@@ -1105,6 +1117,69 @@ def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
         if t and t.lower() in lname:
             return t
     return ''
+
+
+def _synthesize_graph_from_world(world: dict, profiles_data,
+                                 max_nodes: int = 2400) -> dict:
+    """Build the SAVED graph_data (02b) from the WORLD, mirroring the live
+    _liveAccToGraphData world branch — so a reloaded finished project shows the
+    influence-graph skeleton with every agent hung on its node, not the legacy
+    3-layer stakeholder/type synthesis. Agents attach to their node_id hub by
+    construction; ones without a node_id (shouldn't happen on the world path)
+    simply float, same as the live view."""
+    if not isinstance(world, dict):
+        return {"nodes": [], "edges": []}
+    wnodes = world.get("nodes") or []
+    wedges = world.get("edges") or []
+    if not wnodes:
+        return {"nodes": [], "edges": []}
+
+    def _cap(s):
+        s = str(s or "")
+        return s[:1].upper() + s[1:]
+
+    nodes, edges = [], []
+    hub_ids = set()
+    core_ids = set()
+    for n in wnodes:
+        hid = "w:" + str(n.get("id"))
+        hub_ids.add(hid)
+        auth = n.get("authority") or 0
+        kind = n.get("kind")
+        labels = ["Channel"] if kind == "channel" else [_cap(n.get("category")), _cap(kind)]
+        if auth >= 4:
+            core_ids.add(hid)
+        nodes.append({
+            "id": hid, "name": n.get("name"), "labels": labels, "core": auth >= 4,
+            "summary": f"{n.get('role') or ''} · 权威{auth} 影响力{n.get('influence')}",
+        })
+    for e in wedges:
+        s, t = "w:" + str(e.get("from")), "w:" + str(e.get("to"))
+        if s in hub_ids and t in hub_ids:
+            edges.append({"from": s, "to": t, "label": e.get("mechanism") or "influences"})
+
+    raw = []
+    if isinstance(profiles_data, dict):
+        raw = (profiles_data.get("profiles") or profiles_data.get("agents")
+               or profiles_data.get("data") or [])
+    for i, p in enumerate(raw[:max_nodes]):
+        if not isinstance(p, dict):
+            continue
+        name = (p.get("name") or p.get("display_name")
+                or p.get("agent_name") or f"agent_{i}")
+        nid = _profile_stable_id(p, i)
+        node_id = p.get("node_id")
+        hub = ("w:" + str(node_id)) if node_id and ("w:" + str(node_id)) in hub_ids else None
+        atype = (p.get("type") or p.get("agent_type") or p.get("category") or "Agent")
+        nodes.append({
+            "id": nid, "name": name, "labels": [atype, "Agent"],
+            "core": (hub in core_ids) if hub else False,
+            "summary": ((f"[{p.get('department')}] " if p.get("department") else "")
+                        + (p.get("summary") or p.get("bio") or ""))[:200],
+        })
+        if hub:
+            edges.append({"from": nid, "to": hub, "label": "belongs to"})
+    return {"nodes": nodes, "edges": edges}
 
 
 def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
