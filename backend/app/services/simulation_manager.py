@@ -22,6 +22,49 @@ from ..utils.locale import t
 logger = get_logger('mirofish.simulation')
 
 
+def _load_world_model(project_id: Optional[str]):
+    """Load 00_world.json for a run, crash-proof. Returns (world_dict|None, source).
+
+    Tries the exact project dir FIRST (in its own guard so a later failure can't
+    stop it), then falls back to the newest _run_*/00_world.json. EVERY os call
+    (stat/exists/read/parse) is individually guarded — a stale or concurrently
+    renamed _run_* dir must never abort the whole load (that bug is exactly why
+    generator.world came up empty and agents fell back to the legacy path)."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "uploads" / "projects"
+
+    def _read(p):
+        try:
+            if p.exists():
+                return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    # 1) exact project dir
+    if project_id:
+        w = _read(root / str(project_id) / "00_world.json")
+        if w:
+            return w, str(project_id)
+
+    # 2) newest run world — guard stat() per-file so a vanished dir can't crash us
+    cands = []
+    try:
+        for p in root.glob("_run_*/00_world.json"):
+            try:
+                cands.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001
+        cands = []
+    for _mt, p in sorted(cands, key=lambda x: x[0], reverse=True):
+        w = _read(p)
+        if w:
+            return w, p.parent.name
+
+    return None, "none"
+
+
 class SimulationStatus(str, Enum):
     """模拟状态"""
     CREATED = "created"
@@ -473,33 +516,17 @@ class SimulationManager:
             # Attach the world model (if this run's build_world node produced one)
             # so matched agents get their information boundary + upstream listeners
             # prepended to their persona. Guarded: not found → no-op.
-            try:
-                _wup = Path(__file__).resolve().parents[2] / "uploads" / "projects"
-                _wcands = []
-                if state.project_id:                       # exact project dir first
-                    _wcands.append(_wup / state.project_id / "00_world.json")
-                # Fallback: the most-recently-written run world (newest first),
-                # in case the project-dir copy is missing.
-                _runs = sorted(_wup.glob("_run_*/00_world.json"),
-                               key=lambda p: p.stat().st_mtime, reverse=True)
-                _wcands.extend(_runs)
-                _loaded = False
-                for _wc in _wcands:
-                    if _wc.exists():
-                        generator.world = json.loads(_wc.read_text(encoding="utf-8"))
-                        logger.info(
-                            f"profile generator: ATTACHED world model from "
-                            f"{_wc.parent.name} "
-                            f"({len((generator.world or {}).get('nodes', []))} nodes)")
-                        _loaded = True
-                        break
-                if not _loaded:
-                    logger.warning(
-                        f"profile generator: NO world model found for project "
-                        f"{state.project_id} — agents fall back to the legacy "
-                        f"amplification path (this is why the KG won't connect)")
-            except Exception as _we:  # noqa: BLE001
-                logger.warning(f"world model load skipped (profiles): {_we}")
+            _w, _src = _load_world_model(state.project_id)
+            if _w and _w.get("nodes"):
+                generator.world = _w
+                logger.info(
+                    f"profile generator: ATTACHED world model from {_src} "
+                    f"({len(_w.get('nodes', []))} nodes)")
+            else:
+                logger.warning(
+                    f"profile generator: NO world model found for project "
+                    f"{state.project_id} — agents fall back to the legacy "
+                    f"amplification path (this is why the KG won't connect)")
 
             def profile_progress(current, total, msg):
                 if progress_callback:
@@ -584,20 +611,10 @@ class SimulationManager:
             # so the influence graph reweights agent activity_level — the decision
             # core then dominates the discourse. Guarded: not found → no-op, the
             # run is byte-identical to before.
-            try:
-                _up = Path(__file__).resolve().parents[2] / "uploads" / "projects"
-                _cands = []
-                if state.project_id:
-                    _cands.append(_up / state.project_id / "00_world.json")
-                _cands.extend(sorted(_up.glob("_run_*/00_world.json"),
-                                     key=lambda p: p.stat().st_mtime, reverse=True))
-                for _c in _cands:
-                    if _c.exists():
-                        config_generator.world = json.loads(_c.read_text(encoding="utf-8"))
-                        logger.info(f"config generator: attached world model ({_c.parent.name})")
-                        break
-            except Exception as _we:  # noqa: BLE001
-                logger.warning(f"world model load skipped: {_we}")
+            _cw, _csrc = _load_world_model(state.project_id)
+            if _cw and _cw.get("nodes"):
+                config_generator.world = _cw
+                logger.info(f"config generator: attached world model ({_csrc})")
 
             if progress_callback:
                 progress_callback(
