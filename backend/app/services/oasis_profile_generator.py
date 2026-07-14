@@ -1602,7 +1602,15 @@ class OasisProfileGenerator:
                 item["profession"] = profile.profession
             if profile.interested_topics:
                 item["interested_topics"] = profile.interested_topics
-            
+            # CRITICAL: carry node_id through the final re-save. Without this the
+            # re-save overwrites the realtime file (which HAD node_id) and drops
+            # it — then /profiles returns no node_id, the KG synthesis can't link
+            # agents to their world node, and every agent floats (belongs-to=0).
+            if profile.node_id:
+                item["node_id"] = profile.node_id
+            if profile.department:
+                item["department"] = profile.department
+
             data.append(item)
         
         with open(file_path, 'w', encoding='utf-8') as f:

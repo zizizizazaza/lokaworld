@@ -1153,6 +1153,9 @@ def _synthesize_graph_from_world(world: dict, profiles_data,
             "id": hid, "name": n.get("name"), "labels": labels, "core": auth >= 4,
             "summary": f"{n.get('role') or ''} · 权威{auth} 影响力{n.get('influence')}",
         })
+    # name → hub, for a robust fallback when an agent has no node_id
+    name_to_hub = {str(n.get("name", "")).strip().lower(): "w:" + str(n.get("id"))
+                   for n in wnodes if n.get("name")}
     for e in wedges:
         s, t = "w:" + str(e.get("from")), "w:" + str(e.get("to"))
         if s in hub_ids and t in hub_ids:
@@ -1170,6 +1173,10 @@ def _synthesize_graph_from_world(world: dict, profiles_data,
         nid = _profile_stable_id(p, i)
         node_id = p.get("node_id")
         hub = ("w:" + str(node_id)) if node_id and ("w:" + str(node_id)) in hub_ids else None
+        if not hub:  # fallback: match by institution/department name
+            dept = str(p.get("department") or p.get("institution") or "").strip().lower()
+            if dept and dept in name_to_hub:
+                hub = name_to_hub[dept]
         atype = (p.get("type") or p.get("agent_type") or p.get("category") or "Agent")
         nodes.append({
             "id": nid, "name": name, "labels": [atype, "Agent"],
