@@ -170,6 +170,25 @@ agents.js / simulation.js / analytics.js / report.js
    each call _loadProject(id), fetch /data, swap mutable refs, re-render
 ```
 
+## Benchmark data — where `src/data/benchmark.js` comes from
+
+`src/data/benchmark.js` is **generated, not hand-written**, and its generator
+lives in a sibling repo — don't look for it under this repo's `scripts/`:
+
+1. Generator: `AegeanBench/scripts/run_benchmark_arena.py` (repo `~/AegeanBench`).
+2. Prereqs: this backend running with the panel API (`docker compose up -d`,
+   or `python backend/run.py`), plus env vars `LOKA_URL`, `LLM_API_KEY`,
+   `LLM_BASE_URL`, `BENCHMARK_MODELS` (see the script's docstring).
+3. Run: `python scripts/run_benchmark_arena.py --emit-js` inside AegeanBench.
+   It POSTs each case to `POST /api/panel/run` (with `facts` + `hearing` on),
+   runs the raw models single-shot, scores everything against the recorded
+   real outcomes, and appends `(confidence, correct)` pairs to
+   `results/arena_history.jsonl` for confidence calibration.
+4. Copy the output over:
+   `cp ../AegeanBench/results/benchmark.generated.js src/data/benchmark.js`
+5. `--dry` exercises the whole pipeline with stubs (no LLM cost, and it does
+   NOT write calibration history) — use it to verify wiring before a real run.
+
 ## Common issues
 
 - **`camel-oasis` install fails on Python 3.13** — use Python 3.11 instead.

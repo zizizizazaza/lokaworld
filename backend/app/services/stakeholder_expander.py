@@ -208,9 +208,93 @@ def expand_requirement(
     return reply
 
 
+# The historical hardcoded axes (visibly tuned for mega-event/tourism topics —
+# OTAs, hospitality, tourists-by-origin). Kept ONLY as the fallback when the
+# per-topic axis generation fails; every real run should get tailored axes.
+DEFAULT_AXES = [
+    "government bodies, regulators, and policy-makers",
+    "major private companies in the most directly affected industries",
+    "media outlets, news agencies, and broadcast platforms",
+    "booking platforms, OTAs, and travel technology companies",
+    "social media platforms, KOLs, and influencers",
+    "demographic segments: tourists by country of origin (name specific nationalities, cities, fan clubs)",
+    "infrastructure operators: airports, transit, utilities, telecoms",
+    "hospitality: hotels, restaurants, F&B chains, nightlife venues (name specific brands)",
+    "financial institutions, payment processors, analysts, and rating agencies",
+    "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
+]
+
+_AXES_SYS = (
+    "You design the stakeholder-expansion axes for an agent-based simulation. "
+    "Given a scenario and its analysis angle, output a JSON array of 8-12 axis "
+    "descriptions (strings). Rules:\n"
+    "- Every axis must be tailored to THIS scenario's country/industry/domain. "
+    "Never emit generic tourism axes (OTAs, hotels) for a non-tourism topic.\n"
+    "- angle=government: the FIRST TWO axes must cover (1) the specific ministries/"
+    "agencies of the relevant government that own this topic — name real ones — and "
+    "(2) their subordinate bureaus/departments. These become the decision core of "
+    "the simulation.\n"
+    "- angle=company: the first two axes must cover the company's internal "
+    "departments (R&D, finance, legal, sales, operations, HR…) and its direct "
+    "value chain (suppliers, key customers).\n"
+    "- angle=market: the first axes must cover investor roles — institutional "
+    "investment committees, buy-side research, trading desks, retail investors.\n"
+    "- ALWAYS keep ecosystem axes: media outlets; financial institutions and "
+    "analysts; the most affected industries; and one demographic-segments axis "
+    "phrased for THIS topic (voters by state/party for an election; tourists by "
+    "origin for a mega-event; customers by segment for a product).\n"
+    "- Each axis is one concrete line an LLM can list 40-80 NAMED stakeholders "
+    "under, and MUST name 3-5 example stakeholders in parentheses.\n"
+    "- FORMAT every axis as 'ShortName: detailed description (examples)'. The "
+    "ShortName is a 2-4 word human label used as the axis title in the UI, so "
+    "keep it punchy and specific — e.g. 'Commercial banks: banks exposed to the "
+    "rate gap (ICBC, CCB, HSBC China...)' or 'Aviation ecosystem: airlines and "
+    "airports serving the corridor (Singapore Airlines, Changi Airport...)'. "
+    "Never let the ShortName exceed 4 words.\nOutput ONLY the JSON array."
+)
+
+
+def generate_axes(requirement: str, angle: Optional[str] = None,
+                  complete_fn=None, structure: Optional[list] = None) -> Optional[list]:
+    """Topic-tailored expansion axes (replaces the hardcoded tourism-biased
+    list). Returns None on any failure so callers fall back to DEFAULT_AXES."""
+    import json as _json
+    import re as _re
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            return None
+    struct_note = ""
+    if structure and isinstance(structure, list) and isinstance(structure[0], dict) \
+            and structure[0].get("mandate") is not None:
+        import json as _j
+        struct_note = ("\nThe user CONFIRMED this decision-core hierarchy — the "
+                       "first axes MUST cover exactly these units and their "
+                       f"sub-units (do not invent replacements):\n{_j.dumps(structure, ensure_ascii=False)}\n")
+    user = (f"Scenario: {requirement}\n"
+            f"Analysis angle: {angle or 'unknown — infer from the scenario'}\n"
+            f"{struct_note}"
+            "Output the JSON array of axes now.")
+    try:
+        raw = complete_fn(_AXES_SYS, user) or ""
+        m = _re.search(r"\[.*\]", raw, _re.DOTALL)
+        axes = _json.loads(m.group(0)) if m else []
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"generate_axes failed: {e}")
+        return None
+    axes = [str(a).strip() for a in axes if isinstance(a, str) and str(a).strip()]
+    if not (4 <= len(axes) <= 14):
+        logger.warning(f"generate_axes returned {len(axes)} axes — falling back")
+        return None
+    logger.info(f"generate_axes ({angle or 'no-angle'}): {len(axes)} topic-tailored axes")
+    return axes
+
+
 def expand_parallel(
     requirement: str,
     extra_context: Optional[str] = None,
+    axes: Optional[list] = None,
 ) -> str:
     """
     High-throughput stakeholder expansion using multiple LLM endpoints in
@@ -218,31 +302,19 @@ def expand_parallel(
     concurrently, producing 800-1500 stakeholders total (vs ~300 from a
     single call).
 
+    `axes` should come from generate_axes() (topic + angle tailored, with the
+    org-hierarchy core axes first for government/company topics); when None,
+    the historical DEFAULT_AXES backstop the run.
+
     The results are concatenated and the single-call overview is prepended
     so downstream Stage 1 has a rich, diverse entity corpus.
-
-    Same code path for smoke-test and production runs — the earlier
-    smoke_test branch (4 axes, halved tokens) was removed to keep
-    behaviour predictable across configurations.
     """
     import concurrent.futures
     from ..utils.llm_pool import get_pool
 
     pool = get_pool()
 
-    # 10 axes — each produces 40-80 stakeholders = 400-800 total.
-    axes = [
-        "government bodies, regulators, and policy-makers",
-        "major private companies in the most directly affected industries",
-        "media outlets, news agencies, and broadcast platforms",
-        "booking platforms, OTAs, and travel technology companies",
-        "social media platforms, KOLs, and influencers",
-        "demographic segments: tourists by country of origin (name specific nationalities, cities, fan clubs)",
-        "infrastructure operators: airports, transit, utilities, telecoms",
-        "hospitality: hotels, restaurants, F&B chains, nightlife venues (name specific brands)",
-        "financial institutions, payment processors, analysts, and rating agencies",
-        "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
-    ]
+    axes = axes or DEFAULT_AXES
     # max_tokens trimmed from 4000 → 3000: each axis returned ~50
     # bullets at ~50 tokens/bullet ≈ 2500 tokens of actual content.
     # The extra 1000 tokens of headroom was just generation-time tax
@@ -270,7 +342,11 @@ def expand_parallel(
         ep = pool.next()
         client = ep.create_client()
         user_msg = (
-            f"Focus specifically on stakeholders in this category: **{axis}**.\n\n"
+            f"Focus specifically on stakeholders in this category: **{axis}**.\n"
+            "If the category text NAMES specific stakeholders (e.g. in "
+            "parentheses), every named one is REQUIRED — give each its own "
+            "bullet first, then extend with more of the same kind. Never "
+            "silently drop a named stakeholder.\n\n"
             f"Scenario: {requirement}\n\n"
         )
         if ctx_snippet:

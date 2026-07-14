@@ -123,6 +123,13 @@ class NodeContext:
     simulation_id: Optional[str] = None
     report_id: Optional[str] = None
     report_markdown: Optional[str] = None
+    population_id: Optional[str] = None
+    survey_id: Optional[str] = None
+
+    # Optional specs for the population/survey tools, set by the DAG/executor.
+    # A tool node is a graceful no-op when its spec is absent.
+    population_spec: Optional[Dict[str, Any]] = None
+    survey_spec: Optional[Dict[str, Any]] = None
 
     # Per-node id used by emit_event when the handler doesn't pass one;
     # set by dispatch_node before invoking each handler.
@@ -222,6 +229,60 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 0, "Expanding stakeholder map...")
     from . import stakeholder_expander  # local import: heavy deps
 
+    # ── Step 0: topic classification (person / company / country / market) ──
+    # The angle decides HOW this run is organised: which expansion axes are
+    # generated (hierarchy core first for government/company topics), and how
+    # group entities are amplified into agents downstream (topic-appropriate
+    # demographic segments vs department staffing with mandate boundaries).
+    # It routes the SAME pipeline — it never switches to a different system.
+    topic_analysis = getattr(ctx, "topic_analysis", None) or {}
+    if topic_analysis:
+        # user confirmed (and possibly edited) the structure on the Scenario
+        # page — trust it verbatim, no re-classification.
+        if "suggested_angle" not in topic_analysis and topic_analysis.get("angle"):
+            topic_analysis["suggested_angle"] = topic_analysis["angle"]
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
+            "axes_count": len(topic_analysis.get("axes") or []),
+            "confirmed_by_user": True,
+        })
+        logger.info(f"{node.id} using user-confirmed angle: "
+                    f"{topic_analysis.get('suggested_angle')}")
+    else:
+      try:
+        from .scoping import analyze_topic
+        topic_analysis = analyze_topic(ctx.requirement) or {}
+        ctx.topic_analysis = topic_analysis   # picked up by the sim + report nodes
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
+        })
+        logger.info(f"{node.id} topic angle: {topic_analysis.get('suggested_angle')}")
+      except Exception as e:
+        logger.warning(f"{node.id} topic classification failed (using defaults): {e}")
+
+    # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
+    # for government/company topics the first axes ARE the org hierarchy).
+    _axes = None
+    _confirmed_axes = topic_analysis.get("axes")
+    if isinstance(_confirmed_axes, list) and len(_confirmed_axes) >= 3:
+        # user reviewed (and possibly edited) the axes on the confirm card —
+        # use them verbatim, no re-generation
+        _axes = [str(a) for a in _confirmed_axes if str(a).strip()]
+        logger.info(f"{node.id} using {len(_axes)} user-confirmed axes")
+    else:
+        try:
+            _axes = stakeholder_expander.generate_axes(
+                ctx.requirement, angle=topic_analysis.get("suggested_angle"),
+                structure=topic_analysis.get("structure"))
+        except Exception as e:
+            logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
+
     # Run the keyword extractor in PARALLEL with the stakeholder axes.
     # Sequentially these were ~60s + ~20s = ~80s; in parallel the
     # keyword call (~20s) finishes inside the axes' wait window so we
@@ -260,6 +321,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         expanded_md = stakeholder_expander.expand_parallel(
             requirement=ctx.requirement,
             extra_context=_extra,
+            axes=_axes,
         )
     except Exception as e:
         logger.warning(f"{node.id} stakeholder expansion failed: {e}; "
@@ -278,6 +340,20 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         "line_count": len(expanded_md.splitlines()),
     })
     ctx.doc_path = path
+
+    # Per-axis roll-up for the timeline: expand_parallel emits one
+    # `## ShortName` section per axis (joined by `\n---\n`), so each section
+    # is one expansion axis and its `- ` bullets are its named stakeholders.
+    # Emitting an `axis_expanded` row per axis makes the "world roster grew
+    # along N directions" story legible in the live feed — otherwise the axes
+    # only ever surface as a flat stakeholder stream capped at 12.
+    for i, (short, cnt) in enumerate(_count_axes_from_md(expanded_md), start=1):
+        ctx.emit_event("axis_expanded", {
+            "index": i,
+            "short_name": short,
+            "count": cnt,
+        })
+        time.sleep(0.15)
 
     # Emit stakeholder events for the simulation page's L1 layer.
     # Parse the markdown for `## <Role>` headers (the expander emits one
@@ -308,6 +384,40 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
                 pass
 
     ctx.emit(node.id, 100, "Stakeholder map ready")
+
+
+def _count_axes_from_md(md: str):
+    """Roll the expanded markdown up per axis for the timeline's AXIS rows.
+
+    expand_parallel writes one `## ShortName` section per axis and joins them
+    with `\\n---\\n`, so each `## ` heading marks a new axis and the `- ` bullets
+    beneath it are its named stakeholders. Meta sections (Overview/Context/…)
+    are skipped so they don't masquerade as axes. Returns
+    [(short_name, bullet_count), …] in document (completion) order.
+    """
+    import re
+    SKIP = {"overview", "context", "summary", "background",
+            "introduction", "analysis brief", "prediction requirement"}
+    out = []
+    cur = None
+    count = 0
+    for line in md.splitlines():
+        h = re.match(r"^#{2,3}\s+(.+?)\s*$", line)
+        if h:
+            if cur is not None:
+                out.append((cur, count))
+            title = h.group(1).strip()
+            if title.lower().rstrip(":") in SKIP or len(title) > 80:
+                cur = None
+                count = 0
+            else:
+                cur = title
+                count = 0
+        elif cur is not None and re.match(r"^\s*[-*•]\s+", line):
+            count += 1
+    if cur is not None:
+        out.append((cur, count))
+    return [(s, c) for (s, c) in out if c > 0]
 
 
 def _parse_stakeholders_from_md(md: str, max_count: int = 12):
@@ -622,6 +732,7 @@ def _profile_to_agent_event(p: dict, index: int, batch_size: int,
                  or p.get("category")
                  or p.get("source_entity_type")
                  or derived_type or "Agent"),
+        "department": p.get("department") or "",
         "summary": (p.get("bio") or p.get("summary") or "")[:240],
         "persona": (p.get("persona") or "")[:600],
         "age": p.get("age"),
@@ -697,6 +808,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         # simulation.py appends these to the simulation_requirement, which
         # drives hot_topics / event config generation downstream.
         "analysis_focus": list(ctx.analysis_focus or []),
+        # Step-0 classification: routes amplification — person topics get
+        # topic-appropriate demographic segments (from marginals), org topics
+        # get department staffing with hard mandate boundaries per persona.
+        "topic_analysis": getattr(ctx, "topic_analysis", None),
     })
     if not prep.get("success"):
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
@@ -1352,7 +1467,10 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          # Baseline anchor (B): forward the user's uploaded
                          # doc so the report cites their real figures and
                          # contrasts them with model-projected values.
-                         "doc_text": ctx.doc_text or ""})
+                         "doc_text": ctx.doc_text or "",
+                         # Step-0 classification: org-level topics make the
+                         # report include a per-department bottom-up roll-up.
+                         "topic_angle": (getattr(ctx, "topic_analysis", {}) or {}).get("suggested_angle") or ""})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]
@@ -1576,7 +1694,65 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
 # ------------------------------------------------------------------ Dispatch table
 
 
+def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Topic → World. Reconstruct the social SYSTEM (institutions / groups /
+    transmission channels + a directed influence graph) BEFORE any agent, then
+    seed an organization-first population from it. Produces 00_world.json and
+    00_population.json and emits the world graph so the UI can show 'Build the
+    World' up front. Runs upstream of everything; nothing downstream depends on
+    it yet, so it can't break the existing pipeline."""
+    ctx.emit(node.id, 0, "Building the world…")
+    from . import world_builder, population_from_world
+
+    ta = getattr(ctx, "topic_analysis", None)
+    if not ta:
+        try:
+            from .scoping import analyze_topic
+            ta = analyze_topic(ctx.requirement) or {}
+            ctx.topic_analysis = ta
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} topic analysis failed: {e}")
+            ta = {}
+
+    try:
+        world = world_builder.build_world(ctx.requirement, ta)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} world build failed: {e}")
+        ctx.emit(node.id, 100, "World step skipped")
+        return
+
+    ctx.save("00_world.json", world)
+    ctx.world = world
+    try:
+        population = population_from_world.build_population(world, ctx.agent_count or 100)
+        ctx.save("00_population.json", population)
+        ctx.population = population
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population build failed: {e}")
+
+    core = world_builder.decision_core(world)
+    ctx.emit_event("world_built", {
+        "summary": world.get("summary", ""),
+        "domains": world.get("domains", []),
+        "countries": world.get("countries", []),
+        "key_variables": world.get("key_variables", []),
+        "decision_core": [n["name"] for n in core],
+        "nodes": [{"id": n["id"], "name": n["name"], "kind": n["kind"],
+                   "category": n["category"], "authority": n["authority"],
+                   "influence": n["influence"]} for n in world.get("nodes", [])],
+        "edges": [{"from": e["from"], "to": e["to"], "strength": e["strength"]}
+                  for e in world.get("edges", [])],
+    })
+    n_core = len(core)
+    n_chan = sum(1 for n in world.get("nodes", []) if n.get("kind") == "channel")
+    ctx.emit(node.id, 100,
+             f"World ready · {len(world.get('nodes', []))} nodes "
+             f"({n_core} decision-core, {n_chan} channels), "
+             f"{len(world.get('edges', []))} influence links")
+
+
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
+    "world_building":         handle_world_building,
     "stakeholder_expansion":  handle_stakeholder_expansion,
     "ontology_generation":    handle_ontology_generation,
     "graph_construction":     handle_graph_construction,

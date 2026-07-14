@@ -2869,6 +2869,53 @@ class ReportAgent:
             
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
+
+            # ── AegeanBench benchmark mode: machine-readable prediction ──
+            # When LOKA_EMIT_PREDICTION is set, append an HTML-comment block
+            # the arena's extract_prediction() parses — this is what lets the
+            # DEEP pipeline itself be scored against recorded real outcomes.
+            import os as _os
+            if (_os.environ.get("LOKA_EMIT_PREDICTION") or "").lower() in ("1", "true", "yes"):
+                try:
+                    from .llm_adapter import complete as _complete
+                    import re as _re
+                    import json as _json
+                    _sys = ("Extract the report's central forecast as strict JSON only: "
+                            '{"direction":"...","point_estimate":<number or null>,'
+                            '"unit":"<unit or null>","ci_80":[low,high] or null,'
+                            '"confidence":0.0-1.0,'
+                            '"rationale":"one line citing the decisive drivers"}. '
+                            "direction rules: if the question offers explicit options "
+                            "(e.g. 'Choose one: X / Y'), copy the chosen option VERBATIM "
+                            "in the question's language; otherwise use up/down. "
+                            "point_estimate must be the forecast of the asked quantity "
+                            "itself, null if the question is purely categorical.\n"
+                            "UNIT / SCALE — this is critical for scoring: if the QUESTION "
+                            "states a unit or scale for the quantity (e.g. 'in thousands', "
+                            "'in %', 'in billions', 'per capita'), you MUST express "
+                            "point_estimate AND ci_80 in exactly that unit/scale, and set "
+                            "\"unit\" to name it. Example: a report saying '1.2-1.4 million "
+                            "visitors' for a question asking 'in thousands' becomes "
+                            'point_estimate 1400, unit "thousands" (NOT 1400000). When the '
+                            "question states no unit, use the report's natural unit and "
+                            "name it in \"unit\" so the scale is never ambiguous.")
+                    # Give the extractor the actual question so it knows which unit
+                    # was requested — the report prose alone often drops the scale.
+                    _q = (getattr(self, "simulation_requirement", "") or "")[:1500]
+                    _user = (f"QUESTION (note any requested unit/scale):\n{_q}\n\n"
+                             f"REPORT:\n{report.markdown_content[:12000]}")
+                    _raw = _complete(_sys, _user)
+                    _m = _re.search(r"\{.*\}", _raw or "", _re.DOTALL)
+                    if _m:
+                        _json.loads(_m.group(0))  # validate before appending
+                        report.markdown_content += (
+                            "\n\n<!-- AEGEANBENCH:PREDICTION_START -->\n"
+                            + _m.group(0)
+                            + "\n<!-- AEGEANBENCH:PREDICTION_END -->\n")
+                        logger.info("benchmark prediction block appended")
+                except Exception as _pe:
+                    logger.warning(f"prediction block emission failed: {_pe}")
+
             report.status = ReportStatus.COMPLETED
             report.completed_at = datetime.now().isoformat()
             

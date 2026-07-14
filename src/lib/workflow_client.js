@@ -29,6 +29,7 @@ export async function planWorkflow({
   economicModels = [],
   analysisFocus = [],
   docText = '',
+  topicAnalysis = null,
 }) {
   const payload = {
     question,
@@ -53,6 +54,9 @@ export async function planWorkflow({
     // report emphasis AND simulation topics.
     analysis_focus: analysisFocus,
   };
+  // User-confirmed step-0 classification + edited hierarchy — stamped on
+  // the DAG so the stakeholder/profile nodes organise the run around it.
+  if (topicAnalysis) payload.topic_analysis = topicAnalysis;
   // Optional: extracted text from a user-uploaded document on the
   // Scenario page. Backend stamps it on the DAG so the
   // stakeholder_expansion node can use it as extra_context. Skipped

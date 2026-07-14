@@ -43,6 +43,48 @@ _DAG_CACHE: Dict[str, WorkflowDAG] = {}
 _CACHE_LOCK = threading.Lock()
 
 
+# Shared-disk sidecar for the DAG cache. /plan and /run can land on different
+# gunicorn workers; the in-process dict can't cross that boundary, and the
+# client-provided `dag` body is only a best-effort fallback. Persisting every
+# planned DAG under uploads/_dags/ lets any worker rehydrate on cache miss.
+def _dag_store_dir():
+    from pathlib import Path
+    d = Path(__file__).resolve().parents[2] / "uploads" / "_dags"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _persist_dag(dag: WorkflowDAG) -> None:
+    try:
+        (_dag_store_dir() / f"{dag.workflow_id}.json").write_text(
+            dag.model_dump_json(), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001 — persistence is best-effort
+        logger.warning(f"could not persist dag {dag.workflow_id}: {e}")
+
+
+def _load_dag(workflow_id: str):
+    path = _dag_store_dir() / f"{workflow_id}.json"
+    if not path.is_file():
+        return None
+    try:
+        return WorkflowDAG.model_validate_json(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"could not load persisted dag {workflow_id}: {e}")
+        return None
+
+
+def _cache_get_dag(workflow_id: str):
+    """Cache lookup with shared-disk fallback (multi-worker safe)."""
+    with _CACHE_LOCK:
+        dag = _DAG_CACHE.get(workflow_id)
+    if dag is None:
+        dag = _load_dag(workflow_id)
+        if dag is not None:
+            with _CACHE_LOCK:
+                _DAG_CACHE[dag.workflow_id] = dag
+    return dag
+
+
 @workflow_bp.route("/plan", methods=["POST"])
 @login_required
 def workflow_plan():
@@ -155,8 +197,15 @@ def workflow_plan():
         if doc_text:
             dag.doc_text = doc_text
 
+        # User-confirmed topic analysis (angle + edited structure) from the
+        # Scenario page's confirm step — rides the DAG into the run.
+        _ta = body.get("topic_analysis")
+        if isinstance(_ta, dict) and _ta:
+            dag.topic_analysis = _ta
+
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
+        _persist_dag(dag)
 
         return jsonify({"success": True, "data": dag.to_public_dict()})
     except ValidationError as e:
@@ -190,8 +239,7 @@ def workflow_refine():
                 "error": "workflow_id and instruction are required",
             }), 400
 
-        with _CACHE_LOCK:
-            dag = _DAG_CACHE.get(workflow_id)
+        dag = _cache_get_dag(workflow_id)
         if dag is None:
             return jsonify({
                 "success": False,
@@ -202,6 +250,7 @@ def workflow_refine():
 
         with _CACHE_LOCK:
             _DAG_CACHE[new_dag.workflow_id] = new_dag
+        _persist_dag(new_dag)
 
         return jsonify({"success": True, "data": {
             "dag": new_dag.to_public_dict(),
@@ -215,8 +264,7 @@ def workflow_refine():
 @workflow_bp.route("/<workflow_id>", methods=["GET"])
 def workflow_get(workflow_id: str):
     """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
-    with _CACHE_LOCK:
-        dag = _DAG_CACHE.get(workflow_id)
+    dag = _cache_get_dag(workflow_id)
     if dag is None:
         return jsonify({"success": False, "error": "not found"}), 404
     return jsonify({"success": True, "data": dag.to_public_dict()})
@@ -307,9 +355,9 @@ def workflow_run():
             # this check is just the front gate.
             logger.warning(f"concurrency check skipped (db error): {e}")
 
-        # Try cache first; fall back to caller-provided dag body.
-        with _CACHE_LOCK:
-            dag = _DAG_CACHE.get(workflow_id)
+        # Try cache (with shared-disk fallback) first; then the
+        # caller-provided dag body.
+        dag = _cache_get_dag(workflow_id)
         if dag is None:
             raw_dag = body.get("dag")
             if raw_dag:
@@ -571,4 +619,36 @@ def workflow_run_cancel(run_id: str):
         }), 409
     except Exception as e:
         logger.error(f"cancel failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/analyze-topic", methods=["POST"])
+@login_required
+def workflow_analyze_topic():
+    """Pre-run classification + proposed structure, shown on the Scenario page
+    for the user to edit (add/remove/rename units) before starting the run."""
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    try:
+        from ..services.scoping import analyze_topic, propose_structure
+        from ..services.stakeholder_expander import generate_axes
+        analysis = analyze_topic(question) or {}
+        angle = analysis.get("suggested_angle") or "population"
+        structure = propose_structure(question, angle,
+                                      marginals=analysis.get("marginals"))
+        # Expansion-axes preview (each line = title + example names) — the
+        # user can delete/add axes on the confirm card; edited axes ride the
+        # DAG and replace run-time axis generation verbatim.
+        axes = generate_axes(question, angle=angle, structure=structure) or []
+        return jsonify({"success": True, "data": {
+            "angle": angle,
+            "summary": analysis.get("summary", ""),
+            "marginals": analysis.get("marginals") or {},
+            "structure": structure,
+            "axes": axes,
+        }})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"analyze-topic failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500

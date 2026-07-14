@@ -464,6 +464,20 @@ function injectStylesOnce() {
       display: flex; flex-wrap: wrap; gap: 4px;
       margin-top: 5px;
     }
+    .lt-swarm__dept {
+      display: flex; align-items: center; gap: 8px;
+      margin: 10px 0 4px; font-family: 'JetBrains Mono', monospace;
+      font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase;
+      color: #7d96ff; white-space: nowrap;
+    }
+    .lt-swarm__dept::before, .lt-swarm__dept::after {
+      content: ''; height: 1px; background: rgba(125,150,255,0.25); flex: 1;
+    }
+    .lt-swarm__chip--dept {
+      color: #a8b9ff !important;
+      background: rgba(37,71,244,0.16) !important;
+      border: 1px solid rgba(37,71,244,0.35);
+    }
     .lt-swarm__chip {
       font-family: 'JetBrains Mono', monospace;
       font-size: 9.5px;
@@ -592,6 +606,12 @@ export function mountLiveTimeline(panelBody) {
   let lastNodeId = null;
   let agentBurst = [];
   let agentBurstTimer = null;
+  // Department grouping (org-angle runs): name→department for tagging
+  // round_action rows, plus divider state so the swarm list renders agents
+  // in sections per ministry/department instead of one flat stream.
+  const agentDeptByName = new Map();
+  let lastSwarmDept = null;   // department of the last appended card
+  let seenAnyDept = false;    // population runs (no departments) skip dividers
   let swarmEl = null;
   let swarmCount = 0;
   /** Node id of the workflow card that should host `.lt-swarm` (profile_generation, etc.) */
@@ -893,7 +913,28 @@ export function mountLiveTimeline(panelBody) {
     const w = ensureSwarm();
     const list = w.querySelector('.lt-swarm__list');
     const nEl = w.querySelector('.lt-swarm__n');
+    // Keep each department's staff together inside the burst (stable sort:
+    // departments in first-seen order, unaffiliated agents last).
+    if (chunk.some(it => it.department)) {
+      seenAnyDept = true;
+      const order = new Map();
+      chunk.forEach(it => {
+        const k = it.department || '\uffff';
+        if (!order.has(k)) order.set(k, order.size);
+      });
+      chunk.sort((a, b) => order.get(a.department || '\uffff') - order.get(b.department || '\uffff'));
+    }
     for (const item of chunk) {
+      // Section divider whenever the department changes — the confirmed
+      // hierarchy becomes visible sections in the spawn feed.
+      const dept = item.department || '';
+      if (seenAnyDept && dept !== lastSwarmDept) {
+        const hdr = document.createElement('div');
+        hdr.className = 'lt-swarm__dept';
+        hdr.textContent = dept || 'Ecosystem · unaffiliated';
+        list.appendChild(hdr);
+        lastSwarmDept = dept;
+      }
       swarmCount += 1;
       const div = document.createElement('div');
       div.className = 'lt-swarm__item';
@@ -907,6 +948,9 @@ export function mountLiveTimeline(panelBody) {
       // Attribute chips (age / gender / MBTI / country). Skip any field
       // the backend didn't supply so we don't render empty pills.
       const chips = [];
+      if (item.department) {
+        chips.push(`<span class="lt-swarm__chip lt-swarm__chip--dept">${esc(item.department)}</span>`);
+      }
       if (item.age != null && item.age !== '') {
         chips.push(`<span class="lt-swarm__chip">${esc(item.age)}y</span>`);
       }
@@ -1053,6 +1097,43 @@ export function mountLiveTimeline(panelBody) {
         });
         break;
       }
+      case 'world_built': {
+        // "Build the World" — the reconstructed social system, shown before any
+        // agent: decision core (upstream deciders), transmission channels, and
+        // the influence graph size.
+        const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+        const edges = Array.isArray(d.edges) ? d.edges : [];
+        addRow(nid, {
+          icon: 'box',
+          primary: `**世界已构建** · ${nodes.length} 个节点 / ${edges.length} 条影响链`,
+          sub: (d.domains || []).slice(0, 6).join(' · '),
+        });
+        if ((d.decision_core || []).length) {
+          addRow(nid, { icon: 'users', primary: `决策核心 · **${(d.decision_core || []).join(' / ')}**` });
+        }
+        const chans = nodes.filter(n => n && n.kind === 'channel').map(n => n.name);
+        if (chans.length) {
+          addRow(nid, { icon: 'link', primary: `传导变量 · ${chans.join(' · ')}` });
+        }
+        if ((d.key_variables || []).length) {
+          addRow(nid, { icon: 'pulse', primary: `关键变量 · ${(d.key_variables || []).slice(0, 8).join(' · ')}` });
+        }
+        break;
+      }
+      case 'axis_expanded': {
+        // One row per expansion axis: "AXIS 03 · Aviation ecosystem → 62
+        // named stakeholders". Makes the world-roster's breadth visible
+        // instead of hiding behind the 12-item stakeholder cap below.
+        const idx = String(d.index || 0).padStart(2, '0');
+        const short = stripOuterBold(d.short_name || 'Axis');
+        const cnt = Number(d.count) || 0;
+        addRow(nid, {
+          icon: 'users',
+          primary: `AXIS ${idx} · **${short}**`,
+          meta: `${cnt.toLocaleString()} named`,
+        });
+        break;
+      }
       case 'stakeholder_added': {
         const name = stripOuterBold(d.name || '—');
         addRow(nid, {
@@ -1094,9 +1175,13 @@ export function mountLiveTimeline(panelBody) {
         // the backend sent. Pass the whole d through so the chips +
         // profession + interests show up.
         if (!swarmHostNodeId && nid) swarmHostNodeId = nid;
+        if (d.name && d.department) {
+          agentDeptByName.set(String(d.name), String(d.department));
+        }
         scheduleAgentBurst({
           id: d.id,
           name: d.name,
+          department: d.department,
           type: d.type,
           summary: d.summary,
           persona: d.persona,
@@ -1106,6 +1191,24 @@ export function mountLiveTimeline(panelBody) {
           country: d.country,
           profession: d.profession,
           interests: d.interests,
+        });
+        break;
+      }
+      case 'topic_classified': {
+        // The step-0 frame: angle + the user-confirmed decision-core tree.
+        // Without this case the event was silently dropped and the confirmed
+        // hierarchy never appeared in the run's process output.
+        const units = Array.isArray(d.structure) ? d.structure : [];
+        const tree = units.map(u => {
+          const kids = (u.children || []).length ? `（${u.children.join(' / ')}）` : '';
+          return `${u.name}${kids}`;
+        }).join(' · ');
+        addRow(nid, {
+          icon: 'users',
+          primary: `Topic framed as **${d.angle || 'population'}**` +
+                   (d.confirmed_by_user ? ' · structure confirmed by you' : ''),
+          sub: (tree ? `Decision core: ${tree}` : '') +
+               (d.summary ? `${tree ? ' — ' : ''}${d.summary}` : ''),
         });
         break;
       }
@@ -1124,11 +1227,14 @@ export function mountLiveTimeline(panelBody) {
       case 'round_action': {
         const verb = ACTION_VERBS[d.action_type] || d.action_type || 'acted';
         const an = d.agent_name || d.agent_id || 'Agent';
+        // Department tag: actions read as "who (which unit) did what" so the
+        // simulation feed itself shows the org structure at work.
+        const dept = d.department || agentDeptByName.get(String(an)) || '';
         const tn = d.target_name ? ` ▸ ${d.target_name}` : '';
         const r = d.round != null ? `R${d.round}` : '';
         addRow(nid, {
           icon: 'bubble',
-          primary: `**${an}** ${verb}${tn}`,
+          primary: `**${an}**${dept ? ` \u00b7 ${dept}` : ''} ${verb}${tn}`,
           sub: d.content ? String(d.content).slice(0, 160) : '',
           meta: r,
         });

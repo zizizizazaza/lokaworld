@@ -14,7 +14,7 @@ but they give every chart a number that comes from the actual simulation.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +415,174 @@ def aggregate_sentiment(actions: List[Dict]) -> Dict:
     return {"timeline": timeline}
 
 
+# Warm palette for per-department series lines (orange-led to echo the
+# decision-core accent used on the confirm card + KG highlight).
+_DEPT_COLORS = ["#fb7c4d", "#2383E2", "#0F7B6C", "#a9853f", "#8b5cf6",
+                "#e11d48", "#0891b2", "#65a30d"]
+
+
+def _profiles_as_list(profiles: Any) -> List[Dict]:
+    """Normalize the several shapes 03d_profiles.json can take into a flat list."""
+    if not profiles:
+        return []
+    if isinstance(profiles, list):
+        return profiles
+    if isinstance(profiles, dict):
+        for k in ("profiles", "agents", "data"):
+            v = profiles.get(k)
+            if isinstance(v, list):
+                return v
+    return []
+
+
+def _dept_by_actor(profiles: Any) -> Dict[str, str]:
+    """Map an actor key (name / id / uuid, stringified) → its department.
+
+    Actions only carry agent_name / agent_id, so the department the agent
+    belongs to (its ministry / business unit) lives on the profile. This join
+    is what lets us roll actions up to the decision-core units.
+    """
+    idx: Dict[str, str] = {}
+    for p in _profiles_as_list(profiles):
+        if not isinstance(p, dict):
+            continue
+        dept = str(p.get("department") or "").strip()
+        if not dept:
+            continue
+        for key in ("name", "user_id", "id", "uuid"):
+            v = p.get(key)
+            if v:
+                idx[str(v)] = dept
+    return idx
+
+
+def _stance_for(pos: int, neg: int) -> str:
+    """Turn a department's positive/negative action tally into a plain-language
+    stance label for the report table."""
+    denom = pos + neg
+    if denom == 0:
+        return "Neutral"
+    ratio = pos / denom
+    if ratio >= 0.6:
+        return "Supportive"
+    if ratio <= 0.4:
+        return "Opposed"
+    return "Mixed"
+
+
+def aggregate_department_positions(
+    actions: List[Dict],
+    profiles: Any = None,
+    core_depts: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Roll the action log up by the actor's DEPARTMENT.
+
+    Produces the data behind the report's "Decision core positions" section:
+      • rows     — one per department: stance × supporting-action count, so a
+                   reader sees *which unit* pushed the outcome which way.
+      • timeline — per-round sentiment score per department, for the
+                   "core department attitude evolution" line chart.
+
+    When `core_depts` is supplied (the user-confirmed decision core), only
+    those departments are returned; otherwise every department that acted is
+    included (top by activity). Returns empty structures when the run has no
+    department signal (person-level simulations), so callers can cleanly skip
+    the section.
+    """
+    dept_by_actor = _dept_by_actor(profiles)
+    if not dept_by_actor:
+        return {"rows": [], "timeline": {"rounds": [], "series": []},
+                "core_depts": [], "has_data": False}
+
+    core_norm = {str(c).strip().lower() for c in (core_depts or []) if str(c).strip()}
+
+    def actor_dept(a: Dict) -> str:
+        for k in (a.get("agent_name"), a.get("agent_id")):
+            if k is None:
+                continue
+            d = dept_by_actor.get(str(k))
+            if d:
+                return d
+        return ""
+
+    # Per-department totals and per-(department, round) sentiment counts.
+    totals: Dict[str, Dict[str, int]] = defaultdict(
+        lambda: {"pos": 0, "neg": 0, "total": 0})
+    by_dr: Dict[str, Dict[int, Dict[str, int]]] = defaultdict(
+        lambda: defaultdict(lambda: {"pos": 0, "neg": 0}))
+
+    has_pos_rounds = any(action_round(a) > 0 for a in actions)
+    min_round = 1 if has_pos_rounds else 0
+
+    for a in actions:
+        dept = actor_dept(a)
+        if not dept:
+            continue
+        r = action_round(a)
+        if r < min_round:
+            continue
+        text = action_text(a).lower()
+        totals[dept]["total"] += 1
+        is_pos = any(w in text for w in POSITIVE_WORDS)
+        is_neg = any(w in text for w in NEGATIVE_WORDS)
+        if is_pos:
+            totals[dept]["pos"] += 1
+            by_dr[dept][r]["pos"] += 1
+        if is_neg:
+            totals[dept]["neg"] += 1
+            by_dr[dept][r]["neg"] += 1
+
+    if not totals:
+        return {"rows": [], "timeline": {"rounds": [], "series": []},
+                "core_depts": sorted(core_norm), "has_data": False}
+
+    # Restrict to the confirmed decision core when we know it; else keep all.
+    depts = [d for d in totals
+             if (not core_norm) or d.strip().lower() in core_norm]
+    depts.sort(key=lambda d: totals[d]["total"], reverse=True)
+
+    rows = []
+    for d in depts:
+        t = totals[d]
+        denom = max(t["pos"] + t["neg"], 1)
+        score = round(30 + (t["pos"] / denom) * 65, 1)
+        rows.append({
+            "department": d,
+            "stance": _stance_for(t["pos"], t["neg"]),
+            "pos": t["pos"],
+            "neg": t["neg"],
+            "total_actions": t["total"],
+            "score": score,
+        })
+
+    # Timeline: align every series to the union of rounds seen, cap the number
+    # of series so a 20-department run doesn't produce an unreadable spaghetti
+    # chart (top 6 by activity).
+    all_rounds = sorted({r for d in depts for r in by_dr[d].keys()})
+    series = []
+    for i, d in enumerate(depts[:6]):
+        pts = []
+        for r in all_rounds:
+            cell = by_dr[d].get(r)
+            if not cell or (cell["pos"] + cell["neg"]) == 0:
+                pts.append(None)
+            else:
+                dd = cell["pos"] + cell["neg"]
+                pts.append(round(30 + (cell["pos"] / dd) * 65, 1))
+        series.append({
+            "department": d,
+            "color": _DEPT_COLORS[i % len(_DEPT_COLORS)],
+            "points": pts,
+        })
+
+    return {
+        "rows": rows,
+        "timeline": {"rounds": all_rounds, "series": series},
+        "core_depts": sorted(core_norm),
+        "has_data": True,
+    }
+
+
 # Friendly labels + display order for OASIS action types. Grouped intent:
 # CREATE_* = original voice, REPOST/QUOTE = amplification, LIKE/DISLIKE = react.
 _ACTION_LABELS = {
@@ -483,6 +651,8 @@ def aggregate_all(
     time_horizon: str = "4w",
     confidence_level: int = 80,
     scenario_mode: str = "dual",
+    profiles: Any = None,
+    core_depts: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Run all 5 aggregations and return them keyed by chart name.
@@ -514,6 +684,10 @@ def aggregate_all(
         # New: derived purely from action metadata (type + agent), no keywords.
         "actionmix": aggregate_action_mix(actions),
         "topvoices": aggregate_top_voices(actions),
+        # Decision-core roll-up: action log joined to profile departments,
+        # restricted to the confirmed core units. Empty on person-level runs.
+        "department_positions": aggregate_department_positions(
+            actions, profiles=profiles, core_depts=core_depts),
     }
 
 

@@ -22,3 +22,6 @@ from . import workflow  # noqa: E402, F401
 # create_app() can register them without changing its blueprint list.
 from .auth import auth_bp  # noqa: E402, F401
 from .dashboard import dashboard_bp  # noqa: E402, F401
+
+# Population / survey simulation endpoints (Aaru-style subsystem).
+from .panel import panel_bp  # noqa: E402, F401

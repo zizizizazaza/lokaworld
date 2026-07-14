@@ -10,9 +10,12 @@ flask>=3.0.0
 flask-cors>=6.0.0
 
 # 生产 WSGI 服务器（Render / 任何云平台部署用；本地 dev 仍可用 flask run）
-# 1 worker + gthread 是必须的：workflow_executor 用进程内 dict 持
-# 状态（_RUNS / _DAG_CACHE / _RESUME_EVENTS），多 worker 会让状态分裂
+# 多 worker 现在是安全的：状态/时间线读走共享盘，DAG 缓存有 uploads/_dags/
+# 落盘兜底，cancel/decision 走 run_signals 信号总线（默认文件后端，单机多
+# worker 零依赖；设 REDIS_URL 自动切 redis，用于多机部署）。
 gunicorn>=21.2.0
+# 可选：多机部署时的跨主机信号总线（设 REDIS_URL 后生效；不装则用文件后端）
+# redis>=5.0.0
 
 # ============= LLM 相关 =============
 # OpenAI SDK（统一使用 OpenAI 格式调用 LLM）
@@ -42,6 +45,9 @@ python-dotenv>=1.0.0
 
 # 数据验证
 pydantic>=2.0.0
+
+# YAML（population/survey 子系统的 org 模板与人口库读写）
+pyyaml>=6.0
 
 # ============= 账户体系 / Auth =============
 # Postgres + ORM

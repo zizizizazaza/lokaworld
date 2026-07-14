@@ -1041,36 +1041,51 @@ def get_active_agents_for_round(
     env,
     config: Dict[str, Any],
     current_hour: int,
-    round_num: int
+    round_num: int,
+    acted_nodes: Optional[set] = None
 ) -> List:
-    """根据时间和配置决定本轮激活哪些Agent"""
+    """根据时间和配置决定本轮激活哪些Agent。
+
+    edge-driven propagation (opt-in): 若配置带影响力图 world_edges 且传入了上一轮
+    行动过的节点 acted_nodes，则其**下游节点**的 agent 本轮激活概率被放大——冲击
+    沿图向下游传导。无 world_edges / 无 acted_nodes 时完全退回原随机行为。"""
     time_config = config.get("time_config", {})
     agent_configs = config.get("agent_configs", [])
-    
+
     base_min = time_config.get("agents_per_hour_min", 5)
     base_max = time_config.get("agents_per_hour_max", 20)
-    
+
     peak_hours = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
     off_peak_hours = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
-    
+
     if current_hour in peak_hours:
         multiplier = time_config.get("peak_activity_multiplier", 1.5)
     elif current_hour in off_peak_hours:
         multiplier = time_config.get("off_peak_activity_multiplier", 0.3)
     else:
         multiplier = 1.0
-    
+
     target_count = int(random.uniform(base_min, base_max) * multiplier)
-    
+
+    # Nodes directly downstream of whoever acted last round → boost their agents.
+    downstream = set()
+    if acted_nodes:
+        for e in (config.get("world_edges") or []):
+            if e.get("from") in acted_nodes and e.get("to"):
+                downstream.add(e.get("to"))
+
     candidates = []
     for cfg in agent_configs:
         agent_id = cfg.get("agent_id", 0)
         active_hours = cfg.get("active_hours", list(range(8, 23)))
         activity_level = cfg.get("activity_level", 0.5)
-        
+
         if current_hour not in active_hours:
             continue
-        
+
+        if downstream and cfg.get("node_id") in downstream:
+            activity_level = min(1.0, activity_level * 1.6)
+
         if random.random() < activity_level:
             candidates.append(agent_id)
     
@@ -1225,6 +1240,9 @@ async def run_twitter_simulation(
     
     start_time = datetime.now()
     
+    _node_of = {c.get("agent_id"): c.get("node_id")
+                for c in config.get("agent_configs", []) if c.get("node_id")}
+    _acted_nodes = set()
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1237,7 +1255,7 @@ async def run_twitter_simulation(
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
-            result.env, config, simulated_hour, round_num
+            result.env, config, simulated_hour, round_num, _acted_nodes
         )
         
         # 无论是否有活跃agent，都记录round开始
@@ -1252,6 +1270,9 @@ async def run_twitter_simulation(
         
         actions = {agent: LLMAction() for _, agent in active_agents}
         await result.env.step(actions)
+        # This round's actors become next round's upstream → downstream boost.
+        if _node_of:
+            _acted_nodes = {_node_of.get(aid) for aid, _ in active_agents if _node_of.get(aid)}
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(
@@ -1424,6 +1445,9 @@ async def run_reddit_simulation(
     
     start_time = datetime.now()
     
+    _node_of = {c.get("agent_id"): c.get("node_id")
+                for c in config.get("agent_configs", []) if c.get("node_id")}
+    _acted_nodes = set()
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1436,7 +1460,7 @@ async def run_reddit_simulation(
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
-            result.env, config, simulated_hour, round_num
+            result.env, config, simulated_hour, round_num, _acted_nodes
         )
         
         # 无论是否有活跃agent，都记录round开始
@@ -1451,6 +1475,9 @@ async def run_reddit_simulation(
         
         actions = {agent: LLMAction() for _, agent in active_agents}
         await result.env.step(actions)
+        # This round's actors become next round's upstream → downstream boost.
+        if _node_of:
+            _acted_nodes = {_node_of.get(aid) for aid, _ in active_agents if _node_of.get(aid)}
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(
