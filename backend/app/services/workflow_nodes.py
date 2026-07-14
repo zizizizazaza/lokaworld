@@ -1068,7 +1068,12 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
         name = (p.get("name") or p.get("display_name")
                 or p.get("agent_name") or f"agent_{i}")
         agent_type = (p.get("type") or p.get("agent_type")
-                      or p.get("entity_type") or p.get("category") or '')
+                      or p.get("entity_type") or p.get("category")
+                      # source_entity_type is the reliable one — profiles now
+                      # carry it (to_reddit_format). Path-B role-style names
+                      # ("Luxury Hotel Chain") can't be reverse-derived, so
+                      # without this the agent falls back to "Entity" (all green).
+                      or p.get("source_entity_type") or '')
         if not agent_type:
             agent_type = _derive_entity_type(name, ontology_types)
         if not agent_type:

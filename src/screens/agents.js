@@ -22,7 +22,7 @@ import {
 import { createAgentModal } from '../components/agent-modal.js';
 import { delay } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
-import { cancelWorkflowRun } from '../lib/workflow_client.js';
+import { cancelWorkflowRun, fetchRunTimeline } from '../lib/workflow_client.js';
 import { showConfirmModal } from '../components/confirm_modal.js';
 import { mountLiveTimeline } from '../components/live_timeline.js';
 import { runKimiTimelineDemo } from '../lib/kimi_timeline_demo.js';
@@ -52,6 +52,20 @@ let progressiveRunActive = false;
 // awaits setupKG(), so main.js can fire run-planning DURING that await; when
 // _onActivate resumes it must NOT fall through to "No simulation running".
 let planningActive = false;
+
+// Right-panel history replay (RIGHT PANEL ONLY — never touches the knowledge
+// graph canvas). When a completed project is loaded, _replayRightPanelHistory
+// re-renders its saved report-section / workflow-step events into the right
+// panel so re-entry shows the generation story instead of a blank panel. The
+// graph keeps using the already-loaded customGraphData, untouched.
+//   _loadedRunId       — run_id behind the currently loaded project (or null)
+//   _lastReplayedProject — dedupe so we don't replay on every tab switch
+//   _replayToken       — bumped on each replay start; an in-flight async
+//                        replay checks it and aborts if a newer load began
+let _loadedRunId = null;
+let _loadedProjectId = null;
+let _lastReplayedProject = null;
+let _replayToken = 0;
 
 // Live accumulator — populated by loka:run-event for the KG canvas,
 // sim-feed, and legacy hidden #stat-* fields. Reset per run.
@@ -1866,9 +1880,16 @@ export function createAgents(onComplete) {
     if (sub) sub.textContent = 'Streaming backend activity — grouped by workflow step.';
     _setCancelBtnVisible(true, { label: 'Cancel run', busy: false });
   });
-  window.addEventListener('loka:run-completed', () => {
+  window.addEventListener('loka:run-completed', (e) => {
     progressiveRunActive = false;
     planningActive = false;
+    // The user just WATCHED this run live — mark its project as already
+    // "replayed" so the _loadProject that main.js fires right after
+    // completion doesn't wipe the live timeline and replay the story they
+    // just saw. (run-completed dispatches synchronously BEFORE
+    // navigate-to-report → loadProjectIntoAllScreens → _loadProject.)
+    const _donePid = e && e.detail && e.detail.status && e.detail.status.project_id;
+    if (_donePid) _lastReplayedProject = _donePid;
     _liveGrowStarted = false;   // re-arm grow-in so the NEXT run fades sparkles
     _hidePlanningSparkles();
     _activeRunId = null;
@@ -2197,6 +2218,115 @@ export function createAgents(onComplete) {
     if (canvasDirty && !_agentsKimiDemoFromHash()) schedCanvasRebuild();
   });
 
+  // ── Right-panel history restore ───────────────────────────────────────
+  // Re-render a FINISHED run's saved timeline into the RIGHT PANEL ONLY —
+  // the Kimi timeline (workflow steps) via liveTimeline.consumeEvent, and the
+  // report stream via the same #report-stream DOM ops the live handler uses.
+  //
+  // Rendering is INSTANT, like opening a chat's message history: all events
+  // paint synchronously in one pass (no per-event pacing, no fake "AI is
+  // thinking" pulse) and the timeline ends on the same "Run complete" banner
+  // the user saw when the run actually finished. History should read as a
+  // record, not as a re-enactment.
+  //
+  // IMPORTANT: this deliberately does NOT go through the `loka:run-event`
+  // handler and NEVER sets canvasDirty / calls schedCanvasRebuild / touches
+  // produceData. The knowledge graph keeps rendering the already-loaded
+  // customGraphData, completely unaffected. (An earlier version fed graph
+  // events back through the live path and the force layout collapsed into a
+  // ball — this one only replays right-panel events and ignores the rest.)
+  async function _replayRightPanelHistory(runId) {
+    const myToken = ++_replayToken;
+    let events = [];
+    try {
+      const payload = await fetchRunTimeline(runId, 0);
+      events = (payload && payload.events) || [];
+    } catch (e) {
+      console.warn('right-panel replay: fetchRunTimeline failed, skipping:', e);
+      return false;
+    }
+    // A newer load started while we were fetching — abandon this replay.
+    if (myToken !== _replayToken) return false;
+    if (!events.length) return false;
+
+    // Only these event types render into the right panel. Everything else
+    // (agent_spawned, stakeholder_added, ontology_*, round_action, …) is a
+    // GRAPH/feed event and is intentionally skipped here.
+    const RIGHT_PANEL_TYPES = new Set([
+      'node_started', 'node_completed', 'node_failed', 'log',
+      'report_section_start', 'report_chunk', 'report_section_end',
+    ]);
+
+    // Synchronous render — the whole history paints in a single frame, so
+    // the intermediate "thinking" indicator states consumeEvent bumps are
+    // never visible; complete() below stops the indicator before paint.
+    for (const evt of events) {
+      const type = evt && evt.type;
+      if (!RIGHT_PANEL_TYPES.has(type)) continue;
+      const d = (evt && evt.data) || {};
+
+      // Kimi timeline (workflow-step cards) — pure right-panel renderer,
+      // contains no graph code.
+      try { liveTimeline.consumeEvent(evt); } catch (_) { /* noop */ }
+
+      // Report stream blocks — same DOM ops as the live handler's
+      // report_section_* cases, inlined so we don't route through the
+      // graph-touching handler.
+      if (type === 'report_section_start') {
+        const title = d.title || d.section_file || 'Section';
+        _ensureReportStream(el);
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+          });
+          const block = document.createElement('div');
+          block.className = 'report-stream-block is-active';
+          block.dataset.sectionFile = d.section_file || '';
+          block.innerHTML = `
+            <div class="report-stream-block__head">
+              <span class="report-stream-block__pulse"></span>
+              <span class="report-stream-block__title">${_escHtml(title)}</span>
+              <span class="report-stream-block__caret">▍</span>
+            </div>
+            <div class="report-stream-block__body"></div>
+          `;
+          stream.appendChild(block);
+          stream.scrollTop = stream.scrollHeight;
+        }
+      } else if (type === 'report_chunk') {
+        const text = d.text || '';
+        if (text) {
+          _ensureReportStream(el);
+          const stream = el.querySelector('#report-stream');
+          const active = stream && stream.querySelector('.report-stream-block.is-active .report-stream-block__body');
+          if (active) {
+            active.textContent += text;
+            stream.scrollTop = stream.scrollHeight;
+          }
+        }
+      } else if (type === 'report_section_end') {
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+            const caret = b.querySelector('.report-stream-block__caret');
+            if (caret) caret.remove();
+            const pulse = b.querySelector('.report-stream-block__pulse');
+            if (pulse) pulse.style.animation = 'none';
+          });
+        }
+      }
+
+    }
+
+    // Terminal state: stop the thinking indicator, drop the "Connected ·
+    // streaming" hint, and pin the same completion banner the live run
+    // ended on — so the panel reads as settled history, not activity.
+    try { liveTimeline.complete(true, 'Workflow complete.'); } catch (_) { /* noop */ }
+    return true;
+  }
+
   // ── Animation runner (Phase 1 — World Build) ──────────────────────────
   el._runAnimation = async () => {
     // Local preview of the live timeline (mock CustomEvents only).
@@ -2235,8 +2365,11 @@ export function createAgents(onComplete) {
       // ambience stuck over the already-built graph.
       planningActive = false;
       _hidePlanningSparkles();
-      liveTimeline.show();
+      // reset() BEFORE show() — reset() ends by removing `is-visible` (it
+      // hides the timeline root), so the old show-then-reset order rendered
+      // everything appended below into an invisible container.
       liveTimeline.reset();
+      liveTimeline.show();
       const rn = customGraphData.nodes.length;
       const re = Array.isArray(customGraphData.edges) ? customGraphData.edges.length : 0;
       let ra = agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
@@ -2262,6 +2395,16 @@ export function createAgents(onComplete) {
         btnP.style.opacity = '1';
         btnP.style.pointerEvents = 'auto';
         btnP.classList.add('is-ready');
+      }
+
+      // Replay this project's saved generation history into the RIGHT PANEL
+      // (report sections + workflow steps) if we have its run_id and haven't
+      // already replayed it. Fire-and-forget: it runs alongside the panel
+      // above and NEVER touches the graph. Skips silently on no run_id / no
+      // saved history (old projects, share-link viewers).
+      if (_loadedRunId && _loadedProjectId && _lastReplayedProject !== _loadedProjectId) {
+        _lastReplayedProject = _loadedProjectId;
+        _replayRightPanelHistory(_loadedRunId);
       }
       return;
     }
@@ -2528,6 +2671,11 @@ export function createAgents(onComplete) {
     if (_emptyL) _emptyL.style.display = 'none';
     try {
       const data = await fetchProjectData(projectId);
+      // Stash run_id + project id so _runAnimation's loaded-project branch
+      // can replay this run's saved history into the RIGHT PANEL. run_id is
+      // null for projects predating run_id tracking → replay simply skips.
+      _loadedRunId = data.run_id || null;
+      _loadedProjectId = projectId;
       const a = data.agents || {};
       const s = data.simulation || {};
 
@@ -2639,6 +2787,63 @@ export function createAgents(onComplete) {
       if (el._cosmosRebuild) el._cosmosRebuild();
       // Mark screen unanimated so main.js replays _runAnimation on next nav
       el._animated = false;
+
+      // ── Right-panel history replay (RIGHT PANEL ONLY) ────────────────
+      // Fire directly from here rather than relying on _runAnimation's
+      // loaded-project branch: that branch runs 300ms after navigation,
+      // BEFORE this async fetch resolves, so on a fresh page load
+      // _loadedRunId was still null there and the replay never started.
+      // Guards:
+      //   - not during a live run (progressiveRunActive)
+      //   - not for the run the user just watched live (run-completed
+      //     listener pre-marks that project in _lastReplayedProject)
+      //   - once per project per session (same dedupe the branch uses)
+      if (_loadedRunId && !progressiveRunActive && _lastReplayedProject !== projectId) {
+        _lastReplayedProject = projectId;
+        // On a fresh page load, _runAnimation's empty-state branch ran at
+        // +300ms (before this fetch resolved) and left "No simulation
+        // running" chrome behind: the #sim-empty overlay, zeroed kg pills,
+        // "No active run" header, hidden timeline. Undo all of it now that
+        // we know this URL points at a real completed project.
+        const emptyOv = el.querySelector('#sim-empty');
+        if (emptyOv) emptyOv.style.display = 'none';
+        const kgPhaseR = el.querySelector('#sim-kg-phase');
+        if (kgPhaseR) kgPhaseR.textContent = 'World model assembled';
+        const _pill = (sel, v) => {
+          const p = el.querySelector(sel);
+          if (p) p.textContent = (v || 0).toLocaleString();
+        };
+        _pill('#kg-node-count', realNodes);
+        _pill('#kg-edge-count', realEdges);
+        _pill('#kg-agent-count', realAgents);
+        // ORDER MATTERS: reset() ends with `root.classList.remove('is-visible')`
+        // (it hides the timeline), so show() must come AFTER reset — the
+        // reverse order renders the whole replay into a hidden container.
+        liveTimeline.reset();
+        liveTimeline.show();
+        // Panel chrome mirrors the loaded-project branch's "ready" state so
+        // the header reads settled while the timeline below tells the story.
+        const fillR = el.querySelector('#sim-progress-fill');
+        const lblR = el.querySelector('#sim-progress-label');
+        const pctR = el.querySelector('#sim-progress-pct');
+        if (fillR) fillR.style.width = '100%';
+        if (lblR) lblR.textContent = 'Build complete';
+        if (pctR) pctR.textContent = '100%';
+        const tagR = el.querySelector('#sim-phase-tag');
+        const titleR = el.querySelector('#sim-panel-title');
+        const subR = el.querySelector('#sim-panel-sub');
+        if (tagR) tagR.textContent = 'Phase 1 — Ready';
+        if (titleR) titleR.innerHTML = '<em>Sandbox</em> ready';
+        if (subR) subR.textContent = 'World model loaded. Launch to open the simulation feed.';
+        const btnR = el.querySelector('#btn-start-sim');
+        if (btnR) {
+          btnR.disabled = false;
+          btnR.style.opacity = '1';
+          btnR.style.pointerEvents = 'auto';
+          btnR.classList.add('is-ready');
+        }
+        _replayRightPanelHistory(_loadedRunId);
+      }
     } catch (err) {
       console.warn('agents._loadProject failed:', err);
     }

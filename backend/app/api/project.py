@@ -789,6 +789,23 @@ def project_data(project_id: str):
     elif isinstance(profiles, list):
         profile_count = len(profiles)
 
+    # Resolve the workflow run_id behind this project so the frontend can
+    # replay the saved timeline events into the Simulation screen's RIGHT
+    # PANEL on load (report sections / workflow steps). This is display-only
+    # metadata — it does NOT affect the knowledge graph. None when the
+    # project predates run_id tracking or the DB is unavailable; the frontend
+    # simply skips the replay in that case.
+    run_id_for_replay = None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            prow = s.get(Project, project_id)
+            if prow is not None:
+                run_id_for_replay = prow.run_id
+    except Exception as e:
+        logger.warning(f"project_data: run_id lookup failed for {project_id}: {e}")
+
     return jsonify({
         "success": True,
         "data": {
@@ -800,6 +817,7 @@ def project_data(project_id: str):
             "report": report_payload,
             "report_markdown": report_md,
             "profileCount": profile_count,
+            "run_id": run_id_for_replay,
         }
     })
 

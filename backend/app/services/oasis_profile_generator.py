@@ -83,9 +83,15 @@ class OasisAgentProfile:
             profile["profession"] = self.profession
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
-        
+        # Source entity type — needed so the reloaded-project graph
+        # (_synthesize_graph_from_profiles) can colour agents by type. Without
+        # it, Path-B role-style names (e.g. "Luxury Hotel Chain") can't be
+        # mapped back to a type, so every agent fell back to "Entity" (all green).
+        if self.source_entity_type:
+            profile["source_entity_type"] = self.source_entity_type
+
         return profile
-    
+
     def to_twitter_format(self) -> Dict[str, Any]:
         """转换为Twitter平台格式"""
         profile = {
@@ -113,9 +119,12 @@ class OasisAgentProfile:
             profile["profession"] = self.profession
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
-        
+        # See to_reddit_format: carry the type so reloaded graphs colour by type.
+        if self.source_entity_type:
+            profile["source_entity_type"] = self.source_entity_type
+
         return profile
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为完整字典格式"""
         return {
@@ -1416,7 +1425,14 @@ class OasisProfileGenerator:
                 item["profession"] = profile.profession
             if profile.interested_topics:
                 item["interested_topics"] = profile.interested_topics
-            
+            # Source entity type — this FINAL save overwrites the realtime
+            # file written via to_reddit_format, so it must carry the field
+            # too, or the reloaded-project graph loses agent types and every
+            # node falls back to "Entity" (all-green). Same rationale as
+            # to_reddit_format.
+            if profile.source_entity_type:
+                item["source_entity_type"] = profile.source_entity_type
+
             data.append(item)
         
         with open(file_path, 'w', encoding='utf-8') as f:
