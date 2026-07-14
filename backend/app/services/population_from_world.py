@@ -34,6 +34,8 @@ the sim without touching OASIS internals.
 
 from __future__ import annotations
 
+import json
+import re
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -121,8 +123,71 @@ def _allocate(nodes: List[Dict], target_count: int) -> Dict[str, int]:
     return alloc
 
 
+def _refine_institution_roles(world: Dict[str, Any], agents: List[Dict[str, Any]],
+                              complete_fn=None, min_authority: int = 4) -> None:
+    """For the DECISION-CORE institutions (authority ≥ min_authority), replace the
+    generic role ladder with realistic, institution- and topic-specific job titles
+    via ONE batched LLM call (e.g. 中国人民银行 → 副行长 / 货币政策司司长 / 研究局
+    局长 / 新闻发言人). Everything else keeps the deterministic ladder. Any failure
+    is a silent no-op — the ladder titles already assigned stand. Rewrites each
+    affected agent's `role` and `name` in place."""
+    nodes_by_id = {n["id"]: n for n in (world.get("nodes") or [])}
+    by_node: Dict[str, List[Dict[str, Any]]] = {}
+    for a in agents:
+        n = nodes_by_id.get(a.get("node_id"))
+        if n and n.get("kind") == "institution" and n.get("authority", 0) >= min_authority:
+            by_node.setdefault(a["node_id"], []).append(a)
+    if not by_node:
+        return
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except Exception:  # noqa: BLE001
+            return
+    topic = world.get("topic") or ""
+    spec = [{"institution": nodes_by_id[nid]["name"],
+             "role": nodes_by_id[nid].get("role", ""),
+             "count": len(ags)} for nid, ags in by_node.items()]
+    sys = (
+        "You assign realistic internal JOB TITLES to the people an institution "
+        "would field on a given topic. Return ONLY a JSON object mapping each "
+        "institution name to an array of EXACTLY `count` concise, real position "
+        "titles, in the institution's own language, ordered senior→junior and "
+        "spanning decision / policy-research / execution / spokesperson where it "
+        "makes sense. No duplicates, titles only (no personal names)."
+    )
+    user = (f"Topic: {topic}\nInstitutions:\n"
+            + json.dumps(spec, ensure_ascii=False)
+            + "\nOutput ONLY the JSON object {institution: [titles...]}.")
+    try:
+        raw = complete_fn(sys, user) or ""
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        mapping = json.loads(m.group(0)) if m else {}
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"role refine skipped: {e}")
+        return
+    if not isinstance(mapping, dict):
+        return
+    refined = 0
+    for nid, ags in by_node.items():
+        inst = nodes_by_id[nid]["name"]
+        titles = mapping.get(inst) or mapping.get(str(inst).strip())
+        if not isinstance(titles, list):
+            continue
+        for i, a in enumerate(ags):
+            if i < len(titles) and titles[i]:
+                t = str(titles[i]).strip()[:40]
+                a["role"] = t
+                a["name"] = f"{inst}·{t}"
+        refined += 1
+    if refined:
+        logger.info(f"refined real job titles for {refined} decision-core institutions")
+
+
 def build_population(world: Dict[str, Any],
-                     target_count: int = 100) -> List[Dict[str, Any]]:
+                     target_count: int = 100,
+                     complete_fn=None,
+                     refine: bool = False) -> List[Dict[str, Any]]:
     """Turn a world model into a list of agent seeds (organization-first).
 
     Deterministic — no LLM needed; the existing profile generator can still add
@@ -173,6 +238,8 @@ def build_population(world: Dict[str, Any],
     logger.info(f"build_population: {len(agents)} agents across "
                 f"{len([n for n in nodes if n.get('kind') != 'channel'])} nodes "
                 f"(target {target_count})")
+    if refine:
+        _refine_institution_roles(world, agents, complete_fn)
     return agents
 
 

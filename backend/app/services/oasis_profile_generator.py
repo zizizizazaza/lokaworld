@@ -990,7 +990,9 @@ class OasisProfileGenerator:
         construction and the simulation run INSIDE the reconstructed system —
         instead of amplified stakeholder entities that don't map to the world."""
         from .population_from_world import build_population, persona_prompt
-        seeds = build_population(world, target_count)
+        # refine=True → decision-core institutions get real LLM-generated job
+        # titles (one batched call) instead of the generic role ladder.
+        seeds = build_population(world, target_count, refine=True)
         profiles = []
         for i, sd in enumerate(seeds):
             nm = sd.get("name") or f"agent{i}"
