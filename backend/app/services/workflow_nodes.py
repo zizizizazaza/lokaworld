@@ -1718,6 +1718,22 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
 
     ctx.save("00_world.json", world)
     ctx.world = world
+
+    # Derive the ontology FROM the world and write it in the shape downstream
+    # consumers (profile guidance, KG legend) already read — so the separate
+    # ontology_generation step can be skipped and everything stays consistent
+    # with the influence graph. Also emit the entity types for the KG legend.
+    try:
+        onto = world_builder.world_to_ontology(world)
+        ctx.save("00_ontology.json", {"ontology": onto})
+        for t in onto.get("entity_types", []):
+            ctx.emit_event("ontology_entity_type", {
+                "name": t.get("name", ""), "description": t.get("description", ""),
+            })
+            time.sleep(0.05)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} derived ontology failed: {e}")
+
     try:
         population = population_from_world.build_population(world, ctx.agent_count or 100)
         ctx.save("00_population.json", population)

@@ -66,6 +66,7 @@ function resetLiveAcc() {
     agentByName: new Map(),    // agent name → `agent:${id}` uuid (for round_action targets)
     agents: [],                // {id, name, type, summary}
     coreDepts: new Set(),      // confirmed decision-core unit/dept names (lowercased) → orange highlight
+    world: null,               // build_world influence graph {nodes, edges} → THE knowledge graph
     agentsActualTotal: 0,
     agentsTargetTotal: 0,
     rounds: 0,
@@ -115,6 +116,56 @@ const ACTION_COLOR = {
 // mock — the canvas grows with each timeline event.
 function _liveAccToGraphData() {
   if (!liveAcc) return { nodes: [], edges: [] };
+
+  // When the run built a world model, THAT influence graph IS the knowledge
+  // graph: the world nodes are the skeleton (institutions / groups / public /
+  // transmission channels, decision core highlighted, directed influence
+  // edges), and every simulated agent hangs off ITS node so the 150-agent
+  // crowd clusters around the structure that drives it (skeleton + flesh).
+  if (liveAcc.world && (liveAcc.world.nodes || []).length) {
+    const cap = (s) => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const wnodes = liveAcc.world.nodes.map((n) => ({
+      uuid: 'w:' + n.id,
+      name: n.name,
+      labels: n.kind === 'channel' ? ['Channel'] : [cap(n.category), cap(n.kind)],
+      summary: `${n.role || ''} · 权威${n.authority} 影响力${n.influence}`,
+      core: (n.authority || 0) >= 4,
+      _hub: true,
+    }));
+    const wedges = (liveAcc.world.edges || []).map((e) => ({
+      source: 'w:' + e.from,
+      target: 'w:' + e.to,
+      relation: e.mechanism || 'influences',
+    }));
+    // Attach each agent to its world node (match by department / institution
+    // name). Unmatched agents still render — they just float free.
+    const nameToHub = new Map();
+    liveAcc.world.nodes.forEach((n) => nameToHub.set(String(n.name).trim().toLowerCase(), 'w:' + n.id));
+    const coreHubs = new Set(liveAcc.world.nodes.filter(n => (n.authority || 0) >= 4).map(n => 'w:' + n.id));
+    const findHub = (dept) => {
+      const d = String(dept || '').trim().toLowerCase();
+      if (!d) return null;
+      if (nameToHub.has(d)) return nameToHub.get(d);
+      for (const [nm, hub] of nameToHub) {
+        if (nm && (nm.includes(d) || d.includes(nm))) return hub;
+      }
+      return null;
+    };
+    const anodes = [];
+    const aedges = [];
+    liveAcc.agents.forEach((a) => {
+      const hub = findHub(a.department || a.institution);
+      anodes.push({
+        uuid: `agent:${a.id}`,
+        name: a.name,
+        labels: [a.type || 'Agent', 'Agent'],
+        core: hub ? coreHubs.has(hub) : false,
+        summary: (a.department ? `[${a.department}] ` : '') + (a.summary || ''),
+      });
+      if (hub) aedges.push({ source: `agent:${a.id}`, target: hub, relation: 'belongs to' });
+    });
+    return { nodes: [...wnodes, ...anodes], edges: [...wedges, ...aedges] };
+  }
 
   const TYPE_PALETTE = ['#34D399', '#60A5FA', '#FBBF24', '#F472B6',
                          '#A78BFA', '#FB7185', '#22D3EE', '#FACC15',
@@ -635,6 +686,17 @@ const DARK_ENTITY_COLORS = {
   CorporateExecutive:   '#89B4FA',
   Stakeholder:          '#F38BA8', // treat raw stakeholders as people
   Role:                 '#F38BA8',
+  // world_builder influence-graph node types (kind + category)
+  Channel:              '#94A3B8', // transmission variable (汇率/美元指数…) — muted grey
+  Government:           '#CBA6F7',
+  Financial:            '#94E2D5',
+  Market:               '#FAB387',
+  International:        '#89B4FA',
+  Media:                '#F9E2AF',
+  Academic:             '#B4BEFE',
+  Public:               '#F38BA8',
+  Institution:          '#89B4FA',
+  Group:                '#A6E3A1',
 };
 
 // Stable hash → color for any entity type not in the explicit map.
@@ -2068,6 +2130,11 @@ export function createAgents(onComplete) {
         // agents spawned into those departments get the orange core highlight.
         _absorbCoreStructure(d.structure);
         break;
+      case 'world_built':
+        // The influence graph becomes THE knowledge graph on the canvas.
+        liveAcc.world = { nodes: d.nodes || [], edges: d.edges || [] };
+        canvasDirty = true;
+        break;
       case 'round_progress':
         liveAcc.rounds = d.round || 0;
         // Also bump the round counter in zizi's sim phase header if present
@@ -2552,6 +2619,9 @@ export function createAgents(onComplete) {
           // Same core-highlight path as the live run, so a replayed graph
           // keeps its orange decision-core cluster.
           _absorbCoreStructure(d.structure);
+          break;
+        case 'world_built':
+          liveAcc.world = { nodes: d.nodes || [], edges: d.edges || [] };
           break;
         case 'agent_spawned':
           if (d.id) {

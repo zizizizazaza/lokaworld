@@ -230,11 +230,85 @@ def _new_workflow_id() -> str:
     return "wf_" + uuid.uuid4().hex[:12]
 
 
+def _prepend_build_world(payload: Dict[str, Any]) -> None:
+    """Force a `build_world` node to run FIRST in every DAG — whether the plan
+    was LLM-generated or the default. The LLM planner doesn't know about the
+    world-building tool, so without this the 'Build the World' stage silently
+    never runs. Idempotent: skips if one is already present."""
+    nodes = payload.get("nodes") or []
+    if any(isinstance(n, dict) and n.get("tool") == "world_building" for n in nodes):
+        return
+    edges = payload.get("edges") or []
+    node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]
+    targets = {e[1] for e in edges if isinstance(e, (list, tuple)) and len(e) == 2}
+    entries = [nid for nid in node_ids if nid not in targets] or node_ids[:1]
+    bw = {
+        "id": "build_world", "name": "Build the World",
+        "description": "Reconstruct the social system behind the topic — "
+                       "institutions, groups, transmission channels, and the "
+                       "influence graph — before generating any agent.",
+        "type": "tool", "tool": "world_building",
+        "inputs": ["question"], "produces": ["world"],
+        "decision_point": None, "est_minutes": 1,
+    }
+    payload["nodes"] = [bw] + nodes
+    payload["edges"] = [["build_world", nid] for nid in entries] + edges
+
+
+def _drop_zep_stages(payload: Dict[str, Any]) -> None:
+    """When LOKA_SKIP_ZEP is set, remove the slow / now-redundant graph stages
+    (graph_construction + entity_extraction + ontology_generation) and reconnect
+    edges around them. build_world already produces the influence graph AND a
+    derived ontology (00_ontology.json), so these steps are superseded — this
+    both speeds the run up (Zep is the main bottleneck) and keeps one consistent
+    representation. Off by default → current behaviour preserved."""
+    import os as _os
+    if (_os.environ.get("LOKA_SKIP_ZEP") or "").lower() not in ("1", "true", "yes"):
+        return
+    nodes = payload.get("nodes") or []
+    edges = [tuple(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
+    drop = {n.get("id") for n in nodes if isinstance(n, dict)
+            and n.get("tool") in ("graph_construction", "entity_extraction",
+                                   "ontology_generation")}
+    if not drop:
+        return
+    succs: Dict[str, list] = {}
+    for a, b in edges:
+        succs.setdefault(a, []).append(b)
+
+    def _nearest_kept(x: str, seen: set) -> set:
+        """Nearest non-dropped descendants of x, tunnelling through dropped
+        nodes (handles chains like graph→entity→profiles)."""
+        if x not in drop:
+            return {x}
+        out: set = set()
+        for nxt in succs.get(x, []):
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            out |= _nearest_kept(nxt, seen)
+        return out
+
+    new_edges: list = []
+    for a, b in edges:
+        if a in drop:
+            continue                     # a's outgoing gets bridged via its own predecessors
+        for tgt in _nearest_kept(b, set()):
+            if [a, tgt] not in new_edges:
+                new_edges.append([a, tgt])
+    payload["nodes"] = [n for n in nodes
+                        if not (isinstance(n, dict) and n.get("id") in drop)]
+    payload["edges"] = new_edges
+
+
 def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     """Coerce the raw LLM output dict into a WorkflowDAG, raising
     ValidationError if it's malformed."""
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
+    _prepend_build_world(payload)
+    _drop_zep_stages(payload)
     dag = WorkflowDAG.model_validate(payload)
     return _fix_dependencies(dag)
 

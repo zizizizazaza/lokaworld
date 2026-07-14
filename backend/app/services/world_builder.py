@@ -313,3 +313,44 @@ def build_world(topic: str,
 def decision_core(world: Dict[str, Any], min_authority: int = 4) -> List[Dict[str, Any]]:
     """The upstream deciders — nodes whose formal authority clears the bar."""
     return [n for n in (world.get("nodes") or []) if n.get("authority", 0) >= min_authority]
+
+
+_CATEGORY_CN = {
+    "government": "政府机构", "financial": "金融机构", "market": "市场主体",
+    "international": "国际机构", "media": "媒体", "academic": "学术/智库",
+    "public": "公众",
+}
+
+
+def world_to_ontology(world: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive an ontology (entity_types + edge_types) FROM the world model, so
+    the world is the single source of truth and the separate ontology step can
+    be skipped. entity_types are the buckets that also colour the KG (decision
+    core / transmission channels / each category); edge_types are the distinct
+    influence mechanisms. Shape matches what consumers expect:
+        {"entity_types": [{name, description, examples}], "edge_types": [{name}]}
+    """
+    nodes = world.get("nodes") or []
+    edges = world.get("edges") or []
+    ent: Dict[str, Dict[str, Any]] = {}
+    for n in nodes:
+        if n.get("kind") == "channel":
+            key, desc = "传导变量", "冲击在系统中流经的传导变量（汇率/利率/资本流动等）"
+        elif n.get("authority", 0) >= 4:
+            key, desc = "决策核心", "决定结果的上游决策机构"
+        else:
+            key = _CATEGORY_CN.get(n.get("category"), n.get("category") or "主体")
+            desc = f"{key} · {n.get('role', '')}"[:120]
+        slot = ent.setdefault(key, {"name": key, "description": desc, "examples": []})
+        if len(slot["examples"]) < 5 and n.get("name"):
+            slot["examples"].append(n["name"])
+    seen, et = set(), []
+    for e in edges:
+        m = (str(e.get("mechanism") or "").strip()[:40]) or "influences"
+        if m in seen:
+            continue
+        seen.add(m)
+        et.append({"name": m})
+        if len(et) >= 12:
+            break
+    return {"entity_types": list(ent.values()), "edge_types": et}
