@@ -524,6 +524,20 @@ export function createStudio(onExit) {
       case 'round_action':
         accumulateAction(d);
         break;
+      case 'topic_classified': {
+        // Carries the confirmed decision-core structure. For a LIVE run this
+        // echoes what the user already edited (harmless); for a RESTORED
+        // session it's the source of truth for core-org names and badges.
+        const structure = Array.isArray(d.structure) ? d.structure : [];
+        if (structure.length) {
+          state.decisionCore = structure.map((s, i) => ({
+            id: `o${i + 1}`, name: s.name || '', role: s.mandate || '',
+            units: Array.isArray(s.children) ? s.children.slice() : [],
+          }));
+          state._orgSeq = state.decisionCore.length;
+        }
+        break;
+      }
       case 'node_completed': {
         const nid = String(ev.node_id || '').toLowerCase();
         if (/stakeholder/.test(nid) && state.stageIdx < 1) { state.stageIdx = 1; updateProgressHeader(); }
@@ -549,7 +563,9 @@ export function createStudio(onExit) {
     refreshWorld();               // final wave: every agent on the graph
     refreshKgOverlay();
     if (kgHandle) kgHandle.pause();
-    startRunSim();
+    // Restored sessions pre-create the rounds card so replayed round events
+    // have a DOM target — don't stack a duplicate on top of it.
+    if (!procCard3El) startRunSim();
   }
   // Mirrors the mock run-timer's completion block.
   function runSimDoneLive() {
@@ -2199,6 +2215,76 @@ export function createStudio(onExit) {
     return { nodes, edges };
   }
 
+  // Adopt one project bundle into the read-only real-data slots. Shared by
+  // the passive enrichment path (loadRealData) and session restore.
+  function applyBundle(bundle, pid) {
+    const graph = adaptRealGraph(bundle && bundle.agents && bundle.agents.graphData);
+    const report = adaptReportForFrontend(bundle);
+    const hasReport = report && Array.isArray(report.sections) && report.sections.length > 0;
+    state.realProjectId = pid;
+    if (graph) state.realGraph = graph;
+    if (hasReport) state.realReport = report;
+    // Charts payload for the report's [[chart:*]] placeholders (same
+    // analytics object the #report page hydrates from).
+    if (bundle && bundle.analytics) state.realAnalytics = bundle.analytics;
+    return { graph, hasReport };
+  }
+
+  // ── Session restore ─────────────────────────────────────────────────────
+  // Opening #studio?project=<id> for a FINISHED project rebuilds the whole
+  // session as a saved record: the archived run timeline replays through the
+  // SAME event consumer the live run uses (instant, no pacing), then the
+  // completion chain drops the summary + report card. Old projects without a
+  // run_id degrade to the read-only tabs (previous behaviour).
+  async function restoreSession(pid) {
+    try {
+      const bundle = await fetchProjectData(pid);
+      if (!bundle) { loadRealData(); return; }
+      applyBundle(bundle, pid);
+      resetLive();
+      LIVE.active = true;
+      LIVE.stopped = true;          // record mode — no pollers
+      LIVE.projectId = pid;
+      state.scenario = bundle.requirement || '';
+      state.ready = true;
+      state.simStarted = true;
+      state.phase = 'report';
+      state.tab = 'record';
+      // Rebuild the conversation as a record.
+      thread.innerHTML = '';
+      askSlot.innerHTML = '';
+      el.classList.remove(`${NS}-running`);
+      bubble('sys', 'Restored this analysis — everything below is the saved record of the run.');
+      if (state.scenario) bubble('user', _esc(state.scenario));
+      // Cards first so replayed events have DOM targets to stream into.
+      procCard2El = newProcCard();
+      procCard3El = newProcCard();
+      if (bundle.run_id) {
+        try {
+          const tl = await fetchRunTimeline(bundle.run_id, 0);
+          ((tl && tl.events) || []).forEach((ev) => {
+            try { consumeRunEvent(ev); } catch (_) { /* skip malformed */ }
+          });
+        } catch (e) {
+          console.debug('[studio] timeline replay skipped:', e && e.message);
+        }
+      }
+      // Close out the beats and land on the finished state.
+      populateDoneLive();
+      runSimDoneLive();
+      state.stageIdx = STAGES.length;
+      refreshProc2();
+      refreshProc3();
+      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+      recordReport();
+      renderWork();
+      updateProgressHeader();
+    } catch (e) {
+      console.warn('[studio] session restore failed, falling back to read-only:', e);
+      loadRealData();
+    }
+  }
+
   async function loadRealData() {
     try {
       let pid = studioProjectId();
@@ -2218,15 +2304,7 @@ export function createStudio(onExit) {
       }
       if (!pid) return; // nothing to load — tabs stay on mock
       const bundle = await fetchProjectData(pid);
-      const graph = adaptRealGraph(bundle && bundle.agents && bundle.agents.graphData);
-      const report = adaptReportForFrontend(bundle);
-      const hasReport = report && Array.isArray(report.sections) && report.sections.length > 0;
-      state.realProjectId = pid;
-      if (graph) state.realGraph = graph;
-      if (hasReport) state.realReport = report;
-      // Charts payload for the report's [[chart:*]] placeholders (same
-      // analytics object the #report page hydrates from).
-      if (bundle && bundle.analytics) state.realAnalytics = bundle.analytics;
+      const { graph, hasReport } = applyBundle(bundle, pid);
       // Re-render the currently-open output tab if it now has real data.
       if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
         renderWork();
@@ -2614,7 +2692,13 @@ export function createStudio(onExit) {
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
     start();
-    loadRealData(); // read-only: enrich the Graph/Report tabs with real project data if available
+    // #studio?project=<id> (e.g. Dashboard "Open report") → rebuild that
+    // project's whole session as a saved record; plain #studio keeps the
+    // fresh-session behaviour with passive real-data enrichment.
+    const m = (window.location.hash || '').match(/project=([^&]+)/);
+    const pid = (m && decodeURIComponent(m[1])) || null;
+    if (pid) restoreSession(pid);
+    else loadRealData(); // read-only: enrich the Graph/Report tabs with real project data if available
   };
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');

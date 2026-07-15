@@ -19,6 +19,8 @@
 | ⬜ | A4 | Discussion Tab:话题全堆 Round 0、54 个话题爆炸、回复数全 0(内容本身是真的) | v1 事件归组太粗:round 字段为 0/缺失;每条 post 动作都当新话题;回复按 target_name 匹配真实事件匹配不上 | 模拟结束后 Discussion 切 `GET /api/simulation/<sim_id>/posts` + `/comments` 渲染真实线程(simulation_id 经 `GET /api/simulation/list?project_id=` 查询);运行中保留现有粗粒度流 |
 | ✅ `98bd5db` | A5 | 完成后聊天里的报告卡片是 mock 标题(美联储剧本)、总结气泡写 "Ran 150 agents"(实际 100) | ① `recordReport()` 仍从 SIM 常量取标题/统计;② 完成回调 `finish()` 把 `LIVE.active` 置 false 早于 `startRunSimDone()`,`agentTotalNow()` 回落 mock | 报告卡片读 `state.realReport` 的标题与真实统计;修完成顺序(先跑完成链再降 LIVE 旗) |
 | ✅ `98bd5db` | A6 | Report Tab 不渲染 `[[chart:*]]` 图表和 Real-world sources 引用区 | 她的 `renderRealReport` 是最小实现:直接塞 HTML 正文,无图表管线、无 references 渲染(数据都在 bundle 里:`analytics` + `report.references`) | 复用 #report 页现成的 inline-charts 管线渲染占位符;补 references 区块 |
+| ✅ `9a41f77` | A7 | 无会话历史:完成报告后刷新全丢;个人页 Open report 仍跳老 #report 页 | studio 每次进入都 `start()` 重置;dashboard 的 onOpenReport 路由到 screen 4 | ① `#studio?project=<id>` 触发 `restoreSession`:取项目 bundle + 用归档时间线(`fetchRunTimeline(run_id, 0)`)**瞬时回放**过同一个事件消费器,重建对话记录/图谱/人口/讨论/报告;② dashboard Open report 改跳 `goToScreen(9, {project})`(index 9 已在 PROJECT_SCREENS 白名单);无 run_id 的老项目降级为只读 Tab |
+| ⬜ | A8 | 运行中的 run 刷新页面后不恢复(reattach) | 会话状态全在内存,studio 没有 reattach 机制(dashboard 的 active 卡片有 run_id 可用) | 进入 studio 时查 dashboard active 桶,有活跃 run 则回放已有事件(cursor=0)+ 恢复轮询;或 localStorage 存 run_id |
 
 ## B 类:后端(小修)
 

@@ -766,11 +766,11 @@ function init() {
       goToScreen(3, { replaceHistory: true, project: pid });
     },
     onOpenReport: (pid) => {
-      // Opened a finished report from Profile → hide the Scenario step in the
-      // nav (this isn't the new-analysis flow, it's reading a past report).
-      _reportFromProfile = true;
-      loadProjectIntoAllScreens(pid);
-      goToScreen(4, { replaceHistory: true, project: pid });
+      // Finished analyses now open in the Studio session view, which
+      // restores the whole run (conversation record + graph + population +
+      // discussion + report) from the archived timeline — replacing the old
+      // jump to the standalone Report screen.
+      goToScreen(9, { replaceHistory: true, project: pid });
     },
   });
 
