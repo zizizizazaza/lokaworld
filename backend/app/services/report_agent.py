@@ -60,6 +60,7 @@ def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
                          analysis_focus: Optional[List[str]] = None,
+                         audience: Optional[str] = None,
                          user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
@@ -149,6 +150,56 @@ def _build_config_hints(section_title: str,
             "lenses first. Do not omit the section's core purpose, but let these "
             "priorities shape what you lead with and how much depth you give."
         )
+
+    # Audience: who the report is FOR (the studio's "Who's asking?" answer).
+    # Every section gets a light framing nudge; the recommendations/strategy
+    # sections get the strongest directive since that's where the reader
+    # actually acts on the analysis. The simulation itself is untouched —
+    # same facts, narrated for a different decision-maker.
+    if audience in ("individual", "organization"):
+        is_recommendation = any(k in title_lower for k in (
+            "recommendation", "strateg", "action", "implication",
+            "decision", "outlook", "executive summary",
+        ))
+        if audience == "individual":
+            if is_recommendation:
+                out.append(
+                    "[Audience] The reader is an INDIVIDUAL (an investor, "
+                    "professional, or someone personally affected) — not an "
+                    "institution. Frame this section's recommendations as "
+                    "personal decisions: exposure and opportunities, what to "
+                    "watch, timing, and concrete practical actions one person "
+                    "can take. Do NOT advise as if the reader controls policy, "
+                    "regulation, or corporate strategy — translate those forces "
+                    "into what they mean FOR the reader instead."
+                )
+            else:
+                out.append(
+                    "[Audience] The reader is an individual (investor / "
+                    "professional / affected person). Where implications are "
+                    "drawn, favour personal relevance — costs, opportunities, "
+                    "risks as they land on one person — over institutional "
+                    "process detail."
+                )
+        else:
+            if is_recommendation:
+                out.append(
+                    "[Audience] The reader is an ORGANIZATION (policymaker, "
+                    "corporate strategy, or institutional team). Frame this "
+                    "section's recommendations as institutional decisions: "
+                    "strategic options with trade-offs, resource allocation, "
+                    "policy or operational levers, risk governance, and "
+                    "second-order effects on the organization's stakeholders. "
+                    "Avoid retail-investor style personal-finance advice."
+                )
+            else:
+                out.append(
+                    "[Audience] The reader is an organization (policymaker / "
+                    "corporate team). Where implications are drawn, favour "
+                    "institutional relevance — market structure, competitive "
+                    "position, regulatory exposure — over personal-finance "
+                    "framing."
+                )
 
     # Baseline anchor (B): the user attached a document with real figures.
     # Ground the report in those numbers and, crucially, CONTRAST them with
@@ -1614,6 +1665,7 @@ class ReportAgent:
         scenario_mode: str = "dual",
         economic_models: Optional[List[str]] = None,
         analysis_focus: Optional[List[str]] = None,
+        audience: Optional[str] = None,
         user_doc: Optional[str] = None,
     ):
         """
@@ -1669,6 +1721,10 @@ class ReportAgent:
         # _build_config_hints so each section prompt is nudged to weight the
         # chosen dimensions (risk / strategy / social / …).
         self.analysis_focus = list(analysis_focus or [])
+        # Who the report is FOR — 'individual' | 'organization' | None.
+        # Frames narrative voice and the recommendations sections (personal
+        # exposure/actions vs institutional strategy/policy levers).
+        self.audience = audience if audience in ("individual", "organization") else None
 
         # User-uploaded document text (baseline anchor). Trimmed here; the
         # section prompt builder injects it with an instruction to cite the
@@ -2301,6 +2357,7 @@ class ReportAgent:
             scenario_mode=self.scenario_mode,
             economic_models=self.economic_models,
             analysis_focus=self.analysis_focus,
+            audience=self.audience,
             user_doc=self.user_doc,
         )
         if config_hints:

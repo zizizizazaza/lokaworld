@@ -203,6 +203,12 @@ def workflow_plan():
         if isinstance(_ta, dict) and _ta:
             dag.topic_analysis = _ta
 
+        # Report audience — the studio's "Who's asking?" answer. Display/
+        # framing only (ReportAgent); never touches simulation structure.
+        _aud = str(body.get("audience") or "").lower().strip()
+        if _aud in ("individual", "organization"):
+            dag.audience = _aud
+
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
         _persist_dag(dag)

@@ -94,6 +94,11 @@ def generate_report():
         run_doc_text = data.get('doc_text') or ''
         if not isinstance(run_doc_text, str):
             run_doc_text = ''
+        # Report audience ('individual' | 'organization') — frames the
+        # narrative and recommendations for the reader; anything else → None.
+        run_audience = str(data.get('audience') or '').lower().strip()
+        if run_audience not in ('individual', 'organization'):
+            run_audience = None
 
         # 获取模拟信息
         manager = SimulationManager()
@@ -199,6 +204,7 @@ def generate_report():
                     scenario_mode=run_scenario_mode,
                     economic_models=run_economic_models,
                     analysis_focus=run_analysis_focus,
+                    audience=run_audience,
                     user_doc=run_doc_text,
                 )
                 

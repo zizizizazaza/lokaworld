@@ -903,6 +903,9 @@ export function createStudio(onExit) {
         scenarioMode: state.config.mode,
         economicModels: state.config.models,
         analysisFocus: state.analysisFocus,
+        // "Who's asking?" → report framing (personal vs institutional
+        // recommendations). Defaults to individual when the user skipped it.
+        audience: state.role === 'organization' ? 'organization' : 'individual',
         topicAnalysis,
       });
       const run = await runWorkflow(dag.workflow_id, { dag });

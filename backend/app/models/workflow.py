@@ -139,6 +139,15 @@ class WorkflowDAG(BaseModel):
         description="Focus dimension keys (e.g. ['economic', 'risk']) "
                     "steering report emphasis and simulation topics.",
     )
+    # Who the analysis is FOR (the studio's "Who's asking?" answer) —
+    # 'individual' or 'organization'. Shapes the report's framing and its
+    # recommendations (personal exposure/actions vs institutional strategy/
+    # policy levers). Never changes the simulation structure: the topic's
+    # angle decides that.
+    audience: Optional[str] = Field(
+        default=None,
+        description="Report audience: 'individual' | 'organization'.",
+    )
     # Optional document text the user uploaded on the Scenario page.
     # Extracted server-side via /api/project/extract-doc-text (PDF/CSV/
     # XLSX/JSON → plain text) and injected into stakeholder_expander's

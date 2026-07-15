@@ -47,6 +47,7 @@ export async function planWorkflow({
   scenarioMode = 'dual',
   economicModels = [],
   analysisFocus = [],
+  audience = '',
   docText = '',
   topicAnalysis = null,
 }) {
@@ -73,6 +74,10 @@ export async function planWorkflow({
     // report emphasis AND simulation topics.
     analysis_focus: analysisFocus,
   };
+  // Report audience — the "Who's asking?" answer ('individual' |
+  // 'organization'). Frames the report's narrative + recommendations for
+  // the reader; never changes the simulation structure.
+  if (audience) payload.audience = audience;
   // User-confirmed step-0 classification + edited hierarchy — stamped on
   // the DAG so the stakeholder/profile nodes organise the run around it.
   if (topicAnalysis) payload.topic_analysis = topicAnalysis;
