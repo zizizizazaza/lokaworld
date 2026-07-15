@@ -2505,6 +2505,51 @@ export function createStudio(onExit) {
     }
   }
 
+  // ── In-flight reattach (A8) ─────────────────────────────────────────────
+  // Entering plain #studio while one of the user's runs is still executing
+  // (e.g. after a mid-run refresh) rebuilds the live session: the dashboard's
+  // active bucket supplies run_id + scenario, and pollLiveTimeline's
+  // cursor-0 start naturally replays everything so far before following the
+  // live tail — the beats, cards and pollers resume exactly like an
+  // uninterrupted session.
+  async function reattachLiveRun() {
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const dash = await authFetchJson('/api/dashboard');
+      const active = (dash && dash.data && dash.data.active) || [];
+      const run = active.find((p) => p && p.run_id);
+      if (!run) return false;
+      resetLive();
+      LIVE.active = true;
+      LIVE.runId = run.run_id;
+      LIVE.totalRounds = state.config.rounds;
+      state.scenario = run.scenario || run.title || '';
+      state.ready = true;
+      state.simStarted = true;
+      state.phase = 'simulating';
+      state.tab = 'graph';
+      state.stageIdx = 0;
+      thread.innerHTML = '';
+      askSlot.innerHTML = '';
+      el.classList.add(`${NS}-running`);
+      bubble('sys', 'Reattached to your running analysis — catching up on what has happened so far…');
+      if (state.scenario) bubble('user', _esc(state.scenario));
+      // The populate card needs to exist before replayed agent events stream
+      // in; the rounds/distill cards get created by the same completion
+      // handlers a live run uses (populateDoneLive / runSimDoneLive).
+      procCard2El = newProcCard();
+      refreshProc2();
+      renderWork();
+      updateProgressHeader();
+      pollLiveTimeline();
+      watchLiveStatus();
+      return true;
+    } catch (e) {
+      console.debug('[studio] live reattach skipped:', e && e.message);
+      return false;
+    }
+  }
+
   async function loadRealData() {
     try {
       let pid = studioProjectId();
@@ -2923,7 +2968,10 @@ export function createStudio(onExit) {
     const m = (window.location.hash || '').match(/project=([^&]+)/);
     const pid = (m && decodeURIComponent(m[1])) || null;
     if (pid) restoreSession(pid);
-    else loadRealData(); // read-only: enrich the Graph/Report tabs with real project data if available
+    // No explicit project: if one of the user's runs is still executing,
+    // reattach to it (mid-run refresh recovery); otherwise fall back to the
+    // passive read-only enrichment of the Graph/Report tabs.
+    else reattachLiveRun().then((ok) => { if (!ok) loadRealData(); });
   };
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
