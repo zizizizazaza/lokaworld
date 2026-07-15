@@ -471,7 +471,18 @@ export function createStudio(onExit) {
     // of its replies: rounds 2-5 engagement got pulled onto round 6-8 posts).
     const topicsByAuthor = new Map();
     let lastTopic = null;
-    (actions || []).forEach((a) => {
+    // The API returns actions NEWEST-FIRST; this rebuild assumes
+    // chronological flow (engagement can only attach to topics already
+    // registered). Unsorted, round-10 likes arrived before any post existed
+    // and were all dropped — every topic showed "0 replies". Sort ASC first.
+    const ordered = (actions || []).slice().sort((x, y) => {
+      const rx = parseInt(x.round_num ?? x.round, 10) || 0;
+      const ry = parseInt(y.round_num ?? y.round, 10) || 0;
+      if (rx !== ry) return rx - ry;
+      const tx = String(x.timestamp || ''), ty = String(y.timestamp || '');
+      return tx < ty ? -1 : tx > ty ? 1 : 0;
+    });
+    ordered.forEach((a) => {
       const parsed = parseInt(a.round_num ?? a.round, 10);
       // Round 0 = OASIS seeding posts (each agent's opening statement).
       // Keep it as its own group instead of folding into Round 1 — folding
@@ -505,14 +516,28 @@ export function createStudio(onExit) {
         lastTopic = t;
         return;
       }
-      // Engagement (comment/like/repost/quote-without-content/follow):
-      // attach to the target author's nearest topic at-or-before this round.
-      const target = args.post_author_name || args.original_author_name
-        || args.comment_author_name || a.target_name || '';
-      const candidates = topicsByAuthor.get(target) || [];
+      // Engagement (comment/like/repost/quote-without-content/follow).
+      // Best match first: LIKE/REPOST args carry the original post's content
+      // — attach to THAT exact topic. Then the target author's nearest topic
+      // at-or-before this round. Comments carry no post reference at all →
+      // they fall back to the most recent topic (the one under discussion).
       let t = null;
-      for (const c of candidates) { if (c.round <= r) t = c; else break; }
-      t = t || candidates[candidates.length - 1] || lastTopic;
+      const pc = String(args.post_content || args.quoted_content || '').trim().slice(0, 60);
+      if (pc) {
+        outer: for (const g2 of map.values()) {
+          for (const cand of g2.topics) {
+            if (cand.topic.startsWith(pc)) { t = cand; break outer; }
+          }
+        }
+      }
+      if (!t) {
+        const target = args.post_author_name || args.original_author_name
+          || args.comment_author_name || a.target_name || '';
+        const candidates = topicsByAuthor.get(target) || [];
+        for (const c of candidates) { if (c.round <= r) t = c; else break; }
+        t = t || candidates[candidates.length - 1];
+      }
+      t = t || lastTopic;
       if (!t) return;
       t.replyCount += 1;
       if (t.faces.length < 6 && who) t.faces.push(who);
