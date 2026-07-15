@@ -255,9 +255,16 @@ _AXES_SYS = (
 
 
 def generate_axes(requirement: str, angle: Optional[str] = None,
-                  complete_fn=None, structure: Optional[list] = None) -> Optional[list]:
+                  complete_fn=None, structure: Optional[list] = None,
+                  return_owners: bool = False) -> Optional[list]:
     """Topic-tailored expansion axes (replaces the hardcoded tourism-biased
-    list). Returns None on any failure so callers fall back to DEFAULT_AXES."""
+    list). Returns None on any failure so callers fall back to DEFAULT_AXES.
+
+    With return_owners=True (the analyze-topic preview), returns a tuple
+    (axes, owners): owners[i] is the name of the confirmed core org that most
+    directly influences axes[i], or "" when unknown — display-only linkage for
+    the Step-2 subordination tree. The axes list itself stays flat strings, so
+    the DAG / expand_parallel contract is unchanged."""
     import json as _json
     import re as _re
     if complete_fn is None:
@@ -266,12 +273,20 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
         except ImportError:
             return None
     struct_note = ""
-    if structure and isinstance(structure, list) and isinstance(structure[0], dict) \
-            and structure[0].get("mandate") is not None:
+    has_structure = bool(structure and isinstance(structure, list)
+                         and isinstance(structure[0], dict)
+                         and structure[0].get("mandate") is not None)
+    if has_structure:
         import json as _j
         struct_note = ("\nThe user CONFIRMED this decision-core hierarchy — the "
                        "first axes MUST cover exactly these units and their "
-                       f"sub-units (do not invent replacements):\n{_j.dumps(structure, ensure_ascii=False)}\n")
+                       f"sub-units (do not invent replacements):\n{_j.dumps(structure, ensure_ascii=False)}\n"
+                       "Because a hierarchy is confirmed, output the array as "
+                       "OBJECTS instead of plain strings: "
+                       '{"axis": "ShortName: detailed description (examples)", '
+                       '"owner": "<the confirmed core organization that most '
+                       "directly influences this group — copy its name EXACTLY "
+                       'from the hierarchy above, or "" if none fits>}.\n')
     user = (f"Scenario: {requirement}\n"
             f"Analysis angle: {angle or 'unknown — infer from the scenario'}\n"
             f"{struct_note}"
@@ -280,16 +295,28 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
     def _coerce_axes(parsed):
         """Accept the shapes LLMs actually emit: a plain string array, a
         {"axes": [...]} wrapper, or an array of OBJECTS (short/description/
-        examples fields) recomposed back into 'Short: desc (examples)' lines.
-        The old strings-only filter silently dropped object arrays to zero —
-        the root cause of the recurring 'returned 0 axes' fallback."""
+        examples fields, or the {"axis", "owner"} form requested when a
+        hierarchy is confirmed) recomposed back into 'Short: desc (examples)'
+        lines. The old strings-only filter silently dropped object arrays to
+        zero — the root cause of the recurring 'returned 0 axes' fallback.
+        Returns (axes, owners), owners aligned with axes ("" = unassigned)."""
         if isinstance(parsed, dict):
             parsed = parsed.get("axes") or parsed.get("data") or parsed.get("items") or []
-        out = []
+        out, owners = [], []
         for a in parsed if isinstance(parsed, list) else []:
             if isinstance(a, str) and a.strip():
                 out.append(a.strip())
+                owners.append("")
             elif isinstance(a, dict):
+                owner = str(a.get("owner") or a.get("org")
+                            or a.get("parent") or "").strip()
+                # {"axis": "<already-composed line>"} — the shape we request
+                # when a hierarchy is confirmed.
+                full = a.get("axis")
+                if isinstance(full, str) and full.strip() and ":" in full:
+                    out.append(full.strip())
+                    owners.append(owner)
+                    continue
                 short = str(a.get("short_name") or a.get("shortName") or a.get("short")
                             or a.get("name") or a.get("title") or a.get("axis") or "").strip()
                 desc = str(a.get("description") or a.get("desc")
@@ -303,34 +330,42 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
                     line = f"{line} ({eg})"
                 if line.strip():
                     out.append(line.strip())
-        return out
+                    owners.append(owner)
+        return out, owners
 
     for attempt in (1, 2):
         raw = ""
-        axes = []
+        axes, owners = [], []
         try:
             raw = complete_fn(_AXES_SYS, user) or ""
             cleaned = _re.sub(r"```(?:json)?", "", raw)
             m = _re.search(r"\[.*\]", cleaned, _re.DOTALL)
-            axes = _coerce_axes(_json.loads(m.group(0) if m else cleaned))
+            axes, owners = _coerce_axes(_json.loads(m.group(0) if m else cleaned))
         except Exception as e:  # noqa: BLE001
             logger.warning(f"generate_axes attempt {attempt}/2 parse failed: {e} "
                            f"(raw head: {raw[:160]!r})")
         if len(axes) > 14:
             axes = axes[:12]   # over-eager model — keep the best-ranked dozen
+            owners = owners[:12]
         if 4 <= len(axes) <= 14:
             logger.info(f"generate_axes ({angle or 'no-angle'}): {len(axes)} "
                         f"topic-tailored axes (attempt {attempt})")
-            return axes
+            return (axes, owners) if return_owners else axes
         logger.warning(
             f"generate_axes attempt {attempt}/2 yielded {len(axes)} axes "
             f"(raw head: {raw[:160]!r}) — "
             + ("retrying with format reminder" if attempt == 1 else "falling back")
         )
-        user += ("\n\nREMINDER: output ONLY a JSON array of 8-12 STRINGS. Each "
-                 "string is one axis formatted 'ShortName: detailed description "
-                 "(example stakeholders)'. No objects, no wrapper keys, no prose, "
-                 "no markdown fences.")
+        if has_structure:
+            user += ('\n\nREMINDER: output ONLY a JSON array of 8-12 OBJECTS, '
+                     'each {"axis": "ShortName: detailed description (example '
+                     'stakeholders)", "owner": "<core org name or empty>"}. '
+                     "No wrapper keys, no prose, no markdown fences.")
+        else:
+            user += ("\n\nREMINDER: output ONLY a JSON array of 8-12 STRINGS. Each "
+                     "string is one axis formatted 'ShortName: detailed description "
+                     "(example stakeholders)'. No objects, no wrapper keys, no prose, "
+                     "no markdown fences.")
     return None
 
 

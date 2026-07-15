@@ -415,6 +415,7 @@ export function createStudio(onExit) {
     roundsMap: new Map(),// round → {round, topics:[...]} accumulated from round_action
     appendedRound: 0,    // last round whose block was appended to the chat card
     axes: [],            // axis_expanded → [{short, count}] real expansion axes
+    axisOwner: null,     // snapshot of confirmed short→org-id linkage (Step 2 tree)
     reportSections: [],  // report_section_start/end → [{file, title, done}] distill card rows
     reportTotal: 0,      // report_progress.total_sections (outline length)
     reportProgress: 0,   // report_progress.progress (0-100)
@@ -426,7 +427,7 @@ export function createStudio(onExit) {
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
-    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.reportSections = [];
+    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
@@ -659,8 +660,25 @@ export function createStudio(onExit) {
         // Real expansion axes with per-axis stakeholder counts — replaces the
         // SIM mock groups (and the fabricated 342/79/81… totals) everywhere.
         if (d.short_name) {
+          // Snapshot the confirmed axes' org linkage ONCE, before the live
+          // list starts overwriting state.axes — later events still resolve
+          // which core org each group sits under (Step 2 tree / record card).
+          if (!LIVE.axisOwner) {
+            LIVE.axisOwner = {};
+            state.axes.forEach((a) => {
+              const k = (a.short || '').trim().toLowerCase();
+              if (k && a.by) LIVE.axisOwner[k] = a.by;
+            });
+          }
+          const ownerOf = (s) => {
+            const t = String(s || '').trim().toLowerCase();
+            if (!t) return null;
+            if (LIVE.axisOwner[t] != null) return LIVE.axisOwner[t];
+            const hit = Object.keys(LIVE.axisOwner).find((k) => k.startsWith(t) || t.startsWith(k));
+            return hit ? LIVE.axisOwner[hit] : null;
+          };
           LIVE.axes.push({ short: String(d.short_name), count: d.count || 0 });
-          state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: null }));
+          state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: ownerOf(a.short) }));
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
         }
         break;
@@ -924,17 +942,33 @@ export function createStudio(onExit) {
       state._orgSeq = state.decisionCore.length;
     }
     const axes = Array.isArray(d.axes) ? d.axes : [];
+    // axis_owners[i] names the core org that influences axes[i] ("" = none) —
+    // resolve it to the org id so Step 2's subordination tree groups the
+    // stakeholder groups under their org instead of piling into "Unassigned".
+    const owners = Array.isArray(d.axis_owners) ? d.axis_owners : [];
+    const orgIdByName = (nm) => {
+      const t = String(nm || '').trim().toLowerCase();
+      if (!t) return null;
+      const hit = state.decisionCore.find((c) => (c.name || '').trim().toLowerCase() === t)
+        || state.decisionCore.find((c) => {
+          const n = (c.name || '').trim().toLowerCase();
+          return n && (n.includes(t) || t.includes(n));
+        });
+      return hit ? hit.id : null;
+    };
     if (axes.length) {
-      state.axes = axes.filter((x) => typeof x === 'string' && x.trim()).map((x) => {
-        const m = x.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-        const desc = m ? m[2] : x;
-        const eg = (desc.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '';
-        return {
-          short: (m ? m[1] : x).trim().slice(0, 40),
-          desc: desc.replace(/[（(][^（）()]+[）)]\s*$/, '').trim(),
-          eg, by: null,
-        };
-      });
+      state.axes = axes.map((x, i) => ({ x, owner: owners[i] }))
+        .filter((p) => typeof p.x === 'string' && p.x.trim())
+        .map(({ x, owner }) => {
+          const m = x.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+          const desc = m ? m[2] : x;
+          const eg = (desc.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '';
+          return {
+            short: (m ? m[1] : x).trim().slice(0, 40),
+            desc: desc.replace(/[（(][^（）()]+[）)]\s*$/, '').trim(),
+            eg, by: orgIdByName(owner),
+          };
+        });
     } else if (structure.length) {
       // Analysis returned real orgs but no axes (backend generate_axes
       // fallback). Keep the mock groups OUT — real Singapore agencies over

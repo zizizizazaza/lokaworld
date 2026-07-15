@@ -83,3 +83,46 @@ class TestGenerateAxes:
         fn = _fn(json.dumps(many))
         out = generate_axes("t", "market", complete_fn=fn)
         assert out is not None and len(out) == 12
+
+
+class TestAxisOwners:
+    STRUCTURE = [{"name": "Economic Development Board", "mandate": "econ",
+                  "children": []},
+                 {"name": "Tourism Board", "mandate": "tourism",
+                  "children": []}]
+
+    def test_owner_objects_returned_aligned(self):
+        import json
+        objs = [{"axis": s, "owner": "Tourism Board" if i % 2 else "Economic Development Board"}
+                for i, s in enumerate(STRS)]
+        fn = _fn(json.dumps(objs))
+        res = generate_axes("t", "market", complete_fn=fn,
+                            structure=self.STRUCTURE, return_owners=True)
+        assert res is not None
+        axes, owners = res
+        assert axes == STRS
+        assert len(owners) == len(axes)
+        assert owners[0] == "Economic Development Board"
+        assert owners[1] == "Tourism Board"
+        # structure prompt asks for the object form
+        assert '"owner"' in fn.last_user
+
+    def test_plain_strings_still_ok_with_return_owners(self):
+        # attempt-2 string fallback (or a model ignoring the object ask)
+        # degrades to empty owners, never to a failure
+        fn = _fn('["%s"]' % '", "'.join(STRS))
+        res = generate_axes("t", "market", complete_fn=fn,
+                            structure=self.STRUCTURE, return_owners=True)
+        assert res is not None
+        axes, owners = res
+        assert axes == STRS
+        assert owners == [""] * len(STRS)
+
+    def test_default_call_shape_unchanged(self):
+        # run-time callers (workflow_nodes) keep getting a plain list
+        import json
+        objs = [{"axis": s, "owner": "Tourism Board"} for s in STRS]
+        fn = _fn(json.dumps(objs))
+        out = generate_axes("t", "market", complete_fn=fn,
+                            structure=self.STRUCTURE)
+        assert out == STRS

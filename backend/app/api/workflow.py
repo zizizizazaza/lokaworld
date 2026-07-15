@@ -640,14 +640,19 @@ def workflow_analyze_topic():
                                       marginals=analysis.get("marginals"))
         # Expansion-axes preview (each line = title + example names) — the
         # user can delete/add axes on the confirm card; edited axes ride the
-        # DAG and replace run-time axis generation verbatim.
-        axes = generate_axes(question, angle=angle, structure=structure) or []
+        # DAG and replace run-time axis generation verbatim. axis_owners[i]
+        # names the core org that influences axes[i] ("" = none) — display-
+        # only linkage for Step 2's subordination tree, never sent to the DAG.
+        axes_res = generate_axes(question, angle=angle, structure=structure,
+                                 return_owners=True)
+        axes, axis_owners = axes_res if axes_res else ([], [])
         return jsonify({"success": True, "data": {
             "angle": angle,
             "summary": analysis.get("summary", ""),
             "marginals": analysis.get("marginals") or {},
             "structure": structure,
             "axes": axes,
+            "axis_owners": axis_owners,
         }})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-topic failed: {e}", exc_info=True)
