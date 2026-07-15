@@ -143,8 +143,12 @@ function mockKGData() {
 // A single canonical scenario whose data drives every step's UI. Replaces
 // the old generic mocks so the walkthrough tells ONE coherent story end to
 // end: the 2025-09 Fed 50bp cut and its 6-month effect on ASEAN-5 markets.
+// `topic` is also the composer PREFILL for new sessions — kept as the
+// English Eras Tour scenario (the canonical live-run demo); with a backend
+// present the analysis gate means none of the Fed-themed SIM data below is
+// ever shown for it.
 const SIM = {
-  topic: '2025年9月美联储降息50bp后，未来6个月对ASEAN-5股市、汇率与跨境资本流动的影响',
+  topic: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
   meta: { angle: 'market · macro', horizon: '6 months', as_of: '2025-09-30', unit: 'USD bn', target_metric: 'ASEAN-5 外资股票组合净流入' },
   step1_frame_the_core: {
     narrative: 'Lock who decides the outcome → build the whole ecosystem → let them simulate',
