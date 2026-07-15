@@ -78,6 +78,10 @@ function resetLiveAcc() {
     agentEdges: [],            // {from, to, relation} — real interaction edges, agent uuids
     agentEdgeKeys: new Set(),  // dedup key "uuidA|uuidB" (unordered) so repeat interactions don't stack
     agentByName: new Map(),    // agent name → `agent:${id}` uuid (for round_action targets)
+    agentIds: new Set(),       // dedup: backend can emit agent_spawned twice for the same
+                               // profile (a second sim node re-runs the prepare backfill
+                               // with a fresh in-function dedup set) — without this every
+                               // agent is drawn twice (the "101 agents / 219 nodes" bug)
     agents: [],                // {id, name, type, summary}
     coreDepts: new Set(),      // confirmed decision-core unit/dept names (lowercased) → orange highlight
     world: null,               // build_world influence graph {nodes, edges} → THE knowledge graph
@@ -533,6 +537,12 @@ let metricsBaseline = staticMetricsBaseline;
 // When a real project is loaded, this holds the raw Zep graph (nodes/edges)
 // so the KG canvas can render user data instead of the procedural mock.
 let customGraphData = null;
+
+// Real node/edge/agent counts captured by _loadProject. Kept at module scope
+// so _runAnimation's "Project loaded" narrative can use reliable numbers even
+// when customGraphData was nulled out (timeline-replay path) or the header
+// pills haven't been repainted yet on a re-entry. null until a project loads.
+let _loadedCounts = null;
 
 // Amplified agents carry a technical suffix "_<segment-tag>_<variant>" on their
 // name (e.g. "RetailAndTransportCompany #1_local_0", "…#2_regional-MY_1") — the
@@ -1905,6 +1915,7 @@ export function createAgents(onComplete) {
     //       node never fires the sparkles fade-out, so the sparkles and the
     //       new nodes render on top of each other. This is the reported bug.
     customGraphData = null;
+    _loadedCounts = null;
     resetLiveAcc();
     _liveGrowStarted = false;
     if (el._cosmosRebuild) { try { el._cosmosRebuild(); } catch (_) {} }
@@ -1945,6 +1956,7 @@ export function createAgents(onComplete) {
     // would strand the planning sparkles over a stale graph). The live
     // accumulator below becomes the sole data source for this run.
     customGraphData = null;
+    _loadedCounts = null;
     resetLiveAcc();
     _resetRightPanelToLive(el);
     liveTimeline.reset();
@@ -2145,7 +2157,8 @@ export function createAgents(onComplete) {
         _setBoth(statA, kgA, liveAcc.agentsTargetTotal);
         break;
       case 'agent_spawned':
-        if (d.id) {
+        if (d.id && !liveAcc.agentIds.has(String(d.id))) {
+          liveAcc.agentIds.add(String(d.id));
           const aname = d.name || d.id;
           liveAcc.agents.push({
             id: d.id, name: aname,
@@ -2462,7 +2475,15 @@ export function createAgents(onComplete) {
 
     // Loaded project (#agents?project=...): graph already hydrated — timeline
     // summary + enable launch; do not run the Taylor demo narrative.
-    if (customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length) {
+    // `customGraphData` holds the stored bundle, BUT when a live-run timeline
+    // was replayed into the canvas _loadProject sets customGraphData=null (the
+    // accumulator drives the canvas instead). In that case a re-entry must
+    // STILL take this ready branch — key off _loadedProjectId so a replayed
+    // project doesn't fall through to the "No simulation running" empty state
+    // on the second visit. Node/edge counts fall back to the header pills.
+    const _hasStoredGraph = customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length;
+    const _hasLoadedProject = !!_loadedProjectId;
+    if (_hasStoredGraph || _hasLoadedProject) {
       // A real graph is on screen — the planning sparkles must not linger.
       // This path (loaded/prior project) bypasses schedCanvasRebuild, which is
       // where the sparkles normally retire, so clear them explicitly. Without
@@ -2475,10 +2496,22 @@ export function createAgents(onComplete) {
       // everything appended below into an invisible container.
       liveTimeline.reset();
       liveTimeline.show();
-      const rn = customGraphData.nodes.length;
-      const re = Array.isArray(customGraphData.edges) ? customGraphData.edges.length : 0;
-      let ra = agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
-      if (!ra) ra = rn;
+      // Counts for the "Project loaded" line. customGraphData may be null
+      // (timeline was replayed into the canvas), so prefer the reliable numbers
+      // _loadProject stashed; then the stored graph; then the header pills.
+      const _pillCount = (sel) => {
+        const t = el.querySelector(sel)?.textContent || '';
+        const n = parseInt(t.replace(/[^0-9]/g, ''), 10);
+        return Number.isFinite(n) ? n : 0;
+      };
+      const rn = (_loadedCounts && _loadedCounts.nodes)
+        || (_hasStoredGraph ? customGraphData.nodes.length : _pillCount('#kg-node-count'));
+      const re = (_loadedCounts && _loadedCounts.edges)
+        || (_hasStoredGraph && Array.isArray(customGraphData.edges)
+              ? customGraphData.edges.length : _pillCount('#kg-edge-count'));
+      let ra = (_loadedCounts && _loadedCounts.agents)
+        || agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
+      if (!ra) ra = _hasStoredGraph ? rn : (_pillCount('#kg-agent-count') || rn);
       liveTimeline.appendNarrative(
         `**Project loaded** — ${rn.toLocaleString()} nodes, ${re.toLocaleString()} edges, ~${ra.toLocaleString()} agents.`,
       );
@@ -2590,8 +2623,31 @@ export function createAgents(onComplete) {
     const urlHasContext = /[?&]project=/.test(hash) || hasRunParam;
 
     // If the URL says there IS a run/project, defer to the owning path
-    // (live streaming or project load) and leave the UI alone.
-    if (urlHasContext) return;
+    // (live streaming or project load). BUT: on a REPEAT visit to an
+    // already-loaded project (Report → Simulation → Report → Simulation),
+    // goToScreen's auto-hydrate skips _loadProject (its _lastLoadedProjectId
+    // dedupe guard fires) and _runAnimation won't re-run (_animated guard),
+    // so nobody re-hides the "No simulation running" overlay that a prior
+    // load-race left showing. Result: the empty state sits ON TOP of a
+    // fully-loaded "Sandbox ready" panel (right panel says 122 nodes, centre
+    // says "no run"). So when the URL's project is one we've ALREADY loaded,
+    // reconcile the UI here instead of blindly returning.
+    if (urlHasContext) {
+      const pm = hash.match(/project=([^&]+)/);
+      const urlPid = pm && pm[1] ? decodeURIComponent(pm[1]) : null;
+      const alreadyLoaded = urlPid && _loadedProjectId === urlPid
+        && !progressiveRunActive && !planningActive;
+      if (alreadyLoaded) {
+        // A real project is loaded — the empty overlay must not linger.
+        const _emptyR = el.querySelector('#sim-empty');
+        if (_emptyR) _emptyR.style.display = 'none';
+        // Re-assert the "Sandbox ready" panel + graph. _runAnimation is
+        // idempotent for a loaded project (its ready-branch just repaints the
+        // panel and replays history once), and it re-hides the overlay too.
+        if (el._runAnimation) { try { el._runAnimation(); } catch (_) {} }
+      }
+      return;
+    }
 
     // URL is bare. If the module flags still say "live", that's a STALE
     // residue — a real live run always carries ?run= in the URL. So a bare
@@ -2607,6 +2663,8 @@ export function createAgents(onComplete) {
     // Wipe the previous run's residue so it doesn't masquerade as a
     // current world model.
     customGraphData = null;
+    _loadedCounts = null;
+    _loadedProjectId = null;
     resetLiveAcc();
     _hidePlanningSparkles();
     liveTimeline.reset();
@@ -2802,7 +2860,11 @@ export function createAgents(onComplete) {
           liveAcc.world = { nodes: d.nodes || [], edges: d.edges || [] };
           break;
         case 'agent_spawned':
-          if (d.id) {
+          // Same id-dedup as the live handler: archived timelines can carry
+          // the same agent twice (double backend emission), and replay must
+          // not draw duplicates either.
+          if (d.id && !liveAcc.agentIds.has(String(d.id))) {
+            liveAcc.agentIds.add(String(d.id));
             const aname = d.name || d.id;
             liveAcc.agents.push({
               id: d.id, name: aname, type: d.type || 'Agent', summary: d.summary || '',
@@ -2920,6 +2982,11 @@ export function createAgents(onComplete) {
       if (!realAgents && realNodes) {
         realAgents = realNodes;
       }
+
+      // Stash reliable counts for _runAnimation's "Project loaded" narrative —
+      // it can't trust customGraphData (nulled after timeline replay) or the
+      // pills (may not be repainted yet on a re-entry).
+      _loadedCounts = { nodes: realNodes, edges: realEdges, agents: realAgents };
 
       const setStat = (sel, n) => {
         const e = el.querySelector(sel);

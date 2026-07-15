@@ -839,7 +839,16 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # "Generating Agent Profiles: N/200" progress — instead of staying empty
     # until all profiles finish and then popping in at once. These are shared
     # with the final backfill sweep so a profile is only ever emitted once.
-    emitted_agent_ids: set = set()
+    #
+    # The set lives on ctx, NOT as a function local: an LLM-planned DAG can
+    # contain a SECOND node that re-enters this handler (e.g. dual-scenario
+    # sims each preparing the simulation — "Preparation already complete").
+    # A fresh local set on that second pass re-emitted every agent_spawned,
+    # drawing the whole population twice (the "101 agents / 219 nodes" bug).
+    emitted_agent_ids = getattr(ctx, "emitted_agent_ids", None)
+    if emitted_agent_ids is None:
+        emitted_agent_ids = set()
+        ctx.emitted_agent_ids = emitted_agent_ids
     agent_emit_index = 0            # global running index across all waves
     agents_total_announced = False
 

@@ -481,25 +481,39 @@ def audit_report_consistency(
 ) -> Optional[Dict[str, Any]]:
     """One-pass numeric audit of the assembled report. Returns
     {"issues": [...]} or None on failure. Never raises."""
-    try:
-        fact_block = (
-            f"FACT SHEET (locked source of truth):\n{fact_sheet_md}\n\n"
-            if fact_sheet_md else
-            "No fact sheet was available for this run — audit only for "
-            "cross-section conflicts and arithmetic errors.\n\n"
+    fact_block = (
+        f"FACT SHEET (locked source of truth):\n{fact_sheet_md}\n\n"
+        if fact_sheet_md else
+        "No fact sheet was available for this run — audit only for "
+        "cross-section conflicts and arithmetic errors.\n\n"
+    )
+    user_msg = f"{fact_block}REPORT:\n{full_markdown[:90000]}"
+    # Two attempts: audits with many findings + long quotes overran the old
+    # 4096-token default and the truncated JSON failed to parse — twice the
+    # whole audit stage silently skipped. Attempt 2 also tightens the ask so
+    # the output physically fits.
+    for attempt in (1, 2):
+        try:
+            result = llm.chat_json(
+                messages=[
+                    {"role": "system", "content": _AUDIT_SYSTEM},
+                    {"role": "user", "content": user_msg},
+                ],
+                temperature=0.1,
+                max_tokens=8192,
+            )
+            if isinstance(result, dict) and isinstance(result.get("issues"), list):
+                return result
+            logger.warning("consistency audit returned unexpected shape; "
+                           f"attempt {attempt}/2")
+        except Exception as e:
+            logger.warning(f"consistency audit attempt {attempt}/2 failed: {e}")
+        user_msg = (
+            f"{fact_block}REPORT:\n{full_markdown[:90000]}\n\n"
+            "NOTE: your previous output was invalid/truncated JSON. Output "
+            "AT MOST the 10 most severe issues, keep every quote under 150 "
+            "characters, and emit strict JSON only."
         )
-        result = llm.chat_json(
-            messages=[
-                {"role": "system", "content": _AUDIT_SYSTEM},
-                {"role": "user", "content": f"{fact_block}REPORT:\n{full_markdown[:90000]}"},
-            ],
-            temperature=0.1,
-        )
-        if isinstance(result, dict) and isinstance(result.get("issues"), list):
-            return result
-        logger.warning("consistency audit returned unexpected shape; discarding")
-    except Exception as e:
-        logger.warning(f"consistency audit failed: {e}")
     return None
 
 
