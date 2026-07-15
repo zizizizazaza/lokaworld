@@ -2170,9 +2170,13 @@ export function createStudio(onExit) {
     // The world graph shows during the setup wizard too (dark), so orgs/groups
     // grow in the right panel as the user fills Steps 1–2.
     const setupGraph = !state.simStarted && state.ready;
-    const dark = setupGraph || (state.simStarted && state.tab === 'graph');
+    const dark = setupGraph || (!state.simStarted && state.analyzing) || (state.simStarted && state.tab === 'graph');
     work.classList.toggle(`${NS}-work--dark`, dark);
-    work.classList.toggle(`${NS}-work--bare`, !state.simStarted && !state.ready);
+    work.classList.toggle(`${NS}-work--bare`, !state.simStarted && !state.ready && !state.analyzing);
+    // The sparkles ambience only lives in specific scenario-phase panels;
+    // renderScenarioWork re-mounts it where wanted, every other panel must
+    // not leak a detached tsparticles loop.
+    teardownSparkles();
     if (!state.simStarted) return renderScenarioWork();
     if (state.tab === 'config') return renderConfigWork();
     if (state.tab === 'report') return renderReportWork();
@@ -2187,23 +2191,46 @@ export function createStudio(onExit) {
     // stakeholder groups radiate out at Step 2.
     if (!state.ready) {
       teardownKG();
-      // While the topic analysis is in flight the panel says so — Step 1 is
-      // deliberately blocked on the real decision core (template orgs would
-      // read as wrong data for this scenario).
-      const waiting = state.analyzing;
+      // While the topic analysis is in flight: the "Building LokaWorld"
+      // sparkles ambience (same effect as the simulation screen's planning
+      // wait) instead of a static placeholder — Step 1 is deliberately
+      // blocked on the real decision core.
+      if (state.analyzing) {
+        work.innerHTML = workHeaderHtml() + `
+          <div class="${NS}-kg">
+            <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+            <div class="${NS}-kg-overlay"><p>Analyzing your scenario · identifying the decision core</p></div>
+          </div>`;
+        wireProgress();
+        mountAmbience('Analyzing your scenario');
+        return;
+      }
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-empty">
-          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg${waiting ? ` ${NS}-empty-svg--pulse` : ''}">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
             <circle cx="36" cy="36" r="25"/>
             <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
             <path d="M36 11v50" stroke-dasharray="2 5"/>
           </svg>
-          <h3>${waiting ? `Analyzing your scenario<span class="${NS}-proc-dots">…</span>` : 'Nothing running yet'}</h3>
-          <p>${waiting
-            ? 'Identifying the real decision core and stakeholder groups behind your scenario — Step 1 opens here as soon as they are ready (usually a few seconds).'
-            : 'Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.'}</p>
+          <h3>Nothing running yet</h3>
+          <p>Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.</p>
         </div>`;
       wireProgress();
+      return;
+    }
+    // Step 1 (core orgs only): an org ring carries no real structure — the
+    // links are decorative and the labels are hidden at that zoom. Keep the
+    // "Building LokaWorld" ambience instead; the world graph mounts at
+    // Step 2, when the org→group subordination makes it a real structure.
+    if (state.setupStep === 1) {
+      teardownKG();
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-kg">
+          <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+          <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
+        </div>`;
+      wireProgress();
+      mountAmbience('Core organizations locked · stakeholder groups come next');
       return;
     }
     work.innerHTML = workHeaderHtml() + kgPanelHtml();
@@ -2386,14 +2413,14 @@ export function createStudio(onExit) {
       state.setupStep = 2;
       showReviewForm();
       updateProgressHeader();
-      refreshWorld();
+      renderWork();   // Step 1 ambience → Step 2 world graph (panel type swaps)
     });
     const backBtn = el.querySelector(`#${NS}-back-step`);
     if (backBtn) backBtn.addEventListener('click', () => {
       state.setupStep = 1;
       showReviewForm();
       updateProgressHeader();
-      refreshWorld();
+      renderWork();   // back to the Step 1 ambience
     });
     // Live-edit the decision core. Any hand edit marks the structure as
     // user-authored, so startRealRun trusts it even if the analysis failed.
@@ -2689,6 +2716,35 @@ export function createStudio(onExit) {
 
   function teardownKG() {
     if (kgHandle) { try { kgHandle.destroy(); } catch { /* noop */ } kgHandle = null; }
+  }
+
+  // ── "Building LokaWorld" sparkles ambience ─────────────────────────────
+  // The simulation screen's planning-wait effect (components/sparkles.js),
+  // reused for the analyzing wait and Step 1 — phases where the world graph
+  // has no real structure to show yet. Token-guarded: a re-render that
+  // supersedes a mount in flight wins, the stale mount self-destroys.
+  let sparklesHandle = null;
+  let sparklesToken = 0;
+  async function mountAmbience(subtitle) {
+    const token = ++sparklesToken;
+    if (!work.querySelector(`#${NS}-kg-canvas`)) return;
+    try {
+      const { mountSparkles } = await import('../components/sparkles.js');
+      const target = work.querySelector(`#${NS}-kg-canvas`);
+      if (token !== sparklesToken || !target) return;
+      const handle = await mountSparkles(target, {
+        color: '#E7C878', density: 200, speed: 3,
+        title: 'Building LokaWorld', subtitle,
+      });
+      if (token !== sparklesToken || !work.contains(handle.el)) { handle.destroy(); return; }
+      sparklesHandle = handle;
+    } catch (e) {
+      console.debug('[studio] sparkles ambience skipped:', e && e.message);
+    }
+  }
+  function teardownSparkles() {
+    sparklesToken++;                    // invalidate any mount in flight
+    if (sparklesHandle) { try { sparklesHandle.destroy(); } catch { /* noop */ } sparklesHandle = null; }
   }
 
   // ── READ-ONLY real backend data (Causal Graph + Report tabs) ──────────
@@ -3254,6 +3310,7 @@ export function createStudio(onExit) {
     clearInterval(popTimer);
     clearKGTimers();
     teardownKG();
+    teardownSparkles();
   };
 
   return el;
