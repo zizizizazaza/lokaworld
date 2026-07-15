@@ -34,8 +34,8 @@
 
 | 状态 | # | 问题 | 说明 |
 |---|---|---|---|
-| ⬜ | C1 | Step 5(Distill)约 10 分钟空窗:右上显示 Stage 5 进行中,左栏没有任何过程卡 | 她的 mock 里 distill 是瞬时的,没设计过程卡。时间线有 `report_section_start/chunk/end` 事件(实测一次 run 215 条 chunk)可做"正在撰写第 N/6 章"流式过程卡——**新增卡片需她设计/同意** |
-| ⬜ | C2 | 报告阶段追问(底部 composer)是假 resim:1.1 秒动画+mock 数字抖动 | **提问式**已确认可复用 #report 页 "Ask the model" 机制:`POST /api/chat/stream`(SSE,无状态,报告全文做 context)→ 抽共享模块 `src/lib/report_chat.js`,studio 左栏聊天流原生适配,~1-2 小时;**改假设式**("改成 12 周重跑")后端只有全量重跑,她 mock 承诺的"数字原地更新+高亮"无对应能力——需产品拍板。接入后对改假设类请求回复引导语,导向已接真的 Config"更新并重播" |
+| ✅ `9e61621` | C1 | Step 5(Distill)约 10 分钟空窗:右上显示 Stage 5 进行中,左栏没有任何过程卡 | 她的 mock 里 distill 是瞬时的,没设计过程卡。时间线有 `report_section_start/chunk/end` 事件(实测一次 run 215 条 chunk)可做"正在撰写第 N/6 章"流式过程卡——**新增卡片需她设计/同意** |
+| ✅ `9e61621`(提问式) | C2 | 报告阶段追问(底部 composer)是假 resim:1.1 秒动画+mock 数字抖动 | **提问式**已确认可复用 #report 页 "Ask the model" 机制:`POST /api/chat/stream`(SSE,无状态,报告全文做 context)→ 抽共享模块 `src/lib/report_chat.js`,studio 左栏聊天流原生适配,~1-2 小时;**改假设式**("改成 12 周重跑")后端只有全量重跑,她 mock 承诺的"数字原地更新+高亮"无对应能力——需产品拍板。接入后对改假设类请求回复引导语,导向已接真的 Config"更新并重播" |
 | ⬜ | C3 | composer 占位符里的 "inject an event"(中途注入事件)与 Config 页 assumptions 滑杆 | 后端完全没有对应能力。建议她先把 "inject an event" 从占位符文案中拿掉;assumptions 滑杆要么触发全量重跑要么隐藏——产品决策 |
 
 ---
