@@ -51,6 +51,7 @@
 ## 已完成的接入(背景参考)
 
 - ✅ analyze-topic 后台并行调用,决策核心/轴替换 mock(交互无感)— `fb0b30b`
+- ✅ Step 1 阻塞到 analyze-topic 落地才出现(模板组织不再冒充真实结构;30s 超时兜底 + 分析失败明示警告;startRealRun 仅在真分析/用户手改时携带 topic_analysis,否则后端自行分析;手改后 late 分析不再覆盖)— `f8b9897`
 - ✅ Run → plan(携带用户编辑的 structure/axes)+ run;401/403/429 错误处理 — `fb0b30b`
 - ✅ timeline 事件消费器(2s 游标轮询):agents_total / agent_spawned / world_built / round_progress / round_action / node_completed / node_failed — `fb0b30b`
 - ✅ 完成态:project_id → loadRealData 填图谱/报告 Tab;人口/讨论 Tab 读 LIVE 数据 — `fb0b30b`
