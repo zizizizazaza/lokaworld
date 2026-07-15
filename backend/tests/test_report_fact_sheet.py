@@ -173,6 +173,55 @@ class TestValidateFactSheet:
         errs = validate_fact_sheet(fs)
         assert any("baseline_facts[0]" in e for e in errs)
 
+    # ── headline vs base-scenario cross-checks ──
+    # base scenario in _good_sheet: direct [300,400] indirect [350,450]
+    # total [650,850] gdp [400,500]
+
+    def test_headline_total_conflicting_with_base_rejected(self):
+        fs = _good_sheet()
+        fs["metrics"].append({
+            "key": "total_economic_impact", "label": "Total impact",
+            "value": [320, 400], "unit": "SGD million",
+            "source": "WEB", "note": ""})  # mid 360 vs base.total mid 750
+        errs = validate_fact_sheet(fs)
+        assert any("total_economic_impact" in e and "scenarios.base.total" in e
+                   for e in errs)
+
+    def test_headline_total_matching_base_passes(self):
+        fs = _good_sheet()
+        fs["metrics"].append({
+            "key": "total_economic_impact", "label": "Total impact",
+            "value": [650, 850], "unit": "SGD million",
+            "source": "MODELED", "note": ""})
+        assert validate_fact_sheet(fs) == []
+
+    def test_headline_direct_checked_against_base_direct(self):
+        fs = _good_sheet()
+        fs["metrics"].append({
+            "key": "total_direct_impact", "label": "Direct",
+            "value": [500, 600], "unit": "SGD million",
+            "source": "MODELED", "note": ""})  # mid 550 vs base.direct mid 350
+        errs = validate_fact_sheet(fs)
+        assert any("scenarios.base.direct" in e for e in errs)
+
+    def test_gdp_metric_checked_against_base_gdp(self):
+        fs = _good_sheet()
+        fs["metrics"].append({
+            "key": "gdp_contribution", "label": "GDP value-add",
+            "value": [160, 220], "unit": "SGD million",
+            "source": "MODELED", "note": ""})  # mid 190 vs base gdp mid 450
+        errs = validate_fact_sheet(fs)
+        assert any("gdp_contribution" in e and "scenarios.base" in e
+                   for e in errs)
+
+    def test_non_currency_total_metric_not_cross_checked(self):
+        fs = _good_sheet()
+        fs["metrics"].append({
+            "key": "total_attendance", "label": "Attendance",
+            "value": [300000, 360000], "unit": "persons",
+            "source": "MODELED", "note": ""})
+        assert validate_fact_sheet(fs) == []
+
 
 class TestRenderFactSheetMd:
     def test_renders_metrics_and_scenarios(self):
@@ -222,7 +271,9 @@ class TestBuildFactSheet:
         llm = _StubLLM(json_responses=[_good_sheet()])
         fs = build_fact_sheet(llm, "predict X", scenario_mode="dual")
         assert fs is not None
-        assert len(llm.json_calls) == 1
+        # main call + note-arithmetic spot check (which errors on the empty
+        # queue and is treated as "no findings")
+        assert len(llm.json_calls) == 2
 
     def test_retries_on_validation_failure_then_succeeds(self):
         bad = _good_sheet()
@@ -230,7 +281,7 @@ class TestBuildFactSheet:
         llm = _StubLLM(json_responses=[bad, _good_sheet()])
         fs = build_fact_sheet(llm, "predict X")
         assert fs is not None
-        assert len(llm.json_calls) == 2
+        assert len(llm.json_calls) == 3  # attempt1 + attempt2 + note check
         # The retry prompt must carry the specific validator errors
         retry_user = llm.json_calls[1][-1]["content"]
         assert "must match within 10%" in retry_user
@@ -244,6 +295,31 @@ class TestBuildFactSheet:
     def test_never_raises_on_llm_error(self):
         llm = _StubLLM(json_responses=[])  # raises inside
         assert build_fact_sheet(llm, "predict X") is None
+
+    def test_note_arithmetic_mismatch_triggers_retry(self):
+        # attempt1: valid sheet, note check flags a mismatch → retry;
+        # attempt2: valid sheet, note check clean → accepted.
+        llm = _StubLLM(json_responses=[
+            _good_sheet(),
+            {"mismatches": [{"key": "ticket_revenue",
+                             "problem": "note says 60k x 2-2.5k but locked 120-150"}]},
+            _good_sheet(),
+            {"mismatches": []},
+        ])
+        fs = build_fact_sheet(llm, "predict X")
+        assert fs is not None
+        assert len(llm.json_calls) == 4
+        retry_user = llm.json_calls[2][-1]["content"]
+        assert "note arithmetic mismatch" in retry_user
+
+    def test_note_mismatch_on_final_attempt_still_accepts_sheet(self):
+        llm = _StubLLM(json_responses=[
+            _good_sheet(),
+            {"mismatches": [{"key": "a", "problem": "x"}]},
+            _good_sheet(),
+            {"mismatches": [{"key": "a", "problem": "x"}]},
+        ])
+        assert build_fact_sheet(llm, "predict X", max_attempts=2) is not None
 
 
 class TestExtractNumericDigest:

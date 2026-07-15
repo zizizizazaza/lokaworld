@@ -229,6 +229,49 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
             f"scenario totals must be ordered bear < base < bull "
             f"(got bear={totals['bear']:g}, base={totals['base']:g}, bull={totals['bull']:g})"
         )
+
+    # Cross-check headline metrics against the BASE scenario. Chapters quote
+    # both interchangeably, so a sheet that locks total_economic_impact =
+    # [320,400] while scenarios.base.total = [270,380] ships two conflicting
+    # canons into the report (observed in production). Only metrics in the
+    # sheet's own currency unit are compared — counts/percent metrics with
+    # "total" in the key (e.g. total attendance) are not economics totals.
+    base = scen.get("base")
+    if isinstance(base, dict) and not is_outcome_shape and isinstance(metrics, list):
+        currency = (fs.get("currency_unit") or "").strip().lower()
+        base_of = {
+            "direct": _midpoint(base.get("direct")),
+            "indirect": _midpoint(base.get("indirect")),
+            "total": _midpoint(base.get("total")),
+            "gdp": _midpoint(base.get("gdp_contribution")),
+        }
+        for m in metrics:
+            if not isinstance(m, dict):
+                continue
+            if (m.get("unit") or "").strip().lower() != currency or not currency:
+                continue
+            key = str(m.get("key") or "").lower()
+            if "gdp" in key:
+                field = "gdp"
+            elif "total" not in key:
+                continue
+            elif "direct" in key and "indirect" not in key:
+                field = "direct"
+            elif "indirect" in key:
+                field = "indirect"
+            else:
+                field = "total"
+            mid_metric = _midpoint(m.get("value"))
+            mid_base = base_of.get(field)
+            if mid_metric is None or mid_base is None or mid_base == 0:
+                continue
+            if _rel_err(mid_metric, mid_base) > 0.10:
+                errors.append(
+                    f"metrics.{m.get('key')} ({mid_metric:g}) conflicts with "
+                    f"scenarios.base.{'gdp_contribution' if field == 'gdp' else field} "
+                    f"({mid_base:g}) — chapters quote both, so they must agree "
+                    f"within 10%; align one of them"
+                )
     if len(gdps) == 3 and not (gdps["bear"] < gdps["base"] < gdps["bull"]):
         errors.append(
             f"scenario gdp_contribution must be ordered bear < base < bull "
@@ -345,6 +388,45 @@ def collect_web_context(requirement: str, llm=None) -> Optional[str]:
         return None
 
 
+_NOTE_AUDIT_SYSTEM = """\
+You audit the arithmetic INSIDE a fact sheet's notes. For each metric whose
+note shows an explicit calculation (e.g. "6 shows x 55k capacity x 400-600
+SGD average price"), recompute it (mind units/scales: k, thousand, million)
+and compare with the metric's locked value range. Flag only mismatches
+beyond ~15%. Notes without an explicit calculation are FINE — never flag
+them. Output STRICT JSON only:
+{"mismatches": [{"key": "<metric key>", "problem": "<note says A x B = C but
+locked value is D — one of them is wrong>"}]}
+Empty list when everything checks out."""
+
+
+def _check_note_arithmetic(llm, fs: Dict[str, Any]) -> List[str]:
+    """LLM spot-check: a note that SHOWS a formula must actually reproduce
+    its locked value (production case: note said 60k x 2,000-2,500 SGD but
+    the locked range was 160-220M — real product is 120-150M, and the report
+    inherited the broken derivation). Best-effort: any failure returns []."""
+    try:
+        payload = json.dumps(
+            {"currency_unit": fs.get("currency_unit"),
+             "metrics": fs.get("metrics") or []},
+            ensure_ascii=False)
+        result = llm.chat_json(
+            messages=[
+                {"role": "system", "content": _NOTE_AUDIT_SYSTEM},
+                {"role": "user", "content": payload[:15000]},
+            ],
+            temperature=0.1,
+        )
+        mismatches = (result or {}).get("mismatches") or []
+        return [
+            f"metrics.{m.get('key')}: note arithmetic mismatch — {m.get('problem')}"
+            for m in mismatches if isinstance(m, dict) and m.get("key")
+        ]
+    except Exception as e:
+        logger.warning(f"note-arithmetic spot check skipped: {e}")
+        return []
+
+
 def build_fact_sheet(
     llm,
     requirement: str,
@@ -380,9 +462,19 @@ def build_fact_sheet(
             else:
                 errors = validate_fact_sheet(fs)
             if not errors:
-                logger.info(f"fact sheet locked on attempt {attempt} "
-                            f"({len(fs.get('metrics', []))} metrics)")
-                return fs
+                # Code validation passed — spot-check note arithmetic. Found
+                # issues feed the same retry loop; on the LAST attempt accept
+                # the sheet anyway (a note-level flaw beats losing the whole
+                # locking mechanism).
+                note_errors = _check_note_arithmetic(llm, fs)
+                if not note_errors or attempt >= max_attempts:
+                    if note_errors:
+                        logger.warning("fact sheet accepted with note-arithmetic "
+                                       f"issues on final attempt: {note_errors}")
+                    logger.info(f"fact sheet locked on attempt {attempt} "
+                                f"({len(fs.get('metrics', []))} metrics)")
+                    return fs
+                errors = note_errors
             logger.warning(f"fact sheet attempt {attempt} failed validation: {errors}")
             messages.append({"role": "assistant", "content": json.dumps(fs, ensure_ascii=False)})
             messages.append({"role": "user", "content": _RETRY_TEMPLATE.format(
