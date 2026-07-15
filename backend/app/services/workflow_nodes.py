@@ -1362,6 +1362,26 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError(f"sim start failed: {start.get('error')}")
     ctx.save("04a_start.json", start["data"])
 
+    # Map each agent's OASIS user_id → its influence-graph node_id, so the action
+    # events below can carry node identity. The OASIS sim logs actions by integer
+    # agent_id + a generic display name ("Organization #1"); without this join the
+    # feed and the interaction graph lose the world identity and downstream can't
+    # tie an edge back to its node (e.g. the benchmark's core↔ecosystem metric).
+    id_to_node: Dict[Any, str] = {}
+    name_to_id: Dict[str, Any] = {}
+    try:
+        _pf = ctx.get(f"/api/simulation/{ctx.simulation_id}/profiles")
+        for _p in ((_pf.get("data") or {}).get("profiles") or []):
+            if not isinstance(_p, dict):
+                continue
+            _uid = _p.get("user_id")
+            _nid = _p.get("node_id")
+            if _uid is not None and _nid:
+                id_to_node[_uid] = str(_nid)
+        logger.info(f"{node.id} node identity map: {len(id_to_node)} agents → nodes")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} node identity map skipped: {e}")
+
     last_round_emitted = -1
     last_action_offset = 0
     while True:
@@ -1405,6 +1425,10 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                                    or args.get("original_author_name")
                                    or args.get("target_user_name")
                                    or args.get("comment_author_name") or "")
+                    # Learn this batch's name→id so a target (which only carries a
+                    # name) can still be resolved to its node below.
+                    if a.get("agent_name") and a.get("agent_id") is not None:
+                        name_to_id[a["agent_name"]] = a["agent_id"]
                     # Feed: only the first FEED_CAP of this batch, so the
                     # activity list grows at a readable pace.
                     if idx < FEED_CAP:
@@ -1419,6 +1443,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                         ctx.emit_event("round_action", {
                             "agent_id": a.get("agent_id"),
                             "agent_name": a.get("agent_name"),
+                            "node_id": id_to_node.get(a.get("agent_id"), ""),
                             "action_type": a.get("action_type"),
                             "target_name": target_name,
                             "content": content[:280] if content else "",
@@ -1429,6 +1454,8 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                     if src and target_name and src != target_name:
                         edge_batch.append({
                             "from_name": src, "to_name": target_name,
+                            "from_node": id_to_node.get(a.get("agent_id"), ""),
+                            "to_node": id_to_node.get(name_to_id.get(target_name), ""),
                             "relation": a.get("action_type") or "interacted",
                         })
                 # Ship edges in chunks so the SSE payload stays small.
@@ -1462,6 +1489,11 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
             # real follow/like/comment/repost behaviour, no synthetic padding.
             try:
                 all_acts = (actions["data"] or {}).get("actions") or []
+                # Complete name→id from the full log so BOTH edge endpoints (the
+                # target only carries a name) resolve to their node.
+                for a in all_acts:
+                    if a.get("agent_name") and a.get("agent_id") is not None:
+                        name_to_id[a["agent_name"]] = a["agent_id"]
                 seen_pairs = set()
                 edge_batch = []
                 for a in all_acts:
@@ -1479,6 +1511,8 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                     seen_pairs.add(key)
                     edge_batch.append({
                         "from_name": src, "to_name": tgt,
+                        "from_node": id_to_node.get(a.get("agent_id"), ""),
+                        "to_node": id_to_node.get(name_to_id.get(tgt), ""),
                         "relation": a.get("action_type") or "interacted",
                     })
                 # Ship in chunks so the SSE payload stays small.
