@@ -437,6 +437,7 @@ export function createStudio(onExit) {
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
+    _realProfilesLoaded = false; _realProfilesPromise = null;
   }
   const liveOn = () => LIVE.pending || LIVE.active;
   function agentTotalNow() { return LIVE.active && LIVE.agentTotal ? LIVE.agentTotal : (liveOn() && state.config.agents) || SIM_AGENT_TOTAL; }
@@ -1536,6 +1537,66 @@ export function createStudio(onExit) {
   // per faction, so the Population tab reads like a real crowd (not just 6).
   // Cached once per session so avatars/positions stay stable across re-renders.
   let _population = null;
+
+  // ── Real persona profiles ───────────────────────────────────────────────
+  // agent_spawned events only carry the roster line (name/type/profession/
+  // summary) — the FULL persona (age, gender, MBTI, country, real bio, the
+  // ~2000-char persona text, interested_topics) lives in the backend's
+  // reddit_profiles.json. Fetched lazily once (Population tab / first modal
+  // click) and merged into LIVE.agents in place, so cards and the detail
+  // modal show the real person instead of demo-template filler.
+  let _realProfilesLoaded = false;
+  let _realProfilesPromise = null;
+  async function ensureRealProfiles() {
+    if (_realProfilesLoaded) return true;
+    if (_realProfilesPromise) return _realProfilesPromise;
+    _realProfilesPromise = (async () => {
+      const pid = studioProjectId();
+      if (!pid || !liveOn()) return false;
+      try {
+        const { authFetchJson } = await import('../lib/api.js');
+        const sims = await authFetchJson(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`);
+        const rows = (sims && sims.data && (sims.data.simulations || sims.data)) || [];
+        const sid = (Array.isArray(rows) ? (rows[0] || {}) : rows).simulation_id;
+        if (!sid) return false;
+        const res = await authFetchJson(`/api/simulation/${encodeURIComponent(sid)}/profiles?platform=reddit`);
+        const profiles = (res && res.data && res.data.profiles) || [];
+        if (!profiles.length) return false;
+        const byName = new Map();
+        profiles.forEach((p) => {
+          const k = String(p.name || p.username || '').trim().toLowerCase();
+          if (k && !byName.has(k)) byName.set(k, p);
+        });
+        let merged = 0;
+        LIVE.agents.forEach((a) => {
+          const p = byName.get(String(a.name || '').trim().toLowerCase());
+          if (!p) return;
+          if (p.age) a.age = p.age;
+          if (p.gender) a.gender = p.gender;
+          if (p.mbti) a.mbti = p.mbti;
+          if (p.country) a.country = p.country;
+          if (p.profession) a.profession = p.profession;
+          if (p.bio) a.bio = p.bio;
+          if (p.persona) a.persona = p.persona;
+          if (Array.isArray(p.interested_topics) && p.interested_topics.length) a.topics = p.interested_topics;
+          merged += 1;
+        });
+        if (merged) {
+          _population = null;        // Population view rebuilds with real fields
+          _realProfilesLoaded = true;
+        }
+        return _realProfilesLoaded;
+      } catch (e) {
+        console.debug('[studio] real profiles skipped:', e && e.message);
+        return false;
+      } finally {
+        // Not loaded (mid-run without a project id, transient error) → allow
+        // a later retry instead of caching the failure for the session.
+        if (!_realProfilesLoaded) _realProfilesPromise = null;
+      }
+    })();
+    return _realProfilesPromise;
+  }
   function populationAgents() {
     // Real run: the Population tab shows the actual spawned agents.
     if (LIVE.active && LIVE.agents.length) return LIVE.agents;
@@ -1614,18 +1675,51 @@ export function createStudio(onExit) {
   }
   function agentModalHtml(a) {
     const facColor = agentColor(a);
+    const live = liveOn();
+    // gender arrives as M/F from the demo data and male/female/other from
+    // real profiles; institution accounts are 'other' with a fixed virtual
+    // age (30) — show '—' for age there rather than the placeholder.
+    const g = String(a.gender || '').toLowerCase();
+    const genderLabel = (g === 'm' || g === 'male') ? 'Male'
+      : (g === 'f' || g === 'female') ? 'Female'
+        : g === 'other' ? 'Other' : '—';
+    const isOrgAccount = g === 'other';
     const grid = [
-      ['Age', a.age ? `${a.age}` : '—'],
-      ['Gender', a.gender === 'M' ? 'Male' : a.gender === 'F' ? 'Female' : 'Other'],
+      ['Age', (a.age && !(live && isOrgAccount)) ? `${a.age}` : '—'],
+      ['Gender', genderLabel],
       ['Country / Region', a.country || '—'],
       ['MBTI', a.mbti || '—'],
     ];
-    const cards = agentDetailCards(a).map((c) => `
-      <div class="${NS}-pm-dcard">
-        <div class="${NS}-pm-dcard-t">${_esc(c.t)}</div>
-        <div class="${NS}-pm-dcard-d">${_esc(c.d)}</div>
-        <div class="${NS}-pm-dcard-b">${_esc(c.body)}</div>
-      </div>`).join('');
+    // Focus topics: real interested_topics when we have them. Live runs
+    // never fall back to the demo chips (they're Fed-scenario filler).
+    const topics = (a.topics && a.topics.length) ? a.topics.slice(0, 8) : (live ? [] : agentFocus(a));
+    const topicsHtml = topics.length ? `
+      <div class="${NS}-pm-sec-t">Focus topics</div>
+      <div class="${NS}-pm-tags">${topics.map((t) => `<span class="${NS}-pm-tag">${_esc(t)}</span>`).join('')}</div>` : '';
+    // Persona detail: the REAL ~2000-char persona once profiles are merged.
+    // Live runs never show the four demo-template cards (Fed-scenario
+    // filler posing as this agent's biography); while the profile fetch is
+    // still in flight show a quiet loading note, upgraded in place.
+    let detailHtml;
+    if (a.persona) {
+      detailHtml = `
+        <div class="${NS}-pm-sec-t">Persona detail</div>
+        <div class="${NS}-pm-persona">${_esc(a.persona)}</div>`;
+    } else if (live) {
+      detailHtml = `
+        <div class="${NS}-pm-sec-t">Persona detail</div>
+        <div class="${NS}-pm-persona ${NS}-pm-persona--loading">Loading the full persona…</div>`;
+    } else {
+      const cards = agentDetailCards(a).map((c) => `
+        <div class="${NS}-pm-dcard">
+          <div class="${NS}-pm-dcard-t">${_esc(c.t)}</div>
+          <div class="${NS}-pm-dcard-d">${_esc(c.d)}</div>
+          <div class="${NS}-pm-dcard-b">${_esc(c.body)}</div>
+        </div>`).join('');
+      detailHtml = `
+        <div class="${NS}-pm-sec-t">Persona detail</div>
+        <div class="${NS}-pm-dcards">${cards}</div>`;
+    }
     return `
       <button type="button" class="${NS}-pm-close" aria-label="Close">✕</button>
       <div class="${NS}-pm-hd">
@@ -1640,11 +1734,9 @@ export function createStudio(onExit) {
         ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
       </div>
       <div class="${NS}-pm-sec-t">Bio</div>
-      <div class="${NS}-pm-bio">${_esc(a.bio)}</div>
-      <div class="${NS}-pm-sec-t">Focus topics</div>
-      <div class="${NS}-pm-tags">${agentFocus(a).map((t) => `<span class="${NS}-pm-tag">${_esc(t)}</span>`).join('')}</div>
-      <div class="${NS}-pm-sec-t">Persona detail</div>
-      <div class="${NS}-pm-dcards">${cards}</div>`;
+      <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>
+      ${topicsHtml}
+      ${detailHtml}`;
   }
   let pmEl = null;
   function openAgentModal(name) {
@@ -1656,8 +1748,18 @@ export function createStudio(onExit) {
       el.appendChild(pmEl);
       pmEl.addEventListener('click', (e) => { if (e.target === pmEl || e.target.closest(`.${NS}-pm-close`)) closeAgentModal(); });
     }
+    pmEl.dataset.agent = name;
     pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true">${agentModalHtml(a)}</div>`;
     pmEl.classList.add('is-open');
+    // Real persona not merged yet → fetch and upgrade this modal in place
+    // (only if it's still open on the same agent when the data lands).
+    if (liveOn() && !a.persona && !_realProfilesLoaded) {
+      ensureRealProfiles().then((ok) => {
+        if (!ok || !pmEl || !pmEl.classList.contains('is-open') || pmEl.dataset.agent !== name) return;
+        const fresh = populationAgents().find((x) => x.name === name);
+        if (fresh) pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true">${agentModalHtml(fresh)}</div>`;
+      });
+    }
   }
   function closeAgentModal() { if (pmEl) pmEl.classList.remove('is-open'); }
 
@@ -3042,6 +3144,13 @@ export function createStudio(onExit) {
   // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
   function renderPopulationWork() {
     teardownKG();
+    // Kick the real-profile merge; when it lands, re-render so the cards
+    // pick up real age/MBTI/country/bio (guarded: only while still here).
+    if (liveOn() && !_realProfilesLoaded) {
+      ensureRealProfiles().then((ok) => {
+        if (ok && state.simStarted && state.tab === 'population') renderWork();
+      });
+    }
     const agents = populationAgents();
     const org = orgCounts();
     // Persona group filter — every distinct faction present.
@@ -3620,6 +3729,10 @@ function _injectStyles() {
   .st-pm-tag{font-size:.72rem; color:var(--st-accent); background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 22%,var(--st-line));
     border-radius:99px; padding:.22rem .6rem;}
   .st-pm-dcards{display:grid; grid-template-columns:1fr 1fr; gap:.6rem;}
+  .st-pm-persona{font-size:.8rem; line-height:1.65; color:var(--st-ink); background:var(--st-paper);
+    border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem;
+    max-height:16rem; overflow-y:auto; white-space:pre-wrap;}
+  .st-pm-persona--loading{color:var(--st-mut); font-style:italic;}
   .st-pm-dcard{background:var(--st-paper); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem;}
   .st-pm-dcard-t{font-size:.8rem; font-weight:600; color:var(--st-ink);}
   .st-pm-dcard-d{font-size:.66rem; color:var(--st-mut); margin:.15rem 0 .45rem;}
