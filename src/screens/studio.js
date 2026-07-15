@@ -1673,6 +1673,40 @@ export function createStudio(onExit) {
       { t: 'Social graph', d: 'Relationships & interaction circle', body: `Interacts mainly with ${fac} peers and ${a.is_core ? 'market participants' : 'policy-comms channels'}; influence concentrated within the bloc.` },
     ];
   }
+  // World-derived agents store the ROLE-BOUNDING prompt in `persona`
+  // (population_from_world.persona_prompt): "You are the X of Y / Objective:
+  // … / Constraint: … / Authority ★ · Influence ★★★ … / Information
+  // boundary: … / You mainly react to moves from: … / Speak and act only…".
+  // Parse it into fields so the modal renders it as readable cards, with the
+  // trailing meta-instructions (roleplay + language directives) dropped.
+  function parseRolePersona(text) {
+    const t = String(text || '');
+    if (!/You are the .+ of/.test(t) || !/Objective:/.test(t)) return null;
+    const grab = (re) => { const m = t.match(re); return m ? m[1].trim() : ''; };
+    const out = {
+      objective: grab(/Objective:\s*([^\n]+)/),
+      constraint: grab(/Constraint:\s*([^\n]+)/),
+      starsLine: grab(/(Authority\s*★[^\n]*)/),
+      boundary: grab(/Information boundary:\s*([^\n]+)/),
+      reacts: grab(/You mainly react to moves from:\s*([^\n]+)/),
+    };
+    return (out.objective || out.boundary) ? out : null;
+  }
+  // Oasis-generated personas in world runs may carry a prepended
+  // "[SOCIAL ROLE] You belong to … Always write in ENGLISH." bounding line —
+  // an instruction to the simulation LLM, not biography. Strip it for display.
+  function stripRoleMeta(text) {
+    let t = String(text || '');
+    if (t.startsWith('[SOCIAL ROLE]')) {
+      const cut = t.indexOf('Always write in ENGLISH.');
+      if (cut >= 0) {
+        const rest = t.slice(cut + 'Always write in ENGLISH.'.length).trim();
+        if (rest) t = rest;
+      }
+    }
+    return t;
+  }
+
   function agentModalHtml(a) {
     const facColor = agentColor(a);
     const live = liveOn();
@@ -1696,15 +1730,36 @@ export function createStudio(onExit) {
     const topicsHtml = topics.length ? `
       <div class="${NS}-pm-sec-t">Focus topics</div>
       <div class="${NS}-pm-tags">${topics.map((t) => `<span class="${NS}-pm-tag">${_esc(t)}</span>`).join('')}</div>` : '';
-    // Persona detail: the REAL ~2000-char persona once profiles are merged.
-    // Live runs never show the four demo-template cards (Fed-scenario
-    // filler posing as this agent's biography); while the profile fetch is
-    // still in flight show a quiet loading note, upgraded in place.
+    // Persona detail: the REAL persona once profiles are merged. Two real
+    // shapes exist: world-derived agents carry the ROLE-BOUNDING prompt
+    // (Objective / Constraint / stars / information boundary) — parsed into
+    // readable cards with the meta-instructions dropped; oasis-generated
+    // agents carry a biography — shown as text (any [SOCIAL ROLE] prefix
+    // stripped). Live runs never show the four demo-template cards
+    // (Fed-scenario filler posing as this agent's biography); while the
+    // profile fetch is in flight a quiet loading note upgrades in place.
     let detailHtml;
-    if (a.persona) {
+    const rp = a.persona ? parseRolePersona(a.persona) : null;
+    if (rp) {
+      const cards = [
+        rp.objective && { t: 'Objective', d: 'What this role pursues on this topic', body: rp.objective },
+        rp.constraint && { t: 'Constraint', d: 'What limits its actions', body: rp.constraint },
+        rp.boundary && { t: 'Information boundary', d: 'What it can actually know', body: rp.boundary },
+        rp.reacts && { t: 'Reacts to', d: 'Upstream forces it responds to', body: rp.reacts },
+      ].filter(Boolean).map((c) => `
+        <div class="${NS}-pm-dcard">
+          <div class="${NS}-pm-dcard-t">${_esc(c.t)}</div>
+          <div class="${NS}-pm-dcard-d">${_esc(c.d)}</div>
+          <div class="${NS}-pm-dcard-b">${_esc(c.body)}</div>
+        </div>`).join('');
       detailHtml = `
         <div class="${NS}-pm-sec-t">Persona detail</div>
-        <div class="${NS}-pm-persona">${_esc(a.persona)}</div>`;
+        ${rp.starsLine ? `<div class="${NS}-pm-stars">${_esc(rp.starsLine)}</div>` : ''}
+        <div class="${NS}-pm-dcards">${cards}</div>`;
+    } else if (a.persona) {
+      detailHtml = `
+        <div class="${NS}-pm-sec-t">Persona detail</div>
+        <div class="${NS}-pm-persona">${_esc(stripRoleMeta(a.persona))}</div>`;
     } else if (live) {
       detailHtml = `
         <div class="${NS}-pm-sec-t">Persona detail</div>
@@ -3733,6 +3788,9 @@ function _injectStyles() {
     border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem;
     max-height:16rem; overflow-y:auto; white-space:pre-wrap;}
   .st-pm-persona--loading{color:var(--st-mut); font-style:italic;}
+  .st-pm-stars{font-family:'JetBrains Mono',monospace; font-size:.72rem; color:var(--st-ink);
+    background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 18%,var(--st-line));
+    border-radius:9px; padding:.4rem .65rem; margin-bottom:.6rem;}
   .st-pm-dcard{background:var(--st-paper); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem;}
   .st-pm-dcard-t{font-size:.8rem; font-weight:600; color:var(--st-ink);}
   .st-pm-dcard-d{font-size:.66rem; color:var(--st-mut); margin:.15rem 0 .45rem;}
