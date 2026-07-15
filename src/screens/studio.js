@@ -1363,11 +1363,23 @@ export function createStudio(onExit) {
     // even launch the run around them). Usually the analysis has already
     // landed while the user answered the two questions — then this reveals
     // instantly and nothing visibly waits.
+    let analyzingEl = null;   // the loading bubble — mutated in place on reveal
     const reveal = () => {
       if (state.ready || state.simStarted) return;   // already revealed / user moved on
       state.analyzing = false;
-      if (!state._analysis) {
-        bubble('sys', "I couldn't finish analyzing your scenario, so the setup below is a <strong>generic template</strong> — replace the organizations with the real ones for your scenario before running (the run will re-analyze the topic itself if you leave it untouched).");
+      const failed = !state._analysis;
+      const failMsg = "⚠ I couldn't finish analyzing your scenario, so the setup below is a <strong>generic template</strong> — replace the organizations with the real ones for your scenario before running (the run will re-analyze the topic itself if you leave it untouched).";
+      if (analyzingEl) {
+        // Flip the loading bubble into its outcome instead of stacking a
+        // new message under a stale spinner.
+        const txt = analyzingEl.querySelector(`.${NS}-txt`);
+        if (txt) {
+          txt.innerHTML = failed
+            ? failMsg
+            : '✓ Scenario analyzed — the decision core and stakeholder groups below are generated from it.';
+        }
+      } else if (failed) {
+        bubble('sys', failMsg);
       }
       bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
       state.ready = true;
@@ -1376,7 +1388,10 @@ export function createStudio(onExit) {
     };
     if (state._analysisSettled) { reveal(); return; }
     state.analyzing = true;
-    bubble('sys', 'Analyzing your scenario — identifying the real decision core and stakeholder groups. Step 1 opens in a few seconds…');
+    analyzingEl = bubble('sys',
+      `<span class="${NS}-spin" aria-hidden="true"></span>`
+      + 'Analyzing your scenario — identifying the real decision core and '
+      + `stakeholder groups<span class="${NS}-proc-dots">…</span>`);
     renderWork();         // right panel shows the analyzing placeholder
     const timeout = new Promise((res) => { setTimeout(res, 30000); });
     Promise.race([state._analysisPromise, timeout]).then(reveal);
@@ -3680,6 +3695,10 @@ function _injectStyles() {
     gap:.9rem; padding:3rem 1.5rem; color:var(--st-mut); max-width:340px; margin:0 auto;}
   .st-empty-svg{width:64px; height:64px; stroke:var(--st-accent-soft); stroke-width:1.1; fill:none; opacity:.85;}
   .st-empty-svg--pulse{animation:st-blink 1.6s ease infinite;}
+  .st-spin{display:inline-block; width:11px; height:11px; margin-right:.45rem; vertical-align:-1px;
+    border:2px solid var(--st-line); border-top-color:var(--st-accent); border-radius:50%;
+    animation:st-spin .8s linear infinite;}
+  @keyframes st-spin{to{transform:rotate(360deg);}}
   .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
   .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
 
