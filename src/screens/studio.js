@@ -1,0 +1,2958 @@
+// Studio screen — the new "one persistent session" interaction.
+//
+// Replaces the linear Scenario → Simulation → Report walk with a single
+// two-pane surface: a conversation thread on the LEFT drives a workbench
+// on the RIGHT that continuously morphs through three phases —
+//   scenario   → capture role + scenario, show a placeholder canvas
+//   simulating → live agent instantiation + progress
+//   report     → KPIs, chart, adjustable assumptions
+//
+// The RUN flow is a front-end mock (scripted animation, no real run). But
+// the two OUTPUT tabs are wired READ-ONLY to the real backend: when a real
+// completed project is available (via `#studio?project=<id>`, else the
+// newest from listProjects()), the Causal Graph tab renders its real Zep
+// graph and the Report tab renders its real generated sections. With no
+// project (e.g. anon/dev), both fall back to the mock.
+import { fetchProjectData, listProjects, adaptReportForFrontend } from '../lib/project_client.js';
+//
+// Three ideas this prototype demonstrates:
+//   1. Role/perspective — the system asks "individual vs organization",
+//      then the report can be re-framed per stakeholder lens INSTANTLY
+//      (same simulation, different narration), no re-run.
+//   2. Continuous engage — the chat composer is always live; you can ask
+//      follow-ups or inject events at any time.
+//   3. Post-report adjustment — assumption sliders + follow-ups trigger an
+//      "updated" re-sim that mutates the numbers with a visible delta.
+
+const NS = 'st';
+
+// ── Perspective lenses ────────────────────────────────────────────────
+// Same underlying simulation, re-narrated per stakeholder. Switching lens
+// is instant (no re-run) — this is the cheap, high-value differentiator.
+const LENSES = {
+  investor: {
+    label: 'Investor',
+    role: 'individual',
+    headline: 'Where the money moves',
+    insight: 'Early licensed issuers capture ~60% of settlement flow. Being late is the real risk, not the policy itself.',
+    kpis: [
+      { k: 'Fintech job growth', base: 18, unit: '%', pre: '+', d: 'vs. no policy', tone: 'success' },
+      { k: 'Licensed issuers', base: 9, unit: '', pre: '', d: 'by year 3', tone: 'muted' },
+      { k: 'Your drawdown risk', base: 0, unit: '', pre: '', d: 'concentration exposure', tone: 'warning', text: 'Med' },
+    ],
+  },
+  policymaker: {
+    label: 'Policymaker',
+    role: 'organization',
+    headline: 'Jobs, tax base, systemic risk',
+    insight: 'Net positive for employment and fintech tax receipts, but reserve quality across issuers is uneven — supervision cost rises with issuer count.',
+    kpis: [
+      { k: 'Net new jobs', base: 24, unit: 'k', pre: '+', d: 'direct + indirect', tone: 'success' },
+      { k: 'Fintech tax base', base: 12, unit: '%', pre: '+', d: 'over horizon', tone: 'success' },
+      { k: 'Systemic risk', base: 0, unit: '', pre: '', d: 'reserve-quality spread', tone: 'warning', text: 'Watch' },
+    ],
+  },
+  citizen: {
+    label: 'Citizen',
+    role: 'individual',
+    headline: 'Your savings, prices, and jobs',
+    insight: 'Cheaper cross-border remittances and more fintech hiring. Deposit safety depends on which issuer you hold — stick to fully-reserved ones.',
+    kpis: [
+      { k: 'Remittance cost', base: 22, unit: '%', pre: '−', d: 'lower fees', tone: 'success' },
+      { k: 'Local fintech hiring', base: 18, unit: '%', pre: '+', d: 'more openings', tone: 'success' },
+      { k: 'Deposit safety', base: 0, unit: '', pre: '', d: 'varies by issuer', tone: 'warning', text: 'Mixed' },
+    ],
+  },
+};
+
+// The LokaWorld simulation narrative — 5 steps, in the order they stream:
+//   Frame the Core → Map the Ecosystem → Populate the World →
+//   Run the Simulation → Distill the Insights.
+// Drives the persistent "Task Progress N/5" header and the run choreography.
+const STAGES = [
+  { slug: 'groups', name: 'Core Organizations', out: 'Define the core organizations that drive the outcome' },
+  { slug: 'dimensions', name: 'Stakeholder Groups', out: 'Recruit the stakeholder groups around the decision core' },
+  { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core organizations highlighted' },
+  { slug: 'simulate', name: 'Run the Simulation', out: 'Agents post, reply and influence each other across the rounds' },
+  { slug: 'distill', name: 'Distill the Insights', out: 'Aggregate the whole run into one decision report' },
+];
+
+// The old Scenario page's config fields — now collected conversationally
+// (focus areas) or left as adjustable defaults, then all surfaced together
+// in the workbench's review card for a final confirm before running.
+const FOCUS_OPTIONS = [
+  { label: 'Economic impact', val: 'economic' },
+  { label: 'Risk & resilience', val: 'risk' },
+  { label: 'Strategy & decisions', val: 'strategy' },
+  { label: 'Social & distribution', val: 'social' },
+  { label: 'Markets & capital', val: 'markets' },
+  { label: 'Stakeholder behavior', val: 'stakeholders' },
+  { label: 'Policy & regulation', val: 'policy' },
+];
+const FOCUS_LABELS = Object.fromEntries(FOCUS_OPTIONS.map((o) => [o.val, o.label]));
+const HORIZON_OPTIONS = [
+  ['1w', '1 week'], ['2w', '2 weeks'], ['4w', '4 weeks'], ['12w', '12 weeks · quarter'], ['52w', '52 weeks · annual'],
+];
+const CONFIDENCE_OPTIONS = ['80', '90', '95', '99'];
+const MODEL_OPTIONS = [
+  ['io', 'Input-Output'], ['cge', 'CGE'], ['mc', 'Monte Carlo'], ['dsge', 'DSGE'], ['var', 'VAR / Bayesian'],
+];
+
+
+// Knowledge-graph forming moment (stages 1–2) — reuses the REAL production
+// 3D graph renderer (kg-3d.js's mount3DGraph, the same engine agents.js
+// uses) so this prototype's "building the world model" beat has the same
+// visual fidelity as the live product, instead of a from-scratch mock-up.
+// The node data itself IS mocked (generic typed placeholders, not tied to
+// the real scenario) — this is a front-end prototype, no backend call.
+const KG_LEGEND = [
+  ['Person', '#F38BA8'], ['Company', '#89B4FA'], ['Entity', '#A6E3A1'],
+  ['GovAgency', '#CBA6F7'], ['MediaOutlet', '#F9E2AF'],
+];
+// Canvas background for the causal graph — a deep navy (not pure black) so
+// it reads as an intentional tinted surface and the pastel nodes pop warmer.
+const KG_BG = '#0e1a2e';
+const KG_NODE_COUNT = 30;
+function mockKGData() {
+  const types = KG_LEGEND.map(([t]) => t);
+  const n = KG_NODE_COUNT;
+  const nodes = Array.from({ length: n }, (_, i) => ({
+    id: `n${i}`,
+    label: `${types[i % types.length]} ${Math.floor(i / types.length) + 1}`,
+    type: types[i % types.length],
+    size: 8 + ((i * 7) % 5) * 2,
+  }));
+  // Denser web than a bare tree so it reads as an interconnected causal
+  // graph: every node links to an earlier one, plus extra cross-links.
+  const edges = [];
+  for (let i = 1; i < n; i++) {
+    edges.push({ from: nodes[i].id, to: nodes[Math.floor(Math.random() * i)].id });
+    if (i > 3) edges.push({ from: nodes[i].id, to: nodes[Math.floor(Math.random() * i)].id });
+    if (i % 4 === 0 && i > 5) edges.push({ from: nodes[i].id, to: nodes[Math.floor(Math.random() * i)].id });
+  }
+  return { nodes, edges };
+}
+
+// ── The demo dataset (real illustrative run) ──────────────────────────
+// A single canonical scenario whose data drives every step's UI. Replaces
+// the old generic mocks so the walkthrough tells ONE coherent story end to
+// end: the 2025-09 Fed 50bp cut and its 6-month effect on ASEAN-5 markets.
+const SIM = {
+  topic: '2025年9月美联储降息50bp后，未来6个月对ASEAN-5股市、汇率与跨境资本流动的影响',
+  meta: { angle: 'market · macro', horizon: '6 months', as_of: '2025-09-30', unit: 'USD bn', target_metric: 'ASEAN-5 外资股票组合净流入' },
+  step1_frame_the_core: {
+    narrative: 'Lock who decides the outcome → build the whole ecosystem → let them simulate',
+    // The decision core — organizations that actually drive the outcome. `by`
+    // on each stakeholder group (below) points back to the core org that
+    // influences it, which is what the world graph's hub→spoke links express.
+    decision_core: [
+      { name: 'US Federal Reserve (FOMC)', role: 'Sets the federal funds rate & the pace of easing', units: ['FOMC', 'NY Fed open-market desk'] },
+      { name: 'Monetary Authority of Singapore', role: 'Manages the SGD NEER band & financial stability', units: ['Monetary & macro policy', 'Financial-market ops'] },
+      { name: 'Bank Indonesia', role: 'Sets the BI rate & rupiah FX intervention', units: ['Monetary policy board', 'FX-market ops'] },
+      { name: 'Bank of Thailand', role: 'Policy rate & capital-flow management', units: ['Monetary policy committee', 'Reserve management'] },
+    ],
+    expansion_directions: [
+      { short: 'Sovereign funds', desc: 'Sovereign & pension funds', eg: 'GIC, Temasek, Khazanah, EPF', by: 'Monetary Authority of Singapore' },
+      { short: 'Global IBs', desc: 'Global investment banks & buy-side research', eg: 'Goldman Sachs, JPMorgan, Morgan Stanley, UBS', by: 'US Federal Reserve (FOMC)' },
+      { short: 'Hedge funds', desc: 'Hedge funds & macro quant', eg: 'Bridgewater, Citadel, regional macro funds', by: 'US Federal Reserve (FOMC)' },
+      { short: 'Regional banks', desc: 'Regional commercial banks', eg: 'DBS, OCBC, UOB, Bank Mandiri, Bangkok Bank', by: 'Bank Indonesia' },
+      { short: 'FX desks', desc: 'FX & rates trading desks', eg: 'Bank FX/rates desks, CME FX futures', by: 'Monetary Authority of Singapore' },
+      { short: 'Exporters', desc: 'Export-oriented corporates', eg: 'Electronics, palm oil, tourism', by: 'Bank of Thailand' },
+      { short: 'Retail & media', desc: 'Retail investors & financial media', eg: 'Bloomberg, Reuters, local brokers', by: 'Bank Indonesia' },
+    ],
+  },
+  step2_map_the_ecosystem: {
+    summary: { total_stakeholders: 342, direction_count: 7 },
+    directions: [
+      { short: 'Sovereign funds', count: 34, examples: ['GIC', 'Temasek', 'Khazanah Nasional', 'EPF Malaysia', 'GPF Thailand'] },
+      { short: 'Global IBs', count: 41, examples: ['Goldman Sachs', 'JPMorgan', 'Morgan Stanley', 'UBS', 'Citi'] },
+      { short: 'Hedge funds', count: 38, examples: ['Bridgewater', 'Citadel', 'Millennium', 'Dymon Asia', 'APS Asset Mgmt'] },
+      { short: 'Regional banks', count: 52, examples: ['DBS', 'OCBC', 'UOB', 'Bank Mandiri', 'Bangkok Bank', 'Maybank'] },
+      { short: 'FX desks', count: 47, examples: ['DBS FX desk', 'Standard Chartered rates', 'CME USD/SGD futures'] },
+      { short: 'Exporters', count: 66, examples: ['Sea Ltd', 'Wilmar', 'Delta Electronics TH', 'Astra International'] },
+      { short: 'Retail & media', count: 64, examples: ['Bloomberg', 'Reuters', 'The Business Times', 'Stockbit', 'Moomoo SG'] },
+    ],
+  },
+  step3_populate_the_world: {
+    target_agents: 150,
+    shown_on_graph: 150,
+    factions: [
+      { name: 'US Federal Reserve (FOMC)', is_core: true, count: 6 },
+      { name: 'Monetary Authority of Singapore', is_core: true, count: 5 },
+      { name: 'Bank Indonesia', is_core: true, count: 5 },
+      { name: 'Bank of Thailand', is_core: true, count: 4 },
+      { name: 'Ecosystem · Sovereign funds', is_core: false, count: 18 },
+      { name: 'Ecosystem · Hedge funds', is_core: false, count: 20 },
+      { name: 'Ecosystem · Regional banks', is_core: false, count: 24 },
+      { name: 'Ecosystem · Retail & media', is_core: false, count: 28 },
+    ],
+    sample_agents: [
+      { id: 'a001', name: 'Jerome-style Chair', type: 'PolicyMaker', faction: 'US Federal Reserve (FOMC)', is_core: true, country: 'US', profession: '央行主席', bio: '确认 50bp 降息，强调数据依赖、留有后续宽松空间' },
+      { id: 'a014', name: 'Lim Wei Sheng', type: 'PolicyMaker', faction: 'Monetary Authority of Singapore', is_core: true, age: 47, gender: 'M', mbti: 'INTJ', country: 'SG', profession: '货币政策官员', bio: '维持 SGD NEER 区间，容忍小幅升值，警惕热钱' },
+      { id: 'a022', name: 'Siti Rahmawati', type: 'PolicyMaker', faction: 'Bank Indonesia', is_core: true, age: 51, gender: 'F', mbti: 'ESTJ', country: 'ID', profession: '货币政策委员', bio: '倾向跟随降息以保增长，担心印尼盾波动' },
+      { id: 'a061', name: 'GIC Asia Macro Desk', type: 'InstitutionalInvestor', faction: 'Ecosystem · Sovereign funds', is_core: false, country: 'SG', profession: '主权基金配置', bio: '增配 ASEAN 股票，看好利差收敛前的估值修复' },
+      { id: 'a088', name: 'Arjun Mehta', type: 'HedgeFundPM', faction: 'Ecosystem · Hedge funds', is_core: false, age: 39, gender: 'M', mbti: 'ENTP', country: 'SG', profession: '宏观基金经理', bio: '做多 IDR/做多雅加达指数，若区域央行跟随降息则减仓' },
+      { id: 'a119', name: 'Retail_Swiftie_Trader', type: 'RetailInvestor', faction: 'Ecosystem · Retail & media', is_core: false, age: 28, gender: 'F', country: 'MY', profession: '散户', bio: '跟风买入银行股，关注马币升值' },
+    ],
+  },
+  step4_run_the_simulation: {
+    round: 6, total_rounds: 10, progress: 0.6,
+    action_feed: [
+      { round: 6, agent: 'Jerome-style Chair', faction: 'US Federal Reserve (FOMC)', action: 'post', content: '50bp 降息落地；后续路径取决于就业与通胀数据' },
+      { round: 6, agent: 'GIC Asia Macro Desk', faction: 'Ecosystem · Sovereign funds', action: 'comment', target: 'Jerome-style Chair', content: '利差窗口打开，逐步增配 ASEAN 股票与本币债' },
+      { round: 6, agent: 'Siti Rahmawati', faction: 'Bank Indonesia', action: 'post', content: '考虑同步降息 25bp 以稳增长——会收窄对美利差' },
+      { round: 6, agent: 'Arjun Mehta', faction: 'Ecosystem · Hedge funds', action: 'comment', target: 'Siti Rahmawati', content: '若 BI 跟随降息，我会把印尼盾多头减半' },
+      { round: 6, agent: 'Lim Wei Sheng', faction: 'Monetary Authority of Singapore', action: 'post', content: '维持区间不变，容忍 SGD 温和升值，加强热钱监测' },
+    ],
+    graph: { node_count: 150, edge_count: 412 },
+  },
+  step5_distill_the_insights: {
+    stat_strip: [
+      { label: '外资净流入 (6mo)', value: '+$18.5B' },
+      { label: 'STI 指数', value: '+6.0%' },
+      { label: '雅加达指数 JCI', value: '+8.0%' },
+      { label: '置信度', value: '74%' },
+    ],
+    forecast: { point_estimate: 18.5, unit: 'USD bn', ci_80: [12.0, 24.0], confidence: 0.74, direction: 'up' },
+    report_sections: ['执行摘要', '现状评估', '核心发现', '情景分析', '风险清单', '行动建议'],
+    scenario_analysis: {
+      bull: { label: '牛市 · 区域央行按兵不动', inflow: 24.0, note: '利差维持宽，热钱持续流入，本币走强 3–4%' },
+      base: { label: '基准 · 印尼/泰国小幅跟随降息', inflow: 18.5, note: '流入稳健但趋缓，本币升值 2–3%' },
+      bear: { label: '熊市 · 全球风险偏好逆转', inflow: 12.0, note: '避险资金回流美元，ASEAN 股汇双弱' },
+    },
+    decision_core_positions: [
+      { department: 'US Federal Reserve (FOMC)', stance: 'Dovish · 触发', supporting_actions: 40, sentiment: 82 },
+      { department: 'Monetary Authority of Singapore', stance: 'Supportive · 维持区间', supporting_actions: 34, sentiment: 68 },
+      { department: 'Bank Indonesia', stance: 'Mixed · 跟随降息', supporting_actions: 28, sentiment: 55 },
+      { department: 'Bank of Thailand', stance: 'Supportive · 观望', supporting_actions: 22, sentiment: 63 },
+    ],
+    sentiment_timeline: {
+      rounds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      series: [
+        { department: 'US Federal Reserve (FOMC)', points: [70, 72, 75, 78, 80, 82, 82, 83, 83, 82] },
+        { department: 'Monetary Authority of Singapore', points: [60, 61, 63, 64, 66, 68, 69, 69, 68, 68] },
+        { department: 'Bank Indonesia', points: [58, 57, 56, 55, 54, 55, 55, 54, 55, 55] },
+        { department: 'Bank of Thailand', points: [62, 62, 63, 63, 64, 63, 63, 64, 63, 63] },
+      ],
+    },
+  },
+};
+// Total agents targeted across all factions (= the population the run fills).
+const SIM_AGENT_TOTAL = SIM.step3_populate_the_world.target_agents;
+
+// Per-core-organization accent palette. Each core org gets one colour; the
+// stakeholder groups it influences are tinted the same, both in the Step-2
+// card (a dot) and in the world graph (hub + spokes) — so "who influences
+// whom" reads at a glance. Members/agents stay neutral grey.
+const ORG_PALETTE = ['#E8A33D', '#3DB0A8', '#8B7FE8', '#E86F9E', '#5B9BD5', '#6BBF59'];
+const MEMBER_COLOR = '#9aa3b5';
+
+// Line-style icons for the organization cards (soft-tile look). Keyed by kind;
+// `orgIconSvg` maps an org name → the best-fitting glyph.
+const ORG_ICONS = {
+  bank: '<path d="M3 9.5 12 4l9 5.5"/><path d="M5 10.5v6.5M9 10.5v6.5M15 10.5v6.5M19 10.5v6.5"/><path d="M3.5 20h17"/>',
+  coins: '<ellipse cx="12" cy="5.5" rx="7" ry="2.6"/><path d="M5 5.5v9c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6v-9"/><path d="M5 10c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/>',
+  briefcase: '<rect x="3" y="7.5" width="18" height="12.5" rx="2"/><path d="M8 7.5V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1.5"/><path d="M3 13h18"/>',
+  trend: '<path d="M4 15.5l5-5 3 3 7.5-7.5"/><path d="M15 6h5v5"/>',
+  swap: '<path d="M6.5 8.5H18l-3.2-3.2"/><path d="M17.5 15.5H6l3.2 3.2"/>',
+  globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16"/><path d="M12 4c2.6 2.6 2.6 13.4 0 16M12 4c-2.6 2.6-2.6 13.4 0 16"/>',
+  people: '<circle cx="9" cy="9" r="3"/><path d="M3.5 19c0-3 2.5-5.2 5.5-5.2S14.5 16 14.5 19"/><path d="M15.5 6.6a3 3 0 0 1 0 5.8"/><path d="M16 13.9c2.5.3 4.5 2.4 4.5 5.1"/>',
+  org: '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8"/><path d="M9 13h6M9 16.5h6"/>',
+};
+function orgIconSvg(name) {
+  const n = (name || '').toLowerCase();
+  const kind = /reserve|central bank|monetary authority|bank of|bank indonesia|regional|commercial bank/.test(n) ? 'bank'
+    : /hedge|macro|quant/.test(n) ? 'trend'
+      : /investment bank|global ib|buy-side|research/.test(n) ? 'briefcase'
+        : /sovereign|pension|fund/.test(n) ? 'coins'
+          : /fx|rates|desk|trading/.test(n) ? 'swap'
+            : /export|corporate|trade/.test(n) ? 'globe'
+              : /retail|media|investor|public/.test(n) ? 'people'
+                : 'org';
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ORG_ICONS[kind]}</svg>`;
+}
+// One organization card: soft icon tile + name + count, CORE badge on the core
+// orgs, and (for stakeholder groups) a footer linking back to the core org it
+// belongs to — tinted the same colour so the relationship stays visible.
+function orgCardHtml({ name, color, count, core, parent }) {
+  return `
+    <div class="${NS}-oc ${core ? `${NS}-oc--core` : ''}" style="--c:${color}">
+      ${core ? `<span class="${NS}-oc-core">core</span>` : ''}
+      <span class="${NS}-oc-ic">${orgIconSvg(name)}</span>
+      <span class="${NS}-oc-name">${_esc(name)}</span>
+      <span class="${NS}-oc-n">${count} agents</span>
+      ${parent ? `<span class="${NS}-oc-parent"><span class="${NS}-oc-pdot"></span>${_esc(parent)}</span>` : ''}
+    </div>`;
+}
+// Approximate agent headcount per organization (the population that fills the
+// world). The demo's core orgs (policymakers) + stakeholder groups sum to
+// SIM_AGENT_TOTAL; unknown/edited names fall back to a plausible default.
+const ORG_AGENT_COUNT = {
+  'US Federal Reserve (FOMC)': 6, 'Monetary Authority of Singapore': 5, 'Bank Indonesia': 5, 'Bank of Thailand': 4,
+  'Sovereign funds': 18, 'Global IBs': 16, 'Hedge funds': 20, 'Regional banks': 24, 'FX desks': 12, 'Exporters': 12, 'Retail & media': 28,
+};
+function orgAgentCount(name, core) {
+  const n = (name || '').trim();
+  if (ORG_AGENT_COUNT[n] != null) return ORG_AGENT_COUNT[n];
+  return core ? 5 : 15;
+}
+
+// Line-style persona avatar (DiceBear "notionists", same set the agents/landing
+// pages use) — deterministic per name so a given agent always gets one face.
+const AVATAR_URL = (name) => `https://api.dicebear.com/7.x/notionists/svg?seed=${encodeURIComponent(name || 'agent')}&backgroundColor=transparent`;
+
+// A pool of substantive opinions (in the SIM's finance context) used to fill
+// out each round's Discussion chat with a lively, multi-turn back-and-forth.
+const DISC_OPINIONS = [
+  '利差窗口打开,我会逐步增配 ASEAN 股票和本币债,但控制单一市场敞口。',
+  '若区域央行跟随降息,利差收窄,我把印尼盾多头减半,转向新元资产。',
+  '短期波动难免,但估值修复的方向没变,回调反而是加仓机会。',
+  '热钱流入偏快,要警惕后段一旦风险偏好逆转的踩踏风险。',
+  '散户情绪明显升温,银行股和地产被爆买,顺周期信号需要留意。',
+  '我更看重就业和通胀数据,不预设后续降息节奏,仓位保持灵活。',
+  '本币温和升值利于压低进口成本,但出口企业的利润会被挤压。',
+  '跨境资金都在找收益,ASEAN 的实际利率对长钱仍有吸引力。',
+  '干预窗口要备好,但以稳预期为主,不逆势去对抗趋势。',
+  '雅加达指数这波修复兑现得差不多了,我先获利了结一部分。',
+  '外资净流入能否持续,取决于美元走弱还能维持多久。',
+  '中小盘和地产链的弹性更大,但流动性风险也同步放大。',
+  '我担心政策沟通不一致,会让市场过度定价宽松。',
+  '棕榈油和电子出口对汇率的敏感度不同,得分开来看。',
+  '养老金这类长钱在逢低布局,不太在意短期噪音。',
+  '对冲基金的仓位已经比较拥挤了,注意反向波动。',
+  '本地券商的开户和成交量都在上升,散户确实在进场。',
+  '如果 STI 继续走强,被动配置盘会跟着增配新加坡。',
+  '我把久期拉长了一点,押注宽松周期还会延续。',
+  '汇率波动率下降利于套息交易,但一定要设好止损。',
+  '媒体口径偏乐观,这反而让我更谨慎一点。',
+  '监管对热钱的表态,会直接影响短端的资金面。',
+  '我的判断是资金温和回流,但节奏比市场想的更慢。',
+  '保留核心多头,用期权对冲尾部风险,进可攻退可守。',
+];
+
+// Local-dev last-resort project for the read-only tabs: the anonymous local
+// session has an empty project list, so on localhost we fall back to the
+// newest on-disk run to show a REAL causal graph out of the box. Override
+// via localStorage['loka:studio-project']. Only ever used on localhost, and
+// only when nothing else resolves; a missing id simply falls back to mock.
+const DEV_FALLBACK_PROJECT = (() => {
+  try { return localStorage.getItem('loka:studio-project') || '_run_2f1bf976e06d'; } catch { return '_run_2f1bf976e06d'; }
+})();
+
+export function createStudio(onExit) {
+  const el = document.createElement('div');
+  el.className = 'screen flow-screen flow-screen--studio';
+  el.id = 'screen-studio';
+
+  // Capture any ?project=<id> from the URL at boot, before the router can
+  // rewrite the hash — the robust source for the read-only real data.
+  const _bootProjectId = ((window.location.hash || '').match(/project=([^&]+)/) || [])[1];
+
+  _injectStyles();
+
+  // ── State ────────────────────────────────────────────────────────────
+  const state = {
+    phase: 'scenario',            // scenario | simulating | report
+    role: null,                   // individual | organization
+    lens: 'investor',             // active perspective in report
+    scenario: '',
+    analysisFocus: [],            // collected conversationally, shown in the review card
+    // Step 1 · Frame the Core — the user-editable decision core (organizations
+    // that drive the outcome) and expansion axes (how we recruit the world).
+    // Editable copies of the SIM defaults, mutated in the left Step-1 card.
+    decisionCore: [],
+    axes: [],
+    setupStep: 1,                 // 1 = Organizations · 2 = Stakeholder Groups (left-side intake wizard)
+    ready: false,                 // true once the chat Q&A is done — workbench swaps to the review/confirm card
+    config: { horizon: '4w', confidence: 80, rounds: 10, agents: 100, mode: 'dual', models: ['io', 'cge', 'mc'] },
+    assumptions: { horizon: 3, delay: 0 },
+    resimSeed: 0,                 // bumps on each re-sim to vary numbers
+    stageIdx: 0,                  // 0..5 — how many pipeline STAGES are complete
+    // Once a run starts the workbench splits into three switchable tabs
+    // (process / graph / report). simStarted gates the tab bar; the run
+    // auto-advances the active tab, but the user can click freely too.
+    simStarted: false,
+    tab: 'process',               // process | graph | report
+    simProgress: 0,               // 0..1 — Run-the-Simulation animation position (survives tab switches)
+    procBuilding: false,          // true while a beat is streaming (shows the live ticker)
+    procStartMs: 0,               // beat start timestamp for the elapsed ticker
+    agentCards: 0,                // Populate — agent-persona sample cards streamed in so far
+    agentGen: 0,                  // Populate — agents generated so far (ramps 0..target for the progress bar)
+    agentFilter: 'all',           // Populate — filter the profile grid by faction/group
+    discView: 'list',             // Discussion tab — 'list' | round number (drill into one round) | 'summary'
+    reportOpened: false,          // Report becomes a tab only once opened from its card
+    feedStep: 0,                  // Run — action-feed lines streamed in so far
+    simRound: 0,                  // Run — current simulation round (0..total_rounds)
+    lastRun: null,                // snapshot of the config the current analysis was built from
+    reports: [],                  // history of generated reports (one per completed analysis)
+    activeReport: null,           // id of the report currently shown in the Report tab
+    realGraph: null,              // READ-ONLY: real Zep graph {nodes, edges} from a completed project
+    realReport: null,             // READ-ONLY: real report {title, sections[], ...} from a completed project
+    realProjectId: null,          // the project the real data came from
+  };
+
+  el.innerHTML = `
+    <button class="${NS}-back" id="${NS}-back" aria-label="Back to home"><i>←</i></button>
+
+    <div class="${NS}-body">
+      <!-- LEFT: conversation -->
+      <aside class="${NS}-chat">
+        <div class="${NS}-thread" id="${NS}-thread"></div>
+        <div class="${NS}-ask-slot" id="${NS}-ask"></div>
+        <div class="${NS}-composer">
+          <textarea id="${NS}-input" rows="1" placeholder="Ask, adjust, or inject an event…"></textarea>
+          <button id="${NS}-send" aria-label="Send"><i>↑</i></button>
+        </div>
+      </aside>
+
+      <!-- RIGHT: workbench -->
+      <section class="${NS}-work" id="${NS}-work"></section>
+    </div>
+  `;
+
+  const thread = el.querySelector(`#${NS}-thread`);
+  const work = el.querySelector(`#${NS}-work`);
+  const askSlot = el.querySelector(`#${NS}-ask`);
+  const input = el.querySelector(`#${NS}-input`);
+  const sendBtn = el.querySelector(`#${NS}-send`);
+
+  // Auto-scroll only sticks to the bottom while the user is already there.
+  // Once they scroll up (to read history mid-run), streaming refreshes stop
+  // yanking the view down until they scroll back to the bottom themselves.
+  let stickBottom = true;
+  thread.addEventListener('scroll', () => {
+    stickBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+  });
+  function toBottom() { if (stickBottom) thread.scrollTop = thread.scrollHeight; }
+
+  // "See all →" on the Step-3 / Step-4 cards jumps the right panel to the
+  // matching tab (Population / Record). Delegated so it survives re-renders.
+  thread.addEventListener('click', (e) => {
+    const btn = e.target.closest && e.target.closest(`.${NS}-seeall, .${NS}-viewall`);
+    if (btn && state.simStarted) setTab(btn.dataset.goto);
+  });
+
+  // ── Report history ────────────────────────────────────────────────────
+  // Each completed analysis produces a report card that lives IN the
+  // conversation (a message, not pinned to the composer). Clicking it opens
+  // that report, which renders from its own snapshot so old ones stay put.
+  function activeReportEntry() {
+    if (!state.reports.length) return null;
+    return state.reports.find((r) => r.id === state.activeReport) || state.reports[state.reports.length - 1];
+  }
+  function recordReport() {
+    const n = state.reports.length + 1;
+    const entry = {
+      id: `r${n}`, n,
+      scenario: state.scenario || 'Untitled scenario',
+      role: state.role, lens: state.lens, mode: state.config.mode,
+      seed: 0, horizon: state.assumptions.horizon, delay: state.assumptions.delay,
+    };
+    state.reports.push(entry);
+    state.activeReport = entry.id;
+    const S5 = SIM.step5_distill_the_insights;
+    const headline = S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
+    const row = document.createElement('div');
+    row.className = `${NS}-msg ${NS}-msg--report`;
+    row.innerHTML = `<button type="button" class="${NS}-rcard is-active" data-report="${entry.id}">
+        <span class="${NS}-rcard-ico">▤</span>
+        <span class="${NS}-rcard-body">
+          <span class="${NS}-rcard-eyebrow">Simulation report</span>
+          <b class="${NS}-rcard-title">${_esc(SIM.topic)}</b>
+          <span class="${NS}-rcard-sub">${_esc(headline)}</span>
+        </span>
+        <span class="${NS}-rcard-open">Open →</span>
+      </button>`;
+    row.querySelector(`.${NS}-rcard`).addEventListener('click', () => openReport(entry.id));
+    thread.appendChild(row);
+    toBottom();
+  }
+  function openReport(id) {
+    state.activeReport = id;
+    state.reportOpened = true;   // reveal the Report tab now that one is open
+    state.tab = 'report';
+    renderWork();
+    // Highlight the active card among all report cards in the conversation.
+    thread.querySelectorAll(`.${NS}-rcard`).forEach((c) => c.classList.toggle('is-active', c.dataset.report === id));
+  }
+
+  // ── Setup summary cards ───────────────────────────────────────────────
+  // As each intake step is confirmed, a compact card is dropped into the
+  // conversation recording that step's picks (groups / dimensions), so the
+  // thread keeps a legible trail of the configuration. Updated in place if
+  // the user goes back and edits, so re-confirming never duplicates a card.
+  let groupsCardEl = null, dimsCardEl = null;
+  // Same card shell + "Step N · Name" header as the run-process cards, so the
+  // confirmed-setup cards read as part of the same numbered pipeline. Each row
+  // carries a title + secondary line (org → its role, dimension → its focus).
+  function setupCardHtml(slug, rows, footer) {
+    const list = rows.length
+      ? rows.map((r) => `<div class="${NS}-scard-item">
+          ${r.dot ? `<span class="${NS}-scard-dot" style="--c:${r.dot}"></span>` : ''}
+          <div class="${NS}-scard-item-main"><b>${_esc(r.title)}</b>${r.sub ? `<span>${_esc(r.sub)}</span>` : ''}</div>
+          ${r.meta ? `<span class="${NS}-scard-item-meta">${_esc(r.meta)}</span>` : ''}
+        </div>`).join('')
+      : `<div class="${NS}-scard-empty">none set</div>`;
+    return `
+      <div class="${NS}-proc ${NS}-scard">
+        <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel(slug)}</span><b class="${NS}-scard-n">${rows.length}</b></div>
+        <div class="${NS}-scard-list">${list}</div>
+        ${footer ? `<div class="${NS}-proc-done"><i>✓</i> ${footer}</div>` : ''}
+      </div>`;
+  }
+  function recordGroupsCard() {
+    const rows = state.decisionCore
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => (c.name || '').trim())
+      .map(({ c, i }) => ({ title: c.name.trim(), sub: c.role, dot: ORG_PALETTE[i % ORG_PALETTE.length] }));
+    if (!groupsCardEl) { groupsCardEl = document.createElement('div'); groupsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(groupsCardEl); }
+    groupsCardEl.innerHTML = setupCardHtml('groups', rows);
+    toBottom();
+  }
+  function recordDimsCard() {
+    // Grouped by the core org that influences each stakeholder group. The COUNT
+    // lives at the org level — how many stakeholders that org reaches in total
+    // (sum of its groups). The child groups collapse to name-only chips, so the
+    // card stays compact and shows more.
+    const counts = {};
+    ecoDirs().forEach((d) => { counts[d.short] = d.count; });
+    const countOf = (a) => counts[(a.short || '').trim()] || 40;
+    let total = 0, gcount = 0;
+    const used = new Set();
+    const sectionHtml = (label, color, groups) => {
+      const sub = groups.reduce((s, a) => s + countOf(a), 0);
+      total += sub; gcount += groups.length;
+      const chips = groups.map((a) => `<span>${_esc(a.short.trim())}</span>`).join('');
+      return `<div class="${NS}-scard-grp">
+          <div class="${NS}-scard-grp-hd">
+            <span class="${NS}-scard-dot" style="--c:${color}"></span>
+            <b>${_esc(label)}</b>
+            <em>${sub} stakeholders</em>
+          </div>
+          <div class="${NS}-scard-chips">${chips}</div>
+        </div>`;
+    };
+    const sections = state.decisionCore.map((c, i) => {
+      if (!(c.name || '').trim()) return '';
+      const gs = [];
+      state.axes.forEach((a, ai) => { if (a.by === c.id && (a.short || '').trim()) { used.add(ai); gs.push(a); } });
+      if (!gs.length) return '';
+      return sectionHtml(c.name, ORG_PALETTE[i % ORG_PALETTE.length], gs);
+    }).join('');
+    const orphans = [];
+    state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(a); });
+    const orphanHtml = orphans.length ? sectionHtml('Unassigned', MEMBER_COLOR, orphans) : '';
+    const orgCount = state.decisionCore.filter((c) => (c.name || '').trim() && state.axes.some((a) => a.by === c.id && (a.short || '').trim())).length;
+    if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
+    dimsCardEl.innerHTML = `
+      <div class="${NS}-proc ${NS}-scard">
+        <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel('dimensions')}</span></div>
+        ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: total, label: 'stakeholders' }])}
+        ${sections}${orphanHtml}
+      </div>`;
+    toBottom();
+  }
+
+  // ── Chat helpers ───────────────────────────────────────────────────
+  function bubble(kind, html) {
+    const row = document.createElement('div');
+    row.className = `${NS}-msg ${NS}-msg--${kind}`;
+    if (kind === 'sys') {
+      row.innerHTML = `<div class="${NS}-txt">${html}</div>`;
+    } else {
+      row.innerHTML = `<div class="${NS}-txt">${html}</div>`;
+    }
+    thread.appendChild(row);
+    toBottom();
+    return row;
+  }
+
+  // An "ask" card anchored above the composer — question header + options
+  // live together in one self-contained card (not a bubble + loose pills).
+  // Single-select: pill-row options, click resolves immediately.
+  // Multi-select: checkbox rows + a bottom bar ("N selected" · Skip · →).
+  // Both support a Skip, which resolves with a sensible default so the flow
+  // never stalls. Free-typed input (via `.settle`, see submitInput) also
+  // resolves whichever card is open.
+  function askForm(question, options, { multi = false, chips = false } = {}) {
+    bubble('sys', question);
+    askSlot.innerHTML = `
+      <div class="${NS}-ask">
+        <div class="${NS}-ask-q">${question}</div>
+        <div class="${NS}-ask-opts${multi ? ` ${NS}-ask-opts--multi` : ''}${chips ? ` ${NS}-ask-opts--chips` : ''}">
+          ${options.map((o, i) => `
+            <button type="button" class="${NS}-ask-opt" data-i="${i}">
+              ${chips ? '' : `<span class="${multi ? `${NS}-ask-box` : `${NS}-ask-radio`}"></span>`}
+              ${o.icon ? `<span class="${NS}-ask-ico">${o.icon}</span>` : ''}
+              <span>${_esc(o.label)}</span>
+            </button>`).join('')}
+        </div>
+        ${chips ? `<div class="${NS}-ask-hint">or type your own below ↓</div>` : ''}
+        ${multi ? `
+          <div class="${NS}-ask-bar">
+            <span class="${NS}-ask-count" id="${NS}-ask-count">0 selected</span>
+            <span class="${NS}-ask-bar-btns">
+              <button type="button" class="${NS}-ask-skip">Skip</button>
+              <button type="button" class="${NS}-ask-go" disabled aria-label="Confirm">→</button>
+            </span>
+          </div>` : ''}
+      </div>`;
+
+    const card = askSlot.firstElementChild;
+    const optEls = [...card.querySelectorAll(`.${NS}-ask-opt`)];
+    const goBtn = card.querySelector(`.${NS}-ask-go`);
+    const skipBtn = card.querySelector(`.${NS}-ask-skip`);
+    const countEl = card.querySelector(`.${NS}-ask-count`);
+    const chosenSet = new Set();
+
+    let settled = false, resolveFn = () => {};
+    const promise = new Promise((res) => { resolveFn = res; });
+
+    function finish(list) {
+      if (settled) return;
+      settled = true;
+      askSlot.innerHTML = '';
+      bubble('user', list.length ? _esc(list.map((c) => c.label).join(', ')) : 'Skip');
+      resolveFn(multi ? list : list[0]);
+    }
+
+    optEls.forEach((btn, i) => {
+      btn.addEventListener('click', () => {
+        if (settled) return;
+        if (!multi) { finish([options[i]]); return; }
+        btn.classList.toggle('is-on');
+        if (chosenSet.has(i)) chosenSet.delete(i); else chosenSet.add(i);
+        if (goBtn) goBtn.disabled = chosenSet.size === 0;
+        if (countEl) countEl.textContent = `${chosenSet.size} selected`;
+      });
+    });
+    if (goBtn) {
+      goBtn.addEventListener('click', () => {
+        finish([...chosenSet].sort((a, b) => a - b).map((i) => options[i]));
+      });
+    }
+    if (skipBtn) skipBtn.addEventListener('click', () => finish([]));
+
+    return { promise, settle: (chosen) => finish([chosen]) };
+  }
+
+  function setPhase(p) {
+    state.phase = p;
+    renderWork();
+  }
+
+  // ── Conversation flow ────────────────────────────────────────────────
+  // `openForm` tracks whichever ask-card is currently unanswered, so free
+  // text typed into the composer can settle it too (see submitInput).
+  let openForm = null;
+
+  // Order matters here per the redesign: lead with the open scenario ask
+  // (the user describes what they want, in their own words) — only THEN
+  // does the assistant ask the config questions (role, focus areas), each
+  // via an anchored ask-card. Once answered, the workbench swaps from the
+  // empty state to a review/confirm card (the old Scenario page's fields),
+  // and running is a deliberate click, not implicit on the last answer.
+  function start() {
+    thread.innerHTML = '';
+    askSlot.innerHTML = '';
+    stickBottom = true;           // fresh session starts pinned to the bottom
+    el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
+    procCard2El = null; procCard3El = null;
+    groupsCardEl = null; dimsCardEl = null;
+    state.ready = false;
+    state.simStarted = false;
+    state.tab = 'graph';
+    state.simProgress = 0;
+    state.stageIdx = 0;
+    state.procBuilding = false;
+    state.agentCards = 0;
+    state.agentGen = 0;
+    state.agentFilter = 'all';
+    state.discView = 'list';
+    state.reportOpened = false;
+    state.feedStep = 0;
+    state.simRound = 0;
+    state.reports = [];
+    state.activeReport = null;
+    state.lastRun = null;
+    state.role = null;
+    state.scenario = '';
+    state.analysisFocus = [];
+    // Fresh editable copies of the Frame-the-Core defaults for this session.
+    // Core orgs carry a stable id so a stakeholder group's `by` link survives
+    // renames; new orgs get a fresh id from _orgSeq.
+    state.decisionCore = SIM.step1_frame_the_core.decision_core.map((c, i) => ({ id: `o${i + 1}`, name: c.name, role: c.role, units: c.units.slice() }));
+    state._orgSeq = state.decisionCore.length;
+    const idOfName = (nm) => (state.decisionCore.find((o) => o.name === nm) || {}).id || null;
+    state.axes = SIM.step1_frame_the_core.expansion_directions.map((d) => ({ short: d.short, desc: d.desc, eg: d.eg, by: idOfName(d.by) }));
+    state.setupStep = 1;
+    openForm = null;
+    // Scenario is FREE TEXT, asked conversationally — no pop-up card. The user
+    // just types their scenario into the composer (handled in submitInput). We
+    // pre-fill the demo scenario so the walkthrough flows straight into the
+    // canned dataset; clear it and type your own to override.
+    bubble('sys', 'What would you like to simulate? Describe a real-world scenario, policy, or event in your own words — the example below is pre-filled, just hit send.');
+    input.value = SIM.topic;
+    setTimeout(() => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; }, 0);
+    setPhase('scenario');
+  }
+
+  function onScenarioText(text) {
+    state.scenario = text;
+    bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
+    const form = askForm("Who's asking?", [
+      { label: 'An individual', val: 'individual', icon: '👤' },
+      { label: 'An organization', val: 'organization', icon: '🏛' },
+    ]);
+    openForm = form;
+    form.promise.then((chosen) => { openForm = null; onRole(chosen.val); });
+  }
+
+  function onRole(val) {
+    state.role = val;
+    // Default lens follows role — still drives report framing even
+    // without a manual switcher UI.
+    state.lens = val === 'organization' ? 'policymaker' : 'investor';
+    const form = askForm('Which angles should this analysis focus on? Pick one or more.', FOCUS_OPTIONS, { multi: true });
+    openForm = form;
+    form.promise.then((chosen) => { openForm = null; onFocus(chosen); });
+  }
+
+  function onFocus(chosenList) {
+    state.analysisFocus = chosenList.map((c) => c.val);
+    bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
+    state.ready = true;
+    renderWork();       // right panel swaps the empty state for the Frame-the-Core preview
+    showReviewForm();   // the review/confirm form lives above the composer, not in the right panel
+  }
+
+  // Render the "Ready to run" review form into the anchored ask-slot (left,
+  // above the composer) — same place the question cards appear.
+  function showReviewForm() {
+    askSlot.innerHTML = `<div class="${NS}-ask ${NS}-ask--review">${reviewHtml()}</div>`;
+    wireReview();
+  }
+
+  // The pipeline runs in two visual beats: first the knowledge graph forms
+  // (stages 0–1, a fixed-duration intro using the real 3D graph renderer),
+  // then the agent counters tick up (stages 2–4, the existing tick loop).
+  const KG_PHASE_MS = 4600; // long enough for the process timeline + graph-forming to feel real, still brisk
+  let kgTimers = [];
+  // Timeout and interval ids share one numeric namespace in browsers, so
+  // calling both clear fns on every id safely tears down either kind —
+  // this array holds a mix (the process-card ticker is a setInterval).
+  function clearKGTimers() { kgTimers.forEach((t) => { clearTimeout(t); clearInterval(t); }); kgTimers = []; }
+
+  // The run PROCESS streams as evolving cards in the LEFT conversation
+  // (Kimi-style running log), not in the right panel. One card per narrative
+  // step so they read as distinct beats, not one long block:
+  //   Card 1 — Populate the World  (agent-persona cards stream in)
+  //   Card 2 — Run the Simulation  (round progress + action feed)
+  let procCard2El = null, procCard3El = null;
+
+  function newProcCard() {
+    const d = document.createElement('div');
+    d.className = `${NS}-msg ${NS}-msg--sys`;
+    thread.appendChild(d);
+    return d;
+  }
+
+  // Short faction label — drops the "Ecosystem · " prefix for compact tags.
+  function facShort(name) { return String(name).replace(/^Ecosystem\s*·\s*/, ''); }
+
+  // Profile-avatar helpers for the agent cards: initials from the name, and a
+  // deterministic accent colour — core agents inherit their org's colour, the
+  // rest get a stable colour hashed from their faction.
+  function agentColor(a) {
+    if (a.is_core) {
+      const oi = state.decisionCore.findIndex((o) => o.name === a.faction);
+      if (oi >= 0) return ORG_PALETTE[oi % ORG_PALETTE.length];
+    }
+    const s = String(a.faction || a.name);
+    let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    const soft = ['#5B9BD5', '#6BBF59', '#E8A33D', '#8B7FE8', '#3DB0A8', '#E86F9E'];
+    return soft[h % soft.length];
+  }
+
+  // "Step N · Name" for a stage, derived from STAGES so every card's number
+  // stays in lockstep with the pipeline (no hand-numbered headers to drift).
+  function stepLabel(slug) {
+    const i = STAGES.findIndex((s) => s.slug === slug);
+    return `Step ${i + 1} · ${STAGES[i].name}`;
+  }
+
+  // A compact metrics strip for the top of a step card — `[{ n, label }]`.
+  function miniStatsHtml(stats) {
+    return `<div class="${NS}-mstats">${stats.map((s) =>
+      `<div class="${NS}-mstat"><b>${s.n}</b><span>${_esc(s.label)}</span></div>`).join('')}</div>`;
+  }
+
+  // The axes = the user's edited Step-2 dimensions, each carrying a
+  // stakeholder count from the matching SIM direction (or a plausible default
+  // for a hand-added dimension). Feeds the Dimensions setup card so editing a
+  // dimension changes the recruited ecosystem size shown there.
+  function ecoDirs() {
+    const byShort = {};
+    SIM.step2_map_the_ecosystem.directions.forEach((d) => { byShort[d.short] = d.count; });
+    return state.axes
+      .filter((a) => (a.short || '').trim())
+      .map((a) => ({ short: a.short.trim(), count: byShort[a.short.trim()] || 40 }));
+  }
+
+  // One persona profile card — shared by the Step-3 stream and the Population tab.
+  // The full population = the featured sample personas + synthesized members
+  // per faction, so the Population tab reads like a real crowd (not just 6).
+  // Cached once per session so avatars/positions stay stable across re-renders.
+  let _population = null;
+  function populationAgents() {
+    if (_population) return _population;
+    const out = SIM.step3_populate_the_world.sample_agents.slice();
+    const factions = SIM.step3_populate_the_world.factions;
+    const first = ['David', 'Mei', 'Rajesh', 'Sarah', 'Kenji', 'Aisha', 'Wei', 'Priya', 'Marcus', 'Yuki', 'Arun', 'Lena', 'Hao', 'Nadia', 'Sam', 'Ivy', 'Ravi', 'Rina', 'Omar', 'Cindy', 'Jun', 'Lisa', 'Karan', 'Fang'];
+    const last = ['Park', 'Lim', 'Kumar', 'Chen', 'Sato', 'Rahman', 'Zhang', 'Sharma', 'Tan', 'Ong', 'Nair', 'Koh', 'Wu', 'Lee', 'Goh', 'Yap', 'Sim', 'Teo', 'Das', 'Loh'];
+    const tpl = {
+      'US Federal Reserve (FOMC)': { type: 'PolicyMaker', prof: '政策研究', bio: '跟踪就业与通胀数据,评估后续降息空间' },
+      'Monetary Authority of Singapore': { type: 'PolicyMaker', prof: '市场操作', bio: '管理 SGD 区间,监测跨境资金流' },
+      'Bank Indonesia': { type: 'PolicyMaker', prof: '外汇操作', bio: '评估印尼盾波动与临时干预窗口' },
+      'Bank of Thailand': { type: 'PolicyMaker', prof: '储备管理', bio: '关注资本流动与政策利率路径' },
+      'Ecosystem · Sovereign funds': { type: 'InstitutionalInvestor', prof: '资产配置', bio: '布局 ASEAN 股债,看重长期利差' },
+      'Ecosystem · Hedge funds': { type: 'HedgeFundPM', prof: '宏观交易', bio: '围绕利差与汇率做多空对冲' },
+      'Ecosystem · Regional banks': { type: 'BankStrategist', prof: '银行策略', bio: '重定价结算流与本币资金成本' },
+      'Ecosystem · Retail & media': { type: 'RetailInvestor', prof: '散户 / 自媒体', bio: '跟随热点与本币升值预期' },
+    };
+    const genders = ['M', 'F'], mbtis = ['INTJ', 'ENTP', 'ESTJ', 'INFJ', 'ISTP', 'ENFP'], countries = ['SG', 'ID', 'MY', 'TH', 'US', 'HK'];
+    // Name pool with both first + last varied per entry (no runs of one surname).
+    const pool = [];
+    for (let i = 0; i < 60; i++) pool.push(`${first[i % first.length]} ${last[(i * 7) % last.length]}`);
+    let n = 0;
+    factions.forEach((fac) => {
+      const t = tpl[fac.name] || { type: 'Agent', prof: '参与者', bio: '参与讨论' };
+      for (let k = 0; k < 5; k++) {
+        const nm = pool[n % pool.length]; n += 1;
+        out.push({ name: nm, type: t.type, faction: fac.name, is_core: fac.is_core, age: 26 + ((n * 7) % 34), gender: genders[n % 2], mbti: mbtis[n % mbtis.length], country: countries[n % countries.length], profession: t.prof, bio: t.bio });
+      }
+    });
+    _population = out;
+    return out;
+  }
+
+  function agentProfileHtml(a) {
+    const meta = [a.age && `${a.age}`, a.gender, a.mbti, a.country, a.profession].filter(Boolean).join(' · ');
+    return `
+      <div class="${NS}-agent ${a.is_core ? 'is-core' : ''}">
+        <div class="${NS}-agent-top">
+          <span class="${NS}-agent-av" style="--c:${agentColor(a)}"><img src="${AVATAR_URL(a.name)}" alt="" loading="lazy"></span>
+          <b class="${NS}-agent-name">${_esc(a.name)}</b>
+          ${a.is_core ? `<span class="${NS}-agent-core">core</span>` : ''}
+        </div>
+        <div class="${NS}-agent-fac">${_esc(a.type)} · ${_esc(facShort(a.faction))}</div>
+        ${meta ? `<div class="${NS}-agent-meta">${_esc(meta)}</div>` : ''}
+        <div class="${NS}-agent-desc">${_esc(a.bio)}</div>
+      </div>`;
+  }
+
+  // Card 1 — Populate the World: a generation progress bar ramps toward the
+  // target agent count while a representative sample of persona profiles streams
+  // in below. Full roster + group filter live on the Population tab ("See all").
+  function proc2Html() {
+    const agents = SIM.step3_populate_the_world.sample_agents;
+    const shown = agents.slice(0, state.agentCards);
+    const done = state.stageIdx >= 3;
+    const body = shown.map(agentProfileHtml).join('');
+    const pct = Math.round((state.agentGen / SIM_AGENT_TOTAL) * 100);
+    // Done → just a number; still ramping → the progress bar. (See-all is in the head.)
+    const genBlock = done
+      ? `<div class="${NS}-gen-row"><div class="${NS}-gen-done">Agents generated <b>${SIM_AGENT_TOTAL}</b></div></div>`
+      : `<div class="${NS}-gen">
+           <div class="${NS}-gen-lbl">Generating agents <b class="${NS}-gen-count">${state.agentGen} / ${SIM_AGENT_TOTAL}</b></div>
+           <div class="${NS}-gen-bar"><span style="width:${pct}%"></span></div>
+         </div>`;
+    // A footer link once populated, so it's clear the 6 cards are a sample.
+    const more = done
+      ? `<button type="button" class="${NS}-viewall" data-goto="population">View all ${SIM_AGENT_TOTAL} agents →</button>`
+      : '';
+    return `
+      <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
+        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('populate')}</span>
+          <button type="button" class="${NS}-seeall" data-goto="population">See all →</button></div>
+        ${genBlock}
+        <div class="${NS}-agents">${body}</div>
+        ${more}
+      </div>`;
+  }
+
+  // Per-round discussion script: each round a core agent initiates a topic and
+  // a few dozen agents pile in. Built from the sample personas + a rotating set
+  // of finance topics (in the SIM's own style) so every round reads distinctly.
+  // Unified topic dataset for both Step 4's stream and the Discussion tab.
+  // Each entry is one thrown topic: initiator post → replies → a summary.
+  // A round can carry MORE THAN ONE topic (e.g. round 3 below).
+  function simTopics() {
+    const pool = SIM.step3_populate_the_world.sample_agents;
+    const byName = {}; pool.forEach((a) => { byName[a.name] = a; });
+    const A = (n) => byName[n] || { name: n, faction: '', is_core: false, type: '' };
+    const rp = (by, txt) => ({ agent: A(by), content: txt });
+    return [
+      { round: 1, agent: A('Jerome-style Chair'), topic: '50bp 降息落地;后续路径取决于就业与通胀数据', replies: [rp('GIC Asia Macro Desk', '利差窗口打开,逐步增配 ASEAN 股票与本币债'), rp('Arjun Mehta', '若区域央行跟随降息,把印尼盾多头减半')], summary: '维持数据依赖,不预设后续节奏;市场已按渐进宽松定价。', replyCount: 14 },
+      { round: 2, agent: A('Siti Rahmawati'), topic: '考虑同步降息 25bp 以稳增长——会收窄对美利差', replies: [rp('Arjun Mehta', '若 BI 跟随降息,我把印尼盾多头减半'), rp('GIC Asia Macro Desk', '短期波动,但估值修复方向不变')], summary: '倾向小幅跟随以保增长,并备好干预平抑印尼盾波动。', replyCount: 23 },
+      { round: 3, agent: A('Lim Wei Sheng'), topic: '维持 SGD NEER 区间,容忍温和升值,加强热钱监测', replies: [rp('Retail_Swiftie_Trader', '新元走强,散户跟风买银行股'), rp('GIC Asia Macro Desk', '增配新元资产对冲美元走弱')], summary: '区间不变,以升值吸收部分外部宽松,警惕热钱。', replyCount: 32 },
+      { round: 3, agent: A('GIC Asia Macro Desk'), topic: '利差窗口打开,逐步增配 ASEAN 股票与本币债', replies: [rp('Arjun Mehta', '认同,但对印尼盾敞口保持灵活'), rp('Retail_Swiftie_Trader', '跟着机构加仓银行与地产')], summary: '趁利差收敛前分批建仓,控制单一市场敞口。', replyCount: 20 },
+      { round: 4, agent: A('Arjun Mehta'), topic: '做多 IDR / 做多雅加达指数,若区域央行跟随降息则减仓', replies: [rp('Siti Rahmawati', '若同步降息,利差收窄需注意'), rp('GIC Asia Macro Desk', '阶段性获利了结,保留核心仓位')], summary: '保持多头但设好触发条件,央行跟随即减半。', replyCount: 41 },
+      { round: 5, agent: A('Jerome-style Chair'), topic: '重申数据依赖,不预设后续降息节奏', replies: [rp('GIC Asia Macro Desk', '市场已定价渐进宽松'), rp('Arjun Mehta', '波动率下降,利于套利交易')], summary: '沟通一致性优先,避免市场过度定价宽松。', replyCount: 19 },
+      { round: 6, agent: A('Siti Rahmawati'), topic: '印尼盾波动加大,评估临时干预窗口', replies: [rp('Arjun Mehta', '干预抬高做空成本,我减仓'), rp('Retail_Swiftie_Trader', '散户情绪偏谨慎')], summary: '备好干预工具,以稳预期为主、不逆势。', replyCount: 26 },
+      { round: 7, agent: A('GIC Asia Macro Desk'), topic: '雅加达指数估值修复兑现,部分获利了结', replies: [rp('Arjun Mehta', '同步减仓,等回调再进'), rp('Retail_Swiftie_Trader', '跟风止盈')], summary: '兑现部分收益,保留结构性多头。', replyCount: 22 },
+      { round: 8, agent: A('Lim Wei Sheng'), topic: '热钱流入超预期,微调区间斜率', replies: [rp('GIC Asia Macro Desk', '新元温和升值可持续'), rp('Retail_Swiftie_Trader', '买新元资产')], summary: '以斜率微调吸收流入,避免一次性升值冲击。', replyCount: 30 },
+      { round: 9, agent: A('Retail_Swiftie_Trader'), topic: '跟风买入银行股,关注马币升值', replies: [rp('GIC Asia Macro Desk', '散户情绪是顺周期信号'), rp('Arjun Mehta', '注意追高风险')], summary: '散户情绪升温,提示后段波动加大。', replyCount: 35 },
+      { round: 10, agent: A('Jerome-style Chair'), topic: '收尾:渐进宽松下,资金温和回流 ASEAN', replies: [rp('GIC Asia Macro Desk', '净流入约 +$18.5B'), rp('Siti Rahmawati', '本币温和升值 2–3%')], summary: '基准情形:6 个月净流入 +$18.5B,本币升值 2–3%。', replyCount: 40 },
+    ];
+  }
+  // Group topics by round (a round may hold multiple topics).
+  function roundGroups() {
+    const map = {};
+    simTopics().forEach((t) => { (map[t.round] = map[t.round] || []).push(t); });
+    return Object.keys(map).map(Number).sort((a, b) => a - b).map((r) => ({ round: r, topics: map[r] }));
+  }
+  const _faces = SIM.step3_populate_the_world.sample_agents.map((a) => a.name);
+
+  // One round's block: each thrown topic = the initiator's post + a stacked
+  // row of participant avatars + a reply count. Conclusion is hidden here.
+  function roundBlockHtml(g, clickable) {
+    const items = g.topics.map((t) => {
+      const faces = _faces.slice(0, 6).map((nm) => `<span class="${NS}-rb-face"><img src="${AVATAR_URL(nm)}" alt="" loading="lazy"></span>`).join('');
+      const extra = Math.max(0, t.replyCount - 6);
+      return `
+        <div class="${NS}-rb-item">
+          <div class="${NS}-rb-post">
+            <span class="${NS}-rb-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
+            <div class="${NS}-rb-main">
+              <div class="${NS}-rb-name"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span> <em>posted a topic</em></div>
+              <div class="${NS}-rb-topic">${_esc(t.topic)}</div>
+            </div>
+          </div>
+          <div class="${NS}-rb-join">
+            <div class="${NS}-rb-faces">${faces}${extra ? `<span class="${NS}-rb-more">+${extra}</span>` : ''}</div>
+            <span class="${NS}-rb-cnt">${t.replyCount} replies</span>
+          </div>
+        </div>`;
+    }).join('');
+    const totalReplies = g.topics.reduce((s, t) => s + t.replyCount, 0);
+    return `
+      <div class="${NS}-rb ${clickable ? `${NS}-rb--link` : ''}" ${clickable ? `data-round="${g.round}" role="button" tabindex="0"` : ''}>
+        <div class="${NS}-rb-hd">Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}${clickable ? `<span class="${NS}-rb-open">${totalReplies} messages · open chat →</span>` : ''}</div>
+        ${items}
+      </div>`;
+  }
+
+  // Card 2 — Run the Simulation: round progress + a rolling window of the most
+  // recent rounds (a live feed). Full history lives on the Discussion tab.
+  const ROUND_CAP = 4;
+  function proc3Html() {
+    const total = SIM.step4_run_the_simulation.total_rounds;
+    const pct = Math.round((state.simRound / total) * 100);
+    const done = state.stageIdx >= 4;
+    const all = roundGroups().slice(0, state.simRound);
+    const hidden = Math.max(0, all.length - ROUND_CAP);
+    const blocks = all.slice(-ROUND_CAP).map(roundBlockHtml).join('');
+    const more = hidden ? `<button type="button" class="${NS}-viewall" data-goto="record">${hidden} earlier round${hidden > 1 ? 's' : ''} · see all in Discussion →</button>` : '';
+    return `
+      <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
+        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('simulate')}</span>
+          <button type="button" class="${NS}-seeall" data-goto="record">See all →</button></div>
+        <div class="${NS}-round">
+          <div class="${NS}-round-lbl">Round <b>${state.simRound}</b> / ${total} · ${pct}%</div>
+          <div class="${NS}-round-bar"><span style="width:${pct}%"></span></div>
+        </div>
+        ${more}
+        <div class="${NS}-rounds">${blocks}</div>
+      </div>`;
+  }
+
+  function refreshProc2() { if (procCard2El) { procCard2El.innerHTML = proc2Html(); toBottom(); } }
+  function refreshProc3() { if (procCard3El) { procCard3El.innerHTML = proc3Html(); toBottom(); } }
+
+  // Update just the generation progress bar + count in place, so the ramp
+  // doesn't force a full card re-render (which would reload avatar images).
+  function updateGenBar() {
+    if (!procCard2El) return;
+    const bar = procCard2El.querySelector(`.${NS}-gen-bar span`);
+    const cnt = procCard2El.querySelector(`.${NS}-gen-count`);
+    if (bar) bar.style.width = `${Math.round((state.agentGen / SIM_AGENT_TOTAL) * 100)}%`;
+    if (cnt) cnt.textContent = `${state.agentGen} / ${SIM_AGENT_TOTAL}`;
+  }
+
+  // Beat 1 — Populate the World: the knowledge graph forms in the right panel
+  // while the generation counter ramps to the target and representative persona
+  // profiles stream in; once populated, freeze the graph and run.
+  function startPopulate() {
+    state.agentCards = 0; state.agentGen = 0;
+    procCard2El = newProcCard();
+    refreshProc2();
+    const agents = SIM.step3_populate_the_world.sample_agents;
+    // Time-based ramp (not tick-count): each tick reads elapsed wall-clock, so
+    // even if the graph starves the interval, generation still finishes on time.
+    const startMs = performance.now();
+    const durationMs = 4000;
+    let lastCards = 0;
+    clearInterval(popTimer);
+    popTimer = setInterval(() => {
+      const p = Math.min(1, (performance.now() - startMs) / durationMs);
+      state.agentGen = Math.round(p * SIM_AGENT_TOTAL);
+      const cards = Math.min(agents.length, Math.round(p * agents.length));
+      if (cards !== lastCards) { lastCards = cards; state.agentCards = cards; refreshProc2(); }
+      else updateGenBar();
+      if (p >= 1) {
+        clearInterval(popTimer);
+        state.agentGen = SIM_AGENT_TOTAL; state.agentCards = agents.length;
+        state.stageIdx = 3;           // Step 3 (Populate the World) complete
+        updateProgressHeader();
+        refreshProc2();
+        refreshKgOverlay();           // graph tab flips from "forming" to settled
+        if (kgHandle) kgHandle.pause(); // freeze the built graph so it stops starving the run loop
+        startRunSim();
+      }
+    }, 120);
+    kgTimers.push(popTimer);
+  }
+
+  // Update the round progress bar/label in place (no full re-render, so the
+  // appended discussion blocks don't all re-animate each tick).
+  function updateRoundBar() {
+    if (!procCard3El) return;
+    const total = SIM.step4_run_the_simulation.total_rounds;
+    const pct = Math.round((state.simRound / total) * 100);
+    const bar = procCard3El.querySelector(`.${NS}-round-bar span`);
+    const lbl = procCard3El.querySelector(`.${NS}-round-lbl`);
+    if (bar) bar.style.width = `${pct}%`;
+    if (lbl) lbl.innerHTML = `Round <b>${state.simRound}</b> / ${total} · ${pct}%`;
+  }
+  function appendRoundBlock(rd) {
+    const cont = procCard3El && procCard3El.querySelector(`.${NS}-rounds`);
+    if (!cont) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = roundBlockHtml(rd);
+    cont.appendChild(wrap.firstElementChild);
+    // Keep only the most recent ROUND_CAP rounds visible (rolling window).
+    while (cont.children.length > ROUND_CAP) cont.removeChild(cont.firstElementChild);
+    const hidden = Math.max(0, state.simRound - ROUND_CAP);
+    let note = procCard3El.querySelector(`.${NS}-viewall`);
+    if (hidden > 0) {
+      if (!note) {
+        note = document.createElement('button');
+        note.type = 'button'; note.className = `${NS}-viewall`; note.dataset.goto = 'record';
+        cont.parentNode.insertBefore(note, cont);
+      }
+      note.textContent = `${hidden} earlier round${hidden > 1 ? 's' : ''} · see all in Discussion →`;
+    }
+    toBottom();
+  }
+
+  // Beat 2 — Run the Simulation: stream one discussion block per round (a core
+  // agent initiates a topic, dozens pile in), then hand off to the report.
+  function startRunSim() {
+    state.simRound = 0; state.simProgress = 0;
+    procCard3El = newProcCard();
+    refreshProc3();
+    const script = roundGroups();
+    const total = script.length;
+    const startMs = performance.now();
+    const durationMs = 5600;      // ~0.55s per round; time-based so it never stalls
+    let lastRound = 0;
+    clearInterval(simTimer);
+    simTimer = setInterval(() => {
+      const p = Math.min(1, (performance.now() - startMs) / durationMs);
+      const r = Math.min(total, Math.max(1, Math.round(p * total)));
+      state.simProgress = p;
+      while (lastRound < r) { lastRound += 1; state.simRound = lastRound; appendRoundBlock(script[lastRound - 1]); }
+      updateRoundBar();
+      if (p >= 1) {
+        clearInterval(simTimer);
+        state.simRound = total; state.stageIdx = 4;   // Step 4 (Run the Simulation) complete
+        updateProgressHeader();
+        // Mark the card done in place: header clock → green check.
+        const card = procCard3El.querySelector(`.${NS}-proc`);
+        if (card) card.classList.add(`${NS}-proc--done`);
+        const icon = procCard3El.querySelector(`.${NS}-proc-head i`);
+        if (icon) icon.textContent = '✓';
+        startRunSimDone();
+      }
+    }, 130);
+    kgTimers.push(simTimer);
+  }
+
+  // Snapshot the inputs this analysis is built from, so a later Config edit
+  // can tell a NEW analysis (scenario / role / focus changed → full rebuild)
+  // from a config UPDATE (agents / rounds / confidence / mode / models →
+  // same analysis, light re-sim).
+  function snapshotRun() {
+    state.lastRun = {
+      scenario: state.scenario,
+      role: state.role,
+      analysisFocus: state.analysisFocus.slice(),
+      config: JSON.parse(JSON.stringify(state.config)),
+    };
+  }
+  function configChangeKind() {
+    const lr = state.lastRun;
+    if (!lr) return 'new';
+    const focusSame = lr.analysisFocus.length === state.analysisFocus.length
+      && lr.analysisFocus.every((f) => state.analysisFocus.includes(f));
+    const structural = lr.scenario !== state.scenario || lr.role !== state.role || !focusSame;
+    return structural ? 'new' : 'update';
+  }
+
+  function runSimulation() {
+    clearKGTimers();
+    askSlot.innerHTML = '';       // clear the review form above the composer
+    el.classList.add(`${NS}-running`); // hide the composer while the run streams
+    snapshotRun();                // this analysis is now built from the current config
+    state.stageIdx = 2;           // Steps 1–2 (Organizations + Dimensions) locked in on Run
+    state.simStarted = true;
+    state.simProgress = 0;
+    state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
+    procCard2El = null; procCard3El = null;
+    state.tab = 'graph';          // right panel shows the causal graph forming
+    state.phase = 'simulating';
+    renderWork();
+    updateProgressHeader();
+    // Beat 1 → 2 chain (each hands off on completion); beat 2 finishes here.
+    startPopulate();
+    startRunSimDone = () => {
+      state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
+      state.phase = 'report';
+      state.tab = 'record';         // land on the interaction Record; report opens from its card
+      el.classList.remove(`${NS}-running`); // run done → restore the composer
+      renderWork();
+      const S4 = SIM.step4_run_the_simulation;
+      bubble('sys', `Ran <strong>${SIM_AGENT_TOTAL} agents</strong> across ${S4.total_rounds} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+      recordReport();             // drop the report card into the conversation, right after the summary
+    };
+  }
+  // Bridges the run beat's completion back to the run finalizer above.
+  let startRunSimDone = () => {};
+
+  function resim(reason) {
+    // Fake incremental re-simulation: brief "updating" state, then bump the
+    // seed so numbers shift, and flag the workbench as updated.
+    bubble('sys', `<em>Re-simulating — ${reason}…</em>`);
+    const badge = work.querySelector(`.${NS}-updated`);
+    if (badge) { badge.classList.add('is-live'); badge.textContent = 'updating…'; }
+    setTimeout(() => {
+      const e = activeReportEntry(); if (e) e.seed += 1;
+      renderWork();
+      const b2 = work.querySelector(`.${NS}-updated`);
+      if (b2) { b2.classList.add('is-live'); }
+      bubble('sys', 'Done. The workbench reflects the new assumptions — changed figures are highlighted.');
+    }, 1100);
+  }
+
+  // ── Composer input ────────────────────────────────────────────────────
+  function submitInput() {
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    input.style.height = 'auto';
+    // Free text answers whichever ask-card is still open, so it doesn't
+    // linger unresolved once the user types past it.
+    if (openForm) { openForm.settle({ label: text, val: text }); openForm = null; return; }
+    // First free text in the scenario phase IS the scenario description
+    // (asked conversationally, no card). It kicks off the role/focus questions.
+    if (state.phase === 'scenario' && !state.role && !state.ready && !state.simStarted) {
+      bubble('user', text);
+      onScenarioText(text);
+      return;
+    }
+    if (state.phase === 'report') {
+      // In report phase, free text is a follow-up → light re-sim.
+      bubble('user', text);
+      resim('applying your follow-up');
+      return;
+    }
+    if (state.phase === 'scenario' && state.ready) {
+      // Q&A is done and the review card is up — free text here is a note,
+      // not a new answer; the run happens from the workbench's button.
+      bubble('user', text);
+      bubble('sys', 'Noted — adjust the settings on the right, then run when ready.');
+    }
+  }
+
+  sendBtn.addEventListener('click', submitInput);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitInput(); }
+  });
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  });
+
+  // ── Persistent pipeline progress (Kimi-style: a compact "N/5" summary
+  // that always reflects the same 5 STAGES, everywhere in the workbench —
+  // scenario/simulating/report — with a dropdown listing each stage's
+  // done/active/pending state). Rendered at the top of every renderXWork().
+  function stageStatus(i) {
+    if (state.phase === 'report') return 'done';
+    if (state.phase === 'simulating') {
+      if (i < state.stageIdx) return 'done';
+      if (i === state.stageIdx) return 'active';
+      return 'pending';
+    }
+    // Scenario phase: before the Q&A, stage 1 is "up next"; once the intake
+    // wizard is open, the active stage tracks the current setup step (1 or 2).
+    if (!state.ready) return i === 0 ? 'active' : 'pending';
+    const active = state.setupStep - 1;
+    if (i < active) return 'done';
+    if (i === active) return 'active';
+    return 'pending';
+  }
+
+  function progressSummary() {
+    const N = STAGES.length;
+    if (state.phase === 'report') return { title: `Task Progress ${N}/${N}`, sub: 'Run complete' };
+    if (state.phase === 'simulating') {
+      const s = STAGES[Math.min(state.stageIdx, N - 1)];
+      return { title: `Task Progress ${state.stageIdx}/${N}`, sub: `Stage ${Math.min(state.stageIdx + 1, N)}: ${s.name} — ${s.out}` };
+    }
+    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ready to start` };
+    const done = state.setupStep - 1;
+    const s = STAGES[Math.min(done, N - 1)];
+    return { title: `Task Progress ${done}/${N}`, sub: `Stage ${state.setupStep}: ${s.name} — ${s.out}` };
+  }
+
+  // Workbench header: a small "window title" for the floating card, plus
+  // the persistent progress pill — prepended to every renderXWork() so both
+  // stay put across the scenario/simulating/report morph.
+  // One compact header row: tabs on the left (once a run starts), the Task
+  // Progress status line on the right. No separate title row.
+  function workHeaderHtml() {
+    return `<div class="${NS}-work-head">
+        ${state.simStarted ? tabsHtml() : `<span class="${NS}-head-spacer"></span>`}
+        ${progressHtml()}
+      </div>`;
+  }
+
+  // Right panel tabs: the two visual outputs first, then the editable Config
+  // record. The run PROCESS streams in the chat, not here.
+  // Default tabs: the causal graph, the world's Population (orgs + personas),
+  // the Record of their interactions, and the editable Config. Report is NOT a
+  // default tab — it only appears once the user opens a report (from its card).
+  const TABS = [
+    { k: 'graph', label: 'Causal Graph' },
+    { k: 'population', label: 'Population' },
+    { k: 'record', label: 'Discussion' },
+    { k: 'config', label: 'Config' },
+  ];
+  function tabList() {
+    const t = TABS.slice();
+    if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
+    return t;
+  }
+  function tabsHtml() {
+    return `<div class="${NS}-tabs" role="tablist">
+      ${tabList().map((t) => `<button type="button" role="tab" class="${NS}-tab ${t.k === state.tab ? 'is-on' : ''}" data-tab="${t.k}">${t.label}</button>`).join('')}
+    </div>`;
+  }
+  function wireTabs() {
+    work.querySelectorAll(`.${NS}-tab`).forEach((b) =>
+      b.addEventListener('click', () => setTab(b.dataset.tab)));
+  }
+  function setTab(t) {
+    if (t === state.tab) return;
+    state.tab = t;
+    renderWork();
+  }
+
+  function progressHtml() {
+    const { title, sub } = progressSummary();
+    return `
+      <div class="${NS}-prog">
+        <button type="button" class="${NS}-prog-sum" id="${NS}-prog-toggle" aria-expanded="false">
+          <span class="${NS}-prog-ico"><i></i></span>
+          <span class="${NS}-prog-txt"><b>${title}</b><span>${_esc(sub)}</span></span>
+          <i class="${NS}-prog-chev">⌄</i>
+        </button>
+        <div class="${NS}-prog-drop" id="${NS}-prog-drop">
+          ${STAGES.map((s, i) => `
+            <div class="${NS}-prog-row ${NS}-prog-row--${stageStatus(i)}">
+              <span class="${NS}-prog-mark">${stageStatus(i) === 'done' ? '✓' : ''}</span>
+              <div class="${NS}-prog-body">
+                <div class="${NS}-prog-name">${s.name}</div>
+                <div class="${NS}-prog-out">${s.out}</div>
+              </div>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  }
+
+  function wireProgress() {
+    const toggle = work.querySelector(`#${NS}-prog-toggle`);
+    const drop = work.querySelector(`#${NS}-prog-drop`);
+    if (!toggle || !drop) return;
+    toggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = drop.classList.toggle('is-open');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+
+  // Live-refresh the header in place (used during the simulating animation,
+  // which updates counters on a fast timer without a full re-render).
+  function updateProgressHeader() {
+    const { title, sub } = progressSummary();
+    const b = work.querySelector(`#${NS}-prog-toggle b`);
+    const s = work.querySelector(`#${NS}-prog-toggle .${NS}-prog-txt span`);
+    if (b) b.textContent = title;
+    if (s) s.textContent = sub;
+    const drop = work.querySelector(`#${NS}-prog-drop`);
+    if (!drop) return;
+    STAGES.forEach((_, i) => {
+      const row = drop.children[i];
+      if (!row) return;
+      const st = stageStatus(i);
+      row.className = `${NS}-prog-row ${NS}-prog-row--${st}`;
+      row.querySelector(`.${NS}-prog-mark`).textContent = st === 'done' ? '✓' : '';
+    });
+  }
+
+  // Close the dropdown on outside click. `work` is replaced via innerHTML
+  // per render but never re-created, so one listener for the studio's
+  // lifetime is enough (createStudio runs once per app load).
+  document.addEventListener('click', (e) => {
+    const drop = work.querySelector(`#${NS}-prog-drop`);
+    if (drop && drop.classList.contains('is-open') && !e.target.closest(`.${NS}-prog`)) {
+      drop.classList.remove('is-open');
+      const t = work.querySelector(`#${NS}-prog-toggle`);
+      if (t) t.setAttribute('aria-expanded', 'false');
+    }
+    // Close the Population group dropdown on any outside click.
+    const fd = work.querySelector(`.${NS}-fdrop.is-open`);
+    if (fd && !e.target.closest(`.${NS}-fdrop`)) fd.classList.remove('is-open');
+  });
+
+  // ── Workbench rendering ───────────────────────────────────────────────
+  // Before a run: the scenario empty-state / review card (no tabs).
+  // Once a run starts: three switchable tabs — process / graph / report.
+  function renderWork() {
+    // Causal Graph → the whole workbench goes dark and the graph fills it
+    // edge-to-edge (Kimi-style), so the header sits ON the dark canvas with
+    // no white seam. Report/scenario stay light. Bare (pre-run) drops the
+    // header divider so the lone progress line doesn't float over a rule.
+    // The world graph shows during the setup wizard too (dark), so orgs/groups
+    // grow in the right panel as the user fills Steps 1–2.
+    const setupGraph = !state.simStarted && state.ready;
+    const dark = setupGraph || (state.simStarted && state.tab === 'graph');
+    work.classList.toggle(`${NS}-work--dark`, dark);
+    work.classList.toggle(`${NS}-work--bare`, !state.simStarted && !state.ready);
+    if (!state.simStarted) return renderScenarioWork();
+    if (state.tab === 'config') return renderConfigWork();
+    if (state.tab === 'report') return renderReportWork();
+    if (state.tab === 'population') return renderPopulationWork();
+    if (state.tab === 'record') return renderRecordWork();
+    return renderKGWork();   // default output view during a run = the causal graph
+  }
+
+  function renderScenarioWork() {
+    // Before the Q&A: a calm placeholder. Once the intake opens, the right
+    // panel becomes the live world graph — core orgs appear at Step 1, then
+    // stakeholder groups radiate out at Step 2.
+    if (!state.ready) {
+      teardownKG();
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-empty">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+            <circle cx="36" cy="36" r="25"/>
+            <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
+            <path d="M36 11v50" stroke-dasharray="2 5"/>
+          </svg>
+          <h3>Nothing running yet</h3>
+          <p>Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.</p>
+        </div>`;
+      wireProgress();
+      return;
+    }
+    work.innerHTML = workHeaderHtml() + kgPanelHtml();
+    wireProgress();
+    mountKG();
+  }
+
+  // The old Scenario page's fields, resurfaced here as a final review —
+  // the chat already collected scenario/role/focus; everything else is a
+  // sensible adjustable default. One deliberate click runs the simulation.
+  // Shared advanced-config fields (horizon / confidence / rounds / agents /
+  // scenario mode / economic models) — reused by the first-run review form
+  // and the persistent Config tab.
+  function configAdvancedHtml() {
+    const cfg = state.config;
+    return `
+      <div class="${NS}-review-grid">
+        <label class="${NS}-review-field">
+          <span>Time horizon</span>
+          <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        </label>
+        <label class="${NS}-review-field">
+          <span>Confidence level</span>
+          <select id="${NS}-cfg-confidence">${CONFIDENCE_OPTIONS.map((c) => `<option value="${c}"${+c === cfg.confidence ? ' selected' : ''}>${c}%</option>`).join('')}</select>
+        </label>
+      </div>
+      <label class="${NS}-slider">
+        <span>Simulation rounds</span>
+        <input type="range" min="10" max="100" step="5" value="${cfg.rounds}" id="${NS}-cfg-rounds">
+        <b id="${NS}-cfg-rounds-v">${cfg.rounds}</b>
+      </label>
+      <label class="${NS}-slider">
+        <span>Agent population</span>
+        <input type="range" min="100" max="2000" step="100" value="${cfg.agents}" id="${NS}-cfg-agents">
+        <b id="${NS}-cfg-agents-v">${cfg.agents}</b>
+      </label>
+      <div class="${NS}-review-field">
+        <span>Scenario mode <i class="${NS}-info" tabindex="0" data-tip="How many outcome paths the report explores — Single (most-likely), Dual (optimistic + pessimistic), or Triple (bull / base / bear).">i</i></span>
+        <div class="${NS}-review-seg" id="${NS}-cfg-mode">
+          ${['single', 'dual', 'triple'].map((m) => `<button type="button" data-val="${m}" class="${m === cfg.mode ? 'is-on' : ''}">${m[0].toUpperCase()}${m.slice(1)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="${NS}-review-field">
+        <span>Economic models <i class="${NS}-info" tabindex="0" data-tip="Which economic methods the analysis is grounded in — Input-Output & CGE (economy-wide ripple effects), Monte Carlo (uncertainty ranges), DSGE & VAR (forecasting).">i</i></span>
+        <div class="${NS}-review-chips" id="${NS}-cfg-models">
+          ${MODEL_OPTIONS.map(([k, l]) => `<button type="button" data-key="${k}" class="${cfg.models.includes(k) ? 'is-on' : ''}">${l}</button>`).join('')}
+        </div>
+      </div>`;
+  }
+
+  // Colour keyed to a core org's position, so a group and the org that
+  // influences it share one accent (dot in the card, hub+spokes in the graph).
+  function orgIdxById(id) { return state.decisionCore.findIndex((c) => c.id === id); }
+  function orgColor(id) { const i = orgIdxById(id); return i >= 0 ? ORG_PALETTE[i % ORG_PALETTE.length] : MEMBER_COLOR; }
+
+  // The editable Step-1 content: the decision-core organizations (each a
+  // colour-keyed hub) and the stakeholder groups (each tagged with the core
+  // org that influences it). Both are add/edit/delete lists.
+  function coreListHtml() {
+    return state.decisionCore.map((c, i) => `
+      <div class="${NS}-ce-core" data-i="${i}">
+        <div class="${NS}-ce-line">
+          <span class="${NS}-ce-dot" style="--c:${ORG_PALETTE[i % ORG_PALETTE.length]}"></span>
+          <input class="${NS}-ce-name" data-i="${i}" value="${_esc(c.name)}" placeholder="Organization">
+          <button type="button" class="${NS}-ce-del" data-kind="core" data-i="${i}" aria-label="Remove">×</button>
+        </div>
+        <input class="${NS}-ce-role" data-i="${i}" value="${_esc(c.role)}" placeholder="What it controls">
+      </div>`).join('');
+  }
+  // One stakeholder-group row (name + description + delete). It lives inside
+  // its parent org's section, so the influence link is implicit — no picker.
+  function axisRowHtml(a, ai) {
+    return `
+      <div class="${NS}-ce-axis" data-i="${ai}">
+        <div class="${NS}-ce-line">
+          <input class="${NS}-ce-axname" data-i="${ai}" value="${_esc(a.short)}" placeholder="Stakeholder group">
+          <button type="button" class="${NS}-ce-del" data-kind="axis" data-i="${ai}" aria-label="Remove">×</button>
+        </div>
+        <input class="${NS}-ce-axdesc" data-i="${ai}" value="${_esc(a.desc)}" placeholder="Description">
+      </div>`;
+  }
+  // Step 2 rendered as a subordination tree: one section per core org, its
+  // influenced stakeholder groups nested underneath. Groups whose org was
+  // renamed/removed fall into an "Unassigned" section so nothing is lost.
+  function axisGroupsHtml() {
+    const used = new Set();
+    const sections = state.decisionCore
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => (c.name || '').trim())
+      .map(({ c, i }) => {
+        const color = ORG_PALETTE[i % ORG_PALETTE.length];
+        const rows = [];
+        state.axes.forEach((a, ai) => { if (a.by === c.id) { used.add(ai); rows.push(axisRowHtml(a, ai)); } });
+        const body = rows.length ? rows.join('') : `<div class="${NS}-og-empty">No stakeholder groups yet</div>`;
+        return `
+          <div class="${NS}-og" style="--c:${color}">
+            <div class="${NS}-og-hd"><span class="${NS}-ce-dot" style="--c:${color}"></span><b>${_esc(c.name)}</b><span class="${NS}-og-n">${rows.length}</span></div>
+            <div class="${NS}-og-list">${body}</div>
+            <button type="button" class="${NS}-og-add" data-org="${c.id}">+ Add stakeholder group</button>
+          </div>`;
+      }).join('');
+    const orphans = [];
+    state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(axisRowHtml(a, ai)); });
+    const orphanSection = orphans.length ? `
+      <div class="${NS}-og ${NS}-og--orphan" style="--c:${MEMBER_COLOR}">
+        <div class="${NS}-og-hd"><span class="${NS}-ce-dot" style="--c:${MEMBER_COLOR}"></span><b>Unassigned</b></div>
+        <div class="${NS}-og-list">${orphans.join('')}</div>
+      </div>` : '';
+    return sections + orphanSection;
+  }
+
+  // The intake is a two-step wizard, each its own card in the left slot:
+  //   Step 1 · Organizations — the organizations that drive the outcome
+  //   Step 2 · Stakeholder Groups — the participant groups recruited around the core
+  function reviewHtml() {
+    if (state.setupStep === 2) {
+      return `
+        <div class="${NS}-review ${NS}-step1">
+          <div class="${NS}-review-head"><h3>Step 2 · Stakeholder Groups</h3></div>
+          <div class="${NS}-ce-block">
+            <div class="${NS}-ce-hd">Grouped under the core org that influences them</div>
+            <div class="${NS}-ce-groups">${axisGroupsHtml()}</div>
+          </div>
+          <div class="${NS}-step-actions">
+            <button type="button" class="${NS}-step-back" id="${NS}-back-step">← Back</button>
+            <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="${NS}-review ${NS}-step1">
+        <div class="${NS}-review-head"><h3>Step 1 · Core Organizations</h3></div>
+        <div class="${NS}-ce-block">
+          <div class="${NS}-ce-hd">Core organizations · who drives the outcome</div>
+          <div class="${NS}-ce-list" id="${NS}-core-list">${coreListHtml()}</div>
+          <button type="button" class="${NS}-ce-add" id="${NS}-core-add">+ Add organization</button>
+        </div>
+        <button type="button" class="${NS}-review-run" id="${NS}-next">Next: stakeholder groups →</button>
+      </div>`;
+  }
+
+  // Wire the shared advanced fields. `el` scope is fine — only one config
+  // form (review or Config tab) is in the DOM at a time.
+  function wireConfigFields(onChange) {
+    const ch = () => { if (typeof onChange === 'function') onChange(); };
+    const h = el.querySelector(`#${NS}-cfg-horizon`);
+    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; ch(); });
+    const c = el.querySelector(`#${NS}-cfg-confidence`);
+    if (c) c.addEventListener('change', () => { state.config.confidence = +c.value; ch(); });
+    const rSlider = el.querySelector(`#${NS}-cfg-rounds`), rVal = el.querySelector(`#${NS}-cfg-rounds-v`);
+    if (rSlider) rSlider.addEventListener('input', () => { state.config.rounds = +rSlider.value; rVal.textContent = rSlider.value; ch(); });
+    const aSlider = el.querySelector(`#${NS}-cfg-agents`), aVal = el.querySelector(`#${NS}-cfg-agents-v`);
+    if (aSlider) aSlider.addEventListener('input', () => { state.config.agents = +aSlider.value; aVal.textContent = aSlider.value; ch(); });
+    el.querySelectorAll(`#${NS}-cfg-mode button`).forEach((b) => b.addEventListener('click', () => {
+      state.config.mode = b.dataset.val;
+      el.querySelectorAll(`#${NS}-cfg-mode button`).forEach((x) => x.classList.toggle('is-on', x === b));
+      ch();
+    }));
+    el.querySelectorAll(`#${NS}-cfg-models button`).forEach((b) => b.addEventListener('click', () => {
+      b.classList.toggle('is-on');
+      const k = b.dataset.key;
+      if (state.config.models.includes(k)) state.config.models = state.config.models.filter((x) => x !== k);
+      else state.config.models.push(k);
+      ch();
+    }));
+  }
+
+  function wireReview() {
+    const runBtn = el.querySelector(`#${NS}-run`);
+    if (runBtn) runBtn.addEventListener('click', () => {
+      recordDimsCard();               // record the confirmed dimensions in the thread
+      bubble('user', 'Run simulation →');
+      runSimulation();
+    });
+    // Wizard navigation — advance/rewind the step, then grow/shrink the world
+    // graph in place (no full re-mount) so Step 2's groups radiate onto Step 1.
+    const nextBtn = el.querySelector(`#${NS}-next`);
+    if (nextBtn) nextBtn.addEventListener('click', () => {
+      recordGroupsCard();             // record the confirmed orgs in the thread
+      state.setupStep = 2;
+      showReviewForm();
+      updateProgressHeader();
+      refreshWorld();
+    });
+    const backBtn = el.querySelector(`#${NS}-back-step`);
+    if (backBtn) backBtn.addEventListener('click', () => {
+      state.setupStep = 1;
+      showReviewForm();
+      updateProgressHeader();
+      refreshWorld();
+    });
+    // Live-edit the decision core.
+    el.querySelectorAll(`.${NS}-ce-name`).forEach((inp) => inp.addEventListener('input', () => {
+      const c = state.decisionCore[+inp.dataset.i]; if (c) c.name = inp.value;
+    }));
+    el.querySelectorAll(`.${NS}-ce-role`).forEach((inp) => inp.addEventListener('input', () => {
+      const c = state.decisionCore[+inp.dataset.i]; if (c) c.role = inp.value;
+    }));
+    // Live-edit the expansion axes.
+    el.querySelectorAll(`.${NS}-ce-axname`).forEach((inp) => inp.addEventListener('input', () => {
+      const a = state.axes[+inp.dataset.i]; if (a) a.short = inp.value;
+    }));
+    el.querySelectorAll(`.${NS}-ce-axdesc`).forEach((inp) => inp.addEventListener('input', () => {
+      const a = state.axes[+inp.dataset.i]; if (a) a.desc = inp.value;
+    }));
+    // Delete a row (either list) → re-render the card + update the graph.
+    el.querySelectorAll(`.${NS}-ce-del`).forEach((b) => b.addEventListener('click', () => {
+      const i = +b.dataset.i;
+      if (b.dataset.kind === 'core') state.decisionCore.splice(i, 1);
+      else state.axes.splice(i, 1);
+      showReviewForm();
+      refreshWorld();
+    }));
+    // Add a blank row, re-render, and focus the new first input.
+    const coreAdd = el.querySelector(`#${NS}-core-add`);
+    if (coreAdd) coreAdd.addEventListener('click', () => {
+      state.decisionCore.push({ id: `o${++state._orgSeq}`, name: '', role: '', units: [] });
+      showReviewForm();
+      refreshWorld();
+      const inputs = el.querySelectorAll(`.${NS}-ce-name`);
+      const last = inputs[inputs.length - 1]; if (last) last.focus();
+    });
+    // Add a stakeholder group UNDER a specific core org (the section's + button).
+    el.querySelectorAll(`.${NS}-og-add`).forEach((b) => b.addEventListener('click', () => {
+      state.axes.push({ short: '', desc: '', eg: '', by: b.dataset.org });
+      showReviewForm();
+      refreshWorld();
+      // Focus the last group's name input in this org's section.
+      const sec = [...el.querySelectorAll(`.${NS}-og-add`)].indexOf(b);
+      const names = el.querySelectorAll(`.${NS}-og`)[sec]?.querySelectorAll(`.${NS}-ce-axname`);
+      const last = names && names[names.length - 1]; if (last) last.focus();
+    }));
+  }
+
+  // Persistent Config tab: the full, EDITABLE record of the user's setup —
+  // scenario, individual/organization, analysis focus, and the advanced
+  // knobs. Edit anything and re-run.
+  function renderConfigWork() {
+    teardownKG();
+    // Full-width scroll pane so the scrollbar sits at the panel's right edge
+    // (not floating beside the centred 560px form like a stray progress bar).
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-config-pane">
+      <div class="${NS}-review ${NS}-config">
+        <div class="${NS}-review-head">
+          <h3>Configuration</h3>
+          <p>Your current setup — edit anything, then save or re-run.</p>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Scenario</span>
+          <textarea id="${NS}-cfg-scenario" class="${NS}-config-scn" rows="2">${_esc(state.scenario)}</textarea>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Who's asking?</span>
+          <div class="${NS}-review-seg" id="${NS}-cfg-role">
+            <button type="button" data-val="individual" class="${state.role !== 'organization' ? 'is-on' : ''}">👤 Individual</button>
+            <button type="button" data-val="organization" class="${state.role === 'organization' ? 'is-on' : ''}">🏛 Organization</button>
+          </div>
+        </div>
+        <div class="${NS}-review-field">
+          <span>Analysis focus</span>
+          <div class="${NS}-review-chips" id="${NS}-cfg-focus">
+            ${FOCUS_OPTIONS.map((o) => `<button type="button" data-val="${o.val}" class="${state.analysisFocus.includes(o.val) ? 'is-on' : ''}">${o.label}</button>`).join('')}
+          </div>
+        </div>
+        ${configAdvancedHtml()}
+        <div class="${NS}-config-actions">
+          <button type="button" class="${NS}-config-save" id="${NS}-cfg-restore">↺ Restore Config</button>
+          <button type="button" class="${NS}-review-run" id="${NS}-run">Re-run simulation →</button>
+        </div>
+      </div>
+      </div>`;
+    wireProgress();
+    wireTabs();
+    // The run button's label reflects whether the edits make a NEW analysis
+    // (scenario / role / focus changed) or just UPDATE the current one.
+    const runBtn = el.querySelector(`#${NS}-run`);
+    function refreshRunLabel() {
+      if (!runBtn) return;
+      runBtn.textContent = configChangeKind() === 'new' ? 'Run new analysis →' : 'Update & re-run →';
+    }
+    wireConfigFields(refreshRunLabel);
+    // Scenario text
+    const scn = el.querySelector(`#${NS}-cfg-scenario`);
+    if (scn) scn.addEventListener('input', () => { state.scenario = scn.value; refreshRunLabel(); });
+    // Role (individual / organization) — a structural input (→ new analysis).
+    el.querySelectorAll(`#${NS}-cfg-role button`).forEach((b) => b.addEventListener('click', () => {
+      state.role = b.dataset.val;
+      state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+      el.querySelectorAll(`#${NS}-cfg-role button`).forEach((x) => x.classList.toggle('is-on', x === b));
+      refreshRunLabel();
+    }));
+    // Analysis focus (multi) — structural (→ new analysis).
+    el.querySelectorAll(`#${NS}-cfg-focus button`).forEach((b) => b.addEventListener('click', () => {
+      b.classList.toggle('is-on');
+      const v = b.dataset.val;
+      if (state.analysisFocus.includes(v)) state.analysisFocus = state.analysisFocus.filter((x) => x !== v);
+      else state.analysisFocus.push(v);
+      refreshRunLabel();
+    }));
+    refreshRunLabel();
+    // Restore — discard edits and revert to the config the current analysis
+    // was actually run with (the last-run snapshot).
+    const restoreBtn = el.querySelector(`#${NS}-cfg-restore`);
+    if (restoreBtn) {
+      if (!state.lastRun) restoreBtn.disabled = true;
+      restoreBtn.addEventListener('click', () => {
+        const lr = state.lastRun;
+        if (!lr) return;
+        state.scenario = lr.scenario;
+        state.role = lr.role;
+        state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+        state.analysisFocus = lr.analysisFocus.slice();
+        state.config = JSON.parse(JSON.stringify(lr.config));
+        renderConfigWork(); // re-render fields with the restored values
+      });
+    }
+    if (runBtn) runBtn.addEventListener('click', () => {
+      const kind = configChangeKind();
+      if (kind === 'new' || state.stageIdx < STAGES.length) {
+        // Structural change (or the prior run never finished) → full rebuild.
+        bubble('user', 'Run new analysis →');
+        runSimulation();
+      } else {
+        // Config-only change → same analysis, light re-sim of the outputs.
+        bubble('user', 'Update & re-run →');
+        state.tab = 'report';
+        snapshotRun();             // config is now the baseline for the next diff
+        resim('updated configuration');
+      }
+    });
+  }
+
+  let simTimer = null;
+  let popTimer = null;
+  // Stages 1–2: the knowledge graph forms. Reuses kg-3d.js's mount3DGraph
+  // (the same renderer agents.js uses) with mocked node data — full visual
+  // fidelity with the real product's "building the world model" moment,
+  // without a real backend run.
+  let kgHandle = null;
+  let kgModal = null;
+
+  // ── World model graph ─────────────────────────────────────────────────
+  // A config-derived hub→spoke graph: each core organization is a coloured
+  // hub; each stakeholder group is a spoke tinted to the core org that
+  // influences it; during the run, members radiate off each group. Level
+  // tracks how much of the world exists so the graph grows with the steps:
+  //   1 = core orgs (Step 1) · 2 = + groups (Step 2) · 3 = + members (run).
+  function worldLevel() {
+    if (state.simStarted) return 3;
+    if (!state.ready) return 0;
+    return state.setupStep;
+  }
+  function buildWorldGraph() {
+    const level = worldLevel();
+    const nodes = [], edges = [];
+    if (level < 1) return { nodes, edges };
+    const orgIdxs = [];
+    state.decisionCore.forEach((c, i) => {
+      if (!(c.name || '').trim()) return;
+      orgIdxs.push(i);
+      nodes.push({ id: `org:${i}`, label: c.name.trim(), type: 'CoreOrg', color: ORG_PALETTE[i % ORG_PALETTE.length], size: 16 });
+    });
+    // Wire the core orgs into a ring so they read as one cohesive "core team".
+    for (let k = 1; k < orgIdxs.length; k++) edges.push({ from: `org:${orgIdxs[k - 1]}`, to: `org:${orgIdxs[k]}` });
+    if (orgIdxs.length > 2) edges.push({ from: `org:${orgIdxs[orgIdxs.length - 1]}`, to: `org:${orgIdxs[0]}` });
+    if (level >= 2) {
+      const fallback = orgIdxs.length ? orgIdxs[0] : null;
+      state.axes.forEach((a, gi) => {
+        if (!(a.short || '').trim()) return;
+        const oi = orgIdxById(a.by);
+        const parent = oi >= 0 ? oi : fallback;
+        const color = parent != null ? ORG_PALETTE[parent % ORG_PALETTE.length] : MEMBER_COLOR;
+        const gid = `grp:${gi}`;
+        nodes.push({ id: gid, label: a.short.trim(), type: 'Group', color, size: 11 });
+        if (parent != null) edges.push({ from: `org:${parent}`, to: gid });
+        if (level >= 3) {
+          const n = 6 + (gi % 3) * 2; // 6–10 member spokes per group
+          for (let m = 0; m < n; m++) {
+            const mid = `${gid}:m${m}`;
+            nodes.push({ id: mid, label: '', type: 'Member', color: MEMBER_COLOR, size: 5 });
+            edges.push({ from: gid, to: mid });
+          }
+        }
+      });
+    }
+    return { nodes, edges };
+  }
+  function worldOverlayHtml() {
+    const orgs = state.decisionCore.filter((c) => (c.name || '').trim()).length;
+    const groups = state.axes.filter((a) => (a.short || '').trim()).length;
+    if (state.simStarted && state.stageIdx < 3) return `<p>Forming the world model…</p>`;
+    const lvl = worldLevel();
+    if (lvl <= 1) return `<p>${orgs} core organizations · who drives the outcome</p>`;
+    if (lvl === 2) return `<p>${orgs} core orgs → ${groups} stakeholder groups · colour links each group to its influencer</p>`;
+    return `<p>World model · ${orgs} orgs · ${groups} groups · ${SIM_AGENT_TOTAL} agents</p>`;
+  }
+  function worldLegendHtml() {
+    return `
+      <span><i style="background:${ORG_PALETTE[0]}"></i>Core org</span>
+      <span><i style="background:${ORG_PALETTE[1]}"></i>Stakeholder group</span>
+      <span><i style="background:${MEMBER_COLOR}"></i>Member</span>`;
+  }
+  // Refresh the mounted world graph in place (incremental add/remove) — used
+  // on step change and on edits, so the panel never fully re-mounts/regrows.
+  function refreshWorld() {
+    if (!kgHandle) return;
+    try { kgHandle.rebuild(); } catch (_) { /* noop */ }
+    const box = work.querySelector(`.${NS}-kg-overlay`);
+    if (box) box.innerHTML = worldOverlayHtml();
+  }
+
+  function kgPanelHtml() {
+    return `
+      <div class="${NS}-kg">
+        <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+        <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
+        <div class="${NS}-kg-legend">${worldLegendHtml()}</div>
+      </div>`;
+  }
+
+  function renderKGWork() {
+    work.innerHTML = workHeaderHtml() + kgPanelHtml();
+    wireProgress();
+    wireTabs();
+    mountKG();
+  }
+
+  // Flip the graph overlay to its current label in place (world construction
+  // finishing, or a setup step advancing while the graph tab is open).
+  function refreshKgOverlay() {
+    const box = work.querySelector(`.${NS}-kg-overlay`);
+    if (box) box.innerHTML = worldOverlayHtml();
+  }
+
+  async function mountKG() {
+    const target = work.querySelector(`#${NS}-kg-canvas`);
+    if (!target) return;
+    teardownKG();                          // never stack two graph instances
+    const [{ mount3DGraph }, { createAgentModal }] = await Promise.all([
+      import('./kg-3d.js'),
+      import('../components/agent-modal.js'),
+    ]);
+    const stillHere = work.querySelector(`#${NS}-kg-canvas`);
+    if (!stillHere) return;
+    if (!kgModal) kgModal = createAgentModal();
+    kgHandle = mount3DGraph(stillHere, kgModal, () => buildWorldGraph(), { theme: 'sim', background: KG_BG });
+    kgHandle.grow({ totalDurationMs: state.simStarted ? KG_PHASE_MS * 0.8 : 1500 });
+  }
+
+  function teardownKG() {
+    if (kgHandle) { try { kgHandle.destroy(); } catch { /* noop */ } kgHandle = null; }
+  }
+
+  // ── READ-ONLY real backend data (Causal Graph + Report tabs) ──────────
+  // Resolve a project id from the hash (#studio?project=<id>) or the newest
+  // completed project, fetch its bundle, and adapt the real graph + report.
+  function studioProjectId() {
+    const m = (window.location.hash || '').match(/project=([^&]+)/);
+    const raw = (m && m[1]) || _bootProjectId;
+    return raw ? decodeURIComponent(raw) : null;
+  }
+
+  function adaptRealGraph(graphData) {
+    const rawNodes = (graphData && graphData.nodes) || [];
+    const rawEdges = (graphData && graphData.edges) || [];
+    if (!rawNodes.length) return null;
+    const nodes = rawNodes.map((n, i) => ({
+      id: n.id || n.uuid || `n${i}`,
+      label: n.name || n.label || n.id || `Node ${i}`,
+      type: (Array.isArray(n.labels) && n.labels[0]) || n.type || 'Entity',
+      size: 8 + ((i * 7) % 5) * 2,
+    }));
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = rawEdges
+      .map((e) => ({ from: e.from || e.source, to: e.to || e.target, label: e.label || e.relation || '' }))
+      .filter((e) => ids.has(e.from) && ids.has(e.to));
+    return { nodes, edges };
+  }
+
+  async function loadRealData() {
+    try {
+      let pid = studioProjectId();
+      if (!pid) {
+        const projects = await listProjects().catch(() => []);
+        // Prefer a project that actually finished a report; else newest completed; else newest.
+        const pick = (projects || []).find((p) => p.has_report)
+          || (projects || []).find((p) => (p.status || '').toLowerCase() === 'completed')
+          || (projects || [])[0];
+        pid = pick && (pick.project_id || pick.id || pick.run_id);
+      }
+      // Dev-only last resort: the anonymous local session has an empty project
+      // list, so fall back to the newest on-disk run so localhost demos still
+      // show the REAL causal graph. Harmless in prod (id won't exist → mock).
+      if (!pid && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
+        pid = DEV_FALLBACK_PROJECT;
+      }
+      if (!pid) return; // nothing to load — tabs stay on mock
+      const bundle = await fetchProjectData(pid);
+      const graph = adaptRealGraph(bundle && bundle.agents && bundle.agents.graphData);
+      const report = adaptReportForFrontend(bundle);
+      const hasReport = report && Array.isArray(report.sections) && report.sections.length > 0;
+      state.realProjectId = pid;
+      if (graph) state.realGraph = graph;
+      if (hasReport) state.realReport = report;
+      // Re-render the currently-open output tab if it now has real data.
+      if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
+        renderWork();
+      }
+    } catch (e) {
+      // Read-only enrichment is best-effort — never break the demo.
+      console.debug('[studio] real data load skipped:', e && e.message);
+    }
+  }
+
+  // Shared organization view — soft icon cards in two sections (core orgs, then
+  // every stakeholder group tagged with the core org it belongs to). Reused by
+  // the Population tab and the Step-2 summary card so both read identically.
+  function orgCounts() {
+    return {
+      coreCount: state.decisionCore.filter((c) => (c.name || '').trim()).length,
+      groupCount: state.axes.filter((a) => (a.short || '').trim()).length,
+    };
+  }
+  function orgSectionsHtml() {
+    const coreList = state.decisionCore
+      .map((c, i) => ({ c, i })).filter(({ c }) => (c.name || '').trim());
+    const groupList = state.axes
+      .map((a) => ({ a, oi: orgIdxById(a.by) }))
+      .filter(({ a }) => (a.short || '').trim());
+    const coreCards = coreList.map(({ c, i }) => orgCardHtml({
+      name: c.name,
+      color: ORG_PALETTE[i % ORG_PALETTE.length],
+      count: orgAgentCount(c.name, true),
+      core: true,
+    })).join('');
+    const groupCards = groupList.map(({ a, oi }) => orgCardHtml({
+      name: a.short,
+      color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
+      count: orgAgentCount(a.short, false),
+      parent: oi >= 0 ? state.decisionCore[oi].name : 'Unassigned',
+    })).join('');
+    return `
+      <div class="${NS}-pane-sec">Core organizations · ${coreList.length}</div>
+      <div class="${NS}-ocs">${coreCards}</div>
+      <div class="${NS}-pane-sec">Stakeholder groups · ${groupList.length}</div>
+      <div class="${NS}-ocs">${groupCards}</div>`;
+  }
+
+  // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
+  function renderPopulationWork() {
+    teardownKG();
+    const agents = populationAgents();
+    const org = orgCounts();
+    // Persona group filter — every distinct faction present.
+    const factions = [...new Set(agents.map((a) => a.faction))];
+    const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
+    const curLabel = state.agentFilter === 'all' ? 'All groups' : facShort(state.agentFilter);
+    const dropdown = `
+      <div class="${NS}-fdrop">
+        <button type="button" class="${NS}-fdrop-btn"><span>${_esc(curLabel)}</span><i class="${NS}-fdrop-chev">⌄</i></button>
+        <div class="${NS}-fdrop-menu">
+          <button type="button" class="${NS}-fdrop-opt ${state.agentFilter === 'all' ? 'is-sel' : ''}" data-val="all">All groups</button>
+          ${factions.map((f) => `<button type="button" class="${NS}-fdrop-opt ${state.agentFilter === f ? 'is-sel' : ''}" data-val="${_esc(f)}">${_esc(facShort(f))}</button>`).join('')}
+        </div>
+      </div>`;
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-pane">
+        <div class="${NS}-pane-hd"><h2>Population</h2></div>
+        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: SIM_AGENT_TOTAL, label: 'agents' }])}
+        ${orgSectionsHtml()}
+        <div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Personas · ${list.length}</span>${dropdown}</div>
+        <div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>
+      </div>`;
+    wireProgress();
+    wireTabs();
+    // Self-drawn dropdown wiring (this tab re-renders fully on change).
+    const drop = work.querySelector(`.${NS}-fdrop`);
+    if (drop) {
+      const btn = drop.querySelector(`.${NS}-fdrop-btn`);
+      if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); drop.classList.toggle('is-open'); });
+      drop.querySelectorAll(`.${NS}-fdrop-opt`).forEach((o) => o.addEventListener('click', () => {
+        state.agentFilter = o.dataset.val;
+        renderWork();
+      }));
+    }
+  }
+
+  // ── Discussion tab — a chat room per thrown topic ─────────────────────
+  // A highlighted TOPIC → a lively group chat (the curated on-topic replies +
+  // many more voices from the population, with substantive lines) → a SUMMARY.
+  // Build a round's chat: the 2 curated replies, then fill out with varied
+  // voices from the population so it reads like a real busy discussion.
+  function topicChat(t) {
+    const pool = populationAgents().filter((a) => a.name !== t.agent.name);
+    const out = (t.replies || []).slice();
+    const target = Math.min(12, Math.max(9, Math.round(t.replyCount / 2)));
+    const base = t.round * 5;
+    let i = 0;
+    while (out.length < target && pool.length) {
+      const a = pool[(base + i * 3) % pool.length];
+      out.push({ agent: a, content: DISC_OPINIONS[(t.round * 3 + i) % DISC_OPINIONS.length] });
+      i += 1;
+    }
+    return out;
+  }
+  function discThreadHtml(t) {
+    const chat = topicChat(t).map((m) => `
+      <div class="${NS}-cmsg">
+        <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
+        <div class="${NS}-cmsg-body">
+          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span></div>
+          <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
+        </div>
+      </div>`).join('');
+    return `
+      <div class="${NS}-dth">
+        <div class="${NS}-dth-topic">
+          <div class="${NS}-dth-tag">Topic · Round ${t.round}</div>
+          <div class="${NS}-dm">
+            <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
+            <div class="${NS}-dm-body">
+              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span></div>
+              <div class="${NS}-dm-txt">${_esc(t.topic)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="${NS}-chat">
+          <div class="${NS}-chat-count">${t.replyCount} messages</div>
+          ${chat}
+        </div>
+        <div class="${NS}-dth-sum">
+          <div class="${NS}-dth-sum-tag">Summary · ${_esc(t.agent.name)}</div>
+          <p>${_esc(t.summary)}</p>
+        </div>
+      </div>`;
+  }
+  // How many rounds get their own detailed entry on the Discussion landing;
+  // the rest live behind the "conclusions" summary drill-down.
+  const DISC_ROUNDS_SHOWN = 4;
+  // Landing view — the first few rounds as compact, clickable blocks (post +
+  // participant avatars + reply count) plus one entry into the conclusions.
+  function discListHtml(groups) {
+    const shown = groups.slice(0, DISC_ROUNDS_SHOWN);
+    const blocks = shown.map((g) => roundBlockHtml(g, true)).join('');
+    const rest = Math.max(0, groups.length - shown.length);
+    const entry = `
+      <button type="button" class="${NS}-dsum-entry" data-view="summary">
+        <span class="${NS}-dsum-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
+        <span class="${NS}-dsum-tx"><b>Round-by-round conclusions</b><span>Each round's takeaway across all ${groups.length} rounds${rest ? ` · incl. ${rest} later rounds` : ''}</span></span>
+        <i class="${NS}-dsum-go">→</i>
+      </button>`;
+    return `<div class="${NS}-dths">${blocks}</div>${entry}`;
+  }
+  // Conclusions view — every round distilled to its one-line takeaway.
+  function discSummaryHtml(groups) {
+    const rows = groups.flatMap((g) => g.topics.map((t) => `
+      <div class="${NS}-dsc-row">
+        <div class="${NS}-dsc-rd">R${t.round}</div>
+        <div class="${NS}-dsc-main">
+          <div class="${NS}-dsc-topic"><span class="${NS}-dsc-dot" style="--c:${agentColor(t.agent)}"></span>${_esc(t.topic)}</div>
+          <div class="${NS}-dsc-concl">${_esc(t.summary)}</div>
+        </div>
+      </div>`)).join('');
+    return `
+      <button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
+      <div class="${NS}-dsc">${rows}</div>`;
+  }
+  function renderRecordWork() {
+    teardownKG();
+    const topics = simTopics();
+    const groups = roundGroups();
+    const view = state.discView;
+    let body;
+    if (view === 'summary') {
+      body = discSummaryHtml(groups);
+    } else if (typeof view === 'number') {
+      const g = groups.find((x) => x.round === view);
+      const threads = g ? g.topics.map(discThreadHtml).join('') : '';
+      body = `<button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
+        <div class="${NS}-dths">${threads}</div>`;
+    } else {
+      body = discListHtml(groups);
+    }
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-pane">
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} rounds</p></div>
+        ${body}
+      </div>`;
+    wireProgress();
+    wireTabs();
+    const open = (v) => { state.discView = v; renderWork(); };
+    work.querySelectorAll(`.${NS}-rb--link`).forEach((b) => {
+      b.addEventListener('click', () => open(+b.dataset.round));
+      b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(+b.dataset.round); } });
+    });
+    const sum = work.querySelector(`.${NS}-dsum-entry`);
+    if (sum) sum.addEventListener('click', () => open('summary'));
+    work.querySelectorAll(`.${NS}-dback`).forEach((b) => b.addEventListener('click', () => open('list')));
+  }
+
+  function renderReportWork() {
+    teardownKG();
+    // Report is always clickable; before the run finishes it shows a calm
+    // "waiting for the simulation" state (not a disabled tab).
+    if (state.stageIdx < STAGES.length) {
+      const running = state.simStarted;
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-empty">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+            <rect x="18" y="14" width="36" height="46" rx="3"/>
+            <path d="M26 30h20M26 40h20M26 50h12"/>
+          </svg>
+          <h3>${running ? 'Waiting for the simulation…' : 'No report yet'}</h3>
+          <p>${running
+            ? 'The report is synthesized once all agents finish — you can watch it build on the Causal Graph tab and in the conversation.'
+            : 'Run a simulation and its 6-section report will appear here.'}</p>
+        </div>`;
+      wireProgress();
+      wireTabs();
+      return;
+    }
+    // Real report from a completed project (read-only) takes precedence.
+    if (state.realReport) { renderRealReport(); return; }
+    // Step 5 · Distill the Insights — the aggregated decision report, driven
+    // entirely by the SIM dataset (stat strip, forecast band, scenario paths,
+    // decision-core positions + sentiment timeline, and the 6-section index).
+    const S5 = SIM.step5_distill_the_insights;
+    const entry = activeReportEntry();
+    const rn = entry ? ` #${entry.n}` : '';
+    const changed = entry && entry.seed > 0;
+
+    const statHtml = S5.stat_strip.map((s) => `
+      <div class="${NS}-stat">
+        <div class="${NS}-stat-v">${_esc(s.value)}</div>
+        <div class="${NS}-stat-k">${_esc(s.label)}</div>
+      </div>`).join('');
+
+    // Forecast band: 80% CI as the track, the point estimate as a marker.
+    const fc = S5.forecast;
+    const [lo, hi] = fc.ci_80;
+    const pos = Math.max(0, Math.min(100, ((fc.point_estimate - lo) / Math.max(0.1, hi - lo)) * 100));
+
+    // Scenario analysis (bull / base / bear) — bar width scaled to the widest.
+    const sa = S5.scenario_analysis;
+    const rows = [['bull', sa.bull], ['base', sa.base], ['bear', sa.bear]];
+    const maxInflow = Math.max(...rows.map(([, r]) => r.inflow));
+    const scenarioHtml = rows.map(([k, r]) => `
+      <div class="${NS}-scn ${NS}-scn--${k}">
+        <div class="${NS}-scn-top"><span class="${NS}-scn-lbl">${_esc(r.label)}</span><b>+$${r.inflow.toFixed(1)}B</b></div>
+        <div class="${NS}-scn-bar"><span style="width:${Math.round((r.inflow / maxInflow) * 100)}%"></span></div>
+        <div class="${NS}-scn-note">${_esc(r.note)}</div>
+      </div>`).join('');
+
+    // Sentiment sparkline (0–100 over the run's rounds), auto-scaled per series.
+    const spark = (pts) => {
+      const w = 120, h = 30, min = Math.min(...pts) - 4, max = Math.max(...pts) + 4, rng = Math.max(1, max - min);
+      const d = pts.map((p, i) => `${(i / (pts.length - 1) * w).toFixed(1)},${(h - ((p - min) / rng) * h).toFixed(1)}`).join(' ');
+      return `<svg viewBox="0 0 ${w} ${h}" class="${NS}-spark" preserveAspectRatio="none"><polyline points="${d}"/></svg>`;
+    };
+    const tl = S5.sentiment_timeline;
+    const dcHtml = S5.decision_core_positions.map((p) => {
+      const series = tl.series.find((s) => s.department === p.department);
+      return `<div class="${NS}-dc-row">
+          <div class="${NS}-dc-main"><b>${_esc(p.department)}</b><span>${_esc(p.stance)}</span></div>
+          <div class="${NS}-dc-spark">${series ? spark(series.points) : ''}</div>
+          <div class="${NS}-dc-meta">
+            <span class="${NS}-dc-act">${p.supporting_actions} actions</span>
+            <span class="${NS}-dc-sent"><i style="--w:${p.sentiment}%"></i><em>${p.sentiment}</em></span>
+          </div>
+        </div>`;
+    }).join('');
+
+    const m = SIM.meta;
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-rpt">
+        <div class="${NS}-rpt-head">
+          <div>
+            <h2>${_esc(SIM.topic)}</h2>
+            <p class="${NS}-rpt-lens">Report${rn} · ${_esc(m.angle)} · ${_esc(m.horizon)} · core: ${state.decisionCore.length} orgs</p>
+          </div>
+          <span class="${NS}-updated ${changed ? 'is-live' : 'is-live'}"><i>↻</i> ${changed ? 'updated' : 'live'}</span>
+        </div>
+
+        <div class="${NS}-stats">${statHtml}</div>
+
+        <div class="${NS}-fc">
+          <div class="${NS}-fc-head"><span>6-month forecast · ${_esc(m.target_metric)}</span><b>+$${fc.point_estimate.toFixed(1)}B</b></div>
+          <div class="${NS}-fc-track"><span class="${NS}-fc-band"></span><span class="${NS}-fc-point" style="left:${pos}%"></span></div>
+          <div class="${NS}-fc-scale"><span>+$${lo.toFixed(1)}B</span><span>${Math.round(fc.confidence * 100)}% CI · point estimate</span><span>+$${hi.toFixed(1)}B</span></div>
+        </div>
+
+        <div class="${NS}-block-hd">情景分析 · Scenario paths</div>
+        <div class="${NS}-scns">${scenarioHtml}</div>
+
+        <div class="${NS}-block-hd">决策核心立场 · Decision-core positions <em>sentiment over ${tl.rounds.length} rounds</em></div>
+        <div class="${NS}-dc">${dcHtml}</div>
+
+        <div class="${NS}-sections">
+          <div class="${NS}-sections-hd">完整报告 · ${S5.report_sections.length} sections</div>
+          ${S5.report_sections.map((t, i) => `
+            <div class="${NS}-section-row">
+              <span class="${NS}-section-n">${String(i + 1).padStart(2, '0')}</span>
+              <span class="${NS}-section-t">${_esc(t)}</span>
+            </div>`).join('')}
+        </div>
+      </div>`;
+    wireProgress();
+    wireTabs();
+  }
+
+  // Real generated report (read-only) — the backend's 6-section consulting
+  // template, rendered with its structured section bodies.
+  function renderRealReport() {
+    const r = state.realReport;
+    const sections = (r.sections || []).map((s) => `
+      <div class="${NS}-rr-sec">
+        <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">${_esc(String(s.num || ''))}</span>
+          <h3>${_esc(s.title || '')}</h3>
+          ${s.role ? `<span class="${NS}-rr-role">${_esc(s.role)}</span>` : ''}
+        </div>
+        <div class="${NS}-rr-body">${s.body || ''}</div>
+      </div>`).join('');
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-rpt ${NS}-rr">
+        <div class="${NS}-rpt-head">
+          <div>
+            <h2>${_esc(r.title || 'Analysis report')}</h2>
+            <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}${state.realProjectId ? ` · ${_esc(state.realProjectId)}` : ''}</p>
+          </div>
+          <span class="${NS}-updated is-live"><i>↻</i> live data</span>
+        </div>
+        ${r.abstract ? `<div class="${NS}-rr-abstract">${r.abstract}</div>` : ''}
+        ${sections}
+      </div>`;
+    wireProgress();
+    wireTabs();
+  }
+
+  el.querySelector(`#${NS}-back`).addEventListener('click', () => {
+    if (typeof onExit === 'function') onExit();
+  });
+
+  // Studio is an immersive workspace: hide the global flow-nav while it's
+  // active (its brand + step breadcrumb are duplicated by our own top bar)
+  // and restore it on the way out. Reset the conversation on each entry.
+  el._onActivate = () => {
+    document.body.classList.add('st-studio-active');
+    start();
+    loadRealData(); // read-only: enrich the Graph/Report tabs with real project data if available
+  };
+  el._onDeactivate = () => {
+    document.body.classList.remove('st-studio-active');
+    clearInterval(simTimer);
+    clearInterval(popTimer);
+    clearKGTimers();
+    teardownKG();
+  };
+
+  return el;
+}
+
+function _esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _injectStyles() {
+  if (document.getElementById(NS + '-style')) return;
+  const s = document.createElement('style');
+  s.id = NS + '-style';
+  s.textContent = `
+  .flow-screen--studio{
+    --st-paper:#f4f3ef; --st-card:#ffffff; --st-ink:#101116; --st-mut:#6b6f7a;
+    --st-line:#e3e1da; --st-accent:#2547f4; --st-accent-soft:#8497ff;
+    --st-accent-bg:#eef1fb; --st-ok:#16a34a; --st-warn:#c2790b;
+    position:absolute; inset:0; background:var(--st-paper);
+    font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
+    display:flex; flex-direction:column;
+  }
+  /* The global .screen.active{display:block!important} rule (style.css) beats
+     the flex column above on specificity+!important, collapsing .st-body to
+     its content height and leaving a dead gap below. Win back display:flex
+     with an ID selector (specificity trumps .screen.active's two classes). */
+  #screen-studio.active{ display:flex !important; }
+  /* No top bar — the back button floats directly on the paper background. */
+  body.st-studio-active .flow-nav{display:none !important;}
+  .st-back{position:absolute; top:20px; left:20px; z-index:20; border:1px solid var(--st-line); background:var(--st-card);
+    width:34px; height:34px; border-radius:10px; cursor:pointer; color:var(--st-ink); display:flex; align-items:center;
+    justify-content:center; font-size:1rem; box-shadow:0 2px 10px rgba(16,17,22,.06); transition:.15s;}
+  .st-back:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-back i{font-style:normal;}
+
+  .st-body{flex:1; display:grid; grid-template-columns:540px 1fr; min-height:0; background:var(--st-paper);}
+  .st-chat{display:flex; flex-direction:column; min-height:0; background:transparent;}
+  /* Fade content out toward the top so messages scrolling up dissolve
+     before they collide with the floating back button. */
+  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.6rem 1.4rem; display:flex; flex-direction:column; gap:1.15rem;
+    -webkit-mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);
+    mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);}
+  .st-msg{display:flex; gap:.55rem; max-width:100%;}
+  .st-msg--sys .st-txt{background:var(--st-card); border:1px solid var(--st-line); color:var(--st-ink);
+    border-radius:12px;}
+  .st-msg--user{justify-content:flex-end;}
+  .st-msg--user .st-txt{background:var(--st-accent); color:#fff; border-radius:12px 12px 3px 12px; max-width:80%;}
+  .st-txt{font-size:.86rem; line-height:1.5; padding:.55rem .7rem;}
+  .st-txt strong{font-weight:600;}
+  .st-ava{width:22px; height:22px; flex:none; border-radius:50%; background:var(--st-accent-bg);
+    color:var(--st-accent); display:flex; align-items:center; justify-content:center; font-size:.6rem;}
+
+  /* Process cards — light, matching the conversation. Phase 1 and Phase 2
+     each render as their own separate card (own chat bubble). */
+  .st-proc{flex:1; min-width:0; background:var(--st-card); border:1px solid var(--st-line); border-radius:14px; padding:1.15rem 1.25rem; color:var(--st-ink);}
+  .st-proc-head{display:flex; align-items:center; gap:.55rem; font-size:.82rem; font-weight:600; color:var(--st-ink); margin-bottom:1rem;}
+  .st-proc-head span{font-family:'Source Serif 4',Georgia,serif; font-size:1.12rem; font-weight:600; letter-spacing:-.01em; line-height:1.2;}
+  .st-proc-head i{font-style:normal; color:var(--st-accent);}
+  .st-proc-count{flex:1; min-width:0;}
+  .st-proc-steps{display:flex; flex-direction:column; gap:.55rem; margin-bottom:.6rem;}
+  .st-proc-step{display:flex; gap:.5rem; align-items:flex-start; animation:st-fade .3s ease;}
+  .st-proc-step i{flex:none; font-style:normal; width:16px; height:16px; border-radius:50%; background:var(--st-ok);
+    color:#fff; font-size:.6rem; display:flex; align-items:center; justify-content:center; margin-top:1px;}
+  .st-proc-step b{display:block; font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-proc-step span{display:block; font-size:.74rem; color:var(--st-mut); line-height:1.4; margin-top:.1rem;}
+  .st-proc-ticker{display:flex; align-items:center; gap:.5rem; font-family:'JetBrains Mono',monospace; font-size:.72rem;
+    color:var(--st-mut); border-top:1px dashed var(--st-line); padding-top:.6rem;}
+  .st-proc-dots{color:var(--st-accent); letter-spacing:1px; animation:st-blink 1.2s ease infinite;}
+  @keyframes st-blink{0%,100%{opacity:1;}50%{opacity:.35;}}
+  .st-proc-time{margin-left:auto; color:var(--st-mut);}
+  .st-proc-done{flex:1; min-width:0; display:flex; align-items:center; gap:.4rem; font-family:'JetBrains Mono',monospace;
+    font-size:.76rem; color:#15803d; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:12px; padding:.7rem .9rem;}
+
+  /* Step 2 · Map the Ecosystem — one recruited direction per row. */
+  .st-eco-rows{display:flex; flex-direction:column; gap:.3rem; margin-bottom:.6rem;}
+  .st-eco-row{display:flex; align-items:center; gap:.55rem; font-size:.78rem; animation:st-fade .3s ease;}
+  .st-eco-axis{flex:none; font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.06em;
+    color:var(--st-accent); background:var(--st-accent-bg); border-radius:6px; padding:.14rem .4rem;}
+  .st-eco-name{flex:1; min-width:0; font-weight:600; color:var(--st-ink);}
+  .st-eco-count{flex:none; font-family:'JetBrains Mono',monospace; font-size:.72rem; color:var(--st-mut);}
+
+  /* Step 3 · Populate the World — agent generation progress + profile grid. */
+  .st-gen{margin-bottom:.8rem;}
+  .st-gen-lbl{display:flex; align-items:baseline; justify-content:space-between; font-size:.76rem; color:var(--st-mut); margin-bottom:.4rem;}
+  .st-gen-lbl b{font-family:'JetBrains Mono',monospace; font-size:.8rem; font-weight:600; color:var(--st-ink); font-variant-numeric:tabular-nums;}
+  .st-gen-bar{height:7px; background:var(--st-line); border-radius:99px; overflow:hidden;}
+  .st-gen-bar span{display:block; height:100%; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent)); border-radius:99px; transition:width .18s ease;}
+  /* Group filter — narrows the grid once the roster is populated. */
+  /* Done state — the generated count sits left, the group dropdown right. */
+  .st-gen-row{display:flex; align-items:center; gap:.8rem; margin-bottom:.85rem;}
+  .st-gen-done{font-size:.8rem; color:var(--st-mut);}
+  .st-gen-done b{font-family:'JetBrains Mono',monospace; font-size:.9rem; font-weight:600; color:var(--st-ink); margin-left:.2rem;}
+  /* Self-drawn group dropdown. */
+  .st-fdrop{position:relative; margin-left:auto;}
+  .st-fdrop-btn{display:flex; align-items:center; gap:.45rem; font:inherit; font-size:.74rem; color:var(--st-ink);
+    background:var(--st-card); border:1px solid var(--st-line); border-radius:9px; padding:.32rem .6rem; cursor:pointer; transition:.12s;}
+  .st-fdrop-btn:hover{border-color:var(--st-accent);}
+  .st-fdrop-chev{font-style:normal; color:var(--st-mut); font-size:.7rem; transition:transform .15s;}
+  .st-fdrop.is-open .st-fdrop-chev{transform:rotate(180deg);}
+  .st-fdrop-menu{position:absolute; top:calc(100% + 5px); right:0; min-width:180px; background:var(--st-card);
+    border:1px solid var(--st-line); border-radius:11px; box-shadow:0 10px 28px rgba(16,17,22,.14); padding:.3rem; z-index:30;
+    display:none; max-height:260px; overflow-y:auto;}
+  .st-fdrop.is-open .st-fdrop-menu{display:block; animation:st-fade .14s ease;}
+  .st-fdrop-opt{display:block; width:100%; text-align:left; font:inherit; font-size:.76rem; color:var(--st-ink);
+    background:transparent; border:0; border-radius:7px; padding:.42rem .55rem; cursor:pointer; transition:.1s;}
+  .st-fdrop-opt:hover{background:var(--st-accent-bg); color:var(--st-accent);}
+  .st-fdrop-opt.is-sel{color:var(--st-accent); font-weight:600;}
+  /* Completed Step 3 → header clock becomes a green check. */
+  .st-proc--done .st-proc-head i{background:var(--st-ok); color:#fff; width:19px; height:19px; border-radius:50%;
+    font-size:.66rem; display:inline-flex; align-items:center; justify-content:center;}
+  /* Grid so a large roster packs into columns; capped height with inner scroll
+     keeps the card contained when there are many agents. Fixed card height
+     keeps the grid perfectly even. */
+  .st-agents{display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:.55rem; margin:.2rem 0 .6rem;
+    align-content:start; max-height:420px; overflow-y:auto;}
+  /* Agent = a person profile card: avatar (initials, faction-tinted) + details. */
+  /* Profile card: avatar + name on the header row, then the details span the
+     full width beneath (no empty column under the avatar). */
+  .st-agent{display:flex; flex-direction:column; gap:.3rem; overflow:hidden; background:var(--st-paper); border:1px solid var(--st-line);
+    border-radius:10px; padding:.6rem .8rem; animation:st-fade .3s ease;}
+  .st-agent.is-core{background:#fffaf1; border-color:#f2d9a8;}
+  .st-agent-top{display:flex; align-items:center; gap:.55rem;}
+  .st-agent-av{flex:none; width:34px; height:34px; border-radius:50%; overflow:hidden; background:#fff;
+    border:2px solid var(--c,#89B4FA); box-shadow:0 0 0 3px color-mix(in srgb, var(--c,#89B4FA) 14%, transparent);}
+  .st-agent-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-agent-name{flex:1; min-width:0; font-size:.82rem; font-weight:600; color:var(--st-ink); line-height:1.25;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-agent-core{flex:none; font-size:.56rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:#c2790b;
+    background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .34rem;}
+  .st-agent-fac{font-size:.68rem; color:var(--st-accent);}
+  .st-agent.is-core .st-agent-fac{color:#c2790b;}
+  .st-agent-meta{font-size:.66rem; color:var(--st-mut);}
+  .st-agent-desc{font-size:.72rem; line-height:1.45; color:var(--st-mut);
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-agents-note{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut); margin-bottom:.6rem;}
+
+  /* Step 4 · Run the Simulation — round progress + per-round discussion blocks. */
+  .st-round{margin-bottom:.8rem;}
+  .st-round-lbl{font-size:.76rem; color:var(--st-ink); margin-bottom:.4rem;}
+  .st-round-lbl b{font-weight:700;}
+  .st-round-bar{height:6px; background:var(--st-line); border-radius:99px; overflow:hidden;}
+  .st-round-bar span{display:block; height:100%; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent)); border-radius:99px; transition:width .25s ease;}
+  .st-rounds{display:flex; flex-direction:column; gap:.7rem;}
+  .st-rb{border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem; background:var(--st-paper); animation:st-fade .35s ease;}
+  .st-rb-hd{font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.07em; color:var(--st-accent); margin-bottom:.55rem;
+    display:flex; align-items:center;}
+  .st-rb-open{margin-left:auto; text-transform:none; letter-spacing:0; color:var(--st-mut); font-weight:500; opacity:0; transition:opacity .15s;}
+  .st-rb--link{cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s;}
+  .st-rb--link:hover{border-color:var(--st-accent); box-shadow:0 6px 18px rgba(16,17,22,.07); transform:translateY(-1px);}
+  .st-rb--link:hover .st-rb-open{opacity:1; color:var(--st-accent);}
+  .st-rb-post{display:flex; gap:.6rem; align-items:flex-start;}
+  .st-rb-av{flex:none; width:32px; height:32px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
+  .st-rb-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-rb-main{flex:1; min-width:0;}
+  .st-rb-name{font-size:.76rem; line-height:1.3;}
+  .st-rb-name b{font-weight:600; color:var(--st-ink);}
+  .st-rb-name span{color:var(--st-accent); font-size:.68rem; margin-left:.15rem;}
+  .st-rb-name em{font-style:normal; color:var(--st-mut); font-size:.68rem; margin-left:.15rem;}
+  .st-rb-topic{font-size:.76rem; line-height:1.45; color:var(--st-ink); margin-top:.25rem;}
+  .st-rb-join{display:flex; align-items:center; gap:.6rem; margin-top:.6rem; padding-top:.55rem; border-top:1px dashed var(--st-line);}
+  .st-rb-faces{display:flex; align-items:center;}
+  .st-rb-face{flex:none; width:22px; height:22px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--st-paper); margin-left:-7px;}
+  .st-rb-face:first-child{margin-left:0;}
+  .st-rb-face img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-rb-more{display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:22px; padding:0 5px; margin-left:-7px;
+    border-radius:11px; background:var(--st-line); color:var(--st-mut); font-size:.6rem; font-weight:600; border:2px solid var(--st-paper);}
+  .st-rb-cnt{font-size:.68rem; color:var(--st-mut);}
+  .st-rb-item + .st-rb-item{margin-top:.7rem; padding-top:.7rem; border-top:1px solid var(--st-line);}
+  /* See-all — top-right of a step card's header, revealed once the step is done. */
+  .st-seeall{margin-left:auto; flex:none; border:0; background:transparent; font:inherit; font-size:.72rem; font-weight:600;
+    color:var(--st-accent); cursor:pointer; padding:.1rem .2rem; border-radius:6px; transition:.12s;}
+  .st-seeall:hover{text-decoration:underline;}
+  .st-proc-head .st-seeall{display:none;}
+  .st-proc--done .st-proc-head .st-seeall{display:inline-flex;}
+  /* Footer "view all" link on Step 3 / Step 4 cards. */
+  .st-viewall{display:block; width:100%; margin-top:.7rem; border:1px dashed var(--st-line); background:transparent;
+    font:inherit; font-size:.72rem; color:var(--st-mut); padding:.45rem; border-radius:9px; cursor:pointer; transition:.12s; text-align:center;}
+  .st-viewall:hover{border-color:var(--st-accent); color:var(--st-accent); background:var(--st-accent-bg);}
+
+  /* Population / Record — light right-panel tab panes. */
+  .st-pane{padding:.4rem .2rem 1.2rem; overflow-y:auto;}
+  .st-pane-hd h2{font-family:'Source Serif 4',Georgia,serif; font-size:1.4rem; font-weight:500; color:var(--st-ink); margin:0 0 .2rem;}
+  .st-pane-hd p{font-size:.8rem; color:var(--st-mut); margin:0 0 1.1rem;}
+  .st-pane-sec{font-size:.72rem; font-weight:600; color:var(--st-mut); margin:.4rem 0 .55rem;}
+  .st-pane-sec--row{display:flex; align-items:center; justify-content:space-between; margin-top:1.2rem;}
+  /* Organizations — soft icon cards in two sections (core orgs, then every
+     stakeholder group tagged with the core org it belongs to). */
+  .st-ocs{display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:.6rem; margin-bottom:.2rem;}
+  .st-oc{position:relative; display:flex; flex-direction:column; align-items:center; text-align:center; gap:.45rem;
+    background:var(--st-card); border:1px solid var(--st-line); border-radius:16px; padding:1.05rem .7rem .9rem;
+    box-shadow:0 1px 3px rgba(16,17,22,.04); transition:box-shadow .15s, transform .15s;}
+  .st-oc:hover{box-shadow:0 6px 18px rgba(16,17,22,.08); transform:translateY(-1px);}
+  .st-oc--core{background:color-mix(in srgb, var(--c,#ccc) 6%, var(--st-card)); border-color:color-mix(in srgb, var(--c,#ccc) 28%, var(--st-line));}
+  .st-oc-ic{width:46px; height:46px; border-radius:14px; display:flex; align-items:center; justify-content:center;
+    color:var(--c,#89B4FA); background:color-mix(in srgb, var(--c,#89B4FA) 15%, #fff);}
+  .st-oc-ic svg{width:24px; height:24px;}
+  .st-oc-name{font-size:.82rem; font-weight:700; color:var(--st-ink); line-height:1.25;}
+  .st-oc-n{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-oc-core{position:absolute; top:.55rem; right:.55rem; font-size:.5rem; font-weight:700; letter-spacing:.05em;
+    text-transform:uppercase; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .3rem;}
+  .st-oc-parent{display:inline-flex; align-items:center; gap:.32rem; margin-top:.15rem; padding-top:.5rem;
+    border-top:1px dashed var(--st-line); width:100%; justify-content:center; font-size:.62rem; color:var(--st-mut);}
+  .st-oc-pdot{flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,#ccc);}
+  .st-agents--pop{max-height:none;}
+  /* Record — round chips + tweet-style message list. */
+  /* Discussion landing: a few round blocks + a "conclusions" drill-down. */
+  .st-dsum-entry{display:flex; align-items:center; gap:.75rem; width:100%; text-align:left; margin-top:1rem; font:inherit; cursor:pointer;
+    background:var(--st-card); border:1px solid var(--st-line); border-radius:14px; padding:.85rem 1rem; transition:border-color .15s, box-shadow .15s, transform .15s;}
+  .st-dsum-entry:hover{border-color:var(--st-accent); box-shadow:0 6px 18px rgba(16,17,22,.07); transform:translateY(-1px);}
+  .st-dsum-ic{flex:none; width:38px; height:38px; border-radius:11px; display:flex; align-items:center; justify-content:center;
+    color:var(--st-accent); background:var(--st-accent-bg);}
+  .st-dsum-ic svg{width:20px; height:20px;}
+  .st-dsum-tx{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
+  .st-dsum-tx b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
+  .st-dsum-tx span{font-size:.7rem; color:var(--st-mut);}
+  .st-dsum-go{flex:none; font-style:normal; color:var(--st-mut); font-size:1rem;}
+  .st-dsum-entry:hover .st-dsum-go{color:var(--st-accent);}
+  /* Back link (round detail / conclusions → landing). */
+  .st-dback{display:inline-flex; align-items:center; font:inherit; font-size:.76rem; color:var(--st-mut); background:transparent;
+    border:0; cursor:pointer; padding:.1rem 0; margin-bottom:1rem; transition:color .12s;}
+  .st-dback:hover{color:var(--st-accent);}
+  /* Conclusions list — round → one-line takeaway. */
+  .st-dsc{display:flex; flex-direction:column;}
+  .st-dsc-row{display:flex; gap:.85rem; padding:.85rem 0; border-top:1px solid var(--st-line);}
+  .st-dsc-row:first-child{border-top:0;}
+  .st-dsc-rd{flex:none; width:34px; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:600; color:var(--st-accent); padding-top:.05rem;}
+  .st-dsc-main{flex:1; min-width:0;}
+  .st-dsc-topic{display:flex; align-items:center; gap:.4rem; font-size:.8rem; font-weight:600; color:var(--st-ink); line-height:1.4;}
+  .st-dsc-dot{flex:none; width:8px; height:8px; border-radius:50%; background:var(--c,#ccc);}
+  .st-dsc-concl{font-size:.76rem; color:var(--st-mut); line-height:1.5; margin-top:.25rem;}
+  /* Discussion — one forum thread per topic: topic banner → replies → summary. */
+  .st-dths{display:flex; flex-direction:column; gap:1.3rem;}
+  .st-dth{border:1px solid var(--st-line); border-radius:14px; overflow:hidden; background:var(--st-card);}
+  .st-dth-tag{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.08em; text-transform:uppercase;
+    color:var(--st-accent); padding:.6rem .85rem .1rem;}
+  .st-dth-topic{background:var(--st-accent-bg); border-bottom:1px solid var(--st-line); padding-bottom:.7rem;}
+  .st-dth-topic .st-dm-txt{font-size:.85rem; font-weight:500; color:#1c2b6b;}
+  .st-dth-sum{background:#f7f6f2; border-top:1px solid var(--st-line); padding:.6rem .85rem .75rem;}
+  .st-dth-sum-tag{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
+    color:#15803d; margin-bottom:.3rem;}
+  .st-dth-sum p{font-size:.78rem; line-height:1.5; color:var(--st-ink); margin:0;}
+  /* The thrown topic post. */
+  .st-dm{display:flex; gap:.55rem; align-items:flex-start; padding:.15rem .85rem 0;}
+  .st-dm-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
+  .st-dm-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-dm-body{flex:1; min-width:0;}
+  .st-dm-hd{font-size:.74rem; line-height:1.2;}
+  .st-dm-hd b{font-weight:600; color:var(--st-ink);}
+  .st-dm-hd span{color:var(--st-accent); font-size:.66rem; margin-left:.15rem;}
+  .st-dm-txt{font-size:.85rem; font-weight:500; line-height:1.5; color:#1c2b6b; margin-top:.2rem;}
+  /* Chat room — the round's group discussion. */
+  .st-chat{padding:.75rem .85rem .3rem; display:flex; flex-direction:column; gap:.75rem;}
+  .st-chat-count{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut);}
+  .st-cmsg{display:flex; gap:.55rem; align-items:flex-start;}
+  .st-cmsg-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
+  .st-cmsg-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-cmsg-body{flex:1; min-width:0;}
+  .st-cmsg-hd{font-size:.72rem; line-height:1.2; margin-bottom:.25rem;}
+  .st-cmsg-hd b{font-weight:600; color:var(--st-ink);}
+  .st-cmsg-hd span{color:var(--st-accent); font-size:.64rem; margin-left:.15rem;}
+  .st-cmsg-bubble{display:inline-block; font-size:.78rem; line-height:1.5; color:var(--st-ink);
+    background:var(--st-paper); border:1px solid var(--st-line); border-radius:3px 13px 13px 13px; padding:.5rem .7rem;}
+
+  /* Ask-card: anchored above the composer (not stacked into the scrolling
+     thread) — question header + options live together as one self-contained
+     card; answering clears the slot and echoes the choice as a user bubble. */
+  .st-ask-slot{padding:0 1.4rem .8rem;}
+  .st-ask-slot:empty{display:none;}
+
+  /* Report card — a filled, coloured result card that lives IN the
+     conversation (solid accent block, not a thin outline). */
+  .st-msg--report{width:100%;}
+  .st-msg--report .st-rcard{flex:1;}
+  .st-rcard{display:flex; align-items:center; gap:.85rem; width:100%; text-align:left; border:0;
+    background:linear-gradient(135deg, #2547f4, #4f6bff); border-radius:15px; padding:.95rem 1.05rem; cursor:pointer;
+    transition:.15s; box-shadow:0 6px 20px rgba(37,71,244,.22);}
+  .st-rcard:hover{box-shadow:0 8px 26px rgba(37,71,244,.30); transform:translateY(-1px);}
+  .st-rcard.is-active{box-shadow:0 8px 26px rgba(37,71,244,.30);}
+  .st-rcard-ico{flex:none; width:42px; height:42px; border-radius:11px; background:rgba(255,255,255,.18); color:#fff;
+    display:flex; align-items:center; justify-content:center; font-size:1.2rem;}
+  .st-rcard-body{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
+  .st-rcard-eyebrow{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.1em;
+    text-transform:uppercase; color:rgba(255,255,255,.75);}
+  .st-rcard-title{font-size:.96rem; font-weight:600; color:#fff; line-height:1.3;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-rcard-sub{font-size:.75rem; color:rgba(255,255,255,.8); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-rcard-open{flex:none; font-size:.76rem; color:var(--st-accent); font-weight:600; border:0;
+    background:#fff; padding:.42rem .85rem; border-radius:9px; transition:.12s;}
+  .st-rcard:hover .st-rcard-open{background:#fff; opacity:.92;}
+
+  /* Confirmed-setup cards — same shell as the run-process cards, dropped into
+     the conversation as a legible record of each numbered intake step. */
+  .st-msg--setup{width:100%;}
+  .st-scard{flex:1; min-width:0;}
+  .st-scard .st-proc-head i{background:var(--st-ok); color:#fff; width:16px; height:16px; border-radius:50%;
+    font-size:.6rem; display:flex; align-items:center; justify-content:center;}
+  .st-scard-n{margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:.66rem; font-weight:600; color:var(--st-mut);
+    background:var(--st-paper); border:1px solid var(--st-line); border-radius:7px; padding:.1rem .45rem;}
+  .st-scard-list{display:flex; flex-direction:column; gap:.35rem; margin-bottom:.6rem;}
+  /* Grouped summary — a small core-org label with its influenced group cards. */
+  .st-scard-grp{display:flex; flex-direction:column; gap:.35rem; margin-bottom:.65rem;}
+  .st-scard-grp-hd{display:flex; align-items:center; gap:.45rem;}
+  .st-scard-grp-hd b{flex:1; min-width:0; font-size:.78rem; font-weight:600; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-scard-grp-hd em{flex:none; font-style:normal; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
+  /* Top-of-card metrics strip (Step 2 summary, Step 3 populate). */
+  /* Evenly-spread metric columns with hairline dividers — reads as a premium
+     stat bar rather than three left-clumped numbers. */
+  .st-mstats{display:flex; margin:.35rem 0 .9rem; padding:.1rem 0 .8rem; border-bottom:1px solid var(--st-line);}
+  .st-mstat{flex:1; min-width:0; text-align:center; padding:0 .4rem;}
+  .st-mstat + .st-mstat{border-left:1px solid var(--st-line);}
+  .st-mstat b{display:block; font-family:'Source Serif 4',Georgia,serif; font-size:1.5rem; font-weight:500; line-height:1;
+    color:var(--st-ink); font-variant-numeric:tabular-nums;}
+  .st-mstat span{display:block; margin-top:.3rem; font-size:.64rem; letter-spacing:.02em; color:var(--st-mut);}
+  .st-scard-chips{display:flex; flex-wrap:wrap; gap:.3rem; padding-left:1rem;}
+  .st-scard-chips span{font-size:.72rem; color:var(--st-ink); background:var(--st-paper); border:1px solid var(--st-line);
+    border-radius:7px; padding:.16rem .5rem;}
+  .st-scard-item{display:flex; align-items:center; gap:.6rem; padding:.4rem .55rem; background:var(--st-paper);
+    border:1px solid var(--st-line); border-radius:8px;}
+  .st-scard-item-main{flex:1; min-width:0; display:flex; flex-direction:column; gap:.1rem;}
+  .st-scard-item-main b{font-size:.76rem; font-weight:600; color:var(--st-ink); line-height:1.3;}
+  .st-scard-item-main span{font-size:.7rem; color:var(--st-mut); line-height:1.4;}
+  .st-scard-item-meta{flex:none; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
+  .st-scard-empty{font-size:.72rem; color:var(--st-mut);}
+  .st-scard .st-proc-done{margin-top:0;}
+
+  .st-ask{background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
+    padding:1.1rem 1.2rem; box-shadow:0 4px 16px rgba(16,17,22,.055);}
+  /* The review/confirm form, hosted in the ask-slot above the composer.
+     Compact enough to show in one view — no inner scroll. */
+  /* The Step-1 editor can grow tall (add rows) — cap it and scroll inside so
+     the composer below always stays on screen. */
+  .st-ask--review{overflow:visible; padding:.9rem 1rem;}
+  .st-ask--review .st-review{flex:none; max-width:none; padding-top:0; gap:.7rem; max-height:min(56vh,520px); overflow-y:auto;}
+  .st-ask--review .st-review-head h3{font-size:1.02rem; margin:0;}
+  .st-ask--review .st-review-head p{display:none;}
+  .st-ask--review .st-review-scn{padding:.5rem .7rem; border-radius:9px;}
+  .st-ask--review .st-review-scn p{font-size:.82rem; line-height:1.4; margin-top:.25rem;}
+  .st-ask--review .st-review-field{gap:.3rem;}
+  .st-ask--review .st-review-field select{padding:.4rem .55rem;}
+  .st-ask--review .st-slider{margin-bottom:0;}
+  .st-ask--review .st-review-run{margin-top:.15rem; padding:.55rem 1.1rem;}
+  .st-ask-q{font-size:.85rem; font-weight:500; line-height:1.4; margin-bottom:.85rem; padding-bottom:.85rem;
+    border-bottom:1px solid var(--st-line);}
+  /* Both single- and multi-select render as a full-width row list — a radio
+     dot or checkbox on the left, a thin divider between rows, and a soft
+     highlight on hover/focus — one consistent "form" language either way. */
+  .st-ask-opts{display:flex; flex-direction:column;}
+  .st-ask-opt{display:flex; align-items:center; gap:.65rem; width:100%; border:0; border-bottom:1px solid var(--st-line);
+    background:transparent; font:inherit; font-size:.86rem; color:var(--st-ink); padding:.65rem .4rem; cursor:pointer;
+    text-align:left; transition:.12s;}
+  .st-ask-opt:last-child{border-bottom:0;}
+  .st-ask-opt:hover{background:var(--st-accent-bg); color:var(--st-accent); border-radius:9px;}
+  .st-ask-radio{flex:none; width:17px; height:17px; border:1.5px solid var(--st-line); border-radius:50%; transition:.12s;}
+  .st-ask-opt:hover .st-ask-radio{border-color:var(--st-accent);}
+  .st-ask-box{flex:none; width:17px; height:17px; border:1.5px solid var(--st-line); border-radius:5px; position:relative; transition:.12s;}
+  .st-ask-opt.is-on .st-ask-box{background:var(--st-accent); border-color:var(--st-accent);}
+  .st-ask-opt.is-on .st-ask-box::after{content:''; position:absolute; left:5px; top:2px; width:4px; height:8px;
+    border:solid #fff; border-width:0 2px 2px 0; transform:rotate(45deg);}
+  .st-ask-opt.is-on{color:var(--st-accent); font-weight:500;}
+  .st-ask-ico{flex:none; font-size:.92rem; line-height:1;}
+  /* Chips variant (scenario starters, report follow-ups): optional quick-pick
+     pills — free text in the composer is the primary path, so no radio/rows. */
+  .st-ask-opts--chips{flex-direction:column; gap:.4rem;}
+  .st-ask-opts--chips .st-ask-opt{width:100%; border:1px solid var(--st-line); border-radius:10px;
+    background:var(--st-paper); padding:.55rem .7rem;}
+  .st-ask-opts--chips .st-ask-opt:hover{border-color:var(--st-accent); background:var(--st-accent-bg);}
+  .st-ask-hint{margin-top:.7rem; font-size:.74rem; color:var(--st-mut);}
+  .st-ask-bar{display:flex; align-items:center; justify-content:space-between; margin-top:.6rem; padding-top:.7rem;
+    border-top:1px solid var(--st-line);}
+  .st-ask-count{font-size:.76rem; color:var(--st-mut);}
+  .st-ask-bar-btns{display:flex; align-items:center; gap:.55rem;}
+  .st-ask-skip{border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.78rem;
+    color:var(--st-mut); padding:.4rem .85rem; border-radius:16px; cursor:pointer; transition:.12s;}
+  .st-ask-skip:hover{border-color:var(--st-mut); color:var(--st-ink);}
+  .st-ask-go{flex:none; border:0; background:var(--st-accent); color:#fff; width:32px; height:32px; border-radius:50%;
+    cursor:pointer; font-size:.9rem; display:flex; align-items:center; justify-content:center; transition:opacity .15s;}
+  .st-ask-go:disabled{opacity:.35; cursor:not-allowed;}
+
+  /* A raised floating pill (no divider line), inset from the edges — not a
+     flush bottom bar. */
+  .st-composer{flex:none; margin:0 1.2rem 1.2rem; padding:.6rem .6rem .6rem 1.1rem; display:flex; gap:.5rem;
+    align-items:flex-end; background:var(--st-card); border:1px solid var(--st-line); border-radius:18px;
+    box-shadow:0 6px 20px rgba(16,17,22,.07); transition:border-color .15s, box-shadow .15s;}
+  /* Composer is hidden while a run streams — the conversation shows only the
+     process, like Kimi; it returns when the report is ready. */
+  #screen-studio.st-running .st-composer{display:none;}
+  .st-composer:focus-within{border-color:var(--st-accent-soft); box-shadow:0 6px 22px rgba(37,71,244,.12);}
+  .st-composer textarea{flex:1; resize:none; border:0; background:transparent; min-height:26px;
+    padding:.45rem 0; font:inherit; font-size:.92rem; line-height:1.45; color:var(--st-ink); outline:none;}
+  .st-composer button{flex:none; width:38px; height:38px; border:0; border-radius:11px; background:var(--st-accent);
+    color:#fff; font-size:1.05rem; cursor:pointer; display:flex; align-items:center; justify-content:center;}
+  .st-composer button i{font-style:normal;}
+
+  /* Workbench: a floating card inset from the paper canvas (Kimi-style —
+     the chat stays flat on the background, the workbench elevates). */
+  .st-work{margin:16px 16px 16px 0; background:#fbfaf7; border-radius:20px;
+    box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
+    overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
+    display:flex; flex-direction:column;}
+  /* One compact header row: tabs (left) + Task Progress (right) share it, with
+     a full-width divider under the whole row. No separate title row. */
+  .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
+    gap:1rem; margin-bottom:1rem; border-bottom:1px solid var(--st-line); min-height:34px;}
+  .st-head-spacer{flex:1;}
+
+  /* Workbench tabs — underline-style segmented control; the divider now lives
+     on the header row, so the tab strip itself is border-free. */
+  .st-tabs{flex:none; display:flex; gap:.3rem;}
+  .st-tab{border:0; background:none; font:inherit; font-size:.84rem; color:var(--st-mut); cursor:pointer;
+    padding:.55rem .2rem; margin-right:.9rem; position:relative; transition:color .12s;}
+  .st-tab:hover{color:var(--st-ink);}
+  .st-tab.is-on{color:var(--st-accent); font-weight:600;}
+  .st-tab.is-on::after{content:''; position:absolute; left:0; right:0; bottom:-1px; height:2px;
+    background:var(--st-accent); border-radius:2px 2px 0 0;}
+
+  /* Content region below the header/tabs flex-fills the card so there's no
+     dead white space; scrollable panes handle their own overflow. The light
+     panes get top padding; the graph stays flush (its own rule, margin:0). */
+  .st-sim, .st-rpt, .st-review{flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; padding-top:1.3rem;}
+  .st-sim-agents{margin-top:1.2rem;}
+
+  .st-empty{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+    gap:.9rem; padding:3rem 1.5rem; color:var(--st-mut); max-width:340px; margin:0 auto;}
+  .st-empty-svg{width:64px; height:64px; stroke:var(--st-accent-soft); stroke-width:1.1; fill:none; opacity:.85;}
+  .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
+  .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
+
+  /* Step 1 · Frame the Core — editable decision core + expansion axes, hosted
+     in the left card above the composer. Add / edit inline / delete each row. */
+  .st-core-units{display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.35rem;}
+  .st-core-units span{font-size:.62rem; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.08rem .4rem;}
+  .st-ce-block{display:flex; flex-direction:column; gap:.4rem;}
+  .st-ce-hd{font-size:.72rem; font-weight:500; color:var(--st-mut);}
+  .st-ce-list{display:flex; flex-direction:column; gap:.4rem;}
+  .st-ce-core, .st-ce-axis{background:var(--st-card); border:1px solid var(--st-line); border-radius:10px; padding:.55rem .65rem;
+    display:flex; flex-direction:column; gap:.1rem;}
+  .st-ce-line{display:flex; align-items:center; gap:.5rem;}
+  .st-ce-dot{flex:none; width:9px; height:9px; border-radius:50%; background:var(--c,#ccc); box-shadow:0 0 0 3px color-mix(in srgb, var(--c,#ccc) 18%, transparent);}
+  .st-ce-core .st-ce-name{flex:1; min-width:0; font-weight:600; color:var(--st-ink);}
+  .st-ce-axis .st-ce-axname{flex:1; min-width:0; font-weight:600; color:var(--st-ink);}
+  .st-ce-core input, .st-ce-axis input{border:0; background:transparent; font:inherit; font-size:.78rem; padding:.15rem .1rem; color:var(--st-ink);
+    border-bottom:1px solid transparent; transition:.12s;}
+  .st-ce-core .st-ce-role, .st-ce-axis .st-ce-axdesc{display:block; width:100%; font-size:.72rem; color:var(--st-mut); margin-top:.05rem;}
+  .st-ce-core input:focus, .st-ce-axis input:focus{outline:none; border-bottom-color:var(--st-accent);}
+  .st-ce-core input:hover, .st-ce-axis input:hover{border-bottom-color:var(--st-line);}
+  .st-scard-dot{flex:none; width:9px; height:9px; border-radius:50%; background:var(--c,#ccc); align-self:center;}
+  .st-ce-del{flex:none; border:0; background:transparent; color:var(--st-mut); font-size:1.05rem; line-height:1; cursor:pointer;
+    width:22px; height:22px; border-radius:6px; transition:.12s;}
+  .st-ce-del:hover{background:#fdecec; color:#dc2626;}
+  .st-ce-add{align-self:flex-start; border:1px dashed var(--st-line); background:transparent; font:inherit; font-size:.74rem;
+    color:var(--st-mut); padding:.35rem .7rem; border-radius:8px; cursor:pointer; transition:.12s;}
+  .st-ce-add:hover{border-color:var(--st-accent); color:var(--st-accent); background:var(--st-accent-bg);}
+  /* Step 2 subordination tree — each core org is a section, its influenced
+     stakeholder groups nested beneath. */
+  .st-ce-groups{display:flex; flex-direction:column; gap:.6rem;}
+  /* Flattened: no section/row cards — org is a label, its groups sit on a
+     colour rail beneath as compact divided rows. Removes the card-in-card
+     nesting and cuts height so a long list stays manageable (outer scroll). */
+  .st-og{margin-bottom:.55rem;}
+  .st-og-hd{display:flex; align-items:center; gap:.45rem; margin-bottom:.15rem;}
+  .st-og-hd b{flex:1; min-width:0; font-size:.8rem; font-weight:600; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-og-n{flex:none; font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-og-list{display:flex; flex-direction:column; margin:.15rem 0 0 .35rem;
+    border-left:2px solid color-mix(in srgb, var(--c,#ccc) 60%, var(--st-line)); padding-left:.7rem;}
+  .st-og-list .st-ce-axis{background:transparent; border:0; border-radius:0; padding:.3rem 0; gap:.02rem;
+    border-bottom:1px solid var(--st-line);}
+  .st-og-list .st-ce-axis:last-child{border-bottom:0;}
+  .st-og-list .st-ce-axdesc{font-size:.7rem;}
+  .st-og-empty{font-size:.72rem; color:var(--st-mut); padding:.2rem 0;}
+  .st-og-add{margin:.2rem 0 0 1rem; border:0; background:transparent; font:inherit; font-size:.72rem; color:var(--st-accent);
+    padding:.15rem 0; cursor:pointer; transition:.12s;}
+  .st-og-add:hover{text-decoration:underline;}
+  /* Wizard footer — Back + Run on the Dimensions step. */
+  .st-step-actions{display:flex; align-items:center; gap:.6rem;}
+  .st-step-actions .st-review-run{flex:1; margin:0;}
+  .st-step-back{flex:none; border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.8rem;
+    color:var(--st-mut); padding:.55rem .9rem; border-radius:10px; cursor:pointer; transition:.12s;}
+  .st-step-back:hover{border-color:var(--st-accent); color:var(--st-accent);}
+
+  /* Review/confirm card — the old Scenario page's fields, resurfaced for
+     a final check before the simulation actually runs. */
+  .st-review{max-width:560px; margin:0 auto; display:flex; flex-direction:column; gap:1.1rem;}
+  .st-review-head h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.25rem; font-weight:500; margin:0 0 .2rem;}
+  .st-review-head p{font-size:.83rem; color:var(--st-mut); margin:0;}
+  .st-review-scn{background:var(--st-card); border:1px solid var(--st-line); border-radius:11px; padding:.85rem 1rem;}
+  .st-review-lbl{font-family:var(--font-mono, monospace); font-size:.66rem; letter-spacing:.06em; text-transform:uppercase; color:var(--st-mut);}
+  .st-review-scn p{font-size:.88rem; line-height:1.5; margin:.4rem 0 0;}
+  .st-review-tags{display:flex; flex-wrap:wrap; gap:.4rem;}
+  .st-review-tag{font-size:.76rem; color:var(--st-accent); background:var(--st-accent-bg); padding:.3rem .65rem; border-radius:12px;}
+  .st-review-grid{display:grid; grid-template-columns:1fr 1fr; gap:.8rem;}
+  .st-review-field{display:flex; flex-direction:column; gap:.4rem; font-size:.8rem; color:var(--st-mut);}
+  /* Small info affordance — explanation lives in a hover/focus tooltip. */
+  .st-info{display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border-radius:50%;
+    border:1px solid var(--st-line); color:var(--st-mut); font-family:'JetBrains Mono',monospace; font-size:.62rem;
+    font-weight:600; font-style:normal; cursor:help; position:relative; vertical-align:middle; margin-left:.15rem; text-transform:none;}
+  .st-info:hover, .st-info:focus{color:var(--st-accent); border-color:var(--st-accent); outline:none;}
+  .st-info:hover::after, .st-info:focus::after{content:attr(data-tip); position:absolute; left:0; bottom:calc(100% + 8px);
+    width:250px; background:#1c2030; color:#e6e9f0; font-family:inherit; font-size:.72rem; font-weight:400; line-height:1.5;
+    letter-spacing:0; text-transform:none; padding:.6rem .75rem; border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,.22); z-index:40; pointer-events:none;}
+  .st-info:hover::before, .st-info:focus::before{content:''; position:absolute; left:5px; bottom:calc(100% + 3px);
+    border:5px solid transparent; border-top-color:#1c2030; z-index:40;}
+  .st-review-field select{font:inherit; font-size:.85rem; color:var(--st-ink); background:var(--st-card);
+    border:1px solid #c7c3b8; border-radius:9px; padding:.5rem .6rem; outline:none;}
+  .st-review-field select:focus{border-color:var(--st-accent);}
+  .st-review-seg{display:flex; gap:2px; background:var(--st-card); border:1px solid #c7c3b8; border-radius:9px; padding:3px; width:fit-content;}
+  .st-review-seg button{border:0; background:none; font:inherit; font-size:.8rem; color:var(--st-mut);
+    padding:5px 12px; border-radius:6px; cursor:pointer; transition:.15s;}
+  .st-review-seg button.is-on{background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
+  .st-review-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
+  .st-review-chips button{border:1px solid #c7c3b8; background:var(--st-card); font:inherit; font-size:.78rem;
+    color:var(--st-mut); padding:.4rem .7rem; border-radius:14px; cursor:pointer; transition:.15s;}
+  .st-review-chips button.is-on{border-color:var(--st-accent); background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
+  .st-review-run{align-self:flex-start; border:0; background:var(--st-accent); color:#fff; font:inherit;
+    font-size:.9rem; font-weight:600; padding:.75rem 1.3rem; border-radius:11px; cursor:pointer; transition:opacity .15s;}
+  .st-review-run:hover{opacity:.9;}
+  /* Config tab: full-width scroll pane (scrollbar hugs the panel edge, not
+     the centred form), editable scenario textarea, and the action row. */
+  .st-config-pane{flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; padding-top:1.3rem;}
+  .st-config-pane .st-review{flex:none; overflow:visible; padding-top:0;}
+  .st-config-scn{width:100%; resize:vertical; min-height:52px; font:inherit; font-size:.9rem; line-height:1.5;
+    color:var(--st-ink); background:var(--st-card); border:1px solid #c7c3b8; border-radius:10px;
+    padding:.6rem .75rem; outline:none;}
+  .st-config-scn:focus{border-color:var(--st-accent);}
+  /* The global .flow-screen input/select/textarea reset (style.css) strips
+     borders; win it back with an ID-scoped rule so the config controls have
+     a visible box. */
+  #screen-studio .st-review-field select,
+  #screen-studio .st-config-scn{border:1px solid #c7c3b8; background:var(--st-card);}
+  #screen-studio .st-review-field select:focus,
+  #screen-studio .st-config-scn:focus{border-color:var(--st-accent);}
+  .st-config-actions{display:flex; gap:.6rem; align-items:center; margin-top:.3rem;}
+  .st-config-save:disabled{opacity:.4; cursor:not-allowed;}
+  .st-config-save{border:1px solid #c7c3b8; background:var(--st-card); color:var(--st-ink); font:inherit;
+    font-size:.85rem; font-weight:500; padding:.7rem 1.1rem; border-radius:11px; cursor:pointer; transition:.15s;}
+  .st-config-save:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-config-save.is-saved{border-color:var(--st-ok); color:var(--st-ok);}
+
+  /* Persistent pipeline progress — a compact "Task Progress N/5" summary
+     with a dropdown of all 5 STAGES (done/active/pending), always at the
+     top of the workbench during simulating/report (Kimi-style). */
+  /* A lightweight status LINE under the title (Kimi-style) — a status dot +
+     plain text, no border/box. Clickable to expand the stage list. */
+  .st-prog{position:relative; margin:0 0 .5rem; min-width:0; max-width:min(48%, 430px); align-self:center;}
+  .st-prog-sum{display:inline-flex; align-items:center; gap:.5rem; max-width:100%; background:none; border:0;
+    padding:.1rem 0; cursor:pointer; color:inherit; transition:.12s;}
+  .st-prog-ico{flex:none; width:9px; height:9px; border-radius:50%; background:#22c55e;
+    box-shadow:0 0 0 3px rgba(34,197,94,.16); animation:st-dotpulse 1.8s ease infinite;}
+  .st-prog-ico i{display:none;}
+  @keyframes st-dotpulse{0%,100%{box-shadow:0 0 0 3px rgba(34,197,94,.16);}50%{box-shadow:0 0 0 5px rgba(34,197,94,.08);}}
+  .st-prog-txt{min-width:0; display:flex; align-items:baseline; gap:.5rem; overflow:hidden;}
+  .st-prog-txt b{font-size:.82rem; font-weight:600; flex:none; color:var(--st-ink);}
+  .st-prog-txt span{font-size:.8rem; color:var(--st-mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-prog-sum:hover .st-prog-txt b{color:var(--st-accent);}
+  /* Chevron hugs the text (small gap) and self-centers vertically. */
+  .st-prog-chev{flex:none; align-self:center; margin-left:-.15rem; font-style:normal; color:var(--st-mut); font-size:.72rem; transition:transform .15s; opacity:.55;}
+  .st-prog-sum[aria-expanded="true"] .st-prog-chev{transform:rotate(180deg);}
+  .st-prog-drop{position:absolute; top:calc(100% + 6px); left:auto; right:0; min-width:340px; z-index:20; background:var(--st-card);
+    border:1px solid var(--st-line); border-radius:11px; box-shadow:0 12px 28px rgba(16,17,22,.12);
+    padding:.4rem; display:none; flex-direction:column; gap:.15rem;}
+  .st-prog-drop.is-open{display:flex;}
+  .st-prog-row{display:flex; align-items:flex-start; gap:.6rem; padding:.5rem .55rem; border-radius:8px;}
+  .st-prog-mark{flex:none; width:18px; height:18px; margin-top:1px; border-radius:50%; border:1.5px solid var(--st-line);
+    display:flex; align-items:center; justify-content:center; font-size:.66rem; color:#fff;}
+  .st-prog-row--done .st-prog-mark{background:var(--st-ok); border-color:var(--st-ok);}
+  .st-prog-row--active .st-prog-mark{border-color:var(--st-accent); animation:st-pulse 1.4s ease infinite;}
+  @keyframes st-pulse{0%,100%{box-shadow:0 0 0 3px var(--st-accent-bg);}50%{box-shadow:0 0 0 5px var(--st-accent-bg);}}
+  .st-prog-body{flex:1; min-width:0;}
+  .st-prog-name{font-size:.84rem; font-weight:500; line-height:1.3;}
+  .st-prog-row--pending .st-prog-name{color:var(--st-mut);}
+  .st-prog-out{font-size:.74rem; color:var(--st-mut); margin-top:.1rem; line-height:1.4;}
+
+  /* Knowledge-graph forming view (stages 0–1) — full-bleed dark canvas,
+     bleeding past .st-work's own padding to fill the card edge-to-edge,
+     with the persistent progress pill still visible above it. */
+  /* A self-contained dark "canvas" panel inset inside the light card — even
+     gutters + rounded on all sides + a soft lift, so the light header reads
+     as a toolbar above a viewport rather than a white strip on a dark block. */
+  .st-kg{position:relative; flex:1; min-height:300px; margin:.85rem 0 0;
+    background:#0e1a2e; border-radius:16px; overflow:hidden;
+    box-shadow:0 6px 22px rgba(16,17,22,.12);}
+  .st-kg-canvas{position:absolute; inset:0;}
+  .st-kg-overlay{position:absolute; left:1.3rem; top:1.2rem; right:1.3rem; pointer-events:none;}
+  .st-kg-overlay p{font-family:'JetBrains Mono',monospace; font-size:.72rem; letter-spacing:.02em; color:#8b90a3; margin:0;}
+  .st-kg-legend{position:absolute; left:1.3rem; bottom:1.2rem; display:flex; flex-direction:column; gap:.4rem;}
+  .st-kg-legend span{display:flex; align-items:center; gap:.5rem; font-size:.76rem; color:#c7ccda;}
+  .st-kg-legend i{width:8px; height:8px; border-radius:50%; display:inline-block;}
+
+  /* ── Causal Graph tab: whole workbench goes dark, graph fills edge-to-edge,
+     header becomes a dark toolbar on top (Kimi-style — no white seam). ── */
+  .st-work--dark{background:#0e1a2e;}
+  .st-work--dark .st-work-head{border-bottom-color:rgba(255,255,255,.10);}
+  .st-work--dark .st-tab{color:#8b90a0;}
+  .st-work--dark .st-tab:hover{color:#e6e9f0;}
+  .st-work--dark .st-tab.is-on{color:#a9b6ff;}
+  .st-work--dark .st-tab.is-on::after{background:#8b9bff;}
+  .st-work--dark .st-prog-txt b{color:#f0f2f7;}
+  .st-work--dark .st-prog-txt span{color:#8b90a0;}
+  .st-work--dark .st-prog-chev{color:#8b90a0;}
+  .st-work--dark .st-prog-drop{background:#161f30; border-color:rgba(255,255,255,.12);}
+  .st-work--dark .st-prog-name{color:#e6e9f0;}
+  .st-work--dark .st-prog-out{color:#8b90a0;}
+  /* Graph bleeds past the card padding to fill the dark card, rounded only at
+     the card's bottom corners; no inset shadow (it's on the same surface). */
+  .st-work--dark .st-kg{margin:.6rem -2rem -1.9rem; border-radius:0 0 20px 20px; background:transparent; box-shadow:none;}
+
+  /* Pre-run (no tabs): drop the header divider so the lone progress line
+     doesn't hang over an empty rule. */
+  .st-work--bare .st-work-head{border-bottom:0; margin-bottom:0; min-height:0;}
+
+  .st-sim{max-width:560px; margin:1rem auto 0;}
+  .st-sim-head{display:flex; align-items:baseline; gap:.5rem; margin-bottom:.8rem;}
+  .st-sim-count{font-family:'Source Serif 4',Georgia,serif; font-size:2.6rem; font-weight:500; font-variant-numeric:tabular-nums;}
+  .st-sim-lbl{color:var(--st-mut); font-size:.9rem;}
+  .st-bar{height:5px; background:var(--st-line); border-radius:3px; overflow:hidden;}
+  .st-bar-fill{height:100%; width:0; background:var(--st-accent); transition:width .12s linear;}
+  .st-depts{display:grid; grid-template-columns:repeat(3,1fr); gap:.5rem; margin:1rem 0;}
+  .st-dept{background:var(--st-card); border:1px solid var(--st-line); border-radius:9px; padding:.6rem .7rem;
+    display:flex; flex-direction:column; gap:.15rem;}
+  .st-dept span{font-size:.75rem; color:var(--st-mut);}
+  .st-dept b{font-size:1.05rem; font-variant-numeric:tabular-nums;}
+  .st-sim-log{margin-top:.8rem; display:flex; flex-direction:column; gap:.3rem;}
+  .st-sim-line{font-size:.8rem; color:var(--st-mut); font-family:'JetBrains Mono',monospace;
+    animation:st-fade .3s ease;}
+  @keyframes st-fade{from{opacity:0; transform:translateY(3px);}to{opacity:1;}}
+
+  .st-rpt{max-width:640px; margin:0 auto;}
+  .st-rpt-head{display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:1.1rem;}
+  .st-rpt-head h2{font-family:'Source Serif 4',Georgia,serif; font-size:1.35rem; font-weight:500; margin:0 0 .2rem; line-height:1.2;}
+  .st-rpt-lens{font-size:.82rem; color:var(--st-mut); margin:0;}
+
+  /* Real generated report (read-only) — structured sections. */
+  .st-rr-abstract{font-size:.92rem; line-height:1.65; color:var(--st-ink); margin-bottom:1.4rem;
+    padding-bottom:1.2rem; border-bottom:1px solid var(--st-line);}
+  .st-rr-sec{margin-bottom:1.6rem;}
+  .st-rr-sec-hd{display:flex; align-items:baseline; gap:.6rem; margin-bottom:.6rem;}
+  .st-rr-num{font-family:'JetBrains Mono',monospace; font-size:.78rem; color:var(--st-accent); flex:none;}
+  .st-rr-sec-hd h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.12rem; font-weight:600; margin:0; flex:1; min-width:0;}
+  .st-rr-role{flex:none; font-size:.68rem; color:var(--st-mut); background:var(--st-paper); border:1px solid var(--st-line);
+    padding:.15rem .5rem; border-radius:10px; text-transform:capitalize;}
+  .st-rr-body{font-size:.9rem; line-height:1.7; color:var(--st-ink);}
+  .st-rr-body h1,.st-rr-body h2,.st-rr-body h3,.st-rr-body h4{font-family:'Source Serif 4',Georgia,serif; line-height:1.25; margin:1.1rem 0 .5rem;}
+  .st-rr-body h1{font-size:1.15rem;} .st-rr-body h2{font-size:1.05rem;} .st-rr-body h3{font-size:.98rem;}
+  .st-rr-body p{margin:0 0 .8rem;}
+  .st-rr-body ul,.st-rr-body ol{margin:0 0 .8rem 1.2rem; padding:0;}
+  .st-rr-body li{margin-bottom:.35rem;}
+  .st-rr-body strong{font-weight:600;}
+  .st-rr-body a{color:var(--st-accent); text-decoration:none; border-bottom:1px solid var(--st-accent-soft);}
+  .st-rr-body table{width:100%; border-collapse:collapse; font-size:.82rem; margin:0 0 .9rem;}
+  .st-rr-body th,.st-rr-body td{border:1px solid var(--st-line); padding:.4rem .55rem; text-align:left;}
+  .st-rr-body th{background:var(--st-paper); font-weight:600;}
+  .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
+    border-radius:12px; background:var(--st-line); color:var(--st-mut);}
+  .st-updated i{font-style:normal;}
+  .st-updated.is-live{background:#dcf5e5; color:var(--st-ok);}
+  @keyframes st-flash{0%{background:#fff3cf;}100%{background:transparent;}}
+  /* Step 5 · Distill — headline stat strip. */
+  .st-stats{display:grid; grid-template-columns:repeat(4,1fr); gap:.55rem; margin-bottom:1.1rem;}
+  .st-stat{background:var(--st-card); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .75rem;}
+  .st-stat-v{font-family:'Source Serif 4',Georgia,serif; font-size:1.4rem; font-weight:500; line-height:1; color:var(--st-ink);
+    font-variant-numeric:tabular-nums;}
+  .st-stat-k{font-size:.68rem; color:var(--st-mut); margin-top:.35rem; line-height:1.3;}
+
+  /* Forecast band — point estimate within the 80% CI. */
+  .st-fc{background:var(--st-card); border:1px solid var(--st-line); border-radius:12px; padding:.85rem .95rem; margin-bottom:1.1rem;}
+  .st-fc-head{display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.75rem;}
+  .st-fc-head span{font-size:.76rem; color:var(--st-mut); min-width:0;}
+  .st-fc-head b{flex:none; font-family:'Source Serif 4',Georgia,serif; font-size:1.5rem; font-weight:500; color:var(--st-accent);}
+  .st-fc-track{position:relative; height:8px; background:var(--st-accent-bg); border-radius:99px;}
+  .st-fc-band{position:absolute; inset:0; border-radius:99px; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent));}
+  .st-fc-point{position:absolute; top:50%; width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--st-accent);
+    transform:translate(-50%,-50%); box-shadow:0 1px 4px rgba(37,71,244,.4);}
+  .st-fc-scale{display:flex; justify-content:space-between; margin-top:.5rem; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
+
+  /* Section headings inside the report. */
+  .st-block-hd{font-size:.82rem; font-weight:600; color:var(--st-ink); margin:0 0 .6rem; display:flex; align-items:baseline; gap:.5rem;}
+  .st-block-hd em{font-style:normal; font-size:.68rem; font-weight:400; color:var(--st-mut);}
+
+  /* Scenario paths — bull / base / bear. */
+  .st-scns{display:flex; flex-direction:column; gap:.55rem; margin-bottom:1.2rem;}
+  .st-scn{border:1px solid var(--st-line); border-left:3px solid var(--st-line); border-radius:10px; padding:.65rem .8rem; background:var(--st-card);}
+  .st-scn--bull{border-left-color:var(--st-ok);}
+  .st-scn--base{border-left-color:var(--st-accent);}
+  .st-scn--bear{border-left-color:var(--st-warn);}
+  .st-scn-top{display:flex; align-items:baseline; justify-content:space-between; gap:.6rem; margin-bottom:.4rem;}
+  .st-scn-lbl{font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-scn-top b{flex:none; font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink);}
+  .st-scn-bar{height:5px; background:var(--st-line); border-radius:99px; overflow:hidden; margin-bottom:.4rem;}
+  .st-scn--bull .st-scn-bar span{background:var(--st-ok);}
+  .st-scn--base .st-scn-bar span{background:var(--st-accent);}
+  .st-scn--bear .st-scn-bar span{background:var(--st-warn);}
+  .st-scn-bar span{display:block; height:100%; border-radius:99px;}
+  .st-scn-note{font-size:.74rem; line-height:1.45; color:var(--st-mut);}
+
+  /* Decision-core positions + sentiment sparklines. */
+  .st-dc{display:flex; flex-direction:column; gap:.4rem; margin-bottom:1.2rem;}
+  .st-dc-row{display:grid; grid-template-columns:1fr 120px auto; align-items:center; gap:.7rem;
+    border:1px solid var(--st-line); border-radius:10px; padding:.55rem .75rem; background:var(--st-card);}
+  .st-dc-main{min-width:0;}
+  .st-dc-main b{display:block; font-size:.78rem; font-weight:600; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-dc-main span{font-size:.7rem; color:var(--st-mut);}
+  .st-dc-spark{width:120px; height:30px;}
+  .st-spark{width:100%; height:100%; overflow:visible;}
+  .st-spark polyline{fill:none; stroke:var(--st-accent); stroke-width:1.5; vector-effect:non-scaling-stroke;}
+  .st-dc-meta{display:flex; flex-direction:column; align-items:flex-end; gap:.25rem;}
+  .st-dc-act{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-dc-sent{display:flex; align-items:center; gap:.4rem;}
+  .st-dc-sent i{position:relative; display:block; width:56px; height:5px; background:var(--st-line); border-radius:99px; overflow:hidden;}
+  .st-dc-sent i::after{content:''; position:absolute; inset:0 auto 0 0; width:var(--w,0); background:var(--st-accent); border-radius:99px;}
+  .st-dc-sent em{flex:none; font-style:normal; font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-ink); width:16px; text-align:right;}
+
+  /* Full-report table of contents — the real 6 ReportAgent sections. */
+  .st-sections{border:1px solid var(--st-line); border-radius:12px; overflow:hidden; margin-bottom:1.1rem;}
+  .st-sections-hd{font-family:'JetBrains Mono',monospace; font-size:.66rem; font-weight:600; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--st-mut); padding:.6rem .85rem; border-bottom:1px solid var(--st-line); background:var(--st-card);}
+  .st-section-row{display:flex; align-items:center; gap:.7rem; padding:.55rem .85rem; border-bottom:1px solid var(--st-line);}
+  .st-section-row:last-child{border-bottom:0;}
+  .st-section-n{flex:none; font-family:'JetBrains Mono',monospace; font-size:.72rem; color:var(--st-accent); width:20px;}
+  .st-section-t{flex:1; min-width:0; font-size:.85rem; color:var(--st-ink);}
+  .st-section-t em{font-style:normal; color:var(--st-mut);}
+  .st-section-role{flex:none; font-size:.72rem; color:var(--st-mut); background:var(--st-paper); border:1px solid var(--st-line);
+    padding:.15rem .5rem; border-radius:10px;}
+
+  .st-assume{border-top:1px solid var(--st-line); padding-top:1rem;}
+  .st-assume-hd{font-size:.75rem; color:var(--st-mut); margin-bottom:.8rem;}
+  .st-slider{display:flex; align-items:center; gap:.8rem; margin-bottom:.7rem;}
+  .st-slider span{font-size:.82rem; color:var(--st-mut); width:92px; flex:none;}
+  .st-slider input{flex:1; accent-color:var(--st-accent);}
+  .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
+  .st-slider b.is-accent{color:var(--st-accent);}
+  `;
+  document.head.appendChild(s);
+}
