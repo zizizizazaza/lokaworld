@@ -13,18 +13,18 @@
 
 | 状态 | # | 问题 | 根因 | 修法 |
 |---|---|---|---|---|
-| ⬜ | A1 | 因果图挤成一团大球,没有 simulation 页的星云感 | 引擎相同(kg-3d 力导),但只喂了 ~17 个世界枢纽,没挂 agent 层;节点尺寸映射偏大 | 消费 `agent_spawned.node_id`,把每个 agent 作为小节点(size 4-5)挂到所属世界枢纽,增量 `kgHandle.rebuild()`;缩小枢纽尺寸映射 |
+| ✅ `98bd5db` | A1 | 因果图挤成一团大球,没有 simulation 页的星云感 | 引擎相同(kg-3d 力导),但只喂了 ~17 个世界枢纽,没挂 agent 层;节点尺寸映射偏大 | 消费 `agent_spawned.node_id`,把每个 agent 作为小节点(size 4-5)挂到所属世界枢纽,增量 `kgHandle.rebuild()`;缩小枢纽尺寸映射 |
 | ⬜ | A2 | Step-2 卡/人口 Tab 群体卡的群体名与计数是 mock(342/79/81/116/66、Global IBs 等) | ① `axis_expanded`/`stakeholder_added` 事件未消费;② 她的 `ORG_AGENT_COUNT`/`SIM.step2` mock 常量;③ 上游 B2 导致 analyze-topic 返回空轴时保留了 mock 群体 | 事件驱动重建 `state.axes` 与计数并刷新她的 Step-2 卡;群体 agent 数改为按真实 faction 分组统计;analyze 返回空轴时清空 mock 群体(显示"运行时招募"占位) |
-| ⬜ | A3 | 图谱 overlay 停留在 "Forming the world model…" 不翻转 | `worldOverlayHtml` 的翻转条件只看 stageIdx,没算 `LIVE.world` 已到达 | `world_built` 消费时翻转 overlay 文案为真实统计 |
+| ✅ `98bd5db` | A3 | 图谱 overlay 停留在 "Forming the world model…" 不翻转 | `worldOverlayHtml` 的翻转条件只看 stageIdx,没算 `LIVE.world` 已到达 | `world_built` 消费时翻转 overlay 文案为真实统计 |
 | ⬜ | A4 | Discussion Tab:话题全堆 Round 0、54 个话题爆炸、回复数全 0(内容本身是真的) | v1 事件归组太粗:round 字段为 0/缺失;每条 post 动作都当新话题;回复按 target_name 匹配真实事件匹配不上 | 模拟结束后 Discussion 切 `GET /api/simulation/<sim_id>/posts` + `/comments` 渲染真实线程(simulation_id 经 `GET /api/simulation/list?project_id=` 查询);运行中保留现有粗粒度流 |
-| ⬜ | A5 | 完成后聊天里的报告卡片是 mock 标题(美联储剧本)、总结气泡写 "Ran 150 agents"(实际 100) | ① `recordReport()` 仍从 SIM 常量取标题/统计;② 完成回调 `finish()` 把 `LIVE.active` 置 false 早于 `startRunSimDone()`,`agentTotalNow()` 回落 mock | 报告卡片读 `state.realReport` 的标题与真实统计;修完成顺序(先跑完成链再降 LIVE 旗) |
-| ⬜ | A6 | Report Tab 不渲染 `[[chart:*]]` 图表和 Real-world sources 引用区 | 她的 `renderRealReport` 是最小实现:直接塞 HTML 正文,无图表管线、无 references 渲染(数据都在 bundle 里:`analytics` + `report.references`) | 复用 #report 页现成的 inline-charts 管线渲染占位符;补 references 区块 |
+| ✅ `98bd5db` | A5 | 完成后聊天里的报告卡片是 mock 标题(美联储剧本)、总结气泡写 "Ran 150 agents"(实际 100) | ① `recordReport()` 仍从 SIM 常量取标题/统计;② 完成回调 `finish()` 把 `LIVE.active` 置 false 早于 `startRunSimDone()`,`agentTotalNow()` 回落 mock | 报告卡片读 `state.realReport` 的标题与真实统计;修完成顺序(先跑完成链再降 LIVE 旗) |
+| ✅ `98bd5db` | A6 | Report Tab 不渲染 `[[chart:*]]` 图表和 Real-world sources 引用区 | 她的 `renderRealReport` 是最小实现:直接塞 HTML 正文,无图表管线、无 references 渲染(数据都在 bundle 里:`analytics` + `report.references`) | 复用 #report 页现成的 inline-charts 管线渲染占位符;补 references 区块 |
 
 ## B 类:后端(小修)
 
 | 状态 | # | 问题 | 根因 | 归属/修法 |
 |---|---|---|---|---|
-| ⬜ | B1 | 报告中英混合:章节标题英文、正文中文 | `report_agent` 的章节正文有 `_strict_language_directive()`(跟随问题语言),但大纲规划 `plan_outline` 的提示词没有语言指令 | 我修(report 侧):plan_outline 补同一条语言指令 |
+| ✅ `98bd5db` | B1 | 报告中英混合:章节标题英文、正文中文 | `report_agent` 的章节正文有 `_strict_language_directive()`(跟随问题语言),但大纲规划 `plan_outline` 的提示词没有语言指令 | 我修(report 侧):plan_outline 补同一条语言指令 |
 | ⬜ | B2 | `generate_axes` 对部分话题返回 0 条轴走兜底(后端日志反复出现 `generate_axes returned 0 axes — falling back`),导致 A2 的 mock 群体错配 | 同事的 `stakeholder_expander.generate_axes`,原因待查(可能是输出解析或提示词) | **转同事排查** |
 | ⬜ | B3 | 人设卡 country 全是"中国"(新加坡话题也是) | `oasis_profile_generator` 里 country 缺省写死 `"中国"` 兜底 | 一行修:按世界节点地域填充或缺省留空;动手前和同事打招呼(他的人口代码) |
 
