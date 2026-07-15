@@ -450,10 +450,18 @@ export function createStudio(onExit) {
   function rebuildRoundsFromActions(actions) {
     const byName = new Map(LIVE.agents.map((a) => [a.name, a]));
     const map = new Map();
-    const topicByAuthor = new Map();
+    // An author can post in several rounds — keep ALL their topics so an
+    // engagement row attaches to the topic nearest BEFORE its own round
+    // (attaching to "the author's latest" starved every early-round post
+    // of its replies: rounds 2-5 engagement got pulled onto round 6-8 posts).
+    const topicsByAuthor = new Map();
     let lastTopic = null;
     (actions || []).forEach((a) => {
-      const r = parseInt(a.round_num ?? a.round, 10) || 1;
+      const parsed = parseInt(a.round_num ?? a.round, 10);
+      // Round 0 = OASIS seeding posts (each agent's opening statement).
+      // Keep it as its own group instead of folding into Round 1 — folding
+      // bloated Round 1 to 40+ topics and mislabeled the seeds.
+      const r = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
       const args = (a.action_args && typeof a.action_args === 'object') ? a.action_args : {};
       const type = String(a.action_type || a.action || '').toUpperCase();
       const who = a.agent_name || String(a.agent_id || 'agent');
@@ -472,18 +480,24 @@ export function createStudio(onExit) {
             type: (prof && prof.type) || '',
           },
           topic: String(content),
+          summary: '',           // real topics have no per-topic LLM summary
           replies: [], replyCount: 0, faces: [],
         };
         g.topics.push(t);
-        topicByAuthor.set(who, t);
+        const list = topicsByAuthor.get(who) || [];
+        list.push(t);
+        topicsByAuthor.set(who, list);
         lastTopic = t;
         return;
       }
       // Engagement (comment/like/repost/quote-without-content/follow):
-      // attach to the target author's latest topic, wherever its round is.
+      // attach to the target author's nearest topic at-or-before this round.
       const target = args.post_author_name || args.original_author_name
         || args.comment_author_name || a.target_name || '';
-      const t = topicByAuthor.get(target) || lastTopic;
+      const candidates = topicsByAuthor.get(target) || [];
+      let t = null;
+      for (const c of candidates) { if (c.round <= r) t = c; else break; }
+      t = t || candidates[candidates.length - 1] || lastTopic;
       if (!t) return;
       t.replyCount += 1;
       if (t.faces.length < 6 && who) t.faces.push(who);
@@ -541,6 +555,7 @@ export function createStudio(onExit) {
         round: r,
         agent: { name: who, faction: d.department || '', is_core: isCoreDept(d.department), type: d.type || '' },
         topic: d.content || d.text || d.message || `${who} posted a topic`,
+        summary: '',
         replies: [], replyCount: 0, faces: [],
       });
     } else {
@@ -2500,6 +2515,11 @@ export function createStudio(onExit) {
   // Build a round's chat: the 2 curated replies, then fill out with varied
   // voices from the population so it reads like a real busy discussion.
   function topicChat(t) {
+    // REAL data mode: show only what was actually said. The DISC_OPINIONS
+    // filler below is a demo device — padding real topics with mock finance
+    // quotes attributed to REAL personas fabricates statements they never
+    // made (observed: Singapore officials "saying" Fed-scenario lines).
+    if (LIVE.active && LIVE.roundsMap.size) return (t.replies || []).slice();
     const pool = populationAgents().filter((a) => a.name !== t.agent.name);
     const out = (t.replies || []).slice();
     const target = Math.min(12, Math.max(9, Math.round(t.replyCount / 2)));
@@ -2537,10 +2557,10 @@ export function createStudio(onExit) {
           <div class="${NS}-chat-count">${t.replyCount} messages</div>
           ${chat}
         </div>
-        <div class="${NS}-dth-sum">
+        ${t.summary ? `<div class="${NS}-dth-sum">
           <div class="${NS}-dth-sum-tag">Summary · ${_esc(t.agent.name)}</div>
           <p>${_esc(t.summary)}</p>
-        </div>
+        </div>` : ''}
       </div>`;
   }
   // How many rounds get their own detailed entry on the Discussion landing;
