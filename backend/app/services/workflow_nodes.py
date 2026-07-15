@@ -1368,6 +1368,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     # feed and the interaction graph lose the world identity and downstream can't
     # tie an edge back to its node (e.g. the benchmark's core↔ecosystem metric).
     id_to_node: Dict[Any, str] = {}
+    id_to_name: Dict[Any, str] = {}
     name_to_id: Dict[str, Any] = {}
     try:
         _pf = ctx.get(f"/api/simulation/{ctx.simulation_id}/profiles")
@@ -1375,9 +1376,14 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
             if not isinstance(_p, dict):
                 continue
             _uid = _p.get("user_id")
-            _nid = _p.get("node_id")
-            if _uid is not None and _nid:
-                id_to_node[_uid] = str(_nid)
+            if _uid is None:
+                continue
+            if _p.get("node_id"):
+                id_to_node[_uid] = str(_p["node_id"])
+            # The OASIS action log names agents generically ("Organization #1");
+            # keep the profile's world identity so the feed shows the real actor.
+            if _p.get("name"):
+                id_to_name[_uid] = str(_p["name"])
         logger.info(f"{node.id} node identity map: {len(id_to_node)} agents → nodes")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} node identity map skipped: {e}")
@@ -1442,7 +1448,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                                    or args.get("comment_content") or "")
                         ctx.emit_event("round_action", {
                             "agent_id": a.get("agent_id"),
-                            "agent_name": a.get("agent_name"),
+                            "agent_name": id_to_name.get(a.get("agent_id")) or a.get("agent_name"),
                             "node_id": id_to_node.get(a.get("agent_id"), ""),
                             "action_type": a.get("action_type"),
                             "target_name": target_name,
