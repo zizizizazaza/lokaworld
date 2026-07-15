@@ -19,6 +19,7 @@ import {
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
+import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
 //
 // Three ideas this prototype demonstrates:
 //   1. Role/perspective — the system asks "individual vs organization",
@@ -414,6 +415,7 @@ export function createStudio(onExit) {
     roundsMap: new Map(),// round → {round, topics:[...]} accumulated from round_action
     appendedRound: 0,    // last round whose block was appended to the chat card
     axes: [],            // axis_expanded → [{short, count}] real expansion axes
+    reportSections: [],  // report_section_start/end → [{file, title, done}] distill card rows
     projectId: null,     // set on completion — unlocks the real-data tabs
     stopped: false,
   };
@@ -421,7 +423,8 @@ export function createStudio(onExit) {
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
-    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.projectId = null; LIVE.stopped = false;
+    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.reportSections = [];
+    LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
   }
   const liveOn = () => LIVE.pending || LIVE.active;
@@ -651,6 +654,23 @@ export function createStudio(onExit) {
         else if (/simulation|sim_run/.test(nid)) runSimDoneLive();
         break;
       }
+      case 'report_section_start': {
+        // Distill process card (C1, design approved): one row per report
+        // section as the writer reaches it — fills the ~10-minute report
+        // beat that used to be a silent gap in the left column.
+        const f = d.section_file || d.title || `s${LIVE.reportSections.length}`;
+        if (!LIVE.reportSections.some((s) => s.file === f)) {
+          LIVE.reportSections.push({ file: f, title: d.title || f, done: false });
+        }
+        if (!procCard4El) procCard4El = newProcCard();
+        refreshProc4();
+        break;
+      }
+      case 'report_section_end': {
+        const s = LIVE.reportSections.find((x) => x.file === (d.section_file || ''));
+        if (s && !s.done) { s.done = true; refreshProc4(); }
+        break;
+      }
       case 'node_failed':
         bubble('sys', `⚠ <strong>${_esc(ev.node_id || 'step')}</strong> failed: ${_esc(String(d.error || 'unknown error').slice(0, 240))}`);
         break;
@@ -689,7 +709,34 @@ export function createStudio(onExit) {
       const icon = procCard3El.querySelector(`.${NS}-proc-head i`);
       if (icon) icon.textContent = '✓';
     }
+    // Open the Distill card right away (empty "synthesizing…" state) so the
+    // report-generation minutes have a visible home in the thread.
+    if (LIVE.active && !procCard4El) {
+      procCard4El = newProcCard();
+      refreshProc4();
+    }
   }
+  // Distill process card — one row per report section, live-updating as the
+  // writer reaches/finishes each one. Reuses the setup-card row classes so
+  // it reads as part of the same pipeline visual language.
+  function proc4Html() {
+    const secs = LIVE.reportSections;
+    const done = state.stageIdx >= STAGES.length;
+    const rows = secs.map((s) => `
+      <div class="${NS}-scard-item">
+        <span class="${NS}-scard-dot" style="--c:${(done || s.done) ? '#3DB0A8' : '#E8A33D'}"></span>
+        <div class="${NS}-scard-item-main"><b>${_esc(s.title)}</b></div>
+        <span class="${NS}-scard-item-meta">${(done || s.done) ? '✓' : 'writing…'}</span>
+      </div>`).join('');
+    const doneCount = secs.filter((s) => s.done).length;
+    return `
+      <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
+        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('distill')}</span></div>
+        ${rows || `<div class="${NS}-scard-empty">Synthesizing the whole run into the report…</div>`}
+        ${done ? '' : (secs.length ? `<div class="${NS}-gen-lbl" style="margin-top:8px;">${doneCount} / ${secs.length} sections written</div>` : '')}
+      </div>`;
+  }
+  function refreshProc4() { if (procCard4El) { procCard4El.innerHTML = proc4Html(); toBottom(); } }
   async function pollLiveTimeline() {
     while (LIVE.active && !LIVE.stopped) {
       try {
@@ -717,7 +764,7 @@ export function createStudio(onExit) {
         // to the SIM mock); the pollers already exited via LIVE.stopped.
         populateDoneLive();
         runSimDoneLive();
-        const finish = () => startRunSimDone();
+        const finish = () => { startRunSimDone(); refreshProc4(); };
         if (LIVE.projectId) {
           // Real report/graph for the output tabs + real discussion threads
           // (round/topic/replies from the actions API) for the Record tab.
@@ -1094,7 +1141,8 @@ export function createStudio(onExit) {
     stickBottom = true;           // fresh session starts pinned to the bottom
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
     resetLive();                  // stop consuming a previous session's run
-    procCard2El = null; procCard3El = null;
+    _chatHistory = [];            // fresh Ask-the-model conversation
+    procCard2El = null; procCard3El = null; procCard4El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
     state.simStarted = false;
@@ -1190,7 +1238,7 @@ export function createStudio(onExit) {
   // step so they read as distinct beats, not one long block:
   //   Card 1 — Populate the World  (agent-persona cards stream in)
   //   Card 2 — Run the Simulation  (round progress + action feed)
-  let procCard2El = null, procCard3El = null;
+  let procCard2El = null, procCard3El = null, procCard4El = null;
 
   function newProcCard() {
     const d = document.createElement('div');
@@ -1566,7 +1614,7 @@ export function createStudio(onExit) {
     state.simStarted = true;
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
-    procCard2El = null; procCard3El = null;
+    procCard2El = null; procCard3El = null; procCard4El = null;
     state.tab = 'graph';          // right panel shows the causal graph forming
     state.phase = 'simulating';
     renderWork();
@@ -1589,6 +1637,53 @@ export function createStudio(onExit) {
   }
   // Bridges the run beat's completion back to the run finalizer above.
   let startRunSimDone = () => {};
+
+  // ── Ask the model (report-phase follow-ups) ─────────────────────────────
+  // Streams an answer grounded in the finished report via /api/chat/stream —
+  // shared mechanism with the #report page's side panel (src/lib/report_chat).
+  let _chatHistory = [];
+  async function askModel(text) {
+    const row = bubble('sys', '<em>Reading the report…</em>');
+    const body = row.querySelector(`.${NS}-txt`);
+    input.disabled = true;
+    sendBtn.disabled = true;
+    try {
+      const r = state.realReport;
+      const md = (r.sections || [])
+        .map((s) => `## ${s.title || ''}\n${String(s.body || '').replace(/<[^>]+>/g, ' ')}`)
+        .join('\n\n');
+      const payload = buildReportChatPayload({
+        history: _chatHistory,
+        userText: text,
+        reportTitle: r.title || state.scenario || '',
+        reportMarkdown: md,
+        system:
+          'You are Loka, the analyst behind this simulation run. Answer the '
+          + "user's questions strictly grounded in the report content provided. "
+          + 'Respond in the SAME language the user writes in. Be concise and '
+          + 'cite specific numbers from the report when relevant. If the report '
+          + 'does not cover the asked aspect, say so plainly instead of '
+          + 'guessing. If the user asks to CHANGE assumptions, settings, or to '
+          + 're-run the simulation, explain that chat cannot modify the '
+          + 'analysis and point them to the Config tab\'s "Update & replay" '
+          + 'button. Never echo machine identifiers of the form '
+          + 'xxx_<digits>_xxx; refer to stakeholders by their role names.',
+      });
+      const finalText = await streamReportChat(payload, (acc) => {
+        body.innerHTML = _esc(acc).replace(/\n/g, '<br>');
+        toBottom();
+      });
+      _chatHistory.push({ role: 'assistant', content: finalText || '' });
+      if (!finalText) body.innerHTML = '<em>(no answer returned — try rephrasing)</em>';
+    } catch (e) {
+      console.warn('[studio] ask-model failed:', e);
+      body.innerHTML = '⚠ Could not reach the model — please try again in a moment.';
+    } finally {
+      input.disabled = false;
+      sendBtn.disabled = false;
+      input.focus();
+    }
+  }
 
   function resim(reason) {
     // Fake incremental re-simulation: brief "updating" state, then bump the
@@ -1622,9 +1717,13 @@ export function createStudio(onExit) {
       return;
     }
     if (state.phase === 'report') {
-      // In report phase, free text is a follow-up → light re-sim.
-      bubble('user', text);
-      resim('applying your follow-up');
+      bubble('user', _esc(text));
+      // Real report available → real answers: the same Ask-the-model
+      // mechanism as the #report page (chat stream grounded in the report
+      // text), rendered as a streaming bubble in this thread. The fake
+      // re-sim stays demo-only.
+      if (LIVE.active && state.realReport) askModel(text);
+      else resim('applying your follow-up');
       return;
     }
     if (state.phase === 'scenario' && state.ready) {
