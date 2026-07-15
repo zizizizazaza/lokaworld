@@ -154,10 +154,7 @@ export function createInput(onSubmit) {
             <div class="sc-adv is-open" id="advanced">
               <div class="sc-adv__inner">
                 <div class="sc-adv__title" style="font-family:'Inter Tight',sans-serif; font-size:0.95rem; font-weight:600; color:var(--flow-fg,#101116); margin:0 0 1.1rem;">Advanced settings</div>
-                <!-- Params grid hidden from the UI — the controls stay in the
-                     DOM so submit-time reads (sliders, scenario mode, model
-                     chips) keep working with their defaults. -->
-                <div class="sc-adv__grid" style="display:none;">
+                <div class="sc-adv__grid">
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Simulation rounds</span>
@@ -183,7 +180,9 @@ export function createInput(onSubmit) {
                     </div>
                     <div class="sc-param__hint">Dual = optimistic + pessimistic. Triple adds a base case.</div>
                   </div>
-                  <div class="sc-param" style="grid-column: 1 / -1;">
+                  <!-- Economic models hidden from the UI — chips stay in the
+                       DOM so submit still collects the defaults (io/cge/mc). -->
+                  <div class="sc-param" style="grid-column: 1 / -1; display:none;">
                     <div class="sc-param__head"><span class="sc-param__label">Economic models</span></div>
                     <div class="sc-param__chips" id="model-chips">
                       <button type="button" class="sc-param__chip is-on" data-key="io">Input-Output</button>
