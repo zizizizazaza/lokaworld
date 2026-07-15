@@ -413,6 +413,7 @@ export function createStudio(onExit) {
     totalRounds: 0,
     roundsMap: new Map(),// round → {round, topics:[...]} accumulated from round_action
     appendedRound: 0,    // last round whose block was appended to the chat card
+    axes: [],            // axis_expanded → [{short, count}] real expansion axes
     projectId: null,     // set on completion — unlocks the real-data tabs
     stopped: false,
   };
@@ -420,7 +421,7 @@ export function createStudio(onExit) {
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
-    LIVE.appendedRound = 0; LIVE.projectId = null; LIVE.stopped = false;
+    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
   }
   const liveOn = () => LIVE.pending || LIVE.active;
@@ -431,6 +432,85 @@ export function createStudio(onExit) {
     return [...LIVE.roundsMap.keys()].sort((a, b) => a - b).map((r) => LIVE.roundsMap.get(r));
   }
   function roundGroupsNow() { return LIVE.active && LIVE.roundsMap.size ? liveRoundGroups() : roundGroups(); }
+  // Real per-org headcount (agents grouped by faction/department); null when
+  // no live population or the name doesn't match — caller falls back to mock.
+  function liveOrgCount(name) {
+    if (!(LIVE.active && LIVE.agents.length)) return null;
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return null;
+    const c = LIVE.agents.filter((a) => String(a.faction || '').trim().toLowerCase() === n).length;
+    return c || null;
+  }
+  // ── Real discussion threads (post-run) ─────────────────────────────────
+  // The timeline's round_action events are a coarse live feed (round often 0,
+  // no threading). Once the simulation is on disk, the actions API has the
+  // real story: round_num, CREATE_POST/CREATE_COMMENT with content, and
+  // engagement rows carrying the TARGET AUTHOR — enough to rebuild proper
+  // round → topic → replies threads for the Discussion tab.
+  function rebuildRoundsFromActions(actions) {
+    const byName = new Map(LIVE.agents.map((a) => [a.name, a]));
+    const map = new Map();
+    const topicByAuthor = new Map();
+    let lastTopic = null;
+    (actions || []).forEach((a) => {
+      const r = parseInt(a.round_num ?? a.round, 10) || 1;
+      const args = (a.action_args && typeof a.action_args === 'object') ? a.action_args : {};
+      const type = String(a.action_type || a.action || '').toUpperCase();
+      const who = a.agent_name || String(a.agent_id || 'agent');
+      const content = args.content || args.text || args.quote_content || '';
+      let g = map.get(r);
+      if (!g) { g = { round: r, topics: [] }; map.set(r, g); }
+      const isTopic = (type === 'CREATE_POST' || type === 'QUOTE_POST') && content;
+      if (isTopic) {
+        const prof = byName.get(who);
+        const t = {
+          round: r,
+          agent: {
+            name: who,
+            faction: (prof && prof.faction) || '',
+            is_core: !!(prof && prof.is_core),
+            type: (prof && prof.type) || '',
+          },
+          topic: String(content),
+          replies: [], replyCount: 0, faces: [],
+        };
+        g.topics.push(t);
+        topicByAuthor.set(who, t);
+        lastTopic = t;
+        return;
+      }
+      // Engagement (comment/like/repost/quote-without-content/follow):
+      // attach to the target author's latest topic, wherever its round is.
+      const target = args.post_author_name || args.original_author_name
+        || args.comment_author_name || a.target_name || '';
+      const t = topicByAuthor.get(target) || lastTopic;
+      if (!t) return;
+      t.replyCount += 1;
+      if (t.faces.length < 6 && who) t.faces.push(who);
+      if (type === 'CREATE_COMMENT' && content && t.replies.length < 12) {
+        t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: String(content) });
+      }
+    });
+    const cleaned = new Map([...map.entries()].filter(([, g]) => g.topics.length));
+    if (cleaned.size) LIVE.roundsMap = cleaned;
+    return cleaned.size > 0;
+  }
+  async function loadRealDiscussion(pid) {
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const sims = await authFetchJson(`/api/simulation/list?project_id=${encodeURIComponent(pid)}`);
+      const rows = (sims && sims.data && (sims.data.simulations || sims.data)) || [];
+      const sid = (Array.isArray(rows) ? (rows[0] || {}) : rows).simulation_id;
+      if (!sid) return false;
+      const res = await authFetchJson(`/api/simulation/${encodeURIComponent(sid)}/actions?limit=2000`);
+      const actions = (res && res.data && res.data.actions) || [];
+      if (!actions.length) return false;
+      return rebuildRoundsFromActions(actions);
+    } catch (e) {
+      console.debug('[studio] real discussion threads skipped:', e && e.message);
+      return false;
+    }
+  }
   function isCoreDept(dept) {
     const d = String(dept || '').trim().toLowerCase();
     if (!d) return false;
@@ -535,9 +615,19 @@ export function createStudio(onExit) {
             units: Array.isArray(s.children) ? s.children.slice() : [],
           }));
           state._orgSeq = state.decisionCore.length;
+          try { if (groupsCardEl) recordGroupsCard(); } catch (_) { /* card refresh is cosmetic */ }
         }
         break;
       }
+      case 'axis_expanded':
+        // Real expansion axes with per-axis stakeholder counts — replaces the
+        // SIM mock groups (and the fabricated 342/79/81… totals) everywhere.
+        if (d.short_name) {
+          LIVE.axes.push({ short: String(d.short_name), count: d.count || 0 });
+          state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: null }));
+          try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
+        }
+        break;
       case 'node_completed': {
         const nid = String(ev.node_id || '').toLowerCase();
         if (/stakeholder/.test(nid) && state.stageIdx < 1) { state.stageIdx = 1; updateProgressHeader(); }
@@ -613,8 +703,12 @@ export function createStudio(onExit) {
         populateDoneLive();
         runSimDoneLive();
         const finish = () => startRunSimDone();
-        if (LIVE.projectId) loadRealData().then(finish, finish);
-        else finish();
+        if (LIVE.projectId) {
+          // Real report/graph for the output tabs + real discussion threads
+          // (round/topic/replies from the actions API) for the Record tab.
+          Promise.allSettled([loadRealData(), loadRealDiscussion(LIVE.projectId)])
+            .then(finish, finish);
+        } else finish();
       } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'interrupted') {
         LIVE.stopped = true; LIVE.active = false;
         el.classList.remove(`${NS}-running`);
@@ -697,6 +791,12 @@ export function createStudio(onExit) {
           eg, by: null,
         };
       });
+    } else if (structure.length) {
+      // Analysis returned real orgs but no axes (backend generate_axes
+      // fallback). Keep the mock groups OUT — real Singapore agencies over
+      // Fed-scenario hedge funds read as broken data. The run recruits the
+      // real groups at stakeholder-expansion time (axis_expanded events).
+      state.axes = [];
     }
     if (state.ready && !state.simStarted) {
       renderWork();
@@ -1119,6 +1219,10 @@ export function createStudio(onExit) {
   // for a hand-added dimension). Feeds the Dimensions setup card so editing a
   // dimension changes the recruited ecosystem size shown there.
   function ecoDirs() {
+    // Real run: per-axis stakeholder counts come from axis_expanded events.
+    if (LIVE.active && LIVE.axes.length) {
+      return LIVE.axes.map((a) => ({ short: a.short, count: a.count || 0 }));
+    }
     const byShort = {};
     SIM.step2_map_the_ecosystem.directions.forEach((d) => { byShort[d.short] = d.count; });
     return state.axes
@@ -2269,6 +2373,8 @@ export function createStudio(onExit) {
           console.debug('[studio] timeline replay skipped:', e && e.message);
         }
       }
+      // Real discussion threads override the crude event-derived rounds.
+      await loadRealDiscussion(pid);
       // Close out the beats and land on the finished state.
       populateDoneLive();
       runSimDoneLive();
@@ -2333,13 +2439,13 @@ export function createStudio(onExit) {
     const coreCards = coreList.map(({ c, i }) => orgCardHtml({
       name: c.name,
       color: ORG_PALETTE[i % ORG_PALETTE.length],
-      count: orgAgentCount(c.name, true),
+      count: liveOrgCount(c.name) ?? orgAgentCount(c.name, true),
       core: true,
     })).join('');
     const groupCards = groupList.map(({ a, oi }) => orgCardHtml({
       name: a.short,
       color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
-      count: orgAgentCount(a.short, false),
+      count: liveOrgCount(a.short) ?? orgAgentCount(a.short, false),
       parent: oi >= 0 ? state.decisionCore[oi].name : 'Unassigned',
     })).join('');
     return `
