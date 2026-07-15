@@ -14,6 +14,10 @@
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
 import { fetchProjectData, listProjects, adaptReportForFrontend } from '../lib/project_client.js';
+import {
+  analyzeTopic, planWorkflow, runWorkflow, pollRun,
+  fetchRunTimeline, cancelWorkflowRun,
+} from '../lib/workflow_client.js';
 //
 // Three ideas this prototype demonstrates:
 //   1. Role/perspective — the system asks "individual vs organization",
@@ -391,6 +395,288 @@ export function createStudio(onExit) {
     realProjectId: null,          // the project the real data came from
   };
 
+  // ── LIVE run bridge ────────────────────────────────────────────────────
+  // Everything real-backend for an in-session run lives here. The render
+  // functions stay untouched: they read through the *Now() helpers below,
+  // which return LIVE data while a real run is active and fall back to the
+  // SIM demo dataset otherwise (so the walkthrough still works offline).
+  const LIVE = {
+    pending: false,      // Run clicked, plan/run still in flight (mock beats freeze)
+    active: false,       // run_id obtained — timeline events drive the UI
+    runId: null,
+    cursor: 0,           // timeline event cursor (max consumed event id)
+    agentTotal: 0,       // from agents_total
+    agentIds: new Set(), // dedup for agent_spawned
+    agents: [],          // mapped into the SIM sample_agents shape
+    world: null,         // world_built → {nodes, edges} for buildWorldGraph()
+    totalRounds: 0,
+    roundsMap: new Map(),// round → {round, topics:[...]} accumulated from round_action
+    appendedRound: 0,    // last round whose block was appended to the chat card
+    projectId: null,     // set on completion — unlocks the real-data tabs
+    stopped: false,
+  };
+  function resetLive() {
+    LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
+    LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
+    LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
+    LIVE.appendedRound = 0; LIVE.projectId = null; LIVE.stopped = false;
+    _population = null;
+  }
+  const liveOn = () => LIVE.pending || LIVE.active;
+  function agentTotalNow() { return LIVE.active && LIVE.agentTotal ? LIVE.agentTotal : (liveOn() && state.config.agents) || SIM_AGENT_TOTAL; }
+  function sampleAgentsNow() { return LIVE.active && LIVE.agents.length ? LIVE.agents : SIM.step3_populate_the_world.sample_agents; }
+  function totalRoundsNow() { return liveOn() ? (LIVE.totalRounds || state.config.rounds) : SIM.step4_run_the_simulation.total_rounds; }
+  function liveRoundGroups() {
+    return [...LIVE.roundsMap.keys()].sort((a, b) => a - b).map((r) => LIVE.roundsMap.get(r));
+  }
+  function roundGroupsNow() { return LIVE.active && LIVE.roundsMap.size ? liveRoundGroups() : roundGroups(); }
+  function isCoreDept(dept) {
+    const d = String(dept || '').trim().toLowerCase();
+    if (!d) return false;
+    return state.decisionCore.some((c) => {
+      const nm = String(c.name || '').trim().toLowerCase();
+      return nm && (d === nm || d.includes(nm) || nm.includes(d)
+        || (c.units || []).some((u) => String(u || '').trim().toLowerCase() === d));
+    });
+  }
+  function mapAgentEvent(d) {
+    const dept = d.department || '';
+    return {
+      id: d.id, name: d.name || String(d.id), type: d.type || 'Agent',
+      faction: dept || (d.type || 'Agent'), is_core: isCoreDept(dept),
+      country: d.country || '', profession: d.profession || '',
+      bio: d.summary || '',
+    };
+  }
+  function accumulateAction(d) {
+    const r = d.round ?? d.round_num ?? (LIVE.appendedRound + 1);
+    let g = LIVE.roundsMap.get(r);
+    if (!g) { g = { round: r, topics: [] }; LIVE.roundsMap.set(r, g); }
+    const kind = String(d.action_type || d.action || '').toLowerCase();
+    const who = d.agent_name || d.agent || String(d.agent_id || 'agent');
+    if (kind.includes('post') || !g.topics.length) {
+      g.topics.push({
+        round: r,
+        agent: { name: who, faction: d.department || '', is_core: isCoreDept(d.department), type: d.type || '' },
+        topic: d.content || d.text || d.message || `${who} posted a topic`,
+        replies: [], replyCount: 0, faces: [],
+      });
+    } else {
+      const t = g.topics.find((x) => x.agent.name === d.target_name) || g.topics[g.topics.length - 1];
+      t.replyCount += 1;
+      if (t.faces.length < 6 && who) t.faces.push(who);
+    }
+  }
+  const AGENT_CARD_CAP = 6;   // chat card shows a sample; the full crowd lives on the Population tab
+  function consumeRunEvent(ev) {
+    const d = (ev && ev.data) || {};
+    switch (ev.type) {
+      case 'agents_total':
+        LIVE.agentTotal = d.target || d.actual || LIVE.agentTotal;
+        updateGenBar();
+        break;
+      case 'agent_spawned':
+        if (d.id == null || LIVE.agentIds.has(String(d.id))) break;
+        LIVE.agentIds.add(String(d.id));
+        LIVE.agents.push(mapAgentEvent(d));
+        _population = null;   // Population tab cache now stale
+        state.agentGen = LIVE.agents.length;
+        if (state.agentCards < Math.min(AGENT_CARD_CAP, LIVE.agents.length)) {
+          state.agentCards = Math.min(AGENT_CARD_CAP, LIVE.agents.length);
+          refreshProc2();
+        } else {
+          updateGenBar();
+        }
+        break;
+      case 'world_built': {
+        const kindColor = (k) => (k === 'institution' ? ORG_PALETTE[0]
+          : k === 'group' ? ORG_PALETTE[1] : MEMBER_COLOR);
+        LIVE.world = {
+          nodes: (d.nodes || []).map((n) => ({
+            id: `w:${n.id}`, label: n.name || String(n.id),
+            type: n.kind === 'institution' ? 'Core org' : (n.kind || 'Entity'),
+            color: kindColor(n.kind), size: 9 + Math.min(5, (n.authority || 0)) * 2,
+          })),
+          edges: (d.edges || []).map((e) => ({ from: `w:${e.from}`, to: `w:${e.to}` })),
+        };
+        refreshWorld();
+        break;
+      }
+      case 'round_progress': {
+        LIVE.totalRounds = d.total || LIVE.totalRounds;
+        const cur = d.round ?? d.current ?? 0;
+        while (LIVE.appendedRound < cur) {
+          LIVE.appendedRound += 1;
+          state.simRound = LIVE.appendedRound;
+          const g = LIVE.roundsMap.get(LIVE.appendedRound);
+          if (g && procCard3El) appendRoundBlock(g);
+        }
+        updateRoundBar();
+        break;
+      }
+      case 'round_action':
+        accumulateAction(d);
+        break;
+      case 'node_completed': {
+        const nid = String(ev.node_id || '').toLowerCase();
+        if (/stakeholder/.test(nid) && state.stageIdx < 1) { state.stageIdx = 1; updateProgressHeader(); }
+        else if (/ontolog|world/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); refreshKgOverlay(); }
+        else if (/profile|populat/.test(nid)) populateDoneLive();
+        else if (/simulation|sim_run/.test(nid)) runSimDoneLive();
+        break;
+      }
+      case 'node_failed':
+        bubble('sys', `⚠ <strong>${_esc(ev.node_id || 'step')}</strong> failed: ${_esc(String(d.error || 'unknown error').slice(0, 240))}`);
+        break;
+      default:
+        break;
+    }
+  }
+  // Mirrors the mock populate-timer's completion block (kept in sync by hand).
+  function populateDoneLive() {
+    if (state.stageIdx >= 3) return;
+    state.agentGen = Math.max(state.agentGen, LIVE.agents.length);
+    state.stageIdx = 3;
+    updateProgressHeader();
+    refreshProc2();
+    refreshKgOverlay();
+    if (kgHandle) kgHandle.pause();
+    startRunSim();
+  }
+  // Mirrors the mock run-timer's completion block.
+  function runSimDoneLive() {
+    if (state.stageIdx >= 4) return;
+    // Flush any rounds whose block hasn't been appended yet.
+    liveRoundGroups().forEach((g) => {
+      if (g.round > LIVE.appendedRound && procCard3El) { LIVE.appendedRound = g.round; appendRoundBlock(g); }
+    });
+    state.simRound = totalRoundsNow();
+    state.stageIdx = 4;
+    updateProgressHeader();
+    updateRoundBar();
+    if (procCard3El) {
+      const card = procCard3El.querySelector(`.${NS}-proc`);
+      if (card) card.classList.add(`${NS}-proc--done`);
+      const icon = procCard3El.querySelector(`.${NS}-proc-head i`);
+      if (icon) icon.textContent = '✓';
+    }
+  }
+  async function pollLiveTimeline() {
+    while (LIVE.active && !LIVE.stopped) {
+      try {
+        const batch = await fetchRunTimeline(LIVE.runId, LIVE.cursor);
+        const evs = (batch && batch.events) || [];
+        evs.forEach((ev) => { try { consumeRunEvent(ev); } catch (e) { console.warn('[studio] event skipped:', e); } });
+        if (batch && batch.cursor != null) LIVE.cursor = batch.cursor;
+        else if (evs.length) LIVE.cursor = Math.max(LIVE.cursor, ...evs.map((e) => e.id || 0));
+      } catch (_) { /* transient poll error — keep going */ }
+      await new Promise((r) => { setTimeout(r, 2000); });
+    }
+  }
+  function watchLiveStatus() {
+    const rid = LIVE.runId;
+    pollRun(rid, (s) => {
+      // Session restarted onto a different run → this poller is stale.
+      if (!s || LIVE.stopped || LIVE.runId !== rid) return;
+      if (s.status === 'completed') {
+        LIVE.stopped = true;
+        LIVE.projectId = s.project_id || null;
+        // Close out any beats the event stream didn't finish, then let the
+        // existing completion chain (summary bubble + report card) run.
+        populateDoneLive();
+        runSimDoneLive();
+        const finish = () => { LIVE.active = false; startRunSimDone(); };
+        if (LIVE.projectId) loadRealData().then(finish, finish);
+        else finish();
+      } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'interrupted') {
+        LIVE.stopped = true; LIVE.active = false;
+        el.classList.remove(`${NS}-running`);
+        bubble('sys', `⚠ The run ${_esc(s.status)}${s.error ? `: ${_esc(String(s.error).slice(0, 240))}` : ''}. Adjust the setup and run again.`);
+        showReviewForm();
+      }
+    }, { intervalMs: 3000 });
+  }
+  async function startRealRun() {
+    try {
+      const a = state._analysis || {};
+      const dag = await planWorkflow({
+        question: state.scenario,
+        mode: 'sandbox',
+        agentCount: state.config.agents,
+        maxRounds: state.config.rounds,
+        timeHorizon: state.config.horizon,
+        confidenceLevel: +state.config.confidence || 80,
+        scenarioMode: state.config.mode,
+        economicModels: state.config.models,
+        analysisFocus: state.analysisFocus,
+        topicAnalysis: {
+          angle: a.angle || 'market',
+          suggested_angle: a.angle || 'market',
+          summary: a.summary || '',
+          marginals: a.marginals || {},
+          structure: state.decisionCore
+            .filter((c) => (c.name || '').trim())
+            .map((c) => ({ name: c.name, mandate: c.role || '', children: (c.units || []).filter(Boolean) })),
+          axes: state.axes
+            .filter((x) => (x.short || '').trim())
+            .map((x) => (x.desc ? `${x.short}: ${x.desc}${x.eg ? `（${x.eg}）` : ''}` : x.short)),
+        },
+      });
+      const run = await runWorkflow(dag.workflow_id, { dag });
+      LIVE.pending = false;
+      LIVE.active = true;
+      LIVE.runId = run.run_id;
+      LIVE.totalRounds = state.config.rounds;
+      pollLiveTimeline();
+      watchLiveStatus();
+    } catch (e) {
+      LIVE.pending = false;
+      const msg = String((e && e.message) || e);
+      let hint = 'The backend rejected the run.';
+      if (/429/.test(msg)) hint = 'You already have a run in flight — wait for it to finish (or cancel it from the dashboard), then run again.';
+      else if (/403/.test(msg)) hint = 'This account needs an invite code before it can start runs.';
+      else if (/401/.test(msg)) hint = 'Please sign in first — runs require an account.';
+      bubble('sys', `⚠ Could not start the real run (${_esc(msg)}). ${hint}`);
+      clearKGTimers();
+      state.simStarted = false;
+      state.phase = 'scenario';
+      el.classList.remove(`${NS}-running`);
+      renderWork();
+      showReviewForm();
+    }
+  }
+  // analyze-topic lands mid-conversation: swap the SIM defaults for the real
+  // decision core + axes, provided the user hasn't already launched the run.
+  function applyAnalysis(d) {
+    if (!d || state.simStarted) return;
+    state._analysis = d;
+    const structure = Array.isArray(d.structure) ? d.structure : [];
+    if (structure.length) {
+      state.decisionCore = structure.map((s, i) => ({
+        id: `o${i + 1}`, name: s.name || '', role: s.mandate || '',
+        units: Array.isArray(s.children) ? s.children.slice() : [],
+      }));
+      state._orgSeq = state.decisionCore.length;
+    }
+    const axes = Array.isArray(d.axes) ? d.axes : [];
+    if (axes.length) {
+      state.axes = axes.filter((x) => typeof x === 'string' && x.trim()).map((x) => {
+        const m = x.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
+        const desc = m ? m[2] : x;
+        const eg = (desc.match(/[（(]([^（）()]+)[）)]\s*$/) || [])[1] || '';
+        return {
+          short: (m ? m[1] : x).trim().slice(0, 40),
+          desc: desc.replace(/[（(][^（）()]+[）)]\s*$/, '').trim(),
+          eg, by: null,
+        };
+      });
+    }
+    if (state.ready && !state.simStarted) {
+      renderWork();
+      bubble('sys', 'I analyzed your scenario — the decision core and stakeholder groups on the right are now generated from it. Edit anything, then run.');
+    }
+  }
+
   el.innerHTML = `
     <button class="${NS}-back" id="${NS}-back" aria-label="Back to home"><i>←</i></button>
 
@@ -657,6 +943,7 @@ export function createStudio(onExit) {
     askSlot.innerHTML = '';
     stickBottom = true;           // fresh session starts pinned to the bottom
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
+    resetLive();                  // stop consuming a previous session's run
     procCard2El = null; procCard3El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
@@ -699,6 +986,11 @@ export function createStudio(onExit) {
 
   function onScenarioText(text) {
     state.scenario = text;
+    // Kick the real topic analysis in the background — it usually lands while
+    // the user answers the next two questions, so nothing visibly waits.
+    state._analysis = null;
+    analyzeTopic(text).then(applyAnalysis)
+      .catch((e) => console.debug('[studio] analyze-topic skipped (SIM defaults stay):', e && e.message));
     bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
     const form = askForm("Who's asking?", [
       { label: 'An individual', val: 'individual', icon: '👤' },
@@ -805,6 +1097,8 @@ export function createStudio(onExit) {
   // Cached once per session so avatars/positions stay stable across re-renders.
   let _population = null;
   function populationAgents() {
+    // Real run: the Population tab shows the actual spawned agents.
+    if (LIVE.active && LIVE.agents.length) return LIVE.agents;
     if (_population) return _population;
     const out = SIM.step3_populate_the_world.sample_agents.slice();
     const factions = SIM.step3_populate_the_world.factions;
@@ -855,21 +1149,22 @@ export function createStudio(onExit) {
   // target agent count while a representative sample of persona profiles streams
   // in below. Full roster + group filter live on the Population tab ("See all").
   function proc2Html() {
-    const agents = SIM.step3_populate_the_world.sample_agents;
+    const agents = sampleAgentsNow();
     const shown = agents.slice(0, state.agentCards);
     const done = state.stageIdx >= 3;
     const body = shown.map(agentProfileHtml).join('');
-    const pct = Math.round((state.agentGen / SIM_AGENT_TOTAL) * 100);
+    const total = agentTotalNow();
+    const pct = Math.round((state.agentGen / total) * 100);
     // Done → just a number; still ramping → the progress bar. (See-all is in the head.)
     const genBlock = done
-      ? `<div class="${NS}-gen-row"><div class="${NS}-gen-done">Agents generated <b>${SIM_AGENT_TOTAL}</b></div></div>`
+      ? `<div class="${NS}-gen-row"><div class="${NS}-gen-done">Agents generated <b>${total}</b></div></div>`
       : `<div class="${NS}-gen">
-           <div class="${NS}-gen-lbl">Generating agents <b class="${NS}-gen-count">${state.agentGen} / ${SIM_AGENT_TOTAL}</b></div>
+           <div class="${NS}-gen-lbl">Generating agents <b class="${NS}-gen-count">${state.agentGen} / ${total}</b></div>
            <div class="${NS}-gen-bar"><span style="width:${pct}%"></span></div>
          </div>`;
     // A footer link once populated, so it's clear the 6 cards are a sample.
     const more = done
-      ? `<button type="button" class="${NS}-viewall" data-goto="population">View all ${SIM_AGENT_TOTAL} agents →</button>`
+      ? `<button type="button" class="${NS}-viewall" data-goto="population">View all ${total} agents →</button>`
       : '';
     return `
       <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
@@ -918,7 +1213,7 @@ export function createStudio(onExit) {
   // row of participant avatars + a reply count. Conclusion is hidden here.
   function roundBlockHtml(g, clickable) {
     const items = g.topics.map((t) => {
-      const faces = _faces.slice(0, 6).map((nm) => `<span class="${NS}-rb-face"><img src="${AVATAR_URL(nm)}" alt="" loading="lazy"></span>`).join('');
+      const faces = ((t.faces && t.faces.length) ? t.faces : _faces).slice(0, 6).map((nm) => `<span class="${NS}-rb-face"><img src="${AVATAR_URL(nm)}" alt="" loading="lazy"></span>`).join('');
       const extra = Math.max(0, t.replyCount - 6);
       return `
         <div class="${NS}-rb-item">
@@ -947,10 +1242,10 @@ export function createStudio(onExit) {
   // recent rounds (a live feed). Full history lives on the Discussion tab.
   const ROUND_CAP = 4;
   function proc3Html() {
-    const total = SIM.step4_run_the_simulation.total_rounds;
+    const total = totalRoundsNow();
     const pct = Math.round((state.simRound / total) * 100);
     const done = state.stageIdx >= 4;
-    const all = roundGroups().slice(0, state.simRound);
+    const all = roundGroupsNow().slice(0, state.simRound);
     const hidden = Math.max(0, all.length - ROUND_CAP);
     const blocks = all.slice(-ROUND_CAP).map(roundBlockHtml).join('');
     const more = hidden ? `<button type="button" class="${NS}-viewall" data-goto="record">${hidden} earlier round${hidden > 1 ? 's' : ''} · see all in Discussion →</button>` : '';
@@ -976,8 +1271,8 @@ export function createStudio(onExit) {
     if (!procCard2El) return;
     const bar = procCard2El.querySelector(`.${NS}-gen-bar span`);
     const cnt = procCard2El.querySelector(`.${NS}-gen-count`);
-    if (bar) bar.style.width = `${Math.round((state.agentGen / SIM_AGENT_TOTAL) * 100)}%`;
-    if (cnt) cnt.textContent = `${state.agentGen} / ${SIM_AGENT_TOTAL}`;
+    if (bar) bar.style.width = `${Math.round((state.agentGen / agentTotalNow()) * 100)}%`;
+    if (cnt) cnt.textContent = `${state.agentGen} / ${agentTotalNow()}`;
   }
 
   // Beat 1 — Populate the World: the knowledge graph forms in the right panel
@@ -987,7 +1282,10 @@ export function createStudio(onExit) {
     state.agentCards = 0; state.agentGen = 0;
     procCard2El = newProcCard();
     refreshProc2();
-    const agents = SIM.step3_populate_the_world.sample_agents;
+    // Real run: agent_spawned / node_completed events drive the ramp and the
+    // handoff to the next beat — no mock timer.
+    if (liveOn()) return;
+    const agents = sampleAgentsNow();
     // Time-based ramp (not tick-count): each tick reads elapsed wall-clock, so
     // even if the graph starves the interval, generation still finishes on time.
     const startMs = performance.now();
@@ -1018,7 +1316,7 @@ export function createStudio(onExit) {
   // appended discussion blocks don't all re-animate each tick).
   function updateRoundBar() {
     if (!procCard3El) return;
-    const total = SIM.step4_run_the_simulation.total_rounds;
+    const total = totalRoundsNow();
     const pct = Math.round((state.simRound / total) * 100);
     const bar = procCard3El.querySelector(`.${NS}-round-bar span`);
     const lbl = procCard3El.querySelector(`.${NS}-round-lbl`);
@@ -1052,6 +1350,9 @@ export function createStudio(onExit) {
     state.simRound = 0; state.simProgress = 0;
     procCard3El = newProcCard();
     refreshProc3();
+    // Real run: round_progress / round_action events append the blocks and
+    // node_completed(simulation) closes the beat — no mock timer.
+    if (liveOn()) return;
     const script = roundGroups();
     const total = script.length;
     const startMs = performance.now();
@@ -1102,6 +1403,8 @@ export function createStudio(onExit) {
 
   function runSimulation() {
     clearKGTimers();
+    resetLive();
+    LIVE.pending = true;          // freeze the mock beats — real events take over
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
     snapshotRun();                // this analysis is now built from the current config
@@ -1122,10 +1425,13 @@ export function createStudio(onExit) {
       state.tab = 'record';         // land on the interaction Record; report opens from its card
       el.classList.remove(`${NS}-running`); // run done → restore the composer
       renderWork();
-      const S4 = SIM.step4_run_the_simulation;
-      bubble('sys', `Ran <strong>${SIM_AGENT_TOTAL} agents</strong> across ${S4.total_rounds} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();             // drop the report card into the conversation, right after the summary
     };
+    // Fire the real backend run: plan → run → poll timeline+status. The
+    // KG-forming beat above doubles as the planning wait; on failure this
+    // unwinds back to the review form with a chat explanation.
+    startRealRun();
   }
   // Bridges the run beat's completion back to the run finalizer above.
   let startRunSimDone = () => {};
@@ -1720,6 +2026,9 @@ export function createStudio(onExit) {
     return state.setupStep;
   }
   function buildWorldGraph() {
+    // Real influence graph from the run's world_built event takes precedence;
+    // the synthetic org-ring/spoke layout below stays as the pre-run preview.
+    if (LIVE.active && LIVE.world && LIVE.world.nodes.length) return LIVE.world;
     const level = worldLevel();
     const nodes = [], edges = [];
     if (level < 1) return { nodes, edges };
@@ -1761,7 +2070,7 @@ export function createStudio(onExit) {
     const lvl = worldLevel();
     if (lvl <= 1) return `<p>${orgs} core organizations · who drives the outcome</p>`;
     if (lvl === 2) return `<p>${orgs} core orgs → ${groups} stakeholder groups · colour links each group to its influencer</p>`;
-    return `<p>World model · ${orgs} orgs · ${groups} groups · ${SIM_AGENT_TOTAL} agents</p>`;
+    return `<p>World model · ${orgs} orgs · ${groups} groups · ${agentTotalNow()} agents</p>`;
   }
   function worldLegendHtml() {
     return `
@@ -1824,6 +2133,8 @@ export function createStudio(onExit) {
   // Resolve a project id from the hash (#studio?project=<id>) or the newest
   // completed project, fetch its bundle, and adapt the real graph + report.
   function studioProjectId() {
+    // A project minted by THIS session's live run wins over the URL param.
+    if (LIVE.projectId) return LIVE.projectId;
     const m = (window.location.hash || '').match(/project=([^&]+)/);
     const raw = (m && m[1]) || _bootProjectId;
     return raw ? decodeURIComponent(raw) : null;
@@ -1935,7 +2246,7 @@ export function createStudio(onExit) {
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
         <div class="${NS}-pane-hd"><h2>Population</h2></div>
-        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: SIM_AGENT_TOTAL, label: 'agents' }])}
+        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: agentTotalNow(), label: 'agents' }])}
         ${orgSectionsHtml()}
         <div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Personas · ${list.length}</span>${dropdown}</div>
         <div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>
@@ -2037,7 +2348,7 @@ export function createStudio(onExit) {
   function renderRecordWork() {
     teardownKG();
     const topics = simTopics();
-    const groups = roundGroups();
+    const groups = roundGroupsNow();
     const view = state.discView;
     let body;
     if (view === 'summary') {

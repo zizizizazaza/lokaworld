@@ -11,6 +11,25 @@
 import { authFetch } from './api.js';
 
 /**
+ * Pre-run topic classification: angle + suggested decision-core structure +
+ * expansion axes, shown for the user to edit before planning. Slowish
+ * (10-15s, one LLM call) — kick it off in the background early.
+ * @param {string} question
+ * @returns {Promise<{angle, summary, marginals, structure, axes}>}
+ */
+export async function analyzeTopic(question) {
+  const res = await authFetch('/api/workflow/analyze-topic', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error(`analyzeTopic ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'analyzeTopic failed');
+  return body.data;
+}
+
+/**
  * @param {object} opts
  * @param {string} opts.question      required
  * @param {"sandbox"|"community"|"user"} [opts.mode="sandbox"]
