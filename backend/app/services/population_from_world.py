@@ -58,6 +58,44 @@ _ROLE_LADDER = {
     "public": ["Individual", "Affected Household", "Retail Participant", "Industry Worker"],
 }
 
+# Deterministic demographic texture (2026-07): world-derived members also get
+# a plausible age (seniority-banded, stable per agent — same seed → same age
+# on regeneration) and a country inferred from the world model. Display /
+# persona texture only — none of it feeds simulation logic, and no LLM call.
+_AGE_BANDS = (
+    (("director", "chief", "executive", "lead", "head", "secretary", "deputy"), (44, 58)),
+    (("spokesperson", "communication"), (35, 50)),
+    (("research", "policy", "economist", "analyst", "finance", "risk"), (30, 45)),
+    (("operations", "frontline", "marketing", "sales", "coordinator"), (26, 40)),
+)
+_PUBLIC_AGE_BAND = (22, 64)
+
+
+def _age_for(seed_key: str, role: str, kind: str) -> int:
+    import zlib
+    lo, hi = _PUBLIC_AGE_BAND if kind == "public" else (32, 55)
+    r = (role or "").lower()
+    for keys, band in _AGE_BANDS:
+        if any(k in r for k in keys):
+            lo, hi = band
+            break
+    h = zlib.crc32(seed_key.encode("utf-8"))
+    return lo + (h % (hi - lo + 1))
+
+
+# Nodes that clearly span borders keep an empty country (honest unknown)
+# rather than inheriting the topic's home country.
+_GLOBAL_HINTS = ("international", "global", "foreign", "overseas",
+                 "cross-border", "by origin")
+
+
+def _country_for(node: Dict[str, Any], world: Dict[str, Any]) -> str:
+    nm = str(node.get("name", "")).lower()
+    if node.get("category") == "international" or any(k in nm for k in _GLOBAL_HINTS):
+        return ""
+    countries = world.get("countries") or []
+    return str(countries[0]).strip() if countries else ""
+
 
 def _clamp(x: int, lo: int = 1, hi: int = 5) -> int:
     return max(lo, min(hi, int(round(x))))
@@ -225,6 +263,7 @@ def build_population(world: Dict[str, Any],
         # influence → how often this agent acts: deciders dominate discourse.
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
         ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
+        country = _country_for(n, world)
         for i in range(count):
             role = ladder[i % len(ladder)]
             agents.append({
@@ -234,6 +273,8 @@ def build_population(world: Dict[str, Any],
                 "institution": n["name"],
                 "kind": n.get("kind"),
                 "category": n.get("category"),
+                "age": _age_for(f"{n['id']}#{i}", role, n.get("kind")),
+                "country": country,
                 "role": role,
                 "objective": obj,
                 "constraint": con,

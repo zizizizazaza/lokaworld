@@ -1009,12 +1009,21 @@ class OasisProfileGenerator:
         profiles = []
         for i, sd in enumerate(seeds):
             nm = sd.get("name") or f"agent{i}"
+            # Readable one-liner composed from the seed's REAL fields (role +
+            # org + objective) instead of repeating "org · title" — this is
+            # what the Population card/modal shows as Bio.
+            obj = str(sd.get("objective") or "").strip().rstrip(".")
+            bio = f"{sd.get('role', '')} at {sd.get('institution', '')}".strip()
+            if obj:
+                bio = f"{bio}. {obj}."
             profiles.append(OasisAgentProfile(
                 user_id=i,
                 user_name=self._generate_username(nm),
                 name=nm,
-                bio=f"{sd.get('institution', '')} · {sd.get('role', '')}"[:200],
+                bio=bio[:200],
                 persona=persona_prompt(sd),
+                age=sd.get("age"),
+                country=sd.get("country") or None,
                 department=sd.get("institution"),
                 node_id=sd.get("node_id"),
                 profession=sd.get("role"),
