@@ -736,7 +736,7 @@ class OasisProfileGenerator:
 3. age: 年龄数字（必须是整数）
 4. gender: 性别，必须是英文: "male" 或 "female"
 5. mbti: MBTI类型（如INTJ、ENFP等）
-6. country: 国家（使用中文，如"中国"）
+6. country: 国家/地区 — 必须与该实体在本主题中的真实地域一致（例如新加坡主题的本地机构就是"新加坡"）；无法判断时留空字符串，不要默认填任何国家
 7. profession: 职业
 8. interested_topics: 感兴趣话题数组
 
@@ -785,7 +785,7 @@ class OasisProfileGenerator:
 3. age: 固定填30（机构账号的虚拟年龄）
 4. gender: 固定填"other"（机构账号使用other表示非个人）
 5. mbti: MBTI类型，用于描述账号风格，如ISTJ代表严谨保守
-6. country: 国家（使用中文，如"中国"）
+6. country: 国家/地区 — 必须与该实体在本主题中的真实地域一致（例如新加坡主题的本地机构就是"新加坡"）；无法判断时留空字符串，不要默认填任何国家
 7. profession: 机构职能描述
 8. interested_topics: 关注领域数组
 
@@ -839,7 +839,9 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                # 地域不可知的模板兜底 — 留空,别把每个机构都标成同一个国家
+                # (曾把新加坡话题的全部 agent 标成"中国")
+                "country": "",
                 "profession": "Media",
                 "interested_topics": ["General News", "Current Events", "Public Affairs"],
             }
@@ -851,7 +853,9 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                # 地域不可知的模板兜底 — 留空,别把每个机构都标成同一个国家
+                # (曾把新加坡话题的全部 agent 标成"中国")
+                "country": "",
                 "profession": entity_type,
                 "interested_topics": ["Public Policy", "Community", "Official Announcements"],
             }
@@ -1605,7 +1609,9 @@ class OasisProfileGenerator:
                 "age": profile.age if profile.age else 30,
                 "gender": self._normalize_gender(profile.gender),
                 "mbti": profile.mbti if profile.mbti else "ISTJ",
-                "country": profile.country if profile.country else "中国",
+                # Empty over wrong: a hardcoded country default mislabeled
+                # every agent of non-Chinese topics (B3).
+                "country": profile.country if profile.country else "",
             }
             
             # 可选字段

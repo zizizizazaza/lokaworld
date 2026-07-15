@@ -276,19 +276,62 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
             f"Analysis angle: {angle or 'unknown — infer from the scenario'}\n"
             f"{struct_note}"
             "Output the JSON array of axes now.")
-    try:
-        raw = complete_fn(_AXES_SYS, user) or ""
-        m = _re.search(r"\[.*\]", raw, _re.DOTALL)
-        axes = _json.loads(m.group(0)) if m else []
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"generate_axes failed: {e}")
-        return None
-    axes = [str(a).strip() for a in axes if isinstance(a, str) and str(a).strip()]
-    if not (4 <= len(axes) <= 14):
-        logger.warning(f"generate_axes returned {len(axes)} axes — falling back")
-        return None
-    logger.info(f"generate_axes ({angle or 'no-angle'}): {len(axes)} topic-tailored axes")
-    return axes
+
+    def _coerce_axes(parsed):
+        """Accept the shapes LLMs actually emit: a plain string array, a
+        {"axes": [...]} wrapper, or an array of OBJECTS (short/description/
+        examples fields) recomposed back into 'Short: desc (examples)' lines.
+        The old strings-only filter silently dropped object arrays to zero —
+        the root cause of the recurring 'returned 0 axes' fallback."""
+        if isinstance(parsed, dict):
+            parsed = parsed.get("axes") or parsed.get("data") or parsed.get("items") or []
+        out = []
+        for a in parsed if isinstance(parsed, list) else []:
+            if isinstance(a, str) and a.strip():
+                out.append(a.strip())
+            elif isinstance(a, dict):
+                short = str(a.get("short_name") or a.get("shortName") or a.get("short")
+                            or a.get("name") or a.get("title") or a.get("axis") or "").strip()
+                desc = str(a.get("description") or a.get("desc")
+                           or a.get("detail") or a.get("text") or "").strip()
+                eg = a.get("examples") or a.get("eg") or a.get("stakeholders") or ""
+                if isinstance(eg, list):
+                    eg = ", ".join(str(x) for x in eg if x)
+                eg = str(eg).strip()
+                line = f"{short}: {desc}" if short and desc else (short or desc)
+                if eg:
+                    line = f"{line} ({eg})"
+                if line.strip():
+                    out.append(line.strip())
+        return out
+
+    for attempt in (1, 2):
+        raw = ""
+        axes = []
+        try:
+            raw = complete_fn(_AXES_SYS, user) or ""
+            cleaned = _re.sub(r"```(?:json)?", "", raw)
+            m = _re.search(r"\[.*\]", cleaned, _re.DOTALL)
+            axes = _coerce_axes(_json.loads(m.group(0) if m else cleaned))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"generate_axes attempt {attempt}/2 parse failed: {e} "
+                           f"(raw head: {raw[:160]!r})")
+        if len(axes) > 14:
+            axes = axes[:12]   # over-eager model — keep the best-ranked dozen
+        if 4 <= len(axes) <= 14:
+            logger.info(f"generate_axes ({angle or 'no-angle'}): {len(axes)} "
+                        f"topic-tailored axes (attempt {attempt})")
+            return axes
+        logger.warning(
+            f"generate_axes attempt {attempt}/2 yielded {len(axes)} axes "
+            f"(raw head: {raw[:160]!r}) — "
+            + ("retrying with format reminder" if attempt == 1 else "falling back")
+        )
+        user += ("\n\nREMINDER: output ONLY a JSON array of 8-12 STRINGS. Each "
+                 "string is one axis formatted 'ShortName: detailed description "
+                 "(example stakeholders)'. No objects, no wrapper keys, no prose, "
+                 "no markdown fences.")
+    return None
 
 
 def expand_parallel(
