@@ -416,6 +416,9 @@ export function createStudio(onExit) {
     appendedRound: 0,    // last round whose block was appended to the chat card
     axes: [],            // axis_expanded → [{short, count}] real expansion axes
     reportSections: [],  // report_section_start/end → [{file, title, done}] distill card rows
+    reportTotal: 0,      // report_progress.total_sections (outline length)
+    reportProgress: 0,   // report_progress.progress (0-100)
+    reportCurrent: '',   // section title being written RIGHT NOW
     projectId: null,     // set on completion — unlocks the real-data tabs
     stopped: false,
   };
@@ -424,6 +427,7 @@ export function createStudio(onExit) {
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
     LIVE.appendedRound = 0; LIVE.axes = []; LIVE.reportSections = [];
+    LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
   }
@@ -692,6 +696,13 @@ export function createStudio(onExit) {
         if (s && !s.done) { s.done = true; refreshProc4(); }
         break;
       }
+      case 'report_progress':
+        LIVE.reportProgress = Math.max(LIVE.reportProgress, d.progress || 0);
+        LIVE.reportTotal = d.total_sections || LIVE.reportTotal;
+        LIVE.reportCurrent = d.current_section || '';
+        if (!procCard4El && state.stageIdx >= 4) procCard4El = newProcCard();
+        refreshProc4();
+        break;
       case 'node_failed':
         bubble('sys', `⚠ <strong>${_esc(ev.node_id || 'step')}</strong> failed: ${_esc(String(d.error || 'unknown error').slice(0, 240))}`);
         break;
@@ -743,18 +754,41 @@ export function createStudio(onExit) {
   function proc4Html() {
     const secs = LIVE.reportSections;
     const done = state.stageIdx >= STAGES.length;
-    const rows = secs.map((s) => `
+    let rows = secs.map((s) => `
       <div class="${NS}-scard-item">
         <span class="${NS}-scard-dot" style="--c:${(done || s.done) ? '#3DB0A8' : '#E8A33D'}"></span>
         <div class="${NS}-scard-item-main"><b>${_esc(s.title)}</b></div>
         <span class="${NS}-scard-item-meta">${(done || s.done) ? '✓' : 'writing…'}</span>
       </div>`).join('');
+    // The section being written RIGHT NOW gets a live loading row — its
+    // file only lands (and joins the list above) once it's finished, so
+    // without this the card looked complete while sections were coming.
+    const cur = (LIVE.reportCurrent || '').trim();
+    const curKnown = cur && secs.some((s) => s.title.includes(cur) || cur.includes(s.title));
+    if (!done && cur && !curKnown) {
+      rows += `
+      <div class="${NS}-scard-item" style="opacity:.75;">
+        <span class="${NS}-scard-dot" style="--c:#E8A33D"></span>
+        <div class="${NS}-scard-item-main"><b>${_esc(cur)}</b></div>
+        <span class="${NS}-scard-item-meta">writing<span class="${NS}-gen-count">…</span></span>
+      </div>`;
+    }
     const doneCount = secs.filter((s) => s.done).length;
+    // Denominator: the OUTLINE's planned total (6 sections) — counting only
+    // landed files read as "4/4 done" while two more were still coming.
+    const total = LIVE.reportTotal || Math.max(secs.length, doneCount);
+    const pct = done ? 100 : Math.min(99, Math.round(LIVE.reportProgress));
+    const bar = done ? '' : `
+      <div class="${NS}-gen" style="margin-top:8px;">
+        <div class="${NS}-gen-lbl">Writing the report <b>${doneCount} / ${total} sections</b> · ${pct}%</div>
+        <div class="${NS}-gen-bar"><span style="width:${pct}%"></span></div>
+      </div>`;
     return `
       <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
         <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('distill')}</span></div>
         ${rows || `<div class="${NS}-scard-empty">Synthesizing the whole run into the report…</div>`}
-        ${done ? '' : (secs.length ? `<div class="${NS}-gen-lbl" style="margin-top:8px;">${doneCount} / ${secs.length} sections written</div>` : '')}
+        ${bar}
+        ${done && secs.length ? `<div class="${NS}-gen-lbl" style="margin-top:8px;">${secs.length} sections · report ready</div>` : ''}
       </div>`;
   }
   function refreshProc4() { if (procCard4El) { procCard4El.innerHTML = proc4Html(); toBottom(); } }

@@ -1662,6 +1662,8 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         # instead of just status pings. Track which section files we've
         # already emitted so we don't repeat them every poll.
         emitted_sections: set = set()
+        # Dedup signature for report_progress events (emit only on change).
+        last_prog_sig = None
         from pathlib import Path as _Path
         from .report_agent import ReportManager as _RM
         while True:
@@ -1692,6 +1694,36 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 }, node_id=node.id)
                 last_emitted_msg = msg
                 last_emit_t = now
+
+            # Structured progress for the Studio Distill card: overall %,
+            # the section being written RIGHT NOW, done count and the
+            # planned total (outline length). The section-file stream below
+            # only ever surfaces FINISHED sections — without a total, the
+            # card read "4/4 written" while two sections were still coming.
+            try:
+                if report_id:
+                    _folder = _Path(_RM._get_report_folder(report_id))
+                    _prog = {}
+                    _pf = _folder / "progress.json"
+                    if _pf.exists():
+                        _prog = json.loads(_pf.read_text(encoding="utf-8"))
+                    _total = 0
+                    _of = _folder / "outline.json"
+                    if _of.exists():
+                        _outline = json.loads(_of.read_text(encoding="utf-8"))
+                        _total = len(_outline.get("sections") or [])
+                    _sig = (_prog.get("progress"), _prog.get("current_section"),
+                            len(_prog.get("completed_sections") or []), _total)
+                    if _sig != last_prog_sig:
+                        last_prog_sig = _sig
+                        ctx.emit_event("report_progress", {
+                            "progress": _prog.get("progress", pct),
+                            "current_section": _prog.get("current_section") or "",
+                            "completed": len(_prog.get("completed_sections") or []),
+                            "total_sections": _total,
+                        }, node_id=node.id)
+            except Exception as _e:  # noqa: BLE001
+                logger.debug(f"report_progress emit skipped: {_e}")
 
             # Scan for newly-written section markdown files. ReportAgent
             # saves each section as `section_NN.md` into the report's
