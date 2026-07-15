@@ -284,9 +284,16 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
                        "Because a hierarchy is confirmed, output the array as "
                        "OBJECTS instead of plain strings: "
                        '{"axis": "ShortName: detailed description (examples)", '
-                       '"owner": "<the confirmed core organization that most '
-                       "directly influences this group — copy its name EXACTLY "
-                       'from the hierarchy above, or "" if none fits>}.\n')
+                       '"owner": "<the confirmed core organization with the '
+                       "most influence over this group — copy its name EXACTLY "
+                       "from the hierarchy above>\"}. Every group has SOME "
+                       "most-influential org: pick the closest one even for "
+                       "ecosystem/market groups (investors → the economic or "
+                       "finance authority; media → the communications ministry; "
+                       "demographic segments → the agency whose mandate touches "
+                       'them most). Use "" as owner only as a LAST RESORT when '
+                       "truly none of the listed organizations plausibly "
+                       "influences the group.\n")
     user = (f"Scenario: {requirement}\n"
             f"Analysis angle: {angle or 'unknown — infer from the scenario'}\n"
             f"{struct_note}"

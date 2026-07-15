@@ -1159,7 +1159,7 @@ export function createStudio(onExit) {
     }).join('');
     const orphans = [];
     state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(a); });
-    const orphanHtml = orphans.length ? sectionHtml('Unassigned', MEMBER_COLOR, orphans) : '';
+    const orphanHtml = orphans.length ? sectionHtml('Ecosystem-wide', MEMBER_COLOR, orphans) : '';
     const orgCount = state.decisionCore.filter((c) => (c.name || '').trim() && state.axes.some((a) => a.by === c.id && (a.short || '').trim())).length;
     if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
     dimsCardEl.innerHTML = `
@@ -2218,24 +2218,21 @@ export function createStudio(onExit) {
       wireProgress();
       return;
     }
-    // Step 1 (core orgs only): an org ring carries no real structure — the
-    // links are decorative and the labels are hidden at that zoom. Keep the
-    // "Building LokaWorld" ambience instead; the world graph mounts at
-    // Step 2, when the org→group subordination makes it a real structure.
-    if (state.setupStep === 1) {
-      teardownKG();
-      work.innerHTML = workHeaderHtml() + `
-        <div class="${NS}-kg">
-          <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
-          <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
-        </div>`;
-      wireProgress();
-      mountAmbience('Core organizations locked · stakeholder groups come next');
-      return;
-    }
-    work.innerHTML = workHeaderHtml() + kgPanelHtml();
+    // Setup (Steps 1–2): the "Building LokaWorld" ambience instead of the
+    // synthetic org-ring/spoke preview — those placeholder layouts were
+    // anonymous dots with decorative edges, no real information. The left
+    // cards are the setup's working surface; the REAL world graph mounts
+    // when the run starts and world_built data lands.
+    teardownKG();
+    work.innerHTML = workHeaderHtml() + `
+      <div class="${NS}-kg">
+        <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+        <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
+      </div>`;
     wireProgress();
-    mountKG();
+    mountAmbience(state.setupStep === 2
+      ? 'Stakeholder groups mapping · run when ready'
+      : 'Core organizations locked · stakeholder groups come next');
   }
 
   // The old Scenario page's fields, resurfaced here as a final review —
@@ -2313,8 +2310,9 @@ export function createStudio(onExit) {
       </div>`;
   }
   // Step 2 rendered as a subordination tree: one section per core org, its
-  // influenced stakeholder groups nested underneath. Groups whose org was
-  // renamed/removed fall into an "Unassigned" section so nothing is lost.
+  // influenced stakeholder groups nested underneath. Groups no single org
+  // owns (market/ecosystem actors, or an org that was renamed/removed)
+  // fall into an "Ecosystem-wide" section so nothing is lost.
   function axisGroupsHtml() {
     const used = new Set();
     const sections = state.decisionCore
@@ -2336,7 +2334,7 @@ export function createStudio(onExit) {
     state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(axisRowHtml(a, ai)); });
     const orphanSection = orphans.length ? `
       <div class="${NS}-og ${NS}-og--orphan" style="--c:${MEMBER_COLOR}">
-        <div class="${NS}-og-hd"><span class="${NS}-ce-dot" style="--c:${MEMBER_COLOR}"></span><b>Unassigned</b></div>
+        <div class="${NS}-og-hd"><span class="${NS}-ce-dot" style="--c:${MEMBER_COLOR}"></span><b>Ecosystem-wide</b></div>
         <div class="${NS}-og-list">${orphans.join('')}</div>
       </div>` : '';
     return sections + orphanSection;
@@ -2658,7 +2656,7 @@ export function createStudio(onExit) {
     }
     const lvl = worldLevel();
     if (lvl <= 1) return `<p>${orgs} core organizations · who drives the outcome</p>`;
-    if (lvl === 2) return `<p>${orgs} core orgs → ${groups} stakeholder groups · colour links each group to its influencer</p>`;
+    if (lvl === 2) return `<p>${orgs} core orgs → ${groups} stakeholder groups · grouped under the org that influences them</p>`;
     return `<p>World model · ${orgs} orgs · ${groups} groups · ${agentTotalNow()} agents</p>`;
   }
   function worldLegendHtml() {
@@ -2957,7 +2955,7 @@ export function createStudio(onExit) {
       name: a.short,
       color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
       count: liveOrgCount(a.short) ?? orgAgentCount(a.short, false),
-      parent: oi >= 0 ? state.decisionCore[oi].name : 'Unassigned',
+      parent: oi >= 0 ? state.decisionCore[oi].name : 'Ecosystem-wide',
     })).join('');
     return `
       <div class="${NS}-pane-sec">Core organizations · ${coreList.length}</div>
