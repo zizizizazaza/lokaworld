@@ -638,6 +638,13 @@ export function createStudio(onExit) {
         // echoes what the user already edited (harmless); for a RESTORED
         // session it's the source of truth for core-org names and badges.
         const structure = Array.isArray(d.structure) ? d.structure : [];
+        // Stash it as the session's analysis too, so a restored session's
+        // "Update & replay" sends this REAL structure instead of forcing the
+        // backend to re-analyze from scratch (startRealRun skips
+        // topic_analysis whenever state._analysis is empty and untouched).
+        if (!state._analysis && (structure.length || d.angle)) {
+          state._analysis = { angle: d.angle, summary: d.summary || '', marginals: {}, structure };
+        }
         if (structure.length) {
           state.decisionCore = structure.map((s, i) => ({
             id: `o${i + 1}`, name: s.name || '', role: s.mandate || '',
@@ -846,7 +853,24 @@ export function createStudio(onExit) {
   }
   async function startRealRun() {
     try {
-      const a = state._analysis || {};
+      // The backend trusts a provided topic_analysis VERBATIM (no
+      // re-classification), so only send the structure when it's real:
+      // the landed analysis, or something the user hand-edited. If the
+      // analysis failed/timed out and the template sat untouched, send
+      // nothing — the run's first node re-analyzes the topic itself.
+      const a = state._analysis;
+      const topicAnalysis = (a || state._structEdited) ? {
+        angle: (a && a.angle) || 'market',
+        suggested_angle: (a && a.angle) || 'market',
+        summary: (a && a.summary) || '',
+        marginals: (a && a.marginals) || {},
+        structure: state.decisionCore
+          .filter((c) => (c.name || '').trim())
+          .map((c) => ({ name: c.name, mandate: c.role || '', children: (c.units || []).filter(Boolean) })),
+        axes: state.axes
+          .filter((x) => (x.short || '').trim())
+          .map((x) => (x.desc ? `${x.short}: ${x.desc}${x.eg ? `（${x.eg}）` : ''}` : x.short)),
+      } : null;
       const dag = await planWorkflow({
         question: state.scenario,
         mode: 'sandbox',
@@ -857,18 +881,7 @@ export function createStudio(onExit) {
         scenarioMode: state.config.mode,
         economicModels: state.config.models,
         analysisFocus: state.analysisFocus,
-        topicAnalysis: {
-          angle: a.angle || 'market',
-          suggested_angle: a.angle || 'market',
-          summary: a.summary || '',
-          marginals: a.marginals || {},
-          structure: state.decisionCore
-            .filter((c) => (c.name || '').trim())
-            .map((c) => ({ name: c.name, mandate: c.role || '', children: (c.units || []).filter(Boolean) })),
-          axes: state.axes
-            .filter((x) => (x.short || '').trim())
-            .map((x) => (x.desc ? `${x.short}: ${x.desc}${x.eg ? `（${x.eg}）` : ''}` : x.short)),
-        },
+        topicAnalysis,
       });
       const run = await runWorkflow(dag.workflow_id, { dag });
       LIVE.pending = false;
@@ -898,6 +911,10 @@ export function createStudio(onExit) {
   function applyAnalysis(d) {
     if (!d || state.simStarted) return;
     state._analysis = d;
+    // Landed AFTER the timeout reveal and the user already reshaped the
+    // structure by hand — keep their edits (angle/summary/marginals above
+    // still feed the run); only swap untouched data.
+    if (state.ready && state._structEdited) return;
     const structure = Array.isArray(d.structure) ? d.structure : [];
     if (structure.length) {
       state.decisionCore = structure.map((s, i) => ({
@@ -1222,6 +1239,10 @@ export function createStudio(onExit) {
     procCard2El = null; procCard3El = null; procCard4El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
+    state.analyzing = false;
+    state._analysisSettled = false;
+    state._analysisPromise = null;
+    state._structEdited = false;
     state.simStarted = false;
     state.tab = 'graph';
     state.simProgress = 0;
@@ -1262,10 +1283,18 @@ export function createStudio(onExit) {
   function onScenarioText(text) {
     state.scenario = text;
     // Kick the real topic analysis in the background — it usually lands while
-    // the user answers the next two questions, so nothing visibly waits.
+    // the user answers the next two questions. Step 1 BLOCKS on this promise
+    // (see onFocus): the template orgs never match the backend's world, so
+    // they must never be shown as if they were this scenario's structure.
     state._analysis = null;
-    analyzeTopic(text).then(applyAnalysis)
-      .catch((e) => console.debug('[studio] analyze-topic skipped (SIM defaults stay):', e && e.message));
+    state._analysisSettled = false;
+    state._analysisPromise = analyzeTopic(text)
+      .then((d) => { applyAnalysis(d); return d; })
+      .catch((e) => {
+        console.debug('[studio] analyze-topic failed (template fallback):', e && e.message);
+        return null;
+      })
+      .finally(() => { state._analysisSettled = true; });
     bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
     const form = askForm("Who's asking?", [
       { label: 'An individual', val: 'individual', icon: '👤' },
@@ -1287,10 +1316,29 @@ export function createStudio(onExit) {
 
   function onFocus(chosenList) {
     state.analysisFocus = chosenList.map((c) => c.val);
-    bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
-    state.ready = true;
-    renderWork();       // right panel swaps the empty state for the Frame-the-Core preview
-    showReviewForm();   // the review/confirm form lives above the composer, not in the right panel
+    // Step 1 waits for the REAL topic analysis: the template orgs are demo
+    // data and won't match the backend's world, so showing them as this
+    // scenario's decision core reads as wrong data (and a fast user could
+    // even launch the run around them). Usually the analysis has already
+    // landed while the user answered the two questions — then this reveals
+    // instantly and nothing visibly waits.
+    const reveal = () => {
+      if (state.ready || state.simStarted) return;   // already revealed / user moved on
+      state.analyzing = false;
+      if (!state._analysis) {
+        bubble('sys', "I couldn't finish analyzing your scenario, so the setup below is a <strong>generic template</strong> — replace the organizations with the real ones for your scenario before running (the run will re-analyze the topic itself if you leave it untouched).");
+      }
+      bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
+      state.ready = true;
+      renderWork();       // right panel swaps the analyzing state for the Frame-the-Core preview
+      showReviewForm();   // the review/confirm form lives above the composer, not in the right panel
+    };
+    if (state._analysisSettled) { reveal(); return; }
+    state.analyzing = true;
+    bubble('sys', 'Analyzing your scenario — identifying the real decision core and stakeholder groups. Step 1 opens in a few seconds…');
+    renderWork();         // right panel shows the analyzing placeholder
+    const timeout = new Promise((res) => { setTimeout(res, 30000); });
+    Promise.race([state._analysisPromise, timeout]).then(reveal);
   }
 
   // Render the "Ready to run" review form into the anchored ask-slot (left,
@@ -1889,6 +1937,12 @@ export function createStudio(onExit) {
       else resim('applying your follow-up');
       return;
     }
+    if (state.phase === 'scenario' && !state.ready && state.analyzing) {
+      // Waiting on the topic analysis — acknowledge instead of swallowing.
+      bubble('user', text);
+      bubble('sys', 'One moment — still analyzing your scenario. Step 1 opens as soon as the decision core is ready.');
+      return;
+    }
     if (state.phase === 'scenario' && state.ready) {
       // Q&A is done and the review card is up — free text here is a note,
       // not a new answer; the run happens from the workbench's button.
@@ -1933,7 +1987,7 @@ export function createStudio(onExit) {
       const s = STAGES[Math.min(state.stageIdx, N - 1)];
       return { title: `Task Progress ${state.stageIdx}/${N}`, sub: `Stage ${Math.min(state.stageIdx + 1, N)}: ${s.name} — ${s.out}` };
     }
-    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ready to start` };
+    if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ${state.analyzing ? 'analyzing your scenario…' : 'ready to start'}` };
     const done = state.setupStep - 1;
     const s = STAGES[Math.min(done, N - 1)];
     return { title: `Task Progress ${done}/${N}`, sub: `Stage ${state.setupStep}: ${s.name} — ${s.out}` };
@@ -2077,15 +2131,21 @@ export function createStudio(onExit) {
     // stakeholder groups radiate out at Step 2.
     if (!state.ready) {
       teardownKG();
+      // While the topic analysis is in flight the panel says so — Step 1 is
+      // deliberately blocked on the real decision core (template orgs would
+      // read as wrong data for this scenario).
+      const waiting = state.analyzing;
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-empty">
-          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg${waiting ? ` ${NS}-empty-svg--pulse` : ''}">
             <circle cx="36" cy="36" r="25"/>
             <ellipse cx="36" cy="36" rx="25" ry="10.5"/>
             <path d="M36 11v50" stroke-dasharray="2 5"/>
           </svg>
-          <h3>Nothing running yet</h3>
-          <p>Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.</p>
+          <h3>${waiting ? `Analyzing your scenario<span class="${NS}-proc-dots">…</span>` : 'Nothing running yet'}</h3>
+          <p>${waiting
+            ? 'Identifying the real decision core and stakeholder groups behind your scenario — Step 1 opens here as soon as they are ready (usually a few seconds).'
+            : 'Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.'}</p>
         </div>`;
       wireProgress();
       return;
@@ -2279,25 +2339,27 @@ export function createStudio(onExit) {
       updateProgressHeader();
       refreshWorld();
     });
-    // Live-edit the decision core.
+    // Live-edit the decision core. Any hand edit marks the structure as
+    // user-authored, so startRealRun trusts it even if the analysis failed.
     el.querySelectorAll(`.${NS}-ce-name`).forEach((inp) => inp.addEventListener('input', () => {
-      const c = state.decisionCore[+inp.dataset.i]; if (c) c.name = inp.value;
+      const c = state.decisionCore[+inp.dataset.i]; if (c) { c.name = inp.value; state._structEdited = true; }
     }));
     el.querySelectorAll(`.${NS}-ce-role`).forEach((inp) => inp.addEventListener('input', () => {
-      const c = state.decisionCore[+inp.dataset.i]; if (c) c.role = inp.value;
+      const c = state.decisionCore[+inp.dataset.i]; if (c) { c.role = inp.value; state._structEdited = true; }
     }));
     // Live-edit the expansion axes.
     el.querySelectorAll(`.${NS}-ce-axname`).forEach((inp) => inp.addEventListener('input', () => {
-      const a = state.axes[+inp.dataset.i]; if (a) a.short = inp.value;
+      const a = state.axes[+inp.dataset.i]; if (a) { a.short = inp.value; state._structEdited = true; }
     }));
     el.querySelectorAll(`.${NS}-ce-axdesc`).forEach((inp) => inp.addEventListener('input', () => {
-      const a = state.axes[+inp.dataset.i]; if (a) a.desc = inp.value;
+      const a = state.axes[+inp.dataset.i]; if (a) { a.desc = inp.value; state._structEdited = true; }
     }));
     // Delete a row (either list) → re-render the card + update the graph.
     el.querySelectorAll(`.${NS}-ce-del`).forEach((b) => b.addEventListener('click', () => {
       const i = +b.dataset.i;
       if (b.dataset.kind === 'core') state.decisionCore.splice(i, 1);
       else state.axes.splice(i, 1);
+      state._structEdited = true;
       showReviewForm();
       refreshWorld();
     }));
@@ -2305,6 +2367,7 @@ export function createStudio(onExit) {
     const coreAdd = el.querySelector(`#${NS}-core-add`);
     if (coreAdd) coreAdd.addEventListener('click', () => {
       state.decisionCore.push({ id: `o${++state._orgSeq}`, name: '', role: '', units: [] });
+      state._structEdited = true;
       showReviewForm();
       refreshWorld();
       const inputs = el.querySelectorAll(`.${NS}-ce-name`);
@@ -2313,6 +2376,7 @@ export function createStudio(onExit) {
     // Add a stakeholder group UNDER a specific core org (the section's + button).
     el.querySelectorAll(`.${NS}-og-add`).forEach((b) => b.addEventListener('click', () => {
       state.axes.push({ short: '', desc: '', eg: '', by: b.dataset.org });
+      state._structEdited = true;
       showReviewForm();
       refreshWorld();
       // Focus the last group's name input in this org's section.
@@ -3574,6 +3638,7 @@ function _injectStyles() {
   .st-empty{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
     gap:.9rem; padding:3rem 1.5rem; color:var(--st-mut); max-width:340px; margin:0 auto;}
   .st-empty-svg{width:64px; height:64px; stroke:var(--st-accent-soft); stroke-width:1.1; fill:none; opacity:.85;}
+  .st-empty-svg--pulse{animation:st-blink 1.6s ease infinite;}
   .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
   .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
 
