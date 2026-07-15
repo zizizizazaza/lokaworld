@@ -601,8 +601,15 @@ export function createStudio(onExit) {
             // Hub sizes stay modest — the agent layer (size 4) is what gives
             // the layout its spread; oversized hubs read as a marble clump.
             color: kindColor(n.kind), size: 8 + Math.min(4, (n.authority || 0)) * 1.5,
+            // Node-click modal content (showNodeDetail reads .summary).
+            summary: [n.role, n.authority != null ? `authority ${n.authority}` : '',
+              n.influence != null ? `influence ${n.influence}` : '']
+              .filter(Boolean).join(' · '),
           })),
-          edges: (d.edges || []).map((e) => ({ from: `w:${e.from}`, to: `w:${e.to}` })),
+          edges: (d.edges || []).map((e) => ({
+            from: `w:${e.from}`, to: `w:${e.to}`,
+            label: e.mechanism || e.label || 'influences',
+          })),
         };
         refreshWorld();
         break;
@@ -646,10 +653,24 @@ export function createStudio(onExit) {
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
         }
         break;
+      case 'node_started': {
+        // The populate card appears when the backend actually starts
+        // generating agents — not minutes earlier at Run-click (a 0/100 bar
+        // hanging through stakeholder expansion read as a stall).
+        const nid = String(ev.node_id || '').toLowerCase();
+        if (/profile|populat/.test(nid) && !procCard2El) {
+          state.agentCards = 0; state.agentGen = 0;
+          procCard2El = newProcCard();
+          refreshProc2();
+        }
+        break;
+      }
       case 'node_completed': {
         const nid = String(ev.node_id || '').toLowerCase();
-        if (/stakeholder/.test(nid) && state.stageIdx < 1) { state.stageIdx = 1; updateProgressHeader(); }
-        else if (/ontolog|world/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); refreshKgOverlay(); }
+        // Stakeholder expansion done → Stage 2 (Stakeholder Groups) complete,
+        // Stage 3 (Populate the World: ontology → world → agents) active.
+        if (/stakeholder/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); }
+        else if (/ontolog|world/.test(nid)) refreshKgOverlay();
         else if (/profile|populat/.test(nid)) populateDoneLive();
         else if (/simulation|sim_run/.test(nid)) runSimDoneLive();
         break;
@@ -1712,7 +1733,11 @@ export function createStudio(onExit) {
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
     snapshotRun();                // this analysis is now built from the current config
-    state.stageIdx = 2;           // Steps 1–2 (Organizations + Dimensions) locked in on Run
+    // Mock runs lock Steps 1–2 on Run (the intake IS those steps). A REAL
+    // run's first backend node re-runs stakeholder expansion for 1–2 min,
+    // so live sessions start with Stage 2 ACTIVE (its card updates from
+    // axis_expanded events) and advance via node_completed.
+    state.stageIdx = liveOn() ? 1 : 2;
     state.simStarted = true;
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
@@ -1722,7 +1747,9 @@ export function createStudio(onExit) {
     renderWork();
     updateProgressHeader();
     // Beat 1 → 2 chain (each hands off on completion); beat 2 finishes here.
-    startPopulate();
+    // Live runs defer the populate card to the profile node's node_started
+    // event (see consumeRunEvent) — mock runs start the beat immediately.
+    if (!liveOn()) startPopulate();
     startRunSimDone = () => {
       state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
       state.phase = 'report';
@@ -2394,10 +2421,13 @@ export function createStudio(onExit) {
         const hub = a.node_id ? `w:${a.node_id}` : null;
         if (!hub || !colorOf.has(hub)) return;
         nodes.push({
-          id: `agent:${a.id}`, label: '', type: a.type || 'Agent',
+          // label stays empty (canvas stays clean at 100+ dots) but the
+          // click modal needs name/summary to show a real profile.
+          id: `agent:${a.id}`, label: a.name || '', type: a.type || 'Agent',
           color: colorOf.get(hub), size: 4,
+          summary: [a.profession, a.country, a.bio].filter(Boolean).join(' · '),
         });
-        edges.push({ from: `agent:${a.id}`, to: hub });
+        edges.push({ from: `agent:${a.id}`, to: hub, label: 'belongs to' });
       });
       return { nodes, edges };
     }

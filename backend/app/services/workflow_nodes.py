@@ -348,9 +348,39 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     # Emitting an `axis_expanded` row per axis makes the "world roster grew
     # along N directions" story legible in the live feed — otherwise the axes
     # only ever surface as a flat stakeholder stream capped at 12.
-    for i, (short, cnt) in enumerate(_count_axes_from_md(expanded_md), start=1):
+    #
+    # Only emit headers that match an axis we actually REQUESTED: the section
+    # LLMs sometimes write extra `##` pseudo-headers inside their answer
+    # ("Required Named Stakeholders (from category definition)", the scenario
+    # title itself), and every one of them used to surface as a bogus axis in
+    # the live feed / Studio Step-2 card (observed: 40 "groups" for 12 axes).
+    _requested = _axes or stakeholder_expander.DEFAULT_AXES
+
+    def _axis_short(axis_line: str) -> str:
+        s = str(axis_line or "")
+        for sep in (":", "："):
+            if sep in s:
+                s = s.split(sep, 1)[0]
+                break
+        return s.strip().lower()
+
+    _wanted = {_axis_short(a) for a in _requested if str(a or "").strip()}
+
+    def _is_requested_axis(short: str) -> bool:
+        s = str(short or "").strip().lower()
+        return bool(s) and any(
+            s == w or s.startswith(w) or w.startswith(s) for w in _wanted
+        )
+
+    _emit_i = 0
+    for short, cnt in _count_axes_from_md(expanded_md):
+        if not _is_requested_axis(short):
+            logger.info(f"{node.id} skipping non-requested pseudo-axis "
+                        f"header: {short[:60]!r}")
+            continue
+        _emit_i += 1
         ctx.emit_event("axis_expanded", {
-            "index": i,
+            "index": _emit_i,
             "short_name": short,
             "count": cnt,
         })
