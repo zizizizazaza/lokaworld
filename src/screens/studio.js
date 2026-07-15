@@ -2634,9 +2634,16 @@ export function createStudio(onExit) {
       state.simStarted = true;
       state.phase = 'report';
       state.tab = 'record';
+      // The report exists in a restored session — its tab is immediately
+      // available (the open-from-card gate is for fresh completions).
+      state.reportOpened = true;
       // Rebuild the conversation as a record.
       thread.innerHTML = '';
       askSlot.innerHTML = '';
+      // start() prefills the composer with the demo topic for fresh
+      // sessions — a restored record must not carry it.
+      input.value = '';
+      input.style.height = 'auto';
       el.classList.remove(`${NS}-running`);
       bubble('sys', 'Restored this analysis — everything below is the saved record of the run.');
       if (state.scenario) bubble('user', _esc(state.scenario));
@@ -2661,6 +2668,7 @@ export function createStudio(onExit) {
       state.stageIdx = STAGES.length;
       refreshProc2();
       refreshProc3();
+      refreshProc4();   // flip the Distill card to done (hides the 0% bar)
       bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();
       renderWork();
@@ -2697,6 +2705,8 @@ export function createStudio(onExit) {
       state.stageIdx = 0;
       thread.innerHTML = '';
       askSlot.innerHTML = '';
+      input.value = '';           // drop the demo prefill — this is a real run
+      input.style.height = 'auto';
       el.classList.add(`${NS}-running`);
       bubble('sys', 'Reattached to your running analysis — catching up on what has happened so far…');
       if (state.scenario) bubble('user', _esc(state.scenario));
