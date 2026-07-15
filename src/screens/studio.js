@@ -385,7 +385,7 @@ export function createStudio(onExit) {
     agentCards: 0,                // Populate — agent-persona sample cards streamed in so far
     agentGen: 0,                  // Populate — agents generated so far (ramps 0..target for the progress bar)
     agentFilter: 'all',           // Populate — filter the profile grid by faction/group
-    discView: 'list',             // Discussion tab — 'list' | round number (drill into one round) | 'summary'
+    discView: 'all',              // Discussion tab — 'all' (overview) | round number (drill into one round's chat)
     reportOpened: false,          // Report becomes a tab only once opened from its card
     feedStep: 0,                  // Run — action-feed lines streamed in so far
     simRound: 0,                  // Run — current simulation round (0..total_rounds)
@@ -917,6 +917,18 @@ export function createStudio(onExit) {
     if (btn && state.simStarted) setTab(btn.dataset.goto);
   });
 
+  // Any persona card (Step-3 stream or Population tab) → open its profile
+  // detail sheet. Delegated on the root so it survives every re-render.
+  el.addEventListener('click', (e) => {
+    const card = e.target.closest && e.target.closest(`.${NS}-agent--link`);
+    if (card && card.dataset.agent) openAgentModal(card.dataset.agent);
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeAgentModal(); return; }
+    const card = e.target.closest && e.target.closest(`.${NS}-agent--link`);
+    if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openAgentModal(card.dataset.agent); }
+  });
+
   // ── Report history ────────────────────────────────────────────────────
   // Each completed analysis produces a report card that lives IN the
   // conversation (a message, not pinned to the composer). Clicking it opens
@@ -1163,7 +1175,7 @@ export function createStudio(onExit) {
     state.agentCards = 0;
     state.agentGen = 0;
     state.agentFilter = 'all';
-    state.discView = 'list';
+    state.discView = 'all';
     state.reportOpened = false;
     state.feedStep = 0;
     state.simRound = 0;
@@ -1345,7 +1357,7 @@ export function createStudio(onExit) {
   function agentProfileHtml(a) {
     const meta = [a.age && `${a.age}`, a.gender, a.mbti, a.country, a.profession].filter(Boolean).join(' · ');
     return `
-      <div class="${NS}-agent ${a.is_core ? 'is-core' : ''}">
+      <div class="${NS}-agent ${NS}-agent--link ${a.is_core ? 'is-core' : ''}" data-agent="${_esc(a.name)}" role="button" tabindex="0">
         <div class="${NS}-agent-top">
           <span class="${NS}-agent-av" style="--c:${agentColor(a)}"><img src="${AVATAR_URL(a.name)}" alt="" loading="lazy"></span>
           <b class="${NS}-agent-name">${_esc(a.name)}</b>
@@ -1356,6 +1368,82 @@ export function createStudio(onExit) {
         <div class="${NS}-agent-desc">${_esc(a.bio)}</div>
       </div>`;
   }
+  // ── Agent profile modal ───────────────────────────────────────────────
+  // Focus topics + a synthesized "detailed persona" derived from the agent's
+  // faction/type, so clicking any profile opens a rich, on-brand detail sheet.
+  const AGENT_FOCUS = {
+    'US Federal Reserve (FOMC)': ['Monetary policy', 'Rate path', 'Jobs & inflation', 'Market comms'],
+    'Monetary Authority of Singapore': ['SGD NEER', 'Financial stability', 'Cross-border flows', 'FX band'],
+    'Bank Indonesia': ['IDR exchange rate', 'Policy rate', 'FX intervention', 'Capital flows'],
+    'Bank of Thailand': ['THB moves', 'Policy rate', 'Reserve mgmt', 'Capital flows'],
+    'Sovereign funds': ['Asset allocation', 'Valuation recovery', 'Long-run carry', 'Cross-border investing'],
+    'Global IBs': ['Sell-side research', 'Fund flows', 'Rates trading', 'Strategy calls'],
+    'Hedge funds': ['Macro trading', 'Carry & spreads', 'FX hedging', 'Volatility'],
+    'Regional banks': ['Local funding cost', 'Settlement flows', 'Credit pricing', 'Liquidity'],
+    'FX desks': ['Spot & forwards', 'Rate swaps', 'FX volatility', 'Market making'],
+    'Exporters': ['Export receipts', 'FX exposure', 'Cost pass-through', 'Order cycle'],
+    'Retail & media': ['Market sentiment', 'Trend following', 'Currency upside', 'Narrative spread'],
+  };
+  function agentFocus(a) {
+    return AGENT_FOCUS[facShort(a.faction)] || AGENT_FOCUS[a.faction] || ['Market view', 'Risk appetite', 'Fund flows'];
+  }
+  function agentDetailCards(a) {
+    const fac = facShort(a.faction);
+    return [
+      { t: 'Event history', d: 'Personal experience tied to this topic', body: `As a ${a.type} in ${fac}, has tracked the Fed's 50bp cut and its spillover into ASEAN markets.` },
+      { t: 'Behavior profile', d: 'Habits & tone on social platforms', body: `${a.mbti || 'Analytical'} decision style — ${a.is_core ? 'measured, sticks to the official line' : 'direct, speaks through positions and data'}.` },
+      { t: 'Signature memory', d: 'Formative experience shaping their views', body: 'Lived through capital outflows in the last hiking cycle — highly sensitive to narrowing rate differentials.' },
+      { t: 'Social graph', d: 'Relationships & interaction circle', body: `Interacts mainly with ${fac} peers and ${a.is_core ? 'market participants' : 'policy-comms channels'}; influence concentrated within the bloc.` },
+    ];
+  }
+  function agentModalHtml(a) {
+    const facColor = agentColor(a);
+    const grid = [
+      ['Age', a.age ? `${a.age}` : '—'],
+      ['Gender', a.gender === 'M' ? 'Male' : a.gender === 'F' ? 'Female' : 'Other'],
+      ['Country / Region', a.country || '—'],
+      ['MBTI', a.mbti || '—'],
+    ];
+    const cards = agentDetailCards(a).map((c) => `
+      <div class="${NS}-pm-dcard">
+        <div class="${NS}-pm-dcard-t">${_esc(c.t)}</div>
+        <div class="${NS}-pm-dcard-d">${_esc(c.d)}</div>
+        <div class="${NS}-pm-dcard-b">${_esc(c.body)}</div>
+      </div>`).join('');
+    return `
+      <button type="button" class="${NS}-pm-close" aria-label="Close">✕</button>
+      <div class="${NS}-pm-hd">
+        <span class="${NS}-pm-av" style="--c:${facColor}"><img src="${AVATAR_URL(a.name)}" alt=""></span>
+        <div class="${NS}-pm-hd-main">
+          <div class="${NS}-pm-name">${_esc(a.name)}${a.is_core ? `<span class="${NS}-pm-core">core</span>` : ''}</div>
+          <div class="${NS}-pm-fac">@${_esc(facShort(a.faction))}</div>
+        </div>
+      </div>
+      <div class="${NS}-pm-role">${_esc(a.type)}${a.profession ? ` · ${_esc(a.profession)}` : ''}</div>
+      <div class="${NS}-pm-grid">
+        ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
+      </div>
+      <div class="${NS}-pm-sec-t">Bio</div>
+      <div class="${NS}-pm-bio">${_esc(a.bio)}</div>
+      <div class="${NS}-pm-sec-t">Focus topics</div>
+      <div class="${NS}-pm-tags">${agentFocus(a).map((t) => `<span class="${NS}-pm-tag">${_esc(t)}</span>`).join('')}</div>
+      <div class="${NS}-pm-sec-t">Persona detail</div>
+      <div class="${NS}-pm-dcards">${cards}</div>`;
+  }
+  let pmEl = null;
+  function openAgentModal(name) {
+    const a = populationAgents().find((x) => x.name === name);
+    if (!a) return;
+    if (!pmEl) {
+      pmEl = document.createElement('div');
+      pmEl.className = `${NS}-pm-overlay`;
+      el.appendChild(pmEl);
+      pmEl.addEventListener('click', (e) => { if (e.target === pmEl || e.target.closest(`.${NS}-pm-close`)) closeAgentModal(); });
+    }
+    pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true">${agentModalHtml(a)}</div>`;
+    pmEl.classList.add('is-open');
+  }
+  function closeAgentModal() { if (pmEl) pmEl.classList.remove('is-open'); }
 
   // Card 1 — Populate the World: a generation progress bar ramps toward the
   // target agent count while a representative sample of persona profiles streams
@@ -1450,17 +1538,21 @@ export function createStudio(onExit) {
       </div>`;
   }
 
-  // Card 2 — Run the Simulation: round progress + a rolling window of the most
-  // recent rounds (a live feed). Full history lives on the Discussion tab.
-  const ROUND_CAP = 4;
+  // Card 2 — Run the Simulation: round progress + a preview of the first few
+  // rounds, then a "see all" footer (mirrors Step 3). Full history lives on the
+  // Discussion tab.
+  const ROUND_CAP = 3;
   function proc3Html() {
     const total = totalRoundsNow();
     const pct = Math.round((state.simRound / total) * 100);
     const done = state.stageIdx >= 4;
+    // Her first-3-rounds preview design, fed by the live-aware data source
+    // (roundGroupsNow returns the real run's rounds when one is active).
     const all = roundGroupsNow().slice(0, state.simRound);
-    const hidden = Math.max(0, all.length - ROUND_CAP);
-    const blocks = all.slice(-ROUND_CAP).map(roundBlockHtml).join('');
-    const more = hidden ? `<button type="button" class="${NS}-viewall" data-goto="record">${hidden} earlier round${hidden > 1 ? 's' : ''} · see all in Discussion →</button>` : '';
+    const blocks = all.slice(0, ROUND_CAP).map((g) => roundBlockHtml(g)).join('');
+    const more = (state.simRound > ROUND_CAP || done)
+      ? `<button type="button" class="${NS}-viewall" data-goto="record">See all ${total} rounds in Discussion →</button>`
+      : '';
     return `
       <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
         <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('simulate')}</span>
@@ -1469,8 +1561,8 @@ export function createStudio(onExit) {
           <div class="${NS}-round-lbl">Round <b>${state.simRound}</b> / ${total} · ${pct}%</div>
           <div class="${NS}-round-bar"><span style="width:${pct}%"></span></div>
         </div>
-        ${more}
         <div class="${NS}-rounds">${blocks}</div>
+        ${more}
       </div>`;
   }
 
@@ -1538,20 +1630,20 @@ export function createStudio(onExit) {
   function appendRoundBlock(rd) {
     const cont = procCard3El && procCard3El.querySelector(`.${NS}-rounds`);
     if (!cont) return;
-    const wrap = document.createElement('div');
-    wrap.innerHTML = roundBlockHtml(rd);
-    cont.appendChild(wrap.firstElementChild);
-    // Keep only the most recent ROUND_CAP rounds visible (rolling window).
-    while (cont.children.length > ROUND_CAP) cont.removeChild(cont.firstElementChild);
-    const hidden = Math.max(0, state.simRound - ROUND_CAP);
-    let note = procCard3El.querySelector(`.${NS}-viewall`);
-    if (hidden > 0) {
-      if (!note) {
-        note = document.createElement('button');
-        note.type = 'button'; note.className = `${NS}-viewall`; note.dataset.goto = 'record';
-        cont.parentNode.insertBefore(note, cont);
-      }
-      note.textContent = `${hidden} earlier round${hidden > 1 ? 's' : ''} · see all in Discussion →`;
+    // Preview only the FIRST ROUND_CAP rounds; the rest live in Discussion.
+    if (cont.children.length < ROUND_CAP) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = roundBlockHtml(rd);
+      cont.appendChild(wrap.firstElementChild);
+    }
+    // Once there are more rounds than the preview, drop a "see all" footer
+    // BELOW the previewed rounds (mirrors the Step 3 card).
+    if (state.simRound > ROUND_CAP && !procCard3El.querySelector(`.${NS}-viewall`)) {
+      const total = SIM.step4_run_the_simulation.total_rounds;
+      const note = document.createElement('button');
+      note.type = 'button'; note.className = `${NS}-viewall`; note.dataset.goto = 'record';
+      note.textContent = `See all ${total} rounds in Discussion →`;
+      cont.parentNode.appendChild(note);
     }
     toBottom();
   }
@@ -2686,7 +2778,9 @@ export function createStudio(onExit) {
     }
     return out;
   }
-  function discThreadHtml(t) {
+  // One topic = one self-contained chat card (TOPIC banner → group chat →
+  // SUMMARY). `label` distinguishes topics when a round holds more than one.
+  function discThreadHtml(t, label) {
     const chat = topicChat(t).map((m) => `
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
@@ -2695,10 +2789,11 @@ export function createStudio(onExit) {
           <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
         </div>
       </div>`).join('');
+    const tag = label ? `${label} · Round ${t.round}` : `Topic · Round ${t.round}`;
     return `
       <div class="${NS}-dth">
         <div class="${NS}-dth-topic">
-          <div class="${NS}-dth-tag">Topic · Round ${t.round}</div>
+          <div class="${NS}-dth-tag">${_esc(tag)}</div>
           <div class="${NS}-dm">
             <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-dm-body">
@@ -2717,68 +2812,44 @@ export function createStudio(onExit) {
         </div>` : ''}
       </div>`;
   }
-  // How many rounds get their own detailed entry on the Discussion landing;
-  // the rest live behind the "conclusions" summary drill-down.
-  const DISC_ROUNDS_SHOWN = 4;
-  // Landing view — the first few rounds as compact, clickable blocks (post +
-  // participant avatars + reply count) plus one entry into the conclusions.
-  function discListHtml(groups) {
-    const shown = groups.slice(0, DISC_ROUNDS_SHOWN);
-    const blocks = shown.map((g) => roundBlockHtml(g, true)).join('');
-    const rest = Math.max(0, groups.length - shown.length);
-    const entry = `
-      <button type="button" class="${NS}-dsum-entry" data-view="summary">
-        <span class="${NS}-dsum-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>
-        <span class="${NS}-dsum-tx"><b>Round-by-round conclusions</b><span>Each round's takeaway across all ${groups.length} rounds${rest ? ` · incl. ${rest} later rounds` : ''}</span></span>
-        <i class="${NS}-dsum-go">→</i>
-      </button>`;
-    return `<div class="${NS}-dths">${blocks}</div>${entry}`;
-  }
-  // Conclusions view — every round distilled to its one-line takeaway.
-  function discSummaryHtml(groups) {
-    const rows = groups.flatMap((g) => g.topics.map((t) => `
-      <div class="${NS}-dsc-row">
-        <div class="${NS}-dsc-rd">R${t.round}</div>
-        <div class="${NS}-dsc-main">
-          <div class="${NS}-dsc-topic"><span class="${NS}-dsc-dot" style="--c:${agentColor(t.agent)}"></span>${_esc(t.topic)}</div>
-          <div class="${NS}-dsc-concl">${_esc(t.summary)}</div>
-        </div>
-      </div>`)).join('');
-    return `
-      <button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
-      <div class="${NS}-dsc">${rows}</div>`;
-  }
   function renderRecordWork() {
     teardownKG();
-    const topics = simTopics();
     const groups = roundGroupsNow();
+    // Topic count from the ACTIVE data source (real rounds when live) — the
+    // old simTopics() read pinned the header to the mock's 11 topics.
+    const topics = { length: groups.reduce((s, g) => s + g.topics.length, 0) };
     const view = state.discView;
+    // Tab row: All (overview of every round) + one tab per round → its chat.
+    const tabs = `<button type="button" class="${NS}-dtab ${view === 'all' ? 'is-on' : ''}" data-view="all">All</button>`
+      + groups.map((g) => `<button type="button" class="${NS}-dtab ${view === g.round ? 'is-on' : ''}" data-view="${g.round}">R${g.round}</button>`).join('');
     let body;
-    if (view === 'summary') {
-      body = discSummaryHtml(groups);
-    } else if (typeof view === 'number') {
+    if (typeof view === 'number') {
       const g = groups.find((x) => x.round === view);
-      const threads = g ? g.topics.map(discThreadHtml).join('') : '';
-      body = `<button type="button" class="${NS}-dback" data-back="1">← Back to rounds</button>
-        <div class="${NS}-dths">${threads}</div>`;
+      const list = g ? g.topics : [];
+      // One card per topic, kept visually separate — never glued together.
+      const threads = list.map((t, i) => discThreadHtml(t, list.length > 1 ? `Topic ${i + 1}/${list.length}` : '')).join('');
+      body = `<div class="${NS}-dths">${threads}</div>`;
     } else {
-      body = discListHtml(groups);
+      // Overview: every round as a compact, clickable block (its topic line is
+      // already the takeaway — no separate conclusions view needed).
+      body = `<div class="${NS}-dths">${groups.map((g) => roundBlockHtml(g, true)).join('')}</div>`;
     }
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
         <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} rounds</p></div>
+        <div class="${NS}-dtabs">${tabs}</div>
         ${body}
       </div>`;
     wireProgress();
     wireTabs();
     const open = (v) => { state.discView = v; renderWork(); };
+    work.querySelectorAll(`.${NS}-dtab`).forEach((b) => b.addEventListener('click', () => {
+      open(b.dataset.view === 'all' ? 'all' : (+b.dataset.view));
+    }));
     work.querySelectorAll(`.${NS}-rb--link`).forEach((b) => {
       b.addEventListener('click', () => open(+b.dataset.round));
       b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(+b.dataset.round); } });
     });
-    const sum = work.querySelector(`.${NS}-dsum-entry`);
-    if (sum) sum.addEventListener('click', () => open('summary'));
-    work.querySelectorAll(`.${NS}-dback`).forEach((b) => b.addEventListener('click', () => open('list')));
   }
 
   function renderReportWork() {
@@ -2872,14 +2943,14 @@ export function createStudio(onExit) {
           <div class="${NS}-fc-scale"><span>+$${lo.toFixed(1)}B</span><span>${Math.round(fc.confidence * 100)}% CI · point estimate</span><span>+$${hi.toFixed(1)}B</span></div>
         </div>
 
-        <div class="${NS}-block-hd">情景分析 · Scenario paths</div>
+        <div class="${NS}-block-hd">Scenario paths</div>
         <div class="${NS}-scns">${scenarioHtml}</div>
 
-        <div class="${NS}-block-hd">决策核心立场 · Decision-core positions <em>sentiment over ${tl.rounds.length} rounds</em></div>
+        <div class="${NS}-block-hd">Decision-core positions <em>sentiment over ${tl.rounds.length} rounds</em></div>
         <div class="${NS}-dc">${dcHtml}</div>
 
         <div class="${NS}-sections">
-          <div class="${NS}-sections-hd">完整报告 · ${S5.report_sections.length} sections</div>
+          <div class="${NS}-sections-hd">Full report · ${S5.report_sections.length} sections</div>
           ${S5.report_sections.map((t, i) => `
             <div class="${NS}-section-row">
               <span class="${NS}-section-n">${String(i + 1).padStart(2, '0')}</span>
@@ -3111,6 +3182,8 @@ function _injectStyles() {
   .st-agent{display:flex; flex-direction:column; gap:.3rem; overflow:hidden; background:var(--st-paper); border:1px solid var(--st-line);
     border-radius:10px; padding:.6rem .8rem; animation:st-fade .3s ease;}
   .st-agent.is-core{background:#fffaf1; border-color:#f2d9a8;}
+  .st-agent--link{cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s;}
+  .st-agent--link:hover{border-color:var(--st-accent); box-shadow:0 6px 16px rgba(16,17,22,.08); transform:translateY(-1px);}
   .st-agent-top{display:flex; align-items:center; gap:.55rem;}
   .st-agent-av{flex:none; width:34px; height:34px; border-radius:50%; overflow:hidden; background:#fff;
     border:2px solid var(--c,#89B4FA); box-shadow:0 0 0 3px color-mix(in srgb, var(--c,#89B4FA) 14%, transparent);}
@@ -3194,32 +3267,45 @@ function _injectStyles() {
     border-top:1px dashed var(--st-line); width:100%; justify-content:center; font-size:.62rem; color:var(--st-mut);}
   .st-oc-pdot{flex:none; width:7px; height:7px; border-radius:50%; background:var(--c,#ccc);}
   .st-agents--pop{max-height:none;}
+  /* Agent profile modal — rich detail sheet opened from any persona card. */
+  .st-pm-overlay{position:absolute; inset:0; z-index:60; display:none; align-items:center; justify-content:center; padding:2rem;
+    background:rgba(16,17,22,.42); backdrop-filter:blur(2px);}
+  .st-pm-overlay.is-open{display:flex; animation:st-fade .16s ease;}
+  .st-pm{position:relative; width:min(560px,100%); max-height:86%; overflow-y:auto; background:var(--st-card);
+    border:1px solid var(--st-line); border-radius:18px; padding:1.5rem 1.6rem 1.7rem; box-shadow:0 24px 60px rgba(16,17,22,.28);}
+  .st-pm-close{position:absolute; top:1rem; right:1rem; width:28px; height:28px; border-radius:8px; border:1px solid var(--st-line);
+    background:var(--st-paper); color:var(--st-mut); font-size:.8rem; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:.12s;}
+  .st-pm-close:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-pm-hd{display:flex; align-items:center; gap:.85rem;}
+  .st-pm-av{flex:none; width:52px; height:52px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);
+    box-shadow:0 0 0 4px color-mix(in srgb, var(--c,#89B4FA) 14%, transparent);}
+  .st-pm-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-pm-name{display:flex; align-items:center; gap:.5rem; font-family:'Source Serif 4',Georgia,serif; font-size:1.3rem; font-weight:600; color:var(--st-ink); line-height:1.2;}
+  .st-pm-core{font-family:'JetBrains Mono',monospace; font-size:.54rem; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:#c2790b;
+    background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.08rem .32rem;}
+  .st-pm-fac{font-size:.78rem; color:var(--st-accent); margin-top:.15rem;}
+  .st-pm-role{font-size:.76rem; color:var(--st-mut); margin:.55rem 0 0;}
+  .st-pm-grid{display:grid; grid-template-columns:1fr 1fr; gap:.9rem 1.4rem; margin:1.2rem 0 .4rem; padding-bottom:1.1rem; border-bottom:1px solid var(--st-line);}
+  .st-pm-cell-k{font-size:.68rem; color:var(--st-mut); margin-bottom:.2rem;}
+  .st-pm-cell-v{font-size:.9rem; font-weight:600; color:var(--st-ink);}
+  .st-pm-sec-t{font-size:.72rem; font-weight:600; color:var(--st-mut); margin:1.2rem 0 .5rem;}
+  .st-pm-bio{font-size:.82rem; line-height:1.6; color:var(--st-ink); background:var(--st-paper); border:1px solid var(--st-line);
+    border-radius:11px; padding:.75rem .85rem;}
+  .st-pm-tags{display:flex; flex-wrap:wrap; gap:.4rem;}
+  .st-pm-tag{font-size:.72rem; color:var(--st-accent); background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 22%,var(--st-line));
+    border-radius:99px; padding:.22rem .6rem;}
+  .st-pm-dcards{display:grid; grid-template-columns:1fr 1fr; gap:.6rem;}
+  .st-pm-dcard{background:var(--st-paper); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem;}
+  .st-pm-dcard-t{font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-pm-dcard-d{font-size:.66rem; color:var(--st-mut); margin:.15rem 0 .45rem;}
+  .st-pm-dcard-b{font-size:.74rem; line-height:1.5; color:var(--st-ink);}
   /* Record — round chips + tweet-style message list. */
-  /* Discussion landing: a few round blocks + a "conclusions" drill-down. */
-  .st-dsum-entry{display:flex; align-items:center; gap:.75rem; width:100%; text-align:left; margin-top:1rem; font:inherit; cursor:pointer;
-    background:var(--st-card); border:1px solid var(--st-line); border-radius:14px; padding:.85rem 1rem; transition:border-color .15s, box-shadow .15s, transform .15s;}
-  .st-dsum-entry:hover{border-color:var(--st-accent); box-shadow:0 6px 18px rgba(16,17,22,.07); transform:translateY(-1px);}
-  .st-dsum-ic{flex:none; width:38px; height:38px; border-radius:11px; display:flex; align-items:center; justify-content:center;
-    color:var(--st-accent); background:var(--st-accent-bg);}
-  .st-dsum-ic svg{width:20px; height:20px;}
-  .st-dsum-tx{flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem;}
-  .st-dsum-tx b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
-  .st-dsum-tx span{font-size:.7rem; color:var(--st-mut);}
-  .st-dsum-go{flex:none; font-style:normal; color:var(--st-mut); font-size:1rem;}
-  .st-dsum-entry:hover .st-dsum-go{color:var(--st-accent);}
-  /* Back link (round detail / conclusions → landing). */
-  .st-dback{display:inline-flex; align-items:center; font:inherit; font-size:.76rem; color:var(--st-mut); background:transparent;
-    border:0; cursor:pointer; padding:.1rem 0; margin-bottom:1rem; transition:color .12s;}
-  .st-dback:hover{color:var(--st-accent);}
-  /* Conclusions list — round → one-line takeaway. */
-  .st-dsc{display:flex; flex-direction:column;}
-  .st-dsc-row{display:flex; gap:.85rem; padding:.85rem 0; border-top:1px solid var(--st-line);}
-  .st-dsc-row:first-child{border-top:0;}
-  .st-dsc-rd{flex:none; width:34px; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:600; color:var(--st-accent); padding-top:.05rem;}
-  .st-dsc-main{flex:1; min-width:0;}
-  .st-dsc-topic{display:flex; align-items:center; gap:.4rem; font-size:.8rem; font-weight:600; color:var(--st-ink); line-height:1.4;}
-  .st-dsc-dot{flex:none; width:8px; height:8px; border-radius:50%; background:var(--c,#ccc);}
-  .st-dsc-concl{font-size:.76rem; color:var(--st-mut); line-height:1.5; margin-top:.25rem;}
+  /* Discussion tab row: All + one chip per round → its chat detail. */
+  .st-dtabs{display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:1.1rem;}
+  .st-dtab{border:1px solid var(--st-line); background:var(--st-card); font:inherit; font-size:.72rem; color:var(--st-mut);
+    padding:.3rem .68rem; border-radius:99px; cursor:pointer; transition:.12s;}
+  .st-dtab:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-dtab.is-on{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
   /* Discussion — one forum thread per topic: topic banner → replies → summary. */
   .st-dths{display:flex; flex-direction:column; gap:1.3rem;}
   .st-dth{border:1px solid var(--st-line); border-radius:14px; overflow:hidden; background:var(--st-card);}

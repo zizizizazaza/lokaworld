@@ -507,19 +507,11 @@ function init() {
   //   - Not logged in + Privy configured → Login (5)
   //   - Privy not configured (dev)        → Scenario (1) directly
   const landing   = createLanding(
-    // onStart — "Start simulation" CTAs. Logged in → dashboard; otherwise
-    // login when Privy is configured, else straight to Scenario.
-    () => {
-      // Start simulation: logged in → straight to Scenario (step 1);
-      // not logged in (with Privy configured) → login modal; dev (no
-      // Privy) → Scenario so local dev still works.
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
-    // onDemo — demo entry points (live demo, use cases). Never gates on
-    // login; demo mode runs client-side, so just open the Scenario flow.
-    () => goToScreen(1),
+    // onStart — "Start Simulation" CTAs jump straight into the Studio flow
+    // (screen 9), the self-contained two-pane simulation experience.
+    () => goToScreen(9),
+    // onDemo — demo entry points (live demo, use cases) also open the Studio.
+    () => goToScreen(9),
   );
   const input     = createInput((scenario, params) => {
     // Persist scenario + tunables so Plan screen can recover state when
@@ -779,11 +771,7 @@ function init() {
   const caseDetail = createCaseDetail();
   const benchmark = createBenchmark({
     onHome:  () => goToScreen(0),
-    onStart: () => {
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
+    onStart: () => goToScreen(9),
   });
   // Index 9: studio — the new two-pane (chat + workbench) session prototype.
   const studio = createStudio(() => goToScreen(0));
