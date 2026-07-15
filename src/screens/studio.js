@@ -1823,7 +1823,7 @@ export function createStudio(onExit) {
         system:
           'You are Loka, the analyst behind this simulation run. Answer the '
           + "user's questions strictly grounded in the report content provided. "
-          + 'Respond in the SAME language the user writes in. Be concise and '
+          + 'Respond in ENGLISH only (the product output language). Be concise and '
           + 'cite specific numbers from the report when relevant. If the report '
           + 'does not cover the asked aspect, say so plainly instead of '
           + 'guessing. If the user asks to CHANGE assumptions, settings, or to '

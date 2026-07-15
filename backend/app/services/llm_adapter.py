@@ -99,7 +99,10 @@ def complete_for(model_id: str, *, client_factory=None,
 
 _PERSONA_SYS = (
     "你是人口合成助手。给定一个人的硬人口学画像，生成其心理/行为画像与一段小传，"
-    "要与人口学一致、真实可信。只输出 JSON，不要多余文字。"
+    "要与人口学一致、真实可信。只输出 JSON，不要多余文字。\n"
+    "LANGUAGE: every output STRING VALUE (values, life_goals, info_sources, "
+    "purchase_frequency, decision_style, narrative, ...) MUST be written in "
+    "ENGLISH — the product's output language. Translate any local terms."
 )
 
 

@@ -196,22 +196,25 @@ def _strict_language_directive() -> str:
     For en locale we ban Chinese entirely; for zh locale we keep the
     standard "请使用中文回答。"
     """
-    locale = get_locale() or 'zh'
-    if locale.startswith('en'):
-        return (
-            "CRITICAL LANGUAGE REQUIREMENT — The entire report MUST be "
-            "written in English ONLY. This applies to body text, "
-            "headings, tables, bullet points, AND quotations.\n\n"
-            "When you cite a source (agent post, interview, evidence "
-            "snippet) that was originally in Chinese, you MUST translate "
-            "it into English and present ONLY the English translation. "
-            "Do NOT include the original Chinese characters even as a "
-            "parenthetical reference. Do not produce hybrid quotes like "
-            "`\"中文\" (\"English\")` — pick the English version only.\n\n"
-            "The reader does not understand Chinese. Any Chinese "
-            "characters in the output count as a defect."
-        )
-    return get_language_instruction()
+    # PRODUCT DECISION (2026-07): the product output language is ENGLISH,
+    # unconditionally. The old locale switch defaulted to zh whenever there
+    # was no request context — which is ALWAYS for workflow-driven report
+    # generation (background thread) — so English scenarios got a
+    # 请使用中文回答 directive and shipped mixed-language reports (observed:
+    # five English sections + one obedient Chinese one).
+    return (
+        "CRITICAL LANGUAGE REQUIREMENT — The entire report MUST be "
+        "written in English ONLY. This applies to body text, "
+        "headings, tables, bullet points, AND quotations.\n\n"
+        "When you cite a source (agent post, interview, evidence "
+        "snippet) that was originally in Chinese, you MUST translate "
+        "it into English and present ONLY the English translation. "
+        "Do NOT include the original Chinese characters even as a "
+        "parenthetical reference. Do not produce hybrid quotes like "
+        "`\"中文\" (\"English\")` — pick the English version only.\n\n"
+        "The reader does not understand Chinese. Any Chinese "
+        "characters in the output count as a defect."
+    )
 
 
 def _current_date_directive() -> str:
@@ -2160,21 +2163,8 @@ class ReportAgent:
             f"{PLAN_SYSTEM_PROMPT}\n\n{_current_date_directive()}"
             f"\n\n{_strict_language_directive()}"
         )
-        # The consulting template's example section names are English, and the
-        # outline LLM copies them verbatim even for Chinese runs (observed:
-        # English titles over Chinese bodies). Order the title language
-        # explicitly from the requirement's own language — unless the locale
-        # is en, which forces English everywhere via the directive above.
-        _req = self.simulation_requirement or ""
-        _cjk = sum(1 for ch in _req if '一' <= ch <= '鿿')
-        if not (get_locale() or 'zh').startswith('en') \
-                and _cjk >= max(8, len(_req) * 0.2):
-            system_prompt += (
-                "\n\nTITLE LANGUAGE: the simulation requirement is in Chinese, "
-                "so EVERY section title must be written in Chinese. Do NOT "
-                "copy the English template section names — translate their "
-                "intent (e.g. 风险清单, 情景分析, 执行摘要)."
-            )
+        # (Product decision: output is English-only — _strict_language_directive
+        # above covers titles too, so no per-language title override here.)
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),

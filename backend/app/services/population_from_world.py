@@ -49,10 +49,13 @@ _KIND_MIN = {"institution": 2, "group": 2, "public": 3}
 # Representative role ladders per node kind, cycled to fill a node's slots so a
 # single institution reads as an org (decider + researcher + executor + voice),
 # not four clones.
+# English labels — the product's output language is English-only; the old
+# Chinese ladder surfaced verbatim on every non-refined persona card
+# (决策层(副职) under "Singapore Changi Airport").
 _ROLE_LADDER = {
-    "institution": ["决策层(副职)", "研究/政策研究", "执行/业务负责人", "新闻发言人"],
-    "group": ["高管/负责人", "一线运营", "财务/风控", "市场/销售"],
-    "public": ["普通个体", "受影响家庭", "散户/参与者", "从业者"],
+    "institution": ["Deputy Director", "Research & Policy", "Operations Lead", "Spokesperson"],
+    "group": ["Executive / Lead", "Frontline Operations", "Finance & Risk", "Marketing & Sales"],
+    "public": ["Individual", "Affected Household", "Retail Participant", "Industry Worker"],
 }
 
 
@@ -68,31 +71,36 @@ def _knowledge_for(node: Dict[str, Any]) -> int:
 def _info_boundary(node: Dict[str, Any], knowledge: int) -> str:
     kind = node.get("kind")
     if kind == "institution" and node.get("authority", 0) >= 4:
-        return "掌握宏观与政策全局、部门内部数据；从机构职责与全局稳定角度判断。"
+        return ("Sees the macro and policy picture plus internal departmental "
+                "data; judges from institutional mandate and systemic stability.")
     if kind == "institution":
-        return "了解本机构业务与所属行业数据；不掌握上级机构的内部意图。"
+        return ("Knows their own institution's business and its industry's data; "
+                "no visibility into higher authorities' internal intentions.")
     if kind == "group":
-        return "熟悉自身行业的订单/成本/融资；不了解央行内部决策与宏观术语。"
+        return ("Familiar with their own industry's orders/costs/financing; no "
+                "insight into central-bank internals or macro jargon.")
     if kind == "public":
-        return "只清楚与自己直接相关的事（工资、房贷、物价、身边投资）；不懂宏观政策细节，也接触不到官方前瞻指引。"
-    return "了解与自身角色直接相关的信息。"
+        return ("Only knows what directly affects them (wages, mortgage, prices, "
+                "personal investments); no grasp of macro policy detail and no "
+                "access to official forward guidance.")
+    return "Knows the information directly relevant to their own role."
 
 
 def _objective_constraint(node: Dict[str, Any]) -> tuple:
     role = (node.get("role") or "").strip()
     name = node.get("name", "")
     kind = node.get("kind")
-    obj = role or f"维护{name}在本议题上的核心利益"
+    obj = role or f"Protect {name}'s core interests on this topic"
     if kind == "institution" and node.get("authority", 0) >= 4:
-        con = "在实现政策目标的同时避免系统性风险与副作用。"
+        con = "Achieve policy objectives while avoiding systemic risks and side effects."
     elif kind == "institution":
-        con = "在上级政策约束下完成执行，控制自身风险敞口。"
+        con = "Execute within superiors' policy constraints while controlling own risk exposure."
     elif kind == "group":
-        con = "在成本、竞争与政策变化下维持经营与现金流。"
+        con = "Sustain operations and cash flow under cost, competition and policy shifts."
     elif kind == "public":
-        con = "收入与负债(如房贷)约束下的个人财务安全。"
+        con = "Personal financial security under income and debt (e.g. mortgage) constraints."
     else:
-        con = "受自身资源与信息的限制。"
+        con = "Limited by their own resources and information."
     return obj, con
 
 
@@ -152,7 +160,8 @@ def _refine_institution_roles(world: Dict[str, Any], agents: List[Dict[str, Any]
         "You assign realistic internal JOB TITLES to the people an institution "
         "would field on a given topic. Return ONLY a JSON object mapping each "
         "institution name to an array of EXACTLY `count` concise, real position "
-        "titles, in the institution's own language, ordered senior→junior and "
+        "titles, IN ENGLISH (the product's output language — translate local "
+        "titles), ordered senior→junior and "
         "spanning decision / policy-research / execution / spokesperson where it "
         "makes sense. No duplicates, titles only (no personal names)."
     )
@@ -215,7 +224,7 @@ def build_population(world: Dict[str, Any],
         authority = _clamp(n.get("authority", 3), lo=0)
         # influence → how often this agent acts: deciders dominate discourse.
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
-        ladder = _ROLE_LADDER.get(n.get("kind"), ["成员"])
+        ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
         for i in range(count):
             role = ladder[i % len(ladder)]
             agents.append({
@@ -398,13 +407,15 @@ def apply_world_persona(profiles: List[Any], world: Dict[str, Any]) -> List[Any]
             continue
         boundary = _info_boundary(node, _knowledge_for(node))
         ups = _upstream_names(node["id"], nodes_by_id, edges)
-        line = f"【社会角色】你属于「{node['name']}」。信息边界：{boundary}"
+        line = f"[SOCIAL ROLE] You belong to \"{node['name']}\". Information boundary: {boundary}"
         if ups:
-            line += f" 你主要对上游动向做出反应：{'、'.join(ups)}。"
-        line += " 只从你这个角色与你掌握的信息出发发言，不谈职责/认知范围之外的事。"
+            line += f" You mainly react to moves from upstream: {', '.join(ups)}."
+        line += (" Speak only from this role and the information you actually "
+                 "have; never discuss matters beyond your mandate or awareness. "
+                 "Always write in ENGLISH.")
         persona = _get(p, "persona") or ""
-        # idempotent — don't double-prepend on re-runs
-        if "【社会角色】" not in persona:
+        # idempotent — don't double-prepend on re-runs (either language's marker)
+        if "[SOCIAL ROLE]" not in persona and "【社会角色】" not in persona:
             _set(p, "persona", f"{line}\n{persona}")
             touched += 1
     if touched:
@@ -417,13 +428,15 @@ def persona_prompt(agent: Dict[str, Any]) -> str:
     behaviour to its social role — the anti-'free-associating-AI' guard. Meant
     to be prepended to the persona the profile generator produces."""
     stars = lambda k: "★" * int(agent.get(k, 1))
-    listens = "、".join(agent.get("listens_to") or []) or "（无明确上游）"
+    listens = ", ".join(agent.get("listens_to") or []) or "(no explicit upstream)"
     return (
-        f"你是「{agent['institution']}」的{agent['role']}。\n"
-        f"目标：{agent['objective']}\n"
-        f"约束：{agent['constraint']}\n"
-        f"权威 {stars('authority')} · 影响力 {stars('influence')} · 认知 {stars('knowledge')}\n"
-        f"信息边界：{agent['information_boundary']}\n"
-        f"你主要对以下上游的动向做出反应：{listens}\n"
-        "只从你这个社会角色、你掌握的信息出发发言与行动；不要谈论你职责与认知范围之外的事。"
+        f"You are the {agent['role']} of \"{agent['institution']}\".\n"
+        f"Objective: {agent['objective']}\n"
+        f"Constraint: {agent['constraint']}\n"
+        f"Authority {stars('authority')} · Influence {stars('influence')} · Knowledge {stars('knowledge')}\n"
+        f"Information boundary: {agent['information_boundary']}\n"
+        f"You mainly react to moves from: {listens}\n"
+        "Speak and act only from this social role and the information you "
+        "actually have; never discuss matters beyond your mandate or "
+        "awareness. Always write in ENGLISH."
     )

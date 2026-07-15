@@ -743,7 +743,7 @@ class OasisProfileGenerator:
 重要:
 - 所有字段值必须是字符串或数字，不要使用换行符
 - persona必须是一段连贯的文字描述
-- {get_language_instruction()} (gender字段必须用英文male/female)
+- LANGUAGE: ALL output string values (persona, profession, interested_topics, country, ...) MUST be written in ENGLISH — the product's output language. Translate any local-language names or terms. (gender字段必须用英文male/female)
 - 内容要与实体信息保持一致
 - age必须是有效的整数，gender必须是"male"或"female"
 """

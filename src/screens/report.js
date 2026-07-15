@@ -902,11 +902,11 @@ export function createReport() {
   // the chat LLM would happily copy `governmentagency_1_regionalmy_1_296`
   // tokens straight into its replies.
   const _ID_TYPE_MAP = {
-    governmentagency: '政府机构', mediaoutlet: '媒体',
-    transportoperator: '运输运营商', financialinstitution: '金融界',
-    hospitalitybusiness: '酒店餐饮业', constructioncompany: '建筑工程公司',
-    socialmediainfluencer: '社交媒体意见领袖', travelplatform: '旅游平台',
-    person: '受访者', organization: '机构',
+    governmentagency: 'government agency', mediaoutlet: 'media outlet',
+    transportoperator: 'transport operator', financialinstitution: 'financial sector',
+    hospitalitybusiness: 'hospitality business', constructioncompany: 'construction company',
+    socialmediainfluencer: 'social media influencer', travelplatform: 'travel platform',
+    person: 'interviewee', organization: 'organization',
   };
   function stripMachineIds(text) {
     if (!text) return text;
@@ -922,9 +922,9 @@ export function createReport() {
       (match, prefix) => {
         const low = prefix.toLowerCase();
         for (const [key, label] of Object.entries(_ID_TYPE_MAP)) {
-          if (low.startsWith(key)) return `[${label}代表]`;
+          if (low.startsWith(key)) return `[${label} representative]`;
         }
-        return '[受访者]';
+        return '[interviewee]';
       }
     );
     return s;

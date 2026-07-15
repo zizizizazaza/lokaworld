@@ -65,8 +65,8 @@ _WORLD_SYS = (
     '  "summary": "one sentence framing the world",\n'
     '  "domains": ["3-8 fields this topic spans, e.g. Monetary Policy, Banking"],\n'
     '  "countries": ["primary countries/regions involved"],\n'
-    '  "key_variables": ["the measurable quantities that move, e.g. 利率, 汇率, 美元指数, '
-    '外资流向, 出口订单, 居民消费"],\n'
+    '  "key_variables": ["the measurable quantities that move, e.g. interest rates, '
+    'exchange rate, USD index, foreign capital flows, export orders, household consumption"],\n'
     '  "time_horizons": ["immediate (~1mo)", "short (~6mo)", "long (~2yr)"],\n'
     '  "nodes": [\n'
     '    {"id":"snake_case_id","name":"real institution / group / or transmission variable",'
@@ -103,6 +103,9 @@ _WORLD_SYS = (
     "- ~10-18 nodes total (institutions + groups + public + a few channels). Cover "
     "deciders, executors, market participants, affected public, plus media/academic "
     "observers where they matter.\n"
+    "- LANGUAGE: write ALL string values (summary, domains, names, roles, mechanisms, "
+    "key_variables) in ENGLISH, even if the topic is stated in another language. Use "
+    "the official English names of institutions.\n"
     "Output ONLY the JSON object, no prose."
 )
 
@@ -405,10 +408,13 @@ def decision_core(world: Dict[str, Any], min_authority: int = 4) -> List[Dict[st
     return [n for n in (world.get("nodes") or []) if n.get("authority", 0) >= min_authority]
 
 
-_CATEGORY_CN = {
-    "government": "政府机构", "financial": "金融机构", "market": "市场主体",
-    "international": "国际机构", "media": "媒体", "academic": "学术/智库",
-    "public": "公众",
+# PRODUCT DECISION (2026-07): output is English-only — these bucket names
+# surface in the KG legend, ontology entity types and agents' source_entity_type.
+_CATEGORY_LABEL = {
+    "government": "Government Agency", "financial": "Financial Institution",
+    "market": "Market Participant", "international": "International Organization",
+    "media": "Media", "academic": "Academia / Think Tank",
+    "public": "Public",
 }
 
 
@@ -425,11 +431,11 @@ def world_to_ontology(world: Dict[str, Any]) -> Dict[str, Any]:
     ent: Dict[str, Dict[str, Any]] = {}
     for n in nodes:
         if n.get("kind") == "channel":
-            key, desc = "传导变量", "冲击在系统中流经的传导变量（汇率/利率/资本流动等）"
+            key, desc = "Transmission Variable", "Variables the shock flows through (FX, rates, capital flows, etc.)"
         elif n.get("authority", 0) >= 4:
-            key, desc = "决策核心", "决定结果的上游决策机构"
+            key, desc = "Decision Core", "Upstream decision-making institutions that determine the outcome"
         else:
-            key = _CATEGORY_CN.get(n.get("category"), n.get("category") or "主体")
+            key = _CATEGORY_LABEL.get(n.get("category"), n.get("category") or "Actor")
             desc = f"{key} · {n.get('role', '')}"[:120]
         slot = ent.setdefault(key, {"name": key, "description": desc, "examples": []})
         if len(slot["examples"]) < 5 and n.get("name"):

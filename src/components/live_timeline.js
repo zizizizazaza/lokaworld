@@ -1105,18 +1105,18 @@ export function mountLiveTimeline(panelBody) {
         const edges = Array.isArray(d.edges) ? d.edges : [];
         addRow(nid, {
           icon: 'box',
-          primary: `**世界已构建** · ${nodes.length} 个节点 / ${edges.length} 条影响链`,
+          primary: `**World built** · ${nodes.length} nodes / ${edges.length} influence links`,
           sub: (d.domains || []).slice(0, 6).join(' · '),
         });
         if ((d.decision_core || []).length) {
-          addRow(nid, { icon: 'users', primary: `决策核心 · **${(d.decision_core || []).join(' / ')}**` });
+          addRow(nid, { icon: 'users', primary: `Decision core · **${(d.decision_core || []).join(' / ')}**` });
         }
         const chans = nodes.filter(n => n && n.kind === 'channel').map(n => n.name);
         if (chans.length) {
-          addRow(nid, { icon: 'link', primary: `传导变量 · ${chans.join(' · ')}` });
+          addRow(nid, { icon: 'link', primary: `Transmission channels · ${chans.join(' · ')}` });
         }
         if ((d.key_variables || []).length) {
-          addRow(nid, { icon: 'pulse', primary: `关键变量 · ${(d.key_variables || []).slice(0, 8).join(' · ')}` });
+          addRow(nid, { icon: 'pulse', primary: `Key variables · ${(d.key_variables || []).slice(0, 8).join(' · ')}` });
         }
         break;
       }

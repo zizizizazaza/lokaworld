@@ -371,25 +371,26 @@ def _strip_machine_ids(md: str) -> str:
     here so users never see those tokens.
 
     Patterns scrubbed:
-      governmentagency_1_regionalth_3_771   → "[政府机构代表]"
-      mediaoutlet_2_local_0_996             → "[媒体]"
+      governmentagency_1_regionalth_3_771   → "[government agency representative]"
+      mediaoutlet_2_local_0_996             → "[media outlet]"
       Bare " (governmentagency_..._NNN)"     → ""
     """
     import re
     if not md:
         return md
 
+    # English display names — the report output language is English (2026-07).
     type_map = {
-        "governmentagency":     "政府机构",
-        "mediaoutlet":          "媒体",
-        "transportoperator":    "运输运营商",
-        "financialinstitution": "金融界",
-        "hospitalitybusiness":  "酒店餐饮业",
-        "constructioncompany":  "建筑工程公司",
-        "socialmediainfluencer":"社交媒体意见领袖",
-        "travelplatform":       "旅游平台",
-        "person":               "受访者",
-        "organization":         "机构",
+        "governmentagency":     "government agency",
+        "mediaoutlet":          "media outlet",
+        "transportoperator":    "transport operator",
+        "financialinstitution": "financial sector",
+        "hospitalitybusiness":  "hospitality business",
+        "constructioncompany":  "construction company",
+        "socialmediainfluencer":"social media influencer",
+        "travelplatform":       "travel platform",
+        "person":               "interviewee",
+        "organization":         "organization",
     }
 
     # Drop "(type_N_regional…_NNN)" parenthetical citations entirely — they
@@ -434,8 +435,8 @@ def _strip_machine_ids(md: str) -> str:
         low = token.lower()
         for key, label in type_map.items():
             if low.startswith(key):
-                return f"[{label}代表]"
-        return "[受访者]"
+                return f"[{label} representative]"
+        return "[interviewee]"
 
     md = re.sub(
         r"(?<![A-Za-z0-9_])(?:[A-Za-z][a-zA-Z]+)(?:_\d+){1,2}(?:_(?:local|regional[a-zA-Z]{2,4}))?(?:_\d+){1,3}(?![A-Za-z0-9_])",

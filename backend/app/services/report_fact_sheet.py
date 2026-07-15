@@ -100,7 +100,8 @@ Rules — violations get the sheet rejected by a machine validator:
 5. source tags are honest: "WEB" only for facts in the provided search
    results (cite them in note); "MODELED" for your estimate;
    "ASSUMED" for pure working assumptions.
-6. Use the language of the question for labels/notes; keys stay English.
+6. Write ALL labels/notes in ENGLISH regardless of the question's language
+   (the product output language); keys stay English too.
 7. Be conservative: plausible ranges beat impressive point values. Sanity-
    check magnitudes (e.g. tickets = attendance x realistic average price).
 """

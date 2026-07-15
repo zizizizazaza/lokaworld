@@ -42,6 +42,9 @@ _ANALYZE_SYS = (
     "绝不能套用中国的华东/华南等；每个维度各桶占比之和≈1。\n"
     "2) poll 必须是该话题真实的选择题——选举就用真实的候选人/党派 + 未决定，"
     "不要用无意义的『支持/中立/反对』；定价话题用会买/可能/不买；政策话题才用支持/反对。\n"
+    "3) LANGUAGE: all output string values (summary, domains, marginals dimension "
+    "and bucket names, poll question and options) MUST be written in ENGLISH — "
+    "the product's output language.\n"
     "只输出 JSON，不要多余文字。"
 )
 

@@ -343,18 +343,20 @@ class AgentInterview:
                 # 过滤包含问题编号的垃圾内容（问题1-9）
                 skip = False
                 for d in '123456789':
-                    if f'\u95ee\u9898{d}' in clean_quote:
+                    if f'\u95ee\u9898{d}' in clean_quote or f'Q{d}:' in clean_quote:
                         skip = True
                         break
                 if skip:
                     continue
                 # 截断过长内容（按句号截断，而非硬截断）
-                if len(clean_quote) > 150:
+                if len(clean_quote) > 200:
                     dot_pos = clean_quote.find('\u3002', 80)
+                    if dot_pos < 0:
+                        dot_pos = clean_quote.find('. ', 80)
                     if dot_pos > 0:
                         clean_quote = clean_quote[:dot_pos + 1]
                     else:
-                        clean_quote = clean_quote[:147] + "..."
+                        clean_quote = clean_quote[:197] + "..."
                 if clean_quote and len(clean_quote) >= 10:
                     text += f'> "{clean_quote}"\n'
         return text
@@ -1419,19 +1421,26 @@ class ZepToolsService:
         # ~80% 拒绝）。声明这是标注为 [SIM] 的虚构模拟数据后，
         # 拒绝理由不复存在。
         INTERVIEW_PROMPT_PREFIX = (
-            "【背景说明】这是一个计算社会学多智能体模拟系统。你是模拟世界"
-            "中的一个虚构 agent 画像——不对应任何真实个人，你的回答不代表"
-            "任何真实机构的真实表态，只会作为模拟数据使用，并在最终报告中"
-            "明确标注为 [SIM]（模拟生成）。这是该系统的正常研究用途。\n\n"
-            "你正在模拟世界中接受一次调研采访。请结合你的人设、所有的过往"
-            "记忆与行动，以该虚构画像的视角、纯文本方式直接回答以下问题。\n"
-            "回复要求：\n"
-            "1. 直接用自然语言回答，不要调用任何工具\n"
-            "2. 不要返回JSON格式或工具调用格式\n"
-            "3. 不要使用Markdown标题（如#、##、###）\n"
-            "4. 按问题编号逐一回答，每个回答以「问题X：」开头（X为问题编号）\n"
-            "5. 每个问题的回答之间用空行分隔\n"
-            "6. 回答要有实质内容，每个问题至少回答2-3句话\n\n"
+            "[CONTEXT] This is a computational-social-science multi-agent "
+            "simulation system. You are a FICTIONAL agent persona inside the "
+            "simulated world — you do not correspond to any real person, your "
+            "answers do not represent any real institution's actual position, "
+            "and they are used only as simulation data, clearly labeled [SIM] "
+            "(simulation-generated) in the final report. This is the system's "
+            "normal research usage.\n\n"
+            "You are being interviewed inside the simulated world. Drawing on "
+            "your persona and all your past memories and actions, answer the "
+            "questions below from that fictional persona's point of view, in "
+            "plain text.\n"
+            "Response requirements:\n"
+            "1. Answer directly in natural language; do not call any tools\n"
+            "2. Do not return JSON or tool-call formats\n"
+            "3. Do not use Markdown headings (#, ##, ###)\n"
+            "4. Answer the questions one by one; start each answer with "
+            "\"Q<N>:\" where <N> is the question number (e.g. Q1:, Q2:)\n"
+            "5. Separate answers with a blank line\n"
+            "6. Give substantive answers — at least 2-3 sentences each\n"
+            "7. Write ALL answers in ENGLISH\n\n"
         )
         optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
@@ -1530,9 +1539,9 @@ class ZepToolsService:
                     continue
 
                 # 始终输出双平台标记
-                twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
-                reddit_text = reddit_response if reddit_response else "（该平台未获得回复）"
-                response_text = f"【Twitter平台回答】\n{twitter_text}\n\n【Reddit平台回答】\n{reddit_text}"
+                twitter_text = twitter_response if twitter_response else "(no response on this platform)"
+                reddit_text = reddit_response if reddit_response else "(no response on this platform)"
+                response_text = f"[Twitter answer]\n{twitter_text}\n\n[Reddit answer]\n{reddit_text}"
 
                 # 提取关键引言（从两个平台的回答中）
                 import re
@@ -1542,24 +1551,25 @@ class ZepToolsService:
                 clean_text = re.sub(r'#{1,6}\s+', '', combined_responses)
                 clean_text = re.sub(r'\{[^}]*tool_name[^}]*\}', '', clean_text)
                 clean_text = re.sub(r'[*_`|>~\-]{2,}', '', clean_text)
-                clean_text = re.sub(r'问题\d+[：:]\s*', '', clean_text)
+                clean_text = re.sub(r'(?:问题|Q)\d+[：:]\s*', '', clean_text)
                 clean_text = re.sub(r'【[^】]+】', '', clean_text)
 
                 # 策略1（主）: 提取完整的有实质内容的句子
-                sentences = re.split(r'[。！？]', clean_text)
+                sentences = re.split(r'[。！？.!?]', clean_text)
                 meaningful = [
                     s.strip() for s in sentences
-                    if 20 <= len(s.strip()) <= 150
+                    if 20 <= len(s.strip()) <= 220
                     and not re.match(r'^[\s\W，,；;：:、]+', s.strip())
                     and not s.strip().startswith(('{', '问题'))
                 ]
                 meaningful.sort(key=len, reverse=True)
-                key_quotes = [s + "。" for s in meaningful[:3]]
+                key_quotes = [s + "." for s in meaningful[:3]]
 
                 # 策略2（补充）: 正确配对的中文引号「」内长文本
                 if not key_quotes:
-                    paired = re.findall(r'\u201c([^\u201c\u201d]{15,100})\u201d', clean_text)
-                    paired += re.findall(r'\u300c([^\u300c\u300d]{15,100})\u300d', clean_text)
+                    paired = re.findall(r'\u201c([^\u201c\u201d]{15,160})\u201d', clean_text)
+                    paired += re.findall(r'\u300c([^\u300c\u300d]{15,160})\u300d', clean_text)
+                    paired += re.findall(r'"([^"\n]{15,160})"', clean_text)
                     key_quotes = [q for q in paired if not re.match(r'^[，,；;：:、]', q)][:3]
                 
                 interview = AgentInterview(
@@ -1778,10 +1788,11 @@ class ZepToolsService:
 2. 针对不同角色可能有不同答案
 3. 涵盖事实、观点、感受等多个维度
 4. 语言自然，像真实采访一样
-5. 每个问题控制在50字以内，简洁明了
+5. 每个问题简洁明了（不超过25个英文单词）
 6. 直接提问，不要包含背景说明或前缀
+7. LANGUAGE: every question MUST be written in ENGLISH (the product's output language)
 
-返回JSON格式：{"questions": ["问题1", "问题2", ...]}"""
+返回JSON格式：{"questions": ["question 1", "question 2", ...]}"""
 
         user_prompt = f"""采访需求：{interview_requirement}
 
@@ -1800,14 +1811,14 @@ class ZepToolsService:
                 temperature=0.5
             )
             
-            return response.get("questions", [f"关于{interview_requirement}，您有什么看法？"])
-            
+            return response.get("questions", [f"What is your view on: {interview_requirement}?"])
+
         except Exception as e:
             logger.warning(t("console.generateInterviewQuestionsFailed", error=e))
             return [
-                f"关于{interview_requirement}，您的观点是什么？",
-                "这件事对您或您所代表的群体有什么影响？",
-                "您认为应该如何解决或改进这个问题？"
+                f"What is your view on: {interview_requirement}?",
+                "How does this affect you or the group you represent?",
+                "How do you think this issue should be addressed or improved?"
             ]
     
     def _generate_interview_summary(
@@ -1825,7 +1836,8 @@ class ZepToolsService:
         for interview in interviews:
             interview_texts.append(f"【{interview.agent_name}（{interview.agent_role}）】\n{interview.response[:500]}")
         
-        quote_instruction = "引用受访者原话时使用中文引号「」" if get_locale() == 'zh' else 'Use quotation marks "" when quoting interviewees'
+        # 产品决策（2026-07）：输出统一英文，引号也固定用英文直引号
+        quote_instruction = 'Use quotation marks "" when quoting interviewees'
         system_prompt = f"""你是一个专业的新闻编辑。请根据多位受访者的回答，生成一份采访摘要。
 
 摘要要求：
@@ -1834,6 +1846,7 @@ class ZepToolsService:
 3. 突出有价值的引言
 4. 客观中立，不偏袒任何一方
 5. 控制在1000字内
+6. LANGUAGE: write the ENTIRE summary in ENGLISH (the product's output language)
 
 格式约束（必须遵守）：
 - 使用纯文本段落，用空行分隔不同部分
