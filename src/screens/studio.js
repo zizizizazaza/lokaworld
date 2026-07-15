@@ -412,7 +412,8 @@ export function createStudio(onExit) {
     runId: null,
     cursor: 0,           // timeline event cursor (max consumed event id)
     agentTotal: 0,       // from agents_total
-    agentIds: new Set(), // dedup for agent_spawned
+    agentIds: new Set(), // dedup for agent_spawned (marked at enqueue time)
+    agentQueue: [],      // spawned-but-not-yet-admitted events (drip pacing)
     agents: [],          // mapped into the SIM sample_agents shape
     world: null,         // world_built → {nodes, edges} for buildWorldGraph()
     totalRounds: 0,
@@ -428,8 +429,9 @@ export function createStudio(onExit) {
     stopped: false,
   };
   function resetLive() {
+    if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
-    LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agents = [];
+    LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agentQueue = []; LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
     LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
@@ -577,6 +579,43 @@ export function createStudio(onExit) {
     }
   }
   const AGENT_CARD_CAP = 6;   // chat card shows a sample; the full crowd lives on the Population tab
+
+  // ── agent_spawned drip ──────────────────────────────────────────────────
+  // Admit queued agents at a steady visual rate. Adaptive: a big backlog
+  // (reattach replay, burst after a slow poll) drains in ~2.5s, a live
+  // trickle goes one at a time. Flushed instantly when the profiles node
+  // completes so the beat handoff never waits on the animation.
+  let agentDripTimer = null;
+  function admitAgent(d) {
+    LIVE.agents.push(mapAgentEvent(d));
+    _population = null;   // Population tab cache now stale
+    state.agentGen = LIVE.agents.length;
+    if (state.agentCards < Math.min(AGENT_CARD_CAP, LIVE.agents.length)) {
+      state.agentCards = Math.min(AGENT_CARD_CAP, LIVE.agents.length);
+      refreshProc2();
+    }
+  }
+  function ensureAgentDrip() {
+    if (agentDripTimer) return;
+    agentDripTimer = setInterval(() => {
+      const q = LIVE.agentQueue;
+      if (!q.length) { clearInterval(agentDripTimer); agentDripTimer = null; return; }
+      const n = Math.max(1, Math.ceil(q.length / 25));
+      for (let i = 0; i < n && q.length; i++) admitAgent(q.shift());
+      updateGenBar();
+      // Hang the new agents onto the world graph in small waves (the 3D
+      // rebuild is too heavy to churn per agent).
+      if (LIVE.world && (LIVE.agents.length % 5 === 0 || !q.length)) refreshWorld();
+    }, 110);
+  }
+  function flushAgentQueue() {
+    if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
+    if (!LIVE.agentQueue.length) return;
+    while (LIVE.agentQueue.length) admitAgent(LIVE.agentQueue.shift());
+    updateGenBar();
+    if (LIVE.world) refreshWorld();
+  }
+
   function consumeRunEvent(ev) {
     const d = (ev && ev.data) || {};
     switch (ev.type) {
@@ -585,20 +624,15 @@ export function createStudio(onExit) {
         updateGenBar();
         break;
       case 'agent_spawned':
+        // Backend emits one event per generated profile, but parallel
+        // generation + the 2s timeline poll means they ARRIVE in bursts of
+        // dozens. Queue them and admit via the drip timer so the counter,
+        // roster cards and graph dots stream in one by one (like the
+        // simulation screen's grow-in) instead of popping all at once.
         if (d.id == null || LIVE.agentIds.has(String(d.id))) break;
         LIVE.agentIds.add(String(d.id));
-        LIVE.agents.push(mapAgentEvent(d));
-        _population = null;   // Population tab cache now stale
-        state.agentGen = LIVE.agents.length;
-        if (state.agentCards < Math.min(AGENT_CARD_CAP, LIVE.agents.length)) {
-          state.agentCards = Math.min(AGENT_CARD_CAP, LIVE.agents.length);
-          refreshProc2();
-        } else {
-          updateGenBar();
-        }
-        // Hang the new agents onto the world graph in waves (every 10th, so
-        // the 3D rebuild doesn't churn per event).
-        if (LIVE.world && LIVE.agents.length % 10 === 0) refreshWorld();
+        LIVE.agentQueue.push(d);
+        ensureAgentDrip();
         break;
       case 'world_built': {
         const kindColor = (k) => (k === 'institution' ? ORG_PALETTE[0]
@@ -620,7 +654,11 @@ export function createStudio(onExit) {
             label: e.mechanism || e.label || 'influences',
           })),
         };
-        refreshWorld();
+        // If the graph tab is sitting on the "Forming the world model…"
+        // ambience (no graph mounted), swap to the REAL graph now with its
+        // grow-in; otherwise just refresh the mounted one.
+        if (state.simStarted && state.tab === 'graph' && !kgHandle) renderWork();
+        else refreshWorld();
         break;
       }
       case 'round_progress': {
@@ -741,6 +779,7 @@ export function createStudio(onExit) {
   }
   // Mirrors the mock populate-timer's completion block (kept in sync by hand).
   function populateDoneLive() {
+    flushAgentQueue();            // the beat is over — admit any queued agents now
     if (state.stageIdx >= 3) return;
     state.agentGen = Math.max(state.agentGen, LIVE.agents.length);
     state.stageIdx = 3;
@@ -755,6 +794,7 @@ export function createStudio(onExit) {
   }
   // Mirrors the mock run-timer's completion block.
   function runSimDoneLive() {
+    flushAgentQueue();            // safety: no queued agents past the sim beat
     if (state.stageIdx >= 4) return;
     // Flush any rounds whose block hasn't been appended yet.
     liveRoundGroups().forEach((g) => {
@@ -1134,18 +1174,26 @@ export function createStudio(onExit) {
     // card stays compact and shows more.
     const counts = {};
     ecoDirs().forEach((d) => { counts[d.short] = d.count; });
-    const countOf = (a) => counts[(a.short || '').trim()] || 40;
-    let total = 0, gcount = 0;
+    // null count = a live run whose real per-axis sizes haven't streamed in
+    // yet (axis_expanded) — show "sizing…" rather than a fabricated number.
+    const countOf = (a) => {
+      const v = counts[(a.short || '').trim()];
+      return v === undefined ? 40 : v;
+    };
+    let total = 0, gcount = 0, totalUnknown = false;
     const used = new Set();
     const sectionHtml = (label, color, groups) => {
-      const sub = groups.reduce((s, a) => s + countOf(a), 0);
-      total += sub; gcount += groups.length;
+      const vals = groups.map(countOf);
+      const known = vals.every((v) => v != null);
+      const sub = known ? vals.reduce((s, v) => s + v, 0) : null;
+      if (known) total += sub; else totalUnknown = true;
+      gcount += groups.length;
       const chips = groups.map((a) => `<span>${_esc(a.short.trim())}</span>`).join('');
       return `<div class="${NS}-scard-grp">
           <div class="${NS}-scard-grp-hd">
             <span class="${NS}-scard-dot" style="--c:${color}"></span>
             <b>${_esc(label)}</b>
-            <em>${sub} stakeholders</em>
+            <em>${sub != null ? `${sub} stakeholders` : 'sizing…'}</em>
           </div>
           <div class="${NS}-scard-chips">${chips}</div>
         </div>`;
@@ -1165,7 +1213,7 @@ export function createStudio(onExit) {
     dimsCardEl.innerHTML = `
       <div class="${NS}-proc ${NS}-scard">
         <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel('dimensions')}</span></div>
-        ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: total, label: 'stakeholders' }])}
+        ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: totalUnknown ? '—' : total, label: 'stakeholders' }])}
         ${sections}${orphanHtml}
       </div>`;
     toBottom();
@@ -1466,6 +1514,15 @@ export function createStudio(onExit) {
     // Real run: per-axis stakeholder counts come from axis_expanded events.
     if (LIVE.active && LIVE.axes.length) {
       return LIVE.axes.map((a) => ({ short: a.short, count: a.count || 0 }));
+    }
+    // Live run but the real counts haven't arrived yet: the sizes are simply
+    // UNKNOWN — never show the mock 40-per-group estimates as if they were
+    // data (a "440 stakeholders" total seconds after Run-click reads as
+    // fabricated, because it is).
+    if (liveOn()) {
+      return state.axes
+        .filter((a) => (a.short || '').trim())
+        .map((a) => ({ short: a.short.trim(), count: null }));
     }
     const byShort = {};
     SIM.step2_map_the_ecosystem.directions.forEach((d) => { byShort[d.short] = d.count; });
@@ -2684,6 +2741,24 @@ export function createStudio(onExit) {
   }
 
   function renderKGWork() {
+    // Live run, world model not built yet: keep the "Forming the world
+    // model…" ambience instead of the synthetic org/group/member preview.
+    // Rendering fabricated structure (and its ~40-per-group member dots)
+    // for the minutes before world_built lands read as real data that then
+    // "mysteriously" got replaced — the swap confused more than it helped.
+    // Mock walkthroughs (no live run) keep the synthetic preview.
+    if (liveOn() && state.phase === 'simulating' && !(LIVE.world && LIVE.world.nodes.length)) {
+      teardownKG();
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-kg">
+          <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+          <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
+        </div>`;
+      wireProgress();
+      wireTabs();
+      mountAmbience('Forming the world model');
+      return;
+    }
     work.innerHTML = workHeaderHtml() + kgPanelHtml();
     wireProgress();
     wireTabs();
@@ -3306,6 +3381,7 @@ export function createStudio(onExit) {
     document.body.classList.remove('st-studio-active');
     clearInterval(simTimer);
     clearInterval(popTimer);
+    if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
     clearKGTimers();
     teardownKG();
     teardownSparkles();
