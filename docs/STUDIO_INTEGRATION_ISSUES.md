@@ -27,8 +27,8 @@
 | 状态 | # | 问题 | 根因 | 归属/修法 |
 |---|---|---|---|---|
 | ✅ `98bd5db` | B1 | 报告中英混合:章节标题英文、正文中文 | `report_agent` 的章节正文有 `_strict_language_directive()`(跟随问题语言),但大纲规划 `plan_outline` 的提示词没有语言指令 | 我修(report 侧):plan_outline 补同一条语言指令 |
-| ⬜ | B2 | `generate_axes` 对部分话题返回 0 条轴走兜底(后端日志反复出现 `generate_axes returned 0 axes — falling back`),导致 A2 的 mock 群体错配 | 同事的 `stakeholder_expander.generate_axes`,原因待查(可能是输出解析或提示词) | **转同事排查** |
-| ⬜ | B3 | 人设卡 country 全是"中国"(新加坡话题也是) | `oasis_profile_generator` 里 country 缺省写死 `"中国"` 兜底 | 一行修:按世界节点地域填充或缺省留空;动手前和同事打招呼(他的人口代码) |
+| ✅ `2563fd0` | B2 | `generate_axes` 对部分话题返回 0 条轴走兜底(后端日志反复出现 `generate_axes returned 0 axes — falling back`),导致 A2 的 mock 群体错配 | 同事的 `stakeholder_expander.generate_axes`,原因待查(可能是输出解析或提示词) | **转同事排查** |
+| ✅ `2563fd0` | B3 | 人设卡 country 全是"中国"(新加坡话题也是) | `oasis_profile_generator` 里 country 缺省写死 `"中国"` 兜底 | 一行修:按世界节点地域填充或缺省留空;动手前和同事打招呼(他的人口代码) |
 
 ## C 类:交互/产品决策(需与前端同事对齐)
 
