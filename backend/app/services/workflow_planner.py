@@ -181,9 +181,9 @@ def _default_linear_dag(question: str, mode: RunMode,
         "confidence_level": confidence_level,
         "nodes": [
             {"id": "build_world", "name": "Build the World",
-             "description": "Reconstruct the social system behind the topic — institutions, groups, transmission channels, and the influence graph — before generating any agent.",
+             "description": "Instantiate the ontology into the concrete social system behind the topic — institutions, groups, transmission channels, and the influence graph — before generating any agent.",
              "type": "tool", "tool": "world_building",
-             "inputs": ["question"], "produces": ["world"],
+             "inputs": ["ontology"], "produces": ["world"],
              "decision_point": None, "est_minutes": 1},
             {"id": "stakeholders", "name": "Stakeholder expansion",
              "description": "Identify the groups of actors relevant to the question.",
@@ -196,9 +196,9 @@ def _default_linear_dag(question: str, mode: RunMode,
              "inputs": ["stakeholders"], "produces": ["ontology"],
              "decision_point": None, "est_minutes": 3},
             {"id": "profiles", "name": "Agent profile generation",
-             "description": f"Create {agent_count} OASIS agent profiles directly from the ontology + stakeholder map (no Zep graph required).",
+             "description": f"Create {agent_count} OASIS agent profiles from the world's population — each agent bound to an influence-graph node (no Zep graph required).",
              "type": "tool", "tool": "profile_generation",
-             "inputs": ["ontology"], "produces": ["profiles"],
+             "inputs": ["world"], "produces": ["profiles"],
              "decision_point": None, "est_minutes": 5},
             {"id": "simulation", "name": "Simulation run",
              "description": f"Run {max_rounds} rounds of OASIS multi-agent simulation.",
@@ -217,9 +217,12 @@ def _default_linear_dag(question: str, mode: RunMode,
              "decision_point": None, "est_minutes": 3},
         ],
         "edges": [
-            ["build_world", "stakeholders"],
+            # stakeholders → ontology → build_world → profiles → …
+            # build_world runs AFTER ontology so it instantiates the ontology
+            # (ontology → world) and reuses the project ontology set up.
             ["stakeholders", "ontology"],
-            ["ontology", "profiles"],
+            ["ontology", "build_world"],
+            ["build_world", "profiles"],
             ["profiles", "simulation"],
             ["simulation", "charts"],
             ["charts", "report"],
@@ -231,11 +234,114 @@ def _new_workflow_id() -> str:
     return "wf_" + uuid.uuid4().hex[:12]
 
 
+def _prepend_build_world(payload: Dict[str, Any]) -> None:
+    """Force a `build_world` node into every DAG — whether the plan was
+    LLM-generated or the default. The LLM planner doesn't know about the
+    world-building tool, so without this the 'Build the World' stage silently
+    never runs. Idempotent: skips if one is already present.
+
+    Placement: build_world runs RIGHT AFTER ontology_generation when that stage
+    exists, so it can consume the ontology (ontology → world) and reuse the
+    project ontology_generation already set up. If there's no ontology stage it
+    falls back to running first."""
+    nodes = payload.get("nodes") or []
+    if any(isinstance(n, dict) and n.get("tool") == "world_building" for n in nodes):
+        return
+    edges = [list(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
+    bw = {
+        "id": "build_world", "name": "Build the World",
+        "description": "Reconstruct the social system behind the topic — "
+                       "institutions, groups, transmission channels, and the "
+                       "influence graph — before generating any agent.",
+        "type": "tool", "tool": "world_building",
+        "inputs": ["question"], "produces": ["world"],
+        "decision_point": None, "est_minutes": 1,
+    }
+    # Anchor: splice build_world RIGHT AFTER the last document-processing stage
+    # that exists, so it can consume that stage's output as grounding:
+    #   entity_extraction (Zep pulled real doc entities) > graph_construction >
+    #   ontology_generation. When Zep is enabled, this puts build_world after
+    #   entity_extraction so the world is grounded in the extracted entities.
+    #   When Zep is skipped, _drop_zep_stages (which runs next) removes those two
+    #   stages and bridges — collapsing this back to ontology → build_world.
+    _by_tool = {}
+    for n in nodes:
+        if isinstance(n, dict) and n.get("tool"):
+            _by_tool.setdefault(n["tool"], n.get("id"))
+    anchor = (_by_tool.get("entity_extraction") or _by_tool.get("graph_construction")
+              or _by_tool.get("ontology_generation"))
+    if anchor:
+        # Splice build_world between the anchor and its successors:
+        #   anchor → build_world → (former successors)
+        succ = [(a, b) for a, b in edges if a == anchor]
+        rest = [[a, b] for a, b in edges if a != anchor]
+        payload["nodes"] = nodes + [bw]
+        payload["edges"] = (rest + [[anchor, "build_world"]]
+                            + [["build_world", b] for _, b in succ])
+    else:
+        node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]
+        targets = {b for _, b in edges}
+        entries = [nid for nid in node_ids if nid not in targets] or node_ids[:1]
+        payload["nodes"] = [bw] + nodes
+        payload["edges"] = [["build_world", nid] for nid in entries] + edges
+
+
+def _drop_zep_stages(payload: Dict[str, Any]) -> None:
+    """When LOKA_SKIP_ZEP is set, remove ONLY the slow Zep-cloud graph stages
+    (graph_construction + entity_extraction) and reconnect edges around them.
+    These two are the ~40-min bottleneck.
+
+    ontology_generation is deliberately KEPT: it's a fast local LLM step that
+    also does essential project setup (mints project_id, stores the requirement
+    and extracted text) which everything downstream depends on. build_world then
+    consumes that ontology to construct the world. Off by default."""
+    import os as _os
+    if (_os.environ.get("LOKA_SKIP_ZEP") or "").lower() not in ("1", "true", "yes"):
+        return
+    nodes = payload.get("nodes") or []
+    edges = [tuple(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
+    drop = {n.get("id") for n in nodes if isinstance(n, dict)
+            and n.get("tool") in ("graph_construction", "entity_extraction")}
+    if not drop:
+        return
+    succs: Dict[str, list] = {}
+    for a, b in edges:
+        succs.setdefault(a, []).append(b)
+
+    def _nearest_kept(x: str, seen: set) -> set:
+        """Nearest non-dropped descendants of x, tunnelling through dropped
+        nodes (handles chains like graph→entity→profiles)."""
+        if x not in drop:
+            return {x}
+        out: set = set()
+        for nxt in succs.get(x, []):
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            out |= _nearest_kept(nxt, seen)
+        return out
+
+    new_edges: list = []
+    for a, b in edges:
+        if a in drop:
+            continue                     # a's outgoing gets bridged via its own predecessors
+        for tgt in _nearest_kept(b, set()):
+            if [a, tgt] not in new_edges:
+                new_edges.append([a, tgt])
+    payload["nodes"] = [n for n in nodes
+                        if not (isinstance(n, dict) and n.get("id") in drop)]
+    payload["edges"] = new_edges
+
+
 def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     """Coerce the raw LLM output dict into a WorkflowDAG, raising
     ValidationError if it's malformed."""
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
+    _prepend_build_world(payload)
+    _drop_zep_stages(payload)
     dag = WorkflowDAG.model_validate(payload)
     dag = _strip_zep_nodes_without_key(dag)
     return _fix_dependencies(dag)

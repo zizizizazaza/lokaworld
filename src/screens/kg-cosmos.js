@@ -115,7 +115,9 @@ export function mountCosmosGraph(canvas, modal, getData) {
     linkColor: 'rgba(180,190,210,0.22)',
     linkWidth: 0.55,
     linkWidthScale: 1,
-    linkArrows: false,
+    // Directed arrows: the influence graph's edges are causal (A shapes B), so
+    // show direction. Harmless on the older undirected-ish graphs.
+    linkArrows: true,
     curvedLinks: false,
     linkGreyoutOpacity: 0.04,
 

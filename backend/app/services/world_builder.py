@@ -258,14 +258,98 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
     }
 
 
+def _ontology_hint(ontology: Optional[Dict[str, Any]]) -> str:
+    """Render the ontology's entity/edge types as grounding context for the
+    world prompt. Accepts either the raw ontology dict or one wrapped under an
+    'ontology' key. Returns '' when there's nothing usable."""
+    if not isinstance(ontology, dict):
+        return ""
+    root = ontology.get("ontology") if isinstance(ontology.get("ontology"), dict) else ontology
+    ents = root.get("entity_types") or root.get("entities") or []
+    edges = root.get("edge_types") or root.get("edges") or root.get("relations") or []
+    def _names(items):
+        out = []
+        for it in items:
+            if isinstance(it, dict):
+                nm = it.get("name") or it.get("type") or it.get("label")
+                if nm:
+                    out.append(str(nm))
+            elif it:
+                out.append(str(it))
+        return out
+    en, ed = _names(ents), _names(edges)
+    if not en and not ed:
+        return ""
+    parts = ["\nThis topic's ontology has already been generated. INSTANTIATE it —"
+             " the world's nodes should be concrete instances of these entity types,"
+             " and the influence edges should realise these relation types:"]
+    if en:
+        parts.append("Entity types: " + ", ".join(en[:30]))
+    if ed:
+        parts.append("Relation types: " + ", ".join(ed[:30]))
+    return "\n".join(parts)
+
+
+def _document_grounding(doc_text: Optional[str] = None,
+                        real_entities: Optional[List[str]] = None) -> str:
+    """Build the grounding block that ties the world to the user's uploaded data.
+
+    Two sources, one channel — this is the single place external data enters the
+    world (build_world stays the ONLY graph; nothing else draws a competing one):
+      • real_entities — concrete names a heavier extractor (e.g. Zep) pulled from
+        a long document; strongest signal, listed first.
+      • doc_text — raw document text (truncated); used directly for short/medium
+        documents the LLM can read in one shot.
+    Returns '' when neither is present (topic-only run → generic world)."""
+    parts: List[str] = []
+    if real_entities:
+        names = [str(e).strip() for e in real_entities if str(e).strip()]
+        # de-dup preserving order
+        seen = set()
+        uniq = [n for n in names if not (n.lower() in seen or seen.add(n.lower()))]
+        if uniq:
+            parts.append(
+                "\nThese REAL entities were extracted from the user's uploaded "
+                "document. PREFER them as the world's nodes and route the influence "
+                "edges through the relationships among them (add outside actors only "
+                "if essential to the causal chain):\n" + ", ".join(uniq[:80]))
+    if doc_text:
+        txt = str(doc_text).strip()
+        if txt:
+            snippet = txt[:6000]
+            parts.append(
+                "\nThe user uploaded a document — GROUND the world in it: prefer the "
+                "institutions, organizations and people actually named below as the "
+                "world's nodes, and base influence edges on relationships it "
+                "describes, rather than building a generic world from topic "
+                "knowledge alone.\n--- DOCUMENT (verbatim) ---\n" + snippet
+                + ("\n…(truncated)" if len(txt) > 6000 else "")
+                + "\n--- END DOCUMENT ---")
+    return "".join(parts)
+
+
 def build_world(topic: str,
                 analysis: Optional[Dict[str, Any]] = None,
-                complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+                complete_fn: Optional[CompleteFn] = None,
+                ontology: Optional[Dict[str, Any]] = None,
+                doc_text: Optional[str] = None,
+                real_entities: Optional[List[str]] = None) -> Dict[str, Any]:
     """Reconstruct the social world behind `topic`.
 
     `analysis` is the step-0 scoping output (angle / structure / axes / summary);
-    it seeds the fallback and gives the LLM context. `complete_fn(system, user)`
-    is injected for testability; defaults to the shared LLM adapter.
+    it seeds the fallback and gives the LLM context. `ontology` is the schema
+    produced by the ontology_generation step (entity_types / edge_types) — when
+    present it grounds the world so the concrete institutions/groups/channels
+    instantiate the ontology's types rather than being invented from scratch.
+    `doc_text` is the plain text of the user's uploaded document — when present
+    the world is GROUNDED in it: the LLM is told to prefer the real institutions,
+    organizations and people actually named in the document as the world's nodes,
+    and to base influence edges on relationships it describes, instead of building
+    a generic world from topic knowledge alone. (This is the single grounding
+    channel: a heavier extractor like Zep, for very long documents, would feed
+    real entities in HERE rather than building a competing graph.)
+    `complete_fn(system, user)` is injected for testability; defaults to the
+    shared LLM adapter.
 
     Always returns a world dict (never None) — falls back to a structural world
     assembled from `analysis` if the LLM is unavailable or returns junk, so the
@@ -286,6 +370,12 @@ def build_world(topic: str,
             ctx += ("\nThe decision core is already confirmed — these MUST be the "
                     "high-authority upstream nodes:\n"
                     + json.dumps(analysis["structure"], ensure_ascii=False))
+        _onto_ctx = _ontology_hint(ontology)
+        if _onto_ctx:
+            ctx += _onto_ctx
+        _doc_ctx = _document_grounding(doc_text, real_entities)
+        if _doc_ctx:
+            ctx += _doc_ctx
         user = (f"Topic: {topic}\nAnalysis angle: {angle}\n{ctx}\n"
                 "Build the world now. Output ONLY the JSON object.")
         try:
@@ -313,3 +403,44 @@ def build_world(topic: str,
 def decision_core(world: Dict[str, Any], min_authority: int = 4) -> List[Dict[str, Any]]:
     """The upstream deciders — nodes whose formal authority clears the bar."""
     return [n for n in (world.get("nodes") or []) if n.get("authority", 0) >= min_authority]
+
+
+_CATEGORY_CN = {
+    "government": "政府机构", "financial": "金融机构", "market": "市场主体",
+    "international": "国际机构", "media": "媒体", "academic": "学术/智库",
+    "public": "公众",
+}
+
+
+def world_to_ontology(world: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive an ontology (entity_types + edge_types) FROM the world model, so
+    the world is the single source of truth and the separate ontology step can
+    be skipped. entity_types are the buckets that also colour the KG (decision
+    core / transmission channels / each category); edge_types are the distinct
+    influence mechanisms. Shape matches what consumers expect:
+        {"entity_types": [{name, description, examples}], "edge_types": [{name}]}
+    """
+    nodes = world.get("nodes") or []
+    edges = world.get("edges") or []
+    ent: Dict[str, Dict[str, Any]] = {}
+    for n in nodes:
+        if n.get("kind") == "channel":
+            key, desc = "传导变量", "冲击在系统中流经的传导变量（汇率/利率/资本流动等）"
+        elif n.get("authority", 0) >= 4:
+            key, desc = "决策核心", "决定结果的上游决策机构"
+        else:
+            key = _CATEGORY_CN.get(n.get("category"), n.get("category") or "主体")
+            desc = f"{key} · {n.get('role', '')}"[:120]
+        slot = ent.setdefault(key, {"name": key, "description": desc, "examples": []})
+        if len(slot["examples"]) < 5 and n.get("name"):
+            slot["examples"].append(n["name"])
+    seen, et = set(), []
+    for e in edges:
+        m = (str(e.get("mechanism") or "").strip()[:40]) or "influences"
+        if m in seen:
+            continue
+        seen.add(m)
+        et.append({"name": m})
+        if len(et) >= 12:
+            break
+    return {"entity_types": list(ent.values()), "edge_types": et}

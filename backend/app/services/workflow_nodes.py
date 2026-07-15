@@ -744,6 +744,7 @@ def _profile_to_agent_event(p: dict, index: int, batch_size: int,
                  or p.get("source_entity_type")
                  or derived_type or "Agent"),
         "department": p.get("department") or "",
+        "node_id": p.get("node_id") or "",
         "summary": (p.get("bio") or p.get("summary") or "")[:240],
         "persona": (p.get("persona") or "")[:600],
         "age": p.get("age"),
@@ -993,17 +994,28 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             # only edges are the true INSTANCE_OF links (agent → its type),
             # which keep new nodes from being isolated. Real data only.
 
-    # ── Synthesize a minimal graph_data so canvas can still swap ──
-    # Lite path (no entity_extraction) means 02b_graph_data.json was
-    # never written. Build one from the profile names so the agents-screen
-    # canvas can switch from Taylor mock to scenario-relevant nodes.
-    # Skip if entity_extraction already wrote a real one (full path).
-    if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
+    # ── Build the canvas graph_data (02b_graph_data.json) ──
+    # The WORLD is the single knowledge graph. If a world exists we ALWAYS build
+    # the graph from it (influence skeleton + agents on their nodes) and OVERWRITE
+    # whatever entity_extraction may have written — even when Zep ran, its entities
+    # only GROUND the world (upstream), they never draw a competing graph here.
+    # Only when there is no world do we fall back: reuse Zep's 02b if present, else
+    # synthesize the legacy 3-layer graph from profiles.
+    world = getattr(ctx, "world", None)
+    if not world:
+        try:
+            _wp = ctx.run_dir / "00_world.json"
+            if _wp.exists():
+                world = json.loads(_wp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            world = None
+    if profiles_data and world and world.get("nodes"):
+        ctx.emit(node.id, 96, "Building canvas graph from the world…")
+        synth = _synthesize_graph_from_world(world, profiles_data)
+        if synth and synth.get("nodes"):
+            ctx.save("02b_graph_data.json", synth)   # world wins, overwrite
+    elif profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
-        # Build the SAME 3-layer graph the live view showed (stakeholders +
-        # ontology types + every agent), so reloading the finished project
-        # matches what the user watched. No 120-node cap anymore — that
-        # truncation was why reload showed 120 while live showed 220+.
         ontology_types = _read_ontology_entity_types(ctx)
         ontology_edges = _read_ontology_edges(ctx)
         stakeholders = _read_stakeholders_for_graph(ctx)
@@ -1115,6 +1127,76 @@ def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
         if t and t.lower() in lname:
             return t
     return ''
+
+
+def _synthesize_graph_from_world(world: dict, profiles_data,
+                                 max_nodes: int = 2400) -> dict:
+    """Build the SAVED graph_data (02b) from the WORLD, mirroring the live
+    _liveAccToGraphData world branch — so a reloaded finished project shows the
+    influence-graph skeleton with every agent hung on its node, not the legacy
+    3-layer stakeholder/type synthesis. Agents attach to their node_id hub by
+    construction; ones without a node_id (shouldn't happen on the world path)
+    simply float, same as the live view."""
+    if not isinstance(world, dict):
+        return {"nodes": [], "edges": []}
+    wnodes = world.get("nodes") or []
+    wedges = world.get("edges") or []
+    if not wnodes:
+        return {"nodes": [], "edges": []}
+
+    def _cap(s):
+        s = str(s or "")
+        return s[:1].upper() + s[1:]
+
+    nodes, edges = [], []
+    hub_ids = set()
+    core_ids = set()
+    for n in wnodes:
+        hid = "w:" + str(n.get("id"))
+        hub_ids.add(hid)
+        auth = n.get("authority") or 0
+        kind = n.get("kind")
+        labels = ["Channel"] if kind == "channel" else [_cap(n.get("category")), _cap(kind)]
+        if auth >= 4:
+            core_ids.add(hid)
+        nodes.append({
+            "id": hid, "name": n.get("name"), "labels": labels, "core": auth >= 4,
+            "summary": f"{n.get('role') or ''} · 权威{auth} 影响力{n.get('influence')}",
+        })
+    # name → hub, for a robust fallback when an agent has no node_id
+    name_to_hub = {str(n.get("name", "")).strip().lower(): "w:" + str(n.get("id"))
+                   for n in wnodes if n.get("name")}
+    for e in wedges:
+        s, t = "w:" + str(e.get("from")), "w:" + str(e.get("to"))
+        if s in hub_ids and t in hub_ids:
+            edges.append({"from": s, "to": t, "label": e.get("mechanism") or "influences"})
+
+    raw = []
+    if isinstance(profiles_data, dict):
+        raw = (profiles_data.get("profiles") or profiles_data.get("agents")
+               or profiles_data.get("data") or [])
+    for i, p in enumerate(raw[:max_nodes]):
+        if not isinstance(p, dict):
+            continue
+        name = (p.get("name") or p.get("display_name")
+                or p.get("agent_name") or f"agent_{i}")
+        nid = _profile_stable_id(p, i)
+        node_id = p.get("node_id")
+        hub = ("w:" + str(node_id)) if node_id and ("w:" + str(node_id)) in hub_ids else None
+        if not hub:  # fallback: match by institution/department name
+            dept = str(p.get("department") or p.get("institution") or "").strip().lower()
+            if dept and dept in name_to_hub:
+                hub = name_to_hub[dept]
+        atype = (p.get("type") or p.get("agent_type") or p.get("category") or "Agent")
+        nodes.append({
+            "id": nid, "name": name, "labels": [atype, "Agent"],
+            "core": (hub in core_ids) if hub else False,
+            "summary": ((f"[{p.get('department')}] " if p.get("department") else "")
+                        + (p.get("summary") or p.get("bio") or ""))[:200],
+        })
+        if hub:
+            edges.append({"from": nid, "to": hub, "label": "belongs to"})
+    return {"nodes": nodes, "edges": edges}
 
 
 def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
@@ -1725,8 +1807,43 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
             logger.warning(f"{node.id} topic analysis failed: {e}")
             ta = {}
 
+    # Load the ontology the ontology_generation step just produced, so the world
+    # INSTANTIATES it (ontology → world, per the design). None if that stage
+    # didn't run (then we derive an ontology from the world as a fallback below).
+    onto_in = None
     try:
-        world = world_builder.build_world(ctx.requirement, ta)
+        _op = ctx.run_dir / "00_ontology.json"
+        if _op.exists():
+            onto_in = json.loads(_op.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} ontology load skipped: {e}")
+
+    # Ground the world in the user's uploaded document. Two sources feed the SAME
+    # single graph (build_world stays the only graph builder — nothing draws a
+    # competing one):
+    #   • real_entities: concrete names a heavier extractor (Zep) pulled from a
+    #     long doc. When Zep is enabled, entity_extraction runs BEFORE build_world
+    #     (see workflow_planner ordering) and leaves them in 02b_graph_data.json.
+    #   • doc_text: the raw document text, for short/medium docs read in one shot.
+    real_entities = None
+    try:
+        _gp = ctx.run_dir / "02b_graph_data.json"
+        if _gp.exists():
+            _gd = json.loads(_gp.read_text(encoding="utf-8"))
+            _names = [n.get("name") for n in (_gd.get("nodes") or [])
+                      if isinstance(n, dict) and n.get("name")
+                      and not str(n.get("id", "")).startswith("w:")]  # skip our own world hubs
+            real_entities = _names or None
+            if real_entities:
+                logger.info(f"{node.id} grounding world in {len(real_entities)} "
+                            f"Zep-extracted entities from the document")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} entity grounding skipped: {e}")
+
+    try:
+        world = world_builder.build_world(
+            ctx.requirement, ta, ontology=onto_in,
+            doc_text=getattr(ctx, "doc_text", None), real_entities=real_entities)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} world build failed: {e}")
         ctx.emit(node.id, 100, "World step skipped")
@@ -1734,6 +1851,54 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
 
     ctx.save("00_world.json", world)
     ctx.world = world
+
+    from ..models.project import ProjectManager
+    # Project identity. ontology_generation normally mints project_id already;
+    # only create one here as a fallback (that stage absent / failed), or
+    # profile_generation fails with "requires project_id".
+    if not ctx.project_id:
+        try:
+            _proj = ProjectManager.create_project(
+                name=(ctx.requirement or "Workflow")[:60])
+            _proj.simulation_requirement = ctx.requirement or ""
+            _txt = "\n".join(filter(None, [
+                ctx.requirement or "", world.get("summary", "")]))
+            _proj.total_text_length = len(_txt)
+            # Persist — get_project() reloads from project.json, so an in-memory
+            # set is lost and prepare_simulation 400s with projectMissingRequirement.
+            ProjectManager.save_project(_proj)
+            ProjectManager.save_extracted_text(_proj.project_id, _txt or ctx.requirement or "topic")
+            ctx.project_id = _proj.project_id
+            logger.info(f"{node.id} created project {_proj.project_id} (world path, no ontology stage)")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} project creation failed: {e}")
+    # Regardless of who created the project, drop the world into its exact dir so
+    # the profile generator matches it by project_id (candidate #1) rather than
+    # the ambiguous _run_* glob (which could pick a stale prior run).
+    if ctx.project_id:
+        try:
+            _pdir = Path(ProjectManager._get_project_dir(ctx.project_id))
+            _pdir.mkdir(parents=True, exist_ok=True)
+            (_pdir / "00_world.json").write_text(
+                json.dumps(world, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Only derive an ontology FROM the world when ontology_generation did NOT
+    # produce one (fallback). When it did, keep the real ontology intact — the
+    # world instantiates it — and don't re-emit (that handler already emitted).
+    if not onto_in:
+        try:
+            onto = world_builder.world_to_ontology(world)
+            ctx.save("00_ontology.json", {"ontology": onto})
+            for t in onto.get("entity_types", []):
+                ctx.emit_event("ontology_entity_type", {
+                    "name": t.get("name", ""), "description": t.get("description", ""),
+                })
+                time.sleep(0.05)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} derived ontology failed: {e}")
+
     try:
         population = population_from_world.build_population(world, ctx.agent_count or 100)
         ctx.save("00_population.json", population)
