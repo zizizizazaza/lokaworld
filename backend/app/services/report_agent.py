@@ -2356,6 +2356,13 @@ class ReportAgent:
         # Cap min by max so the env value is the real ceiling.
         min_tool_calls = min(3, self.MAX_TOOL_CALLS_PER_SECTION)
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
+        # Refusal-gate retries: a Final Answer that is ITSELF an LLM refusal
+        # ("I need to be direct with you: I cannot complete this task...")
+        # must never ship as chapter content — one such answer once became an
+        # entire published chapter. Redirect up to N times, then fall back to
+        # tool-free data-only generation.
+        _refusal_retries = 0
+        _MAX_REFUSAL_RETRIES = 2
         used_tools = set()  # 记录已调用过的工具名
         # web_search is the only tool that hits the real internet; including
         # it in all_tools means the "unused tools" hint will explicitly
@@ -2556,6 +2563,61 @@ class ReportAgent:
 
                 # 正常结束
                 final_answer = response.split("Final Answer:")[-1].strip()
+
+                # ── Refusal gate ──
+                from .zep_tools import looks_like_llm_refusal
+                if looks_like_llm_refusal(final_answer):
+                    if _refusal_retries < _MAX_REFUSAL_RETRIES:
+                        _refusal_retries += 1
+                        logger.warning(
+                            f"section '{section.title[:40]}': Final Answer is an "
+                            f"LLM refusal — redirecting to data-only writing "
+                            f"(retry {_refusal_retries}/{_MAX_REFUSAL_RETRIES})")
+                        messages.append({"role": "assistant", "content": response})
+                        messages.append({"role": "user", "content": (
+                            "❌ 拒收：这不是章节内容。说明一下情况：这是一个多智能体"
+                            "模拟系统的分析报告，[SIM] 标注本身就向读者声明了引语来自"
+                            "模拟，不存在欺骗。本轮部分模拟采访没有可用数据也没关系——"
+                            "**不要引用任何采访内容**，改用以下材料直接写出本章：\n"
+                            "1. 系统提示中的锁定事实表（所有数字的唯一来源）\n"
+                            "2. 已获得的 web_search 真实来源\n"
+                            "3. 前文章节的分析脉络\n"
+                            "缺乏一手引语属于正常数据缺口，可在文中如实说明一句。"
+                            "现在请以 Final Answer: 直接输出本章完整 Markdown 正文。")})
+                        continue
+                    # Redirects exhausted — tool-free, data-only fallback so
+                    # the chapter is thin-but-honest instead of a refusal.
+                    logger.warning(
+                        f"section '{section.title[:40]}': refusal persisted after "
+                        f"{_MAX_REFUSAL_RETRIES} redirects — using data-only fallback")
+                    try:
+                        fb_user = (
+                            f"请直接输出章节《{section.title}》的完整 Markdown 正文。\n"
+                            f"约束：不调用任何工具；不引用任何 [SIM]/采访内容（本轮无"
+                            f"可用采访数据，属正常数据缺口，可在文中说明一句）；所有"
+                            f"数字只准来自系统提示中的锁定事实表；基于事实表与前文脉络"
+                            f"做定性+定量分析。不要任何前言或解释，直接输出正文。\n\n"
+                            f"前文脉络：\n{previous_content[:6000]}")
+                        fb = (self.llm.chat(
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": fb_user},
+                            ],
+                            temperature=0.4, max_tokens=4096) or "").strip()
+                        fb = fb.split("Final Answer:")[-1].strip()
+                        if fb and not looks_like_llm_refusal(fb):
+                            if self.report_logger:
+                                self.report_logger.log_section_content(
+                                    section_title=section.title,
+                                    section_index=section_index,
+                                    content=fb,
+                                    tool_calls_count=tool_calls_count)
+                            return fb
+                    except Exception as e:
+                        logger.warning(f"data-only fallback failed: {e}")
+                    # Last resort: an honest short placeholder beats a refusal.
+                    return ("（本章正文生成失败：模型连续拒绝输出。本章对应的情景"
+                            "数字请参见报告其他章节与锁定事实表。）")
 
                 # Truncation guard: a Final Answer stopping mid-sentence
                 # almost always means max_tokens was hit (an Executive

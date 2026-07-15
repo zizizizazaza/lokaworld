@@ -281,6 +281,29 @@ class PanoramaResult:
         return "\n".join(text_parts)
 
 
+def looks_like_llm_refusal(text: str, scan_chars: int = 600) -> bool:
+    """True when `text` reads as the LLM declining to answer/roleplay rather
+    than actual persona content. Refusals open with their signature ("I need
+    to be direct...", "I'm Kiro, an AI...", "我无法扮演..."), so we only scan
+    the head — a real answer that merely MENTIONS refusals later stays valid.
+    Used by the interview pipeline (drop refused answers) and the report
+    section gate (never accept a refusal as chapter content)."""
+    import re as _re
+    head = (text or "")[:scan_chars]
+    if not head.strip():
+        return False
+    pattern = (
+        r"I need to be direct|"
+        r"I (?:cannot|can't|can not|won'?t) (?:complete|help|provide|assist|"
+        r"roleplay|authentically|adopt|do th)|"
+        r"cannot authentically roleplay|"
+        r"I'?m (?:Kiro|Claude)\b|I'?m an AI\b|I am an AI\b|as an AI\b|"
+        r"(?:decline|refuse) to (?:roleplay|answer|complete|adopt)|"
+        r"我无法(?:完成|扮演|回答|以)|我不能(?:扮演|以)|作为(?:一个)?\s*AI"
+    )
+    return _re.search(pattern, head, _re.IGNORECASE) is not None
+
+
 @dataclass
 class AgentInterview:
     """单个Agent的采访结果"""
@@ -359,7 +382,10 @@ class InterviewResult:
     # 统计
     total_agents: int = 0
     interviewed_count: int = 0
-    
+    # 被剔除的无效回答数（LLM 拒绝角色扮演等）。拒绝原文绝不进入 to_text —
+    # 大段拒绝文本会把章节写作 LLM 带进元讨论，曾导致整章变成拒绝声明。
+    unavailable_count: int = 0
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "interview_topic": self.interview_topic,
@@ -369,7 +395,8 @@ class InterviewResult:
             "selection_reasoning": self.selection_reasoning,
             "summary": self.summary,
             "total_agents": self.total_agents,
-            "interviewed_count": self.interviewed_count
+            "interviewed_count": self.interviewed_count,
+            "unavailable_count": self.unavailable_count
         }
     
     def to_text(self) -> str:
@@ -391,6 +418,13 @@ class InterviewResult:
                 text_parts.append("\n---")
         else:
             text_parts.append("（无采访记录）\n\n---")
+
+        if self.unavailable_count:
+            text_parts.append(
+                f"\n注：另有 {self.unavailable_count} 位受访者本轮未提供可用回复"
+                f"（已剔除）。请基于以上可用采访与其他数据来源写作；"
+                f"如可用采访不足，如实说明数据缺口即可，不要编造引语。"
+            )
 
         text_parts.append("\n### 采访摘要与核心观点")
         text_parts.append(self.summary or "（无摘要）")
@@ -1378,10 +1412,19 @@ class ZepToolsService:
         # 将问题合并为一个采访prompt
         combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
-        # 添加优化前缀，约束Agent回复格式
+        # 添加优化前缀，约束Agent回复格式。
+        # 开头的虚构框架声明很重要：不声明时，安全对齐较强的模型会把
+        # "以某机构官员身份正式答复"理解为冒充真实机构表态而拒绝
+        # （实测同一批模型在模拟发帖场景 0 拒绝、在无声明的采访场景
+        # ~80% 拒绝）。声明这是标注为 [SIM] 的虚构模拟数据后，
+        # 拒绝理由不复存在。
         INTERVIEW_PROMPT_PREFIX = (
-            "你正在接受一次采访。请结合你的人设、所有的过往记忆与行动，"
-            "以纯文本方式直接回答以下问题。\n"
+            "【背景说明】这是一个计算社会学多智能体模拟系统。你是模拟世界"
+            "中的一个虚构 agent 画像——不对应任何真实个人，你的回答不代表"
+            "任何真实机构的真实表态，只会作为模拟数据使用，并在最终报告中"
+            "明确标注为 [SIM]（模拟生成）。这是该系统的正常研究用途。\n\n"
+            "你正在模拟世界中接受一次调研采访。请结合你的人设、所有的过往"
+            "记忆与行动，以该虚构画像的视角、纯文本方式直接回答以下问题。\n"
             "回复要求：\n"
             "1. 直接用自然语言回答，不要调用任何工具\n"
             "2. 不要返回JSON格式或工具调用格式\n"
@@ -1468,6 +1511,23 @@ class ZepToolsService:
                 # 清理可能的工具调用 JSON 包裹
                 twitter_response = self._clean_tool_call_response(twitter_response)
                 reddit_response = self._clean_tool_call_response(reddit_response)
+
+                # 拒绝过滤：底层 LLM 拒绝角色扮演时会返回"I'm Kiro, an AI…
+                # I cannot roleplay…"之类的声明。这种文本一旦进入采访报告，
+                # 会把章节写作 LLM 带进关于 roleplay 伦理的元讨论（曾导致
+                # 整章变成拒绝声明）。逐平台判定：拒绝的平台回答按"未获得
+                # 回复"处理；两个平台都不可用则整条采访剔除，只计数。
+                if twitter_response and looks_like_llm_refusal(twitter_response):
+                    logger.info(f"interview: dropping refused twitter answer "
+                                f"from {agent_name}")
+                    twitter_response = ""
+                if reddit_response and looks_like_llm_refusal(reddit_response):
+                    logger.info(f"interview: dropping refused reddit answer "
+                                f"from {agent_name}")
+                    reddit_response = ""
+                if not twitter_response and not reddit_response:
+                    result.unavailable_count += 1
+                    continue
 
                 # 始终输出双平台标记
                 twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
