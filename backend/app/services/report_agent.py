@@ -2160,6 +2160,21 @@ class ReportAgent:
             f"{PLAN_SYSTEM_PROMPT}\n\n{_current_date_directive()}"
             f"\n\n{_strict_language_directive()}"
         )
+        # The consulting template's example section names are English, and the
+        # outline LLM copies them verbatim even for Chinese runs (observed:
+        # English titles over Chinese bodies). Order the title language
+        # explicitly from the requirement's own language — unless the locale
+        # is en, which forces English everywhere via the directive above.
+        _req = self.simulation_requirement or ""
+        _cjk = sum(1 for ch in _req if '一' <= ch <= '鿿')
+        if not (get_locale() or 'zh').startswith('en') \
+                and _cjk >= max(8, len(_req) * 0.2):
+            system_prompt += (
+                "\n\nTITLE LANGUAGE: the simulation requirement is in Chinese, "
+                "so EVERY section title must be written in Chinese. Do NOT "
+                "copy the English template section names — translate their "
+                "intent (e.g. 风险清单, 情景分析, 执行摘要)."
+            )
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),

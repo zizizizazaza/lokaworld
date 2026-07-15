@@ -18,6 +18,7 @@ import {
   analyzeTopic, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
+import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
 //
 // Three ideas this prototype demonstrates:
 //   1. Role/perspective — the system asks "individual vs organization",
@@ -446,6 +447,7 @@ export function createStudio(onExit) {
       faction: dept || (d.type || 'Agent'), is_core: isCoreDept(dept),
       country: d.country || '', profession: d.profession || '',
       bio: d.summary || '',
+      node_id: d.node_id || '',   // world hub this agent hangs on (graph layer)
     };
   }
   function accumulateAction(d) {
@@ -487,6 +489,9 @@ export function createStudio(onExit) {
         } else {
           updateGenBar();
         }
+        // Hang the new agents onto the world graph in waves (every 10th, so
+        // the 3D rebuild doesn't churn per event).
+        if (LIVE.world && LIVE.agents.length % 10 === 0) refreshWorld();
         break;
       case 'world_built': {
         const kindColor = (k) => (k === 'institution' ? ORG_PALETTE[0]
@@ -495,7 +500,9 @@ export function createStudio(onExit) {
           nodes: (d.nodes || []).map((n) => ({
             id: `w:${n.id}`, label: n.name || String(n.id),
             type: n.kind === 'institution' ? 'Core org' : (n.kind || 'Entity'),
-            color: kindColor(n.kind), size: 9 + Math.min(5, (n.authority || 0)) * 2,
+            // Hub sizes stay modest — the agent layer (size 4) is what gives
+            // the layout its spread; oversized hubs read as a marble clump.
+            color: kindColor(n.kind), size: 8 + Math.min(4, (n.authority || 0)) * 1.5,
           })),
           edges: (d.edges || []).map((e) => ({ from: `w:${e.from}`, to: `w:${e.to}` })),
         };
@@ -539,6 +546,7 @@ export function createStudio(onExit) {
     state.stageIdx = 3;
     updateProgressHeader();
     refreshProc2();
+    refreshWorld();               // final wave: every agent on the graph
     refreshKgOverlay();
     if (kgHandle) kgHandle.pause();
     startRunSim();
@@ -583,9 +591,12 @@ export function createStudio(onExit) {
         LIVE.projectId = s.project_id || null;
         // Close out any beats the event stream didn't finish, then let the
         // existing completion chain (summary bubble + report card) run.
+        // LIVE.active stays true: the *Now() helpers must keep serving the
+        // real data after completion (tab switches would otherwise fall back
+        // to the SIM mock); the pollers already exited via LIVE.stopped.
         populateDoneLive();
         runSimDoneLive();
-        const finish = () => { LIVE.active = false; startRunSimDone(); };
+        const finish = () => startRunSimDone();
         if (LIVE.projectId) loadRealData().then(finish, finish);
         else finish();
       } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'interrupted') {
@@ -736,15 +747,23 @@ export function createStudio(onExit) {
     };
     state.reports.push(entry);
     state.activeReport = entry.id;
+    // Real run → the card carries the REAL report's title + run stats; the
+    // SIM headline only backs the offline demo walkthrough.
+    const isReal = LIVE.active && state.realReport;
+    const cardTitle = isReal
+      ? (state.realReport.title || state.scenario || 'Analysis report')
+      : SIM.topic;
     const S5 = SIM.step5_distill_the_insights;
-    const headline = S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
+    const headline = isReal
+      ? `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`
+      : S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
     row.className = `${NS}-msg ${NS}-msg--report`;
     row.innerHTML = `<button type="button" class="${NS}-rcard is-active" data-report="${entry.id}">
         <span class="${NS}-rcard-ico">▤</span>
         <span class="${NS}-rcard-body">
           <span class="${NS}-rcard-eyebrow">Simulation report</span>
-          <b class="${NS}-rcard-title">${_esc(SIM.topic)}</b>
+          <b class="${NS}-rcard-title">${_esc(cardTitle)}</b>
           <span class="${NS}-rcard-sub">${_esc(headline)}</span>
         </span>
         <span class="${NS}-rcard-open">Open →</span>
@@ -2028,7 +2047,24 @@ export function createStudio(onExit) {
   function buildWorldGraph() {
     // Real influence graph from the run's world_built event takes precedence;
     // the synthetic org-ring/spoke layout below stays as the pre-run preview.
-    if (LIVE.active && LIVE.world && LIVE.world.nodes.length) return LIVE.world;
+    // Same architecture as the simulation screen: world hubs + every spawned
+    // agent hung on its node (small dots in the hub's colour) — the agent
+    // layer is what spreads the force layout into the familiar nebula.
+    if (LIVE.active && LIVE.world && LIVE.world.nodes.length) {
+      const nodes = LIVE.world.nodes.slice();
+      const edges = LIVE.world.edges.slice();
+      const colorOf = new Map(LIVE.world.nodes.map((n) => [n.id, n.color]));
+      LIVE.agents.forEach((a) => {
+        const hub = a.node_id ? `w:${a.node_id}` : null;
+        if (!hub || !colorOf.has(hub)) return;
+        nodes.push({
+          id: `agent:${a.id}`, label: '', type: a.type || 'Agent',
+          color: colorOf.get(hub), size: 4,
+        });
+        edges.push({ from: `agent:${a.id}`, to: hub });
+      });
+      return { nodes, edges };
+    }
     const level = worldLevel();
     const nodes = [], edges = [];
     if (level < 1) return { nodes, edges };
@@ -2066,7 +2102,13 @@ export function createStudio(onExit) {
   function worldOverlayHtml() {
     const orgs = state.decisionCore.filter((c) => (c.name || '').trim()).length;
     const groups = state.axes.filter((a) => (a.short || '').trim()).length;
-    if (state.simStarted && state.stageIdx < 3) return `<p>Forming the world model…</p>`;
+    if (state.simStarted && state.stageIdx < 3) {
+      // Once the real world model has landed, say so — "Forming…" lingering
+      // over a fully built graph read as a stall.
+      return (LIVE.active && LIVE.world)
+        ? `<p>World model live · ${LIVE.world.nodes.length} nodes · ${LIVE.agents.length} agents joined</p>`
+        : `<p>Forming the world model…</p>`;
+    }
     const lvl = worldLevel();
     if (lvl <= 1) return `<p>${orgs} core organizations · who drives the outcome</p>`;
     if (lvl === 2) return `<p>${orgs} core orgs → ${groups} stakeholder groups · colour links each group to its influencer</p>`;
@@ -2182,6 +2224,9 @@ export function createStudio(onExit) {
       state.realProjectId = pid;
       if (graph) state.realGraph = graph;
       if (hasReport) state.realReport = report;
+      // Charts payload for the report's [[chart:*]] placeholders (same
+      // analytics object the #report page hydrates from).
+      if (bundle && bundle.analytics) state.realAnalytics = bundle.analytics;
       // Re-render the currently-open output tab if it now has real data.
       if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
         renderWork();
@@ -2500,6 +2545,24 @@ export function createStudio(onExit) {
         </div>
         <div class="${NS}-rr-body">${s.body || ''}</div>
       </div>`).join('');
+    // Real-world sources — same references array the #report page renders.
+    const refs = (r.references || []).filter((x) => x
+      && (typeof x === 'string' ? x.trim()
+        : (x.url || x.title || x.source || x.text)));
+    const refsHtml = refs.length ? `
+      <div class="${NS}-rr-sec">
+        <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">◈</span><h3>Real-world sources</h3></div>
+        <div class="${NS}-rr-body"><ul class="${NS}-rr-refs">
+          ${refs.map((x) => {
+    if (typeof x === 'string') return `<li>${_esc(x)}</li>`;
+    const label = x.title || x.text || x.url || '';
+    const inner = x.url
+      ? `<a href="${_esc(x.url)}" target="_blank" rel="noopener">${_esc(label)}</a>`
+      : _esc(label);
+    return `<li>${inner}${x.source ? ` · ${_esc(x.source)}` : ''}</li>`;
+  }).join('')}
+        </ul></div>
+      </div>` : '';
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt ${NS}-rr">
         <div class="${NS}-rpt-head">
@@ -2511,7 +2574,32 @@ export function createStudio(onExit) {
         </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${r.abstract}</div>` : ''}
         ${sections}
+        ${refsHtml}
       </div>`;
+    // Hydrate [[chart:*]] placeholders (backend emits
+    // `<div class="inline-chart" data-chart="x">`) exactly like the #report
+    // page: hide hosts with no data, else inject caption+canvas and render
+    // from the bundled analytics payload.
+    const analytics = state.realAnalytics || {};
+    work.querySelectorAll('.inline-chart[data-chart]').forEach((host) => {
+      const chartId = host.getAttribute('data-chart');
+      if (!chartId || !hasChartData(chartId, analytics)) {
+        host.style.display = 'none';
+        const next = host.nextElementSibling;
+        if (next && next.tagName === 'P' && (next.textContent || '').trim().startsWith('*')) {
+          next.style.display = 'none';
+        }
+        return;
+      }
+      host.innerHTML = `
+        <div class="inline-chart__caption">${_esc(CHART_TITLES[chartId] || chartId.toUpperCase())}</div>
+        <canvas class="inline-chart__canvas"></canvas>`;
+      const canvas = host.querySelector('canvas');
+      requestAnimationFrame(() => {
+        try { renderInlineChart(chartId, canvas, analytics); }
+        catch (e) { console.warn('[studio] chart render failed:', chartId, e); }
+      });
+    });
     wireProgress();
     wireTabs();
   }
