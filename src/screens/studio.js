@@ -757,6 +757,16 @@ export function createStudio(onExit) {
       if (s.status === 'completed') {
         LIVE.stopped = true;
         LIVE.projectId = s.project_id || null;
+        // Stamp the finished project onto the URL so a refresh (or a
+        // shared/bookmarked link) restores THIS session via restoreSession
+        // instead of degrading to the read-only fallback. replaceState —
+        // no extra history entry.
+        if (LIVE.projectId) {
+          try {
+            history.replaceState(history.state, '',
+              `#studio?project=${encodeURIComponent(LIVE.projectId)}`);
+          } catch (_) { /* sandboxed iframes reject history calls */ }
+        }
         // Close out any beats the event stream didn't finish, then let the
         // existing completion chain (summary bubble + report card) run.
         // LIVE.active stays true: the *Now() helpers must keep serving the
