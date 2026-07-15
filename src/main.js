@@ -10,6 +10,7 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
+import { createStudio } from './screens/studio.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -269,12 +270,12 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
 // #agents?project=X or #report?project=X from riding along to Home/Scenario.
-const PROJECT_SCREENS = new Set([3, 4]); // 3=Simulation, 4=Report
+const PROJECT_SCREENS = new Set([3, 4, 9]); // 3=Simulation, 4=Report, 9=Studio (read-only real graph/report)
 
 // Build the full URL for a destination screen from an explicit param model,
 // NEVER by inheriting the current location.search / hash query. Callers state
@@ -506,19 +507,11 @@ function init() {
   //   - Not logged in + Privy configured → Login (5)
   //   - Privy not configured (dev)        → Scenario (1) directly
   const landing   = createLanding(
-    // onStart — "Start simulation" CTAs. Logged in → dashboard; otherwise
-    // login when Privy is configured, else straight to Scenario.
-    () => {
-      // Start simulation: logged in → straight to Scenario (step 1);
-      // not logged in (with Privy configured) → login modal; dev (no
-      // Privy) → Scenario so local dev still works.
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
-    // onDemo — demo entry points (live demo, use cases). Never gates on
-    // login; demo mode runs client-side, so just open the Scenario flow.
-    () => goToScreen(1),
+    // onStart — "Start Simulation" CTAs jump straight into the Studio flow
+    // (screen 9), the self-contained two-pane simulation experience.
+    () => goToScreen(9),
+    // onDemo — demo entry points (live demo, use cases) also open the Studio.
+    () => goToScreen(9),
   );
   const input     = createInput((scenario, params) => {
     // Persist scenario + tunables so Plan screen can recover state when
@@ -777,13 +770,11 @@ function init() {
   const caseDetail = createCaseDetail();
   const benchmark = createBenchmark({
     onHome:  () => goToScreen(0),
-    onStart: () => {
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
+    onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark);
+  // Index 9: studio — the new two-pane (chat + workbench) session prototype.
+  const studio = createStudio(() => goToScreen(0));
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
