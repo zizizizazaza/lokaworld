@@ -1008,7 +1008,11 @@ export function createStudio(onExit) {
         bubble('sys', `⚠ The run ${_esc(s.status)}${s.error ? `: ${_esc(String(s.error).slice(0, 240))}` : ''}. Adjust the setup and run again.`);
         showReviewForm();
       }
-    }, { intervalMs: 3000 });
+    }, { intervalMs: 3000 }).catch((e) => {
+      // pollRun rejects when the run lands failed/cancelled (incl. a cancel
+      // WE requested) — the callback above already handled the UI.
+      console.debug('[studio] status poll ended:', e && e.message);
+    });
   }
   async function startRealRun() {
     try {
@@ -1045,7 +1049,16 @@ export function createStudio(onExit) {
         audience: state.role === 'organization' ? 'organization' : 'individual',
         topicAnalysis,
       });
-      const run = await runWorkflow(dag.workflow_id, { dag });
+      // A just-cancelled run can take a beat to release the one-run-per-
+      // account slot — retry a single 429 once before surfacing it.
+      let run;
+      try {
+        run = await runWorkflow(dag.workflow_id, { dag });
+      } catch (e) {
+        if (!/429/.test(String(e && e.message))) throw e;
+        await new Promise((r) => { setTimeout(r, 2500); });
+        run = await runWorkflow(dag.workflow_id, { dag });
+      }
       LIVE.pending = false;
       LIVE.active = true;
       LIVE.runId = run.run_id;
@@ -2265,6 +2278,76 @@ export function createStudio(onExit) {
   // Bridges the run beat's completion back to the run finalizer above.
   let startRunSimDone = () => {};
 
+  // ── Fresh run from the Config tab ───────────────────────────────────────
+  // Clean-slate relaunch that KEEPS the edited configuration: the chat is
+  // rebuilt as record bubbles (scenario + intake answers, like a restored
+  // session) and the run starts immediately — no re-doing the intake Q&A.
+  function startFreshRun() {
+    // Scenario changed since the last run → the existing topic analysis
+    // (decision core / axes) belongs to the OLD topic. Drop it so the run's
+    // first node re-classifies; keeping it would build the wrong world.
+    const scenarioChanged = !state.lastRun || state.lastRun.scenario !== state.scenario;
+    if (scenarioChanged) {
+      state._analysis = null;
+      state._analysisSettled = true;
+      state._analysisPromise = null;
+      state._structEdited = false;
+    }
+    thread.innerHTML = '';
+    askSlot.innerHTML = '';
+    _chatHistory = [];
+    groupsCardEl = null; dimsCardEl = null;
+    state.reports = []; state.activeReport = null; state.reportOpened = false;
+    if (state.scenario) bubble('user', _esc(state.scenario));
+    if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
+    if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
+    bubble('user', 'Run simulation');
+    runSimulation();
+  }
+
+  // Mid-run "Run new analysis": confirm → cooperatively cancel the in-flight
+  // run → WAIT until it actually lands terminal (cancel is checked at node
+  // boundaries; can take a while mid-LLM-call) → clean relaunch. Nothing is
+  // touched before the user confirms, and a failed/timed-out cancel leaves
+  // the running session fully intact.
+  async function confirmCancelAndRerun() {
+    const ok = window.confirm(
+      'A simulation is still running. Cancel it and start a new run with the current configuration?\n\n'
+      + 'The in-flight run cannot be resumed.');
+    if (!ok) return;
+    const rid = LIVE.runId;
+    const overlay = document.createElement('div');
+    overlay.className = `${NS}-load-overlay`;
+    overlay.innerHTML = LOADER_HTML;
+    el.appendChild(overlay);
+    try {
+      try {
+        await cancelWorkflowRun(rid);
+      } catch (e) {
+        // "already terminal" flavours are fine — we just need it stopped.
+        if (!/terminal|already|completed|cancelled/i.test(String(e && e.message))) throw e;
+      }
+      const { authFetchJson } = await import('../lib/api.js');
+      const t0 = Date.now();
+      for (;;) {
+        let s = null;
+        try {
+          const res = await authFetchJson(`/api/workflow/run/${encodeURIComponent(rid)}/status`);
+          s = res && res.data && res.data.status;
+        } catch (_) { /* transient poll error — keep waiting */ }
+        if (s === 'cancelled' || s === 'failed' || s === 'completed' || s === 'interrupted') break;
+        if (Date.now() - t0 > 60000) throw new Error('cancel timeout');
+        await new Promise((r) => { setTimeout(r, 2000); });
+      }
+      startFreshRun();
+    } catch (e) {
+      console.warn('[studio] cancel-and-rerun failed:', e);
+      bubble('sys', '⚠ Could not cancel the running simulation — it keeps running. Try again in a moment, or cancel it from the Dashboard.');
+    } finally {
+      overlay.remove();
+    }
+  }
+
   // ── Ask the model (report-phase follow-ups) ─────────────────────────────
   // Streams an answer grounded in the finished report via /api/chat/stream —
   // shared mechanism with the #report page's side panel (src/lib/report_chat).
@@ -2945,11 +3028,18 @@ export function createStudio(onExit) {
       });
     }
     if (runBtn) runBtn.addEventListener('click', () => {
+      // A run still executing → confirm, cancel it, WAIT, then relaunch
+      // clean. (Clicking straight into runSimulation used to orphan the
+      // in-flight run and bounce off the one-run-per-account 429.)
+      if (LIVE.active && !LIVE.stopped && LIVE.runId && state.phase === 'simulating') {
+        confirmCancelAndRerun();
+        return;
+      }
       const kind = configChangeKind();
       if (kind === 'new' || state.stageIdx < STAGES.length) {
-        // Structural change (or the prior run never finished) → full rebuild.
-        bubble('user', 'Run new analysis →');
-        runSimulation();
+        // Structural change (or the prior run never finished) → full rebuild
+        // on a clean slate that keeps the edited configuration.
+        startFreshRun();
       } else {
         // Config-only change → same analysis, light re-sim of the outputs.
         bubble('user', 'Update & re-run →');
