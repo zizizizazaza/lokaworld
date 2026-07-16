@@ -212,6 +212,7 @@ export function annotateSectionEvidence(sectionEl) {
 
   const h2 = sectionEl.querySelector('.report-section__h')
     || sectionEl.querySelector('.cd-report-section__h')
+    || sectionEl.querySelector('.st-rr-sec-hd')   // studio Report tab header row
     || sectionEl.querySelector('h2');
   if (h2 && h2.parentNode) {
     h2.parentNode.insertBefore(bar, h2.nextSibling);

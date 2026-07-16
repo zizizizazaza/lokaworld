@@ -14,6 +14,7 @@
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
 import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml } from '../lib/project_client.js';
+import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 import {
   analyzeTopic, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
@@ -3569,6 +3570,26 @@ export function createStudio(onExit) {
         ${sections}
         ${refsHtml}
       </div>`;
+    // Evidence layer — the same enhancements the #report page applies:
+    // (1) parenthetical "(domain.com)" citations → clickable gold pills,
+    // (2) [WEB]/[SIM] blockquote badges (CSS on .st-rr below),
+    // (3) a per-section "Sourced from N references" credit line,
+    // (4) an aggregated Evidence & Sources section appended at the end.
+    try {
+      const doc = work.querySelector(`.${NS}-rr`);
+      const ev = applyEvidence(doc, {
+        sectionSelector: `.${NS}-rr-sec`,
+        abstractSelector: `.${NS}-rr-abstract`,
+      });
+      if (ev && (ev.totals.uniqueSources || ev.totals.simCitations)) {
+        const evSec = document.createElement('div');
+        evSec.className = `${NS}-rr-sec`;
+        evSec.innerHTML = `
+          <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">E</span><h3>Evidence &amp; Sources</h3></div>
+          <div class="${NS}-rr-body">${renderEvidenceSummaryHtml(ev)}</div>`;
+        doc.appendChild(evSec);
+      }
+    } catch (e) { console.debug('[studio] evidence layer skipped:', e && e.message); }
     // Hydrate [[chart:*]] placeholders (backend emits
     // `<div class="inline-chart" data-chart="x">`) exactly like the #report
     // page: hide hosts with no data, else inject caption+canvas and render
@@ -4312,6 +4333,51 @@ function _injectStyles() {
   .st-rr-body table{width:100%; border-collapse:collapse; font-size:.82rem; margin:0 0 .9rem;}
   .st-rr-body th,.st-rr-body td{border:1px solid var(--st-line); padding:.4rem .55rem; text-align:left;}
   .st-rr-body th{background:var(--st-paper); font-weight:600;}
+  /* ── Evidence layer (ported from the #report page, scoped to .st-rr) ──
+     [WEB]/[SIM] blockquote badges — the backend stamps data-source. */
+  .st-rr blockquote[data-source]{position:relative; padding-top:30px !important;}
+  .st-rr blockquote[data-source]::before{position:absolute; top:8px; left:16px; display:inline-flex; align-items:center;
+    padding:3px 9px 3px 7px; border-radius:999px; font-family:'Inter Tight',system-ui,sans-serif;
+    font-size:10.5px; font-weight:600; font-style:normal; letter-spacing:.04em; text-transform:uppercase; line-height:1;}
+  .st-rr blockquote[data-source="web"]::before{content:'Real-world source'; background:rgba(169,133,63,.09); color:#8a6d2f; border:1px solid rgba(169,133,63,.32);}
+  .st-rr blockquote[data-source="sim"]::before{content:'Simulation'; background:rgba(124,149,189,.10); color:#4a5568; border:1px solid rgba(124,149,189,.34);}
+  /* Inline citation pills (evidence.js A) */
+  .st-rr .ev-cite{display:inline-flex; align-items:center; gap:3px; margin:0 1px; padding:.5px 7px .5px 5px; border-radius:999px;
+    background:rgba(169,133,63,.09); border:1px solid rgba(169,133,63,.28); border-bottom:1px solid rgba(169,133,63,.28);
+    color:#8a6d2f !important; font-family:'Inter Tight',system-ui,sans-serif; font-size:.78em; font-weight:500;
+    font-style:normal; line-height:1.3; text-decoration:none; white-space:nowrap; vertical-align:baseline;}
+  .st-rr .ev-cite:hover{background:rgba(169,133,63,.16); border-color:rgba(169,133,63,.5);}
+  .st-rr .ev-cite--deep{background:rgba(169,133,63,.16); border-color:rgba(169,133,63,.45); font-weight:600;}
+  .st-rr .ev-cite__ico{font-size:.82em; line-height:1;}
+  .st-rr .ev-cite__txt{max-width:240px; overflow:hidden; text-overflow:ellipsis;}
+  /* Per-section evidence credit (evidence.js B) */
+  .st-rr .ev-bar{margin:-2px 0 .9rem;}
+  .st-rr .ev-bar__text{font-family:'Source Serif 4',Georgia,serif; font-style:italic; font-size:.8rem; color:#475569;}
+  .st-rr .ev-bar__n{font-style:normal; font-weight:600; color:#a9853f; font-variant-numeric:tabular-nums; padding:0 .5px;}
+  .st-rr .ev-bar__ico{display:none;}
+  /* Evidence & Sources summary (evidence.js C) */
+  .st-rr .ev-sum__stats{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:0 0 1.2rem;}
+  .st-rr .ev-sum__stat{padding:14px 16px; border-radius:10px; background:rgba(169,133,63,.05); border:1px solid rgba(169,133,63,.18); text-align:center;}
+  .st-rr .ev-sum__stat-num{font-family:'Source Serif 4',Georgia,serif; font-size:26px; line-height:1; color:#8a6d2f; font-weight:600;}
+  .st-rr .ev-sum__stat-lbl{font-size:11px; color:#64748b; margin-top:6px; line-height:1.35;}
+  .st-rr .ev-sum__group{margin-bottom:1.1rem;}
+  .st-rr .ev-sum__gh{display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; letter-spacing:.02em;
+    text-transform:uppercase; color:#334155; margin:0 0 .6rem; font-family:'Inter Tight',system-ui,sans-serif;}
+  .st-rr .ev-sum__list{list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px;}
+  .st-rr .ev-sum__list--sim{flex-direction:column; gap:10px;}
+  .st-rr .ev-sum__row{display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px;
+    background:rgba(169,133,63,.06); border:1px solid rgba(169,133,63,.22);}
+  .st-rr .ev-sum__link{display:inline-flex; align-items:center; gap:7px; min-width:0; font-size:12.5px; font-weight:500;
+    color:#8a6d2f; text-decoration:none; border-bottom:none;}
+  .st-rr .ev-sum__link:hover{text-decoration:underline;}
+  .st-rr .ev-sum__fav{flex:none; width:16px; height:16px; border-radius:3px; object-fit:contain;}
+  .st-rr .ev-sum__dom{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .st-rr .ev-sum__count{font-family:'JetBrains Mono',monospace; font-size:10.5px; color:#64748b;}
+  .st-rr .ev-sum__simrow{padding:2px 0 2px 16px;}
+  .st-rr .ev-sum__simtext{font-family:'Source Serif 4',Georgia,serif; font-style:italic; font-size:.82rem; line-height:1.55; color:#1e293b;}
+  .st-rr .ev-sum__simsec{font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:#4a5568; margin-top:6px;}
+  .st-rr .ev-sum__empty{color:#94a3b8; font-size:12.5px;}
+  @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
   .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
   .st-updated i{font-style:normal;}
