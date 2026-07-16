@@ -436,6 +436,7 @@ export function createStudio(onExit) {
     appendedRound: 0,    // last round whose block was appended to the chat card
     axes: [],            // axis_expanded → [{short, count}] real expansion axes
     axisOwner: null,     // snapshot of confirmed short→org-id linkage (Step 2 tree)
+    allTopics: [],       // chronological topic index (engagement attachment)
     reportSections: [],  // report_section_start/end → [{file, title, done}] distill card rows
     reportTotal: 0,      // report_progress.total_sections (outline length)
     reportProgress: 0,   // report_progress.progress (0-100)
@@ -448,7 +449,7 @@ export function createStudio(onExit) {
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agentQueue = []; LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
-    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.reportSections = [];
+    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.allTopics = []; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
@@ -459,7 +460,10 @@ export function createStudio(onExit) {
   function sampleAgentsNow() { return LIVE.active && LIVE.agents.length ? LIVE.agents : SIM.step3_populate_the_world.sample_agents; }
   function totalRoundsNow() { return liveOn() ? (LIVE.totalRounds || state.config.rounds) : SIM.step4_run_the_simulation.total_rounds; }
   function liveRoundGroups() {
-    return [...LIVE.roundsMap.keys()].sort((a, b) => a - b).map((r) => LIVE.roundsMap.get(r));
+    // Engagement-only rounds leave empty groups behind — don't render them.
+    return [...LIVE.roundsMap.keys()].sort((a, b) => a - b)
+      .map((r) => LIVE.roundsMap.get(r))
+      .filter((g) => g.topics.length);
   }
   function roundGroupsNow() { return LIVE.active && LIVE.roundsMap.size ? liveRoundGroups() : roundGroups(); }
   // Real per-org headcount (agents grouped by faction/department); null when
@@ -607,23 +611,47 @@ export function createStudio(onExit) {
     };
   }
   function accumulateAction(d) {
+    // Same attachment algorithm the restored path uses (rebuildRounds…):
+    // the old `kind.includes('post')` treated every LIKE_POST/REPOST as a
+    // NEW topic — live Discussion showed 69 "topics" and 0 replies until
+    // completion rebuilt it.
     const r = d.round ?? d.round_num ?? (LIVE.appendedRound + 1);
     let g = LIVE.roundsMap.get(r);
     if (!g) { g = { round: r, topics: [] }; LIVE.roundsMap.set(r, g); }
-    const kind = String(d.action_type || d.action || '').toLowerCase();
+    const kind = String(d.action_type || d.action || '').toUpperCase();
     const who = d.agent_name || d.agent || String(d.agent_id || 'agent');
-    if (kind.includes('post') || !g.topics.length) {
-      g.topics.push({
+    const content = String(d.content || d.text || d.message || '');
+    if ((kind === 'CREATE_POST' || kind === 'QUOTE_POST') && content) {
+      const t = {
         round: r,
         agent: { name: who, faction: d.department || '', is_core: isCoreDept(d.department), type: d.type || '' },
-        topic: d.content || d.text || d.message || `${who} posted a topic`,
+        topic: content,
         summary: '',
         replies: [], replyCount: 0, faces: [],
-      });
-    } else {
-      const t = g.topics.find((x) => x.agent.name === d.target_name) || g.topics[g.topics.length - 1];
-      t.replyCount += 1;
-      if (t.faces.length < 6 && who) t.faces.push(who);
+      };
+      g.topics.push(t);
+      LIVE.allTopics.push(t);
+      return;
+    }
+    // Engagement. For likes/reposts the event content carries the ORIGINAL
+    // post's text — match that exact topic. Comments carry only their own
+    // text, so fall through to target-author, then the most recent topic.
+    let t = null;
+    const pc = kind === 'CREATE_COMMENT' ? '' : content.trim().slice(0, 60);
+    if (pc) t = LIVE.allTopics.find((x) => x.topic.startsWith(pc)) || null;
+    if (!t && d.target_name) {
+      for (const c of LIVE.allTopics) { if (c.agent.name === d.target_name && c.round <= r) t = c; }
+      if (!t) {
+        const byA = LIVE.allTopics.filter((c) => c.agent.name === d.target_name);
+        t = byA[byA.length - 1] || null;
+      }
+    }
+    t = t || LIVE.allTopics[LIVE.allTopics.length - 1];
+    if (!t) return;
+    t.replyCount += 1;
+    if (t.faces.length < 6 && who) t.faces.push(who);
+    if (kind === 'CREATE_COMMENT' && content && t.replies.length < 12) {
+      t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content });
     }
   }
   const AGENT_CARD_CAP = 6;   // chat card shows a sample; the full crowd lives on the Population tab
@@ -953,14 +981,26 @@ export function createStudio(onExit) {
         // LIVE.active stays true: the *Now() helpers must keep serving the
         // real data after completion (tab switches would otherwise fall back
         // to the SIM mock); the pollers already exited via LIVE.stopped.
-        populateDoneLive();
-        runSimDoneLive();
-        const finish = () => { startRunSimDone(); refreshProc4(); };
+        // Every step is exception-guarded and finish() is idempotent with a
+        // watchdog: this branch runs EXACTLY ONCE (LIVE.stopped gates any
+        // retry), so a single throw here used to freeze the page at 99%.
+        try { populateDoneLive(); } catch (e) { console.warn('[studio] populateDoneLive failed:', e); }
+        try { runSimDoneLive(); } catch (e) { console.warn('[studio] runSimDoneLive failed:', e); }
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          try { startRunSimDone(); } catch (e) { console.warn('[studio] run finalizer failed:', e); }
+          try { refreshProc4(); } catch (e) { console.warn('[studio] distill refresh failed:', e); }
+        };
         if (LIVE.projectId) {
           // Real report/graph for the output tabs + real discussion threads
           // (round/topic/replies from the actions API) for the Record tab.
           Promise.allSettled([loadRealData(), loadRealDiscussion(LIVE.projectId)])
             .then(finish, finish);
+          // Watchdog: even if the enrichment hangs, the run STILL completes
+          // in the UI (tabs lazily reload real data on their own).
+          setTimeout(finish, 12000);
         } else finish();
       } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'interrupted') {
         LIVE.stopped = true; LIVE.active = false;

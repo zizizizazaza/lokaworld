@@ -260,7 +260,11 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
     sawSuccess = true;
     transientFails = 0;
     const status = body.data;
-    onUpdate && onUpdate(status);
+    // A throwing callback must not kill the poll loop (or turn a completed
+    // run into a rejected pollRun promise) — the UI's completion handling
+    // is the callback's own responsibility.
+    try { onUpdate && onUpdate(status); }
+    catch (cbErr) { console.warn('[pollRun] onUpdate threw:', cbErr); }
     if (status.status === 'completed') return status;
     if (status.status === 'failed') {
       const err = new Error(status.error || 'workflow failed');
