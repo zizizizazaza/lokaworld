@@ -1778,19 +1778,20 @@ export function createStudio(onExit) {
   function agentModalHtml(a) {
     const facColor = agentColor(a);
     const live = liveOn();
-    // gender arrives as M/F from the demo data and male/female/other from
-    // real profiles; institution accounts are 'other' with a fixed virtual
-    // age (30) — show '—' for age there rather than the placeholder.
+    // World-derived agents (type institution/group/public) carry a REAL
+    // age/country but their gender ('other') and mbti ('ISTJ') are backend
+    // defaults required by the OASIS engine — not data. Show the real
+    // fields, blank the defaults. Oasis-persona agents keep all four.
+    const worldDerived = ['institution', 'group', 'public'].includes(String(a.type || '').toLowerCase());
     const g = String(a.gender || '').toLowerCase();
     const genderLabel = (g === 'm' || g === 'male') ? 'Male'
       : (g === 'f' || g === 'female') ? 'Female'
         : g === 'other' ? 'Other' : '—';
-    const isOrgAccount = g === 'other';
     const grid = [
-      ['Age', (a.age && !(live && isOrgAccount)) ? `${a.age}` : '—'],
-      ['Gender', genderLabel],
+      ['Age', a.age ? `${a.age}` : '—'],
+      ['Gender', (live && worldDerived) ? '—' : genderLabel],
       ['Country / Region', a.country || '—'],
-      ['MBTI', a.mbti || '—'],
+      ['MBTI', (live && worldDerived) ? '—' : (a.mbti || '—')],
     ];
     // Focus topics: real interested_topics when we have them. Live runs
     // never fall back to the demo chips (they're Fed-scenario filler).
