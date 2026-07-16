@@ -26,8 +26,8 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
                                     top:-220px; right:-180px; width:520px; height:520px;
                                     border-radius:50%;
                                     background:radial-gradient(closest-side,
-                                                rgba(251,124,77,0.07),
-                                                rgba(251,124,77,0) 72%);"></div>
+                                                rgba(37,71,244,0.07),
+                                                rgba(37,71,244,0) 72%);"></div>
 
     <div style="position:relative; z-index:1;
                 max-width:1180px; margin:0 auto; padding:96px 32px 80px;
@@ -40,20 +40,20 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         <div>
           <div style="display:inline-flex; align-items:center; gap:9px;
                       padding:4px 11px 4px 9px;
-                      background:rgba(251,124,77,0.08);
+                      background:rgba(37,71,244,0.08);
                       border-radius:999px;
                       font-family:'JetBrains Mono', monospace; font-size:10px;
                       color:#c25a32; font-weight:600; letter-spacing:0.12em;
                       text-transform:uppercase; margin-bottom:18px;">
             <span style="display:inline-block; width:5px; height:5px;
-                         border-radius:50%; background:#fb7c4d;
-                         box-shadow:0 0 0 3px rgba(251,124,77,0.18);"></span>
+                         border-radius:50%; background:#2547f4;
+                         box-shadow:0 0 0 3px rgba(37,71,244,0.18);"></span>
             <span id="dash-pill-label">Profile</span>
           </div>
           <h1 style="font-family:'Source Serif 4', Georgia, serif; font-weight:400;
                      font-size:clamp(2rem, 4vw, 3rem); line-height:1.1;
                      letter-spacing:-0.02em; color:#0f172a; margin:0 0 8px;">
-            Your <em style="font-style:italic; color:#fb7c4d;">analyses</em>,
+            Your <em style="font-style:italic; color:#2547f4;">analyses</em>,
             in one place.
           </h1>
           <p style="margin:0; color:#64748b; font-size:14.5px; line-height:1.55;"
@@ -126,7 +126,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         <div class="dash-empty__icon" aria-hidden="true">
           <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
             <path d="M24 4l2.2 6.8H33l-5.4 3.9 2.1 6.5L24 17.4l-5.7 3.8 2.1-6.5L15 10.8h6.8L24 4z" fill="rgba(15,23,42,0.12)"/>
-            <path d="M24 44l-6-18h12l-6 18z" fill="rgba(251,124,77,0.35)"/>
+            <path d="M24 44l-6-18h12l-6 18z" fill="rgba(37,71,244,0.35)"/>
           </svg>
         </div>
         <h3 style="font-family:'Source Serif 4', Georgia, serif; font-weight:400;
@@ -189,7 +189,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       }
 
       #screen-dashboard .dash-btn-primary {
-        background: #ea6a3c;
+        background: #1e3fd0;
         color: #fff;
         border: none;
         padding: 12px 22px;
@@ -211,7 +211,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         padding: 12px 24px;
       }
       #screen-dashboard .dash-btn-primary:focus-visible {
-        outline: 2px solid #fb7c4d;
+        outline: 2px solid #2547f4;
         outline-offset: 3px;
       }
       #screen-dashboard .dash-btn-primary:active {
@@ -227,7 +227,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: #fb7c4d;
+        background: #2547f4;
         flex-shrink: 0;
         animation: dashPulse 1.5s infinite;
       }
@@ -264,7 +264,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       #screen-dashboard .plan-card::before {
         content:''; position:absolute; left:0; top:14px; bottom:14px;
         width:2px; border-radius:0 2px 2px 0;
-        background:#fb7c4d;
+        background:#2547f4;
         opacity:0;
         transform:scaleY(0.5);
         transform-origin:center;
@@ -299,12 +299,12 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       }
       #screen-dashboard .plan-card__status-running {
         display:inline-flex; align-items:center; gap:6px;
-        font-size:11px; font-weight:600; color:#fb7c4d;
+        font-size:11px; font-weight:600; color:#2547f4;
         text-transform:uppercase; letter-spacing:0.06em;
       }
       #screen-dashboard .plan-card__status-running::before {
         content:''; display:inline-block; width:6px; height:6px;
-        border-radius:50%; background:#fb7c4d;
+        border-radius:50%; background:#2547f4;
         animation: dashPulse 1.5s infinite;
       }
       #screen-dashboard .plan-card__status-completed {
@@ -332,12 +332,12 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
         height:5px; background:#f1f5f9; border-radius:3px; overflow:hidden;
       }
       #screen-dashboard .plan-card__progress-fill {
-        height:100%; background:linear-gradient(90deg, #fb7c4d, #ea6a3c);
+        height:100%; background:linear-gradient(90deg, #2547f4, #1e3fd0);
         transition:width 0.5s ease;
       }
 
       #screen-dashboard .plan-card__action {
-        font-size:11.5px; color:#fb7c4d; font-weight:600;
+        font-size:11.5px; color:#2547f4; font-weight:600;
         margin-top:2px; display:flex; align-items:center; justify-content:flex-end;
       }
       #screen-dashboard .plan-card__footer {
@@ -380,7 +380,7 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
 
       #screen-dashboard .dash-btn-primary:hover {
         transform: translateY(-1px);
-        background: #fb7c4d;
+        background: #2547f4;
         box-shadow:
           inset 0 1px 0 rgba(255,255,255,0.22),
           inset 0 -1px 0 rgba(0,0,0,0.08),
