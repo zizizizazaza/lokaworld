@@ -597,6 +597,30 @@ def reconcile_orphan_runs() -> int:
         except Exception as db_err:  # noqa: BLE001
             logger.warning(f"reconcile: could not heal Project row for "
                            f"{run_id}: {db_err}")
+    # Second pass — DB-side. The file loop above only heals Project rows
+    # whose status FILE still reads 'running'; rows whose file was healed by
+    # an older build (before the DB-heal existed), or that never had a file,
+    # stay 'running' in the DB forever — the dashboard keeps listing them as
+    # active and the frontend reattaches to a ghost on every #studio entry.
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s_db:
+            for prow in s_db.query(Project).filter_by(status="running").all():
+                rid = prow.run_id or ""
+                with _RUNS_LOCK:
+                    alive = rid in _RUNS
+                if alive:
+                    continue
+                hb = signals().last_heartbeat(rid) if rid else None
+                if hb is not None and (time.time() - hb) < 120:
+                    continue
+                prow.status = "failed"
+                prow.error = (prow.error
+                              or "run interrupted (backend restarted; worker lost)")
+                healed += 1
+    except Exception as db_err:  # noqa: BLE001
+        logger.warning(f"reconcile: DB running-row sweep skipped: {db_err}")
     if healed:
         logger.info(f"reconcile_orphan_runs: healed {healed} orphan run(s) "
                     f"to 'interrupted' on startup")

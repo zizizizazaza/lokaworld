@@ -3688,6 +3688,14 @@ export function createStudio(onExit, onProfile) {
       const active = (dash && dash.data && dash.data.active) || [];
       const run = active.find((p) => p && p.run_id);
       if (!run) return false;
+      // The dashboard's active bucket can contain ZOMBIES (rows stuck at
+      // 'running' after a backend crash) — verify against the live status
+      // endpoint before rebuilding a whole session around a ghost.
+      try {
+        const st = await authFetchJson(`/api/workflow/run/${encodeURIComponent(run.run_id)}/status`);
+        const s = st && st.data && st.data.status;
+        if (s !== 'running') return false;
+      } catch (_) { return false; }
       // A run IS executing → swap from the home landing to the work view
       // before rebuilding the live session (start() resets the session shell
       // exactly like the scenario entry path does).
