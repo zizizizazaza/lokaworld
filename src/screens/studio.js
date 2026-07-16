@@ -13,7 +13,7 @@
 // newest from listProjects()), the Causal Graph tab renders its real Zep
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
-import { fetchProjectData, listProjects, adaptReportForFrontend } from '../lib/project_client.js';
+import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml } from '../lib/project_client.js';
 import {
   analyzeTopic, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
@@ -579,8 +579,15 @@ export function createStudio(onExit) {
     return {
       id: d.id, name: d.name || String(d.id), type: d.type || 'Agent',
       faction: dept || (d.type || 'Agent'), is_core: isCoreDept(dept),
+      // The event already carries the demographic fields and the first
+      // ~600 chars of the persona — take them all, so the Population modal
+      // is populated MID-RUN; ensureRealProfiles upgrades to the full
+      // persona once the project id exists.
+      age: d.age || null, gender: d.gender || '', mbti: d.mbti || '',
       country: d.country || '', profession: d.profession || '',
       bio: d.summary || '',
+      persona: d.persona || '',
+      topics: (Array.isArray(d.interests) && d.interests.length) ? d.interests : undefined,
       node_id: d.node_id || '',   // world hub this agent hangs on (graph layer)
     };
   }
@@ -685,6 +692,7 @@ export function createStudio(onExit) {
         // grow-in; otherwise just refresh the mounted one.
         if (state.simStarted && state.tab === 'graph' && !kgHandle) renderWork();
         else refreshWorld();
+        refreshProc1();
         break;
       }
       case 'round_progress': {
@@ -748,6 +756,7 @@ export function createStudio(onExit) {
           LIVE.axes.push({ short: String(d.short_name), count: d.count || 0 });
           state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: ownerOf(a.short) }));
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
+          refreshProc1();
         }
         break;
       case 'node_started': {
@@ -766,7 +775,7 @@ export function createStudio(onExit) {
         const nid = String(ev.node_id || '').toLowerCase();
         // Stakeholder expansion done → Stage 2 (Stakeholder Groups) complete,
         // Stage 3 (Populate the World: ontology → world → agents) active.
-        if (/stakeholder/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); }
+        if (/stakeholder/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); refreshProc1(); }
         else if (/ontolog|world/.test(nid)) refreshKgOverlay();
         else if (/profile|populat/.test(nid)) populateDoneLive();
         else if (/simulation|sim_run/.test(nid)) runSimDoneLive();
@@ -810,10 +819,14 @@ export function createStudio(onExit) {
     state.agentGen = Math.max(state.agentGen, LIVE.agents.length);
     state.stageIdx = 3;
     updateProgressHeader();
+    refreshProc1();               // stage-2 card flips done if it hasn't yet
     refreshProc2();
     refreshWorld();               // final wave: every agent on the graph
     refreshKgOverlay();
-    if (kgHandle) kgHandle.pause();
+    // Freezing (Graph.pauseAnimation) is a MOCK-flow optimisation — it kills
+    // all interaction (drag/zoom/click render no frames), which on live runs
+    // left the Causal Graph dead until a tab switch remounted it.
+    if (!liveOn() && kgHandle) kgHandle.pause();
     // Restored sessions pre-create the rounds card so replayed round events
     // have a DOM target — don't stack a duplicate on top of it.
     if (!procCard3El) startRunSim();
@@ -904,9 +917,13 @@ export function createStudio(onExit) {
     pollRun(rid, (s) => {
       // Session restarted onto a different run → this poller is stale.
       if (!s || LIVE.stopped || LIVE.runId !== rid) return;
+      // Grab the project id as SOON as the status carries it (world_building
+      // mints it minutes before completion) — real profiles / discussion
+      // fetches need it mid-run.
+      if (s.project_id && !LIVE.projectId) LIVE.projectId = s.project_id;
       if (s.status === 'completed') {
         LIVE.stopped = true;
-        LIVE.projectId = s.project_id || null;
+        LIVE.projectId = s.project_id || LIVE.projectId || null;
         // Stamp the finished project onto the URL so a refresh (or a
         // shared/bookmarked link) restores THIS session via restoreSession
         // instead of degrading to the read-only fallback. replaceState —
@@ -1351,7 +1368,7 @@ export function createStudio(onExit) {
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
     resetLive();                  // stop consuming a previous session's run
     _chatHistory = [];            // fresh Ask-the-model conversation
-    procCard2El = null; procCard3El = null; procCard4El = null;
+    procCard1El = null; procCard2El = null; procCard3El = null; procCard4El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
     state.analyzing = false;
@@ -1493,7 +1510,7 @@ export function createStudio(onExit) {
   // step so they read as distinct beats, not one long block:
   //   Card 1 — Populate the World  (agent-persona cards stream in)
   //   Card 2 — Run the Simulation  (round progress + action feed)
-  let procCard2El = null, procCard3El = null, procCard4El = null;
+  let procCard1El = null, procCard2El = null, procCard3El = null, procCard4El = null;
 
   function newProcCard() {
     const d = document.createElement('div');
@@ -1501,6 +1518,32 @@ export function createStudio(onExit) {
     thread.appendChild(d);
     return d;
   }
+
+  // Stage-2 proc card — fills the 1-3 minute gap between Run-click and the
+  // populate card (stakeholder expansion → world building → sim config) that
+  // used to show NO chat-side activity at all. Status text advances with
+  // axis_expanded / world_built events; flips done when the stakeholder node
+  // completes (stageIdx → 2).
+  function proc1Html() {
+    const done = state.stageIdx >= 2;
+    const groups = LIVE.axes.length;
+    const worldReady = !!(LIVE.world && LIVE.world.nodes.length);
+    const sub = done
+      ? `Recruited ${groups || state.axes.filter((a) => (a.short || '').trim()).length} stakeholder groups — handing over to persona generation`
+      : worldReady
+        ? `World model built · ${LIVE.world.nodes.length} nodes — recruiting stakeholder groups${groups ? ` · ${groups} expanded` : ''}`
+        : groups
+          ? `Recruiting stakeholder groups · ${groups} expanded so far`
+          : 'Analyzing the stakeholder space & building the world model';
+    return `
+      <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
+        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('dimensions')}</span></div>
+        <div class="${NS}-proc-step">
+          <div><span>${_esc(sub)}${done ? '' : `<span class="${NS}-proc-dots">…</span>`}</span></div>
+        </div>
+      </div>`;
+  }
+  function refreshProc1() { if (procCard1El) { procCard1El.innerHTML = proc1Html(); } }
 
   // Short faction label — drops the "Ecosystem · " prefix for compact tags.
   function facShort(name) { return String(name).replace(/^Ecosystem\s*·\s*/, ''); }
@@ -2118,11 +2161,15 @@ export function createStudio(onExit) {
     state.simStarted = true;
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
-    procCard2El = null; procCard3El = null; procCard4El = null;
+    procCard1El = null; procCard2El = null; procCard3El = null; procCard4El = null;
     state.tab = 'graph';          // right panel shows the causal graph forming
     state.phase = 'simulating';
     renderWork();
     updateProgressHeader();
+    // Live runs: drop the Stage-2 proc card NOW so the 1-3 min stakeholder/
+    // world-building wait shows visible progress in the chat (mock runs jump
+    // straight to the populate beat below).
+    if (liveOn()) { procCard1El = newProcCard(); refreshProc1(); toBottom(); }
     // Beat 1 → 2 chain (each hands off on completion); beat 2 finishes here.
     // Live runs defer the populate card to the profile node's node_started
     // event (see consumeRunEvent) — mock runs start the beat immediately.
@@ -2176,7 +2223,9 @@ export function createStudio(onExit) {
           + 'xxx_<digits>_xxx; refer to stakeholders by their role names.',
       });
       const finalText = await streamReportChat(payload, (acc) => {
-        body.innerHTML = _esc(acc).replace(/\n/g, '<br>');
+        // The model answers in markdown (**bold**, - lists) — render it,
+        // don't show raw asterisks. markdownToHtml escapes HTML first.
+        body.innerHTML = markdownToHtml(acc);
         toBottom();
       });
       _chatHistory.push({ role: 'assistant', content: finalText || '' });
@@ -2639,7 +2688,9 @@ export function createStudio(onExit) {
     const runBtn = el.querySelector(`#${NS}-run`);
     if (runBtn) runBtn.addEventListener('click', () => {
       recordDimsCard();               // record the confirmed dimensions in the thread
-      bubble('user', 'Run simulation →');
+      // Echo WITHOUT the arrow — "Run simulation →" in a blue bubble read as
+      // a still-clickable button sitting in the transcript.
+      bubble('user', 'Run simulation');
       runSimulation();
     });
     // Wizard navigation — advance/rewind the step, then grow/shrink the world
@@ -3624,6 +3675,14 @@ function _injectStyles() {
   .st-msg--user .st-txt{background:var(--st-accent); color:#fff; border-radius:12px 12px 3px 12px; max-width:80%;}
   .st-txt{font-size:.86rem; line-height:1.5; padding:.55rem .7rem;}
   .st-txt strong{font-weight:600;}
+  /* Markdown-rendered model answers (askModel): tidy paragraph/list rhythm. */
+  .st-txt p{margin:.4em 0;}
+  .st-txt p:first-child{margin-top:0;}
+  .st-txt p:last-child{margin-bottom:0;}
+  .st-txt ul{margin:.4em 0; padding-left:1.15em;}
+  .st-txt li{margin:.18em 0;}
+  .st-txt code{font-family:'JetBrains Mono',monospace; font-size:.78em; background:var(--st-paper);
+    border:1px solid var(--st-line); border-radius:5px; padding:.05em .3em;}
   .st-ava{width:22px; height:22px; flex:none; border-radius:50%; background:var(--st-accent-bg);
     color:var(--st-accent); display:flex; align-items:center; justify-content:center; font-size:.6rem;}
 

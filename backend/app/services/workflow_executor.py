@@ -986,6 +986,11 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
                 "description": getattr(node, "description", "") or "",
             }, node_id=node.id)
             dispatch_node(ctx, node)
+            # Surface the project id as soon as world_building mints it (it
+            # used to appear in the status payload only at completion) — the
+            # frontend needs it MID-RUN to fetch real profiles / discussion.
+            if getattr(ctx, "project_id", None) and not state.project_id:
+                state.project_id = ctx.project_id
             state.nodes_done.append(node.id)
             state.current_node_pct = 100
             _node_elapsed = round(time.time() - _node_t0, 2)

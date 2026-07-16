@@ -232,8 +232,9 @@ export function adaptReportForFrontend(backendData) {
  * Minimal markdown → HTML converter. Just enough to render our reports:
  * bold, italic, inline code, paragraphs, lists, headers.
  * For real markdown we'd pull in marked.js, but this avoids a dependency.
+ * Exported: the studio chat renders streamed model answers through it too.
  */
-function markdownToHtml(md) {
+export function markdownToHtml(md) {
   if (!md) return '';
   // Escape HTML first
   let html = md
