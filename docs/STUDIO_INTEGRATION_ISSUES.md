@@ -54,7 +54,8 @@
 - ✅ Step 1 阻塞到 analyze-topic 落地才出现(模板组织不再冒充真实结构;30s 超时兜底 + 分析失败明示警告;startRealRun 仅在真分析/用户手改时携带 topic_analysis,否则后端自行分析;手改后 late 分析不再覆盖)— `f8b9897`
 - ✅ Step 2 从属树接真实归属:generate_axes 同一次调用带出每轴 owner(确认过 structure 时输出对象形式,容错降级为空 owner),analyze-topic 响应加 axis_owners,前端按组织名映射回 `by`;axis_expanded 事件按确认轴快照携带归属——群体不再全堆 Unassigned(归属仅用于展示,DAG 仍收纯字符串轴)— `c9be45a`
 - ✅ "Who's asking?"(个人/组织)接入真实管线:audience 走 analysis_focus 同款路径(plan → DAG → NodeContext → /api/report/generate → ReportAgent),每章节注入受众框架指令,recommendations/strategy/exec-summary 类章节最强(个人=敞口/时机/个人行动,组织=战略选项/政策杠杆/风险治理);不改模拟结构(angle 仍由话题分类决定)— `714abaa`
-- ✅ Population 弹窗接真人设:懒加载 GET /api/simulation/<sid>/profiles 合并进 LIVE.agents(age/gender/MBTI/country/真 bio/2000字 persona/interested_topics);live 数据不再显示 Fed 模板四卡与 fallback chips(伪造内容同 DISC_OPINIONS 一律 gate),取数中显示加载态、到达后弹窗原地升级;机构账号 age 显示 —(虚拟年龄不冒充数据)— 见本次提交
+- ✅ Population 弹窗接真人设:懒加载 GET /api/simulation/<sid>/profiles 合并进 LIVE.agents(age/gender/MBTI/country/真 bio/2000字 persona/interested_topics);live 数据不再显示 Fed 模板四卡与 fallback chips(伪造内容同 DISC_OPINIONS 一律 gate),取数中显示加载态、到达后弹窗原地升级;机构账号 age 显示 —(虚拟年龄不冒充数据)— `bb79f91`
+- ✅ Studio 主页着陆接真实数据(Ellie 新主页层合并后):Recents = 真实项目列表(list 的 requirement 回退 DAG question),点击行走 restoreSession + URL 盖章;Pin/Rename 走 localStorage,Delete 走新的 DELETE /api/project/<id>(所有权校验,删 DB 行 + 项目目录);左下角显示真实登录身份;mock jumpToComplete 回放移除 — `4ddafe7`
 - ✅ Run → plan(携带用户编辑的 structure/axes)+ run;401/403/429 错误处理 — `fb0b30b`
 - ✅ timeline 事件消费器(2s 游标轮询):agents_total / agent_spawned / world_built / round_progress / round_action / node_completed / node_failed — `fb0b30b`
 - ✅ 完成态:project_id → loadRealData 填图谱/报告 Tab;人口/讨论 Tab 读 LIVE 数据 — `fb0b30b`
