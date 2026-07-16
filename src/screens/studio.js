@@ -2298,6 +2298,10 @@ export function createStudio(onExit) {
     _chatHistory = [];
     groupsCardEl = null; dimsCardEl = null;
     state.reports = []; state.activeReport = null; state.reportOpened = false;
+    // Drop a stale ?project=<old> from the URL: a mid-run refresh must
+    // reattach to the NEW run, not restore the old report. Completion
+    // stamps the new project id back on.
+    try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* sandboxed iframe */ }
     if (state.scenario) bubble('user', _esc(state.scenario));
     if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
     if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
