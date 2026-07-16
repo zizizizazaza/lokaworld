@@ -1788,12 +1788,15 @@ export function createStudio(onExit) {
     const genderLabel = (g === 'm' || g === 'male') ? 'Male'
       : (g === 'f' || g === 'female') ? 'Female'
         : g === 'other' ? 'Other' : '—';
+    // Only render cells that carry REAL data — a world-derived agent shows
+    // Age + Country and simply omits Gender/MBTI (never generated for them)
+    // instead of a grid full of dashes.
     const grid = [
-      ['Age', a.age ? `${a.age}` : '—'],
-      ['Gender', (live && worldDerived) ? '—' : genderLabel],
-      ['Country / Region', a.country || '—'],
-      ['MBTI', (live && worldDerived) ? '—' : (a.mbti || '—')],
-    ];
+      ['Age', a.age ? `${a.age}` : ''],
+      ['Gender', (live && worldDerived) ? '' : (genderLabel === '—' ? '' : genderLabel)],
+      ['Country / Region', a.country || ''],
+      ['MBTI', (live && worldDerived) ? '' : (a.mbti || '')],
+    ].filter(([, v]) => v);
     // Focus topics: real interested_topics when we have them. Live runs
     // never fall back to the demo chips (they're Fed-scenario filler).
     const topics = (a.topics && a.topics.length) ? a.topics.slice(0, 8) : (live ? [] : agentFocus(a));
@@ -1855,9 +1858,9 @@ export function createStudio(onExit) {
         </div>
       </div>
       <div class="${NS}-pm-role">${_esc(a.type)}${a.profession ? ` · ${_esc(a.profession)}` : ''}</div>
-      <div class="${NS}-pm-grid">
+      ${grid.length ? `<div class="${NS}-pm-grid">
         ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
-      </div>
+      </div>` : ''}
       <div class="${NS}-pm-sec-t">Bio</div>
       <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>
       ${topicsHtml}
@@ -1955,7 +1958,13 @@ export function createStudio(onExit) {
   // One round's block: each thrown topic = the initiator's post + a stacked
   // row of participant avatars + a reply count. Conclusion is hidden here.
   function roundBlockHtml(g, clickable) {
-    const items = g.topics.map((t) => {
+    // Chat-card previews cap the topics per round — a restored Round 0 can
+    // carry 80 seed topics and the full list belongs on the Discussion tab.
+    // Clickable blocks (the Discussion tab's own round list) stay complete.
+    const TOPIC_PREVIEW_CAP = 3;
+    const shown = clickable ? g.topics : g.topics.slice(0, TOPIC_PREVIEW_CAP);
+    const hiddenCount = g.topics.length - shown.length;
+    const items = shown.map((t) => {
       const faces = ((t.faces && t.faces.length) ? t.faces : _faces).slice(0, 6).map((nm) => `<span class="${NS}-rb-face"><img src="${AVATAR_URL(nm)}" alt="" loading="lazy"></span>`).join('');
       const extra = Math.max(0, t.replyCount - 6);
       return `
@@ -1974,10 +1983,14 @@ export function createStudio(onExit) {
         </div>`;
     }).join('');
     const totalReplies = g.topics.reduce((s, t) => s + t.replyCount, 0);
+    const moreLine = hiddenCount > 0
+      ? `<div class="${NS}-rb-morelist">+${hiddenCount} more topic${hiddenCount > 1 ? 's' : ''} in this round — read them in the Discussion tab</div>`
+      : '';
     return `
       <div class="${NS}-rb ${clickable ? `${NS}-rb--link` : ''}" ${clickable ? `data-round="${g.round}" role="button" tabindex="0"` : ''}>
         <div class="${NS}-rb-hd">Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}${clickable ? `<span class="${NS}-rb-open">${totalReplies} messages · open chat →</span>` : ''}</div>
         ${items}
+        ${moreLine}
       </div>`;
   }
 
@@ -3843,6 +3856,8 @@ function _injectStyles() {
   .st-rb-more{display:inline-flex; align-items:center; justify-content:center; min-width:22px; height:22px; padding:0 5px; margin-left:-7px;
     border-radius:11px; background:var(--st-line); color:var(--st-mut); font-size:.6rem; font-weight:600; border:2px solid var(--st-paper);}
   .st-rb-cnt{font-size:.68rem; color:var(--st-mut);}
+  .st-rb-morelist{font-size:.72rem; color:var(--st-mut); font-style:italic; padding:.45rem 0 .1rem;
+    border-top:1px dashed var(--st-line); margin-top:.35rem;}
   .st-rb-item + .st-rb-item{margin-top:.7rem; padding-top:.7rem; border-top:1px solid var(--st-line);}
   /* See-all — top-right of a step card's header, revealed once the step is done. */
   .st-seeall{margin-left:auto; flex:none; border:0; background:transparent; font:inherit; font-size:.72rem; font-weight:600;
