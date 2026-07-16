@@ -323,7 +323,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
                 f"{node.id} using uploaded doc_text ({len(_extra)} chars) "
                 f"as stakeholder context"
             )
-        expanded_md = stakeholder_expander.expand_parallel(
+        expanded_md, axis_stats = stakeholder_expander.expand_parallel(
             requirement=ctx.requirement,
             extra_context=_extra,
             axes=_axes,
@@ -337,56 +337,39 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
             f"## Context\nStakeholder expansion failed; derive the graph "
             f"directly from the requirement above."
         )
+        axis_stats = []
 
     path = ctx.run_dir / "_00_stakeholders.md"
     path.write_text(expanded_md, encoding="utf-8")
     ctx.save("_00_stakeholders_meta.json", {
         "char_count": len(expanded_md),
         "line_count": len(expanded_md.splitlines()),
+        "axes_count": len(axis_stats),
     })
     ctx.doc_path = path
 
-    # Per-axis roll-up for the timeline: expand_parallel emits one
-    # `## ShortName` section per axis (joined by `\n---\n`), so each section
-    # is one expansion axis and its `- ` bullets are its named stakeholders.
-    # Emitting an `axis_expanded` row per axis makes the "world roster grew
-    # along N directions" story legible in the live feed — otherwise the axes
-    # only ever surface as a flat stakeholder stream capped at 12.
-    #
-    # Only emit headers that match an axis we actually REQUESTED: the section
-    # LLMs sometimes write extra `##` pseudo-headers inside their answer
-    # ("Required Named Stakeholders (from category definition)", the scenario
-    # title itself), and every one of them used to surface as a bogus axis in
-    # the live feed / Studio Step-2 card (observed: 40 "groups" for 12 axes).
-    _requested = _axes or stakeholder_expander.DEFAULT_AXES
+    # Emit one axis_expanded per REQUESTED axis (from expand_parallel's
+    # ordered stats). Do NOT re-parse nested ## headers out of the LLM
+    # markdown — that used to drop most groups (preview 12 → live 0/1).
+    if not axis_stats:
+        # Fallback path (expansion failed / empty): still surface the
+        # requested axis names with 0 counts so the Studio card stays
+        # aligned with the preview list.
+        _requested = _axes or stakeholder_expander.DEFAULT_AXES
+        axis_stats = [{
+            "short_name": stakeholder_expander._axis_short_name(a) or str(a)[:40],
+            "count": 0,
+            "axis_line": str(a),
+        } for a in _requested if str(a or "").strip()]
 
-    def _axis_short(axis_line: str) -> str:
-        s = str(axis_line or "")
-        for sep in (":", "："):
-            if sep in s:
-                s = s.split(sep, 1)[0]
-                break
-        return s.strip().lower()
-
-    _wanted = {_axis_short(a) for a in _requested if str(a or "").strip()}
-
-    def _is_requested_axis(short: str) -> bool:
-        s = str(short or "").strip().lower()
-        return bool(s) and any(
-            s == w or s.startswith(w) or w.startswith(s) for w in _wanted
-        )
-
-    _emit_i = 0
-    for short, cnt in _count_axes_from_md(expanded_md):
-        if not _is_requested_axis(short):
-            logger.info(f"{node.id} skipping non-requested pseudo-axis "
-                        f"header: {short[:60]!r}")
+    for i, row in enumerate(axis_stats, start=1):
+        short = (row.get("short_name") or "").strip()
+        if not short:
             continue
-        _emit_i += 1
         ctx.emit_event("axis_expanded", {
-            "index": _emit_i,
+            "index": i,
             "short_name": short,
-            "count": cnt,
+            "count": int(row.get("count") or 0),
         })
         time.sleep(0.15)
 

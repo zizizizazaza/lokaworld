@@ -267,6 +267,119 @@ def workflow_refine():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Static POST paths MUST be registered before "/<workflow_id>" — otherwise a
+# POST to /intake-triage matches the variable rule and Flask returns 405
+# (method not allowed on GET-only), which is what the Studio proxy showed.
+def _parse_intake_body():
+    """Shared body parsing for intake-triage JSON + SSE endpoints."""
+    body = request.get_json(silent=True) or {}
+    message = (body.get("message") or "").strip()
+    if not message:
+        return None, None, (jsonify({"success": False, "error": "message is required"}), 400)
+    raw_history = body.get("history") or []
+    history = []
+    if isinstance(raw_history, list):
+        for m in raw_history[-12:]:
+            if not isinstance(m, dict):
+                continue
+            role = (m.get("role") or "").strip().lower()
+            content = (m.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                history.append({"role": role, "content": content})
+    return message, history, None
+
+
+@workflow_bp.route("/intake-triage", methods=["POST"])
+@login_required
+def workflow_intake_triage():
+    """Studio entry router (non-stream JSON). Prefer /intake-triage/stream."""
+    message, history, err = _parse_intake_body()
+    if err is not None:
+        return err
+    try:
+        from ..services.intake_triage import triage_intake
+        result = triage_intake(message, history=history)
+        return jsonify({"success": True, "data": result})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"intake-triage failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/intake-triage/stream", methods=["POST"])
+@login_required
+def workflow_intake_triage_stream():
+    """Studio entry router — SSE typewriter stream.
+
+    Body: { message: str, history?: [{role, content}, ...] }
+
+    Events (`data: <json>`):
+      {"delta": "..."}                                      — reply chunk
+      {"reset": true, "delta": "..."}                       — replace bubble
+      {"done": true, "intent", "reply", "scenario"}         — final
+      {"error": "..."}                                      — fatal
+    """
+    from flask import Response, stream_with_context
+    import json as _json
+
+    message, history, err = _parse_intake_body()
+    if err is not None:
+        return err
+
+    def event_stream():
+        try:
+            from ..services.intake_triage import iter_triage_intake
+            for ev in iter_triage_intake(message, history=history):
+                yield f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n"
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"intake-triage stream failed: {e}", exc_info=True)
+            yield f"data: {_json.dumps({'error': str(e)})}\n\n"
+
+    headers = {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    }
+    return Response(stream_with_context(event_stream()), headers=headers)
+
+
+@workflow_bp.route("/analyze-topic", methods=["POST"])
+@login_required
+def workflow_analyze_topic():
+    """Pre-run classification + proposed structure, shown on the Scenario page
+    for the user to edit (add/remove/rename units) before starting the run."""
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    try:
+        from ..services.scoping import analyze_topic, propose_structure
+        from ..services.stakeholder_expander import generate_axes
+        analysis = analyze_topic(question) or {}
+        angle = analysis.get("suggested_angle") or "population"
+        structure = propose_structure(question, angle,
+                                      marginals=analysis.get("marginals"))
+        # Expansion-axes preview (each line = title + example names) — the
+        # user can delete/add axes on the confirm card; edited axes ride the
+        # DAG and replace run-time axis generation verbatim. axis_owners[i]
+        # names the core org that influences axes[i] ("" = none) — display-
+        # only linkage for Step 2's subordination tree, never sent to the DAG.
+        axes_res = generate_axes(question, angle=angle, structure=structure,
+                                 return_owners=True)
+        axes, axis_owners = axes_res if axes_res else ([], [])
+        return jsonify({"success": True, "data": {
+            "angle": angle,
+            "summary": analysis.get("summary", ""),
+            "marginals": analysis.get("marginals") or {},
+            "structure": structure,
+            "axes": axes,
+            "axis_owners": axis_owners,
+        }})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"analyze-topic failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @workflow_bp.route("/<workflow_id>", methods=["GET"])
 def workflow_get(workflow_id: str):
     """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
@@ -625,41 +738,4 @@ def workflow_run_cancel(run_id: str):
         }), 409
     except Exception as e:
         logger.error(f"cancel failed: {e}", exc_info=True)
-        return jsonify({"success": False, "error": str(e)}), 500
-
-
-@workflow_bp.route("/analyze-topic", methods=["POST"])
-@login_required
-def workflow_analyze_topic():
-    """Pre-run classification + proposed structure, shown on the Scenario page
-    for the user to edit (add/remove/rename units) before starting the run."""
-    body = request.get_json(silent=True) or {}
-    question = (body.get("question") or "").strip()
-    if not question:
-        return jsonify({"success": False, "error": "question is required"}), 400
-    try:
-        from ..services.scoping import analyze_topic, propose_structure
-        from ..services.stakeholder_expander import generate_axes
-        analysis = analyze_topic(question) or {}
-        angle = analysis.get("suggested_angle") or "population"
-        structure = propose_structure(question, angle,
-                                      marginals=analysis.get("marginals"))
-        # Expansion-axes preview (each line = title + example names) — the
-        # user can delete/add axes on the confirm card; edited axes ride the
-        # DAG and replace run-time axis generation verbatim. axis_owners[i]
-        # names the core org that influences axes[i] ("" = none) — display-
-        # only linkage for Step 2's subordination tree, never sent to the DAG.
-        axes_res = generate_axes(question, angle=angle, structure=structure,
-                                 return_owners=True)
-        axes, axis_owners = axes_res if axes_res else ([], [])
-        return jsonify({"success": True, "data": {
-            "angle": angle,
-            "summary": analysis.get("summary", ""),
-            "marginals": analysis.get("marginals") or {},
-            "structure": structure,
-            "axes": axes,
-            "axis_owners": axis_owners,
-        }})
-    except Exception as e:  # noqa: BLE001
-        logger.error(f"analyze-topic failed: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500

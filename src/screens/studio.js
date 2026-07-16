@@ -17,7 +17,7 @@ import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml 
 import { getUser, getUserDisplay } from '../lib/auth.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 import {
-  analyzeTopic, planWorkflow, runWorkflow, pollRun,
+  streamTriageIntake, analyzeTopic, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
@@ -713,16 +713,20 @@ export function createStudio(onExit, onProfile) {
         ensureAgentDrip();
         break;
       case 'world_built': {
-        const kindColor = (k) => (k === 'institution' ? ORG_PALETTE[0]
-          : k === 'group' ? ORG_PALETTE[1] : MEMBER_COLOR);
+        // Keep kind/category/authority so buildWorldGraph can colour + size
+        // hubs the same way #agents densifies the influence graph (not a
+        // flat 3-colour orange/teal/grey marble).
         LIVE.world = {
           nodes: (d.nodes || []).map((n) => ({
-            id: `w:${n.id}`, label: n.name || String(n.id),
-            type: n.kind === 'institution' ? 'Core org' : (n.kind || 'Entity'),
-            // Hub sizes stay modest — the agent layer (size 4) is what gives
-            // the layout its spread; oversized hubs read as a marble clump.
-            color: kindColor(n.kind), size: 8 + Math.min(4, (n.authority || 0)) * 1.5,
-            // Node-click modal content (showNodeDetail reads .summary).
+            id: `w:${n.id}`,
+            rawId: n.id,
+            label: n.name || String(n.id),
+            name: n.name || String(n.id),
+            kind: n.kind || '',
+            category: n.category || '',
+            authority: n.authority || 0,
+            influence: n.influence || 0,
+            role: n.role || '',
             summary: [n.role, n.authority != null ? `authority ${n.authority}` : '',
               n.influence != null ? `influence ${n.influence}` : '']
               .filter(Boolean).join(' · '),
@@ -778,12 +782,13 @@ export function createStudio(onExit, onProfile) {
         break;
       }
       case 'axis_expanded':
-        // Real expansion axes with per-axis stakeholder counts — replaces the
-        // SIM mock groups (and the fabricated 342/79/81… totals) everywhere.
+        // Per-axis stakeholder counts from the backend. Upsert into LIVE.axes
+        // for sizes, but NEVER replace state.axes with only the arrived
+        // subset — that shrank preview "12 groups" down to "1 group" mid-run.
+        // When the user already confirmed groups in intake, keep that list
+        // and just refresh counts; only rebuild state.axes when it was empty
+        // (reclassify / restored run with no preview).
         if (d.short_name) {
-          // Snapshot the confirmed axes' org linkage ONCE, before the live
-          // list starts overwriting state.axes — later events still resolve
-          // which core org each group sits under (Step 2 tree / record card).
           if (!LIVE.axisOwner) {
             LIVE.axisOwner = {};
             state.axes.forEach((a) => {
@@ -798,8 +803,22 @@ export function createStudio(onExit, onProfile) {
             const hit = Object.keys(LIVE.axisOwner).find((k) => k.startsWith(t) || t.startsWith(k));
             return hit ? LIVE.axisOwner[hit] : null;
           };
-          LIVE.axes.push({ short: String(d.short_name), count: d.count || 0 });
-          state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: ownerOf(a.short) }));
+          const short = String(d.short_name);
+          const count = d.count || 0;
+          const key = short.trim().toLowerCase();
+          const hitLive = LIVE.axes.find((a) => {
+            const k = (a.short || '').trim().toLowerCase();
+            return k === key || k.startsWith(key) || key.startsWith(k);
+          });
+          if (hitLive) hitLive.count = count;
+          else LIVE.axes.push({ short, count });
+
+          const hasPreview = state.axes.some((a) => (a.short || '').trim());
+          if (!hasPreview) {
+            state.axes = LIVE.axes.map((a) => ({
+              short: a.short, desc: '', eg: '', by: ownerOf(a.short),
+            }));
+          }
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
         }
         break;
@@ -944,7 +963,16 @@ export function createStudio(onExit, onProfile) {
         ${done && secs.length ? `<div class="${NS}-gen-lbl" style="margin-top:8px;">${secs.length} sections · report ready</div>` : ''}
       </div>`;
   }
-  function refreshProc4() { if (procCard4El) { procCard4El.innerHTML = proc4Html(); toBottom(); } }
+  function refreshProc4() {
+    if (procCard4El) { procCard4El.innerHTML = proc4Html(); toBottom(); }
+    // As soon as distill finishes writing, surface the Report tab — don't
+    // wait for the user to notice the chat card.
+    const doneCount = LIVE.reportSections.filter((s) => s.done).length;
+    if (state.stageIdx >= STAGES.length
+      || (LIVE.reportTotal > 0 && doneCount >= LIVE.reportTotal)) {
+      try { revealReportTab(); } catch (_) { /* defined later in boot; ok */ }
+    }
+  }
   async function pollLiveTimeline() {
     while (LIVE.active && !LIVE.stopped) {
       try {
@@ -978,8 +1006,9 @@ export function createStudio(onExit, onProfile) {
             history.replaceState(history.state, '',
               `#studio?project=${encodeURIComponent(LIVE.projectId)}`);
           } catch (_) { /* sandboxed iframes reject history calls */ }
-          // The finished run is a project now — surface it in Recents
-          // (force past the short cache so the new project shows).
+          // The finished run is a project now — retire the in-flight entry
+          // and surface the real project row (force past the short cache).
+          dropLiveRecent();
           state.activeSession = LIVE.projectId;
           loadRecents(true);
         }
@@ -1264,7 +1293,11 @@ export function createStudio(onExit, onProfile) {
           pinned: !!m.pinned,
         };
       });
-      if (liveEntry && liveOn() && !LIVE.stopped) SESSIONS.unshift(liveEntry);
+      // Preserve the in-flight entry unconditionally: opening ANOTHER project
+      // mid-run clobbers LIVE (stopped=true) even though the run is still
+      // executing on the backend — a liveOn() guard here silently dropped the
+      // row. It's retired explicitly (dropLiveRecent) on completion/failure.
+      if (liveEntry) SESSIONS.unshift(liveEntry);
     } catch (e) {
       console.debug('[studio] recents skipped:', e && e.message);
     } finally {
@@ -1473,6 +1506,9 @@ export function createStudio(onExit, onProfile) {
     state.view = 'home';
     el.querySelector(`.${NS}-body`).classList.add(`${NS}-body--home`);
     homePill = null;
+    // Drop ?project=<id> so a refresh / boot path can't re-open the old
+    // session on top of this fresh home (New simulation must be clean).
+    try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
     renderHome();
     renderRecents();
   }
@@ -1480,13 +1516,15 @@ export function createStudio(onExit, onProfile) {
     state.view = 'work';
     el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
   }
-  // Submit a scenario from the landing → open the workspace and run the flow.
+  // Submit from the landing → open the workspace and triage (chat vs scenario).
   function beginFromScenario(text) {
     goWork();
     start();
     thread.innerHTML = '';   // skip the canned intake prompt; the user already asked
-    bubble('user', text);
-    onScenarioText(text);
+    input.value = '';
+    input.style.height = 'auto';
+    bubble('user', _esc(text));
+    handleIntakeMessage(text);
   }
   // Demo card → open the bundled benchmark snapshot as a fully-interactive
   // completed session. (The old version called runSimulation, which after
@@ -1618,6 +1656,9 @@ export function createStudio(onExit, onProfile) {
     };
     state.reports.push(entry);
     state.activeReport = entry.id;
+    // Report is ready → surface the Report tab immediately (don't wait for
+    // the user to click the chat card first).
+    revealReportTab();
     // Real run → the card carries the REAL report's title + run stats; the
     // SIM headline only backs the offline demo walkthrough.
     const isReal = LIVE.active && state.realReport;
@@ -1642,6 +1683,28 @@ export function createStudio(onExit, onProfile) {
     row.querySelector(`.${NS}-rcard`).addEventListener('click', () => openReport(entry.id));
     thread.appendChild(row);
     toBottom();
+  }
+  // Show the Report tab in the workbench header as soon as a report exists.
+  // Prefer an in-place header swap so we don't remount the causal graph.
+  function revealReportTab() {
+    if (state.reportOpened) {
+      // Tab already flagged — still refresh the strip if the DOM is stale
+      // (e.g. header rendered before the flag flipped).
+      const tabs = work.querySelector(`.${NS}-tabs`);
+      if (tabs && tabs.querySelector(`[data-tab="report"]`)) return;
+    }
+    state.reportOpened = true;
+    const head = work.querySelector(`.${NS}-work-head`);
+    if (!head || !state.simStarted) return;
+    try {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = workHeaderHtml();
+      const next = wrap.firstElementChild;
+      if (!next) return;
+      head.replaceWith(next);
+      wireTabs();
+      wireProgress();
+    } catch (_) { /* cosmetic */ }
   }
   function openReport(id) {
     state.activeReport = id;
@@ -1699,27 +1762,30 @@ export function createStudio(onExit, onProfile) {
     // (sum of its groups). The child groups collapse to name-only chips, so the
     // card stays compact and shows more.
     const counts = {};
-    ecoDirs().forEach((d) => { counts[d.short] = d.count; });
-    // null count = a live run whose real per-axis sizes haven't streamed in
-    // yet (axis_expanded) — show "sizing…" rather than a fabricated number.
+    ecoDirs().forEach((d) => { counts[(d.short || '').trim().toLowerCase()] = d.count; });
+    // null count = live run still waiting on axis_expanded headcounts.
     const countOf = (a) => {
-      const v = counts[(a.short || '').trim()];
-      return v === undefined ? 40 : v;
+      const k = (a.short || '').trim().toLowerCase();
+      if (!k) return liveOn() ? null : 40;
+      if (Object.prototype.hasOwnProperty.call(counts, k)) return counts[k];
+      const hit = Object.keys(counts).find((ck) => ck.startsWith(k) || k.startsWith(ck));
+      if (hit != null) return counts[hit];
+      return liveOn() ? null : 40;
     };
-    let total = 0, gcount = 0, totalUnknown = false;
+    let total = 0, totalUnknown = false;
     const used = new Set();
+    const loadEm = `<em class="${NS}-scard-load"><span class="${NS}-spin" aria-hidden="true"></span>Loading headcount</em>`;
     const sectionHtml = (label, color, groups) => {
       const vals = groups.map(countOf);
       const known = vals.every((v) => v != null);
       const sub = known ? vals.reduce((s, v) => s + v, 0) : null;
       if (known) total += sub; else totalUnknown = true;
-      gcount += groups.length;
       const chips = groups.map((a) => `<span>${_esc(a.short.trim())}</span>`).join('');
       return `<div class="${NS}-scard-grp">
           <div class="${NS}-scard-grp-hd">
             <span class="${NS}-scard-dot" style="--c:${color}"></span>
             <b>${_esc(label)}</b>
-            <em>${sub != null ? `${sub} stakeholders` : 'sizing…'}</em>
+            ${sub != null ? `<em>${sub} stakeholders</em>` : loadEm}
           </div>
           <div class="${NS}-scard-chips">${chips}</div>
         </div>`;
@@ -1734,12 +1800,9 @@ export function createStudio(onExit, onProfile) {
     const orphans = [];
     state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(a); });
     const orphanHtml = orphans.length ? sectionHtml('Ecosystem-wide', MEMBER_COLOR, orphans) : '';
-    const orgCount = state.decisionCore.filter((c) => (c.name || '').trim() && state.axes.some((a) => a.by === c.id && (a.short || '').trim())).length;
-    // Live-run status footer — the stage-2 progress lives ON this card (a
-    // separate proc card duplicated the "Step 2" header and read as a bug).
-    // Three states: ◷ recruiting → ◷ handing over (ontology/world/config
-    // still run AFTER the stakeholder node — the old binary flip to ✓ left
-    // minutes with no visible activity) → ✓ once the populate beat starts.
+    const orgCount = state.decisionCore.filter((c) => (c.name || '').trim()).length;
+    const gcount = state.axes.filter((a) => (a.short || '').trim()).length;
+    // Live-run status + progress bar on this card while Step 2 is active.
     let runStatus = '';
     let stage2Done = true;
     if (liveOn() && state.simStarted) {
@@ -1747,24 +1810,39 @@ export function createStudio(onExit, onProfile) {
       const handedOver = state.stageIdx >= 3 || !!procCard2El;
       const groups = LIVE.axes.length;
       const worldReady = !!(LIVE.world && LIVE.world.nodes.length);
+      const expected = Math.max(gcount, groups, 1);
+      // Progress: expand groups → world ready → hand off to populate.
+      let pct = 0;
+      if (!stage2Done) {
+        pct = Math.min(88, Math.round((groups / expected) * 70) + (worldReady ? 18 : 0));
+        if (groups === 0 && !worldReady) pct = Math.max(pct, 8); // show motion early
+      } else if (!handedOver) {
+        pct = 96;
+      } else {
+        pct = 100;
+      }
       let txt;
       let running = true;
       if (!stage2Done) {
         txt = worldReady
-          ? `World model built · ${LIVE.world.nodes.length} nodes — recruiting stakeholder groups${groups ? ` · ${groups} expanded` : ''}`
+          ? `World model ready — expanding stakeholder groups (${groups}/${expected})`
           : groups
-            ? `Recruiting stakeholder groups · ${groups} expanded so far`
-            : 'Analyzing the stakeholder space & building the world model';
+            ? `Expanding stakeholder groups (${groups}/${expected})`
+            : 'Building the world model & mapping stakeholder groups';
       } else if (!handedOver) {
-        txt = worldReady
-          ? `Recruited ${groups || gcount} stakeholder groups · world model ready — preparing personas & simulation config`
-          : `Recruited ${groups || gcount} stakeholder groups · building the world model`;
+        txt = `Stakeholder groups ready (${groups || gcount}) — preparing personas`;
       } else {
         running = false;
-        txt = `Recruited ${groups || gcount} stakeholder groups — handing over to persona generation`;
+        txt = `Recruited ${groups || gcount} stakeholder groups — handed over to persona generation`;
       }
+      const bar = running
+        ? `<div class="${NS}-gen" style="margin-top:8px;">
+            <div class="${NS}-gen-lbl">Step 2 progress <b>${pct}%</b>${groups ? ` · ${groups}/${expected} groups` : ''}</div>
+            <div class="${NS}-gen-bar"><span style="width:${pct}%"></span></div>
+          </div>`
+        : '';
       runStatus = running
-        ? `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>`
+        ? `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>${bar}`
         : `<div class="${NS}-proc-done"><i>✓</i> ${_esc(txt)}</div>`;
     }
     if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
@@ -1908,6 +1986,10 @@ export function createStudio(onExit, onProfile) {
   // `openForm` tracks whichever ask-card is currently unanswered, so free
   // text typed into the composer can settle it too (see submitInput).
   let openForm = null;
+  // Intake triage history (user/assistant turns before a ready scenario).
+  // Lets the router combine a greeting + later details into one scenario.
+  let intakeHistory = [];
+  let intakeBusy = false;
 
   // Order matters here per the redesign: lead with the open scenario ask
   // (the user describes what they want, in their own words) — only THEN
@@ -1922,6 +2004,8 @@ export function createStudio(onExit, onProfile) {
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
     resetLive();                  // stop consuming a previous session's run
     _chatHistory = [];            // fresh Ask-the-model conversation
+    intakeHistory = [];
+    intakeBusy = false;
     procCard2El = null; procCard3El = null; procCard4El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
@@ -1966,12 +2050,88 @@ export function createStudio(onExit, onProfile) {
     setPhase('scenario');
   }
 
+  // Entry router: classify free text before analyze-topic. meta_chat /
+  // needs_clarify stay in the thread with the composer open; ready_scenario
+  // hands off to the existing Who's asking? → focus → run pipeline.
+  // Reply streams over SSE (typewriter) via /intake-triage/stream.
+  async function handleIntakeMessage(text) {
+    if (intakeBusy) return;
+    intakeBusy = true;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    const row = bubble(
+      'sys',
+      `<span class="${NS}-spin" aria-hidden="true"></span>`
+      + `Reading your message<span class="${NS}-proc-dots">…</span>`,
+    );
+    const txtEl = row.querySelector(`.${NS}-txt`);
+    let started = false;
+    const paint = (acc) => {
+      if (!txtEl) return;
+      if (!started) { started = true; }
+      txtEl.innerHTML = acc
+        ? markdownToHtml(acc)
+        : `<span class="${NS}-spin" aria-hidden="true"></span>`
+          + `Reading your message<span class="${NS}-proc-dots">…</span>`;
+      toBottom();
+    };
+    try {
+      const result = await streamTriageIntake(text, intakeHistory, paint);
+      const reply = (result && result.reply) || '';
+      const intent = (result && result.intent) || 'needs_clarify';
+      const scenario = ((result && result.scenario) || text).trim();
+      intakeHistory = [
+        ...intakeHistory,
+        { role: 'user', content: text },
+        { role: 'assistant', content: reply || (intent === 'ready_scenario' ? scenario : '') },
+      ];
+      if (intent === 'ready_scenario' && scenario) {
+        // Drop an empty / tiny ack bubble so Who's asking? leads cleanly.
+        if (!reply || reply.length < 8) row.remove();
+        else if (txtEl) txtEl.innerHTML = markdownToHtml(reply);
+        onScenarioText(scenario);
+        return;
+      }
+      el.classList.remove(`${NS}-running`);
+      if (txtEl) {
+        txtEl.innerHTML = reply
+          ? markdownToHtml(reply)
+          : 'Describe a concrete scenario, policy, or event — who is involved, where, and what change you want to test.';
+      }
+      toBottom();
+    } catch (e) {
+      console.warn('[studio] intake-triage stream failed:', e);
+      // Network/LLM hiccup: long text is almost certainly a scenario; short
+      // text gets a static guide so we never launch analyze-topic on "hi".
+      if (text.trim().length >= 40) {
+        row.remove();
+        onScenarioText(text);
+      } else {
+        el.classList.remove(`${NS}-running`);
+        if (txtEl) {
+          txtEl.innerHTML = 'I simulate real-world scenarios before you decide — policies, events, '
+            + 'shocks, or what-ifs. Describe a concrete scenario (what happens, where, '
+            + 'and what you want to learn), and I\'ll build the world.';
+        }
+      }
+    } finally {
+      intakeBusy = false;
+      if (!el.classList.contains(`${NS}-running`)) {
+        input.disabled = false;
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    }
+  }
+
   function onScenarioText(text) {
     state.scenario = text;
     // Composer hides from scenario-submit until the run completes (report
     // phase brings it back as Ask-the-model). The intake questions resolve
     // via their cards; free text has no job in between.
     el.classList.add(`${NS}-running`);
+    input.disabled = true;
+    sendBtn.disabled = true;
     // Kick the real topic analysis in the background — it usually lands while
     // the user answers the next two questions. Step 1 BLOCKS on this promise
     // (see onFocus): the template orgs never match the backend's world, so
@@ -2120,24 +2280,33 @@ export function createStudio(onExit, onProfile) {
   // for a hand-added dimension). Feeds the Dimensions setup card so editing a
   // dimension changes the recruited ecosystem size shown there.
   function ecoDirs() {
-    // Real run: per-axis stakeholder counts come from axis_expanded events.
+    // Prefer the confirmed preview group list (state.axes) as the roster;
+    // overlay real per-axis counts from axis_expanded when present. This
+    // keeps "12 groups" stable while stakeholder totals fill in.
+    const named = state.axes.filter((a) => (a.short || '').trim());
     if (LIVE.active && LIVE.axes.length) {
-      return LIVE.axes.map((a) => ({ short: a.short, count: a.count || 0 }));
+      if (!named.length) {
+        return LIVE.axes.map((a) => ({ short: a.short, count: a.count || 0 }));
+      }
+      return named.map((a) => {
+        const k = a.short.trim().toLowerCase();
+        const hit = LIVE.axes.find((l) => {
+          const lk = (l.short || '').trim().toLowerCase();
+          return lk === k || lk.startsWith(k) || k.startsWith(lk);
+        });
+        return { short: a.short.trim(), count: hit ? (hit.count || 0) : null };
+      });
     }
     // Live run but the real counts haven't arrived yet: the sizes are simply
     // UNKNOWN — never show the mock 40-per-group estimates as if they were
     // data (a "440 stakeholders" total seconds after Run-click reads as
     // fabricated, because it is).
     if (liveOn()) {
-      return state.axes
-        .filter((a) => (a.short || '').trim())
-        .map((a) => ({ short: a.short.trim(), count: null }));
+      return named.map((a) => ({ short: a.short.trim(), count: null }));
     }
     const byShort = {};
     SIM.step2_map_the_ecosystem.directions.forEach((d) => { byShort[d.short] = d.count; });
-    return state.axes
-      .filter((a) => (a.short || '').trim())
-      .map((a) => ({ short: a.short.trim(), count: byShort[a.short.trim()] || 40 }));
+    return named.map((a) => ({ short: a.short.trim(), count: byShort[a.short.trim()] || 40 }));
   }
 
   // One persona profile card — shared by the Step-3 stream and the Population tab.
@@ -2754,7 +2923,8 @@ export function createStudio(onExit, onProfile) {
     if (state.phase === 'report') return;   // idempotent (completion + watchdog)
     state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
     state.phase = 'report';
-    state.tab = 'record';         // land on the interaction Record; report opens from its card
+    state.reportOpened = true;   // Report tab appears with the finished run
+    state.tab = 'record';         // land on Discussion; Report tab is one click away
     el.classList.remove(`${NS}-running`); // run done → restore the composer
     renderWork();
     bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
@@ -2953,11 +3123,11 @@ export function createStudio(onExit, onProfile) {
     // Free text answers whichever ask-card is still open, so it doesn't
     // linger unresolved once the user types past it.
     if (openForm) { openForm.settle({ label: text, val: text }); openForm = null; return; }
-    // First free text in the scenario phase IS the scenario description
-    // (asked conversationally, no card). It kicks off the role/focus questions.
+    // First free text in the scenario phase goes through intake triage
+    // (chat / clarify / ready scenario) — never assume it is a scenario.
     if (state.phase === 'scenario' && !state.role && !state.ready && !state.simStarted) {
-      bubble('user', text);
-      onScenarioText(text);
+      bubble('user', _esc(text));
+      handleIntakeMessage(text);
       return;
     }
     if (state.phase === 'report') {
@@ -3041,8 +3211,8 @@ export function createStudio(onExit, onProfile) {
   // Right panel tabs: the two visual outputs first, then the editable Config
   // record. The run PROCESS streams in the chat, not here.
   // Default tabs: the causal graph, the world's Population (orgs + personas),
-  // the Record of their interactions, and the editable Config. Report is NOT a
-  // default tab — it only appears once the user opens a report (from its card).
+  // the Record of their interactions, and the editable Config. Report appears
+  // once a report is ready (revealReportTab) — not only after clicking the card.
   const TABS = [
     { k: 'graph', label: 'Causal Graph' },
     { k: 'population', label: 'Population' },
@@ -3572,28 +3742,116 @@ export function createStudio(onExit, onProfile) {
     if (!state.ready) return 0;
     return state.setupStep;
   }
+  // Studio palette stays orange / teal / grey (core org · group · member).
+  // Layout still follows #agents (hub sizing + affinity weave) — only hue
+  // is pinned to this three-tone scheme.
+  function worldKindColor(kind) {
+    const k = String(kind || '').toLowerCase();
+    if (k === 'institution') return ORG_PALETTE[0];
+    if (k === 'group') return ORG_PALETTE[1];
+    return MEMBER_COLOR;
+  }
+  function worldKindType(kind) {
+    const k = String(kind || '').toLowerCase();
+    if (k === 'institution') return 'Core org';
+    if (k === 'group') return 'Group';
+    return 'Member';
+  }
+
   function buildWorldGraph() {
-    // Real influence graph from the run's world_built event takes precedence;
-    // the synthetic org-ring/spoke layout below stays as the pre-run preview.
-    // Same architecture as the simulation screen: world hubs + every spawned
-    // agent hung on its node (small dots in the hub's colour) — the agent
-    // layer is what spreads the force layout into the familiar nebula.
+    // Real influence graph: #agents-style structure (hubs + agents + affinity
+    // edges) with Studio's orange / teal / grey colouring.
     if (LIVE.active && LIVE.world && LIVE.world.nodes.length) {
-      const nodes = LIVE.world.nodes.slice();
-      const edges = LIVE.world.edges.slice();
-      const colorOf = new Map(LIVE.world.nodes.map((n) => [n.id, n.color]));
-      LIVE.agents.forEach((a) => {
-        const hub = a.node_id ? `w:${a.node_id}` : null;
-        if (!hub || !colorOf.has(hub)) return;
-        nodes.push({
-          // label stays empty (canvas stays clean at 100+ dots) but the
-          // click modal needs name/summary to show a real profile.
-          id: `agent:${a.id}`, label: a.name || '', type: a.type || 'Agent',
-          color: colorOf.get(hub), size: 4,
-          summary: [a.profession, a.country, a.bio].filter(Boolean).join(' · '),
-        });
-        edges.push({ from: `agent:${a.id}`, to: hub, label: 'belongs to' });
+      const hubIds = new Set(LIVE.world.nodes.map((n) => n.id));
+      const nameToHub = new Map();
+      LIVE.world.nodes.forEach((n) => {
+        nameToHub.set(String(n.label || n.name || '').trim().toLowerCase(), n.id);
       });
+      const findHub = (dept) => {
+        const d = String(dept || '').trim().toLowerCase();
+        if (!d) return null;
+        if (nameToHub.has(d)) return nameToHub.get(d);
+        for (const [nm, hub] of nameToHub) {
+          if (nm && (nm.includes(d) || d.includes(nm))) return hub;
+        }
+        return null;
+      };
+
+      const nodes = LIVE.world.nodes.map((n) => {
+        const auth = +n.authority || 0;
+        const kind = n.kind || '';
+        const isCore = auth >= 4 || String(kind).toLowerCase() === 'institution';
+        return {
+          id: n.id,
+          label: n.label || n.name || n.id,
+          type: worldKindType(kind),
+          color: worldKindColor(kind),
+          size: isCore ? 12 + Math.min(6, auth) : 7 + Math.min(4, auth),
+          core: isCore,
+          summary: n.summary || '',
+        };
+      });
+      const edges = LIVE.world.edges.map((e) => ({
+        from: e.from, to: e.to, label: e.label || 'influences',
+      }));
+
+      const agentIds = [];
+      LIVE.agents.forEach((a) => {
+        const byId = a.node_id ? `w:${a.node_id}` : null;
+        const hub = (byId && hubIds.has(byId)) ? byId : findHub(a.department || a.institution || a.faction);
+        const aid = `agent:${a.id}`;
+        agentIds.push({ id: aid, agent: a, hub });
+        nodes.push({
+          id: aid,
+          label: '',
+          name: a.name || '',
+          type: 'Member',
+          color: MEMBER_COLOR,
+          size: 4,
+          summary: [a.name, a.profession, a.country, a.bio].filter(Boolean).join(' · '),
+        });
+        if (hub) edges.push({ from: aid, to: hub, label: 'belongs to' });
+      });
+
+      // Affinity weave (same idea as #agents): shared type/profession/country
+      // edges open the hollow hub-spoke into a real network.
+      const seenPair = new Set();
+      const addEdge = (a, b, relation) => {
+        if (!a || !b || a === b) return;
+        const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+        if (seenPair.has(key)) return;
+        seenPair.add(key);
+        edges.push({ from: a, to: b, label: relation });
+      };
+      edges.forEach((e) => {
+        const key = e.from < e.to ? `${e.from}|${e.to}` : `${e.to}|${e.from}`;
+        seenPair.add(key);
+      });
+      const CHUNK = 12;
+      const weaveByKey = (keyFn, relation) => {
+        const groups = new Map();
+        agentIds.forEach(({ id, agent }) => {
+          const k = keyFn(agent);
+          if (!k) return;
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k).push(id);
+        });
+        for (const members of groups.values()) {
+          if (members.length < 2) continue;
+          const subHubs = [];
+          for (let i = 0; i < members.length; i += CHUNK) {
+            const chunk = members.slice(i, i + CHUNK);
+            subHubs.push(chunk[0]);
+            for (let j = 1; j < chunk.length; j++) addEdge(chunk[0], chunk[j], relation);
+          }
+          for (let i = 1; i < subHubs.length; i++) addEdge(subHubs[i - 1], subHubs[i], relation);
+        }
+      };
+      weaveByKey((a) => (a.department || a.faction) ? `dept:${a.department || a.faction}` : '', 'same department');
+      weaveByKey((a) => (a.type && a.type !== 'Agent') ? `type:${a.type}` : '', 'same type');
+      weaveByKey((a) => a.profession ? `prof:${a.profession}` : '', 'same profession');
+      weaveByKey((a) => a.country ? `country:${a.country}` : '', 'same country');
+
       return { nodes, edges };
     }
     const level = worldLevel();
@@ -4401,8 +4659,26 @@ export function createStudio(onExit, onProfile) {
     if (!item) return;
     const sess = SESSIONS.find((s) => s.id === item.dataset.session);
     if (!sess) return;
-    // The in-flight entry IS the current work session — just switch back.
-    if (sess.running) { state.activeSession = sess.id; renderRecents(); goWork(); return; }
+    if (sess.running) {
+      state.activeSession = sess.id;
+      renderRecents();
+      // Work view still holds the live session → just switch back.
+      if (LIVE.runId && !LIVE.stopped) { goWork(); return; }
+      // The live state was replaced (another project was opened mid-run) —
+      // the run itself is still executing on the backend, so REATTACH to it
+      // exactly like a mid-run refresh does (cursor-0 replay catches up).
+      try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
+      reattachLiveRun().then((ok) => {
+        if (!ok) {
+          // Run finished (or died) while we were away — refresh the list so
+          // its completed project row appears, and land on home.
+          dropLiveRecent();
+          loadRecents(true);
+          goHome();
+        }
+      });
+      return;
+    }
     state.activeSession = sess.id;
     renderRecents();
     // Open the REAL project as a restored session (same path as the
@@ -4965,6 +5241,9 @@ function _injectStyles() {
   .st-scard-item-main span{font-size:.7rem; color:var(--st-mut); line-height:1.4;}
   .st-scard-item-meta{flex:none; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
   .st-scard-empty{font-size:.72rem; color:var(--st-mut);}
+  .st-scard-load{display:inline-flex; align-items:center; gap:.15rem; font-style:normal;
+    font-size:.72rem; color:var(--st-mut); white-space:nowrap;}
+  .st-scard-load .st-spin{margin-right:.3rem;}
   .st-scard-run{font-size:.74rem; color:var(--st-mut); margin-top:.55rem; padding-top:.5rem;
     border-top:1px dashed var(--st-line);}
   .st-scard .st-proc-done{margin-top:0;}

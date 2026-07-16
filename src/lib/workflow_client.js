@@ -4,11 +4,90 @@
 // is attached automatically. Backend will 401 anonymous requests (unless
 // ALLOW_ANON=1 is set on the backend, which is dev-only).
 //
-//   POST /api/workflow/plan    -> Manager Agent plans a DAG
-//   POST /api/workflow/refine  -> apply user instruction to existing DAG
-//   GET  /api/workflow/<id>    -> retrieve cached DAG
+//   POST /api/workflow/intake-triage         -> Studio entry intent (JSON)
+//   POST /api/workflow/intake-triage/stream  -> Studio entry intent (SSE typewriter)
+//   POST /api/workflow/analyze-topic         -> pre-run topic classification
+//   POST /api/workflow/plan           -> Manager Agent plans a DAG
+//   POST /api/workflow/refine         -> apply user instruction to existing DAG
+//   GET  /api/workflow/<id>           -> retrieve cached DAG
 
 import { authFetch } from './api.js';
+
+/**
+ * Studio intake router (non-stream JSON). Prefer streamTriageIntake for UX.
+ * @param {string} message
+ * @param {{role: string, content: string}[]} [history]
+ * @returns {Promise<{intent: 'ready_scenario'|'needs_clarify'|'meta_chat', reply: string, scenario: string}>}
+ */
+export async function triageIntake(message, history = []) {
+  const res = await authFetch('/api/workflow/intake-triage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, history }),
+  });
+  if (!res.ok) throw new Error(`triageIntake ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'triageIntake failed');
+  return body.data;
+}
+
+/**
+ * Studio intake router — SSE typewriter stream.
+ * `onText(accumulated)` fires per delta (full text so far).
+ * Resolves with {intent, reply, scenario}.
+ * @param {string} message
+ * @param {{role: string, content: string}[]} [history]
+ * @param {(acc: string) => void} [onText]
+ */
+export async function streamTriageIntake(message, history = [], onText) {
+  const res = await authFetch('/api/workflow/intake-triage/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, history }),
+  });
+  if (!res.ok) throw new Error(`streamTriageIntake ${res.status}`);
+  if (!res.body) throw new Error('streamTriageIntake: no response body');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let acc = '';
+  let final = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      let ev;
+      try { ev = JSON.parse(t.slice(5).trim()); } catch { continue; }
+      if (ev.error && !ev.done) throw new Error(ev.error);
+      if (ev.reset) {
+        acc = ev.delta || '';
+        try { onText && onText(acc); } catch { /* render must not kill stream */ }
+        continue;
+      }
+      if (ev.delta) {
+        acc += ev.delta;
+        try { onText && onText(acc); } catch { /* render must not kill stream */ }
+      }
+      if (ev.done) {
+        final = {
+          intent: ev.intent || 'needs_clarify',
+          reply: (ev.reply != null ? ev.reply : acc) || '',
+          scenario: ev.scenario || '',
+        };
+      }
+    }
+  }
+  if (!final) {
+    final = { intent: 'needs_clarify', reply: acc, scenario: '' };
+  }
+  return final;
+}
 
 /**
  * Pre-run topic classification: angle + suggested decision-core structure +

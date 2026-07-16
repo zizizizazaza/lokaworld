@@ -376,11 +376,26 @@ def generate_axes(requirement: str, angle: Optional[str] = None,
     return None
 
 
+def _axis_short_name(axis_line: str) -> str:
+    """Short label before the first ':' — kept as authored (no .title())."""
+    s = str(axis_line or "")
+    for sep in (":", "："):
+        if sep in s:
+            s = s.split(sep, 1)[0]
+            break
+    return s.strip()
+
+
+def _count_bullets(text: str) -> int:
+    import re
+    return len(re.findall(r"^\s*[-*•]\s+", text or "", re.M))
+
+
 def expand_parallel(
     requirement: str,
     extra_context: Optional[str] = None,
     axes: Optional[list] = None,
-) -> str:
+):
     """
     High-throughput stakeholder expansion using multiple LLM endpoints in
     parallel. Each axis is sent to a different endpoint from the LLM pool
@@ -391,10 +406,12 @@ def expand_parallel(
     org-hierarchy core axes first for government/company topics); when None,
     the historical DEFAULT_AXES backstop the run.
 
-    The results are concatenated and the single-call overview is prepended
-    so downstream Stage 1 has a rich, diverse entity corpus.
+    Returns (combined_markdown, axis_stats) where axis_stats is a list of
+    {short_name, count, axis_line} in the SAME order as the requested axes.
+    Studio emits one axis_expanded per entry so Step-2 counts match preview.
     """
     import concurrent.futures
+    import re
     from ..utils.llm_pool import get_pool
 
     pool = get_pool()
@@ -449,7 +466,8 @@ def expand_parallel(
             "- **Name** (Role / Type) — 1-sentence description\n\n"
             "Be as specific as possible — use real company names, real agency "
             "names, real venue names. DO NOT use generic labels like 'hotels' "
-            f"or 'tourists'. Target at least {target_floor_hint} bullets."
+            f"or 'tourists'. Target at least {target_floor_hint} bullets.\n"
+            "Do NOT add extra ## section headers — only the bullet list."
         )
         try:
             response = client.chat.completions.create(
@@ -463,7 +481,6 @@ def expand_parallel(
             )
             content = response.choices[0].message.content or ""
             # Strip <think> blocks from reasoning models
-            import re
             content = re.sub(r'<think>[\s\S]*?</think>', '', content).strip()
             return content
         except Exception as e:
@@ -475,7 +492,9 @@ def expand_parallel(
         f"{pool.size} endpoint(s)"
     )
 
-    parts = []
+    # Collect by axis line first (as_completed is unordered), then rebuild
+    # markdown + stats in the ORIGINAL request order so preview N == emit N.
+    content_by_axis = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(axes)) as executor:
         futures = {
             executor.submit(run_axis, axis): axis
@@ -484,13 +503,30 @@ def expand_parallel(
         for future in concurrent.futures.as_completed(futures):
             axis = futures[future]
             try:
-                result = future.result()
-                if result:
-                    parts.append(f"## {axis.split(':')[0].strip().title()}\n\n{result}")
+                content_by_axis[axis] = future.result() or ""
             except Exception as e:
                 logger.warning(f"expand_parallel axis failed: {e}")
+                content_by_axis[axis] = ""
+
+    parts = []
+    axis_stats = []
+    for axis in axes:
+        short = _axis_short_name(axis) or str(axis).strip()[:40]
+        content = content_by_axis.get(axis, "")
+        count = _count_bullets(content)
+        axis_stats.append({
+            "short_name": short,
+            "count": count,
+            "axis_line": str(axis),
+        })
+        if content:
+            parts.append(f"## {short}\n\n{content}")
 
     combined = "\n\n---\n\n".join(parts)
-    bullet_count = combined.count('\n- ')
-    logger.info(f"expand_parallel produced {len(combined)} chars, ~{bullet_count} bullets")
-    return combined
+    bullet_count = sum(a["count"] for a in axis_stats)
+    logger.info(
+        f"expand_parallel produced {len(combined)} chars, "
+        f"~{bullet_count} bullets across {len(axis_stats)} axes "
+        f"({sum(1 for a in axis_stats if a['count'])} non-empty)"
+    )
+    return combined, axis_stats

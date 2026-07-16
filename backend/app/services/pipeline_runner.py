@@ -142,7 +142,7 @@ def run_full_pipeline(
                 pass
 
             # Use parallel multi-axis expansion for richer entity coverage
-            expanded_md = stakeholder_expander.expand_parallel(
+            expanded_md, _axis_stats = stakeholder_expander.expand_parallel(
                 requirement=requirement,
                 extra_context=original_text,
             )
