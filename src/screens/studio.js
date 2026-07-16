@@ -707,7 +707,7 @@ export function createStudio(onExit) {
         // grow-in; otherwise just refresh the mounted one.
         if (state.simStarted && state.tab === 'graph' && !kgHandle) renderWork();
         else refreshWorld();
-        refreshProc1();
+        refreshDimsStatus();
         break;
       }
       case 'round_progress': {
@@ -771,7 +771,6 @@ export function createStudio(onExit) {
           LIVE.axes.push({ short: String(d.short_name), count: d.count || 0 });
           state.axes = LIVE.axes.map((a) => ({ short: a.short, desc: '', eg: '', by: ownerOf(a.short) }));
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
-          refreshProc1();
         }
         break;
       case 'node_started': {
@@ -790,7 +789,7 @@ export function createStudio(onExit) {
         const nid = String(ev.node_id || '').toLowerCase();
         // Stakeholder expansion done → Stage 2 (Stakeholder Groups) complete,
         // Stage 3 (Populate the World: ontology → world → agents) active.
-        if (/stakeholder/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); refreshProc1(); }
+        if (/stakeholder/.test(nid) && state.stageIdx < 2) { state.stageIdx = 2; updateProgressHeader(); refreshDimsStatus(); }
         else if (/ontolog|world/.test(nid)) refreshKgOverlay();
         else if (/profile|populat/.test(nid)) populateDoneLive();
         else if (/simulation|sim_run/.test(nid)) runSimDoneLive();
@@ -834,7 +833,7 @@ export function createStudio(onExit) {
     state.agentGen = Math.max(state.agentGen, LIVE.agents.length);
     state.stageIdx = 3;
     updateProgressHeader();
-    refreshProc1();               // stage-2 card flips done if it hasn't yet
+    refreshDimsStatus();          // stage-2 footer flips done if it hasn't yet
     refreshProc2();
     refreshWorld();               // final wave: every agent on the graph
     refreshKgOverlay();
@@ -1267,12 +1266,32 @@ export function createStudio(onExit) {
     state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(a); });
     const orphanHtml = orphans.length ? sectionHtml('Ecosystem-wide', MEMBER_COLOR, orphans) : '';
     const orgCount = state.decisionCore.filter((c) => (c.name || '').trim() && state.axes.some((a) => a.by === c.id && (a.short || '').trim())).length;
+    // Live-run status footer — the stage-2 progress lives ON this card (a
+    // separate proc card duplicated the "Step 2" header and read as a bug).
+    // ◷ narrates recruiting/world-building, ✓ hands over to Step 3.
+    let runStatus = '';
+    if (liveOn() && state.simStarted) {
+      const done = state.stageIdx >= 2;
+      const groups = LIVE.axes.length;
+      const worldReady = !!(LIVE.world && LIVE.world.nodes.length);
+      const txt = done
+        ? `Recruited ${groups || gcount} stakeholder groups — handing over to persona generation`
+        : worldReady
+          ? `World model built · ${LIVE.world.nodes.length} nodes — recruiting stakeholder groups${groups ? ` · ${groups} expanded` : ''}`
+          : groups
+            ? `Recruiting stakeholder groups · ${groups} expanded so far`
+            : 'Analyzing the stakeholder space & building the world model';
+      runStatus = done
+        ? `<div class="${NS}-proc-done"><i>✓</i> ${_esc(txt)}</div>`
+        : `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>`;
+    }
     if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
     dimsCardEl.innerHTML = `
       <div class="${NS}-proc ${NS}-scard">
         <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel('dimensions')}</span></div>
         ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: totalUnknown ? '—' : total, label: 'stakeholders' }])}
         ${sections}${orphanHtml}
+        ${runStatus}
       </div>`;
     toBottom();
   }
@@ -1383,7 +1402,7 @@ export function createStudio(onExit) {
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
     resetLive();                  // stop consuming a previous session's run
     _chatHistory = [];            // fresh Ask-the-model conversation
-    procCard1El = null; procCard2El = null; procCard3El = null; procCard4El = null;
+    procCard2El = null; procCard3El = null; procCard4El = null;
     groupsCardEl = null; dimsCardEl = null;
     state.ready = false;
     state.analyzing = false;
@@ -1429,6 +1448,10 @@ export function createStudio(onExit) {
 
   function onScenarioText(text) {
     state.scenario = text;
+    // Composer hides from scenario-submit until the run completes (report
+    // phase brings it back as Ask-the-model). The intake questions resolve
+    // via their cards; free text has no job in between.
+    el.classList.add(`${NS}-running`);
     // Kick the real topic analysis in the background — it usually lands while
     // the user answers the next two questions. Step 1 BLOCKS on this promise
     // (see onFocus): the template orgs never match the backend's world, so
@@ -1525,7 +1548,7 @@ export function createStudio(onExit) {
   // step so they read as distinct beats, not one long block:
   //   Card 1 — Populate the World  (agent-persona cards stream in)
   //   Card 2 — Run the Simulation  (round progress + action feed)
-  let procCard1El = null, procCard2El = null, procCard3El = null, procCard4El = null;
+  let procCard2El = null, procCard3El = null, procCard4El = null;
 
   function newProcCard() {
     const d = document.createElement('div');
@@ -1534,31 +1557,13 @@ export function createStudio(onExit) {
     return d;
   }
 
-  // Stage-2 proc card — fills the 1-3 minute gap between Run-click and the
-  // populate card (stakeholder expansion → world building → sim config) that
-  // used to show NO chat-side activity at all. Status text advances with
-  // axis_expanded / world_built events; flips done when the stakeholder node
-  // completes (stageIdx → 2).
-  function proc1Html() {
-    const done = state.stageIdx >= 2;
-    const groups = LIVE.axes.length;
-    const worldReady = !!(LIVE.world && LIVE.world.nodes.length);
-    const sub = done
-      ? `Recruited ${groups || state.axes.filter((a) => (a.short || '').trim()).length} stakeholder groups — handing over to persona generation`
-      : worldReady
-        ? `World model built · ${LIVE.world.nodes.length} nodes — recruiting stakeholder groups${groups ? ` · ${groups} expanded` : ''}`
-        : groups
-          ? `Recruiting stakeholder groups · ${groups} expanded so far`
-          : 'Analyzing the stakeholder space & building the world model';
-    return `
-      <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
-        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('dimensions')}</span></div>
-        <div class="${NS}-proc-step">
-          <div><span>${_esc(sub)}${done ? '' : `<span class="${NS}-proc-dots">…</span>`}</span></div>
-        </div>
-      </div>`;
+  // The stage-2 run progress (stakeholder expansion → world building) lives
+  // as a status footer ON the Step-2 record card — a separate proc card
+  // duplicated the "Step 2 · Stakeholder Groups" header. This refresh is
+  // called from the events that advance that stage.
+  function refreshDimsStatus() {
+    try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* cosmetic */ }
   }
-  function refreshProc1() { if (procCard1El) { procCard1El.innerHTML = proc1Html(); } }
 
   // Short faction label — drops the "Ecosystem · " prefix for compact tags.
   function facShort(name) { return String(name).replace(/^Ecosystem\s*·\s*/, ''); }
@@ -2190,15 +2195,15 @@ export function createStudio(onExit) {
     state.simStarted = true;
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
-    procCard1El = null; procCard2El = null; procCard3El = null; procCard4El = null;
+    procCard2El = null; procCard3El = null; procCard4El = null;
     state.tab = 'graph';          // right panel shows the causal graph forming
     state.phase = 'simulating';
     renderWork();
     updateProgressHeader();
-    // Live runs: drop the Stage-2 proc card NOW so the 1-3 min stakeholder/
-    // world-building wait shows visible progress in the chat (mock runs jump
-    // straight to the populate beat below).
-    if (liveOn()) { procCard1El = newProcCard(); refreshProc1(); toBottom(); }
+    // Live runs: re-render the Step-2 record card now that the run started —
+    // its status footer (◷ recruiting stakeholders / building the world…)
+    // narrates the 1-3 min wait before the populate card appears.
+    if (liveOn()) { refreshDimsStatus(); toBottom(); }
     // Beat 1 → 2 chain (each hands off on completion); beat 2 finishes here.
     // Live runs defer the populate card to the profile node's node_started
     // event (see consumeRunEvent) — mock runs start the beat immediately.
@@ -4109,6 +4114,8 @@ function _injectStyles() {
   .st-scard-item-main span{font-size:.7rem; color:var(--st-mut); line-height:1.4;}
   .st-scard-item-meta{flex:none; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
   .st-scard-empty{font-size:.72rem; color:var(--st-mut);}
+  .st-scard-run{font-size:.74rem; color:var(--st-mut); margin-top:.55rem; padding-top:.5rem;
+    border-top:1px dashed var(--st-line);}
   .st-scard .st-proc-done{margin-top:0;}
 
   .st-ask{background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
