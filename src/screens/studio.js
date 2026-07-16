@@ -375,7 +375,7 @@ export function createStudio(onExit) {
     axes: [],
     setupStep: 1,                 // 1 = Organizations · 2 = Stakeholder Groups (left-side intake wizard)
     ready: false,                 // true once the chat Q&A is done — workbench swaps to the review/confirm card
-    config: { horizon: '4w', confidence: 80, rounds: 10, agents: 100, mode: 'dual', models: ['io', 'cge', 'mc'] },
+    config: { horizon: '4w', confidence: 80, rounds: 1, agents: 10, mode: 'dual', models: ['io', 'cge', 'mc'] },
     assumptions: { horizon: 3, delay: 0 },
     resimSeed: 0,                 // bumps on each re-sim to vary numbers
     stageIdx: 0,                  // 0..5 — how many pipeline STAGES are complete
@@ -2546,12 +2546,12 @@ export function createStudio(onExit) {
       </div>
       <label class="${NS}-slider">
         <span>Simulation rounds</span>
-        <input type="range" min="10" max="100" step="5" value="${cfg.rounds}" id="${NS}-cfg-rounds">
+        <input type="range" min="1" max="100" step="1" value="${cfg.rounds}" id="${NS}-cfg-rounds">
         <b id="${NS}-cfg-rounds-v">${cfg.rounds}</b>
       </label>
       <label class="${NS}-slider">
         <span>Agent population</span>
-        <input type="range" min="100" max="2000" step="100" value="${cfg.agents}" id="${NS}-cfg-agents">
+        <input type="range" min="10" max="2000" step="10" value="${cfg.agents}" id="${NS}-cfg-agents">
         <b id="${NS}-cfg-agents-v">${cfg.agents}</b>
       </label>
       <div class="${NS}-review-field">
@@ -3539,24 +3539,9 @@ export function createStudio(onExit) {
         </div>
         <div class="${NS}-rr-body">${s.body || ''}</div>
       </div>`).join('');
-    // Real-world sources — same references array the #report page renders.
-    const refs = (r.references || []).filter((x) => x
-      && (typeof x === 'string' ? x.trim()
-        : (x.url || x.title || x.source || x.text)));
-    const refsHtml = refs.length ? `
-      <div class="${NS}-rr-sec">
-        <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">◈</span><h3>Real-world sources</h3></div>
-        <div class="${NS}-rr-body"><ul class="${NS}-rr-refs">
-          ${refs.map((x) => {
-    if (typeof x === 'string') return `<li>${_esc(x)}</li>`;
-    const label = x.title || x.text || x.url || '';
-    const inner = x.url
-      ? `<a href="${_esc(x.url)}" target="_blank" rel="noopener">${_esc(label)}</a>`
-      : _esc(label);
-    return `<li>${inner}${x.source ? ` · ${_esc(x.source)}` : ''}</li>`;
-  }).join('')}
-        </ul></div>
-      </div>` : '';
+    // (The old "Real-world sources" section — the backend references array —
+    // was dropped: it degraded to a lone "Project ID: …" line, and the
+    // Evidence & Sources section below covers real sources properly.)
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt ${NS}-rr">
         <div class="${NS}-rpt-head">
@@ -3568,7 +3553,14 @@ export function createStudio(onExit) {
         </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${r.abstract}</div>` : ''}
         ${sections}
-        ${refsHtml}
+      </div>
+      <div class="${NS}-rr-fabs" aria-label="Report navigation">
+        <button type="button" class="${NS}-rr-fab" data-dir="top" title="Jump to top" aria-label="Jump to top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+        <button type="button" class="${NS}-rr-fab" data-dir="bottom" title="Jump to bottom" aria-label="Jump to bottom">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
       </div>`;
     // Evidence layer — the same enhancements the #report page applies:
     // (1) parenthetical "(domain.com)" citations → clickable gold pills,
@@ -3614,6 +3606,32 @@ export function createStudio(onExit) {
         catch (e) { console.warn('[studio] chart render failed:', chartId, e); }
       });
     });
+    // Jump to top/bottom FABs (ported from the #report page) — the report
+    // scrolls inside .st-rpt, so the buttons drive that pane, not the window.
+    // Each is visible only when jumping that way is useful.
+    const pane = work.querySelector(`.${NS}-rpt`);
+    const fabs = work.querySelectorAll(`.${NS}-rr-fab`);
+    if (pane && fabs.length) {
+      fabs.forEach((b) => b.addEventListener('click', () => {
+        pane.scrollTo({ top: b.dataset.dir === 'top' ? 0 : pane.scrollHeight, behavior: 'smooth' });
+      }));
+      let fabFrame = false;
+      const updateFabs = () => {
+        fabFrame = false;
+        const nearTop = pane.scrollTop < 240;
+        const nearBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 240;
+        fabs.forEach((b) => {
+          const show = b.dataset.dir === 'top' ? !nearTop : !nearBottom;
+          b.classList.toggle('is-visible', show);
+        });
+      };
+      pane.addEventListener('scroll', () => {
+        if (fabFrame) return;
+        fabFrame = true;
+        requestAnimationFrame(updateFabs);
+      }, { passive: true });
+      updateFabs();
+    }
     wireProgress();
     wireTabs();
   }
@@ -4378,6 +4396,18 @@ function _injectStyles() {
   .st-rr .ev-sum__simsec{font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:#4a5568; margin-top:6px;}
   .st-rr .ev-sum__empty{color:#94a3b8; font-size:12.5px;}
   @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
+  /* Jump to top/bottom FABs — bottom-left of the work panel, ported from the
+     #report page. Hidden until useful; pure opacity/transform transitions. */
+  .st-rr-fabs{position:absolute; left:18px; bottom:18px; display:flex; flex-direction:column; gap:10px; z-index:5;}
+  .st-rr-fab{width:42px; height:42px; border-radius:50%; border:none; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--st-accent); color:#fff;
+    box-shadow:0 10px 24px rgba(16,17,22,.22), 0 3px 8px rgba(16,17,22,.14);
+    opacity:0; transform:translateY(6px); pointer-events:none;
+    transition:opacity .18s ease, transform .18s ease, filter .15s ease;}
+  .st-rr-fab.is-visible{opacity:1; transform:translateY(0); pointer-events:auto;}
+  .st-rr-fab:hover{filter:brightness(1.08);}
+  .st-rr-fab svg{width:20px; height:20px;}
   .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
   .st-updated i{font-style:normal;}
