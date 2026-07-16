@@ -3132,14 +3132,15 @@ export function createStudio(onExit) {
   // completion chain drops the summary + report card. Old projects without a
   // run_id degrade to the read-only tabs (previous behaviour).
   async function restoreSession(pid) {
+    // Full-PAGE loading overlay (design pick: the LOADING letters loader) —
+    // covers chat + workbench while the saved run's APIs load (bundle +
+    // timeline + discussion take a few seconds). Removed when data lands,
+    // success or failure.
+    const loadOverlay = document.createElement('div');
+    loadOverlay.className = `${NS}-load-overlay`;
+    loadOverlay.innerHTML = LOADER_HTML;
+    el.appendChild(loadOverlay);
     try {
-      // Loading state while the saved run's data loads (bundle + timeline +
-      // discussion take a few seconds) — the LOADING letters loader on the
-      // plain light panel; the real tabs replace it when the data lands.
-      work.classList.remove(`${NS}-work--dark`);
-      work.classList.remove(`${NS}-work--bare`);
-      work.innerHTML = workHeaderHtml() + `<div class="${NS}-loading">${LOADER_HTML}</div>`;
-      wireProgress();
       const bundle = await fetchProjectData(pid);
       if (!bundle) { loadRealData(); return; }
       applyBundle(bundle, pid);
@@ -3194,6 +3195,8 @@ export function createStudio(onExit) {
     } catch (e) {
       console.warn('[studio] session restore failed, falling back to read-only:', e);
       loadRealData();
+    } finally {
+      loadOverlay.remove();
     }
   }
 
@@ -4157,8 +4160,10 @@ function _injectStyles() {
     gap:.9rem; padding:3rem 1.5rem; color:var(--st-mut); max-width:340px; margin:0 auto;}
   .st-empty-svg{width:64px; height:64px; stroke:var(--st-accent-soft); stroke-width:1.1; fill:none; opacity:.85;}
   .st-empty-svg--pulse{animation:st-blink 1.6s ease infinite;}
-  /* LOADING letters loader (test/ design pick) — centered fill of the panel. */
-  .st-loading{flex:1; min-height:300px; display:flex; align-items:center; justify-content:center;}
+  /* LOADING letters loader (test/ design pick) — full-page overlay while a
+     saved run's data loads on re-entry. Sits above chat + workbench. */
+  .st-load-overlay{position:absolute; inset:0; z-index:80; background:var(--st-paper);
+    display:flex; align-items:center; justify-content:center;}
   .st-loader{--ANIMATION-DELAY-MULTIPLIER:70ms; color:var(--st-ink); padding:0; margin:0;
     display:flex; flex-direction:row; justify-content:center; align-items:center; overflow:hidden;}
   .st-loader span{padding:0; margin:0; letter-spacing:-5rem; transform:translateY(4rem);
