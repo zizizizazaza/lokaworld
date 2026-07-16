@@ -734,7 +734,7 @@ function init() {
   const report    = createReport();
   const login     = createLogin();
   const dashboard = createDashboard({
-    onNewAnalysis:    () => goToScreen(1),
+    onNewAnalysis:    () => goToScreen(9),
     onOpenSimulation: (pid) => {
       // Re-attach to a running plan: jump to Simulation with project hash.
       // Route through goToScreen's declarative URL builder (project: pid) so

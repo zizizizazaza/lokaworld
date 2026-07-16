@@ -812,6 +812,7 @@ export function createStudio(onExit, onProfile) {
           state.agentCards = 0; state.agentGen = 0;
           procCard2El = newProcCard();
           refreshProc2();
+          refreshDimsStatus();   // stage-2 footer flips ✓ (handover complete)
         }
         break;
       }
@@ -977,9 +978,10 @@ export function createStudio(onExit, onProfile) {
             history.replaceState(history.state, '',
               `#studio?project=${encodeURIComponent(LIVE.projectId)}`);
           } catch (_) { /* sandboxed iframes reject history calls */ }
-          // The finished run is a project now — surface it in Recents.
+          // The finished run is a project now — surface it in Recents
+          // (force past the short cache so the new project shows).
           state.activeSession = LIVE.projectId;
-          loadRecents();
+          loadRecents(true);
         }
         // Close out any beats the event stream didn't finish, then let the
         // existing completion chain (summary bubble + report card) run.
@@ -1010,6 +1012,7 @@ export function createStudio(onExit, onProfile) {
       } else if (s.status === 'failed' || s.status === 'cancelled' || s.status === 'interrupted') {
         LIVE.stopped = true; LIVE.active = false;
         el.classList.remove(`${NS}-running`);
+        dropLiveRecent();   // the run never became a project
         bubble('sys', `⚠ The run ${_esc(s.status)}${s.error ? `: ${_esc(String(s.error).slice(0, 240))}` : ''}. Adjust the setup and run again.`);
         showReviewForm();
       }
@@ -1079,6 +1082,7 @@ export function createStudio(onExit, onProfile) {
       else if (/401/.test(msg)) hint = 'Please sign in first — runs require an account.';
       bubble('sys', `⚠ Could not start the real run (${_esc(msg)}). ${hint}`);
       clearKGTimers();
+      dropLiveRecent();   // never actually started
       state.simStarted = false;
       state.phase = 'scenario';
       el.classList.remove(`${NS}-running`);
@@ -1209,10 +1213,48 @@ export function createStudio(onExit, onProfile) {
     m[id] = { ...(m[id] || {}), ...patch };
     try { localStorage.setItem(NAV_META_KEY, JSON.stringify(m)); } catch (_) { /* quota */ }
   }
-  async function loadRecents() {
+  // Optimistic entry for the run happening RIGHT NOW (ChatGPT-style): it
+  // appears the moment a simulation starts, pinned to the top with a pulse
+  // dot, and is replaced by the real project row when the run completes
+  // (loadRecents rebuilds the list from the API).
+  const LIVE_SESSION_ID = '__live__';
+  // One in-flight/short-lived cache for /api/project/list — on entry BOTH
+  // the recents rail and loadRealData's project probe need it, which used
+  // to fire the (expensive) endpoint twice back to back.
+  let _projectsPromise = null;
+  let _projectsPromiseT = 0;
+  function fetchProjectsCached(force) {
+    const now = Date.now();
+    if (!force && _projectsPromise && now - _projectsPromiseT < 15000) return _projectsPromise;
+    _projectsPromiseT = now;
+    _projectsPromise = listProjects().catch((e) => { _projectsPromise = null; throw e; });
+    return _projectsPromise;
+  }
+  function upsertLiveRecent() {
+    SESSIONS = SESSIONS.filter((s) => s.id !== LIVE_SESSION_ID);
+    SESSIONS.unshift({
+      id: LIVE_SESSION_ID,
+      title: (state.scenario || 'New simulation').slice(0, 48),
+      running: true,
+    });
+    state.activeSession = LIVE_SESSION_ID;
+    renderRecents();
+  }
+  function dropLiveRecent() {
+    const before = SESSIONS.length;
+    SESSIONS = SESSIONS.filter((s) => s.id !== LIVE_SESSION_ID);
+    if (state.activeSession === LIVE_SESSION_ID) state.activeSession = null;
+    if (SESSIONS.length !== before) renderRecents();
+  }
+  let recentsLoading = false;
+  async function loadRecents(force) {
+    recentsLoading = true;
+    if (!SESSIONS.length) renderRecents();   // skeleton pass while empty
     try {
-      const projects = await listProjects();
+      const projects = await fetchProjectsCached(force);
       const meta = navMeta();
+      // Keep the in-flight optimistic entry across API refreshes.
+      const liveEntry = SESSIONS.find((s) => s.id === LIVE_SESSION_ID);
       SESSIONS = (projects || []).map((p) => {
         const pid = p.project_id || p.id;
         const m = meta[pid] || {};
@@ -1222,20 +1264,34 @@ export function createStudio(onExit, onProfile) {
           pinned: !!m.pinned,
         };
       });
-      renderRecents();
+      if (liveEntry && liveOn() && !LIVE.stopped) SESSIONS.unshift(liveEntry);
     } catch (e) {
       console.debug('[studio] recents skipped:', e && e.message);
+    } finally {
+      recentsLoading = false;
+      renderRecents();
     }
   }
   const navMenuEl = el.querySelector(`#${NS}-navmenu`);
   let renamingId = null;
   const _dots = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
   function renderRecents() {
+    // Skeleton shimmer while the first project fetch is in flight — the
+    // rail used to sit blank for the whole request.
+    if (recentsLoading && !SESSIONS.length) {
+      recentsEl.innerHTML = `<div class="${NS}-nav-lbl">Recents</div>`
+        + Array.from({ length: 5 }, (_, i) => `<div class="${NS}-nav-skel" style="width:${88 - (i % 3) * 14}%"></div>`).join('');
+      return;
+    }
     const rowHtml = (s) => {
       const on = state.activeSession === s.id ? ' is-on' : '';
-      const inner = s.id === renamingId
-        ? `<input class="${NS}-nav-rename" value="${_esc(s.title)}" data-rename="${s.id}">`
-        : `<b>${_esc(s.title)}</b><button type="button" class="${NS}-nav-more" data-more="${s.id}" aria-label="More">${_dots}</button>`;
+      // The in-flight entry pulses and has no row menu (nothing to pin,
+      // rename or delete until it becomes a real project on completion).
+      const inner = s.running
+        ? `<b>${_esc(s.title)}</b><span class="${NS}-nav-live" title="Running"></span>`
+        : s.id === renamingId
+          ? `<input class="${NS}-nav-rename" value="${_esc(s.title)}" data-rename="${s.id}">`
+          : `<b>${_esc(s.title)}</b><button type="button" class="${NS}-nav-more" data-more="${s.id}" aria-label="More">${_dots}</button>`;
       return `<div class="${NS}-nav-item${on}" data-session="${s.id}" role="button" tabindex="0">${inner}</div>`;
     };
     const group = (label, arr) => (arr.length ? `<div class="${NS}-nav-lbl">${label}</div>${arr.map(rowHtml).join('')}` : '');
@@ -1261,7 +1317,7 @@ export function createStudio(onExit, onProfile) {
   }
   function closeNavMenu() { navMenuEl.classList.remove('is-open'); }
   function openNavMenu(id, anchor) {
-    const s = SESSIONS.find((x) => x.id === id); if (!s) return;
+    const s = SESSIONS.find((x) => x.id === id); if (!s || s.running) return;
     navMenuEl.innerHTML = `
       <button type="button" data-mact="pin">${s.pinned ? 'Unpin' : 'Pin'}</button>
       <button type="button" data-mact="rename">Rename</button>
@@ -1279,11 +1335,20 @@ export function createStudio(onExit, onProfile) {
       } else if (act === 'rename') { renamingId = id; }
       else if (act === 'del') {
         closeNavMenu();
-        if (!window.confirm(`Delete "${s.title}" permanently?\n\nThe project, its report and all its data will be removed. This cannot be undone.`)) return;
-        import('../lib/api.js')
-          .then(({ authFetch }) => authFetch(`/api/project/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+        confirmDialog({
+          title: 'Delete this project?',
+          body: `"${s.title}" — the project, its report and all its data will be removed permanently. This cannot be undone.`,
+          confirmLabel: 'Delete',
+          danger: true,
+        }).then((ok) => {
+          if (!ok) return null;
+          return import('../lib/api.js')
+            .then(({ authFetch }) => authFetch(`/api/project/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+        })
           .then((res) => {
+            if (res === null) return;   // user cancelled the dialog
             if (!res.ok) throw new Error(`delete ${res.status}`);
+            _projectsPromise = null;   // bust the short cache — it's gone
             const i = SESSIONS.findIndex((x) => x.id === id);
             if (i >= 0) SESSIONS.splice(i, 1);
             if (state.activeSession === id) {
@@ -1316,18 +1381,21 @@ export function createStudio(onExit, onProfile) {
     { id: 'shock', label: 'Stress-test a shock', icon: '<path d="M13 3L4 14h7l-1 7 9-11h-7z"/>', egs: ['A sudden 30% spike in regional energy prices lasts two quarters. Stress-test manufacturing margins, inflation, and the central-bank response across the region.', 'A global risk-off event triggers a flight to the US dollar. Trace the pressure on emerging-market currencies, reserves, and refinancing costs.', 'Automation displaces 30% of white-collar work within five years. Model the impact on employment, the wage distribution, and tax revenue.'] },
     { id: 'compare', label: 'Compare options', icon: '<path d="M6 20V10M12 20V4M18 20v-7"/>', egs: ['Compare retraining programs, an AI dividend, and wage insurance as responses to automation — ranked by cost per job saved and speed of impact.', 'For a $100B AI fund, compare spending it on infrastructure, talent, or domestic chip capacity — which delivers the highest long-run return?', 'Two neighbouring hubs are competing for the same wave of foreign investment. Compare their incentive packages and project who wins which industries.'] },
   ];
+  // The Live demo = a REAL completed benchmark run, bundled as a static
+  // snapshot (src/data/demo_session.js). Copy below mirrors that report;
+  // regenerate the snapshot (scripts/export_demo_session.mjs) and update
+  // these figures when the benchmark project changes.
   const HOME_DEMO = {
-    title: 'Fed 50bp cut → ASEAN-5 markets',
-    scenario: '2025年9月美联储降息50bp后，未来6个月对 ASEAN-5 股市、汇率与跨境资本流动的影响',
-    blurb: 'If the Fed cuts <b>50bp</b>, ASEAN-5 equities have a <b>72% probability</b> of rallying over the next 6 months.',
+    title: 'HK Stablecoins Ordinance → Cyberport hub',
+    blurb: 'A <b>100-agent</b> simulation of Hong Kong\'s Stablecoins Ordinance projects <b>6–8 licensed issuers</b> by 2028 and <b>HKD 8.5–12B</b> settlement volume in the base case — full report, population and debates included.',
   };
   // A miniature "report page" preview — looks like a screenshot of a scored
   // forecast document: real heading + greeked body text + chart + table, clipped
   // at the bottom edge so it reads as a captured page.
   const DEMO_CHART = `
     <div class="${NS}-rep">
-      <div class="${NS}-rep-kick">Scored forecast · 6-month outlook</div>
-      <div class="${NS}-rep-title2">Fed 50bp cut → ASEAN-5 markets</div>
+      <div class="${NS}-rep-kick">Scored forecast · 3-year outlook</div>
+      <div class="${NS}-rep-title2">HK Stablecoins Ordinance → Cyberport hub</div>
       <div class="${NS}-rep-para"><i></i><i></i><i class="${NS}-sh"></i></div>
       <div class="${NS}-rep-chart">
         <svg viewBox="0 0 238 76" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
@@ -1346,9 +1414,9 @@ export function createStudio(onExit, onProfile) {
         </svg>
       </div>
       <div class="${NS}-rep-tbl">
-        <div class="${NS}-rep-trow"><span>ASEAN-5 equities</span><b>▲ 7.2%</b></div>
-        <div class="${NS}-rep-trow"><span>Regional FX vs USD</span><b>▲ 2.1%</b></div>
-        <div class="${NS}-rep-trow"><span>Net capital inflow</span><b>$18.4B</b></div>
+        <div class="${NS}-rep-trow"><span>Licensed issuers by 2028</span><b>6–8</b></div>
+        <div class="${NS}-rep-trow"><span>Settlement volume (base)</span><b>HKD 8.5–12B</b></div>
+        <div class="${NS}-rep-trow"><span>Agents · rounds</span><b>100 · 10</b></div>
       </div>
       <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
     </div>`;
@@ -1420,18 +1488,88 @@ export function createStudio(onExit, onProfile) {
     bubble('user', text);
     onScenarioText(text);
   }
-  // Demo card → open the workspace and PLAY a pre-built run (animated), no setup.
-  function playDemo(demo) {
+  // Demo card → open the bundled benchmark snapshot as a fully-interactive
+  // completed session. (The old version called runSimulation, which after
+  // the backend wiring launched a REAL run — a full LLM spend per click.)
+  function playDemo() { openDemoSession(); }
+
+  // ── Live demo session ───────────────────────────────────────────────────
+  // Rebuild a completed session from src/data/demo_session.js — a frozen
+  // snapshot of a real benchmark run (report, timeline, discussion,
+  // profiles). Zero backend calls: works in production where the source
+  // project id doesn't exist, and even offline. Refresh the snapshot with
+  // scripts/export_demo_session.mjs <project_id>.
+  async function openDemoSession() {
     goWork();
     start();
-    thread.innerHTML = ''; askSlot.innerHTML = '';
-    state.scenario = demo.scenario;
-    state.role = 'organization';
-    state.analysisFocus = [];
-    bubble('user', _esc(demo.scenario));
-    recordGroupsCard();
-    recordDimsCard();
-    runSimulation();         // animates populate → simulate → report
+    const loadOverlay = document.createElement('div');
+    loadOverlay.className = `${NS}-load-overlay`;
+    loadOverlay.innerHTML = LOADER_HTML;
+    (el.querySelector(`.${NS}-body`) || el).appendChild(loadOverlay);
+    try {
+      const { default: SNAP } = await import('../data/demo_session.js');
+      const bundle = SNAP.bundle || {};
+      applyBundle(bundle, SNAP.projectId);
+      resetLive();
+      LIVE.active = true;
+      LIVE.stopped = true;           // record mode — no pollers
+      LIVE.projectId = null;         // id doesn't exist on THIS backend — no chat save etc.
+      state.activeSession = null;    // the demo doesn't belong to Recents
+      renderRecents();
+      state.scenario = bundle.requirement || '';
+      const rc = bundle.config || {};
+      if (rc.max_rounds) state.config.rounds = +rc.max_rounds;
+      if (rc.agent_count) state.config.agents = +rc.agent_count;
+      if (rc.time_horizon) state.config.horizon = rc.time_horizon;
+      if (rc.confidence_level) state.config.confidence = +rc.confidence_level;
+      if (rc.scenario_mode) state.config.mode = rc.scenario_mode;
+      if (Array.isArray(rc.economic_models) && rc.economic_models.length) state.config.models = rc.economic_models.slice();
+      if (Array.isArray(rc.analysis_focus) && rc.analysis_focus.length) state.analysisFocus = rc.analysis_focus.slice();
+      if (rc.audience) {
+        state.role = rc.audience === 'organization' ? 'organization' : 'individual';
+        state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+      }
+      state.ready = true;
+      state.simStarted = true;
+      state.phase = 'report';
+      state.tab = 'record';
+      state.reportOpened = true;
+      thread.innerHTML = '';
+      askSlot.innerHTML = '';
+      input.value = '';
+      input.style.height = 'auto';
+      el.classList.remove(`${NS}-running`);
+      bubble('sys', 'Live demo — a real completed simulation replayed from a saved snapshot. Everything below is genuine run data.');
+      if (state.scenario) bubble('user', _esc(state.scenario));
+      if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
+      if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
+      // Cards first so replayed events have DOM targets to stream into.
+      procCard2El = newProcCard();
+      procCard3El = newProcCard();
+      (SNAP.timeline || []).forEach((ev) => {
+        try { consumeRunEvent(ev); } catch (_) { /* skip malformed */ }
+      });
+      flushAgentQueue();             // admit replayed agents instantly
+      if (Array.isArray(SNAP.actions) && SNAP.actions.length) {
+        try { rebuildRoundsFromActions(SNAP.actions); } catch (_) { /* keep event-derived rounds */ }
+      }
+      try { mergeProfilesIntoAgents(SNAP.profiles || []); } catch (_) { /* cards keep event fields */ }
+      populateDoneLive();
+      runSimDoneLive();
+      state.stageIdx = STAGES.length;
+      refreshProc2();
+      refreshProc3();
+      refreshProc4();
+      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+      recordReport();
+      renderWork();
+      updateProgressHeader();
+    } catch (e) {
+      console.warn('[studio] demo session failed:', e);
+      bubble('sys', '⚠ Could not load the demo — please try again.');
+    } finally {
+      loadOverlay.remove();
+    }
   }
 
   // Auto-scroll only sticks to the bottom while the user is already there.
@@ -1523,17 +1661,22 @@ export function createStudio(onExit, onProfile) {
   // Same card shell + "Step N · Name" header as the run-process cards, so the
   // confirmed-setup cards read as part of the same numbered pipeline. Each row
   // carries a title + secondary line (org → its role, dimension → its focus).
-  function setupCardHtml(slug, rows, footer) {
+  function setupCardHtml(slug, rows, footer, done = true) {
+    // Empty card on a live run = the structure is being (re)classified by
+    // the backend right now — say so instead of a bare "none set".
+    const busy = !done && !rows.length;
     const list = rows.length
       ? rows.map((r) => `<div class="${NS}-scard-item">
           ${r.dot ? `<span class="${NS}-scard-dot" style="--c:${r.dot}"></span>` : ''}
           <div class="${NS}-scard-item-main"><b>${_esc(r.title)}</b>${r.sub ? `<span>${_esc(r.sub)}</span>` : ''}</div>
           ${r.meta ? `<span class="${NS}-scard-item-meta">${_esc(r.meta)}</span>` : ''}
         </div>`).join('')
-      : `<div class="${NS}-scard-empty">none set</div>`;
+      : busy
+        ? `<div class="${NS}-scard-empty">◷ identifying the decision core<span class="${NS}-proc-dots">…</span></div>`
+        : `<div class="${NS}-scard-empty">none set</div>`;
     return `
       <div class="${NS}-proc ${NS}-scard">
-        <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel(slug)}</span><b class="${NS}-scard-n">${rows.length}</b></div>
+        <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel(slug)}</span><b class="${NS}-scard-n">${rows.length}</b></div>
         <div class="${NS}-scard-list">${list}</div>
         ${footer ? `<div class="${NS}-proc-done"><i>✓</i> ${footer}</div>` : ''}
       </div>`;
@@ -1543,8 +1686,11 @@ export function createStudio(onExit, onProfile) {
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => (c.name || '').trim())
       .map(({ c, i }) => ({ title: c.name.trim(), sub: c.role, dot: ORG_PALETTE[i % ORG_PALETTE.length] }));
+    // On a live run the card only counts as DONE once the structure exists
+    // (topic_classified refreshes it) — an empty shell shows ◷, not ✓.
+    const done = rows.length > 0 || !(liveOn() && state.simStarted);
     if (!groupsCardEl) { groupsCardEl = document.createElement('div'); groupsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(groupsCardEl); }
-    groupsCardEl.innerHTML = setupCardHtml('groups', rows);
+    groupsCardEl.innerHTML = setupCardHtml('groups', rows, '', done);
     toBottom();
   }
   function recordDimsCard() {
@@ -1591,32 +1737,83 @@ export function createStudio(onExit, onProfile) {
     const orgCount = state.decisionCore.filter((c) => (c.name || '').trim() && state.axes.some((a) => a.by === c.id && (a.short || '').trim())).length;
     // Live-run status footer — the stage-2 progress lives ON this card (a
     // separate proc card duplicated the "Step 2" header and read as a bug).
-    // ◷ narrates recruiting/world-building, ✓ hands over to Step 3.
+    // Three states: ◷ recruiting → ◷ handing over (ontology/world/config
+    // still run AFTER the stakeholder node — the old binary flip to ✓ left
+    // minutes with no visible activity) → ✓ once the populate beat starts.
     let runStatus = '';
+    let stage2Done = true;
     if (liveOn() && state.simStarted) {
-      const done = state.stageIdx >= 2;
+      stage2Done = state.stageIdx >= 2;
+      const handedOver = state.stageIdx >= 3 || !!procCard2El;
       const groups = LIVE.axes.length;
       const worldReady = !!(LIVE.world && LIVE.world.nodes.length);
-      const txt = done
-        ? `Recruited ${groups || gcount} stakeholder groups — handing over to persona generation`
-        : worldReady
+      let txt;
+      let running = true;
+      if (!stage2Done) {
+        txt = worldReady
           ? `World model built · ${LIVE.world.nodes.length} nodes — recruiting stakeholder groups${groups ? ` · ${groups} expanded` : ''}`
           : groups
             ? `Recruiting stakeholder groups · ${groups} expanded so far`
             : 'Analyzing the stakeholder space & building the world model';
-      runStatus = done
-        ? `<div class="${NS}-proc-done"><i>✓</i> ${_esc(txt)}</div>`
-        : `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>`;
+      } else if (!handedOver) {
+        txt = worldReady
+          ? `Recruited ${groups || gcount} stakeholder groups · world model ready — preparing personas & simulation config`
+          : `Recruited ${groups || gcount} stakeholder groups · building the world model`;
+      } else {
+        running = false;
+        txt = `Recruited ${groups || gcount} stakeholder groups — handing over to persona generation`;
+      }
+      runStatus = running
+        ? `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>`
+        : `<div class="${NS}-proc-done"><i>✓</i> ${_esc(txt)}</div>`;
     }
     if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
     dimsCardEl.innerHTML = `
       <div class="${NS}-proc ${NS}-scard">
-        <div class="${NS}-proc-head"><i>✓</i><span>${stepLabel('dimensions')}</span></div>
+        <div class="${NS}-proc-head"><i>${stage2Done ? '✓' : '◷'}</i><span>${stepLabel('dimensions')}</span></div>
         ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: totalUnknown ? '—' : total, label: 'stakeholders' }])}
         ${sections}${orphanHtml}
         ${runStatus}
       </div>`;
     toBottom();
+  }
+
+  // ── In-app confirm dialog ───────────────────────────────────────────
+  // Promise-based replacement for window.confirm — same visual system as
+  // the rest of the studio (light card, accent/danger primary button).
+  // Backdrop click / Escape / Cancel all resolve false.
+  function confirmDialog({ title, body, confirmLabel = 'Confirm', danger = false }) {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = `${NS}-cfm-overlay`;
+      overlay.innerHTML = `
+        <div class="${NS}-cfm" role="alertdialog" aria-modal="true">
+          <div class="${NS}-cfm-title">${_esc(title)}</div>
+          <div class="${NS}-cfm-body">${_esc(body)}</div>
+          <div class="${NS}-cfm-actions">
+            <button type="button" class="${NS}-cfm-btn" data-cfm="no">Cancel</button>
+            <button type="button" class="${NS}-cfm-btn ${danger ? `${NS}-cfm-btn--danger` : `${NS}-cfm-btn--primary`}" data-cfm="yes">${_esc(confirmLabel)}</button>
+          </div>
+        </div>`;
+      const done = (val) => {
+        document.removeEventListener('keydown', onKey);
+        overlay.remove();
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === 'Escape') done(false);
+        else if (e.key === 'Enter') done(true);
+      };
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) done(false);
+        const b = e.target.closest && e.target.closest('[data-cfm]');
+        if (b) done(b.dataset.cfm === 'yes');
+      });
+      document.addEventListener('keydown', onKey);
+      el.appendChild(overlay);
+      const yes = overlay.querySelector('[data-cfm="yes"]');
+      if (yes) yes.focus();
+    });
   }
 
   // ── Chat helpers ───────────────────────────────────────────────────
@@ -1958,6 +2155,34 @@ export function createStudio(onExit, onProfile) {
   // modal show the real person instead of demo-template filler.
   let _realProfilesLoaded = false;
   let _realProfilesPromise = null;
+  // Merge full profile records into LIVE.agents by name — shared by the
+  // network path (ensureRealProfiles) and the Live-demo snapshot path.
+  function mergeProfilesIntoAgents(profiles) {
+    const byName = new Map();
+    (profiles || []).forEach((p) => {
+      const k = String(p.name || p.username || '').trim().toLowerCase();
+      if (k && !byName.has(k)) byName.set(k, p);
+    });
+    let merged = 0;
+    LIVE.agents.forEach((a) => {
+      const p = byName.get(String(a.name || '').trim().toLowerCase());
+      if (!p) return;
+      if (p.age) a.age = p.age;
+      if (p.gender) a.gender = p.gender;
+      if (p.mbti) a.mbti = p.mbti;
+      if (p.country) a.country = p.country;
+      if (p.profession) a.profession = p.profession;
+      if (p.bio) a.bio = p.bio;
+      if (p.persona) a.persona = p.persona;
+      if (Array.isArray(p.interested_topics) && p.interested_topics.length) a.topics = p.interested_topics;
+      merged += 1;
+    });
+    if (merged) {
+      _population = null;          // Population view rebuilds with real fields
+      _realProfilesLoaded = true;
+    }
+    return merged;
+  }
   async function ensureRealProfiles() {
     if (_realProfilesLoaded) return true;
     if (_realProfilesPromise) return _realProfilesPromise;
@@ -1973,30 +2198,7 @@ export function createStudio(onExit, onProfile) {
         const res = await authFetchJson(`/api/simulation/${encodeURIComponent(sid)}/profiles?platform=reddit`);
         const profiles = (res && res.data && res.data.profiles) || [];
         if (!profiles.length) return false;
-        const byName = new Map();
-        profiles.forEach((p) => {
-          const k = String(p.name || p.username || '').trim().toLowerCase();
-          if (k && !byName.has(k)) byName.set(k, p);
-        });
-        let merged = 0;
-        LIVE.agents.forEach((a) => {
-          const p = byName.get(String(a.name || '').trim().toLowerCase());
-          if (!p) return;
-          if (p.age) a.age = p.age;
-          if (p.gender) a.gender = p.gender;
-          if (p.mbti) a.mbti = p.mbti;
-          if (p.country) a.country = p.country;
-          if (p.profession) a.profession = p.profession;
-          if (p.bio) a.bio = p.bio;
-          if (p.persona) a.persona = p.persona;
-          if (Array.isArray(p.interested_topics) && p.interested_topics.length) a.topics = p.interested_topics;
-          merged += 1;
-        });
-        if (merged) {
-          _population = null;        // Population view rebuilds with real fields
-          _realProfilesLoaded = true;
-        }
-        return _realProfilesLoaded;
+        return mergeProfilesIntoAgents(profiles) > 0;
       } catch (e) {
         console.debug('[studio] real profiles skipped:', e && e.message);
         return false;
@@ -2525,28 +2727,39 @@ export function createStudio(onExit, onProfile) {
     updateProgressHeader();
     // Live runs: re-render the Step-2 record card now that the run started —
     // its status footer (◷ recruiting stakeholders / building the world…)
-    // narrates the 1-3 min wait before the populate card appears.
-    if (liveOn()) { refreshDimsStatus(); toBottom(); }
+    // narrates the 1-3 min wait before the populate card appears. The run
+    // also lands in the nav rail immediately (ChatGPT-style), pulsing until
+    // completion swaps it for the real project row.
+    if (liveOn()) {
+      refreshDimsStatus();
+      try { if (groupsCardEl) recordGroupsCard(); } catch (_) { /* cosmetic */ }
+      upsertLiveRecent();
+      toBottom();
+    }
     // Beat 1 → 2 chain (each hands off on completion); beat 2 finishes here.
     // Live runs defer the populate card to the profile node's node_started
     // event (see consumeRunEvent) — mock runs start the beat immediately.
     if (!liveOn()) startPopulate();
-    startRunSimDone = () => {
-      state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
-      state.phase = 'report';
-      state.tab = 'record';         // land on the interaction Record; report opens from its card
-      el.classList.remove(`${NS}-running`); // run done → restore the composer
-      renderWork();
-      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
-      recordReport();             // drop the report card into the conversation, right after the summary
-    };
     // Fire the real backend run: plan → run → poll timeline+status. The
     // KG-forming beat above doubles as the planning wait; on failure this
     // unwinds back to the review form with a chat explanation.
     startRealRun();
   }
-  // Bridges the run beat's completion back to the run finalizer above.
-  let startRunSimDone = () => {};
+  // Run finalizer — flips the session into its completed state. A PLAIN
+  // function shared by every path (wizard Run, fresh relaunch, mock demo
+  // AND mid-run reattach). It used to be a late-bound closure assigned only
+  // inside runSimulation, so reattached sessions — which never call
+  // runSimulation — completed against the no-op default and froze at 99%.
+  function startRunSimDone() {
+    if (state.phase === 'report') return;   // idempotent (completion + watchdog)
+    state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
+    state.phase = 'report';
+    state.tab = 'record';         // land on the interaction Record; report opens from its card
+    el.classList.remove(`${NS}-running`); // run done → restore the composer
+    renderWork();
+    bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+    recordReport();             // drop the report card into the conversation, right after the summary
+  }
 
   // ── Fresh run from the Config tab ───────────────────────────────────────
   // Clean-slate relaunch that KEEPS the edited configuration: the chat is
@@ -2597,9 +2810,12 @@ export function createStudio(onExit, onProfile) {
   // touched before the user confirms, and a failed/timed-out cancel leaves
   // the running session fully intact.
   async function confirmCancelAndRerun() {
-    const ok = window.confirm(
-      'A simulation is still running. Cancel it and start a new run with the current configuration?\n\n'
-      + 'The in-flight run cannot be resumed.');
+    const ok = await confirmDialog({
+      title: 'Cancel the running simulation?',
+      body: 'A simulation is still running. It will be cancelled — it cannot be resumed — and a new run will start with the current configuration.',
+      confirmLabel: 'Cancel & start new run',
+      danger: true,
+    });
     if (!ok) return;
     const rid = LIVE.runId;
     const overlay = document.createElement('div');
@@ -3583,14 +3799,14 @@ export function createStudio(onExit, onProfile) {
   // completion chain drops the summary + report card. Old projects without a
   // run_id degrade to the read-only tabs (previous behaviour).
   async function restoreSession(pid) {
-    // Full-PAGE loading overlay (design pick: the LOADING letters loader) —
-    // covers chat + workbench while the saved run's APIs load (bundle +
-    // timeline + discussion take a few seconds). Removed when data lands,
-    // success or failure.
+    // Loading overlay (the LOADING letters loader) over the CONTENT area —
+    // chat + workbench — while the saved run's APIs load (bundle + timeline
+    // + discussion take a few seconds). The nav rail stays visible and
+    // usable. Removed when data lands, success or failure.
     const loadOverlay = document.createElement('div');
     loadOverlay.className = `${NS}-load-overlay`;
     loadOverlay.innerHTML = LOADER_HTML;
-    el.appendChild(loadOverlay);
+    (el.querySelector(`.${NS}-body`) || el).appendChild(loadOverlay);
     try {
       const bundle = await fetchProjectData(pid);
       if (!bundle) { loadRealData(); return; }
@@ -3717,6 +3933,7 @@ export function createStudio(onExit, onProfile) {
       input.style.height = 'auto';
       el.classList.add(`${NS}-running`);
       bubble('sys', 'Reattached to your running analysis — catching up on what has happened so far…');
+      upsertLiveRecent();   // the in-flight run shows in the nav rail too
       if (state.scenario) bubble('user', _esc(state.scenario));
       // The populate card needs to exist before replayed agent events stream
       // in; the rounds/distill cards get created by the same completion
@@ -3738,7 +3955,7 @@ export function createStudio(onExit, onProfile) {
     try {
       let pid = studioProjectId();
       if (!pid) {
-        const projects = await listProjects().catch(() => []);
+        const projects = await fetchProjectsCached().catch(() => []);
         // Prefer a project that actually finished a report; else newest completed; else newest.
         const pick = (projects || []).find((p) => p.has_report)
           || (projects || []).find((p) => (p.status || '').toLowerCase() === 'completed')
@@ -4184,6 +4401,8 @@ export function createStudio(onExit, onProfile) {
     if (!item) return;
     const sess = SESSIONS.find((s) => s.id === item.dataset.session);
     if (!sess) return;
+    // The in-flight entry IS the current work session — just switch back.
+    if (sess.running) { state.activeSession = sess.id; renderRecents(); goWork(); return; }
     state.activeSession = sess.id;
     renderRecents();
     // Open the REAL project as a restored session (same path as the
@@ -4308,6 +4527,28 @@ function _injectStyles() {
   .st-nav-item.is-on{background:var(--st-accent-bg);}
   .st-nav-item b{flex:1; min-width:0; font-size:.78rem; font-weight:500; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;}
   .st-nav-item.is-on b{color:var(--st-accent); font-weight:600;}
+  .st-nav-live{flex:none; width:8px; height:8px; border-radius:50%; background:var(--st-ok);
+    margin-left:6px; animation:st-blink 1.4s ease infinite;}
+  /* In-app confirm dialog (replaces window.confirm). */
+  .st-cfm-overlay{position:absolute; inset:0; z-index:90; background:rgba(16,17,22,.38);
+    display:flex; align-items:center; justify-content:center; animation:st-fade .14s ease;}
+  .st-cfm{width:min(440px, calc(100% - 48px)); background:var(--st-card); border-radius:14px;
+    box-shadow:0 24px 64px rgba(16,17,22,.24), 0 4px 14px rgba(16,17,22,.12); padding:1.15rem 1.25rem 1rem;}
+  .st-cfm-title{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:600; color:var(--st-ink); margin-bottom:.45rem;}
+  .st-cfm-body{font-size:.85rem; line-height:1.55; color:var(--st-mut); margin-bottom:1rem;}
+  .st-cfm-actions{display:flex; justify-content:flex-end; gap:.55rem;}
+  .st-cfm-btn{font:inherit; font-size:.83rem; font-weight:500; padding:.45rem .95rem; border-radius:9px;
+    border:1px solid var(--st-line); background:var(--st-card); color:var(--st-ink); cursor:pointer;
+    transition:background .14s ease, filter .14s ease;}
+  .st-cfm-btn:hover{background:var(--st-paper);}
+  .st-cfm-btn--primary{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
+  .st-cfm-btn--primary:hover{background:var(--st-accent); filter:brightness(1.08);}
+  .st-cfm-btn--danger{background:#dc2626; border-color:#dc2626; color:#fff;}
+  .st-cfm-btn--danger:hover{background:#dc2626; filter:brightness(1.08);}
+  .st-nav-skel{height:14px; margin:7px 10px; border-radius:6px;
+    background:linear-gradient(90deg, rgba(20,22,32,.06) 25%, rgba(20,22,32,.11) 50%, rgba(20,22,32,.06) 75%);
+    background-size:200% 100%; animation:st-skel 1.2s linear infinite;}
+  @keyframes st-skel{from{background-position:200% 0;}to{background-position:-200% 0;}}
   .st-nav-more{flex:none; width:24px; height:24px; margin-right:-4px; display:grid; place-items:center; border:0; border-radius:6px;
     background:none; color:var(--st-mut); cursor:pointer; opacity:0; transition:opacity .12s, background .12s, color .12s;}
   .st-nav-more svg{width:16px; height:16px;}
@@ -4344,7 +4585,7 @@ function _injectStyles() {
   .st-navexpand:active{transform:scale(.9);}
   .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
 
-  .st-body{flex:1; min-width:0; display:grid; grid-template-columns:520px 1fr; min-height:0; background:var(--st-paper);}
+  .st-body{flex:1; min-width:0; display:grid; grid-template-columns:520px 1fr; min-height:0; background:var(--st-paper); position:relative;}
   /* Home landing mode — big input + pills + demo; the two-pane is hidden. */
   .st-home{display:none;}
   .st-body--home{display:block; overflow-y:auto; background:var(--st-paper);}

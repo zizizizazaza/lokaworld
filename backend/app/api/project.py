@@ -1038,19 +1038,18 @@ def project_list():
                 pass
 
         try:
-            stat = entry.stat()
-            mtime = stat.st_mtime
-            size = sum(f.stat().st_size for f in entry.rglob("*") if f.is_file())
+            mtime = entry.stat().st_mtime
         except Exception:
             mtime = 0
-            size = 0
+        # NOTE: no per-project directory size anymore. Computing it walked
+        # every file of every project (entry.rglob) — 7-15s per /list call on
+        # a Docker bind mount — and nothing in the frontend ever read size_kb.
 
         projects.append({
             "project_id": entry.name,
             "title": title or entry.name,
             "requirement": (requirement or "")[:200] if requirement else None,
             "created_at": mtime,
-            "size_kb": round(size / 1024, 1),
             "has_report": md_path.exists(),
         })
 
