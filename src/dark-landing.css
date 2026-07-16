@@ -289,18 +289,39 @@
    chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
-.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 500; font-size: 1.4rem; line-height: 1.28; letter-spacing: -0.01em; border-bottom: 1px solid var(--border-light); padding-bottom: 1rem; }
-.lw-uc-row { display: flex; justify-content: space-between; gap: 1rem; font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-muted); }
-.lw-uc-val { color: var(--text-main); text-align: right; }
+/* Headline block: Scenario (setup + question) then Output (the big result). */
+.lw-uc-lead { display: flex; flex-direction: column; gap: 4px; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border-light); }
+.lw-uc-lead-k { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-muted); }
+.lw-uc-lead-scen { font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.35; color: var(--text-main); margin-bottom: 0.5rem; }
+.lw-uc-lead-out { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.3rem; line-height: 1.18; letter-spacing: -0.015em; color: var(--text-main); font-feature-settings: 'tnum' 1; }
+/* Description line — the analytical framing, secondary to the result. */
+.lw-uc-desc { font-family: var(--font-sans); font-size: 0.86rem; line-height: 1.45; color: var(--text-muted); margin: 1rem 0 0; }
 
 /* Meta row under the card body: category (solid, primary) + horizon (ghost,
    secondary) chips. The thumbnail is left clean — the domain moved here where
    it sits with its sibling metadata, and the amber pip stays as the one warm
    accent so the category still reads as a live signal. */
-.lw-uc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 1.3rem; }
-.lw-uc-chip { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-sans); font-weight: 600; font-size: 0.78rem; letter-spacing: 0; text-transform: none; padding: 6px 12px; border-radius: 7px; background: rgba(37,71,244,0.1); color: #2547f4; border: 1px solid rgba(37,71,244,0.22); }
+.lw-uc-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 1.3rem; }
+.lw-uc-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-family: var(--font-sans); font-weight: 600; font-size: 0.74rem; letter-spacing: 0; text-transform: none; padding: 5px 10px; border-radius: 7px; background: rgba(37,71,244,0.1); color: #2547f4; border: 1px solid rgba(37,71,244,0.22); }
 .lw-uc-chip__dot { width: 6px; height: 6px; border-radius: 50%; background: #2547f4; box-shadow: 0 0 7px rgba(37,71,244,0.7); flex: none; }
-.lw-uc-chip--ghost { background: transparent; color: var(--text-muted); border-color: var(--border-light); font-family: var(--font-mono); font-weight: 400; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.lw-uc-ico { width: 13px; height: 13px; flex: none; }
+.lw-uc-chip--ghost { background: transparent; color: var(--text-muted); border-color: var(--border-light); font-family: var(--font-mono); font-weight: 400; font-size: 0.66rem; letter-spacing: 0; text-transform: none; }
+/* evidence-tag colours: backtested = green (verified), live = accent blue, projection = amber */
+.lw-uc-chip--backtested { background: rgba(15,123,108,0.1); color: #0f7b6c; border-color: rgba(15,123,108,0.25); }
+.lw-uc-chip--backtested .lw-uc-chip__dot { background: #0f7b6c; box-shadow: 0 0 7px rgba(15,123,108,0.55); }
+.lw-uc-chip--live { background: rgba(37,71,244,0.1); color: #2547f4; border-color: rgba(37,71,244,0.22); }
+.lw-uc-chip--live .lw-uc-chip__dot { background: #2547f4; box-shadow: 0 0 7px rgba(37,71,244,0.7); }
+.lw-uc-chip--projection { background: rgba(180,120,10,0.1); color: #b4780a; border-color: rgba(180,120,10,0.25); }
+.lw-uc-chip--projection .lw-uc-chip__dot { background: #b4780a; box-shadow: none; }
+/* top filter bar */
+.lw-uc-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 2.2rem; }
+.lw-uc-fbtn { font-family: var(--font-sans); font-size: 0.8rem; font-weight: 500; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--border-light); background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
+.lw-uc-fbtn--ico { display: inline-flex; align-items: center; gap: 6px; }
+.lw-uc-fbtn .lw-uc-ico { width: 14px; height: 14px; }
+.lw-uc-fbtn:hover { background: var(--bg-base); color: var(--text-main); }
+.lw-uc-fbtn.is-on { background: #101116; border-color: #101116; color: #fff; }
+.lw-uc-fdiv { width: 1px; height: 20px; background: var(--border-med); margin: 0 5px; }
+.lw-uc--hidden { display: none !important; }
 
 /* research */
 /* Research — frameless bento on light: Turing laureate + logos + profiles. */

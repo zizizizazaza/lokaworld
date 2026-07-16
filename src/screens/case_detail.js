@@ -942,35 +942,16 @@ function _applyCaseEvidence(main) {
   if (!main) return;
   try {
     const ev = applyEvidence(main, { sectionSelector: '.cd-report-section' });
-    if (!ev || (ev.totals.uniqueSources === 0 && ev.totals.simCitations === 0)) return;
+    if (!ev) return;
 
-    const col = main.querySelector('.cd-report__col');
-    if (!col || col.querySelector('#cd-sec-evidence')) return;
-
-    // (C) Evidence section — matches the .cd-report-section markup so it
-    // inherits the archive's typography and anchor behaviour.
-    const sec = document.createElement('section');
-    sec.className = 'report-section cd-report-section';
-    sec.innerHTML =
-      `<h2 class="cd-report-section__h cd-anchor" id="cd-sec-evidence"><span>E</span>Evidence &amp; Sources</h2>` +
-      `<div class="report-section__body cd-report-section__body">` +
-      `<p>Every claim in this report is grounded. Below is the de-duplicated list of ` +
-      `real-world sources cited throughout, plus the simulation-derived evidence ` +
-      `drawn directly from the multi-agent run.</p>` +
-      renderEvidenceSummaryHtml(ev) +
-      `</div>`;
-    col.appendChild(sec);
-
-    // Rail TOC sub-row pointing at it (mirrors archiveTocHtml rows).
-    const subgroup = main.querySelector('.cd-toc__sub[data-toc-subgroup]');
-    if (subgroup && !subgroup.querySelector('a[href="#cd-sec-evidence"]')) {
-      const a = document.createElement('a');
-      a.className = 'cd-toc__subrow';
-      a.href = '#cd-sec-evidence';
-      a.setAttribute('data-toc-sub', 'cd-sec-evidence');
-      a.innerHTML =
-        `<span class="cd-toc__subnum" aria-hidden="true">E</span><span>Evidence</span>`;
-      subgroup.appendChild(a);
+    // The References chapter (03) renders an empty mount at build time; fill it
+    // here, once the report sections are in the DOM and citations are collected.
+    const mount = main.querySelector('#cd-evidence-mount');
+    if (mount && mount.dataset.filled !== '1') {
+      mount.innerHTML = (ev.totals.uniqueSources === 0 && ev.totals.simCitations === 0)
+        ? '<p class="cd-ev-empty">No external sources were detected for this case.</p>'
+        : renderEvidenceSummaryHtml(ev);
+      mount.dataset.filled = '1';
     }
   } catch (e) {
     console.warn('[case_detail] evidence layer failed:', e);
@@ -1325,25 +1306,21 @@ export function createCaseDetail() {
           <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
           <div class="cd-q-grid">
             <div class="cd-q-main">
-              <div class="cd-tagline cd-tagline--dark reveal">Original scenario brief · submitted to ${agents.toLocaleString()} agents</div>
-              <blockquote class="cd-scenario-quote cd-scenario-quote--dark" data-scrub>${
-                _stripHtml(demo.scenario || '').split(/\s+/).filter(Boolean)
-                  .map((w) => `<span class="cd-scrub-word">${_esc(w)}</span>`).join(' ')
-              }</blockquote>
-              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d2">Loka models capital flows, policy levers, and sector feedback across the full ${_esc(String(horizon))} horizon.</p>
+              <div class="cd-tagline cd-tagline--dark reveal">The question · submitted to ${agents.toLocaleString()} agents</div>
+              <blockquote class="cd-scenario-quote cd-scenario-quote--dark reveal">${reportTitle || shortName}</blockquote>
+              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d1"><b>Setup —</b> ${demo.scenario ? _esc(_stripHtml(demo.scenario)) : ''}</p>
+              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d2"><b>What we predict —</b> ${(demo.hero || []).slice(0, 3).map((h) => _esc(_stripHtml((h.label || '').split('<br>')[0]))).filter(Boolean).join(' · ') || '—'} · over ${_esc(String(horizon))}</p>
             </div>
           </div>`,
       },
       {
-        id: 'ch-method', num: '02', toc: 'How Loka simulated this', title: 'How Loka simulated this', band: 'light',
-        html: methodHtml,
+        id: 'ch-evidence', num: '02', toc: 'References', title: 'Evidence & Sources', band: 'light',
+        html: `
+          <p class="cd-ev-intro reveal">Every figure in this report is grounded. Below is the de-duplicated list of real-world sources cited throughout, plus the simulation-derived evidence drawn directly from the multi-agent run.</p>
+          <div id="cd-evidence-mount" class="cd-ev-mount reveal"></div>`,
       },
       {
-        id: 'ch-evidence', num: '03', toc: 'Evidence', title: 'Evidence snapshots', band: 'light',
-        html: `<div class="cd-estack">${pointHtml}</div>`,
-      },
-      {
-        id: 'ch-scenario', num: '04', toc: 'Three Futures', title: 'Three Futures', band: 'dark',
+        id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
         html: `
           <div class="cd-chart-panel cd-chart-panel--dark reveal">
             <div class="cd-chart-panel__head">
@@ -1354,7 +1331,7 @@ export function createCaseDetail() {
               ${chartData.endLabel ? `
               <div class="cd-chart-figure" data-chart-figure aria-hidden="true">
                 <span class="cd-chart-figure__num">${_esc(chartData.endLabel)}</span>
-                <span class="cd-chart-figure__lbl">Central case landing</span>
+                <span class="cd-chart-figure__lbl">Central estimate</span>
               </div>` : ''}
             </div>
             <div class="cd-chart-wrap">
@@ -1371,11 +1348,11 @@ export function createCaseDetail() {
           </div>`,
       },
       {
-        id: 'ch-report', num: '05', toc: 'Full report archive', title: 'Full report archive', band: 'light',
+        id: 'ch-report', num: '04', toc: 'Full report archive', title: 'Full report archive', band: 'light',
         html: `<div class="cd-report-stack">${reportStackHtml}</div>`,
       },
       {
-        id: 'ch-confidence', num: '06', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
+        id: 'ch-confidence', num: '05', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
         html: `
           <div class="cd-conf-grid">
             <div class="cd-conf-card reveal">
