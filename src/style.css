@@ -7364,6 +7364,9 @@ body.is-dark #agent-modal .modal__trait-bar { background: var(--nmd-surface-3); 
 }
 .flow-nav__brand--inner .flow-nav__brand-back { display: inline; }
 .flow-nav__brand-name { font-weight: 600; }
+/* Profile/dashboard: collapse the brand to just "← back" — hide name + badges. */
+body.is-dashboard .flow-nav__brand-name,
+body.is-dashboard .flow-nav__brand-badge { display: none !important; }
 
 /* BETA / DEMO product-stage badges next to the brand name.
    Visual goal: small uppercase pill, brand-aligned but secondary
