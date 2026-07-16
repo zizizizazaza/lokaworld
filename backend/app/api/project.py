@@ -711,9 +711,14 @@ def project_data(project_id: str):
     report_json = load_json("05b_report.json") or {}
 
     project_meta = load_json("01b_project.json") or {}
+    # World-model runs don't write 01b_project.json — the question lives on
+    # the persisted DAG. Without this fallback restored sessions lost their
+    # scenario text (empty Config box, no scenario bubble).
+    workflow_dag = load_json("01_workflow_dag.json") or {}
     requirement = (
         project_meta.get("simulation_requirement")
         or project_meta.get("requirement")
+        or workflow_dag.get("question")
         or ""
     )
     captured_at = project_meta.get("created_at") or ""
@@ -745,8 +750,7 @@ def project_data(project_id: str):
     )
     # Read user's horizon/confidence from the project metadata if the
     # workflow saved it (new DAG path does); fall back to defaults so
-    # legacy projects don't break.
-    workflow_dag = load_json("01_workflow_dag.json") or {}
+    # legacy projects don't break. (workflow_dag loaded above.)
     project_time_horizon = (
         project_meta.get("time_horizon")
         or workflow_dag.get("time_horizon")
@@ -821,12 +825,29 @@ def project_data(project_id: str):
     except Exception as e:
         logger.warning(f"project_data: run_id lookup failed for {project_id}: {e}")
 
+    # (chat history is served by its own endpoints below — kept out of the
+    # main bundle so a long Q&A log never bloats the restore payload.)
+    # The run's REAL configuration (from the persisted DAG, project meta
+    # overriding where present) — restored sessions apply this so the Config
+    # tab shows what the run actually used instead of fresh defaults.
+    run_config = {
+        "agent_count": project_meta.get("agent_count") or workflow_dag.get("agent_count"),
+        "max_rounds": project_meta.get("max_rounds") or workflow_dag.get("max_rounds"),
+        "time_horizon": project_time_horizon,
+        "confidence_level": project_confidence,
+        "scenario_mode": project_scenario_mode,
+        "economic_models": workflow_dag.get("economic_models") or [],
+        "analysis_focus": workflow_dag.get("analysis_focus") or [],
+        "audience": workflow_dag.get("audience") or "",
+    }
+
     return jsonify({
         "success": True,
         "data": {
             "project_id": project_id,
             "run_id": run_id_for_replay,
             "requirement": requirement,
+            "config": run_config,
             "agents": agents_payload,
             "simulation": simulation_payload,
             "analytics": analytics_payload,
@@ -844,6 +865,66 @@ def project_report_md(project_id: str):
     if not md_path.exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     return send_file(md_path, mimetype='text/markdown', as_attachment=False)
+
+
+# ── Ask-the-model chat history ──────────────────────────────────────────
+# The post-report Q&A used to live only in the page's memory and vanished
+# on refresh. It persists next to the project's other artifacts as
+# chat_history.json: GET replays it on session restore, POST appends one
+# question/answer round. Backend-side cap keeps the file bounded.
+_CHAT_FILE = "chat_history.json"
+_CHAT_MAX_MESSAGES = 100   # = 50 Q&A rounds
+
+
+def _read_chat_messages(d: Path) -> list:
+    p = d / _CHAT_FILE
+    if not p.exists():
+        return []
+    try:
+        return (json.loads(p.read_text(encoding="utf-8")) or {}).get("messages") or []
+    except Exception:
+        return []
+
+
+@project_bp.route('/<project_id>/chat', methods=['GET'])
+def get_project_chat(project_id: str):
+    # Same dual auth as /data: share-token readers may replay the chat too.
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does "
+                            "not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    return jsonify({"success": True,
+                    "data": {"messages": _read_chat_messages(_project_dir(project_id))}})
+
+
+@project_bp.route('/<project_id>/chat', methods=['POST'])
+@login_required
+def append_project_chat(project_id: str):
+    d = _project_dir(project_id)
+    if not d.exists():
+        return jsonify({"success": False, "error": "project not found"}), 404
+    body = request.get_json(silent=True) or {}
+    question = str(body.get("question") or "").strip()[:4000]
+    answer = str(body.get("answer") or "").strip()[:20000]
+    if not question or not answer:
+        return jsonify({"success": False,
+                        "error": "question and answer are required"}), 400
+    from datetime import datetime as _dt
+    ts = _dt.now().isoformat(timespec="seconds")
+    messages = _read_chat_messages(d)
+    messages.append({"role": "user", "content": question, "ts": ts})
+    messages.append({"role": "assistant", "content": answer, "ts": ts})
+    messages = messages[-_CHAT_MAX_MESSAGES:]
+    (d / _CHAT_FILE).write_text(
+        json.dumps({"messages": messages}, ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    return jsonify({"success": True, "data": {"count": len(messages)}})
 
 
 @project_bp.route('/list', methods=['GET'])

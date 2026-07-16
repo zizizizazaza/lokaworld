@@ -2224,6 +2224,35 @@ export function createStudio(onExit) {
   // Streams an answer grounded in the finished report via /api/chat/stream —
   // shared mechanism with the #report page's side panel (src/lib/report_chat).
   let _chatHistory = [];
+  // ── Ask-the-model persistence ────────────────────────────────────────
+  // Each completed Q&A round is saved to the backend (chat_history.json in
+  // the project dir) and replayed on session restore — refresh no longer
+  // wipes the conversation. Both directions fail soft.
+  async function replayChatHistory(pid) {
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const res = await authFetchJson(`/api/project/${encodeURIComponent(pid)}/chat`);
+      const msgs = (res && res.data && res.data.messages) || [];
+      msgs.forEach((m) => {
+        if (!m || !m.content) return;
+        if (m.role === 'user') bubble('user', _esc(m.content));
+        else bubble('sys', markdownToHtml(m.content));
+        _chatHistory.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content });
+      });
+    } catch (e) { console.debug('[studio] chat history replay skipped:', e && e.message); }
+  }
+  function saveChatRound(question, answer) {
+    const pid = studioProjectId();
+    if (!pid || !question || !answer) return;
+    import('../lib/api.js')
+      .then(({ authFetch }) => authFetch(`/api/project/${encodeURIComponent(pid)}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, answer }),
+      }))
+      .catch((e) => console.debug('[studio] chat save skipped:', e && e.message));
+  }
+
   async function askModel(text) {
     const row = bubble('sys', '<em>Reading the report…</em>');
     const body = row.querySelector(`.${NS}-txt`);
@@ -2259,6 +2288,7 @@ export function createStudio(onExit) {
       });
       _chatHistory.push({ role: 'assistant', content: finalText || '' });
       if (!finalText) body.innerHTML = '<em>(no answer returned — try rephrasing)</em>';
+      else saveChatRound(text, finalText);
     } catch (e) {
       console.warn('[studio] ask-model failed:', e);
       body.innerHTML = '⚠ Could not reach the model — please try again in a moment.';
@@ -3149,6 +3179,20 @@ export function createStudio(onExit) {
       LIVE.stopped = true;          // record mode — no pollers
       LIVE.projectId = pid;
       state.scenario = bundle.requirement || '';
+      // Apply the run's REAL configuration (persisted DAG via the bundle) so
+      // the Config tab shows what the run actually used, not fresh defaults.
+      const rc = bundle.config || {};
+      if (rc.max_rounds) state.config.rounds = +rc.max_rounds;
+      if (rc.agent_count) state.config.agents = +rc.agent_count;
+      if (rc.time_horizon) state.config.horizon = rc.time_horizon;
+      if (rc.confidence_level) state.config.confidence = +rc.confidence_level;
+      if (rc.scenario_mode) state.config.mode = rc.scenario_mode;
+      if (Array.isArray(rc.economic_models) && rc.economic_models.length) state.config.models = rc.economic_models.slice();
+      if (Array.isArray(rc.analysis_focus) && rc.analysis_focus.length) state.analysisFocus = rc.analysis_focus.slice();
+      if (rc.audience) {
+        state.role = rc.audience === 'organization' ? 'organization' : 'individual';
+        state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
+      }
       state.ready = true;
       state.simStarted = true;
       state.phase = 'report';
@@ -3166,6 +3210,12 @@ export function createStudio(onExit) {
       el.classList.remove(`${NS}-running`);
       bubble('sys', 'Restored this analysis — everything below is the saved record of the run.');
       if (state.scenario) bubble('user', _esc(state.scenario));
+      // Rebuild the intake answers as record bubbles (mirrors the original
+      // flow: who's asking, then the analysis-focus picks).
+      if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
+      if (state.analysisFocus.length) {
+        bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
+      }
       // Cards first so replayed events have DOM targets to stream into.
       procCard2El = newProcCard();
       procCard3El = newProcCard();
@@ -3190,6 +3240,7 @@ export function createStudio(onExit) {
       refreshProc4();   // flip the Distill card to done (hides the 0% bar)
       bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();
+      await replayChatHistory(pid);   // saved Ask-the-model Q&A, if any
       renderWork();
       updateProgressHeader();
     } catch (e) {
