@@ -14,6 +14,7 @@
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
 import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml } from '../lib/project_client.js';
+import { getUser, getUserDisplay } from '../lib/auth.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 import {
   analyzeTopic, planWorkflow, runWorkflow, pollRun,
@@ -976,6 +977,9 @@ export function createStudio(onExit, onProfile) {
             history.replaceState(history.state, '',
               `#studio?project=${encodeURIComponent(LIVE.projectId)}`);
           } catch (_) { /* sandboxed iframes reject history calls */ }
+          // The finished run is a project now — surface it in Recents.
+          state.activeSession = LIVE.projectId;
+          loadRecents();
         }
         // Close out any beats the event stream didn't finish, then let the
         // existing completion chain (summary bubble + report card) run.
@@ -1156,8 +1160,8 @@ export function createStudio(onExit, onProfile) {
         </button>
         <div class="${NS}-nav-scroll" id="${NS}-recents"></div>
         <button class="${NS}-nav-user" id="${NS}-profile">
-          <span class="${NS}-nav-ava">E</span>
-          <span class="${NS}-nav-uinfo"><b>ellie</b><span>View profile</span></span>
+          <span class="${NS}-nav-ava" id="${NS}-nav-ava">U</span>
+          <span class="${NS}-nav-uinfo"><b id="${NS}-nav-uname">user</b><span>View profile</span></span>
           <svg class="${NS}-nav-uchev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
         </button>
       </nav>
@@ -1192,14 +1196,37 @@ export function createStudio(onExit, onProfile) {
   const sendBtn = el.querySelector(`#${NS}-send`);
   const recentsEl = el.querySelector(`#${NS}-recents`);
 
-  // Nav-rail history — mock past simulations (frontend demo). Clicking one loads
-  // a finished run; all reuse the canned SIM dataset, only the scenario differs.
-  const SESSIONS = [
-    { id: 's1', title: 'Fed 50bp cut → ASEAN-5 markets', scenario: '2025年9月美联储降息50bp后，未来6个月对 ASEAN-5 股市、汇率与跨境资本流动的影响', when: '2h ago' },
-    { id: 's2', title: 'EU CBAM → SEA exporters', scenario: 'EU 碳边境税 (CBAM) 全面实施对东南亚出口制造业的成本与订单转移影响', when: 'Yesterday' },
-    { id: 's3', title: 'Gulf $100B sovereign AI fund', scenario: '海湾主权基金 $100B AI 投入对本地数字经济与人才流动的 5 年影响', when: '2 days ago' },
-    { id: 's4', title: 'RBI holds — India equities', scenario: 'RBI 维持政策利率不变下，印度股市与卢比在下一季度的走向', when: 'Last week' },
-  ];
+  // Nav-rail history — the user's REAL projects (GET /api/project/list).
+  // Pin state and rename overrides live client-side in localStorage (the
+  // backend has no fields for them); Delete is real (DELETE /api/project/<id>).
+  let SESSIONS = [];
+  const NAV_META_KEY = 'st-nav-meta';
+  function navMeta() {
+    try { return JSON.parse(localStorage.getItem(NAV_META_KEY)) || {}; } catch { return {}; }
+  }
+  function patchNavMeta(id, patch) {
+    const m = navMeta();
+    m[id] = { ...(m[id] || {}), ...patch };
+    try { localStorage.setItem(NAV_META_KEY, JSON.stringify(m)); } catch (_) { /* quota */ }
+  }
+  async function loadRecents() {
+    try {
+      const projects = await listProjects();
+      const meta = navMeta();
+      SESSIONS = (projects || []).map((p) => {
+        const pid = p.project_id || p.id;
+        const m = meta[pid] || {};
+        return {
+          id: pid,
+          title: m.title || p.title || (p.requirement ? String(p.requirement).slice(0, 48) : pid),
+          pinned: !!m.pinned,
+        };
+      });
+      renderRecents();
+    } catch (e) {
+      console.debug('[studio] recents skipped:', e && e.message);
+    }
+  }
   const navMenuEl = el.querySelector(`#${NS}-navmenu`);
   let renamingId = null;
   const _dots = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
@@ -1219,7 +1246,14 @@ export function createStudio(onExit, onProfile) {
       const inp = recentsEl.querySelector(`.${NS}-nav-rename`);
       if (inp) {
         inp.focus(); inp.select();
-        const commit = () => { const s = SESSIONS.find((x) => x.id === renamingId); if (s) s.title = inp.value.trim() || s.title; renamingId = null; renderRecents(); };
+        const commit = () => {
+          const s = SESSIONS.find((x) => x.id === renamingId);
+          if (s) {
+            s.title = inp.value.trim() || s.title;
+            patchNavMeta(s.id, { title: s.title });   // survives reloads
+          }
+          renamingId = null; renderRecents();
+        };
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { renamingId = null; renderRecents(); } });
         inp.addEventListener('blur', commit);
       }
@@ -1239,47 +1273,38 @@ export function createStudio(onExit, onProfile) {
     navMenuEl.querySelectorAll('[data-mact]').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
       const act = b.dataset.mact;
-      if (act === 'pin') { s.pinned = !s.pinned; }
-      else if (act === 'rename') { renamingId = id; }
+      if (act === 'pin') {
+        s.pinned = !s.pinned;
+        patchNavMeta(id, { pinned: s.pinned });
+      } else if (act === 'rename') { renamingId = id; }
       else if (act === 'del') {
-        const i = SESSIONS.findIndex((x) => x.id === id);
-        if (i >= 0) SESSIONS.splice(i, 1);
-        if (state.activeSession === id) { state.activeSession = null; start(); renderWork(); }
+        closeNavMenu();
+        if (!window.confirm(`Delete "${s.title}" permanently?\n\nThe project, its report and all its data will be removed. This cannot be undone.`)) return;
+        import('../lib/api.js')
+          .then(({ authFetch }) => authFetch(`/api/project/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+          .then((res) => {
+            if (!res.ok) throw new Error(`delete ${res.status}`);
+            const i = SESSIONS.findIndex((x) => x.id === id);
+            if (i >= 0) SESSIONS.splice(i, 1);
+            if (state.activeSession === id) {
+              state.activeSession = null;
+              try { history.replaceState(history.state, '', '#studio'); } catch (_) { /* iframe */ }
+              goHome();
+            }
+            renderRecents();
+          })
+          .catch((err) => {
+            console.warn('[studio] project delete failed:', err);
+            bubble('sys', '⚠ Could not delete that project — please try again.');
+          });
+        return;
       }
       closeNavMenu();
       renderRecents();
     }));
   }
-  // Load a past session as an already-finished run — reconstruct the completed
-  // thread from the shared card builders, no animation.
-  function jumpToComplete(sess) {
-    start();                 // reset state + timers, clears the thread
-    thread.innerHTML = '';   // drop the fresh-intake prompt
-    askSlot.innerHTML = '';
-    el.classList.remove(`${NS}-running`);
-    state.scenario = sess.scenario;
-    state.role = 'organization';
-    state.analysisFocus = [];
-    bubble('user', _esc(sess.scenario));
-    recordGroupsCard();      // Step 1 · Core Organizations (confirmed)
-    recordDimsCard();        // Step 2 · Stakeholder Groups (confirmed)
-    // Steps 3–5 in their DONE state.
-    state.simStarted = true;
-    state.stageIdx = STAGES.length;
-    state.agentGen = SIM_AGENT_TOTAL;
-    state.agentCards = SIM.step3_populate_the_world.sample_agents.length;
-    state.simRound = SIM.step4_run_the_simulation.total_rounds;
-    procCard2El = newProcCard(); procCard2El.innerHTML = proc2Html();   // Populate the World
-    procCard3El = newProcCard(); procCard3El.innerHTML = proc3Html();   // Run the Simulation
-    recordReport();          // the report card
-    bubble('sys', `Ran <strong>${SIM_AGENT_TOTAL} agents</strong> across ${state.simRound} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card above.`);
-    state.reportOpened = true;
-    state.phase = 'report';  // → header reads "Run complete"
-    state.tab = 'record';
-    renderWork();
-    updateProgressHeader();
-    thread.scrollTop = 0;    // start reading from the top of the loaded session
-  }
+  // (The mock "jumpToComplete" session replay is gone — Recents rows open
+  // their REAL project via restoreSession, same as the Dashboard deep link.)
 
   // ── Home landing (default view) ───────────────────────────────────────
   const homeEl = el.querySelector(`#${NS}-home`);
@@ -3574,6 +3599,8 @@ export function createStudio(onExit, onProfile) {
       LIVE.active = true;
       LIVE.stopped = true;          // record mode — no pollers
       LIVE.projectId = pid;
+      state.activeSession = pid;    // highlight this project in Recents
+      renderRecents();
       state.scenario = bundle.requirement || '';
       // Apply the run's REAL configuration (persisted DAG via the bundle) so
       // the Config tab shows what the run actually used, not fresh defaults.
@@ -4150,9 +4177,14 @@ export function createStudio(onExit, onProfile) {
     const sess = SESSIONS.find((s) => s.id === item.dataset.session);
     if (!sess) return;
     state.activeSession = sess.id;
-    goWork();
-    jumpToComplete(sess);
     renderRecents();
+    // Open the REAL project as a restored session (same path as the
+    // Dashboard "Open report" deep link), and stamp the URL so a refresh
+    // lands back on it.
+    goWork();
+    start();
+    try { history.replaceState(history.state, '', `#studio?project=${encodeURIComponent(sess.id)}`); } catch (_) { /* iframe */ }
+    restoreSession(sess.id);
   });
   // Dismiss the row menu on any outside click / scroll.
   document.addEventListener('click', (e) => {
@@ -4166,6 +4198,16 @@ export function createStudio(onExit, onProfile) {
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
     el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-collapsed`);
+    // Real signed-in identity in the nav rail + the user's real projects
+    // in the Recents list (both fail soft when auth is disabled).
+    try {
+      const disp = getUserDisplay(getUser());
+      const ava = el.querySelector(`#${NS}-nav-ava`);
+      const uname = el.querySelector(`#${NS}-nav-uname`);
+      if (ava) ava.textContent = disp.avatarChar;
+      if (uname) { uname.textContent = disp.label; uname.title = disp.title; }
+    } catch (_) { /* keep placeholders */ }
+    loadRecents();
     // #studio?project=<id> (e.g. Dashboard "Open report") → rebuild that
     // project's whole session as a saved record in the WORK view. Plain
     // #studio lands on the home view, then quietly checks for a still-

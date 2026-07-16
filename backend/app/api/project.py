@@ -927,6 +927,37 @@ def append_project_chat(project_id: str):
     return jsonify({"success": True, "data": {"count": len(messages)}})
 
 
+@project_bp.route('/<project_id>', methods=['DELETE'])
+@login_required
+def project_delete(project_id: str):
+    """Permanently delete a project the current user owns: the DB row and
+    the on-disk artifact directory. Irreversible — the frontend confirms
+    before calling. Legacy filesystem-only projects (no DB row) are not
+    deletable through the API (they're also not listed)."""
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            row = s.get(Project, project_id)
+            if row is None or row.owner_id != g.user_id:
+                return jsonify({"success": False,
+                                "error": "project not found"}), 404
+            s.delete(row)
+    except Exception as e:
+        logger.warning(f"project_delete DB failed for {project_id}: {e}")
+        return jsonify({"success": False, "error": "delete failed"}), 500
+    d = _project_dir(project_id)
+    try:
+        if d.exists():
+            import shutil
+            shutil.rmtree(d)
+    except Exception as e:
+        # DB row is gone (it no longer lists); leftover files are only a
+        # disk-space nuisance, not a correctness problem.
+        logger.warning(f"project_delete dir removal failed for {project_id}: {e}")
+    return jsonify({"success": True, "data": {"project_id": project_id}})
+
+
 @project_bp.route('/list', methods=['GET'])
 @login_required
 def project_list():
@@ -985,6 +1016,16 @@ def project_list():
                 )
             except Exception:
                 pass
+        # World-model runs don't write 01b_project.json — the question
+        # lives on the persisted DAG (same fallback as /data).
+        if not requirement:
+            dag_path = entry / "01_workflow_dag.json"
+            if dag_path.exists():
+                try:
+                    requirement = (json.loads(
+                        dag_path.read_text(encoding="utf-8")) or {}).get("question")
+                except Exception:
+                    pass
 
         # Fallback: pull the first H1 from the report markdown as title
         if not title and md_path.exists():
