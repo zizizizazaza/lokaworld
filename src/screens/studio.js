@@ -3119,6 +3119,19 @@ export function createStudio(onExit) {
   // run_id degrade to the read-only tabs (previous behaviour).
   async function restoreSession(pid) {
     try {
+      // Immediate loading state — the fetches below (bundle, timeline replay,
+      // discussion) take a few seconds, and the right panel otherwise sat on
+      // the pre-intake "Nothing running yet" empty state the whole time.
+      // Same "Building LokaWorld" ambience the setup/run waits use.
+      work.classList.add(`${NS}-work--dark`);
+      work.classList.remove(`${NS}-work--bare`);
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-kg">
+          <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+          <div class="${NS}-kg-overlay"><p>Restoring this analysis · loading the saved run</p></div>
+        </div>`;
+      wireProgress();
+      mountAmbience('Restoring this analysis');
       const bundle = await fetchProjectData(pid);
       if (!bundle) { loadRealData(); return; }
       applyBundle(bundle, pid);
