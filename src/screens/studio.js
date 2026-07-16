@@ -4270,7 +4270,10 @@ function _injectStyles() {
 
   /* App shell: nav rail | (chat + workbench) */
   .st-shell{position:relative; flex:1; width:100%; display:flex; min-height:0;}
-  .st-nav{flex:0 0 256px; background:var(--st-nav); border-right:1px solid var(--st-line);
+  /* min-width:0 + max-width: real project titles are long nowrap lines —
+     without the cap the flex min-content blows the rail past its 256px
+     basis and the per-item ellipsis never engages. */
+  .st-nav{flex:0 0 256px; max-width:256px; min-width:0; background:var(--st-nav); border-right:1px solid var(--st-line);
     display:flex; flex-direction:column; padding:14px 12px 12px; min-height:0; transition:flex-basis .18s ease;}
   .st-nav-head{display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 0; margin-bottom:16px;}
   .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer; font:inherit;
