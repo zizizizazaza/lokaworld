@@ -2292,6 +2292,11 @@ export function createStudio(onExit) {
       state._analysisSettled = true;
       state._analysisPromise = null;
       state._structEdited = false;
+      // The confirmed structure belongs to the OLD topic — clear it; the new
+      // run's topic_classified / axis_expanded events rebuild the cards with
+      // the re-classified structure.
+      state.decisionCore = [];
+      state.axes = [];
     }
     thread.innerHTML = '';
     askSlot.innerHTML = '';
@@ -2305,6 +2310,13 @@ export function createStudio(onExit) {
     if (state.scenario) bubble('user', _esc(state.scenario));
     if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
     if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
+    // Recreate the setup record cards — the Stage-2 status footer (◷
+    // recruiting stakeholders / building the world…) lives on the Step-2
+    // card, and without it the chat sat EMPTY until the populate card
+    // appeared minutes later. Live events refresh both with the new run's
+    // real structure (brief "none set" shells when the topic changed).
+    recordGroupsCard();
+    recordDimsCard();
     bubble('user', 'Run simulation');
     runSimulation();
   }
