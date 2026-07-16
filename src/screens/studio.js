@@ -364,7 +364,7 @@ const DEV_FALLBACK_PROJECT = (() => {
   try { return localStorage.getItem('loka:studio-project') || '_run_2f1bf976e06d'; } catch { return '_run_2f1bf976e06d'; }
 })();
 
-export function createStudio(onExit) {
+export function createStudio(onExit, onProfile) {
   const el = document.createElement('div');
   el.className = 'screen flow-screen flow-screen--studio';
   el.id = 'screen-studio';
@@ -378,6 +378,7 @@ export function createStudio(onExit) {
   // ── State ────────────────────────────────────────────────────────────
   const state = {
     phase: 'scenario',            // scenario | simulating | report
+    activeSession: null,          // nav rail — which Recents item is loaded (null = current/new)
     role: null,                   // individual | organization
     lens: 'investor',             // active perspective in report
     scenario: '',
@@ -1140,22 +1141,48 @@ export function createStudio(onExit) {
   }
 
   el.innerHTML = `
-    <button class="${NS}-back" id="${NS}-back" aria-label="Back to home"><i>←</i></button>
-
-    <div class="${NS}-body">
-      <!-- LEFT: conversation -->
-      <aside class="${NS}-chat">
-        <div class="${NS}-thread" id="${NS}-thread"></div>
-        <div class="${NS}-ask-slot" id="${NS}-ask"></div>
-        <div class="${NS}-composer">
-          <textarea id="${NS}-input" rows="1" placeholder="Ask, adjust, or inject an event…"></textarea>
-          <button id="${NS}-send" aria-label="Send"><i>↑</i></button>
+    <div class="${NS}-shell">
+      <!-- NAV RAIL: history + profile -->
+      <nav class="${NS}-nav" id="${NS}-nav">
+        <div class="${NS}-nav-head">
+          <button class="${NS}-nav-logo" id="${NS}-back" aria-label="Home"><span class="${NS}-nav-brand">Loka World</span></button>
+          <button class="${NS}-nav-icon" id="${NS}-navtoggle" aria-label="Toggle sidebar" title="Collapse sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><line x1="9.5" y1="4.5" x2="9.5" y2="19.5"/></svg>
+          </button>
         </div>
-      </aside>
+        <button class="${NS}-nav-new" id="${NS}-newchat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New simulation</span>
+        </button>
+        <div class="${NS}-nav-scroll" id="${NS}-recents"></div>
+        <button class="${NS}-nav-user" id="${NS}-profile">
+          <span class="${NS}-nav-ava">E</span>
+          <span class="${NS}-nav-uinfo"><b>ellie</b><span>View profile</span></span>
+          <svg class="${NS}-nav-uchev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+      </nav>
 
-      <!-- RIGHT: workbench -->
-      <section class="${NS}-work" id="${NS}-work"></section>
+      <button class="${NS}-navexpand" id="${NS}-navexpand" aria-label="Open sidebar" title="Open sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><line x1="9.5" y1="4.5" x2="9.5" y2="19.5"/></svg>
+      </button>
+      <div class="${NS}-body">
+        <!-- HOME: big input + pills + demo (default landing) -->
+        <div class="${NS}-home" id="${NS}-home"></div>
+        <!-- LEFT: conversation -->
+        <aside class="${NS}-chat">
+          <div class="${NS}-thread" id="${NS}-thread"></div>
+          <div class="${NS}-ask-slot" id="${NS}-ask"></div>
+          <div class="${NS}-composer">
+            <textarea id="${NS}-input" rows="1" placeholder="Ask, adjust, or inject an event…"></textarea>
+            <button id="${NS}-send" aria-label="Send"><i>↑</i></button>
+          </div>
+        </aside>
+
+        <!-- RIGHT: workbench -->
+        <section class="${NS}-work" id="${NS}-work"></section>
+      </div>
     </div>
+    <div class="${NS}-nav-menu" id="${NS}-navmenu"></div>
   `;
 
   const thread = el.querySelector(`#${NS}-thread`);
@@ -1163,6 +1190,224 @@ export function createStudio(onExit) {
   const askSlot = el.querySelector(`#${NS}-ask`);
   const input = el.querySelector(`#${NS}-input`);
   const sendBtn = el.querySelector(`#${NS}-send`);
+  const recentsEl = el.querySelector(`#${NS}-recents`);
+
+  // Nav-rail history — mock past simulations (frontend demo). Clicking one loads
+  // a finished run; all reuse the canned SIM dataset, only the scenario differs.
+  const SESSIONS = [
+    { id: 's1', title: 'Fed 50bp cut → ASEAN-5 markets', scenario: '2025年9月美联储降息50bp后，未来6个月对 ASEAN-5 股市、汇率与跨境资本流动的影响', when: '2h ago' },
+    { id: 's2', title: 'EU CBAM → SEA exporters', scenario: 'EU 碳边境税 (CBAM) 全面实施对东南亚出口制造业的成本与订单转移影响', when: 'Yesterday' },
+    { id: 's3', title: 'Gulf $100B sovereign AI fund', scenario: '海湾主权基金 $100B AI 投入对本地数字经济与人才流动的 5 年影响', when: '2 days ago' },
+    { id: 's4', title: 'RBI holds — India equities', scenario: 'RBI 维持政策利率不变下，印度股市与卢比在下一季度的走向', when: 'Last week' },
+  ];
+  const navMenuEl = el.querySelector(`#${NS}-navmenu`);
+  let renamingId = null;
+  const _dots = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
+  function renderRecents() {
+    const rowHtml = (s) => {
+      const on = state.activeSession === s.id ? ' is-on' : '';
+      const inner = s.id === renamingId
+        ? `<input class="${NS}-nav-rename" value="${_esc(s.title)}" data-rename="${s.id}">`
+        : `<b>${_esc(s.title)}</b><button type="button" class="${NS}-nav-more" data-more="${s.id}" aria-label="More">${_dots}</button>`;
+      return `<div class="${NS}-nav-item${on}" data-session="${s.id}" role="button" tabindex="0">${inner}</div>`;
+    };
+    const group = (label, arr) => (arr.length ? `<div class="${NS}-nav-lbl">${label}</div>${arr.map(rowHtml).join('')}` : '');
+    const pinned = SESSIONS.filter((s) => s.pinned);
+    const rest = SESSIONS.filter((s) => !s.pinned);
+    recentsEl.innerHTML = group('Pinned', pinned) + group('Recents', rest);
+    if (renamingId) {
+      const inp = recentsEl.querySelector(`.${NS}-nav-rename`);
+      if (inp) {
+        inp.focus(); inp.select();
+        const commit = () => { const s = SESSIONS.find((x) => x.id === renamingId); if (s) s.title = inp.value.trim() || s.title; renamingId = null; renderRecents(); };
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { renamingId = null; renderRecents(); } });
+        inp.addEventListener('blur', commit);
+      }
+    }
+  }
+  function closeNavMenu() { navMenuEl.classList.remove('is-open'); }
+  function openNavMenu(id, anchor) {
+    const s = SESSIONS.find((x) => x.id === id); if (!s) return;
+    navMenuEl.innerHTML = `
+      <button type="button" data-mact="pin">${s.pinned ? 'Unpin' : 'Pin'}</button>
+      <button type="button" data-mact="rename">Rename</button>
+      <button type="button" data-mact="del" class="is-danger">Delete</button>`;
+    const r = anchor.getBoundingClientRect();
+    navMenuEl.style.left = `${Math.round(r.left)}px`;
+    navMenuEl.style.top = `${Math.round(r.bottom + 6)}px`;
+    navMenuEl.classList.add('is-open');
+    navMenuEl.querySelectorAll('[data-mact]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const act = b.dataset.mact;
+      if (act === 'pin') { s.pinned = !s.pinned; }
+      else if (act === 'rename') { renamingId = id; }
+      else if (act === 'del') {
+        const i = SESSIONS.findIndex((x) => x.id === id);
+        if (i >= 0) SESSIONS.splice(i, 1);
+        if (state.activeSession === id) { state.activeSession = null; start(); renderWork(); }
+      }
+      closeNavMenu();
+      renderRecents();
+    }));
+  }
+  // Load a past session as an already-finished run — reconstruct the completed
+  // thread from the shared card builders, no animation.
+  function jumpToComplete(sess) {
+    start();                 // reset state + timers, clears the thread
+    thread.innerHTML = '';   // drop the fresh-intake prompt
+    askSlot.innerHTML = '';
+    el.classList.remove(`${NS}-running`);
+    state.scenario = sess.scenario;
+    state.role = 'organization';
+    state.analysisFocus = [];
+    bubble('user', _esc(sess.scenario));
+    recordGroupsCard();      // Step 1 · Core Organizations (confirmed)
+    recordDimsCard();        // Step 2 · Stakeholder Groups (confirmed)
+    // Steps 3–5 in their DONE state.
+    state.simStarted = true;
+    state.stageIdx = STAGES.length;
+    state.agentGen = SIM_AGENT_TOTAL;
+    state.agentCards = SIM.step3_populate_the_world.sample_agents.length;
+    state.simRound = SIM.step4_run_the_simulation.total_rounds;
+    procCard2El = newProcCard(); procCard2El.innerHTML = proc2Html();   // Populate the World
+    procCard3El = newProcCard(); procCard3El.innerHTML = proc3Html();   // Run the Simulation
+    recordReport();          // the report card
+    bubble('sys', `Ran <strong>${SIM_AGENT_TOTAL} agents</strong> across ${state.simRound} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card above.`);
+    state.reportOpened = true;
+    state.phase = 'report';  // → header reads "Run complete"
+    state.tab = 'record';
+    renderWork();
+    updateProgressHeader();
+    thread.scrollTop = 0;    // start reading from the top of the loaded session
+  }
+
+  // ── Home landing (default view) ───────────────────────────────────────
+  const homeEl = el.querySelector(`#${NS}-home`);
+  // Reference pills; each opens a set of example scenario prompts.
+  const HOME_PILLS = [
+    { id: 'predict', label: 'Predict a real event', icon: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', egs: ['The Fed cuts its policy rate by 50bp in September. Trace the six-month impact on ASEAN-5 equities, currencies, and cross-border capital flows.', 'A major economy wins the right to host the next World Cup. Model the tourism surge, infrastructure spending, and net GDP lift over the following three years.', 'A new 25% export tariff on steel takes effect next quarter. Work out who ultimately absorbs the cost — exporters, importers, or consumers — and how margins shift along the chain.'] },
+    { id: 'whatif', label: 'Explore a what-if', icon: '<path d="M12 4v6"/><path d="M12 10l-6 10"/><path d="M12 10l6 10"/>', egs: ['What if a sovereign wealth fund commits $100B to domestic AI infrastructure over five years? Map the effect on chip demand, energy load, wages, and private co-investment.', 'What if the two largest chipmakers in the region announce a merger next year? Simulate pricing power, supply-chain concentration, and the likely regulatory response.', 'What if a long-standing currency peg is abandoned overnight? Trace the shock to inflation, foreign-debt burdens, and household purchasing power over the next 12 months.'] },
+    { id: 'policy', label: 'Simulate a policy', icon: '<rect x="6" y="4" width="12" height="16" rx="1.6"/><path d="M9 9h6M9 12.5h6M9 16h4"/>', egs: ['Introduce a revenue-neutral carbon tax that rises $5 per tonne each year. Estimate the effect on industrial output, household energy bills, and emissions through 2035.', 'Cut cross-border remittance fees toward zero for a diaspora-heavy economy. Model the change in inflows, domestic consumption, and informal-channel usage.', 'Launch a 10-year skilled-residency visa. Simulate the resulting talent inflow, wage pressure in key sectors, and knock-on foreign direct investment.'] },
+    { id: 'shock', label: 'Stress-test a shock', icon: '<path d="M13 3L4 14h7l-1 7 9-11h-7z"/>', egs: ['A sudden 30% spike in regional energy prices lasts two quarters. Stress-test manufacturing margins, inflation, and the central-bank response across the region.', 'A global risk-off event triggers a flight to the US dollar. Trace the pressure on emerging-market currencies, reserves, and refinancing costs.', 'Automation displaces 30% of white-collar work within five years. Model the impact on employment, the wage distribution, and tax revenue.'] },
+    { id: 'compare', label: 'Compare options', icon: '<path d="M6 20V10M12 20V4M18 20v-7"/>', egs: ['Compare retraining programs, an AI dividend, and wage insurance as responses to automation — ranked by cost per job saved and speed of impact.', 'For a $100B AI fund, compare spending it on infrastructure, talent, or domestic chip capacity — which delivers the highest long-run return?', 'Two neighbouring hubs are competing for the same wave of foreign investment. Compare their incentive packages and project who wins which industries.'] },
+  ];
+  const HOME_DEMO = {
+    title: 'Fed 50bp cut → ASEAN-5 markets',
+    scenario: '2025年9月美联储降息50bp后，未来6个月对 ASEAN-5 股市、汇率与跨境资本流动的影响',
+    blurb: 'If the Fed cuts <b>50bp</b>, ASEAN-5 equities have a <b>72% probability</b> of rallying over the next 6 months.',
+  };
+  // A miniature "report page" preview — looks like a screenshot of a scored
+  // forecast document: real heading + greeked body text + chart + table, clipped
+  // at the bottom edge so it reads as a captured page.
+  const DEMO_CHART = `
+    <div class="${NS}-rep">
+      <div class="${NS}-rep-kick">Scored forecast · 6-month outlook</div>
+      <div class="${NS}-rep-title2">Fed 50bp cut → ASEAN-5 markets</div>
+      <div class="${NS}-rep-para"><i></i><i></i><i class="${NS}-sh"></i></div>
+      <div class="${NS}-rep-chart">
+        <svg viewBox="0 0 238 76" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="stRepFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="var(--st-accent)" stop-opacity=".2"/>
+              <stop offset="1" stop-color="var(--st-accent)" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g stroke="var(--st-line)" stroke-width="1">
+            <line x1="4" y1="16" x2="234" y2="16"/><line x1="4" y1="42" x2="234" y2="42"/><line x1="4" y1="68" x2="234" y2="68"/>
+          </g>
+          <path d="M6 60 L44 55 L82 58 L120 44 L158 33 L196 23 L232 14 L232 72 L6 72 Z" fill="url(#stRepFill)"/>
+          <path d="M6 60 L44 55 L82 58 L120 44 L158 33 L196 23 L232 14" fill="none" stroke="var(--st-accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="232" cy="14" r="2.6" fill="var(--st-accent)" stroke="#fff" stroke-width="1.2"/>
+        </svg>
+      </div>
+      <div class="${NS}-rep-tbl">
+        <div class="${NS}-rep-trow"><span>ASEAN-5 equities</span><b>▲ 7.2%</b></div>
+        <div class="${NS}-rep-trow"><span>Regional FX vs USD</span><b>▲ 2.1%</b></div>
+        <div class="${NS}-rep-trow"><span>Net capital inflow</span><b>$18.4B</b></div>
+      </div>
+      <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
+    </div>`;
+  let homePill = null;
+  function renderHome() {
+    const pills = HOME_PILLS.map((p) => `
+      <button type="button" class="${NS}-pill${homePill === p.id ? ' is-on' : ''}" data-pill="${p.id}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${p.icon}</svg>
+        <span>${_esc(p.label)}</span>
+      </button>`).join('');
+    const active = HOME_PILLS.find((p) => p.id === homePill);
+    const egs = active ? `<div class="${NS}-egs">${active.egs.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '';
+    homeEl.innerHTML = `
+      <div class="${NS}-home-in">
+        <h1 class="${NS}-home-title">Test any decision before you make it.</h1>
+        <div class="${NS}-home-box">
+          <textarea id="${NS}-home-input" rows="1" placeholder="Describe a scenario, policy, or event…"></textarea>
+          <div class="${NS}-home-bar">
+            <button type="button" class="${NS}-home-send" id="${NS}-home-send" aria-label="Run"><i>↑</i></button>
+          </div>
+        </div>
+        <div class="${NS}-home-pills">${pills}</div>
+        ${egs}
+        <div class="${NS}-home-demo" id="${NS}-home-demo">
+          <div class="${NS}-demo-fig">${DEMO_CHART}</div>
+          <div class="${NS}-demo-body">
+            <h3>${_esc(HOME_DEMO.title)}</h3>
+            <p>${HOME_DEMO.blurb}</p>
+            <button type="button" class="${NS}-demo-play" id="${NS}-demo-play"><span class="${NS}-demo-ptri">▶</span> Live demo</button>
+          </div>
+        </div>
+      </div>`;
+    // wire home input
+    const hi = homeEl.querySelector(`#${NS}-home-input`);
+    const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
+    // Send button stays gray until there's something to send, then goes accent.
+    const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
+    const submit = () => { const t = hi.value.trim(); if (t) beginFromScenario(t); };
+    hi.addEventListener('input', () => { hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px'; syncSend(); });
+    hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
+    sendBtn.addEventListener('click', submit);
+    homeEl.querySelectorAll(`.${NS}-pill`).forEach((b) => b.addEventListener('click', () => { homePill = homePill === b.dataset.pill ? null : b.dataset.pill; renderHome(); }));
+    homeEl.querySelectorAll(`.${NS}-eg`).forEach((b) => b.addEventListener('click', () => {
+      hi.value = b.dataset.eg;
+      hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px';
+      hi.focus(); syncSend();
+    }));
+    syncSend();
+    homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
+  }
+  function goHome() {
+    clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
+    state.activeSession = null;
+    state.view = 'home';
+    el.querySelector(`.${NS}-body`).classList.add(`${NS}-body--home`);
+    homePill = null;
+    renderHome();
+    renderRecents();
+  }
+  function goWork() {
+    state.view = 'work';
+    el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
+  }
+  // Submit a scenario from the landing → open the workspace and run the flow.
+  function beginFromScenario(text) {
+    goWork();
+    start();
+    thread.innerHTML = '';   // skip the canned intake prompt; the user already asked
+    bubble('user', text);
+    onScenarioText(text);
+  }
+  // Demo card → open the workspace and PLAY a pre-built run (animated), no setup.
+  function playDemo(demo) {
+    goWork();
+    start();
+    thread.innerHTML = ''; askSlot.innerHTML = '';
+    state.scenario = demo.scenario;
+    state.role = 'organization';
+    state.analysisFocus = [];
+    bubble('user', _esc(demo.scenario));
+    recordGroupsCard();
+    recordDimsCard();
+    runSimulation();         // animates populate → simulate → report
+  }
 
   // Auto-scroll only sticks to the bottom while the user is already there.
   // Once they scroll up (to read history mid-run), streaming refreshes stop
@@ -3416,6 +3661,11 @@ export function createStudio(onExit) {
       const active = (dash && dash.data && dash.data.active) || [];
       const run = active.find((p) => p && p.run_id);
       if (!run) return false;
+      // A run IS executing → swap from the home landing to the work view
+      // before rebuilding the live session (start() resets the session shell
+      // exactly like the scenario entry path does).
+      goWork();
+      start();
       resetLive();
       LIVE.active = true;
       LIVE.runId = run.run_id;
@@ -3878,23 +4128,59 @@ export function createStudio(onExit) {
   el.querySelector(`#${NS}-back`).addEventListener('click', () => {
     if (typeof onExit === 'function') onExit();
   });
+  // Nav rail: New simulation → fresh session; profile → the Profile page;
+  // a Recents item → load that (mock) finished session.
+  el.querySelector(`#${NS}-newchat`).addEventListener('click', goHome);
+  el.querySelector(`#${NS}-profile`).addEventListener('click', () => {
+    if (typeof onProfile === 'function') onProfile();
+  });
+  el.querySelector(`#${NS}-navtoggle`).addEventListener('click', () => {
+    el.querySelector(`.${NS}-shell`).classList.add(`${NS}-collapsed`);
+    closeNavMenu();
+  });
+  el.querySelector(`#${NS}-navexpand`).addEventListener('click', () => {
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-collapsed`);
+  });
+  recentsEl.addEventListener('click', (e) => {
+    const more = e.target.closest(`.${NS}-nav-more`);
+    if (more) { e.stopPropagation(); openNavMenu(more.dataset.more, more); return; }
+    if (e.target.closest(`.${NS}-nav-rename`)) return;
+    const item = e.target.closest(`.${NS}-nav-item`);
+    if (!item) return;
+    const sess = SESSIONS.find((s) => s.id === item.dataset.session);
+    if (!sess) return;
+    state.activeSession = sess.id;
+    goWork();
+    jumpToComplete(sess);
+    renderRecents();
+  });
+  // Dismiss the row menu on any outside click / scroll.
+  document.addEventListener('click', (e) => {
+    if (navMenuEl.classList.contains('is-open') && !navMenuEl.contains(e.target) && !e.target.closest(`.${NS}-nav-more`)) closeNavMenu();
+  });
+  recentsEl.addEventListener('scroll', closeNavMenu);
 
   // Studio is an immersive workspace: hide the global flow-nav while it's
   // active (its brand + step breadcrumb are duplicated by our own top bar)
   // and restore it on the way out. Reset the conversation on each entry.
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
-    start();
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-collapsed`);
     // #studio?project=<id> (e.g. Dashboard "Open report") → rebuild that
-    // project's whole session as a saved record; plain #studio keeps the
-    // fresh-session behaviour with passive real-data enrichment.
+    // project's whole session as a saved record in the WORK view. Plain
+    // #studio lands on the home view, then quietly checks for a still-
+    // executing run to reattach (mid-run refresh recovery); otherwise the
+    // home stays up with passive real-data enrichment for the tabs.
     const m = (window.location.hash || '').match(/project=([^&]+)/);
     const pid = (m && decodeURIComponent(m[1])) || null;
-    if (pid) restoreSession(pid);
-    // No explicit project: if one of the user's runs is still executing,
-    // reattach to it (mid-run refresh recovery); otherwise fall back to the
-    // passive read-only enrichment of the Graph/Report tabs.
-    else reattachLiveRun().then((ok) => { if (!ok) loadRealData(); });
+    if (pid) {
+      goWork();
+      start();
+      restoreSession(pid);
+    } else {
+      goHome();
+      reattachLiveRun().then((ok) => { if (!ok) loadRealData(); });
+    }
   };
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
@@ -3920,8 +4206,8 @@ function _injectStyles() {
   s.id = NS + '-style';
   s.textContent = `
   .flow-screen--studio{
-    --st-paper:#f4f3ef; --st-card:#ffffff; --st-ink:#101116; --st-mut:#6b6f7a;
-    --st-line:#e3e1da; --st-accent:#2547f4; --st-accent-soft:#8497ff;
+    --st-paper:#eeeeef; --st-card:#ffffff; --st-nav:#f4f4f6; --st-ink:#16171d; --st-mut:#6a6f7c;
+    --st-line:#e4e5e9; --st-line-soft:#ededf0; --st-accent:#2547f4; --st-accent-soft:#8497ff;
     --st-accent-bg:#eef1fb; --st-ok:#16a34a; --st-warn:#c2790b;
     position:absolute; inset:0; background:var(--st-paper);
     font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
@@ -3940,7 +4226,132 @@ function _injectStyles() {
   .st-back:hover{border-color:var(--st-accent); color:var(--st-accent);}
   .st-back i{font-style:normal;}
 
-  .st-body{flex:1; display:grid; grid-template-columns:540px 1fr; min-height:0; background:var(--st-paper);}
+  /* App shell: nav rail | (chat + workbench) */
+  .st-shell{position:relative; flex:1; width:100%; display:flex; min-height:0;}
+  .st-nav{flex:0 0 256px; background:var(--st-nav); border-right:1px solid var(--st-line);
+    display:flex; flex-direction:column; padding:14px 12px 12px; min-height:0; transition:flex-basis .18s ease;}
+  .st-nav-head{display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 0; margin-bottom:16px;}
+  .st-nav-logo{display:flex; align-items:center; gap:9px; background:none; border:0; cursor:pointer; font:inherit;
+    font-weight:700; font-size:1.08rem; letter-spacing:-.01em; color:var(--st-ink); padding:2px; min-width:0;}
+  .st-nav-mark{flex:none; width:24px; height:24px; border-radius:8px; background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft));
+    box-shadow:0 2px 8px rgba(37,71,244,.28);}
+  .st-nav-icon{flex:none; width:30px; height:30px; display:grid; place-items:center; border:0; border-radius:8px; background:none;
+    color:var(--st-mut); cursor:pointer; transition:.12s;}
+  .st-nav-icon svg{width:18px; height:18px;}
+  .st-nav-icon:hover{background:rgba(20,22,32,.06); color:var(--st-ink);}
+  .st-nav-new{display:flex; align-items:center; gap:9px; width:100%; padding:9px 10px; border:0; border-radius:9px;
+    background:none; font:inherit; font-size:.82rem; font-weight:500; color:var(--st-ink); cursor:pointer; transition:background .12s; margin-bottom:6px;}
+  .st-nav-new svg{flex:none; width:16px; height:16px; color:var(--st-mut); transition:transform .25s cubic-bezier(.34,1.56,.64,1), color .12s;}
+  .st-nav-new:hover{background:rgba(20,22,32,.05);}
+  .st-nav-new:hover svg{color:var(--st-accent); transform:rotate(90deg);}
+  .st-nav-new:active svg{transform:rotate(90deg) scale(.85);}
+  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:1px; padding-top:6px;}
+  .st-nav-scroll::-webkit-scrollbar{width:8px;} .st-nav-scroll::-webkit-scrollbar-thumb{background:rgba(0,0,0,.08); border-radius:99px; border:2px solid var(--st-card);}
+  .st-nav-lbl{font-size:.62rem; font-weight:600; letter-spacing:.03em; color:var(--st-mut); padding:12px 10px 4px;}
+  .st-nav-lbl:first-child{padding-top:2px;}
+  .st-nav-item{position:relative; display:flex; align-items:center; width:100%; padding:8px 10px; border:0;
+    border-radius:8px; background:none; cursor:pointer; font:inherit; transition:background .1s;}
+  .st-nav-item:hover{background:rgba(20,22,32,.05);}
+  .st-nav-item.is-on{background:var(--st-accent-bg);}
+  .st-nav-item b{flex:1; min-width:0; font-size:.78rem; font-weight:500; color:var(--st-ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left;}
+  .st-nav-item.is-on b{color:var(--st-accent); font-weight:600;}
+  .st-nav-more{flex:none; width:24px; height:24px; margin-right:-4px; display:grid; place-items:center; border:0; border-radius:6px;
+    background:none; color:var(--st-mut); cursor:pointer; opacity:0; transition:opacity .12s, background .12s, color .12s;}
+  .st-nav-more svg{width:16px; height:16px;}
+  .st-nav-item:hover .st-nav-more{opacity:1;}
+  .st-nav-more:hover{background:rgba(0,0,0,.06); color:var(--st-ink);}
+  .st-nav-rename{flex:1; min-width:0; font:inherit; font-size:.83rem; color:var(--st-ink); border:1px solid var(--st-accent);
+    border-radius:6px; padding:2px 6px; background:#fff; outline:none;}
+  /* row menu (Pin / Rename / Delete) */
+  .st-nav-menu{position:fixed; z-index:80; display:none; min-width:150px; background:var(--st-card); border:1px solid var(--st-line);
+    border-radius:11px; box-shadow:0 12px 32px rgba(16,17,22,.16); padding:5px;}
+  .st-nav-menu.is-open{display:block; animation:st-fade .12s ease;}
+  .st-nav-menu button{display:flex; align-items:center; width:100%; text-align:left; font:inherit; font-size:.8rem; color:var(--st-ink);
+    background:none; border:0; border-radius:7px; padding:8px 10px; cursor:pointer;}
+  .st-nav-menu button:hover{background:var(--st-paper);}
+  .st-nav-menu button.is-danger{color:#dc2626;}
+  .st-nav-menu button.is-danger:hover{background:rgba(220,38,38,.08);}
+  .st-nav-user{display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border:0; border-radius:10px;
+    background:none; cursor:pointer; font:inherit; transition:.12s; margin-top:8px;}
+  .st-nav-user:hover{background:rgba(20,22,32,.05);}
+  .st-nav-ava{flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
+    background:linear-gradient(135deg,var(--st-accent),var(--st-accent-soft)); color:#fff; font-weight:700; font-size:.78rem;}
+  .st-nav-uinfo{flex:1; min-width:0; display:flex; flex-direction:column; text-align:left;}
+  .st-nav-uinfo b{font-size:.82rem; font-weight:600; color:var(--st-ink);}
+  .st-nav-uinfo span{font-size:.66rem; color:var(--st-mut);}
+  .st-nav-uchev{flex:none; width:15px; height:15px; color:var(--st-mut);}
+  /* collapsed: hide the whole rail; only a floating expand button remains */
+  .st-collapsed .st-nav{display:none;}
+  .st-navexpand{position:absolute; top:14px; left:14px; z-index:30; width:32px; height:32px; display:none;
+    place-items:center; border:0; border-radius:9px; background:transparent; color:var(--st-mut); cursor:pointer;
+    transition:background .16s ease, color .16s ease, transform .12s ease;}
+  .st-navexpand svg{width:18px; height:18px; transition:transform .18s ease;}
+  .st-navexpand:hover{background:rgba(20,22,32,.07); color:var(--st-ink);}
+  .st-navexpand:hover svg{transform:translateX(1px);}
+  .st-navexpand:active{transform:scale(.9);}
+  .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
+
+  .st-body{flex:1; min-width:0; display:grid; grid-template-columns:520px 1fr; min-height:0; background:var(--st-paper);}
+  /* Home landing mode — big input + pills + demo; the two-pane is hidden. */
+  .st-home{display:none;}
+  .st-body--home{display:block; overflow-y:auto; background:var(--st-paper);}
+  .st-body--home > .st-chat, .st-body--home > .st-work{display:none;}
+  .st-body--home > .st-home{display:flex;}
+  .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
+  .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
+  .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
+  .st-home-box{width:100%; margin:32px 0 0; background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
+    padding:16px 16px 12px; box-shadow:0 8px 30px rgba(16,17,22,.05); transition:border-color .15s, box-shadow .15s;}
+  .st-home-box:focus-within{border-color:#c9cdd6; box-shadow:0 12px 34px rgba(16,17,22,.09);}
+  .st-home-box textarea{width:100%; resize:none; border:0; background:transparent; outline:none; font:inherit; font-size:1rem;
+    color:var(--st-ink); min-height:76px; line-height:1.55;}
+  .st-home-box textarea::placeholder{color:var(--st-mut);}
+  .st-home-bar{display:flex; align-items:center; justify-content:flex-end; margin-top:8px;}
+  .st-home-send{width:36px; height:36px; border:0; border-radius:10px; background:#d6d8de; color:#fff; cursor:default;
+    display:grid; place-items:center; font-size:1.05rem; transition:background .16s ease, filter .12s ease;}
+  .st-home-send.is-ready{background:var(--st-accent); cursor:pointer;}
+  .st-home-send.is-ready:hover{filter:brightness(1.07);}
+  .st-home-send i{font-style:normal;}
+  .st-home-pills{display:flex; flex-wrap:nowrap; justify-content:center; gap:8px; margin:22px 0 0; width:100%;}
+  .st-pill{display:inline-flex; align-items:center; gap:7px; padding:8px 13px; border:1px solid var(--st-line); border-radius:999px;
+    background:var(--st-card); font:inherit; font-size:.8rem; font-weight:500; color:var(--st-ink); cursor:pointer; white-space:nowrap; transition:.14s;}
+  .st-pill svg{width:15px; height:15px; flex:none; color:var(--st-mut);}
+  .st-pill:hover{background:rgba(20,22,32,.06); border-color:var(--st-line);}
+  .st-pill.is-on{background:var(--st-ink); border-color:var(--st-ink); color:#fff;}
+  .st-pill.is-on svg{color:#fff;}
+  .st-egs{width:100%; margin:16px 0 0; display:flex; flex-direction:column; gap:6px; animation:st-fade .18s ease;}
+  .st-eg{display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; padding:11px 14px;
+    border:0; border-radius:9px; background:transparent; font:inherit; font-size:.86rem; color:var(--st-ink); cursor:pointer; transition:background .12s;}
+  .st-eg i{flex:none; font-style:normal; color:var(--st-mut); transition:transform .12s, color .12s;}
+  .st-eg:hover{background:rgba(20,22,32,.05);}
+  .st-eg:hover i{color:var(--st-ink); transform:translateX(3px);}
+  .st-home-demo{width:100%; margin:34px 0 0; min-height:238px; border:1px solid var(--st-line); border-radius:16px;
+    background:var(--st-card); padding:0; overflow:hidden; text-align:left; display:flex; align-items:stretch;
+    box-shadow:0 8px 30px rgba(16,17,22,.05);}
+  .st-demo-fig{flex:none; width:300px; padding:24px 26px 0; display:flex; align-items:flex-start; justify-content:center; overflow:hidden;
+    background:linear-gradient(140deg,var(--st-accent-bg),#f2f3fb 62%,var(--st-card)); border-right:1px solid var(--st-line);}
+  /* miniature report page — scaled like a captured document, clipped at bottom */
+  .st-rep{width:100%; background:#fff; border:1px solid var(--st-line); border-radius:8px 8px 0 0; padding:12px 13px 0;
+    box-shadow:0 12px 30px rgba(16,17,22,.14); display:flex; flex-direction:column; gap:8px;}
+  .st-rep-kick{font-family:'JetBrains Mono',monospace; font-size:.48rem; letter-spacing:.06em; text-transform:uppercase; color:var(--st-mut);}
+  .st-rep-title2{font-family:'Source Serif 4',Georgia,serif; font-size:.76rem; font-weight:600; color:var(--st-ink); line-height:1.15;}
+  .st-rep-para{display:flex; flex-direction:column; gap:4px;}
+  .st-rep-para i{height:4px; border-radius:2px; background:var(--st-line);}
+  .st-rep-para i.st-sh{width:60%;}
+  .st-rep-chart{margin:1px 0;}
+  .st-rep-chart svg{width:100%; height:auto; display:block;}
+  .st-rep-tbl{display:flex; flex-direction:column;}
+  .st-rep-trow{display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:.55rem; padding:3.5px 0; border-top:1px solid var(--st-line-soft); color:var(--st-mut);}
+  .st-rep-trow b{color:var(--st-ink); font-weight:600; font-variant-numeric:tabular-nums;}
+  .st-demo-body{flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; gap:10px; padding:22px 24px;}
+  .st-demo-body h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.24rem; margin:0; color:var(--st-ink); line-height:1.2;}
+  .st-demo-body p{font-size:.92rem; color:var(--st-mut); line-height:1.5; margin:0;}
+  .st-demo-body p b{color:var(--st-ink); font-weight:700;}
+  .st-demo-play{align-self:flex-start; margin-top:14px; display:inline-flex; align-items:center; gap:8px; padding:9px 16px; border:1px solid var(--st-line); border-radius:10px;
+    background:transparent; color:var(--st-ink); font:inherit; font-size:.82rem; font-weight:600; cursor:pointer; transition:.14s;}
+  .st-demo-play:hover{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
+  .st-demo-play:hover .st-demo-ptri{color:#fff;}
+  .st-demo-ptri{font-size:.6rem; color:var(--st-accent);}
   .st-chat{display:flex; flex-direction:column; min-height:0; background:transparent;}
   /* Fade content out toward the top so messages scrolling up dissolve
      before they collide with the floating back button. */

@@ -79,7 +79,7 @@ navbar.innerHTML = `
         <span id="nav-user-avatar"
               style="display:grid; place-items:center;
                      width:26px; height:26px; border-radius:50%;
-                     background:linear-gradient(135deg, #fb7c4d, #ea6a3c);
+                     background:linear-gradient(135deg, #2547f4, #1e3fd0);
                      color:#fff; font-size:12px; font-weight:600;
                      font-family:inherit;">U</span>
         <span id="nav-user-email"
@@ -93,25 +93,6 @@ navbar.innerHTML = `
                   border-radius:10px; box-shadow:0 10px 30px rgba(15,23,42,0.10);
                   min-width:200px; padding:6px; z-index:100;
                   font-family:inherit;">
-        <button type="button" data-action="dashboard"
-                style="display:flex; align-items:center; gap:10px;
-                       width:100%; padding:10px 12px; background:none;
-                       border:none; border-radius:6px; cursor:pointer;
-                       font-family:inherit; font-size:13px; color:#0f172a;
-                       text-align:left;">
-          <span style="font-size:14px;">📋</span>
-          <span>Profile</span>
-        </button>
-        <button type="button" data-action="new-analysis"
-                style="display:flex; align-items:center; gap:10px;
-                       width:100%; padding:10px 12px; background:none;
-                       border:none; border-radius:6px; cursor:pointer;
-                       font-family:inherit; font-size:13px; color:#0f172a;
-                       text-align:left;">
-          <span style="font-size:14px;">＋</span>
-          <span>New analysis</span>
-        </button>
-        <div style="height:1px; background:rgba(0,0,0,0.06); margin:4px 8px;"></div>
         <button type="button" data-action="logout"
                 style="display:flex; align-items:center; gap:10px;
                        width:100%; padding:10px 12px; background:none;
@@ -140,10 +121,10 @@ if (!document.getElementById('nav-user-menu-styles')) {
   const s = document.createElement('style');
   s.id = 'nav-user-menu-styles';
   s.textContent = `
-    #nav-user-btn:hover { border-color: #fb7c4d !important; background: #fafafa !important; }
-    #nav-user-menu button:hover { background: rgba(251,124,77,0.08); }
+    #nav-user-btn:hover { border-color: #2547f4 !important; background: #fafafa !important; }
+    #nav-user-menu button:hover { background: rgba(37,71,244,0.08); }
     #nav-user-menu button[data-action="logout"]:hover { background: rgba(248,113,113,0.10); }
-    #nav-signin:hover { border-color: #fb7c4d; color: #fb7c4d; }
+    #nav-signin:hover { border-color: #2547f4; color: #2547f4; }
   `;
   document.head.appendChild(s);
 }
@@ -152,6 +133,9 @@ if (!document.getElementById('nav-user-menu-styles')) {
 // standard convention (clicking a site's logo brings you home).
 // Dashboard is reachable via the user menu in the right side of nav.
 navbar.querySelector('.flow-nav__brand-link').addEventListener('click', () => {
+  // On the Profile/dashboard page the brand collapses to a bare "← back" that
+  // returns to the previous screen (e.g. the Studio it was opened from).
+  if (currentScreen === 6 && window.history.length > 1) { window.history.back(); return; }
   goToScreen(0);
 });
 navbar.querySelectorAll('.flow-nav__step').forEach(btn => {
@@ -353,6 +337,8 @@ function goToScreen(index, opts = {}) {
   document.body.classList.toggle('is-dark', index === 3);
   // Parchment mode for the case-detail archive — warms the nav to match
   document.body.classList.toggle('is-case', index === 7);
+  // Profile/dashboard: collapse the brand to a bare "← back" (hide name + BETA)
+  document.body.classList.toggle('is-dashboard', index === 6);
 
   currentScreen = index;
 
@@ -774,7 +760,7 @@ function init() {
     onStart: () => goToScreen(9),
   });
   // Index 9: studio — the new two-pane (chat + workbench) session prototype.
-  const studio = createStudio(() => goToScreen(0));
+  const studio = createStudio(() => goToScreen(0), () => goToScreen(6));
   screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio);
 
   // ── Case detail page ──────────────────────────────────────────────────
