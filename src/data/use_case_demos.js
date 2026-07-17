@@ -30,6 +30,7 @@ import hondurasRemittanceReport from './reports/honduras-remittance.js';
 import aiWhitecollarReport from './reports/ai-whitecollar.js';
 import aiLaborBuffersReport from './reports/ai-labor-buffers.js';
 import sovereignAiFundsReport from './reports/sovereign-ai-funds.js';
+import brexitProductivityReport from './reports/brexit-productivity.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -269,23 +270,70 @@ export const USE_CASE_DEMOS = [
     kg: sovereignAiFundsReport.kg,
   },
 
-  // ── 12 · Major events — Taylor Swift Eras Tour (Singapore) ────────────
+  // ── 12 · Major events — Taylor Swift Eras Tour (host cities, backtested) ─
   {
     id: 'taylor-swift',
-    scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
-    params: { timeHorizon: '12w', agentCount: 2000 },
+    scenario: "Model the economic impact of a Taylor Swift Eras Tour concert run on its host cities, backtested against observed data. Report per-host-city and national totals across the concert-week pulse, the quarter it falls in, and the durable/long-run effect — covering tourism receipts, hotel occupancy and ADR, consumer spend, jobs, and tax, distinguishing gross spend from net after substitution.",
+    params: { timeHorizon: '6mo', agentCount: 2000 },
+    run: { agents: 500, rounds: 9 }, // real telemetry from proj_b3ce4d928f01
+    outcome: {
+      metric: 'Economic contribution per host city',
+      axisLabel: 'Gross spending vs. net contribution ($ per city-run)',
+      headline: '$600–900M',
+      headlineLabel: 'Net contribution per host city',
+      unit: 'usdM',
+      estimates: [
+        { name: 'Gross spending', lo: 800, hi: 1200 },
+        { name: 'Net contribution', lo: 600, hi: 900, primary: true },
+      ],
+      note: 'Gross spending of $800M–1.2B per city-run is offset by 15–25% substitution, yielding $600–900M net and 8,000–12,000 FTE-equivalents. Backtested against observed host-city and US Travel data.',
+    },
     hero: [
-      { num: 'S$<em>720M–1.3</em>B', label: 'GDP impact<br><span>direct + indirect, base case</span>' },
-      { num: '<em>1.8–2.2</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
-      { num: '+<em>1.3–2.4</em>%', label: 'Annual GDP boost<br><span>quarter of the concert series</span>' },
+      { num: '$<em>600–900</em>M', label: 'Net contribution per host city<br><span>after 15–25% substitution</span>' },
+      { num: '<em>1.5–1.8</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
+      { num: '+<em>2–4</em>%', label: 'Quarterly GDP lift<br><span>host city, quarter of the shows</span>' },
     ],
     report: taylorSwiftReport, // real generated report (./reports/taylor-swift.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: S$350–450M in tourism receipts, ~0.25pp of Q1 real GDP, peak hotel occupancy 92.7%. Value is concentrated in hospitality and aviation and time-bounded around the six show nights; regional exclusivity is the key driver.' },
-      { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some regional visitors reallocate existing travel budgets), capacity strain (hotel/transport ceilings), and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors.' },
-      { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel (~34% of receipts), with peak core-district occupancy of 92.7% and a multiplier of 1.4–1.6. International fans book multi-night packages rather than single rooms.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: gross spending of $800M–1.2B per host city is offset by 15–25% substitution, yielding $600–900M net contribution and a 2–4% quarterly GDP lift, plus 8,000–12,000 FTE-equivalents. Concentrated in hospitality, transport and retail and time-bounded around the show dates; backtested against observed host-city data.' },
+      { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some visitors reallocate existing travel/leisure budgets), capacity strain (hotel/transport ceilings), margin compression from labour and ancillary shortfalls, and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors (8–12% repeat lift in years 2–3).' },
+      { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel, with peak occupancy near capacity and surge ADR; international fans book multi-night packages rather than single rooms, and spending spills 10+ miles out from the venue.' },
     ],
     kg: taylorSwiftReport.kg,
+  },
+
+  // ── 13 · Trade policy — UK–EU post-Brexit productivity (TCA) ───────────
+  {
+    id: 'brexit-productivity',
+    scenario: 'Model the long-run effect of the UK–EU post-Brexit trade regime (TCA) relative to remaining in the EU, following the OBR methodology. Report long-run productivity/GDP, import and export volumes, business investment, and the fiscal impact — benchmarked against NIESR, Goldman Sachs, and NBER estimates.',
+    params: { timeHorizon: '15y', agentCount: 2000 },
+    run: { agents: 200, rounds: 10 }, // real telemetry from proj_ec5d3b442a60
+    outcome: {
+      metric: 'Long-run productivity loss',
+      axisLabel: 'UK productivity vs. remaining in the EU (%)',
+      headline: '−4%',
+      headlineLabel: 'OBR central estimate',
+      unit: 'pct',
+      estimates: [
+        { name: 'OBR (central)', lo: -4, hi: -4, primary: true },
+        { name: 'NIESR', lo: -6, hi: -5 },
+        { name: 'NBER', lo: -8, hi: -6 },
+        { name: 'Goldman Sachs', lo: -8, hi: -8 },
+      ],
+      note: 'The run centres on the OBR −4% estimate; independent forecasters cluster from −5% to −8%, the spread reflecting different assumptions on how far firms substitute EU trade.',
+    },
+    hero: [
+      { num: '−<em>4</em>%', label: 'Long-run productivity<br><span>vs. EU-membership counterfactual (OBR)</span>' },
+      { num: '−<em>15</em>%', label: 'UK–EU trade volume<br><span>imports & exports, long-run</span>' },
+      { num: '<em>15</em>-yr', label: 'Impact horizon modelled<br><span>productivity, trade & fiscal to 2041</span>' },
+    ],
+    feed: [
+      { name: 'UK Manufacturing Forum', handle: '@mfg_floor', round: 12, text: 'Plant closures aren\'t theoretical any more — they\'re happening on our lines now. The OBR\'s −4% productivity call matches what customs friction and lost EU supply chains cost us every week.', up: 1680, repost: 470, sentiment: 'NEGATIVE' },
+      { name: 'Trade Economics Desk', handle: '@tca_watch', round: 30, text: 'The −4% central estimate is the average of 13 studies; NIESR says 5–6%, Goldman 8%, NBER 6–8%. The mechanism is the same everywhere: non-tariff barriers, not tariffs, are what raise trade costs.', up: 2510, repost: 990, sentiment: 'NEUTRAL' },
+      { name: 'Sofia Marchetti', handle: '@eu_mkt_access', round: 46, text: 'As someone whose career depends on EU market access, the visa and cabotage friction is a daily tax. The macro number is −4%; on the ground it\'s cancelled contracts and slower everything.', up: 1240, repost: 560, sentiment: 'NEGATIVE' },
+    ],
+    report: brexitProductivityReport, // real generated report (./reports/brexit-productivity.js)
+    kg: brexitProductivityReport.kg,
   },
 ];
 

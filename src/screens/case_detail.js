@@ -10,6 +10,7 @@ import { getDemoForIndex, densifyKG, enrichReport } from '../data/use_case_demos
 import '../styles/case-detail-demo.css';
 import { mountCaseMagic } from './case-magic.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
+import { USE_CASES } from './landing.js';
 
 // World-model size shown in the hero ("World model · N entities") and driving
 // the live 3D graph. densifyKG pads the ~10 real seed roles up to this target
@@ -367,6 +368,52 @@ function _chartData(demo) {
   const horizon = (demo.params && demo.params.timeHorizon) || '';
   const { clean, val, isPct } = _metricTarget(hero0.num || '');
   return { title, horizon, endLabel: clean, target: val, isPct };
+}
+
+// Report-number-driven outcome chart: a horizontal range/dot plot of the real
+// headline estimate against comparators (peer forecasters or scenario cases).
+// Used instead of the synthetic trajectory chart whenever demo.outcome exists —
+// honest numbers, read at a glance, no fabricated time series.
+function _fmtOutcome(v, o) {
+  const sign = v < 0 ? '−' : (v > 0 && o.signed ? '+' : '');
+  const a = Math.abs(v);
+  if (o.unit === 'usdM') return a >= 1000 ? `${sign}$${(a / 1000).toFixed(1)}B` : `${sign}$${a}M`;
+  if (o.unit === 'pct') return `${sign}${a}%`;
+  return `${sign}${a}`;
+}
+function _outcomeRangeHtml(o) {
+  const est = (o && o.estimates) || [];
+  if (!est.length) return '';
+  const vals = est.flatMap(e => [e.lo, e.hi]).filter(Number.isFinite);
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const span = hi - lo, padd = span * 0.1;
+  lo -= padd; hi += padd;
+  const W = 640, rowH = 48, top = 14, left = 156, right = 78;
+  const plotW = W - left - right;
+  const X = (v) => left + ((v - lo) / (hi - lo)) * plotW;
+  const H = top + est.length * rowH + 26;
+  const x0 = X(0);
+  let rows = '';
+  est.forEach((e, i) => {
+    const y = top + i * rowH + rowH / 2;
+    const xa = X(Math.min(e.lo, e.hi)), xb = X(Math.max(e.lo, e.hi));
+    const isDot = e.lo === e.hi;
+    const col = e.primary ? '#e8c98a' : 'rgba(255,255,255,0.42)';
+    const nameCol = e.primary ? '#fff' : 'rgba(255,255,255,0.72)';
+    const valCol = e.primary ? '#e8c98a' : 'rgba(255,255,255,0.68)';
+    const label = isDot ? _fmtOutcome(e.lo, o) : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`;
+    const valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
+    const valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+    rows += `<text x="${left - 14}" y="${y + 4}" text-anchor="end" font-size="13" fill="${nameCol}" font-weight="${e.primary ? 700 : 400}">${_esc(e.name)}</text>`
+      + (isDot
+        ? `<circle cx="${xa}" cy="${y}" r="6.5" fill="${col}"/>`
+        : `<rect x="${xa}" y="${y - 6}" width="${Math.max(3, xb - xa)}" height="12" rx="6" fill="${col}"/>`)
+      + `<text x="${valX}" y="${y + 4}" text-anchor="${valAnchor}" font-size="12.5" font-family="'JetBrains Mono',monospace" font-weight="700" fill="${valCol}">${label}</text>`;
+  });
+  const zero = `<line x1="${x0}" y1="${top - 2}" x2="${x0}" y2="${H - 22}" stroke="rgba(255,255,255,0.3)" stroke-dasharray="3 4"/>`
+    + `<text x="${x0}" y="${H - 6}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,0.5)" font-family="'JetBrains Mono',monospace">0</text>`;
+  return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'Estimate range')}">${zero}${rows}</svg>`;
 }
 
 function _initScenarioChart(svg, chartData) {
@@ -1045,6 +1092,7 @@ export function createCaseDetail() {
   let inlineTeardown = null; // inline report charts dispose + observer cleanup
   let kgPlayed = false;   // growth/rotate has run this visit
   let kgIO = null;        // viewport observer that triggers the animation
+  let navScroll = null;   // toggles the transparent-over-hero nav state
   function _teardownKG() {
     if (kgIO) { try { kgIO.disconnect(); } catch (e) { /* noop */ } kgIO = null; }
     kgPlayed = false;
@@ -1109,6 +1157,17 @@ export function createCaseDetail() {
   // "screen" once the page is active + sized; tear the WebGL context down when we
   // leave (one context total — freed on deactivate).
   el._onActivate = () => {
+    // Transparent nav while the hero image fills the viewport; solid once the
+    // hero has scrolled up past the nav bar (~64px).
+    const photo = shell.querySelector('.cd-hero-photo');
+    navScroll = () => {
+      if (!photo) return;
+      const overHero = photo.getBoundingClientRect().bottom > 72;
+      document.body.classList.toggle('is-case-hero', overHero);
+    };
+    window.addEventListener('scroll', navScroll, { passive: true });
+    navScroll();
+
     const host = shell.querySelector('[data-hero-kg-host]');
     if (kgApi || !currentDemo) return;
     // setTimeout (not rAF) — rAF is paused when the tab isn't visible, which
@@ -1116,6 +1175,8 @@ export function createCaseDetail() {
     if (host) setTimeout(() => { if (!kgApi) _mountKG(host, currentDemo); }, 0);
   };
   el._onDeactivate = () => {
+    if (navScroll) { window.removeEventListener('scroll', navScroll); navScroll = null; }
+    document.body.classList.remove('is-case-hero');
     _teardownKG();
     if (magicApi) { magicApi.destroy(); magicApi = null; }
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
@@ -1133,7 +1194,8 @@ export function createCaseDetail() {
     el._caseIndex = index;
     const r = enrichReport(demo);
     const kg = densifyKG(demo.kg || { nodes: [], edges: [] }, KG_TARGET);
-    const agents = (demo.params && demo.params.agentCount) || 2000;
+    const agents = (demo.run && Number.isFinite(demo.run.agents) ? demo.run.agents : null)
+      || (demo.params && demo.params.agentCount) || 2000;
     const horizon = (demo.params && demo.params.timeHorizon) || '—';
     const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : [])
       .filter(n => n.type && !['Metric'].includes(n.type)).slice(0, 8).map(n => n.name);
@@ -1215,14 +1277,39 @@ export function createCaseDetail() {
     // instead of repeating the endpoint figure that already lands top-right.
     const chartUnit = chartData.isPct ? 'Percentage' : 'Indexed to target';
     const chartSub = `${chartUnit} · ${horizon} horizon`;
+    // Real report-number outcome chart (range/dot plot) when the demo carries it.
+    const outcome = demo.outcome && (demo.outcome.estimates || []).length ? demo.outcome : null;
 
     // <div> (not <p>): the abstract HTML may contain a <blockquote>, which the
     // browser would hoist OUT of a <p> (invalid nesting), leaving the styled
     // wrapper empty and the text unstyled. A <div> keeps it nested + styled.
-    const abstractHtml = demo.report?.abstract
-      ? `<div class="cd-hero-lead reveal d1">${demo.report.abstract}</div>`
-      : '';
     const reportTitle = _esc((demo.report && demo.report.title) || '');
+    // The landing use-case card for this demo (matched by index) — its catchy
+    // hook title + scenario + output drive the hero so page and card agree.
+    const card = USE_CASES.find((c) => c.i === index) || null;
+    const cardTitle = card ? _esc(card.title) : reportTitle;
+    const cardScenario = card ? _esc(card.scenario) : '';
+    const cardOutput = card ? _esc(card.output) : '';
+    const cardHorizon = card ? _esc(String(card.horizon)) : _esc(String(horizon));
+    // "What the run did" stats — REAL telemetry only (from demo.run, captured
+    // from the actual Loka run). Fields we don't have a true value for are
+    // omitted entirely rather than fabricated. sections is always real.
+    const runInfo = demo.run || {};
+    const _abbr = (n) => (n >= 1000 ? Math.round(n / 1000) + 'K' : String(n));
+    const runAgents = Number.isFinite(runInfo.agents) ? runInfo.agents : null;
+    const runRounds = Number.isFinite(runInfo.rounds) ? runInfo.rounds : null;
+    const runStats = [
+      runAgents != null && { n: runAgents.toLocaleString(), l: 'autonomous agents instantiated' },
+      runRounds != null && { n: String(runRounds), l: 'simulation rounds' },
+      Number.isFinite(runInfo.conversations) && { n: _abbr(runInfo.conversations), l: 'agent conversations' },
+      Number.isFinite(runInfo.behaviours) && { n: _abbr(runInfo.behaviours), l: 'individual behaviours' },
+      Number.isFinite(runInfo.runtimeMin) && { n: runInfo.runtimeMin + ' min', l: 'wall-clock runtime' },
+      { n: String((r.sections || []).length), l: 'report sections, fully cited' },
+    ].filter(Boolean);
+    const cardDomain = card ? (card.domain.charAt(0).toUpperCase() + card.domain.slice(1)) : 'Simulation';
+    // Editorial hero uses the topical card image (correct per case) over the
+    // per-case hero photo, which is a placeholder for the newer topics.
+    const heroImg = card ? card.img : `/case-media/case-${index}-hero.jpg`;
     // Short label for the hero kicker + rail context (before any colon).
     const rawTitle = (demo.report && demo.report.title) || demo.scenario || '';
     const shortName = _esc(_stripHtml(rawTitle).split(/[:—–]/)[0].trim().slice(0, 42));
@@ -1309,19 +1396,44 @@ export function createCaseDetail() {
               <div class="cd-tagline cd-tagline--dark reveal">The question · submitted to ${agents.toLocaleString()} agents</div>
               <blockquote class="cd-scenario-quote cd-scenario-quote--dark reveal">${reportTitle || shortName}</blockquote>
               <p class="cd-chapter__lead cd-chapter__lead--dark reveal d1"><b>Setup —</b> ${demo.scenario ? _esc(_stripHtml(demo.scenario)) : ''}</p>
-              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d2"><b>What we predict —</b> ${(demo.hero || []).slice(0, 3).map((h) => _esc(_stripHtml((h.label || '').split('<br>')[0]))).filter(Boolean).join(' · ') || '—'} · over ${_esc(String(horizon))}</p>
+              <p class="cd-chapter__lead cd-chapter__lead--dark reveal d2"><b>What we predict —</b> ${(demo.hero || []).slice(0, 3).map((h) => _esc(_stripHtml((h.label || '').split('<br>')[0]))).filter(Boolean).join(' · ') || '—'} · over ${cardHorizon}</p>
             </div>
           </div>`,
       },
       {
-        id: 'ch-evidence', num: '02', toc: 'References', title: 'Evidence & Sources', band: 'light',
+        id: 'ch-run', num: '02', toc: 'The Run', title: 'What the run actually did', band: 'light',
         html: `
-          <p class="cd-ev-intro reveal">Every figure in this report is grounded. Below is the de-duplicated list of real-world sources cited throughout, plus the simulation-derived evidence drawn directly from the multi-agent run.</p>
-          <div id="cd-evidence-mount" class="cd-ev-mount reveal"></div>`,
+          <p class="cd-run-intro">Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.</p>
+          <div class="cd-run-grid">
+            ${runStats.map(s => `<div class="cd-run-stat"><div class="cd-run-num">${s.n}</div><div class="cd-run-lbl">${s.l}</div></div>`).join('')}
+          </div>
+          <div class="cd-hero-stage cd-run-stage">
+            <div class="cd-hero-screen cd-run-screen">
+              <div class="cd-hero-screen__bezel">
+                <div class="cd-hero-screen__label"><span class="dot"></span>World model · ${kg.nodes.length.toLocaleString()} entities<span class="cd-hero-screen__hint">drag to rotate · scroll to zoom</span></div>
+                <div class="cd-hero-screen__kg" data-hero-kg-host>${_kgSnapshot(demo)}</div>
+              </div>
+            </div>
+          </div>`,
       },
       {
         id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
-        html: `
+        html: outcome ? `
+          <div class="cd-chart-panel cd-chart-panel--dark reveal">
+            <div class="cd-chart-panel__head">
+              <div>
+                <div class="cd-chart-panel__title">${_esc(outcome.metric || chartData.title)}</div>
+                <div class="cd-chart-panel__sub">${_esc(outcome.axisLabel || chartSub)}</div>
+              </div>
+              ${outcome.headline ? `
+              <div class="cd-chart-figure" data-chart-figure aria-hidden="true">
+                <span class="cd-chart-figure__num">${_esc(outcome.headline)}</span>
+                <span class="cd-chart-figure__lbl">${_esc(outcome.headlineLabel || 'Central estimate')}</span>
+              </div>` : ''}
+            </div>
+            <div class="cd-chart-wrap cd-chart-wrap--range">${_outcomeRangeHtml(outcome)}</div>
+          </div>
+          ${outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d1">${_esc(outcome.note)}</p>` : ''}` : `
           <div class="cd-chart-panel cd-chart-panel--dark reveal">
             <div class="cd-chart-panel__head">
               <div>
@@ -1375,6 +1487,12 @@ export function createCaseDetail() {
               </ul>
             </div>
           </div>`,
+      },
+      {
+        id: 'ch-evidence', num: '06', toc: 'References', title: 'Evidence & Sources', band: 'light',
+        html: `
+          <p class="cd-ev-intro reveal">Every figure in this report is grounded. Below is the de-duplicated list of real-world sources cited throughout, plus the simulation-derived evidence drawn directly from the multi-agent run.</p>
+          <div id="cd-evidence-mount" class="cd-ev-mount reveal"></div>`,
       },
     ];
 
@@ -1480,35 +1598,30 @@ export function createCaseDetail() {
           <div class="cd-timeline__track"></div>
           <div class="cd-timeline__grow" data-tl-grow></div>
         </div>
-        <section class="cd-hero" id="cd-hero">
-          <div class="cd-hero-media">
-            <div class="cd-hero-fallback" aria-hidden="true"></div>
-            <img class="cd-hero-img" src="/case-media/case-${index}-hero.jpg" alt="" onerror="this.remove()">
+        <!-- Editorial hero (McKinsey/Deloitte-style): big topical image up top with
+             the eyebrow + left-aligned title overlaid, then a left-aligned block
+             (topic → run meta → result) below. -->
+        <section class="cd-hero cd-hero--ed" id="cd-hero">
+          <div class="cd-hero-photo">
+            <img class="cd-hero-photo__img" src="${heroImg}" alt="" onerror="this.style.display='none'">
+            <div class="cd-hero-photo__scrim" aria-hidden="true"></div>
+            <div class="cd-hero-cap">
+              <div class="cd-hero-eyebrow">Use case · ${cardDomain}</div>
+              <h1 class="cd-hero-title">${cardTitle}</h1>
+            </div>
           </div>
-          <div class="cd-hero-scrim" aria-hidden="true"></div>
-          <div class="cd-hero-inner">
-            <div class="cd-kicker cd-kicker--mono reveal"><span>Intelligence Report · Use Case</span></div>
-            <h1 class="cd-hero-title reveal d1">${reportTitle}</h1>
-            ${abstractHtml}
-            <div class="cd-hero-actions reveal d2">
-              <a class="cd-hero-cue" href="#ch-question">Explore
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
-              </a>
+          <div class="cd-hero-below">
+            ${cardScenario ? `<p class="cd-hero-lead">${cardScenario}.</p>` : ''}
+            <div class="cd-hero-meta">
+              <span>Multi-agent simulation</span>
+              ${runAgents != null ? `<span><b>${runAgents.toLocaleString()}</b> agents</span>` : ''}
+              ${runRounds != null ? `<span><b>${runRounds}</b> rounds</span>` : ''}
+              <span><b>${(r.sections || []).length}</b> report sections</span>
             </div>
-            <!-- Container-scroll "screen": the world-model knowledge graph, tilted
-                 back in 3D at rest and rotated upright + scaled as the user scrolls
-                 through the hero (initHeroScroll in case-magic). "The world model
-                 powers up and is pushed to you." -->
-            <div class="cd-hero-stage">
-              <div class="cd-hero-screen" data-hero-screen>
-                <div class="cd-hero-screen__bezel">
-                  <div class="cd-hero-screen__label"><span class="dot"></span>World model · ${kg.nodes.length.toLocaleString()} entities<span class="cd-hero-screen__hint">drag to rotate · scroll to zoom</span></div>
-                  <!-- Live force-directed graph (mount3DGraph) is mounted here on
-                       activate; the static snapshot is the fallback if WebGL fails. -->
-                  <div class="cd-hero-screen__kg" data-hero-kg-host>${_kgSnapshot(demo)}</div>
-                </div>
-              </div>
-            </div>
+            ${cardOutput ? `<p class="cd-hero-out"><span>Result</span> ${cardOutput}</p>` : ''}
+            <a class="cd-hero-cue" href="#ch-question">Explore the report
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
+            </a>
           </div>
         </section>
 
@@ -1545,10 +1658,14 @@ export function createCaseDetail() {
     }));
 
     magicApi = mountCaseMagic({ screen: el, shell, main });
-    // ECharts when installed, else the SVG fallback (identical data).
-    _mountScenarioChart(main.querySelector('#cd-echart'), main.querySelector('#cd-chart'), chartData)
-      .then((td) => { chartTeardown = td; })
-      .catch(() => {});
+    // ECharts when installed, else the SVG fallback (identical data). Skipped
+    // entirely when the case renders the real report-number outcome chart
+    // (static SVG in the markup — no #cd-chart element to mount into).
+    if (!outcome) {
+      _mountScenarioChart(main.querySelector('#cd-echart'), main.querySelector('#cd-chart'), chartData)
+        .then((td) => { chartTeardown = td; })
+        .catch(() => {});
+    }
     _initRiskGauges(main); // confidence meter arc
     inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
 

@@ -31,10 +31,6 @@ navbar.innerHTML = `
     <button type="button" class="flow-nav__brand-link" data-screen="0">
       <span class="flow-nav__brand-back">← back</span>
       <span class="flow-nav__brand-name">LokaWorld</span>
-      <span class="flow-nav__brand-badge flow-nav__brand-badge--beta"
-            title="LokaWorld is in beta — features and accuracy are still evolving.">
-        BETA
-      </span>
       <span class="flow-nav__brand-badge flow-nav__brand-badge--demo"
             id="nav-demo-badge"
             style="display:none;"
