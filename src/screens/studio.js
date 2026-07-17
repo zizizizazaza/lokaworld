@@ -1722,6 +1722,7 @@ export function createStudio(onExit, onProfile) {
     homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
+    cancelDemoReplay();  // leaving the work view also ends a playing demo replay
     stopLiveRun();  // leaving the work view — halt the live pollers (backend keeps running)
     clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
     // New simulation → default run config (1 round / 10 agents / …). Reset here
@@ -1764,15 +1765,108 @@ export function createStudio(onExit, onProfile) {
   // profiles). Zero backend calls: works in production where the source
   // project id doesn't exist, and even offline. Refresh the snapshot with
   // scripts/export_demo_session.mjs <project_id>.
-  async function openDemoSession() {
+  // ── Live demo: choreographed replay ─────────────────────────────────────
+  // The demo plays the WHOLE journey back like a director's cut: the scenario
+  // types itself into the composer, the intake questions appear and answer
+  // themselves, then Steps 1→5 stream in at a watchable pace using the same
+  // event handlers a real run uses. `paced:false` (the Skip button) rebuilds
+  // the finished state instantly. Cancellation: `_demoToken` bumps whenever
+  // another session shell is built (start()) or the user leaves (goHome).
+  let _demoToken = 0;
+  function cancelDemoReplay() { _demoToken += 1; }
+  async function openDemoSession(paced = true) {
     goWork();
     start();
+    const token = ++_demoToken;
+    const alive = () => _demoToken === token;
+    const wait = (ms) => (paced && alive()
+      ? new Promise((r) => setTimeout(r, ms))
+      : Promise.resolve());
     const loadOverlay = document.createElement('div');
     loadOverlay.className = `${NS}-load-overlay`;
     loadOverlay.innerHTML = LOADER_HTML;
-    (el.querySelector(`.${NS}-body`) || el).appendChild(loadOverlay);
+    const body = el.querySelector(`.${NS}-body`) || el;
+    body.appendChild(loadOverlay);
+    // Floating "skip" pill — restarts the demo in instant mode.
+    let skipEl = null;
+    if (paced) {
+      skipEl = document.createElement('div');
+      skipEl.className = `${NS}-demo-skip`;
+      skipEl.innerHTML = `<button type="button">Skip the replay →</button>`;
+      skipEl.querySelector('button').addEventListener('click', () => openDemoSession(false));
+    }
+    const cleanup = () => {
+      loadOverlay.remove();
+      if (skipEl) skipEl.remove();
+      // The composer is script-owned during the replay (the typewriter beat
+      // writes into it) — always hand it back, even on cancel/skip.
+      input.readOnly = false;
+      sendBtn.disabled = false;
+    };
+    // Walk a slice of the timeline through the LIVE event pipeline, pausing
+    // per event type so each beat is watchable (0ms in instant mode).
+    const EV_DELAY = {
+      node_started: 500, node_completed: 400,
+      topic_classified: 400, stakeholder_added: 90,
+      ontology_entity_type: 40, ontology_relation_type: 25,
+      world_built: 900, agents_total: 300,
+      round_progress: 650, round_action: 70, interaction_edges: 100,
+      report_progress: 150, report_section_start: 350,
+      report_section_end: 250, report_chunk: 8,
+    };
+    const walk = async (evs) => {
+      for (const ev of evs) {
+        if (!alive()) return false;
+        // node_completed for the profiles node flushes the agent drip queue
+        // instantly (live-run behaviour) — in the compressed replay it would
+        // arrive milliseconds after the spawns and skip the drip animation.
+        // Let the queue drain at its visual pace first.
+        if (paced && ev.type === 'node_completed') {
+          for (let t = 0; t < 60 && LIVE.agentQueue.length && alive(); t++) await wait(120);
+        }
+        if (!alive()) return false;
+        try { consumeRunEvent(ev); } catch (_) { /* skip malformed */ }
+        const d = paced ? (EV_DELAY[ev.type] || 0) : 0;
+        if (d) await wait(d);
+      }
+      return alive();
+    };
+    // A static, non-interactive replica of the intake ask card: question →
+    // beat → the recorded choice highlights itself → collapses to the blue
+    // user bubble (exactly what a restored transcript shows).
+    const demoAsk = async (question, options, chosen, { multi = false } = {}) => {
+      bubble('sys', question);
+      if (paced) {
+        askSlot.innerHTML = `
+          <div class="${NS}-ask" style="pointer-events:none;">
+            <div class="${NS}-ask-q">${_esc(question)}</div>
+            <div class="${NS}-ask-opts${multi ? ` ${NS}-ask-opts--multi` : ''}">
+              ${options.map((o, i) => `
+                <button type="button" class="${NS}-ask-opt" data-i="${i}" tabindex="-1">
+                  <span class="${multi ? `${NS}-ask-box` : `${NS}-ask-radio`}"></span>
+                  ${o.icon ? `<span class="${NS}-ask-ico">${o.icon}</span>` : ''}
+                  <span>${_esc(o.label)}</span>
+                </button>`).join('')}
+            </div>
+          </div>`;
+        toBottom();
+        await wait(800);
+        for (const ci of (Array.isArray(chosen) ? chosen : [chosen])) {
+          const opt = askSlot.querySelector(`[data-i="${ci}"]`);
+          if (opt) opt.classList.add('is-on');
+          await wait(320);
+        }
+        await wait(500);
+        if (alive()) askSlot.innerHTML = '';
+      }
+      if (!alive()) return;
+      const picked = (Array.isArray(chosen) ? chosen : [chosen])
+        .map((ci) => (options[ci] || {}).label).filter(Boolean).join(', ');
+      if (picked) bubble('user', _esc(picked));
+    };
     try {
       const { default: SNAP } = await import('../data/demo_session.js');
+      if (!alive()) return;
       const bundle = SNAP.bundle || {};
       applyBundle(bundle, SNAP.projectId);
       resetLive();
@@ -1794,58 +1888,154 @@ export function createStudio(onExit, onProfile) {
         state.role = rc.audience === 'organization' ? 'organization' : 'individual';
         state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
       }
-      state.ready = true;
-      state.simStarted = true;
-      state.phase = 'report';
-      state.tab = 'record';
-      state.reportOpened = true;
       thread.innerHTML = '';
       askSlot.innerHTML = '';
       input.value = '';
       input.style.height = 'auto';
-      el.classList.remove(`${NS}-running`);
+      loadOverlay.remove();
+      if (skipEl) body.appendChild(skipEl);
       bubble('sys', 'Live demo — a real completed simulation replayed from a saved snapshot. Everything below is genuine run data.');
+      // The composer belongs to the SCRIPT during the replay: a user send in
+      // this window would splice foreign bubbles into the choreography and
+      // could fire real intake-triage calls. Lock it for the typewriter beat,
+      // then hide it outright once the scenario is "sent" (same as a running
+      // session); completion re-shows it for Ask-the-model.
+      input.readOnly = true;
+      sendBtn.disabled = true;
+      // ── Intake beats ──
+      if (paced && state.scenario) {
+        // The scenario types itself into the composer, then sends.
+        await wait(500);
+        const text = state.scenario;
+        const step = Math.max(1, Math.ceil(text.length / 90));
+        for (let i = 0; i < text.length && alive(); i += step) {
+          input.value = text.slice(0, i + step);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          await wait(22);
+        }
+        await wait(400);
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      if (!alive()) return;
       if (state.scenario) bubble('user', _esc(state.scenario));
-      if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
-      if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
-      // Cards first so replayed events have DOM targets to stream into.
-      // Step 1/2 record cards included — their event handlers only REFRESH
-      // existing cards (same fix as restoreSession/reattachLiveRun); without
-      // them the demo transcript jumped straight to Step 3. Clear the mock
-      // structure start() seeded so the snapshot's real orgs/axes fill in.
+      el.classList.add(`${NS}-running`);   // scenario sent → composer hides for the rest of the replay
+      await wait(650);
+      if (!alive()) return;
+      await demoAsk("Got it. A couple of quick questions before I build the plan — who's asking?", [
+        { label: 'An individual', val: 'individual', icon: '👤' },
+        { label: 'An organization', val: 'organization', icon: '🏛' },
+      ], state.role === 'organization' ? 1 : 0);
+      await wait(500);
+      if (!alive()) return;
+      const focusOpts = Object.entries(FOCUS_LABELS).map(([val, label]) => ({ val, label }));
+      const focusIdx = state.analysisFocus
+        .map((f) => focusOpts.findIndex((o) => o.val === f)).filter((i) => i >= 0);
+      if (focusIdx.length) {
+        await demoAsk('Which angles should this analysis focus on? Pick one or more.',
+          focusOpts, focusIdx, { multi: true });
+      }
+      await wait(500);
+      if (!alive()) return;
+      // ── Analysis reveal ──
+      state.analyzing = true;
+      renderWork();                  // right panel shows the analyzing placeholder
+      const analyzingEl = bubble('sys',
+        `<span class="${NS}-spin" aria-hidden="true"></span>`
+        + 'Analyzing your scenario — identifying the real decision core and '
+        + `stakeholder groups<span class="${NS}-proc-dots">…</span>`);
+      await wait(1400);
+      if (!alive()) return;
+      const txtEl = analyzingEl && analyzingEl.querySelector(`.${NS}-txt`);
+      if (txtEl) txtEl.innerHTML = '✓ Scenario analyzed — the decision core and stakeholder groups below are generated from it.';
+      state.analyzing = false;
+      state.ready = true;
+      renderWork();                  // …and swaps to the Frame-the-Core preview
+      // Pre-fill Step 1 with the run's REAL structure (the same
+      // topic_classified event the walk replays later — idempotent).
       state.decisionCore = [];
       state.axes = [];
+      const tcEv = (SNAP.timeline || []).find((e) => e.type === 'topic_classified');
+      if (tcEv) { try { consumeRunEvent(tcEv); } catch (_) { /* card stays empty */ } }
       recordGroupsCard();
       recordDimsCard();
-      procCard2El = newProcCard();
-      procCard3El = newProcCard();
-      (SNAP.timeline || []).forEach((ev) => {
-        try { consumeRunEvent(ev); } catch (_) { /* skip malformed */ }
-      });
-      flushAgentQueue();             // admit replayed agents instantly
+      await wait(900);
+      if (!alive()) return;
+      bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
+      await wait(1100);
+      if (!alive()) return;
+      // ── Run ──
+      bubble('user', 'Run simulation');
+      state.simStarted = true;
+      state.phase = 'simulating';
+      el.classList.add(`${NS}-running`);
+      updateProgressHeader();
+      renderWork();
+      // Chunk the timeline at the populate / simulate / report boundaries so
+      // the beat transitions (populateDoneLive / runSimDoneLive) land exactly
+      // where a live run fires them.
+      const tl = SNAP.timeline || [];
+      const isPop = (e) => e.type === 'agents_total' || e.type === 'agent_spawned';
+      const isSim = (e) => e.type === 'round_progress' || e.type === 'round_action' || e.type === 'interaction_edges';
+      const isRep = (e) => String(e.type || '').startsWith('report_');
+      let i1 = tl.findIndex(isPop); if (i1 < 0) i1 = tl.length;
+      let i2 = tl.findIndex(isSim); if (i2 < 0) i2 = tl.length;
+      let i3 = tl.findIndex(isRep); if (i3 < 0) i3 = tl.length;
+      i2 = Math.max(i2, i1); i3 = Math.max(i3, i2);
+      if (!(await walk(tl.slice(0, i1)))) return;      // stage 2: world builds on the graph
+      // Name the stakeholder groups NOW from the world's group/public nodes —
+      // this snapshot predates axis_expanded events, so without it the graph
+      // overlay reads "0 groups" and the Step-2 roster sits empty through the
+      // replay. Real per-node headcounts land at completion.
+      if (!state.axes.length && LIVE.world && LIVE.world.nodes) {
+        state.axes = LIVE.world.nodes
+          .filter((n) => n.kind === 'group' || n.kind === 'public')
+          .map((n) => ({ short: n.name || '', desc: '', eg: '', by: null }));
+        try { recordDimsCard(); } catch (_) { /* cosmetic */ }
+      }
+      // The profile node's node_started event usually creates the populate
+      // card (same as a live run) — only create it here if the snapshot's
+      // node ids didn't match that handler. Both paths guard on procCard2El,
+      // so exactly ONE Step-3 card exists (two stacked cards = the old bug).
+      if (!procCard2El) startPopulate();
+      if (!(await walk(tl.slice(i1, i2)))) return;      // agents drip in
+      if (paced) {
+        // Let the drip animation drain naturally (~2.5s), capped.
+        for (let t = 0; t < 60 && LIVE.agentQueue.length && alive(); t++) await wait(120);
+      } else {
+        flushAgentQueue();
+      }
+      if (!alive()) return;
+      populateDoneLive();                               // Step 4 card
+      if (!(await walk(tl.slice(i2, i3)))) return;      // rounds appear one by one
+      runSimDoneLive();                                 // Step 5 card
+      if (!(await walk(tl.slice(i3)))) return;          // report streams in
+      // ── Completion (same as the restored path) ──
       if (Array.isArray(SNAP.actions) && SNAP.actions.length) {
         try { rebuildRoundsFromActions(SNAP.actions); } catch (_) { /* keep event-derived rounds */ }
       }
       try { mergeProfilesIntoAgents(SNAP.profiles || []); } catch (_) { /* cards keep event fields */ }
-      // This snapshot predates axis_expanded events, so the Step-2 card would
-      // sit empty ("Loading headcount" forever). Synthesize the roster from
-      // the world's group/public nodes with REAL per-node agent counts —
-      // never the mock 40-per-group estimates.
-      if (!state.axes.length && LIVE.world && LIVE.world.nodes) {
+      // This snapshot predates axis_expanded events, so the Step-2 card's
+      // headcounts would spin forever. Fill LIVE.axes with REAL per-node
+      // agent counts (never the mock 40-per-group estimates); the group
+      // NAMES were already synthesized right after world_built.
+      if (!LIVE.axes.length && LIVE.world && LIVE.world.nodes) {
         const perDept = {};
         LIVE.agents.forEach((a) => {
           const k = (a.faction || '').trim().toLowerCase();
           if (k) perDept[k] = (perDept[k] || 0) + 1;
         });
         const rows = LIVE.world.nodes.filter((n) => n.kind === 'group' || n.kind === 'public');
-        state.axes = rows.map((n) => ({ short: n.name || '', desc: '', eg: '', by: null }));
+        if (!state.axes.length) {
+          state.axes = rows.map((n) => ({ short: n.name || '', desc: '', eg: '', by: null }));
+        }
         LIVE.axes = rows.map((n) => ({
           short: n.name || '',
           count: perDept[(n.name || '').trim().toLowerCase()] || 0,
         }));
       }
-      populateDoneLive();
-      runSimDoneLive();
+      state.phase = 'report';
+      state.reportOpened = true;
       state.stageIdx = STAGES.length;
       // Final settle pass: header ✓ + settled footer on the Step 1/2 cards
       // (mid-replay refreshes may have left an in-progress state).
@@ -1853,15 +2043,17 @@ export function createStudio(onExit, onProfile) {
       refreshProc2();
       refreshProc3();
       refreshProc4();
+      el.classList.remove(`${NS}-running`);
       bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();
+      state.tab = 'record';
       renderWork();
       updateProgressHeader();
     } catch (e) {
       console.warn('[studio] demo session failed:', e);
-      bubble('sys', '⚠ Could not load the demo — please try again.');
+      if (alive()) bubble('sys', '⚠ Could not load the demo — please try again.');
     } finally {
-      loadOverlay.remove();
+      cleanup();
     }
   }
 
@@ -2239,6 +2431,7 @@ export function createStudio(onExit, onProfile) {
   // empty state to a review/confirm card (the old Scenario page's fields),
   // and running is a deliberate click, not implicit on the last answer.
   function start() {
+    cancelDemoReplay();           // a new session shell kills any running demo choreography
     thread.innerHTML = '';
     askSlot.innerHTML = '';
     stickBottom = true;           // fresh session starts pinned to the bottom
@@ -6183,6 +6376,12 @@ function _injectStyles() {
   .st-empty-svg--pulse{animation:st-blink 1.6s ease infinite;}
   /* LOADING letters loader (test/ design pick) — full-page overlay while a
      saved run's data loads on re-entry. Sits above chat + workbench. */
+  /* Live-demo replay: floating "skip" pill (bottom-right of the work area). */
+  .st-demo-skip{position:absolute; right:22px; bottom:24px; z-index:55;}
+  .st-demo-skip button{font:inherit; font-size:.76rem; color:var(--st-mut); background:var(--st-card);
+    border:1px solid var(--st-line); border-radius:999px; padding:.45rem .9rem; cursor:pointer;
+    box-shadow:0 4px 14px rgba(16,17,22,.10);}
+  .st-demo-skip button:hover{color:var(--st-accent); border-color:var(--st-accent);}
   .st-load-overlay{position:absolute; inset:0; z-index:80; background:var(--st-paper);
     display:flex; align-items:center; justify-content:center;}
   .st-loader{--ANIMATION-DELAY-MULTIPLIER:70ms; color:var(--st-ink); padding:0; margin:0;

@@ -170,23 +170,23 @@ def propose_structure(topic: str, angle: Any, *, marginals: Optional[Dict[str, A
                       complete_fn: Optional[AnalyzeFn] = None) -> list:
     """The editable hierarchy shown to the user before a run.
 
-    Org angles → LLM-proposed ministries/departments (+sub-units) for THIS
-    topic. Population angle → the demographic segments implied by the
-    classifier's marginals (the user sees who the crowd is). Empty list on
-    failure — the run then proceeds exactly as an unconfirmed run would.
+    ALWAYS the LLM-proposed ministries/departments (+sub-units) for THIS
+    topic — Step 1 is the decision core, so it shows ORGANIZATIONS for every
+    angle. Population-angle topics used to surface the classifier's
+    demographic segments here instead, which the frontend rendered under the
+    "Core Organizations" title ("Bottom 10%", "Northeast", …). The crowd's
+    composition still rides `marginals` (kept in the analyze-topic payload,
+    drives agent amplification) — it just isn't presented as the decision
+    core. Empty list on failure — the run then proceeds exactly as an
+    unconfirmed run would. `marginals` is unused now but kept for signature
+    compatibility.
     """
     a = str(getattr(angle, "value", angle) or "").lower()
+    # Person/population topics still get an ORG decision core (who governs /
+    # regulates / responds to the shock) — feeding "population" into the
+    # prompt nudged the LLM back toward segments.
     if a in ("population", "", "person"):
-        segs = []
-        for dim, buckets in (marginals or {}).items():
-            if isinstance(buckets, dict):
-                for label, w in buckets.items():
-                    try:
-                        segs.append({"name": str(label), "dim": str(dim),
-                                     "share": round(float(w or 0), 3)})
-                    except (TypeError, ValueError):
-                        continue
-        return segs
+        a = "organization"
     if complete_fn is None:
         try:
             from .llm_adapter import complete as complete_fn  # type: ignore
