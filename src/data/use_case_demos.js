@@ -31,6 +31,8 @@ import aiWhitecollarReport from './reports/ai-whitecollar.js';
 import aiLaborBuffersReport from './reports/ai-labor-buffers.js';
 import sovereignAiFundsReport from './reports/sovereign-ai-funds.js';
 import brexitProductivityReport from './reports/brexit-productivity.js';
+import glp1EconomyReport from './reports/glp1-economy.js';
+import aiDatacenterPowerReport from './reports/ai-datacenter-power.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -54,9 +56,9 @@ export const USE_CASE_DEMOS = [
     ],
     report: diversificationReport, // real generated report (./reports/diversification.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts non-oil GDP share +6.8pp over 5 years, ~140K net private-sector jobs, +$4.2B annual FDI by year 5. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts the non-oil GDP share to 58–62% by year 5 (from ~50–55%), with a 1.8× direct employment multiplier and a near-doubling of annual FDI inflows. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
       { re: /risk|风险|downside/i, a: 'Top risks: (1) skilled-labour shortfall — ~45% of new roles need imported/retrained talent; (2) regional substitution as neighbouring free zones compete for the same anchors; (3) Dutch-disease real-exchange drag if hydrocarbon revenue stays dominant. See the Risk Register.' },
-      { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. Baseline reaches +$4.2B incremental annual FDI by year 5.' },
+      { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. The base case points to a near-doubling of annual FDI inflows by year 5.' },
     ],
     kg: diversificationReport.kg,
   },
@@ -182,7 +184,7 @@ export const USE_CASE_DEMOS = [
     params: { timeHorizon: '7y', agentCount: 2000 },
     hero: [
       { num: '<em>18.4</em>GW', label: 'AI data-center capacity<br><span>projected by 2035</span>' },
-      { num: '+<em>16.6–33.3</em>K', label: 'Total jobs created<br><span>direct, indirect and induced</span>' },
+      { num: '<em>12,000</em>+', label: 'High-skill jobs created<br><span>by 2033, base case</span>' },
       { num: '<em>11.7→18</em>%', label: 'Digital economy share<br><span>of non-oil GDP, base case</span>' },
     ],
     feed: [
@@ -334,6 +336,75 @@ export const USE_CASE_DEMOS = [
     ],
     report: brexitProductivityReport, // real generated report (./reports/brexit-productivity.js)
     kg: brexitProductivityReport.kg,
+  },
+
+  // ── 14 · Health & consumer economy — GLP-1 mass adoption ───────────────
+  {
+    id: 'glp1-economy',
+    scenario: 'Model the economic impact of mass GLP-1 weight-loss-drug adoption — the effect on grocery and food-system spending and on U.S. GDP, across the 6-month adoption shock, a 5-year at-scale phase, and the long-run productivity horizon.',
+    params: { timeHorizon: '5y', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_d709808734f9
+    outcome: {
+      metric: 'GLP-1 adoption by 2031',
+      axisLabel: 'Share of U.S. adult population on GLP-1 by 2031 (%)',
+      headline: '16–20%',
+      headlineLabel: 'Base case (50% probability)',
+      unit: 'pct',
+      signed: false,
+      estimates: [
+        { name: 'Bear (25%)', lo: 10, hi: 14 },
+        { name: 'Base (50%)', lo: 16, hi: 20, primary: true },
+        { name: 'Bull (25%)', lo: 22, hi: 26 },
+      ],
+      note: 'Adoption speed hinges on Medicare/Medicaid coverage and oral formulations. Grocery spend falls 5.3–6% within six months (8.6% for high-income households), and the productivity + healthcare-savings channel points to a ~0.4% long-run GDP uplift against obesity\'s 4.4% drag.',
+    },
+    hero: [
+      { num: '−<em>5.3–6</em>%', label: 'Grocery spend cut<br><span>within 6 months of GLP-1 start</span>' },
+      { num: '+<em>0.4</em>%', label: 'Long-run U.S. GDP uplift<br><span>productivity + healthcare savings</span>' },
+      { num: '<em>12.4</em>%', label: 'U.S. population on GLP-1<br><span>by 2026, up from 5.8% in 2024</span>' },
+    ],
+    feed: [
+      { name: 'Grocery & CPG Desk', handle: '@shelf_watch', round: 11, text: 'The −5.3 to −6% grocery cut in the first six months is landing hardest on processed, calorie-dense categories — some seeing double-digit contraction. Portfolio pivot toward fresh and premium is no longer optional.', up: 1720, repost: 480, sentiment: 'NEGATIVE' },
+      { name: 'Health Economics Desk', handle: '@glp1_econ', round: 30, text: 'Gross food-system headwind is real, but net the story is a ~0.4% GDP uplift: recovered productivity plus healthcare savings against obesity\'s 4.4% drag and $173B annual burden. The swing variable is coverage.', up: 2480, repost: 960, sentiment: 'NEUTRAL' },
+      { name: 'Marcus Bell', handle: '@midincome_user', round: 45, text: 'Middle-income GLP-1 user here: my food costs dropped (great) but the equity gap is real — high-income households cut 8.6% while lower-income access is gated by price and insurance. Not everyone gets the same deal.', up: 1310, repost: 590, sentiment: 'NEUTRAL' },
+    ],
+    report: glp1EconomyReport, // real generated report (./reports/glp1-economy.js)
+    kg: glp1EconomyReport.kg,
+  },
+
+  // ── 15 · Tech infrastructure — AI data-center buildout & the grid ──────
+  {
+    id: 'ai-datacenter-power',
+    scenario: 'Model the 2026–2031 global AI data-center buildout — the cumulative capex bill and the power-demand load it places on the grid, across capex, power demand (GW), grid share, and household electricity-cost effects.',
+    params: { timeHorizon: '5y', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_04b157e6e775
+    outcome: {
+      metric: 'Global data-center power demand by 2030',
+      axisLabel: 'Installed data-center power demand by 2030 (GW), from ~280 GW today',
+      headline: '550–600 GW',
+      headlineLabel: 'Base case, by 2030',
+      unit: 'gw',
+      unitSuffix: ' GW',
+      signed: false,
+      estimates: [
+        { name: 'Bear', lo: 420, hi: 480 },
+        { name: 'Base', lo: 550, hi: 600, primary: true },
+        { name: 'Bull', lo: 620, hi: 680 },
+      ],
+      note: 'Global data-center power demand roughly doubles from ~280 GW (2023) toward 550–680 GW by 2030, reaching 15–20% of peak grid demand in leading jurisdictions. The binding constraint shifts from capital to the grid; household electricity costs rise where load outpaces new supply.',
+    },
+    hero: [
+      { num: '$<em>7.6–8.1</em>T', label: 'Cumulative AI data-center capex<br><span>through 2030, global sector</span>' },
+      { num: '<em>280→620–680</em>', label: 'Data-center power demand (GW)<br><span>2023 → 2030, baseline forecast</span>' },
+      { num: '<em>15–20</em>%', label: 'Share of peak grid demand<br><span>by 2030, leading jurisdictions</span>' },
+    ],
+    feed: [
+      { name: 'Grid Strategy Desk', handle: '@grid_watch', round: 12, text: 'Global data-center load roughly doubles to 620–680 GW by 2030 and hits 15–20% of peak grid demand in leading markets. The binding constraint has shifted from capital to interconnection — you can finance a campus faster than you can power it.', up: 1780, repost: 500, sentiment: 'NEUTRAL' },
+      { name: 'Utility Equity Analyst', handle: '@ratepayer_view', round: 31, text: 'The equity issue is being overlooked in the AI enthusiasm. Where load outpaces new supply, households eat the electricity-cost pass-through while the tax breaks flow to hyperscalers. Grid-cost allocation is the real fight.', up: 1420, repost: 640, sentiment: 'NEGATIVE' },
+      { name: 'Infra Capital Desk', handle: '@supercycle', round: 45, text: '$7.6–8.1T of capex through 2030 — $600B+ in 2026 alone. This is a financing transition as much as a compute race; the marginal dollar increasingly funds power and transmission, not just chips.', up: 2360, repost: 910, sentiment: 'NEUTRAL' },
+    ],
+    report: aiDatacenterPowerReport, // real generated report (./reports/ai-datacenter-power.js)
+    kg: aiDatacenterPowerReport.kg,
   },
 ];
 

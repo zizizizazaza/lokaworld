@@ -55,7 +55,7 @@
 
 ---
 
-## 7. GLP-1 / Ozempic (i:1)
+## 7. GLP-1 / Ozempic (i:1) ✅
 **对标**：Goldman Sachs（GDP +0.4% @30M users）、Cornell（食杂 −5.3% within 6mo）、Big Chalk（$6.5B）
 
 **Prompt**

@@ -379,7 +379,7 @@ function _fmtOutcome(v, o) {
   const a = Math.abs(v);
   if (o.unit === 'usdM') return a >= 1000 ? `${sign}$${(a / 1000).toFixed(1)}B` : `${sign}$${a}M`;
   if (o.unit === 'pct') return `${sign}${a}%`;
-  return `${sign}${a}`;
+  return `${sign}${a}${o.unitSuffix || ''}`;
 }
 function _outcomeRangeHtml(o) {
   const est = (o && o.estimates) || [];
