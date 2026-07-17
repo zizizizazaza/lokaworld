@@ -116,6 +116,12 @@ const HORIZON_OPTIONS = [
   ['1w', '1 week'], ['2w', '2 weeks'], ['4w', '4 weeks'], ['12w', '12 weeks · quarter'], ['52w', '52 weeks · annual'],
 ];
 const CONFIDENCE_OPTIONS = ['80', '90', '95', '99'];
+// Confidence is chosen on a qualitative slider (tighter↔wider), not as a raw
+// percentage — these are the discrete stops the slider snaps to.
+const CONF_STEPS = CONFIDENCE_OPTIONS.map(Number);
+// Plain-language labels for the outcome-paths segmented control (data-val
+// stays single/dual/triple so state + backend payload are unchanged).
+const MODE_LABELS = [['single', 'Most likely'], ['dual', 'Best & worst'], ['triple', 'Best · Middle · Worst']];
 const MODEL_OPTIONS = [
   ['io', 'Input-Output'], ['cge', 'CGE'], ['mc', 'Monte Carlo'], ['dsge', 'DSGE'], ['var', 'VAR / Bayesian'],
 ];
@@ -1178,6 +1184,13 @@ export function createStudio(onExit, onProfile) {
   function applyAnalysis(d) {
     if (!d || state.simStarted) return;
     state._analysis = d;
+    // Pre-fill the time horizon from the topic (backend infers it) unless the
+    // user already picked one by hand. Independent of structure edits, so it
+    // runs before the structEdited early-return below.
+    if (d.time_horizon && !state._horizonTouched
+        && HORIZON_OPTIONS.some(([v]) => v === d.time_horizon)) {
+      state.config.horizon = d.time_horizon;
+    }
     // Landed AFTER the timeout reveal and the user already reshaped the
     // structure by hand — keep their edits (angle/summary/marginals above
     // still feed the run); only swap untouched data.
@@ -2245,8 +2258,9 @@ export function createStudio(onExit, onProfile) {
       } else if (failed) {
         bubble('sys', failMsg);
       }
-      bubble('sys', 'Configuration ready — two quick setup steps below: first the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit either, then run.');
+      bubble('sys', 'Configuration ready — first confirm the <strong>analysis parameters</strong>, then two quick setup steps: the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit any of them, then run.');
       state.ready = true;
+      state.setupStep = 0;  // open on the config pre-step, before Step 1
       renderWork();       // right panel swaps the analyzing state for the Frame-the-Core preview
       showReviewForm();   // the review/confirm form lives above the composer, not in the right panel
     };
@@ -3264,7 +3278,7 @@ export function createStudio(onExit, onProfile) {
     // Scenario phase: before the Q&A, stage 1 is "up next"; once the intake
     // wizard is open, the active stage tracks the current setup step (1 or 2).
     if (!state.ready) return i === 0 ? 'active' : 'pending';
-    const active = state.setupStep - 1;
+    const active = Math.max(0, state.setupStep - 1);  // config pre-step (0) shows Stage 1 as up-next
     if (i < active) return 'done';
     if (i === active) return 'active';
     return 'pending';
@@ -3278,9 +3292,10 @@ export function createStudio(onExit, onProfile) {
       return { title: `Task Progress ${state.stageIdx}/${N}`, sub: `Stage ${Math.min(state.stageIdx + 1, N)}: ${s.name} — ${s.out}` };
     }
     if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ${state.analyzing ? 'analyzing your scenario…' : 'ready to start'}` };
-    const done = state.setupStep - 1;
+    if (state.setupStep === 0) return { title: `Task Progress 0/${N}`, sub: 'Setup: Configuration — confirm the analysis parameters' };
+    const done = Math.max(0, state.setupStep - 1);
     const s = STAGES[Math.min(done, N - 1)];
-    return { title: `Task Progress ${done}/${N}`, sub: `Stage ${state.setupStep}: ${s.name} — ${s.out}` };
+    return { title: `Task Progress ${done}/${N}`, sub: `Stage ${Math.max(1, state.setupStep)}: ${s.name} — ${s.out}` };
   }
 
   // Workbench header: a small "window title" for the floating card, plus
@@ -3477,16 +3492,21 @@ export function createStudio(onExit, onProfile) {
   // and the persistent Config tab.
   function configAdvancedHtml() {
     const cfg = state.config;
+    let confIdx = CONF_STEPS.indexOf(+cfg.confidence);
+    if (confIdx < 0) confIdx = 0;
     return `
-      <div class="${NS}-review-grid">
-        <label class="${NS}-review-field">
-          <span>Time horizon</span>
-          <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
-        </label>
-        <label class="${NS}-review-field">
-          <span>Confidence level</span>
-          <select id="${NS}-cfg-confidence">${CONFIDENCE_OPTIONS.map((c) => `<option value="${c}"${+c === cfg.confidence ? ' selected' : ''}>${c}%</option>`).join('')}</select>
-        </label>
+      <label class="${NS}-review-field">
+        <span>Time horizon</span>
+        <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      </label>
+      <div class="${NS}-review-field ${NS}-conf">
+        <span>Forecast range <i class="${NS}-info" tabindex="0" data-tip="How wide a band the forecast commits to. More decisive gives a narrower range that can miss more often; more cautious gives a wider range that's more likely to contain the real outcome.">i</i></span>
+        <div class="${NS}-conf-slider">
+          <div class="${NS}-conf-track"></div>
+          <div class="${NS}-conf-dots">${CONF_STEPS.map((_, i) => `<span class="${NS}-conf-dot${i <= confIdx ? ' is-on' : ''}"></span>`).join('')}</div>
+          <input type="range" min="0" max="${CONF_STEPS.length - 1}" step="1" value="${confIdx}" id="${NS}-cfg-confidence" class="${NS}-conf-range">
+        </div>
+        <div class="${NS}-conf-ends"><span>More decisive</span><span>More cautious</span></div>
       </div>
       <label class="${NS}-slider">
         <span>Simulation rounds</span>
@@ -3499,15 +3519,9 @@ export function createStudio(onExit, onProfile) {
         <b id="${NS}-cfg-agents-v">${cfg.agents}</b>
       </label>
       <div class="${NS}-review-field">
-        <span>Scenario mode <i class="${NS}-info" tabindex="0" data-tip="How many outcome paths the report explores — Single (most-likely), Dual (optimistic + pessimistic), or Triple (bull / base / bear).">i</i></span>
+        <span>Outcomes to explore <i class="${NS}-info" tabindex="0" data-tip="How many futures the report lays out — just the most likely one, a best & worst pair, or best / middle / worst.">i</i></span>
         <div class="${NS}-review-seg" id="${NS}-cfg-mode">
-          ${['single', 'dual', 'triple'].map((m) => `<button type="button" data-val="${m}" class="${m === cfg.mode ? 'is-on' : ''}">${m[0].toUpperCase()}${m.slice(1)}</button>`).join('')}
-        </div>
-      </div>
-      <div class="${NS}-review-field">
-        <span>Economic models <i class="${NS}-info" tabindex="0" data-tip="Which economic methods the analysis is grounded in — Input-Output & CGE (economy-wide ripple effects), Monte Carlo (uncertainty ranges), DSGE & VAR (forecasting).">i</i></span>
-        <div class="${NS}-review-chips" id="${NS}-cfg-models">
-          ${MODEL_OPTIONS.map(([k, l]) => `<button type="button" data-key="${k}" class="${cfg.models.includes(k) ? 'is-on' : ''}">${l}</button>`).join('')}
+          ${MODE_LABELS.map(([m, l]) => `<button type="button" data-val="${m}" class="${m === cfg.mode ? 'is-on' : ''}">${l}</button>`).join('')}
         </div>
       </div>`;
   }
@@ -3578,6 +3592,18 @@ export function createStudio(onExit, onProfile) {
   //   Step 1 · Organizations — the organizations that drive the outcome
   //   Step 2 · Stakeholder Groups — the participant groups recruited around the core
   function reviewHtml() {
+    if (state.setupStep === 0) {
+      // Pre-step: confirm the analysis parameters (horizon / confidence /
+      // rounds / agents / mode / models) BEFORE editing the world. Same
+      // advanced fields as the persistent Config tab, surfaced up front so
+      // the user sets the run's shape before Step 1.
+      return `
+        <div class="${NS}-review ${NS}-step1">
+          <div class="${NS}-review-head"><h3>Configuration</h3><p>Confirm the analysis parameters before we build the world.</p></div>
+          ${configAdvancedHtml()}
+          <button type="button" class="${NS}-review-run" id="${NS}-cfg-next">Next: organizations →</button>
+        </div>`;
+    }
     if (state.setupStep === 2) {
       return `
         <div class="${NS}-review ${NS}-step1">
@@ -3600,7 +3626,10 @@ export function createStudio(onExit, onProfile) {
           <div class="${NS}-ce-list" id="${NS}-core-list">${coreListHtml()}</div>
           <button type="button" class="${NS}-ce-add" id="${NS}-core-add">+ Add organization</button>
         </div>
-        <button type="button" class="${NS}-review-run" id="${NS}-next">Next: stakeholder groups →</button>
+        <div class="${NS}-step-actions">
+          <button type="button" class="${NS}-step-back" id="${NS}-back-cfg">← Back</button>
+          <button type="button" class="${NS}-review-run" id="${NS}-next">Next: stakeholder groups →</button>
+        </div>
       </div>`;
   }
 
@@ -3609,9 +3638,14 @@ export function createStudio(onExit, onProfile) {
   function wireConfigFields(onChange) {
     const ch = () => { if (typeof onChange === 'function') onChange(); };
     const h = el.querySelector(`#${NS}-cfg-horizon`);
-    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; ch(); });
+    if (h) h.addEventListener('change', () => { state.config.horizon = h.value; state._horizonTouched = true; ch(); });
     const c = el.querySelector(`#${NS}-cfg-confidence`);
-    if (c) c.addEventListener('change', () => { state.config.confidence = +c.value; ch(); });
+    if (c) {
+      const dots = el.querySelectorAll(`.${NS}-conf-dot`);
+      const syncConf = () => dots.forEach((d, i) => d.classList.toggle('is-on', i <= +c.value));
+      c.addEventListener('input', () => { state.config.confidence = CONF_STEPS[+c.value] || CONF_STEPS[0]; syncConf(); ch(); });
+      syncConf();
+    }
     const rSlider = el.querySelector(`#${NS}-cfg-rounds`), rVal = el.querySelector(`#${NS}-cfg-rounds-v`);
     if (rSlider) rSlider.addEventListener('input', () => { state.config.rounds = +rSlider.value; rVal.textContent = rSlider.value; ch(); });
     const aSlider = el.querySelector(`#${NS}-cfg-agents`), aVal = el.querySelector(`#${NS}-cfg-agents-v`);
@@ -3621,16 +3655,26 @@ export function createStudio(onExit, onProfile) {
       el.querySelectorAll(`#${NS}-cfg-mode button`).forEach((x) => x.classList.toggle('is-on', x === b));
       ch();
     }));
-    el.querySelectorAll(`#${NS}-cfg-models button`).forEach((b) => b.addEventListener('click', () => {
-      b.classList.toggle('is-on');
-      const k = b.dataset.key;
-      if (state.config.models.includes(k)) state.config.models = state.config.models.filter((x) => x !== k);
-      else state.config.models.push(k);
-      ch();
-    }));
   }
 
   function wireReview() {
+    // Config pre-step (setupStep 0): live-edit the advanced knobs, then
+    // advance to Step 1 (organizations).
+    wireConfigFields();
+    const cfgNext = el.querySelector(`#${NS}-cfg-next`);
+    if (cfgNext) cfgNext.addEventListener('click', () => {
+      state.setupStep = 1;
+      showReviewForm();
+      updateProgressHeader();
+      renderWork();
+    });
+    const backCfg = el.querySelector(`#${NS}-back-cfg`);
+    if (backCfg) backCfg.addEventListener('click', () => {
+      state.setupStep = 0;
+      showReviewForm();
+      updateProgressHeader();
+      renderWork();
+    });
     const runBtn = el.querySelector(`#${NS}-run`);
     if (runBtn) runBtn.addEventListener('click', () => {
       recordDimsCard();               // record the confirmed dimensions in the thread
@@ -4921,6 +4965,31 @@ export function createStudio(onExit, onProfile) {
       reattachLiveRun().then((ok) => { if (!ok) loadRealData(); });
     }
   };
+  // ── Info tooltips ──────────────────────────────────────────────────────
+  // A body-level fixed tooltip for .st-info icons. A pure-CSS ::after gets
+  // clipped by the scrollable config/review card (overflow-y:auto); a fixed
+  // node in <body> escapes every overflow ancestor. Delegated on `el`, so it
+  // covers every .st-info the studio renders (intake config step + Config tab).
+  let _infoTip = null;
+  function showInfoTip(icon) {
+    if (!_infoTip) { _infoTip = document.createElement('div'); _infoTip.className = `${NS}-infotip`; document.body.appendChild(_infoTip); }
+    _infoTip.textContent = icon.getAttribute('data-tip') || '';
+    _infoTip.style.display = 'block';
+    const r = icon.getBoundingClientRect();
+    const tw = _infoTip.offsetWidth, th = _infoTip.offsetHeight;
+    let top = r.top - th - 8;              // prefer above the icon
+    if (top < 8) top = r.bottom + 8;       // flip below when there's no room
+    const left = Math.min(Math.max(8, r.left - 4), window.innerWidth - tw - 8);
+    _infoTip.style.left = `${left}px`;
+    _infoTip.style.top = `${top}px`;
+  }
+  function hideInfoTip() { if (_infoTip) _infoTip.style.display = 'none'; }
+  const _tipHit = (e) => (e.target.closest ? e.target.closest(`.${NS}-info`) : null);
+  el.addEventListener('mouseover', (e) => { const i = _tipHit(e); if (i) showInfoTip(i); });
+  el.addEventListener('mouseout', (e) => { if (_tipHit(e)) hideInfoTip(); });
+  el.addEventListener('focusin', (e) => { const i = _tipHit(e); if (i) showInfoTip(i); });
+  el.addEventListener('focusout', (e) => { if (_tipHit(e)) hideInfoTip(); });
+
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
     clearInterval(simTimer);
@@ -4929,6 +4998,7 @@ export function createStudio(onExit, onProfile) {
     clearKGTimers();
     teardownKG();
     teardownSparkles();
+    hideInfoTip();
   };
 
   return el;
@@ -5672,11 +5742,12 @@ function _injectStyles() {
     border:1px solid var(--st-line); color:var(--st-mut); font-family:'JetBrains Mono',monospace; font-size:.62rem;
     font-weight:600; font-style:normal; cursor:help; position:relative; vertical-align:middle; margin-left:.15rem; text-transform:none;}
   .st-info:hover, .st-info:focus{color:var(--st-accent); border-color:var(--st-accent); outline:none;}
-  .st-info:hover::after, .st-info:focus::after{content:attr(data-tip); position:absolute; left:0; bottom:calc(100% + 8px);
-    width:250px; background:#1c2030; color:#e6e9f0; font-family:inherit; font-size:.72rem; font-weight:400; line-height:1.5;
-    letter-spacing:0; text-transform:none; padding:.6rem .75rem; border-radius:9px; box-shadow:0 8px 24px rgba(0,0,0,.22); z-index:40; pointer-events:none;}
-  .st-info:hover::before, .st-info:focus::before{content:''; position:absolute; left:5px; bottom:calc(100% + 3px);
-    border:5px solid transparent; border-top-color:#1c2030; z-index:40;}
+  /* Tooltip is rendered in a body-level fixed node (see initInfoTips) so it
+     escapes the scrollable config/review card that used to clip a CSS ::after. */
+  .st-infotip{position:fixed; z-index:9999; display:none; width:250px; max-width:calc(100vw - 16px);
+    background:#1c2030; color:#e6e9f0; font-family:'JetBrains Mono',monospace; font-size:.72rem; font-weight:400;
+    line-height:1.5; letter-spacing:0; text-transform:none; padding:.6rem .75rem; border-radius:9px;
+    box-shadow:0 8px 24px rgba(0,0,0,.28); pointer-events:none;}
   .st-review-field select{font:inherit; font-size:.85rem; color:var(--st-ink); background:var(--st-card);
     border:1px solid #c7c3b8; border-radius:9px; padding:.5rem .6rem; outline:none;}
   .st-review-field select:focus{border-color:var(--st-accent);}
@@ -5960,6 +6031,23 @@ function _injectStyles() {
   .st-slider{display:flex; align-items:center; gap:.8rem; margin-bottom:.7rem;}
   .st-slider span{font-size:.82rem; color:var(--st-mut); width:92px; flex:none;}
   .st-slider input{flex:1; accent-color:var(--st-accent);}
+  /* Forecast-range slider — Claude effort-slider style: a pill track with a
+     dot per stop and a rounded accent thumb. Reused on the light intake card
+     and the dark Config tab (same light-boxed control as the selects). */
+  .st-conf-slider{position:relative; height:26px; display:flex; align-items:center; margin:.2rem 0 .45rem;}
+  .st-conf-track{position:absolute; inset:0; border-radius:13px; background:var(--st-card); border:1px solid #c7c3b8;}
+  .st-conf-dots{position:absolute; left:0; right:0; display:flex; justify-content:space-between; padding:0 11px; pointer-events:none;}
+  .st-conf-dot{width:5px; height:5px; border-radius:50%; background:#c3bdae; transition:background .15s;}
+  .st-conf-dot.is-on{background:var(--st-accent);}
+  .st-conf-range{position:relative; width:100%; height:26px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
+  .st-conf-range:focus{outline:none;}
+  .st-conf-range::-webkit-slider-runnable-track{height:26px; background:transparent; border:0;}
+  .st-conf-range::-webkit-slider-thumb{-webkit-appearance:none; width:22px; height:22px; margin-top:2px; border-radius:50%;
+    background:var(--st-accent); border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.22); cursor:pointer;}
+  .st-conf-range::-moz-range-track{height:26px; background:transparent; border:0;}
+  .st-conf-range::-moz-range-thumb{width:22px; height:22px; border-radius:50%; background:var(--st-accent);
+    border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.22); cursor:pointer;}
+  .st-conf-ends{display:flex; justify-content:space-between; font-size:.72rem; color:var(--st-mut);}
   .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
   .st-slider b.is-accent{color:var(--st-accent);}
   `;
