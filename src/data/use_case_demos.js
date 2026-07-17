@@ -33,6 +33,7 @@ import sovereignAiFundsReport from './reports/sovereign-ai-funds.js';
 import brexitProductivityReport from './reports/brexit-productivity.js';
 import glp1EconomyReport from './reports/glp1-economy.js';
 import aiDatacenterPowerReport from './reports/ai-datacenter-power.js';
+import worldCup2026Report from './reports/world-cup-2026.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -405,6 +406,40 @@ export const USE_CASE_DEMOS = [
     ],
     report: aiDatacenterPowerReport, // real generated report (./reports/ai-datacenter-power.js)
     kg: aiDatacenterPowerReport.kg,
+  },
+
+  // ── 16 · Major events — FIFA World Cup 2026 (US · Canada · Mexico) ─────
+  {
+    id: 'world-cup-2026',
+    scenario: 'Model the economic impact of the FIFA World Cup 2026 across the US, Canada & Mexico using an input-output framework — tournament-window activity, quarterly GDP growth contribution in Q2/Q3 2026, and the long-run effect, distinguishing gross output from net impact after displacement.',
+    params: { timeHorizon: '12mo', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_c1c050389009
+    outcome: {
+      metric: 'Gross output vs. net long-run effect',
+      axisLabel: 'GDP contribution ($), tournament gross vs. durable net',
+      headline: '$62B',
+      headlineLabel: 'Global gross GDP contribution (FIFA-WTO)',
+      unit: 'usdM',
+      signed: false,
+      estimates: [
+        { name: 'Global gross', lo: 62000, hi: 62000, primary: true },
+        { name: 'US gross output', lo: 30500, hi: 30500 },
+        { name: 'Net long-run', lo: 0, hi: 0 },
+      ],
+      note: 'Headline gross output reaches $62B globally ($30.5B in the US, ~185K American jobs), but the net long-run GDP effect approaches zero once displacement and substitution are modeled — much tournament-window spending reallocates existing activity. Quarterly lift is modest (US +0.15–0.25pp, Mexico +0.30–0.45pp).',
+    },
+    hero: [
+      { num: '$<em>62</em>B', label: 'Global gross GDP contribution<br><span>FIFA-WTO joint study</span>' },
+      { num: '$<em>30.5</em>B', label: 'US economic output<br><span>incl. venue capex · ~185K jobs</span>' },
+      { num: '≈<em>0</em>', label: 'Net long-run GDP effect<br><span>after displacement & substitution</span>' },
+    ],
+    feed: [
+      { name: 'Host City Economics', handle: '@wc2026_econ', round: 12, text: 'Headline is $62B global gross output ($30.5B in the US), but a lot of that is venue capex and reallocated spending. The honest read: a real tournament-window pulse, a modest quarterly bump, and a net long-run effect that approaches zero.', up: 1760, repost: 500, sentiment: 'NEUTRAL' },
+      { name: 'Labor Data Desk', handle: '@jobs_watch', round: 30, text: 'The 185K US jobs figure is mostly temporary and partly displaced from other sectors in the same quarter. Watch the June payroll data — the net employment bump tends to be far smaller than the gross headline.', up: 1380, repost: 610, sentiment: 'NEGATIVE' },
+      { name: 'Broadcast & Sponsorship', handle: '@rights_desk', round: 45, text: 'From the media side the tournament is a genuine windfall — global audience, sponsor activation, $2.5B in US venue upgrades. The economics are real for hospitality and broadcast; the macro-GDP story is smaller than the marketing.', up: 2210, repost: 840, sentiment: 'NEUTRAL' },
+    ],
+    report: worldCup2026Report, // real generated report (./reports/world-cup-2026.js)
+    kg: worldCup2026Report.kg,
   },
 ];
 
