@@ -547,7 +547,18 @@ export function createStudio(onExit, onProfile) {
         lastTopic = t;
         return;
       }
-      // Engagement (comment/like/repost/quote-without-content/follow).
+      // FOLLOW targets a USER, not a post — ledger only. Attaching it to a
+      // topic misfiled it (fallback picked the latest topic's author, which
+      // rendered as agents "following themselves" and inflated that topic).
+      if (/FOLLOW/.test(type)) {
+        g.activity.push({
+          kind: type, who,
+          target: args.target_user_name || a.target_name || '',
+          text: '', ts: String(a.timestamp || ''),
+        });
+        return;
+      }
+      // Engagement (comment/like/repost/quote-without-content).
       // Best match first: LIKE/REPOST args carry the original post's content
       // — attach to THAT exact topic. Then the target author's nearest topic
       // at-or-before this round. Comments carry no post reference at all →
@@ -659,6 +670,11 @@ export function createStudio(onExit, onProfile) {
       };
       g.topics.push(t);
       LIVE.allTopics.push(t);
+      return;
+    }
+    // FOLLOW targets a user, not a post — ledger only, never topic-attached.
+    if (/FOLLOW/.test(kind)) {
+      g.activity.push({ kind, who, target: d.target_name || '', text: '', ts: String(d.timestamp || '') });
       return;
     }
     // Engagement. For likes/reposts the event content carries the ORIGINAL
