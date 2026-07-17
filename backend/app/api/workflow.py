@@ -367,6 +367,18 @@ def workflow_analyze_topic():
         axes_res = generate_axes(question, angle=angle, structure=structure,
                                  return_owners=True)
         axes, axis_owners = axes_res if axes_res else ([], [])
+        # Suggest a default time horizon from the topic: the LLM returns an
+        # inferred window in weeks (null if the topic states none); snap it to
+        # the closest option the UI offers so the dropdown pre-fills sensibly.
+        time_horizon = None
+        hw = analysis.get("horizon_weeks")
+        try:
+            hw = int(hw) if hw is not None else None
+        except (TypeError, ValueError):
+            hw = None
+        if hw and hw > 0:
+            options = [(1, "1w"), (2, "2w"), (4, "4w"), (12, "12w"), (52, "52w")]
+            time_horizon = min(options, key=lambda o: abs(o[0] - hw))[1]
         return jsonify({"success": True, "data": {
             "angle": angle,
             "summary": analysis.get("summary", ""),
@@ -374,6 +386,7 @@ def workflow_analyze_topic():
             "structure": structure,
             "axes": axes,
             "axis_owners": axis_owners,
+            "time_horizon": time_horizon,
         }})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-topic failed: {e}", exc_info=True)

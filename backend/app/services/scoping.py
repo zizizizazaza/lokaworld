@@ -59,6 +59,7 @@ def _analyze_user(topic: str) -> str:
         '  "suggested_angle": "population|company|government|institution|market",\n'
         '  "suggested_geo_level": "none|country|state|district",\n'
         '  "needs_population": true|false,\n'
+        '  "horizon_weeks": <整数或null>,  // 话题里若明确/隐含时间窗口，折算成周数(如一个季度≈12、一年≈52、赛事窗口按实际)；没提到就填 null\n'
         '  "marginals": {"<维度>": {"<桶>": <占比0~1>}},  // 贴合该国真实人口，含地区/年龄/性别等，选举可加党派\n'
         '  "poll": {"question": "<面向受访者的真实问题>", "options": ["<真实选项>"]}\n'
         "}"
@@ -72,7 +73,8 @@ def analyze_topic(topic: str, *, analyze_fn: Optional[AnalyzeFn] = None) -> Dict
     """
     default = {"summary": topic, "scale": "medium", "domains": [],
                "suggested_angle": "population", "suggested_geo_level": "none",
-               "needs_population": True, "marginals": {}, "poll": {}}
+               "needs_population": True, "marginals": {}, "poll": {},
+               "horizon_weeks": None}
     if analyze_fn is None:
         try:
             from .llm_adapter import complete as analyze_fn  # type: ignore
