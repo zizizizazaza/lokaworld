@@ -4930,23 +4930,6 @@ export function createStudio(onExit, onProfile) {
   }
   function renderRecordWork() {
     teardownKG();
-    // A REAL run that hasn't produced any rounds yet (setup stages / first
-    // round still executing) must NOT fall back to the mock dataset — Fed
-    // demo topics posing as this scenario's live debate read as wrong data.
-    if (liveOn() && state.simStarted && !LIVE.roundsMap.size) {
-      work.innerHTML = workHeaderHtml() + `
-        <div class="${NS}-empty">
-          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
-            <path d="M14 20h44v28a4 4 0 0 1-4 4H30l-10 8v-8h-2a4 4 0 0 1-4-4z"/>
-            <path d="M24 32h24M24 40h16"/>
-          </svg>
-          <h3>No debates yet</h3>
-          <p>The agents haven't started talking — topics, replies and reactions stream in here round by round once the simulation runs.</p>
-        </div>`;
-      wireProgress();
-      wireTabs();
-      return;
-    }
     const groups = roundGroupsNow();
     // Empty / loading state — a REAL run has no debates until the simulation
     // rounds run (Stage 4). Before that, show a composed empty state instead of
