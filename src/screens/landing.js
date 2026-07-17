@@ -241,20 +241,43 @@ function buildArchSide() {
 // carries the case's DOMAIN (distinct per card, so it's information not a
 // repeated decoration); the single meta chip states the forward-projection
 // horizon. `horizon` mirrors use_case_demos.js timeHorizon.
-const USE_CASES = [
-  { i: 6, type: 'Predict a real event', title: 'The Stablecoin Ordinance and Fintech Job Growth in Hong Kong', scenario: 'HK Stablecoins Ordinance + Cyberport hub', output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: '/case-media/case-6-place.jpg' },
-  { i: 7, type: 'Explore a what-if', title: 'A $25B Sovereign AI Buildout and Digital-Economy Expansion', scenario: "An emirate's $25B AI buildout", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: '/case-media/case-7-place.jpg' },
-  { i: 8, type: 'Simulate a policy', title: 'Cutting Remittance Fees Toward Zero: Household Income in Honduras', scenario: "Honduras's $9B remittances, 6%→<1% fees", output: '$450–540M/yr retained by households', horizon: '3 years', img: '/case-media/case-8-place.jpg' },
-  { i: 9, type: 'Stress-test a shock', title: 'Automating 30% of White-Collar Work: A Cross-Country GDP Gap', scenario: 'AI automates 30% of white-collar work; US·CN·SG·UAE', output: '2.2–5.0% GDP growth gap, driven by policy', horizon: '5 years', img: '/case-media/case-9-place.jpg' },
-  { i: 10, type: 'Compare options', title: 'Cushioning AI Displacement: The Fiscal Cost per Job Protected', scenario: 'Retraining · AI-dividend · wage insurance · reallocation', output: '$18–28K fiscal cost per job protected', horizon: '10 years', img: '/case-media/case-10-place.jpg' },
-  { i: 11, type: 'Compare options', title: 'Allocating a $100B Sovereign AI Fund: Infrastructure, Talent, or Chips', scenario: 'UAE·SG·KSA each commit $100B; infra vs talent vs chips', output: 'divergent TFP, tech exports & strategic autonomy', horizon: '15 years', img: '/case-media/case-11-place.jpg' },
-  { i: 0, type: 'Simulate a policy', title: 'A $20B Non-Oil Program and Its Effect on GDP and Jobs', scenario: '$20B non-oil program', output: '+6.8pp GDP · 140K jobs', horizon: '5 years', img: '/case-media/case-0-place.jpg' },
-  { i: 1, type: 'Simulate a policy', title: 'Water Access for Two Million People: A Ten-Year Return', scenario: 'Access for 2M people', output: '3.6× 10-year return', horizon: '10 years', img: '/case-media/case-1-place.jpg' },
-  { i: 2, type: 'Predict a real event', title: 'Hosting a Year-Long World Expo: Tourism and GDP Effects', scenario: 'Year-long world expo', output: '+1.9% GDP · net-new visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
-  { i: 3, type: 'Simulate a policy', title: 'Microfinance for 100K Women and Household Income Growth', scenario: '100K women entrepreneurs', output: '+34% household income', horizon: '5 years', img: '/case-media/case-3-place.jpg' },
-  { i: 4, type: 'Simulate a policy', title: 'A 10-Year Skilled-Residency Visa: Talent Inflows and FDI', scenario: '10-year skilled visa', output: '+85K inflow/yr · unlocks FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
-  { i: 5, type: 'Stress-test a shock', title: '$3B in Coastal Adaptation: Losses Avoided by 2040', scenario: '$3B climate infrastructure', output: '$11B losses avoided by 2040', horizon: '15 years', img: '/case-media/case-5-place.jpg' },
+// NOTE (titles-first pass): 6 NEW topics (World Cup 2026, Paris 2024, AI data
+// centers, US 2025 tariffs, GLP-1, Brexit) currently point at freed demo slots
+// (i:7/3/10/9/1/11) — their card titles are final, but the case-detail content
+// behind them is placeholder and still needs to be authored. The 6 existing
+// topics (Taylor→12, HK stablecoin→6, $20B→0, World Expo→2, remittance→8,
+// skilled visa→4) map to correct demos.
+// Each case carries two filterable tags:
+//   evidence — how verifiable it is: backtested (已发生) / live (进行中) / projection (假设)
+//   domain   — what kind of impact: event / tech / policy / trade / investment
+export const USE_CASES = [
+  { i: 16, type: 'Predict a real event', evidence: 'live', domain: 'event', title: 'What hosting the World Cup is really worth.', scenario: '2026 World Cup across the US, Canada & Mexico — impact on GDP and jobs', output: '$62B global GDP · US $30.5B, 185K jobs', horizon: '12 months', img: 'https://images.unsplash.com/photo-1762013315117-1c8005ad2b41?q=80&w=1400&auto=format&fit=crop' },
+  { i: 12, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: 'Swiftonomics: what one tour does to a host city.', scenario: "Taylor Swift's Eras Tour in a host city — tourism spend and GDP", output: '$600–900M net per host city · +2–4% quarterly GDP', horizon: '6 months', img: 'https://images.unsplash.com/photo-1760966362386-e1012dbc3657?q=80&w=1400&auto=format&fit=crop' },
+  { i: 7, type: 'Explore a what-if', evidence: 'projection', domain: 'tech', title: 'Can a nation buy its way into the AI age?', scenario: "An emirate's $25B sovereign-AI buildout — compute capacity and digital-economy share", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: 'https://images.unsplash.com/photo-1716436329478-e4261139e1ca?q=80&w=1400&auto=format&fit=crop' },
+  { i: 15, type: 'Predict a real event', evidence: 'live', domain: 'tech', title: "AI's real bottleneck isn't chips — it's power.", scenario: 'The 2026–31 AI data-center buildout — capex bill and power-demand load', output: '$7.6–8.1T capex · power 280→620–680GW', horizon: '5 years', img: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?q=80&w=1400&auto=format&fit=crop' },
+  { i: 6, type: 'Simulate a policy', evidence: 'live', domain: 'policy', title: 'How one law tries to mint a fintech hub.', scenario: "Hong Kong's Stablecoins Ordinance + Cyberport hub — licensed issuers and fintech jobs", output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: 'https://images.unsplash.com/photo-1768321140168-fa4795cb03f8?q=80&w=1400&auto=format&fit=crop' },
+  { i: 9, type: 'Simulate a policy', evidence: 'live', domain: 'trade', title: 'Tariffs are a tax — guess who pays it.', scenario: 'A new round of US import tariffs — who absorbs the cost', output: '~100% consumer pass-through · ~$800/household', horizon: '1–2 years', img: 'https://images.unsplash.com/photo-1759216373394-91146ca977c7?q=80&w=1400&auto=format&fit=crop' },
+  { i: 14, type: 'Explore a what-if', evidence: 'backtested', domain: 'tech', title: "Ozempic's other side effect: the economy.", scenario: 'Mass adoption of GLP-1 weight-loss drugs — grocery spend and GDP', output: 'grocery −5.3–6% · US GDP +0.4%', horizon: '5 years', img: 'https://images.unsplash.com/photo-1599082642130-d7fc84cddb44?q=80&w=1400&auto=format&fit=crop' },
+  { i: 13, type: 'Simulate a policy', evidence: 'live', domain: 'trade', title: "Brexit's slow puncture, finally measured.", scenario: 'The UK–EU post-Brexit trade regime — long-run productivity', output: '−4% long-run productivity', horizon: '15 years', img: 'https://images.unsplash.com/photo-1758901433276-e9eba4ed0331?q=80&w=1400&auto=format&fit=crop' },
+  { i: 0, type: 'Simulate a policy', evidence: 'projection', domain: 'investment', title: 'Life after oil: does diversification pay?', scenario: "A Gulf state's $20B non-oil program — non-oil GDP and private-sector jobs", output: 'non-oil GDP 58–62% · 1.8× jobs multiplier', horizon: '5 years', img: 'https://images.unsplash.com/photo-1748373448914-1d7f882700e2?q=80&w=1400&auto=format&fit=crop' },
+  { i: 2, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: "Is hosting a world's fair worth it?", scenario: 'Hosting a year-long world expo — GDP lift and visitor volume', output: '$2.8–4.2B GDP · 8–12M visitors', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop' },
+  { i: 4, type: 'Simulate a policy', evidence: 'projection', domain: 'policy', title: 'A ten-year visa built to import talent.', scenario: 'A 10-year skilled-residency visa — talent inflow and FDI', output: '+15–25% FDI · $4–6B greenfield FDI', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop' },
+  { i: 8, type: 'Simulate a policy', evidence: 'projection', domain: 'policy', title: 'The quiet tax on sending money home.', scenario: 'Cutting remittance fees from 6% to under 1% — household income retained', output: '$450–540M/yr retained by households', horizon: '3 years', img: 'https://images.unsplash.com/photo-1744130400717-c879b6ee0b78?q=80&w=1400&auto=format&fit=crop' },
 ];
+// Tag display labels + the top filter bar (evidence group, then domain group).
+const UC_EVIDENCE = { backtested: 'Backtested', live: 'Live', projection: 'Hypothetical' };
+const UC_DOMAIN = { event: 'Event', tech: 'Tech', policy: 'Policy', trade: 'Trade & Fiscal', investment: 'Investment' };
+const UC_FILTERS = [
+  ['all', 'All'],
+  ['backtested', 'Backtested'], ['live', 'Live'], ['projection', 'Hypothetical'],
+  ['event', 'Event'], ['tech', 'Tech'], ['policy', 'Policy'], ['trade', 'Trade & Fiscal'], ['investment', 'Investment'],
+];
+// Evidence-tag icons (keyed by evidence value): check = Verified, broadcast = Live, flask = Hypothetical.
+const UC_ICON = {
+  backtested: '<svg class="lw-uc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.4 12.3l2.4 2.4 4.8-5.2"/></svg>',
+  live: '<svg class="lw-uc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><path d="M6.5 7a7 7 0 000 10M17.5 7a7 7 0 010 10"/></svg>',
+  projection: '<svg class="lw-uc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3h5M10.5 3v5L6 16.5A2 2 0 007.8 20h8.4a2 2 0 001.8-3.5L13.5 8V3"/><path d="M8.5 14h7"/></svg>',
+};
 
 // Research is grouped by direction. Each group ties a body of published
 // work to the researcher / institution behind it, then lists that group's
@@ -641,20 +664,28 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
         <h2 class="lw-display lw-sechead lw-sechead--sm lw-reveal">One engine,<br>many decisions.</h2>
+        <div class="lw-uc-filter lw-reveal" id="lw-uc-filter">
+          ${UC_FILTERS.map(([v, l]) => `<button type="button" class="lw-uc-fbtn${UC_ICON[v] ? ' lw-uc-fbtn--ico' : ''}${v === 'all' ? ' is-on' : ''}" data-filter="${v}">${UC_ICON[v] || ''}${l}</button>${v === 'projection' ? '<span class="lw-uc-fdiv" aria-hidden="true"></span>' : ''}`).join('')}
+        </div>
         <!-- Desktop: 3-col grid. Mobile: this becomes a horizontal scroll-snap
              carousel (see dark-landing.css @900px) — the dots below track it. -->
         <div class="lw-uc-grid" data-uc-scroller>
+
           ${USE_CASES.map((c, k) => `
-            <button class="lw-uc lw-reveal" data-case="${c.i}" style="transition-delay:${0.05 * k}s">
+            <button class="lw-uc lw-reveal" data-case="${c.i}" data-evidence="${c.evidence}" data-domain="${c.domain}" style="transition-delay:${0.05 * k}s">
               <div class="lw-uc-thumb">
                 <img src="${c.img}" alt="" loading="lazy" onerror="this.style.display='none'">
               </div>
               <div class="lw-uc-body">
                 <h3 class="lw-uc-title">${c.title}</h3>
-                <div class="lw-uc-row" style="margin:1.4rem 0 0.5rem"><span>SCENARIO</span><span class="lw-uc-val">${c.scenario}</span></div>
-                <div class="lw-uc-row"><span>OUTPUT</span><span class="lw-uc-val">${c.output}</span></div>
+                <div class="lw-uc-lead">
+                  <span class="lw-uc-lead-scen">${c.scenario}</span>
+                  <span class="lw-uc-lead-k">Output</span>
+                  <span class="lw-uc-lead-out">${c.output}</span>
+                </div>
                 <div class="lw-uc-meta">
-                  <span class="lw-uc-chip"><span class="lw-uc-chip__dot"></span>${c.type}</span>
+                  <span class="lw-uc-chip lw-uc-chip--${c.evidence}">${UC_ICON[c.evidence] || ''}${UC_EVIDENCE[c.evidence]}</span>
+                  <span class="lw-uc-chip lw-uc-chip--ghost">${UC_DOMAIN[c.domain]}</span>
                   <span class="lw-uc-chip lw-uc-chip--ghost">Horizon · ${c.horizon}</span>
                 </div>
               </div>
@@ -808,6 +839,20 @@ export function createLanding(onStart, onDemo) {
   tickerTrack.innerHTML = tickerHtml + tickerHtml;
   el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
   el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
+  // Use-case tag filter — match on either evidence or domain; "all" resets.
+  const ucFilter = el.querySelector('#lw-uc-filter');
+  if (ucFilter) {
+    const ucCards = [...el.querySelectorAll('.lw-uc-grid [data-case]')];
+    ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(btn => btn.addEventListener('click', () => {
+      const f = btn.dataset.filter;
+      ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(b => b.classList.toggle('is-on', b === btn));
+      ucCards.forEach(card => {
+        const match = f === 'all' || card.dataset.evidence === f || card.dataset.domain === f;
+        card.classList.toggle('lw-uc--hidden', !match);
+        if (match) card.classList.add('is-in'); // keep revealed even if never scrolled into view
+      });
+    }));
+  }
   el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   el.querySelectorAll('[data-scroll]').forEach(b => b.addEventListener('click', () => {
     const t = el.querySelector(`[data-sec="${b.dataset.scroll}"]`);

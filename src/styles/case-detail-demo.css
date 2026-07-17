@@ -265,10 +265,10 @@
   max-width: var(--maxw);
   margin: 0 auto;
   min-height: 100vh;
-  padding: clamp(72px, 9vh, 100px) clamp(24px, 5vw, 72px) clamp(24px, 3.5vh, 40px);
+  padding: clamp(112px, 14vh, 160px) clamp(24px, 5vw, 72px) clamp(24px, 3.5vh, 40px);
   display: flex;
   flex-direction: column;
-  /* Centered title act (like the reference): kicker → title → abstract → meta
+  /* Centered title act (like the reference): title → topic → output → cue
      stacked and centred, with the dark screen rising below. */
   align-items: center;
   text-align: center;
@@ -481,15 +481,134 @@
   /* Compact enough that the title block + the 3D "screen" both share the first
      viewport (the container-scroll needs the screen visible from the start).
      Long titles wrap to 3–4 lines. */
-  font-size: clamp(32px, 3.4vw, 50px);
+  font-size: clamp(30px, 3.2vw, 46px);
   font-weight: 600;
   line-height: 1.08;
   letter-spacing: -0.02em;
-  max-width: 26ch;
+  /* Short hooks stay on one line; longer ones balance across two. */
+  max-width: none;
   /* Dark ink on the light hero field. */
   color: var(--ink);
   text-wrap: balance;
   margin: 0;
+}
+/* ── Editorial hero — image band (~2/3 screen) + white content band below ── */
+.flow-screen--case .cd-hero--ed {
+  position: relative;
+  min-height: 100vh;
+  padding: 0;
+  display: flex; flex-direction: column;
+  background: var(--paper, #fff);
+  overflow: hidden;
+}
+/* Image band: ~60% of the viewport, eyebrow + title overlaid at bottom. */
+.flow-screen--case .cd-hero-photo {
+  position: relative;
+  flex: 0 0 60vh; min-height: 340px;
+  overflow: hidden;
+  background: #0b0d12;
+}
+.flow-screen--case .cd-hero-photo__img {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+}
+.flow-screen--case .cd-hero-photo__scrim {
+  position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(6,8,12,0.85) 0%, rgba(6,8,12,0.42) 34%, rgba(6,8,12,0.06) 66%, rgba(6,8,12,0.10) 100%);
+}
+.flow-screen--case .cd-hero-cap {
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: 0;
+  width: 100%; max-width: var(--maxw); margin: 0 auto;
+  padding: 0 clamp(24px, 5vw, 72px) clamp(28px, 4vh, 52px);
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: clamp(10px, 1.4vh, 18px); text-align: left;
+}
+.flow-screen--case .cd-hero-eyebrow {
+  font-family: var(--mono); font-size: 12px; letter-spacing: 0.18em;
+  text-transform: uppercase; color: rgba(255,255,255,0.72); margin: 0;
+}
+.flow-screen--case .cd-hero--ed .cd-hero-title {
+  color: #fff; margin: 0; text-align: left; max-width: 20ch;
+  font-size: clamp(40px, 5.2vw, 80px); line-height: 1.04; letter-spacing: -0.025em;
+}
+/* White content band below the image. */
+.flow-screen--case .cd-hero-below {
+  position: relative; z-index: 1;
+  flex: 1 1 auto;
+  width: 100%; max-width: var(--maxw); margin: 0 auto;
+  padding: clamp(20px, 3vh, 40px) clamp(24px, 5vw, 72px) clamp(22px, 3vh, 40px);
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  gap: clamp(12px, 1.8vh, 22px); text-align: left;
+}
+.flow-screen--case .cd-hero--ed .cd-hero-lead {
+  margin: 0; max-width: 62ch; text-align: left;
+  color: var(--ink-soft); font-size: clamp(18px, 1.7vw, 24px); line-height: 1.5;
+}
+.flow-screen--case .cd-hero-meta {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px;
+  width: 100%; max-width: 62ch; padding: 16px 0;
+  border-top: 1px solid rgba(16,18,24,0.14); border-bottom: 1px solid rgba(16,18,24,0.14);
+  font-family: var(--mono); font-size: 13px; color: var(--ink-soft);
+}
+.flow-screen--case .cd-hero-meta span:first-child {
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent);
+}
+.flow-screen--case .cd-hero-meta b {
+  font-family: 'Familjen Grotesk', sans-serif; font-weight: 700; margin-right: 4px;
+  color: var(--ink); font-feature-settings: 'tnum' 1;
+}
+.flow-screen--case .cd-hero--ed .cd-hero-out {
+  margin: 0; text-align: left; color: var(--ink);
+  font-family: 'Familjen Grotesk', sans-serif; font-weight: 600;
+  font-size: clamp(20px, 2vw, 30px); letter-spacing: -0.015em;
+}
+.flow-screen--case .cd-hero--ed .cd-hero-out span {
+  margin-right: 12px; font-family: var(--mono); font-weight: 400; font-size: 0.5em;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft);
+}
+.flow-screen--case .cd-hero--ed .cd-hero-cue { color: var(--accent); }
+
+/* Knowledge-graph panel relocated into chapter 02 — flat (no scroll-tilt). */
+.flow-screen--case .cd-run-stage { max-width: 100%; margin: clamp(28px, 3.2vw, 48px) auto 0; perspective: none; }
+.flow-screen--case .cd-run-screen { --tiltX: 0deg; --scale: 1; --ty: 0px; will-change: auto; }
+
+/* Transparent nav while over the case hero; solid once scrolled past it. */
+body.is-case-hero .flow-nav {
+  background: transparent !important;
+  border-bottom-color: transparent !important;
+  box-shadow: none !important;
+}
+body.is-case-hero .flow-nav .flow-nav__brand-name,
+body.is-case-hero .flow-nav .flow-nav__brand-back { color: #fff; }
+body.is-case-hero #nav-user-btn {
+  background: rgba(255,255,255,0.12) !important;
+  border-color: rgba(255,255,255,0.28) !important;
+  color: #fff !important;
+}
+body.is-case-hero #nav-user-email { color: #fff; }
+
+/* Hero process row — the "here's what it took" flex, between topic and result. */
+.flow-screen--case .cd-hero-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px 28px;
+  margin-top: clamp(16px, 2vw, 26px);
+  font-family: var(--mono);
+  font-size: clamp(12px, 1.05vw, 14px);
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+}
+.flow-screen--case .cd-hero-stats span { white-space: nowrap; }
+.flow-screen--case .cd-hero-stats b {
+  font-family: 'Familjen Grotesk', sans-serif;
+  font-weight: 700;
+  font-size: 1.35em;
+  margin-right: 5px;
+  color: var(--ink, #101116);
+  font-feature-settings: 'tnum' 1;
 }
 
 .flow-screen--case .cd-hero-lead {
@@ -497,6 +616,65 @@
   max-width: 56ch;
   font-size: clamp(16px, 1.5vw, 20px);
   line-height: 1.6;
+  color: var(--ink-soft);
+}
+/* Hero output line — the specific result, mirroring the card's Output figure. */
+.flow-screen--case .cd-hero-out {
+  margin: 14px auto 0;
+  max-width: 56ch;
+  font-family: 'Familjen Grotesk', sans-serif;
+  font-weight: 600;
+  font-size: clamp(18px, 1.7vw, 24px);
+  letter-spacing: -0.01em;
+  color: var(--ink, #101116);
+}
+.flow-screen--case .cd-hero-out span {
+  margin-right: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 400;
+  font-size: 0.58em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+/* "What the run actually did" — the flex/scoreboard module (chapter 02). */
+.flow-screen--case .cd-run-intro {
+  max-width: 62ch;
+  font-size: clamp(16px, 1.5vw, 21px);
+  line-height: 1.6;
+  color: var(--ink-soft);
+  margin-bottom: clamp(24px, 3vw, 40px);
+}
+.flow-screen--case .cd-run-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: rgba(0, 0, 0, 0.09);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+}
+.flow-screen--case .cd-run-stat {
+  background: #fff;
+  padding: clamp(22px, 2.6vw, 38px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.flow-screen--case .cd-run-num {
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: clamp(34px, 4vw, 54px);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ink, #101116);
+  font-feature-settings: 'tnum' 1;
+}
+.flow-screen--case .cd-run-lbl {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.45;
   color: var(--ink-soft);
 }
 
@@ -2130,6 +2308,25 @@
   width: 100%;
 }
 
+/* Report-number outcome chart (horizontal range/dot plot). */
+.flow-screen--case .cd-chart-wrap--range {
+  padding: 8px 4px 0;
+}
+.flow-screen--case .cd-outcome-range {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.flow-screen--case .cd-sc-note {
+  margin: 18px 2px 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  max-width: 66ch;
+}
+.flow-screen--case .cd-sc-note--dark { color: rgba(233, 238, 244, 0.72); }
+
 /* ECharts host — hidden until _mountScenarioChart confirms the lib is present
    (then JS sets display:block + a fixed height). SVG fallback stays visible. */
 .flow-screen--case .cd-chart-echarts {
@@ -3313,6 +3510,7 @@ body.is-case .flow-nav {
   .flow-screen--case .cd-point-grid,
   .flow-screen--case .cd-card-grid,
   .flow-screen--case .cd-conf-grid,
+  .flow-screen--case .cd-run-grid,
   .flow-screen--case .cd-sc-list {
     grid-template-columns: 1fr;
   }
