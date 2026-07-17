@@ -462,10 +462,11 @@ export function createStudio(onExit, onProfile) {
   function sampleAgentsNow() { return LIVE.active && LIVE.agents.length ? LIVE.agents : SIM.step3_populate_the_world.sample_agents; }
   function totalRoundsNow() { return liveOn() ? (LIVE.totalRounds || state.config.rounds) : SIM.step4_run_the_simulation.total_rounds; }
   function liveRoundGroups() {
-    // Engagement-only rounds leave empty groups behind — don't render them.
+    // Rounds with topics OR recorded activity render; truly silent rounds
+    // are synthesized as quiet placeholders at the Discussion layer.
     return [...LIVE.roundsMap.keys()].sort((a, b) => a - b)
       .map((r) => LIVE.roundsMap.get(r))
-      .filter((g) => g.topics.length);
+      .filter((g) => g.topics.length || (g.activity && g.activity.length));
   }
   function roundGroupsNow() { return LIVE.active && LIVE.roundsMap.size ? liveRoundGroups() : roundGroups(); }
   // Real per-org headcount (agents grouped by faction/department); null when
@@ -491,6 +492,7 @@ export function createStudio(onExit, onProfile) {
     // (attaching to "the author's latest" starved every early-round post
     // of its replies: rounds 2-5 engagement got pulled onto round 6-8 posts).
     const topicsByAuthor = new Map();
+    const seenTopicKeys = new Set();
     let lastTopic = null;
     // The API returns actions NEWEST-FIRST; this rebuild assumes
     // chronological flow (engagement can only attach to topics already
@@ -514,9 +516,16 @@ export function createStudio(onExit, onProfile) {
       const who = a.agent_name || String(a.agent_id || 'agent');
       const content = args.content || args.text || args.quote_content || '';
       let g = map.get(r);
-      if (!g) { g = { round: r, topics: [] }; map.set(r, g); }
+      if (!g) { g = { round: r, topics: [], activity: [] }; map.set(r, g); }
       const isTopic = (type === 'CREATE_POST' || type === 'QUOTE_POST') && content;
       if (isTopic) {
+        // The sim logs the same post multiple times — once per platform
+        // (twitter + reddit) and the seed batch again on the first active
+        // round (observed: R9 repeating all 30 R0 seeds verbatim). Keep the
+        // first occurrence only; engagement matches it by content anyway.
+        const dupKey = `${who}||${String(content).slice(0, 120)}`;
+        if (seenTopicKeys.has(dupKey)) return;
+        seenTopicKeys.add(dupKey);
         const prof = byName.get(who);
         const t = {
           round: r,
@@ -528,7 +537,8 @@ export function createStudio(onExit, onProfile) {
           },
           topic: String(content),
           summary: '',           // real topics have no per-topic LLM summary
-          replies: [], replyCount: 0, faces: [],
+          replies: [], replyCount: 0, faces: [], stats: {},
+          ts: String(a.timestamp || ''),
         };
         g.topics.push(t);
         const list = topicsByAuthor.get(who) || [];
@@ -537,7 +547,18 @@ export function createStudio(onExit, onProfile) {
         lastTopic = t;
         return;
       }
-      // Engagement (comment/like/repost/quote-without-content/follow).
+      // FOLLOW targets a USER, not a post — ledger only. Attaching it to a
+      // topic misfiled it (fallback picked the latest topic's author, which
+      // rendered as agents "following themselves" and inflated that topic).
+      if (/FOLLOW/.test(type)) {
+        g.activity.push({
+          kind: type, who,
+          target: args.target_user_name || a.target_name || '',
+          text: '', ts: String(a.timestamp || ''),
+        });
+        return;
+      }
+      // Engagement (comment/like/repost/quote-without-content).
       // Best match first: LIKE/REPOST args carry the original post's content
       // — attach to THAT exact topic. Then the target author's nearest topic
       // at-or-before this round. Comments carry no post reference at all →
@@ -559,14 +580,25 @@ export function createStudio(onExit, onProfile) {
         t = t || candidates[candidates.length - 1];
       }
       t = t || lastTopic;
+      // Per-round activity ledger (engagement shows in ITS OWN round).
+      g.activity.push({
+        kind: type,
+        who,
+        target: (t && t.agent.name) || args.post_author_name || args.original_author_name || '',
+        text: type === 'CREATE_COMMENT' ? String(content) : '',
+        ts: String(a.timestamp || ''),
+      });
       if (!t) return;
       t.replyCount += 1;
+      const lb = actKind(type);
+      t.stats[lb] = (t.stats[lb] || 0) + 1;
       if (t.faces.length < 6 && who) t.faces.push(who);
       if (type === 'CREATE_COMMENT' && content && t.replies.length < 12) {
-        t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: String(content) });
+        t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: String(content), ts: String(a.timestamp || '') });
       }
     });
-    const cleaned = new Map([...map.entries()].filter(([, g]) => g.topics.length));
+    const cleaned = new Map([...map.entries()]
+      .filter(([, g]) => g.topics.length || (g.activity && g.activity.length)));
     if (cleaned.size) LIVE.roundsMap = cleaned;
     return cleaned.size > 0;
   }
@@ -619,20 +651,30 @@ export function createStudio(onExit, onProfile) {
     // completion rebuilt it.
     const r = d.round ?? d.round_num ?? (LIVE.appendedRound + 1);
     let g = LIVE.roundsMap.get(r);
-    if (!g) { g = { round: r, topics: [] }; LIVE.roundsMap.set(r, g); }
+    if (!g) { g = { round: r, topics: [], activity: [] }; LIVE.roundsMap.set(r, g); }
+    if (!g.activity) g.activity = [];
     const kind = String(d.action_type || d.action || '').toUpperCase();
     const who = d.agent_name || d.agent || String(d.agent_id || 'agent');
     const content = String(d.content || d.text || d.message || '');
     if ((kind === 'CREATE_POST' || kind === 'QUOTE_POST') && content) {
+      // Skip duplicate log entries of the same post (per-platform twins and
+      // the seed batch re-logged on the first active round).
+      if (LIVE.allTopics.some((x) => x.agent.name === who && x.topic === content)) return;
       const t = {
         round: r,
         agent: { name: who, faction: d.department || '', is_core: isCoreDept(d.department), type: d.type || '' },
         topic: content,
         summary: '',
-        replies: [], replyCount: 0, faces: [],
+        replies: [], replyCount: 0, faces: [], stats: {},
+        ts: String(d.timestamp || ''),
       };
       g.topics.push(t);
       LIVE.allTopics.push(t);
+      return;
+    }
+    // FOLLOW targets a user, not a post — ledger only, never topic-attached.
+    if (/FOLLOW/.test(kind)) {
+      g.activity.push({ kind, who, target: d.target_name || '', text: '', ts: String(d.timestamp || '') });
       return;
     }
     // Engagement. For likes/reposts the event content carries the ORIGINAL
@@ -649,11 +691,23 @@ export function createStudio(onExit, onProfile) {
       }
     }
     t = t || LIVE.allTopics[LIVE.allTopics.length - 1];
+    // Per-round activity ledger — engagement is visible in ITS OWN round
+    // (rounds without new posts used to vanish from the Discussion tab).
+    g.activity.push({
+      kind,
+      who,
+      target: (t && t.agent.name) || d.target_name || '',
+      text: kind === 'CREATE_COMMENT' ? content : '',
+      ts: String(d.timestamp || ''),
+    });
     if (!t) return;
     t.replyCount += 1;
+    if (!t.stats) t.stats = {};
+    const lb = actKind(kind);
+    t.stats[lb] = (t.stats[lb] || 0) + 1;
     if (t.faces.length < 6 && who) t.faces.push(who);
     if (kind === 'CREATE_COMMENT' && content && t.replies.length < 12) {
-      t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content });
+      t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content, ts: String(d.timestamp || '') });
     }
   }
   const AGENT_CARD_CAP = 6;   // chat card shows a sample; the full crowd lives on the Population tab
@@ -1749,9 +1803,10 @@ export function createStudio(onExit, onProfile) {
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => (c.name || '').trim())
       .map(({ c, i }) => ({ title: c.name.trim(), sub: c.role, dot: ORG_PALETTE[i % ORG_PALETTE.length] }));
-    // On a live run the card only counts as DONE once the structure exists
-    // (topic_classified refreshes it) — an empty shell shows ◷, not ✓.
-    const done = rows.length > 0 || !(liveOn() && state.simStarted);
+    // Only an ACTIVELY RUNNING session with no structure yet shows ◷ — a
+    // restored record (phase 'report') with no replayed structure is simply
+    // an empty ✓ card ("none set"), not a forever-spinning one.
+    const done = rows.length > 0 || state.phase !== 'simulating' || !(liveOn() && state.simStarted);
     if (!groupsCardEl) { groupsCardEl = document.createElement('div'); groupsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(groupsCardEl); }
     groupsCardEl.innerHTML = setupCardHtml('groups', rows, '', done);
     toBottom();
@@ -2685,13 +2740,13 @@ export function createStudio(onExit, onProfile) {
           <div class="${NS}-rb-post">
             <span class="${NS}-rb-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-rb-main">
-              <div class="${NS}-rb-name"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span> <em>posted a topic</em></div>
+              <div class="${NS}-rb-name"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span> <em>posted a topic</em>${tsHtml(t.ts)}</div>
               <div class="${NS}-rb-topic">${_esc(t.topic)}</div>
             </div>
           </div>
           <div class="${NS}-rb-join">
             <div class="${NS}-rb-faces">${faces}${extra ? `<span class="${NS}-rb-more">+${extra}</span>` : ''}</div>
-            <span class="${NS}-rb-cnt">${t.replyCount} replies</span>
+            ${t.stats ? twBarHtml(t, (t.replies || []).length, true) : `<span class="${NS}-rb-cnt">${t.replyCount} replies</span>`}
           </div>
         </div>`;
     }).join('');
@@ -2699,12 +2754,44 @@ export function createStudio(onExit, onProfile) {
     const moreLine = hiddenCount > 0
       ? `<div class="${NS}-rb-morelist">+${hiddenCount} more topic${hiddenCount > 1 ? 's' : ''} in this round — read them in the Discussion tab</div>`
       : '';
+    // Per-round activity digest — engagement that HAPPENED this round (its
+    // targets may be earlier rounds' topics). Keeps engagement-only rounds
+    // visible instead of vanishing from the timeline.
+    const act = g.activity || [];
+    const digest = actDigest(act);
+    const actLine = digest
+      ? `<div class="${NS}-rb-act">${g.topics.length ? 'Also this round: ' : ''}${digest}${g.topics.length ? '' : ' — on earlier rounds’ topics'}</div>`
+      : (!g.topics.length ? `<div class="${NS}-rb-quiet">No recorded activity this round.</div>` : '');
+    const hd = g.topics.length
+      ? `Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}`
+      : `Round ${g.round}${act.length ? ' · activity' : ''}`;
+    const openLabel = totalReplies || act.length
+      ? `${totalReplies || act.length} interaction${(totalReplies || act.length) === 1 ? '' : 's'} · open chat →`
+      : '';
     return `
       <div class="${NS}-rb ${clickable ? `${NS}-rb--link` : ''}" ${clickable ? `data-round="${g.round}" role="button" tabindex="0"` : ''}>
-        <div class="${NS}-rb-hd">Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}${clickable ? `<span class="${NS}-rb-open">${totalReplies} messages · open chat →</span>` : ''}</div>
+        <div class="${NS}-rb-hd">${hd}${clickable && openLabel ? `<span class="${NS}-rb-open">${openLabel}</span>` : ''}</div>
         ${items}
         ${moreLine}
+        ${actLine}
       </div>`;
+  }
+  // "2 comments · 5 likes · 1 repost" from an activity list.
+  // Classify a raw OASIS action_type (LIKE_POST, CREATE_COMMENT, …) into the
+  // engagement bucket used by digests, verbs and per-topic stat counters.
+  function actKind(k) {
+    return /COMMENT/.test(k) && !/LIKE|DISLIKE/.test(k) ? 'comment'
+      : /DISLIKE/.test(k) ? 'dislike'
+        : /LIKE/.test(k) ? 'like'
+          : /REPOST/.test(k) ? 'repost'
+            : /QUOTE/.test(k) ? 'quote'
+              : /FOLLOW/.test(k) ? 'follow' : 'action';
+  }
+  function actDigest(act) {
+    if (!act || !act.length) return '';
+    const tally = {};
+    act.forEach((a) => { const k = actKind(a.kind); tally[k] = (tally[k] || 0) + 1; });
+    return Object.entries(tally).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(' · ');
   }
 
   // Card 2 — Run the Simulation: round progress + a preview of the first few
@@ -4114,6 +4201,16 @@ export function createStudio(onExit, onProfile) {
         bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
       }
       // Cards first so replayed events have DOM targets to stream into.
+      // Step 1/2 record cards were MISSING from restored sessions entirely —
+      // the replayed topic_classified / axis_expanded events carry the run's
+      // confirmed structure but their refreshes are guarded on the cards
+      // existing. Clear the mock structure start() seeded first, so legacy
+      // runs without those events show an honest empty card, never Fed demo
+      // orgs posing as this run's decision core.
+      state.decisionCore = [];
+      state.axes = [];
+      recordGroupsCard();
+      recordDimsCard();
       procCard2El = newProcCard();
       procCard3El = newProcCard();
       if (bundle.run_id) {
@@ -4132,6 +4229,9 @@ export function createStudio(onExit, onProfile) {
       populateDoneLive();
       runSimDoneLive();
       state.stageIdx = STAGES.length;
+      // Final pass on the Step 1/2 record cards: header ✓ + settled footer
+      // (mid-replay refreshes may have left an in-progress state).
+      try { recordGroupsCard(); recordDimsCard(); } catch (_) { /* cosmetic */ }
       refreshProc2();
       refreshProc3();
       refreshProc4();   // flip the Distill card to done (hides the 0% bar)
@@ -4348,17 +4448,69 @@ export function createStudio(onExit, onProfile) {
     }
     return out;
   }
+  // Twitter-style engagement bar — per-topic breakdown of the raw OASIS
+  // engagement (written comments / reposts+quotes / likes / dislikes) that
+  // used to be lumped into one "N reactions (likes & reposts)" line.
+  const TW_SVG = {
+    reply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/></svg>',
+    rt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>',
+    heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zM17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>',
+  };
+  // Wall-clock time an action was executed (from the sim's action log).
+  // NOTE: this is REAL run time, not the simulated in-world clock.
+  function fmtActionTs(ts) {
+    const m = String(ts || '').match(/T(\d{2}:\d{2}:\d{2})/);
+    return m ? m[1] : '';
+  }
+  function tsHtml(ts) {
+    const v = fmtActionTs(ts);
+    return v ? `<time class="${NS}-ts" title="Recorded at ${v} (run time)">${v}</time>` : '';
+  }
+  function twBarHtml(t, msgsLen, compact) {
+    const st = t.stats || {};
+    const c = {
+      reply: st.comment != null ? st.comment : (msgsLen || 0),
+      rt: (st.repost || 0) + (st.quote || 0),
+      like: st.like || 0,
+      dislike: st.dislike || 0,
+    };
+    const item = (icon, n, cls, tip) => `<span class="${NS}-tw-item${cls ? ` ${cls}` : ''}" title="${tip}">${TW_SVG[icon]}${n ? `<b>${n}</b>` : ''}</span>`;
+    return `<div class="${NS}-tw${compact ? ` ${NS}-tw--sm` : ''}">`
+      + item('reply', c.reply, '', 'Written replies')
+      + item('rt', c.rt, '', 'Reposts & quotes')
+      + item('heart', c.like, c.like ? `${NS}-tw-liked` : '', 'Likes')
+      + (c.dislike ? item('down', c.dislike, `${NS}-tw-dis`, 'Dislikes') : '')
+      + '</div>';
+  }
   // One topic = one self-contained chat card (TOPIC banner → group chat →
   // SUMMARY). `label` distinguishes topics when a round holds more than one.
   function discThreadHtml(t, label) {
-    const chat = topicChat(t).map((m) => `
+    const msgs = topicChat(t);
+    const chat = msgs.map((m) => `
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
         <div class="${NS}-cmsg-body">
-          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span></div>
+          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span>${tsHtml(m.ts)}</div>
           <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
         </div>
       </div>`).join('');
+    // Honest counts on real data: the per-topic stats ledger breaks the raw
+    // engagement into comments / reposts / likes / dislikes, rendered as a
+    // Twitter-style action row under the post (replaces the old lumped
+    // "N reactions (likes & reposts)" line).
+    const isReal = LIVE.active && LIVE.roundsMap.size;
+    const st = t.stats || {};
+    const reactions = t.stats
+      ? (st.like || 0) + (st.dislike || 0) + (st.repost || 0) + (st.quote || 0) + (st.follow || 0)
+      : Math.max(0, (t.replyCount || 0) - msgs.length);
+    const twBar = isReal ? twBarHtml(t, msgs.length) : '';
+    const countLabel = isReal ? '' : `${t.replyCount} messages`;
+    const emptyNote = (isReal && !msgs.length)
+      ? `<div class="${NS}-chat-empty">${reactions
+        ? `No written replies — this topic drew ${reactions} reaction${reactions === 1 ? '' : 's'}.`
+        : 'No replies or reactions on this topic.'}</div>`
+      : '';
     const tag = label ? `${label} · Round ${t.round}` : `Topic · Round ${t.round}`;
     return `
       <div class="${NS}-dth">
@@ -4367,14 +4519,16 @@ export function createStudio(onExit, onProfile) {
           <div class="${NS}-dm">
             <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-dm-body">
-              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span></div>
+              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span>${tsHtml(t.ts)}</div>
               <div class="${NS}-dm-txt">${_esc(t.topic)}</div>
             </div>
           </div>
+          ${twBar}
         </div>
         <div class="${NS}-chat">
-          <div class="${NS}-chat-count">${t.replyCount} messages</div>
+          ${countLabel ? `<div class="${NS}-chat-count">${countLabel}</div>` : ''}
           ${chat}
+          ${emptyNote}
         </div>
         ${t.summary ? `<div class="${NS}-dth-sum">
           <div class="${NS}-dth-sum-tag">Summary · ${_esc(t.agent.name)}</div>
@@ -4389,20 +4543,54 @@ export function createStudio(onExit, onProfile) {
     // old simTopics() read pinned the header to the mock's 11 topics.
     const topics = { length: groups.reduce((s, g) => s + g.topics.length, 0) };
     const view = state.discView;
+    // Continuous round axis on real data: R0..Rmax with quiet placeholders,
+    // so the chip row never skips rounds (engagement-only and even silent
+    // rounds all get a chip). Mock data keeps its own group list.
+    const byRound = new Map(groups.map((g) => [g.round, g]));
+    const isRealRounds = LIVE.active && LIVE.roundsMap.size > 0;
+    const maxRound = Math.max(
+      groups.length ? Math.max(...groups.map((g) => g.round)) : 0,
+      isRealRounds ? (totalRoundsNow() || 0) : 0,
+    );
+    const roundIds = isRealRounds
+      ? Array.from({ length: maxRound + 1 }, (_, i) => i)
+      : groups.map((g) => g.round);
+    const groupFor = (r) => byRound.get(r) || { round: r, topics: [], activity: [] };
     // Tab row: All (overview of every round) + one tab per round → its chat.
     const tabs = `<button type="button" class="${NS}-dtab ${view === 'all' ? 'is-on' : ''}" data-view="all">All</button>`
-      + groups.map((g) => `<button type="button" class="${NS}-dtab ${view === g.round ? 'is-on' : ''}" data-view="${g.round}">R${g.round}</button>`).join('');
+      + roundIds.map((r) => `<button type="button" class="${NS}-dtab ${view === r ? 'is-on' : ''}" data-view="${r}">R${r}</button>`).join('');
     let body;
     if (typeof view === 'number') {
-      const g = groups.find((x) => x.round === view);
-      const list = g ? g.topics : [];
+      const g = groupFor(view);
+      const list = g.topics || [];
       // One card per topic, kept visually separate — never glued together.
       const threads = list.map((t, i) => discThreadHtml(t, list.length > 1 ? `Topic ${i + 1}/${list.length}` : '')).join('');
-      body = `<div class="${NS}-dths">${threads}</div>`;
+      const act = g.activity || [];
+      const verbOf = (k) => (/COMMENT/.test(k) && !/LIKE|DISLIKE/.test(k) ? 'commented on'
+        : /DISLIKE/.test(k) ? 'disliked' : /LIKE/.test(k) ? 'liked'
+          : /REPOST/.test(k) ? 'reposted' : /QUOTE/.test(k) ? 'quoted'
+            : /FOLLOW/.test(k) ? 'followed' : 'acted on');
+      const actHtml = act.length ? `
+        <div class="${NS}-dact">
+          <div class="${NS}-dact-hd">Activity this round · ${actDigest(act)}</div>
+          ${act.map((a) => `
+            <div class="${NS}-dact-row">
+              <span class="${NS}-dact-av"><img src="${AVATAR_URL(a.who)}" alt="" loading="lazy"></span>
+              <div class="${NS}-dact-main">
+                <b>${_esc(a.who)}</b> <em>${verbOf(a.kind)}</em>${a.target ? ` <b>${_esc(a.target)}</b>${/FOLLOW/.test(a.kind) ? '' : '’s topic'}` : ''}
+                ${a.text ? `<div class="${NS}-dact-txt">“${_esc(a.text)}”</div>` : ''}
+              </div>
+              ${tsHtml(a.ts)}
+            </div>`).join('')}
+        </div>` : '';
+      const quiet = (!list.length && !act.length)
+        ? `<div class="${NS}-dact-quiet">No recorded activity in Round ${view} — the agents observed without posting or reacting.</div>`
+        : '';
+      body = `<div class="${NS}-dths">${threads}${actHtml}${quiet}</div>`;
     } else {
       // Overview: every round as a compact, clickable block (its topic line is
       // already the takeaway — no separate conclusions view needed).
-      body = `<div class="${NS}-dths">${groups.map((g) => roundBlockHtml(g, true)).join('')}</div>`;
+      body = `<div class="${NS}-dths">${roundIds.map((r) => roundBlockHtml(groupFor(r), true)).join('')}</div>`;
     }
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
@@ -5071,6 +5259,41 @@ function _injectStyles() {
   .st-rb-cnt{font-size:.68rem; color:var(--st-mut);}
   .st-rb-morelist{font-size:.72rem; color:var(--st-mut); font-style:italic; padding:.45rem 0 .1rem;
     border-top:1px dashed var(--st-line); margin-top:.35rem;}
+  /* Action timestamps (wall-clock run time from the sim's action log). */
+  .st-ts{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut); margin-left:.5rem; white-space:nowrap;}
+  .st-dact-row .st-ts{margin-left:auto; padding-left:.6rem; align-self:flex-start; padding-top:.15rem;}
+  /* Twitter-style per-topic engagement row: replies / reposts / likes. */
+  .st-tw{display:flex; align-items:center; gap:2.2rem; padding:.6rem .15rem 0; color:var(--st-mut);}
+  /* Inside a topic card, indent to the text column (card pad + 30px avatar
+     + .55rem gap) so the icons line up under the post body, Twitter-style. */
+  .st-dth-topic .st-tw{padding-left:calc(.85rem + 30px + .55rem); padding-right:.85rem;}
+  .st-tw-item{display:inline-flex; align-items:center; gap:.4rem;
+    font-family:'JetBrains Mono',monospace; font-size:.72rem; line-height:1;}
+  .st-tw-item svg{width:16px; height:16px; flex:none;}
+  .st-tw-item b{font-weight:600;}
+  .st-tw-liked{color:#f91880;}
+  .st-tw-liked svg{fill:#f91880; stroke:#f91880;}
+  .st-tw-dis{color:var(--st-mut);}
+  .st-tw--sm{gap:1.1rem; padding:0;}
+  .st-tw--sm svg{width:13px; height:13px;}
+  .st-tw--sm .st-tw-item{font-size:.64rem;}
+  .st-rb-act{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);
+    padding:.45rem 0 .1rem; border-top:1px dashed var(--st-line); margin-top:.35rem;}
+  .st-rb-quiet{font-size:.74rem; color:var(--st-mut); font-style:italic; padding:.3rem 0 .1rem;}
+  /* Round-detail activity ledger (likes/reposts/comments of THIS round). */
+  .st-dact{background:var(--st-card); border:1px solid var(--st-line); border-radius:14px; padding:.85rem 1rem;}
+  .st-dact-hd{font-family:'JetBrains Mono',monospace; font-size:.66rem; font-weight:600; letter-spacing:.05em;
+    color:var(--st-mut); text-transform:uppercase; margin-bottom:.6rem;}
+  .st-dact-row{display:flex; gap:.55rem; align-items:flex-start; padding:.35rem 0;
+    border-top:1px solid color-mix(in srgb, var(--st-line) 55%, transparent);}
+  .st-dact-row:first-of-type{border-top:0;}
+  .st-dact-av{flex:none; width:22px; height:22px; border-radius:50%; overflow:hidden; background:var(--st-paper);}
+  .st-dact-av img{width:100%; height:100%; object-fit:cover;}
+  .st-dact-main{font-size:.78rem; line-height:1.45; color:var(--st-ink); min-width:0;}
+  .st-dact-main em{font-style:normal; color:var(--st-mut);}
+  .st-dact-txt{margin-top:.2rem; font-size:.78rem; color:var(--st-ink);
+    background:var(--st-paper); border:1px solid var(--st-line); border-radius:9px; padding:.4rem .6rem;}
+  .st-dact-quiet{font-size:.82rem; color:var(--st-mut); font-style:italic; padding:.8rem .2rem;}
   .st-rb-item + .st-rb-item{margin-top:.7rem; padding-top:.7rem; border-top:1px solid var(--st-line);}
   /* See-all — top-right of a step card's header, revealed once the step is done. */
   .st-seeall{margin-left:auto; flex:none; border:0; background:transparent; font:inherit; font-size:.72rem; font-weight:600;
@@ -5177,6 +5400,7 @@ function _injectStyles() {
   /* Chat room — the round's group discussion. */
   .st-chat{padding:.75rem .85rem .3rem; display:flex; flex-direction:column; gap:.75rem;}
   .st-chat-count{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut);}
+  .st-chat-empty{font-size:.78rem; color:var(--st-mut); font-style:italic; padding:.5rem 0 .2rem;}
   .st-cmsg{display:flex; gap:.55rem; align-items:flex-start;}
   .st-cmsg-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-cmsg-av img{width:100%; height:100%; display:block; object-fit:cover;}
@@ -5649,16 +5873,16 @@ function _injectStyles() {
   @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
   /* Jump to top/bottom FABs — bottom-left of the work panel, ported from the
      #report page. Hidden until useful; pure opacity/transform transitions. */
-  .st-rr-fabs{position:absolute; left:18px; bottom:18px; display:flex; flex-direction:column; gap:10px; z-index:5;}
-  .st-rr-fab{width:42px; height:42px; border-radius:50%; border:none; cursor:pointer;
+  .st-rr-fabs{position:absolute; left:16px; bottom:16px; display:flex; flex-direction:column; gap:6px; z-index:5;}
+  .st-rr-fab{width:28px; height:28px; border-radius:50%; border:none; cursor:pointer;
     display:flex; align-items:center; justify-content:center;
     background:var(--st-accent); color:#fff;
-    box-shadow:0 10px 24px rgba(16,17,22,.22), 0 3px 8px rgba(16,17,22,.14);
+    box-shadow:0 4px 12px rgba(16,17,22,.18), 0 1px 4px rgba(16,17,22,.12);
     opacity:0; transform:translateY(6px); pointer-events:none;
     transition:opacity .18s ease, transform .18s ease, filter .15s ease;}
   .st-rr-fab.is-visible{opacity:1; transform:translateY(0); pointer-events:auto;}
   .st-rr-fab:hover{filter:brightness(1.08);}
-  .st-rr-fab svg{width:20px; height:20px;}
+  .st-rr-fab svg{width:14px; height:14px;}
   .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
   .st-updated i{font-style:normal;}

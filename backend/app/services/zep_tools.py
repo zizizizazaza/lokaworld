@@ -281,27 +281,134 @@ class PanoramaResult:
         return "\n".join(text_parts)
 
 
+# ── Identity break-character signatures — SCANNED OVER THE FULL TEXT ──
+# The proxy (中转站) leaks whatever upstream persona it happens to route to —
+# "I'm Claude", "I'm Kiro", tomorrow maybe "I'm ChatGPT" / "I'm DeepSeek".
+# Enumerating names is a losing game, so we match the *sentence shape* instead:
+#   I'm <anything>, an AI …   /   我是<任何名字>，一个 AI …
+# `\w+` / `\S+` swallow the name so an unseen future name still matches. These
+# self-identifications never legitimately appear in an economic report body
+# (a real quoted stakeholder never says "I'm an AI development environment"),
+# so unlike task-decline vocab they are safe to scan across the WHOLE text —
+# which is what catches a break mid-chapter, past the 600-char head window.
+_IDENTITY_BREAK_PAT = __import__("re").compile(
+    r"I'?m\s+\w+,?\s+an?\s+(?:AI|artificial intelligence|assistant|"
+    r"language model|LLM|development environment)|"
+    r"I\s+am\s+\w+,?\s+an?\s+(?:AI|artificial intelligence|assistant|"
+    r"language model|LLM|development environment)|"
+    r"\bI'?m an AI\b|\bI am an AI\b|"
+    # "as an AI" ONLY when it leads into first-person assistant talk — bare
+    # "as an AI hub / as an AI company" is normal prose and must NOT match.
+    r"\bas an AI(?:\s+(?:language model|assistant|model|,?\s*I\b))|"
+    r"AI(?:-powered)?\s+development environment|"
+    r"(?:I'?m|I am)\s+a\s+large language model|"
+    r"created by Anthropic(?:[.,]| as)|"
+    r"我是\s*\S+?[，,]?\s*(?:一个|一名)?\s*(?:AI|人工智能|大?语言模型|智能助手|开发环境)|"
+    r"作为(?:一个|一名)?\s*(?:AI|人工智能|语言模型)",
+    __import__("re").IGNORECASE)
+
+# ── Task-decline signatures — SCANNED OVER THE HEAD ONLY ──
+# These verbs ("I cannot complete", "我无法完成", "decline to answer") CAN
+# legitimately appear deep in a real answer that quotes an uncooperative
+# stakeholder, so scanning them full-text would false-positive. A genuine
+# LLM refusal leads with them, so the head window stays the right scope.
+_TASK_DECLINE_PAT = __import__("re").compile(
+    r"I need to be direct|I need to clarify my role|"
+    r"I (?:cannot|can't|can not|won'?t) (?:complete|help|provide|assist|"
+    r"proceed|fabricate|roleplay|authentically|adopt|do th)|"
+    r"cannot authentically roleplay|falls outside my (?:core )?capabilities|"
+    r"(?:decline|refuse) to (?:roleplay|answer|complete|adopt|participate)|"
+    r"我无法(?:完成|扮演|回答|以|按|继续|提供)|我不能(?:扮演|以|编造|伪造)|"
+    r"我需要(?:对|保持透明|澄清)|拒绝(?:参与|编造|扮演)",
+    __import__("re").IGNORECASE)
+
+
 def looks_like_llm_refusal(text: str, scan_chars: int = 600) -> bool:
-    """True when `text` reads as the LLM declining to answer/roleplay rather
-    than actual persona content. Refusals open with their signature ("I need
-    to be direct...", "I'm Kiro, an AI...", "我无法扮演..."), so we only scan
-    the head — a real answer that merely MENTIONS refusals later stays valid.
+    """True when `text` reads as the LLM declining to answer/roleplay or
+    breaking character, rather than actual persona/report content.
+
+    Two tiers with deliberately different scan scopes:
+      • IDENTITY break ("I'm <name>, an AI…") — scanned FULL-TEXT. Matches the
+        sentence *shape*, not a name list, so an unseen proxy persona still
+        trips it; safe full-text because it never occurs in a real answer.
+      • TASK decline ("I cannot complete…", "我无法完成…") — scanned HEAD-ONLY.
+        Real answers can quote these verbs deep in the body, so we only treat
+        them as a refusal when they LEAD the response.
+
     Used by the interview pipeline (drop refused answers) and the report
     section gate (never accept a refusal as chapter content)."""
-    import re as _re
-    head = (text or "")[:scan_chars]
-    if not head.strip():
+    body = text or ""
+    if not body.strip():
         return False
-    pattern = (
-        r"I need to be direct|"
-        r"I (?:cannot|can't|can not|won'?t) (?:complete|help|provide|assist|"
-        r"roleplay|authentically|adopt|do th)|"
-        r"cannot authentically roleplay|"
-        r"I'?m (?:Kiro|Claude)\b|I'?m an AI\b|I am an AI\b|as an AI\b|"
-        r"(?:decline|refuse) to (?:roleplay|answer|complete|adopt)|"
-        r"我无法(?:完成|扮演|回答|以)|我不能(?:扮演|以)|作为(?:一个)?\s*AI"
-    )
-    return _re.search(pattern, head, _re.IGNORECASE) is not None
+    # Identity break-character: anywhere in the text.
+    if _IDENTITY_BREAK_PAT.search(body):
+        return True
+    # Task-decline framing: only when it opens the response.
+    return _TASK_DECLINE_PAT.search(body[:scan_chars]) is not None
+
+
+# ── Semantic backstop — the layer the regex cannot be ──
+# The regex is a free fast-path: it catches the *shapes* we've seen. But the
+# proxy can break character in a phrasing no pattern anticipated (the ch6
+# "I need to be transparent…" mid-chapter break slipped every regex we wrote).
+# This asks the model itself to read the passage and judge whether it is the
+# assistant addressing the user / self-identifying, vs. legitimate report
+# content — it reads MEANING, so a novel wording or a new persona name can't
+# evade it the way a keyword list can.
+#
+# Cost/latency discipline:
+#   • Only called when the fast-path did NOT already flag (no double work).
+#   • One short, low-token call per *finished report* — negligible beside the
+#     dozens of generation calls a report already costs.
+#   • Fail-OPEN: any judge error/timeout returns False (do not block a report
+#     on an unavailable backstop). The regex fast-path already ran.
+_META_JUDGE_SYSTEM = (
+    "你是一个严格的报告质检器。判断给定文本片段是否是【AI助手在破坏角色/"
+    "拒绝任务/自报身份】——例如自称 'I'm Claude/Kiro/an AI'、'我是一个AI'、"
+    "声明'我无法完成/继续这个任务'、'我需要对这里保持透明'、直接以第一人称"
+    "向用户解释工具返回了什么、询问用户'我应该怎么做/你是否希望'。\n\n"
+    "注意区分：报告正文里【引用某个被模拟的利益相关者说'我无法接受这个方案'】"
+    "是正常内容，不算破坏角色——那是 persona 在说话，通常带 [SIM] 标注或在"
+    "引号内、有明确的发言人归属。只有当【生成报告的模型本身】跳出来对读者说话"
+    "时才算问题。\n\n"
+    "只回一个词：REFUSAL（是破坏角色/拒绝）或 CLEAN（是正常报告内容）。"
+)
+
+
+def is_meta_narration_llm(text: str, llm_client=None,
+                          scan_chars: int = 4000) -> bool:
+    """Semantic backstop for `looks_like_llm_refusal`. Returns True when the
+    model judges the passage to be the assistant breaking character / refusing
+    rather than report content. Fails OPEN (returns False) on any error so a
+    flaky backstop never blocks report generation. Scans the head + tail of
+    long text (breaks appear at a chapter's start or end, not buried mid-para).
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    # Send head + tail rather than the whole 60 KB report — a character break
+    # opens or closes a section; sampling both ends keeps the prompt cheap.
+    if len(body) > scan_chars:
+        half = scan_chars // 2
+        sample = body[:half] + "\n…\n" + body[-half:]
+    else:
+        sample = body
+    try:
+        if llm_client is None:
+            from ..utils.llm_client import LLMClient
+            llm_client = LLMClient()
+        verdict = (llm_client.chat(
+            messages=[
+                {"role": "system", "content": _META_JUDGE_SYSTEM},
+                {"role": "user", "content": sample},
+            ],
+            temperature=0.0, max_tokens=8) or "").strip().upper()
+        return "REFUSAL" in verdict
+    except Exception as _e:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"is_meta_narration_llm backstop failed, failing open: {_e}")
+        return False
 
 
 @dataclass
