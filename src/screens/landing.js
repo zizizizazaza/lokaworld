@@ -674,12 +674,12 @@ export function createLanding(onStart, onDemo) {
                 <img src="${c.img}" alt="" loading="lazy" onerror="this.style.display='none'">
               </div>
               <div class="lw-uc-body">
+                <h3 class="lw-uc-title">${c.title}</h3>
                 <div class="lw-uc-lead">
                   <span class="lw-uc-lead-scen">${c.scenario}</span>
                   <span class="lw-uc-lead-k">Output</span>
                   <span class="lw-uc-lead-out">${c.output}</span>
                 </div>
-                <p class="lw-uc-desc">${c.title}</p>
                 <div class="lw-uc-meta">
                   <span class="lw-uc-chip lw-uc-chip--${c.evidence}">${UC_ICON[c.evidence] || ''}${UC_EVIDENCE[c.evidence]}</span>
                   <span class="lw-uc-chip lw-uc-chip--ghost">${UC_DOMAIN[c.domain]}</span>

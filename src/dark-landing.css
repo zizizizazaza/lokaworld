@@ -289,13 +289,13 @@
    chip can pin to the bottom — SCENARIO/OUTPUT text varies in length (some wrap
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
-/* Headline block: Scenario (setup + question) then Output (the big result). */
-.lw-uc-lead { display: flex; flex-direction: column; gap: 4px; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border-light); }
+/* The curiosity-hook headline — the card's big title. */
+.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.015em; color: var(--text-main); padding-bottom: 1rem; border-bottom: 1px solid var(--border-light); }
+/* Supporting block under the title: Scenario (setup + question) then Output. */
+.lw-uc-lead { display: flex; flex-direction: column; gap: 4px; margin-top: 1.1rem; }
 .lw-uc-lead-k { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-muted); }
-.lw-uc-lead-scen { font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.35; color: var(--text-main); margin-bottom: 0.5rem; }
-.lw-uc-lead-out { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.3rem; line-height: 1.18; letter-spacing: -0.015em; color: var(--text-main); font-feature-settings: 'tnum' 1; }
-/* Description line — the analytical framing, secondary to the result. */
-.lw-uc-desc { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 500; font-size: 1.02rem; line-height: 1.3; letter-spacing: -0.01em; color: var(--text-main); margin: 1rem 0 0; }
+.lw-uc-lead-scen { font-family: var(--font-sans); font-size: 0.88rem; line-height: 1.35; color: var(--text-muted); margin-bottom: 0.5rem; }
+.lw-uc-lead-out { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.08rem; line-height: 1.2; letter-spacing: -0.01em; color: var(--text-main); font-feature-settings: 'tnum' 1; }
 
 /* Meta row under the card body: category (solid, primary) + horizon (ghost,
    secondary) chips. The thumbnail is left clean — the domain moved here where
