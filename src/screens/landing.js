@@ -252,7 +252,7 @@ function buildArchSide() {
 //   domain   — what kind of impact: event / tech / policy / trade / investment
 const USE_CASES = [
   { i: 3, type: 'Predict a real event', evidence: 'live', domain: 'event', title: 'What the 2026 World Cup adds to its three host economies over the tournament year.', scenario: '2026 World Cup across the US, Canada & Mexico — impact on GDP and jobs', output: '$40.9–80.1B activity · 823K jobs', horizon: '12 months', img: 'https://images.unsplash.com/photo-1762013315117-1c8005ad2b41?q=80&w=1400&auto=format&fit=crop' },
-  { i: 12, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: 'How much a single Eras Tour stop injects into its host city.', scenario: 'An Eras Tour stop in a host city — tourism spend and GDP', output: 'US +$4.3B · Singapore S$260–375M', horizon: '6 months', img: 'https://images.unsplash.com/photo-1760966362386-e1012dbc3657?q=80&w=1400&auto=format&fit=crop' },
+  { i: 12, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: 'How much a single Taylor Swift concert injects into its host city.', scenario: "Taylor Swift's Eras Tour in a host city — tourism spend and GDP", output: 'US +$4.3B · Singapore S$260–375M', horizon: '6 months', img: 'https://images.unsplash.com/photo-1760966362386-e1012dbc3657?q=80&w=1400&auto=format&fit=crop' },
   { i: 7, type: 'Explore a what-if', evidence: 'projection', domain: 'tech', title: 'What a national bet on AI infrastructure returns in compute and digital growth.', scenario: "An emirate's $25B sovereign-AI buildout — compute capacity and digital-economy share", output: '18.4GW · digital economy 11.7→18%', horizon: '7 years', img: 'https://images.unsplash.com/photo-1716436329478-e4261139e1ca?q=80&w=1400&auto=format&fit=crop' },
   { i: 10, type: 'Predict a real event', evidence: 'live', domain: 'tech', title: 'What the global AI compute race costs in capital and electricity.', scenario: 'The 2026–31 AI data-center buildout — capex bill and power-demand load', output: '$7.6T capex (2026–31) · power 31→66GW', horizon: '5 years', img: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?q=80&w=1400&auto=format&fit=crop' },
   { i: 6, type: 'Simulate a policy', evidence: 'live', domain: 'policy', title: 'How a new licensing regime reshapes a fintech cluster.', scenario: "Hong Kong's Stablecoins Ordinance + Cyberport hub — licensed issuers and fintech jobs", output: '8–12 issuers · +15–25% fintech jobs', horizon: '3 years', img: 'https://images.unsplash.com/photo-1768321140168-fa4795cb03f8?q=80&w=1400&auto=format&fit=crop' },
@@ -675,7 +675,6 @@ export function createLanding(onStart, onDemo) {
               </div>
               <div class="lw-uc-body">
                 <div class="lw-uc-lead">
-                  <span class="lw-uc-lead-k">Scenario</span>
                   <span class="lw-uc-lead-scen">${c.scenario}</span>
                   <span class="lw-uc-lead-k">Output</span>
                   <span class="lw-uc-lead-out">${c.output}</span>
