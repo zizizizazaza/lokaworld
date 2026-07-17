@@ -99,6 +99,14 @@ const FOCUS_OPTIONS = [
 ];
 const FOCUS_LABELS = Object.fromEntries(FOCUS_OPTIONS.map((o) => [o.val, o.label]));
 
+// Default run configuration for a FRESH session. start() (the New-simulation /
+// new-scenario entry) resets state.config back to this so a new session never
+// inherits the previous session's rounds/agents/etc. A factory (not a shared
+// literal) so each reset gets its own object + a fresh `models` array copy.
+// NOTE: "Run new analysis" from the Config tab goes through startFreshRun(),
+// which does NOT call start() — so a user-edited config is preserved there.
+const defaultConfig = () => ({ horizon: '4w', confidence: 80, rounds: 1, agents: 10, mode: 'dual', models: ['io', 'cge', 'mc'] });
+
 // "LOADING" letters loader (design pick from test/test.html) — shown while a
 // saved run's data loads on re-entry. Letters rise into view one after
 // another (see .st-loader CSS); SVG paths use currentColor so it themes.
@@ -363,12 +371,14 @@ const DISC_OPINIONS = [
 ];
 
 // Local-dev last-resort project for the read-only tabs: the anonymous local
-// session has an empty project list, so on localhost we fall back to the
-// newest on-disk run to show a REAL causal graph out of the box. Override
-// via localStorage['loka:studio-project']. Only ever used on localhost, and
-// only when nothing else resolves; a missing id simply falls back to mock.
+// session has an empty project list, so on localhost we fall back to a real
+// on-disk project to show a REAL causal graph out of the box. Override via
+// localStorage['loka:studio-project']. Only ever used on localhost, and only
+// when nothing else resolves; a missing id simply falls back to mock.
+// NOTE: must be a `proj_*` id — the /api/project/<id>/data endpoint only
+// serves projects, so a `_run_*` archive id here 404s (was the old default).
 const DEV_FALLBACK_PROJECT = (() => {
-  try { return localStorage.getItem('loka:studio-project') || '_run_2f1bf976e06d'; } catch { return '_run_2f1bf976e06d'; }
+  try { return localStorage.getItem('loka:studio-project') || 'proj_c0cc5cb39d4c'; } catch { return 'proj_c0cc5cb39d4c'; }
 })();
 
 export function createStudio(onExit, onProfile) {
@@ -397,7 +407,7 @@ export function createStudio(onExit, onProfile) {
     axes: [],
     setupStep: 1,                 // 1 = Organizations · 2 = Stakeholder Groups (left-side intake wizard)
     ready: false,                 // true once the chat Q&A is done — workbench swaps to the review/confirm card
-    config: { horizon: '4w', confidence: 80, rounds: 1, agents: 10, mode: 'dual', models: ['io', 'cge', 'mc'] },
+    config: defaultConfig(),
     assumptions: { horizon: 3, delay: 0 },
     resimSeed: 0,                 // bumps on each re-sim to vary numbers
     stageIdx: 0,                  // 0..5 — how many pipeline STAGES are complete
@@ -451,9 +461,14 @@ export function createStudio(onExit, onProfile) {
     reportCurrent: '',   // section title being written RIGHT NOW
     projectId: null,     // set on completion — unlocks the real-data tabs
     stopped: false,
+    statusAbort: null,   // AbortController for watchLiveStatus's pollRun loop
   };
   function resetLive() {
     if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
+    // Abort any prior status poller so a reattach/restore doesn't leave the
+    // previous run's pollRun loop running alongside the new one.
+    if (LIVE.statusAbort) { try { LIVE.statusAbort.abort(); } catch (_) {} }
+    LIVE.statusAbort = null;
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agentQueue = []; LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
@@ -462,6 +477,25 @@ export function createStudio(onExit, onProfile) {
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
     _realProfilesLoaded = false; _realProfilesPromise = null;
+  }
+  // Halt the live pollers WITHOUT wiping LIVE — used on every navigation exit
+  // (back / New simulation / screen deactivate). pollLiveTimeline (guarded by
+  // `while (LIVE.active && !LIVE.stopped)`) and watchLiveStatus's pollRun (which
+  // early-returns while `LIVE.stopped`) both settle on the next tick, so we
+  // stop re-polling the backend and — with the consumeRunEvent guard below —
+  // stop writing a departed run's events into whatever view is now on screen.
+  // The BACKEND run keeps executing; re-entry rebuilds it via reattachLiveRun
+  // (which calls resetLive(), clearing `stopped`), so this never breaks resume.
+  function stopLiveRun() {
+    LIVE.stopped = true;
+    LIVE.active = false;
+    LIVE.pending = false;
+    // pollLiveTimeline exits via the LIVE.stopped flag above, but pollRun
+    // (watchLiveStatus) runs its own while(true) loop that only checks its
+    // AbortSignal — without this abort the /status endpoint keeps polling
+    // every 2s after navigation. Abort it explicitly.
+    if (LIVE.statusAbort) { try { LIVE.statusAbort.abort(); } catch (_) {} LIVE.statusAbort = null; }
+    if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
   }
   const liveOn = () => LIVE.pending || LIVE.active;
   function agentTotalNow() { return LIVE.active && LIVE.agentTotal ? LIVE.agentTotal : (liveOn() && state.config.agents) || SIM_AGENT_TOTAL; }
@@ -523,7 +557,14 @@ export function createStudio(onExit, onProfile) {
       const content = args.content || args.text || args.quote_content || '';
       let g = map.get(r);
       if (!g) { g = { round: r, topics: [], activity: [] }; map.set(r, g); }
-      const isTopic = (type === 'CREATE_POST' || type === 'QUOTE_POST') && content;
+      // Only an original CREATE_POST is a new topic. A QUOTE_POST is engagement
+      // WITH someone else's post: its `content` is the quoter's own comment and
+      // `who` is the quoter — treating it as a topic mis-attributed the quoted
+      // discussion to the wrong speaker ("Convenience Store" authoring a central
+      // bank's post). Let it fall through to the engagement branch below, which
+      // attaches it to the original post (matched via quoted_content /
+      // original_author_name) as a "quoted" reply.
+      const isTopic = type === 'CREATE_POST' && content;
       if (isTopic) {
         // The sim logs the same post multiple times — once per platform
         // (twitter + reddit) and the seed batch again on the first active
@@ -570,7 +611,11 @@ export function createStudio(onExit, onProfile) {
       // at-or-before this round. Comments carry no post reference at all →
       // they fall back to the most recent topic (the one under discussion).
       let t = null;
-      const pc = String(args.post_content || args.quoted_content || '').trim().slice(0, 60);
+      // Include original_content / quote_content — a QUOTE_POST carries the
+      // quoted post's text under those keys (the quoter's own words are in
+      // `content`), so match against the original to attach to the right topic.
+      const pc = String(args.post_content || args.quoted_content
+        || args.original_content || args.quote_content || '').trim().slice(0, 60);
       if (pc) {
         outer: for (const g2 of map.values()) {
           for (const cand of g2.topics) {
@@ -599,8 +644,12 @@ export function createStudio(onExit, onProfile) {
       const lb = actKind(type);
       t.stats[lb] = (t.stats[lb] || 0) + 1;
       if (t.faces.length < 6 && who) t.faces.push(who);
-      if (type === 'CREATE_COMMENT' && content && t.replies.length < 12) {
-        t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: String(content), ts: String(a.timestamp || '') });
+      // A comment or a quote-with-comment both carry the engager's own words —
+      // show them as a reply on the original topic (a quote is prefixed so the
+      // reader sees it was a quote-reply, not an original post by the quoter).
+      if ((type === 'CREATE_COMMENT' || type === 'QUOTE_POST') && content && t.replies.length < 12) {
+        const body = type === 'QUOTE_POST' ? `↳ quoted: ${String(content)}` : String(content);
+        t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(a.timestamp || '') });
       }
     });
     const cleaned = new Map([...map.entries()]
@@ -662,7 +711,11 @@ export function createStudio(onExit, onProfile) {
     const kind = String(d.action_type || d.action || '').toUpperCase();
     const who = d.agent_name || d.agent || String(d.agent_id || 'agent');
     const content = String(d.content || d.text || d.message || '');
-    if ((kind === 'CREATE_POST' || kind === 'QUOTE_POST') && content) {
+    // Only CREATE_POST is an original topic. A QUOTE_POST is engagement with
+    // another agent's post (its content is the quoter's comment), so it falls
+    // through to the engagement branch below — same fix as rebuildRounds…,
+    // preventing the quoted discussion being mis-attributed to the quoter.
+    if (kind === 'CREATE_POST' && content) {
       // Skip duplicate log entries of the same post (per-platform twins and
       // the seed batch re-logged on the first active round).
       if (LIVE.allTopics.some((x) => x.agent.name === who && x.topic === content)) return;
@@ -687,12 +740,21 @@ export function createStudio(onExit, onProfile) {
     // post's text — match that exact topic. Comments carry only their own
     // text, so fall through to target-author, then the most recent topic.
     let t = null;
-    const pc = kind === 'CREATE_COMMENT' ? '' : content.trim().slice(0, 60);
+    // For a QUOTE_POST the event `content` is the quoter's OWN comment, not the
+    // original — match on the quoted post's text (quoted_content/post_content)
+    // instead, so it attaches to the right topic. LIKE/REPOST already carry the
+    // original text in `content`.
+    const pc = kind === 'CREATE_COMMENT' ? ''
+      : kind === 'QUOTE_POST' ? String(d.quoted_content || d.original_content || d.quote_content || d.post_content || '').trim().slice(0, 60)
+      : content.trim().slice(0, 60);
     if (pc) t = LIVE.allTopics.find((x) => x.topic.startsWith(pc)) || null;
-    if (!t && d.target_name) {
-      for (const c of LIVE.allTopics) { if (c.agent.name === d.target_name && c.round <= r) t = c; }
+    // A QUOTE_POST names the quoted author in original_author_name; fall back to
+    // that when there's no explicit target_name so it attaches to their post.
+    const targetName = d.target_name || d.original_author_name || '';
+    if (!t && targetName) {
+      for (const c of LIVE.allTopics) { if (c.agent.name === targetName && c.round <= r) t = c; }
       if (!t) {
-        const byA = LIVE.allTopics.filter((c) => c.agent.name === d.target_name);
+        const byA = LIVE.allTopics.filter((c) => c.agent.name === targetName);
         t = byA[byA.length - 1] || null;
       }
     }
@@ -712,8 +774,11 @@ export function createStudio(onExit, onProfile) {
     const lb = actKind(kind);
     t.stats[lb] = (t.stats[lb] || 0) + 1;
     if (t.faces.length < 6 && who) t.faces.push(who);
-    if (kind === 'CREATE_COMMENT' && content && t.replies.length < 12) {
-      t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content, ts: String(d.timestamp || '') });
+    // Comment or quote-with-comment → show the engager's words as a reply on
+    // the original topic (quotes prefixed so they read as quote-replies).
+    if ((kind === 'CREATE_COMMENT' || kind === 'QUOTE_POST') && content && t.replies.length < 12) {
+      const body = kind === 'QUOTE_POST' ? `↳ quoted: ${content}` : content;
+      t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(d.timestamp || '') });
     }
   }
   const AGENT_CARD_CAP = 6;   // chat card shows a sample; the full crowd lives on the Population tab
@@ -1037,6 +1102,12 @@ export function createStudio(onExit, onProfile) {
     while (LIVE.active && !LIVE.stopped) {
       try {
         const batch = await fetchRunTimeline(LIVE.runId, LIVE.cursor);
+        // The await above can resolve AFTER stopLiveRun() flipped the flag (user
+        // navigated away mid-fetch) — drop this late batch so it doesn't write a
+        // departed run's events into whatever view is now on screen. NOTE: the
+        // guard lives HERE, not inside consumeRunEvent, because restoreSession /
+        // reattach legitimately replay events while LIVE.stopped is true.
+        if (LIVE.stopped) break;
         const evs = (batch && batch.events) || [];
         evs.forEach((ev) => { try { consumeRunEvent(ev); } catch (e) { console.warn('[studio] event skipped:', e); } });
         if (batch && batch.cursor != null) LIVE.cursor = batch.cursor;
@@ -1047,6 +1118,10 @@ export function createStudio(onExit, onProfile) {
   }
   function watchLiveStatus() {
     const rid = LIVE.runId;
+    // AbortController so stopLiveRun() can actually halt pollRun's own loop
+    // (it polls /status independently of pollLiveTimeline's LIVE.stopped gate).
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    LIVE.statusAbort = ctrl;
     pollRun(rid, (s) => {
       // Session restarted onto a different run → this poller is stale.
       if (!s || LIVE.stopped || LIVE.runId !== rid) return;
@@ -1105,9 +1180,10 @@ export function createStudio(onExit, onProfile) {
         bubble('sys', `⚠ The run ${_esc(s.status)}${s.error ? `: ${_esc(String(s.error).slice(0, 240))}` : ''}. Adjust the setup and run again.`);
         showReviewForm();
       }
-    }, { intervalMs: 3000 }).catch((e) => {
+    }, { intervalMs: 3000, signal: ctrl ? ctrl.signal : undefined }).catch((e) => {
       // pollRun rejects when the run lands failed/cancelled (incl. a cancel
-      // WE requested) — the callback above already handled the UI.
+      // WE requested) or when stopLiveRun() aborts the signal on navigation —
+      // the callback above already handled the UI in the terminal cases.
       console.debug('[studio] status poll ended:', e && e.message);
     });
   }
@@ -1146,16 +1222,28 @@ export function createStudio(onExit, onProfile) {
         audience: state.role === 'organization' ? 'organization' : 'individual',
         topicAnalysis,
       });
+      // Shape guard: a {success:true, data:null} response makes planWorkflow
+      // return null — reading dag.workflow_id would TypeError (or send an
+      // undefined workflow_id downstream). Fail loud with a clear message.
+      if (!dag || !dag.workflow_id) throw new Error('plan returned no workflow_id');
       // A just-cancelled run can take a beat to release the one-run-per-
-      // account slot — retry a single 429 once before surfacing it.
+      // account slot — retry a single 429 once before surfacing it. Detect
+      // 429 by the structured status/code (runWorkflow sets e.status and, for
+      // the concurrent case, e.code='concurrent_run_blocked'), NOT by regex on
+      // the message — the backend replaces the message with human text that no
+      // longer contains "429".
       let run;
       try {
         run = await runWorkflow(dag.workflow_id, { dag });
       } catch (e) {
-        if (!/429/.test(String(e && e.message))) throw e;
+        const is429 = (e && (e.status === 429 || e.code === 'concurrent_run_blocked'));
+        if (!is429) throw e;
         await new Promise((r) => { setTimeout(r, 2500); });
         run = await runWorkflow(dag.workflow_id, { dag });
       }
+      // Same shape guard for the run response — an undefined run_id would make
+      // LIVE.runId undefined and the pollers hit /run/undefined/status forever.
+      if (!run || !run.run_id) throw new Error('run returned no run_id');
       LIVE.pending = false;
       LIVE.active = true;
       LIVE.runId = run.run_id;
@@ -1165,10 +1253,18 @@ export function createStudio(onExit, onProfile) {
     } catch (e) {
       LIVE.pending = false;
       const msg = String((e && e.message) || e);
+      // Classify by the structured HTTP status/code (set by workflow_client /
+      // authFetch), not by regex on the message — the backend often replaces
+      // the message with human text that no longer carries the numeric code,
+      // which made the 403/401/429 hints fall through to the generic one.
+      const status = (e && (e.status || e.code)) || null;
+      const is429 = status === 429 || status === 'concurrent_run_blocked' || /\b429\b/.test(msg);
+      const is403 = status === 403 || /\b403\b/.test(msg);
+      const is401 = status === 401 || /\b401\b/.test(msg);
       let hint = 'The backend rejected the run.';
-      if (/429/.test(msg)) hint = 'You already have a run in flight — wait for it to finish (or cancel it from the dashboard), then run again.';
-      else if (/403/.test(msg)) hint = 'This account needs an invite code before it can start runs.';
-      else if (/401/.test(msg)) hint = 'Please sign in first — runs require an account.';
+      if (is429) hint = 'You already have a run in flight — wait for it to finish (or cancel it from the dashboard), then run again.';
+      else if (is403) hint = 'This account needs an invite code before it can start runs.';
+      else if (is401) hint = 'Please sign in first — runs require an account.';
       bubble('sys', `⚠ Could not start the real run (${_esc(msg)}). ${hint}`);
       clearKGTimers();
       dropLiveRecent();   // never actually started
@@ -1568,7 +1664,13 @@ export function createStudio(onExit, onProfile) {
     homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
+    stopLiveRun();  // leaving the work view — halt the live pollers (backend keeps running)
     clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
+    // New simulation → default run config (1 round / 10 agents / …). Reset here
+    // too (not just in start()) so the config is clean the moment the button is
+    // clicked, even before the user types a scenario. start() resets it again
+    // on the actual new-scenario entry — both cover the "fresh = defaults" rule.
+    state.config = defaultConfig();
     state.activeSession = null;
     state.view = 'home';
     el.querySelector(`.${NS}-body`).classList.add(`${NS}-body--home`);
@@ -1649,6 +1751,14 @@ export function createStudio(onExit, onProfile) {
       if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
       if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
       // Cards first so replayed events have DOM targets to stream into.
+      // Step 1/2 record cards included — their event handlers only REFRESH
+      // existing cards (same fix as restoreSession/reattachLiveRun); without
+      // them the demo transcript jumped straight to Step 3. Clear the mock
+      // structure start() seeded so the snapshot's real orgs/axes fill in.
+      state.decisionCore = [];
+      state.axes = [];
+      recordGroupsCard();
+      recordDimsCard();
       procCard2El = newProcCard();
       procCard3El = newProcCard();
       (SNAP.timeline || []).forEach((ev) => {
@@ -1659,9 +1769,29 @@ export function createStudio(onExit, onProfile) {
         try { rebuildRoundsFromActions(SNAP.actions); } catch (_) { /* keep event-derived rounds */ }
       }
       try { mergeProfilesIntoAgents(SNAP.profiles || []); } catch (_) { /* cards keep event fields */ }
+      // This snapshot predates axis_expanded events, so the Step-2 card would
+      // sit empty ("Loading headcount" forever). Synthesize the roster from
+      // the world's group/public nodes with REAL per-node agent counts —
+      // never the mock 40-per-group estimates.
+      if (!state.axes.length && LIVE.world && LIVE.world.nodes) {
+        const perDept = {};
+        LIVE.agents.forEach((a) => {
+          const k = (a.faction || '').trim().toLowerCase();
+          if (k) perDept[k] = (perDept[k] || 0) + 1;
+        });
+        const rows = LIVE.world.nodes.filter((n) => n.kind === 'group' || n.kind === 'public');
+        state.axes = rows.map((n) => ({ short: n.name || '', desc: '', eg: '', by: null }));
+        LIVE.axes = rows.map((n) => ({
+          short: n.name || '',
+          count: perDept[(n.name || '').trim().toLowerCase()] || 0,
+        }));
+      }
       populateDoneLive();
       runSimDoneLive();
       state.stageIdx = STAGES.length;
+      // Final settle pass: header ✓ + settled footer on the Step 1/2 cards
+      // (mid-replay refreshes may have left an in-progress state).
+      try { recordGroupsCard(); recordDimsCard(); } catch (_) { /* cosmetic */ }
       refreshProc2();
       refreshProc3();
       refreshProc4();
@@ -2099,6 +2229,11 @@ export function createStudio(onExit, onProfile) {
     state.role = null;
     state.scenario = '';
     state.analysisFocus = [];
+    // A fresh session must NOT inherit the previous run's rounds/agents/etc —
+    // reset the run config to defaults (1 round / 10 agents / …). Config-tab
+    // "Run new analysis" preserves user edits via startFreshRun(), which does
+    // not call start(), so this reset only affects genuinely new sessions.
+    state.config = defaultConfig();
     // Fresh editable copies of the Frame-the-Core defaults for this session.
     // Core orgs carry a stable id so a stakeholder group's `by` link survives
     // renames; new orgs get a fresh id from _orgSeq.
@@ -2452,6 +2587,11 @@ export function createStudio(onExit, onProfile) {
     // Real run: the Population tab shows the actual spawned agents.
     if (LIVE.active && LIVE.agents.length) return LIVE.agents;
     if (_population) return _population;
+    // A real run is in progress but hasn't spawned agents yet (Stages 1-2) —
+    // return EMPTY rather than the SIM Fed-scenario sample, so the tab shows a
+    // "populating…" empty state instead of fabricated personas posing as this
+    // run's population. Only the pure-mock demo (no live run) shows the sample.
+    if (liveOn()) return [];
     const out = SIM.step3_populate_the_world.sample_agents.slice();
     const factions = SIM.step3_populate_the_world.factions;
     const first = ['David', 'Mei', 'Rajesh', 'Sarah', 'Kenji', 'Aisha', 'Wei', 'Priya', 'Marcus', 'Yuki', 'Arun', 'Lena', 'Hao', 'Nadia', 'Sam', 'Ivy', 'Ravi', 'Rina', 'Omar', 'Cindy', 'Jun', 'Lisa', 'Karan', 'Fang'];
@@ -2649,6 +2789,7 @@ export function createStudio(onExit, onProfile) {
       ${detailHtml}`;
   }
   let pmEl = null;
+  let pmReturnFocus = null;   // element to restore focus to when the modal closes
   function openAgentModal(name) {
     const a = populationAgents().find((x) => x.name === name);
     if (!a) return;
@@ -2658,20 +2799,33 @@ export function createStudio(onExit, onProfile) {
       el.appendChild(pmEl);
       pmEl.addEventListener('click', (e) => { if (e.target === pmEl || e.target.closest(`.${NS}-pm-close`)) closeAgentModal(); });
     }
+    // Remember what to return focus to, then move focus into the dialog so a
+    // keyboard/screen-reader user lands inside it (aria-modal was declared but
+    // focus never entered — Tab used to walk the page behind the modal).
+    pmReturnFocus = document.activeElement;
     pmEl.dataset.agent = name;
-    pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true">${agentModalHtml(a)}</div>`;
+    pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true" tabindex="-1">${agentModalHtml(a)}</div>`;
     pmEl.classList.add('is-open');
+    try { pmEl.querySelector(`.${NS}-pm`).focus(); } catch (_) { /* noop */ }
     // Real persona not merged yet → fetch and upgrade this modal in place
     // (only if it's still open on the same agent when the data lands).
     if (liveOn() && !a.persona && !_realProfilesLoaded) {
       ensureRealProfiles().then((ok) => {
         if (!ok || !pmEl || !pmEl.classList.contains('is-open') || pmEl.dataset.agent !== name) return;
         const fresh = populationAgents().find((x) => x.name === name);
-        if (fresh) pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true">${agentModalHtml(fresh)}</div>`;
+        if (fresh) pmEl.innerHTML = `<div class="${NS}-pm" role="dialog" aria-modal="true" tabindex="-1">${agentModalHtml(fresh)}</div>`;
       });
     }
   }
-  function closeAgentModal() { if (pmEl) pmEl.classList.remove('is-open'); }
+  function closeAgentModal() {
+    if (!pmEl) return;
+    pmEl.classList.remove('is-open');
+    // Return focus to the card that opened the modal (a11y).
+    if (pmReturnFocus && typeof pmReturnFocus.focus === 'function') {
+      try { pmReturnFocus.focus(); } catch (_) { /* noop */ }
+    }
+    pmReturnFocus = null;
+  }
 
   // Card 1 — Populate the World: a generation progress bar ramps toward the
   // target agent count while a representative sample of persona profiles streams
@@ -3192,6 +3346,12 @@ export function createStudio(onExit, onProfile) {
       else saveChatRound(text, finalText);
     } catch (e) {
       console.warn('[studio] ask-model failed:', e);
+      // buildReportChatPayload already pushed the user turn into _chatHistory
+      // BEFORE the network call. On failure no assistant turn follows it — roll
+      // the orphan user turn back, or the next send would post two consecutive
+      // user turns and corrupt the alternating-role conversation the model sees.
+      const last = _chatHistory[_chatHistory.length - 1];
+      if (last && last.role === 'user' && last.content === text) _chatHistory.pop();
       body.innerHTML = '⚠ Could not reach the model — please try again in a moment.';
     } finally {
       input.disabled = false;
@@ -3200,13 +3360,19 @@ export function createStudio(onExit, onProfile) {
     }
   }
 
+  let _resimTimer = null;
   function resim(reason) {
     // Fake incremental re-simulation: brief "updating" state, then bump the
     // seed so numbers shift, and flag the workbench as updated.
+    // Guard against a second resim while one is in flight — the composer isn't
+    // disabled here (unlike askModel), so double-Enter used to stack two timers
+    // and print two "Done" bubbles. Ignore re-entry until the first settles.
+    if (_resimTimer) return;
     bubble('sys', `<em>Re-simulating — ${reason}…</em>`);
     const badge = work.querySelector(`.${NS}-updated`);
     if (badge) { badge.classList.add('is-live'); badge.textContent = 'updating…'; }
-    setTimeout(() => {
+    _resimTimer = setTimeout(() => {
+      _resimTimer = null;
       const e = activeReportEntry(); if (e) e.seed += 1;
       renderWork();
       const b2 = work.querySelector(`.${NS}-updated`);
@@ -3243,14 +3409,14 @@ export function createStudio(onExit, onProfile) {
     }
     if (state.phase === 'scenario' && !state.ready && state.analyzing) {
       // Waiting on the topic analysis — acknowledge instead of swallowing.
-      bubble('user', text);
+      bubble('user', _esc(text));
       bubble('sys', 'One moment — still analyzing your scenario. Step 1 opens as soon as the decision core is ready.');
       return;
     }
     if (state.phase === 'scenario' && state.ready) {
       // Q&A is done and the review card is up — free text here is a note,
       // not a new answer; the run happens from the workbench's button.
-      bubble('user', text);
+      bubble('user', _esc(text));
       bubble('sys', 'Noted — adjust the settings on the right, then run when ready.');
     }
   }
@@ -3492,12 +3658,19 @@ export function createStudio(onExit, onProfile) {
   // and the persistent Config tab.
   function configAdvancedHtml() {
     const cfg = state.config;
+    // Reflect a restored/live horizon not in the fixed option list (backend
+    // may send "6 months") by prepending it as a selected option. (#D)
+    const horizonInList = HORIZON_OPTIONS.some(([v]) => v === cfg.horizon);
+    const horizonExtra = (!horizonInList && cfg.horizon)
+      ? `<option value="${_esc(String(cfg.horizon))}" selected>${_esc(String(cfg.horizon))}</option>` : '';
+    // Confidence is a stepped slider — snap an off-list value (e.g. 85) to the
+    // nearest stop so the thumb reflects the real config.
     let confIdx = CONF_STEPS.indexOf(+cfg.confidence);
-    if (confIdx < 0) confIdx = 0;
+    if (confIdx < 0) { confIdx = 0; if (cfg.confidence) CONF_STEPS.forEach((s, i) => { if (Math.abs(s - +cfg.confidence) < Math.abs(CONF_STEPS[confIdx] - +cfg.confidence)) confIdx = i; }); }
     return `
       <label class="${NS}-review-field">
         <span>Time horizon</span>
-        <select id="${NS}-cfg-horizon">${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select id="${NS}-cfg-horizon">${horizonExtra}${HORIZON_OPTIONS.map(([v, l]) => `<option value="${v}"${v === cfg.horizon ? ' selected' : ''}>${l}</option>`).join('')}</select>
       </label>
       <div class="${NS}-review-field ${NS}-conf">
         <span>Forecast range <i class="${NS}-info" tabindex="0" data-tip="How wide a band the forecast commits to. More decisive gives a narrower range that can miss more often; more cautious gives a wider range that's more likely to contain the real outcome.">i</i></span>
@@ -3839,12 +4012,18 @@ export function createStudio(onExit, onProfile) {
         return;
       }
       const kind = configChangeKind();
-      if (kind === 'new' || state.stageIdx < STAGES.length) {
-        // Structural change (or the prior run never finished) → full rebuild
-        // on a clean slate that keeps the edited configuration.
+      // A config-only change (rounds/agents/models…) on a REAL report cannot be
+      // faked by the mock resim() — renderRealReport() ignores the resim seed,
+      // so the numbers never move while the chat claims "done, figures updated".
+      // Changing simulation parameters must actually re-run the backend. Only
+      // the pure-mock demo report (no real report loaded) keeps the light resim.
+      const realReportLoaded = LIVE.active && state.realReport;
+      if (kind === 'new' || state.stageIdx < STAGES.length || realReportLoaded) {
+        // Structural change, an unfinished prior run, OR any change to a real
+        // report → full rebuild on a clean slate that keeps the edited config.
         startFreshRun();
       } else {
-        // Config-only change → same analysis, light re-sim of the outputs.
+        // Config-only change on the MOCK demo report → light re-sim of outputs.
         bubble('user', 'Update & re-run →');
         state.tab = 'report';
         snapshotRun();             // config is now the baseline for the next diff
@@ -4090,22 +4269,39 @@ export function createStudio(onExit, onProfile) {
     if (box) box.innerHTML = worldOverlayHtml();
   }
 
+  let kgToken = 0;
   async function mountKG() {
     const target = work.querySelector(`#${NS}-kg-canvas`);
     if (!target) return;
+    // Re-entrancy guard (mirrors mountAmbience's sparklesToken): mountKG awaits
+    // two dynamic imports, so rapid tab switches (graph→other→graph) can run two
+    // mounts concurrently — the first's teardown runs while kgHandle is still
+    // null, then both create a renderer and the 2nd overwrites kgHandle, leaking
+    // the 1st's WebGL context + rAF loop.
+    // IMPORTANT: tear down the existing graph FIRST, THEN take this mount's token
+    // — teardownKG must NOT touch kgToken, or this mount would invalidate its own
+    // token before the await and never render.
     teardownKG();                          // never stack two graph instances
+    const token = ++kgToken;
     const [{ mount3DGraph }, { createAgentModal }] = await Promise.all([
       import('./kg-3d.js'),
       import('../components/agent-modal.js'),
     ]);
     const stillHere = work.querySelector(`#${NS}-kg-canvas`);
-    if (!stillHere) return;
+    // A newer mountKG started (or the canvas is gone) while we awaited imports —
+    // abandon this one so it can't create an orphan renderer.
+    if (token !== kgToken || !stillHere) return;
     if (!kgModal) kgModal = createAgentModal();
     kgHandle = mount3DGraph(stillHere, kgModal, () => buildWorldGraph(), { theme: 'sim', background: KG_BG });
     kgHandle.grow({ totalDurationMs: state.simStarted ? KG_PHASE_MS * 0.8 : 1500 });
   }
 
   function teardownKG() {
+    // Bump the token so any mountKG still awaiting its imports abandons itself
+    // (prevents an in-flight mount from creating an orphan renderer after we
+    // tore down). mountKG takes its own token AFTER calling this, so it is not
+    // self-invalidated.
+    kgToken++;
     if (kgHandle) { try { kgHandle.destroy(); } catch { /* noop */ } kgHandle = null; }
   }
 
@@ -4172,12 +4368,21 @@ export function createStudio(onExit, onProfile) {
     const graph = adaptRealGraph(bundle && bundle.agents && bundle.agents.graphData);
     const report = adaptReportForFrontend(bundle);
     const hasReport = report && Array.isArray(report.sections) && report.sections.length > 0;
+    // When realProjectId changes, EVERY real-data slot must be reset together.
+    // Previously realProjectId was set unconditionally while realReport/Graph/
+    // Analytics were only overwritten when present — so opening project B with
+    // a graph but no report yet would keep project A's report body stamped
+    // under B's id. Clear a slot the new bundle doesn't fill.
+    const switchingProject = state.realProjectId !== pid;
     state.realProjectId = pid;
     if (graph) state.realGraph = graph;
+    else if (switchingProject) state.realGraph = null;
     if (hasReport) state.realReport = report;
+    else if (switchingProject) state.realReport = null;
     // Charts payload for the report's [[chart:*]] placeholders (same
     // analytics object the #report page hydrates from).
     if (bundle && bundle.analytics) state.realAnalytics = bundle.analytics;
+    else if (switchingProject) state.realAnalytics = null;
     return { graph, hasReport };
   }
 
@@ -4337,12 +4542,15 @@ export function createStudio(onExit, onProfile) {
       bubble('sys', 'Reattached to your running analysis — catching up on what has happened so far…');
       upsertLiveRecent();   // the in-flight run shows in the nav rail too
       if (state.scenario) bubble('user', _esc(state.scenario));
-      // Rebuild the Step 1 / Step 2 cards up front. The cursor-0 timeline replay
-      // only *refreshes* these (guarded by `if (groupsCardEl)` / `if (dimsCardEl)`),
-      // so without the shells here the replayed structure/axes events are dropped
-      // and reattach jumps straight to Step 3. Empty shells now, filled by replay.
-      recordGroupsCard();   // Step 1 · Core Organizations
-      recordDimsCard();     // Step 2 · Stakeholder Groups
+      // Step 1/2 record cards must exist BEFORE the timeline replay — the
+      // structure/axis events only REFRESH existing cards (same fix as
+      // restoreSession's; without this, switching away and back mid-run
+      // dropped both cards). Clear the mock structure start() seeded so the
+      // replayed events fill in THIS run's real orgs/dimensions.
+      state.decisionCore = [];
+      state.axes = [];
+      recordGroupsCard();
+      recordDimsCard();
       // The populate card needs to exist before replayed agent events stream
       // in; the rounds/distill cards get created by the same completion
       // handlers a live run uses (populateDoneLive / runSimDoneLive).
@@ -4362,8 +4570,23 @@ export function createStudio(onExit, onProfile) {
   async function loadRealData() {
     try {
       let pid = studioProjectId();
+      let listErr = null;
       if (!pid) {
-        const projects = await fetchProjectsCached().catch(() => []);
+        // Distinguish a genuine empty list from a backend failure. A blanket
+        // catch(()=>[]) used to collapse 401/403/429/500 into "no projects" —
+        // an expired session would then silently show mock data as if real.
+        let projects = [];
+        try {
+          projects = await fetchProjectsCached();
+        } catch (e) {
+          listErr = e;
+          // Surface an expired session so the app can prompt re-login rather
+          // than pretending the user has no projects.
+          if (e && (e.status === 401 || /\b401\b/.test(String(e.message)))) {
+            try { window.dispatchEvent(new CustomEvent('loka:auth-expired')); } catch (_) {}
+          }
+          console.debug('[studio] project list failed (not treated as empty):', e && e.message);
+        }
         // Prefer a project that actually finished a report; else newest completed; else newest.
         const pick = (projects || []).find((p) => p.has_report)
           || (projects || []).find((p) => (p.status || '').toLowerCase() === 'completed')
@@ -4372,8 +4595,10 @@ export function createStudio(onExit, onProfile) {
       }
       // Dev-only last resort: the anonymous local session has an empty project
       // list, so fall back to the newest on-disk run so localhost demos still
-      // show the REAL causal graph. Harmless in prod (id won't exist → mock).
-      if (!pid && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
+      // show the REAL causal graph. Only when the list genuinely came back
+      // EMPTY (not on a backend error — that would mask a real failure with a
+      // stale demo id). Harmless in prod (id won't exist → mock).
+      if (!pid && !listErr && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) {
         pid = DEV_FALLBACK_PROJECT;
       }
       if (!pid) return; // nothing to load — tabs stay on mock
@@ -4437,6 +4662,12 @@ export function createStudio(onExit, onProfile) {
     const org = orgCounts();
     // Persona group filter — every distinct faction present.
     const factions = [...new Set(agents.map((a) => a.faction))];
+    // If the selected faction no longer exists in the current roster (real
+    // profiles merged / live agents replaced the mock set), fall back to 'all'
+    // so the grid can't strand empty behind a stale filter label. (#I)
+    if (state.agentFilter !== 'all' && !factions.includes(state.agentFilter)) {
+      state.agentFilter = 'all';
+    }
     const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
     const curLabel = state.agentFilter === 'all' ? 'All groups' : facShort(state.agentFilter);
     const dropdown = `
@@ -4453,7 +4684,9 @@ export function createStudio(onExit, onProfile) {
         ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: agentTotalNow(), label: 'agents' }])}
         ${orgSectionsHtml()}
         <div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Personas · ${list.length}</span>${dropdown}</div>
-        <div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>
+        ${list.length
+          ? `<div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>`
+          : `<div class="${NS}-empty">${liveOn() ? '◷ Populating the world — personas appear as agents are generated…' : 'No personas to show.'}</div>`}
       </div>`;
     wireProgress();
     wireTabs();
@@ -4638,7 +4871,7 @@ export function createStudio(onExit, onProfile) {
     }
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
-        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} rounds</p></div>
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} active ${groups.length === 1 ? 'round' : 'rounds'}${isRealRounds && totalRoundsNow() ? ` of ${totalRoundsNow()}` : ''}</p></div>
         <div class="${NS}-dtabs">${tabs}</div>
         ${body}
       </div>`;
@@ -4774,7 +5007,7 @@ export function createStudio(onExit, onProfile) {
           <h3>${_esc(s.title || '')}</h3>
           ${s.role ? `<span class="${NS}-rr-role">${_esc(s.role)}</span>` : ''}
         </div>
-        <div class="${NS}-rr-body">${s.body || ''}</div>
+        <div class="${NS}-rr-body">${_sanitizeHtml(s.body)}</div>
       </div>`).join('');
     // (The old "Real-world sources" section — the backend references array —
     // was dropped: it degraded to a lone "Project ID: …" line, and the
@@ -4788,7 +5021,7 @@ export function createStudio(onExit, onProfile) {
           </div>
           <span class="${NS}-updated is-live"><i>↻</i> live data</span>
         </div>
-        ${r.abstract ? `<div class="${NS}-rr-abstract">${r.abstract}</div>` : ''}
+        ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
       </div>
       <div class="${NS}-rr-fabs" aria-label="Report navigation">
@@ -4874,6 +5107,7 @@ export function createStudio(onExit, onProfile) {
   }
 
   el.querySelector(`#${NS}-back`).addEventListener('click', () => {
+    stopLiveRun();  // leaving the screen — halt the live pollers (backend keeps running)
     if (typeof onExit === 'function') onExit();
   });
   // Nav rail: New simulation → fresh session; profile → the Profile page;
@@ -4992,6 +5226,7 @@ export function createStudio(onExit, onProfile) {
 
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
+    stopLiveRun();  // screen deactivated — halt the live pollers (backend keeps running; re-entry reattaches)
     clearInterval(simTimer);
     clearInterval(popTimer);
     if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
@@ -5007,6 +5242,65 @@ export function createStudio(onExit, onProfile) {
 function _esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Whitelist HTML sanitizer for backend/LLM-generated report bodies (s.body,
+// r.abstract). Those are "pre-rendered HTML" (build_report_payload in
+// data_adapter.py emits <strong>/<em>/<code>/<p>/<table>/<ul>/<ol>/<li>/
+// <blockquote>/<a> + a couple of styled wrappers) — so we CAN'T just _esc them
+// (that would show raw tags). Instead we parse into a detached document and
+// keep only whitelisted tags/attributes, dropping <script>/<iframe>/event
+// handlers/javascript: URLs. This is the missing sanitization layer that made
+// report bodies an XSS sink (they derive transitively from the user scenario).
+const _SANITIZE_ALLOWED_TAGS = new Set([
+  'p', 'br', 'strong', 'b', 'em', 'i', 'u', 'code', 'pre', 'span', 'div',
+  'ul', 'ol', 'li', 'blockquote', 'a', 'table', 'thead', 'tbody', 'tr',
+  'th', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'sup', 'sub',
+]);
+// Attributes kept per tag. `style`/`class` are cosmetic-only and safe to keep
+// (CSP blocks any expression()-style vector); href is re-validated below. Any
+// `data-*` attribute is allowed too — they're inert data carriers (never
+// executable) and the report body relies on them (data-chart hydrates inline
+// charts, data-source tags [WEB]/[SIM] blockquotes). Stripping data-chart was
+// a regression that left empty chart placeholder boxes in the report.
+const _SANITIZE_ALLOWED_ATTRS = new Set(['class', 'style', 'href', 'title', 'colspan', 'rowspan']);
+const _isAllowedAttr = (name) => _SANITIZE_ALLOWED_ATTRS.has(name) || name.startsWith('data-');
+function _sanitizeHtml(dirty) {
+  const str = String(dirty == null ? '' : dirty);
+  if (!str) return '';
+  const tpl = document.createElement('template');
+  tpl.innerHTML = str;               // parsed inert — no scripts run, no resources load
+  const walk = (node) => {
+    // Iterate over a static copy: we mutate childNodes as we go.
+    [...node.childNodes].forEach((child) => {
+      if (child.nodeType === 1) {     // ELEMENT
+        const tag = child.tagName.toLowerCase();
+        if (!_SANITIZE_ALLOWED_TAGS.has(tag)) {
+          // Disallowed element (script/iframe/img/…): drop it entirely,
+          // keeping its text children so wording survives.
+          const text = document.createTextNode(child.textContent || '');
+          child.replaceWith(text);
+          return;
+        }
+        // Strip every attribute not on the whitelist (kills on*=handlers).
+        [...child.attributes].forEach((attr) => {
+          const name = attr.name.toLowerCase();
+          if (!_isAllowedAttr(name)) { child.removeAttribute(attr.name); return; }
+          if (name === 'href') {
+            // Only http(s)/mailto/anchors — blocks javascript:/data: URLs.
+            const v = (attr.value || '').trim().toLowerCase();
+            if (!/^(https?:|mailto:|#|\/)/.test(v)) child.removeAttribute(attr.name);
+          }
+        });
+        walk(child);
+      } else if (child.nodeType !== 3) {
+        // Comments / CDATA / etc. — remove (only elements + text survive).
+        child.remove();
+      }
+    });
+  };
+  walk(tpl.content);
+  return tpl.innerHTML;
 }
 
 function _injectStyles() {
