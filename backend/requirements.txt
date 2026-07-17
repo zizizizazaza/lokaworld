@@ -61,3 +61,8 @@ requests>=2.31.0
 # Markdown → HTML renderer for LLM-authored reports. CommonMark + GFM
 # (tables, strikethrough, autolink) without us hand-rolling a parser.
 markdown-it-py>=3.0.0
+# Server-side report PDF (05d_report.pdf) — real vector output with
+# selectable text, generated once at report completion instead of the
+# frontend's slow per-page html2canvas rasterization. Needs the Pango/
+# GDK-Pixbuf system libs installed in the Dockerfile.
+weasyprint>=61.0

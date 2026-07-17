@@ -1775,6 +1775,14 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         if md:
             (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
             ctx.report_markdown = md
+            # Pre-generate the download PDF so the button is an instant file
+            # transfer (the "paper site" model). Best-effort — a PDF failure
+            # must never fail the run; the endpoint can lazily retry later.
+            try:
+                from .report_pdf import ensure_report_pdf
+                ensure_report_pdf(ctx.run_dir)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"report pdf pre-generation skipped: {e}")
 
     ctx.emit(node.id, 100, "Report complete")
 
