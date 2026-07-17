@@ -1496,6 +1496,7 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                             "target_name": target_name,
                             "content": content[:280] if content else "",
                             "round": a.get("round_num", cur),
+                            "timestamp": a.get("timestamp", ""),
                         })
                     # Edges: every targeted interaction in the batch.
                     src = a.get("agent_name")
