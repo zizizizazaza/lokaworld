@@ -3127,6 +3127,50 @@ class ReportAgent:
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
 
+            # ── 阶段3.4: 破防/拒绝出口质检（最后一道网）──
+            # 每章生成时已过 refusal gate，但那是按章、且正则会漏。这里对
+            # 【组装后的整篇成品】再查一次：先跑免费正则快筛（looks_like_llm_
+            # refusal，已升级为句式匹配+全文身份扫描），快筛没抓到时，再用
+            # 语义判官（is_meta_narration_llm）读一遍——它读语义，能兜住正则
+            # 漏掉的新措辞/新身份名。判官失败时 fail-open，不阻断报告。
+            # 命中只落盘告警 + 记日志（不自动删章，避免误伤正文），给排查可见性。
+            # 开关：REPORT_REFUSAL_EXITCHECK（默认开）；判官开关同 env。
+            try:
+                from .report_fact_sheet import env_on as _rc_env_on
+                if _rc_env_on("REPORT_REFUSAL_EXITCHECK"):
+                    from .zep_tools import (
+                        looks_like_llm_refusal as _rc_fast,
+                        is_meta_narration_llm as _rc_judge,
+                    )
+                    _md = report.markdown_content or ""
+                    _method = None
+                    if _rc_fast(_md):
+                        _method = "regex_fastpath"
+                    elif _rc_judge(_md, llm_client=self.llm):
+                        _method = "semantic_judge"
+                    if _method:
+                        logger.warning(
+                            f"[refusal-exitcheck] report {report_id}: shipped "
+                            f"markdown flagged as break-character/refusal by "
+                            f"{_method} — see refusal_flag.json")
+                        try:
+                            _flag_path = os.path.join(
+                                ReportManager._get_report_folder(report_id),
+                                "refusal_flag.json")
+                            with open(_flag_path, "w", encoding="utf-8") as f:
+                                json.dump({
+                                    "report_id": report_id,
+                                    "flagged_by": _method,
+                                    "note": ("Final report contains suspected "
+                                             "assistant break-character / task "
+                                             "refusal. Review before publishing."),
+                                }, f, ensure_ascii=False, indent=2)
+                        except Exception as _e:
+                            logger.warning(
+                                f"refusal_flag.json write failed: {_e}")
+            except Exception as _e:
+                logger.warning(f"refusal exit-check skipped: {_e}")
+
             # ── 阶段3.5: 数字一致性审计（只落盘，不自动改文）──
             # 全文 + 事实表交给 LLM 审计：与事实表冲突 / 跨章矛盾 /
             # 算术错误 / 量级失真。结果存 consistency_audit.json，先
