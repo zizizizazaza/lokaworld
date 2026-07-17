@@ -4193,6 +4193,12 @@ export function createStudio(onExit, onProfile) {
       bubble('sys', 'Reattached to your running analysis — catching up on what has happened so far…');
       upsertLiveRecent();   // the in-flight run shows in the nav rail too
       if (state.scenario) bubble('user', _esc(state.scenario));
+      // Rebuild the Step 1 / Step 2 cards up front. The cursor-0 timeline replay
+      // only *refreshes* these (guarded by `if (groupsCardEl)` / `if (dimsCardEl)`),
+      // so without the shells here the replayed structure/axes events are dropped
+      // and reattach jumps straight to Step 3. Empty shells now, filled by replay.
+      recordGroupsCard();   // Step 1 · Core Organizations
+      recordDimsCard();     // Step 2 · Stakeholder Groups
       // The populate card needs to exist before replayed agent events stream
       // in; the rounds/distill cards get created by the same completion
       // handlers a live run uses (populateDoneLive / runSimDoneLive).
