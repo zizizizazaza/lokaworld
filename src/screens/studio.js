@@ -79,7 +79,7 @@ const LENSES = {
 // Drives the persistent "Task Progress N/5" header and the run choreography.
 const STAGES = [
   { slug: 'groups', name: 'Core Organizations', out: 'Define the core organizations that drive the outcome' },
-  { slug: 'dimensions', name: 'Stakeholder Groups', out: 'Recruit the stakeholder groups around the decision core' },
+  { slug: 'dimensions', name: 'Stakeholder Groups', out: 'Map the affected groups around the decision core' },
   { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core organizations highlighted' },
   { slug: 'simulate', name: 'Run the Simulation', out: 'Agents post, reply and influence each other across the rounds' },
   { slug: 'distill', name: 'Distill the Insights', out: 'Aggregate the whole run into one decision report' },
@@ -298,29 +298,58 @@ const ORG_ICONS = {
   globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16"/><path d="M12 4c2.6 2.6 2.6 13.4 0 16M12 4c-2.6 2.6-2.6 13.4 0 16"/>',
   people: '<circle cx="9" cy="9" r="3"/><path d="M3.5 19c0-3 2.5-5.2 5.5-5.2S14.5 16 14.5 19"/><path d="M15.5 6.6a3 3 0 0 1 0 5.8"/><path d="M16 13.9c2.5.3 4.5 2.4 4.5 5.1"/>',
   org: '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8"/><path d="M9 13h6M9 16.5h6"/>',
+  scales: '<path d="M12 4v16"/><path d="M7 20h10"/><path d="M4 8h16"/><path d="M4 8l-2.2 4.5a2.4 2.4 0 0 0 4.4 0z"/><path d="M20 8l-2.2 4.5a2.4 2.4 0 0 0 4.4 0z"/><circle cx="12" cy="5" r="1"/>',
+  building: '<rect x="5" y="3" width="14" height="17" rx="1"/><path d="M3.5 20h17"/><path d="M9 7h1.5M13.5 7h1.5M9 11h1.5M13.5 11h1.5M9 15h1.5M13.5 15h1.5"/>',
+  factory: '<path d="M3 20h18"/><path d="M4 20V11l5 3.2V11l5 3.2V8l6 3v9"/><path d="M8 20v-3.5M13 20v-3.5"/>',
+  box: '<path d="M21 8l-9-4.5L3 8l9 4.5z"/><path d="M3 8v8l9 4.5 9-4.5V8"/><path d="M12 12.5V21"/>',
+  cart: '<circle cx="9.5" cy="20" r="1.2"/><circle cx="17" cy="20" r="1.2"/><path d="M3 4h2l2.3 11a1.4 1.4 0 0 0 1.4 1.1h7.6a1.4 1.4 0 0 0 1.4-1.1L20.5 7.5H6"/>',
+  bolt: '<path d="M13 2.5 5.5 13H11l-1 8.5L18.5 10H13z"/>',
+  leaf: '<path d="M4.5 19.5C3 12 8 5 20 4.5c.5 11-6 16-15.5 15z"/><path d="M9 15c2.2-3.2 5.3-5.4 8.5-6.3"/>',
+  megaphone: '<path d="M4 10v4a1 1 0 0 0 1 1h2l4.5 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M15 8.5a4 4 0 0 1 0 7"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="1"/>',
+  chart: '<path d="M4 4v16h16"/><path d="M8 16v-3.5M12.5 16V9M17 16v-6"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.6-3 8.2-7 9.8-4-1.6-7-5.2-7-9.8V6z"/><path d="M9 11.8l2 2 4-4.2"/>',
 };
 function orgIconSvg(name) {
   const n = (name || '').toLowerCase();
-  const kind = /reserve|central bank|monetary authority|bank of|bank indonesia|regional|commercial bank/.test(n) ? 'bank'
-    : /hedge|macro|quant/.test(n) ? 'trend'
-      : /investment bank|global ib|buy-side|research/.test(n) ? 'briefcase'
-        : /sovereign|pension|fund/.test(n) ? 'coins'
-          : /fx|rates|desk|trading/.test(n) ? 'swap'
-            : /export|corporate|trade/.test(n) ? 'globe'
-              : /retail|media|investor|public/.test(n) ? 'people'
-                : 'org';
+  const has = (re) => re.test(n);
+  // Keyword → glyph, bilingual (CN + EN). Order = priority (most specific first)
+  // so a name matching several categories gets the most telling icon.
+  const kind =
+    has(/法务|法律|合同|司法|legal|\blaw\b|contract|counsel|judicial/) ? 'scales'
+    : has(/媒体|传播|新闻|舆论|media|press|communicat|journal|broadcast|news/) ? 'megaphone'
+    : has(/制造|生产|运营|工厂|车间|manufactur|operations|industrial|producer|factory|plant/) ? 'factory'
+    : has(/供应链|采购|物流|库存|仓储|supply|procurement|logistic|inventory|warehouse/) ? 'box'
+    : has(/销售|商务|零售|消费者|终端|客户|买家|retail|consumer|household|sales|commerce|customer|buyer/) ? 'cart'
+    : has(/能源|电力|电网|燃气|石油|天然气|电|发电|energy|utilit|grid|power|\bgas\b|\boil\b|electric|fuel/) ? 'bolt'
+    : has(/环境|气候|绿色|碳|排放|生态|environment|climate|green|carbon|emission|ecolog/) ? 'leaf'
+    : has(/战略|情报|研究|智库|策略|policy|strateg|intelligence|research|think.?tank/) ? 'target'
+    : has(/监管|政府|部委|议会|国会|当局|regulator|government|\bgov\b|authority|bureau|agency|ministry|council|commission|congress|treasury|财政|央行|reserve|central bank/) ? 'building'
+    : has(/金融|投资|基金|资本|证券|分析师|银行|market|financ|invest|\bfund\b|capital|securit|analyst|\bbank\b/) ? 'chart'
+    : has(/工会|劳动|劳工|员工|union|labor|labour|workforce|worker|employee/) ? 'people'
+    : has(/贸易|出口|进口|外贸|trade|export|import|trader|customs/) ? 'globe'
+    : has(/委员会|决策|核心|领导|理事会|executive|committee|board|decision|leadership/) ? 'shield'
+    : has(/伙伴|合作|联盟|价值链|partner|alliance|value.?chain|coalition/) ? 'swap'
+    : 'org';
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ORG_ICONS[kind]}</svg>`;
 }
 // One organization card: soft icon tile + name + count, CORE badge on the core
 // orgs, and (for stakeholder groups) a footer linking back to the core org it
 // belongs to — tinted the same colour so the relationship stays visible.
-function orgCardHtml({ name, color, count, core, parent }) {
+function orgCardHtml({ name, color, count, core, parent, unit = 'agents', noCount = false }) {
+  // count === null → the real figure hasn't arrived yet (live run): show a
+  // spinner, never a fabricated placeholder. noCount → omit the count line
+  // entirely (e.g. stakeholder groups, which don't hold agents themselves).
+  const countHtml = noCount ? ''
+    : `<span class="${NS}-oc-n">${count == null
+      ? `<em class="st-oc-load"><span class="st-spin" aria-hidden="true"></span>${unit}</em>`
+      : `${count} ${unit}`}</span>`;
   return `
     <div class="${NS}-oc ${core ? `${NS}-oc--core` : ''}" style="--c:${color}">
       ${core ? `<span class="${NS}-oc-core">core</span>` : ''}
       <span class="${NS}-oc-ic">${orgIconSvg(name)}</span>
       <span class="${NS}-oc-name">${_esc(name)}</span>
-      <span class="${NS}-oc-n">${count} agents</span>
+      ${countHtml}
       ${parent ? `<span class="${NS}-oc-parent"><span class="${NS}-oc-pdot"></span>${_esc(parent)}</span>` : ''}
     </div>`;
 }
@@ -508,7 +537,15 @@ export function createStudio(onExit, onProfile) {
       .map((r) => LIVE.roundsMap.get(r))
       .filter((g) => g.topics.length || (g.activity && g.activity.length));
   }
-  function roundGroupsNow() { return LIVE.active && LIVE.roundsMap.size ? liveRoundGroups() : roundGroups(); }
+  function roundGroupsNow() {
+    if (LIVE.active && LIVE.roundsMap.size) return liveRoundGroups();
+    // A REAL run with no debate rounds yet (still building the world / rounds
+    // not started) must NOT fall back to the demo's mock threads — return empty
+    // so the Discussion tab shows an empty/loading state instead. Mock threads
+    // are only for the non-live "Live demo".
+    if (liveOn()) return [];
+    return roundGroups();
+  }
   // Real per-org headcount (agents grouped by faction/department); null when
   // no live population or the name doesn't match — caller falls back to mock.
   function liveOrgCount(name) {
@@ -648,7 +685,7 @@ export function createStudio(onExit, onProfile) {
       // show them as a reply on the original topic (a quote is prefixed so the
       // reader sees it was a quote-reply, not an original post by the quoter).
       if ((type === 'CREATE_COMMENT' || type === 'QUOTE_POST') && content && t.replies.length < 12) {
-        const body = type === 'QUOTE_POST' ? `↳ quoted: ${String(content)}` : String(content);
+        const body = String(content);
         t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(a.timestamp || '') });
       }
     });
@@ -777,7 +814,7 @@ export function createStudio(onExit, onProfile) {
     // Comment or quote-with-comment → show the engager's words as a reply on
     // the original topic (quotes prefixed so they read as quote-replies).
     if ((kind === 'CREATE_COMMENT' || kind === 'QUOTE_POST') && content && t.replies.length < 12) {
-      const body = kind === 'QUOTE_POST' ? `↳ quoted: ${content}` : content;
+      const body = content;
       t.replies.push({ agent: { name: who, faction: '', is_core: false, type: '' }, content: body, ts: String(d.timestamp || '') });
     }
   }
@@ -879,6 +916,9 @@ export function createStudio(onExit, onProfile) {
           if (g && procCard3El) appendRoundBlock(g);
         }
         updateRoundBar();
+        // If the user is watching the Discussion tab, refresh it once per round
+        // so debates stream in progressively (empty state → rounds appear).
+        if (state.simStarted && state.tab === 'record') renderWork();
         break;
       }
       case 'round_action':
@@ -1051,25 +1091,36 @@ export function createStudio(onExit, onProfile) {
   function proc4Html() {
     const secs = LIVE.reportSections;
     const done = state.stageIdx >= STAGES.length;
-    let rows = secs.map((s) => `
-      <div class="${NS}-scard-item">
-        <span class="${NS}-scard-dot" style="--c:${(done || s.done) ? '#3DB0A8' : '#E8A33D'}"></span>
-        <div class="${NS}-scard-item-main"><b>${_esc(s.title)}</b></div>
-        <span class="${NS}-scard-item-meta">${(done || s.done) ? '✓' : 'writing…'}</span>
-      </div>`).join('');
+    // Section titles read "Label: long description" — split into a bold label
+    // and a lighter sub-line for a clean report table-of-contents look.
+    const splitTitle = (title) => {
+      const i = (title || '').indexOf(':');
+      return i > 0
+        ? { label: title.slice(0, i).trim(), desc: title.slice(i + 1).trim() }
+        : { label: (title || '').trim(), desc: '' };
+    };
+    const secRow = (s, n, isDone, writing) => {
+      const { label, desc } = splitTitle(s.title || s);
+      return `
+      <div class="${NS}-rsec ${isDone ? 'is-done' : ''}">
+        <span class="${NS}-rsec-no">${String(n).padStart(2, '0')}</span>
+        <div class="${NS}-rsec-main">
+          <b class="${NS}-rsec-title">${_esc(label)}</b>
+          ${desc ? `<span class="${NS}-rsec-desc">${_esc(desc)}</span>` : ''}
+        </div>
+        <span class="${NS}-rsec-mark">${isDone ? '✓' : (writing ? `<span class="${NS}-spin" aria-hidden="true"></span>` : '')}</span>
+      </div>`;
+    };
+    let rows = secs.map((s, i) => secRow(s, i + 1, done || s.done, false)).join('');
     // The section being written RIGHT NOW gets a live loading row — its
     // file only lands (and joins the list above) once it's finished, so
     // without this the card looked complete while sections were coming.
     const cur = (LIVE.reportCurrent || '').trim();
     const curKnown = cur && secs.some((s) => s.title.includes(cur) || cur.includes(s.title));
     if (!done && cur && !curKnown) {
-      rows += `
-      <div class="${NS}-scard-item" style="opacity:.75;">
-        <span class="${NS}-scard-dot" style="--c:#E8A33D"></span>
-        <div class="${NS}-scard-item-main"><b>${_esc(cur)}</b></div>
-        <span class="${NS}-scard-item-meta">writing<span class="${NS}-gen-count">…</span></span>
-      </div>`;
+      rows += secRow({ title: cur }, secs.length + 1, false, true);
     }
+    rows = rows ? `<div class="${NS}-rsecs">${rows}</div>` : '';
     const doneCount = secs.filter((s) => s.done).length;
     // Denominator: the OUTLINE's planned total (6 sections) — counting only
     // landed files read as "4/4 done" while two more were still coming.
@@ -1085,7 +1136,7 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('distill')}</span></div>
         ${rows || `<div class="${NS}-scard-empty">Synthesizing the whole run into the report…</div>`}
         ${bar}
-        ${done && secs.length ? `<div class="${NS}-gen-lbl" style="margin-top:8px;">${secs.length} sections · report ready</div>` : ''}
+        ${done && secs.length ? `<div class="${NS}-rsec-ready"><span class="${NS}-rsec-ready-ic">✓</span>Report ready · ${secs.length} sections</div>` : ''}
       </div>`;
   }
   function refreshProc4() {
@@ -1959,31 +2010,16 @@ export function createStudio(onExit, onProfile) {
     // lives at the org level — how many stakeholders that org reaches in total
     // (sum of its groups). The child groups collapse to name-only chips, so the
     // card stays compact and shows more.
-    const counts = {};
-    ecoDirs().forEach((d) => { counts[(d.short || '').trim().toLowerCase()] = d.count; });
-    // null count = live run still waiting on axis_expanded headcounts.
-    const countOf = (a) => {
-      const k = (a.short || '').trim().toLowerCase();
-      if (!k) return liveOn() ? null : 40;
-      if (Object.prototype.hasOwnProperty.call(counts, k)) return counts[k];
-      const hit = Object.keys(counts).find((ck) => ck.startsWith(k) || k.startsWith(ck));
-      if (hit != null) return counts[hit];
-      return liveOn() ? null : 40;
-    };
-    let total = 0, totalUnknown = false;
+    // Child groups render as name-only chips. Per-org stakeholder headcounts
+    // were removed — they were a soft estimate that didn't drive anything and
+    // read as confusing false precision.
     const used = new Set();
-    const loadEm = `<em class="${NS}-scard-load"><span class="${NS}-spin" aria-hidden="true"></span>Loading headcount</em>`;
     const sectionHtml = (label, color, groups) => {
-      const vals = groups.map(countOf);
-      const known = vals.every((v) => v != null);
-      const sub = known ? vals.reduce((s, v) => s + v, 0) : null;
-      if (known) total += sub; else totalUnknown = true;
       const chips = groups.map((a) => `<span>${_esc(a.short.trim())}</span>`).join('');
       return `<div class="${NS}-scard-grp">
           <div class="${NS}-scard-grp-hd">
             <span class="${NS}-scard-dot" style="--c:${color}"></span>
             <b>${_esc(label)}</b>
-            ${sub != null ? `<em>${sub} stakeholders</em>` : loadEm}
           </div>
           <div class="${NS}-scard-chips">${chips}</div>
         </div>`;
@@ -2028,10 +2064,10 @@ export function createStudio(onExit, onProfile) {
             ? `Expanding stakeholder groups (${groups}/${expected})`
             : 'Building the world model & mapping stakeholder groups';
       } else if (!handedOver) {
-        txt = `Stakeholder groups ready (${groups || gcount}) — preparing personas`;
+        txt = `Stakeholder groups ready (${groups || gcount}) — generating personas`;
       } else {
         running = false;
-        txt = `Recruited ${groups || gcount} stakeholder groups — handed over to persona generation`;
+        txt = `Identified ${groups || gcount} stakeholder groups — now generating their personas`;
       }
       const bar = running
         ? `<div class="${NS}-gen" style="margin-top:8px;">
@@ -2047,7 +2083,7 @@ export function createStudio(onExit, onProfile) {
     dimsCardEl.innerHTML = `
       <div class="${NS}-proc ${NS}-scard">
         <div class="${NS}-proc-head"><i>${stage2Done ? '✓' : '◷'}</i><span>${stepLabel('dimensions')}</span></div>
-        ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }, { n: totalUnknown ? '—' : total, label: 'stakeholders' }])}
+        ${miniStatsHtml([{ n: orgCount, label: 'core orgs' }, { n: gcount, label: 'groups' }])}
         ${sections}${orphanHtml}
         ${runStatus}
       </div>`;
@@ -2622,18 +2658,46 @@ export function createStudio(onExit, onProfile) {
     return out;
   }
 
+  // Persona names arrive as "Org·Role" (e.g. "US Treasury Department·Carbon Tax
+  // Revenue Administration Manager"). The org already shows on the card's
+  // faction line, so drop that prefix and keep just the role — far shorter, no
+  // redundancy. Plain person-names (no "·") pass through unchanged.
+  function shortAgentName(a) {
+    let n = (a.name || '').trim();
+    const fac = (a.faction || '').trim();
+    if (fac && n.toLowerCase().startsWith(fac.toLowerCase())) {
+      const rest = n.slice(fac.length).replace(/^\s*[·:：|\-–—]\s*/, '').trim();
+      if (rest) return rest;
+    }
+    const parts = n.split(/\s*·\s*/);
+    return parts.length > 1 ? parts[parts.length - 1].trim() : n;
+  }
   function agentProfileHtml(a) {
-    const meta = [a.age && `${a.age}`, a.gender, a.mbti, a.country, a.profession].filter(Boolean).join(' · ');
+    // MirrorFace-style card: name + @org handle, a short description, and a few
+    // tags (type + focus topics). Demographics (age/gender/MBTI/country) are
+    // intentionally dropped — they cluttered the card without adding meaning.
+    const topics = (Array.isArray(a.topics) && a.topics.length) ? a.topics : agentFocus(a);
+    const shown = (topics || []).slice(0, 3);
+    const extra = Math.max(0, (topics || []).length - shown.length);
+    const typeLabel = (a.type || '').trim();
+    const tags = (typeLabel || shown.length) ? `
+        <div class="${NS}-agent-tags">
+          ${typeLabel ? `<span class="${NS}-agent-type">${_esc(typeLabel)}</span>` : ''}
+          ${shown.map((t) => `<span class="${NS}-agent-tag">${_esc(t)}</span>`).join('')}
+          ${extra ? `<span class="${NS}-agent-more">+${extra}</span>` : ''}
+        </div>` : '';
     return `
       <div class="${NS}-agent ${NS}-agent--link ${a.is_core ? 'is-core' : ''}" data-agent="${_esc(a.name)}" role="button" tabindex="0">
         <div class="${NS}-agent-top">
           <span class="${NS}-agent-av" style="--c:${agentColor(a)}"><img src="${AVATAR_URL(a.name)}" alt="" loading="lazy"></span>
-          <b class="${NS}-agent-name">${_esc(a.name)}</b>
+          <div class="${NS}-agent-hd">
+            <b class="${NS}-agent-name" title="${_esc(a.name)}">${_esc(shortAgentName(a))}</b>
+            ${a.faction ? `<span class="${NS}-agent-handle">@${_esc(facShort(a.faction))}</span>` : ''}
+          </div>
           ${a.is_core ? `<span class="${NS}-agent-core">core</span>` : ''}
         </div>
-        <div class="${NS}-agent-fac">${_esc(a.type)} · ${_esc(facShort(a.faction))}</div>
-        ${meta ? `<div class="${NS}-agent-meta">${_esc(meta)}</div>` : ''}
-        <div class="${NS}-agent-desc">${_esc(a.bio)}</div>
+        ${a.bio ? `<div class="${NS}-agent-desc">${_esc(a.bio)}</div>` : ''}
+        ${tags}
       </div>`;
   }
   // ── Agent profile modal ───────────────────────────────────────────────
@@ -2654,6 +2718,23 @@ export function createStudio(onExit, onProfile) {
   };
   function agentFocus(a) {
     return AGENT_FOCUS[facShort(a.faction)] || AGENT_FOCUS[a.faction] || ['Market view', 'Risk appetite', 'Fund flows'];
+  }
+  // Turn the persona's "Authority ★★ · Influence ★★★ · Knowledge ★★" line into
+  // discrete, labelled star meters instead of one cramped text run.
+  function personaMetricsHtml(starsLine) {
+    if (!starsLine) return '';
+    const metrics = String(starsLine).split(/\s*[·、|]\s*/).map((p) => {
+      const filled = (p.match(/★/g) || []).length;
+      const label = p.replace(/[★☆]+/g, '').replace(/[:：]\s*$/, '').trim();
+      return label && filled ? { label, filled } : null;
+    }).filter(Boolean);
+    if (!metrics.length) return '';
+    const max = Math.max(5, ...metrics.map((m) => m.filled));
+    return `<div class="${NS}-pm-metrics">${metrics.map((m) => `
+      <div class="${NS}-pm-metric">
+        <span class="${NS}-pm-metric-l">${_esc(m.label)}</span>
+        <span class="${NS}-pm-metric-stars" aria-label="${m.filled}/${max}">${'★'.repeat(m.filled)}<span class="${NS}-pm-metric-off">${'★'.repeat(Math.max(0, max - m.filled))}</span></span>
+      </div>`).join('')}</div>`;
   }
   function agentDetailCards(a) {
     const fac = facShort(a.faction);
@@ -2749,7 +2830,7 @@ export function createStudio(onExit, onProfile) {
         </div>`).join('');
       detailHtml = `
         <div class="${NS}-pm-sec-t">Persona detail</div>
-        ${rp.starsLine ? `<div class="${NS}-pm-stars">${_esc(rp.starsLine)}</div>` : ''}
+        ${personaMetricsHtml(rp.starsLine)}
         <div class="${NS}-pm-dcards">${cards}</div>`;
     } else if (a.persona) {
       detailHtml = `
@@ -2772,6 +2853,7 @@ export function createStudio(onExit, onProfile) {
     }
     return `
       <button type="button" class="${NS}-pm-close" aria-label="Close">✕</button>
+      <div class="${NS}-pm-scroll">
       <div class="${NS}-pm-hd">
         <span class="${NS}-pm-av" style="--c:${facColor}"><img src="${AVATAR_URL(a.name)}" alt=""></span>
         <div class="${NS}-pm-hd-main">
@@ -2786,7 +2868,8 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-pm-sec-t">Bio</div>
       <div class="${NS}-pm-bio">${_esc(a.bio || '—')}</div>
       ${topicsHtml}
-      ${detailHtml}`;
+      ${detailHtml}
+      </div>`;
   }
   let pmEl = null;
   let pmReturnFocus = null;   // element to restore focus to when the modal closes
@@ -2893,7 +2976,7 @@ export function createStudio(onExit, onProfile) {
 
   // One round's block: each thrown topic = the initiator's post + a stacked
   // row of participant avatars + a reply count. Conclusion is hidden here.
-  function roundBlockHtml(g, clickable) {
+  function roundBlockHtml(g, clickable, displayNo) {
     // Chat-card previews cap the topics per round — a restored Round 0 can
     // carry 80 seed topics and the full list belongs on the Discussion tab.
     // Clickable blocks (the Discussion tab's own round list) stay complete.
@@ -2930,9 +3013,10 @@ export function createStudio(onExit, onProfile) {
     const actLine = digest
       ? `<div class="${NS}-rb-act">${g.topics.length ? 'Also this round: ' : ''}${digest}${g.topics.length ? '' : ' — on earlier rounds’ topics'}</div>`
       : (!g.topics.length ? `<div class="${NS}-rb-quiet">No recorded activity this round.</div>` : '');
+    const rn = displayNo || g.round;
     const hd = g.topics.length
-      ? `Round ${g.round}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}`
-      : `Round ${g.round}${act.length ? ' · activity' : ''}`;
+      ? `Round ${rn}${g.topics.length > 1 ? ` · ${g.topics.length} topics` : ''}`
+      : `Round ${rn}${act.length ? ' · activity' : ''}`;
     const openLabel = totalReplies || act.length
       ? `${totalReplies || act.length} interaction${(totalReplies || act.length) === 1 ? '' : 's'} · open chat →`
       : '';
@@ -2966,16 +3050,32 @@ export function createStudio(onExit, onProfile) {
   // rounds, then a "see all" footer (mirrors Step 3). Full history lives on the
   // Discussion tab.
   const ROUND_CAP = 3;
+  // Card 2 — a CONCISE run summary, not a re-run of the Discussion tab: progress
+  // + a one-line stat + a few headline topics (most-replied first). The full
+  // round-by-round threads live on the Discussion tab (linked below).
   function proc3Html() {
     const total = totalRoundsNow();
-    const pct = Math.round((state.simRound / total) * 100);
+    const pct = Math.min(100, Math.round((state.simRound / (total || 1)) * 100));
     const done = state.stageIdx >= 4;
-    // Her first-3-rounds preview design, fed by the live-aware data source
-    // (roundGroupsNow returns the real run's rounds when one is active).
-    const all = roundGroupsNow().slice(0, state.simRound);
-    const blocks = all.slice(0, ROUND_CAP).map((g) => roundBlockHtml(g)).join('');
-    const more = (state.simRound > ROUND_CAP || done)
-      ? `<button type="button" class="${NS}-viewall" data-goto="record">See all ${total} rounds in Discussion →</button>`
+    const groups = roundGroupsNow();
+    const allTopics = groups.flatMap((g) => g.topics || []);
+    const topicCount = allTopics.length;
+    const replyTotal = allTopics.reduce((s, t) => s + (t.replyCount || 0), 0);
+    const activeRounds = groups.filter((g) => (g.topics && g.topics.length) || (g.activity && g.activity.length)).length;
+    const highlights = allTopics.slice().sort((a, b) => (b.replyCount || 0) - (a.replyCount || 0)).slice(0, 4);
+    const lines = highlights.map((t) => `
+        <div class="${NS}-tl">
+          <span class="${NS}-tl-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
+          <div class="${NS}-tl-main">
+            <div class="${NS}-tl-topic">${_esc(t.topic)}</div>
+            <div class="${NS}-tl-by">${_esc(facShort(t.agent.faction))}${t.replyCount ? ` · ${t.replyCount} replies` : ''}</div>
+          </div>
+        </div>`).join('');
+    const statLine = (done || topicCount)
+      ? `<div class="${NS}-proc-stat">${agentTotalNow()} agents · ${activeRounds || state.simRound} rounds · ${topicCount} topics${replyTotal ? ` · ${replyTotal} replies` : ''}</div>`
+      : '';
+    const more = (topicCount || done)
+      ? `<button type="button" class="${NS}-viewall" data-goto="record">Read the full debate in Discussion →</button>`
       : '';
     return `
       <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
@@ -2985,7 +3085,8 @@ export function createStudio(onExit, onProfile) {
           <div class="${NS}-round-lbl">Round <b>${state.simRound}</b> / ${total} · ${pct}%</div>
           <div class="${NS}-round-bar"><span style="width:${pct}%"></span></div>
         </div>
-        <div class="${NS}-rounds">${blocks}</div>
+        ${statLine}
+        ${lines ? `<div class="${NS}-tls">${lines}</div>` : ''}
         ${more}
       </div>`;
   }
@@ -3051,26 +3152,9 @@ export function createStudio(onExit, onProfile) {
     if (bar) bar.style.width = `${pct}%`;
     if (lbl) lbl.innerHTML = `Round <b>${state.simRound}</b> / ${total} · ${pct}%`;
   }
-  function appendRoundBlock(rd) {
-    const cont = procCard3El && procCard3El.querySelector(`.${NS}-rounds`);
-    if (!cont) return;
-    // Preview only the FIRST ROUND_CAP rounds; the rest live in Discussion.
-    if (cont.children.length < ROUND_CAP) {
-      const wrap = document.createElement('div');
-      wrap.innerHTML = roundBlockHtml(rd);
-      cont.appendChild(wrap.firstElementChild);
-    }
-    // Once there are more rounds than the preview, drop a "see all" footer
-    // BELOW the previewed rounds (mirrors the Step 3 card).
-    if (state.simRound > ROUND_CAP && !procCard3El.querySelector(`.${NS}-viewall`)) {
-      const total = SIM.step4_run_the_simulation.total_rounds;
-      const note = document.createElement('button');
-      note.type = 'button'; note.className = `${NS}-viewall`; note.dataset.goto = 'record';
-      note.textContent = `See all ${total} rounds in Discussion →`;
-      cont.parentNode.appendChild(note);
-    }
-    toBottom();
-  }
+  // The Step-4 card is now a concise summary (stat + headline topics), so a new
+  // round just re-renders it rather than appending a full thread block.
+  function appendRoundBlock() { refreshProc3(); }
 
   // Beat 2 — Run the Simulation: stream one discussion block per round (a core
   // agent initiates a topic, dozens pile in), then hand off to the report.
@@ -3674,12 +3758,13 @@ export function createStudio(onExit, onProfile) {
       </label>
       <div class="${NS}-review-field ${NS}-conf">
         <span>Forecast range <i class="${NS}-info" tabindex="0" data-tip="How wide a band the forecast commits to. More decisive gives a narrower range that can miss more often; more cautious gives a wider range that's more likely to contain the real outcome.">i</i></span>
+        <div class="${NS}-conf-ends"><span>More decisive</span><span>More cautious</span></div>
         <div class="${NS}-conf-slider">
           <div class="${NS}-conf-track"></div>
-          <div class="${NS}-conf-dots">${CONF_STEPS.map((_, i) => `<span class="${NS}-conf-dot${i <= confIdx ? ' is-on' : ''}"></span>`).join('')}</div>
+          <div class="${NS}-conf-fill" id="${NS}-cfg-conf-fill"></div>
+          <div class="${NS}-conf-dots">${CONF_STEPS.map(() => `<span class="${NS}-conf-dot"></span>`).join('')}</div>
           <input type="range" min="0" max="${CONF_STEPS.length - 1}" step="1" value="${confIdx}" id="${NS}-cfg-confidence" class="${NS}-conf-range">
         </div>
-        <div class="${NS}-conf-ends"><span>More decisive</span><span>More cautious</span></div>
       </div>
       <label class="${NS}-slider">
         <span>Simulation rounds</span>
@@ -3814,10 +3899,18 @@ export function createStudio(onExit, onProfile) {
     if (h) h.addEventListener('change', () => { state.config.horizon = h.value; state._horizonTouched = true; ch(); });
     const c = el.querySelector(`#${NS}-cfg-confidence`);
     if (c) {
-      const dots = el.querySelectorAll(`.${NS}-conf-dot`);
-      const syncConf = () => dots.forEach((d, i) => d.classList.toggle('is-on', i <= +c.value));
+      const fill = el.querySelector(`#${NS}-cfg-conf-fill`);
+      const THUMB = 24; // px, matches .st-conf-range thumb width — fill ends at the thumb centre
+      const syncConf = () => {
+        if (!fill) return;
+        const max = +c.max || 1;
+        const f = max ? (+c.value) / max : 0;
+        const w = c.clientWidth || 230;
+        fill.style.width = `${Math.round(THUMB / 2 + f * (w - THUMB))}px`;
+      };
       c.addEventListener('input', () => { state.config.confidence = CONF_STEPS[+c.value] || CONF_STEPS[0]; syncConf(); ch(); });
       syncConf();
+      requestAnimationFrame(syncConf); // clientWidth is reliable after layout
     }
     const rSlider = el.querySelector(`#${NS}-cfg-rounds`), rVal = el.querySelector(`#${NS}-cfg-rounds-v`);
     if (rSlider) rSlider.addEventListener('input', () => { state.config.rounds = +rSlider.value; rVal.textContent = rSlider.value; ch(); });
@@ -4623,24 +4716,58 @@ export function createStudio(onExit, onProfile) {
       groupCount: state.axes.filter((a) => (a.short || '').trim()).length,
     };
   }
+  // Stakeholder groups minus the ones that merely repeat a core-org name — the
+  // backend sometimes emits an org as one of its own groups, which renders as a
+  // confusing duplicate ("财政部" listed under both core orgs AND groups).
+  // Display-only: never mutates state.axes (the run still uses the full set).
+  function distinctGroupList() {
+    const coreNames = new Set(
+      state.decisionCore.map((c) => (c.name || '').trim().toLowerCase()).filter(Boolean));
+    return state.axes
+      .map((a) => ({ a, oi: orgIdxById(a.by) }))
+      .filter(({ a }) => (a.short || '').trim())
+      .filter(({ a }) => !coreNames.has((a.short || '').trim().toLowerCase()));
+  }
   function orgSectionsHtml() {
     const coreList = state.decisionCore
       .map((c, i) => ({ c, i })).filter(({ c }) => (c.name || '').trim());
-    const groupList = state.axes
-      .map((a) => ({ a, oi: orgIdxById(a.by) }))
-      .filter(({ a }) => (a.short || '').trim());
-    const coreCards = coreList.map(({ c, i }) => orgCardHtml({
-      name: c.name,
-      color: ORG_PALETTE[i % ORG_PALETTE.length],
-      count: liveOrgCount(c.name) ?? orgAgentCount(c.name, true),
-      core: true,
-    })).join('');
-    const groupCards = groupList.map(({ a, oi }) => orgCardHtml({
-      name: a.short,
-      color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
-      count: liveOrgCount(a.short) ?? orgAgentCount(a.short, false),
-      parent: oi >= 0 ? state.decisionCore[oi].name : 'Ecosystem-wide',
-    })).join('');
+    const groupList = distinctGroupList();
+    // Core-org tiles show the real AGENT count (LIVE.agents grouped by
+    // department; null → loading spinner, never a fabricated number). The demo
+    // keeps its plausible mock estimate. Stakeholder GROUPS don't hold agents
+    // themselves, so their tiles show no count (name + parent only).
+    // Spinner only WHILE agents are still being generated. Once populate is
+    // done, a still-null count means no agent maps to this node (e.g. a
+    // population-angle topic whose tiles are demographic segments, while agents
+    // are keyed by institution) — hide the count rather than spin forever.
+    const popIdx = STAGES.findIndex((s) => s.slug === 'populate');
+    const genDone = !liveOn() || state.phase === 'report' || (popIdx >= 0 && state.stageIdx > popIdx);
+    const coreCards = coreList.map(({ c, i }) => {
+      const count = liveOn() ? liveOrgCount(c.name) : orgAgentCount(c.name, true);
+      return orgCardHtml({
+        name: c.name,
+        color: ORG_PALETTE[i % ORG_PALETTE.length],
+        count,
+        core: true,
+        unit: 'agents',
+        noCount: liveOn() && count == null && genDone,
+      });
+    }).join('');
+    // Groups hold the bulk of the agents (the amplified stakeholder personas),
+    // so they carry a real agent count too — same rule as core orgs. Core +
+    // groups then sum to the total. Spinner while generating; hidden only if no
+    // agent maps to the node once generation is done (never a fabricated count).
+    const groupCards = groupList.map(({ a, oi }) => {
+      const count = liveOn() ? liveOrgCount(a.short) : orgAgentCount(a.short, false);
+      return orgCardHtml({
+        name: a.short,
+        color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
+        count,
+        parent: oi >= 0 ? state.decisionCore[oi].name : 'Ecosystem-wide',
+        unit: 'agents',
+        noCount: liveOn() && count == null && genDone,
+      });
+    }).join('');
     return `
       <div class="${NS}-pane-sec">Core organizations · ${coreList.length}</div>
       <div class="${NS}-ocs">${coreCards}</div>
@@ -4681,7 +4808,7 @@ export function createStudio(onExit, onProfile) {
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
         <div class="${NS}-pane-hd"><h2>Population</h2></div>
-        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: org.groupCount, label: 'stakeholder groups' }, { n: agentTotalNow(), label: 'agents' }])}
+        ${miniStatsHtml([{ n: org.coreCount, label: 'core orgs' }, { n: distinctGroupList().length, label: 'stakeholder groups' }, { n: agentTotalNow(), label: 'agents' }])}
         ${orgSectionsHtml()}
         <div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Personas · ${list.length}</span>${dropdown}</div>
         ${list.length
@@ -4768,7 +4895,7 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-cmsg">
         <span class="${NS}-cmsg-av" style="--c:${agentColor(m.agent)}"><img src="${AVATAR_URL(m.agent.name)}" alt="" loading="lazy"></span>
         <div class="${NS}-cmsg-body">
-          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>${_esc(facShort(m.agent.faction))}</span>${tsHtml(m.ts)}</div>
+          <div class="${NS}-cmsg-hd"><b>${_esc(m.agent.name)}</b> <span>@${_esc(facShort(m.agent.faction))}</span>${tsHtml(m.ts)}</div>
           <div class="${NS}-cmsg-bubble">${_esc(m.content)}</div>
         </div>
       </div>`).join('');
@@ -4777,114 +4904,78 @@ export function createStudio(onExit, onProfile) {
     // Twitter-style action row under the post (replaces the old lumped
     // "N reactions (likes & reposts)" line).
     const isReal = LIVE.active && LIVE.roundsMap.size;
-    const st = t.stats || {};
-    const reactions = t.stats
-      ? (st.like || 0) + (st.dislike || 0) + (st.repost || 0) + (st.quote || 0) + (st.follow || 0)
-      : Math.max(0, (t.replyCount || 0) - msgs.length);
     const twBar = isReal ? twBarHtml(t, msgs.length) : '';
-    const countLabel = isReal ? '' : `${t.replyCount} messages`;
-    const emptyNote = (isReal && !msgs.length)
-      ? `<div class="${NS}-chat-empty">${reactions
-        ? `No written replies — this topic drew ${reactions} reaction${reactions === 1 ? '' : 's'}.`
-        : 'No replies or reactions on this topic.'}</div>`
-      : '';
-    const tag = label ? `${label} · Round ${t.round}` : `Topic · Round ${t.round}`;
     return `
       <div class="${NS}-dth">
         <div class="${NS}-dth-topic">
-          <div class="${NS}-dth-tag">${_esc(tag)}</div>
           <div class="${NS}-dm">
             <span class="${NS}-dm-av" style="--c:${agentColor(t.agent)}"><img src="${AVATAR_URL(t.agent.name)}" alt="" loading="lazy"></span>
             <div class="${NS}-dm-body">
-              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>${_esc(facShort(t.agent.faction))}</span>${tsHtml(t.ts)}</div>
+              <div class="${NS}-dm-hd"><b>${_esc(t.agent.name)}</b> <span>@${_esc(facShort(t.agent.faction))}</span>${tsHtml(t.ts)}</div>
               <div class="${NS}-dm-txt">${_esc(t.topic)}</div>
             </div>
           </div>
           ${twBar}
         </div>
-        <div class="${NS}-chat">
-          ${countLabel ? `<div class="${NS}-chat-count">${countLabel}</div>` : ''}
-          ${chat}
-          ${emptyNote}
-        </div>
-        ${t.summary ? `<div class="${NS}-dth-sum">
-          <div class="${NS}-dth-sum-tag">Summary · ${_esc(t.agent.name)}</div>
-          <p>${_esc(t.summary)}</p>
-        </div>` : ''}
+        ${chat ? `<div class="${NS}-chat">${chat}</div>` : ''}
+        ${t.summary ? `<div class="${NS}-dth-sum"><p>${_esc(t.summary)}</p></div>` : ''}
       </div>`;
   }
   function renderRecordWork() {
     teardownKG();
     const groups = roundGroupsNow();
-    // Topic count from the ACTIVE data source (real rounds when live) — the
-    // old simTopics() read pinned the header to the mock's 11 topics.
-    const topics = { length: groups.reduce((s, g) => s + g.topics.length, 0) };
-    const view = state.discView;
-    // Continuous round axis on real data: R0..Rmax with quiet placeholders,
-    // so the chip row never skips rounds (engagement-only and even silent
-    // rounds all get a chip). Mock data keeps its own group list.
-    const byRound = new Map(groups.map((g) => [g.round, g]));
-    const isRealRounds = LIVE.active && LIVE.roundsMap.size > 0;
-    const maxRound = Math.max(
-      groups.length ? Math.max(...groups.map((g) => g.round)) : 0,
-      isRealRounds ? (totalRoundsNow() || 0) : 0,
-    );
-    const roundIds = isRealRounds
-      ? Array.from({ length: maxRound + 1 }, (_, i) => i)
-      : groups.map((g) => g.round);
-    const groupFor = (r) => byRound.get(r) || { round: r, topics: [], activity: [] };
-    // Tab row: All (overview of every round) + one tab per round → its chat.
-    const tabs = `<button type="button" class="${NS}-dtab ${view === 'all' ? 'is-on' : ''}" data-view="all">All</button>`
-      + roundIds.map((r) => `<button type="button" class="${NS}-dtab ${view === r ? 'is-on' : ''}" data-view="${r}">R${r}</button>`).join('');
-    let body;
-    if (typeof view === 'number') {
-      const g = groupFor(view);
-      const list = g.topics || [];
-      // One card per topic, kept visually separate — never glued together.
-      const threads = list.map((t, i) => discThreadHtml(t, list.length > 1 ? `Topic ${i + 1}/${list.length}` : '')).join('');
-      const act = g.activity || [];
-      const verbOf = (k) => (/COMMENT/.test(k) && !/LIKE|DISLIKE/.test(k) ? 'commented on'
-        : /DISLIKE/.test(k) ? 'disliked' : /LIKE/.test(k) ? 'liked'
-          : /REPOST/.test(k) ? 'reposted' : /QUOTE/.test(k) ? 'quoted'
-            : /FOLLOW/.test(k) ? 'followed' : 'acted on');
-      const actHtml = act.length ? `
-        <div class="${NS}-dact">
-          <div class="${NS}-dact-hd">Activity this round · ${actDigest(act)}</div>
-          ${act.map((a) => `
-            <div class="${NS}-dact-row">
-              <span class="${NS}-dact-av"><img src="${AVATAR_URL(a.who)}" alt="" loading="lazy"></span>
-              <div class="${NS}-dact-main">
-                <b>${_esc(a.who)}</b> <em>${verbOf(a.kind)}</em>${a.target ? ` <b>${_esc(a.target)}</b>${/FOLLOW/.test(a.kind) ? '' : '’s topic'}` : ''}
-                ${a.text ? `<div class="${NS}-dact-txt">“${_esc(a.text)}”</div>` : ''}
-              </div>
-              ${tsHtml(a.ts)}
-            </div>`).join('')}
-        </div>` : '';
-      const quiet = (!list.length && !act.length)
-        ? `<div class="${NS}-dact-quiet">No recorded activity in Round ${view} — the agents observed without posting or reacting.</div>`
-        : '';
-      body = `<div class="${NS}-dths">${threads}${actHtml}${quiet}</div>`;
-    } else {
-      // Overview: every round as a compact, clickable block (its topic line is
-      // already the takeaway — no separate conclusions view needed).
-      body = `<div class="${NS}-dths">${roundIds.map((r) => roundBlockHtml(groupFor(r), true)).join('')}</div>`;
+    // Empty / loading state — a REAL run has no debates until the simulation
+    // rounds run (Stage 4). Before that, show a composed empty state instead of
+    // an empty grid or (worse) the demo's mock threads.
+    if (liveOn() && !groups.length) {
+      // Debates only exist once the run reaches the "Run the Simulation" stage.
+      // Before that (framing / populating) it's a plain empty state — NOT a
+      // loading spinner. The spinner only appears once rounds are actually due.
+      const simStageIdx = STAGES.findIndex((s) => s.slug === 'simulate');
+      const roundsDue = state.phase === 'simulating' && simStageIdx >= 0 && state.stageIdx >= simStageIdx;
+      const chatIcon = `<svg class="${NS}-empty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M8 10.5h6M8 13.5h4"/></svg>`;
+      const inner = roundsDue
+        ? `<span class="${NS}-spin ${NS}-spin--lg" aria-hidden="true"></span>
+           <h3>The debate is starting…</h3>
+           <p>Round-by-round posts, replies and reactions stream in here as the agents talk.</p>`
+        : `${chatIcon}
+           <h3>No debate yet</h3>
+           <p>The agents are still being assembled. Their round-by-round debate appears here once the run reaches the <strong>Run the Simulation</strong> stage.</p>`;
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-pane">
+          <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debate, round by round.</p></div>
+          <div class="${NS}-empty">${inner}</div>
+        </div>`;
+      wireProgress();
+      wireTabs();
+      return;
     }
+    // Discussion is a single chronological feed (Twitter-style). Rounds are an
+    // internal simulation mechanic — not something users think in — so every
+    // topic (post) from every round is flattened, sorted by time, and shown
+    // with its replies threaded underneath (discThreadHtml). No round tabs.
+    const feed = groups.flatMap((g) => g.topics || [])
+      .slice()
+      .sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
+    const replyCount = feed.reduce((s, t) => s + (t.replyCount || 0), 0);
+    // Time-axis: drop a separator each time the post hour changes, so the feed
+    // reads chronologically (posts within the same hour stay grouped).
+    let lastHour = null;
+    const items = feed.map((t) => {
+      const ts = String(t.ts || '');
+      const hour = ts.length >= 2 ? ts.slice(0, 2) : '';
+      let sep = '';
+      if (hour && hour !== lastHour) { lastHour = hour; sep = `<div class="${NS}-tsep">${hour}:00</div>`; }
+      return sep + discThreadHtml(t, '');
+    }).join('');
+    const body = `<div class="${NS}-dths">${items}</div>`;
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
-        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${topics.length} topics across ${groups.length} active ${groups.length === 1 ? 'round' : 'rounds'}${isRealRounds && totalRoundsNow() ? ` of ${totalRoundsNow()}` : ''}</p></div>
-        <div class="${NS}-dtabs">${tabs}</div>
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${feed.length} posts · ${replyCount} replies</p></div>
         ${body}
       </div>`;
     wireProgress();
     wireTabs();
-    const open = (v) => { state.discView = v; renderWork(); };
-    work.querySelectorAll(`.${NS}-dtab`).forEach((b) => b.addEventListener('click', () => {
-      open(b.dataset.view === 'all' ? 'all' : (+b.dataset.view));
-    }));
-    work.querySelectorAll(`.${NS}-rb--link`).forEach((b) => {
-      b.addEventListener('click', () => open(+b.dataset.round));
-      b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(+b.dataset.round); } });
-    });
   }
 
   function renderReportWork() {
@@ -5014,6 +5105,7 @@ export function createStudio(onExit, onProfile) {
     // Evidence & Sources section below covers real sources properly.)
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt ${NS}-rr">
+        <div class="${NS}-rr-inner">
         <div class="${NS}-rpt-head">
           <div>
             <h2>${_esc(r.title || 'Analysis report')}</h2>
@@ -5023,6 +5115,7 @@ export function createStudio(onExit, onProfile) {
         </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
+        </div>
       </div>
       <div class="${NS}-rr-fabs" aria-label="Report navigation">
         <button type="button" class="${NS}-rr-fab" data-dir="top" title="Jump to top" aria-label="Jump to top">
@@ -5579,15 +5672,22 @@ function _injectStyles() {
   .st-agent-av{flex:none; width:34px; height:34px; border-radius:50%; overflow:hidden; background:#fff;
     border:2px solid var(--c,#89B4FA); box-shadow:0 0 0 3px color-mix(in srgb, var(--c,#89B4FA) 14%, transparent);}
   .st-agent-av img{width:100%; height:100%; display:block; object-fit:cover;}
-  .st-agent-name{flex:1; min-width:0; font-size:.82rem; font-weight:600; color:var(--st-ink); line-height:1.25;
+  .st-agent-hd{flex:1; min-width:0; display:flex; flex-direction:column; gap:.05rem;}
+  .st-agent-name{min-width:0; font-size:.82rem; font-weight:600; color:var(--st-ink); line-height:1.25;
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
-  .st-agent-core{flex:none; font-size:.56rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:#c2790b;
+  .st-agent-handle{font-size:.68rem; color:var(--st-accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .st-agent.is-core .st-agent-handle{color:#c2790b;}
+  .st-agent-core{flex:none; align-self:flex-start; font-size:.56rem; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:#c2790b;
     background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .34rem;}
-  .st-agent-fac{font-size:.68rem; color:var(--st-accent);}
-  .st-agent.is-core .st-agent-fac{color:#c2790b;}
-  .st-agent-meta{font-size:.66rem; color:var(--st-mut);}
   .st-agent-desc{font-size:.72rem; line-height:1.45; color:var(--st-mut);
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-agent-tags{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; margin-top:.05rem;}
+  .st-agent-type{flex:none; font-size:.64rem; color:var(--st-mut); background:var(--st-nav);
+    border:1px solid var(--st-line); border-radius:6px; padding:.1rem .42rem;}
+  .st-agent-tag{max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.64rem;
+    color:var(--st-accent); background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 16%,var(--st-line));
+    border-radius:6px; padding:.1rem .42rem;}
+  .st-agent-more{font-size:.64rem; color:var(--st-mut);}
   .st-agents-note{font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut); margin-bottom:.6rem;}
 
   /* Step 4 · Run the Simulation — round progress + per-round discussion blocks. */
@@ -5597,6 +5697,16 @@ function _injectStyles() {
   .st-round-bar{height:6px; background:var(--st-line); border-radius:99px; overflow:hidden;}
   .st-round-bar span{display:block; height:100%; background:linear-gradient(90deg,var(--st-accent-soft),var(--st-accent)); border-radius:99px; transition:width .25s ease;}
   .st-rounds{display:flex; flex-direction:column; gap:.7rem;}
+  .st-proc-stat{font-family:'JetBrains Mono',monospace; font-size:.7rem; color:var(--st-mut); margin:.1rem 0 .2rem;}
+  .st-tls{display:flex; flex-direction:column; gap:.55rem; margin-top:.4rem;}
+  .st-tl{display:flex; gap:.55rem; align-items:flex-start;}
+  .st-tl-av{flex:none; width:26px; height:26px; border-radius:50%; overflow:hidden; background:#fff;
+    border:2px solid var(--c,#89B4FA); box-shadow:0 0 0 2px color-mix(in srgb, var(--c,#89B4FA) 14%, transparent);}
+  .st-tl-av img{width:100%; height:100%; display:block; object-fit:cover;}
+  .st-tl-main{min-width:0;}
+  .st-tl-topic{font-size:.76rem; color:var(--st-ink); line-height:1.4;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-tl-by{font-size:.66rem; color:var(--st-mut); margin-top:.1rem;}
   .st-rb{border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem; background:var(--st-paper); animation:st-fade .35s ease;}
   .st-rb-hd{font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.07em; color:var(--st-accent); margin-bottom:.55rem;
     display:flex; align-items:center;}
@@ -5630,7 +5740,7 @@ function _injectStyles() {
   .st-tw{display:flex; align-items:center; gap:2.2rem; padding:.6rem .15rem 0; color:var(--st-mut);}
   /* Inside a topic card, indent to the text column (card pad + 30px avatar
      + .55rem gap) so the icons line up under the post body, Twitter-style. */
-  .st-dth-topic .st-tw{padding-left:calc(.85rem + 30px + .55rem); padding-right:.85rem;}
+  .st-dth-topic .st-tw{padding-left:calc(38px + .6rem); margin-top:.5rem;}
   .st-tw-item{display:inline-flex; align-items:center; gap:.4rem;
     font-family:'JetBrains Mono',monospace; font-size:.72rem; line-height:1;}
   .st-tw-item svg{width:16px; height:16px; flex:none;}
@@ -5689,6 +5799,7 @@ function _injectStyles() {
   .st-oc-ic svg{width:24px; height:24px;}
   .st-oc-name{font-size:.82rem; font-weight:700; color:var(--st-ink); line-height:1.25;}
   .st-oc-n{font-family:'JetBrains Mono',monospace; font-size:.64rem; color:var(--st-mut);}
+  .st-oc-load{display:inline-flex; align-items:center; gap:.3rem; font-style:normal; opacity:.75;}
   .st-oc-core{position:absolute; top:.55rem; right:.55rem; font-size:.5rem; font-weight:700; letter-spacing:.05em;
     text-transform:uppercase; color:#c2790b; background:#fdf3e2; border:1px solid #f2d9a8; border-radius:5px; padding:.06rem .3rem;}
   .st-oc-parent{display:inline-flex; align-items:center; gap:.32rem; margin-top:.15rem; padding-top:.5rem;
@@ -5699,9 +5810,10 @@ function _injectStyles() {
   .st-pm-overlay{position:absolute; inset:0; z-index:60; display:none; align-items:center; justify-content:center; padding:2rem;
     background:rgba(16,17,22,.42); backdrop-filter:blur(2px);}
   .st-pm-overlay.is-open{display:flex; animation:st-fade .16s ease;}
-  .st-pm{position:relative; width:min(560px,100%); max-height:86%; overflow-y:auto; background:var(--st-card);
-    border:1px solid var(--st-line); border-radius:18px; padding:1.5rem 1.6rem 1.7rem; box-shadow:0 24px 60px rgba(16,17,22,.28);}
-  .st-pm-close{position:absolute; top:1rem; right:1rem; width:28px; height:28px; border-radius:8px; border:1px solid var(--st-line);
+  .st-pm{position:relative; width:min(560px,100%); max-height:86%; display:flex; flex-direction:column; overflow:hidden; background:var(--st-card);
+    border:1px solid var(--st-line); border-radius:18px; box-shadow:0 24px 60px rgba(16,17,22,.28);}
+  .st-pm-scroll{flex:1 1 auto; min-height:0; overflow-y:auto; padding:1.5rem 1.6rem 1.7rem;}
+  .st-pm-close{position:absolute; top:1rem; right:1rem; z-index:3; width:28px; height:28px; border-radius:8px; border:1px solid var(--st-line);
     background:var(--st-paper); color:var(--st-mut); font-size:.8rem; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:.12s;}
   .st-pm-close:hover{border-color:var(--st-accent); color:var(--st-accent);}
   .st-pm-hd{display:flex; align-items:center; gap:.85rem;}
@@ -5727,9 +5839,12 @@ function _injectStyles() {
     border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem;
     max-height:16rem; overflow-y:auto; white-space:pre-wrap;}
   .st-pm-persona--loading{color:var(--st-mut); font-style:italic;}
-  .st-pm-stars{font-family:'JetBrains Mono',monospace; font-size:.72rem; color:var(--st-ink);
-    background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 18%,var(--st-line));
-    border-radius:9px; padding:.4rem .65rem; margin-bottom:.6rem;}
+  .st-pm-metrics{display:flex; flex-direction:column; gap:.55rem; background:var(--st-paper);
+    border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem; margin-bottom:.7rem;}
+  .st-pm-metric{display:flex; align-items:center; justify-content:space-between; gap:1rem;}
+  .st-pm-metric-l{font-size:.78rem; color:var(--st-mut);}
+  .st-pm-metric-stars{font-size:.92rem; letter-spacing:1.5px; color:var(--st-accent); line-height:1;}
+  .st-pm-metric-off{color:var(--st-line);}
   .st-pm-dcard{background:var(--st-paper); border:1px solid var(--st-line); border-radius:11px; padding:.7rem .8rem;}
   .st-pm-dcard-t{font-size:.8rem; font-weight:600; color:var(--st-ink);}
   .st-pm-dcard-d{font-size:.66rem; color:var(--st-mut); margin:.15rem 0 .45rem;}
@@ -5742,38 +5857,37 @@ function _injectStyles() {
   .st-dtab:hover{border-color:var(--st-accent); color:var(--st-accent);}
   .st-dtab.is-on{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
   /* Discussion — one forum thread per topic: topic banner → replies → summary. */
-  .st-dths{display:flex; flex-direction:column; gap:1.3rem;}
-  .st-dth{border:1px solid var(--st-line); border-radius:14px; overflow:hidden; background:var(--st-card);}
-  .st-dth-tag{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.08em; text-transform:uppercase;
-    color:var(--st-accent); padding:.6rem .85rem .1rem;}
-  .st-dth-topic{background:var(--st-accent-bg); border-bottom:1px solid var(--st-line); padding-bottom:.7rem;}
-  .st-dth-topic .st-dm-txt{font-size:.85rem; font-weight:500; color:#1c2b6b;}
-  .st-dth-sum{background:#f7f6f2; border-top:1px solid var(--st-line); padding:.6rem .85rem .75rem;}
-  .st-dth-sum-tag{font-family:'JetBrains Mono',monospace; font-size:.6rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase;
-    color:#15803d; margin-bottom:.3rem;}
-  .st-dth-sum p{font-size:.78rem; line-height:1.5; color:var(--st-ink); margin:0;}
+  /* Discussion — a Twitter-style feed: posts separated by hairline dividers
+     (no cards), replies threaded underneath as plain text (no bubbles). */
+  .st-dths{display:flex; flex-direction:column;}
+  .st-dth{border-top:1px solid var(--st-line-soft); padding:.95rem .1rem;}
+  .st-dth:first-child{border-top:0; padding-top:.2rem;}
+  .st-dth-topic{padding:0;}
+  .st-dth-sum{margin-top:.55rem; padding-left:calc(38px + .6rem);}
+  .st-dth-sum p{font-size:.76rem; line-height:1.5; color:var(--st-mut); margin:0;}
+  /* Time-axis separator inserted when the post hour changes. */
+  .st-tsep{display:flex; align-items:center; gap:.7rem; margin:.5rem 0 .2rem; font-family:'JetBrains Mono',monospace;
+    font-size:.64rem; letter-spacing:.06em; color:var(--st-mut);}
+  .st-tsep::before,.st-tsep::after{content:''; flex:1; height:1px; background:var(--st-line-soft);}
   /* The thrown topic post. */
-  .st-dm{display:flex; gap:.55rem; align-items:flex-start; padding:.15rem .85rem 0;}
-  .st-dm-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
+  .st-dm{display:flex; gap:.6rem; align-items:flex-start;}
+  .st-dm-av{flex:none; width:38px; height:38px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-dm-av img{width:100%; height:100%; display:block; object-fit:cover;}
   .st-dm-body{flex:1; min-width:0;}
-  .st-dm-hd{font-size:.74rem; line-height:1.2;}
+  .st-dm-hd{font-size:.8rem; line-height:1.25;}
   .st-dm-hd b{font-weight:600; color:var(--st-ink);}
-  .st-dm-hd span{color:var(--st-accent); font-size:.66rem; margin-left:.15rem;}
-  .st-dm-txt{font-size:.85rem; font-weight:500; line-height:1.5; color:#1c2b6b; margin-top:.2rem;}
-  /* Chat room — the round's group discussion. */
-  .st-chat{padding:.75rem .85rem .3rem; display:flex; flex-direction:column; gap:.75rem;}
-  .st-chat-count{font-family:'JetBrains Mono',monospace; font-size:.62rem; color:var(--st-mut);}
-  .st-chat-empty{font-size:.78rem; color:var(--st-mut); font-style:italic; padding:.5rem 0 .2rem;}
+  .st-dm-hd span{color:var(--st-mut); font-size:.74rem; margin-left:.25rem;}
+  .st-dm-txt{font-size:.9rem; line-height:1.5; color:var(--st-ink); margin-top:.25rem;}
+  /* Replies — threaded under the post, aligned to the post text, no bubbles. */
+  .st-chat{margin-top:.6rem; padding-left:calc(38px + .6rem); display:flex; flex-direction:column; gap:.85rem;}
   .st-cmsg{display:flex; gap:.55rem; align-items:flex-start;}
   .st-cmsg-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-cmsg-av img{width:100%; height:100%; display:block; object-fit:cover;}
   .st-cmsg-body{flex:1; min-width:0;}
-  .st-cmsg-hd{font-size:.72rem; line-height:1.2; margin-bottom:.25rem;}
+  .st-cmsg-hd{font-size:.76rem; line-height:1.2; margin-bottom:.12rem;}
   .st-cmsg-hd b{font-weight:600; color:var(--st-ink);}
-  .st-cmsg-hd span{color:var(--st-accent); font-size:.64rem; margin-left:.15rem;}
-  .st-cmsg-bubble{display:inline-block; font-size:.78rem; line-height:1.5; color:var(--st-ink);
-    background:var(--st-paper); border:1px solid var(--st-line); border-radius:3px 13px 13px 13px; padding:.5rem .7rem;}
+  .st-cmsg-hd span{color:var(--st-mut); font-size:.7rem; margin-left:.2rem;}
+  .st-cmsg-bubble{display:block; font-size:.82rem; line-height:1.5; color:var(--st-ink);}
 
   /* Ask-card: anchored above the composer (not stacked into the scrolling
      thread) — question header + options live together as one self-contained
@@ -5835,6 +5949,22 @@ function _injectStyles() {
   .st-scard-item-main span{font-size:.7rem; color:var(--st-mut); line-height:1.4;}
   .st-scard-item-meta{flex:none; font-family:'JetBrains Mono',monospace; font-size:.66rem; color:var(--st-mut);}
   .st-scard-empty{font-size:.72rem; color:var(--st-mut);}
+  /* Step 5 · report sections — numbered table-of-contents rows */
+  .st-rsecs{display:flex; flex-direction:column; margin-top:.15rem;}
+  .st-rsec{display:flex; align-items:flex-start; gap:.7rem; padding:.6rem .15rem; border-top:1px solid var(--st-line-soft);}
+  .st-rsec:first-child{border-top:0;}
+  .st-rsec-no{flex:none; width:22px; height:22px; border-radius:6px; display:flex; align-items:center; justify-content:center;
+    font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; color:var(--st-accent);
+    background:var(--st-accent-bg); border:1px solid color-mix(in srgb,var(--st-accent) 16%,var(--st-line)); margin-top:.05rem;}
+  .st-rsec.is-done .st-rsec-no{color:#2f8f88; background:color-mix(in srgb,#3DB0A8 12%,transparent); border-color:color-mix(in srgb,#3DB0A8 26%,var(--st-line));}
+  .st-rsec-main{flex:1; min-width:0;}
+  .st-rsec-title{display:block; font-size:.8rem; font-weight:600; color:var(--st-ink); line-height:1.3;}
+  .st-rsec-desc{display:block; font-size:.72rem; color:var(--st-mut); line-height:1.4; margin-top:.12rem;}
+  .st-rsec-mark{flex:none; color:#3DB0A8; font-size:.78rem; line-height:1.4; margin-top:.05rem;}
+  .st-rsec-ready{display:inline-flex; align-items:center; gap:.4rem; margin-top:.7rem; font-size:.74rem; color:#2f8f88;
+    background:color-mix(in srgb,#3DB0A8 10%,transparent); border:1px solid color-mix(in srgb,#3DB0A8 24%,var(--st-line));
+    border-radius:8px; padding:.35rem .6rem;}
+  .st-rsec-ready-ic{font-weight:700;}
   .st-scard-load{display:inline-flex; align-items:center; gap:.15rem; font-style:normal;
     font-size:.72rem; color:var(--st-mut); white-space:nowrap;}
   .st-scard-load .st-spin{margin-right:.3rem;}
@@ -5963,6 +6093,7 @@ function _injectStyles() {
   .st-spin{display:inline-block; width:11px; height:11px; margin-right:.45rem; vertical-align:-1px;
     border:2px solid var(--st-line); border-top-color:var(--st-accent); border-radius:50%;
     animation:st-spin .8s linear infinite;}
+  .st-spin--lg{width:26px; height:26px; border-width:2.5px; margin-right:0;}
   @keyframes st-spin{to{transform:rotate(360deg);}}
   .st-empty h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.05rem; font-weight:500; color:var(--st-ink); margin:0;}
   .st-empty p{font-size:.85rem; line-height:1.55; margin:0;}
@@ -6166,7 +6297,8 @@ function _injectStyles() {
     animation:st-fade .3s ease;}
   @keyframes st-fade{from{opacity:0; transform:translateY(3px);}to{opacity:1;}}
 
-  .st-rpt{max-width:640px; margin:0 auto;}
+  .st-rpt{max-width:none;}
+  .st-rr-inner{max-width:640px; margin:0 auto;}
   .st-rpt-head{display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:1.1rem;}
   .st-rpt-head h2{font-family:'Source Serif 4',Georgia,serif; font-size:1.35rem; font-weight:500; margin:0 0 .2rem; line-height:1.2;}
   .st-rpt-lens{font-size:.82rem; color:var(--st-mut); margin:0;}
@@ -6238,15 +6370,15 @@ function _injectStyles() {
   @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
   /* Jump to top/bottom FABs — bottom-left of the work panel, ported from the
      #report page. Hidden until useful; pure opacity/transform transitions. */
-  .st-rr-fabs{position:absolute; left:16px; bottom:16px; display:flex; flex-direction:column; gap:6px; z-index:5;}
-  .st-rr-fab{width:28px; height:28px; border-radius:50%; border:none; cursor:pointer;
+  .st-rr-fabs{position:absolute; right:16px; bottom:16px; display:flex; flex-direction:column; gap:6px; z-index:5;}
+  .st-rr-fab{width:28px; height:28px; border-radius:50%; cursor:pointer;
     display:flex; align-items:center; justify-content:center;
-    background:var(--st-accent); color:#fff;
-    box-shadow:0 4px 12px rgba(16,17,22,.18), 0 1px 4px rgba(16,17,22,.12);
+    background:var(--st-card); color:var(--st-mut); border:1px solid var(--st-line);
+    box-shadow:0 2px 8px rgba(16,17,22,.10);
     opacity:0; transform:translateY(6px); pointer-events:none;
-    transition:opacity .18s ease, transform .18s ease, filter .15s ease;}
+    transition:opacity .18s ease, transform .18s ease, border-color .15s ease, color .15s ease;}
   .st-rr-fab.is-visible{opacity:1; transform:translateY(0); pointer-events:auto;}
-  .st-rr-fab:hover{filter:brightness(1.08);}
+  .st-rr-fab:hover{border-color:var(--st-accent); color:var(--st-accent);}
   .st-rr-fab svg{width:14px; height:14px;}
   .st-updated{flex:none; display:inline-flex; align-items:center; gap:.3rem; font-size:.72rem; padding:.25rem .55rem;
     border-radius:12px; background:var(--st-line); color:var(--st-mut);}
@@ -6328,20 +6460,22 @@ function _injectStyles() {
   /* Forecast-range slider — Claude effort-slider style: a pill track with a
      dot per stop and a rounded accent thumb. Reused on the light intake card
      and the dark Config tab (same light-boxed control as the selects). */
-  .st-conf-slider{position:relative; height:26px; display:flex; align-items:center; margin:.2rem 0 .45rem;}
-  .st-conf-track{position:absolute; inset:0; border-radius:13px; background:var(--st-card); border:1px solid #c7c3b8;}
-  .st-conf-dots{position:absolute; left:0; right:0; display:flex; justify-content:space-between; padding:0 11px; pointer-events:none;}
-  .st-conf-dot{width:5px; height:5px; border-radius:50%; background:#c3bdae; transition:background .15s;}
-  .st-conf-dot.is-on{background:var(--st-accent);}
-  .st-conf-range{position:relative; width:100%; height:26px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
+  /* Compact, left-aligned (not full width) filled pill with a lozenge thumb —
+     modelled on Claude's Effort slider. Labels sit above the two ends. */
+  .st-conf-ends{display:flex; justify-content:space-between; width:100%; max-width:230px; font-size:.7rem; color:var(--st-mut); margin-bottom:.25rem;}
+  .st-conf-slider{position:relative; width:100%; max-width:230px; height:24px; display:flex; align-items:center;}
+  .st-conf-track{position:absolute; inset:0; border-radius:12px; background:#eae6dc; border:1px solid #d5d0c4; box-shadow:inset 0 1px 2px rgba(0,0,0,.06);}
+  .st-conf-fill{position:absolute; left:1px; top:1px; bottom:1px; width:0; border-radius:11px; background:#c6bfae; pointer-events:none; transition:width .12s cubic-bezier(.16,1,.3,1);}
+  .st-conf-dots{position:absolute; left:0; right:0; display:flex; justify-content:space-between; padding:0 12px; pointer-events:none;}
+  .st-conf-dot{width:3px; height:3px; border-radius:50%; background:#8f8878;}
+  .st-conf-range{position:relative; width:100%; height:24px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
   .st-conf-range:focus{outline:none;}
-  .st-conf-range::-webkit-slider-runnable-track{height:26px; background:transparent; border:0;}
-  .st-conf-range::-webkit-slider-thumb{-webkit-appearance:none; width:22px; height:22px; margin-top:2px; border-radius:50%;
-    background:var(--st-accent); border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.22); cursor:pointer;}
-  .st-conf-range::-moz-range-track{height:26px; background:transparent; border:0;}
-  .st-conf-range::-moz-range-thumb{width:22px; height:22px; border-radius:50%; background:var(--st-accent);
-    border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.22); cursor:pointer;}
-  .st-conf-ends{display:flex; justify-content:space-between; font-size:.72rem; color:var(--st-mut);}
+  .st-conf-range::-webkit-slider-runnable-track{height:24px; background:transparent; border:0;}
+  .st-conf-range::-webkit-slider-thumb{-webkit-appearance:none; width:24px; height:18px; margin-top:3px; border-radius:7px;
+    background:#fff; border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
+  .st-conf-range::-moz-range-track{height:24px; background:transparent; border:0;}
+  .st-conf-range::-moz-range-thumb{width:24px; height:18px; border-radius:7px; background:#fff;
+    border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
   .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
   .st-slider b.is-accent{color:var(--st-accent);}
   `;

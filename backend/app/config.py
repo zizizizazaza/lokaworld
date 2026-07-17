@@ -93,7 +93,14 @@ class Config:
         errors = []
         if not cls.LLM_API_KEY:
             errors.append("LLM_API_KEY 未配置")
+        # ZEP is OPTIONAL: without a key the run enters "lite mode" — the
+        # planner strips graph nodes and graph_construction skips cleanly
+        # (see handle_graph_construction). A non-empty but INVALID key is worse
+        # than none (it makes graph_construction actually call Zep and fail), so
+        # leave ZEP_API_KEY empty for local runs rather than using a placeholder.
         if not cls.ZEP_API_KEY:
-            errors.append("ZEP_API_KEY 未配置")
+            import logging
+            logging.getLogger(__name__).warning(
+                "ZEP_API_KEY not set — running in lite mode (no knowledge graph).")
         return errors
 
