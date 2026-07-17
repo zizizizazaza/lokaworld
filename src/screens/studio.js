@@ -1738,6 +1738,14 @@ export function createStudio(onExit, onProfile) {
       if (state.role) bubble('user', state.role === 'organization' ? 'An organization' : 'An individual');
       if (state.analysisFocus.length) bubble('user', _esc(state.analysisFocus.map((f) => FOCUS_LABELS[f] || f).join(', ')));
       // Cards first so replayed events have DOM targets to stream into.
+      // Step 1/2 record cards included — their event handlers only REFRESH
+      // existing cards (same fix as restoreSession/reattachLiveRun); without
+      // them the demo transcript jumped straight to Step 3. Clear the mock
+      // structure start() seeded so the snapshot's real orgs/axes fill in.
+      state.decisionCore = [];
+      state.axes = [];
+      recordGroupsCard();
+      recordDimsCard();
       procCard2El = newProcCard();
       procCard3El = newProcCard();
       (SNAP.timeline || []).forEach((ev) => {
@@ -1748,9 +1756,29 @@ export function createStudio(onExit, onProfile) {
         try { rebuildRoundsFromActions(SNAP.actions); } catch (_) { /* keep event-derived rounds */ }
       }
       try { mergeProfilesIntoAgents(SNAP.profiles || []); } catch (_) { /* cards keep event fields */ }
+      // This snapshot predates axis_expanded events, so the Step-2 card would
+      // sit empty ("Loading headcount" forever). Synthesize the roster from
+      // the world's group/public nodes with REAL per-node agent counts —
+      // never the mock 40-per-group estimates.
+      if (!state.axes.length && LIVE.world && LIVE.world.nodes) {
+        const perDept = {};
+        LIVE.agents.forEach((a) => {
+          const k = (a.faction || '').trim().toLowerCase();
+          if (k) perDept[k] = (perDept[k] || 0) + 1;
+        });
+        const rows = LIVE.world.nodes.filter((n) => n.kind === 'group' || n.kind === 'public');
+        state.axes = rows.map((n) => ({ short: n.name || '', desc: '', eg: '', by: null }));
+        LIVE.axes = rows.map((n) => ({
+          short: n.name || '',
+          count: perDept[(n.name || '').trim().toLowerCase()] || 0,
+        }));
+      }
       populateDoneLive();
       runSimDoneLive();
       state.stageIdx = STAGES.length;
+      // Final settle pass: header ✓ + settled footer on the Step 1/2 cards
+      // (mid-replay refreshes may have left an in-progress state).
+      try { recordGroupsCard(); recordDimsCard(); } catch (_) { /* cosmetic */ }
       refreshProc2();
       refreshProc3();
       refreshProc4();
