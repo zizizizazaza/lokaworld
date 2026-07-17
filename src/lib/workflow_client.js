@@ -345,9 +345,13 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
     try { onUpdate && onUpdate(status); }
     catch (cbErr) { console.warn('[pollRun] onUpdate threw:', cbErr); }
     if (status.status === 'completed') return status;
-    if (status.status === 'failed') {
-      const err = new Error(status.error || 'workflow failed');
+    if (status.status === 'failed' || status.status === 'interrupted') {
+      // 'interrupted' is terminal too (backend abandoned the run) — without
+      // this case the loop below never breaks on it and polls the status
+      // endpoint every intervalMs forever. Treat it like a failure.
+      const err = new Error(status.error || `workflow ${status.status}`);
       err.nodeId = status.current_node_id;
+      if (status.status === 'interrupted') err.interrupted = true;
       throw err;
     }
     if (status.status === 'cancelled') {
