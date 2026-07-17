@@ -875,9 +875,16 @@ export function createStudio(onExit, onProfile) {
         updateRoundBar();
         break;
       }
-      case 'round_action':
+      case 'round_action': {
+        const firstData = !LIVE.roundsMap.size;
         accumulateAction(d);
+        // If the user is parked on the Discussion tab's "No debates yet"
+        // waiting state, the first real action swaps it for the live rounds.
+        if (firstData && LIVE.roundsMap.size && state.tab === 'record') {
+          try { renderWork(); } catch (_) { /* next tab switch re-renders */ }
+        }
         break;
+      }
       case 'topic_classified': {
         // Carries the confirmed decision-core structure. For a LIVE run this
         // echoes what the user already edited (harmless); for a RESTORED
@@ -4775,6 +4782,23 @@ export function createStudio(onExit, onProfile) {
   }
   function renderRecordWork() {
     teardownKG();
+    // A REAL run that hasn't produced any rounds yet (setup stages / first
+    // round still executing) must NOT fall back to the mock dataset — Fed
+    // demo topics posing as this scenario's live debate read as wrong data.
+    if (liveOn() && state.simStarted && !LIVE.roundsMap.size) {
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-empty">
+          <svg viewBox="0 0 72 72" fill="none" class="${NS}-empty-svg">
+            <path d="M14 20h44v28a4 4 0 0 1-4 4H30l-10 8v-8h-2a4 4 0 0 1-4-4z"/>
+            <path d="M24 32h24M24 40h16"/>
+          </svg>
+          <h3>No debates yet</h3>
+          <p>The agents haven't started talking — topics, replies and reactions stream in here round by round once the simulation runs.</p>
+        </div>`;
+      wireProgress();
+      wireTabs();
+      return;
+    }
     const groups = roundGroupsNow();
     // Topic count from the ACTIVE data source (real rounds when live) — the
     // old simTopics() read pinned the header to the mock's 11 topics.
@@ -4981,6 +5005,24 @@ export function createStudio(onExit, onProfile) {
           </div>
           <span class="${NS}-updated is-live"><i>↻</i> live data</span>
         </div>
+        <div class="${NS}-rr-actions">
+          <button type="button" class="${NS}-rr-abtn ${NS}-rr-abtn--primary" data-act="pdf" title="Save the report as a PDF">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download PDF</span>
+          </button>
+          <button type="button" class="${NS}-rr-abtn" data-act="share" title="Get a read-only share link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>Share</span>
+          </button>
+          <button type="button" class="${NS}-rr-abtn" data-act="cite" title="Copy a citation string">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h4v4H7zM13 7h4v4h-4z"/><path d="M7 13c0 2 0 4-2 4M13 13c0 2 0 4-2 4"/></svg>
+            <span>Cite</span>
+          </button>
+          <button type="button" class="${NS}-rr-abtn" data-act="new" title="Start a new analysis">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span>New scenario</span>
+          </button>
+        </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
       </div>
@@ -5036,6 +5078,90 @@ export function createStudio(onExit, onProfile) {
         catch (e) { console.warn('[studio] chart render failed:', chartId, e); }
       });
     });
+    // Report actions (ported from the #report page): Download PDF / Share /
+    // Cite / New scenario. Share needs a project that exists on THIS backend
+    // — the static demo replay has none, so it's disabled there.
+    const actionsRow = work.querySelector(`.${NS}-rr-actions`);
+    if (actionsRow) {
+      const pid = LIVE.projectId ? (state.realProjectId || LIVE.projectId) : '';
+      const shareBtn = actionsRow.querySelector('[data-act="share"]');
+      if (shareBtn && !pid) {
+        shareBtn.disabled = true;
+        shareBtn.title = 'Sharing needs a saved project — not available in the demo replay';
+      }
+      actionsRow.addEventListener('click', async (e) => {
+        const btn = e.target.closest(`.${NS}-rr-abtn`);
+        if (!btn || btn.disabled) return;
+        const act = btn.dataset.act;
+        const title = (r && r.title) || 'Loka Analysis Report';
+        if (act === 'pdf') {
+          btn.disabled = true;
+          const label = btn.querySelector('span');
+          try {
+            // Fast path: the backend pre-generates a real vector PDF at
+            // report completion (older projects: generated once on first
+            // download, then cached) — instant file transfer, selectable
+            // text. Falls back to the client-side page-by-page exporter
+            // when there's no backend project (demo replay) or the server
+            // renderer is unavailable (503).
+            let done = false;
+            if (pid) {
+              if (label) label.textContent = 'Preparing…';
+              try {
+                const { authFetch } = await import('../lib/api.js');
+                const res = await authFetch(`/api/project/${encodeURIComponent(pid)}/report.pdf`);
+                if (res.ok) {
+                  const blob = await res.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${(title.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80)) || 'Loka Report'}.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 4000);
+                  if (label) {
+                    label.textContent = 'Downloaded';
+                    setTimeout(() => { label.textContent = 'Download PDF'; }, 1400);
+                  }
+                  done = true;
+                }
+              } catch (_) { /* network hiccup → client-side fallback below */ }
+            }
+            if (!done) {
+              const { downloadElementAsPdf } = await import('../lib/report_pdf.js');
+              await downloadElementAsPdf({
+                sourceEl: work.querySelector(`.${NS}-rr`),
+                title,
+                stripSelectors: [`.${NS}-rr-actions`, `.${NS}-updated`],
+                labelEl: label,
+              });
+            }
+          } finally { btn.disabled = false; }
+        } else if (act === 'share') {
+          const { openShareModal } = await import('../components/share_modal.js');
+          openShareModal({ projectId: pid, projectTitle: title });
+        } else if (act === 'cite') {
+          const now = new Date();
+          const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+          const cite = `Loka Research (${now.getFullYear()}). ${title}. `
+            + `LokaWorld multi-agent simulation. Retrieved ${dateStr}.`;
+          const label = btn.querySelector('span');
+          try {
+            await navigator.clipboard.writeText(cite);
+            if (label) {
+              label.textContent = 'Copied';
+              btn.classList.add('is-copied');
+              setTimeout(() => { label.textContent = 'Cite'; btn.classList.remove('is-copied'); }, 1800);
+            }
+          } catch (_) {
+            window.prompt('Citation (Ctrl+C to copy):', cite);
+          }
+        } else if (act === 'new') {
+          goHome();
+        }
+      });
+    }
     // Jump to top/bottom FABs (ported from the #report page) — the report
     // scrolls inside .st-rpt, so the buttons drive that pane, not the window.
     // Each is visible only when jumping that way is useful.
@@ -6169,6 +6295,21 @@ function _injectStyles() {
   .st-rr .ev-sum__simsec{font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:#4a5568; margin-top:6px;}
   .st-rr .ev-sum__empty{color:#94a3b8; font-size:12.5px;}
   @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
+  /* Report action row — Download PDF / Share / Cite / New scenario, ported
+     from the #report page's inline actions, restyled as studio pills. */
+  .st-rr-actions{display:flex; flex-wrap:wrap; gap:.45rem; margin:0 0 1.15rem;}
+  .st-rr-abtn{display:inline-flex; align-items:center; gap:.42rem; border:1px solid var(--st-line);
+    background:var(--st-card); font:inherit; font-size:.76rem; font-weight:600; color:var(--st-ink);
+    padding:.42rem .85rem; border-radius:999px; cursor:pointer;
+    transition:border-color .15s ease, color .15s ease, filter .15s ease;}
+  .st-rr-abtn svg{width:14px; height:14px; flex:none;}
+  .st-rr-abtn:hover{border-color:var(--st-accent); color:var(--st-accent);}
+  .st-rr-abtn--primary{background:var(--st-accent); border-color:var(--st-accent); color:#fff;}
+  .st-rr-abtn--primary:hover{filter:brightness(1.07); color:#fff;}
+  .st-rr-abtn:disabled{opacity:.45; cursor:not-allowed;}
+  .st-rr-abtn:disabled:hover{border-color:var(--st-line); color:var(--st-ink);}
+  .st-rr-abtn--primary:disabled:hover{color:#fff;}
+  .st-rr-abtn.is-copied{border-color:var(--st-ok); color:var(--st-ok);}
   /* Jump to top/bottom FABs — bottom-left of the work panel, ported from the
      #report page. Hidden until useful; pure opacity/transform transitions. */
   .st-rr-fabs{position:absolute; left:16px; bottom:16px; display:flex; flex-direction:column; gap:6px; z-index:5;}

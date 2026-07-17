@@ -867,6 +867,38 @@ def project_report_md(project_id: str):
     return send_file(md_path, mimetype='text/markdown', as_attachment=False)
 
 
+@project_bp.route('/<project_id>/report.pdf', methods=['GET'])
+def project_report_pdf(project_id: str):
+    """Pre-generated (or lazily generated once) vector PDF of the report.
+
+    The workflow's report node writes 05d_report.pdf at completion; older
+    projects get it generated on first download and cached. 503 means the
+    server-side renderer is unavailable — the frontend falls back to its
+    client-side html2canvas exporter.
+    """
+    # Same dual auth as /data: share-token readers may download the PDF too.
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does "
+                            "not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    d = _project_dir(project_id)
+    if not (d / "05c_report.md").exists():
+        return jsonify({"success": False, "error": "no report yet"}), 404
+    from ..services.report_pdf import ensure_report_pdf, report_pdf_filename
+    pdf = ensure_report_pdf(d)
+    if not pdf:
+        return jsonify({"success": False,
+                        "error": "pdf renderer unavailable"}), 503
+    return send_file(pdf, mimetype='application/pdf', as_attachment=True,
+                     download_name=report_pdf_filename(d))
+
+
 # ── Ask-the-model chat history ──────────────────────────────────────────
 # The post-report Q&A used to live only in the page's memory and vanished
 # on refresh. It persists next to the project's other artifacts as

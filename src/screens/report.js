@@ -1680,6 +1680,42 @@ export function createReport() {
     _doDownloadPdf._busy = true;
     const doc = el.querySelector('.report-doc');
     if (!doc) { _doDownloadPdf._busy = false; return; }
+    // Fast path: the backend pre-generates a real vector PDF at report
+    // completion (05d_report.pdf; older projects get it generated once on
+    // first download) — instant transfer, selectable text. Any failure
+    // (401 in share mode, 503 renderer unavailable, network) falls through
+    // to the legacy client-side page-by-page rasterizer below.
+    if (el._projectId) {
+      const fastLabel = triggerBtn ? (triggerBtn.querySelector('span') || triggerBtn) : null;
+      const fastPrev = fastLabel ? fastLabel.textContent : null;
+      try {
+        if (triggerBtn) triggerBtn.disabled = true;
+        if (fastLabel) fastLabel.textContent = 'Preparing…';
+        const { authFetch } = await import('../lib/api.js');
+        const res = await authFetch(`/api/project/${encodeURIComponent(el._projectId)}/report.pdf`);
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = ((el._reportTitle || 'Loka Report')
+            .replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Loka Report') + '.pdf';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          if (fastLabel) {
+            fastLabel.textContent = 'Downloaded';
+            setTimeout(() => { fastLabel.textContent = fastPrev || 'Download PDF'; }, 1400);
+          }
+          if (triggerBtn) triggerBtn.disabled = false;
+          _doDownloadPdf._busy = false;
+          return;
+        }
+      } catch (_) { /* fall through to the client-side renderer */ }
+      if (fastLabel && fastPrev) fastLabel.textContent = fastPrev;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
     // Lock the button + show a brief "generating" state so users
     // understand multi-page rendering takes a moment. Buttons with an
     // icon + <span> label only swap the span so the icon stays put.
@@ -1842,10 +1878,9 @@ export function createReport() {
     const date = now.toLocaleDateString('en-US',
       { year: 'numeric', month: 'long', day: 'numeric' });
     const title = el._reportTitle || 'Loka Analysis Report';
-    const projId = el._projectId || 'unknown';
     const cite =
       `Loka Research (${yyyy}). ${title}. ` +
-      `LokaWorld multi-agent simulation. Project ID: ${projId}. ` +
+      `LokaWorld multi-agent simulation. ` +
       `Retrieved ${date}.`;
     try {
       await navigator.clipboard.writeText(cite);
