@@ -9,19 +9,6 @@
 
 export const BENCHMARK = [
   {
-    id: 'CF-FUND-001', entity: 'Clinton Foundation', tag: 'Fundraising', horizon: '24 mo', asOf: '2016-11-09',
-    question: 'After the founder’s spouse loses the presidential election, where do the foundation’s donations go over the next two years?',
-    prediction: {
-      headline: 'Sharp decline · ≈ −52%', ci: '80% CI  −68% to −38%', confidence: 0.81,
-      narrative: 'Loss removes the political-access premium; foreign and corporate giving falls fastest, partly offset by small individual donations.',
-    },
-    actual: {
-      headline: 'Fell ≈ 58%', detail: '$62.9M (2016) → $26.6M (2017) in contributions.', source: 'IRS Form 990 / AP',
-    },
-    verdict: { direction: true, valueErr: '10%', withinCI: true },
-    viz: { type: 'range', min: -80, max: 0, ci: [-68, -38], pred: -52, act: -58, predLabel: '−52%', actLabel: '−58%', axis: ['−80%', '0% · donations, 2yr'], curve: { y0: 0, min: -80, max: 14, u: '%', what: 'Donations vs 2016' } },
-  },
-  {
     id: 'CF-CGI-002', entity: 'Clinton Global Initiative', tag: 'Program continuity', horizon: '12 mo', asOf: '2016-09-01',
     question: 'After the election, will the flagship global initiative shut down or continue operating?',
     prediction: {
