@@ -377,7 +377,10 @@ function _chartData(demo) {
 function _fmtOutcome(v, o) {
   const sign = v < 0 ? '−' : (v > 0 && o.signed ? '+' : '');
   const a = Math.abs(v);
-  if (o.unit === 'usdM') return a >= 1000 ? `${sign}$${(a / 1000).toFixed(1)}B` : `${sign}$${a}M`;
+  if (o.unit === 'usdM') {
+    if (a === 0) return '≈$0';
+    return a >= 1000 ? `${sign}$${(a / 1000).toFixed(1)}B` : `${sign}$${a}M`;
+  }
   if (o.unit === 'pct') return `${sign}${a}%`;
   return `${sign}${a}${o.unitSuffix || ''}`;
 }
@@ -403,17 +406,96 @@ function _outcomeRangeHtml(o) {
     const nameCol = e.primary ? '#fff' : 'rgba(255,255,255,0.72)';
     const valCol = e.primary ? '#e8c98a' : 'rgba(255,255,255,0.68)';
     const label = isDot ? _fmtOutcome(e.lo, o) : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`;
-    const valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
-    const valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+    let shape, valX, valAnchor;
+    if (o.barsFromZero) {
+      // Bar-chart mode: every row is a bar from the zero baseline to its value.
+      const xv = X(e.hi);
+      const bx = Math.min(x0, xv), bw = Math.max(3, Math.abs(xv - x0));
+      shape = `<rect x="${bx}" y="${y - 8}" width="${bw}" height="16" rx="3" fill="${col}"/>`;
+      valX = xv + 12 > W - 4 ? xv - 12 : xv + 12;
+      valAnchor = xv + 12 > W - 4 ? 'end' : 'start';
+    } else if (isDot) {
+      shape = `<circle cx="${xa}" cy="${y}" r="6.5" fill="${col}"/>`;
+      valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
+      valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+    } else {
+      shape = `<rect x="${xa}" y="${y - 6}" width="${Math.max(3, xb - xa)}" height="12" rx="6" fill="${col}"/>`;
+      valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
+      valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+    }
     rows += `<text x="${left - 14}" y="${y + 4}" text-anchor="end" font-size="13" fill="${nameCol}" font-weight="${e.primary ? 700 : 400}">${_esc(e.name)}</text>`
-      + (isDot
-        ? `<circle cx="${xa}" cy="${y}" r="6.5" fill="${col}"/>`
-        : `<rect x="${xa}" y="${y - 6}" width="${Math.max(3, xb - xa)}" height="12" rx="6" fill="${col}"/>`)
+      + shape
       + `<text x="${valX}" y="${y + 4}" text-anchor="${valAnchor}" font-size="12.5" font-family="'JetBrains Mono',monospace" font-weight="700" fill="${valCol}">${label}</text>`;
   });
   const zero = `<line x1="${x0}" y1="${top - 2}" x2="${x0}" y2="${H - 22}" stroke="rgba(255,255,255,0.3)" stroke-dasharray="3 4"/>`
     + `<text x="${x0}" y="${H - 6}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,0.5)" font-family="'JetBrains Mono',monospace">0</text>`;
   return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'Estimate range')}">${zero}${rows}</svg>`;
+}
+
+// Multi-line trajectory chart (outcome.type === 'lines'). Draws one eased curve
+// per scenario from a shared start value to each scenario's endpoint over the
+// x-axis span. Endpoints are real report figures; the path between is a modelled
+// trajectory (the report gives endpoints, not every intermediate year).
+function _outcomeLinesHtml(o) {
+  const lines = (o && o.lines) || [];
+  if (!lines.length || !Number.isFinite(o.start)) return '';
+  const ends = lines.map(l => l.end).filter(Number.isFinite);
+  const ymax = Math.max(o.start, ...ends) * 1.18;
+  const ymin = 0;
+  const W = 640, H = 300, pad = { t: 18, r: 92, b: 34, l: 40 };
+  const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
+  const N = 9;
+  const X = (i) => pad.l + (i / (N - 1)) * cw;
+  const Y = (v) => pad.t + (1 - (v - ymin) / (ymax - ymin)) * ch;
+  const ease = (t) => 1 - Math.pow(1 - t, 2.2);
+  // faint y gridlines
+  let grid = '';
+  const yTicks = 4;
+  for (let g = 0; g <= yTicks; g++) {
+    const v = ymin + (ymax - ymin) * (g / yTicks);
+    const yy = Y(v);
+    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="rgba(255,255,255,0.08)"/>`;
+  }
+  // x-axis labels (evenly spaced)
+  const xl = o.xLabels || [];
+  let xaxis = '';
+  xl.forEach((lab, i) => {
+    const x = pad.l + (xl.length === 1 ? 0 : (i / (xl.length - 1)) * cw);
+    const anchor = i === 0 ? 'start' : (i === xl.length - 1 ? 'end' : 'middle');
+    xaxis += `<text x="${x}" y="${H - 8}" text-anchor="${anchor}" font-size="11" fill="rgba(255,255,255,0.55)" font-family="'JetBrains Mono',monospace">${_esc(lab)}</text>`;
+  });
+  // start marker
+  const y0 = Y(o.start);
+  let marks = `<circle cx="${X(0)}" cy="${y0}" r="4" fill="rgba(255,255,255,0.7)"/>`;
+  if (o.startLabel) marks += `<text x="${X(0) + 8}" y="${y0 - 9}" font-size="11" fill="rgba(255,255,255,0.7)" font-family="'JetBrains Mono',monospace">${_esc(o.startLabel)}</text>`;
+  // one eased curve per line
+  let paths = '';
+  lines.forEach((l) => {
+    const col = l.color || (l.primary ? '#e8c98a' : 'rgba(255,255,255,0.55)');
+    const pts = [];
+    for (let i = 0; i < N; i++) { const t = i / (N - 1); pts.push([X(i), Y(o.start + (l.end - o.start) * ease(t))]); }
+    const dstr = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+    paths += `<path d="${dstr}" fill="none" stroke="${col}" stroke-width="${l.primary ? 3 : 2}" stroke-linecap="round" stroke-linejoin="round" opacity="${l.primary ? 1 : 0.9}"/>`;
+    const last = pts[pts.length - 1];
+    marks += `<circle cx="${last[0]}" cy="${last[1]}" r="4.5" fill="${col}"/>`
+      + `<text x="${last[0] + 9}" y="${last[1] + 4}" font-size="12" font-family="'JetBrains Mono',monospace" font-weight="700" fill="${col}">${_esc(l.endLabel || '')}</text>`;
+  });
+  const legend = `<div class="cd-lines-legend">` + lines.map(l =>
+    `<span><i style="background:${l.color || (l.primary ? '#e8c98a' : 'rgba(255,255,255,0.55)')}"></i>${_esc(l.name)}</span>`).join('') + `</div>`;
+  return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'trajectory')}">${grid}${xaxis}${paths}${marks}</svg>${legend}`;
+}
+
+// Multi-metric KPI tiles (outcome.type === 'stats'). Shows several real
+// headline metrics at once — the answer is rarely a single number.
+function _outcomeStatsHtml(o) {
+  const ms = (o && o.metrics) || [];
+  if (!ms.length) return '';
+  return `<div class="cd-stat-row">` + ms.map(m => `
+    <div class="cd-stat-tile${m.primary ? ' is-primary' : ''}">
+      <div class="cd-stat-tile__num">${_esc(m.value)}</div>
+      <div class="cd-stat-tile__lbl">${_esc(m.label)}</div>
+      ${m.sub ? `<div class="cd-stat-tile__sub">${_esc(m.sub)}</div>` : ''}
+    </div>`).join('') + `</div>`;
 }
 
 function _initScenarioChart(svg, chartData) {
@@ -1278,7 +1360,7 @@ export function createCaseDetail() {
     const chartUnit = chartData.isPct ? 'Percentage' : 'Indexed to target';
     const chartSub = `${chartUnit} · ${horizon} horizon`;
     // Real report-number outcome chart (range/dot plot) when the demo carries it.
-    const outcome = demo.outcome && (demo.outcome.estimates || []).length ? demo.outcome : null;
+    const outcome = demo.outcome && ((demo.outcome.estimates || []).length || (demo.outcome.lines || []).length || (demo.outcome.kpis || []).length) ? demo.outcome : null;
 
     // <div> (not <p>): the abstract HTML may contain a <blockquote>, which the
     // browser would hoist OUT of a <p> (invalid nesting), leaving the styled
@@ -1419,21 +1501,24 @@ export function createCaseDetail() {
       {
         id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
         html: outcome ? `
-          <div class="cd-chart-panel cd-chart-panel--dark reveal">
+          ${outcome.conclusion ? `<p class="cd-sc-lead reveal">${outcome.conclusion}</p>` : ''}
+          ${(outcome.kpis || []).length ? `<div class="cd-kpi-band reveal d1">${_outcomeStatsHtml({ metrics: outcome.kpis })}</div>` : ''}
+          ${((outcome.estimates || []).length || (outcome.lines || []).length) ? `
+          <div class="cd-chart-panel cd-chart-panel--dark reveal d1">
             <div class="cd-chart-panel__head">
               <div>
                 <div class="cd-chart-panel__title">${_esc(outcome.metric || chartData.title)}</div>
-                <div class="cd-chart-panel__sub">${_esc(outcome.axisLabel || chartSub)}</div>
+                <div class="cd-chart-panel__sub">${_esc(outcome.axisLabel || chartSub)}${outcome.horizon ? ` · <span class="cd-chart-horizon">${_esc(outcome.horizon)}</span>` : ''}</div>
               </div>
-              ${outcome.headline ? `
+              ${outcome.headline && !(outcome.kpis || []).length ? `
               <div class="cd-chart-figure" data-chart-figure aria-hidden="true">
                 <span class="cd-chart-figure__num">${_esc(outcome.headline)}</span>
                 <span class="cd-chart-figure__lbl">${_esc(outcome.headlineLabel || 'Central estimate')}</span>
               </div>` : ''}
             </div>
-            <div class="cd-chart-wrap cd-chart-wrap--range">${_outcomeRangeHtml(outcome)}</div>
-          </div>
-          ${outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d1">${_esc(outcome.note)}</p>` : ''}` : `
+            <div class="cd-chart-wrap cd-chart-wrap--range">${outcome.type === 'lines' ? _outcomeLinesHtml(outcome) : _outcomeRangeHtml(outcome)}</div>
+          </div>` : ''}
+          ${(outcome.details || []).length ? `<ul class="cd-sc-details reveal d2">${outcome.details.map((d) => `<li>${d}</li>`).join('')}</ul>` : (outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d2">${_esc(outcome.note)}</p>` : '')}` : `
           <div class="cd-chart-panel cd-chart-panel--dark reveal">
             <div class="cd-chart-panel__head">
               <div>

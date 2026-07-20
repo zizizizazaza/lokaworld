@@ -2311,6 +2311,68 @@ body.is-case-hero #nav-user-email { color: #fff; }
   height: auto;
   overflow: visible;
 }
+.flow-screen--case .cd-lines-legend {
+  display: flex; flex-wrap: wrap; gap: 6px 20px;
+  margin-top: 12px; padding-left: 4px;
+  font-family: var(--mono); font-size: 12.5px; color: rgba(233, 238, 244, 0.72);
+}
+.flow-screen--case .cd-lines-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.flow-screen--case .cd-lines-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+
+/* Multi-metric KPI tiles (outcome.type === 'stats'). */
+.flow-screen--case .cd-stat-row {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: clamp(16px, 2.4vw, 36px);
+  padding: 8px 2px 4px;
+}
+.flow-screen--case .cd-stat-tile { border-top: 2px solid rgba(255,255,255,0.14); padding-top: 16px; }
+.flow-screen--case .cd-stat-tile.is-primary { border-top-color: #e8c98a; }
+.flow-screen--case .cd-stat-tile__num {
+  font-family: 'Familjen Grotesk', sans-serif; font-weight: 700;
+  font-size: clamp(30px, 3.6vw, 52px); line-height: 1; letter-spacing: -0.02em;
+  color: #e8c98a; font-feature-settings: 'tnum' 1;
+}
+.flow-screen--case .cd-stat-tile__lbl {
+  margin-top: 12px; font-size: clamp(14px, 1.3vw, 16px); font-weight: 600; color: #f1f4f8;
+}
+.flow-screen--case .cd-stat-tile__sub {
+  margin-top: 6px; font-family: var(--mono); font-size: 12.5px; color: rgba(233,238,244,0.6);
+}
+@media (max-width: 720px) {
+  .flow-screen--case .cd-stat-row { grid-template-columns: 1fr; gap: 20px; }
+}
+/* KPI band (glanceable key metrics) that leads the supporting detail. */
+.flow-screen--case .cd-kpi-band { margin: 0 0 clamp(22px, 3vh, 34px); }
+/* Expanded supporting detail — a few real data points under the key metrics. */
+.flow-screen--case .cd-sc-details {
+  list-style: none; margin: clamp(20px, 3vh, 30px) 0 0; padding: 0;
+  display: grid; gap: 12px; max-width: 74ch;
+}
+.flow-screen--case .cd-sc-details li {
+  position: relative; padding-left: 20px;
+  font-size: 14.5px; line-height: 1.6; color: rgba(233, 238, 244, 0.74);
+}
+.flow-screen--case .cd-sc-details li::before {
+  content: ""; position: absolute; left: 2px; top: 9px;
+  width: 6px; height: 6px; border-radius: 50%; background: #e8c98a;
+}
+.flow-screen--case .cd-sc-details li b { color: #f1f4f8; font-weight: 600; }
+/* Big takeaway that leads the Result chapter — the conclusion, stated plainly,
+   above the supporting chart. */
+.flow-screen--case .cd-sc-lead {
+  margin: 0 0 clamp(18px, 2.6vh, 30px);
+  max-width: 42ch;
+  font-family: var(--serif);
+  font-size: clamp(22px, 2.6vw, 30px);
+  line-height: 1.32;
+  letter-spacing: -0.005em;
+  font-weight: 500;
+  color: #fff;
+  text-wrap: pretty;
+}
+.flow-screen--case .cd-sc-lead b,
+.flow-screen--case .cd-sc-lead strong { color: #e8c98a; font-weight: 600; }
+
 .flow-screen--case .cd-sc-note {
   margin: 18px 2px 0;
   font-size: 14px;
