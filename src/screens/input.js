@@ -158,17 +158,17 @@ export function createInput(onSubmit) {
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Simulation rounds</span>
-                      <span class="sc-param__value" id="val-rounds">10</span>
+                      <span class="sc-param__value" id="val-rounds">1</span>
                     </div>
-                    <input type="range" min="10" max="100" value="10" step="5" id="slider-rounds" />
+                    <input type="range" min="1" max="100" value="1" step="1" id="slider-rounds" />
                     <div class="sc-param__hint">Higher = more precise, longer runtime.</div>
                   </div>
                   <div class="sc-param">
                     <div class="sc-param__head">
                       <span class="sc-param__label">Agent population</span>
-                      <span class="sc-param__value" id="val-agents">100</span>
+                      <span class="sc-param__value" id="val-agents">10</span>
                     </div>
-                    <input type="range" min="100" max="2000" value="100" step="100" id="slider-agents" />
+                    <input type="range" min="10" max="2000" value="10" step="10" id="slider-agents" />
                     <div class="sc-param__hint">Heterogeneous agents in the sandbox.</div>
                   </div>
                   <div class="sc-param">
@@ -180,7 +180,9 @@ export function createInput(onSubmit) {
                     </div>
                     <div class="sc-param__hint">Dual = optimistic + pessimistic. Triple adds a base case.</div>
                   </div>
-                  <div class="sc-param" style="grid-column: 1 / -1;">
+                  <!-- Economic models hidden from the UI — chips stay in the
+                       DOM so submit still collects the defaults (io/cge/mc). -->
+                  <div class="sc-param" style="grid-column: 1 / -1; display:none;">
                     <div class="sc-param__head"><span class="sc-param__label">Economic models</span></div>
                     <div class="sc-param__chips" id="model-chips">
                       <button type="button" class="sc-param__chip is-on" data-key="io">Input-Output</button>
@@ -455,8 +457,24 @@ export function createInput(onSubmit) {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
 
-    const agentCount = parseInt(sliderA.value, 10) || 100;
-    const maxRounds  = parseInt(sliderR.value, 10) || 10;
+    // Invite-code gate: every plan generation must be backed by a valid
+    // code. The backend's /api/workflow/plan re-validates against
+    // INVITE_CODES env var so spoofing localStorage doesn't help. We
+    // only check here to give immediate UX feedback (show the modal)
+    // instead of waiting for the plan call to 403.
+    try {
+      const { hasStoredInviteCode } = await import('../lib/invite.js');
+      if (!hasStoredInviteCode()) {
+        const { openInviteModal } = await import('../components/invite_modal.js');
+        const code = await openInviteModal();
+        if (!code) return;  // user cancelled — abort the submission
+      }
+    } catch (e) {
+      console.warn('invite gate check failed, allowing through:', e);
+    }
+
+    const agentCount = parseInt(sliderA.value, 10) || 10;
+    const maxRounds  = parseInt(sliderR.value, 10) || 1;
     // Now real: time horizon (e.g. "4w") tunes simulation length + report
     // labels. Confidence level (e.g. "80") drives the CI width baked into
     // chart_aggregator's range computation.
