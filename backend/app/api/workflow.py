@@ -43,6 +43,32 @@ _DAG_CACHE: Dict[str, WorkflowDAG] = {}
 _CACHE_LOCK = threading.Lock()
 
 
+def _invite_gate_response():
+    """Shared invite gate for the Studio entry endpoints (intake-triage,
+    analyze-topic, plan, run). Returns a 403 JSON response tuple when the
+    gate is on and the current user hasn't redeemed a code yet, else None.
+
+    Approval is per-USER (users.meta.invite_redeemed) and persists across
+    devices — the gate no longer trusts a per-request header. The user
+    redeems once via POST /api/auth/check-invite; the frontend opens its
+    invite modal on this 403's `code: "invite_required"`.
+    """
+    from .auth import invite_gate_enabled, user_is_approved
+    if not invite_gate_enabled():
+        return None
+    if user_is_approved(getattr(g, "user_id", None)):
+        return None
+    logger.info(
+        f"invite gate: rejected {getattr(g, 'user_id', 'unknown')[:24]}… "
+        f"(no redeemed invite)"
+    )
+    return jsonify({
+        "success": False,
+        "code": "invite_required",
+        "error": "A valid invite code is required to use LokaWorld.",
+    }), 403
+
+
 # Shared-disk sidecar for the DAG cache. /plan and /run can land on different
 # gunicorn workers; the in-process dict can't cross that boundary, and the
 # client-provided `dag` body is only a best-effort fallback. Persisting every
@@ -101,22 +127,11 @@ def workflow_plan():
       { success: true, data: { ...dag, total_est_minutes } }
     """
     try:
-        # Invite gate — every plan generation must carry a valid code in
-        # the X-Loka-Invite header. Disabled when INVITE_CODES env is
-        # empty (dev / internal mode). See auth.py for the helpers.
-        from .auth import invite_gate_enabled, check_invite_code
-        if invite_gate_enabled():
-            code = (request.headers.get("X-Loka-Invite") or "").strip()
-            if not check_invite_code(code):
-                logger.info(
-                    f"workflow_plan rejected: invalid invite code from "
-                    f"{getattr(g, 'user_id', 'unknown')[:24]}…"
-                )
-                return jsonify({
-                    "success": False,
-                    "code": "invite_required",
-                    "error": "A valid invite code is required to generate plans.",
-                }), 403
+        # Invite gate (per-user, persistent). Defense in depth — the entry
+        # endpoints already gate, but /plan can be hit directly.
+        gated = _invite_gate_response()
+        if gated is not None:
+            return gated
 
         body = request.get_json(silent=True) or {}
         question = (body.get("question") or "").strip()
@@ -293,6 +308,9 @@ def _parse_intake_body():
 @login_required
 def workflow_intake_triage():
     """Studio entry router (non-stream JSON). Prefer /intake-triage/stream."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
     message, history, err = _parse_intake_body()
     if err is not None:
         return err
@@ -321,6 +339,9 @@ def workflow_intake_triage_stream():
     from flask import Response, stream_with_context
     import json as _json
 
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
     message, history, err = _parse_intake_body()
     if err is not None:
         return err
@@ -348,6 +369,9 @@ def workflow_intake_triage_stream():
 def workflow_analyze_topic():
     """Pre-run classification + proposed structure, shown on the Scenario page
     for the user to edit (add/remove/rename units) before starting the run."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
     body = request.get_json(silent=True) or {}
     question = (body.get("question") or "").strip()
     if not question:
@@ -434,16 +458,10 @@ def workflow_run():
     try:
         # Same invite gate as /plan — defense in depth so a client that
         # already has a workflow_id (from a stale localStorage cache)
-        # can't skip the code by hitting /run directly.
-        from .auth import invite_gate_enabled, check_invite_code
-        if invite_gate_enabled():
-            code = (request.headers.get("X-Loka-Invite") or "").strip()
-            if not check_invite_code(code):
-                return jsonify({
-                    "success": False,
-                    "code": "invite_required",
-                    "error": "A valid invite code is required to start runs.",
-                }), 403
+        # can't skip approval by hitting /run directly.
+        gated = _invite_gate_response()
+        if gated is not None:
+            return gated
 
         body = request.get_json(silent=True) or {}
         workflow_id = (body.get("workflow_id") or "").strip()

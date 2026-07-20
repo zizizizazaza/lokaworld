@@ -219,6 +219,9 @@ class SimulationRunner:
     # 内存中的运行状态
     _run_states: Dict[str, SimulationRunState] = {}
     _processes: Dict[str, subprocess.Popen] = {}
+    # 全局并发上限的原子门闩：名额判定 + spawn + 注册在同一把锁内完成，
+    # 两个排队中的 run 同时重试也只会放进一个（见 start_simulation）。
+    _spawn_lock = threading.Lock()
     _action_queues: Dict[str, Queue] = {}
     _monitor_threads: Dict[str, threading.Thread] = {}
     _stdout_files: Dict[str, Any] = {}  # 存储 stdout 文件句柄
@@ -435,25 +438,44 @@ class SimulationRunner:
             
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程
-            process = subprocess.Popen(
-                cmd,
-                cwd=sim_dir,
-                stdout=main_log_file,
-                stderr=subprocess.STDOUT,  # stderr 也写入同一个文件
-                text=True,
-                encoding='utf-8',  # 显式指定编码
-                bufsize=1,
-                env=env,  # 传递带有 UTF-8 设置的环境变量
-                start_new_session=True,  # 创建新进程组，确保服务器关闭时能终止所有相关进程
-            )
-            
-            # 保存文件句柄以便后续关闭
-            cls._stdout_files[simulation_id] = main_log_file
-            cls._stderr_files[simulation_id] = None  # 不再需要单独的 stderr
-            
-            state.process_pid = process.pid
-            state.runner_status = RunnerStatus.RUNNING
-            cls._processes[simulation_id] = process
+            # 全局并发上限（按机器算，不是按账号）。每个模拟子进程常驻
+            # ~1.5-2GB（torch + 推荐系统 BERT + 双平台环境）；曾观察到 8
+            # 个进程并存把 15GB 机器吃满，内核 OOM killer 杀掉正在启动的
+            # 新 run，其状态永远卡在 running。SIM_MAX_CONCURRENT 可调，
+            # 默认 5。满员时抛 "Server busy"——workflow 的模拟节点检测到
+            # 这个前缀会进入排队重试而不是失败（见 handle_simulation_run）。
+            try:
+                max_concurrent = int(os.environ.get("SIM_MAX_CONCURRENT", "5"))
+            except ValueError:
+                max_concurrent = 5
+            with cls._spawn_lock:
+                live = sum(1 for p in cls._processes.values()
+                           if p and p.poll() is None)
+                if live >= max_concurrent:
+                    main_log_file.close()
+                    raise ValueError(
+                        f"Server busy: {live} simulations are already "
+                        f"running (limit {max_concurrent}). Please try "
+                        f"again once one finishes.")
+                process = subprocess.Popen(
+                    cmd,
+                    cwd=sim_dir,
+                    stdout=main_log_file,
+                    stderr=subprocess.STDOUT,  # stderr 也写入同一个文件
+                    text=True,
+                    encoding='utf-8',  # 显式指定编码
+                    bufsize=1,
+                    env=env,  # 传递带有 UTF-8 设置的环境变量
+                    start_new_session=True,  # 创建新进程组，确保服务器关闭时能终止所有相关进程
+                )
+
+                # 保存文件句柄以便后续关闭
+                cls._stdout_files[simulation_id] = main_log_file
+                cls._stderr_files[simulation_id] = None  # 不再需要单独的 stderr
+
+                state.process_pid = process.pid
+                state.runner_status = RunnerStatus.RUNNING
+                cls._processes[simulation_id] = process
             cls._save_run_state(state)
             
             # Capture locale before spawning monitor thread
@@ -820,7 +842,43 @@ class SimulationRunner:
         
         logger.info(f"模拟已停止: {simulation_id}")
         return state
-    
+
+    @classmethod
+    def shutdown_env(cls, simulation_id: str) -> bool:
+        """释放一个模拟的常驻子进程（不管它当前处于什么运行状态）。
+
+        模拟脚本在轮次跑完后故意不退出（等待命令模式），以便报告 agent
+        通过 interview 工具采访内存中的 agent。报告写完后这个进程只剩下
+        占内存（torch + 推荐系统 BERT + 双平台环境，约 1.5-2GB/个；曾累
+        积 8 个把机器 OOM）。与 stop_simulation() 不同：状态不是 RUNNING
+        时不抛错，也不把已 COMPLETED 的状态改写成 STOPPED —— 磁盘上的
+        动作日志和报告产物完全不受影响。
+        """
+        released = False
+        process = cls._processes.pop(simulation_id, None)
+        if process and process.poll() is None:
+            try:
+                cls._terminate_process(process, simulation_id, timeout=10)
+                released = True
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"释放模拟环境失败，强制 kill: {simulation_id}: {e}")
+                try:
+                    process.kill()
+                    released = True
+                except Exception:  # noqa: BLE001
+                    pass
+        # 进程没了，日志文件句柄只是泄漏的 fd —— 一并关闭。
+        f = cls._stdout_files.pop(simulation_id, None)
+        if f:
+            try:
+                f.close()
+            except Exception:  # noqa: BLE001
+                pass
+        cls._stderr_files.pop(simulation_id, None)
+        if released:
+            logger.info(f"模拟环境已释放（报告完成后回收）: {simulation_id}")
+        return released
+
     @classmethod
     def _read_actions_from_file(
         cls,

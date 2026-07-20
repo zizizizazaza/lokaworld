@@ -274,12 +274,26 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
     # for government/company topics the first axes ARE the org hierarchy).
     _axes = None
+    # axis_owners[i] = the core org NAME that influences _axes[i] ("" = none).
+    # Rides in from the confirm card so each axis_expanded event can echo its
+    # owner — lets a mid-run reattach regroup the Step-2 card under the right
+    # org instead of collapsing every group into a flat list.
+    _owners = []
     _confirmed_axes = topic_analysis.get("axes")
     if isinstance(_confirmed_axes, list) and len(_confirmed_axes) >= 3:
         # user reviewed (and possibly edited) the axes on the confirm card —
         # use them verbatim, no re-generation
         _axes = [str(a) for a in _confirmed_axes if str(a).strip()]
-        logger.info(f"{node.id} using {len(_axes)} user-confirmed axes")
+        _raw_owners = topic_analysis.get("axis_owners")
+        if isinstance(_raw_owners, list):
+            # Re-align to the FILTERED axes: the filter above drops blank
+            # entries, so zip against the same source list to keep indexes true.
+            _owners = [
+                str(_raw_owners[i]).strip() if i < len(_raw_owners) else ""
+                for i, a in enumerate(_confirmed_axes) if str(a).strip()
+            ]
+        logger.info(f"{node.id} using {len(_axes)} user-confirmed axes "
+                    f"({sum(1 for o in _owners if o)} with owner)")
     else:
         try:
             _axes = stakeholder_expander.generate_axes(
@@ -366,10 +380,16 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         short = (row.get("short_name") or "").strip()
         if not short:
             continue
+        # _owners is index-aligned with the REQUESTED axes, and axis_stats is
+        # built in that same order, so _owners[i-1] is this axis's owner. Empty
+        # string when unassigned or when owners weren't supplied (regenerated
+        # axes / older clients) — the frontend then falls back to its cache.
+        owner = _owners[i - 1] if (i - 1) < len(_owners) else ""
         ctx.emit_event("axis_expanded", {
             "index": i,
             "short_name": short,
             "count": int(row.get("count") or 0),
+            "owner": owner,
         })
         time.sleep(0.15)
 
@@ -1395,13 +1415,42 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError("simulation_run requires simulation_id")
     ctx.emit(node.id, 0, f"Running {ctx.max_rounds} rounds...")
 
-    start = ctx.post_json("/api/simulation/start", {
-        "simulation_id": ctx.simulation_id,
-        "platform": "parallel",
-        "max_rounds": ctx.max_rounds,
-    })
-    if not start.get("success"):
-        raise RuntimeError(f"sim start failed: {start.get('error')}")
+    # Queue mode at the global concurrency cap: when the runner answers
+    # "Server busy" (all SIM_MAX_CONCURRENT slots taken), WAIT for a slot
+    # instead of failing the run — the executor is already a long-lived
+    # background thread. Grants are first-come-on-retry rather than strict
+    # FIFO (fine at team scale); CANCEL RUN works while queued
+    # (check_cancel); the wait is bounded by SIM_QUEUE_MAX_WAIT (default
+    # 2h ≈ one full run ahead of us finishing).
+    try:
+        max_queue_wait = int(os.environ.get("SIM_QUEUE_MAX_WAIT", "7200"))
+    except ValueError:
+        max_queue_wait = 7200
+    queue_poll = 20
+    queued_for = 0
+    while True:
+        start = ctx.post_json("/api/simulation/start", {
+            "simulation_id": ctx.simulation_id,
+            "platform": "parallel",
+            "max_rounds": ctx.max_rounds,
+        })
+        if start.get("success"):
+            break
+        err = str(start.get("error") or "")
+        if "Server busy" not in err:
+            raise RuntimeError(f"sim start failed: {err}")
+        if queued_for >= max_queue_wait:
+            raise RuntimeError(
+                f"sim start failed: waited {queued_for // 60} min in the "
+                f"queue without a simulation slot opening — {err}")
+        if queued_for == 0:
+            logger.info(f"{node.id} queued for a simulation slot: {err}")
+        ctx.emit(node.id, 0,
+                 f"Queued — all simulation slots are busy; waiting for one "
+                 f"to free up ({queued_for // 60} min in queue)")
+        ctx.check_cancel()
+        time.sleep(queue_poll)
+        queued_for += queue_poll
     ctx.save("04a_start.json", start["data"])
 
     # Map each agent's OASIS user_id → its influence-graph node_id, so the action
@@ -1783,6 +1832,17 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 ensure_report_pdf(ctx.run_dir)
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"report pdf pre-generation skipped: {e}")
+
+    # The resident sim env's LAST consumer is the report agent's interview
+    # tool. With the report written, that subprocess only holds ~1.5-2GB
+    # (torch + recsys BERT + both platform envs) — 8 of these piled up and
+    # OOM-killed new runs. Release it; on-disk artifacts are untouched.
+    if ctx.simulation_id:
+        try:
+            from .simulation_runner import SimulationRunner
+            SimulationRunner.shutdown_env(ctx.simulation_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} env release skipped: {e}")
 
     ctx.emit(node.id, 100, "Report complete")
 

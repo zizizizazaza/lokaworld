@@ -920,7 +920,18 @@ function init() {
   window.addEventListener('loka:auth-changed', (e) => {
     const detail = (e && e.detail) || {};
     if (detail.loggedIn) {
-      goToScreen(6); // dashboard
+      // Logging in from the Studio's own gate (composer / profile pill popped
+      // the modal) should keep the user in Studio to finish what they started —
+      // NOT yank them to the dashboard. Studio re-syncs its own nav + Recents
+      // via its loka:auth-changed listener. Only route to the dashboard when
+      // login happened from elsewhere (landing / navbar sign-in).
+      // Two signals for "was in Studio": currentScreen===9 (same-page email
+      // login) OR a stashed #studio origin (OAuth redirect reloads the page,
+      // so currentScreen is reset — the origin survives in sessionStorage).
+      let origin = '';
+      try { origin = sessionStorage.getItem('loka:login-origin') || ''; sessionStorage.removeItem('loka:login-origin'); } catch (_) {}
+      const cameFromStudio = currentScreen === 9 || origin.startsWith('#studio');
+      if (!cameFromStudio) goToScreen(6); // dashboard
     } else {
       goToScreen(0); // logged out → marketing home
     }
@@ -1211,9 +1222,22 @@ init();
 
 // If we returned from a Google / X OAuth redirect, finish the handshake.
 // No-op on a normal boot (returns null when the URL has no oauth code).
-// On success notifyLoggedIn fires loka:auth-changed → routes to dashboard.
 completeOAuthRedirect()
-  .then((user) => { if (user) notifyLoggedIn(user); })
+  .then((user) => {
+    if (!user) return;
+    // The OAuth round-trip drops the URL hash (providers only keep path+query),
+    // so we land on bare `/` even when login was started from #studio. Read the
+    // origin we stashed before redirecting and route there explicitly. When it
+    // was Studio, go to Studio (screen 9); otherwise notifyLoggedIn's auth-
+    // changed handler sends the user to the dashboard as before.
+    let origin = '';
+    try { origin = sessionStorage.getItem('loka:login-origin') || ''; } catch (_) {}
+    notifyLoggedIn(user);   // fires loka:auth-changed (which consumes login-origin)
+    if (origin.startsWith('#studio')) {
+      try { history.replaceState({ screen: 9 }, '', '#studio'); } catch (_) {}
+      goToScreen(9, { skipHistory: true });
+    }
+  })
   .catch((err) => {
     console.warn('OAuth sign-in did not complete:', err);
     openLoginModal();

@@ -164,54 +164,139 @@ def auth_sync_email():
 
 
 # ──────────────────────────────────────────────────────────────────────
-# Invite-code gate — small helper shared by /api/auth/check-invite and
-# the /api/workflow/plan + /api/workflow/run endpoints. We deliberately
-# do NOT persist redeemed codes per-user; the env list is the single
-# source of truth so revoking a code = remove it from .env + restart.
+# Invite-code gate — one-time redemption, approval bound to the USER.
+#
+# A code is consumed on first redemption (invite_codes.redeemed_by flips
+# NULL → the user's Privy DID) and the user is marked approved in
+# users.meta.invite_redeemed. From then on the gate checks the USER, not
+# a per-request header — so approval survives device / browser / cache
+# changes and each code works exactly once.
+#
+# Bootstrapping codes: comma-separated INVITE_CODES env is treated as a
+# SEED of codes that get auto-created (unredeemed) on startup. It is NOT
+# a shared passphrase anymore — once someone redeems one, it's spent.
+# Additional codes can be inserted straight into the invite_codes table.
+#
+# Disabled gate: when the invite_codes table is empty AND no INVITE_CODES
+# seed is configured, every authenticated request passes (dev / internal).
 # ──────────────────────────────────────────────────────────────────────
 
-def _valid_invite_codes() -> set:
-    """Return the set of valid codes from env, lowercased + stripped.
-    Empty set means the gate is disabled (no INVITE_CODES set)."""
+_APPROVED_META_KEY = "invite_redeemed"
+
+
+def seed_invite_codes() -> None:
+    """Insert any INVITE_CODES env entries as unredeemed rows (idempotent).
+    Called once at startup after the tables exist."""
     raw = (os.environ.get("INVITE_CODES") or "").strip()
     if not raw:
-        return set()
-    return {c.strip().lower() for c in raw.split(",") if c.strip()}
+        return
+    codes = {c.strip().lower() for c in raw.split(",") if c.strip()}
+    if not codes:
+        return
+    try:
+        from ..models_db import InviteCode
+        with session_scope() as s:
+            for code in codes:
+                if s.get(InviteCode, code) is None:
+                    s.add(InviteCode(code=code, note="seeded from INVITE_CODES env"))
+        logger.info(f"invite: seeded {len(codes)} code(s) from env")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"invite seed skipped: {e}")
 
 
 def invite_gate_enabled() -> bool:
-    """True if any codes are configured. When False, all gated endpoints
-    let requests through — useful for dev / internal-only deployments."""
-    return bool(_valid_invite_codes())
+    """True if the invite gate is active: any code exists in the table OR
+    an INVITE_CODES seed is configured. When False, all gated endpoints
+    let requests through (dev / internal-only deployments)."""
+    if (os.environ.get("INVITE_CODES") or "").strip():
+        return True
+    try:
+        from sqlalchemy import select, func
+        from ..models_db import InviteCode
+        with session_scope() as s:
+            return (s.execute(select(func.count()).select_from(InviteCode))
+                    .scalar_one() or 0) > 0
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"invite_gate_enabled check failed (treating as off): {e}")
+        return False
 
 
-def check_invite_code(code: str) -> bool:
-    """Validate a single code against the env list. Case-insensitive."""
+def user_is_approved(user_id: str) -> bool:
+    """Has this user already redeemed a code? Approval lives on the user
+    row, so it's independent of the current request's headers/device."""
+    if not user_id:
+        return False
+    try:
+        with session_scope() as s:
+            u = s.get(User, user_id)
+            return bool(u and (u.meta or {}).get(_APPROVED_META_KEY))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"user_is_approved check failed: {e}")
+        return False
+
+
+def redeem_invite_for_user(user_id: str, code: str) -> bool:
+    """Atomically consume an UNREDEEMED code for this user and mark the
+    user approved. Returns True on success. Idempotent for an already-
+    approved user (returns True without touching a code). False when the
+    code is missing or already spent by someone else.
+
+    The UPDATE ... WHERE redeemed_by IS NULL is the race guard: two
+    concurrent redemptions of the same code — only one UPDATE matches a
+    row, the other gets rowcount 0 and fails cleanly."""
+    if not user_id:
+        return False
+    # Already approved → nothing to spend.
+    if user_is_approved(user_id):
+        return True
+    code = (code or "").strip().lower()
     if not code:
         return False
-    valid = _valid_invite_codes()
-    if not valid:
-        # Gate disabled — every request passes
+    try:
+        from sqlalchemy import update
+        from ..models_db import InviteCode
+        with session_scope() as s:
+            res = s.execute(
+                update(InviteCode)
+                .where(InviteCode.code == code,
+                       InviteCode.redeemed_by.is_(None))
+                .values(redeemed_by=user_id, redeemed_at=datetime.utcnow())
+            )
+            if res.rowcount != 1:
+                return False  # missing, or already redeemed by someone else
+            u = s.get(User, user_id)
+            if u is None:
+                u = User(id=user_id, last_login_at=datetime.utcnow())
+                s.add(u)
+            meta = dict(u.meta or {})
+            meta[_APPROVED_META_KEY] = True
+            meta["invite_code"] = code
+            u.meta = meta
+        logger.info(f"invite redeemed: {code[:8]}… by {user_id[:24]}…")
         return True
-    return code.strip().lower() in valid
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"redeem_invite_for_user failed: {e}", exc_info=True)
+        return False
 
 
 @auth_bp.route("/check-invite", methods=["POST"])
 @login_required
 def auth_check_invite():
-    """Validate an invite code without yet attempting plan generation.
+    """Redeem an invite code for the current user (or confirm they're
+    already approved). One-time: a valid unredeemed code is consumed and
+    the user is marked approved for good.
 
     Returns:
-      { success: true, data: { valid: true|false } }
+      { success: true, data: { valid: bool, approved: bool } }
 
-    Used by the frontend's invite-modal to give immediate UX feedback
-    on the typed code before sending the user into the plan flow.
+    `approved` is the durable state the frontend should trust; `valid`
+    mirrors it for the modal's immediate feedback.
     """
     body = request.get_json(silent=True) or {}
     code = (body.get("code") or "").strip()
-    valid = check_invite_code(code)
-    if valid:
-        logger.info(
-            f"invite redeemed by {g.user_id[:24]}… (code={code[:8]}…)"
-        )
-    return jsonify({"success": True, "data": {"valid": valid}})
+    if user_is_approved(g.user_id):
+        return jsonify({"success": True,
+                        "data": {"valid": True, "approved": True}})
+    ok = redeem_invite_for_user(g.user_id, code)
+    return jsonify({"success": True,
+                    "data": {"valid": ok, "approved": ok}})

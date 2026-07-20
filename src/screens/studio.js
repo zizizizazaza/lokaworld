@@ -14,7 +14,8 @@
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
 import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml } from '../lib/project_client.js';
-import { getUser, getUserDisplay } from '../lib/auth.js';
+import { getUser, getUserDisplay, isLoggedIn } from '../lib/auth.js';
+import { openLoginModal } from '../components/login_modal.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 import {
   streamTriageIntake, analyzeTopic, planWorkflow, runWorkflow, pollRun,
@@ -489,6 +490,12 @@ export function createStudio(onExit, onProfile) {
     appendedRound: 0,    // last round whose block was appended to the chat card
     axes: [],            // axis_expanded → [{short, count}] real expansion axes
     axisOwner: null,     // snapshot of confirmed short→org-id linkage (Step 2 tree)
+    axesUserSeeded: false, // true when state.axes held a USER-confirmed preview
+                         // before the live stream began (intake / applyAnalysis).
+                         // Decides whether axis_expanded may rebuild state.axes:
+                         // false → keep state.axes in sync with the full LIVE.axes
+                         // on EVERY event (reattach/reclassify, no preview);
+                         // true → never clobber the user's confirmed list.
     allTopics: [],       // chronological topic index (engagement attachment)
     reportSections: [],  // report_section_start/end → [{file, title, done}] distill card rows
     reportTotal: 0,      // report_progress.total_sections (outline length)
@@ -498,6 +505,51 @@ export function createStudio(onExit, onProfile) {
     stopped: false,
     statusAbort: null,   // AbortController for watchLiveStatus's pollRun loop
   };
+
+  // ── Session token ──────────────────────────────────────────────────────
+  // A monotonically-increasing id bumped whenever we enter/switch a session
+  // (start / goHome / restore / reattach / demo / fresh-run). Async work
+  // captures the token at SCHEDULE time and re-checks it before writing state
+  // or the DOM — if the user navigated to another session while a slow
+  // analyze-topic / intake stream / project load / timer was in flight, the
+  // stale continuation is dropped instead of contaminating the new session.
+  let sessionToken = 0;
+  function newSession() { sessionToken += 1; return sessionToken; }
+  const sessionAlive = (tok) => tok === sessionToken;
+
+  // ── Login gate ─────────────────────────────────────────────────────────
+  // Studio is reachable while logged out (the landing CTA jumps straight in),
+  // but running a simulation, chatting, and viewing the dashboard require an
+  // account. Any gated action calls this first: if logged out it opens the
+  // login modal and returns false so the caller aborts. (openLoginModal has no
+  // onSuccess callback — the user completes login, then repeats the action.)
+  function requireLogin() {
+    if (isLoggedIn()) return true;
+    try { openLoginModal(); } catch (_) { /* modal unavailable — fail safe: still block */ }
+    return false;
+  }
+
+  // Nav-rail identity pill: real signed-in identity when logged in, an explicit
+  // "Sign in" prompt when logged out (the fallback "user" label read as a real
+  // account). Re-run on login-state changes so the pill updates live.
+  function refreshNavIdentity() {
+    try {
+      const ava = el.querySelector(`#${NS}-nav-ava`);
+      const uname = el.querySelector(`#${NS}-nav-uname`);
+      const usub = el.querySelector(`#${NS}-nav-usub`);
+      if (isLoggedIn()) {
+        const disp = getUserDisplay(getUser());
+        if (ava) ava.textContent = disp.avatarChar;
+        if (uname) { uname.textContent = disp.label; uname.title = disp.title; }
+        if (usub) usub.textContent = 'View profile';
+      } else {
+        if (ava) ava.textContent = '→';
+        if (uname) { uname.textContent = 'Sign in'; uname.title = 'Sign in'; }
+        if (usub) usub.textContent = 'to run simulations';
+      }
+    } catch (_) { /* keep placeholders */ }
+  }
+
   function resetLive() {
     if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
     // Abort any prior status poller so a reattach/restore doesn't leave the
@@ -507,7 +559,7 @@ export function createStudio(onExit, onProfile) {
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agentQueue = []; LIVE.agents = [];
     LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
-    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.allTopics = []; LIVE.reportSections = [];
+    LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.axesUserSeeded = false; LIVE.allTopics = []; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
     _population = null;
@@ -988,6 +1040,22 @@ export function createStudio(onExit, onProfile) {
           const short = String(d.short_name);
           const count = d.count || 0;
           const key = short.trim().toLowerCase();
+          // The backend now echoes each axis's owner (core org NAME) on the
+          // event. On a REATTACH there's no confirmed preview to seed
+          // LIVE.axisOwner from — this is the only source of the group→org
+          // linkage — so resolve the name to an org id (decisionCore is already
+          // rebuilt from the replayed structure by the time axes arrive) and
+          // cache it. Empty owner / no match leaves the cache untouched, so a
+          // later fuzzy match or preview seed still wins.
+          if (d.owner) {
+            const on = String(d.owner).trim().toLowerCase();
+            const oc = state.decisionCore.find((c) => (c.name || '').trim().toLowerCase() === on)
+              || state.decisionCore.find((c) => {
+                const n = (c.name || '').trim().toLowerCase();
+                return n && (n.includes(on) || on.includes(n));
+              });
+            if (oc) LIVE.axisOwner[key] = oc.id;
+          }
           const hitLive = LIVE.axes.find((a) => {
             const k = (a.short || '').trim().toLowerCase();
             return k === key || k.startsWith(key) || key.startsWith(k);
@@ -995,8 +1063,14 @@ export function createStudio(onExit, onProfile) {
           if (hitLive) hitLive.count = count;
           else LIVE.axes.push({ short, count });
 
-          const hasPreview = state.axes.some((a) => (a.short || '').trim());
-          if (!hasPreview) {
+          // Sync state.axes from the FULL current LIVE.axes on EVERY event when
+          // there's no user-confirmed preview (reattach/reclassify). The old
+          // `state.axes.some(...)` guard latched true after the first event
+          // copied a 1-entry LIVE.axes in, freezing state.axes at 1 group while
+          // LIVE.axes grew to N — that was the reattach "1 group / Ecosystem-
+          // wide" collapse. axesUserSeeded is decided ONCE before the stream, so
+          // a confirmed intake list is still never clobbered (only counts update).
+          if (!LIVE.axesUserSeeded) {
             state.axes = LIVE.axes.map((a) => ({
               short: a.short, desc: '', eg: '', by: ownerOf(a.short),
             }));
@@ -1194,6 +1268,7 @@ export function createStudio(onExit, onProfile) {
   }
   function watchLiveStatus() {
     const rid = LIVE.runId;
+    const startedTok = sessionToken;   // pin the session for the 12s completion watchdog
     // AbortController so stopLiveRun() can actually halt pollRun's own loop
     // (it polls /status independently of pollLiveTimeline's LIVE.stopped gate).
     const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -1237,6 +1312,10 @@ export function createStudio(onExit, onProfile) {
         const finish = () => {
           if (finished) return;
           finished = true;
+          // Drop the finalizer if the user started a different session during
+          // enrichment / the 12s watchdog window — otherwise it forces the new
+          // session into report phase with this run's summary + report card.
+          if (!sessionAlive(startedTok)) return;
           try { startRunSimDone(); } catch (e) { console.warn('[studio] run finalizer failed:', e); }
           try { refreshProc4(); } catch (e) { console.warn('[studio] distill refresh failed:', e); }
         };
@@ -1271,6 +1350,14 @@ export function createStudio(onExit, onProfile) {
       // analysis failed/timed out and the template sat untouched, send
       // nothing — the run's first node re-analyzes the topic itself.
       const a = state._analysis;
+      // Group→org linkage travels to the run as axis_owners (org NAME per axis,
+      // "" = unassigned), index-aligned with `axes`. The run node echoes it back
+      // in each axis_expanded event so a mid-run REATTACH — which clears
+      // state.axes and has no confirmed preview to rebuild ownership from — can
+      // still group the Step-2 card under the right org instead of collapsing to
+      // a flat "Stakeholder groups" list. `by` holds the org id; map it to name.
+      const _keptAxes = state.axes.filter((x) => (x.short || '').trim());
+      const orgNameById = (id) => (state.decisionCore.find((c) => c.id === id) || {}).name || '';
       const topicAnalysis = (a || state._structEdited) ? {
         angle: (a && a.angle) || 'market',
         suggested_angle: (a && a.angle) || 'market',
@@ -1279,9 +1366,9 @@ export function createStudio(onExit, onProfile) {
         structure: state.decisionCore
           .filter((c) => (c.name || '').trim())
           .map((c) => ({ name: c.name, mandate: c.role || '', children: (c.units || []).filter(Boolean) })),
-        axes: state.axes
-          .filter((x) => (x.short || '').trim())
+        axes: _keptAxes
           .map((x) => (x.desc ? `${x.short}: ${x.desc}${x.eg ? `（${x.eg}）` : ''}` : x.short)),
+        axis_owners: _keptAxes.map((x) => orgNameById(x.by)),
       } : null;
       const dag = await planWorkflow({
         question: state.scenario,
@@ -1339,7 +1426,7 @@ export function createStudio(onExit, onProfile) {
       const is401 = status === 401 || /\b401\b/.test(msg);
       let hint = 'The backend rejected the run.';
       if (is429) hint = 'You already have a run in flight — wait for it to finish (or cancel it from the dashboard), then run again.';
-      else if (is403) hint = 'This account needs an invite code before it can start runs.';
+      else if (is403) hint = 'A valid invite code is required — enter one when prompted to unlock LokaWorld.';
       else if (is401) hint = 'Please sign in first — runs require an account.';
       bubble('sys', `⚠ Could not start the real run (${_esc(msg)}). ${hint}`);
       clearKGTimers();
@@ -1433,7 +1520,7 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-nav-scroll" id="${NS}-recents"></div>
         <button class="${NS}-nav-user" id="${NS}-profile">
           <span class="${NS}-nav-ava" id="${NS}-nav-ava">U</span>
-          <span class="${NS}-nav-uinfo"><b id="${NS}-nav-uname">user</b><span>View profile</span></span>
+          <span class="${NS}-nav-uinfo"><b id="${NS}-nav-uname">Sign in</b><span id="${NS}-nav-usub">to run simulations</span></span>
           <svg class="${NS}-nav-uchev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
         </button>
       </nav>
@@ -1441,11 +1528,26 @@ export function createStudio(onExit, onProfile) {
       <button class="${NS}-navexpand" id="${NS}-navexpand" aria-label="Open sidebar" title="Open sidebar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><line x1="9.5" y1="4.5" x2="9.5" y2="19.5"/></svg>
       </button>
+      <!-- Mobile only: opens the conversation as a bottom sheet. The workbench
+           is the mobile main view; chat + the ask/inject composer live in a
+           sheet you pull up on demand. Hidden on desktop (two-pane layout). -->
+      <button class="${NS}-chatfab" id="${NS}-chatfab" aria-label="Open conversation" title="Conversation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+      </button>
       <div class="${NS}-body">
         <!-- HOME: big input + pills + demo (default landing) -->
         <div class="${NS}-home" id="${NS}-home"></div>
-        <!-- LEFT: conversation -->
+        <!-- LEFT: conversation (bottom sheet on mobile) -->
         <aside class="${NS}-chat">
+          <!-- Mobile-only bottom-sheet header: grabber + Conversation label +
+               close. Tapping the grabber or close collapses the sheet. -->
+          <div class="${NS}-sheet-head">
+            <span class="${NS}-sheet-grab"></span>
+            <span class="${NS}-sheet-title">Conversation</span>
+            <button class="${NS}-sheet-close" id="${NS}-sheetclose" aria-label="Close conversation">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+            </button>
+          </div>
           <div class="${NS}-thread" id="${NS}-thread"></div>
           <div class="${NS}-ask-slot" id="${NS}-ask"></div>
           <div class="${NS}-composer">
@@ -1548,6 +1650,10 @@ export function createStudio(onExit, onProfile) {
   }
   let recentsLoading = false;
   async function loadRecents(force) {
+    // Logged out → no Recents. The backend's ALLOW_ANON path would otherwise
+    // return the shared anonymous projects, exposing data before login. Clear
+    // any list from a prior logged-in session and render an empty rail.
+    if (!isLoggedIn()) { SESSIONS = []; renderRecents(); return; }
     recentsLoading = true;
     if (!SESSIONS.length) renderRecents();   // skeleton pass while empty
     try {
@@ -1758,7 +1864,7 @@ export function createStudio(onExit, onProfile) {
     const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
     // Send button stays gray until there's something to send, then goes accent.
     const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
-    const submit = () => { const t = hi.value.trim(); if (t) beginFromScenario(t); };
+    const submit = () => { const t = hi.value.trim(); if (!t) return; if (!requireLogin()) return; beginFromScenario(t); };
     hi.addEventListener('input', () => { hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px'; syncSend(); });
     hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     sendBtn.addEventListener('click', submit);
@@ -1772,6 +1878,7 @@ export function createStudio(onExit, onProfile) {
     homeEl.querySelector(`#${NS}-demo-play`).addEventListener('click', () => playDemo(HOME_DEMO));
   }
   function goHome() {
+    newSession();        // invalidate any in-flight async from the session we're leaving
     cancelDemoReplay();  // leaving the work view also ends a playing demo replay
     stopLiveRun();  // leaving the work view — halt the live pollers (backend keeps running)
     clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
@@ -1783,6 +1890,12 @@ export function createStudio(onExit, onProfile) {
     state.activeSession = null;
     state.view = 'home';
     el.querySelector(`.${NS}-body`).classList.add(`${NS}-body--home`);
+    // Mirror home/work onto the shell so the mobile chat FAB (a sibling of
+    // .st-body, unreachable from .st-body--home via CSS) can hide on home; and
+    // never leave the chat sheet open across a view switch.
+    const _sh = el.querySelector(`.${NS}-shell`);
+    _sh.classList.add(`${NS}-athome`);
+    _sh.classList.remove(`${NS}-chat-open`);
     homePill = null;
     // Drop ?project=<id> so a refresh / boot path can't re-open the old
     // session on top of this fresh home (New simulation must be clean).
@@ -1793,6 +1906,7 @@ export function createStudio(onExit, onProfile) {
   function goWork() {
     state.view = 'work';
     el.querySelector(`.${NS}-body`).classList.remove(`${NS}-body--home`);
+    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-athome`);
   }
   // Submit from the landing → open the workspace and triage (chat vs scenario).
   function beginFromScenario(text) {
@@ -2289,7 +2403,14 @@ export function createStudio(onExit, onProfile) {
     }).join('');
     const orphans = [];
     state.axes.forEach((a, ai) => { if (!used.has(ai) && (a.short || '').trim()) orphans.push(a); });
-    const orphanHtml = orphans.length ? sectionHtml('Ecosystem-wide', MEMBER_COLOR, orphans) : '';
+    // Label the un-owned bucket honestly. When SOME groups mapped to orgs, the
+    // leftovers are genuinely cross-cutting → "Ecosystem-wide". But when NONE
+    // mapped (sections empty — e.g. a reattach where the owner mapping wasn't
+    // recoverable), there's no real "Ecosystem-wide" category; showing every
+    // group under that fake heading is misleading. Fall back to a neutral
+    // "Stakeholder groups" heading and just list the real group names flat.
+    const orphanLabel = sections ? 'Ecosystem-wide' : 'Stakeholder groups';
+    const orphanHtml = orphans.length ? sectionHtml(orphanLabel, MEMBER_COLOR, orphans) : '';
     const orgCount = state.decisionCore.filter((c) => (c.name || '').trim()).length;
     const gcount = state.axes.filter((a) => (a.short || '').trim()).length;
     // Live-run status + progress bar on this card while Step 2 is active.
@@ -2429,6 +2550,10 @@ export function createStudio(onExit, onProfile) {
           </div>` : ''}
       </div>`;
 
+    // A question needs an answer — surface the conversation sheet on mobile so
+    // the user isn't left staring at the empty workbench wondering where the
+    // steps are (they were hidden behind the chat FAB).
+    openChatSheetIfMobile();
     const card = askSlot.firstElementChild;
     const optEls = [...card.querySelectorAll(`.${NS}-ask-opt`)];
     const goBtn = card.querySelector(`.${NS}-ask-go`);
@@ -2488,6 +2613,7 @@ export function createStudio(onExit, onProfile) {
   // empty state to a review/confirm card (the old Scenario page's fields),
   // and running is a deliberate click, not implicit on the last answer.
   function start() {
+    newSession();                 // invalidate any in-flight async from the prior session
     cancelDemoReplay();           // a new session shell kills any running demo choreography
     thread.innerHTML = '';
     askSlot.innerHTML = '';
@@ -2544,6 +2670,9 @@ export function createStudio(onExit, onProfile) {
     input.value = SIM.topic;
     setTimeout(() => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; }, 0);
     setPhase('scenario');
+    // Fresh intake starts in the conversation — open the sheet on mobile so the
+    // first prompt + composer are visible without hunting for the chat FAB.
+    openChatSheetIfMobile();
   }
 
   // Entry router: classify free text before analyze-topic. meta_chat /
@@ -2553,6 +2682,7 @@ export function createStudio(onExit, onProfile) {
   async function handleIntakeMessage(text) {
     if (intakeBusy) return;
     intakeBusy = true;
+    const tok = sessionToken;   // pin this session across the SSE stream await
     input.disabled = true;
     sendBtn.disabled = true;
     const row = bubble(
@@ -2573,6 +2703,9 @@ export function createStudio(onExit, onProfile) {
     };
     try {
       const result = await streamTriageIntake(text, intakeHistory, paint);
+      // User switched sessions while the intake reply streamed — drop it so it
+      // can't set the new session's scenario / kick a stale analyze-topic.
+      if (!sessionAlive(tok)) return;
       const reply = (result && result.reply) || '';
       const intent = (result && result.intent) || 'needs_clarify';
       const scenario = ((result && result.scenario) || text).trim();
@@ -2597,6 +2730,7 @@ export function createStudio(onExit, onProfile) {
       toBottom();
     } catch (e) {
       console.warn('[studio] intake-triage stream failed:', e);
+      if (!sessionAlive(tok)) return;   // navigated away — let finally clean up, write nothing
       // Network/LLM hiccup: long text is almost certainly a scenario; short
       // text gets a static guide so we never launch analyze-topic on "hi".
       if (text.trim().length >= 40) {
@@ -2634,13 +2768,17 @@ export function createStudio(onExit, onProfile) {
     // they must never be shown as if they were this scenario's structure.
     state._analysis = null;
     state._analysisSettled = false;
+    const _analyzeTok = sessionToken;   // pin this scenario's session
     state._analysisPromise = analyzeTopic(text)
-      .then((d) => { applyAnalysis(d); return d; })
+      // Only apply if the user is still in the SAME session — a slow analysis
+      // for scenario A must not overwrite scenario B's structure after the user
+      // switched (New simulation) mid-flight.
+      .then((d) => { if (sessionAlive(_analyzeTok)) applyAnalysis(d); return d; })
       .catch((e) => {
         console.debug('[studio] analyze-topic failed (template fallback):', e && e.message);
         return null;
       })
-      .finally(() => { state._analysisSettled = true; });
+      .finally(() => { if (sessionAlive(_analyzeTok)) state._analysisSettled = true; });
     bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
     const form = askForm("Who's asking?", [
       { label: 'An individual', val: 'individual', icon: '👤' },
@@ -2669,7 +2807,9 @@ export function createStudio(onExit, onProfile) {
     // landed while the user answered the two questions — then this reveals
     // instantly and nothing visibly waits.
     let analyzingEl = null;   // the loading bubble — mutated in place on reveal
+    const revealTok = sessionToken;   // pin the session across the 30s analysis race
     const reveal = () => {
+      if (!sessionAlive(revealTok)) return;          // user switched sessions — don't reveal into it
       if (state.ready || state.simStarted) return;   // already revealed / user moved on
       state.analyzing = false;
       const failed = !state._analysis;
@@ -2708,6 +2848,9 @@ export function createStudio(onExit, onProfile) {
   function showReviewForm() {
     askSlot.innerHTML = `<div class="${NS}-ask ${NS}-ask--review">${reviewHtml()}</div>`;
     wireReview();
+    // The confirm/Run card is the last intake beat — make sure it's visible on
+    // mobile rather than hidden behind the chat FAB.
+    openChatSheetIfMobile();
   }
 
   // The pipeline runs in two visual beats: first the knowledge graph forms
@@ -3476,6 +3619,12 @@ export function createStudio(onExit, onProfile) {
   function runSimulation() {
     clearKGTimers();
     resetLive();
+    // Record whether the user already has a confirmed stakeholder-group preview
+    // (state.axes populated from intake / applyAnalysis) BEFORE the live stream
+    // starts. If so, axis_expanded events must not clobber it — only refresh
+    // counts. If not (shouldn't happen for a fresh run, but for safety), the
+    // handler will sync state.axes from the full LIVE.axes as events arrive.
+    LIVE.axesUserSeeded = state.axes.some((a) => (a.short || '').trim());
     LIVE.pending = true;          // freeze the mock beats — real events take over
     askSlot.innerHTML = '';       // clear the review form above the composer
     el.classList.add(`${NS}-running`); // hide the composer while the run streams
@@ -3491,6 +3640,10 @@ export function createStudio(onExit, onProfile) {
     procCard2El = null; procCard3El = null; procCard4El = null;
     state.tab = 'graph';          // right panel shows the causal graph forming
     state.phase = 'simulating';
+    // Intake is done — on mobile, drop the conversation sheet so the live
+    // workbench (graph forming, progress) is what the user sees. No-op on
+    // desktop (the chat is a permanent column there).
+    closeChatSheet();
     renderWork();
     updateProgressHeader();
     // Live runs: re-render the Step-2 record card now that the run started —
@@ -3712,11 +3865,15 @@ export function createStudio(onExit, onProfile) {
     // disabled here (unlike askModel), so double-Enter used to stack two timers
     // and print two "Done" bubbles. Ignore re-entry until the first settles.
     if (_resimTimer) return;
+    const tok = sessionToken;   // pin the session — drop the 1.1s callback if the user leaves
     bubble('sys', `<em>Re-simulating — ${reason}…</em>`);
     const badge = work.querySelector(`.${NS}-updated`);
     if (badge) { badge.classList.add('is-live'); badge.textContent = 'updating…'; }
     _resimTimer = setTimeout(() => {
       _resimTimer = null;
+      // Dropped if the user navigated to another session in the 1.1s window —
+      // otherwise a stray "Done…" bubble + renderWork lands in the new session.
+      if (!sessionAlive(tok)) return;
       const e = activeReportEntry(); if (e) e.seed += 1;
       renderWork();
       const b2 = work.querySelector(`.${NS}-updated`);
@@ -3729,6 +3886,9 @@ export function createStudio(onExit, onProfile) {
   function submitInput() {
     const text = input.value.trim();
     if (!text) return;
+    // Gate: chatting / running requires an account. Keep the typed text in the
+    // box (don't clear) so after login the user can just hit send again.
+    if (!requireLogin()) return;
     input.value = '';
     input.style.height = 'auto';
     // Free text answers whichever ask-card is still open, so it doesn't
@@ -3837,8 +3997,20 @@ export function createStudio(onExit, onProfile) {
     return t;
   }
   function tabsHtml() {
+    let tabs = tabList();
+    // Mobile only: the Report tab is last, so on a phone it sits off-screen
+    // past the horizontal-scroll edge and users miss it. When a report exists,
+    // pull it to the FRONT so it's the first thing in the strip. Desktop order
+    // is untouched (all tabs are visible there, and the layout expects Report
+    // last). Reordering is display-only — nothing keys off array position.
+    const isMobile = typeof window.matchMedia === 'function'
+      && window.matchMedia('(max-width:768px)').matches;
+    if (isMobile) {
+      const ri = tabs.findIndex((t) => t.k === 'report');
+      if (ri > 0) tabs = [tabs[ri], ...tabs.slice(0, ri), ...tabs.slice(ri + 1)];
+    }
     return `<div class="${NS}-tabs" role="tablist">
-      ${tabList().map((t) => `<button type="button" role="tab" class="${NS}-tab ${t.k === state.tab ? 'is-on' : ''}" data-tab="${t.k}">${t.label}</button>`).join('')}
+      ${tabs.map((t) => `<button type="button" role="tab" class="${NS}-tab ${t.k === state.tab ? 'is-on' : ''}" data-tab="${t.k}">${t.label}</button>`).join('')}
     </div>`;
   }
   function wireTabs() {
@@ -4746,6 +4918,10 @@ export function createStudio(onExit, onProfile) {
   // completion chain drops the summary + report card. Old projects without a
   // run_id degrade to the read-only tabs (previous behaviour).
   async function restoreSession(pid) {
+    // Switching to a saved session — bump the token and capture it, so a
+    // slower restore the user navigated away from can't write its bundle /
+    // replayed timeline / summary into whatever session is now on screen.
+    const tok = newSession();
     // Loading overlay (the LOADING letters loader) over the CONTENT area —
     // chat + workbench — while the saved run's APIs load (bundle + timeline
     // + discussion take a few seconds). The nav rail stays visible and
@@ -4756,6 +4932,9 @@ export function createStudio(onExit, onProfile) {
     (el.querySelector(`.${NS}-body`) || el).appendChild(loadOverlay);
     try {
       const bundle = await fetchProjectData(pid);
+      // User navigated to another session while the bundle loaded — abandon
+      // this restore so it can't overwrite the current session's state/DOM.
+      if (!sessionAlive(tok)) return;
       if (!bundle) { loadRealData(); return; }
       applyBundle(bundle, pid);
       resetLive();
@@ -4827,6 +5006,7 @@ export function createStudio(onExit, onProfile) {
       }
       // Real discussion threads override the crude event-derived rounds.
       await loadRealDiscussion(pid);
+      if (!sessionAlive(tok)) return;   // navigated away during discussion load
       // Close out the beats and land on the finished state.
       populateDoneLive();
       runSimDoneLive();
@@ -4840,6 +5020,7 @@ export function createStudio(onExit, onProfile) {
       bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();
       await replayChatHistory(pid);   // saved Ask-the-model Q&A, if any
+      if (!sessionAlive(tok)) return;   // navigated away during chat replay
       renderWork();
       updateProgressHeader();
     } catch (e) {
@@ -4858,9 +5039,15 @@ export function createStudio(onExit, onProfile) {
   // live tail — the beats, cards and pollers resume exactly like an
   // uninterrupted session.
   async function reattachLiveRun() {
+    // Capture the token BEFORE the dashboard/status awaits (start() below will
+    // bump it for the rebuilt session). If the user navigates to a different
+    // session while these awaits are in flight, bail instead of yanking them
+    // into the reattached run.
+    const tok = sessionToken;
     try {
       const { authFetchJson } = await import('../lib/api.js');
       const dash = await authFetchJson('/api/dashboard');
+      if (!sessionAlive(tok)) return false;
       const active = (dash && dash.data && dash.data.active) || [];
       const run = active.find((p) => p && p.run_id);
       if (!run) return false;
@@ -4869,6 +5056,7 @@ export function createStudio(onExit, onProfile) {
       // endpoint before rebuilding a whole session around a ghost.
       try {
         const st = await authFetchJson(`/api/workflow/run/${encodeURIComponent(run.run_id)}/status`);
+        if (!sessionAlive(tok)) return false;
         const s = st && st.data && st.data.status;
         if (s !== 'running') return false;
       } catch (_) { return false; }
@@ -4904,11 +5092,14 @@ export function createStudio(onExit, onProfile) {
       state.axes = [];
       recordGroupsCard();
       recordDimsCard();
-      // The populate card needs to exist before replayed agent events stream
-      // in; the rounds/distill cards get created by the same completion
-      // handlers a live run uses (populateDoneLive / runSimDoneLive).
-      procCard2El = newProcCard();
-      refreshProc2();
+      // Do NOT pre-create the Populate card here. Creating procCard2El up front
+      // made `handedOver` true immediately (recordDimsCard), so Step 2 flipped
+      // to its done "now generating personas" footer and Step 3 appeared even
+      // while the backend was still doing stakeholder expansion. Let the
+      // replayed `node_started` (profile/populate) event create it at the right
+      // moment — it always precedes that node's agent_spawned events in the
+      // cursor-0 replay, so no agent card is lost. Distill/rounds cards are
+      // likewise created by their own replayed completion handlers.
       renderWork();
       updateProgressHeader();
       pollLiveTimeline();
@@ -4921,6 +5112,7 @@ export function createStudio(onExit, onProfile) {
   }
 
   async function loadRealData() {
+    const tok = sessionToken;   // best-effort enrichment — don't apply to a session the user left
     try {
       let pid = studioProjectId();
       let listErr = null;
@@ -4956,6 +5148,7 @@ export function createStudio(onExit, onProfile) {
       }
       if (!pid) return; // nothing to load — tabs stay on mock
       const bundle = await fetchProjectData(pid);
+      if (!sessionAlive(tok)) return;   // navigated to another session while loading
       const { graph, hasReport } = applyBundle(bundle, pid);
       // Re-render the currently-open output tab if it now has real data.
       if (state.simStarted && ((state.tab === 'graph' && graph) || (state.tab === 'report' && hasReport))) {
@@ -5445,7 +5638,12 @@ export function createStudio(onExit, onProfile) {
         evSec.innerHTML = `
           <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">E</span><h3>Evidence &amp; Sources</h3></div>
           <div class="${NS}-rr-body">${renderEvidenceSummaryHtml(ev)}</div>`;
-        doc.appendChild(evSec);
+        // Append INSIDE .st-rr-inner (the max-width:640px centered column) so
+        // the Evidence section lines up with the report body — appending to
+        // .st-rr (the outer, unconstrained wrapper) made it span full width and
+        // look misaligned from the centered text above it, esp. on wide screens.
+        const inner = doc.querySelector(`.${NS}-rr-inner`) || doc;
+        inner.appendChild(evSec);
       }
     } catch (e) { console.debug('[studio] evidence layer skipped:', e && e.message); }
     // Hydrate [[chart:*]] placeholders (backend emits
@@ -5594,14 +5792,65 @@ export function createStudio(onExit, onProfile) {
   // a Recents item → load that (mock) finished session.
   el.querySelector(`#${NS}-newchat`).addEventListener('click', goHome);
   el.querySelector(`#${NS}-profile`).addEventListener('click', () => {
+    // The profile pill opens the dashboard — an account-only view. Logged out,
+    // pop the login modal instead of navigating into it.
+    if (!requireLogin()) return;
     if (typeof onProfile === 'function') onProfile();
   });
   el.querySelector(`#${NS}-navtoggle`).addEventListener('click', () => {
     el.querySelector(`.${NS}-shell`).classList.add(`${NS}-collapsed`);
     closeNavMenu();
   });
-  el.querySelector(`#${NS}-navexpand`).addEventListener('click', () => {
+  el.querySelector(`#${NS}-navexpand`).addEventListener('click', (e) => {
+    // Stop the click bubbling to the shell's scrim-close handler below, which
+    // would immediately re-collapse the drawer we're opening.
+    e.stopPropagation();
     el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-collapsed`);
+  });
+  // Mobile chat bottom sheet: the FAB opens it, the sheet header's close /
+  // grabber and a scrim tap close it. Desktop ignores the class entirely
+  // (the chat pane is always a visible column there).
+  const _shell = el.querySelector(`.${NS}-shell`);
+  const openChatSheet = () => { _shell.classList.add(`${NS}-chat-open`); };
+  const closeChatSheet = () => { _shell.classList.remove(`${NS}-chat-open`); };
+  // Auto-surface the conversation on mobile when it needs the user's input
+  // (intake questions, the confirm card). On desktop the chat is a permanent
+  // column so this is a no-op. Guard on the same breakpoint the layout uses.
+  const isMobileView = () => typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width:768px)').matches;
+  function openChatSheetIfMobile() { if (isMobileView()) openChatSheet(); }
+  el.querySelector(`#${NS}-chatfab`).addEventListener('click', (e) => {
+    e.stopPropagation();   // don't let the scrim handler swallow the open
+    openChatSheet();
+  });
+  el.querySelector(`#${NS}-sheetclose`).addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeChatSheet();
+  });
+  el.querySelector(`.${NS}-sheet-grab`).addEventListener('click', closeChatSheet);
+  // Mobile: tapping the scrim (anywhere outside the open drawer/sheet) closes it.
+  el.querySelector(`.${NS}-shell`).addEventListener('click', (e) => {
+    const shell = el.querySelector(`.${NS}-shell`);
+    if (!window.matchMedia || !window.matchMedia('(max-width:768px)').matches) return; // desktop: no scrim
+    // A handler earlier in the bubble path may have already removed the clicked
+    // node from the DOM (e.g. an intake option answers and clears .st-ask-slot).
+    // Such a target is DETACHED, so .closest('.st-chat') below would wrongly
+    // return null and we'd treat an INSIDE click as an outside tap — closing the
+    // sheet on every option press (the figure-3 bug). If the target is no longer
+    // connected, it came from within whatever just re-rendered, so ignore it.
+    if (e.target && e.target.isConnected === false) return;
+    // Chat sheet takes priority — if it's open, an outside tap closes IT first.
+    if (shell.classList.contains(`${NS}-chat-open`)) {
+      if (e.target.closest(`.${NS}-chat`)) return;                     // tap inside the sheet — keep open
+      if (e.target.closest(`#${NS}-chatfab`)) return;                  // the open button itself — ignore
+      closeChatSheet();
+      return;
+    }
+    if (shell.classList.contains(`${NS}-collapsed`)) return;          // nav drawer already closed
+    if (e.target.closest(`.${NS}-nav`)) return;                        // click inside the rail — keep open
+    if (e.target.closest(`#${NS}-navexpand`)) return;                  // the open button itself — ignore
+    shell.classList.add(`${NS}-collapsed`);
+    closeNavMenu();
   });
   recentsEl.addEventListener('click', (e) => {
     const more = e.target.closest(`.${NS}-nav-more`);
@@ -5650,18 +5899,20 @@ export function createStudio(onExit, onProfile) {
   // Studio is an immersive workspace: hide the global flow-nav while it's
   // active (its brand + step breadcrumb are duplicated by our own top bar)
   // and restore it on the way out. Reset the conversation on each entry.
+  // Login state can change WHILE studio is open (user logs in via the modal we
+  // pop on a gated action, or logs out). Re-sync the identity pill + Recents so
+  // the rail reflects it live instead of staying on "Sign in" / stale data.
+  const _onAuthChanged = () => { refreshNavIdentity(); loadRecents(); };
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
-    el.querySelector(`.${NS}-shell`).classList.remove(`${NS}-collapsed`);
-    // Real signed-in identity in the nav rail + the user's real projects
-    // in the Recents list (both fail soft when auth is disabled).
-    try {
-      const disp = getUserDisplay(getUser());
-      const ava = el.querySelector(`#${NS}-nav-ava`);
-      const uname = el.querySelector(`#${NS}-nav-uname`);
-      if (ava) ava.textContent = disp.avatarChar;
-      if (uname) { uname.textContent = disp.label; uname.title = disp.title; }
-    } catch (_) { /* keep placeholders */ }
+    // Nav rail: expanded on desktop, collapsed (off-canvas drawer) on mobile so
+    // the main content gets the full width. The rail is toggled open via
+    // #st-navexpand and closed by the toggle / scrim tap.
+    const shell = el.querySelector(`.${NS}-shell`);
+    const isMobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width:768px)').matches;
+    shell.classList.toggle(`${NS}-collapsed`, isMobile);
+    window.addEventListener('loka:auth-changed', _onAuthChanged);
+    refreshNavIdentity();
     loadRecents();
     // #studio?project=<id> (e.g. Dashboard "Open report") → rebuild that
     // project's whole session as a saved record in the WORK view. Plain
@@ -5670,7 +5921,13 @@ export function createStudio(onExit, onProfile) {
     // home stays up with passive real-data enrichment for the tabs.
     const m = (window.location.hash || '').match(/project=([^&]+)/);
     const pid = (m && decodeURIComponent(m[1])) || null;
-    if (pid) {
+    // Logged out → never load real/anon project data (restore, reattach, or
+    // the passive loadRealData enrichment all hit ALLOW_ANON and would surface
+    // shared anonymous projects). Just land on the clean home view; any action
+    // there (send / profile) pops the login modal.
+    if (!isLoggedIn()) {
+      goHome();
+    } else if (pid) {
       goWork();
       start();
       restoreSession(pid);
@@ -5706,6 +5963,7 @@ export function createStudio(onExit, onProfile) {
 
   el._onDeactivate = () => {
     document.body.classList.remove('st-studio-active');
+    window.removeEventListener('loka:auth-changed', _onAuthChanged);
     stopLiveRun();  // screen deactivated — halt the live pollers (backend keeps running; re-entry reattaches)
     clearInterval(simTimer);
     clearInterval(popTimer);
@@ -5898,6 +6156,12 @@ function _injectStyles() {
   .st-navexpand:hover svg{transform:translateX(1px);}
   .st-navexpand:active{transform:scale(.9);}
   .st-collapsed .st-navexpand{display:grid; animation:st-fade .2s ease;}
+
+  /* Chat FAB + bottom-sheet header — mobile-only. Hidden on desktop (the
+     conversation is a permanent left column there); switched on inside the
+     max-width:768px block. */
+  .st-chatfab{display:none;}
+  .st-sheet-head{display:none;}
 
   .st-body{flex:1; min-width:0; display:grid; grid-template-columns:520px 1fr; min-height:0; background:var(--st-paper); position:relative;}
   /* Home landing mode — big input + pills + demo; the two-pane is hidden. */
@@ -6936,6 +7200,129 @@ function _injectStyles() {
     border:1px solid #cbc6b9; box-shadow:0 1px 3px rgba(0,0,0,.2); cursor:pointer;}
   .st-slider b{font-size:.82rem; width:56px; text-align:right; font-variant-numeric:tabular-nums;}
   .st-slider b.is-accent{color:var(--st-accent);}
+
+  /* ── Mobile / narrow viewport (≤768px) ─────────────────────────────────
+     The desktop layout is a fixed two-pane grid (256px nav + 520px chat +
+     workbench) — ~776px of fixed structure that can't fit a phone. On narrow
+     screens: the nav rail becomes an off-canvas drawer over a scrim, and the
+     main content (home + the chat/workbench) goes single-column full-width. */
+  @media (max-width:768px){
+    /* Nav rail → off-canvas drawer. It still uses .st-collapsed to hide, but
+       here even when OPEN it overlays the content instead of taking a column.
+       NOTE: .st-collapsed is set ON .st-shell itself, so target it with
+       .st-shell.st-collapsed (same element) — NOT a descendant combinator. */
+    .st-nav{position:absolute; top:0; left:0; bottom:0; z-index:60; width:82vw; max-width:300px; flex-basis:auto;
+      box-shadow:2px 0 24px rgba(0,0,0,.18);}
+    .st-shell.st-collapsed .st-nav{display:none;}
+    /* Shared scrim behind whichever overlay is open (nav drawer OR chat sheet).
+       Visible unless BOTH are closed — i.e. hidden only when the nav is
+       collapsed AND the chat sheet isn't open. Tap it to dismiss (JS decides
+       which layer closes). */
+    .st-shell::before{content:''; position:absolute; inset:0; z-index:55; background:rgba(15,17,24,.42);
+      opacity:1; transition:opacity .2s ease;}
+    .st-shell.st-collapsed:not(.st-chat-open)::before{opacity:0; pointer-events:none;}
+    /* The floating re-open button is always available on mobile. */
+    .st-navexpand{display:grid;}
+    .st-shell.st-collapsed .st-navexpand{display:grid;}
+
+    /* ── Workbench-first layout ──────────────────────────────────────────
+       The workbench is the mobile main view (full-bleed, full-height). The
+       conversation becomes a bottom sheet you pull up via the chat FAB. */
+    .st-body{grid-template-columns:1fr;}
+    /* Work view: the workbench fills the body; the chat pane is pulled out of
+       the flow and shown as an overlay sheet instead of a stacked block. */
+    .st-body:not(.st-body--home){display:block; position:relative;}
+    .st-work{margin:0; border-radius:0; box-shadow:none; padding:.6rem .9rem 1.4rem;
+      height:100%; min-height:0;}
+
+    /* Chat → bottom sheet. Off-screen by default; slides up when the shell
+       gets .st-chat-open. Rounded top, its own scroll, capped height so the
+       workbench stays visible behind the scrim. */
+    .st-chat{position:absolute; left:0; right:0; bottom:0; z-index:58;
+      height:min(82vh,640px); background:var(--st-paper); border-radius:18px 18px 0 0;
+      box-shadow:0 -10px 34px rgba(16,17,22,.22); transform:translateY(102%);
+      transition:transform .26s cubic-bezier(.22,.61,.36,1); will-change:transform;}
+    .st-shell.st-chat-open .st-chat{transform:translateY(0);}
+    /* Bottom-sheet header: grabber + title + close. */
+    .st-sheet-head{display:flex; align-items:center; gap:.5rem; flex:none; position:relative;
+      padding:.5rem 1rem .35rem;}
+    .st-sheet-grab{position:absolute; top:8px; left:50%; transform:translateX(-50%);
+      width:38px; height:4px; border-radius:99px; background:var(--st-line); cursor:pointer;}
+    .st-sheet-title{flex:1; margin-top:.5rem; font-size:.8rem; font-weight:600; color:var(--st-mut);
+      letter-spacing:.01em;}
+    .st-sheet-close{flex:none; margin-top:.4rem; width:30px; height:30px; display:grid; place-items:center;
+      border:0; border-radius:8px; background:transparent; color:var(--st-mut); cursor:pointer;}
+    .st-sheet-close svg{width:17px; height:17px;}
+    .st-sheet-close:active{background:rgba(20,22,32,.08);}
+    /* Thread: drop the desktop top-mask + big top padding (they clipped the
+       first agent card on mobile); it now scrolls cleanly inside the sheet. */
+    .st-thread{-webkit-mask-image:none; mask-image:none; padding:.4rem 1rem 1rem;}
+    /* Composer pinned to the sheet bottom, above the iOS home indicator. */
+    .st-composer{margin:0; position:sticky; bottom:0; border-radius:0;
+      padding:.6rem .9rem calc(.6rem + env(safe-area-inset-bottom,0px));
+      background:var(--st-paper); border-top:1px solid var(--st-line);}
+    .st-ask-slot{padding:0 .9rem .6rem;}
+    .st-demobar{margin:0 .9rem calc(.8rem + env(safe-area-inset-bottom,0px));}
+
+    /* Chat FAB — bottom-right, above the workbench; hidden while the sheet is
+       open (its own close/scrim handle dismissal) and on the home view. */
+    .st-chatfab{position:absolute; right:16px; bottom:calc(18px + env(safe-area-inset-bottom,0px));
+      z-index:40; display:grid; place-items:center; width:50px; height:50px; border:0; border-radius:50%;
+      background:var(--st-accent); color:#fff; cursor:pointer;
+      box-shadow:0 8px 22px rgba(37,71,244,.34); transition:transform .12s ease, filter .12s ease;}
+    .st-chatfab svg{width:22px; height:22px;}
+    .st-chatfab:active{transform:scale(.92);}
+    .st-shell.st-chat-open .st-chatfab{opacity:0; pointer-events:none;}
+    /* No FAB on the home landing — there's no workbench to sit over there. */
+    .st-shell.st-athome .st-chatfab{display:none;}
+
+    /* Home view fixes. */
+    .st-home{padding:clamp(24px,6vh,56px) 18px 6vh;}
+    .st-home-title{margin-bottom:.2rem;}
+    .st-home-box{margin-top:22px;}
+    /* Pills → 2-col grid instead of a tall single stacked column, so they
+       don't push the demo card below the fold. */
+    .st-home-pills{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px;}
+    .st-pill{justify-content:center;}
+    .st-home-demo{flex-direction:column; margin-top:24px; min-height:0;}
+    .st-demo-fig{width:100%;}                        /* was fixed 300px */
+
+    /* Header: STACK on mobile — progress row on top, then the scrolling tab
+       strip below. A side-by-side row starved the tabs of width (the progress
+       pill took ~half), so they couldn't scroll and the first tab hid under
+       the floating ☰ button. Stacking gives the tab strip the full width. */
+    .st-work-head{flex-direction:column; align-items:stretch; gap:.5rem;
+      position:sticky; top:0; z-index:12; background:#fbfaf7; margin-bottom:.7rem;
+      /* Clear the absolutely-positioned ☰ nav button (top/left:14px, 32px tall,
+         so it spans y≈14–46px) so it never overlaps the header content. */
+      padding-top:46px;}
+    .st-work--dark .st-work-head{background:#0e1a2e;}
+    /* Progress pill: full width on its own row (was capped at 48%). */
+    .st-prog{max-width:100%; align-self:stretch; margin:0;}
+    /* Tab strip: take the full row and scroll horizontally within its own
+       track instead of widening the pane. Right-fade hint that there's more. */
+    .st-tabs{flex:1 1 auto; min-width:0; overflow-x:auto; -webkit-overflow-scrolling:touch;
+      flex-wrap:nowrap; scrollbar-width:none; padding-bottom:2px;}
+    .st-tabs::-webkit-scrollbar{display:none;}
+    .st-tab{flex:none;}
+    .st-head-spacer{display:none;}
+
+    /* Multi-column grids → single column so they don't cram/overflow. */
+    .st-review-grid{grid-template-columns:1fr;}
+    .st-pm-grid, .st-pm-dcards{grid-template-columns:1fr;}
+    .st-stats{grid-template-columns:repeat(2,1fr);} /* 4-up stat strip → 2-up */
+    .st-depts{grid-template-columns:1fr;}
+
+    /* Report typography: the 640px centered column becomes full-width, and
+       wide content (tables) scrolls in its own track rather than the page. */
+    .st-rr-inner{max-width:100%;}
+    .st-rr-sec-hd h3{font-size:1.02rem;}
+    .st-rr table{display:block; overflow-x:auto; -webkit-overflow-scrolling:touch;}
+
+    /* Dropdowns with fixed min-widths can exceed a narrow pane — cap them. */
+    .st-prog-drop{min-width:0; max-width:calc(100vw - 32px);}
+    .st-back{top:12px; left:12px;}
+  }
   `;
   document.head.appendChild(s);
 }

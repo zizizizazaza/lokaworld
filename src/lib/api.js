@@ -54,10 +54,10 @@ function _attachAuth(headers) {
   if (!headers.has('Accept-Language')) {
     headers.set('Accept-Language', 'en');
   }
-  // Attach the invite code to every authenticated request. Backend's
-  // gated endpoints (/api/workflow/plan + /api/workflow/run) read it
-  // from this header and reject 403 if it's missing or invalid. Sending
-  // it even on un-gated endpoints is harmless — they ignore it.
+  // Legacy: attach a locally-cached invite code. The gate is now per-USER
+  // (redeemed once, approval stored server-side on the user), so the
+  // backend no longer reads this header — but sending it is harmless and
+  // keeps older backends working during a rolling deploy.
   try {
     const code = (localStorage.getItem('loka:invite-code') || '').trim();
     if (code && !headers.has('X-Loka-Invite')) {
@@ -65,6 +65,26 @@ function _attachAuth(headers) {
     }
   } catch {}
   return headers;
+}
+
+// Single in-flight invite prompt: a burst of gated calls (triage +
+// analyze-topic fire near-together) all 403 at once — they must share ONE
+// modal, not stack N. Resolves true once the user redeems a code, false if
+// they cancel. Reset after it settles so a later gate can prompt again.
+let _invitePrompt = null;
+async function _promptInviteOnce() {
+  if (!_invitePrompt) {
+    _invitePrompt = (async () => {
+      try {
+        const { openInviteModal } = await import('../components/invite_modal.js');
+        const code = await openInviteModal();   // string on success, null on cancel
+        return !!code;
+      } catch {
+        return false;
+      }
+    })().finally(() => { setTimeout(() => { _invitePrompt = null; }, 0); });
+  }
+  return _invitePrompt;
 }
 
 export async function authFetch(input, init = {}) {
@@ -100,6 +120,32 @@ export async function authFetch(input, init = {}) {
         // Network died between refresh success and replay. Keep state,
         // let caller see the failure.
         throw e;
+      }
+    }
+  }
+
+  // Invite gate: the backend answers 403 { code: "invite_required" } on
+  // the Studio entry endpoints when this user hasn't redeemed a code yet.
+  // Prompt for one (shared single modal), and on success replay the
+  // original request so the user's action continues seamlessly. On cancel,
+  // return the 403 so the caller can surface its own "invite required"
+  // message. Body is peeked via a clone so the caller still gets a fresh,
+  // unread response either way.
+  if (res.status === 403) {
+    let gateHit = false;
+    try {
+      const peek = await res.clone().json();
+      gateHit = peek && peek.code === 'invite_required';
+    } catch { /* not JSON / not the gate — fall through */ }
+    if (gateHit) {
+      const redeemed = await _promptInviteOnce();
+      if (redeemed) {
+        headers = _attachAuth(new Headers(init.headers || {}));
+        try {
+          res = await fetch(url, { ...init, headers });
+        } catch (e) {
+          throw e;
+        }
       }
     }
   }

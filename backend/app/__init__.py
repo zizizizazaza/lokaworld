@@ -114,10 +114,17 @@ def create_app(config_class=Config):
         logger.debug(f"响应: {response.status_code}")
         return response
     
-    # 初始化数据库（账户体系 + 项目归属表）
+    # 初始化数据库（账户体系 + 项目归属表 + 邀请码表）
     try:
         from .db import init_db
         init_db()
+        # Seed any INVITE_CODES env entries as unredeemed rows (idempotent).
+        # Must run after tables exist; failure never blocks startup.
+        try:
+            from .api.auth import seed_invite_codes
+            seed_invite_codes()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"invite seed skipped: {e}")
     except Exception as e:
         logger.error(f"DB init failed: {e}", exc_info=True)
         # Continue startup so endpoints that don't need DB still work

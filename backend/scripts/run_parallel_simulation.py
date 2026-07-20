@@ -43,7 +43,7 @@ if sys.platform == 'win32':
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     if hasattr(sys.stderr, 'reconfigure'):
         sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    
+
     # 强制设置默认编码（影响 open() 函数的默认编码）
     # 注意：这需要在 Python 启动时就设置，运行时设置可能不生效
     # 所以我们还需要 monkey-patch 内置的 open 函数
@@ -80,6 +80,12 @@ from typing import Dict, Any, List, Optional, Tuple
 # 全局变量：用于信号处理
 _shutdown_event = None
 _cleanup_done = False
+
+# 模拟时钟起点（0-23 时）。从早上 8 点起而不是半夜 0 点：agent 的
+# active_hours 普遍是 8-23 点，从 0 点起跑时被 max_rounds 截断的前 8-10
+# 轮恰好全落在凌晨 —— 观察到整场 10 轮模拟除种子帖外 0 条动作，报告
+# 没有任何讨论可写。
+SIM_START_HOUR = 8
 
 # 添加 backend 目录到路径
 # 脚本固定位于 backend/scripts/ 目录
@@ -172,6 +178,32 @@ except ImportError as e:
     print(f"错误: 缺少依赖 {e}")
     print("请先安装: pip install oasis-ai camel-ai")
     sys.exit(1)
+
+
+# ── camel 0.2.78 性能热修 ─────────────────────────────────────────────
+# ChatAgent._is_called_from_registered_toolkit 在每次 agent step 时执行
+# inspect.stack()：为调用栈每一帧读取源码、并线性扫描全部已加载模块
+# （torch/oasis 之后有数千个），单次可达数十秒且抱死 GIL，双平台的
+# asyncio 循环整体冻结 —— py-spy 实测一轮 14 个动作耗时 10 分钟
+# （约 43 秒/动作）。用语义等价的裸帧遍历替换（不取源码、不查模块表，
+# 微秒级）：仍然检测调用方是否为 RegisteredAgentToolkit（防递归）。
+try:
+    from camel.agents.chat_agent import ChatAgent as _CamelChatAgent
+    from camel.toolkits.base import RegisteredAgentToolkit as _RegToolkit
+
+    def _fast_is_called_from_registered_toolkit(self) -> bool:
+        f = sys._getframe(1)
+        while f is not None:
+            s = f.f_locals.get('self')
+            if s is not None and isinstance(s, _RegToolkit):
+                return True
+            f = f.f_back
+        return False
+
+    _CamelChatAgent._is_called_from_registered_toolkit = (
+        _fast_is_called_from_registered_toolkit)
+except Exception:  # camel 版本差异时保持原实现
+    pass
 
 
 # Twitter可用动作（不包含INTERVIEW，INTERVIEW只能通过ManualAction手动触发）
@@ -1251,7 +1283,7 @@ async def run_twitter_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (simulated_minutes // 60) % 24
+        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
@@ -1456,7 +1488,7 @@ async def run_reddit_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (simulated_minutes // 60) % 24
+        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
