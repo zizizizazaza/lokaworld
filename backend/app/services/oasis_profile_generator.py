@@ -50,6 +50,13 @@ class OasisAgentProfile:
     mbti: Optional[str] = None
     country: Optional[str] = None
     profession: Optional[str] = None
+    # Org affiliation (org-angle runs): the department/unit this agent belongs
+    # to — drives KG clustering and agent-panel grouping in the frontend.
+    department: Optional[str] = None
+    # Influence-graph node this agent belongs to (set when the population is
+    # generated from a world model) → lets the KG attach agents to their hub
+    # by id, exactly, instead of fuzzy name matching.
+    node_id: Optional[str] = None
     interested_topics: List[str] = field(default_factory=list)
     
     # 来源实体信息
@@ -81,11 +88,21 @@ class OasisAgentProfile:
             profile["country"] = self.country
         if self.profession:
             profile["profession"] = self.profession
+        if self.department:
+            profile["department"] = self.department
+        if self.node_id:
+            profile["node_id"] = self.node_id
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
-        
+        # Source entity type — needed so the reloaded-project graph
+        # (_synthesize_graph_from_profiles) can colour agents by type. Without
+        # it, Path-B role-style names (e.g. "Luxury Hotel Chain") can't be
+        # mapped back to a type, so every agent fell back to "Entity" (all green).
+        if self.source_entity_type:
+            profile["source_entity_type"] = self.source_entity_type
+
         return profile
-    
+
     def to_twitter_format(self) -> Dict[str, Any]:
         """转换为Twitter平台格式"""
         profile = {
@@ -111,11 +128,18 @@ class OasisAgentProfile:
             profile["country"] = self.country
         if self.profession:
             profile["profession"] = self.profession
+        if self.department:
+            profile["department"] = self.department
+        if self.node_id:
+            profile["node_id"] = self.node_id
         if self.interested_topics:
             profile["interested_topics"] = self.interested_topics
-        
+        # See to_reddit_format: carry the type so reloaded graphs colour by type.
+        if self.source_entity_type:
+            profile["source_entity_type"] = self.source_entity_type
+
         return profile
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为完整字典格式"""
         return {
@@ -133,6 +157,7 @@ class OasisAgentProfile:
             "mbti": self.mbti,
             "country": self.country,
             "profession": self.profession,
+            "department": self.department,
             "interested_topics": self.interested_topics,
             "source_entity_uuid": self.source_entity_uuid,
             "source_entity_type": self.source_entity_type,
@@ -711,14 +736,14 @@ class OasisProfileGenerator:
 3. age: 年龄数字（必须是整数）
 4. gender: 性别，必须是英文: "male" 或 "female"
 5. mbti: MBTI类型（如INTJ、ENFP等）
-6. country: 国家（使用中文，如"中国"）
+6. country: 国家/地区 — 必须与该实体在本主题中的真实地域一致（例如新加坡主题的本地机构就是"新加坡"）；无法判断时留空字符串，不要默认填任何国家
 7. profession: 职业
 8. interested_topics: 感兴趣话题数组
 
 重要:
 - 所有字段值必须是字符串或数字，不要使用换行符
 - persona必须是一段连贯的文字描述
-- {get_language_instruction()} (gender字段必须用英文male/female)
+- LANGUAGE: ALL output string values (persona, profession, interested_topics, country, ...) MUST be written in ENGLISH — the product's output language. Translate any local-language names or terms. (gender字段必须用英文male/female)
 - 内容要与实体信息保持一致
 - age必须是有效的整数，gender必须是"male"或"female"
 """
@@ -760,7 +785,7 @@ class OasisProfileGenerator:
 3. age: 固定填30（机构账号的虚拟年龄）
 4. gender: 固定填"other"（机构账号使用other表示非个人）
 5. mbti: MBTI类型，用于描述账号风格，如ISTJ代表严谨保守
-6. country: 国家（使用中文，如"中国"）
+6. country: 国家/地区 — 必须与该实体在本主题中的真实地域一致（例如新加坡主题的本地机构就是"新加坡"）；无法判断时留空字符串，不要默认填任何国家
 7. profession: 机构职能描述
 8. interested_topics: 关注领域数组
 
@@ -814,7 +839,9 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                # 地域不可知的模板兜底 — 留空,别把每个机构都标成同一个国家
+                # (曾把新加坡话题的全部 agent 标成"中国")
+                "country": "",
                 "profession": "Media",
                 "interested_topics": ["General News", "Current Events", "Public Affairs"],
             }
@@ -826,7 +853,9 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                # 地域不可知的模板兜底 — 留空,别把每个机构都标成同一个国家
+                # (曾把新加坡话题的全部 agent 标成"中国")
+                "country": "",
                 "profession": entity_type,
                 "interested_topics": ["Public Policy", "Community", "Official Announcements"],
             }
@@ -869,10 +898,47 @@ class OasisProfileGenerator:
         {"country": "India", "tag": "south-asia-IN"},
     ]
 
+    # Org angles whose group entities are DEPARTMENTS: amplified personas are
+    # staff members hard-bounded to the unit's remit ("只从本部门职责发言").
+    ORG_ANGLES = {"government", "company", "institution", "market"}
+
+    @staticmethod
+    def _segments_from_marginals(marginals: Optional[dict], slots: int = 24) -> Optional[List[dict]]:
+        """
+        Topic-appropriate demographic segments from the step-0 classifier's
+        marginals — replaces the hardcoded APAC country list (a Taylor-Swift-
+        demo leftover) for person-angle topics. Buckets repeat proportionally
+        to their weight so the round-robin assignment in _amplify_entities
+        approximates the real distribution (US election → states/parties;
+        mega-event → tourist origins; product → customer segments).
+        """
+        if not isinstance(marginals, dict) or not marginals:
+            return None
+        # prefer the most place/affiliation-like dimension
+        key, buckets = next(iter(marginals.items()))
+        for k, b in marginals.items():
+            if str(k).lower() in ("region", "country", "state", "geo", "party",
+                                  "origin", "segment"):
+                key, buckets = k, b
+                break
+        if not isinstance(buckets, dict) or not buckets:
+            return None
+        total = sum(v for v in buckets.values()
+                    if isinstance(v, (int, float)) and v > 0) or 1.0
+        segs: List[dict] = []
+        for label, w in buckets.items():
+            try:
+                n = max(1, round(slots * float(w or 0) / total))
+            except (TypeError, ValueError):
+                n = 1
+            segs.extend([{"country": str(label), "tag": f"{key}-{label}"}] * n)
+        return segs or None
+
     def _amplify_entities(
         self,
         entities: List[EntityNode],
         target_count: int,
+        segments: Optional[List[dict]] = None,
     ) -> List[dict]:
         """
         Expand the entity list into *target_count* agent slots.
@@ -908,12 +974,13 @@ class OasisProfileGenerator:
         per_group = max(1, remaining // len(group_entities))
         extra = remaining - per_group * len(group_entities)
 
+        seg_list = segments or self.AMPLIFY_SEGMENTS
         amplified_slots = []
         for i, ent in enumerate(group_entities):
             count = per_group + (1 if i < extra else 0)
             # Always keep at least 1 (the entity itself)
             for v in range(count):
-                seg = self.AMPLIFY_SEGMENTS[v % len(self.AMPLIFY_SEGMENTS)]
+                seg = seg_list[v % len(seg_list)]
                 amplified_slots.append({
                     "entity": ent,
                     "variant": v,
@@ -928,6 +995,64 @@ class OasisProfileGenerator:
         )
         return all_slots
 
+    def _profiles_from_world(self, world, target_count, output_platform,
+                             realtime_output_path, progress_callback):
+        """Generate the sim's agents FROM the world model (organization-first),
+        so every agent is bound to an influence-graph node (node_id) with an
+        information-bounded persona. This is what makes the KG connect by
+        construction and the simulation run INSIDE the reconstructed system —
+        instead of amplified stakeholder entities that don't map to the world."""
+        from .population_from_world import build_population, persona_prompt
+        # refine=True → decision-core institutions get real LLM-generated job
+        # titles (one batched call) instead of the generic role ladder.
+        seeds = build_population(world, target_count, refine=True)
+        profiles = []
+        for i, sd in enumerate(seeds):
+            nm = sd.get("name") or f"agent{i}"
+            # Readable one-liner composed from the seed's REAL fields (role +
+            # org + objective) instead of repeating "org · title" — this is
+            # what the Population card/modal shows as Bio.
+            obj = str(sd.get("objective") or "").strip().rstrip(".")
+            bio = f"{sd.get('role', '')} at {sd.get('institution', '')}".strip()
+            if obj:
+                bio = f"{bio}. {obj}."
+            profiles.append(OasisAgentProfile(
+                user_id=i,
+                user_name=self._generate_username(nm),
+                name=nm,
+                bio=bio[:200],
+                persona=persona_prompt(sd),
+                age=sd.get("age"),
+                country=sd.get("country") or None,
+                department=sd.get("institution"),
+                node_id=sd.get("node_id"),
+                profession=sd.get("role"),
+                interested_topics=(sd.get("listens_to") or [])[:5],
+                source_entity_type=sd.get("kind"),
+            ))
+        if realtime_output_path:
+            try:
+                if output_platform == "reddit":
+                    with open(realtime_output_path, "w", encoding="utf-8") as f:
+                        json.dump([p.to_reddit_format() for p in profiles], f,
+                                  ensure_ascii=False, indent=2)
+                else:
+                    import csv
+                    data = [p.to_twitter_format() for p in profiles]
+                    if data:
+                        with open(realtime_output_path, "w", encoding="utf-8", newline="") as f:
+                            w = csv.DictWriter(f, fieldnames=list(data[0].keys()))
+                            w.writeheader()
+                            w.writerows(data)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"world profiles realtime write failed: {e}")
+        if progress_callback:
+            progress_callback(len(profiles), len(profiles),
+                              f"world population: {len(profiles)} agents")
+        logger.info(f"profiles FROM WORLD: {len(profiles)} agents across "
+                    f"{len(world.get('nodes', []))} nodes")
+        return profiles
+
     def generate_profiles_from_entities(
         self,
         entities: List[EntityNode],
@@ -938,6 +1063,7 @@ class OasisProfileGenerator:
         realtime_output_path: Optional[str] = None,
         output_platform: str = "reddit",
         target_agent_count: Optional[int] = None,
+        analysis: Optional[dict] = None,
     ) -> List[OasisAgentProfile]:
         """
         批量从实体生成Agent Profile（支持并行生成 + 实体扩增）
@@ -963,6 +1089,16 @@ class OasisProfileGenerator:
         if graph_id:
             self.graph_id = graph_id
 
+        # ── World-driven population (opt-in) ──
+        # When a world model is attached, the agents ARE the world's population
+        # (each bound to a node with an information-bounded persona), not
+        # amplified stakeholder entities. Guarded: no world → normal path.
+        world = getattr(self, "world", None)
+        if world and world.get("nodes"):
+            return self._profiles_from_world(
+                world, target_agent_count or len(entities) or 100,
+                output_platform, realtime_output_path, progress_callback)
+
         # ── LLM Pool: auto-scale parallelism ──
         pool = get_pool()
         if parallel_count <= 5 and pool.size > 1:
@@ -970,9 +1106,26 @@ class OasisProfileGenerator:
             logger.info(f"LLM pool has {pool.size} endpoints, "
                         f"auto-scaling parallel_count to {parallel_count}")
 
+        # ── Angle-aware amplification (step-0 classification routes this) ──
+        # person topics: group entities diversify across TOPIC-APPROPRIATE
+        #   demographic segments (classifier marginals), not the hardcoded list;
+        # org topics (government/company/…): group entities are departments —
+        #   amplified personas become STAFF with a hard mandate boundary.
+        angle = str((analysis or {}).get("suggested_angle") or "").lower()
+        self.org_bounded = angle in self.ORG_ANGLES
+        segments = None
+        if not self.org_bounded:
+            segments = self._segments_from_marginals((analysis or {}).get("marginals"))
+            if segments:
+                logger.info(f"amplify: using {len(set(s['tag'] for s in segments))} "
+                            f"topic-derived segments (angle={angle or 'person'})")
+        else:
+            logger.info(f"amplify: org angle '{angle}' — staffing departments "
+                        f"with mandate-bounded personas")
+
         # ── Amplification: expand entities to reach target_agent_count ──
         if target_agent_count and target_agent_count > len(entities):
-            slots = self._amplify_entities(entities, target_agent_count)
+            slots = self._amplify_entities(entities, target_agent_count, segments=segments)
         else:
             slots = [{"entity": e, "variant": 0, "segment": None} for e in entities]
 
@@ -1138,7 +1291,19 @@ class OasisProfileGenerator:
         print(f"\n{'='*60}")
         print(f"人设生成完成！共生成 {len([p for p in profiles if p])} 个Agent")
         print(f"{'='*60}\n")
-        
+
+        # World-driven persona bounding (opt-in): if a world model was attached,
+        # prepend each matched agent's information boundary + upstream listeners
+        # so it reasons as a bounded social role. No-op when self.world is unset
+        # (default) → personas are byte-identical to before.
+        world = getattr(self, "world", None)
+        if world:
+            try:
+                from .population_from_world import apply_world_persona
+                apply_world_persona([p for p in profiles if p], world)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"world persona bounding skipped: {e}")
+
         return profiles
     
     def _print_generated_profile(self, entity_name: str, entity_type: str, profile: OasisAgentProfile):
@@ -1199,27 +1364,61 @@ class OasisProfileGenerator:
         # Build context from the parent entity
         context = self._build_entity_context(entity)
 
-        prompt = (
-            f"You are creating a UNIQUE individual persona for an agent-based "
-            f"economic simulation.\n\n"
-            f"This agent belongs to the group: **{base_name}** ({entity_type}).\n"
-            f"Demographic segment: **{country}** (tag: {tag})\n"
-            f"Variant number: {variant} (make this person distinct from others "
-            f"in the same group)\n\n"
-            f"Context about the group:\n{context[:2000]}\n\n"
-            f"Generate a JSON object with these fields:\n"
-            f'- "bio": 1-2 sentence public bio\n'
-            f'- "persona": 200-400 word detailed persona (background, habits, '
-            f'spending patterns, social media behavior, opinions)\n'
-            f'- "age": integer 18-65\n'
-            f'- "gender": "male" or "female"\n'
-            f'- "mbti": one of the 16 MBTI types\n'
-            f'- "country": "{country}"\n'
-            f'- "profession": specific job title\n'
-            f'- "interested_topics": list of 3-5 topic strings\n\n'
-            f"Make this person feel REAL and UNIQUE. Give them a realistic name "
-            f"from {country}, specific hobbies, and distinctive opinions."
-        )
+        org_bounded = bool(getattr(self, "org_bounded", False)) and \
+            self._is_group_entity(entity_type)
+        if org_bounded:
+            # Org topics: the group entity IS a department/agency — amplified
+            # personas are its STAFF, hard-bounded to the unit's remit. This is
+            # the "给 agent 划边界、不让胡说" constraint, carried by the persona
+            # into the OASIS simulation itself.
+            seniority = ["senior leadership", "mid-level manager",
+                         "frontline staff", "veteran advisor"][variant % 4]
+            prompt = (
+                f"You are creating a UNIQUE STAFF persona for an organizational "
+                f"simulation.\n\n"
+                f"This agent works inside: **{base_name}** ({entity_type}).\n"
+                f"Seniority for this variant: **{seniority}** (variant {variant}; "
+                f"make them distinct from colleagues)\n\n"
+                f"Unit context (its remit, from the knowledge graph):\n{context[:2000]}\n\n"
+                f"Generate a JSON object with these fields:\n"
+                f'- "bio": 1-2 sentence public bio (role inside {base_name})\n'
+                f'- "persona": 200-400 word detailed persona: their role and remit '
+                f'inside {base_name}, work style, risk appetite, and how they '
+                f'discuss this unit\'s domain. The persona MUST state a hard '
+                f'boundary: this person speaks ONLY from {base_name}\'s remit and '
+                f'never opines on matters outside it.\n'
+                f'- "age": integer 25-62\n'
+                f'- "gender": "male" or "female"\n'
+                f'- "mbti": one of the 16 MBTI types\n'
+                f'- "country": the country this organization operates in\n'
+                f'- "profession": specific job title inside {base_name}\n'
+                f'- "interested_topics": list of 3-5 topic strings, all within '
+                f'{base_name}\'s remit\n\n'
+                f"Make this person feel REAL — a plausible official/employee, "
+                f"not a mouthpiece."
+            )
+        else:
+            prompt = (
+                f"You are creating a UNIQUE individual persona for an agent-based "
+                f"economic simulation.\n\n"
+                f"This agent belongs to the group: **{base_name}** ({entity_type}).\n"
+                f"Demographic segment: **{country}** (tag: {tag})\n"
+                f"Variant number: {variant} (make this person distinct from others "
+                f"in the same group)\n\n"
+                f"Context about the group:\n{context[:2000]}\n\n"
+                f"Generate a JSON object with these fields:\n"
+                f'- "bio": 1-2 sentence public bio\n'
+                f'- "persona": 200-400 word detailed persona (background, habits, '
+                f'spending patterns, social media behavior, opinions)\n'
+                f'- "age": integer 18-65\n'
+                f'- "gender": "male" or "female"\n'
+                f'- "mbti": one of the 16 MBTI types\n'
+                f'- "country": "{country}"\n'
+                f'- "profession": specific job title\n'
+                f'- "interested_topics": list of 3-5 topic strings\n\n'
+                f"Make this person feel REAL and UNIQUE. Give them a realistic name "
+                f"from {country}, specific hobbies, and distinctive opinions."
+            )
 
         try:
             if endpoint:
@@ -1253,6 +1452,16 @@ class OasisProfileGenerator:
             )
             data["country"] = country
 
+        # Belt-and-braces: even if the LLM under-specifies the boundary in its
+        # prose, append it explicitly so it always reaches the OASIS agent's
+        # system persona.
+        if org_bounded:
+            data["persona"] = (str(data.get("persona") or "") +
+                               f"\n[Mandate boundary] I am part of {base_name}. "
+                               f"In every discussion I speak strictly from "
+                               f"{base_name}'s remit and perspective; I do not "
+                               f"comment on matters outside it.")
+
         # Use the LLM-generated name if available, otherwise use variant_name
         display_name = data.get("name", variant_name)
 
@@ -1271,6 +1480,7 @@ class OasisProfileGenerator:
             mbti=data.get("mbti"),
             country=data.get("country", country),
             profession=data.get("profession"),
+            department=base_name if org_bounded else None,
             interested_topics=data.get("interested_topics", []),
             source_entity_uuid=entity.uuid,
             source_entity_type=entity_type,
@@ -1408,7 +1618,9 @@ class OasisProfileGenerator:
                 "age": profile.age if profile.age else 30,
                 "gender": self._normalize_gender(profile.gender),
                 "mbti": profile.mbti if profile.mbti else "ISTJ",
-                "country": profile.country if profile.country else "中国",
+                # Empty over wrong: a hardcoded country default mislabeled
+                # every agent of non-Chinese topics (B3).
+                "country": profile.country if profile.country else "",
             }
             
             # 可选字段
@@ -1416,7 +1628,19 @@ class OasisProfileGenerator:
                 item["profession"] = profile.profession
             if profile.interested_topics:
                 item["interested_topics"] = profile.interested_topics
-            
+            # This FINAL save overwrites the realtime file, so every graph-
+            # relevant field must survive it:
+            # - source_entity_type: reloaded-project graph colours agents by
+            #   type (else every node falls back to "Entity", all-green)
+            # - node_id: KG synthesis links agents to their world node (else
+            #   every agent floats, belongs-to=0)
+            if profile.source_entity_type:
+                item["source_entity_type"] = profile.source_entity_type
+            if profile.node_id:
+                item["node_id"] = profile.node_id
+            if profile.department:
+                item["department"] = profile.department
+
             data.append(item)
         
         with open(file_path, 'w', encoding='utf-8') as f:

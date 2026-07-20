@@ -43,6 +43,74 @@ _DAG_CACHE: Dict[str, WorkflowDAG] = {}
 _CACHE_LOCK = threading.Lock()
 
 
+def _invite_gate_response():
+    """Shared invite gate for the Studio entry endpoints (intake-triage,
+    analyze-topic, plan, run). Returns a 403 JSON response tuple when the
+    gate is on and the current user hasn't redeemed a code yet, else None.
+
+    Approval is per-USER (users.meta.invite_redeemed) and persists across
+    devices — the gate no longer trusts a per-request header. The user
+    redeems once via POST /api/auth/check-invite; the frontend opens its
+    invite modal on this 403's `code: "invite_required"`.
+    """
+    from .auth import invite_gate_enabled, user_is_approved
+    if not invite_gate_enabled():
+        return None
+    if user_is_approved(getattr(g, "user_id", None)):
+        return None
+    logger.info(
+        f"invite gate: rejected {getattr(g, 'user_id', 'unknown')[:24]}… "
+        f"(no redeemed invite)"
+    )
+    return jsonify({
+        "success": False,
+        "code": "invite_required",
+        "error": "A valid invite code is required to use LokaWorld.",
+    }), 403
+
+
+# Shared-disk sidecar for the DAG cache. /plan and /run can land on different
+# gunicorn workers; the in-process dict can't cross that boundary, and the
+# client-provided `dag` body is only a best-effort fallback. Persisting every
+# planned DAG under uploads/_dags/ lets any worker rehydrate on cache miss.
+def _dag_store_dir():
+    from pathlib import Path
+    d = Path(__file__).resolve().parents[2] / "uploads" / "_dags"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _persist_dag(dag: WorkflowDAG) -> None:
+    try:
+        (_dag_store_dir() / f"{dag.workflow_id}.json").write_text(
+            dag.model_dump_json(), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001 — persistence is best-effort
+        logger.warning(f"could not persist dag {dag.workflow_id}: {e}")
+
+
+def _load_dag(workflow_id: str):
+    path = _dag_store_dir() / f"{workflow_id}.json"
+    if not path.is_file():
+        return None
+    try:
+        return WorkflowDAG.model_validate_json(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"could not load persisted dag {workflow_id}: {e}")
+        return None
+
+
+def _cache_get_dag(workflow_id: str):
+    """Cache lookup with shared-disk fallback (multi-worker safe)."""
+    with _CACHE_LOCK:
+        dag = _DAG_CACHE.get(workflow_id)
+    if dag is None:
+        dag = _load_dag(workflow_id)
+        if dag is not None:
+            with _CACHE_LOCK:
+                _DAG_CACHE[dag.workflow_id] = dag
+    return dag
+
+
 @workflow_bp.route("/plan", methods=["POST"])
 @login_required
 def workflow_plan():
@@ -59,22 +127,11 @@ def workflow_plan():
       { success: true, data: { ...dag, total_est_minutes } }
     """
     try:
-        # Invite gate — every plan generation must carry a valid code in
-        # the X-Loka-Invite header. Disabled when INVITE_CODES env is
-        # empty (dev / internal mode). See auth.py for the helpers.
-        from .auth import invite_gate_enabled, check_invite_code
-        if invite_gate_enabled():
-            code = (request.headers.get("X-Loka-Invite") or "").strip()
-            if not check_invite_code(code):
-                logger.info(
-                    f"workflow_plan rejected: invalid invite code from "
-                    f"{getattr(g, 'user_id', 'unknown')[:24]}…"
-                )
-                return jsonify({
-                    "success": False,
-                    "code": "invite_required",
-                    "error": "A valid invite code is required to generate plans.",
-                }), 403
+        # Invite gate (per-user, persistent). Defense in depth — the entry
+        # endpoints already gate, but /plan can be hit directly.
+        gated = _invite_gate_response()
+        if gated is not None:
+            return gated
 
         body = request.get_json(silent=True) or {}
         question = (body.get("question") or "").strip()
@@ -155,8 +212,21 @@ def workflow_plan():
         if doc_text:
             dag.doc_text = doc_text
 
+        # User-confirmed topic analysis (angle + edited structure) from the
+        # Scenario page's confirm step — rides the DAG into the run.
+        _ta = body.get("topic_analysis")
+        if isinstance(_ta, dict) and _ta:
+            dag.topic_analysis = _ta
+
+        # Report audience — the studio's "Who's asking?" answer. Display/
+        # framing only (ReportAgent); never touches simulation structure.
+        _aud = str(body.get("audience") or "").lower().strip()
+        if _aud in ("individual", "organization"):
+            dag.audience = _aud
+
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
+        _persist_dag(dag)
 
         return jsonify({"success": True, "data": dag.to_public_dict()})
     except ValidationError as e:
@@ -190,8 +260,7 @@ def workflow_refine():
                 "error": "workflow_id and instruction are required",
             }), 400
 
-        with _CACHE_LOCK:
-            dag = _DAG_CACHE.get(workflow_id)
+        dag = _cache_get_dag(workflow_id)
         if dag is None:
             return jsonify({
                 "success": False,
@@ -202,6 +271,7 @@ def workflow_refine():
 
         with _CACHE_LOCK:
             _DAG_CACHE[new_dag.workflow_id] = new_dag
+        _persist_dag(new_dag)
 
         return jsonify({"success": True, "data": {
             "dag": new_dag.to_public_dict(),
@@ -212,11 +282,145 @@ def workflow_refine():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# Static POST paths MUST be registered before "/<workflow_id>" — otherwise a
+# POST to /intake-triage matches the variable rule and Flask returns 405
+# (method not allowed on GET-only), which is what the Studio proxy showed.
+def _parse_intake_body():
+    """Shared body parsing for intake-triage JSON + SSE endpoints."""
+    body = request.get_json(silent=True) or {}
+    message = (body.get("message") or "").strip()
+    if not message:
+        return None, None, (jsonify({"success": False, "error": "message is required"}), 400)
+    raw_history = body.get("history") or []
+    history = []
+    if isinstance(raw_history, list):
+        for m in raw_history[-12:]:
+            if not isinstance(m, dict):
+                continue
+            role = (m.get("role") or "").strip().lower()
+            content = (m.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                history.append({"role": role, "content": content})
+    return message, history, None
+
+
+@workflow_bp.route("/intake-triage", methods=["POST"])
+@login_required
+def workflow_intake_triage():
+    """Studio entry router (non-stream JSON). Prefer /intake-triage/stream."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    message, history, err = _parse_intake_body()
+    if err is not None:
+        return err
+    try:
+        from ..services.intake_triage import triage_intake
+        result = triage_intake(message, history=history)
+        return jsonify({"success": True, "data": result})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"intake-triage failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@workflow_bp.route("/intake-triage/stream", methods=["POST"])
+@login_required
+def workflow_intake_triage_stream():
+    """Studio entry router — SSE typewriter stream.
+
+    Body: { message: str, history?: [{role, content}, ...] }
+
+    Events (`data: <json>`):
+      {"delta": "..."}                                      — reply chunk
+      {"reset": true, "delta": "..."}                       — replace bubble
+      {"done": true, "intent", "reply", "scenario"}         — final
+      {"error": "..."}                                      — fatal
+    """
+    from flask import Response, stream_with_context
+    import json as _json
+
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    message, history, err = _parse_intake_body()
+    if err is not None:
+        return err
+
+    def event_stream():
+        try:
+            from ..services.intake_triage import iter_triage_intake
+            for ev in iter_triage_intake(message, history=history):
+                yield f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n"
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"intake-triage stream failed: {e}", exc_info=True)
+            yield f"data: {_json.dumps({'error': str(e)})}\n\n"
+
+    headers = {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    }
+    return Response(stream_with_context(event_stream()), headers=headers)
+
+
+@workflow_bp.route("/analyze-topic", methods=["POST"])
+@login_required
+def workflow_analyze_topic():
+    """Pre-run classification + proposed structure, shown on the Scenario page
+    for the user to edit (add/remove/rename units) before starting the run."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    try:
+        from ..services.scoping import analyze_topic, propose_structure
+        from ..services.stakeholder_expander import generate_axes
+        analysis = analyze_topic(question) or {}
+        angle = analysis.get("suggested_angle") or "population"
+        structure = propose_structure(question, angle,
+                                      marginals=analysis.get("marginals"))
+        # Expansion-axes preview (each line = title + example names) — the
+        # user can delete/add axes on the confirm card; edited axes ride the
+        # DAG and replace run-time axis generation verbatim. axis_owners[i]
+        # names the core org that influences axes[i] ("" = none) — display-
+        # only linkage for Step 2's subordination tree, never sent to the DAG.
+        axes_res = generate_axes(question, angle=angle, structure=structure,
+                                 return_owners=True)
+        axes, axis_owners = axes_res if axes_res else ([], [])
+        # Suggest a default time horizon from the topic: the LLM returns an
+        # inferred window in weeks (null if the topic states none); snap it to
+        # the closest option the UI offers so the dropdown pre-fills sensibly.
+        time_horizon = None
+        hw = analysis.get("horizon_weeks")
+        try:
+            hw = int(hw) if hw is not None else None
+        except (TypeError, ValueError):
+            hw = None
+        if hw and hw > 0:
+            options = [(1, "1w"), (2, "2w"), (4, "4w"), (12, "12w"), (52, "52w")]
+            time_horizon = min(options, key=lambda o: abs(o[0] - hw))[1]
+        return jsonify({"success": True, "data": {
+            "angle": angle,
+            "summary": analysis.get("summary", ""),
+            "marginals": analysis.get("marginals") or {},
+            "structure": structure,
+            "axes": axes,
+            "axis_owners": axis_owners,
+            "time_horizon": time_horizon,
+        }})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"analyze-topic failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @workflow_bp.route("/<workflow_id>", methods=["GET"])
 def workflow_get(workflow_id: str):
     """Retrieve a cached DAG by id. Mostly a debugging helper for M1."""
-    with _CACHE_LOCK:
-        dag = _DAG_CACHE.get(workflow_id)
+    dag = _cache_get_dag(workflow_id)
     if dag is None:
         return jsonify({"success": False, "error": "not found"}), 404
     return jsonify({"success": True, "data": dag.to_public_dict()})
@@ -254,16 +458,10 @@ def workflow_run():
     try:
         # Same invite gate as /plan — defense in depth so a client that
         # already has a workflow_id (from a stale localStorage cache)
-        # can't skip the code by hitting /run directly.
-        from .auth import invite_gate_enabled, check_invite_code
-        if invite_gate_enabled():
-            code = (request.headers.get("X-Loka-Invite") or "").strip()
-            if not check_invite_code(code):
-                return jsonify({
-                    "success": False,
-                    "code": "invite_required",
-                    "error": "A valid invite code is required to start runs.",
-                }), 403
+        # can't skip approval by hitting /run directly.
+        gated = _invite_gate_response()
+        if gated is not None:
+            return gated
 
         body = request.get_json(silent=True) or {}
         workflow_id = (body.get("workflow_id") or "").strip()
@@ -307,9 +505,9 @@ def workflow_run():
             # this check is just the front gate.
             logger.warning(f"concurrency check skipped (db error): {e}")
 
-        # Try cache first; fall back to caller-provided dag body.
-        with _CACHE_LOCK:
-            dag = _DAG_CACHE.get(workflow_id)
+        # Try cache (with shared-disk fallback) first; then the
+        # caller-provided dag body.
+        dag = _cache_get_dag(workflow_id)
         if dag is None:
             raw_dag = body.get("dag")
             if raw_dag:

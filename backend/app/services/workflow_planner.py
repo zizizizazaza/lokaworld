@@ -20,6 +20,7 @@ question is fuzzy.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from typing import Any, Dict, List, Tuple
 
@@ -155,11 +156,11 @@ Rules:
      modes this flag is ignored.
   7. Keep names <= 80 chars, descriptions <= 300 chars.
   8. The default linear DAG for complex multi-stakeholder questions is:
-     stakeholders → ontology → profiles → simulation → charts → report
-     (6 nodes; graph_construction + entity_extraction tools are OPTIONAL
-     and only useful when the user explicitly wants a deep Zep-backed
-     knowledge graph. Skipping them halves Zep API usage and avoids
-     the most common failure point.)
+     stakeholders → ontology → graph_construction → entity_extraction →
+     profiles → simulation → charts → report (8 nodes). The Zep knowledge
+     graph is a core product surface (the live graph the user watches) —
+     include graph_construction + entity_extraction BY DEFAULT. Only omit
+     them when the deployment has no Zep key (the runtime will tell you).
      You may skip steps or reorder if the question doesn't need them.
   9. Emit ONLY the JSON object, no prose before or after."""
 
@@ -179,6 +180,11 @@ def _default_linear_dag(question: str, mode: RunMode,
         "time_horizon": time_horizon,
         "confidence_level": confidence_level,
         "nodes": [
+            {"id": "build_world", "name": "Build the World",
+             "description": "Instantiate the ontology into the concrete social system behind the topic — institutions, groups, transmission channels, and the influence graph — before generating any agent.",
+             "type": "tool", "tool": "world_building",
+             "inputs": ["ontology"], "produces": ["world"],
+             "decision_point": None, "est_minutes": 1},
             {"id": "stakeholders", "name": "Stakeholder expansion",
              "description": "Identify the groups of actors relevant to the question.",
              "type": "tool", "tool": "stakeholder_expansion",
@@ -190,9 +196,9 @@ def _default_linear_dag(question: str, mode: RunMode,
              "inputs": ["stakeholders"], "produces": ["ontology"],
              "decision_point": None, "est_minutes": 3},
             {"id": "profiles", "name": "Agent profile generation",
-             "description": f"Create {agent_count} OASIS agent profiles directly from the ontology + stakeholder map (no Zep graph required).",
+             "description": f"Create {agent_count} OASIS agent profiles from the world's population — each agent bound to an influence-graph node (no Zep graph required).",
              "type": "tool", "tool": "profile_generation",
-             "inputs": ["ontology"], "produces": ["profiles"],
+             "inputs": ["world"], "produces": ["profiles"],
              "decision_point": None, "est_minutes": 5},
             {"id": "simulation", "name": "Simulation run",
              "description": f"Run {max_rounds} rounds of OASIS multi-agent simulation.",
@@ -211,8 +217,12 @@ def _default_linear_dag(question: str, mode: RunMode,
              "decision_point": None, "est_minutes": 3},
         ],
         "edges": [
+            # stakeholders → ontology → build_world → profiles → …
+            # build_world runs AFTER ontology so it instantiates the ontology
+            # (ontology → world) and reuses the project ontology set up.
             ["stakeholders", "ontology"],
-            ["ontology", "profiles"],
+            ["ontology", "build_world"],
+            ["build_world", "profiles"],
             ["profiles", "simulation"],
             ["simulation", "charts"],
             ["charts", "report"],
@@ -224,13 +234,138 @@ def _new_workflow_id() -> str:
     return "wf_" + uuid.uuid4().hex[:12]
 
 
+def _prepend_build_world(payload: Dict[str, Any]) -> None:
+    """Force a `build_world` node into every DAG — whether the plan was
+    LLM-generated or the default. The LLM planner doesn't know about the
+    world-building tool, so without this the 'Build the World' stage silently
+    never runs. Idempotent: skips if one is already present.
+
+    Placement: build_world runs RIGHT AFTER ontology_generation when that stage
+    exists, so it can consume the ontology (ontology → world) and reuse the
+    project ontology_generation already set up. If there's no ontology stage it
+    falls back to running first."""
+    nodes = payload.get("nodes") or []
+    if any(isinstance(n, dict) and n.get("tool") == "world_building" for n in nodes):
+        return
+    edges = [list(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
+    bw = {
+        "id": "build_world", "name": "Build the World",
+        "description": "Reconstruct the social system behind the topic — "
+                       "institutions, groups, transmission channels, and the "
+                       "influence graph — before generating any agent.",
+        "type": "tool", "tool": "world_building",
+        "inputs": ["question"], "produces": ["world"],
+        "decision_point": None, "est_minutes": 1,
+    }
+    # Anchor: splice build_world RIGHT AFTER the last document-processing stage
+    # that exists, so it can consume that stage's output as grounding:
+    #   entity_extraction (Zep pulled real doc entities) > graph_construction >
+    #   ontology_generation. When Zep is enabled, this puts build_world after
+    #   entity_extraction so the world is grounded in the extracted entities.
+    #   When Zep is skipped, _drop_zep_stages (which runs next) removes those two
+    #   stages and bridges — collapsing this back to ontology → build_world.
+    _by_tool = {}
+    for n in nodes:
+        if isinstance(n, dict) and n.get("tool"):
+            _by_tool.setdefault(n["tool"], n.get("id"))
+    anchor = (_by_tool.get("entity_extraction") or _by_tool.get("graph_construction")
+              or _by_tool.get("ontology_generation"))
+    if anchor:
+        # Splice build_world between the anchor and its successors:
+        #   anchor → build_world → (former successors)
+        succ = [(a, b) for a, b in edges if a == anchor]
+        rest = [[a, b] for a, b in edges if a != anchor]
+        payload["nodes"] = nodes + [bw]
+        payload["edges"] = (rest + [[anchor, "build_world"]]
+                            + [["build_world", b] for _, b in succ])
+    else:
+        node_ids = [n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")]
+        targets = {b for _, b in edges}
+        entries = [nid for nid in node_ids if nid not in targets] or node_ids[:1]
+        payload["nodes"] = [bw] + nodes
+        payload["edges"] = [["build_world", nid] for nid in entries] + edges
+
+
+def _drop_zep_stages(payload: Dict[str, Any]) -> None:
+    """When LOKA_SKIP_ZEP is set, remove ONLY the slow Zep-cloud graph stages
+    (graph_construction + entity_extraction) and reconnect edges around them.
+    These two are the ~40-min bottleneck.
+
+    ontology_generation is deliberately KEPT: it's a fast local LLM step that
+    also does essential project setup (mints project_id, stores the requirement
+    and extracted text) which everything downstream depends on. build_world then
+    consumes that ontology to construct the world. Off by default."""
+    import os as _os
+    if (_os.environ.get("LOKA_SKIP_ZEP") or "").lower() not in ("1", "true", "yes"):
+        return
+    nodes = payload.get("nodes") or []
+    edges = [tuple(e) for e in (payload.get("edges") or [])
+             if isinstance(e, (list, tuple)) and len(e) == 2]
+    drop = {n.get("id") for n in nodes if isinstance(n, dict)
+            and n.get("tool") in ("graph_construction", "entity_extraction")}
+    if not drop:
+        return
+    succs: Dict[str, list] = {}
+    for a, b in edges:
+        succs.setdefault(a, []).append(b)
+
+    def _nearest_kept(x: str, seen: set) -> set:
+        """Nearest non-dropped descendants of x, tunnelling through dropped
+        nodes (handles chains like graph→entity→profiles)."""
+        if x not in drop:
+            return {x}
+        out: set = set()
+        for nxt in succs.get(x, []):
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            out |= _nearest_kept(nxt, seen)
+        return out
+
+    new_edges: list = []
+    for a, b in edges:
+        if a in drop:
+            continue                     # a's outgoing gets bridged via its own predecessors
+        for tgt in _nearest_kept(b, set()):
+            if [a, tgt] not in new_edges:
+                new_edges.append([a, tgt])
+    payload["nodes"] = [n for n in nodes
+                        if not (isinstance(n, dict) and n.get("id") in drop)]
+    payload["edges"] = new_edges
+
+
 def _parse_and_validate(raw: Dict[str, Any], workflow_id: str) -> WorkflowDAG:
     """Coerce the raw LLM output dict into a WorkflowDAG, raising
     ValidationError if it's malformed."""
     payload = dict(raw)
     payload["workflow_id"] = workflow_id
+    _prepend_build_world(payload)
+    _drop_zep_stages(payload)
     dag = WorkflowDAG.model_validate(payload)
+    dag = _strip_zep_nodes_without_key(dag)
     return _fix_dependencies(dag)
+
+
+def _strip_zep_nodes_without_key(dag: WorkflowDAG) -> WorkflowDAG:
+    """Deterministically enforce the lite path when there is no Zep key.
+
+    The system prompt asks the planner to omit graph_construction on keyless
+    deployments (RUNTIME NOTE), but that is advisory — the LLM sometimes
+    plans the node anyway, and it can only fail at runtime (/api/graph/build
+    500s without a key). Dropping graph_construction here leaves any
+    entity_extraction orphaned; _fix_dependencies drops and rewires that.
+    """
+    if (os.environ.get("ZEP_API_KEY") or "").strip():
+        return dag
+    doomed = {n.id for n in dag.nodes if n.tool == "graph_construction"}
+    if not doomed:
+        return dag
+    logger.warning(
+        f"no ZEP_API_KEY — dropping graph node(s) {sorted(doomed)} from the "
+        f"planned DAG (lite mode)."
+    )
+    return _drop_and_rewire(dag, doomed)
 
 
 def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
@@ -256,20 +391,27 @@ def _fix_dependencies(dag: WorkflowDAG) -> WorkflowDAG:
         f"planner emitted entity_extraction without graph_construction "
         f"({sorted(orphan_ids)}); dropping the orphan node(s) and rewiring."
     )
-    # Rewire: for each orphan O, connect every predecessor P (edge P->O) to
-    # every successor S (edge O->S) so the chain isn't broken, then drop all
-    # edges touching O and O itself.
-    kept_nodes = [n for n in dag.nodes if n.id not in orphan_ids]
+    return _drop_and_rewire(dag, orphan_ids)
+
+
+def _drop_and_rewire(dag: WorkflowDAG, drop_ids: set) -> WorkflowDAG:
+    """Remove nodes from the DAG, bridging predecessors to successors.
+
+    For each dropped node O, connect every predecessor P (edge P->O) to
+    every successor S (edge O->S) so the chain isn't broken, then drop all
+    edges touching O and O itself.
+    """
+    kept_nodes = [n for n in dag.nodes if n.id not in drop_ids]
     new_edges: list = []
-    for o in orphan_ids:
-        preds = [a for (a, b) in dag.edges if b == o and a not in orphan_ids]
-        succs = [b for (a, b) in dag.edges if a == o and b not in orphan_ids]
+    for o in drop_ids:
+        preds = [a for (a, b) in dag.edges if b == o and a not in drop_ids]
+        succs = [b for (a, b) in dag.edges if a == o and b not in drop_ids]
         for p in preds:
             for s in succs:
                 new_edges.append((p, s))
-    # Keep edges that don't touch any orphan, plus the bridged ones.
+    # Keep edges that don't touch any dropped node, plus the bridged ones.
     for (a, b) in dag.edges:
-        if a in orphan_ids or b in orphan_ids:
+        if a in drop_ids or b in drop_ids:
             continue
         new_edges.append((a, b))
     # De-dup while preserving order.
@@ -316,6 +458,12 @@ def plan_workflow(
     system = _build_system_prompt(mode, agent_count, max_rounds,
                                     time_horizon=time_horizon,
                                     confidence_level=confidence_level)
+    # Zep availability check — graph nodes are default-on, but a deployment
+    # without a key must not plan nodes that can only fail.
+    import os as _os
+    if not (_os.environ.get("ZEP_API_KEY") or "").strip():
+        system += ("\nRUNTIME NOTE: this deployment has NO Zep key — OMIT "
+                   "graph_construction and entity_extraction from the DAG.")
     # Append the new hints as a short addendum so existing prompt text
     # stays unchanged. Keeps the planner's deterministic schema-output
     # behaviour while feeding the additional context.

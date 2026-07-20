@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 # in backend/app/services/. When M2 builds the executor, each tool id
 # becomes a function dispatch.
 AVAILABLE_TOOLS = [
+    "world_building",           # world_builder.py + population_from_world.py
     "stakeholder_expansion",    # stakeholder_expander.py
     "ontology_generation",      # ontology_generator.py
     "graph_construction",       # graph_builder.py
@@ -138,6 +139,15 @@ class WorkflowDAG(BaseModel):
         description="Focus dimension keys (e.g. ['economic', 'risk']) "
                     "steering report emphasis and simulation topics.",
     )
+    # Who the analysis is FOR (the studio's "Who's asking?" answer) —
+    # 'individual' or 'organization'. Shapes the report's framing and its
+    # recommendations (personal exposure/actions vs institutional strategy/
+    # policy levers). Never changes the simulation structure: the topic's
+    # angle decides that.
+    audience: Optional[str] = Field(
+        default=None,
+        description="Report audience: 'individual' | 'organization'.",
+    )
     # Optional document text the user uploaded on the Scenario page.
     # Extracted server-side via /api/project/extract-doc-text (PDF/CSV/
     # XLSX/JSON → plain text) and injected into stakeholder_expander's
@@ -150,6 +160,10 @@ class WorkflowDAG(BaseModel):
         description="Pre-extracted text from a user-uploaded document, "
                     "used to ground stakeholder expansion.",
     )
+    # Step-0 classification + the user-CONFIRMED structure from the Scenario
+    # page ({angle, summary, marginals, structure}). Stamped on the DAG so the
+    # executor forwards it to the stakeholder/profile nodes at run time.
+    topic_analysis: Optional[dict] = Field(default=None)
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

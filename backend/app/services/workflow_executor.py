@@ -48,6 +48,7 @@ from ..utils.logger import get_logger
 from .moltbook_client import MoltbookNotConfiguredError
 from .moltbook_resolver import resolve_community_decision
 from .multi_agent_discussion import DiscussionResult
+from .run_signals import signals
 from .workflow_nodes import NodeContext, dispatch_node
 
 logger = get_logger("mirofish.workflow_executor")
@@ -124,10 +125,14 @@ class _RunState:
         return min(99, int((done + current) / total_nodes * 100))
 
 
-# In-process run state + uploads root are module-level so M2's single
-# Flask worker can read/write without coordination. A multi-worker
-# deployment will need redis here — file-based status still works but
-# the in-memory dict won't be consistent across workers.
+# In-process run state is module-level; the worker thread that owns a run is
+# the only one with its _RunState. Multi-worker deployments are handled by the
+# run_signals bus (file-backed by default, redis when REDIS_URL is set):
+# status/timeline reads come from disk, and cancel/decision requests landing
+# on a worker that does NOT own the run are published as signals which the
+# owning worker's wait loops poll (~1s). Startup reconciliation uses signal
+# heartbeats so one worker's restart can't mark another worker's live run as
+# interrupted.
 _RUNS: Dict[str, _RunState] = {}
 _RUNS_LOCK = threading.Lock()
 
@@ -171,6 +176,8 @@ def _write_status(state: _RunState, total_nodes: int) -> None:
         "pending_community": state.pending_community,
         "resolved_decisions": state.resolved_decisions,
         "timeline_cursor": state.timeline_counter,
+        # needed by non-owning workers to authorize cross-worker cancel
+        "owner_user_id": getattr(state, "owner_user_id", None),
     }
     path = _run_status_path(state.run_id)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
@@ -221,11 +228,35 @@ def emit_run_event(run_id: str, event_type: str, data: Dict[str, Any],
             # an existing cursor still get the new tail
             state.timeline_events = state.timeline_events[-MAX_EVENTS:]
     _write_timeline(state)
+    # Append-only UNCAPPED archive — long runs (150 agents x 10 rounds emit
+    # >5000 events) overflow the capped buffer and silently lose the EARLY
+    # stakeholder/ontology/agent events, which is exactly what a post-run
+    # graph replay needs. The archive keeps everything.
+    try:
+        with (_uploads_dir() / f"_run_{run_id}.timeline.jsonl").open(
+                "a", encoding="utf-8") as _af:
+            _af.write(json.dumps(evt, ensure_ascii=False) + "\n")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"timeline archive append failed for {run_id}: {e}")
 
 
 def read_run_timeline(run_id: str, cursor: int = 0) -> Optional[Dict[str, Any]]:
     """Return events with id > cursor, plus the latest cursor.
     In-memory first; disk fallback after restart."""
+    # Full-replay requests (cursor=0) read the UNCAPPED archive so the
+    # rebuilt graph matches what the live run showed — the in-memory buffer
+    # keeps only the newest 5000 events.
+    if cursor == 0:
+        arch = _uploads_dir() / f"_run_{run_id}.timeline.jsonl"
+        if arch.is_file():
+            try:
+                events = [json.loads(l) for l in
+                          arch.read_text(encoding="utf-8").splitlines() if l]
+                if events:
+                    return {"events": events, "cursor": events[-1].get("id", 0)}
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"timeline archive read failed for {run_id}: {e}")
+
     with _RUNS_LOCK:
         state = _RUNS.get(run_id)
     if state is not None:
@@ -275,7 +306,24 @@ def pause_for_decision(
     logger.info(f"run {run_id} pausing at node {discussion.node_id} "
                 f"(options={[o.id for o in discussion.options]})")
 
-    resolved = event.wait(timeout=timeout_sec)
+    # Sliced wait: the local Event covers same-worker resolutions instantly;
+    # each 1s slice also polls the cross-worker signal bus so a /decision or
+    # /cancel that landed on ANOTHER gunicorn worker is honoured within ~1s.
+    deadline = time.time() + timeout_sec
+    resolved = False
+    while time.time() < deadline:
+        if event.wait(timeout=1.0):
+            resolved = True
+            break
+        if signals().cancel_requested(run_id):
+            state.cancel_requested = True
+            break
+        remote = signals().pop_resolution(run_id, discussion.node_id)
+        if remote is not None:
+            with _RUNS_LOCK:
+                _RESOLUTIONS.setdefault(run_id, {})[discussion.node_id] = remote
+            resolved = True
+            break
 
     # If the wake-up was caused by request_cancel (not a real resolution),
     # raise so the worker's outer handler treats this as a clean cancel.
@@ -327,7 +375,19 @@ def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
     with _RUNS_LOCK:
         state = _RUNS.get(run_id)
         if state is None:
-            return {"ok": False, "reason": "run_not_found"}
+            # Not this worker's run. If the on-disk status says it's live on
+            # some other worker, publish the cancel on the signal bus — the
+            # owning worker's wait loops / heartbeat poll pick it up in ~1s.
+            status = read_run_status(run_id)
+            if not status or status.get("status") not in _LIVE_STATUSES:
+                return {"ok": False, "reason": "run_not_found"}
+            owner = status.get("owner_user_id")
+            if owner and owner != owner_user_id:
+                return {"ok": False, "reason": "forbidden"}
+            signals().request_cancel(run_id, owner_user_id)
+            logger.info(f"run {run_id} cancel published to signal bus "
+                        f"by {owner_user_id[:24]}… (run owned by another worker)")
+            return {"ok": True}
         if state.owner_user_id and state.owner_user_id != owner_user_id:
             return {"ok": False, "reason": "forbidden"}
         if state.status in ("completed", "failed", "cancelled"):
@@ -347,7 +407,11 @@ def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
 def _check_cancel(state: _RunState) -> None:
     """Raise _RunCancelled if the user asked to stop this run. Called at
     safe points in the worker loop (between nodes, before section
-    iterations) so the run unwinds cleanly without orphaning resources."""
+    iterations) so the run unwinds cleanly without orphaning resources.
+    Also polls the cross-worker signal bus so a cancel that landed on
+    another gunicorn worker is honoured at the next safe point."""
+    if not state.cancel_requested and signals().cancel_requested(state.run_id):
+        state.cancel_requested = True
     if state.cancel_requested:
         raise _RunCancelled()
 
@@ -357,7 +421,19 @@ def resolve_decision(run_id: str, node_id: str, choice: str) -> bool:
     True if the run was actually awaiting this node's decision."""
     with _RUNS_LOCK:
         state = _RUNS.get(run_id)
-        if state is None or state.status != "awaiting_decision":
+        if state is None:
+            # Another worker owns the run — validate against the on-disk
+            # pending decision, then publish the choice on the signal bus.
+            status = read_run_status(run_id) or {}
+            pd = status.get("pending_decision") or {}
+            if (status.get("status") != "awaiting_decision"
+                    or pd.get("node_id") != node_id):
+                return False
+            if choice not in [o.get("id") for o in pd.get("options", [])]:
+                return False
+            signals().set_resolution(run_id, node_id, choice)
+            return True
+        if state.status != "awaiting_decision":
             return False
         pd = state.pending_decision or {}
         if pd.get("node_id") != node_id:
@@ -489,6 +565,12 @@ def reconcile_orphan_runs() -> int:
             alive = run_id in _RUNS
         if alive:
             continue  # a real worker owns this one — don't touch
+        # Multi-worker guard: a fresh heartbeat on the signal bus means the
+        # run is alive inside ANOTHER worker process — this worker just
+        # (re)started and must not mark it interrupted.
+        hb = signals().last_heartbeat(run_id)
+        if hb is not None and (time.time() - hb) < 120:
+            continue
         # Orphan: freeze it as interrupted so it stops looking live.
         data["status"] = "interrupted"
         data["error"] = (data.get("error")
@@ -501,6 +583,44 @@ def reconcile_orphan_runs() -> int:
             healed += 1
         except Exception:
             continue
+        # Also heal the DB row. The concurrency gate ("one active run per
+        # owner", /api/workflow/run → 429) reads Project.status — a placeholder
+        # row stuck at 'running' after a worker died blocks that owner's every
+        # future run forever, including benchmark arena runs.
+        try:
+            from ..db import session_scope
+            from ..models_db import Project
+            with session_scope() as s_db:
+                for prow in s_db.query(Project).filter_by(
+                        run_id=run_id, status="running").all():
+                    prow.status = "failed"
+        except Exception as db_err:  # noqa: BLE001
+            logger.warning(f"reconcile: could not heal Project row for "
+                           f"{run_id}: {db_err}")
+    # Second pass — DB-side. The file loop above only heals Project rows
+    # whose status FILE still reads 'running'; rows whose file was healed by
+    # an older build (before the DB-heal existed), or that never had a file,
+    # stay 'running' in the DB forever — the dashboard keeps listing them as
+    # active and the frontend reattaches to a ghost on every #studio entry.
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s_db:
+            for prow in s_db.query(Project).filter_by(status="running").all():
+                rid = prow.run_id or ""
+                with _RUNS_LOCK:
+                    alive = rid in _RUNS
+                if alive:
+                    continue
+                hb = signals().last_heartbeat(rid) if rid else None
+                if hb is not None and (time.time() - hb) < 120:
+                    continue
+                prow.status = "failed"
+                prow.error = (prow.error
+                              or "run interrupted (backend restarted; worker lost)")
+                healed += 1
+    except Exception as db_err:  # noqa: BLE001
+        logger.warning(f"reconcile: DB running-row sweep skipped: {db_err}")
     if healed:
         logger.info(f"reconcile_orphan_runs: healed {healed} orphan run(s) "
                     f"to 'interrupted' on startup")
@@ -661,6 +781,26 @@ def start_run(dag: WorkflowDAG, *,
     # Seed an immediate status file so polling sees something right away
     _write_status(state, total_nodes=len(dag.nodes))
 
+    # Heartbeat sidecar: lets other workers' startup reconciliation tell this
+    # LIVE run apart from an orphan of a dead process, and picks up
+    # cross-worker cancel signals even while the worker thread is deep inside
+    # a long LLM call (which has no abort path of its own).
+    def _heartbeat_loop() -> None:
+        terminal = ("completed", "failed", "cancelled", "interrupted")
+        signals().heartbeat(run_id)
+        while state.status not in terminal:
+            time.sleep(30)
+            signals().heartbeat(run_id)
+            if signals().cancel_requested(run_id) and not state.cancel_requested:
+                state.cancel_requested = True
+                with _RUNS_LOCK:
+                    ev = _RESUME_EVENTS.get(run_id)
+                if ev is not None:
+                    ev.set()
+        signals().clear(run_id)
+
+    threading.Thread(target=_heartbeat_loop, daemon=True).start()
+
     # Pre-create a placeholder Project row so the dashboard can show
     # "running" entries before the run finishes. The real project_id
     # gets minted when the executor renames the temp dir; we update the
@@ -788,7 +928,11 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         economic_models=list(getattr(dag, 'economic_models', []) or []),
         analysis_focus=list(getattr(dag, 'analysis_focus', []) or []),
         doc_text=getattr(dag, 'doc_text', None),
+        audience=getattr(dag, 'audience', None),
     )
+    # User-confirmed step-0 analysis (angle + edited hierarchy): the
+    # stakeholder node trusts it instead of re-classifying.
+    ctx.topic_analysis = getattr(dag, 'topic_analysis', None)
 
     # Apply per-node decision-owner overrides. We mutate the node specs
     # in-place because this DAG instance is scoped to this run — not the
@@ -866,6 +1010,11 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
                 "description": getattr(node, "description", "") or "",
             }, node_id=node.id)
             dispatch_node(ctx, node)
+            # Surface the project id as soon as world_building mints it (it
+            # used to appear in the status payload only at completion) — the
+            # frontend needs it MID-RUN to fetch real profiles / discussion.
+            if getattr(ctx, "project_id", None) and not state.project_id:
+                state.project_id = ctx.project_id
             state.nodes_done.append(node.id)
             state.current_node_pct = 100
             _node_elapsed = round(time.time() - _node_t0, 2)

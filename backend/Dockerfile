@@ -4,11 +4,21 @@
 
 FROM python:3.11-slim
 
-# Build deps for PyMuPDF + tokenizers + a few other native wheels
+# Build deps for PyMuPDF + tokenizers + a few other native wheels.
+# The pango/gdk-pixbuf/fonts block is WeasyPrint's native rendering stack
+# (server-side report PDF); fonts-noto-cjk keeps legacy Chinese-language
+# reports from printing as tofu boxes.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     git \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    libpangoft2-1.0-0 \
+    libgdk-pixbuf-2.0-0 \
+    shared-mime-info \
+    fonts-dejavu \
+    fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

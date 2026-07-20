@@ -1,0 +1,452 @@
+"""
+world_builder.py — Topic → World.
+
+The core differentiator: before generating any agent, reconstruct the SOCIAL
+SYSTEM a topic lives in. Output is a structured, machine-readable world model —
+not people — so the downstream simulation runs INSIDE a defined system rather
+than being 500 personas free-associating.
+
+World model shape (one artifact, saved as 00_world.json):
+
+    {
+      "topic": str,
+      "summary": str,
+      "angle": "government|market|company|institution|population",
+      "domains": ["Monetary Policy", "Banking", ...],   # what world is this
+      "nodes": [                                          # institutions + groups
+        { "id": "pboc", "name": "People's Bank of China",
+          "kind": "institution|group|public",
+          "category": "government|financial|market|international|media|academic|public",
+          "role": "sets monetary policy",
+          "authority": 1-5,   # formal power to decide
+          "influence": 1-5 }, # actual sway over THIS topic's outcome
+        ...
+      ],
+      "edges": [                                          # the influence graph
+        { "from": "pboc", "to": "commercial_banks",
+          "mechanism": "rate & credit policy", "strength": 1-5 },
+        ...
+      ]
+    }
+
+`nodes` + `edges` ARE the influence graph. Population (later) attaches agents to
+nodes; the simulation (later) weights each agent's reach by its node's influence
+and propagates positions along the edges — so a central bank dominates the
+discourse because it sits upstream with high authority, not because we hardcode
+turn order.
+
+This module only BUILDS the world. Wiring it into the workflow, generating the
+population from it, and making OASIS consume the graph are separate phases.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Callable, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+CompleteFn = Callable[[str, str], str]
+
+# Categories a node can belong to — keeps the graph legible and lets the UI
+# group/colour nodes. Kept small and topic-agnostic on purpose.
+CATEGORIES = ("government", "financial", "market", "international",
+              "media", "academic", "public")
+
+_WORLD_SYS = (
+    "You are a WORLD BUILDER for an agent-based social simulation. Given a topic, "
+    "you do NOT invent people. You reconstruct the social SYSTEM the topic lives in, "
+    "as strict JSON: what world is this, who shapes the outcome, and HOW does the "
+    "shock propagate through the system?\n"
+    "Output ONLY this JSON object:\n"
+    "{\n"
+    '  "summary": "one sentence framing the world",\n'
+    '  "domains": ["3-8 fields this topic spans, e.g. Monetary Policy, Banking"],\n'
+    '  "countries": ["primary countries/regions involved"],\n'
+    '  "key_variables": ["the measurable quantities that move, e.g. interest rates, '
+    'exchange rate, USD index, foreign capital flows, export orders, household consumption"],\n'
+    '  "time_horizons": ["immediate (~1mo)", "short (~6mo)", "long (~2yr)"],\n'
+    '  "nodes": [\n'
+    '    {"id":"snake_case_id","name":"real institution / group / or transmission variable",'
+    '"kind":"institution|group|public|channel",'
+    '"category":"government|financial|market|international|media|academic|public",'
+    '"role":"what it does re: this topic","authority":0-5,"influence":1-5}\n'
+    "  ],\n"
+    '  "edges": [\n'
+    '    {"from":"node_id","to":"node_id","mechanism":"how the source shapes the target",'
+    '"strength":1-5}\n'
+    "  ]\n"
+    "}\n"
+    "RULES:\n"
+    "- Name REAL institutions/organizations where they exist ('People\\'s Bank of "
+    "China', 'Federal Reserve'), not generic labels.\n"
+    "- authority = formal power to DECIDE; influence = actual sway over THIS topic's "
+    "outcome. Central bank: authority 5, influence 5. Households: authority 1, "
+    "influence 2 (but many).\n"
+    "- The DECISION CORE = the 1-4 highest-authority nodes; they must be present and "
+    "sit UPSTREAM.\n"
+    "- kind matters for how an agent reasons: 'institution' = a formal organization "
+    "(central bank, ministry, company, media outlet); 'group' = an industry / sector / "
+    "set of firms (exporters, real estate, banks); 'public' = ORDINARY PEOPLE — "
+    "households, individuals, workers, consumers, retirees, youth, migrants, anyone "
+    "whose information is limited to their own daily life. Classify citizens and "
+    "households as 'public', NEVER 'group' — they must NOT be treated like firms.\n"
+    "- CHANNEL nodes are the transmission VARIABLES the shock flows through (interest "
+    "rate, exchange rate, USD index, capital flows, financing cost). kind='channel', "
+    "authority=0 — they don't decide, they CARRY the effect. Use them to build causal "
+    "CHAINS, e.g. Fed →〔USD rate〕→〔USD index〕→〔RMB exchange rate〕→ exporters.\n"
+    "- edges are DIRECTED. Route the shock: decider → channel → executor/market → "
+    "firms → employment → consumers. strength = transmission strength. Build a "
+    "CONNECTED chain, not a star.\n"
+    "- ~10-18 nodes total (institutions + groups + public + a few channels). Cover "
+    "deciders, executors, market participants, affected public, plus media/academic "
+    "observers where they matter.\n"
+    "- LANGUAGE: write ALL string values (summary, domains, names, roles, mechanisms, "
+    "key_variables) in ENGLISH, even if the topic is stated in another language. Use "
+    "the official English names of institutions.\n"
+    "Output ONLY the JSON object, no prose."
+)
+
+
+def _coerce_int(v: Any, lo: int = 1, hi: int = 5, default: int = 3) -> int:
+    try:
+        n = int(round(float(v)))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Coerce/clean an LLM world object; return None if it's unusable."""
+    if not isinstance(obj, dict):
+        return None
+    raw_nodes = obj.get("nodes")
+    if not isinstance(raw_nodes, list) or len(raw_nodes) < 4:
+        return None
+
+    nodes: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for n in raw_nodes:
+        if not isinstance(n, dict):
+            continue
+        nid = str(n.get("id") or n.get("name") or "").strip()
+        name = str(n.get("name") or nid).strip()
+        if not nid or not name:
+            continue
+        # de-dup ids
+        base = re.sub(r"\s+", "_", nid.lower())[:40] or "node"
+        nid = base
+        i = 2
+        while nid in seen_ids:
+            nid = f"{base}_{i}"
+            i += 1
+        seen_ids.add(nid)
+        cat = str(n.get("category") or "").strip().lower()
+        if cat not in CATEGORIES:
+            cat = "market"
+        kind = str(n.get("kind") or "").strip().lower()
+        if kind not in ("institution", "group", "public", "channel"):
+            kind = "institution"
+        # channels carry the shock, they don't decide → authority floor is 0
+        authority = _coerce_int(n.get("authority"), lo=0, default=(0 if kind == "channel" else 3))
+        nodes.append({
+            "id": nid,
+            "name": name[:80],
+            "kind": kind,
+            "category": cat,
+            "role": str(n.get("role") or "")[:160],
+            "authority": authority,
+            "influence": _coerce_int(n.get("influence")),
+        })
+    if len(nodes) < 4:
+        return None
+
+    valid_ids = {n["id"] for n in nodes}
+    # map any edge endpoint given by name → id
+    name_to_id = {n["name"].strip().lower(): n["id"] for n in nodes}
+
+    def _resolve(x: Any) -> Optional[str]:
+        s = str(x or "").strip()
+        if not s:
+            return None
+        low = re.sub(r"\s+", "_", s.lower())[:40]
+        if low in valid_ids:
+            return low
+        return name_to_id.get(s.lower())
+
+    edges: List[Dict[str, Any]] = []
+    seen_pairs = set()
+    for e in (obj.get("edges") or []):
+        if not isinstance(e, dict):
+            continue
+        a, b = _resolve(e.get("from")), _resolve(e.get("to"))
+        if not a or not b or a == b:
+            continue
+        key = (a, b)
+        if key in seen_pairs:
+            continue
+        seen_pairs.add(key)
+        edges.append({
+            "from": a, "to": b,
+            "mechanism": str(e.get("mechanism") or "")[:120],
+            "strength": _coerce_int(e.get("strength")),
+        })
+
+    def _strlist(key, cap):
+        return [str(x).strip() for x in (obj.get(key) or [])
+                if isinstance(x, str) and str(x).strip()][:cap]
+
+    return {
+        "summary": str(obj.get("summary") or "")[:300],
+        "domains": _strlist("domains", 8),
+        "countries": _strlist("countries", 8),
+        "key_variables": _strlist("key_variables", 12),
+        "time_horizons": _strlist("time_horizons", 6),
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
+def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """No-LLM backstop: assemble a minimal world from the step-0 analysis
+    (confirmed structure = decision-core institutions; axes = stakeholder
+    groups). Edges are the obvious core→group links so the graph isn't empty."""
+    analysis = analysis or {}
+    nodes: List[Dict[str, Any]] = []
+    seen = set()
+
+    def _add(name, kind, cat, authority, influence, role=""):
+        nid = re.sub(r"\s+", "_", str(name).strip().lower())[:40]
+        if not nid or nid in seen:
+            return None
+        seen.add(nid)
+        nodes.append({"id": nid, "name": str(name)[:80], "kind": kind,
+                      "category": cat, "role": role[:160],
+                      "authority": authority, "influence": influence})
+        return nid
+
+    core_ids = []
+    for u in (analysis.get("structure") or []):
+        if isinstance(u, dict) and u.get("name"):
+            cid = _add(u["name"], "institution", "government", 5, 5, u.get("mandate", ""))
+            if cid:
+                core_ids.append(cid)
+            for child in (u.get("children") or []):
+                _add(child, "institution", "government", 4, 4)
+
+    group_ids = []
+    for ax in (analysis.get("axes") or []):
+        short = str(ax).split(":")[0].split("（")[0].split("(")[0].strip()
+        if short:
+            gid = _add(short, "group", "market", 2, 3)
+            if gid:
+                group_ids.append(gid)
+
+    edges = []
+    for cid in core_ids:
+        for gid in group_ids:
+            edges.append({"from": cid, "to": gid, "mechanism": "policy → response", "strength": 3})
+
+    return {
+        "summary": analysis.get("summary") or topic,
+        "domains": analysis.get("domains") or [],
+        "countries": [],
+        "key_variables": [],
+        "time_horizons": ["immediate (~1mo)", "short (~6mo)", "long (~2yr)"],
+        "nodes": nodes,
+        "edges": edges,
+        "_fallback": True,
+    }
+
+
+def _ontology_hint(ontology: Optional[Dict[str, Any]]) -> str:
+    """Render the ontology's entity/edge types as grounding context for the
+    world prompt. Accepts either the raw ontology dict or one wrapped under an
+    'ontology' key. Returns '' when there's nothing usable."""
+    if not isinstance(ontology, dict):
+        return ""
+    root = ontology.get("ontology") if isinstance(ontology.get("ontology"), dict) else ontology
+    ents = root.get("entity_types") or root.get("entities") or []
+    edges = root.get("edge_types") or root.get("edges") or root.get("relations") or []
+    def _names(items):
+        out = []
+        for it in items:
+            if isinstance(it, dict):
+                nm = it.get("name") or it.get("type") or it.get("label")
+                if nm:
+                    out.append(str(nm))
+            elif it:
+                out.append(str(it))
+        return out
+    en, ed = _names(ents), _names(edges)
+    if not en and not ed:
+        return ""
+    parts = ["\nThis topic's ontology has already been generated. INSTANTIATE it —"
+             " the world's nodes should be concrete instances of these entity types,"
+             " and the influence edges should realise these relation types:"]
+    if en:
+        parts.append("Entity types: " + ", ".join(en[:30]))
+    if ed:
+        parts.append("Relation types: " + ", ".join(ed[:30]))
+    return "\n".join(parts)
+
+
+def _document_grounding(doc_text: Optional[str] = None,
+                        real_entities: Optional[List[str]] = None) -> str:
+    """Build the grounding block that ties the world to the user's uploaded data.
+
+    Two sources, one channel — this is the single place external data enters the
+    world (build_world stays the ONLY graph; nothing else draws a competing one):
+      • real_entities — concrete names a heavier extractor (e.g. Zep) pulled from
+        a long document; strongest signal, listed first.
+      • doc_text — raw document text (truncated); used directly for short/medium
+        documents the LLM can read in one shot.
+    Returns '' when neither is present (topic-only run → generic world)."""
+    parts: List[str] = []
+    if real_entities:
+        names = [str(e).strip() for e in real_entities if str(e).strip()]
+        # de-dup preserving order
+        seen = set()
+        uniq = [n for n in names if not (n.lower() in seen or seen.add(n.lower()))]
+        if uniq:
+            parts.append(
+                "\nThese REAL entities were extracted from the user's uploaded "
+                "document. PREFER them as the world's nodes and route the influence "
+                "edges through the relationships among them (add outside actors only "
+                "if essential to the causal chain):\n" + ", ".join(uniq[:80]))
+    if doc_text:
+        txt = str(doc_text).strip()
+        if txt:
+            snippet = txt[:6000]
+            parts.append(
+                "\nThe user uploaded a document — GROUND the world in it: prefer the "
+                "institutions, organizations and people actually named below as the "
+                "world's nodes, and base influence edges on relationships it "
+                "describes, rather than building a generic world from topic "
+                "knowledge alone.\n--- DOCUMENT (verbatim) ---\n" + snippet
+                + ("\n…(truncated)" if len(txt) > 6000 else "")
+                + "\n--- END DOCUMENT ---")
+    return "".join(parts)
+
+
+def build_world(topic: str,
+                analysis: Optional[Dict[str, Any]] = None,
+                complete_fn: Optional[CompleteFn] = None,
+                ontology: Optional[Dict[str, Any]] = None,
+                doc_text: Optional[str] = None,
+                real_entities: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Reconstruct the social world behind `topic`.
+
+    `analysis` is the step-0 scoping output (angle / structure / axes / summary);
+    it seeds the fallback and gives the LLM context. `ontology` is the schema
+    produced by the ontology_generation step (entity_types / edge_types) — when
+    present it grounds the world so the concrete institutions/groups/channels
+    instantiate the ontology's types rather than being invented from scratch.
+    `doc_text` is the plain text of the user's uploaded document — when present
+    the world is GROUNDED in it: the LLM is told to prefer the real institutions,
+    organizations and people actually named in the document as the world's nodes,
+    and to base influence edges on relationships it describes, instead of building
+    a generic world from topic knowledge alone. (This is the single grounding
+    channel: a heavier extractor like Zep, for very long documents, would feed
+    real entities in HERE rather than building a competing graph.)
+    `complete_fn(system, user)` is injected for testability; defaults to the
+    shared LLM adapter.
+
+    Always returns a world dict (never None) — falls back to a structural world
+    assembled from `analysis` if the LLM is unavailable or returns junk, so the
+    pipeline never stalls.
+    """
+    analysis = analysis or {}
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            complete_fn = None
+
+    angle = str(analysis.get("suggested_angle") or analysis.get("angle") or "population")
+
+    if complete_fn is not None:
+        ctx = ""
+        if analysis.get("structure"):
+            ctx += ("\nThe decision core is already confirmed — these MUST be the "
+                    "high-authority upstream nodes:\n"
+                    + json.dumps(analysis["structure"], ensure_ascii=False))
+        _onto_ctx = _ontology_hint(ontology)
+        if _onto_ctx:
+            ctx += _onto_ctx
+        _doc_ctx = _document_grounding(doc_text, real_entities)
+        if _doc_ctx:
+            ctx += _doc_ctx
+        user = (f"Topic: {topic}\nAnalysis angle: {angle}\n{ctx}\n"
+                "Build the world now. Output ONLY the JSON object.")
+        try:
+            raw = complete_fn(_WORLD_SYS, user) or ""
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            world = _validate(json.loads(m.group(0))) if m else None
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"build_world LLM step failed: {e}")
+            world = None
+        if world:
+            world["topic"] = topic
+            world["angle"] = angle
+            n_core = sum(1 for x in world["nodes"] if x["authority"] >= 4)
+            logger.info(f"build_world: {len(world['nodes'])} nodes "
+                        f"({n_core} decision-core), {len(world['edges'])} influence edges")
+            return world
+
+    logger.info("build_world: using structural fallback (no LLM / invalid output)")
+    world = _fallback_world(topic, analysis)
+    world["topic"] = topic
+    world["angle"] = angle
+    return world
+
+
+def decision_core(world: Dict[str, Any], min_authority: int = 4) -> List[Dict[str, Any]]:
+    """The upstream deciders — nodes whose formal authority clears the bar."""
+    return [n for n in (world.get("nodes") or []) if n.get("authority", 0) >= min_authority]
+
+
+# PRODUCT DECISION (2026-07): output is English-only — these bucket names
+# surface in the KG legend, ontology entity types and agents' source_entity_type.
+_CATEGORY_LABEL = {
+    "government": "Government Agency", "financial": "Financial Institution",
+    "market": "Market Participant", "international": "International Organization",
+    "media": "Media", "academic": "Academia / Think Tank",
+    "public": "Public",
+}
+
+
+def world_to_ontology(world: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive an ontology (entity_types + edge_types) FROM the world model, so
+    the world is the single source of truth and the separate ontology step can
+    be skipped. entity_types are the buckets that also colour the KG (decision
+    core / transmission channels / each category); edge_types are the distinct
+    influence mechanisms. Shape matches what consumers expect:
+        {"entity_types": [{name, description, examples}], "edge_types": [{name}]}
+    """
+    nodes = world.get("nodes") or []
+    edges = world.get("edges") or []
+    ent: Dict[str, Dict[str, Any]] = {}
+    for n in nodes:
+        if n.get("kind") == "channel":
+            key, desc = "Transmission Variable", "Variables the shock flows through (FX, rates, capital flows, etc.)"
+        elif n.get("authority", 0) >= 4:
+            key, desc = "Decision Core", "Upstream decision-making institutions that determine the outcome"
+        else:
+            key = _CATEGORY_LABEL.get(n.get("category"), n.get("category") or "Actor")
+            desc = f"{key} · {n.get('role', '')}"[:120]
+        slot = ent.setdefault(key, {"name": key, "description": desc, "examples": []})
+        if len(slot["examples"]) < 5 and n.get("name"):
+            slot["examples"].append(n["name"])
+    seen, et = set(), []
+    for e in edges:
+        m = (str(e.get("mechanism") or "").strip()[:40]) or "influences"
+        if m in seen:
+            continue
+        seen.add(m)
+        et.append({"name": m})
+        if len(et) >= 12:
+            break
+    return {"entity_types": list(ent.values()), "edge_types": et}

@@ -22,6 +22,7 @@ agent voting, a pause, and a resolver) land in M3.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,6 +86,10 @@ class NodeContext:
     # simulation_requirement (steers agent topics), and report_generation
     # forwards them to ReportAgent (steers section emphasis).
     analysis_focus: List[str] = field(default_factory=list)
+    # Report audience ('individual' | 'organization') — the studio's
+    # "Who's asking?" answer. Forwarded to /api/report/generate only;
+    # shapes framing and recommendations, never simulation structure.
+    audience: Optional[str] = None
     # Plain-text content extracted from the user's uploaded document
     # (see /api/project/extract-doc-text). When non-empty, the
     # stakeholder_expansion node forwards it as extra_context to the
@@ -123,6 +128,13 @@ class NodeContext:
     simulation_id: Optional[str] = None
     report_id: Optional[str] = None
     report_markdown: Optional[str] = None
+    population_id: Optional[str] = None
+    survey_id: Optional[str] = None
+
+    # Optional specs for the population/survey tools, set by the DAG/executor.
+    # A tool node is a graceful no-op when its spec is absent.
+    population_spec: Optional[Dict[str, Any]] = None
+    survey_spec: Optional[Dict[str, Any]] = None
 
     # Per-node id used by emit_event when the handler doesn't pass one;
     # set by dispatch_node before invoking each handler.
@@ -222,6 +234,74 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit(node.id, 0, "Expanding stakeholder map...")
     from . import stakeholder_expander  # local import: heavy deps
 
+    # ── Step 0: topic classification (person / company / country / market) ──
+    # The angle decides HOW this run is organised: which expansion axes are
+    # generated (hierarchy core first for government/company topics), and how
+    # group entities are amplified into agents downstream (topic-appropriate
+    # demographic segments vs department staffing with mandate boundaries).
+    # It routes the SAME pipeline — it never switches to a different system.
+    topic_analysis = getattr(ctx, "topic_analysis", None) or {}
+    if topic_analysis:
+        # user confirmed (and possibly edited) the structure on the Scenario
+        # page — trust it verbatim, no re-classification.
+        if "suggested_angle" not in topic_analysis and topic_analysis.get("angle"):
+            topic_analysis["suggested_angle"] = topic_analysis["angle"]
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
+            "axes_count": len(topic_analysis.get("axes") or []),
+            "confirmed_by_user": True,
+        })
+        logger.info(f"{node.id} using user-confirmed angle: "
+                    f"{topic_analysis.get('suggested_angle')}")
+    else:
+      try:
+        from .scoping import analyze_topic
+        topic_analysis = analyze_topic(ctx.requirement) or {}
+        ctx.topic_analysis = topic_analysis   # picked up by the sim + report nodes
+        ctx.save("00_topic_analysis.json", topic_analysis)
+        ctx.emit_event("topic_classified", {
+            "angle": topic_analysis.get("suggested_angle") or "population",
+            "summary": topic_analysis.get("summary", ""),
+            "structure": topic_analysis.get("structure") or [],
+        })
+        logger.info(f"{node.id} topic angle: {topic_analysis.get('suggested_angle')}")
+      except Exception as e:
+        logger.warning(f"{node.id} topic classification failed (using defaults): {e}")
+
+    # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
+    # for government/company topics the first axes ARE the org hierarchy).
+    _axes = None
+    # axis_owners[i] = the core org NAME that influences _axes[i] ("" = none).
+    # Rides in from the confirm card so each axis_expanded event can echo its
+    # owner — lets a mid-run reattach regroup the Step-2 card under the right
+    # org instead of collapsing every group into a flat list.
+    _owners = []
+    _confirmed_axes = topic_analysis.get("axes")
+    if isinstance(_confirmed_axes, list) and len(_confirmed_axes) >= 3:
+        # user reviewed (and possibly edited) the axes on the confirm card —
+        # use them verbatim, no re-generation
+        _axes = [str(a) for a in _confirmed_axes if str(a).strip()]
+        _raw_owners = topic_analysis.get("axis_owners")
+        if isinstance(_raw_owners, list):
+            # Re-align to the FILTERED axes: the filter above drops blank
+            # entries, so zip against the same source list to keep indexes true.
+            _owners = [
+                str(_raw_owners[i]).strip() if i < len(_raw_owners) else ""
+                for i, a in enumerate(_confirmed_axes) if str(a).strip()
+            ]
+        logger.info(f"{node.id} using {len(_axes)} user-confirmed axes "
+                    f"({sum(1 for o in _owners if o)} with owner)")
+    else:
+        try:
+            _axes = stakeholder_expander.generate_axes(
+                ctx.requirement, angle=topic_analysis.get("suggested_angle"),
+                structure=topic_analysis.get("structure"))
+        except Exception as e:
+            logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
+
     # Run the keyword extractor in PARALLEL with the stakeholder axes.
     # Sequentially these were ~60s + ~20s = ~80s; in parallel the
     # keyword call (~20s) finishes inside the axes' wait window so we
@@ -257,9 +337,10 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
                 f"{node.id} using uploaded doc_text ({len(_extra)} chars) "
                 f"as stakeholder context"
             )
-        expanded_md = stakeholder_expander.expand_parallel(
+        expanded_md, axis_stats = stakeholder_expander.expand_parallel(
             requirement=ctx.requirement,
             extra_context=_extra,
+            axes=_axes,
         )
     except Exception as e:
         logger.warning(f"{node.id} stakeholder expansion failed: {e}; "
@@ -270,14 +351,47 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
             f"## Context\nStakeholder expansion failed; derive the graph "
             f"directly from the requirement above."
         )
+        axis_stats = []
 
     path = ctx.run_dir / "_00_stakeholders.md"
     path.write_text(expanded_md, encoding="utf-8")
     ctx.save("_00_stakeholders_meta.json", {
         "char_count": len(expanded_md),
         "line_count": len(expanded_md.splitlines()),
+        "axes_count": len(axis_stats),
     })
     ctx.doc_path = path
+
+    # Emit one axis_expanded per REQUESTED axis (from expand_parallel's
+    # ordered stats). Do NOT re-parse nested ## headers out of the LLM
+    # markdown — that used to drop most groups (preview 12 → live 0/1).
+    if not axis_stats:
+        # Fallback path (expansion failed / empty): still surface the
+        # requested axis names with 0 counts so the Studio card stays
+        # aligned with the preview list.
+        _requested = _axes or stakeholder_expander.DEFAULT_AXES
+        axis_stats = [{
+            "short_name": stakeholder_expander._axis_short_name(a) or str(a)[:40],
+            "count": 0,
+            "axis_line": str(a),
+        } for a in _requested if str(a or "").strip()]
+
+    for i, row in enumerate(axis_stats, start=1):
+        short = (row.get("short_name") or "").strip()
+        if not short:
+            continue
+        # _owners is index-aligned with the REQUESTED axes, and axis_stats is
+        # built in that same order, so _owners[i-1] is this axis's owner. Empty
+        # string when unassigned or when owners weren't supplied (regenerated
+        # axes / older clients) — the frontend then falls back to its cache.
+        owner = _owners[i - 1] if (i - 1) < len(_owners) else ""
+        ctx.emit_event("axis_expanded", {
+            "index": i,
+            "short_name": short,
+            "count": int(row.get("count") or 0),
+            "owner": owner,
+        })
+        time.sleep(0.15)
 
     # Emit stakeholder events for the simulation page's L1 layer.
     # Parse the markdown for `## <Role>` headers (the expander emits one
@@ -308,6 +422,40 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
                 pass
 
     ctx.emit(node.id, 100, "Stakeholder map ready")
+
+
+def _count_axes_from_md(md: str):
+    """Roll the expanded markdown up per axis for the timeline's AXIS rows.
+
+    expand_parallel writes one `## ShortName` section per axis and joins them
+    with `\\n---\\n`, so each `## ` heading marks a new axis and the `- ` bullets
+    beneath it are its named stakeholders. Meta sections (Overview/Context/…)
+    are skipped so they don't masquerade as axes. Returns
+    [(short_name, bullet_count), …] in document (completion) order.
+    """
+    import re
+    SKIP = {"overview", "context", "summary", "background",
+            "introduction", "analysis brief", "prediction requirement"}
+    out = []
+    cur = None
+    count = 0
+    for line in md.splitlines():
+        h = re.match(r"^#{2,3}\s+(.+?)\s*$", line)
+        if h:
+            if cur is not None:
+                out.append((cur, count))
+            title = h.group(1).strip()
+            if title.lower().rstrip(":") in SKIP or len(title) > 80:
+                cur = None
+                count = 0
+            else:
+                cur = title
+                count = 0
+        elif cur is not None and re.match(r"^\s*[-*•]\s+", line):
+            count += 1
+    if cur is not None:
+        out.append((cur, count))
+    return [(s, c) for (s, c) in out if c > 0]
 
 
 def _parse_stakeholders_from_md(md: str, max_count: int = 12):
@@ -443,6 +591,16 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
 
 def handle_graph_construction(ctx: NodeContext, node: WorkflowNode) -> None:
     """Build the Zep knowledge graph from the ontology. Polls the task."""
+    # No Zep key → /api/graph/build can only 500, and raising here kills the
+    # whole run. The planner already strips graph nodes on keyless
+    # deployments, but a DAG can also arrive via the disk cache or a direct
+    # POST — skip here as the last line of defense, the same lite-mode shape
+    # as entity_extraction's no-graph_id skip. The live KG canvas is
+    # event-driven and unaffected; downstream nodes are graph_id-optional.
+    if not (os.environ.get("ZEP_API_KEY") or "").strip():
+        logger.warning("graph_construction skipped: no ZEP_API_KEY (lite mode)")
+        ctx.emit(node.id, 100, "Skipped — no Zep key (lite mode)")
+        return
     if not ctx.project_id:
         raise RuntimeError("graph_construction requires project_id "
                            "(run ontology_generation first)")
@@ -622,6 +780,8 @@ def _profile_to_agent_event(p: dict, index: int, batch_size: int,
                  or p.get("category")
                  or p.get("source_entity_type")
                  or derived_type or "Agent"),
+        "department": p.get("department") or "",
+        "node_id": p.get("node_id") or "",
         "summary": (p.get("bio") or p.get("summary") or "")[:240],
         "persona": (p.get("persona") or "")[:600],
         "age": p.get("age"),
@@ -697,6 +857,10 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         # simulation.py appends these to the simulation_requirement, which
         # drives hot_topics / event config generation downstream.
         "analysis_focus": list(ctx.analysis_focus or []),
+        # Step-0 classification: routes amplification — person topics get
+        # topic-appropriate demographic segments (from marginals), org topics
+        # get department staffing with hard mandate boundaries per persona.
+        "topic_analysis": getattr(ctx, "topic_analysis", None),
     })
     if not prep.get("success"):
         raise RuntimeError(f"prepare failed: {prep.get('error')}")
@@ -712,7 +876,16 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # "Generating Agent Profiles: N/200" progress — instead of staying empty
     # until all profiles finish and then popping in at once. These are shared
     # with the final backfill sweep so a profile is only ever emitted once.
-    emitted_agent_ids: set = set()
+    #
+    # The set lives on ctx, NOT as a function local: an LLM-planned DAG can
+    # contain a SECOND node that re-enters this handler (e.g. dual-scenario
+    # sims each preparing the simulation — "Preparation already complete").
+    # A fresh local set on that second pass re-emitted every agent_spawned,
+    # drawing the whole population twice (the "101 agents / 219 nodes" bug).
+    emitted_agent_ids = getattr(ctx, "emitted_agent_ids", None)
+    if emitted_agent_ids is None:
+        emitted_agent_ids = set()
+        ctx.emitted_agent_ids = emitted_agent_ids
     agent_emit_index = 0            # global running index across all waves
     agents_total_announced = False
 
@@ -867,17 +1040,28 @@ def handle_profile_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             # only edges are the true INSTANCE_OF links (agent → its type),
             # which keep new nodes from being isolated. Real data only.
 
-    # ── Synthesize a minimal graph_data so canvas can still swap ──
-    # Lite path (no entity_extraction) means 02b_graph_data.json was
-    # never written. Build one from the profile names so the agents-screen
-    # canvas can switch from Taylor mock to scenario-relevant nodes.
-    # Skip if entity_extraction already wrote a real one (full path).
-    if profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
+    # ── Build the canvas graph_data (02b_graph_data.json) ──
+    # The WORLD is the single knowledge graph. If a world exists we ALWAYS build
+    # the graph from it (influence skeleton + agents on their nodes) and OVERWRITE
+    # whatever entity_extraction may have written — even when Zep ran, its entities
+    # only GROUND the world (upstream), they never draw a competing graph here.
+    # Only when there is no world do we fall back: reuse Zep's 02b if present, else
+    # synthesize the legacy 3-layer graph from profiles.
+    world = getattr(ctx, "world", None)
+    if not world:
+        try:
+            _wp = ctx.run_dir / "00_world.json"
+            if _wp.exists():
+                world = json.loads(_wp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            world = None
+    if profiles_data and world and world.get("nodes"):
+        ctx.emit(node.id, 96, "Building canvas graph from the world…")
+        synth = _synthesize_graph_from_world(world, profiles_data)
+        if synth and synth.get("nodes"):
+            ctx.save("02b_graph_data.json", synth)   # world wins, overwrite
+    elif profiles_data and not (ctx.run_dir / "02b_graph_data.json").exists():
         ctx.emit(node.id, 96, "Building canvas graph from profiles...")
-        # Build the SAME 3-layer graph the live view showed (stakeholders +
-        # ontology types + every agent), so reloading the finished project
-        # matches what the user watched. No 120-node cap anymore — that
-        # truncation was why reload showed 120 while live showed 220+.
         ontology_types = _read_ontology_entity_types(ctx)
         ontology_edges = _read_ontology_edges(ctx)
         stakeholders = _read_stakeholders_for_graph(ctx)
@@ -991,6 +1175,76 @@ def _derive_entity_type(profile_name: str, ontology_types: list) -> str:
     return ''
 
 
+def _synthesize_graph_from_world(world: dict, profiles_data,
+                                 max_nodes: int = 2400) -> dict:
+    """Build the SAVED graph_data (02b) from the WORLD, mirroring the live
+    _liveAccToGraphData world branch — so a reloaded finished project shows the
+    influence-graph skeleton with every agent hung on its node, not the legacy
+    3-layer stakeholder/type synthesis. Agents attach to their node_id hub by
+    construction; ones without a node_id (shouldn't happen on the world path)
+    simply float, same as the live view."""
+    if not isinstance(world, dict):
+        return {"nodes": [], "edges": []}
+    wnodes = world.get("nodes") or []
+    wedges = world.get("edges") or []
+    if not wnodes:
+        return {"nodes": [], "edges": []}
+
+    def _cap(s):
+        s = str(s or "")
+        return s[:1].upper() + s[1:]
+
+    nodes, edges = [], []
+    hub_ids = set()
+    core_ids = set()
+    for n in wnodes:
+        hid = "w:" + str(n.get("id"))
+        hub_ids.add(hid)
+        auth = n.get("authority") or 0
+        kind = n.get("kind")
+        labels = ["Channel"] if kind == "channel" else [_cap(n.get("category")), _cap(kind)]
+        if auth >= 4:
+            core_ids.add(hid)
+        nodes.append({
+            "id": hid, "name": n.get("name"), "labels": labels, "core": auth >= 4,
+            "summary": f"{n.get('role') or ''} · 权威{auth} 影响力{n.get('influence')}",
+        })
+    # name → hub, for a robust fallback when an agent has no node_id
+    name_to_hub = {str(n.get("name", "")).strip().lower(): "w:" + str(n.get("id"))
+                   for n in wnodes if n.get("name")}
+    for e in wedges:
+        s, t = "w:" + str(e.get("from")), "w:" + str(e.get("to"))
+        if s in hub_ids and t in hub_ids:
+            edges.append({"from": s, "to": t, "label": e.get("mechanism") or "influences"})
+
+    raw = []
+    if isinstance(profiles_data, dict):
+        raw = (profiles_data.get("profiles") or profiles_data.get("agents")
+               or profiles_data.get("data") or [])
+    for i, p in enumerate(raw[:max_nodes]):
+        if not isinstance(p, dict):
+            continue
+        name = (p.get("name") or p.get("display_name")
+                or p.get("agent_name") or f"agent_{i}")
+        nid = _profile_stable_id(p, i)
+        node_id = p.get("node_id")
+        hub = ("w:" + str(node_id)) if node_id and ("w:" + str(node_id)) in hub_ids else None
+        if not hub:  # fallback: match by institution/department name
+            dept = str(p.get("department") or p.get("institution") or "").strip().lower()
+            if dept and dept in name_to_hub:
+                hub = name_to_hub[dept]
+        atype = (p.get("type") or p.get("agent_type") or p.get("category") or "Agent")
+        nodes.append({
+            "id": nid, "name": name, "labels": [atype, "Agent"],
+            "core": (hub in core_ids) if hub else False,
+            "summary": ((f"[{p.get('department')}] " if p.get("department") else "")
+                        + (p.get("summary") or p.get("bio") or ""))[:200],
+        })
+        if hub:
+            edges.append({"from": nid, "to": hub, "label": "belongs to"})
+    return {"nodes": nodes, "edges": edges}
+
+
 def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
                                      ontology_types: list = None,
                                      stakeholders: list = None,
@@ -1068,7 +1322,12 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
         name = (p.get("name") or p.get("display_name")
                 or p.get("agent_name") or f"agent_{i}")
         agent_type = (p.get("type") or p.get("agent_type")
-                      or p.get("entity_type") or p.get("category") or '')
+                      or p.get("entity_type") or p.get("category")
+                      # source_entity_type is the reliable one — profiles now
+                      # carry it (to_reddit_format). Path-B role-style names
+                      # ("Luxury Hotel Chain") can't be reverse-derived, so
+                      # without this the agent falls back to "Entity" (all green).
+                      or p.get("source_entity_type") or '')
         if not agent_type:
             agent_type = _derive_entity_type(name, ontology_types)
         if not agent_type:
@@ -1156,14 +1415,69 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         raise RuntimeError("simulation_run requires simulation_id")
     ctx.emit(node.id, 0, f"Running {ctx.max_rounds} rounds...")
 
-    start = ctx.post_json("/api/simulation/start", {
-        "simulation_id": ctx.simulation_id,
-        "platform": "parallel",
-        "max_rounds": ctx.max_rounds,
-    })
-    if not start.get("success"):
-        raise RuntimeError(f"sim start failed: {start.get('error')}")
+    # Queue mode at the global concurrency cap: when the runner answers
+    # "Server busy" (all SIM_MAX_CONCURRENT slots taken), WAIT for a slot
+    # instead of failing the run — the executor is already a long-lived
+    # background thread. Grants are first-come-on-retry rather than strict
+    # FIFO (fine at team scale); CANCEL RUN works while queued
+    # (check_cancel); the wait is bounded by SIM_QUEUE_MAX_WAIT (default
+    # 2h ≈ one full run ahead of us finishing).
+    try:
+        max_queue_wait = int(os.environ.get("SIM_QUEUE_MAX_WAIT", "7200"))
+    except ValueError:
+        max_queue_wait = 7200
+    queue_poll = 20
+    queued_for = 0
+    while True:
+        start = ctx.post_json("/api/simulation/start", {
+            "simulation_id": ctx.simulation_id,
+            "platform": "parallel",
+            "max_rounds": ctx.max_rounds,
+        })
+        if start.get("success"):
+            break
+        err = str(start.get("error") or "")
+        if "Server busy" not in err:
+            raise RuntimeError(f"sim start failed: {err}")
+        if queued_for >= max_queue_wait:
+            raise RuntimeError(
+                f"sim start failed: waited {queued_for // 60} min in the "
+                f"queue without a simulation slot opening — {err}")
+        if queued_for == 0:
+            logger.info(f"{node.id} queued for a simulation slot: {err}")
+        ctx.emit(node.id, 0,
+                 f"Queued — all simulation slots are busy; waiting for one "
+                 f"to free up ({queued_for // 60} min in queue)")
+        ctx.check_cancel()
+        time.sleep(queue_poll)
+        queued_for += queue_poll
     ctx.save("04a_start.json", start["data"])
+
+    # Map each agent's OASIS user_id → its influence-graph node_id, so the action
+    # events below can carry node identity. The OASIS sim logs actions by integer
+    # agent_id + a generic display name ("Organization #1"); without this join the
+    # feed and the interaction graph lose the world identity and downstream can't
+    # tie an edge back to its node (e.g. the benchmark's core↔ecosystem metric).
+    id_to_node: Dict[Any, str] = {}
+    id_to_name: Dict[Any, str] = {}
+    name_to_id: Dict[str, Any] = {}
+    try:
+        _pf = ctx.get(f"/api/simulation/{ctx.simulation_id}/profiles")
+        for _p in ((_pf.get("data") or {}).get("profiles") or []):
+            if not isinstance(_p, dict):
+                continue
+            _uid = _p.get("user_id")
+            if _uid is None:
+                continue
+            if _p.get("node_id"):
+                id_to_node[_uid] = str(_p["node_id"])
+            # The OASIS action log names agents generically ("Organization #1");
+            # keep the profile's world identity so the feed shows the real actor.
+            if _p.get("name"):
+                id_to_name[_uid] = str(_p["name"])
+        logger.info(f"{node.id} node identity map: {len(id_to_node)} agents → nodes")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} node identity map skipped: {e}")
 
     last_round_emitted = -1
     last_action_offset = 0
@@ -1208,6 +1522,10 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                                    or args.get("original_author_name")
                                    or args.get("target_user_name")
                                    or args.get("comment_author_name") or "")
+                    # Learn this batch's name→id so a target (which only carries a
+                    # name) can still be resolved to its node below.
+                    if a.get("agent_name") and a.get("agent_id") is not None:
+                        name_to_id[a["agent_name"]] = a["agent_id"]
                     # Feed: only the first FEED_CAP of this batch, so the
                     # activity list grows at a readable pace.
                     if idx < FEED_CAP:
@@ -1221,17 +1539,21 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                                    or args.get("comment_content") or "")
                         ctx.emit_event("round_action", {
                             "agent_id": a.get("agent_id"),
-                            "agent_name": a.get("agent_name"),
+                            "agent_name": id_to_name.get(a.get("agent_id")) or a.get("agent_name"),
+                            "node_id": id_to_node.get(a.get("agent_id"), ""),
                             "action_type": a.get("action_type"),
                             "target_name": target_name,
                             "content": content[:280] if content else "",
                             "round": a.get("round_num", cur),
+                            "timestamp": a.get("timestamp", ""),
                         })
                     # Edges: every targeted interaction in the batch.
                     src = a.get("agent_name")
                     if src and target_name and src != target_name:
                         edge_batch.append({
                             "from_name": src, "to_name": target_name,
+                            "from_node": id_to_node.get(a.get("agent_id"), ""),
+                            "to_node": id_to_node.get(name_to_id.get(target_name), ""),
                             "relation": a.get("action_type") or "interacted",
                         })
                 # Ship edges in chunks so the SSE payload stays small.
@@ -1265,6 +1587,11 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
             # real follow/like/comment/repost behaviour, no synthetic padding.
             try:
                 all_acts = (actions["data"] or {}).get("actions") or []
+                # Complete name→id from the full log so BOTH edge endpoints (the
+                # target only carries a name) resolve to their node.
+                for a in all_acts:
+                    if a.get("agent_name") and a.get("agent_id") is not None:
+                        name_to_id[a["agent_name"]] = a["agent_id"]
                 seen_pairs = set()
                 edge_batch = []
                 for a in all_acts:
@@ -1282,6 +1609,8 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                     seen_pairs.add(key)
                     edge_batch.append({
                         "from_name": src, "to_name": tgt,
+                        "from_node": id_to_node.get(a.get("agent_id"), ""),
+                        "to_node": id_to_node.get(name_to_id.get(tgt), ""),
                         "relation": a.get("action_type") or "interacted",
                     })
                 # Ship in chunks so the SSE payload stays small.
@@ -1342,12 +1671,16 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "scenario_mode": ctx.scenario_mode,
                          "economic_models": list(ctx.economic_models or []),
                          "analysis_focus": list(ctx.analysis_focus or []),
+                         "audience": ctx.audience or "",
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
                          # doc so the report cites their real figures and
                          # contrasts them with model-projected values.
-                         "doc_text": ctx.doc_text or ""})
+                         "doc_text": ctx.doc_text or "",
+                         # Step-0 classification: org-level topics make the
+                         # report include a per-department bottom-up roll-up.
+                         "topic_angle": (getattr(ctx, "topic_analysis", {}) or {}).get("suggested_angle") or ""})
     if not rep.get("success"):
         raise RuntimeError(f"report generate failed: {rep.get('error')}")
     bd = rep["data"]
@@ -1367,6 +1700,8 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         # instead of just status pings. Track which section files we've
         # already emitted so we don't repeat them every poll.
         emitted_sections: set = set()
+        # Dedup signature for report_progress events (emit only on change).
+        last_prog_sig = None
         from pathlib import Path as _Path
         from .report_agent import ReportManager as _RM
         while True:
@@ -1397,6 +1732,36 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                 }, node_id=node.id)
                 last_emitted_msg = msg
                 last_emit_t = now
+
+            # Structured progress for the Studio Distill card: overall %,
+            # the section being written RIGHT NOW, done count and the
+            # planned total (outline length). The section-file stream below
+            # only ever surfaces FINISHED sections — without a total, the
+            # card read "4/4 written" while two sections were still coming.
+            try:
+                if report_id:
+                    _folder = _Path(_RM._get_report_folder(report_id))
+                    _prog = {}
+                    _pf = _folder / "progress.json"
+                    if _pf.exists():
+                        _prog = json.loads(_pf.read_text(encoding="utf-8"))
+                    _total = 0
+                    _of = _folder / "outline.json"
+                    if _of.exists():
+                        _outline = json.loads(_of.read_text(encoding="utf-8"))
+                        _total = len(_outline.get("sections") or [])
+                    _sig = (_prog.get("progress"), _prog.get("current_section"),
+                            len(_prog.get("completed_sections") or []), _total)
+                    if _sig != last_prog_sig:
+                        last_prog_sig = _sig
+                        ctx.emit_event("report_progress", {
+                            "progress": _prog.get("progress", pct),
+                            "current_section": _prog.get("current_section") or "",
+                            "completed": len(_prog.get("completed_sections") or []),
+                            "total_sections": _total,
+                        }, node_id=node.id)
+            except Exception as _e:  # noqa: BLE001
+                logger.debug(f"report_progress emit skipped: {_e}")
 
             # Scan for newly-written section markdown files. ReportAgent
             # saves each section as `section_NN.md` into the report's
@@ -1459,6 +1824,25 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
         if md:
             (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
             ctx.report_markdown = md
+            # Pre-generate the download PDF so the button is an instant file
+            # transfer (the "paper site" model). Best-effort — a PDF failure
+            # must never fail the run; the endpoint can lazily retry later.
+            try:
+                from .report_pdf import ensure_report_pdf
+                ensure_report_pdf(ctx.run_dir)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"report pdf pre-generation skipped: {e}")
+
+    # The resident sim env's LAST consumer is the report agent's interview
+    # tool. With the report written, that subprocess only holds ~1.5-2GB
+    # (torch + recsys BERT + both platform envs) — 8 of these piled up and
+    # OOM-killed new runs. Release it; on-disk artifacts are untouched.
+    if ctx.simulation_id:
+        try:
+            from .simulation_runner import SimulationRunner
+            SimulationRunner.shutdown_env(ctx.simulation_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} env release skipped: {e}")
 
     ctx.emit(node.id, 100, "Report complete")
 
@@ -1571,7 +1955,148 @@ def handle_multi_agent(ctx: NodeContext, node: WorkflowNode) -> None:
 # ------------------------------------------------------------------ Dispatch table
 
 
+def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
+    """Topic → World. Reconstruct the social SYSTEM (institutions / groups /
+    transmission channels + a directed influence graph) BEFORE any agent, then
+    seed an organization-first population from it. Produces 00_world.json and
+    00_population.json and emits the world graph so the UI can show 'Build the
+    World' up front. Runs upstream of everything; nothing downstream depends on
+    it yet, so it can't break the existing pipeline."""
+    ctx.emit(node.id, 0, "Building the world…")
+    from . import world_builder, population_from_world
+
+    ta = getattr(ctx, "topic_analysis", None)
+    if not ta:
+        try:
+            from .scoping import analyze_topic
+            ta = analyze_topic(ctx.requirement) or {}
+            ctx.topic_analysis = ta
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} topic analysis failed: {e}")
+            ta = {}
+
+    # Load the ontology the ontology_generation step just produced, so the world
+    # INSTANTIATES it (ontology → world, per the design). None if that stage
+    # didn't run (then we derive an ontology from the world as a fallback below).
+    onto_in = None
+    try:
+        _op = ctx.run_dir / "00_ontology.json"
+        if _op.exists():
+            onto_in = json.loads(_op.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} ontology load skipped: {e}")
+
+    # Ground the world in the user's uploaded document. Two sources feed the SAME
+    # single graph (build_world stays the only graph builder — nothing draws a
+    # competing one):
+    #   • real_entities: concrete names a heavier extractor (Zep) pulled from a
+    #     long doc. When Zep is enabled, entity_extraction runs BEFORE build_world
+    #     (see workflow_planner ordering) and leaves them in 02b_graph_data.json.
+    #   • doc_text: the raw document text, for short/medium docs read in one shot.
+    real_entities = None
+    try:
+        _gp = ctx.run_dir / "02b_graph_data.json"
+        if _gp.exists():
+            _gd = json.loads(_gp.read_text(encoding="utf-8"))
+            _names = [n.get("name") for n in (_gd.get("nodes") or [])
+                      if isinstance(n, dict) and n.get("name")
+                      and not str(n.get("id", "")).startswith("w:")]  # skip our own world hubs
+            real_entities = _names or None
+            if real_entities:
+                logger.info(f"{node.id} grounding world in {len(real_entities)} "
+                            f"Zep-extracted entities from the document")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} entity grounding skipped: {e}")
+
+    try:
+        world = world_builder.build_world(
+            ctx.requirement, ta, ontology=onto_in,
+            doc_text=getattr(ctx, "doc_text", None), real_entities=real_entities)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} world build failed: {e}")
+        ctx.emit(node.id, 100, "World step skipped")
+        return
+
+    ctx.save("00_world.json", world)
+    ctx.world = world
+
+    from ..models.project import ProjectManager
+    # Project identity. ontology_generation normally mints project_id already;
+    # only create one here as a fallback (that stage absent / failed), or
+    # profile_generation fails with "requires project_id".
+    if not ctx.project_id:
+        try:
+            _proj = ProjectManager.create_project(
+                name=(ctx.requirement or "Workflow")[:60])
+            _proj.simulation_requirement = ctx.requirement or ""
+            _txt = "\n".join(filter(None, [
+                ctx.requirement or "", world.get("summary", "")]))
+            _proj.total_text_length = len(_txt)
+            # Persist — get_project() reloads from project.json, so an in-memory
+            # set is lost and prepare_simulation 400s with projectMissingRequirement.
+            ProjectManager.save_project(_proj)
+            ProjectManager.save_extracted_text(_proj.project_id, _txt or ctx.requirement or "topic")
+            ctx.project_id = _proj.project_id
+            logger.info(f"{node.id} created project {_proj.project_id} (world path, no ontology stage)")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} project creation failed: {e}")
+    # Regardless of who created the project, drop the world into its exact dir so
+    # the profile generator matches it by project_id (candidate #1) rather than
+    # the ambiguous _run_* glob (which could pick a stale prior run).
+    if ctx.project_id:
+        try:
+            _pdir = Path(ProjectManager._get_project_dir(ctx.project_id))
+            _pdir.mkdir(parents=True, exist_ok=True)
+            (_pdir / "00_world.json").write_text(
+                json.dumps(world, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Only derive an ontology FROM the world when ontology_generation did NOT
+    # produce one (fallback). When it did, keep the real ontology intact — the
+    # world instantiates it — and don't re-emit (that handler already emitted).
+    if not onto_in:
+        try:
+            onto = world_builder.world_to_ontology(world)
+            ctx.save("00_ontology.json", {"ontology": onto})
+            for t in onto.get("entity_types", []):
+                ctx.emit_event("ontology_entity_type", {
+                    "name": t.get("name", ""), "description": t.get("description", ""),
+                })
+                time.sleep(0.05)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} derived ontology failed: {e}")
+
+    try:
+        population = population_from_world.build_population(world, ctx.agent_count or 100)
+        ctx.save("00_population.json", population)
+        ctx.population = population
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population build failed: {e}")
+
+    core = world_builder.decision_core(world)
+    ctx.emit_event("world_built", {
+        "summary": world.get("summary", ""),
+        "domains": world.get("domains", []),
+        "countries": world.get("countries", []),
+        "key_variables": world.get("key_variables", []),
+        "decision_core": [n["name"] for n in core],
+        "nodes": [{"id": n["id"], "name": n["name"], "kind": n["kind"],
+                   "category": n["category"], "authority": n["authority"],
+                   "influence": n["influence"]} for n in world.get("nodes", [])],
+        "edges": [{"from": e["from"], "to": e["to"], "strength": e["strength"]}
+                  for e in world.get("edges", [])],
+    })
+    n_core = len(core)
+    n_chan = sum(1 for n in world.get("nodes", []) if n.get("kind") == "channel")
+    ctx.emit(node.id, 100,
+             f"World ready · {len(world.get('nodes', []))} nodes "
+             f"({n_core} decision-core, {n_chan} channels), "
+             f"{len(world.get('edges', []))} influence links")
+
+
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
+    "world_building":         handle_world_building,
     "stakeholder_expansion":  handle_stakeholder_expansion,
     "ontology_generation":    handle_ontology_generation,
     "graph_construction":     handle_graph_construction,

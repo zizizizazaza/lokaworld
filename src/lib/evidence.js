@@ -131,6 +131,30 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;');
 }
 
+// Escape a value destined for an HTML ATTRIBUTE (href/src). escapeHtml does NOT
+// escape quotes, so a value containing a `"` could break out of the attribute
+// and inject markup — the citation href/domain come from regex-extracted text
+// in LLM-generated report bodies, so they are untrusted. Also quote the & so a
+// literal &sz= etc. stays intact.
+function escapeAttr(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// Attribute-safe URL for href: only http(s)/mailto/anchors/relative pass; any
+// other scheme (javascript:, data:, …) is dropped to '#'. Then attribute-escape
+// so an embedded quote can't break out. Belt-and-suspenders against XSS via a
+// crafted citation URL in a report body.
+function safeUrl(u) {
+  const raw = String(u == null ? '' : u).trim();
+  if (!/^(https?:|mailto:|#|\/)/i.test(raw)) return '#';
+  return escapeAttr(raw);
+}
+
 // Recursively collect text nodes under `root`, skipping nodes that are
 // already inside a pill, a link, a script/style, or a table header (we don't
 // pill-ify citations inside <th> — they're column labels, not prose).
@@ -212,6 +236,7 @@ export function annotateSectionEvidence(sectionEl) {
 
   const h2 = sectionEl.querySelector('.report-section__h')
     || sectionEl.querySelector('.cd-report-section__h')
+    || sectionEl.querySelector('.st-rr-sec-hd')   // studio Report tab header row
     || sectionEl.querySelector('h2');
   if (h2 && h2.parentNode) {
     h2.parentNode.insertBefore(bar, h2.nextSibling);
@@ -289,7 +314,9 @@ export function renderEvidenceSummaryHtml(ev) {
     `<div class="ev-sum__stat-lbl">${label}</div></div>`;
 
   const realRows = ev.real.map(r => {
-    const dom = escapeHtml(r.domain || '');
+    // Attribute-escape the domain — it lands inside the favicon src's query
+    // string, so a `"` in it would otherwise break out of the attribute.
+    const dom = escapeAttr(r.domain || '');
     // Favicon via Google's service. onerror hides the <img> so the row degrades
     // to text-only when a domain has no icon / the service is unreachable.
     const fav = dom
@@ -297,16 +324,24 @@ export function renderEvidenceSummaryHtml(ev) {
       : '';
     return `
     <li class="ev-sum__row">
-      <a class="ev-sum__link" href="${r.href}" target="_blank" rel="noopener noreferrer">${fav}<span class="ev-sum__dom">${escapeHtml(r.label)}</span></a>
+      <a class="ev-sum__link" href="${safeUrl(r.href)}" target="_blank" rel="noopener noreferrer">${fav}<span class="ev-sum__dom">${escapeHtml(r.label)}</span></a>
       <span class="ev-sum__count">${r.count}×</span>
     </li>`;
   }).join('');
 
-  const simRows = ev.sim.length ? ev.sim.map(s => `
+  const simRows = ev.sim.length ? ev.sim.map(s => {
+    // Some quotes already begin/end with a quote character (the backend stored
+    // the speaker's words already quoted); we wrap every quote in “ ” below, so
+    // without stripping we'd render a doubled quote (““…”). Trim any leading/
+    // trailing straight or curly quotes first, then apply the one wrapper.
+    const clean = String(s.text || '').trim().replace(/^["'“”«»]+/, '').replace(/["'“”«»]+$/, '').trim();
+    const shown = clean.slice(0, 260);
+    return `
     <li class="ev-sum__simrow">
-      <div class="ev-sum__simtext">“${escapeHtml(s.text.slice(0, 260))}${s.text.length > 260 ? '…' : ''}”</div>
+      <div class="ev-sum__simtext">“${escapeHtml(shown)}${clean.length > 260 ? '…' : ''}”</div>
       ${s.section ? `<div class="ev-sum__simsec">${escapeHtml(s.section)}</div>` : ''}
-    </li>`).join('') : '';
+    </li>`;
+  }).join('') : '';
 
   return `
     <div class="ev-sum">

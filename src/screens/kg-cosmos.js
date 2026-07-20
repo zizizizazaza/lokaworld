@@ -86,14 +86,21 @@ export function mountCosmosGraph(canvas, modal, getData) {
     backgroundColor: '#0a0a0c',
 
     // Visuals — node size scales with degree so hubs visually dominate.
+    // Confirmed decision-core agents (n.core) render in the orange accent and
+    // a size bump so the "who drives the outcome" cluster reads at a glance,
+    // distinct from the ecosystem around it. (Cosmograph's WebGL points have
+    // no per-node stroke, so we signal core membership by hue + size instead.)
     nodeColor: (n) => {
+      if (n.core) return hexToRGBA('#fb7c4d');
       if (n.color && /^#[0-9a-f]{6}$/i.test(n.color)) return hexToRGBA(n.color);
       return ENTITY_COLORS[n.type] || FALLBACK_COLOR;
     },
-    // Mid-range sizes — non-hub nodes 3px, hubs up to ~10px.
+    // Mid-range sizes — non-hub nodes 3px, hubs up to ~10px. Core agents get a
+    // floor of 8px so the decision core never disappears into the dust.
     nodeSize: (n) => {
       const d = n._deg || 0;
-      return Math.max(3, Math.min(10, 3 + Math.sqrt(d) * 0.7));
+      const base = Math.max(3, Math.min(10, 3 + Math.sqrt(d) * 0.7));
+      return n.core ? Math.max(8, base + 3) : base;
     },
     nodeSizeScale: 1,
     // Greyout values only apply WHEN a selection is active (pulse).
@@ -108,7 +115,9 @@ export function mountCosmosGraph(canvas, modal, getData) {
     linkColor: 'rgba(180,190,210,0.22)',
     linkWidth: 0.55,
     linkWidthScale: 1,
-    linkArrows: false,
+    // Directed arrows: the influence graph's edges are causal (A shapes B), so
+    // show direction. Harmless on the older undirected-ish graphs.
+    linkArrows: true,
     curvedLinks: false,
     linkGreyoutOpacity: 0.04,
 

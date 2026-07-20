@@ -902,11 +902,11 @@ export function createReport() {
   // the chat LLM would happily copy `governmentagency_1_regionalmy_1_296`
   // tokens straight into its replies.
   const _ID_TYPE_MAP = {
-    governmentagency: '政府机构', mediaoutlet: '媒体',
-    transportoperator: '运输运营商', financialinstitution: '金融界',
-    hospitalitybusiness: '酒店餐饮业', constructioncompany: '建筑工程公司',
-    socialmediainfluencer: '社交媒体意见领袖', travelplatform: '旅游平台',
-    person: '受访者', organization: '机构',
+    governmentagency: 'government agency', mediaoutlet: 'media outlet',
+    transportoperator: 'transport operator', financialinstitution: 'financial sector',
+    hospitalitybusiness: 'hospitality business', constructioncompany: 'construction company',
+    socialmediainfluencer: 'social media influencer', travelplatform: 'travel platform',
+    person: 'interviewee', organization: 'organization',
   };
   function stripMachineIds(text) {
     if (!text) return text;
@@ -922,9 +922,9 @@ export function createReport() {
       (match, prefix) => {
         const low = prefix.toLowerCase();
         for (const [key, label] of Object.entries(_ID_TYPE_MAP)) {
-          if (low.startsWith(key)) return `[${label}代表]`;
+          if (low.startsWith(key)) return `[${label} representative]`;
         }
-        return '[受访者]';
+        return '[interviewee]';
       }
     );
     return s;
@@ -1249,6 +1249,82 @@ export function createReport() {
         </section>
       ` : '';
 
+      // ── Decision core positions ─────────────────────────────────────
+      // Deterministic section built from the action log joined to profile
+      // departments (analytics.department_positions), NOT from LLM prose — so
+      // the "which unit pushed which way, backed by how many actions" table is
+      // grounded in real simulation behaviour. Rendered only when the run had
+      // department signal (org-angle topics); person-level runs skip it.
+      const _deptPos = (data.analytics || {}).department_positions || {};
+      const _deptRows = Array.isArray(_deptPos.rows) ? _deptPos.rows : [];
+      const _STANCE_COLOR = {
+        Supportive: '#0F7B6C', Opposed: '#dc2626', Mixed: '#c2a15a', Neutral: '#64748b',
+      };
+      const coreDeptsHtml = (_deptPos.has_data && _deptRows.length) ? `
+        <section class="report-section" style="${SECTION_STYLE}">
+          <h2 class="report-section__h" style="${H2_STYLE}">Decision Core Positions</h2>
+          <div class="report-section__body" style="${BODY_STYLE}">
+            <p style="margin:0 0 16px;">Where each decision-core unit landed once its staff and the wider world had interacted for the full run — stance inferred from the tone of that unit's actions, and the count of actions backing it.</p>
+            <table class="report-data-table" style="width:100%;border-collapse:collapse;font-family:'Inter Tight',sans-serif;font-size:14px;margin:0 0 22px;">
+              <thead>
+                <tr style="border-bottom:2px solid #e2e8f0;text-align:left;">
+                  <th style="padding:8px 10px;">Department</th>
+                  <th style="padding:8px 10px;">Stance</th>
+                  <th style="padding:8px 10px;text-align:right;">Supportive</th>
+                  <th style="padding:8px 10px;text-align:right;">Opposed</th>
+                  <th style="padding:8px 10px;text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${_deptRows.map(r => `
+                  <tr style="border-bottom:1px solid #eef2f7;">
+                    <td style="padding:8px 10px;font-weight:600;">${_esc(r.department)}</td>
+                    <td style="padding:8px 10px;"><span style="color:${_STANCE_COLOR[r.stance] || '#64748b'};font-weight:600;">${_esc(r.stance)}</span></td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.pos}</td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.neg}</td>
+                    <td style="padding:8px 10px;text-align:right;font-family:'JetBrains Mono',monospace;">${r.total_actions}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+            <div class="inline-chart" data-chart="deptsentiment"></div>
+          </div>
+        </section>
+      ` : '';
+
+      // ── KPI band + BLUF (bottom-line-up-front) ──────────────────────
+      // Surface the simulation's scale + the headline call before any prose,
+      // consulting-report style. Each KPI renders only when its datum exists,
+      // so lite runs degrade cleanly.
+      const _an = data.analytics || {};
+      const _sTl = (_an.sentiment && _an.sentiment.timeline) || [];
+      const _kpis = [];
+      const _agents = data.profileCount || (data.agents && data.agents.total) || 0;
+      if (_agents) _kpis.push({ v: Number(_agents).toLocaleString(), k: 'Agents simulated' });
+      if (_sTl.length) _kpis.push({ v: String(_sTl.length), k: 'Interaction rounds' });
+      if (Array.isArray(_an.actionmix) && _an.actionmix.length) {
+        const _tot = _an.actionmix.reduce((a, b) => a + (Number(b.value) || 0), 0);
+        if (_tot) _kpis.push({ v: _tot.toLocaleString(), k: 'Agent actions' });
+      }
+      const _lastS = _sTl.length ? _sTl[_sTl.length - 1] : null;
+      if (_lastS && _lastS.score != null) {
+        _kpis.push({ v: `${Math.round(_lastS.score)}<span style="font-size:0.5em;color:#94a3b8;">/100</span>`, k: 'Crowd sentiment' });
+      }
+      const _shownKpis = _kpis.slice(0, 4);
+      const kpiBandHtml = _shownKpis.length ? `
+        <div class="report-doc__kpis" style="display:flex;flex-wrap:wrap;gap:0;border:1px solid #e2e8f0;border-radius:10px;margin-top:26px;overflow:hidden;">
+          ${_shownKpis.map((s, i) => `
+            <div style="flex:1 1 140px;min-width:130px;padding:18px 22px;${i < _shownKpis.length - 1 ? 'border-right:1px solid #e2e8f0;' : ''}">
+              <div style="font-family:'Source Serif 4',serif;font-size:30px;line-height:1.05;color:#0f172a;font-weight:600;">${s.v}</div>
+              <div style="font-family:'Inter Tight',sans-serif;font-size:12px;color:#64748b;margin-top:6px;letter-spacing:0.02em;">${s.k}</div>
+            </div>`).join('')}
+        </div>` : '';
+      const blufHtml = adapted.abstract ? `
+        <div class="report-doc__bluf" style="margin-top:24px;padding:16px 20px;border-left:4px solid #c2a15a;border-radius:0 10px 10px 0;background:#faf8f2;">
+          <span style="display:block;font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a9853f;margin-bottom:8px;">Bottom line</span>
+          <div style="${BODY_STYLE}font-style:normal;color:#1e293b;">${adapted.abstract}</div>
+        </div>` : '';
+
       docEl.innerHTML = `
         <header class="report-doc__head" style="padding:48px 48px 32px;">
           <div class="report-doc__top">
@@ -1304,9 +1380,11 @@ export function createReport() {
           </div>
           <h1 class="report-doc__title" style="font-family:'Source Serif 4',serif;font-size:34px;line-height:1.25;margin:0 0 16px;color:#0f172a;">${adapted.title || 'Loka Analysis Report'}</h1>
           ${adapted.subtitle ? `<p class="report-doc__byline" style="font-family:'Source Serif 4',serif;font-size:18px;color:#475569;margin:0 0 20px;font-style:italic;"><span>${adapted.subtitle}</span></p>` : ''}
-          ${adapted.abstract ? `<div class="report-doc__abstract" style="${BODY_STYLE}padding:2px 0 2px 22px;border-left:0;margin-top:24px;font-style:italic;color:#334155;">${adapted.abstract}</div>` : ''}
+          ${blufHtml}
+          ${kpiBandHtml}
         </header>
         ${sectionsHtml}
+        ${coreDeptsHtml}
         ${risksHtml}
         ${refsHtml}
         <footer class="report-doc__foot" style="padding:32px 48px;border-top:1px solid #e2e8f0;font-family:'JetBrains Mono',monospace;font-size:11px;color:#94a3b8;">
@@ -1602,6 +1680,42 @@ export function createReport() {
     _doDownloadPdf._busy = true;
     const doc = el.querySelector('.report-doc');
     if (!doc) { _doDownloadPdf._busy = false; return; }
+    // Fast path: the backend pre-generates a real vector PDF at report
+    // completion (05d_report.pdf; older projects get it generated once on
+    // first download) — instant transfer, selectable text. Any failure
+    // (401 in share mode, 503 renderer unavailable, network) falls through
+    // to the legacy client-side page-by-page rasterizer below.
+    if (el._projectId) {
+      const fastLabel = triggerBtn ? (triggerBtn.querySelector('span') || triggerBtn) : null;
+      const fastPrev = fastLabel ? fastLabel.textContent : null;
+      try {
+        if (triggerBtn) triggerBtn.disabled = true;
+        if (fastLabel) fastLabel.textContent = 'Preparing…';
+        const { authFetch } = await import('../lib/api.js');
+        const res = await authFetch(`/api/project/${encodeURIComponent(el._projectId)}/report.pdf`);
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = ((el._reportTitle || 'Loka Report')
+            .replace(/[\\/:*?"<>|]+/g, '').slice(0, 80) || 'Loka Report') + '.pdf';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          if (fastLabel) {
+            fastLabel.textContent = 'Downloaded';
+            setTimeout(() => { fastLabel.textContent = fastPrev || 'Download PDF'; }, 1400);
+          }
+          if (triggerBtn) triggerBtn.disabled = false;
+          _doDownloadPdf._busy = false;
+          return;
+        }
+      } catch (_) { /* fall through to the client-side renderer */ }
+      if (fastLabel && fastPrev) fastLabel.textContent = fastPrev;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
     // Lock the button + show a brief "generating" state so users
     // understand multi-page rendering takes a moment. Buttons with an
     // icon + <span> label only swap the span so the icon stays put.
@@ -1764,10 +1878,9 @@ export function createReport() {
     const date = now.toLocaleDateString('en-US',
       { year: 'numeric', month: 'long', day: 'numeric' });
     const title = el._reportTitle || 'Loka Analysis Report';
-    const projId = el._projectId || 'unknown';
     const cite =
       `Loka Research (${yyyy}). ${title}. ` +
-      `LokaWorld multi-agent simulation. Project ID: ${projId}. ` +
+      `LokaWorld multi-agent simulation. ` +
       `Retrieved ${date}.`;
     try {
       await navigator.clipboard.writeText(cite);

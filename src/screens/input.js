@@ -218,6 +218,50 @@ export function createInput(onSubmit) {
                 Run simulation <span aria-hidden="true">→</span>
               </button>
             </div>
+
+            <!-- Step-0 confirm panel: classification + editable hierarchy.
+                 Filled after the first click on Run simulation; the run only
+                 starts from [Confirm & run] (or Skip). -->
+            <div id="sc-confirm" style="display:none; margin-top:14px; border:1px solid rgba(0,0,0,0.10); border-radius:12px; padding:16px 18px; background:#fbfaf8;">
+              <!-- P0-1 narrative layer: one plain-language sentence + a 3-step
+                   strip so a first-time visitor grasps the frame before wading
+                   into the roster terms below. -->
+              <div style="font-size:0.86rem; line-height:1.55; color:var(--flow-fg,#101116); margin:0 0 10px;">
+                LokaWorld first pins down <b style="color:#fb7c4d;">who decides the outcome</b>, then recruits <b style="color:#2383E2;">the whole world</b> around them, and lets them interact for real over many rounds.
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; margin:0 0 14px; font-family:'Inter Tight',sans-serif; font-size:0.78rem; color:var(--flow-muted,#787774);">
+                <span style="display:inline-flex; align-items:center; gap:5px;"><span aria-hidden="true">◎</span> Frame the deciders</span>
+                <span aria-hidden="true" style="color:var(--flow-muted-soft,#b8b6b2);">→</span>
+                <span style="display:inline-flex; align-items:center; gap:5px;"><span aria-hidden="true">⤢</span> Expand the world</span>
+                <span aria-hidden="true" style="color:var(--flow-muted-soft,#b8b6b2);">→</span>
+                <span style="display:inline-flex; align-items:center; gap:5px;"><span aria-hidden="true">◈</span> Simulate N rounds</span>
+              </div>
+              <div style="font-family:'Inter Tight',sans-serif; font-size:0.95rem; font-weight:600; color:var(--flow-fg,#101116);">Simulation frame <span id="sc-confirm-angle" style="color:#fb7c4d;"></span></div>
+              <p id="sc-confirm-sum" style="font-size:0.85rem; color:var(--flow-muted,#787774); margin:6px 0 10px;"></p>
+              <div style="font-family:'JetBrains Mono',monospace; font-size:0.66rem; letter-spacing:0.06em; text-transform:uppercase; color:#fb7c4d; margin:2px 0 6px;">Decision core — who drives the outcome <span title="Like a film's lead cast: the named organizations whose choices actually move the outcome. Their internal departments become the agents at the center of the world." style="cursor:help; color:#fb7c4d; border:1px solid rgba(251,124,77,0.45); border-radius:50%; width:13px; height:13px; display:inline-flex; align-items:center; justify-content:center; font-size:0.6rem; text-transform:none; letter-spacing:0;">?</span></div>
+              <p style="font-size:0.78rem; color:var(--flow-muted,#787774); margin:0 0 8px;">These organizations' internal departments become simulated agents, each locked to its unit's mandate. Remove any unit or add your own.</p>
+              <div id="sc-confirm-tree" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+              <div id="sc-confirm-add" style="display:none; margin-top:10px;">
+                <input id="sc-add-name" placeholder="Add a unit, e.g. Ministry of Tourism" style="border:1px solid rgba(0,0,0,0.12); border-radius:8px; padding:7px 10px; font-size:0.82rem; width:240px;">
+                <button type="button" id="sc-add-btn" class="sc-param__chip" style="margin-left:6px;">Add</button>
+              </div>
+              <div id="sc-axes-wrap" style="display:none; margin-top:14px; border-top:1px dashed rgba(0,0,0,0.10); padding-top:12px;">
+                <div style="font-family:'JetBrains Mono',monospace; font-size:0.66rem; letter-spacing:0.06em; text-transform:uppercase; color:#2383E2; margin-bottom:6px;">World roster — everyone else in the simulation <span title="Like casting directions for the extras: each line is a direction the world grows along, and at run time it fills out into dozens of named stakeholders who react around the decision core." style="cursor:help; color:#2383E2; border:1px solid rgba(35,131,226,0.45); border-radius:50%; width:13px; height:13px; display:inline-flex; align-items:center; justify-content:center; font-size:0.6rem; text-transform:none; letter-spacing:0;">?</span></div>
+                <p style="font-size:0.78rem; color:var(--flow-muted,#787774); margin:0 0 8px;">Each line below is a direction the world expands along: at run time it grows into 40-80 named stakeholders that become agents around the decision core. Names written in a line are guaranteed seats; delete a line and that slice of the world disappears. Edit the text directly.</p>
+                <div id="sc-axes-list" style="margin-top:8px; display:flex; flex-direction:column; gap:5px;"></div>
+                <div style="margin-top:8px;">
+                  <input id="sc-axis-add-input" placeholder="Add an axis, e.g. 跨境电商平台（Temu、Shein、速卖通…）" style="border:1px solid rgba(0,0,0,0.12); border-radius:8px; padding:7px 10px; font-size:0.82rem; width:340px;">
+                  <button type="button" id="sc-axis-add-btn" class="sc-param__chip" style="margin-left:6px;">Add axis</button>
+                </div>
+              </div>
+              <div style="margin-top:14px; display:flex; gap:10px; align-items:center;">
+                <button type="button" class="flow-btn" id="btn-confirm-run">Confirm &amp; run →</button>
+                <button type="button" id="btn-skip-confirm" style="background:none; border:none; color:var(--flow-muted,#787774); font-size:0.82rem; cursor:pointer; text-decoration:underline;">Skip — run without confirming</button>
+              </div>
+              <!-- P0-1: tell the user what the next couple of minutes look like
+                   so Confirm & run doesn't feel like stepping off a cliff. -->
+              <p id="sc-confirm-next" style="font-size:0.76rem; color:var(--flow-muted-soft,#9b9995); margin:10px 0 0;"></p>
+            </div>
           </div>
         </div>
       </div>
@@ -409,7 +453,7 @@ export function createInput(onSubmit) {
   const uploadInput    = el.querySelector('#scenario-file-input');
   const uploadCheck    = el.querySelector('#pill-upload');
 
-  submitBtn.addEventListener('click', async () => {
+  async function doSubmit(topicAnalysis) {
     const scenario = ta.value.trim();
     if (!scenario) { ta.focus(); return; }
 
@@ -496,7 +540,137 @@ export function createInput(onSubmit) {
       economicModels,
       analysisFocus,
       docText,
+      topicAnalysis,
     });
+  }
+
+  // ── Step-0 confirm flow: analyze → show editable structure → run ──────
+  // First click on Run simulation fetches the classification + proposed
+  // hierarchy; the run starts from Confirm & run (edits applied) or Skip.
+  let confirmStructure = [];   // org: [{name,mandate,children}]; person: segments
+  let confirmAngle = 'population';
+  let confirmAxes = [];        // expansion axes (title + example names per line)
+  const confirmBox = el.querySelector('#sc-confirm');
+
+  function renderAxes() {
+    const wrap = el.querySelector('#sc-axes-wrap');
+    const list = el.querySelector('#sc-axes-list');
+    if (!confirmAxes.length) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    // Each axis is an EDITABLE line: the member names live in the text
+    // (e.g. "商业银行（工商银行、建设银行…）"), and the expansion stage treats
+    // every named member as REQUIRED — so editing the line = pinning/removing
+    // specific banks/media/companies, same control depth as the department tree.
+    const coreName = (confirmStructure[0] && confirmStructure[0].name) || null;
+    list.innerHTML = confirmAxes.map((a, i) => `
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="font-family:'JetBrains Mono',monospace; font-size:0.7rem; color:var(--flow-muted,#787774);">${String(i + 1).padStart(2, '0')}${coreName && a.includes(coreName) ? '<b style="color:#fb7c4d;" title="this axis mirrors the decision core above">·core</b>' : ''}</span>
+        <input class="sc-axis-input" data-axis-i="${i}" value="${a.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
+               style="flex:1; border:1px solid rgba(0,0,0,0.10); border-radius:6px; padding:5px 8px; font-size:0.8rem; color:var(--flow-fg,#101116); background:#fff;">
+        <b data-axis-del="${i}" style="cursor:pointer; color:#dc2626; font-weight:600;">×</b>
+      </div>`).join('');
+    list.querySelectorAll('.sc-axis-input').forEach(inp => inp.addEventListener('change', () => {
+      confirmAxes[parseInt(inp.dataset.axisI, 10)] = inp.value.trim();
+    }));
+    list.querySelectorAll('[data-axis-del]').forEach(b => b.addEventListener('click', () => {
+      confirmAxes.splice(parseInt(b.dataset.axisDel, 10), 1);
+      renderAxes();
+    }));
+  }
+  el.querySelector('#sc-axis-add-btn').addEventListener('click', () => {
+    const inp = el.querySelector('#sc-axis-add-input');
+    const v = (inp.value || '').trim();
+    if (!v) return;
+    confirmAxes.push(v);
+    inp.value = '';
+    renderAxes();
+  });
+
+  function renderTree() {
+    const tree = el.querySelector('#sc-confirm-tree');
+    const isOrg = confirmAngle !== 'population';
+    el.querySelector('#sc-confirm-add').style.display = isOrg ? '' : 'none';
+    if (!confirmStructure.length) {
+      tree.innerHTML = `<span style="font-size:0.82rem;color:var(--flow-muted,#787774);">${isOrg ? 'No structure proposed — the run will derive it dynamically.' : 'Person-level simulation — agents are sampled per round exactly like the original pipeline.'}</span>`;
+      return;
+    }
+    tree.innerHTML = confirmStructure.map((u, i) => {
+      if (!isOrg) {
+        return `<span class="sc-param__chip is-on" style="cursor:default;">${u.name}${u.share != null ? ` · ${Math.round(u.share * 100)}%` : ''}</span>`;
+      }
+      const kids = (u.children || []).length ? ` <i style="font-style:normal;color:var(--flow-muted,#787774);">(${u.children.join(' / ')})</i>` : '';
+      return `<span class="sc-param__chip is-on" title="${(u.mandate || '').replace(/"/g, '&quot;')}" style="cursor:default;">${u.name}${kids}
+        <b data-del="${i}" style="cursor:pointer;color:#dc2626;margin-left:4px;font-weight:600;">×</b></span>`;
+    }).join('');
+    tree.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      confirmStructure.splice(parseInt(b.dataset.del, 10), 1);
+      renderTree();
+    }));
+  }
+
+  el.querySelector('#sc-add-btn').addEventListener('click', () => {
+    const inp = el.querySelector('#sc-add-name');
+    const name = (inp.value || '').trim();
+    if (!name) return;
+    confirmStructure.push({ name, mandate: '', children: [] });
+    inp.value = '';
+    renderTree();
+  });
+
+  submitBtn.addEventListener('click', async () => {
+    const scenario = ta.value.trim();
+    if (!scenario) { ta.focus(); return; }
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Analyzing topic…';
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const r = await authFetchJson('/api/workflow/analyze-topic', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: scenario }),
+      });
+      const d = (r && r.data) || {};
+      confirmAngle = d.angle || 'population';
+      confirmStructure = Array.isArray(d.structure) ? d.structure : [];
+      confirmAxes = Array.isArray(d.axes) ? d.axes.slice() : [];
+      el.querySelector('#sc-confirm-angle').textContent = `· ${confirmAngle}`;
+      el.querySelector('#sc-confirm-sum').textContent = d.summary || '';
+      // Preview the next ~2 minutes, echoing the live agent/round settings so
+      // the number the user picked shows up in the promise.
+      const nRounds = parseInt(sliderR.value, 10) || 10;
+      const nAgents = parseInt(sliderA.value, 10) || 100;
+      el.querySelector('#sc-confirm-next').textContent =
+        `Next ~2 minutes: you'll watch the world get built — stakeholders recruited into ${nAgents.toLocaleString()} agents, then ${nRounds} rounds of real interaction — before the report lands.`;
+      confirmBox.style.display = '';
+      confirmBox._marginals = d.marginals || {};
+      confirmBox._summary = d.summary || '';
+      renderTree();
+      renderAxes();
+      confirmBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (err) {
+      // analysis unavailable (offline / auth) — run exactly as before
+      console.warn('analyze-topic failed, running unconfirmed:', err);
+      await doSubmit(null);
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = 'Run simulation <span aria-hidden="true">→</span>';
+    }
+  });
+
+  el.querySelector('#btn-confirm-run').addEventListener('click', () => {
+    confirmBox.style.display = 'none';
+    doSubmit({
+      angle: confirmAngle,
+      suggested_angle: confirmAngle,
+      summary: confirmBox._summary || '',
+      marginals: confirmBox._marginals || {},
+      structure: confirmStructure,
+      // read the live input values — covers edits without a blur/change event
+      axes: [...el.querySelectorAll('.sc-axis-input')].map(i => i.value.trim()).filter(Boolean),
+    });
+  });
+  el.querySelector('#btn-skip-confirm').addEventListener('click', () => {
+    confirmBox.style.display = 'none';
+    doSubmit(null);
   });
 
   ta.addEventListener('keydown', e => {

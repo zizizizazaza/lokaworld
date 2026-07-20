@@ -89,3 +89,35 @@ class Project(Base):
 
     def __repr__(self) -> str:
         return f"<Project {self.id} owner={self.owner_id} status={self.status}>"
+
+
+class InviteCode(Base):
+    """A single-use invite code, redeemed once and then bound to the user
+    who redeemed it.
+
+    Semantics (vs. the legacy shared-passphrase env list): a code is
+    consumed on first redemption — `redeemed_by` flips from NULL to the
+    Privy DID and can never be reused by anyone else. Approval then lives
+    on the USER (users.meta.invite_redeemed), so it survives device /
+    browser changes: the gate checks the user, not a per-request header.
+    """
+
+    __tablename__ = "invite_codes"
+
+    # The code itself is the primary key — stored lowercased so lookups
+    # are case-insensitive without a functional index.
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # NULL = unredeemed. Once set, this code is spent.
+    redeemed_by: Mapped[Optional[str]] = mapped_column(
+        String(200), ForeignKey("users.id"), nullable=True, index=True,
+    )
+    redeemed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, nullable=False,
+    )
+    # Optional human note ("beta wave 1", a person's name, …).
+    note: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+
+    def __repr__(self) -> str:
+        state = f"redeemed_by={self.redeemed_by[:16]}…" if self.redeemed_by else "unredeemed"
+        return f"<InviteCode {self.code} {state}>"

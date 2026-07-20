@@ -22,6 +22,49 @@ from ..utils.locale import t
 logger = get_logger('mirofish.simulation')
 
 
+def _load_world_model(project_id: Optional[str]):
+    """Load 00_world.json for a run, crash-proof. Returns (world_dict|None, source).
+
+    Tries the exact project dir FIRST (in its own guard so a later failure can't
+    stop it), then falls back to the newest _run_*/00_world.json. EVERY os call
+    (stat/exists/read/parse) is individually guarded — a stale or concurrently
+    renamed _run_* dir must never abort the whole load (that bug is exactly why
+    generator.world came up empty and agents fell back to the legacy path)."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "uploads" / "projects"
+
+    def _read(p):
+        try:
+            if p.exists():
+                return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    # 1) exact project dir
+    if project_id:
+        w = _read(root / str(project_id) / "00_world.json")
+        if w:
+            return w, str(project_id)
+
+    # 2) newest run world — guard stat() per-file so a vanished dir can't crash us
+    cands = []
+    try:
+        for p in root.glob("_run_*/00_world.json"):
+            try:
+                cands.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001
+        cands = []
+    for _mt, p in sorted(cands, key=lambda x: x[0], reverse=True):
+        w = _read(p)
+        if w:
+            return w, p.parent.name
+
+    return None, "none"
+
+
 class SimulationStatus(str, Enum):
     """模拟状态"""
     CREATED = "created"
@@ -445,6 +488,7 @@ class SimulationManager:
         progress_callback: Optional[callable] = None,
         parallel_profile_count: int = 3,
         target_agent_count: Optional[int] = None,
+        topic_analysis: Optional[dict] = None,
     ) -> SimulationState:
         """
         准备模拟环境（全程自动化）
@@ -560,7 +604,22 @@ class SimulationManager:
             
             # 传入graph_id以启用Zep检索功能，获取更丰富的上下文
             generator = OasisProfileGenerator(graph_id=state.graph_id)
-            
+
+            # Attach the world model (if this run's build_world node produced one)
+            # so matched agents get their information boundary + upstream listeners
+            # prepended to their persona. Guarded: not found → no-op.
+            _w, _src = _load_world_model(state.project_id)
+            if _w and _w.get("nodes"):
+                generator.world = _w
+                logger.info(
+                    f"profile generator: ATTACHED world model from {_src} "
+                    f"({len(_w.get('nodes', []))} nodes)")
+            else:
+                logger.warning(
+                    f"profile generator: NO world model found for project "
+                    f"{state.project_id} — agents fall back to the legacy "
+                    f"amplification path (this is why the KG won't connect)")
+
             def profile_progress(current, total, msg):
                 if progress_callback:
                     progress_callback(
@@ -591,6 +650,7 @@ class SimulationManager:
                 realtime_output_path=realtime_output_path,  # 实时保存路径
                 output_platform=realtime_platform,  # 输出格式
                 target_agent_count=target_agent_count,  # 目标agent数量（扩增）
+                analysis=topic_analysis,  # 第0步分类：决定放大维度与职责边界
             )
             
             state.profiles_count = len(profiles)
@@ -638,7 +698,16 @@ class SimulationManager:
                 )
             
             config_generator = SimulationConfigGenerator()
-            
+
+            # Attach the world model (if this run's build_world node produced one)
+            # so the influence graph reweights agent activity_level — the decision
+            # core then dominates the discourse. Guarded: not found → no-op, the
+            # run is byte-identical to before.
+            _cw, _csrc = _load_world_model(state.project_id)
+            if _cw and _cw.get("nodes"):
+                config_generator.world = _cw
+                logger.info(f"config generator: attached world model ({_csrc})")
+
             if progress_callback:
                 progress_callback(
                     "generating_config", 30,

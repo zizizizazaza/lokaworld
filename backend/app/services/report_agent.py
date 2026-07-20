@@ -42,10 +42,25 @@ _MODEL_LABELS = {
 }
 
 
+def _ends_like_sentence(text: str) -> bool:
+    """Heuristic for 'this Final Answer finished cleanly'. Accepts sentence
+    punctuation (CJK + latin), closing quotes/brackets, and markdown table
+    rows / code fences — sections legitimately end on all of these. A bare
+    word/number ending (e.g. '...is **SGD 100') reads as max_tokens
+    truncation."""
+    tail = (text or "").rstrip()
+    # Trailing emphasis/heading markup shouldn't hide the real last char.
+    tail = tail.rstrip("*_#` \t")
+    if not tail:
+        return False
+    return tail[-1] in "。．.!?！?…;；\"”'’)）]】』|>-"
+
+
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
                          analysis_focus: Optional[List[str]] = None,
+                         audience: Optional[str] = None,
                          user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
@@ -136,6 +151,56 @@ def _build_config_hints(section_title: str,
             "priorities shape what you lead with and how much depth you give."
         )
 
+    # Audience: who the report is FOR (the studio's "Who's asking?" answer).
+    # Every section gets a light framing nudge; the recommendations/strategy
+    # sections get the strongest directive since that's where the reader
+    # actually acts on the analysis. The simulation itself is untouched —
+    # same facts, narrated for a different decision-maker.
+    if audience in ("individual", "organization"):
+        is_recommendation = any(k in title_lower for k in (
+            "recommendation", "strateg", "action", "implication",
+            "decision", "outlook", "executive summary",
+        ))
+        if audience == "individual":
+            if is_recommendation:
+                out.append(
+                    "[Audience] The reader is an INDIVIDUAL (an investor, "
+                    "professional, or someone personally affected) — not an "
+                    "institution. Frame this section's recommendations as "
+                    "personal decisions: exposure and opportunities, what to "
+                    "watch, timing, and concrete practical actions one person "
+                    "can take. Do NOT advise as if the reader controls policy, "
+                    "regulation, or corporate strategy — translate those forces "
+                    "into what they mean FOR the reader instead."
+                )
+            else:
+                out.append(
+                    "[Audience] The reader is an individual (investor / "
+                    "professional / affected person). Where implications are "
+                    "drawn, favour personal relevance — costs, opportunities, "
+                    "risks as they land on one person — over institutional "
+                    "process detail."
+                )
+        else:
+            if is_recommendation:
+                out.append(
+                    "[Audience] The reader is an ORGANIZATION (policymaker, "
+                    "corporate strategy, or institutional team). Frame this "
+                    "section's recommendations as institutional decisions: "
+                    "strategic options with trade-offs, resource allocation, "
+                    "policy or operational levers, risk governance, and "
+                    "second-order effects on the organization's stakeholders. "
+                    "Avoid retail-investor style personal-finance advice."
+                )
+            else:
+                out.append(
+                    "[Audience] The reader is an organization (policymaker / "
+                    "corporate team). Where implications are drawn, favour "
+                    "institutional relevance — market structure, competitive "
+                    "position, regulatory exposure — over personal-finance "
+                    "framing."
+                )
+
     # Baseline anchor (B): the user attached a document with real figures.
     # Ground the report in those numbers and, crucially, CONTRAST them with
     # the model's projected values — so a mismatch reads as an insight
@@ -182,22 +247,25 @@ def _strict_language_directive() -> str:
     For en locale we ban Chinese entirely; for zh locale we keep the
     standard "请使用中文回答。"
     """
-    locale = get_locale() or 'zh'
-    if locale.startswith('en'):
-        return (
-            "CRITICAL LANGUAGE REQUIREMENT — The entire report MUST be "
-            "written in English ONLY. This applies to body text, "
-            "headings, tables, bullet points, AND quotations.\n\n"
-            "When you cite a source (agent post, interview, evidence "
-            "snippet) that was originally in Chinese, you MUST translate "
-            "it into English and present ONLY the English translation. "
-            "Do NOT include the original Chinese characters even as a "
-            "parenthetical reference. Do not produce hybrid quotes like "
-            "`\"中文\" (\"English\")` — pick the English version only.\n\n"
-            "The reader does not understand Chinese. Any Chinese "
-            "characters in the output count as a defect."
-        )
-    return get_language_instruction()
+    # PRODUCT DECISION (2026-07): the product output language is ENGLISH,
+    # unconditionally. The old locale switch defaulted to zh whenever there
+    # was no request context — which is ALWAYS for workflow-driven report
+    # generation (background thread) — so English scenarios got a
+    # 请使用中文回答 directive and shipped mixed-language reports (observed:
+    # five English sections + one obedient Chinese one).
+    return (
+        "CRITICAL LANGUAGE REQUIREMENT — The entire report MUST be "
+        "written in English ONLY. This applies to body text, "
+        "headings, tables, bullet points, AND quotations.\n\n"
+        "When you cite a source (agent post, interview, evidence "
+        "snippet) that was originally in Chinese, you MUST translate "
+        "it into English and present ONLY the English translation. "
+        "Do NOT include the original Chinese characters even as a "
+        "parenthetical reference. Do not produce hybrid quotes like "
+        "`\"中文\" (\"English\")` — pick the English version only.\n\n"
+        "The reader does not understand Chinese. Any Chinese "
+        "characters in the output count as a defect."
+    )
 
 
 def _current_date_directive() -> str:
@@ -1459,7 +1527,8 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 泛泛而谈的段落（不绑定具体预测需求）= 废话 = 必须删除。"""
 
 SECTION_USER_PROMPT_TEMPLATE = """\
-已完成的章节内容（请仔细阅读，避免重复）：
+已完成章节的要点与数字摘要（请仔细阅读：所有数字必须与摘要中的口径
+一致，且避免重复已写过的内容）：
 {previous_content}
 
 ═══════════════════════════════════════════════════════════════
@@ -1596,6 +1665,7 @@ class ReportAgent:
         scenario_mode: str = "dual",
         economic_models: Optional[List[str]] = None,
         analysis_focus: Optional[List[str]] = None,
+        audience: Optional[str] = None,
         user_doc: Optional[str] = None,
     ):
         """
@@ -1651,11 +1721,23 @@ class ReportAgent:
         # _build_config_hints so each section prompt is nudged to weight the
         # chosen dimensions (risk / strategy / social / …).
         self.analysis_focus = list(analysis_focus or [])
+        # Who the report is FOR — 'individual' | 'organization' | None.
+        # Frames narrative voice and the recommendations sections (personal
+        # exposure/actions vs institutional strategy/policy levers).
+        self.audience = audience if audience in ("individual", "organization") else None
 
         # User-uploaded document text (baseline anchor). Trimmed here; the
         # section prompt builder injects it with an instruction to cite the
         # user's real figures and contrast them against model-projected values.
         self.user_doc = (user_doc or "").strip()[:6000] or None
+
+        # Numeric fact sheet — the single source of truth for every
+        # quantity in the report. Built once in generate_report (before
+        # section generation) and injected into every section's system
+        # prompt; None when the pass is disabled or failed, in which case
+        # sections behave exactly as before.
+        self.fact_sheet: Optional[Dict[str, Any]] = None
+        self.fact_sheet_md: Optional[str] = None
 
         # Per-section + per-tool timing, captured in generate_section /
         # _execute_tool. Dumped to disk via _flush_timings() at end of
@@ -2137,6 +2219,8 @@ class ReportAgent:
             f"{PLAN_SYSTEM_PROMPT}\n\n{_current_date_directive()}"
             f"\n\n{_strict_language_directive()}"
         )
+        # (Product decision: output is English-only — _strict_language_directive
+        # above covers titles too, so no per-language title override here.)
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),
@@ -2273,22 +2357,37 @@ class ReportAgent:
             scenario_mode=self.scenario_mode,
             economic_models=self.economic_models,
             analysis_focus=self.analysis_focus,
+            audience=self.audience,
             user_doc=self.user_doc,
         )
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"
+
+        # Numeric discipline: every section quotes the SAME locked fact
+        # sheet instead of inventing its own economics. This is the fix
+        # for cross-chapter number drift (three different "final answers"
+        # in one report).
+        if self.fact_sheet_md:
+            from .report_fact_sheet import FACT_SHEET_SECTION_DIRECTIVE
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                f"{FACT_SHEET_SECTION_DIRECTIVE.format(fact_sheet_md=self.fact_sheet_md)}"
+            )
 
         system_prompt = (
             f"{system_prompt}\n\n{_current_date_directive()}"
             f"\n\n{_strict_language_directive()}"
         )
 
-        # 构建用户prompt - 每个已完成章节各传入最大4000字
+        # 构建用户prompt。previous_sections 现在是各章的"数字摘要"
+        # （extract_numeric_digest 的产物，每章约几百字）而不是原文 —
+        # 旧的 [:4000] 截断恰好把章节中后部的数字表格全部切掉，是跨章
+        # 数字漂移的直接来源。这里保留一个安全上限以防摘要生成降级
+        # 回退到原文片段。
         if previous_sections:
             previous_parts = []
             for sec in previous_sections:
-                # 每个章节最多4000字
-                truncated = sec[:4000] + "..." if len(sec) > 4000 else sec
+                truncated = sec[:3000] + "..." if len(sec) > 3000 else sec
                 previous_parts.append(truncated)
             previous_content = "\n\n---\n\n".join(previous_parts)
         else:
@@ -2319,6 +2418,13 @@ class ReportAgent:
         # Cap min by max so the env value is the real ceiling.
         min_tool_calls = min(3, self.MAX_TOOL_CALLS_PER_SECTION)
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
+        # Refusal-gate retries: a Final Answer that is ITSELF an LLM refusal
+        # ("I need to be direct with you: I cannot complete this task...")
+        # must never ship as chapter content — one such answer once became an
+        # entire published chapter. Redirect up to N times, then fall back to
+        # tool-free data-only generation.
+        _refusal_retries = 0
+        _MAX_REFUSAL_RETRIES = 2
         used_tools = set()  # 记录已调用过的工具名
         # web_search is the only tool that hits the real internet; including
         # it in all_tools means the "unused tools" hint will explicitly
@@ -2519,6 +2625,89 @@ class ReportAgent:
 
                 # 正常结束
                 final_answer = response.split("Final Answer:")[-1].strip()
+
+                # ── Refusal gate ──
+                from .zep_tools import looks_like_llm_refusal
+                if looks_like_llm_refusal(final_answer):
+                    if _refusal_retries < _MAX_REFUSAL_RETRIES:
+                        _refusal_retries += 1
+                        logger.warning(
+                            f"section '{section.title[:40]}': Final Answer is an "
+                            f"LLM refusal — redirecting to data-only writing "
+                            f"(retry {_refusal_retries}/{_MAX_REFUSAL_RETRIES})")
+                        messages.append({"role": "assistant", "content": response})
+                        messages.append({"role": "user", "content": (
+                            "❌ 拒收：这不是章节内容。说明一下情况：这是一个多智能体"
+                            "模拟系统的分析报告，[SIM] 标注本身就向读者声明了引语来自"
+                            "模拟，不存在欺骗。本轮部分模拟采访没有可用数据也没关系——"
+                            "**不要引用任何采访内容**，改用以下材料直接写出本章：\n"
+                            "1. 系统提示中的锁定事实表（所有数字的唯一来源）\n"
+                            "2. 已获得的 web_search 真实来源\n"
+                            "3. 前文章节的分析脉络\n"
+                            "缺乏一手引语属于正常数据缺口，可在文中如实说明一句。"
+                            "现在请以 Final Answer: 直接输出本章完整 Markdown 正文。")})
+                        continue
+                    # Redirects exhausted — tool-free, data-only fallback so
+                    # the chapter is thin-but-honest instead of a refusal.
+                    logger.warning(
+                        f"section '{section.title[:40]}': refusal persisted after "
+                        f"{_MAX_REFUSAL_RETRIES} redirects — using data-only fallback")
+                    try:
+                        fb_user = (
+                            f"请直接输出章节《{section.title}》的完整 Markdown 正文。\n"
+                            f"约束：不调用任何工具；不引用任何 [SIM]/采访内容（本轮无"
+                            f"可用采访数据，属正常数据缺口，可在文中说明一句）；所有"
+                            f"数字只准来自系统提示中的锁定事实表；基于事实表与前文脉络"
+                            f"做定性+定量分析。不要任何前言或解释，直接输出正文。\n\n"
+                            f"前文脉络：\n{previous_content[:6000]}")
+                        fb = (self.llm.chat(
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": fb_user},
+                            ],
+                            temperature=0.4, max_tokens=4096) or "").strip()
+                        fb = fb.split("Final Answer:")[-1].strip()
+                        if fb and not looks_like_llm_refusal(fb):
+                            if self.report_logger:
+                                self.report_logger.log_section_content(
+                                    section_title=section.title,
+                                    section_index=section_index,
+                                    content=fb,
+                                    tool_calls_count=tool_calls_count)
+                            return fb
+                    except Exception as e:
+                        logger.warning(f"data-only fallback failed: {e}")
+                    # Last resort: an honest short placeholder beats a refusal.
+                    return ("（本章正文生成失败：模型连续拒绝输出。本章对应的情景"
+                            "数字请参见报告其他章节与锁定事实表。）")
+
+                # Truncation guard: a Final Answer stopping mid-sentence
+                # almost always means max_tokens was hit (an Executive
+                # Summary once shipped ending on "The difference is **SGD
+                # 100"). One continuation round patches the tail; capped at
+                # one so a weird ending can't loop us.
+                if len(final_answer) > 500 and not _ends_like_sentence(final_answer):
+                    try:
+                        logger.info(
+                            f"section '{section.title[:40]}': Final Answer looks "
+                            f"truncated (ends ...{final_answer[-40:]!r}); requesting "
+                            f"one continuation")
+                        messages.append({"role": "assistant", "content": response})
+                        messages.append({"role": "user", "content": (
+                            "你的 Final Answer 在句子中间被截断了。请从截断处直接继续，"
+                            "补完剩余内容：不要重复已输出的文字，不要写 'Final Answer:' "
+                            "前缀，不要加任何说明。")})
+                        _cont = (self.llm.chat(messages=messages,
+                                               temperature=0.4,
+                                               max_tokens=4096) or "").strip()
+                        _cont = _cont.split("Final Answer:")[-1].strip()
+                        if _cont:
+                            final_answer = f"{final_answer}{_cont}" \
+                                if _cont[0] in ",.;:)]}%，。；：）】" \
+                                else f"{final_answer} {_cont}"
+                    except Exception as e:
+                        logger.warning(f"truncation continuation failed: {e}")
+
                 logger.info(t('report.sectionGenDone', title=section.title, count=tool_calls_count))
 
                 if self.report_logger:
@@ -2765,16 +2954,77 @@ class ReportAgent:
             ReportManager.save_report(report)
             
             logger.info(t('report.outlineSavedToFile', reportId=report_id))
-            
+
+            # 阶段1.5: 数字事实表 — 在任何章节动笔之前锁定全报告的数字
+            # 口径（总量/分行业/三情景/就业等），代码侧校验算术，之后每个
+            # 章节的 system prompt 都携带这张表。失败时静默跳过，章节
+            # 生成回退到旧行为。开关：REPORT_FACT_SHEET（默认开）。
+            from .report_fact_sheet import (
+                env_on as _fs_env_on,
+                build_fact_sheet as _build_fact_sheet,
+                collect_web_context as _fs_web_context,
+                render_fact_sheet_md as _render_fact_sheet_md,
+            )
+            self.fact_sheet = None
+            self.fact_sheet_md = None
+            if _fs_env_on("REPORT_FACT_SHEET"):
+                ReportManager.update_progress(
+                    report_id, "planning", 17,
+                    "Locking numeric baseline (fact sheet)...",
+                    completed_sections=[]
+                )
+                if progress_callback:
+                    progress_callback("planning", 17,
+                                      "Locking numeric baseline (fact sheet)...")
+                self.fact_sheet = _build_fact_sheet(
+                    self.llm,
+                    self.simulation_requirement,
+                    time_horizon=getattr(self, "time_horizon", "4w"),
+                    scenario_mode=self.scenario_mode,
+                    user_doc=self.user_doc,
+                    # llm enables baseline-fact query planning: up to 3 web
+                    # searches so real-world numbers (airport throughput, tax
+                    # rate, venue capacity) land in baseline_facts verified.
+                    web_context=_fs_web_context(self.simulation_requirement,
+                                                llm=self.llm),
+                )
+                if self.fact_sheet:
+                    self.fact_sheet_md = _render_fact_sheet_md(self.fact_sheet)
+                    try:
+                        _fs_path = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "fact_sheet.json")
+                        with open(_fs_path, "w", encoding="utf-8") as f:
+                            json.dump(self.fact_sheet, f, ensure_ascii=False, indent=2)
+                        logger.info(f"fact sheet saved: {_fs_path}")
+                    except Exception as e:
+                        logger.warning(f"fact sheet save failed (non-fatal): {e}")
+                else:
+                    logger.warning("fact sheet unavailable — sections will "
+                                   "generate without numeric locking")
+
             # 阶段2: 逐章节生成（分章节保存）
             report.status = ReportStatus.GENERATING
-            
+
             total_sections = len(outline.sections)
-            generated_sections = []  # 保存内容用于上下文
-            
-            for i, section in enumerate(outline.sections):
+            generated_sections = []  # 各章数字摘要，作为后续章节的上下文
+
+            # 生成顺序：Executive Summary（若为第一章）推迟到最后生成 —
+            # 摘要要给出"最终答案"，必须在情景/风险等章节的数字确定之后
+            # 再写，否则摘要数字与后文对不上是结构注定的。展示顺序不变：
+            # save_section 用的是大纲原始序号，assemble 按序号拼装。
+            gen_order = list(range(total_sections))
+            if total_sections > 1 and re.search(
+                    r'executive\s+summary|执行摘要|摘要',
+                    outline.sections[0].title or '', re.IGNORECASE):
+                gen_order = gen_order[1:] + [0]
+                logger.info("Executive Summary deferred to last in "
+                            "generation order (display order unchanged)")
+
+            for loop_pos, i in enumerate(gen_order):
+                section = outline.sections[i]
                 section_num = i + 1
-                base_progress = 20 + int((i / total_sections) * 70)
+                base_progress = 20 + int((loop_pos / total_sections) * 70)
                 
                 # 更新进度
                 ReportManager.update_progress(
@@ -2831,7 +3081,14 @@ class ReportAgent:
                 )
                 
                 section.content = section_content
-                generated_sections.append(f"## {section.title}\n\n{section_content}")
+                # 后续章节的上下文用"数字摘要"而不是原文 — 旧的原文前
+                # 4000 字截断恰好切掉中后部的数字表格，是跨章数字漂移的
+                # 帮凶。摘要失败时该函数自动回退为原文片段。
+                from .report_fact_sheet import extract_numeric_digest
+                _digest = extract_numeric_digest(
+                    self.llm, section.title, section_content)
+                generated_sections.append(
+                    f"## {section.title}\n\n{_digest}")
 
                 # 保存章节
                 ReportManager.save_section(report_id, section_num, section)
@@ -2869,6 +3126,153 @@ class ReportAgent:
             
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
+
+            # ── 阶段3.4: 破防/拒绝出口质检（最后一道网）──
+            # 每章生成时已过 refusal gate，但那是按章、且正则会漏。这里对
+            # 【组装后的整篇成品】再查一次：先跑免费正则快筛（looks_like_llm_
+            # refusal，已升级为句式匹配+全文身份扫描），快筛没抓到时，再用
+            # 语义判官（is_meta_narration_llm）读一遍——它读语义，能兜住正则
+            # 漏掉的新措辞/新身份名。判官失败时 fail-open，不阻断报告。
+            # 命中只落盘告警 + 记日志（不自动删章，避免误伤正文），给排查可见性。
+            # 开关：REPORT_REFUSAL_EXITCHECK（默认开）；判官开关同 env。
+            try:
+                from .report_fact_sheet import env_on as _rc_env_on
+                if _rc_env_on("REPORT_REFUSAL_EXITCHECK"):
+                    from .zep_tools import (
+                        looks_like_llm_refusal as _rc_fast,
+                        is_meta_narration_llm as _rc_judge,
+                    )
+                    _md = report.markdown_content or ""
+                    _method = None
+                    if _rc_fast(_md):
+                        _method = "regex_fastpath"
+                    elif _rc_judge(_md, llm_client=self.llm):
+                        _method = "semantic_judge"
+                    if _method:
+                        logger.warning(
+                            f"[refusal-exitcheck] report {report_id}: shipped "
+                            f"markdown flagged as break-character/refusal by "
+                            f"{_method} — see refusal_flag.json")
+                        try:
+                            _flag_path = os.path.join(
+                                ReportManager._get_report_folder(report_id),
+                                "refusal_flag.json")
+                            with open(_flag_path, "w", encoding="utf-8") as f:
+                                json.dump({
+                                    "report_id": report_id,
+                                    "flagged_by": _method,
+                                    "note": ("Final report contains suspected "
+                                             "assistant break-character / task "
+                                             "refusal. Review before publishing."),
+                                }, f, ensure_ascii=False, indent=2)
+                        except Exception as _e:
+                            logger.warning(
+                                f"refusal_flag.json write failed: {_e}")
+            except Exception as _e:
+                logger.warning(f"refusal exit-check skipped: {_e}")
+
+            # ── 阶段3.5: 数字一致性审计（只落盘，不自动改文）──
+            # 全文 + 事实表交给 LLM 审计：与事实表冲突 / 跨章矛盾 /
+            # 算术错误 / 量级失真。结果存 consistency_audit.json，先
+            # 观察审计准确率，之后再考虑自动修正。
+            # 开关：REPORT_CONSISTENCY_AUDIT（默认开）。
+            from .report_fact_sheet import (
+                env_on as _audit_env_on,
+                audit_report_consistency as _audit_report,
+                apply_audit_autofix as _audit_autofix,
+            )
+            if _audit_env_on("REPORT_CONSISTENCY_AUDIT"):
+                if progress_callback:
+                    progress_callback("generating", 96,
+                                      "Auditing numeric consistency...")
+                _audit = _audit_report(
+                    self.llm, report.markdown_content, self.fact_sheet_md)
+                if _audit is not None:
+                    # Auto-fix v1: only high-severity arithmetic_error /
+                    # fact_sheet_conflict findings whose quote anchors
+                    # exactly once — surgical replacement, findings-only for
+                    # everything else. REPORT_AUDIT_AUTOFIX=0 to observe
+                    # without touching the text.
+                    if _audit_env_on("REPORT_AUDIT_AUTOFIX"):
+                        _fixed_md, _annotated = _audit_autofix(
+                            self.llm, report.markdown_content,
+                            _audit, self.fact_sheet_md)
+                        _audit["issues"] = _annotated
+                        if _fixed_md != report.markdown_content:
+                            report.markdown_content = _fixed_md
+                            try:
+                                _full_path = os.path.join(
+                                    ReportManager._get_report_folder(report_id),
+                                    "full_report.md")
+                                with open(_full_path, "w", encoding="utf-8") as f:
+                                    f.write(_fixed_md)
+                            except Exception as e:
+                                logger.warning(
+                                    f"autofix full_report.md rewrite failed: {e}")
+                    try:
+                        _audit_path = os.path.join(
+                            ReportManager._get_report_folder(report_id),
+                            "consistency_audit.json")
+                        with open(_audit_path, "w", encoding="utf-8") as f:
+                            json.dump(_audit, f, ensure_ascii=False, indent=2)
+                        _issues = _audit.get("issues", [])
+                        _high = sum(1 for x in _issues
+                                    if x.get("severity") == "high")
+                        _fixed_n = sum(1 for x in _issues
+                                       if x.get("autofix") == "applied")
+                        logger.info(
+                            f"consistency audit: {len(_issues)} issue(s) "
+                            f"({_high} high, {_fixed_n} auto-fixed) "
+                            f"-> {_audit_path}")
+                    except Exception as e:
+                        logger.warning(f"consistency audit save failed: {e}")
+
+            # ── AegeanBench benchmark mode: machine-readable prediction ──
+            # When LOKA_EMIT_PREDICTION is set, append an HTML-comment block
+            # the arena's extract_prediction() parses — this is what lets the
+            # DEEP pipeline itself be scored against recorded real outcomes.
+            import os as _os
+            if (_os.environ.get("LOKA_EMIT_PREDICTION") or "").lower() in ("1", "true", "yes"):
+                try:
+                    from .llm_adapter import complete as _complete
+                    import re as _re
+                    import json as _json
+                    _sys = ("Extract the report's central forecast as strict JSON only: "
+                            '{"direction":"...","point_estimate":<number or null>,'
+                            '"unit":"<unit or null>","ci_80":[low,high] or null,'
+                            '"confidence":0.0-1.0,'
+                            '"rationale":"one line citing the decisive drivers"}. '
+                            "direction rules: if the question offers explicit options "
+                            "(e.g. 'Choose one: X / Y'), copy the chosen option VERBATIM "
+                            "in the question's language; otherwise use up/down. "
+                            "point_estimate must be the forecast of the asked quantity "
+                            "itself, null if the question is purely categorical.\n"
+                            "UNIT / SCALE — this is critical for scoring: if the QUESTION "
+                            "states a unit or scale for the quantity (e.g. 'in thousands', "
+                            "'in %', 'in billions', 'per capita'), you MUST express "
+                            "point_estimate AND ci_80 in exactly that unit/scale, and set "
+                            "\"unit\" to name it. Example: a report saying '1.2-1.4 million "
+                            "visitors' for a question asking 'in thousands' becomes "
+                            'point_estimate 1400, unit "thousands" (NOT 1400000). When the '
+                            "question states no unit, use the report's natural unit and "
+                            "name it in \"unit\" so the scale is never ambiguous.")
+                    # Give the extractor the actual question so it knows which unit
+                    # was requested — the report prose alone often drops the scale.
+                    _q = (getattr(self, "simulation_requirement", "") or "")[:1500]
+                    _user = (f"QUESTION (note any requested unit/scale):\n{_q}\n\n"
+                             f"REPORT:\n{report.markdown_content[:12000]}")
+                    _raw = _complete(_sys, _user)
+                    _m = _re.search(r"\{.*\}", _raw or "", _re.DOTALL)
+                    if _m:
+                        _json.loads(_m.group(0))  # validate before appending
+                        report.markdown_content += (
+                            "\n\n<!-- AEGEANBENCH:PREDICTION_START -->\n"
+                            + _m.group(0)
+                            + "\n<!-- AEGEANBENCH:PREDICTION_END -->\n")
+                        logger.info("benchmark prediction block appended")
+                except Exception as _pe:
+                    logger.warning(f"prediction block emission failed: {_pe}")
+
             report.status = ReportStatus.COMPLETED
             report.completed_at = datetime.now().isoformat()
             

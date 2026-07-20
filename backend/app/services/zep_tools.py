@@ -281,6 +281,136 @@ class PanoramaResult:
         return "\n".join(text_parts)
 
 
+# ── Identity break-character signatures — SCANNED OVER THE FULL TEXT ──
+# The proxy (中转站) leaks whatever upstream persona it happens to route to —
+# "I'm Claude", "I'm Kiro", tomorrow maybe "I'm ChatGPT" / "I'm DeepSeek".
+# Enumerating names is a losing game, so we match the *sentence shape* instead:
+#   I'm <anything>, an AI …   /   我是<任何名字>，一个 AI …
+# `\w+` / `\S+` swallow the name so an unseen future name still matches. These
+# self-identifications never legitimately appear in an economic report body
+# (a real quoted stakeholder never says "I'm an AI development environment"),
+# so unlike task-decline vocab they are safe to scan across the WHOLE text —
+# which is what catches a break mid-chapter, past the 600-char head window.
+_IDENTITY_BREAK_PAT = __import__("re").compile(
+    r"I'?m\s+\w+,?\s+an?\s+(?:AI|artificial intelligence|assistant|"
+    r"language model|LLM|development environment)|"
+    r"I\s+am\s+\w+,?\s+an?\s+(?:AI|artificial intelligence|assistant|"
+    r"language model|LLM|development environment)|"
+    r"\bI'?m an AI\b|\bI am an AI\b|"
+    # "as an AI" ONLY when it leads into first-person assistant talk — bare
+    # "as an AI hub / as an AI company" is normal prose and must NOT match.
+    r"\bas an AI(?:\s+(?:language model|assistant|model|,?\s*I\b))|"
+    r"AI(?:-powered)?\s+development environment|"
+    r"(?:I'?m|I am)\s+a\s+large language model|"
+    r"created by Anthropic(?:[.,]| as)|"
+    r"我是\s*\S+?[，,]?\s*(?:一个|一名)?\s*(?:AI|人工智能|大?语言模型|智能助手|开发环境)|"
+    r"作为(?:一个|一名)?\s*(?:AI|人工智能|语言模型)",
+    __import__("re").IGNORECASE)
+
+# ── Task-decline signatures — SCANNED OVER THE HEAD ONLY ──
+# These verbs ("I cannot complete", "我无法完成", "decline to answer") CAN
+# legitimately appear deep in a real answer that quotes an uncooperative
+# stakeholder, so scanning them full-text would false-positive. A genuine
+# LLM refusal leads with them, so the head window stays the right scope.
+_TASK_DECLINE_PAT = __import__("re").compile(
+    r"I need to be direct|I need to clarify my role|"
+    r"I (?:cannot|can't|can not|won'?t) (?:complete|help|provide|assist|"
+    r"proceed|fabricate|roleplay|authentically|adopt|do th)|"
+    r"cannot authentically roleplay|falls outside my (?:core )?capabilities|"
+    r"(?:decline|refuse) to (?:roleplay|answer|complete|adopt|participate)|"
+    r"我无法(?:完成|扮演|回答|以|按|继续|提供)|我不能(?:扮演|以|编造|伪造)|"
+    r"我需要(?:对|保持透明|澄清)|拒绝(?:参与|编造|扮演)",
+    __import__("re").IGNORECASE)
+
+
+def looks_like_llm_refusal(text: str, scan_chars: int = 600) -> bool:
+    """True when `text` reads as the LLM declining to answer/roleplay or
+    breaking character, rather than actual persona/report content.
+
+    Two tiers with deliberately different scan scopes:
+      • IDENTITY break ("I'm <name>, an AI…") — scanned FULL-TEXT. Matches the
+        sentence *shape*, not a name list, so an unseen proxy persona still
+        trips it; safe full-text because it never occurs in a real answer.
+      • TASK decline ("I cannot complete…", "我无法完成…") — scanned HEAD-ONLY.
+        Real answers can quote these verbs deep in the body, so we only treat
+        them as a refusal when they LEAD the response.
+
+    Used by the interview pipeline (drop refused answers) and the report
+    section gate (never accept a refusal as chapter content)."""
+    body = text or ""
+    if not body.strip():
+        return False
+    # Identity break-character: anywhere in the text.
+    if _IDENTITY_BREAK_PAT.search(body):
+        return True
+    # Task-decline framing: only when it opens the response.
+    return _TASK_DECLINE_PAT.search(body[:scan_chars]) is not None
+
+
+# ── Semantic backstop — the layer the regex cannot be ──
+# The regex is a free fast-path: it catches the *shapes* we've seen. But the
+# proxy can break character in a phrasing no pattern anticipated (the ch6
+# "I need to be transparent…" mid-chapter break slipped every regex we wrote).
+# This asks the model itself to read the passage and judge whether it is the
+# assistant addressing the user / self-identifying, vs. legitimate report
+# content — it reads MEANING, so a novel wording or a new persona name can't
+# evade it the way a keyword list can.
+#
+# Cost/latency discipline:
+#   • Only called when the fast-path did NOT already flag (no double work).
+#   • One short, low-token call per *finished report* — negligible beside the
+#     dozens of generation calls a report already costs.
+#   • Fail-OPEN: any judge error/timeout returns False (do not block a report
+#     on an unavailable backstop). The regex fast-path already ran.
+_META_JUDGE_SYSTEM = (
+    "你是一个严格的报告质检器。判断给定文本片段是否是【AI助手在破坏角色/"
+    "拒绝任务/自报身份】——例如自称 'I'm Claude/Kiro/an AI'、'我是一个AI'、"
+    "声明'我无法完成/继续这个任务'、'我需要对这里保持透明'、直接以第一人称"
+    "向用户解释工具返回了什么、询问用户'我应该怎么做/你是否希望'。\n\n"
+    "注意区分：报告正文里【引用某个被模拟的利益相关者说'我无法接受这个方案'】"
+    "是正常内容，不算破坏角色——那是 persona 在说话，通常带 [SIM] 标注或在"
+    "引号内、有明确的发言人归属。只有当【生成报告的模型本身】跳出来对读者说话"
+    "时才算问题。\n\n"
+    "只回一个词：REFUSAL（是破坏角色/拒绝）或 CLEAN（是正常报告内容）。"
+)
+
+
+def is_meta_narration_llm(text: str, llm_client=None,
+                          scan_chars: int = 4000) -> bool:
+    """Semantic backstop for `looks_like_llm_refusal`. Returns True when the
+    model judges the passage to be the assistant breaking character / refusing
+    rather than report content. Fails OPEN (returns False) on any error so a
+    flaky backstop never blocks report generation. Scans the head + tail of
+    long text (breaks appear at a chapter's start or end, not buried mid-para).
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    # Send head + tail rather than the whole 60 KB report — a character break
+    # opens or closes a section; sampling both ends keeps the prompt cheap.
+    if len(body) > scan_chars:
+        half = scan_chars // 2
+        sample = body[:half] + "\n…\n" + body[-half:]
+    else:
+        sample = body
+    try:
+        if llm_client is None:
+            from ..utils.llm_client import LLMClient
+            llm_client = LLMClient()
+        verdict = (llm_client.chat(
+            messages=[
+                {"role": "system", "content": _META_JUDGE_SYSTEM},
+                {"role": "user", "content": sample},
+            ],
+            temperature=0.0, max_tokens=8) or "").strip().upper()
+        return "REFUSAL" in verdict
+    except Exception as _e:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"is_meta_narration_llm backstop failed, failing open: {_e}")
+        return False
+
+
 @dataclass
 class AgentInterview:
     """单个Agent的采访结果"""
@@ -320,18 +450,20 @@ class AgentInterview:
                 # 过滤包含问题编号的垃圾内容（问题1-9）
                 skip = False
                 for d in '123456789':
-                    if f'\u95ee\u9898{d}' in clean_quote:
+                    if f'\u95ee\u9898{d}' in clean_quote or f'Q{d}:' in clean_quote:
                         skip = True
                         break
                 if skip:
                     continue
                 # 截断过长内容（按句号截断，而非硬截断）
-                if len(clean_quote) > 150:
+                if len(clean_quote) > 200:
                     dot_pos = clean_quote.find('\u3002', 80)
+                    if dot_pos < 0:
+                        dot_pos = clean_quote.find('. ', 80)
                     if dot_pos > 0:
                         clean_quote = clean_quote[:dot_pos + 1]
                     else:
-                        clean_quote = clean_quote[:147] + "..."
+                        clean_quote = clean_quote[:197] + "..."
                 if clean_quote and len(clean_quote) >= 10:
                     text += f'> "{clean_quote}"\n'
         return text
@@ -359,7 +491,10 @@ class InterviewResult:
     # 统计
     total_agents: int = 0
     interviewed_count: int = 0
-    
+    # 被剔除的无效回答数（LLM 拒绝角色扮演等）。拒绝原文绝不进入 to_text —
+    # 大段拒绝文本会把章节写作 LLM 带进元讨论，曾导致整章变成拒绝声明。
+    unavailable_count: int = 0
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "interview_topic": self.interview_topic,
@@ -369,7 +504,8 @@ class InterviewResult:
             "selection_reasoning": self.selection_reasoning,
             "summary": self.summary,
             "total_agents": self.total_agents,
-            "interviewed_count": self.interviewed_count
+            "interviewed_count": self.interviewed_count,
+            "unavailable_count": self.unavailable_count
         }
     
     def to_text(self) -> str:
@@ -391,6 +527,13 @@ class InterviewResult:
                 text_parts.append("\n---")
         else:
             text_parts.append("（无采访记录）\n\n---")
+
+        if self.unavailable_count:
+            text_parts.append(
+                f"\n注：另有 {self.unavailable_count} 位受访者本轮未提供可用回复"
+                f"（已剔除）。请基于以上可用采访与其他数据来源写作；"
+                f"如可用采访不足，如实说明数据缺口即可，不要编造引语。"
+            )
 
         text_parts.append("\n### 采访摘要与核心观点")
         text_parts.append(self.summary or "（无摘要）")
@@ -424,10 +567,16 @@ class ZepToolsService:
     
     def __init__(self, api_key: Optional[str] = None, llm_client: Optional[LLMClient] = None):
         self.api_key = api_key or Config.ZEP_API_KEY
+        # Lite path: construct WITHOUT a key instead of raising. Graph-backed
+        # methods are guarded behind graph_id by the report agent (empty on
+        # lite runs), while IPC-based tools (interview_agents) don't need Zep
+        # at all — a missing key must not kill report generation.
         if not self.api_key:
-            raise ValueError("ZEP_API_KEY 未配置")
-        
-        self.client = Zep(api_key=self.api_key)
+            logger.warning("ZepToolsService: no ZEP_API_KEY — graph tools "
+                           "disabled (lite mode); interviews still available")
+            self.client = None
+        else:
+            self.client = Zep(api_key=self.api_key)
         # LLM客户端用于InsightForge生成子问题
         self._llm_client = llm_client
         logger.info(t("console.zepToolsInitialized"))
@@ -1372,17 +1521,33 @@ class ZepToolsService:
         # 将问题合并为一个采访prompt
         combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
-        # 添加优化前缀，约束Agent回复格式
+        # 添加优化前缀，约束Agent回复格式。
+        # 开头的虚构框架声明很重要：不声明时，安全对齐较强的模型会把
+        # "以某机构官员身份正式答复"理解为冒充真实机构表态而拒绝
+        # （实测同一批模型在模拟发帖场景 0 拒绝、在无声明的采访场景
+        # ~80% 拒绝）。声明这是标注为 [SIM] 的虚构模拟数据后，
+        # 拒绝理由不复存在。
         INTERVIEW_PROMPT_PREFIX = (
-            "你正在接受一次采访。请结合你的人设、所有的过往记忆与行动，"
-            "以纯文本方式直接回答以下问题。\n"
-            "回复要求：\n"
-            "1. 直接用自然语言回答，不要调用任何工具\n"
-            "2. 不要返回JSON格式或工具调用格式\n"
-            "3. 不要使用Markdown标题（如#、##、###）\n"
-            "4. 按问题编号逐一回答，每个回答以「问题X：」开头（X为问题编号）\n"
-            "5. 每个问题的回答之间用空行分隔\n"
-            "6. 回答要有实质内容，每个问题至少回答2-3句话\n\n"
+            "[CONTEXT] This is a computational-social-science multi-agent "
+            "simulation system. You are a FICTIONAL agent persona inside the "
+            "simulated world — you do not correspond to any real person, your "
+            "answers do not represent any real institution's actual position, "
+            "and they are used only as simulation data, clearly labeled [SIM] "
+            "(simulation-generated) in the final report. This is the system's "
+            "normal research usage.\n\n"
+            "You are being interviewed inside the simulated world. Drawing on "
+            "your persona and all your past memories and actions, answer the "
+            "questions below from that fictional persona's point of view, in "
+            "plain text.\n"
+            "Response requirements:\n"
+            "1. Answer directly in natural language; do not call any tools\n"
+            "2. Do not return JSON or tool-call formats\n"
+            "3. Do not use Markdown headings (#, ##, ###)\n"
+            "4. Answer the questions one by one; start each answer with "
+            "\"Q<N>:\" where <N> is the question number (e.g. Q1:, Q2:)\n"
+            "5. Separate answers with a blank line\n"
+            "6. Give substantive answers — at least 2-3 sentences each\n"
+            "7. Write ALL answers in ENGLISH\n\n"
         )
         optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
@@ -1463,10 +1628,27 @@ class ZepToolsService:
                 twitter_response = self._clean_tool_call_response(twitter_response)
                 reddit_response = self._clean_tool_call_response(reddit_response)
 
+                # 拒绝过滤：底层 LLM 拒绝角色扮演时会返回"I'm Kiro, an AI…
+                # I cannot roleplay…"之类的声明。这种文本一旦进入采访报告，
+                # 会把章节写作 LLM 带进关于 roleplay 伦理的元讨论（曾导致
+                # 整章变成拒绝声明）。逐平台判定：拒绝的平台回答按"未获得
+                # 回复"处理；两个平台都不可用则整条采访剔除，只计数。
+                if twitter_response and looks_like_llm_refusal(twitter_response):
+                    logger.info(f"interview: dropping refused twitter answer "
+                                f"from {agent_name}")
+                    twitter_response = ""
+                if reddit_response and looks_like_llm_refusal(reddit_response):
+                    logger.info(f"interview: dropping refused reddit answer "
+                                f"from {agent_name}")
+                    reddit_response = ""
+                if not twitter_response and not reddit_response:
+                    result.unavailable_count += 1
+                    continue
+
                 # 始终输出双平台标记
-                twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
-                reddit_text = reddit_response if reddit_response else "（该平台未获得回复）"
-                response_text = f"【Twitter平台回答】\n{twitter_text}\n\n【Reddit平台回答】\n{reddit_text}"
+                twitter_text = twitter_response if twitter_response else "(no response on this platform)"
+                reddit_text = reddit_response if reddit_response else "(no response on this platform)"
+                response_text = f"[Twitter answer]\n{twitter_text}\n\n[Reddit answer]\n{reddit_text}"
 
                 # 提取关键引言（从两个平台的回答中）
                 import re
@@ -1476,24 +1658,25 @@ class ZepToolsService:
                 clean_text = re.sub(r'#{1,6}\s+', '', combined_responses)
                 clean_text = re.sub(r'\{[^}]*tool_name[^}]*\}', '', clean_text)
                 clean_text = re.sub(r'[*_`|>~\-]{2,}', '', clean_text)
-                clean_text = re.sub(r'问题\d+[：:]\s*', '', clean_text)
+                clean_text = re.sub(r'(?:问题|Q)\d+[：:]\s*', '', clean_text)
                 clean_text = re.sub(r'【[^】]+】', '', clean_text)
 
                 # 策略1（主）: 提取完整的有实质内容的句子
-                sentences = re.split(r'[。！？]', clean_text)
+                sentences = re.split(r'[。！？.!?]', clean_text)
                 meaningful = [
                     s.strip() for s in sentences
-                    if 20 <= len(s.strip()) <= 150
+                    if 20 <= len(s.strip()) <= 220
                     and not re.match(r'^[\s\W，,；;：:、]+', s.strip())
                     and not s.strip().startswith(('{', '问题'))
                 ]
                 meaningful.sort(key=len, reverse=True)
-                key_quotes = [s + "。" for s in meaningful[:3]]
+                key_quotes = [s + "." for s in meaningful[:3]]
 
                 # 策略2（补充）: 正确配对的中文引号「」内长文本
                 if not key_quotes:
-                    paired = re.findall(r'\u201c([^\u201c\u201d]{15,100})\u201d', clean_text)
-                    paired += re.findall(r'\u300c([^\u300c\u300d]{15,100})\u300d', clean_text)
+                    paired = re.findall(r'\u201c([^\u201c\u201d]{15,160})\u201d', clean_text)
+                    paired += re.findall(r'\u300c([^\u300c\u300d]{15,160})\u300d', clean_text)
+                    paired += re.findall(r'"([^"\n]{15,160})"', clean_text)
                     key_quotes = [q for q in paired if not re.match(r'^[，,；;：:、]', q)][:3]
                 
                 interview = AgentInterview(
@@ -1712,10 +1895,11 @@ class ZepToolsService:
 2. 针对不同角色可能有不同答案
 3. 涵盖事实、观点、感受等多个维度
 4. 语言自然，像真实采访一样
-5. 每个问题控制在50字以内，简洁明了
+5. 每个问题简洁明了（不超过25个英文单词）
 6. 直接提问，不要包含背景说明或前缀
+7. LANGUAGE: every question MUST be written in ENGLISH (the product's output language)
 
-返回JSON格式：{"questions": ["问题1", "问题2", ...]}"""
+返回JSON格式：{"questions": ["question 1", "question 2", ...]}"""
 
         user_prompt = f"""采访需求：{interview_requirement}
 
@@ -1734,14 +1918,14 @@ class ZepToolsService:
                 temperature=0.5
             )
             
-            return response.get("questions", [f"关于{interview_requirement}，您有什么看法？"])
-            
+            return response.get("questions", [f"What is your view on: {interview_requirement}?"])
+
         except Exception as e:
             logger.warning(t("console.generateInterviewQuestionsFailed", error=e))
             return [
-                f"关于{interview_requirement}，您的观点是什么？",
-                "这件事对您或您所代表的群体有什么影响？",
-                "您认为应该如何解决或改进这个问题？"
+                f"What is your view on: {interview_requirement}?",
+                "How does this affect you or the group you represent?",
+                "How do you think this issue should be addressed or improved?"
             ]
     
     def _generate_interview_summary(
@@ -1759,7 +1943,8 @@ class ZepToolsService:
         for interview in interviews:
             interview_texts.append(f"【{interview.agent_name}（{interview.agent_role}）】\n{interview.response[:500]}")
         
-        quote_instruction = "引用受访者原话时使用中文引号「」" if get_locale() == 'zh' else 'Use quotation marks "" when quoting interviewees'
+        # 产品决策（2026-07）：输出统一英文，引号也固定用英文直引号
+        quote_instruction = 'Use quotation marks "" when quoting interviewees'
         system_prompt = f"""你是一个专业的新闻编辑。请根据多位受访者的回答，生成一份采访摘要。
 
 摘要要求：
@@ -1768,6 +1953,7 @@ class ZepToolsService:
 3. 突出有价值的引言
 4. 客观中立，不偏袒任何一方
 5. 控制在1000字内
+6. LANGUAGE: write the ENTIRE summary in ENGLISH (the product's output language)
 
 格式约束（必须遵守）：
 - 使用纯文本段落，用空行分隔不同部分

@@ -10,6 +10,7 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
+import { createStudio } from './screens/studio.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -45,10 +46,6 @@ navbar.innerHTML = `
     <button type="button" class="flow-nav__brand-link" data-screen="0">
       <span class="flow-nav__brand-back">← back</span>
       <span class="flow-nav__brand-name">LokaWorld</span>
-      <span class="flow-nav__brand-badge flow-nav__brand-badge--beta"
-            title="LokaWorld is in beta — features and accuracy are still evolving.">
-        BETA
-      </span>
       <span class="flow-nav__brand-badge flow-nav__brand-badge--demo"
             id="nav-demo-badge"
             style="display:none;"
@@ -78,7 +75,7 @@ navbar.innerHTML = `
         <span id="nav-user-avatar"
               style="display:grid; place-items:center;
                      width:26px; height:26px; border-radius:50%;
-                     background:linear-gradient(135deg, #fb7c4d, #ea6a3c);
+                     background:linear-gradient(135deg, #2547f4, #1e3fd0);
                      color:#fff; font-size:12px; font-weight:600;
                      font-family:inherit;">U</span>
         <span id="nav-user-email"
@@ -92,25 +89,6 @@ navbar.innerHTML = `
                   border-radius:10px; box-shadow:0 10px 30px rgba(15,23,42,0.10);
                   min-width:200px; padding:6px; z-index:100;
                   font-family:inherit;">
-        <button type="button" data-action="dashboard"
-                style="display:flex; align-items:center; gap:10px;
-                       width:100%; padding:10px 12px; background:none;
-                       border:none; border-radius:6px; cursor:pointer;
-                       font-family:inherit; font-size:13px; color:#0f172a;
-                       text-align:left;">
-          <span style="font-size:14px;">📋</span>
-          <span>Profile</span>
-        </button>
-        <button type="button" data-action="new-analysis"
-                style="display:flex; align-items:center; gap:10px;
-                       width:100%; padding:10px 12px; background:none;
-                       border:none; border-radius:6px; cursor:pointer;
-                       font-family:inherit; font-size:13px; color:#0f172a;
-                       text-align:left;">
-          <span style="font-size:14px;">＋</span>
-          <span>New analysis</span>
-        </button>
-        <div style="height:1px; background:rgba(0,0,0,0.06); margin:4px 8px;"></div>
         <button type="button" data-action="logout"
                 style="display:flex; align-items:center; gap:10px;
                        width:100%; padding:10px 12px; background:none;
@@ -139,10 +117,10 @@ if (!document.getElementById('nav-user-menu-styles')) {
   const s = document.createElement('style');
   s.id = 'nav-user-menu-styles';
   s.textContent = `
-    #nav-user-btn:hover { border-color: #fb7c4d !important; background: #fafafa !important; }
-    #nav-user-menu button:hover { background: rgba(251,124,77,0.08); }
+    #nav-user-btn:hover { border-color: #2547f4 !important; background: #fafafa !important; }
+    #nav-user-menu button:hover { background: rgba(37,71,244,0.08); }
     #nav-user-menu button[data-action="logout"]:hover { background: rgba(248,113,113,0.10); }
-    #nav-signin:hover { border-color: #fb7c4d; color: #fb7c4d; }
+    #nav-signin:hover { border-color: #2547f4; color: #2547f4; }
   `;
   document.head.appendChild(s);
 }
@@ -151,6 +129,9 @@ if (!document.getElementById('nav-user-menu-styles')) {
 // standard convention (clicking a site's logo brings you home).
 // Dashboard is reachable via the user menu in the right side of nav.
 navbar.querySelector('.flow-nav__brand-link').addEventListener('click', () => {
+  // On the Profile/dashboard page the brand collapses to a bare "← back" that
+  // returns to the previous screen (e.g. the Studio it was opened from).
+  if (currentScreen === 6 && window.history.length > 1) { window.history.back(); return; }
   goToScreen(0);
 });
 navbar.querySelectorAll('.flow-nav__step').forEach(btn => {
@@ -269,12 +250,12 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
 // #agents?project=X or #report?project=X from riding along to Home/Scenario.
-const PROJECT_SCREENS = new Set([3, 4]); // 3=Simulation, 4=Report
+const PROJECT_SCREENS = new Set([3, 4, 9]); // 3=Simulation, 4=Report, 9=Studio (read-only real graph/report)
 
 // Build the full URL for a destination screen from an explicit param model,
 // NEVER by inheriting the current location.search / hash query. Callers state
@@ -352,6 +333,8 @@ function goToScreen(index, opts = {}) {
   document.body.classList.toggle('is-dark', index === 3);
   // Parchment mode for the case-detail archive — warms the nav to match
   document.body.classList.toggle('is-case', index === 7);
+  // Profile/dashboard: collapse the brand to a bare "← back" (hide name + BETA)
+  document.body.classList.toggle('is-dashboard', index === 6);
 
   currentScreen = index;
 
@@ -506,19 +489,11 @@ function init() {
   //   - Not logged in + Privy configured → Login (5)
   //   - Privy not configured (dev)        → Scenario (1) directly
   const landing   = createLanding(
-    // onStart — "Start simulation" CTAs. Logged in → dashboard; otherwise
-    // login when Privy is configured, else straight to Scenario.
-    () => {
-      // Start simulation: logged in → straight to Scenario (step 1);
-      // not logged in (with Privy configured) → login modal; dev (no
-      // Privy) → Scenario so local dev still works.
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
-    // onDemo — demo entry points (live demo, use cases). Never gates on
-    // login; demo mode runs client-side, so just open the Scenario flow.
-    () => goToScreen(1),
+    // onStart — "Start Simulation" CTAs jump straight into the Studio flow
+    // (screen 9), the self-contained two-pane simulation experience.
+    () => goToScreen(9),
+    // onDemo — demo entry points (live demo, use cases) also open the Studio.
+    () => goToScreen(9),
   );
   const input     = createInput((scenario, params) => {
     // Persist scenario + tunables so Plan screen can recover state when
@@ -614,7 +589,8 @@ function init() {
           economicModels: params.economicModels,
           analysisFocus: params.analysisFocus,
           docText: params.docText,
-        });
+          topicAnalysis: params.topicAnalysis || null,
+      });
         setCurrentDag(dag);
       }
 
@@ -754,7 +730,7 @@ function init() {
   const report    = createReport();
   const login     = createLogin();
   const dashboard = createDashboard({
-    onNewAnalysis:    () => goToScreen(1),
+    onNewAnalysis:    () => goToScreen(9),
     onOpenSimulation: (pid) => {
       // Re-attach to a running plan: jump to Simulation with project hash.
       // Route through goToScreen's declarative URL builder (project: pid) so
@@ -764,11 +740,11 @@ function init() {
       goToScreen(3, { replaceHistory: true, project: pid });
     },
     onOpenReport: (pid) => {
-      // Opened a finished report from Profile → hide the Scenario step in the
-      // nav (this isn't the new-analysis flow, it's reading a past report).
-      _reportFromProfile = true;
-      loadProjectIntoAllScreens(pid);
-      goToScreen(4, { replaceHistory: true, project: pid });
+      // Finished analyses now open in the Studio session view, which
+      // restores the whole run (conversation record + graph + population +
+      // discussion + report) from the archived timeline — replacing the old
+      // jump to the standalone Report screen.
+      goToScreen(9, { replaceHistory: true, project: pid });
     },
   });
 
@@ -777,13 +753,11 @@ function init() {
   const caseDetail = createCaseDetail();
   const benchmark = createBenchmark({
     onHome:  () => goToScreen(0),
-    onStart: () => {
-      if (isLoggedIn()) return goToScreen(1);
-      if (isLoginConfigured()) return openLoginModal();
-      return goToScreen(1);
-    },
+    onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark);
+  // Index 9: studio — the new two-pane (chat + workbench) session prototype.
+  const studio = createStudio(() => goToScreen(0), () => goToScreen(6));
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -908,7 +882,13 @@ function init() {
   // On workflow failure, route the user to the report screen and show
   // the real error reason (not the Taylor mock).
   window.addEventListener('loka:show-run-failed', (e) => {
-    const { error, nodeId } = e.detail || {};
+    const { error, nodeId, runId } = e.detail || {};
+    // Planning-phase failures (no run ever started — e.g. /plan returned 403
+    // because INVITE_CODES is set server-side, or the LLM key is missing)
+    // stay on the Simulation screen: agents.js already flips it to the
+    // "Workflow stopped" state with the reason. Jumping to the report error
+    // view for an instant failure reads as "clicked run → landed on report".
+    if (!runId) return;
     if (report._setRunFailed) {
       const msg = nodeId ? `Failed at "${nodeId}": ${error}` : error;
       report._setRunFailed(msg);
@@ -940,7 +920,18 @@ function init() {
   window.addEventListener('loka:auth-changed', (e) => {
     const detail = (e && e.detail) || {};
     if (detail.loggedIn) {
-      goToScreen(6); // dashboard
+      // Logging in from the Studio's own gate (composer / profile pill popped
+      // the modal) should keep the user in Studio to finish what they started —
+      // NOT yank them to the dashboard. Studio re-syncs its own nav + Recents
+      // via its loka:auth-changed listener. Only route to the dashboard when
+      // login happened from elsewhere (landing / navbar sign-in).
+      // Two signals for "was in Studio": currentScreen===9 (same-page email
+      // login) OR a stashed #studio origin (OAuth redirect reloads the page,
+      // so currentScreen is reset — the origin survives in sessionStorage).
+      let origin = '';
+      try { origin = sessionStorage.getItem('loka:login-origin') || ''; sessionStorage.removeItem('loka:login-origin'); } catch (_) {}
+      const cameFromStudio = currentScreen === 9 || origin.startsWith('#studio');
+      if (!cameFromStudio) goToScreen(6); // dashboard
     } else {
       goToScreen(0); // logged out → marketing home
     }
@@ -1231,9 +1222,22 @@ init();
 
 // If we returned from a Google / X OAuth redirect, finish the handshake.
 // No-op on a normal boot (returns null when the URL has no oauth code).
-// On success notifyLoggedIn fires loka:auth-changed → routes to dashboard.
 completeOAuthRedirect()
-  .then((user) => { if (user) notifyLoggedIn(user); })
+  .then((user) => {
+    if (!user) return;
+    // The OAuth round-trip drops the URL hash (providers only keep path+query),
+    // so we land on bare `/` even when login was started from #studio. Read the
+    // origin we stashed before redirecting and route there explicitly. When it
+    // was Studio, go to Studio (screen 9); otherwise notifyLoggedIn's auth-
+    // changed handler sends the user to the dashboard as before.
+    let origin = '';
+    try { origin = sessionStorage.getItem('loka:login-origin') || ''; } catch (_) {}
+    notifyLoggedIn(user);   // fires loka:auth-changed (which consumes login-origin)
+    if (origin.startsWith('#studio')) {
+      try { history.replaceState({ screen: 9 }, '', '#studio'); } catch (_) {}
+      goToScreen(9, { skipHistory: true });
+    }
+  })
   .catch((err) => {
     console.warn('OAuth sign-in did not complete:', err);
     openLoginModal();

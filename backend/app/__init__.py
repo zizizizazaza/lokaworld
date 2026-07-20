@@ -114,10 +114,17 @@ def create_app(config_class=Config):
         logger.debug(f"响应: {response.status_code}")
         return response
     
-    # 初始化数据库（账户体系 + 项目归属表）
+    # 初始化数据库（账户体系 + 项目归属表 + 邀请码表）
     try:
         from .db import init_db
         init_db()
+        # Seed any INVITE_CODES env entries as unredeemed rows (idempotent).
+        # Must run after tables exist; failure never blocks startup.
+        try:
+            from .api.auth import seed_invite_codes
+            seed_invite_codes()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"invite seed skipped: {e}")
     except Exception as e:
         logger.error(f"DB init failed: {e}", exc_info=True)
         # Continue startup so endpoints that don't need DB still work
@@ -126,7 +133,8 @@ def create_app(config_class=Config):
 
     # 注册蓝图
     from .api import (graph_bp, simulation_bp, report_bp, chat_bp,
-                       project_bp, workflow_bp, auth_bp, dashboard_bp)
+                       project_bp, workflow_bp, auth_bp, dashboard_bp,
+                       panel_bp)
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
@@ -135,6 +143,7 @@ def create_app(config_class=Config):
     app.register_blueprint(workflow_bp, url_prefix='/api/workflow')
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(dashboard_bp, url_prefix='/api/dashboard')
+    app.register_blueprint(panel_bp, url_prefix='/api/panel')
     
     # 健康检查
     @app.route('/health')

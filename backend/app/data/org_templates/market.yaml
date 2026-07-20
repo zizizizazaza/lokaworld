@@ -1,0 +1,30 @@
+# 市场/投资者生态模板 — 用于结果由投资者行为决定的话题（IPO 涨跌、资产价格、
+# 资金流向）。不是单一机构的部门，而是市场里的角色分工：每个节点代表一类
+# 真实存在、有明确决策职责的市场参与者视角。
+angle: market
+nodes:
+  - {node_id: root,        level: 0, kind: angle_root,   name: 市场, name_en: Market}
+  - {node_id: ic,          level: 1, kind: organization, name: 机构投委会, name_en: Institutional Investment Committee, parent_id: root,
+     mandate: "机构资金的买入/回避决策：估值、仓位与配置约束、锁定期与流动性",
+     mandate_en: "institutional buy/avoid decisions: valuation, position and allocation constraints, lock-ups and liquidity"}
+  - {node_id: research,    level: 1, kind: organization, name: 买方研究, name_en: Buy-side Research, parent_id: root,
+     mandate: "基本面研究：盈利与分红、可比公司估值、行业格局、招股/披露文件",
+     mandate_en: "fundamentals: earnings and dividends, comparable valuations, industry structure, prospectus/disclosures"}
+  - {node_id: macro,       level: 1, kind: organization, name: 宏观与策略, name_en: Macro & Strategy, parent_id: root,
+     mandate: "宏观环境与风格判断：利率、油价/大宗、风险偏好、资金面与新兴市场情绪",
+     mandate_en: "macro and style: rates, oil/commodities, risk appetite, liquidity and EM sentiment"}
+  - {node_id: risk,        level: 1, kind: organization, name: 风险管理, name_en: Risk Management, parent_id: root,
+     mandate: "下行风险与敞口控制：治理与关联交易风险、政策与监管风险、尾部情景",
+     mandate_en: "downside and exposure control: governance and related-party risk, policy and regulatory risk, tail scenarios"}
+  - {node_id: trading,     level: 1, kind: organization, name: 交易与做市, name_en: Trading & Market Making, parent_id: root,
+     mandate: "供需与微观结构：认购倍数、流通盘与稳市机制、指数纳入、短期买卖盘",
+     mandate_en: "supply/demand and microstructure: subscription coverage, free float and stabilization, index inclusion, short-term flow"}
+  - {node_id: retail,      level: 1, kind: organization, name: 散户与舆情, name_en: Retail & Sentiment, parent_id: root,
+     mandate: "个人投资者行为与情绪：认购热度、媒体叙事、跟风与止损行为",
+     mandate_en: "retail behaviour and sentiment: subscription enthusiasm, media narrative, herding and stop-loss behaviour"}
+  - {node_id: research_val, level: 2, kind: team, name: 估值组, name_en: Valuation Team, parent_id: research,
+     mandate: "定价合理性：股息率/市盈率相对可比、发行折价或溢价",
+     mandate_en: "pricing sanity: dividend yield / P-E versus comparables, issue discount or premium"}
+  - {node_id: research_ind, level: 2, kind: team, name: 行业比较组, name_en: Industry Comparables Team, parent_id: research,
+     mandate: "同业与历史类比：同类交易上市后表现、行业景气位置",
+     mandate_en: "peer and historical analogies: post-listing performance of similar deals, position in the industry cycle"}

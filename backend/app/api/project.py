@@ -711,9 +711,14 @@ def project_data(project_id: str):
     report_json = load_json("05b_report.json") or {}
 
     project_meta = load_json("01b_project.json") or {}
+    # World-model runs don't write 01b_project.json — the question lives on
+    # the persisted DAG. Without this fallback restored sessions lost their
+    # scenario text (empty Config box, no scenario bubble).
+    workflow_dag = load_json("01_workflow_dag.json") or {}
     requirement = (
         project_meta.get("simulation_requirement")
         or project_meta.get("requirement")
+        or workflow_dag.get("question")
         or ""
     )
     captured_at = project_meta.get("created_at") or ""
@@ -745,8 +750,7 @@ def project_data(project_id: str):
     )
     # Read user's horizon/confidence from the project metadata if the
     # workflow saved it (new DAG path does); fall back to defaults so
-    # legacy projects don't break.
-    workflow_dag = load_json("01_workflow_dag.json") or {}
+    # legacy projects don't break. (workflow_dag loaded above.)
     project_time_horizon = (
         project_meta.get("time_horizon")
         or workflow_dag.get("time_horizon")
@@ -762,12 +766,28 @@ def project_data(project_id: str):
         or workflow_dag.get("scenario_mode")
         or "dual"
     )
+    # Confirmed decision-core hierarchy (Step-0 classification) — flatten its
+    # unit + sub-unit names so the department roll-up knows which departments
+    # ARE the decision core. Missing / person-level runs → empty list, which
+    # makes aggregate_department_positions fall back to "all departments".
+    topic_analysis = load_json("00_topic_analysis.json") or {}
+    core_depts = []
+    for _u in (topic_analysis.get("structure") or []):
+        if isinstance(_u, dict):
+            if _u.get("name"):
+                core_depts.append(str(_u["name"]))
+            for _c in (_u.get("children") or []):
+                if _c:
+                    core_depts.append(str(_c))
+
     analytics_payload = chart_aggregator.aggregate_all(
         actions,
         custom_keywords=custom_keywords,
         time_horizon=str(project_time_horizon),
         confidence_level=int(project_confidence),
         scenario_mode=str(project_scenario_mode),
+        profiles=profiles,
+        core_depts=core_depts,
     )
     report_payload = data_adapter.build_report_payload(
         report_md=report_md,
@@ -789,11 +809,45 @@ def project_data(project_id: str):
     elif isinstance(profiles, list):
         profile_count = len(profiles)
 
+    # run_id lets the frontend replay the persisted timeline on project load
+    # (right-panel report sections / workflow steps, and rebuilding the full
+    # live-run graph beyond the stored Zep entity layer). None when the
+    # project predates run_id tracking or the DB is unavailable; the frontend
+    # simply skips the replay in that case.
+    run_id_for_replay = None
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            prow = s.get(Project, project_id)
+            if prow is not None:
+                run_id_for_replay = prow.run_id
+    except Exception as e:
+        logger.warning(f"project_data: run_id lookup failed for {project_id}: {e}")
+
+    # (chat history is served by its own endpoints below — kept out of the
+    # main bundle so a long Q&A log never bloats the restore payload.)
+    # The run's REAL configuration (from the persisted DAG, project meta
+    # overriding where present) — restored sessions apply this so the Config
+    # tab shows what the run actually used instead of fresh defaults.
+    run_config = {
+        "agent_count": project_meta.get("agent_count") or workflow_dag.get("agent_count"),
+        "max_rounds": project_meta.get("max_rounds") or workflow_dag.get("max_rounds"),
+        "time_horizon": project_time_horizon,
+        "confidence_level": project_confidence,
+        "scenario_mode": project_scenario_mode,
+        "economic_models": workflow_dag.get("economic_models") or [],
+        "analysis_focus": workflow_dag.get("analysis_focus") or [],
+        "audience": workflow_dag.get("audience") or "",
+    }
+
     return jsonify({
         "success": True,
         "data": {
             "project_id": project_id,
+            "run_id": run_id_for_replay,
             "requirement": requirement,
+            "config": run_config,
             "agents": agents_payload,
             "simulation": simulation_payload,
             "analytics": analytics_payload,
@@ -811,6 +865,129 @@ def project_report_md(project_id: str):
     if not md_path.exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
     return send_file(md_path, mimetype='text/markdown', as_attachment=False)
+
+
+@project_bp.route('/<project_id>/report.pdf', methods=['GET'])
+def project_report_pdf(project_id: str):
+    """Pre-generated (or lazily generated once) vector PDF of the report.
+
+    The workflow's report node writes 05d_report.pdf at completion; older
+    projects get it generated on first download and cached. 503 means the
+    server-side renderer is unavailable — the frontend falls back to its
+    client-side html2canvas exporter.
+    """
+    # Same dual auth as /data: share-token readers may download the PDF too.
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does "
+                            "not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    d = _project_dir(project_id)
+    if not (d / "05c_report.md").exists():
+        return jsonify({"success": False, "error": "no report yet"}), 404
+    from ..services.report_pdf import ensure_report_pdf, report_pdf_filename
+    pdf = ensure_report_pdf(d)
+    if not pdf:
+        return jsonify({"success": False,
+                        "error": "pdf renderer unavailable"}), 503
+    return send_file(pdf, mimetype='application/pdf', as_attachment=True,
+                     download_name=report_pdf_filename(d))
+
+
+# ── Ask-the-model chat history ──────────────────────────────────────────
+# The post-report Q&A used to live only in the page's memory and vanished
+# on refresh. It persists next to the project's other artifacts as
+# chat_history.json: GET replays it on session restore, POST appends one
+# question/answer round. Backend-side cap keeps the file bounded.
+_CHAT_FILE = "chat_history.json"
+_CHAT_MAX_MESSAGES = 100   # = 50 Q&A rounds
+
+
+def _read_chat_messages(d: Path) -> list:
+    p = d / _CHAT_FILE
+    if not p.exists():
+        return []
+    try:
+        return (json.loads(p.read_text(encoding="utf-8")) or {}).get("messages") or []
+    except Exception:
+        return []
+
+
+@project_bp.route('/<project_id>/chat', methods=['GET'])
+def get_project_chat(project_id: str):
+    # Same dual auth as /data: share-token readers may replay the chat too.
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does "
+                            "not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    return jsonify({"success": True,
+                    "data": {"messages": _read_chat_messages(_project_dir(project_id))}})
+
+
+@project_bp.route('/<project_id>/chat', methods=['POST'])
+@login_required
+def append_project_chat(project_id: str):
+    d = _project_dir(project_id)
+    if not d.exists():
+        return jsonify({"success": False, "error": "project not found"}), 404
+    body = request.get_json(silent=True) or {}
+    question = str(body.get("question") or "").strip()[:4000]
+    answer = str(body.get("answer") or "").strip()[:20000]
+    if not question or not answer:
+        return jsonify({"success": False,
+                        "error": "question and answer are required"}), 400
+    from datetime import datetime as _dt
+    ts = _dt.now().isoformat(timespec="seconds")
+    messages = _read_chat_messages(d)
+    messages.append({"role": "user", "content": question, "ts": ts})
+    messages.append({"role": "assistant", "content": answer, "ts": ts})
+    messages = messages[-_CHAT_MAX_MESSAGES:]
+    (d / _CHAT_FILE).write_text(
+        json.dumps({"messages": messages}, ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    return jsonify({"success": True, "data": {"count": len(messages)}})
+
+
+@project_bp.route('/<project_id>', methods=['DELETE'])
+@login_required
+def project_delete(project_id: str):
+    """Permanently delete a project the current user owns: the DB row and
+    the on-disk artifact directory. Irreversible — the frontend confirms
+    before calling. Legacy filesystem-only projects (no DB row) are not
+    deletable through the API (they're also not listed)."""
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            row = s.get(Project, project_id)
+            if row is None or row.owner_id != g.user_id:
+                return jsonify({"success": False,
+                                "error": "project not found"}), 404
+            s.delete(row)
+    except Exception as e:
+        logger.warning(f"project_delete DB failed for {project_id}: {e}")
+        return jsonify({"success": False, "error": "delete failed"}), 500
+    d = _project_dir(project_id)
+    try:
+        if d.exists():
+            import shutil
+            shutil.rmtree(d)
+    except Exception as e:
+        # DB row is gone (it no longer lists); leftover files are only a
+        # disk-space nuisance, not a correctness problem.
+        logger.warning(f"project_delete dir removal failed for {project_id}: {e}")
+    return jsonify({"success": True, "data": {"project_id": project_id}})
 
 
 @project_bp.route('/list', methods=['GET'])
@@ -871,6 +1048,16 @@ def project_list():
                 )
             except Exception:
                 pass
+        # World-model runs don't write 01b_project.json — the question
+        # lives on the persisted DAG (same fallback as /data).
+        if not requirement:
+            dag_path = entry / "01_workflow_dag.json"
+            if dag_path.exists():
+                try:
+                    requirement = (json.loads(
+                        dag_path.read_text(encoding="utf-8")) or {}).get("question")
+                except Exception:
+                    pass
 
         # Fallback: pull the first H1 from the report markdown as title
         if not title and md_path.exists():
@@ -883,19 +1070,18 @@ def project_list():
                 pass
 
         try:
-            stat = entry.stat()
-            mtime = stat.st_mtime
-            size = sum(f.stat().st_size for f in entry.rglob("*") if f.is_file())
+            mtime = entry.stat().st_mtime
         except Exception:
             mtime = 0
-            size = 0
+        # NOTE: no per-project directory size anymore. Computing it walked
+        # every file of every project (entry.rglob) — 7-15s per /list call on
+        # a Docker bind mount — and nothing in the frontend ever read size_kb.
 
         projects.append({
             "project_id": entry.name,
             "title": title or entry.name,
             "requirement": (requirement or "")[:200] if requirement else None,
             "created_at": mtime,
-            "size_kb": round(size / 1024, 1),
             "has_report": md_path.exists(),
         })
 

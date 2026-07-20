@@ -16,12 +16,16 @@
 const STORAGE_KEY = 'loka:auth:v1';
 const PRIVY_API_BASE = 'https://auth.privy.io/api/v1';
 
-// DEV-ONLY login bypass. When true (dev server only — never in a
-// production `vite build`, where import.meta.env.DEV is false), the app
+// DEV-ONLY login bypass. On by default on the dev server (never in a
+// production `vite build`, where import.meta.env.DEV is false): the app
 // treats you as logged in with a fake local session so you can skip Privy
 // while its dashboard origin whitelist is being sorted out.
-// To disable: set to false, or run a production build.
-const DEV_BYPASS_AUTH = import.meta.env.DEV;
+// To force REAL login even on the dev server, set VITE_DEV_BYPASS_AUTH=false
+// in .env (must be VITE_-prefixed to reach the client) and RESTART the dev
+// server (Vite only reads .env at startup). A production build disables it
+// unconditionally.
+const DEV_BYPASS_AUTH = import.meta.env.DEV
+  && String(import.meta.env.VITE_DEV_BYPASS_AUTH).toLowerCase() !== 'false';
 // Sentinel token value. api.js recognises it and does NOT send it to the
 // backend as a Bearer header — the backend rejects unknown tokens with
 // "invalid token" (401), whereas with NO token it falls back to its

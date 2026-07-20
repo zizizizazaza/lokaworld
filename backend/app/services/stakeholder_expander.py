@@ -208,41 +208,215 @@ def expand_requirement(
     return reply
 
 
+# The historical hardcoded axes (visibly tuned for mega-event/tourism topics —
+# OTAs, hospitality, tourists-by-origin). Kept ONLY as the fallback when the
+# per-topic axis generation fails; every real run should get tailored axes.
+DEFAULT_AXES = [
+    "government bodies, regulators, and policy-makers",
+    "major private companies in the most directly affected industries",
+    "media outlets, news agencies, and broadcast platforms",
+    "booking platforms, OTAs, and travel technology companies",
+    "social media platforms, KOLs, and influencers",
+    "demographic segments: tourists by country of origin (name specific nationalities, cities, fan clubs)",
+    "infrastructure operators: airports, transit, utilities, telecoms",
+    "hospitality: hotels, restaurants, F&B chains, nightlife venues (name specific brands)",
+    "financial institutions, payment processors, analysts, and rating agencies",
+    "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
+]
+
+_AXES_SYS = (
+    "You design the stakeholder-expansion axes for an agent-based simulation. "
+    "Given a scenario and its analysis angle, output a JSON array of 8-12 axis "
+    "descriptions (strings). Rules:\n"
+    "- Every axis must be tailored to THIS scenario's country/industry/domain. "
+    "Never emit generic tourism axes (OTAs, hotels) for a non-tourism topic.\n"
+    "- angle=government: the FIRST TWO axes must cover (1) the specific ministries/"
+    "agencies of the relevant government that own this topic — name real ones — and "
+    "(2) their subordinate bureaus/departments. These become the decision core of "
+    "the simulation.\n"
+    "- angle=company: the first two axes must cover the company's internal "
+    "departments (R&D, finance, legal, sales, operations, HR…) and its direct "
+    "value chain (suppliers, key customers).\n"
+    "- angle=market: the first axes must cover investor roles — institutional "
+    "investment committees, buy-side research, trading desks, retail investors.\n"
+    "- ALWAYS keep ecosystem axes: media outlets; financial institutions and "
+    "analysts; the most affected industries; and one demographic-segments axis "
+    "phrased for THIS topic (voters by state/party for an election; tourists by "
+    "origin for a mega-event; customers by segment for a product).\n"
+    "- Each axis is one concrete line an LLM can list 40-80 NAMED stakeholders "
+    "under, and MUST name 3-5 example stakeholders in parentheses.\n"
+    "- FORMAT every axis as 'ShortName: detailed description (examples)'. The "
+    "ShortName is a 2-4 word human label used as the axis title in the UI, so "
+    "keep it punchy and specific — e.g. 'Commercial banks: banks exposed to the "
+    "rate gap (ICBC, CCB, HSBC China...)' or 'Aviation ecosystem: airlines and "
+    "airports serving the corridor (Singapore Airlines, Changi Airport...)'. "
+    "Never let the ShortName exceed 4 words.\nOutput ONLY the JSON array."
+)
+
+
+def generate_axes(requirement: str, angle: Optional[str] = None,
+                  complete_fn=None, structure: Optional[list] = None,
+                  return_owners: bool = False) -> Optional[list]:
+    """Topic-tailored expansion axes (replaces the hardcoded tourism-biased
+    list). Returns None on any failure so callers fall back to DEFAULT_AXES.
+
+    With return_owners=True (the analyze-topic preview), returns a tuple
+    (axes, owners): owners[i] is the name of the confirmed core org that most
+    directly influences axes[i], or "" when unknown — display-only linkage for
+    the Step-2 subordination tree. The axes list itself stays flat strings, so
+    the DAG / expand_parallel contract is unchanged."""
+    import json as _json
+    import re as _re
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            return None
+    struct_note = ""
+    has_structure = bool(structure and isinstance(structure, list)
+                         and isinstance(structure[0], dict)
+                         and structure[0].get("mandate") is not None)
+    if has_structure:
+        import json as _j
+        struct_note = ("\nThe user CONFIRMED this decision-core hierarchy — the "
+                       "first axes MUST cover exactly these units and their "
+                       f"sub-units (do not invent replacements):\n{_j.dumps(structure, ensure_ascii=False)}\n"
+                       "Because a hierarchy is confirmed, output the array as "
+                       "OBJECTS instead of plain strings: "
+                       '{"axis": "ShortName: detailed description (examples)", '
+                       '"owner": "<the confirmed core organization with the '
+                       "most influence over this group — copy its name EXACTLY "
+                       "from the hierarchy above>\"}. Every group has SOME "
+                       "most-influential org: pick the closest one even for "
+                       "ecosystem/market groups (investors → the economic or "
+                       "finance authority; media → the communications ministry; "
+                       "demographic segments → the agency whose mandate touches "
+                       'them most). Use "" as owner only as a LAST RESORT when '
+                       "truly none of the listed organizations plausibly "
+                       "influences the group.\n")
+    user = (f"Scenario: {requirement}\n"
+            f"Analysis angle: {angle or 'unknown — infer from the scenario'}\n"
+            f"{struct_note}"
+            "Output the JSON array of axes now.")
+
+    def _coerce_axes(parsed):
+        """Accept the shapes LLMs actually emit: a plain string array, a
+        {"axes": [...]} wrapper, or an array of OBJECTS (short/description/
+        examples fields, or the {"axis", "owner"} form requested when a
+        hierarchy is confirmed) recomposed back into 'Short: desc (examples)'
+        lines. The old strings-only filter silently dropped object arrays to
+        zero — the root cause of the recurring 'returned 0 axes' fallback.
+        Returns (axes, owners), owners aligned with axes ("" = unassigned)."""
+        if isinstance(parsed, dict):
+            parsed = parsed.get("axes") or parsed.get("data") or parsed.get("items") or []
+        out, owners = [], []
+        for a in parsed if isinstance(parsed, list) else []:
+            if isinstance(a, str) and a.strip():
+                out.append(a.strip())
+                owners.append("")
+            elif isinstance(a, dict):
+                owner = str(a.get("owner") or a.get("org")
+                            or a.get("parent") or "").strip()
+                # {"axis": "<already-composed line>"} — the shape we request
+                # when a hierarchy is confirmed.
+                full = a.get("axis")
+                if isinstance(full, str) and full.strip() and ":" in full:
+                    out.append(full.strip())
+                    owners.append(owner)
+                    continue
+                short = str(a.get("short_name") or a.get("shortName") or a.get("short")
+                            or a.get("name") or a.get("title") or a.get("axis") or "").strip()
+                desc = str(a.get("description") or a.get("desc")
+                           or a.get("detail") or a.get("text") or "").strip()
+                eg = a.get("examples") or a.get("eg") or a.get("stakeholders") or ""
+                if isinstance(eg, list):
+                    eg = ", ".join(str(x) for x in eg if x)
+                eg = str(eg).strip()
+                line = f"{short}: {desc}" if short and desc else (short or desc)
+                if eg:
+                    line = f"{line} ({eg})"
+                if line.strip():
+                    out.append(line.strip())
+                    owners.append(owner)
+        return out, owners
+
+    for attempt in (1, 2):
+        raw = ""
+        axes, owners = [], []
+        try:
+            raw = complete_fn(_AXES_SYS, user) or ""
+            cleaned = _re.sub(r"```(?:json)?", "", raw)
+            m = _re.search(r"\[.*\]", cleaned, _re.DOTALL)
+            axes, owners = _coerce_axes(_json.loads(m.group(0) if m else cleaned))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"generate_axes attempt {attempt}/2 parse failed: {e} "
+                           f"(raw head: {raw[:160]!r})")
+        if len(axes) > 14:
+            axes = axes[:12]   # over-eager model — keep the best-ranked dozen
+            owners = owners[:12]
+        if 4 <= len(axes) <= 14:
+            logger.info(f"generate_axes ({angle or 'no-angle'}): {len(axes)} "
+                        f"topic-tailored axes (attempt {attempt})")
+            return (axes, owners) if return_owners else axes
+        logger.warning(
+            f"generate_axes attempt {attempt}/2 yielded {len(axes)} axes "
+            f"(raw head: {raw[:160]!r}) — "
+            + ("retrying with format reminder" if attempt == 1 else "falling back")
+        )
+        if has_structure:
+            user += ('\n\nREMINDER: output ONLY a JSON array of 8-12 OBJECTS, '
+                     'each {"axis": "ShortName: detailed description (example '
+                     'stakeholders)", "owner": "<core org name or empty>"}. '
+                     "No wrapper keys, no prose, no markdown fences.")
+        else:
+            user += ("\n\nREMINDER: output ONLY a JSON array of 8-12 STRINGS. Each "
+                     "string is one axis formatted 'ShortName: detailed description "
+                     "(example stakeholders)'. No objects, no wrapper keys, no prose, "
+                     "no markdown fences.")
+    return None
+
+
+def _axis_short_name(axis_line: str) -> str:
+    """Short label before the first ':' — kept as authored (no .title())."""
+    s = str(axis_line or "")
+    for sep in (":", "："):
+        if sep in s:
+            s = s.split(sep, 1)[0]
+            break
+    return s.strip()
+
+
+def _count_bullets(text: str) -> int:
+    import re
+    return len(re.findall(r"^\s*[-*•]\s+", text or "", re.M))
+
+
 def expand_parallel(
     requirement: str,
     extra_context: Optional[str] = None,
-) -> str:
+    axes: Optional[list] = None,
+):
     """
     High-throughput stakeholder expansion using multiple LLM endpoints in
     parallel. Each axis is sent to a different endpoint from the LLM pool
     concurrently, producing 800-1500 stakeholders total (vs ~300 from a
     single call).
 
-    The results are concatenated and the single-call overview is prepended
-    so downstream Stage 1 has a rich, diverse entity corpus.
+    `axes` should come from generate_axes() (topic + angle tailored, with the
+    org-hierarchy core axes first for government/company topics); when None,
+    the historical DEFAULT_AXES backstop the run.
 
-    Same code path for smoke-test and production runs — the earlier
-    smoke_test branch (4 axes, halved tokens) was removed to keep
-    behaviour predictable across configurations.
+    Returns (combined_markdown, axis_stats) where axis_stats is a list of
+    {short_name, count, axis_line} in the SAME order as the requested axes.
+    Studio emits one axis_expanded per entry so Step-2 counts match preview.
     """
     import concurrent.futures
+    import re
     from ..utils.llm_pool import get_pool
 
     pool = get_pool()
 
-    # 10 axes — each produces 40-80 stakeholders = 400-800 total.
-    axes = [
-        "government bodies, regulators, and policy-makers",
-        "major private companies in the most directly affected industries",
-        "media outlets, news agencies, and broadcast platforms",
-        "booking platforms, OTAs, and travel technology companies",
-        "social media platforms, KOLs, and influencers",
-        "demographic segments: tourists by country of origin (name specific nationalities, cities, fan clubs)",
-        "infrastructure operators: airports, transit, utilities, telecoms",
-        "hospitality: hotels, restaurants, F&B chains, nightlife venues (name specific brands)",
-        "financial institutions, payment processors, analysts, and rating agencies",
-        "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
-    ]
+    axes = axes or DEFAULT_AXES
     # max_tokens trimmed from 4000 → 3000: each axis returned ~50
     # bullets at ~50 tokens/bullet ≈ 2500 tokens of actual content.
     # The extra 1000 tokens of headroom was just generation-time tax
@@ -270,7 +444,11 @@ def expand_parallel(
         ep = pool.next()
         client = ep.create_client()
         user_msg = (
-            f"Focus specifically on stakeholders in this category: **{axis}**.\n\n"
+            f"Focus specifically on stakeholders in this category: **{axis}**.\n"
+            "If the category text NAMES specific stakeholders (e.g. in "
+            "parentheses), every named one is REQUIRED — give each its own "
+            "bullet first, then extend with more of the same kind. Never "
+            "silently drop a named stakeholder.\n\n"
             f"Scenario: {requirement}\n\n"
         )
         if ctx_snippet:
@@ -288,7 +466,8 @@ def expand_parallel(
             "- **Name** (Role / Type) — 1-sentence description\n\n"
             "Be as specific as possible — use real company names, real agency "
             "names, real venue names. DO NOT use generic labels like 'hotels' "
-            f"or 'tourists'. Target at least {target_floor_hint} bullets."
+            f"or 'tourists'. Target at least {target_floor_hint} bullets.\n"
+            "Do NOT add extra ## section headers — only the bullet list."
         )
         try:
             response = client.chat.completions.create(
@@ -302,7 +481,6 @@ def expand_parallel(
             )
             content = response.choices[0].message.content or ""
             # Strip <think> blocks from reasoning models
-            import re
             content = re.sub(r'<think>[\s\S]*?</think>', '', content).strip()
             return content
         except Exception as e:
@@ -314,7 +492,9 @@ def expand_parallel(
         f"{pool.size} endpoint(s)"
     )
 
-    parts = []
+    # Collect by axis line first (as_completed is unordered), then rebuild
+    # markdown + stats in the ORIGINAL request order so preview N == emit N.
+    content_by_axis = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(axes)) as executor:
         futures = {
             executor.submit(run_axis, axis): axis
@@ -323,13 +503,30 @@ def expand_parallel(
         for future in concurrent.futures.as_completed(futures):
             axis = futures[future]
             try:
-                result = future.result()
-                if result:
-                    parts.append(f"## {axis.split(':')[0].strip().title()}\n\n{result}")
+                content_by_axis[axis] = future.result() or ""
             except Exception as e:
                 logger.warning(f"expand_parallel axis failed: {e}")
+                content_by_axis[axis] = ""
+
+    parts = []
+    axis_stats = []
+    for axis in axes:
+        short = _axis_short_name(axis) or str(axis).strip()[:40]
+        content = content_by_axis.get(axis, "")
+        count = _count_bullets(content)
+        axis_stats.append({
+            "short_name": short,
+            "count": count,
+            "axis_line": str(axis),
+        })
+        if content:
+            parts.append(f"## {short}\n\n{content}")
 
     combined = "\n\n---\n\n".join(parts)
-    bullet_count = combined.count('\n- ')
-    logger.info(f"expand_parallel produced {len(combined)} chars, ~{bullet_count} bullets")
-    return combined
+    bullet_count = sum(a["count"] for a in axis_stats)
+    logger.info(
+        f"expand_parallel produced {len(combined)} chars, "
+        f"~{bullet_count} bullets across {len(axis_stats)} axes "
+        f"({sum(1 for a in axis_stats if a['count'])} non-empty)"
+    )
+    return combined, axis_stats

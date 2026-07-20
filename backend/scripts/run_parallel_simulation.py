@@ -43,7 +43,7 @@ if sys.platform == 'win32':
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     if hasattr(sys.stderr, 'reconfigure'):
         sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-    
+
     # 强制设置默认编码（影响 open() 函数的默认编码）
     # 注意：这需要在 Python 启动时就设置，运行时设置可能不生效
     # 所以我们还需要 monkey-patch 内置的 open 函数
@@ -80,6 +80,12 @@ from typing import Dict, Any, List, Optional, Tuple
 # 全局变量：用于信号处理
 _shutdown_event = None
 _cleanup_done = False
+
+# 模拟时钟起点（0-23 时）。从早上 8 点起而不是半夜 0 点：agent 的
+# active_hours 普遍是 8-23 点，从 0 点起跑时被 max_rounds 截断的前 8-10
+# 轮恰好全落在凌晨 —— 观察到整场 10 轮模拟除种子帖外 0 条动作，报告
+# 没有任何讨论可写。
+SIM_START_HOUR = 8
 
 # 添加 backend 目录到路径
 # 脚本固定位于 backend/scripts/ 目录
@@ -172,6 +178,32 @@ except ImportError as e:
     print(f"错误: 缺少依赖 {e}")
     print("请先安装: pip install oasis-ai camel-ai")
     sys.exit(1)
+
+
+# ── camel 0.2.78 性能热修 ─────────────────────────────────────────────
+# ChatAgent._is_called_from_registered_toolkit 在每次 agent step 时执行
+# inspect.stack()：为调用栈每一帧读取源码、并线性扫描全部已加载模块
+# （torch/oasis 之后有数千个），单次可达数十秒且抱死 GIL，双平台的
+# asyncio 循环整体冻结 —— py-spy 实测一轮 14 个动作耗时 10 分钟
+# （约 43 秒/动作）。用语义等价的裸帧遍历替换（不取源码、不查模块表，
+# 微秒级）：仍然检测调用方是否为 RegisteredAgentToolkit（防递归）。
+try:
+    from camel.agents.chat_agent import ChatAgent as _CamelChatAgent
+    from camel.toolkits.base import RegisteredAgentToolkit as _RegToolkit
+
+    def _fast_is_called_from_registered_toolkit(self) -> bool:
+        f = sys._getframe(1)
+        while f is not None:
+            s = f.f_locals.get('self')
+            if s is not None and isinstance(s, _RegToolkit):
+                return True
+            f = f.f_back
+        return False
+
+    _CamelChatAgent._is_called_from_registered_toolkit = (
+        _fast_is_called_from_registered_toolkit)
+except Exception:  # camel 版本差异时保持原实现
+    pass
 
 
 # Twitter可用动作（不包含INTERVIEW，INTERVIEW只能通过ManualAction手动触发）
@@ -1041,36 +1073,51 @@ def get_active_agents_for_round(
     env,
     config: Dict[str, Any],
     current_hour: int,
-    round_num: int
+    round_num: int,
+    acted_nodes: Optional[set] = None
 ) -> List:
-    """根据时间和配置决定本轮激活哪些Agent"""
+    """根据时间和配置决定本轮激活哪些Agent。
+
+    edge-driven propagation (opt-in): 若配置带影响力图 world_edges 且传入了上一轮
+    行动过的节点 acted_nodes，则其**下游节点**的 agent 本轮激活概率被放大——冲击
+    沿图向下游传导。无 world_edges / 无 acted_nodes 时完全退回原随机行为。"""
     time_config = config.get("time_config", {})
     agent_configs = config.get("agent_configs", [])
-    
+
     base_min = time_config.get("agents_per_hour_min", 5)
     base_max = time_config.get("agents_per_hour_max", 20)
-    
+
     peak_hours = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
     off_peak_hours = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
-    
+
     if current_hour in peak_hours:
         multiplier = time_config.get("peak_activity_multiplier", 1.5)
     elif current_hour in off_peak_hours:
         multiplier = time_config.get("off_peak_activity_multiplier", 0.3)
     else:
         multiplier = 1.0
-    
+
     target_count = int(random.uniform(base_min, base_max) * multiplier)
-    
+
+    # Nodes directly downstream of whoever acted last round → boost their agents.
+    downstream = set()
+    if acted_nodes:
+        for e in (config.get("world_edges") or []):
+            if e.get("from") in acted_nodes and e.get("to"):
+                downstream.add(e.get("to"))
+
     candidates = []
     for cfg in agent_configs:
         agent_id = cfg.get("agent_id", 0)
         active_hours = cfg.get("active_hours", list(range(8, 23)))
         activity_level = cfg.get("activity_level", 0.5)
-        
+
         if current_hour not in active_hours:
             continue
-        
+
+        if downstream and cfg.get("node_id") in downstream:
+            activity_level = min(1.0, activity_level * 1.6)
+
         if random.random() < activity_level:
             candidates.append(agent_id)
     
@@ -1225,6 +1272,9 @@ async def run_twitter_simulation(
     
     start_time = datetime.now()
     
+    _node_of = {c.get("agent_id"): c.get("node_id")
+                for c in config.get("agent_configs", []) if c.get("node_id")}
+    _acted_nodes = set()
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1233,11 +1283,11 @@ async def run_twitter_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (simulated_minutes // 60) % 24
+        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
-            result.env, config, simulated_hour, round_num
+            result.env, config, simulated_hour, round_num, _acted_nodes
         )
         
         # 无论是否有活跃agent，都记录round开始
@@ -1252,6 +1302,9 @@ async def run_twitter_simulation(
         
         actions = {agent: LLMAction() for _, agent in active_agents}
         await result.env.step(actions)
+        # This round's actors become next round's upstream → downstream boost.
+        if _node_of:
+            _acted_nodes = {_node_of.get(aid) for aid, _ in active_agents if _node_of.get(aid)}
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(
@@ -1424,6 +1477,9 @@ async def run_reddit_simulation(
     
     start_time = datetime.now()
     
+    _node_of = {c.get("agent_id"): c.get("node_id")
+                for c in config.get("agent_configs", []) if c.get("node_id")}
+    _acted_nodes = set()
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1432,11 +1488,11 @@ async def run_reddit_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (simulated_minutes // 60) % 24
+        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         
         active_agents = get_active_agents_for_round(
-            result.env, config, simulated_hour, round_num
+            result.env, config, simulated_hour, round_num, _acted_nodes
         )
         
         # 无论是否有活跃agent，都记录round开始
@@ -1451,6 +1507,9 @@ async def run_reddit_simulation(
         
         actions = {agent: LLMAction() for _, agent in active_agents}
         await result.env.step(actions)
+        # This round's actors become next round's upstream → downstream boost.
+        if _node_of:
+            _acted_nodes = {_node_of.get(aid) for aid, _ in active_agents if _node_of.get(aid)}
         
         # 从数据库获取实际执行的动作并记录
         actual_actions, last_rowid = fetch_new_actions_from_db(

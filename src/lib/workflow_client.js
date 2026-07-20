@@ -4,11 +4,109 @@
 // is attached automatically. Backend will 401 anonymous requests (unless
 // ALLOW_ANON=1 is set on the backend, which is dev-only).
 //
-//   POST /api/workflow/plan    -> Manager Agent plans a DAG
-//   POST /api/workflow/refine  -> apply user instruction to existing DAG
-//   GET  /api/workflow/<id>    -> retrieve cached DAG
+//   POST /api/workflow/intake-triage         -> Studio entry intent (JSON)
+//   POST /api/workflow/intake-triage/stream  -> Studio entry intent (SSE typewriter)
+//   POST /api/workflow/analyze-topic         -> pre-run topic classification
+//   POST /api/workflow/plan           -> Manager Agent plans a DAG
+//   POST /api/workflow/refine         -> apply user instruction to existing DAG
+//   GET  /api/workflow/<id>           -> retrieve cached DAG
 
 import { authFetch } from './api.js';
+
+/**
+ * Studio intake router (non-stream JSON). Prefer streamTriageIntake for UX.
+ * @param {string} message
+ * @param {{role: string, content: string}[]} [history]
+ * @returns {Promise<{intent: 'ready_scenario'|'needs_clarify'|'meta_chat', reply: string, scenario: string}>}
+ */
+export async function triageIntake(message, history = []) {
+  const res = await authFetch('/api/workflow/intake-triage', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, history }),
+  });
+  if (!res.ok) throw new Error(`triageIntake ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'triageIntake failed');
+  return body.data;
+}
+
+/**
+ * Studio intake router — SSE typewriter stream.
+ * `onText(accumulated)` fires per delta (full text so far).
+ * Resolves with {intent, reply, scenario}.
+ * @param {string} message
+ * @param {{role: string, content: string}[]} [history]
+ * @param {(acc: string) => void} [onText]
+ */
+export async function streamTriageIntake(message, history = [], onText) {
+  const res = await authFetch('/api/workflow/intake-triage/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, history }),
+  });
+  if (!res.ok) throw new Error(`streamTriageIntake ${res.status}`);
+  if (!res.body) throw new Error('streamTriageIntake: no response body');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let acc = '';
+  let final = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t.startsWith('data:')) continue;
+      let ev;
+      try { ev = JSON.parse(t.slice(5).trim()); } catch { continue; }
+      if (ev.error && !ev.done) throw new Error(ev.error);
+      if (ev.reset) {
+        acc = ev.delta || '';
+        try { onText && onText(acc); } catch { /* render must not kill stream */ }
+        continue;
+      }
+      if (ev.delta) {
+        acc += ev.delta;
+        try { onText && onText(acc); } catch { /* render must not kill stream */ }
+      }
+      if (ev.done) {
+        final = {
+          intent: ev.intent || 'needs_clarify',
+          reply: (ev.reply != null ? ev.reply : acc) || '',
+          scenario: ev.scenario || '',
+        };
+      }
+    }
+  }
+  if (!final) {
+    final = { intent: 'needs_clarify', reply: acc, scenario: '' };
+  }
+  return final;
+}
+
+/**
+ * Pre-run topic classification: angle + suggested decision-core structure +
+ * expansion axes, shown for the user to edit before planning. Slowish
+ * (10-15s, one LLM call) — kick it off in the background early.
+ * @param {string} question
+ * @returns {Promise<{angle, summary, marginals, structure, axes}>}
+ */
+export async function analyzeTopic(question) {
+  const res = await authFetch('/api/workflow/analyze-topic', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error(`analyzeTopic ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'analyzeTopic failed');
+  return body.data;
+}
 
 /**
  * @param {object} opts
@@ -28,7 +126,9 @@ export async function planWorkflow({
   scenarioMode = 'dual',
   economicModels = [],
   analysisFocus = [],
+  audience = '',
   docText = '',
+  topicAnalysis = null,
 }) {
   const payload = {
     question,
@@ -53,6 +153,13 @@ export async function planWorkflow({
     // report emphasis AND simulation topics.
     analysis_focus: analysisFocus,
   };
+  // Report audience — the "Who's asking?" answer ('individual' |
+  // 'organization'). Frames the report's narrative + recommendations for
+  // the reader; never changes the simulation structure.
+  if (audience) payload.audience = audience;
+  // User-confirmed step-0 classification + edited hierarchy — stamped on
+  // the DAG so the stakeholder/profile nodes organise the run around it.
+  if (topicAnalysis) payload.topic_analysis = topicAnalysis;
   // Optional: extracted text from a user-uploaded document on the
   // Scenario page. Backend stamps it on the DAG so the
   // stakeholder_expansion node can use it as extra_context. Skipped
@@ -232,11 +339,19 @@ export async function pollRun(runId, onUpdate, { intervalMs = 2000, signal } = {
     sawSuccess = true;
     transientFails = 0;
     const status = body.data;
-    onUpdate && onUpdate(status);
+    // A throwing callback must not kill the poll loop (or turn a completed
+    // run into a rejected pollRun promise) — the UI's completion handling
+    // is the callback's own responsibility.
+    try { onUpdate && onUpdate(status); }
+    catch (cbErr) { console.warn('[pollRun] onUpdate threw:', cbErr); }
     if (status.status === 'completed') return status;
-    if (status.status === 'failed') {
-      const err = new Error(status.error || 'workflow failed');
+    if (status.status === 'failed' || status.status === 'interrupted') {
+      // 'interrupted' is terminal too (backend abandoned the run) — without
+      // this case the loop below never breaks on it and polls the status
+      // endpoint every intervalMs forever. Treat it like a failure.
+      const err = new Error(status.error || `workflow ${status.status}`);
       err.nodeId = status.current_node_id;
+      if (status.status === 'interrupted') err.interrupted = true;
       throw err;
     }
     if (status.status === 'cancelled') {

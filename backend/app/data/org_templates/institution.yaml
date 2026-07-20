@@ -1,0 +1,21 @@
+angle: institution
+nodes:
+  - {node_id: root,       level: 0, kind: angle_root,   name: 机构, name_en: Institution}
+  - {node_id: board,      level: 1, kind: organization, name: 理事会, name_en: Board of Trustees, parent_id: root,
+     mandate: "战略与治理、使命一致性、重大决策与声誉",
+     mandate_en: "strategy and governance, mission alignment, major decisions and reputation"}
+  - {node_id: programs,   level: 1, kind: organization, name: 项目部, name_en: Programs, parent_id: root,
+     mandate: "项目设计与落地、受益人影响、成效与目标达成",
+     mandate_en: "program design and delivery, beneficiary impact, outcomes against goals"}
+  - {node_id: fundraise,  level: 1, kind: organization, name: 筹款部, name_en: Fundraising, parent_id: root,
+     mandate: "捐赠与筹款、捐赠人关系、资金可持续性",
+     mandate_en: "donations and fundraising, donor relations, funding sustainability"}
+  - {node_id: comms,      level: 1, kind: organization, name: 传播部, name_en: Communications, parent_id: root,
+     mandate: "公众沟通、媒体与舆情、品牌与公信力",
+     mandate_en: "public communications, media and sentiment, brand and credibility"}
+  - {node_id: compliance, level: 1, kind: organization, name: 合规部, name_en: Compliance, parent_id: root,
+     mandate: "合规与审计、法律与监管风险、资金去向透明",
+     mandate_en: "compliance and audit, legal and regulatory risk, funding transparency"}
+  - {node_id: ops,        level: 1, kind: organization, name: 运营部, name_en: Operations, parent_id: root,
+     mandate: "运营与预算执行、人力与效率、风险管理",
+     mandate_en: "operations and budget execution, staffing and efficiency, risk management"}

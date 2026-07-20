@@ -140,6 +140,10 @@ def search(query: str,
            stage: str = "report") -> Dict[str, Any]:
     """Hit Tavily's /search endpoint and return a normalised result.
 
+    Benchmark no-leak mode: when LOKA_BENCHMARK_NO_LEAK is set, EVERY live
+    search returns empty so a historical backtest cannot pull
+    post-analysis-date information into the run.
+
     Args:
       query:           Free-text search query, the same shape you'd type
                        into Google.
@@ -175,6 +179,9 @@ def search(query: str,
                    come back with results=[] and no error)
       }
     """
+    if (os.environ.get("LOKA_BENCHMARK_NO_LEAK") or "").lower() in ("1", "true", "yes"):
+        logger.info("no-leak mode: web search blocked for %r", query[:60])
+        return {"query": query, "results": [], "answer": ""}
     import time
     t0 = time.time()
     key = _api_key()

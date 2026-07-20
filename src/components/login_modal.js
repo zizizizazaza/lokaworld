@@ -166,6 +166,11 @@ export function openLoginModal() {
       setErr('');
       const provider = btn.dataset.oauth;
       busy(btn, true, 'Redirecting…');
+      // OAuth navigates away and reloads on return, so `currentScreen` is lost.
+      // Remember where login was initiated (e.g. #studio) in sessionStorage so
+      // the post-redirect handler can keep the user there instead of forcing
+      // the dashboard. Survives the full-page reload; cleared after it's read.
+      try { sessionStorage.setItem('loka:login-origin', window.location.hash || ''); } catch (_) {}
       try {
         await loginWithOAuth(provider); // navigates away on success
       } catch (e) {

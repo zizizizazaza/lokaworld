@@ -30,6 +30,11 @@ import hondurasRemittanceReport from './reports/honduras-remittance.js';
 import aiWhitecollarReport from './reports/ai-whitecollar.js';
 import aiLaborBuffersReport from './reports/ai-labor-buffers.js';
 import sovereignAiFundsReport from './reports/sovereign-ai-funds.js';
+import brexitProductivityReport from './reports/brexit-productivity.js';
+import glp1EconomyReport from './reports/glp1-economy.js';
+import aiDatacenterPowerReport from './reports/ai-datacenter-power.js';
+import worldCup2026Report from './reports/world-cup-2026.js';
+import tariffsIncidenceReport from './reports/tariffs-incidence.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -51,11 +56,38 @@ export const USE_CASE_DEMOS = [
       { name: 'Gulf Capital Partners', handle: '@institutional', round: 31, text: 'Holding our regional-HQ decision until 100% foreign ownership is locked. Credible, irreversible reform beats any subsidy — then the capital follows.', up: 2960, repost: 1100, sentiment: 'NEUTRAL' },
       { name: 'Omar Farouk', handle: '@sme_voice', round: 47, text: 'Every anchor contract still goes to the big players. Without a local-content mandate, SMEs like mine never get into the supply chain. The benefit isn\'t reaching us.', up: 1310, repost: 540, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      metric: 'Non-oil GDP share by year 5, by scenario',
+      horizon: '5-year program window',
+      axisLabel: 'Non-oil sectors as % of total GDP (from ~50–55% today)',
+      headline: '58–62%',
+      headlineLabel: 'base case, by year 5',
+      unit: 'pct',
+      signed: false,
+      barsFromZero: true,
+      estimates: [
+        { name: 'Downside', lo: 54, hi: 56 },
+        { name: 'Base', lo: 58, hi: 62, primary: true },
+        { name: 'Upside', lo: 63, hi: 65 },
+      ],
+      conclusion: 'The $20B program lifts the non-oil GDP share to <b>58–62%</b> by year 5 (from ~50–55%), with <b>320–420K net jobs</b> and a near-doubling of annual FDI.',
+      kpis: [
+        { value: '58–62%', label: 'Non-oil GDP share by year 5', sub: 'from ~50–55% today', primary: true },
+        { value: '320–420K', label: 'Net private-sector jobs', sub: 'central case' },
+        { value: '1.8×', label: 'Employment multiplier', sub: 'jobs per direct role' },
+      ],
+      details: [
+        'Non-oil GDP share by year 5: downside <b>54–56%</b>, base <b>58–62%</b>, upside up to <b>65%</b>.',
+        'Non-oil sector growth accelerates to <b>6.5–8.2%</b> annually in years 2–4, at peak deployment.',
+        'FDI nearly doubles once 100% foreign ownership and streamlined licensing are credible — a step change, not a smooth response to subsidy size.',
+        'Skilled-labour supply is the binding constraint; gains concentrate in logistics, advanced manufacturing, and tourism.',
+      ],
+    },
     report: diversificationReport, // real generated report (./reports/diversification.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts non-oil GDP share +6.8pp over 5 years, ~140K net private-sector jobs, +$4.2B annual FDI by year 5. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts the non-oil GDP share to 58–62% by year 5 (from ~50–55%), with a 1.8× direct employment multiplier and a near-doubling of annual FDI inflows. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
       { re: /risk|风险|downside/i, a: 'Top risks: (1) skilled-labour shortfall — ~45% of new roles need imported/retrained talent; (2) regional substitution as neighbouring free zones compete for the same anchors; (3) Dutch-disease real-exchange drag if hydrocarbon revenue stays dominant. See the Risk Register.' },
-      { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. Baseline reaches +$4.2B incremental annual FDI by year 5.' },
+      { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. The base case points to a near-doubling of annual FDI inflows by year 5.' },
     ],
     kg: diversificationReport.kg,
   },
@@ -94,6 +126,32 @@ export const USE_CASE_DEMOS = [
       { name: 'Tourism Board Analytics', handle: '@tourism_io', round: 30, text: 'Core-district ADR up 28% and hotels near capacity. The open question isn\'t the pulse — it\'s conversion: how much of the 6.4M first-time visitation becomes repeat demand once the expo closes.', up: 2680, repost: 970, sentiment: 'NEUTRAL' },
       { name: 'Daniel Ferreira', handle: '@offcorridor', round: 49, text: 'Everyone talks about the +1.9% GDP but my shop is 4km from the venue and I\'ve seen zero uplift — just clogged transport and pricier staff. The multiplier dies a few blocks out.', up: 1250, repost: 480, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      metric: 'GDP contribution by scenario',
+      horizon: 'over the 12-month event',
+      axisLabel: 'Incremental GDP over the 12-month exposition ($)',
+      headline: '$2.8–4.2B',
+      headlineLabel: 'base case',
+      unit: 'usdM',
+      signed: false,
+      barsFromZero: true,
+      estimates: [
+        { name: 'Downside', lo: 2200, hi: 3400 },
+        { name: 'Base', lo: 2800, hi: 4200, primary: true },
+        { name: 'Upside', lo: 4300, hi: 5500 },
+      ],
+      conclusion: 'A year-long expo adds <b>$2.8–4.2B</b> in GDP and draws <b>8–12M visitors</b>, with peak core-district hotel occupancy of 82–88% — a demand shock concentrated in hospitality and aviation.',
+      kpis: [
+        { value: '$2.8–4.2B', label: 'GDP contribution', sub: 'downside $2.2B · upside $5.5B', primary: true },
+        { value: '8–12M', label: 'Visitor volume', sub: 'over the 12-month event' },
+        { value: '82–88%', label: 'Peak hotel occupancy', sub: 'core-district hotels' },
+      ],
+      details: [
+        'GDP by scenario: downside <b>$2.2–3.4B</b>, base <b>$2.8–4.2B</b> (~9M visitors), upside <b>$4.3–5.5B</b>.',
+        'Core-district ADR rises sharply and occupancy peaks at 82–88% during the event window.',
+        'Durable benefit depends on converting first-time visitors and on the legacy use of the venue after the expo closes.',
+      ],
+    },
     report: culturalExpoReport, // real generated report (./reports/cultural-expo.js)
     kg: culturalExpoReport.kg,
   },
@@ -132,6 +190,31 @@ export const USE_CASE_DEMOS = [
       { name: 'Sovereign Advisory Group', handle: '@fdi_desk', round: 33, text: 'Firms rank talent availability above headline incentives, so the visa unlocks FDI subsidies alone couldn\'t. +85K/yr inflow and +1.3% GDP in FDI — but processing speed is the real throttle.', up: 2540, repost: 1010, sentiment: 'NEUTRAL' },
       { name: 'Sami Al-Rashid', handle: '@renter_metro', round: 50, text: 'Great, more skilled arrivals — and my rent in the metro just jumped again, months before any new units get built. The talent inflow is outrunning housing supply and locals are eating the cost.', up: 1420, repost: 690, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      metric: 'FDI unlocked by the visa',
+      horizon: 'cumulative · 5–10 years',
+      axisLabel: 'Cumulative visa-linked foreign direct investment ($)',
+      headline: '$4–6B',
+      headlineLabel: 'greenfield FDI, base case',
+      unit: 'usdM',
+      signed: false,
+      barsFromZero: true,
+      estimates: [
+        { name: 'Greenfield FDI', lo: 4000, hi: 6000, primary: true },
+        { name: 'Knowledge-sector FDI', lo: 10000, hi: 14000 },
+      ],
+      conclusion: 'The 10-year visa unlocks <b>$4–6B</b> of greenfield FDI (up to <b>$10–14B</b> into knowledge sectors) and a <b>+15–25%</b> FDI acceleration — but adds +3.8–4.2% pressure on gateway-city housing.',
+      kpis: [
+        { value: '+15–25%', label: 'FDI acceleration', sub: 'high-value sectors', primary: true },
+        { value: '$4–6B', label: 'Greenfield FDI', sub: '$10–14B into knowledge sectors' },
+        { value: '+3.8–4.2%', label: 'Gateway-city housing prices', sub: 'cumulative pressure' },
+      ],
+      details: [
+        'Talent availability, not headline incentives, unlocks the FDI; the response is non-linear once the long visa horizon is credible.',
+        'Housing supply lags inflows by 24–36 months, so gateway-city prices rise 3.8–4.2%.',
+        'Visa-processing throughput is the real throttle on the skilled inflow.',
+      ],
+    },
     report: residencyVisaReport, // real generated report (./reports/residency-visa.js)
     kg: residencyVisaReport.kg,
   },
@@ -170,6 +253,21 @@ export const USE_CASE_DEMOS = [
       { name: 'HK Markets Desk', handle: '@hkma_watch', round: 30, text: 'The 100% reserve backing + AML regime is what unlocks institutional flow — but the binding constraint is HKMA licensing throughput. 8–12 issuers by 2027 assumes the approval pipeline clears, not just applications piling up.', up: 2540, repost: 1010, sentiment: 'NEUTRAL' },
       { name: 'Ken Lau', handle: '@sme_fintech', round: 47, text: 'Great for the big licensed issuers in Cyberport, but the compliance bar prices out smaller fintech shops entirely. The ecosystem is consolidating around a handful of anchors — not the open cluster that was pitched.', up: 1180, repost: 520, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      metric: 'What the ordinance delivers by 2027',
+      horizon: '3-year horizon · by 2027',
+      kpis: [
+        { value: '8–12', label: 'Licensed issuers by 2027', sub: 'bear 4–5 · bull 15–20', primary: true },
+        { value: '+15–25%', label: 'Fintech job growth', sub: 'stablecoin-adjacent roles' },
+        { value: '12–15%', label: 'Regional market share', sub: 'HK-settled stablecoin volume' },
+      ],
+      conclusion: 'Cyberport anchors <b>8–12 licensed issuers</b> by 2027 with <b>+15–25%</b> stablecoin-adjacent fintech jobs and a <b>12–15%</b> regional share — but compliance costs consolidate the cluster around a few anchors.',
+      details: [
+        'Issuer formation splits <b>bear 4–5 · base 8–12 · bull 15–20</b> by 2027 — HKMA licensing throughput is the gating factor.',
+        '100% reserve backing + AML compliance unlock institutional flow but cost <b>25–30% of a small issuer\'s budget</b>, pricing out smaller fintechs.',
+        'The ecosystem consolidates around a few anchors (custody, legal, audit co-locating), not the open cluster originally pitched.',
+      ],
+    },
     report: cyberportStablecoinReport, // real generated report (./reports/cyberport-stablecoin.js)
     kg: cyberportStablecoinReport.kg,
   },
@@ -181,7 +279,7 @@ export const USE_CASE_DEMOS = [
     params: { timeHorizon: '7y', agentCount: 2000 },
     hero: [
       { num: '<em>18.4</em>GW', label: 'AI data-center capacity<br><span>projected by 2035</span>' },
-      { num: '+<em>16.6–33.3</em>K', label: 'Total jobs created<br><span>direct, indirect and induced</span>' },
+      { num: '<em>12,000</em>+', label: 'High-skill jobs created<br><span>by 2033, base case</span>' },
       { num: '<em>11.7→18</em>%', label: 'Digital economy share<br><span>of non-oil GDP, base case</span>' },
     ],
     feed: [
@@ -189,6 +287,34 @@ export const USE_CASE_DEMOS = [
       { name: 'Gulf Tech Capital', handle: '@gcc_vc', round: 31, text: 'The $25B is real, but the binding constraint is talent, not silicon. 18.4GW of capacity means nothing without the researchers to fill it — and every global hub is bidding for the same people. The AI fund has to buy talent density, not just data centers.', up: 2720, repost: 1080, sentiment: 'NEUTRAL' },
       { name: 'Omar Reagan', handle: '@power_grid_watch', round: 48, text: 'Nobody\'s talking about the power bill. Hyperscale AI at this scale draws gigawatts — either it crowds out the grid or we\'re quietly subsidizing energy for foreign cloud tenants. Diversification for whom?', up: 1240, repost: 590, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      type: 'lines',
+      metric: 'Digital economy share — 2026 → 2033 trajectory',
+      horizon: '7-year horizon · to 2033',
+      axisLabel: 'Digital economy as % of non-oil GDP',
+      headline: '14–22%',
+      headlineLabel: 'digital economy share by 2033, by scenario',
+      unit: 'pct',
+      start: 11.7,
+      startLabel: '11.7% today',
+      xLabels: ['2026', '2028', '2030', '2033'],
+      lines: [
+        { name: 'Bull', color: '#16a34a', end: 20, endLabel: '18–22%' },
+        { name: 'Base', color: '#e8c98a', primary: true, end: 15, endLabel: '14–16%' },
+        { name: 'Bear', color: '#7aa2ff', end: 11, endLabel: '10–12%' },
+      ],
+      conclusion: 'The $25B buildout targets <b>18%</b> of non-oil GDP for the digital economy by 2033 (from 11.7%): the base case reaches <b>14–16%</b>, the bull case <b>18–22%</b>, the bear only 10–12% — talent density is the swing factor.',
+      kpis: [
+        { value: '11.7→18%', label: 'Digital economy share', sub: 'of non-oil GDP, toward target', primary: true },
+        { value: '12,000+', label: 'High-skill jobs', sub: 'by 2033' },
+        { value: '18.4GW', label: 'AI data-center capacity', sub: 'by 2035' },
+      ],
+      details: [
+        'Digital economy share by 2033: base <b>14–16%</b>, bull <b>18–22%</b> (meets the 18% target), bear <b>10–12%</b>.',
+        'Attracts <b>40–60</b> global AI firms in the base/bull cases; only 25–35 in the bear.',
+        'The binding constraint is talent density and power, not capital; intermediate years are a modelled trajectory.',
+      ],
+    },
     report: sovereignAiReport, // real generated report (./reports/sovereign-ai.js)
     kg: sovereignAiReport.kg,
   },
@@ -208,6 +334,31 @@ export const USE_CASE_DEMOS = [
       { name: 'CABEI Research', handle: '@remit_econ', round: 30, text: 'On a $9B base, cutting fees from 6% to <1% retains $450–540M/yr in Honduran households — but the GDP lift only materializes if that money is spent locally, not re-dollarized into savings offshore. Local absorption is the swing variable.', up: 2410, repost: 900, sentiment: 'NEUTRAL' },
       { name: 'Marco Discua', handle: '@cash_agent_hn', round: 46, text: 'Everyone celebrates the cheap transfers, but half my village has no smartphone and the nearest cash-out point is two hours away. If stablecoin rails skip the unbanked, the savings never reach the people who need them most.', up: 1220, repost: 560, sentiment: 'NEGATIVE' },
     ],
+    outcome: {
+      metric: 'Remittance transfer cost — before vs. after',
+      horizon: 'at scale · 3-year adoption',
+      axisLabel: 'Cost of sending remittances, % of amount sent',
+      headline: '6→<1%',
+      headlineLabel: 'stablecoin rails vs. incumbents',
+      unit: 'pct',
+      signed: false,
+      barsFromZero: true,
+      estimates: [
+        { name: 'Incumbent rails', lo: 6, hi: 6, primary: true },
+        { name: 'Stablecoin rails', lo: 0.9, hi: 0.9 },
+      ],
+      conclusion: 'Cutting transfer cost from <b>~6% to under 1%</b> keeps <b>$450–540M/yr</b> in Honduran households (up to $1.08B in the bull case) and migrates 52–62% of the corridor onto stablecoin rails.',
+      kpis: [
+        { value: '6→<1%', label: 'Transfer cost', sub: 'stablecoin vs. incumbent rails', primary: true },
+        { value: '$450–540M/yr', label: 'Retained by households', sub: 'up to $1.08B (bull case)' },
+        { value: '52–62%', label: 'Corridor migrated', sub: 'onto stablecoin rails' },
+      ],
+      details: [
+        'On <b>$9B</b> of annual inflows (25.7% of GDP), the fee cut retains <b>$450–540M/yr</b> for households (up to $1.08B in the bull case).',
+        'The GDP lift only materialises if funds are spent locally rather than re-dollarised offshore — local absorption is the swing variable.',
+        'The unbanked last mile caps how far the savings reach; cash-out access is the binding constraint.',
+      ],
+    },
     report: hondurasRemittanceReport, // real generated report (./reports/honduras-remittance.js)
     kg: hondurasRemittanceReport.kg,
   },
@@ -269,23 +420,278 @@ export const USE_CASE_DEMOS = [
     kg: sovereignAiFundsReport.kg,
   },
 
-  // ── 12 · Major events — Taylor Swift Eras Tour (Singapore) ────────────
+  // ── 12 · Major events — Taylor Swift Eras Tour (host cities, backtested) ─
   {
     id: 'taylor-swift',
-    scenario: "Predict the economic impact of Taylor Swift's Eras Tour concert series in Singapore. Analyze the effects on tourism, hospitality, aviation, local businesses, and overall GDP contribution. Consider both direct and indirect economic multiplier effects across all relevant industries.",
-    params: { timeHorizon: '12w', agentCount: 2000 },
+    scenario: "Model the economic impact of a Taylor Swift Eras Tour concert run on its host cities, backtested against observed data. Report per-host-city and national totals across the concert-week pulse, the quarter it falls in, and the durable/long-run effect — covering tourism receipts, hotel occupancy and ADR, consumer spend, jobs, and tax, distinguishing gross spend from net after substitution.",
+    params: { timeHorizon: '6mo', agentCount: 2000 },
+    run: { agents: 500, rounds: 9 }, // real telemetry from proj_b3ce4d928f01
+    outcome: {
+      metric: 'Where the money lands — spend by sector',
+      horizon: 'per concert run · weeks',
+      axisLabel: 'Share of host-city visitor receipts (%)',
+      headline: '40–45%',
+      headlineLabel: 'accommodation — the largest channel',
+      unit: 'pct',
+      signed: false,
+      barsFromZero: true,
+      estimates: [
+        { name: 'Accommodation', lo: 40, hi: 45, primary: true },
+        { name: 'Food & Beverage', lo: 25, hi: 30 },
+        { name: 'Retail', lo: 15, hi: 20 },
+      ],
+      conclusion: 'Each host city nets <b>$600–900M</b> after substitution — concentrated in <b>accommodation (40–45%)</b>, F&B and retail, a time-bounded pulse rather than lasting growth.',
+      kpis: [
+        { value: '$600–900M', label: 'Net per host city', sub: 'gross $800M–1.2B', primary: true },
+        { value: '8,000–12,000', label: 'FTE-equivalents', sub: 'concert-week' },
+        { value: '+2–4%', label: 'Quarterly GDP lift', sub: 'quarter of the shows' },
+      ],
+      details: [
+        'Spend splits <b>~40–45% accommodation</b>, 25–30% F&B, 15–20% retail; attendees spend $1,300–2,000 each.',
+        'Gross $800M–1.2B is offset by <b>15–25% substitution</b> → $600–900M net; local multiplier 1.5–1.8×.',
+        'Value is time-bounded around the show dates; durable benefit depends on 8–12% repeat visitation in years 2–3. Backtested against observed host-city and US Travel data.',
+      ],
+    },
     hero: [
-      { num: 'S$<em>720M–1.3</em>B', label: 'GDP impact<br><span>direct + indirect, base case</span>' },
-      { num: '<em>1.8–2.2</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
-      { num: '+<em>1.3–2.4</em>%', label: 'Annual GDP boost<br><span>quarter of the concert series</span>' },
+      { num: '$<em>600–900</em>M', label: 'Net contribution per host city<br><span>after 15–25% substitution</span>' },
+      { num: '<em>1.5–1.8</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
+      { num: '+<em>2–4</em>%', label: 'Quarterly GDP lift<br><span>host city, quarter of the shows</span>' },
     ],
     report: taylorSwiftReport, // real generated report (./reports/taylor-swift.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: S$350–450M in tourism receipts, ~0.25pp of Q1 real GDP, peak hotel occupancy 92.7%. Value is concentrated in hospitality and aviation and time-bounded around the six show nights; regional exclusivity is the key driver.' },
-      { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some regional visitors reallocate existing travel budgets), capacity strain (hotel/transport ceilings), and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors.' },
-      { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel (~34% of receipts), with peak core-district occupancy of 92.7% and a multiplier of 1.4–1.6. International fans book multi-night packages rather than single rooms.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: gross spending of $800M–1.2B per host city is offset by 15–25% substitution, yielding $600–900M net contribution and a 2–4% quarterly GDP lift, plus 8,000–12,000 FTE-equivalents. Concentrated in hospitality, transport and retail and time-bounded around the show dates; backtested against observed host-city data.' },
+      { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some visitors reallocate existing travel/leisure budgets), capacity strain (hotel/transport ceilings), margin compression from labour and ancillary shortfalls, and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors (8–12% repeat lift in years 2–3).' },
+      { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel, with peak occupancy near capacity and surge ADR; international fans book multi-night packages rather than single rooms, and spending spills 10+ miles out from the venue.' },
     ],
     kg: taylorSwiftReport.kg,
+  },
+
+  // ── 13 · Trade policy — UK–EU post-Brexit productivity (TCA) ───────────
+  {
+    id: 'brexit-productivity',
+    scenario: 'Model the long-run effect of the UK–EU post-Brexit trade regime (TCA) relative to remaining in the EU, following the OBR methodology. Report long-run productivity/GDP, import and export volumes, business investment, and the fiscal impact — benchmarked against NIESR, Goldman Sachs, and NBER estimates.',
+    params: { timeHorizon: '15y', agentCount: 2000 },
+    run: { agents: 200, rounds: 10 }, // real telemetry from proj_ec5d3b442a60
+    outcome: {
+      metric: 'Long-run productivity loss by scenario',
+      horizon: 'long-run · 15-year horizon',
+      axisLabel: 'UK productivity vs. remaining in the EU (%)',
+      headline: '−4%',
+      headlineLabel: 'base case (status quo)',
+      unit: 'pct',
+      estimates: [
+        { name: 'Bull — deal deepens', lo: -2, hi: -2 },
+        { name: 'Base — status quo', lo: -4, hi: -4, primary: true },
+        { name: 'Bear — divergence', lo: -6, hi: -6 },
+      ],
+      conclusion: 'Leaving the EU costs the UK about <b>−4% of long-run productivity</b> — permanently smaller output — driven by non-tariff barriers, not tariffs.',
+      kpis: [
+        { value: '−4%', label: 'Long-run productivity', sub: 'bull −2% · bear −6%', primary: true },
+        { value: '−15%', label: 'UK–EU trade volume', sub: 'imports & exports' },
+        { value: '−12–18%', label: 'Business investment', sub: 'vs. staying in the EU' },
+      ],
+      details: [
+        'Productivity loss by scenario: bull (deal deepens) <b>−2%</b>, base (status quo) <b>−4%</b>, bear (divergence) <b>−6%</b>.',
+        'The mechanism is <b>non-tariff barriers</b>, not tariffs — UK–EU imports and exports each fall ~15%.',
+        'Business investment runs 12–18% below the remain counterfactual; the drag compounds over the 15-year horizon.',
+      ],
+    },
+    hero: [
+      { num: '−<em>4</em>%', label: 'Long-run productivity<br><span>vs. EU-membership counterfactual (OBR)</span>' },
+      { num: '−<em>15</em>%', label: 'UK–EU trade volume<br><span>imports & exports, long-run</span>' },
+      { num: '<em>15</em>-yr', label: 'Impact horizon modelled<br><span>productivity, trade & fiscal to 2041</span>' },
+    ],
+    feed: [
+      { name: 'UK Manufacturing Forum', handle: '@mfg_floor', round: 12, text: 'Plant closures aren\'t theoretical any more — they\'re happening on our lines now. The OBR\'s −4% productivity call matches what customs friction and lost EU supply chains cost us every week.', up: 1680, repost: 470, sentiment: 'NEGATIVE' },
+      { name: 'Trade Economics Desk', handle: '@tca_watch', round: 30, text: 'The −4% central estimate is the average of 13 studies; NIESR says 5–6%, Goldman 8%, NBER 6–8%. The mechanism is the same everywhere: non-tariff barriers, not tariffs, are what raise trade costs.', up: 2510, repost: 990, sentiment: 'NEUTRAL' },
+      { name: 'Sofia Marchetti', handle: '@eu_mkt_access', round: 46, text: 'As someone whose career depends on EU market access, the visa and cabotage friction is a daily tax. The macro number is −4%; on the ground it\'s cancelled contracts and slower everything.', up: 1240, repost: 560, sentiment: 'NEGATIVE' },
+    ],
+    report: brexitProductivityReport, // real generated report (./reports/brexit-productivity.js)
+    kg: brexitProductivityReport.kg,
+  },
+
+  // ── 14 · Health & consumer economy — GLP-1 mass adoption ───────────────
+  {
+    id: 'glp1-economy',
+    scenario: 'Model the economic impact of mass GLP-1 weight-loss-drug adoption — the effect on grocery and food-system spending and on U.S. GDP, across the 6-month adoption shock, a 5-year at-scale phase, and the long-run productivity horizon.',
+    params: { timeHorizon: '5y', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_d709808734f9
+    outcome: {
+      metric: 'GLP-1 adoption by 2031',
+      horizon: '5-year horizon · by 2031',
+      axisLabel: 'Share of U.S. adult population on GLP-1 by 2031 (%)',
+      headline: '16–20%',
+      headlineLabel: 'Base case (50% probability)',
+      unit: 'pct',
+      signed: false,
+      estimates: [
+        { name: 'Bear (25%)', lo: 10, hi: 14 },
+        { name: 'Base (50%)', lo: 16, hi: 20, primary: true },
+        { name: 'Bull (25%)', lo: 22, hi: 26 },
+      ],
+      conclusion: 'Mass GLP-1 adoption trims grocery spending <b>5.3–6%</b> yet lifts long-run U.S. GDP about <b>+0.4%</b> — a food-system headwind that nets out as a productivity gain.',
+      kpis: [
+        { value: '12.4%', label: 'U.S. adults on GLP-1 (2026)', sub: '→ 16–20% by 2031 (base)', primary: true },
+        { value: '−5.3–6%', label: 'Grocery spend, first 6 months', sub: '−8.6% for high-income households' },
+        { value: '+0.4%', label: 'Long-run U.S. GDP uplift', sub: 'productivity + healthcare savings' },
+      ],
+      details: [
+        'Food-system revenue faces a <b>$28–29B</b> reallocation away from food (a <b>$12–18B</b> hit to affected categories); processed, calorie-dense snacks bear the steepest cuts.',
+        'Healthcare savings reach <b>~$65.9B</b>, against drug costs of ~$7.5B — the GDP uplift runs through recovered productivity plus lower obesity costs (obesity drags GDP ~4.4% today).',
+        'The cut is uneven: high-income households cut grocery <b>8.6%</b> vs 5.3–6% for middle-income; spend reallocates toward fresh and services rather than disappearing.',
+        'Adoption speed is the swing factor — gated by Medicare/Medicaid coverage and oral formulations; the base case reaches 16–20% of U.S. adults by 2031 (bull 22–26%, bear 10–14%).',
+      ],
+    },
+    hero: [
+      { num: '−<em>5.3–6</em>%', label: 'Grocery spend cut<br><span>within 6 months of GLP-1 start</span>' },
+      { num: '+<em>0.4</em>%', label: 'Long-run U.S. GDP uplift<br><span>productivity + healthcare savings</span>' },
+      { num: '<em>12.4</em>%', label: 'U.S. population on GLP-1<br><span>by 2026, up from 5.8% in 2024</span>' },
+    ],
+    feed: [
+      { name: 'Grocery & CPG Desk', handle: '@shelf_watch', round: 11, text: 'The −5.3 to −6% grocery cut in the first six months is landing hardest on processed, calorie-dense categories — some seeing double-digit contraction. Portfolio pivot toward fresh and premium is no longer optional.', up: 1720, repost: 480, sentiment: 'NEGATIVE' },
+      { name: 'Health Economics Desk', handle: '@glp1_econ', round: 30, text: 'Gross food-system headwind is real, but net the story is a ~0.4% GDP uplift: recovered productivity plus healthcare savings against obesity\'s 4.4% drag and $173B annual burden. The swing variable is coverage.', up: 2480, repost: 960, sentiment: 'NEUTRAL' },
+      { name: 'Marcus Bell', handle: '@midincome_user', round: 45, text: 'Middle-income GLP-1 user here: my food costs dropped (great) but the equity gap is real — high-income households cut 8.6% while lower-income access is gated by price and insurance. Not everyone gets the same deal.', up: 1310, repost: 590, sentiment: 'NEUTRAL' },
+    ],
+    report: glp1EconomyReport, // real generated report (./reports/glp1-economy.js)
+    kg: glp1EconomyReport.kg,
+  },
+
+  // ── 15 · Tech infrastructure — AI data-center buildout & the grid ──────
+  {
+    id: 'ai-datacenter-power',
+    scenario: 'Model the 2026–2031 global AI data-center buildout — the cumulative capex bill and the power-demand load it places on the grid, across capex, power demand (GW), grid share, and household electricity-cost effects.',
+    params: { timeHorizon: '5y', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_04b157e6e775
+    outcome: {
+      metric: 'Global data-center power demand by 2030',
+      horizon: 'by 2030 · from ~280 GW today',
+      axisLabel: 'Installed data-center power demand by 2030 (GW), from ~280 GW today',
+      headline: '550–600 GW',
+      headlineLabel: 'Base case, by 2030',
+      unit: 'gw',
+      unitSuffix: ' GW',
+      signed: false,
+      estimates: [
+        { name: 'Bear', lo: 420, hi: 480 },
+        { name: 'Base', lo: 550, hi: 600, primary: true },
+        { name: 'Bull', lo: 620, hi: 680 },
+      ],
+      conclusion: 'The AI buildout\'s real bottleneck is the grid: power demand more than doubles to <b>620–680 GW</b> by 2030, hitting <b>15–20% of peak demand</b> — capital is easy, electricity isn\'t.',
+      kpis: [
+        { value: '$7.6–8.1T', label: 'Cumulative AI capex', sub: 'through 2030', primary: true },
+        { value: '280→620–680GW', label: 'Data-center power demand', sub: '2023 → 2030' },
+        { value: '15–20%', label: 'Share of peak grid', sub: 'leading jurisdictions' },
+      ],
+      details: [
+        'Power demand by 2030: bear <b>420–480 GW</b>, base <b>550–600 GW</b>, bull <b>620–680 GW</b> (from ~280 GW today).',
+        '<b>$602B</b> in hyperscaler capex in 2026 alone; the marginal dollar increasingly funds power and transmission, not just chips.',
+        'The binding constraint shifts from capital to the grid; household electricity costs rise where load outpaces new supply.',
+      ],
+    },
+    hero: [
+      { num: '$<em>7.6–8.1</em>T', label: 'Cumulative AI data-center capex<br><span>through 2030, global sector</span>' },
+      { num: '<em>280→620–680</em>', label: 'Data-center power demand (GW)<br><span>2023 → 2030, baseline forecast</span>' },
+      { num: '<em>15–20</em>%', label: 'Share of peak grid demand<br><span>by 2030, leading jurisdictions</span>' },
+    ],
+    feed: [
+      { name: 'Grid Strategy Desk', handle: '@grid_watch', round: 12, text: 'Global data-center load roughly doubles to 620–680 GW by 2030 and hits 15–20% of peak grid demand in leading markets. The binding constraint has shifted from capital to interconnection — you can finance a campus faster than you can power it.', up: 1780, repost: 500, sentiment: 'NEUTRAL' },
+      { name: 'Utility Equity Analyst', handle: '@ratepayer_view', round: 31, text: 'The equity issue is being overlooked in the AI enthusiasm. Where load outpaces new supply, households eat the electricity-cost pass-through while the tax breaks flow to hyperscalers. Grid-cost allocation is the real fight.', up: 1420, repost: 640, sentiment: 'NEGATIVE' },
+      { name: 'Infra Capital Desk', handle: '@supercycle', round: 45, text: '$7.6–8.1T of capex through 2030 — $600B+ in 2026 alone. This is a financing transition as much as a compute race; the marginal dollar increasingly funds power and transmission, not just chips.', up: 2360, repost: 910, sentiment: 'NEUTRAL' },
+    ],
+    report: aiDatacenterPowerReport, // real generated report (./reports/ai-datacenter-power.js)
+    kg: aiDatacenterPowerReport.kg,
+  },
+
+  // ── 16 · Major events — FIFA World Cup 2026 (US · Canada · Mexico) ─────
+  {
+    id: 'world-cup-2026',
+    scenario: 'Model the economic impact of the FIFA World Cup 2026 across the US, Canada & Mexico using an input-output framework — tournament-window activity, quarterly GDP growth contribution in Q2/Q3 2026, and the long-run effect, distinguishing gross output from net impact after displacement.',
+    params: { timeHorizon: '12mo', agentCount: 2000 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_c1c050389009
+    outcome: {
+      metric: 'GDP impact by host nation',
+      horizon: 'quarter of the tournament · 2026',
+      axisLabel: 'Net contribution to quarterly GDP growth (pp), after displacement',
+      headline: '+0.15–0.45pp',
+      headlineLabel: 'net quarterly GDP lift, by host nation',
+      unit: 'pp',
+      unitSuffix: 'pp',
+      signed: true,
+      barsFromZero: true,
+      estimates: [
+        { name: 'United States', lo: 0.15, hi: 0.25 },
+        { name: 'Canada', lo: 0.15, hi: 0.25 },
+        { name: 'Mexico', lo: 0.30, hi: 0.45, primary: true },
+      ],
+      conclusion: 'For the hosts, the World Cup adds about <b>$62B</b> in gross GDP ($30.5B in the US) and a net quarterly GDP lift of <b>+0.15–0.45pp</b> per host nation — a one-off pulse, so the <b>durable long-run gain is near zero</b>.',
+      kpis: [
+        { value: '$62B', label: 'Global gross GDP', sub: 'US $30.5B', primary: true },
+        { value: '+0.15–0.45pp', label: 'Quarterly GDP lift', sub: 'per host nation, net' },
+        { value: '185K', label: 'US jobs supported', sub: '+80K Mexico · +24K Canada' },
+      ],
+      details: [
+        'Net quarterly GDP lift by host nation: US <b>+0.15–0.25pp</b>, Canada <b>+0.15–0.25pp</b>, Mexico <b>+0.30–0.45pp</b> (smaller baseline amplifies it).',
+        'Gross output $62B globally / $30.5B US; employment ~185K US, 80K Mexico, 24K Canada FTE.',
+        'Net of ~40% displacement, most is a one-off pulse — the long-run net GDP effect approaches zero.',
+      ],
+    },
+    hero: [
+      { num: '$<em>62</em>B', label: 'Global gross GDP contribution<br><span>FIFA-WTO joint study</span>' },
+      { num: '$<em>30.5</em>B', label: 'US economic output<br><span>incl. venue capex · ~185K jobs</span>' },
+      { num: '≈<em>0</em>', label: 'Net long-run GDP effect<br><span>after displacement & substitution</span>' },
+    ],
+    feed: [
+      { name: 'Host City Economics', handle: '@wc2026_econ', round: 12, text: 'Headline is $62B global gross output ($30.5B in the US), but a lot of that is venue capex and reallocated spending. The honest read: a real tournament-window pulse, a modest quarterly bump, and a net long-run effect that approaches zero.', up: 1760, repost: 500, sentiment: 'NEUTRAL' },
+      { name: 'Labor Data Desk', handle: '@jobs_watch', round: 30, text: 'The 185K US jobs figure is mostly temporary and partly displaced from other sectors in the same quarter. Watch the June payroll data — the net employment bump tends to be far smaller than the gross headline.', up: 1380, repost: 610, sentiment: 'NEGATIVE' },
+      { name: 'Broadcast & Sponsorship', handle: '@rights_desk', round: 45, text: 'From the media side the tournament is a genuine windfall — global audience, sponsor activation, $2.5B in US venue upgrades. The economics are real for hospitality and broadcast; the macro-GDP story is smaller than the marketing.', up: 2210, repost: 840, sentiment: 'NEUTRAL' },
+    ],
+    report: worldCup2026Report, // real generated report (./reports/world-cup-2026.js)
+    kg: worldCup2026Report.kg,
+  },
+
+  // ── 17 · Trade policy — US import tariff incidence ─────────────────────
+  {
+    id: 'tariffs-incidence',
+    scenario: 'Model who bears a new round of US import tariffs using the Fed\'s real-time pass-through methodology — price pass-through, CPI effect, cost per household, revenue raised, and the GDP drag, split by income decile and separating gross revenue from net welfare loss.',
+    params: { timeHorizon: '2y', agentCount: 2000 },
+    run: { agents: 497, rounds: 10 }, // real telemetry from proj_26e3ba163873
+    outcome: {
+      metric: 'Who bears it — tariff burden by income group',
+      horizon: '1–2 years, trending to long-run',
+      axisLabel: 'Effective tariff burden as % of household income',
+      headline: '4–6×',
+      headlineLabel: 'poorest tenth vs. richest tenth',
+      unit: 'pct',
+      signed: false,
+      estimates: [
+        { name: 'Bottom 3 deciles', lo: 4.5, hi: 6, primary: true },
+        { name: 'Middle (deciles 4–7)', lo: 2, hi: 3.5 },
+        { name: 'Top 3 deciles', lo: 0.8, hi: 1.2 },
+      ],
+      conclusion: 'Tariffs are a hidden, regressive tax: consumers absorb <b>85–100%</b> of the cost — about <b>$700–1,200 per household</b> a year — and the poorest tenth pay <b>4–6×</b> the relative burden of the richest.',
+      kpis: [
+        { value: '85–100%', label: 'Consumer pass-through', sub: 'long-run, after ~7-mo lag', primary: true },
+        { value: '$700–1,200', label: 'Cost per household / yr', sub: 'hidden consumption tax' },
+        { value: '4–6×', label: 'Regressivity', sub: 'poorest vs. richest decile' },
+      ],
+      details: [
+        'Burden by income: bottom deciles pay <b>4.5–6% of income</b> vs <b>0.8–1.2%</b> for the top — an $18k family bears ~5%, a $250k family under 1%.',
+        'Pass-through rises from 55–70% near-term to 85–100% long-run; effective rates run 10–20% (up to 20–35% under escalation).',
+        'The Treasury collects <b>$70–120B</b> gross, but that is offset by deadweight loss and reduced household spending.',
+      ],
+    },
+    hero: [
+      { num: '<em>85–100</em>%', label: 'Consumer pass-through<br><span>long-run, after the ~7-month lag</span>' },
+      { num: '$<em>700–1,200</em>', label: 'Cost per household / yr<br><span>hidden consumption tax</span>' },
+      { num: '<em>4–6</em>×', label: 'Regressivity<br><span>bottom-decile burden vs. top decile</span>' },
+    ],
+    feed: [
+      { name: 'Customs & Revenue Desk', handle: '@cbp_receipts', round: 11, text: 'Gross tariff receipts through CBP are running ~18% above prior-year baseline — the Treasury take is real ($70–120B). But gross revenue isn\'t net benefit once you subtract the deadweight loss and the household hit.', up: 1690, repost: 470, sentiment: 'NEUTRAL' },
+      { name: 'Fed Pass-Through Research', handle: '@cpi_lag', round: 30, text: 'The pass-through lag is ~7 months and it trends toward full: firms hold margins, so 55–70% near-term becomes 85–100% long-run. For every extra dollar of import cost, consumers eventually see it on the shelf.', up: 2410, repost: 930, sentiment: 'NEUTRAL' },
+      { name: 'Marisol Vega', handle: '@budget_squeeze', round: 46, text: 'A family on $18k and a family on $250k pay roughly the same dollars in tariff cost — but for us it\'s 6–8% of income and for them it\'s a rounding error. "Revenue up" doesn\'t mean it\'s free; it means we paid it.', up: 1520, repost: 690, sentiment: 'NEGATIVE' },
+    ],
+    report: tariffsIncidenceReport, // real generated report (./reports/tariffs-incidence.js)
+    kg: tariffsIncidenceReport.kg,
   },
 ];
 

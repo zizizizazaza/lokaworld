@@ -97,6 +97,11 @@ services:
       CHOKIDAR_USEPOLLING: "true"
       # Privy app id — exposed to the browser via Vite's VITE_ prefix
       VITE_PRIVY_APP_ID: ${PRIVY_APP_ID:-}
+      # Force REAL login on the dev server (default is the dev bypass / fake
+      # dev@lokaworld.local session). Set to "true" or remove to restore the
+      # local no-login convenience. The container's Vite does NOT read the
+      # project .env, so this must live here, not in .env.
+      VITE_DEV_BYPASS_AUTH: ${VITE_DEV_BYPASS_AUTH:-false}
     ports:
       - "5173:5173"
     volumes:

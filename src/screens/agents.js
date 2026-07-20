@@ -22,7 +22,7 @@ import {
 import { createAgentModal } from '../components/agent-modal.js';
 import { delay } from '../utils/animation.js';
 import { fetchProjectData } from '../lib/project_client.js';
-import { cancelWorkflowRun } from '../lib/workflow_client.js';
+import { cancelWorkflowRun, fetchRunTimeline } from '../lib/workflow_client.js';
 import { showConfirmModal } from '../components/confirm_modal.js';
 import { mountLiveTimeline } from '../components/live_timeline.js';
 import { runKimiTimelineDemo } from '../lib/kimi_timeline_demo.js';
@@ -53,6 +53,20 @@ let progressiveRunActive = false;
 // _onActivate resumes it must NOT fall through to "No simulation running".
 let planningActive = false;
 
+// Right-panel history replay (RIGHT PANEL ONLY — never touches the knowledge
+// graph canvas). When a completed project is loaded, _replayRightPanelHistory
+// re-renders its saved report-section / workflow-step events into the right
+// panel so re-entry shows the generation story instead of a blank panel. The
+// graph keeps using the already-loaded customGraphData, untouched.
+//   _loadedRunId       — run_id behind the currently loaded project (or null)
+//   _lastReplayedProject — dedupe so we don't replay on every tab switch
+//   _replayToken       — bumped on each replay start; an in-flight async
+//                        replay checks it and aborts if a newer load began
+let _loadedRunId = null;
+let _loadedProjectId = null;
+let _lastReplayedProject = null;
+let _replayToken = 0;
+
 // Live accumulator — populated by loka:run-event for the KG canvas,
 // sim-feed, and legacy hidden #stat-* fields. Reset per run.
 let liveAcc = null;
@@ -64,12 +78,32 @@ function resetLiveAcc() {
     agentEdges: [],            // {from, to, relation} — real interaction edges, agent uuids
     agentEdgeKeys: new Set(),  // dedup key "uuidA|uuidB" (unordered) so repeat interactions don't stack
     agentByName: new Map(),    // agent name → `agent:${id}` uuid (for round_action targets)
+    agentIds: new Set(),       // dedup: backend can emit agent_spawned twice for the same
+                               // profile (a second sim node re-runs the prepare backfill
+                               // with a fresh in-function dedup set) — without this every
+                               // agent is drawn twice (the "101 agents / 219 nodes" bug)
     agents: [],                // {id, name, type, summary}
+    coreDepts: new Set(),      // confirmed decision-core unit/dept names (lowercased) → orange highlight
+    world: null,               // build_world influence graph {nodes, edges} → THE knowledge graph
     agentsActualTotal: 0,
     agentsTargetTotal: 0,
     rounds: 0,
     actions: 0,
   };
+}
+
+// The confirmed decision-core hierarchy arrives as [{name, children[]}]; flatten
+// every unit + sub-unit name into liveAcc.coreDepts so an agent whose
+// `department` matches (case-insensitively) can be flagged as core and drawn in
+// the orange accent — making "decision core vs ecosystem" visible on the graph.
+function _absorbCoreStructure(structure) {
+  if (!liveAcc || !Array.isArray(structure)) return;
+  for (const u of structure) {
+    if (u && u.name) liveAcc.coreDepts.add(String(u.name).trim().toLowerCase());
+    for (const c of (u && u.children) || []) {
+      if (c) liveAcc.coreDepts.add(String(c).trim().toLowerCase());
+    }
+  }
 }
 
 const ACTION_LABELS = {
@@ -101,6 +135,59 @@ const ACTION_COLOR = {
 function _liveAccToGraphData() {
   if (!liveAcc) return { nodes: [], edges: [] };
 
+  // When the run built a world model, THAT influence graph IS the knowledge
+  // graph: the world nodes are the skeleton (institutions / groups / public /
+  // transmission channels, decision core highlighted, directed influence
+  // edges), and every simulated agent hangs off ITS node so the 150-agent
+  // crowd clusters around the structure that drives it (skeleton + flesh).
+  if (liveAcc.world && (liveAcc.world.nodes || []).length) {
+    const cap = (s) => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const wnodes = liveAcc.world.nodes.map((n) => ({
+      uuid: 'w:' + n.id,
+      name: n.name,
+      labels: n.kind === 'channel' ? ['Channel'] : [cap(n.category), cap(n.kind)],
+      summary: `${n.role || ''} · 权威${n.authority} 影响力${n.influence}`,
+      core: (n.authority || 0) >= 4,
+      _hub: true,
+    }));
+    const wedges = (liveAcc.world.edges || []).map((e) => ({
+      source: 'w:' + e.from,
+      target: 'w:' + e.to,
+      relation: e.mechanism || 'influences',
+    }));
+    // Attach each agent to its world node. Agents generated from the world
+    // carry an exact node_id, so the graph connects by construction; we keep a
+    // fuzzy name match only as a fallback for legacy agents without node_id.
+    const hubIds = new Set(liveAcc.world.nodes.map((n) => 'w:' + n.id));
+    const nameToHub = new Map();
+    liveAcc.world.nodes.forEach((n) => nameToHub.set(String(n.name).trim().toLowerCase(), 'w:' + n.id));
+    const coreHubs = new Set(liveAcc.world.nodes.filter(n => (n.authority || 0) >= 4).map(n => 'w:' + n.id));
+    const findHub = (dept) => {
+      const d = String(dept || '').trim().toLowerCase();
+      if (!d) return null;
+      if (nameToHub.has(d)) return nameToHub.get(d);
+      for (const [nm, hub] of nameToHub) {
+        if (nm && (nm.includes(d) || d.includes(nm))) return hub;
+      }
+      return null;
+    };
+    const anodes = [];
+    const aedges = [];
+    liveAcc.agents.forEach((a) => {
+      const byId = a.node_id ? 'w:' + a.node_id : null;
+      const hub = (byId && hubIds.has(byId)) ? byId : findHub(a.department || a.institution);
+      anodes.push({
+        uuid: `agent:${a.id}`,
+        name: a.name,
+        labels: [a.type || 'Agent', 'Agent'],
+        core: hub ? coreHubs.has(hub) : false,
+        summary: (a.department ? `[${a.department}] ` : '') + (a.summary || ''),
+      });
+      if (hub) aedges.push({ source: `agent:${a.id}`, target: hub, relation: 'belongs to' });
+    });
+    return { nodes: [...wnodes, ...anodes], edges: [...wedges, ...aedges] };
+  }
+
   const TYPE_PALETTE = ['#34D399', '#60A5FA', '#FBBF24', '#F472B6',
                          '#A78BFA', '#FB7185', '#22D3EE', '#FACC15',
                          '#94A3B8', '#10B981'];
@@ -129,13 +216,20 @@ function _liveAccToGraphData() {
     });
     ti++;
   }
-  // Outer ring: agents — inherit their type's color via labels
+  // Outer ring: agents — inherit their type's color via labels. Agents whose
+  // department belongs to the CONFIRMED decision core carry `core: true` so the
+  // renderer can pull the cluster into the orange accent (decision core vs
+  // the rest of the ecosystem).
+  const hasCore = liveAcc.coreDepts && liveAcc.coreDepts.size > 0;
   liveAcc.agents.forEach((a) => {
+    const isCore = hasCore && a.department
+      && liveAcc.coreDepts.has(String(a.department).trim().toLowerCase());
     nodes.push({
       uuid: `agent:${a.id}`,
       name: a.name,
-      labels: [a.type || 'Agent', 'Agent'],
-      summary: a.summary || '',
+      labels: isCore ? [a.type || 'Agent', 'Agent', 'CoreDept'] : [a.type || 'Agent', 'Agent'],
+      core: !!isCore,
+      summary: (a.department ? `[${a.department}] ` : '') + (a.summary || ''),
     });
   });
 
@@ -220,6 +314,9 @@ function _liveAccToGraphData() {
     }
   };
 
+  // Department clusters first — org-angle runs group staff around their
+  // ministry/department so the confirmed hierarchy is VISIBLE in the graph.
+  weaveByKey(a => a.department ? `dept:${a.department}` : '', 'same department');
   weaveByKey(a => a.type && a.type !== 'Agent' ? `type:${a.type}` : '', 'same type');
   weaveByKey(a => a.profession ? `prof:${a.profession}` : '', 'same profession');
   weaveByKey(a => a.country ? `country:${a.country}` : '', 'same country');
@@ -441,6 +538,12 @@ let metricsBaseline = staticMetricsBaseline;
 // so the KG canvas can render user data instead of the procedural mock.
 let customGraphData = null;
 
+// Real node/edge/agent counts captured by _loadProject. Kept at module scope
+// so _runAnimation's "Project loaded" narrative can use reliable numbers even
+// when customGraphData was nulled out (timeline-replay path) or the header
+// pills haven't been repainted yet on a re-entry. null until a project loads.
+let _loadedCounts = null;
+
 // Amplified agents carry a technical suffix "_<segment-tag>_<variant>" on their
 // name (e.g. "RetailAndTransportCompany #1_local_0", "…#2_regional-MY_1") — the
 // tag/variant come from oasis_profile_generator's demographic amplification.
@@ -579,6 +682,9 @@ function buildKgFromCustomGraph(graph, w, h, opts = {}) {
       vx: 0, vy: 0,
       summary: n.summary || '',
       realEntity: true,
+      // Confirmed decision-core member — renderer paints it in the orange
+      // accent so the core cluster stands out from the ecosystem.
+      core: !!(n.core || (n.labels || []).includes('CoreDept')),
     };
   });
 
@@ -623,6 +729,17 @@ const DARK_ENTITY_COLORS = {
   CorporateExecutive:   '#89B4FA',
   Stakeholder:          '#F38BA8', // treat raw stakeholders as people
   Role:                 '#F38BA8',
+  // world_builder influence-graph node types (kind + category)
+  Channel:              '#94A3B8', // transmission variable (汇率/美元指数…) — muted grey
+  Government:           '#CBA6F7',
+  Financial:            '#94E2D5',
+  Market:               '#FAB387',
+  International:        '#89B4FA',
+  Media:                '#F9E2AF',
+  Academic:             '#B4BEFE',
+  Public:               '#F38BA8',
+  Institution:          '#89B4FA',
+  Group:                '#A6E3A1',
 };
 
 // Stable hash → color for any entity type not in the explicit map.
@@ -1798,6 +1915,7 @@ export function createAgents(onComplete) {
     //       node never fires the sparkles fade-out, so the sparkles and the
     //       new nodes render on top of each other. This is the reported bug.
     customGraphData = null;
+    _loadedCounts = null;
     resetLiveAcc();
     _liveGrowStarted = false;
     if (el._cosmosRebuild) { try { el._cosmosRebuild(); } catch (_) {} }
@@ -1838,6 +1956,7 @@ export function createAgents(onComplete) {
     // would strand the planning sparkles over a stale graph). The live
     // accumulator below becomes the sole data source for this run.
     customGraphData = null;
+    _loadedCounts = null;
     resetLiveAcc();
     _resetRightPanelToLive(el);
     liveTimeline.reset();
@@ -1866,9 +1985,16 @@ export function createAgents(onComplete) {
     if (sub) sub.textContent = 'Streaming backend activity — grouped by workflow step.';
     _setCancelBtnVisible(true, { label: 'Cancel run', busy: false });
   });
-  window.addEventListener('loka:run-completed', () => {
+  window.addEventListener('loka:run-completed', (e) => {
     progressiveRunActive = false;
     planningActive = false;
+    // The user just WATCHED this run live — mark its project as already
+    // "replayed" so the _loadProject that main.js fires right after
+    // completion doesn't wipe the live timeline and replay the story they
+    // just saw. (run-completed dispatches synchronously BEFORE
+    // navigate-to-report → loadProjectIntoAllScreens → _loadProject.)
+    const _donePid = e && e.detail && e.detail.status && e.detail.status.project_id;
+    if (_donePid) _lastReplayedProject = _donePid;
     _liveGrowStarted = false;   // re-arm grow-in so the NEXT run fades sparkles
     _hidePlanningSparkles();
     _activeRunId = null;
@@ -2031,7 +2157,8 @@ export function createAgents(onComplete) {
         _setBoth(statA, kgA, liveAcc.agentsTargetTotal);
         break;
       case 'agent_spawned':
-        if (d.id) {
+        if (d.id && !liveAcc.agentIds.has(String(d.id))) {
+          liveAcc.agentIds.add(String(d.id));
           const aname = d.name || d.id;
           liveAcc.agents.push({
             id: d.id, name: aname,
@@ -2042,6 +2169,8 @@ export function createAgents(onComplete) {
             // are inferred from these attributes.
             country: d.country || '',
             profession: d.profession || '',
+            department: d.department || '',
+            node_id: d.node_id || '',
             interests: Array.isArray(d.interests) ? d.interests : [],
           });
           // Index by name so round_action's target_name can be resolved to a
@@ -2064,6 +2193,16 @@ export function createAgents(onComplete) {
           }
           canvasDirty = true;
         }
+        break;
+      case 'topic_classified':
+        // Confirmed decision-core hierarchy — remember its unit/dept names so
+        // agents spawned into those departments get the orange core highlight.
+        _absorbCoreStructure(d.structure);
+        break;
+      case 'world_built':
+        // The influence graph becomes THE knowledge graph on the canvas.
+        liveAcc.world = { nodes: d.nodes || [], edges: d.edges || [] };
+        canvasDirty = true;
         break;
       case 'round_progress':
         liveAcc.rounds = d.round || 0;
@@ -2197,6 +2336,115 @@ export function createAgents(onComplete) {
     if (canvasDirty && !_agentsKimiDemoFromHash()) schedCanvasRebuild();
   });
 
+  // ── Right-panel history restore ───────────────────────────────────────
+  // Re-render a FINISHED run's saved timeline into the RIGHT PANEL ONLY —
+  // the Kimi timeline (workflow steps) via liveTimeline.consumeEvent, and the
+  // report stream via the same #report-stream DOM ops the live handler uses.
+  //
+  // Rendering is INSTANT, like opening a chat's message history: all events
+  // paint synchronously in one pass (no per-event pacing, no fake "AI is
+  // thinking" pulse) and the timeline ends on the same "Run complete" banner
+  // the user saw when the run actually finished. History should read as a
+  // record, not as a re-enactment.
+  //
+  // IMPORTANT: this deliberately does NOT go through the `loka:run-event`
+  // handler and NEVER sets canvasDirty / calls schedCanvasRebuild / touches
+  // produceData. The knowledge graph keeps rendering the already-loaded
+  // customGraphData, completely unaffected. (An earlier version fed graph
+  // events back through the live path and the force layout collapsed into a
+  // ball — this one only replays right-panel events and ignores the rest.)
+  async function _replayRightPanelHistory(runId) {
+    const myToken = ++_replayToken;
+    let events = [];
+    try {
+      const payload = await fetchRunTimeline(runId, 0);
+      events = (payload && payload.events) || [];
+    } catch (e) {
+      console.warn('right-panel replay: fetchRunTimeline failed, skipping:', e);
+      return false;
+    }
+    // A newer load started while we were fetching — abandon this replay.
+    if (myToken !== _replayToken) return false;
+    if (!events.length) return false;
+
+    // Only these event types render into the right panel. Everything else
+    // (agent_spawned, stakeholder_added, ontology_*, round_action, …) is a
+    // GRAPH/feed event and is intentionally skipped here.
+    const RIGHT_PANEL_TYPES = new Set([
+      'node_started', 'node_completed', 'node_failed', 'log',
+      'report_section_start', 'report_chunk', 'report_section_end',
+    ]);
+
+    // Synchronous render — the whole history paints in a single frame, so
+    // the intermediate "thinking" indicator states consumeEvent bumps are
+    // never visible; complete() below stops the indicator before paint.
+    for (const evt of events) {
+      const type = evt && evt.type;
+      if (!RIGHT_PANEL_TYPES.has(type)) continue;
+      const d = (evt && evt.data) || {};
+
+      // Kimi timeline (workflow-step cards) — pure right-panel renderer,
+      // contains no graph code.
+      try { liveTimeline.consumeEvent(evt); } catch (_) { /* noop */ }
+
+      // Report stream blocks — same DOM ops as the live handler's
+      // report_section_* cases, inlined so we don't route through the
+      // graph-touching handler.
+      if (type === 'report_section_start') {
+        const title = d.title || d.section_file || 'Section';
+        _ensureReportStream(el);
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+          });
+          const block = document.createElement('div');
+          block.className = 'report-stream-block is-active';
+          block.dataset.sectionFile = d.section_file || '';
+          block.innerHTML = `
+            <div class="report-stream-block__head">
+              <span class="report-stream-block__pulse"></span>
+              <span class="report-stream-block__title">${_escHtml(title)}</span>
+              <span class="report-stream-block__caret">▍</span>
+            </div>
+            <div class="report-stream-block__body"></div>
+          `;
+          stream.appendChild(block);
+          stream.scrollTop = stream.scrollHeight;
+        }
+      } else if (type === 'report_chunk') {
+        const text = d.text || '';
+        if (text) {
+          _ensureReportStream(el);
+          const stream = el.querySelector('#report-stream');
+          const active = stream && stream.querySelector('.report-stream-block.is-active .report-stream-block__body');
+          if (active) {
+            active.textContent += text;
+            stream.scrollTop = stream.scrollHeight;
+          }
+        }
+      } else if (type === 'report_section_end') {
+        const stream = el.querySelector('#report-stream');
+        if (stream) {
+          stream.querySelectorAll('.report-stream-block.is-active').forEach(b => {
+            b.classList.remove('is-active');
+            const caret = b.querySelector('.report-stream-block__caret');
+            if (caret) caret.remove();
+            const pulse = b.querySelector('.report-stream-block__pulse');
+            if (pulse) pulse.style.animation = 'none';
+          });
+        }
+      }
+
+    }
+
+    // Terminal state: stop the thinking indicator, drop the "Connected ·
+    // streaming" hint, and pin the same completion banner the live run
+    // ended on — so the panel reads as settled history, not activity.
+    try { liveTimeline.complete(true, 'Workflow complete.'); } catch (_) { /* noop */ }
+    return true;
+  }
+
   // ── Animation runner (Phase 1 — World Build) ──────────────────────────
   el._runAnimation = async () => {
     // Local preview of the live timeline (mock CustomEvents only).
@@ -2227,7 +2475,15 @@ export function createAgents(onComplete) {
 
     // Loaded project (#agents?project=...): graph already hydrated — timeline
     // summary + enable launch; do not run the Taylor demo narrative.
-    if (customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length) {
+    // `customGraphData` holds the stored bundle, BUT when a live-run timeline
+    // was replayed into the canvas _loadProject sets customGraphData=null (the
+    // accumulator drives the canvas instead). In that case a re-entry must
+    // STILL take this ready branch — key off _loadedProjectId so a replayed
+    // project doesn't fall through to the "No simulation running" empty state
+    // on the second visit. Node/edge counts fall back to the header pills.
+    const _hasStoredGraph = customGraphData && Array.isArray(customGraphData.nodes) && customGraphData.nodes.length;
+    const _hasLoadedProject = !!_loadedProjectId;
+    if (_hasStoredGraph || _hasLoadedProject) {
       // A real graph is on screen — the planning sparkles must not linger.
       // This path (loaded/prior project) bypasses schedCanvasRebuild, which is
       // where the sparkles normally retire, so clear them explicitly. Without
@@ -2235,12 +2491,27 @@ export function createAgents(onComplete) {
       // ambience stuck over the already-built graph.
       planningActive = false;
       _hidePlanningSparkles();
-      liveTimeline.show();
+      // reset() BEFORE show() — reset() ends by removing `is-visible` (it
+      // hides the timeline root), so the old show-then-reset order rendered
+      // everything appended below into an invisible container.
       liveTimeline.reset();
-      const rn = customGraphData.nodes.length;
-      const re = Array.isArray(customGraphData.edges) ? customGraphData.edges.length : 0;
-      let ra = agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
-      if (!ra) ra = rn;
+      liveTimeline.show();
+      // Counts for the "Project loaded" line. customGraphData may be null
+      // (timeline was replayed into the canvas), so prefer the reliable numbers
+      // _loadProject stashed; then the stored graph; then the header pills.
+      const _pillCount = (sel) => {
+        const t = el.querySelector(sel)?.textContent || '';
+        const n = parseInt(t.replace(/[^0-9]/g, ''), 10);
+        return Number.isFinite(n) ? n : 0;
+      };
+      const rn = (_loadedCounts && _loadedCounts.nodes)
+        || (_hasStoredGraph ? customGraphData.nodes.length : _pillCount('#kg-node-count'));
+      const re = (_loadedCounts && _loadedCounts.edges)
+        || (_hasStoredGraph && Array.isArray(customGraphData.edges)
+              ? customGraphData.edges.length : _pillCount('#kg-edge-count'));
+      let ra = (_loadedCounts && _loadedCounts.agents)
+        || agentCategories.reduce((sum, c) => sum + (c.count || 0), 0);
+      if (!ra) ra = _hasStoredGraph ? rn : (_pillCount('#kg-agent-count') || rn);
       liveTimeline.appendNarrative(
         `**Project loaded** — ${rn.toLocaleString()} nodes, ${re.toLocaleString()} edges, ~${ra.toLocaleString()} agents.`,
       );
@@ -2262,6 +2533,16 @@ export function createAgents(onComplete) {
         btnP.style.opacity = '1';
         btnP.style.pointerEvents = 'auto';
         btnP.classList.add('is-ready');
+      }
+
+      // Replay this project's saved generation history into the RIGHT PANEL
+      // (report sections + workflow steps) if we have its run_id and haven't
+      // already replayed it. Fire-and-forget: it runs alongside the panel
+      // above and NEVER touches the graph. Skips silently on no run_id / no
+      // saved history (old projects, share-link viewers).
+      if (_loadedRunId && _loadedProjectId && _lastReplayedProject !== _loadedProjectId) {
+        _lastReplayedProject = _loadedProjectId;
+        _replayRightPanelHistory(_loadedRunId);
       }
       return;
     }
@@ -2342,8 +2623,31 @@ export function createAgents(onComplete) {
     const urlHasContext = /[?&]project=/.test(hash) || hasRunParam;
 
     // If the URL says there IS a run/project, defer to the owning path
-    // (live streaming or project load) and leave the UI alone.
-    if (urlHasContext) return;
+    // (live streaming or project load). BUT: on a REPEAT visit to an
+    // already-loaded project (Report → Simulation → Report → Simulation),
+    // goToScreen's auto-hydrate skips _loadProject (its _lastLoadedProjectId
+    // dedupe guard fires) and _runAnimation won't re-run (_animated guard),
+    // so nobody re-hides the "No simulation running" overlay that a prior
+    // load-race left showing. Result: the empty state sits ON TOP of a
+    // fully-loaded "Sandbox ready" panel (right panel says 122 nodes, centre
+    // says "no run"). So when the URL's project is one we've ALREADY loaded,
+    // reconcile the UI here instead of blindly returning.
+    if (urlHasContext) {
+      const pm = hash.match(/project=([^&]+)/);
+      const urlPid = pm && pm[1] ? decodeURIComponent(pm[1]) : null;
+      const alreadyLoaded = urlPid && _loadedProjectId === urlPid
+        && !progressiveRunActive && !planningActive;
+      if (alreadyLoaded) {
+        // A real project is loaded — the empty overlay must not linger.
+        const _emptyR = el.querySelector('#sim-empty');
+        if (_emptyR) _emptyR.style.display = 'none';
+        // Re-assert the "Sandbox ready" panel + graph. _runAnimation is
+        // idempotent for a loaded project (its ready-branch just repaints the
+        // panel and replays history once), and it re-hides the overlay too.
+        if (el._runAnimation) { try { el._runAnimation(); } catch (_) {} }
+      }
+      return;
+    }
 
     // URL is bare. If the module flags still say "live", that's a STALE
     // residue — a real live run always carries ?run= in the URL. So a bare
@@ -2359,6 +2663,8 @@ export function createAgents(onComplete) {
     // Wipe the previous run's residue so it doesn't masquerade as a
     // current world model.
     customGraphData = null;
+    _loadedCounts = null;
+    _loadedProjectId = null;
     resetLiveAcc();
     _hidePlanningSparkles();
     liveTimeline.reset();
@@ -2520,6 +2826,78 @@ export function createAgents(onComplete) {
    * new data when the user next navigates to this screen. The KG canvas
    * auto-uses customGraphData via rebuildGraph().
    */
+  // Rebuild the live-run graph by replaying the persisted timeline. The
+  // stored a.graphData bundle only carries the Zep entity layer; the graph
+  // the user watched during the run also had stakeholder roles, ontology
+  // types, every agent, and real interaction edges — all preserved in the
+  // run's timeline file. Feeding the same accumulator the live path uses
+  // makes the reloaded canvas match what the run looked like.
+  async function _replayTimelineIntoKg(runId) {
+    if (!runId) return false;
+    const { fetchRunTimeline } = await import('../lib/workflow_client.js');
+    const tl = await fetchRunTimeline(runId, 0);
+    const evs = (tl && tl.events) || [];
+    if (!evs.some(ev => ev && ev.type === 'agent_spawned')) return false;
+    resetLiveAcc();
+    for (const ev of evs) {
+      const d = (ev && ev.data) || {};
+      switch (ev.type) {
+        case 'stakeholder_added':
+          liveAcc.stakeholders.push({ name: d.name, summary: d.summary });
+          break;
+        case 'ontology_entity_type':
+          if (d.name && !liveAcc.ontologyTypes.has(d.name)) liveAcc.ontologyTypes.set(d.name, d);
+          break;
+        case 'ontology_relation_type':
+          if (d.from && d.to) liveAcc.ontologyEdges.push(d);
+          break;
+        case 'topic_classified':
+          // Same core-highlight path as the live run, so a replayed graph
+          // keeps its orange decision-core cluster.
+          _absorbCoreStructure(d.structure);
+          break;
+        case 'world_built':
+          liveAcc.world = { nodes: d.nodes || [], edges: d.edges || [] };
+          break;
+        case 'agent_spawned':
+          // Same id-dedup as the live handler: archived timelines can carry
+          // the same agent twice (double backend emission), and replay must
+          // not draw duplicates either.
+          if (d.id && !liveAcc.agentIds.has(String(d.id))) {
+            liveAcc.agentIds.add(String(d.id));
+            const aname = d.name || d.id;
+            liveAcc.agents.push({
+              id: d.id, name: aname, type: d.type || 'Agent', summary: d.summary || '',
+              country: d.country || '', profession: d.profession || '',
+              department: d.department || '',
+              node_id: d.node_id || '',
+              interests: Array.isArray(d.interests) ? d.interests : [],
+            });
+            liveAcc.agentByName.set(aname, `agent:${d.id}`);
+          }
+          break;
+        case 'round_action': {
+          const src = d.agent_id ? `agent:${d.agent_id}` : null;
+          const tgt = d.target_name ? liveAcc.agentByName.get(d.target_name) : null;
+          if (src && tgt && src !== tgt) {
+            const key = src < tgt ? `${src}|${tgt}` : `${tgt}|${src}`;
+            if (!liveAcc.agentEdgeKeys.has(key)) {
+              liveAcc.agentEdgeKeys.add(key);
+              liveAcc.agentEdges.push({
+                from: src, to: tgt,
+                relation: ACTION_LABELS[d.action_type] || 'interacted with',
+              });
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    return true;
+  }
+
   el._loadProject = async (projectId) => {
     if (!projectId) return;
     // Hide the "No simulation running" empty-state overlay — we're
@@ -2528,6 +2906,11 @@ export function createAgents(onComplete) {
     if (_emptyL) _emptyL.style.display = 'none';
     try {
       const data = await fetchProjectData(projectId);
+      // Stash run_id + project id so _runAnimation's loaded-project branch
+      // can replay this run's saved history into the RIGHT PANEL. run_id is
+      // null for projects predating run_id tracking → replay simply skips.
+      _loadedRunId = data.run_id || null;
+      _loadedProjectId = projectId;
       const a = data.agents || {};
       const s = data.simulation || {};
 
@@ -2542,6 +2925,22 @@ export function createAgents(onComplete) {
       }
       if (a.graphData && Array.isArray(a.graphData.nodes) && a.graphData.nodes.length) {
         customGraphData = a.graphData;
+      }
+      // Prefer the FULL live-run graph (timeline replay) over the sparse
+      // stored bundle whenever the run's timeline is still on disk.
+      try {
+        const replayRunId = data.run_id
+          || new URLSearchParams(window.location.search).get('run');
+        if (await _replayTimelineIntoKg(replayRunId)) {
+          customGraphData = null;   // canvas renders from the replayed accumulator
+        } else {
+          // no timeline for THIS project — clear any stale accumulator from a
+          // previous run so the canvas falls back to this project's stored graph
+          resetLiveAcc();
+        }
+      } catch (err) {
+        console.warn('timeline replay skipped (using stored graph):', err);
+        resetLiveAcc();
       }
 
       if (Array.isArray(s.simulationPosts) && s.simulationPosts.length) {
@@ -2583,6 +2982,11 @@ export function createAgents(onComplete) {
       if (!realAgents && realNodes) {
         realAgents = realNodes;
       }
+
+      // Stash reliable counts for _runAnimation's "Project loaded" narrative —
+      // it can't trust customGraphData (nulled after timeline replay) or the
+      // pills (may not be repainted yet on a re-entry).
+      _loadedCounts = { nodes: realNodes, edges: realEdges, agents: realAgents };
 
       const setStat = (sel, n) => {
         const e = el.querySelector(sel);
@@ -2639,6 +3043,63 @@ export function createAgents(onComplete) {
       if (el._cosmosRebuild) el._cosmosRebuild();
       // Mark screen unanimated so main.js replays _runAnimation on next nav
       el._animated = false;
+
+      // ── Right-panel history replay (RIGHT PANEL ONLY) ────────────────
+      // Fire directly from here rather than relying on _runAnimation's
+      // loaded-project branch: that branch runs 300ms after navigation,
+      // BEFORE this async fetch resolves, so on a fresh page load
+      // _loadedRunId was still null there and the replay never started.
+      // Guards:
+      //   - not during a live run (progressiveRunActive)
+      //   - not for the run the user just watched live (run-completed
+      //     listener pre-marks that project in _lastReplayedProject)
+      //   - once per project per session (same dedupe the branch uses)
+      if (_loadedRunId && !progressiveRunActive && _lastReplayedProject !== projectId) {
+        _lastReplayedProject = projectId;
+        // On a fresh page load, _runAnimation's empty-state branch ran at
+        // +300ms (before this fetch resolved) and left "No simulation
+        // running" chrome behind: the #sim-empty overlay, zeroed kg pills,
+        // "No active run" header, hidden timeline. Undo all of it now that
+        // we know this URL points at a real completed project.
+        const emptyOv = el.querySelector('#sim-empty');
+        if (emptyOv) emptyOv.style.display = 'none';
+        const kgPhaseR = el.querySelector('#sim-kg-phase');
+        if (kgPhaseR) kgPhaseR.textContent = 'World model assembled';
+        const _pill = (sel, v) => {
+          const p = el.querySelector(sel);
+          if (p) p.textContent = (v || 0).toLocaleString();
+        };
+        _pill('#kg-node-count', realNodes);
+        _pill('#kg-edge-count', realEdges);
+        _pill('#kg-agent-count', realAgents);
+        // ORDER MATTERS: reset() ends with `root.classList.remove('is-visible')`
+        // (it hides the timeline), so show() must come AFTER reset — the
+        // reverse order renders the whole replay into a hidden container.
+        liveTimeline.reset();
+        liveTimeline.show();
+        // Panel chrome mirrors the loaded-project branch's "ready" state so
+        // the header reads settled while the timeline below tells the story.
+        const fillR = el.querySelector('#sim-progress-fill');
+        const lblR = el.querySelector('#sim-progress-label');
+        const pctR = el.querySelector('#sim-progress-pct');
+        if (fillR) fillR.style.width = '100%';
+        if (lblR) lblR.textContent = 'Build complete';
+        if (pctR) pctR.textContent = '100%';
+        const tagR = el.querySelector('#sim-phase-tag');
+        const titleR = el.querySelector('#sim-panel-title');
+        const subR = el.querySelector('#sim-panel-sub');
+        if (tagR) tagR.textContent = 'Phase 1 — Ready';
+        if (titleR) titleR.innerHTML = '<em>Sandbox</em> ready';
+        if (subR) subR.textContent = 'World model loaded. Launch to open the simulation feed.';
+        const btnR = el.querySelector('#btn-start-sim');
+        if (btnR) {
+          btnR.disabled = false;
+          btnR.style.opacity = '1';
+          btnR.style.pointerEvents = 'auto';
+          btnR.classList.add('is-ready');
+        }
+        _replayRightPanelHistory(_loadedRunId);
+      }
     } catch (err) {
       console.warn('agents._loadProject failed:', err);
     }
@@ -2714,8 +3175,16 @@ async function setupKG(el, modal) {
     if (planningActive) {
       return { nodes: [], edges: [] };
     }
-    // Not planning, not running: this is a loaded, completed project — render
-    // its real Zep graph.
+    // Not planning, not running: this is a loaded, completed project. Prefer
+    // the replayed live-run accumulator (full graph: stakeholders + types +
+    // agents + interactions) over the sparse stored Zep bundle.
+    const replayed = _liveAccToGraphData();
+    if (replayed.nodes.length) {
+      const adaptedReplay = buildKgFromCustomGraph(replayed, W, H, { maxNodes: 2400 });
+      if (adaptedReplay && adaptedReplay.nodes.length) {
+        return { nodes: adaptedReplay.nodes, edges: adaptedReplay.edges };
+      }
+    }
     const fromCustom = customGraphData ? buildKgFromCustomGraph(customGraphData, W, H) : null;
     if (fromCustom && fromCustom.nodes.length) {
       return { nodes: fromCustom.nodes, edges: fromCustom.edges };

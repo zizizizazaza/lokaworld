@@ -430,7 +430,14 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
 
   let rebuildZoomTimer = null;
   let _prevNodeCount = 0;
+  // Cancels an in-flight grow() animation. A rebuild during growth used to
+  // lose silently: grow kept re-flushing its captured (pre-rebuild) node
+  // snapshot every frame, wiping whatever rebuild had just added — on the
+  // studio's compressed demo replay the agent waves all landed inside the
+  // grow window, leaving a hubs-only graph forever.
+  let growCancel = null;
   function rebuild() {
+    if (growCancel) growCancel();
     const data = getData();
     // Empty data → actually CLEAR the scene (don't early-return). The old
     // `return` left the previous run's nodes on screen: after cancelling a run
@@ -567,6 +574,14 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
       Graph.d3AlphaDecay && Graph.d3AlphaDecay(0.12);
       Graph.d3VelocityDecay && Graph.d3VelocityDecay(0.65);
     } catch (_) {}
+    growCancel = () => {
+      cancelAnimationFrame(frameId);
+      try {
+        if (prevAlphaDecay !== undefined) Graph.d3AlphaDecay(prevAlphaDecay);
+        if (prevVelDecay   !== undefined) Graph.d3VelocityDecay(prevVelDecay);
+      } catch (_) {}
+      growCancel = null;
+    };
 
     function tick() {
       const elapsed = performance.now() - start;
@@ -595,6 +610,7 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
         // Growth done — restore default decay so the post-growth layout
         // can relax + flag the hub-to-hub edges as "core" so the idle
         // pulse / brighter line treatment kicks in.
+        growCancel = null;
         setTimeout(() => {
           try {
             if (prevAlphaDecay !== undefined) Graph.d3AlphaDecay(prevAlphaDecay);
@@ -725,6 +741,10 @@ export function mount3DGraph(container, modal, getData, opts = {}) {
     fitCore,
     startAutoRotate,
     stopAutoRotate,
+    // Freeze/thaw the render loop entirely — freeing the main thread when the
+    // graph is on screen but not the focus (e.g. while other work animates).
+    pause: () => { try { stopAutoRotate(); } catch (_) {} try { Graph.pauseAnimation(); } catch (_) {} },
+    resume: () => { try { Graph.resumeAnimation(); } catch (_) {} },
     startPulse: () => {},
     stopPulse:  () => {},
     zoom: (factor) => {
