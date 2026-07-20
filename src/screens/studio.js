@@ -1008,13 +1008,21 @@ export function createStudio(onExit, onProfile) {
       case 'round_progress': {
         LIVE.totalRounds = d.total || LIVE.totalRounds;
         const cur = d.round ?? d.current ?? 0;
+        const advanced = cur > LIVE.appendedRound;
         while (LIVE.appendedRound < cur) {
           LIVE.appendedRound += 1;
           state.simRound = LIVE.appendedRound;
-          const g = LIVE.roundsMap.get(LIVE.appendedRound);
-          if (g && procCard3El) appendRoundBlock(g);
         }
         updateRoundBar();
+        // Refresh the Step-4 card once per round so its stat line + headline
+        // topics grow live, instead of staying empty until completion. The old
+        // per-round guard keyed on LIVE.roundsMap.get(thatRound), but live
+        // round_action events often carry round 0 (see accumulateAction), so
+        // the topics pile into the round-0 group and get(1)/get(2)/… missed —
+        // the card never refreshed mid-run. proc3Html aggregates topics across
+        // ALL round groups, so a plain refresh surfaces them wherever they
+        // landed. Gate on any accumulated topic so we don't churn empty cards.
+        if (advanced && procCard3El && LIVE.roundsMap.size) refreshProc3();
         // Step 4 just hit 100% — surface the Step 5 loading card immediately.
         // The sim node_completed (which normally opens it) can be minutes away
         // while graph construction runs, so key off the round bar instead.
@@ -1358,6 +1366,11 @@ export function createStudio(onExit, onProfile) {
           // session into report phase with this run's summary + report card.
           if (!sessionAlive(startedTok)) return;
           try { startRunSimDone(); } catch (e) { console.warn('[studio] run finalizer failed:', e); }
+          // loadRealDiscussion (awaited before this runs) rebuilt the rounds
+          // from the actions API with correct round_num/threading — repaint the
+          // Step-4 card so its final stat line + headlines reflect that precise
+          // data, not the coarser live-event tallies the mid-run refreshes used.
+          try { refreshProc3(); } catch (e) { console.warn('[studio] sim card refresh failed:', e); }
           try { refreshProc4(); } catch (e) { console.warn('[studio] distill refresh failed:', e); }
         };
         if (LIVE.projectId) {
