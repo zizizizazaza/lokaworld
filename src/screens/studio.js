@@ -5685,7 +5685,7 @@ function _injectStyles() {
   .st-chat{display:flex; flex-direction:column; min-height:0; background:transparent;}
   /* Fade content out toward the top so messages scrolling up dissolve
      before they collide with the floating back button. */
-  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.6rem 1.4rem; display:flex; flex-direction:column; gap:1.15rem;
+  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.1rem 1.4rem; display:flex; flex-direction:column; gap:1.15rem;
     -webkit-mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);
     mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);}
   .st-msg{display:flex; gap:.55rem; max-width:100%;}
@@ -6001,7 +6001,7 @@ function _injectStyles() {
   /* Ask-card: anchored above the composer (not stacked into the scrolling
      thread) — question header + options live together as one self-contained
      card; answering clears the slot and echoes the choice as a user bubble. */
-  .st-ask-slot{padding:0 1.4rem .8rem;}
+  .st-ask-slot{padding:0 1.1rem .8rem;}
   .st-ask-slot:empty{display:none;}
 
   /* Report card — a filled, coloured result card that lives IN the
@@ -6136,7 +6136,7 @@ function _injectStyles() {
 
   /* A raised floating pill (no divider line), inset from the edges — not a
      flush bottom bar. */
-  .st-composer{flex:none; margin:0 1.2rem 1.2rem; padding:.6rem .6rem .6rem 1.1rem; display:flex; gap:.5rem;
+  .st-composer{flex:none; margin:0 1.1rem 1.2rem; padding:.6rem .6rem .6rem 1.1rem; display:flex; gap:.5rem;
     align-items:flex-end; background:var(--st-card); border:1px solid var(--st-line); border-radius:18px;
     box-shadow:0 6px 20px rgba(16,17,22,.07); transition:border-color .15s, box-shadow .15s;}
   /* Composer is hidden while a run streams — the conversation shows only the
