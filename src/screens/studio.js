@@ -2688,6 +2688,8 @@ export function createStudio(onExit, onProfile) {
     askSlot.innerHTML = '';
     stickBottom = true;           // fresh session starts pinned to the bottom
     el.classList.remove(`${NS}-running`); // ensure composer is visible on (re)entry
+    input.disabled = false;       // clear any disabled state left by the prior
+    sendBtn.disabled = false;     // session so the new one always opens typable
     resetLive();                  // stop consuming a previous session's run
     _chatHistory = [];            // fresh Ask-the-model conversation
     intakeHistory = [];
@@ -5099,6 +5101,15 @@ export function createStudio(onExit, onProfile) {
       recordReport();
       await replayChatHistory(pid);   // saved Ask-the-model Q&A, if any
       if (!sessionAlive(tok)) return;   // navigated away during chat replay
+      // Land in the interactive report state with the composer USABLE. The
+      // restore path runs after start(), which may have left the input
+      // disabled from the prior session (intake in flight, an askModel that
+      // threw, or onScenarioText's disable) — and nothing here re-enables it,
+      // so the "Ask, adjust, or inject an event…" box was dead on a restored
+      // report. It's the Ask-the-model entry now, so force it back on.
+      el.classList.remove(`${NS}-running`);   // CSS also hides the composer while .st-running is set
+      input.disabled = false;
+      sendBtn.disabled = false;
       renderWork();
       updateProgressHeader();
     } catch (e) {
