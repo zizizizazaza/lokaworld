@@ -406,8 +406,12 @@ const DISC_OPINIONS = [
 // when nothing else resolves; a missing id simply falls back to mock.
 // NOTE: must be a `proj_*` id — the /api/project/<id>/data endpoint only
 // serves projects, so a `_run_*` archive id here 404s (was the old default).
+// NOTE: no hardcoded default id any more — the old carbon-tax project
+// (proj_c0cc5cb39d4c) was a population-angle run with the wrong departments and
+// kept auto-loading as the demo. Set localStorage['loka:studio-project'] to a
+// good project id to opt in; otherwise localhost read-only tabs stay on mock.
 const DEV_FALLBACK_PROJECT = (() => {
-  try { return localStorage.getItem('loka:studio-project') || 'proj_c0cc5cb39d4c'; } catch { return 'proj_c0cc5cb39d4c'; }
+  try { return localStorage.getItem('loka:studio-project') || ''; } catch { return ''; }
 })();
 
 export function createStudio(onExit, onProfile) {
@@ -916,6 +920,10 @@ export function createStudio(onExit, onProfile) {
           if (g && procCard3El) appendRoundBlock(g);
         }
         updateRoundBar();
+        // Step 4 just hit 100% — surface the Step 5 loading card immediately.
+        // The sim node_completed (which normally opens it) can be minutes away
+        // while graph construction runs, so key off the round bar instead.
+        if (LIVE.totalRounds > 0 && state.simRound >= LIVE.totalRounds) openDistillPending();
         // If the user is watching the Discussion tab, refresh it once per round
         // so debates stream in progressively (empty state → rounds appear).
         if (state.simStarted && state.tab === 'record') renderWork();
@@ -1087,10 +1095,15 @@ export function createStudio(onExit, onProfile) {
     }
     // Open the Distill card right away (empty "synthesizing…" state) so the
     // report-generation minutes have a visible home in the thread.
-    if (LIVE.active && !procCard4El) {
-      procCard4El = newProcCard();
-      refreshProc4();
-    }
+    openDistillPending();
+  }
+  // Open the Distill (Step 5) card in its "synthesizing…" loading state. Called
+  // both when the simulation NODE completes AND the moment the round bar hits
+  // 100% (round_progress) — the sim node_completed can lag the final round by
+  // minutes (graph construction sits between), and without this the left column
+  // sat at "Step 4 · 100%" with no Step 5 card for that whole gap.
+  function openDistillPending() {
+    if (LIVE.active && !procCard4El) { procCard4El = newProcCard(); refreshProc4(); }
   }
   // Distill process card — one row per report section, live-updating as the
   // writer reaches/finishes each one. Reuses the setup-card row classes so
@@ -1133,7 +1146,10 @@ export function createStudio(onExit, onProfile) {
     // landed files read as "4/4 done" while two more were still coming.
     const total = LIVE.reportTotal || Math.max(secs.length, doneCount);
     const pct = done ? 100 : Math.min(99, Math.round(LIVE.reportProgress));
-    const bar = done ? '' : `
+    // Numeric progress bar only once the outline is known (total > 0). Before
+    // that — the gap right after Step 4 — a "0/0 · 0%" bar reads as broken, so
+    // the empty state below carries an indeterminate spinner instead.
+    const bar = done || total <= 0 ? '' : `
       <div class="${NS}-gen" style="margin-top:8px;">
         <div class="${NS}-gen-lbl">Writing the report <b>${doneCount} / ${total} sections</b> · ${pct}%</div>
         <div class="${NS}-gen-bar"><span style="width:${pct}%"></span></div>
@@ -1141,7 +1157,7 @@ export function createStudio(onExit, onProfile) {
     return `
       <div class="${NS}-proc ${done ? `${NS}-proc--done` : ''}">
         <div class="${NS}-proc-head"><i>${done ? '✓' : '◷'}</i><span>${stepLabel('distill')}</span></div>
-        ${rows || `<div class="${NS}-scard-empty">Synthesizing the whole run into the report…</div>`}
+        ${rows || `<div class="${NS}-scard-empty"><span class="${NS}-spin" aria-hidden="true"></span>Synthesizing the whole run into the report…</div>`}
         ${bar}
         ${done && secs.length ? `<div class="${NS}-rsec-ready"><span class="${NS}-rsec-ready-ic">✓</span>Report ready · ${secs.length} sections</div>` : ''}
       </div>`;
@@ -1631,7 +1647,7 @@ export function createStudio(onExit, onProfile) {
   const HOME_PILLS = [
     { id: 'predict', label: 'Predict a real event', icon: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>', egs: ['The Fed cuts its policy rate by 50bp in September. Trace the six-month impact on ASEAN-5 equities, currencies, and cross-border capital flows.', 'A major economy wins the right to host the next World Cup. Model the tourism surge, infrastructure spending, and net GDP lift over the following three years.', 'A new 25% export tariff on steel takes effect next quarter. Work out who ultimately absorbs the cost — exporters, importers, or consumers — and how margins shift along the chain.'] },
     { id: 'whatif', label: 'Explore a what-if', icon: '<path d="M12 4v6"/><path d="M12 10l-6 10"/><path d="M12 10l6 10"/>', egs: ['What if a sovereign wealth fund commits $100B to domestic AI infrastructure over five years? Map the effect on chip demand, energy load, wages, and private co-investment.', 'What if the two largest chipmakers in the region announce a merger next year? Simulate pricing power, supply-chain concentration, and the likely regulatory response.', 'What if a long-standing currency peg is abandoned overnight? Trace the shock to inflation, foreign-debt burdens, and household purchasing power over the next 12 months.'] },
-    { id: 'policy', label: 'Simulate a policy', icon: '<rect x="6" y="4" width="12" height="16" rx="1.6"/><path d="M9 9h6M9 12.5h6M9 16h4"/>', egs: ['Introduce a revenue-neutral carbon tax that rises $5 per tonne each year. Estimate the effect on industrial output, household energy bills, and emissions through 2035.', 'Cut cross-border remittance fees toward zero for a diaspora-heavy economy. Model the change in inflows, domestic consumption, and informal-channel usage.', 'Launch a 10-year skilled-residency visa. Simulate the resulting talent inflow, wage pressure in key sectors, and knock-on foreign direct investment.'] },
+    { id: 'policy', label: 'Simulate a policy', icon: '<rect x="6" y="4" width="12" height="16" rx="1.6"/><path d="M9 9h6M9 12.5h6M9 16h4"/>', egs: ['A financial regulator requires the largest banks to hold an extra 3% capital buffer starting next year. Model how each major lender adjusts credit supply, deposit pricing, and capital-raising plans.', 'Cut cross-border remittance fees toward zero for a diaspora-heavy economy. Model the change in inflows, domestic consumption, and informal-channel usage.', 'Launch a 10-year skilled-residency visa. Simulate the resulting talent inflow, wage pressure in key sectors, and knock-on foreign direct investment.'] },
     { id: 'shock', label: 'Stress-test a shock', icon: '<path d="M13 3L4 14h7l-1 7 9-11h-7z"/>', egs: ['A sudden 30% spike in regional energy prices lasts two quarters. Stress-test manufacturing margins, inflation, and the central-bank response across the region.', 'A global risk-off event triggers a flight to the US dollar. Trace the pressure on emerging-market currencies, reserves, and refinancing costs.', 'Automation displaces 30% of white-collar work within five years. Model the impact on employment, the wage distribution, and tax revenue.'] },
     { id: 'compare', label: 'Compare options', icon: '<path d="M6 20V10M12 20V4M18 20v-7"/>', egs: ['Compare retraining programs, an AI dividend, and wage insurance as responses to automation — ranked by cost per job saved and speed of impact.', 'For a $100B AI fund, compare spending it on infrastructure, talent, or domestic chip capacity — which delivers the highest long-run return?', 'Two neighbouring hubs are competing for the same wave of foreign investment. Compare their incentive packages and project who wins which industries.'] },
   ];
@@ -3030,7 +3046,6 @@ export function createStudio(onExit, onProfile) {
         </div>`).join('');
       detailHtml = `
         <div class="${NS}-pm-sec-t">Persona detail</div>
-        ${personaMetricsHtml(rp.starsLine)}
         <div class="${NS}-pm-dcards">${cards}</div>`;
     } else if (a.persona) {
       detailHtml = `
@@ -3051,6 +3066,9 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-pm-sec-t">Persona detail</div>
         <div class="${NS}-pm-dcards">${cards}</div>`;
     }
+    // Authority / Influence / Knowledge meters sit high up (right under the
+    // identity header) — they read as a quick at-a-glance profile.
+    const metricsHtml = rp ? personaMetricsHtml(rp.starsLine) : '';
     return `
       <button type="button" class="${NS}-pm-close" aria-label="Close">✕</button>
       <div class="${NS}-pm-scroll">
@@ -3062,6 +3080,7 @@ export function createStudio(onExit, onProfile) {
         </div>
       </div>
       <div class="${NS}-pm-role">${_esc(a.type)}${a.profession ? ` · ${_esc(a.profession)}` : ''}</div>
+      ${metricsHtml}
       ${grid.length ? `<div class="${NS}-pm-grid">
         ${grid.map(([k, v]) => `<div class="${NS}-pm-cell"><div class="${NS}-pm-cell-k">${_esc(k)}</div><div class="${NS}-pm-cell-v">${_esc(v)}</div></div>`).join('')}
       </div>` : ''}
@@ -4942,37 +4961,55 @@ export function createStudio(onExit, onProfile) {
     // are keyed by institution) — hide the count rather than spin forever.
     const popIdx = STAGES.findIndex((s) => s.slug === 'populate');
     const genDone = !liveOn() || state.phase === 'report' || (popIdx >= 0 && state.stageIdx > popIdx);
-    const coreCards = coreList.map(({ c, i }) => {
-      const count = liveOn() ? liveOrgCount(c.name) : orgAgentCount(c.name, true);
-      return orgCardHtml({
-        name: c.name,
-        color: ORG_PALETTE[i % ORG_PALETTE.length],
-        count,
-        core: true,
-        unit: 'agents',
-        noCount: liveOn() && count == null && genDone,
-      });
-    }).join('');
-    // Groups hold the bulk of the agents (the amplified stakeholder personas),
-    // so they carry a real agent count too — same rule as core orgs. Core +
-    // groups then sum to the total. Spinner while generating; hidden only if no
-    // agent maps to the node once generation is done (never a fabricated count).
-    const groupCards = groupList.map(({ a, oi }) => {
-      const count = liveOn() ? liveOrgCount(a.short) : orgAgentCount(a.short, false);
-      return orgCardHtml({
-        name: a.short,
-        color: oi >= 0 ? ORG_PALETTE[oi % ORG_PALETTE.length] : MEMBER_COLOR,
-        count,
-        parent: oi >= 0 ? state.decisionCore[oi].name : 'Ecosystem-wide',
-        unit: 'agents',
-        noCount: liveOn() && count == null && genDone,
-      });
-    }).join('');
+    // Compact chart node used at both levels (org + group).
+    const nodeHtml = (name, color, core) => {
+      const count = liveOn() ? liveOrgCount(name) : orgAgentCount(name, core);
+      const hideCount = liveOn() && count == null && genDone;
+      const countHtml = hideCount ? ''
+        : (count == null
+          ? `<span class="${NS}-node-n"><span class="${NS}-spin" aria-hidden="true"></span>agents</span>`
+          : `<span class="${NS}-node-n">${count} agents</span>`);
+      return `<div class="${NS}-node${core ? ' is-core' : ''}" style="--c:${color}">
+          <span class="${NS}-node-ic">${orgIconSvg(name)}</span>
+          <span class="${NS}-node-name" title="${_esc(name)}">${_esc(name)}</span>
+          ${countHtml}
+        </div>`;
+    };
+    // Classic top-down org chart: each core org is a small tree (org node on top,
+    // a connector down to its group nodes in a row) built as nested <ul>/<li> so
+    // the connector lines come from CSS. Trees flow and wrap. Groups with no
+    // parent org render as a compact grid below.
+    const used = new Set();
+    const treeData = coreList.map(({ c, i }) => {
+      const color = ORG_PALETTE[i % ORG_PALETTE.length];
+      const kids = groupList.filter(({ a }) => a.by === c.id);
+      kids.forEach(({ a }) => used.add(a));
+      const kidLis = kids.map(({ a }) => `<li>${nodeHtml(a.short, color, false)}</li>`).join('');
+      // Weight each tree by its child count so narrow 1-child trees pack tight
+      // and wider trees claim proportionally more of a row's width budget.
+      const span = Math.min(4, Math.max(1, kids.length));
+      return { span, html: `<ul class="${NS}-org"><li>${nodeHtml(c.name, color, true)}${kids.length ? `<ul>${kidLis}</ul>` : ''}</li></ul>` };
+    });
+    // Pack trees into explicit rows (budgeted by total child-span) so narrow
+    // trees sit side by side, then draw a divider BETWEEN rows — a wrapping grid
+    // has no row-boundary element to hang a separator on.
+    const ROW_BUDGET = 6;
+    const rows = [];
+    let cur = [], curSpan = 0;
+    treeData.forEach((t) => {
+      if (cur.length && curSpan + t.span > ROW_BUDGET) { rows.push(cur); cur = []; curSpan = 0; }
+      cur.push(t); curSpan += t.span;
+    });
+    if (cur.length) rows.push(cur);
+    const trees = rows.map((row) => `<div class="${NS}-orgrow">${row.map((t) => t.html).join('')}</div>`).join('');
+    const orphans = groupList.filter(({ a }) => !used.has(a));
+    const ecoHtml = orphans.length ? `
+      <div class="${NS}-pane-sec">Ecosystem-wide · ${orphans.length}</div>
+      <div class="${NS}-nodegrid">${orphans.map(({ a }) => nodeHtml(a.short, MEMBER_COLOR, false)).join('')}</div>` : '';
     return `
-      <div class="${NS}-pane-sec">Core organizations · ${coreList.length}</div>
-      <div class="${NS}-ocs">${coreCards}</div>
-      <div class="${NS}-pane-sec">Stakeholder groups · ${groupList.length}</div>
-      <div class="${NS}-ocs">${groupCards}</div>`;
+      <div class="${NS}-pane-sec">Stakeholder map · ${coreList.length} core orgs · ${groupList.length} stakeholder groups</div>
+      <div class="${NS}-orgs">${trees}</div>
+      ${ecoHtml}`;
   }
 
   // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
@@ -5117,7 +5154,7 @@ export function createStudio(onExit, onProfile) {
           </div>
           ${twBar}
         </div>
-        ${chat ? `<div class="${NS}-chat">${chat}</div>` : ''}
+        ${chat ? `<div class="${NS}-creplies">${chat}</div>` : ''}
         ${t.summary ? `<div class="${NS}-dth-sum"><p>${_esc(t.summary)}</p></div>` : ''}
       </div>`;
   }
@@ -5878,7 +5915,7 @@ function _injectStyles() {
   .st-chat{display:flex; flex-direction:column; min-height:0; background:transparent;}
   /* Fade content out toward the top so messages scrolling up dissolve
      before they collide with the floating back button. */
-  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.6rem 1.4rem; display:flex; flex-direction:column; gap:1.15rem;
+  .st-thread{flex:1; overflow-y:auto; padding:4.6rem 1.1rem 1.4rem; display:flex; flex-direction:column; gap:1.15rem;
     -webkit-mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);
     mask-image:linear-gradient(to bottom, transparent 0, transparent 22px, #000 104px);}
   .st-msg{display:flex; gap:.55rem; max-width:100%;}
@@ -6091,6 +6128,39 @@ function _injectStyles() {
   /* Organizations — soft icon cards in two sections (core orgs, then every
      stakeholder group tagged with the core org it belongs to). */
   .st-ocs{display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:.6rem; margin-bottom:.2rem;}
+  /* Org-chart — classic top-down: each core org is a small nested-<ul> tree.
+     Connectors via pseudo-elements. Trees sit in a dense grid, each spanning
+     columns by its child count (--span), so narrow 1-child trees pack side by
+     side and the chart stays compact yet aligned. */
+  .st-orgs{margin-bottom:.4rem;}
+  /* One flex row per packed group of trees; a divider sits between rows. */
+  .st-orgrow{display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:1.4rem 1.6rem; padding:1.5rem 0;}
+  .st-orgrow:first-child{padding-top:.2rem;}
+  .st-orgrow:last-child{padding-bottom:.2rem;}
+  .st-orgrow:not(:last-child){border-bottom:1px solid var(--st-line);}
+  .st-org, .st-org ul{list-style:none; margin:0; padding:0;}
+  .st-org{flex:0 0 auto; text-align:center; min-width:0;}
+  .st-org ul{position:relative; display:flex; justify-content:center; padding-top:20px;}
+  .st-org ul::before{content:''; position:absolute; top:0; left:50%; width:2px; height:20px; background:var(--st-line); transform:translateX(-1px);}
+  .st-org li{position:relative; padding:20px 8px 0; display:flex; flex-direction:column; align-items:center;}
+  .st-org li::before, .st-org li::after{content:''; position:absolute; top:0; width:50%; height:20px; border-top:2px solid var(--st-line);}
+  .st-org li::before{right:50%;}
+  .st-org li::after{left:50%; border-left:2px solid var(--st-line);}
+  .st-org > li{padding-top:0;}
+  .st-org > li::before, .st-org > li::after, .st-org li:only-child::before, .st-org li:only-child::after{display:none;}
+  .st-org li:only-child{padding-top:20px;}
+  .st-org > li:only-child{padding-top:0;}
+  .st-org li:first-child::before, .st-org li:last-child::after{border-top:0;}
+  /* Compact chart node + the ecosystem grid. */
+  .st-nodegrid{display:grid; grid-template-columns:repeat(auto-fill,minmax(134px,1fr)); gap:.6rem; margin-bottom:.2rem;}
+  .st-node{width:134px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; gap:.35rem; text-align:center;
+    background:var(--st-card); border:1px solid var(--st-line); border-top:3px solid var(--c,#89B4FA); border-radius:11px; padding:.6rem .5rem .55rem;}
+  .st-node.is-core{background:color-mix(in srgb, var(--c,#89B4FA) 8%, var(--st-card));}
+  .st-node-ic{width:26px; height:26px; color:var(--c,#89B4FA);}
+  .st-node-ic svg{width:100%; height:100%;}
+  .st-node-name{font-size:.72rem; font-weight:600; line-height:1.25; color:var(--st-ink);
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .st-node-n{display:inline-flex; align-items:center; gap:.25rem; font-family:'JetBrains Mono',monospace; font-size:.6rem; color:var(--st-mut);}
   .st-oc{position:relative; display:flex; flex-direction:column; align-items:center; text-align:center; gap:.45rem;
     background:var(--st-card); border:1px solid var(--st-line); border-radius:16px; padding:1.05rem .7rem .9rem;
     box-shadow:0 1px 3px rgba(16,17,22,.04); transition:box-shadow .15s, transform .15s;}
@@ -6142,7 +6212,7 @@ function _injectStyles() {
     max-height:16rem; overflow-y:auto; white-space:pre-wrap;}
   .st-pm-persona--loading{color:var(--st-mut); font-style:italic;}
   .st-pm-metrics{display:flex; flex-direction:column; gap:.55rem; background:var(--st-paper);
-    border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem; margin-bottom:.7rem;}
+    border:1px solid var(--st-line); border-radius:11px; padding:.75rem .85rem; margin:.9rem 0 .2rem;}
   .st-pm-metric{display:flex; align-items:center; justify-content:space-between; gap:1rem;}
   .st-pm-metric-l{font-size:.78rem; color:var(--st-mut);}
   .st-pm-metric-stars{font-size:.92rem; letter-spacing:1.5px; color:var(--st-accent); line-height:1;}
@@ -6181,7 +6251,7 @@ function _injectStyles() {
   .st-dm-hd span{color:var(--st-mut); font-size:.74rem; margin-left:.25rem;}
   .st-dm-txt{font-size:.9rem; line-height:1.5; color:var(--st-ink); margin-top:.25rem;}
   /* Replies — threaded under the post, aligned to the post text, no bubbles. */
-  .st-chat{margin-top:.6rem; padding-left:calc(38px + .6rem); display:flex; flex-direction:column; gap:.85rem;}
+  .st-creplies{margin-top:.6rem; padding-left:calc(38px + .6rem); display:flex; flex-direction:column; gap:.85rem;}
   .st-cmsg{display:flex; gap:.55rem; align-items:flex-start;}
   .st-cmsg-av{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#fff; border:2px solid var(--c,#89B4FA);}
   .st-cmsg-av img{width:100%; height:100%; display:block; object-fit:cover;}
@@ -6194,7 +6264,7 @@ function _injectStyles() {
   /* Ask-card: anchored above the composer (not stacked into the scrolling
      thread) — question header + options live together as one self-contained
      card; answering clears the slot and echoes the choice as a user bubble. */
-  .st-ask-slot{padding:0 1.4rem .8rem;}
+  .st-ask-slot{padding:0 1.1rem .8rem;}
   .st-ask-slot:empty{display:none;}
 
   /* Report card — a filled, coloured result card that lives IN the
@@ -6329,7 +6399,7 @@ function _injectStyles() {
 
   /* A raised floating pill (no divider line), inset from the edges — not a
      flush bottom bar. */
-  .st-composer{flex:none; margin:0 1.2rem 1.2rem; padding:.6rem .6rem .6rem 1.1rem; display:flex; gap:.5rem;
+  .st-composer{flex:none; margin:0 1.1rem 1.2rem; padding:.6rem .6rem .6rem 1.1rem; display:flex; gap:.5rem;
     align-items:flex-end; background:var(--st-card); border:1px solid var(--st-line); border-radius:18px;
     box-shadow:0 6px 20px rgba(16,17,22,.07); transition:border-color .15s, box-shadow .15s;}
   /* Composer is hidden while a run streams — the conversation shows only the
