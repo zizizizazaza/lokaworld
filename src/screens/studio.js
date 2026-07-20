@@ -1945,6 +1945,13 @@ export function createStudio(onExit, onProfile) {
     const _sh = el.querySelector(`.${NS}-shell`);
     _sh.classList.add(`${NS}-athome`);
     _sh.classList.remove(`${NS}-chat-open`);
+    // Mobile: the nav rail is an off-canvas drawer over the main view. "New
+    // simulation" is fired from inside that open drawer, so collapse it here —
+    // otherwise it stays draped over the fresh home we just navigated to.
+    // Desktop ignores .st-collapsed (the rail is a permanent column).
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width:768px)').matches) {
+      _sh.classList.add(`${NS}-collapsed`);
+    }
     homePill = null;
     // Drop ?project=<id> so a refresh / boot path can't re-open the old
     // session on top of this fresh home (New simulation must be clean).
@@ -7339,8 +7346,11 @@ function _injectStyles() {
     .st-home-title{margin-bottom:.2rem;}
     .st-home-box{margin-top:22px;}
     /* Pills → 2-col grid instead of a tall single stacked column, so they
-       don't push the demo card below the fold. */
+       don't push the demo card below the fold. There are 5 pills (an odd
+       count), so the last one is stretched across both columns — otherwise it
+       sits alone in the left cell and reads as a broken, lopsided row. */
     .st-home-pills{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px;}
+    .st-home-pills .st-pill:last-child:nth-child(odd){grid-column:1 / -1;}
     .st-pill{justify-content:center;}
     .st-home-demo{flex-direction:column; margin-top:24px; min-height:0;}
     .st-demo-fig{width:100%;}                        /* was fixed 300px */

@@ -235,24 +235,57 @@ def user_is_approved(user_id: str) -> bool:
         return False
 
 
-def redeem_invite_for_user(user_id: str, code: str) -> bool:
-    """Atomically consume an UNREDEEMED code for this user and mark the
-    user approved. Returns True on success. Idempotent for an already-
-    approved user (returns True without touching a code). False when the
-    code is missing or already spent by someone else.
+def _shared_invite_codes() -> set:
+    """Codes from the INVITE_CODES env list. These are REUSABLE shared
+    passphrases — any number of users may redeem them, and they are never
+    consumed (redeemed_by is not touched). Codes that exist ONLY in the
+    invite_codes table (inserted directly, not seeded from env) remain
+    one-time — see redeem_invite_for_user."""
+    raw = (os.environ.get("INVITE_CODES") or "").strip()
+    return {c.strip().lower() for c in raw.split(",") if c.strip()}
 
-    The UPDATE ... WHERE redeemed_by IS NULL is the race guard: two
-    concurrent redemptions of the same code — only one UPDATE matches a
-    row, the other gets rowcount 0 and fails cleanly."""
+
+def _approve_user(s, user_id: str, code: str) -> None:
+    """Mark the user approved in users.meta within an open session."""
+    u = s.get(User, user_id)
+    if u is None:
+        u = User(id=user_id, last_login_at=datetime.utcnow())
+        s.add(u)
+    meta = dict(u.meta or {})
+    meta[_APPROVED_META_KEY] = True
+    meta["invite_code"] = code
+    u.meta = meta
+
+
+def redeem_invite_for_user(user_id: str, code: str) -> bool:
+    """Approve this user for a valid code. Returns True on success, and is
+    idempotent for an already-approved user.
+
+    Two kinds of code:
+      1. SHARED (in the INVITE_CODES env list) — reusable passphrase. Any
+         number of users may redeem it; it is NEVER consumed. This is the
+         default for the beta gate (e.g. loka-beta works for everyone).
+      2. ONE-TIME (present only in the invite_codes table, inserted directly
+         and NOT in the env list) — consumed on first redemption via the
+         `WHERE redeemed_by IS NULL` race guard.
+
+    False when the code matches neither, or a one-time code is already spent."""
     if not user_id:
         return False
-    # Already approved → nothing to spend.
+    # Already approved → nothing to do.
     if user_is_approved(user_id):
         return True
     code = (code or "").strip().lower()
     if not code:
         return False
     try:
+        # 1) Shared reusable code — approve without consuming anything.
+        if code in _shared_invite_codes():
+            with session_scope() as s:
+                _approve_user(s, user_id, code)
+            logger.info(f"invite (shared) approved {user_id[:24]}… via {code[:8]}…")
+            return True
+        # 2) One-time code — consume an unredeemed row atomically.
         from sqlalchemy import update
         from ..models_db import InviteCode
         with session_scope() as s:
@@ -264,15 +297,8 @@ def redeem_invite_for_user(user_id: str, code: str) -> bool:
             )
             if res.rowcount != 1:
                 return False  # missing, or already redeemed by someone else
-            u = s.get(User, user_id)
-            if u is None:
-                u = User(id=user_id, last_login_at=datetime.utcnow())
-                s.add(u)
-            meta = dict(u.meta or {})
-            meta[_APPROVED_META_KEY] = True
-            meta["invite_code"] = code
-            u.meta = meta
-        logger.info(f"invite redeemed: {code[:8]}… by {user_id[:24]}…")
+            _approve_user(s, user_id, code)
+        logger.info(f"invite (one-time) redeemed: {code[:8]}… by {user_id[:24]}…")
         return True
     except Exception as e:  # noqa: BLE001
         logger.error(f"redeem_invite_for_user failed: {e}", exc_info=True)
@@ -283,8 +309,9 @@ def redeem_invite_for_user(user_id: str, code: str) -> bool:
 @login_required
 def auth_check_invite():
     """Redeem an invite code for the current user (or confirm they're
-    already approved). One-time: a valid unredeemed code is consumed and
-    the user is marked approved for good.
+    already approved). A SHARED env code (INVITE_CODES) approves the user
+    without being consumed — reusable across users; a one-time table code
+    is consumed on first use. Either way the user is marked approved for good.
 
     Returns:
       { success: true, data: { valid: bool, approved: bool } }
