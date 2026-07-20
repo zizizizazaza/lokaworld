@@ -529,6 +529,47 @@ export function createStudio(onExit, onProfile) {
     return false;
   }
 
+  // PROACTIVE invite gate — call at the scenario-entry choke points BEFORE any
+  // pipeline work fires. Resolves true when the run may proceed, false when the
+  // user isn't approved and cancels the modal.
+  //
+  // CRITICAL: approval is per-USER on the server (users.meta.invite_redeemed),
+  // NOT the localStorage code — the backend explicitly ignores the old header.
+  // So we ASK THE SERVER: POST /api/auth/check-invite with an empty code is a
+  // pure status probe (returns {approved:true} for a redeemed user, consumes
+  // nothing). Only when the server says "not approved" do we open the modal,
+  // which redeems a real code. Checking localStorage instead was the bug: a
+  // stale local code let an un-redeemed user through, the pipeline started, the
+  // intake request 403'd, the REACTIVE api.js modal popped over a running
+  // workbench, and cancel was swallowed downstream. Gating on the real server
+  // state up front means the pipeline never starts unless the user is approved.
+  async function requireInvite() {
+    try {
+      const { authFetch } = await import('../lib/api.js');
+      // Empty-code probe: pure status check, redeems nothing (see
+      // auth_check_invite — an approved user short-circuits to approved:true).
+      const res = await authFetch('/api/auth/check-invite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: '' }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body && body.data && body.data.approved) return true;
+    } catch (_) {
+      // Status probe failed (network/backend) — fall through to the modal
+      // rather than silently allow an un-vetted run.
+    }
+    // Not approved (or probe failed) → the modal redeems a real code against
+    // the server; it only resolves with a code after a successful redemption.
+    try {
+      const { openInviteModal } = await import('../components/invite_modal.js');
+      const code = await openInviteModal();   // redeemed code on success, null on cancel
+      return !!code;
+    } catch (_) {
+      return false;   // modal unavailable — fail closed, don't launch a gated run
+    }
+  }
+
   // Nav-rail identity pill: real signed-in identity when logged in, an explicit
   // "Sign in" prompt when logged out (the fallback "user" label read as a real
   // account). Re-run on login-state changes so the pill updates live.
@@ -1864,7 +1905,15 @@ export function createStudio(onExit, onProfile) {
     const sendBtn = homeEl.querySelector(`#${NS}-home-send`);
     // Send button stays gray until there's something to send, then goes accent.
     const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
-    const submit = () => { const t = hi.value.trim(); if (!t) return; if (!requireLogin()) return; beginFromScenario(t); };
+    // Proactive invite gate before the run pipeline (same as submitInput) —
+    // Cancel here does nothing instead of launching a run that later 403s.
+    const submit = async () => {
+      const t = hi.value.trim();
+      if (!t) return;
+      if (!requireLogin()) return;
+      if (!await requireInvite()) return;
+      beginFromScenario(t);
+    };
     hi.addEventListener('input', () => { hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px'; syncSend(); });
     hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     sendBtn.addEventListener('click', submit);
@@ -3883,24 +3932,33 @@ export function createStudio(onExit, onProfile) {
   }
 
   // ── Composer input ────────────────────────────────────────────────────
-  function submitInput() {
+  async function submitInput() {
     const text = input.value.trim();
     if (!text) return;
     // Gate: chatting / running requires an account. Keep the typed text in the
     // box (don't clear) so after login the user can just hit send again.
     if (!requireLogin()) return;
-    input.value = '';
-    input.style.height = 'auto';
     // Free text answers whichever ask-card is still open, so it doesn't
     // linger unresolved once the user types past it.
-    if (openForm) { openForm.settle({ label: text, val: text }); openForm = null; return; }
+    if (openForm) {
+      input.value = ''; input.style.height = 'auto';
+      openForm.settle({ label: text, val: text }); openForm = null; return;
+    }
     // First free text in the scenario phase goes through intake triage
     // (chat / clarify / ready scenario) — never assume it is a scenario.
+    // PROACTIVE invite gate: this is the entry to the whole run pipeline, so
+    // block HERE (before intake fires) — not reactively mid-flight. On cancel,
+    // keep the typed scenario in the box and do nothing (the old reactive gate
+    // let a cancelled run launch anyway). Await before clearing / bubbling.
     if (state.phase === 'scenario' && !state.role && !state.ready && !state.simStarted) {
+      if (!await requireInvite()) return;
+      input.value = ''; input.style.height = 'auto';
       bubble('user', _esc(text));
       handleIntakeMessage(text);
       return;
     }
+    input.value = '';
+    input.style.height = 'auto';
     if (state.phase === 'report') {
       bubble('user', _esc(text));
       // Real report available → real answers: the same Ask-the-model
