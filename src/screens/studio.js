@@ -5003,14 +5003,19 @@ export function createStudio(onExit, onProfile) {
     const popIdx = STAGES.findIndex((s) => s.slug === 'populate');
     const genDone = !liveOn() || state.phase === 'report' || (popIdx >= 0 && state.stageIdx > popIdx);
     // Compact chart node used at both levels (org + group).
-    const nodeHtml = (name, color, core) => {
+    // `plain` = a neutral grey card (no palette colour) for ecosystem-wide
+    // stakeholder groups. `desc` (org mandate / group description) becomes a
+    // hover tooltip — same explanation the intake shows in Step 1.
+    const nodeHtml = (name, color, core, plain = false, desc = '') => {
       const count = liveOn() ? liveOrgCount(name) : orgAgentCount(name, core);
       const hideCount = liveOn() && count == null && genDone;
       const countHtml = hideCount ? ''
         : (count == null
           ? `<span class="${NS}-node-n"><span class="${NS}-spin" aria-hidden="true"></span>agents</span>`
           : `<span class="${NS}-node-n">${count} agents</span>`);
-      return `<div class="${NS}-node${core ? ' is-core' : ''}" style="--c:${color}">
+      const tip = String(desc || '').trim();
+      const cls = `${NS}-node${core ? ' is-core' : ''}${plain ? ` ${NS}-node--plain` : ''}${tip ? ` ${NS}-node--tip` : ''}`;
+      return `<div class="${cls}" style="--c:${color}"${tip ? ` data-tip="${_esc(tip)}" tabindex="0"` : ''}>
           <span class="${NS}-node-ic">${orgIconSvg(name)}</span>
           <span class="${NS}-node-name" title="${_esc(name)}">${_esc(name)}</span>
           ${countHtml}
@@ -5020,37 +5025,39 @@ export function createStudio(onExit, onProfile) {
     // a connector down to its group nodes in a row) built as nested <ul>/<li> so
     // the connector lines come from CSS. Trees flow and wrap. Groups with no
     // parent org render as a compact grid below.
+    // Node-columns per row: keep each row's total tree width at/under this.
+    const ROW_BUDGET = 6;
     const used = new Set();
     const treeData = coreList.map(({ c, i }) => {
       const color = ORG_PALETTE[i % ORG_PALETTE.length];
       const kids = groupList.filter(({ a }) => a.by === c.id);
       kids.forEach(({ a }) => used.add(a));
-      const kidLis = kids.map(({ a }) => `<li>${nodeHtml(a.short, color, false)}</li>`).join('');
-      // Weight each tree by its child count so narrow 1-child trees pack tight
-      // and wider trees claim proportionally more of a row's width budget.
-      const span = Math.min(4, Math.max(1, kids.length));
-      return { span, html: `<ul class="${NS}-org"><li>${nodeHtml(c.name, color, true)}${kids.length ? `<ul>${kidLis}</ul>` : ''}</li></ul>` };
+      const kidLis = kids.map(({ a }) => `<li>${nodeHtml(a.short, color, false, false, a.desc)}</li>`).join('');
+      // Span = the tree's real width in node-columns (≈ child count, min 1).
+      const span = Math.min(ROW_BUDGET, Math.max(1, kids.length));
+      return { span, html: `<ul class="${NS}-org"><li>${nodeHtml(c.name, color, true, false, c.role)}${kids.length ? `<ul>${kidLis}</ul>` : ''}</li></ul>` };
     });
-    // Pack trees into explicit rows (budgeted by total child-span) so narrow
-    // trees sit side by side, then draw a divider BETWEEN rows — a wrapping grid
-    // has no row-boundary element to hang a separator on.
-    const ROW_BUDGET = 6;
-    const rows = [];
-    let cur = [], curSpan = 0;
-    treeData.forEach((t) => {
-      if (cur.length && curSpan + t.span > ROW_BUDGET) { rows.push(cur); cur = []; curSpan = 0; }
-      cur.push(t); curSpan += t.span;
-    });
-    if (cur.length) rows.push(cur);
-    const trees = rows.map((row) => `<div class="${NS}-orgrow">${row.map((t) => t.html).join('')}</div>`).join('');
+    // Ecosystem-wide stakeholder groups have no parent core org — fold them
+    // into the SAME map as standalone nodes, but render them as neutral GREY
+    // cards (no palette colour) so they're clearly not core organizations.
     const orphans = groupList.filter(({ a }) => !used.has(a));
-    const ecoHtml = orphans.length ? `
-      <div class="${NS}-pane-sec">Ecosystem-wide · ${orphans.length}</div>
-      <div class="${NS}-nodegrid">${orphans.map(({ a }) => nodeHtml(a.short, MEMBER_COLOR, false)).join('')}</div>` : '';
+    orphans.forEach(({ a }) => {
+      treeData.push({ span: 1, html: `<ul class="${NS}-org"><li>${nodeHtml(a.short, MEMBER_COLOR, false, true, a.desc)}</li></ul>` });
+    });
+    // First-fit packing: place each tree in the FIRST row that still has room,
+    // so a later NARROW tree backfills an earlier row's leftover space instead
+    // of stranding it as an empty gap (plain greedy only ever appends to the
+    // current row). Keeps rows tightly filled; a divider sits between rows.
+    const rows = [];
+    treeData.forEach((t) => {
+      let row = rows.find((r) => r.span + t.span <= ROW_BUDGET);
+      if (!row) { row = { span: 0, items: [] }; rows.push(row); }
+      row.items.push(t); row.span += t.span;
+    });
+    const trees = rows.map((r) => `<div class="${NS}-orgrow">${r.items.map((t) => t.html).join('')}</div>`).join('');
     return `
       <div class="${NS}-pane-sec">Stakeholder map · ${coreList.length} core orgs · ${groupList.length} stakeholder groups</div>
-      <div class="${NS}-orgs">${trees}</div>
-      ${ecoHtml}`;
+      <div class="${NS}-orgs">${trees}</div>`;
   }
 
   // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
@@ -5691,7 +5698,7 @@ export function createStudio(onExit, onProfile) {
     _infoTip.style.top = `${top}px`;
   }
   function hideInfoTip() { if (_infoTip) _infoTip.style.display = 'none'; }
-  const _tipHit = (e) => (e.target.closest ? e.target.closest(`.${NS}-info`) : null);
+  const _tipHit = (e) => (e.target.closest ? e.target.closest(`.${NS}-info, .${NS}-node--tip`) : null);
   el.addEventListener('mouseover', (e) => { const i = _tipHit(e); if (i) showInfoTip(i); });
   el.addEventListener('mouseout', (e) => { if (_tipHit(e)) hideInfoTip(); });
   el.addEventListener('focusin', (e) => { const i = _tipHit(e); if (i) showInfoTip(i); });
@@ -6174,7 +6181,7 @@ function _injectStyles() {
      columns by its child count (--span), so narrow 1-child trees pack side by
      side and the chart stays compact yet aligned. */
   .st-orgs{margin-bottom:.4rem;}
-  /* One flex row per packed group of trees; a divider sits between rows. */
+  /* One flex row per first-fit-packed group of trees; a divider between rows. */
   .st-orgrow{display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:1.4rem 1.6rem; padding:1.5rem 0;}
   .st-orgrow:first-child{padding-top:.2rem;}
   .st-orgrow:last-child{padding-bottom:.2rem;}
@@ -6197,6 +6204,11 @@ function _injectStyles() {
   .st-node{width:134px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; gap:.35rem; text-align:center;
     background:var(--st-card); border:1px solid var(--st-line); border-top:3px solid var(--c,#89B4FA); border-radius:11px; padding:.6rem .5rem .55rem;}
   .st-node.is-core{background:color-mix(in srgb, var(--c,#89B4FA) 8%, var(--st-card));}
+  /* Neutral grey card for ecosystem-wide (non-core) stakeholder groups. */
+  .st-node--plain{background:var(--st-nav); border-top-color:color-mix(in srgb, var(--st-mut) 40%, var(--st-line));}
+  .st-node--plain .st-node-ic{color:var(--st-mut);}
+  .st-node--tip{cursor:help;}
+  .st-node--tip:hover{border-color:color-mix(in srgb, var(--c,#89B4FA) 40%, var(--st-line));}
   .st-node-ic{width:26px; height:26px; color:var(--c,#89B4FA);}
   .st-node-ic svg{width:100%; height:100%;}
   .st-node-name{font-size:.72rem; font-weight:600; line-height:1.25; color:var(--st-ink);
