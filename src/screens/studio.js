@@ -457,6 +457,8 @@ export function createStudio(onExit, onProfile) {
     agentFilter: 'all',           // Populate — filter the profile grid by faction/group
     discView: 'all',              // Discussion tab — 'all' (overview) | round number (drill into one round's chat)
     reportOpened: false,          // Report becomes a tab only once opened from its card
+    demo: false,                  // Live-demo session — composer is replaced by the demo control bar
+    demoReplaying: false,         // true while the paced replay is animating (bar shows "…is replaying")
     feedStep: 0,                  // Run — action-feed lines streamed in so far
     simRound: 0,                  // Run — current simulation round (0..total_rounds)
     lastRun: null,                // snapshot of the config the current analysis was built from
@@ -1450,6 +1452,8 @@ export function createStudio(onExit, onProfile) {
             <textarea id="${NS}-input" rows="1" placeholder="Ask, adjust, or inject an event…"></textarea>
             <button id="${NS}-send" aria-label="Send"><i>↑</i></button>
           </div>
+          <!-- Live-demo control bar — replaces the composer during a demo replay -->
+          <div class="${NS}-demobar" id="${NS}-demobar"></div>
         </aside>
 
         <!-- RIGHT: workbench -->
@@ -1464,7 +1468,37 @@ export function createStudio(onExit, onProfile) {
   const askSlot = el.querySelector(`#${NS}-ask`);
   const input = el.querySelector(`#${NS}-input`);
   const sendBtn = el.querySelector(`#${NS}-send`);
+  const demoBar = el.querySelector(`#${NS}-demobar`);
   const recentsEl = el.querySelector(`#${NS}-recents`);
+
+  // Live-demo control bar (Kimi-style playback strip) that stands in for the
+  // composer during a demo replay: a status line on the left + one toggling
+  // action on the right. While the paced replay is animating it reads
+  // "Loka agent is replaying" with a "Result" button (jump straight to the
+  // finished state); once the result is on screen it flips to "Loka agent
+  // playback" with a "Replay" button (run the whole choreography again).
+  function renderDemoBar() {
+    if (!demoBar) return;
+    if (!state.demo) { demoBar.innerHTML = ''; el.classList.remove(`${NS}-demo`); return; }
+    el.classList.add(`${NS}-demo`);
+    const replaying = state.demoReplaying;
+    demoBar.innerHTML = `
+      <div class="${NS}-demobar-status">
+        ${replaying
+          ? `<span class="${NS}-spin" aria-hidden="true"></span>`
+          : `<span class="${NS}-demobar-dot" aria-hidden="true"></span>`}
+        <span>${replaying ? 'Loka agent is replaying' : 'Loka agent playback'}</span>
+      </div>
+      <button type="button" class="${NS}-demobar-btn" data-act="${replaying ? 'result' : 'replay'}">
+        ${replaying ? 'Result' : 'Replay'} <span aria-hidden="true">→</span>
+      </button>`;
+  }
+  demoBar && demoBar.addEventListener('click', (e) => {
+    const btn = e.target.closest && e.target.closest(`.${NS}-demobar-btn`);
+    if (!btn) return;
+    // "Result" → rebuild the finished state instantly; "Replay" → paced run.
+    openDemoSession(btn.dataset.act !== 'result');
+  });
 
   // Nav-rail history — the user's REAL projects (GET /api/project/list).
   // Pin state and rename overrides live client-side in localStorage (the
@@ -1789,12 +1823,24 @@ export function createStudio(onExit, onProfile) {
   // the finished state instantly. Cancellation: `_demoToken` bumps whenever
   // another session shell is built (start()) or the user leaves (goHome).
   let _demoToken = 0;
-  function cancelDemoReplay() { _demoToken += 1; }
+  function cancelDemoReplay() {
+    _demoToken += 1;
+    // Leaving/restarting a demo also drops demo mode so the composer comes
+    // back on the next real session. openDemoSession re-arms it right after.
+    state.demo = false; state.demoReplaying = false;
+    renderDemoBar();
+  }
   async function openDemoSession(paced = true) {
     goWork();
-    start();
+    start();                       // calls cancelDemoReplay → clears demo flags
     const token = ++_demoToken;
     const alive = () => _demoToken === token;
+    // Enter demo mode: the composer is swapped for the demo control bar.
+    // Paced runs show the "…is replaying" state; the instant "Result" rebuild
+    // goes straight to the settled "playback" state.
+    state.demo = true;
+    state.demoReplaying = paced;
+    renderDemoBar();
     const wait = (ms) => (paced && alive()
       ? new Promise((r) => setTimeout(r, ms))
       : Promise.resolve());
@@ -1803,17 +1849,8 @@ export function createStudio(onExit, onProfile) {
     loadOverlay.innerHTML = LOADER_HTML;
     const body = el.querySelector(`.${NS}-body`) || el;
     body.appendChild(loadOverlay);
-    // Floating "skip" pill — restarts the demo in instant mode.
-    let skipEl = null;
-    if (paced) {
-      skipEl = document.createElement('div');
-      skipEl.className = `${NS}-demo-skip`;
-      skipEl.innerHTML = `<button type="button">Skip the replay →</button>`;
-      skipEl.querySelector('button').addEventListener('click', () => openDemoSession(false));
-    }
     const cleanup = () => {
       loadOverlay.remove();
-      if (skipEl) skipEl.remove();
       // The composer is script-owned during the replay (the typewriter beat
       // writes into it) — always hand it back, even on cancel/skip.
       input.readOnly = false;
@@ -1909,7 +1946,6 @@ export function createStudio(onExit, onProfile) {
       input.value = '';
       input.style.height = 'auto';
       loadOverlay.remove();
-      if (skipEl) body.appendChild(skipEl);
       bubble('sys', 'Live demo — a real completed simulation replayed from a saved snapshot. Everything below is genuine run data.');
       // The composer belongs to the SCRIPT during the replay: a user send in
       // this window would splice foreign bubbles into the choreography and
@@ -2060,6 +2096,11 @@ export function createStudio(onExit, onProfile) {
       refreshProc3();
       refreshProc4();
       el.classList.remove(`${NS}-running`);
+      // Replay finished — the result is on screen. Flip the demo bar to its
+      // settled state ("Local agent playback" + "Replay"). .st-demo keeps the
+      // composer hidden even though .st-running is now off.
+      state.demoReplaying = false;
+      renderDemoBar();
       bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
       recordReport();
       state.tab = 'record';
@@ -6446,12 +6487,24 @@ function _injectStyles() {
   .st-empty-svg--pulse{animation:st-blink 1.6s ease infinite;}
   /* LOADING letters loader (test/ design pick) — full-page overlay while a
      saved run's data loads on re-entry. Sits above chat + workbench. */
-  /* Live-demo replay: floating "skip" pill (bottom-right of the work area). */
-  .st-demo-skip{position:absolute; right:22px; bottom:24px; z-index:55;}
-  .st-demo-skip button{font:inherit; font-size:.76rem; color:var(--st-mut); background:var(--st-card);
-    border:1px solid var(--st-line); border-radius:999px; padding:.45rem .9rem; cursor:pointer;
-    box-shadow:0 4px 14px rgba(16,17,22,.10);}
-  .st-demo-skip button:hover{color:var(--st-accent); border-color:var(--st-accent);}
+  /* Live-demo control bar — stands in for the composer during a demo replay. */
+  .st-demobar{display:none; align-items:center; justify-content:space-between; gap:.75rem;
+    flex:none; margin:0 1.1rem 1.2rem; padding:.7rem .7rem .7rem 1.1rem;
+    border:1px solid var(--st-line); border-radius:15px; background:var(--st-card);
+    box-shadow:0 1px 3px rgba(16,17,22,.05);}
+  #screen-studio.st-demo .st-demobar{display:flex;}
+  #screen-studio.st-demo .st-composer{display:none;}
+  .st-demobar-status{display:flex; align-items:center; gap:.55rem; min-width:0;
+    font-size:.9rem; font-weight:600; color:var(--st-ink);}
+  .st-demobar-status > span:last-child{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .st-demobar-status .st-spin{width:13px; height:13px; border-width:2px; margin-right:0;}
+  .st-demobar-dot{width:9px; height:9px; border-radius:50%; flex:none; background:var(--st-accent);
+    box-shadow:0 0 0 3px color-mix(in srgb, var(--st-accent) 20%, transparent);}
+  .st-demobar-btn{flex:none; display:inline-flex; align-items:center; gap:.3rem; cursor:pointer;
+    font:inherit; font-size:.88rem; font-weight:600; color:var(--st-ink); background:var(--st-nav);
+    border:1px solid var(--st-line); border-radius:11px; padding:.55rem .95rem;
+    transition:background .15s, border-color .15s, color .15s;}
+  .st-demobar-btn:hover{background:var(--st-card); border-color:var(--st-accent-soft); color:var(--st-accent);}
   .st-load-overlay{position:absolute; inset:0; z-index:80; background:var(--st-paper);
     display:flex; align-items:center; justify-content:center;}
   .st-loader{--ANIMATION-DELAY-MULTIPLIER:70ms; color:var(--st-ink); padding:0; margin:0;
