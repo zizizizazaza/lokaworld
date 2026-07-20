@@ -34,6 +34,7 @@ import brexitProductivityReport from './reports/brexit-productivity.js';
 import glp1EconomyReport from './reports/glp1-economy.js';
 import aiDatacenterPowerReport from './reports/ai-datacenter-power.js';
 import worldCup2026Report from './reports/world-cup-2026.js';
+import tariffsIncidenceReport from './reports/tariffs-incidence.js';
 
 // Small helper so KG authoring stays terse.
 const n = (id, name, type, summary) => ({ id, name, type, summary });
@@ -440,6 +441,40 @@ export const USE_CASE_DEMOS = [
     ],
     report: worldCup2026Report, // real generated report (./reports/world-cup-2026.js)
     kg: worldCup2026Report.kg,
+  },
+
+  // ── 17 · Trade policy — US import tariff incidence ─────────────────────
+  {
+    id: 'tariffs-incidence',
+    scenario: 'Model who bears a new round of US import tariffs using the Fed\'s real-time pass-through methodology — price pass-through, CPI effect, cost per household, revenue raised, and the GDP drag, split by income decile and separating gross revenue from net welfare loss.',
+    params: { timeHorizon: '2y', agentCount: 2000 },
+    run: { agents: 497, rounds: 10 }, // real telemetry from proj_26e3ba163873
+    outcome: {
+      metric: 'Effective tariff rate by scenario',
+      axisLabel: 'Weighted effective tariff rate on ~$3T of goods (%)',
+      headline: '10–20%',
+      headlineLabel: 'Base case (status-quo persistence)',
+      unit: 'pct',
+      signed: false,
+      estimates: [
+        { name: 'Bull (de-escalation)', lo: 8, hi: 12 },
+        { name: 'Base (persistence)', lo: 10, hi: 20, primary: true },
+        { name: 'Bear (escalation)', lo: 20, hi: 35 },
+      ],
+      note: 'Pass-through rises from 55–70% near-term toward 85–100% long-run, so consumers bear a $700–1,200/yr hidden tax while the Treasury collects $70–120B. The burden is regressive: the bottom deciles pay 6–8% of income — roughly 4–6× the relative burden of the top decile.',
+    },
+    hero: [
+      { num: '<em>85–100</em>%', label: 'Consumer pass-through<br><span>long-run, after the ~7-month lag</span>' },
+      { num: '$<em>700–1,200</em>', label: 'Cost per household / yr<br><span>hidden consumption tax</span>' },
+      { num: '<em>4–6</em>×', label: 'Regressivity<br><span>bottom-decile burden vs. top decile</span>' },
+    ],
+    feed: [
+      { name: 'Customs & Revenue Desk', handle: '@cbp_receipts', round: 11, text: 'Gross tariff receipts through CBP are running ~18% above prior-year baseline — the Treasury take is real ($70–120B). But gross revenue isn\'t net benefit once you subtract the deadweight loss and the household hit.', up: 1690, repost: 470, sentiment: 'NEUTRAL' },
+      { name: 'Fed Pass-Through Research', handle: '@cpi_lag', round: 30, text: 'The pass-through lag is ~7 months and it trends toward full: firms hold margins, so 55–70% near-term becomes 85–100% long-run. For every extra dollar of import cost, consumers eventually see it on the shelf.', up: 2410, repost: 930, sentiment: 'NEUTRAL' },
+      { name: 'Marisol Vega', handle: '@budget_squeeze', round: 46, text: 'A family on $18k and a family on $250k pay roughly the same dollars in tariff cost — but for us it\'s 6–8% of income and for them it\'s a rounding error. "Revenue up" doesn\'t mean it\'s free; it means we paid it.', up: 1520, repost: 690, sentiment: 'NEGATIVE' },
+    ],
+    report: tariffsIncidenceReport, // real generated report (./reports/tariffs-incidence.js)
+    kg: tariffsIncidenceReport.kg,
   },
 ];
 
