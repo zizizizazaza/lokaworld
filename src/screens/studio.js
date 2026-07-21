@@ -1496,6 +1496,12 @@ export function createStudio(onExit, onProfile) {
   // decision core + axes, provided the user hasn't already launched the run.
   function applyAnalysis(d) {
     if (!d || state.simStarted) return;
+    // A real upstream-LLM outage doesn't 500 — scoping.py swallows the error
+    // and the endpoint returns success:true with an EMPTY structure. Treat "no
+    // decision core" as a failure: leave state._analysis null so the caller
+    // shows the error instead of proceeding on the seeded template.
+    const structure = Array.isArray(d.structure) ? d.structure : [];
+    if (!structure.length) return;
     state._analysis = d;
     // Pre-fill the time horizon from the topic (backend infers it) unless the
     // user already picked one by hand. Independent of structure edits, so it
@@ -1508,14 +1514,12 @@ export function createStudio(onExit, onProfile) {
     // structure by hand — keep their edits (angle/summary/marginals above
     // still feed the run); only swap untouched data.
     if (state.ready && state._structEdited) return;
-    const structure = Array.isArray(d.structure) ? d.structure : [];
-    if (structure.length) {
-      state.decisionCore = structure.map((s, i) => ({
-        id: `o${i + 1}`, name: s.name || '', role: s.mandate || '',
-        units: Array.isArray(s.children) ? s.children.slice() : [],
-      }));
-      state._orgSeq = state.decisionCore.length;
-    }
+    // `structure` is guaranteed non-empty (guarded at the top).
+    state.decisionCore = structure.map((s, i) => ({
+      id: `o${i + 1}`, name: s.name || '', role: s.mandate || '',
+      units: Array.isArray(s.children) ? s.children.slice() : [],
+    }));
+    state._orgSeq = state.decisionCore.length;
     const axes = Array.isArray(d.axes) ? d.axes : [];
     // axis_owners[i] names the core org that influences axes[i] ("" = none) —
     // resolve it to the org id so Step 2's subordination tree groups the
@@ -2318,6 +2322,10 @@ export function createStudio(onExit, onProfile) {
   el.addEventListener('click', (e) => {
     const card = e.target.closest && e.target.closest(`.${NS}-agent--link`);
     if (card && card.dataset.agent) openAgentModal(card.dataset.agent);
+    // Retry button in the analysis-failed error bubble — retry IN PLACE
+    // (reuse this same bubble) instead of stacking a new one.
+    const retry = e.target.closest && e.target.closest(`.${NS}-retry-analyze`);
+    if (retry) { e.preventDefault(); retryAnalysis(retry.closest(`.${NS}-msg`)); }
   });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeAgentModal(); return; }
@@ -2658,7 +2666,13 @@ export function createStudio(onExit, onProfile) {
     }
     if (skipBtn) skipBtn.addEventListener('click', () => finish([]));
 
-    return { promise, settle: (chosen) => finish([chosen]) };
+    // cancel() drops the card WITHOUT resolving — used when analysis fails
+    // mid-intake so the (now pointless) question stops blocking the flow.
+    return {
+      promise,
+      settle: (chosen) => finish([chosen]),
+      cancel: () => { if (!settled) { settled = true; askSlot.innerHTML = ''; } },
+    };
   }
 
   function setPhase(p) {
@@ -2825,6 +2839,57 @@ export function createStudio(onExit, onProfile) {
     }
   }
 
+  // Analysis lifecycle: the "Analyzing…" bubble (flipped in place to the
+  // success/error outcome) and a once-only flag for the error.
+  let _analyzingBubble = null;
+  let _analysisErrored = false;
+  const analysisErrorHtml = () =>
+    `⚠ The model service is unavailable right now. Please try again in a moment.`
+    + `<div class="${NS}-retry-wrap"><button type="button" class="${NS}-retry-analyze">↻ Retry</button></div>`;
+
+  // Surface an analysis failure THE MOMENT it happens — not after the user has
+  // answered the intake questions. Cancels the pending question, drops the
+  // seeded template, hands the composer back, and offers Retry.
+  function showAnalysisError() {
+    if (state.ready || state.simStarted || _analysisErrored) return;
+    _analysisErrored = true;
+    state.analyzing = false;
+    if (openForm) { try { openForm.cancel(); } catch (_) { /* already gone */ } openForm = null; }
+    const html = analysisErrorHtml();
+    const txt = _analyzingBubble && _analyzingBubble.querySelector(`.${NS}-txt`);
+    if (txt) txt.innerHTML = html; else bubble('sys', html);
+    _analyzingBubble = null;
+    // No mock template as this scenario's structure; reopen the composer.
+    state.decisionCore = [];
+    state.axes = [];
+    askSlot.innerHTML = '';
+    el.classList.remove(`${NS}-running`);
+    input.disabled = false;
+    sendBtn.disabled = false;
+    renderWork();       // right panel back to the empty "nothing running yet" state
+  }
+
+  // Kick the real topic analysis in the background. Extracted so Retry can
+  // re-run it without re-asking the intake questions. A failure surfaces
+  // immediately (below) — the template orgs never match the backend's world,
+  // so they must never show as this scenario's structure.
+  function startAnalysis(text) {
+    _analysisErrored = false;
+    state._analysis = null;
+    state._analysisSettled = false;
+    const tok = sessionToken;   // pin this scenario's session
+    state._analysisPromise = analyzeTopic(text)
+      // Only apply if still in the SAME session — a slow analysis for scenario A
+      // must not overwrite scenario B after the user hit New simulation mid-flight.
+      .then((d) => { if (sessionAlive(tok)) applyAnalysis(d); return d; })
+      .catch((e) => { console.debug('[studio] analyze-topic failed:', e && e.message); return null; })
+      .finally(() => { if (sessionAlive(tok)) state._analysisSettled = true; });
+    // The moment analysis fails, error out — don't wait for the intake answers.
+    // Keys off state._analysis (set only when a usable decision core came back),
+    // so a degraded success:true-with-empty-structure counts as a failure too.
+    state._analysisPromise.then(() => { if (sessionAlive(tok) && !state._analysis) showAnalysisError(); });
+  }
+
   function onScenarioText(text) {
     state.scenario = text;
     // Composer hides from scenario-submit until the run completes (report
@@ -2833,23 +2898,7 @@ export function createStudio(onExit, onProfile) {
     el.classList.add(`${NS}-running`);
     input.disabled = true;
     sendBtn.disabled = true;
-    // Kick the real topic analysis in the background — it usually lands while
-    // the user answers the next two questions. Step 1 BLOCKS on this promise
-    // (see onFocus): the template orgs never match the backend's world, so
-    // they must never be shown as if they were this scenario's structure.
-    state._analysis = null;
-    state._analysisSettled = false;
-    const _analyzeTok = sessionToken;   // pin this scenario's session
-    state._analysisPromise = analyzeTopic(text)
-      // Only apply if the user is still in the SAME session — a slow analysis
-      // for scenario A must not overwrite scenario B's structure after the user
-      // switched (New simulation) mid-flight.
-      .then((d) => { if (sessionAlive(_analyzeTok)) applyAnalysis(d); return d; })
-      .catch((e) => {
-        console.debug('[studio] analyze-topic failed (template fallback):', e && e.message);
-        return null;
-      })
-      .finally(() => { if (sessionAlive(_analyzeTok)) state._analysisSettled = true; });
+    startAnalysis(text);   // usually lands while the user answers the next two questions
     bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
     const form = askForm("Who's asking?", [
       { label: 'An individual', val: 'individual', icon: '👤' },
@@ -2871,32 +2920,39 @@ export function createStudio(onExit, onProfile) {
 
   function onFocus(chosenList) {
     state.analysisFocus = chosenList.map((c) => c.val);
-    // Step 1 waits for the REAL topic analysis: the template orgs are demo
-    // data and won't match the backend's world, so showing them as this
-    // scenario's decision core reads as wrong data (and a fast user could
-    // even launch the run around them). Usually the analysis has already
-    // landed while the user answered the two questions — then this reveals
-    // instantly and nothing visibly waits.
-    let analyzingEl = null;   // the loading bubble — mutated in place on reveal
-    const revealTok = sessionToken;   // pin the session across the 30s analysis race
+    awaitAnalysisThenReveal();
+  }
+
+  // Retry after an analysis failure — re-run analyze for the SAME scenario
+  // (the intake answers are already captured). Reuses the clicked error bubble
+  // (bubbleEl) so the loading/outcome flips IN PLACE instead of stacking a new
+  // box on every retry.
+  function retryAnalysis(bubbleEl) {
+    if (!state.scenario || state.ready || state.simStarted) return;
+    el.classList.add(`${NS}-running`);   // hide composer again during the retry
+    input.disabled = true;
+    sendBtn.disabled = true;
+    _analyzingBubble = bubbleEl || null;   // reuse this bubble for the retry cycle
+    startAnalysis(state.scenario);
+    awaitAnalysisThenReveal();
+  }
+
+  // Reveal the setup once analysis succeeds. Failure is handled immediately by
+  // showAnalysisError (fired from startAnalysis) — this only reveals the
+  // success path, or converts a 30s hang into the same error.
+  function awaitAnalysisThenReveal() {
+    if (_analysisErrored || state.ready || state.simStarted) return;
+    const tok = sessionToken;   // pin the session across the 30s analysis race
     const reveal = () => {
-      if (!sessionAlive(revealTok)) return;          // user switched sessions — don't reveal into it
-      if (state.ready || state.simStarted) return;   // already revealed / user moved on
+      if (!sessionAlive(tok)) return;                       // user switched sessions — don't reveal into it
+      if (state.ready || state.simStarted || _analysisErrored) return;
       state.analyzing = false;
-      const failed = !state._analysis;
-      const failMsg = "⚠ I couldn't finish analyzing your scenario, so the setup below is a <strong>generic template</strong> — replace the organizations with the real ones for your scenario before running (the run will re-analyze the topic itself if you leave it untouched).";
-      if (analyzingEl) {
-        // Flip the loading bubble into its outcome instead of stacking a
-        // new message under a stale spinner.
-        const txt = analyzingEl.querySelector(`.${NS}-txt`);
-        if (txt) {
-          txt.innerHTML = failed
-            ? failMsg
-            : '✓ Scenario analyzed — the decision core and stakeholder groups below are generated from it.';
-        }
-      } else if (failed) {
-        bubble('sys', failMsg);
-      }
+      if (!state._analysis) { showAnalysisError(); return; }
+      // Flip the loading bubble into its success outcome (not a new message
+      // stacked under a stale spinner).
+      const txt = _analyzingBubble && _analyzingBubble.querySelector(`.${NS}-txt`);
+      if (txt) txt.innerHTML = '✓ Scenario analyzed — the decision core and stakeholder groups below are generated from it.';
+      _analyzingBubble = null;
       bubble('sys', 'Configuration ready — first confirm the <strong>analysis parameters</strong>, then two quick setup steps: the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit any of them, then run.');
       state.ready = true;
       state.setupStep = 0;  // open on the config pre-step, before Step 1
@@ -2905,10 +2961,17 @@ export function createStudio(onExit, onProfile) {
     };
     if (state._analysisSettled) { reveal(); return; }
     state.analyzing = true;
-    analyzingEl = bubble('sys',
-      `<span class="${NS}-spin" aria-hidden="true"></span>`
+    const spinHtml = `<span class="${NS}-spin" aria-hidden="true"></span>`
       + 'Analyzing your scenario — identifying the real decision core and '
-      + `stakeholder groups<span class="${NS}-proc-dots">…</span>`);
+      + `stakeholder groups<span class="${NS}-proc-dots">…</span>`;
+    // Reuse the existing bubble (a Retry click reuses its error bubble) instead
+    // of stacking a fresh one; only create a new bubble on the first analysis.
+    if (_analyzingBubble) {
+      const txt = _analyzingBubble.querySelector(`.${NS}-txt`);
+      if (txt) txt.innerHTML = spinHtml; else _analyzingBubble = bubble('sys', spinHtml);
+    } else {
+      _analyzingBubble = bubble('sys', spinHtml);
+    }
     renderWork();         // right panel shows the analyzing placeholder
     const timeout = new Promise((res) => { setTimeout(res, 30000); });
     Promise.race([state._analysisPromise, timeout]).then(reveal);
@@ -6178,8 +6241,16 @@ function _injectStyles() {
   .st-nav-new:hover{background:rgba(20,22,32,.05);}
   .st-nav-new:hover svg{color:var(--st-accent); transform:rotate(90deg);}
   .st-nav-new:active svg{transform:rotate(90deg) scale(.85);}
-  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:1px; padding-top:6px;}
-  .st-nav-scroll::-webkit-scrollbar{width:8px;} .st-nav-scroll::-webkit-scrollbar-thumb{background:rgba(0,0,0,.08); border-radius:99px; border:2px solid var(--st-card);}
+  .st-nav-scroll{flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:1px; padding-top:6px;
+    scrollbar-width:thin; scrollbar-color:transparent transparent;}
+  .st-nav-scroll:hover{scrollbar-color:rgba(20,22,32,.18) transparent;}
+  /* Overlay-style: transparent track (no white gutter), and the thumb's border
+     is transparent + clipped to the padding box so there's no white edge — it
+     only appears while hovering the list. */
+  .st-nav-scroll::-webkit-scrollbar{width:8px;}
+  .st-nav-scroll::-webkit-scrollbar-track{background:transparent;}
+  .st-nav-scroll::-webkit-scrollbar-thumb{background:transparent; border-radius:99px; border:2px solid transparent; background-clip:padding-box;}
+  .st-nav-scroll:hover::-webkit-scrollbar-thumb{background:rgba(20,22,32,.2); background-clip:padding-box;}
   .st-nav-lbl{font-size:.62rem; font-weight:600; letter-spacing:.03em; color:var(--st-mut); padding:12px 10px 4px;}
   .st-nav-lbl:first-child{padding-top:2px;}
   .st-nav-item{position:relative; display:flex; align-items:center; width:100%; padding:8px 10px; border:0;
@@ -6870,6 +6941,12 @@ function _injectStyles() {
     border:1px solid var(--st-line); border-radius:11px; padding:.55rem .95rem;
     transition:background .15s, border-color .15s, color .15s;}
   .st-demobar-btn:hover{background:var(--st-card); border-color:var(--st-accent-soft); color:var(--st-accent);}
+  /* Retry button inside the "analysis failed" error bubble — small + subtle. */
+  .st-retry-wrap{margin-top:.45rem;}
+  .st-retry-analyze{display:inline-flex; align-items:center; gap:.28rem; cursor:pointer;
+    font:inherit; font-size:.72rem; font-weight:500; color:var(--st-mut); background:transparent;
+    border:1px solid var(--st-line); border-radius:8px; padding:.22rem .55rem; transition:color .15s, border-color .15s, background .15s;}
+  .st-retry-analyze:hover{color:var(--st-accent); border-color:var(--st-accent-soft); background:var(--st-card);}
   .st-load-overlay{position:absolute; inset:0; z-index:80; background:var(--st-paper);
     display:flex; align-items:center; justify-content:center;}
   .st-loader{--ANIMATION-DELAY-MULTIPLIER:70ms; color:var(--st-ink); padding:0; margin:0;
