@@ -529,8 +529,8 @@
   text-transform: uppercase; color: rgba(255,255,255,0.72); margin: 0;
 }
 .flow-screen--case .cd-hero--ed .cd-hero-title {
-  color: #fff; margin: 0; text-align: left; max-width: 20ch;
-  font-size: clamp(40px, 5.2vw, 80px); line-height: 1.04; letter-spacing: -0.025em;
+  color: #fff; margin: 0; text-align: left; max-width: 22ch;
+  font-size: clamp(34px, 4.2vw, 62px); line-height: 1.08; letter-spacing: -0.02em;
 }
 /* White content band below the image. */
 .flow-screen--case .cd-hero-below {
@@ -3908,4 +3908,122 @@ body.is-case .flow-nav {
   }
   #screen-case-detail .ev-sum__stat:last-child { border-bottom: 0; }
   #screen-case-detail .ev-sum__list { columns: 1; }
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   Redesign v1 (case-detail-redesign.md) — research-deliverable spine.
+   Opt-in per case via demo fields (heroFinding / research / method /
+   outcome.distribution / confidence); cases without them are unaffected.
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* Hero — the one-line headline finding (richer than the plain Result line). */
+.flow-screen--case .cd-hero--ed .cd-hero-out--finding {
+  max-width: 62ch; font-weight: 500; font-size: clamp(17px, 1.5vw, 22px);
+  line-height: 1.5; letter-spacing: -0.005em;
+}
+.flow-screen--case .cd-hero--ed .cd-hero-out--finding b { font-weight: 700; color: #8a6d29; }
+
+/* Six-requirement KPI footnote (gross/net · timeframe · vs-baseline). */
+.flow-screen--case .cd-stat-tile__foot {
+  margin-top: 10px; padding-top: 8px; border-top: 1px dotted rgba(233,238,244,0.22);
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.02em; line-height: 1.45;
+  color: rgba(233,238,244,0.5); text-transform: uppercase;
+}
+
+/* 01 · Research question & approach — the framing dl (dark band). */
+.flow-screen--case .cd-research {
+  margin: clamp(22px, 3vh, 34px) 0 0; display: grid; gap: 0; max-width: 74ch;
+}
+.flow-screen--case .cd-research__row {
+  display: grid; grid-template-columns: minmax(120px, 160px) 1fr; gap: 8px 28px;
+  padding: 14px 0; border-top: 1px solid rgba(233,238,244,0.14);
+}
+.flow-screen--case .cd-research__row:last-child { border-bottom: 1px solid rgba(233,238,244,0.14); }
+.flow-screen--case .cd-research dt {
+  font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: #e8c98a; padding-top: 2px;
+}
+.flow-screen--case .cd-research dd {
+  margin: 0; font-size: 15px; line-height: 1.6; color: rgba(233,238,244,0.82);
+}
+@media (max-width: 720px) {
+  .flow-screen--case .cd-research__row { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* 02 · Method panel — the four-piece set, light band. */
+.flow-screen--case .cd-method-panel {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: clamp(14px, 1.6vw, 22px);
+  margin: clamp(22px, 3vh, 34px) 0 clamp(26px, 3.4vh, 40px);
+}
+@media (max-width: 720px) { .flow-screen--case .cd-method-panel { grid-template-columns: 1fr; } }
+.flow-screen--case .cd-method-card {
+  padding: 18px 20px; border-radius: 14px; border: 1px solid var(--line);
+  background: rgba(169,133,63,0.04);
+}
+.flow-screen--case .cd-method-card.is-planned {
+  background: none; border-style: dashed; border-color: rgba(20,30,45,0.16);
+}
+.flow-screen--case .cd-method-card__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px;
+}
+.flow-screen--case .cd-method-card__title {
+  font-family: 'Familjen Grotesk', sans-serif; font-weight: 700; font-size: 16px; color: var(--ink);
+}
+.flow-screen--case .cd-method-card__badge {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+}
+.flow-screen--case .cd-method-card.is-active .cd-method-card__badge {
+  background: rgba(95,125,99,0.16); color: #3f6b45; border: 1px solid rgba(95,125,99,0.3);
+}
+.flow-screen--case .cd-method-card.is-planned .cd-method-card__badge {
+  background: none; color: var(--muted); border: 1px solid var(--line);
+}
+.flow-screen--case .cd-method-card.is-planned .cd-method-card__title { color: var(--ink-soft); }
+.flow-screen--case .cd-method-card__detail {
+  margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft);
+}
+.flow-screen--case .cd-method-card.is-planned .cd-method-card__detail { color: var(--muted); }
+
+/* 03 · Distribution layer — who captures the gain vs who is displaced (dark). */
+.flow-screen--case .cd-dist {
+  display: grid; grid-template-columns: 1fr 1fr; gap: clamp(20px, 3vw, 44px);
+  margin: clamp(24px, 3.4vh, 38px) 0 0; max-width: 78ch;
+}
+@media (max-width: 720px) { .flow-screen--case .cd-dist { grid-template-columns: 1fr; gap: 22px; } }
+.flow-screen--case .cd-dist__h {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+  padding-bottom: 10px; margin-bottom: 12px; border-top: 2px solid; padding-top: 12px;
+}
+.flow-screen--case .cd-dist__col--win .cd-dist__h { color: #8fb894; border-top-color: var(--scn-up); }
+.flow-screen--case .cd-dist__col--lose .cd-dist__h { color: #9db4d1; border-top-color: var(--scn-down); }
+.flow-screen--case .cd-dist ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.flow-screen--case .cd-dist li {
+  position: relative; padding-left: 18px; font-size: 14px; line-height: 1.55;
+  color: rgba(233,238,244,0.78);
+}
+.flow-screen--case .cd-dist li::before {
+  content: ""; position: absolute; left: 0; top: 8px; width: 6px; height: 6px; border-radius: 50%;
+}
+.flow-screen--case .cd-dist__col--win li::before { background: var(--scn-up); }
+.flow-screen--case .cd-dist__col--lose li::before { background: var(--scn-down); }
+
+/* 05 · Method-grounded confidence — calibration / sensitivity / backtest. */
+.flow-screen--case .cd-conf-intro {
+  margin: 0 0 clamp(22px, 3vh, 32px); max-width: 68ch;
+  font-size: clamp(16px, 1.4vw, 19px); line-height: 1.55; color: var(--ink-soft);
+}
+.flow-screen--case .cd-conf-rows { display: grid; gap: 0; }
+.flow-screen--case .cd-conf-item {
+  display: grid; grid-template-columns: minmax(120px, 160px) 1fr; gap: 8px 28px;
+  padding: 18px 0; border-top: 1px solid var(--line);
+}
+.flow-screen--case .cd-conf-item:last-child { border-bottom: 1px solid var(--line); }
+.flow-screen--case .cd-conf-item__lbl {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--accent); padding-top: 3px;
+}
+.flow-screen--case .cd-conf-item p { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink-soft); }
+@media (max-width: 720px) {
+  .flow-screen--case .cd-conf-item { grid-template-columns: 1fr; gap: 4px; }
 }

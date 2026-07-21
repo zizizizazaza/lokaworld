@@ -495,6 +495,7 @@ function _outcomeStatsHtml(o) {
       <div class="cd-stat-tile__num">${_esc(m.value)}</div>
       <div class="cd-stat-tile__lbl">${_esc(m.label)}</div>
       ${m.sub ? `<div class="cd-stat-tile__sub">${_esc(m.sub)}</div>` : ''}
+      ${m.foot ? `<div class="cd-stat-tile__foot">${_esc(m.foot)}</div>` : ''}
     </div>`).join('') + `</div>`;
 }
 
@@ -1470,8 +1471,23 @@ export function createCaseDetail() {
     // .cd-chapter--dark and paint a full-bleed dark background via CSS.
     const chapters = [
       {
-        id: 'ch-question', num: '01', toc: 'The Question', title: 'The Question', band: 'dark',
-        html: `
+        id: 'ch-question', num: '01',
+        toc: demo.research ? 'Research question' : 'The Question',
+        title: demo.research ? 'Research question & approach' : 'The Question', band: 'dark',
+        html: demo.research ? `
+          <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
+          <div class="cd-q-grid">
+            <div class="cd-q-main">
+              <div class="cd-tagline cd-tagline--dark reveal">Research question · submitted to ${agents.toLocaleString()} agents</div>
+              <blockquote class="cd-scenario-quote cd-scenario-quote--dark reveal">${_esc(demo.research.question)}</blockquote>
+              <dl class="cd-research reveal d1">
+                <div class="cd-research__row"><dt>Shock</dt><dd>${_esc(demo.research.shock)}</dd></div>
+                <div class="cd-research__row"><dt>Baseline</dt><dd>${_esc(demo.research.baseline)}</dd></div>
+                <div class="cd-research__row"><dt>Outcome variables</dt><dd>${_esc(demo.research.outcomeVars)}</dd></div>
+                <div class="cd-research__row"><dt>Horizon</dt><dd>${_esc(demo.research.horizonLabel || cardHorizon)}</dd></div>
+              </dl>
+            </div>
+          </div>` : `
           <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
           <div class="cd-q-grid">
             <div class="cd-q-main">
@@ -1483,9 +1499,24 @@ export function createCaseDetail() {
           </div>`,
       },
       {
-        id: 'ch-run', num: '02', toc: 'The Run', title: 'What the run actually did', band: 'light',
+        id: 'ch-run', num: '02',
+        toc: demo.method ? 'Method' : 'The Run',
+        title: demo.method ? 'Method' : 'What the run actually did', band: 'light',
         html: `
-          <p class="cd-run-intro">Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.</p>
+          <p class="cd-run-intro">${demo.method
+            ? 'Not a lookup — a live multi-agent world. Here is the engine that ran it and the real-world sources every figure is grounded in.'
+            : 'Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.'}</p>
+          ${demo.method ? `
+          <div class="cd-method-panel reveal">
+            ${demo.method.filter((m) => m.status === 'active').map((m) => `
+              <div class="cd-method-card is-${m.status}">
+                <div class="cd-method-card__head">
+                  <span class="cd-method-card__title">${_esc(m.title)}</span>
+                  <span class="cd-method-card__badge">${m.status === 'active' ? 'Live' : 'Roadmap'}</span>
+                </div>
+                <p class="cd-method-card__detail">${_esc(m.detail)}</p>
+              </div>`).join('')}
+          </div>` : ''}
           <div class="cd-run-grid">
             ${runStats.map(s => `<div class="cd-run-stat"><div class="cd-run-num">${s.n}</div><div class="cd-run-lbl">${s.l}</div></div>`).join('')}
           </div>
@@ -1518,7 +1549,18 @@ export function createCaseDetail() {
             </div>
             <div class="cd-chart-wrap cd-chart-wrap--range">${outcome.type === 'lines' ? _outcomeLinesHtml(outcome) : _outcomeRangeHtml(outcome)}</div>
           </div>` : ''}
-          ${(outcome.details || []).length ? `<ul class="cd-sc-details reveal d2">${outcome.details.map((d) => `<li>${d}</li>`).join('')}</ul>` : (outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d2">${_esc(outcome.note)}</p>` : '')}` : `
+          ${(outcome.details || []).length ? `<ul class="cd-sc-details reveal d2">${outcome.details.map((d) => `<li>${d}</li>`).join('')}</ul>` : (outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d2">${_esc(outcome.note)}</p>` : '')}
+          ${outcome.distribution ? `
+          <div class="cd-dist reveal d2">
+            <div class="cd-dist__col cd-dist__col--win">
+              <div class="cd-dist__h">Who captures the gain</div>
+              <ul>${(outcome.distribution.winners || []).map((w) => `<li>${_esc(w)}</li>`).join('')}</ul>
+            </div>
+            <div class="cd-dist__col cd-dist__col--lose">
+              <div class="cd-dist__h">Who is displaced or unaffected</div>
+              <ul>${(outcome.distribution.losers || []).map((l) => `<li>${_esc(l)}</li>`).join('')}</ul>
+            </div>
+          </div>` : ''}` : `
           <div class="cd-chart-panel cd-chart-panel--dark reveal">
             <div class="cd-chart-panel__head">
               <div>
@@ -1550,7 +1592,22 @@ export function createCaseDetail() {
       },
       {
         id: 'ch-confidence', num: '05', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
-        html: `
+        html: demo.confidence ? `
+          <p class="cd-conf-intro reveal">Confidence is stated against method, not a single number: what is anchored to reality, what the result is most sensitive to, and whether it has been validated out of sample.</p>
+          <div class="cd-conf-rows reveal d1">
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Calibration</div>
+              <p>${_esc(demo.confidence.calibration)}</p>
+            </div>
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Sensitivity</div>
+              <p>${_esc(demo.confidence.sensitivity)}</p>
+            </div>
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Backtest</div>
+              <p>${_esc(demo.confidence.backtest)}</p>
+            </div>
+          </div>` : `
           <div class="cd-conf-grid">
             <div class="cd-conf-card reveal">
               <div class="cd-conf-card__lbl">Confidence</div>
@@ -1702,8 +1759,11 @@ export function createCaseDetail() {
               ${runAgents != null ? `<span><b>${runAgents.toLocaleString()}</b> agents</span>` : ''}
               ${runRounds != null ? `<span><b>${runRounds}</b> rounds</span>` : ''}
               <span><b>${(r.sections || []).length}</b> report sections</span>
+              ${demo.method ? `<span>sources cited</span>` : ''}
             </div>
-            ${cardOutput ? `<p class="cd-hero-out"><span>Result</span> ${cardOutput}</p>` : ''}
+            ${demo.heroFinding
+              ? `<p class="cd-hero-out cd-hero-out--finding"><span>Finding</span> ${demo.heroFinding}</p>`
+              : (cardOutput ? `<p class="cd-hero-out"><span>Result</span> ${cardOutput}</p>` : '')}
             <a class="cd-hero-cue" href="#ch-question">Explore the report
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
             </a>

@@ -608,12 +608,32 @@ export const USE_CASE_DEMOS = [
     scenario: 'Model the economic impact of the FIFA World Cup 2026 across the US, Canada & Mexico using an input-output framework — tournament-window activity, quarterly GDP growth contribution in Q2/Q3 2026, and the long-run effect, distinguishing gross output from net impact after displacement.',
     params: { timeHorizon: '12mo', agentCount: 2000 },
     run: { agents: 500, rounds: 10 }, // real telemetry from proj_c1c050389009
+    // ── Redesign v1 (case-detail-redesign.md) — research-deliverable spine ──
+    // One-line headline finding for the hero, six-requirement discipline:
+    // value + unit + gross/net + timeframe + scenario + vs-baseline.
+    heroFinding: 'In the tournament window, US host cities gain real activity — tourism output <b>+$1.7B</b>, host-city tax receipts in the tens of millions (e.g. LA County <b>+$35M</b>, California <b>+$22M</b>), and <b>~185K</b> mostly-temporary jobs (2026 Q2–Q3 vs. a no-tournament baseline). But much of the headline isn\'t new — it crowds out locals and regular tourists — so cities keep only <b>50–70%</b>, and once the tournament ends there\'s <b>no lasting gain to GDP</b>.',
+    // 01 · Research question & approach — frames the decision question, the
+    // shock, the counterfactual baseline, and the NARROW outcome variables.
+    research: {
+      question: 'When a city hosts World Cup matches, how much economic benefit does it actually keep — after netting out displaced and substituted spending?',
+      shock: 'FIFA World Cup 2026 · 64 matches across 16 host cities (US 11 · Mexico 3 · Canada 2) · tournament window June–July 2026 · venue attendance near 100% at peak.',
+      baseline: 'Counterfactual = the same host regions in 2026 with no tournament. Every figure below is a deviation from that baseline, not a level.',
+      outcomeVars: 'Host-city tax receipts · tourism-sector output · net retention after displacement · quarterly GDP contribution by host nation.',
+      horizonLabel: 'Tournament window (2026 Q2–Q3) + long run',
+    },
+    // 02 · Method — the "four-piece set" (simulation-methods.md). status:
+    // 'active' = really done this run; 'planned' = backend roadmap, shown
+    // honestly as not-yet (never printed as done). See case-detail-redesign §四.
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 500 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'FIFA-WTO joint socioeconomic study; LA County & California fiscal offices; host-city economic reports.' },
+    ],
     outcome: {
-      metric: 'GDP impact by host nation',
-      horizon: 'quarter of the tournament · 2026',
-      axisLabel: 'Net contribution to quarterly GDP growth (pp), after displacement',
+      metric: 'One-off GDP lift in the tournament quarter, by host nation',
+      horizon: 'the tournament quarter (2026 Q2–Q3) only — not a lasting change',
+      axisLabel: 'Net GDP lift in the tournament quarter (pp) — a one-off bump, not a permanent gain',
       headline: '+0.15–0.45pp',
-      headlineLabel: 'net quarterly GDP lift, by host nation',
+      headlineLabel: 'one-off lift in the tournament quarter, by host nation',
       unit: 'pp',
       unitSuffix: 'pp',
       signed: true,
@@ -623,17 +643,37 @@ export const USE_CASE_DEMOS = [
         { name: 'Canada', lo: 0.15, hi: 0.25 },
         { name: 'Mexico', lo: 0.30, hi: 0.45, primary: true },
       ],
-      conclusion: 'For the hosts, the World Cup adds about <b>$62B</b> in gross GDP ($30.5B in the US) and a net quarterly GDP lift of <b>+0.15–0.45pp</b> per host nation — a one-off pulse, so the <b>durable long-run gain is near zero</b>.',
+      conclusion: 'The tournament is a real boost, but a one-off and a leaky one. A large share of the headline isn\'t new money — it\'s spending that would have happened anyway, or that crowds out locals and regular tourists — so each host city keeps only <b>50–70%</b>. The tournament quarter gets a genuine GDP bump; once it ends, the <b>lasting effect is near zero</b>.',
+      // Six-requirement KPIs — each foot carries gross/net · timeframe · vs-baseline.
       kpis: [
-        { value: '$62B', label: 'Global gross GDP', sub: 'US $30.5B', primary: true },
-        { value: '+0.15–0.45pp', label: 'Quarterly GDP lift', sub: 'per host nation, net' },
-        { value: '185K', label: 'US jobs supported', sub: '+80K Mexico · +24K Canada' },
+        { value: '+$1.7B', label: 'US tourism-sector output', sub: 'air travel, lodging & rideshare capture most of it', foot: 'gross · 2026 Q2–Q3 · base scenario', primary: true },
+        { value: '+$35M', label: 'Host-city tax receipts', sub: 'LA County (California +$22M) — one example host', foot: 'gross · tournament window · vs. baseline' },
+        { value: '≈185K', label: 'US jobs supported', sub: 'mostly temporary · +80K Mexico · +24K Canada', foot: 'gross · tournament window · mostly temporary' },
       ],
+      // Distribution layer — who captures the gain vs who is displaced.
+      distribution: {
+        winners: [
+          'Hotels, airlines, rideshare — concentrated capture in the tournament window',
+          'Venue-adjacent F&B and retail (within a few blocks of stadiums)',
+        ],
+        losers: [
+          'Businesses >4km from venues — the multiplier decays within blocks',
+          'Regular tourists displaced by event visitors (Mexico baseline tourism −25 to −35%)',
+          'Other construction projects — labor reallocated to venue work (−30 to −40%)',
+        ],
+      },
       details: [
-        'Net quarterly GDP lift by host nation: US <b>+0.15–0.25pp</b>, Canada <b>+0.15–0.25pp</b>, Mexico <b>+0.30–0.45pp</b> (smaller baseline amplifies it).',
-        'Gross output $62B globally / $30.5B US; employment ~185K US, 80K Mexico, 24K Canada FTE.',
-        'Net of ~40% displacement, most is a one-off pulse — the long-run net GDP effect approaches zero.',
+        'One-off GDP lift in the tournament quarter, by host nation: US <b>+0.15–0.25pp</b>, Canada <b>+0.15–0.25pp</b>, Mexico <b>+0.30–0.45pp</b> (a smaller economy makes the same event look bigger).',
+        'Gross output ~$62B globally / $30.5B US; employment ~185K US, 80K Mexico, 24K Canada FTE — mostly temporary jobs.',
+        'Because 30–50% of the headline isn\'t new money (it would have happened anyway or crowds out other spending), the bump lasts only for the tournament — the lasting effect on GDP is near zero.',
       ],
+    },
+    // 05 · Method-grounded confidence — replaces the hardcoded gauge. Honest:
+    // no anchor calibrated on this run yet, backtest pending (future event).
+    confidence: {
+      calibration: 'Not yet calibrated to a real anchor on this run — see Method. Figures rest on the FIFA-WTO framework and host-city fiscal reports.',
+      sensitivity: 'Most sensitive to the security-threat assessment, which drives displacement magnitude (±30–50% of each host city\'s real gain).',
+      backtest: 'Pending — the tournament is a future event, so out-of-sample validation runs against actual 2026 host-city data post-event.',
     },
     hero: [
       { num: '$<em>62</em>B', label: 'Global gross GDP contribution<br><span>FIFA-WTO joint study</span>' },
@@ -823,15 +863,15 @@ export function enrichReport(demo) {
   const methodology = {
     num: 'M',
     title: 'Methodology',
-    body: `<p>This analysis was produced by the Loka world-model engine, not by closed-form econometrics alone. We instantiate a <strong>${entityCount.toLocaleString()}-entity world model</strong> — actors, institutions, policy levers, and indicators sampled from real demographic and firm-level distributions for the relevant economy, each carrying occupation, income band, balance-sheet posture, and a behavioural profile. These entities interact over the OASIS multi-agent engine across a dual-scenario run, forming and revising expectations as the policy or event unfolds.</p>
-<p>Agent-level behaviour is then aggregated and passed through three quantitative layers: an input-output model (sectoral linkages and multipliers), a computable general-equilibrium (CGE) layer (price and factor-market feedback), and a Monte-Carlo pass (n=10,000) that propagates uncertainty into the confidence intervals reported here. Outputs are reconciled against historical analogues where available, which is what lets us separate net-new value from substitution and report figures over ${horizon}.</p>` ,
+    body: `<p>This analysis was produced by Loka's multi-agent world-model engine, not by closed-form econometrics alone. We instantiate a <strong>${entityCount.toLocaleString()}-entity world model</strong> — the actors, institutions, policy levers, and indicators relevant to this scenario, each carrying a behavioural profile — and let them interact and adapt over ${horizon} as the policy or event unfolds. The figures reported here are drawn from that simulation and grounded in the real-world sources cited throughout.</p>
+<p>A commissioned run extends this engine with the rigour of a formal impact study: agents sampled to real demographic and firm-level distributions, a paired baseline-vs-shock run that isolates the net deviation from a no-event counterfactual, calibration to observed anchors, and multi-seed uncertainty ranges. Those layers are applied against client-supplied data and a defined evidence base; this representative demonstration reports the multi-agent result with its sources, and states its confidence and limits below.</p>` ,
   };
 
   // Append a Confidence & Limitations appendix at the end.
   const limits = {
     num: 'L',
     title: 'Confidence & Limitations',
-    body: `<p>Figures are central estimates with model-derived confidence intervals; they are scenario projections, not guarantees. The dominant sources of uncertainty are behavioural (how agents actually respond at scale), structural (the speed and credibility of the modelled intervention), and external (shocks outside the scenario boundary). Sensitivity analysis shows the headline result is most responsive to the levers named in the Risk Register.</p>
+    body: `<p>Figures are central estimates and scenario projections, not guarantees. The dominant sources of uncertainty are behavioural (how agents actually respond at scale), structural (the speed and credibility of the modelled intervention), and external (shocks outside the scenario boundary). The headline result is most responsive to the levers named in the Risk Register; formal sensitivity and calibrated uncertainty ranges are part of a commissioned run.</p>
 <p>This is a representative demonstration of Loka's output format. A commissioned run is calibrated to client-supplied data, jurisdiction-specific parameters, and a defined evidence base, with full methodology and source appendices.</p>`,
   };
 
