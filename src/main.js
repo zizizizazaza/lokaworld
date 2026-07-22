@@ -746,6 +746,15 @@ function init() {
       // jump to the standalone Report screen.
       goToScreen(9, { replaceHistory: true, project: pid });
     },
+    onReattachRun: () => {
+      // In-progress card → plain #studio (NO ?project=). Studio's _onActivate
+      // takes the "no pid" branch and calls reattachLiveRun(), which finds the
+      // still-executing run from /api/dashboard and rebuilds the live session
+      // in place. (The single-run concurrency cap means the active run is
+      // unambiguous, so reattachLiveRun's auto-discovery lands on the right
+      // one.) Routing here — not to the legacy #agents screen — is the fix.
+      goToScreen(9, { replaceHistory: true });
+    },
   });
 
   // Indices: 0 landing, 1 input, 2 plan, 3 agents, 4 report, 5 login,

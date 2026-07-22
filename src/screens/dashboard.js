@@ -14,7 +14,30 @@
 import { authFetchJson } from '../lib/api.js';
 import { getUser, getUserDisplay } from '../lib/auth.js';
 
-export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport } = {}) {
+export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport, onReattachRun } = {}) {
+  // run_ids the user has clicked Cancel on but whose backend status hasn't
+  // flipped to 'cancelled' yet (a cooperative cancel takes seconds-to-a-minute
+  // — an in-flight LLM call must finish first). Tracked here so a refresh that
+  // still sees the run as 'running' re-renders it in the "Cancelling…" state
+  // instead of reverting to a live "Cancel" button (which read as "nothing
+  // happened"). Cleared once the run leaves the active bucket.
+  const _cancellingRuns = new Set();
+  // Poll after a Cancel until the run leaves the active bucket. Keeps the card
+  // in "Cancelling…" (via _cancellingRuns + _renderActiveCard) across refreshes
+  // and moves it out on its own once the backend flips status — so the user
+  // never has to manually refresh. Bounded so a stuck backend can't poll
+  // forever; the server's periodic reconcile is the backstop.
+  async function _pollCancelCleared(runId) {
+    for (let i = 0; i < 40; i++) {          // ~2 min ceiling (40 × 3s)
+      await new Promise((r) => setTimeout(r, 3000));
+      if (!document.body.contains(el)) { _cancellingRuns.delete(runId); return; }
+      try { await refresh(); } catch (_) { /* transient — keep polling */ }
+      const stillActive = el.querySelector(
+        `.plan-card__cancel-btn[data-run-id="${runId}"]`);
+      if (!stillActive) { _cancellingRuns.delete(runId); return; }
+    }
+    _cancellingRuns.delete(runId);
+  }
   const el = document.createElement('div');
   el.className = 'screen flow-screen flow-screen--dashboard';
   el.id = 'screen-dashboard';
@@ -577,22 +600,25 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
     // Cancel button lives inside the card. stopPropagation in its
     // click handler keeps the card's "View progress" navigation from
     // also firing when the user explicitly aims for Cancel.
+    // If the user already hit Cancel on this run, keep it in the pending
+    // "Cancelling…" state across refreshes until the backend status flips.
+    const _isCancelling = p.run_id && _cancellingRuns.has(p.run_id);
     const cancelBtn = p.run_id ? `
       <button type="button" class="plan-card__cancel-btn"
               data-run-id="${_esc(p.run_id)}"
               data-project-title="${_esc(p.title || p.scenario || 'this run')}"
-              title="Cancel this run">
+              title="Cancel this run"${_isCancelling ? ' disabled' : ''}>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.4" stroke-linecap="round"
              stroke-linejoin="round" aria-hidden="true">
           <rect x="6" y="6" width="12" height="12" rx="1.5"/>
         </svg>
-        <span>Cancel</span>
+        <span>${_isCancelling ? 'Cancelling…' : 'Cancel'}</span>
       </button>` : '';
     return `
       <div class="plan-card plan-card--active" data-project-id="${_esc(p.id)}"${enter}>
         <div class="plan-card__meta">
-          <span class="plan-card__status-running">Running</span>
+          <span class="plan-card__status-running">${_isCancelling ? 'Cancelling…' : 'Running'}</span>
           <span>·</span>
           <span>started ${_formatRelative(p.created_at)}</span>
         </div>
@@ -893,21 +919,21 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
       activeList.querySelectorAll('.plan-card').forEach(card => {
         card.addEventListener('click', () => {
           const pid = card.dataset.projectId;
-          // Active cards are running runs — reattach via the live-poll
-          // path instead of trying to load them as finished projects
-          // (which 404s and dumps the user into the "No simulation
-          // running" empty-state). The progress-fill child carries
-          // run_id from the dashboard payload.
+          // Active cards are runs launched from Studio, so route BACK into
+          // Studio — its _onActivate → reattachLiveRun() rebuilds the live
+          // session (replays the timeline, resumes the pollers) exactly like
+          // a mid-run refresh. The old path dispatched loka:reattach-run,
+          // which navigates to the legacy #agents screen (screen 3) — NOT
+          // where a Studio run shows its progress, so the click appeared to
+          // do nothing / land on the wrong view.
           const fill = card.querySelector('.plan-card__progress-fill');
           const runId = fill && fill.dataset.runId;
-          if (runId) {
-            window.dispatchEvent(new CustomEvent('loka:reattach-run', {
-              detail: { runId, projectId: pid },
-            }));
+          if (runId && onReattachRun) {
+            onReattachRun(runId);
             return;
           }
-          // No run_id on the card (unusual — older DB rows from before
-          // we stored run_id). Fall back to the original load path.
+          // No run_id (older DB rows) or no reattach handler — fall back to
+          // the original finished-project load path.
           if (onOpenSimulation) onOpenSimulation(pid);
         });
       });
@@ -928,10 +954,9 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
           const confirmed = await showConfirmModal({
             title: 'Cancel this simulation?',
             body:
-              `"${projectTitle}" will stop at its next checkpoint — ` +
-              'typically within a minute, since an in-flight LLM call has ' +
-              'to finish first. The partial run will be marked as ' +
-              'cancelled in your Workbench.',
+              `"${projectTitle}" will be marked cancelled right away and ` +
+              'freed from your in-progress list. Any work still in flight ' +
+              'winds down in the background. This cannot be resumed.',
             confirmText: 'Cancel run',
             cancelText: 'Keep running',
             tone: 'danger',
@@ -939,15 +964,23 @@ export function createDashboard({ onNewAnalysis, onOpenSimulation, onOpenReport 
           });
           if (!confirmed) return;
           btn.disabled = true;
+          _cancellingRuns.add(runId);   // survives refreshes (see _renderActiveCard)
           const labelEl = btn.querySelector('span');
           if (labelEl) labelEl.textContent = 'Cancelling…';
           try {
             await cancelWorkflowRun(runId);
-            // Refresh the dashboard so the cancelled card moves out of
-            // "In progress" into the failed/cancelled bucket. The
-            // backend flag flips status to 'cancelled' within seconds.
-            setTimeout(() => refresh(), 1200);
+            // The backend now flips the DB row to 'cancelled' synchronously on
+            // cancel, so an immediate refresh drops the run from "In progress"
+            // at once — no 3s poll wait. The worker still reaps the compute in
+            // the background. If a stale/older backend left it 'running', fall
+            // back to the cooperative poll so the card doesn't get stuck.
+            await refresh();
+            const stillActive = el.querySelector(
+              `.plan-card__cancel-btn[data-run-id="${runId}"]`);
+            if (stillActive) _pollCancelCleared(runId);
+            else _cancellingRuns.delete(runId);
           } catch (err) {
+            _cancellingRuns.delete(runId);
             btn.disabled = false;
             if (labelEl) labelEl.textContent = 'Cancel failed';
             console.warn('cancel from dashboard failed:', err);

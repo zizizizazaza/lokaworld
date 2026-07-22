@@ -155,11 +155,24 @@ def create_app(config_class=Config):
     # still reading 'running' is a ghost — mark it 'interrupted' so the
     # frontend stops reattaching to it (which caused stale progress to collide
     # with new runs). Best-effort; never blocks startup.
+    # Single-worker deployment (gunicorn --workers 1), so at startup NO other
+    # worker owns anything: clear stale heartbeats first so a fast restart heals
+    # orphans immediately (not after the 120s heartbeat window), kill any sim
+    # subprocess a soft reload left running, and start a periodic reconcile so
+    # runs whose heartbeat was still fresh at boot get healed once it goes stale.
     try:
-        from .services.workflow_executor import reconcile_orphan_runs
-        reconcile_orphan_runs()
+        from .services.workflow_executor import (
+            reconcile_orphan_runs, start_periodic_reconcile,
+        )
+        reconcile_orphan_runs(clear_heartbeats=True)
+        start_periodic_reconcile()
     except Exception as e:  # pragma: no cover
         logger.warning(f"orphan-run reconcile skipped: {e}")
+    try:
+        from .services.simulation_runner import SimulationRunner
+        SimulationRunner.kill_orphan_processes()
+    except Exception as e:  # pragma: no cover
+        logger.warning(f"orphan sim-process cleanup skipped: {e}")
 
     if should_log_startup:
         logger.info("MiroFish Backend 启动完成")

@@ -107,6 +107,21 @@ class FileSignals:
             except OSError:
                 pass
 
+    def clear_all_heartbeats(self) -> int:
+        """Delete every heartbeat file. Called ONCE at single-worker startup:
+        the process just (re)started, so every persisted heartbeat is a ghost
+        of a dead process — clearing them lets reconcile heal orphaned runs
+        immediately instead of skipping them for the 120s the stale-but-recent
+        heartbeat still looks 'live'. Returns the count removed."""
+        n = 0
+        for p in self.root.glob("*.hb.json"):
+            try:
+                p.unlink()
+                n += 1
+            except OSError:
+                pass
+        return n
+
 
 class RedisSignals:
     """Signal bus on redis — for multi-host deployments. Same interface."""
@@ -150,6 +165,15 @@ class RedisSignals:
         keys = self.r.keys(self._k(run_id, "*"))
         if keys:
             self.r.delete(*keys)
+
+    def clear_all_heartbeats(self) -> int:
+        """Delete every run's heartbeat key. See FileSignals.clear_all_heartbeats.
+        (Multi-host note: only safe to call at a coordinated full restart; this
+        deployment is single-worker so startup == 'no live worker owns anything'.)"""
+        keys = self.r.keys("loka:run:*:hb")
+        if keys:
+            return int(self.r.delete(*keys))
+        return 0
 
 
 _instance = None

@@ -537,18 +537,32 @@ _LIVE_STATUSES = {"running", "queued", "planning",
                   "awaiting_decision", "awaiting_community"}
 
 
-def reconcile_orphan_runs() -> int:
+def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
     """Mark every on-disk run that LOOKS live but has no in-memory worker as
-    'interrupted'. Called once at app startup: the process just (re)started, so
-    the in-memory _RUNS dict is empty and any status file still reading
-    'running' is a ghost from a previous process. Returns the number healed.
+    'interrupted'. Returns the number healed.
 
-    This is the fix for: after a backend restart, dozens of _run_*.status.json
-    files stay frozen at 'running / 90%'. The frontend reattaches to one, reads
-    'running', and pipes its stale progress into the live UI — colliding with a
-    genuinely new run and making the progress bar jump.
+    Called at app startup AND periodically (see start_periodic_reconcile).
+    A run is an orphan when its status is live-looking but it is neither in this
+    process's _RUNS nor backed by a fresh (<120s) heartbeat from another worker.
+
+    clear_heartbeats: pass True ONLY from the single-worker startup call. The
+    process just (re)started, so _RUNS is empty and EVERY persisted heartbeat is
+    a ghost of the dead previous process — but a stale-but-recent one (written
+    <120s before the restart) would make the heartbeat guard below skip the
+    orphan for up to 2 minutes, which on a fast restart left the run frozen at
+    'running' forever (reconcile only ran once). Wiping heartbeats first lets
+    this pass heal those orphans immediately. Do NOT set this on the periodic
+    call — by then live runs are heartbeating and must be preserved; the
+    periodic pass instead relies on a dead run's heartbeat going naturally stale.
     """
     healed = 0
+    if clear_heartbeats:
+        try:
+            n = signals().clear_all_heartbeats()
+            if n:
+                logger.info(f"reconcile: cleared {n} orphan heartbeat(s) at startup")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"reconcile: clear_all_heartbeats skipped: {e}")
     try:
         uploads = _uploads_dir()
     except Exception:
@@ -588,12 +602,19 @@ def reconcile_orphan_runs() -> int:
         # row stuck at 'running' after a worker died blocks that owner's every
         # future run forever, including benchmark arena runs.
         try:
+            from datetime import datetime
             from ..db import session_scope
             from ..models_db import Project
             with session_scope() as s_db:
                 for prow in s_db.query(Project).filter_by(
                         run_id=run_id, status="running").all():
                     prow.status = "failed"
+                    prow.error = (prow.error
+                                  or "run interrupted (backend restarted; worker lost)")
+                    # Stamp a finish time so the frontend doesn't render a
+                    # terminal-but-unfinished row as still in-progress.
+                    if prow.finished_at is None:
+                        prow.finished_at = datetime.utcnow()
         except Exception as db_err:  # noqa: BLE001
             logger.warning(f"reconcile: could not heal Project row for "
                            f"{run_id}: {db_err}")
@@ -603,6 +624,7 @@ def reconcile_orphan_runs() -> int:
     # stay 'running' in the DB forever — the dashboard keeps listing them as
     # active and the frontend reattaches to a ghost on every #studio entry.
     try:
+        from datetime import datetime
         from ..db import session_scope
         from ..models_db import Project
         with session_scope() as s_db:
@@ -618,13 +640,52 @@ def reconcile_orphan_runs() -> int:
                 prow.status = "failed"
                 prow.error = (prow.error
                               or "run interrupted (backend restarted; worker lost)")
+                if prow.finished_at is None:
+                    prow.finished_at = datetime.utcnow()
                 healed += 1
     except Exception as db_err:  # noqa: BLE001
         logger.warning(f"reconcile: DB running-row sweep skipped: {db_err}")
     if healed:
         logger.info(f"reconcile_orphan_runs: healed {healed} orphan run(s) "
-                    f"to 'interrupted' on startup")
+                    f"to 'interrupted'")
     return healed
+
+
+_reconcile_thread_started = False
+_reconcile_thread_lock = threading.Lock()
+
+
+def start_periodic_reconcile() -> None:
+    """Run reconcile_orphan_runs() on a loop in a daemon thread.
+
+    The one-shot startup reconcile can't catch a run whose heartbeat is still
+    within the 120s window at boot (it looks live). This background pass
+    re-checks every RECONCILE_INTERVAL_SEC (default 90s): a genuinely dead run
+    is no longer heartbeating, so its heartbeat goes stale and the next pass
+    heals it; a genuinely live run keeps heartbeating every 30s and is always
+    preserved. Idempotent — starts at most one thread per process."""
+    global _reconcile_thread_started
+    with _reconcile_thread_lock:
+        if _reconcile_thread_started:
+            return
+        _reconcile_thread_started = True
+    try:
+        interval = max(30, int(os.environ.get("RECONCILE_INTERVAL_SEC", "90")))
+    except ValueError:
+        interval = 90
+
+    def _loop() -> None:
+        while True:
+            time.sleep(interval)
+            try:
+                # No clear_heartbeats here: live runs are heartbeating now and
+                # must survive. Dead runs' heartbeats go stale on their own.
+                reconcile_orphan_runs()
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"periodic reconcile pass failed: {e}")
+
+    threading.Thread(target=_loop, name="reconcile-loop", daemon=True).start()
+    logger.info(f"periodic reconcile started (every {interval}s)")
 
 
 # ---------------------------------------------------------------- Topological sort
@@ -704,6 +765,15 @@ def _promote_project_row(run_id: str, project_id: str,
             placeholder = s.get(Project, placeholder_id)
             if placeholder is None:
                 return  # no row to promote (dev/anon flow before fix)
+            # The cancel endpoint flips the row to 'cancelled' the instant the
+            # user clicks Cancel (see _mark_project_cancelled_now). If the
+            # worker then finishes its final node before noticing the cancel
+            # flag (narrow race) and calls this with status='completed'/'failed',
+            # it must NOT resurrect the row — the user's cancel wins.
+            if placeholder.status == 'cancelled' and status != 'cancelled':
+                logger.info(f"_promote_project_row: {run_id} already cancelled "
+                            f"— skipping late '{status}' promote")
+                return
             owner = placeholder.owner_id
             scenario = placeholder.scenario
             title = placeholder.title
@@ -964,6 +1034,19 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         """Shared finaliser for cancel paths — keeps DB row, status file
         and timeline consistent so the frontend's status poll observes a
         clean terminal state."""
+        # Kill the simulation subprocess if one is live for this run. Marking
+        # the workflow 'cancelled' alone left the detached OASIS process (spawned
+        # start_new_session) running in the background — burning ~GBs of RAM with
+        # no worker to advance it. stop_simulation terminates its process group;
+        # best-effort (raises if the sim isn't running / already gone).
+        sim_id = getattr(ctx, "simulation_id", None)
+        if sim_id:
+            try:
+                from .simulation_runner import SimulationRunner
+                SimulationRunner.stop_simulation(sim_id)
+                logger.info(f"run {run_id} cancel: stopped simulation {sim_id}")
+            except Exception as e:  # noqa: BLE001
+                logger.debug(f"run {run_id} cancel: stop_simulation skipped: {e}")
         state.status = "cancelled"
         state.error = reason
         state.finished_at = time.time()
