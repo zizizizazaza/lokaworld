@@ -250,7 +250,11 @@ _AXES_SYS = (
     "keep it punchy and specific — e.g. 'Commercial banks: banks exposed to the "
     "rate gap (ICBC, CCB, HSBC China...)' or 'Aviation ecosystem: airlines and "
     "airports serving the corridor (Singapore Airlines, Changi Airport...)'. "
-    "Never let the ShortName exceed 4 words.\nOutput ONLY the JSON array."
+    "Never let the ShortName exceed 4 words.\n"
+    "- LANGUAGE: write every axis line (and any owner name) in ENGLISH only — "
+    "translate local-language names; never use Chinese. This keeps owner names "
+    "matching the English decision-core org names.\n"
+    "Output ONLY the JSON array."
 )
 
 
