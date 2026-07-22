@@ -852,6 +852,12 @@ function init() {
   }
 
   window.addEventListener('loka:navigate-to-report', (e) => {
+    // If the user is in the Studio workbench (screen 9), a run's completion is
+    // shown IN PLACE (Studio's own Report tab, stamped #studio?project=…). Any
+    // navigate-to-report reaching us here is a stray from a legacy/background
+    // poller (Studio never dispatches this event) — swallow it so a finished
+    // Studio run is never yanked out to the standalone Report screen.
+    if (currentScreen === 9) return;
     const projectId = e.detail && e.detail.projectId;
     loadProjectIntoAllScreens(projectId);
     // Go to Report stamped with the COMPLETED run's project id. The
@@ -1069,8 +1075,14 @@ function init() {
     const st = status.status;
     if (st === 'completed') {
       clearActiveRun();
-      // Only jump to the report if we actually have a project to show.
-      if (status.project_id) {
+      // Only jump to the report when this is an EXPLICIT reattach — never from
+      // a silent background reattach. The silent probe runs on every page load
+      // regardless of where the user is (Studio workbench, dashboard, home);
+      // it keeps lifecycle events flowing but must NOT hijack navigation to the
+      // standalone Report screen. Studio renders a finished run in its own
+      // Report tab; the explicit paths (refreshed a ?run= URL / "open the
+      // running run") still land on the standalone Report.
+      if (!silent && status.project_id) {
         loadProjectIntoAllScreens(status.project_id);
         goToScreen(4, { replaceHistory: true, project: status.project_id });
       }
@@ -1133,7 +1145,10 @@ function init() {
         window.dispatchEvent(new CustomEvent('loka:run-completed', {
           detail: { runId, status: final },
         }));
-        if (final && final.project_id) {
+        // Don't hijack navigation from a silent background reattach (see the
+        // early-completed branch above) — the user's current screen (e.g. the
+        // Studio workbench) shows completion in place via its own poller.
+        if (!silent && final && final.project_id) {
           window.dispatchEvent(new CustomEvent('loka:navigate-to-report', {
             detail: { projectId: final.project_id },
           }));
