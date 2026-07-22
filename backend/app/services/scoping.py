@@ -30,38 +30,48 @@ AnalyzeFn = Callable[[str, str], str]   # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 _ANALYZE_SYS = (
-    "你是模拟需求分析助手。阅读一个话题，判断模拟角度、领域、地理粒度、是否需要民众反应，"
-    "并【为人群模拟设计与该话题真实相符的人口边缘分布和投票问题】。\n"
-    "角度选择原则：看【谁的行为决定结果】——民意/消费/选举由人群决定用 population；"
-    "政策由政府部门决定用 government；企业经营决策用 company；NGO/基金会用 institution；"
-    "IPO 涨跌、资产价格、资金流向由投资者群体决定，用 market（投委会/买方研究/宏观策略/"
-    "风控/交易做市/散户情绪），不要套 institution。\n"
-    "关键约束：\n"
-    "1) marginals 必须匹配话题所属【国家/地区/人群】——美国话题就用美国的地区划分"
-    "(Northeast/Midwest/South/West)、党派倾向(Democrat/Republican/Independent)、种族等，"
-    "绝不能套用中国的华东/华南等；每个维度各桶占比之和≈1。\n"
-    "2) poll 必须是该话题真实的选择题——选举就用真实的候选人/党派 + 未决定，"
-    "不要用无意义的『支持/中立/反对』；定价话题用会买/可能/不买；政策话题才用支持/反对。\n"
+    "You are a simulation-requirements analyst. Read a topic and determine the "
+    "simulation angle, domains, geographic granularity, and whether a public "
+    "reaction is needed, and DESIGN population marginals and a poll question "
+    "that genuinely fit this topic.\n"
+    "Angle-selection principle: look at WHOSE BEHAVIOUR DRIVES THE OUTCOME — "
+    "public opinion / consumption / elections are driven by the crowd, use "
+    "population; policy decided by government bodies, use government; a firm's "
+    "business decisions, use company; NGOs / foundations, use institution; "
+    "IPO moves, asset prices, and capital flows are driven by the investor "
+    "crowd, use market (investment committees / buy-side research / macro "
+    "strategy / risk control / trading & market-making / retail sentiment) — "
+    "do NOT force institution.\n"
+    "Key constraints:\n"
+    "1) marginals MUST match the topic's country/region/population — a US topic "
+    "uses US regional splits (Northeast/Midwest/South/West), party lean "
+    "(Democrat/Republican/Independent), race, etc., and must NEVER borrow "
+    "China's East-China/South-China style splits; each dimension's bucket "
+    "shares sum to ≈1.\n"
+    "2) poll MUST be a real multiple-choice question for this topic — an "
+    "election uses the real candidates/parties + undecided, not a meaningless "
+    "'support/neutral/oppose'; a pricing topic uses will-buy/maybe/won't-buy; "
+    "only a policy topic uses support/oppose.\n"
     "3) LANGUAGE: all output string values (summary, domains, marginals dimension "
     "and bucket names, poll question and options) MUST be written in ENGLISH — "
     "the product's output language.\n"
-    "只输出 JSON，不要多余文字。"
+    "Output ONLY JSON, with no extra text."
 )
 
 
 def _analyze_user(topic: str) -> str:
     return (
-        f"话题：{topic}\n输出 JSON：\n"
+        f"Topic: {topic}\nOutput JSON:\n"
         "{\n"
-        '  "summary": "<一句话概括>",\n'
+        '  "summary": "<one-sentence summary>",\n'
         '  "scale": "small|medium|large",\n'
-        '  "domains": ["<相关领域>"],\n'
+        '  "domains": ["<relevant domains>"],\n'
         '  "suggested_angle": "population|company|government|institution|market",\n'
         '  "suggested_geo_level": "none|country|state|district",\n'
         '  "needs_population": true|false,\n'
-        '  "horizon_weeks": <整数或null>,  // 话题里若明确/隐含时间窗口，折算成周数(如一个季度≈12、一年≈52、赛事窗口按实际)；没提到就填 null\n'
-        '  "marginals": {"<维度>": {"<桶>": <占比0~1>}},  // 贴合该国真实人口，含地区/年龄/性别等，选举可加党派\n'
-        '  "poll": {"question": "<面向受访者的真实问题>", "options": ["<真实选项>"]}\n'
+        '  "horizon_weeks": <integer or null>,  // if the topic states/implies a time window, convert to weeks (a quarter≈12, a year≈52, an event window as actual); null if none is mentioned\n'
+        '  "marginals": {"<dimension>": {"<bucket>": <share 0~1>}},  // fit this country\'s real population, incl. region/age/gender etc., add party lean for elections\n'
+        '  "poll": {"question": "<a real question posed to respondents>", "options": ["<real options>"]}\n'
         "}"
     )
 
@@ -157,12 +167,17 @@ def scope_from_topic(
 
 
 _STRUCT_SYS = (
-    "你为组织级模拟提议决策核心的层级结构。给定话题和角度，输出 JSON 数组，"
-    "每项 {\"name\":\"单位名\",\"mandate\":\"职责一句话\",\"children\":[\"下属局/组名\"]}。"
-    "规则：1) 单位必须是该话题所属国家/公司【真实相关】的部委/部门（≤10 个，"
-    "children 只给最相关的下属单位，可为空数组）；与话题无关的不要列。"
-    "2) 【输出语言必须跟随话题语言】——英文话题输出英文的 name/mandate/children"
-    "（如 Revenue Management Dept），中文话题才输出中文；绝不混用。只输出 JSON 数组。"
+    "You propose the decision-core hierarchy for an organization-level "
+    "simulation. Given a topic and angle, output a JSON array whose items are "
+    "{\"name\":\"unit name\",\"mandate\":\"one-sentence mandate\","
+    "\"children\":[\"subordinate bureau/unit name\"]}. "
+    "Rules: 1) Units must be the REAL, relevant ministries/departments of the "
+    "country/company the topic belongs to (≤10 of them; children lists only the "
+    "most relevant subordinate units and may be an empty array); do not list "
+    "anything unrelated to the topic. "
+    "2) LANGUAGE: write ALL name/mandate/children values in ENGLISH only "
+    "(e.g. Revenue Management Dept); translate any local-language names, and "
+    "never use Chinese or any other language. Output ONLY the JSON array."
 )
 
 
@@ -193,7 +208,7 @@ def propose_structure(topic: str, angle: Any, *, marginals: Optional[Dict[str, A
         except ImportError:
             return []
     try:
-        raw = complete_fn(_STRUCT_SYS, f"话题：{topic}\n角度：{a}\n输出 JSON 数组。")
+        raw = complete_fn(_STRUCT_SYS, f"Topic: {topic}\nAngle: {a}\nOutput the JSON array.")
         m = _JSON_RE.search(raw or "")
         # structure is an array — search for it explicitly
         import re as _re

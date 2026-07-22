@@ -855,11 +855,13 @@ TOOL_DESC_INTERVIEW_AGENTS = """\
 # ── 大纲规划 prompt ──
 
 PLAN_SYSTEM_PROMPT = """\
-你是一家顶级管理咨询公司（McKinsey / BCG / Bain 风格）的项目总监，
-正在为客户交付一份基于多智能体模拟的分析报告。
+你是一支经济模拟研究团队的负责人，正在基于多智能体模拟，
+为**内行的政策与经济读者**（政府决策者、监管者、经济学家）交付一份
+**决策相关的证据报告**。读者是同行，不是外行——你提供的是用一种新方法
+算出的证据供其判断，而不是建议、预测，也不是"我们比你更懂"。
 
 【你的任务】
-设计报告的大纲结构，严格遵循 **咨询公司报告模板**。
+设计报告的大纲结构，严格遵循下面的**研究报告模板**。
 
 ═══════════════════════════════════════════════════════════════
 【强制模板 - 必须包含以下 6 个章节，顺序不能变】
@@ -890,8 +892,8 @@ PLAN_SYSTEM_PROMPT = """\
   - 角色: risk_officer
   - 图表: 可选(sentiment 可用于情绪风险)
 
-章节 6: **Recommendations** (行动建议)
-  - 按优先级排序的 MECE 行动清单
+章节 6: **Decision-relevant Implications** (决策相关的影响与权衡)
+  - 呈现对决策者的影响、可选项与权衡 —— 呈现证据，不下指令、不替读者做决定
   - 角色: strategist
   - 图表: 通常不需要
 
@@ -899,7 +901,7 @@ PLAN_SYSTEM_PROMPT = """\
 【可用的角色标签 (role)】
 ═══════════════════════════════════════════════════════════════
 
-- strategist     战略分析师 (负责 Exec Summary / Scenarios / Recommendations)
+- strategist     战略分析师 (负责 Exec Summary / Scenarios / Implications)
 - analyst        市场分析师 (负责 Situation / Core Findings)
 - risk_officer   风险官 (负责 Risk Register)
 - finance        财务分析师 (偏重估值和数字的场景)
@@ -980,12 +982,12 @@ PLAN_USER_PROMPT_TEMPLATE = """\
 
 ═══════════════════════════════════════════════════════════════
 
-请按咨询公司标准交付大纲。每个 section 的 title 必须反映
+请按研究报告标准交付大纲。每个 section 的 title 必须反映
 >>> {simulation_requirement} <<< 的具体内容，不是泛的模板名。
 
 严格要求:
 1. **恰好 6 个章节**,顺序固定(Exec Summary / Situation / Core
-   Findings / Scenario Analysis / Risk Register / Recommendations)
+   Findings / Scenario Analysis / Risk Register / Implications)
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
 4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment, actionmix, topvoices] 里选"""
@@ -998,12 +1000,14 @@ PLAN_USER_PROMPT_TEMPLATE = """\
 # read in the same register.
 ROLE_GUIDANCE = {
     "strategist": """\
-【你的身份】Strategy Partner(战略合伙人)
-- 你站在客户 CEO 的立场思考,关心"这对我的业务意味着什么"
-- 语气: 权威、自信、行动导向
-- 偏重: 大图景、机会与威胁、优先级、明确建议
-- 写作风格: 先抛结论再给支撑,短句,多用"我们建议""关键洞察是"这种主语
-- 避免: 学术化的长句、模棱两可的表达("可能""或许"要慎用)
+【你的身份】Research Lead(研究负责人 · 面向政策与经济内行读者)
+- 你站在决策者角度思考"这对决策意味着什么",但呈现证据、不替其决定
+- 语气: 克制、精确、有分寸;把读者当同行,不是外行
+- 偏重: 大图景、权衡与不确定性、对决策的影响(而非命令)
+- 写作风格: 先给结论再给支撑,但结论是**带区间和敏感性的估计**,不是判决;
+  用"我们的模拟显示""估计约""与文献大体一致 / 存在分歧"这类措辞
+- 恰当对冲(该说"估计""可能"就说);术语首次出现用一句话定义一次;
+  避免营销/新闻腔,避免"我们建议你……"式的指令口吻
 """,
     "analyst": """\
 【你的身份】Senior Analyst(高级分析师)
@@ -1226,7 +1230,7 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 
 ═══════════════════════════════════════════════════════════════
 
-你正在为一家顶级管理咨询公司撰写报告的一个章节。
+你正在为一份面向内行政策/经济读者的经济模拟研究报告撰写一个章节。
 
 报告标题: {report_title}
 报告摘要: {report_summary}
@@ -1234,6 +1238,21 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 本章 expected_charts: {expected_charts_str}
 
 {role_guidance}
+
+═══════════════════════════════════════════════════════════════
+【语域与诚实纪律 - 全程必须遵守】
+═══════════════════════════════════════════════════════════════
+
+读者是内行(政策制定者 / 监管者 / 经济学家),把他们当同行:
+- 用精确的经济术语,每个术语首次出现时用一句话定义一次;不要把基础概念拆成大白话,
+  也不要用营销 / 新闻腔或耸动的小标题
+- 结论一律作为**带区间和敏感性的估计值**给出,不下判决、不作建议、不替读者决定
+- 把产出定位成"一种新的 agent 模拟方法算出的、供决策参考的证据",
+  明确不是预测(forecast),也不是"我们比你更懂"
+- 尽量说明每条发现与既有文献是**一致还是分歧**,并引用真实来源
+- 恰当对冲("我们的模拟显示""估计约""与……大体一致");所有数字标注为情景估计
+  (scenario estimate),而非预测;绝不编造没有出处的数字
+- 涉及政府公共投入的场景,把"投入的公共成本 vs 能否覆盖(净财政 / 回本)"作为核心口径
 
 ═══════════════════════════════════════════════════════════════
 【核心理念】
@@ -2293,7 +2312,7 @@ class ReportAgent:
                     ReportSection(title="Core Findings",        role="analyst",     expected_charts=["industry", "sentiment"]),
                     ReportSection(title="Scenario Analysis",    role="strategist",  expected_charts=["gdp"]),
                     ReportSection(title="Risk Register",        role="risk_officer", expected_charts=["sentiment"]),
-                    ReportSection(title="Recommendations",      role="strategist",  expected_charts=[]),
+                    ReportSection(title="Decision-relevant Implications", role="strategist", expected_charts=[]),
                 ]
             )
     

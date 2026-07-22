@@ -127,8 +127,11 @@ def build_org_tree(
 # ── optional LLM-backed extension (wired to llm_adapter) ──────
 
 _SELECT_SYS = (
-    "你是分析调度员。给定情景和一组部门（含职责），只选出与该情景【直接相关】的部门，"
-    "排除无关的（这是为了给 agent 划边界、不让无关部门瞎分析）。只输出 JSON 数组（部门 id）。"
+    "You are an analysis dispatcher. Given a scenario and a set of departments "
+    "(with their mandates), select only the departments DIRECTLY relevant to "
+    "the scenario and exclude the irrelevant ones (this bounds the agents so "
+    "unrelated departments don't analyse things they shouldn't). Output ONLY a "
+    "JSON array of department ids."
 )
 
 
@@ -158,8 +161,8 @@ def select_relevant_subtree(scenario: str, org_tree: OrgTree, *,
             except ImportError:
                 from llm_adapter import complete as complete_fn  # type: ignore
         listing = [{"id": c.node_id, "name": c.name, "mandate": c.mandate or ""} for c in candidates]
-        user = (f"情景：{scenario}\n部门：{_json.dumps(listing, ensure_ascii=False)}\n"
-                "输出相关部门 id 的 JSON 数组。")
+        user = (f"Scenario: {scenario}\nDepartments: {_json.dumps(listing, ensure_ascii=False)}\n"
+                "Output a JSON array of the relevant department ids.")
         chosen = set()
         try:
             m = _re.search(r"\[.*\]", complete_fn(_SELECT_SYS, user) or "", _re.DOTALL)
@@ -186,9 +189,14 @@ def select_relevant_subtree(scenario: str, org_tree: OrgTree, *,
 
 
 _LOCALIZE_SYS = (
-    "你要把通用组织架构适配到具体国家或行业。给定通用顶层部门列表和一个国家/行业，"
-    "补充该国家/行业【特有的、通用列表里没有的】顶层部门（只补特有的，别重复已有）。"
-    "只输出 JSON 数组，每项 {\"node_id\",\"name\",\"mandate\"}。"
+    "You adapt a generic organizational structure to a specific country or "
+    "industry. Given a list of generic top-level departments and a "
+    "country/industry, add the top-level departments that are SPECIFIC to that "
+    "country/industry and NOT already in the generic list (add only the "
+    "specific ones, do not duplicate existing ones). Output ONLY a JSON array "
+    "whose items are {\"node_id\",\"name\",\"mandate\"}. LANGUAGE: write "
+    "name/mandate in ENGLISH only; translate any local-language names, and "
+    "never use Chinese or any other language."
 )
 
 
@@ -196,7 +204,8 @@ def localize_org_tree(org_tree: OrgTree, locale: str, *,
                       adapt_fn=None, complete_fn=None) -> OrgTree:
     """
     Overlay country/industry-specific top-level departments onto the generic
-    template (e.g. 卡塔尔→旅游部突出；某科技公司→AI 研究院）. `adapt_fn(locale,
+    template (e.g. Qatar -> a prominent tourism ministry; a tech company -> an
+    AI research institute). `adapt_fn(locale,
     existing_nodes)->[node dicts]` is injectable; default asks the LLM. New
     nodes are added under the root, deduped by id/name, capped at ORG_MAX_NODES.
     """
@@ -220,8 +229,8 @@ def localize_org_tree(org_tree: OrgTree, locale: str, *,
                 from llm_adapter import complete as complete_fn  # type: ignore
         top = [{"name": n.name, "mandate": n.mandate or ""}
                for n in org_tree.children_of(root.node_id)]
-        user = (f"国家/行业：{locale}\n通用顶层部门：{_json.dumps(top, ensure_ascii=False)}\n"
-                "输出该国家/行业特有的顶层部门 JSON 数组。")
+        user = (f"Country/industry: {locale}\nGeneric top-level departments: {_json.dumps(top, ensure_ascii=False)}\n"
+                "Output a JSON array of the top-level departments specific to this country/industry.")
         extras = []
         try:
             m = _re.search(r"\[.*\]", complete_fn(_LOCALIZE_SYS, user) or "", _re.DOTALL)
@@ -249,8 +258,12 @@ def localize_org_tree(org_tree: OrgTree, locale: str, *,
 
 
 _EXTEND_SYS = (
-    "你是组织架构专家。给定一个角度、一个话题和已有的组织节点，"
-    "补充与该话题最相关的下级部门/组织（只补相关的，别堆砌）。只输出 JSON 数组。"
+    "You are an org-structure expert. Given an angle, a topic, and the existing "
+    "organization nodes, add the subordinate departments/organizations most "
+    "relevant to the topic (add only relevant ones, do not pile them up). "
+    "Output ONLY a JSON array. LANGUAGE: write all names/values in ENGLISH "
+    "only; translate any local-language names, and never use Chinese or any "
+    "other language."
 )
 
 
@@ -264,10 +277,10 @@ def llm_extend_fn(angle: Angle, topic: Optional[str], existing: List[OrgNode],
             from .llm_adapter import complete as complete_fn  # type: ignore
         except ImportError:
             from llm_adapter import complete as complete_fn  # type: ignore
-    names = "、".join(n.name for n in existing)
-    user = (f"角度：{angle.value}\n话题：{topic or '（未指定）'}\n已有节点：{names}\n"
-            '输出 JSON 数组，每项：{"node_id","level","kind","name","parent_id","stance_hint"}。'
-            f"深度不超过 {ORG_MAX_DEPTH}。")
+    names = ", ".join(n.name for n in existing)
+    user = (f"Angle: {angle.value}\nTopic: {topic or '(unspecified)'}\nExisting nodes: {names}\n"
+            'Output a JSON array whose items are: {"node_id","level","kind","name","parent_id","stance_hint"}.'
+            f" Depth must not exceed {ORG_MAX_DEPTH}.")
     raw = complete_fn(_EXTEND_SYS, user)
     m = re.search(r"\[.*\]", raw or "", re.DOTALL)
     if not m:

@@ -2942,7 +2942,7 @@ export function createStudio(onExit, onProfile) {
   // success path, or converts a 30s hang into the same error.
   function awaitAnalysisThenReveal() {
     if (_analysisErrored || state.ready || state.simStarted) return;
-    const tok = sessionToken;   // pin the session across the 30s analysis race
+    const tok = sessionToken;   // pin the session across the analysis wait
     const reveal = () => {
       if (!sessionAlive(tok)) return;                       // user switched sessions — don't reveal into it
       if (state.ready || state.simStarted || _analysisErrored) return;
@@ -2973,8 +2973,38 @@ export function createStudio(onExit, onProfile) {
       _analyzingBubble = bubble('sys', spinHtml);
     }
     renderWork();         // right panel shows the analyzing placeholder
-    const timeout = new Promise((res) => { setTimeout(res, 30000); });
-    Promise.race([state._analysisPromise, timeout]).then(reveal);
+    // Reveal on the analysis's ACTUAL settlement — not on a fixed deadline. A
+    // sluggish gateway can take 60s+ to return a perfectly good analysis, and
+    // racing a 30s timer (the July-21 fail-loudly change) turned that slow-but-
+    // successful case into a hard "model service unavailable" error. A GENUINE
+    // failure still errors the moment the promise settles without a decision
+    // core (see startAnalysis's own .then) — so here we only reveal success,
+    // keep waiting while it's merely slow, and hard-cap a truly stuck request.
+    let settledHandled = false;
+    state._analysisPromise.then(() => {
+      if (settledHandled) return;
+      settledHandled = true;
+      reveal();
+    });
+    // Past ~30s but still running: reassure, don't fail — keep the spinner up.
+    setTimeout(() => {
+      if (settledHandled || !sessionAlive(tok) || state._analysis || _analysisErrored) return;
+      const txt = _analyzingBubble && _analyzingBubble.querySelector(`.${NS}-txt`);
+      if (txt) {
+        txt.innerHTML = `<span class="${NS}-spin" aria-hidden="true"></span>`
+          + 'Still analyzing — this scenario is taking a little longer than usual'
+          + `<span class="${NS}-proc-dots">…</span>`;
+      }
+    }, 30000);
+    // Safety net: if the request is genuinely stuck (never settles), surface the
+    // error so the user isn't left on a spinner forever. Generous cap so a slow-
+    // but-successful analysis still lands (observed sluggish runs ~60s).
+    setTimeout(() => {
+      if (settledHandled || !sessionAlive(tok) || state.ready || state.simStarted || _analysisErrored) return;
+      if (state._analysisSettled) return;   // it settled — reveal() owns the outcome
+      settledHandled = true;
+      showAnalysisError();
+    }, 180000);
   }
 
   // Render the "Ready to run" review form into the anchored ask-slot (left,

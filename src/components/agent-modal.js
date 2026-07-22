@@ -173,6 +173,12 @@ const GENERIC_REL_LABELS = new Set([
 export function showNodeDetail(overlay, node, edges, allNodes) {
   const modal = overlay.querySelector('#modal-content');
 
+  // Member/agent nodes are created with an empty `label` (they're unlabelled on
+  // the canvas to avoid clutter) and carry their real name in `name`. Every
+  // place that shows a name must fall back to name → id, or member rows render
+  // blank.
+  const dispName = (n) => (n && (n.label || n.name || n.id)) || '';
+
   // Gather connections — edges are {from, to, label} objects
   const connections = [];
   edges.forEach(edge => {
@@ -199,7 +205,7 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
     const ga = GENERIC_REL_LABELS.has((a.label || '').toLowerCase()) ? 1 : 0;
     const gb = GENERIC_REL_LABELS.has((b.label || '').toLowerCase()) ? 1 : 0;
     if (ga !== gb) return ga - gb;
-    return (a.node.label || '').localeCompare(b.node.label || '');
+    return dispName(a.node).localeCompare(dispName(b.node));
   });
 
   // Distinct partner types — used as a real "type diversity" stat
@@ -221,9 +227,10 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
   const keySignal = ranked.find(c => !GENERIC_REL_LABELS.has((c.label || '').toLowerCase())) || ranked[0] || null;
 
   // Use DiceBear for real-name nodes; initials fallback for short IDs
+  const nodeName = dispName(node);
   const nodeAvatar = node.id.length <= 3 && !node.id.startsWith('n')
-    ? `<span style="font-size:10px;color:${node.color};font-weight:700;">${node.label.slice(0,2).toUpperCase()}</span>`
-    : `<img src="https://api.dicebear.com/7.x/notionists/svg?seed=${encodeURIComponent(node.label)}" alt="${node.label}" style="width:100%;height:100%;border-radius:inherit;" />`;
+    ? `<span style="font-size:10px;color:${node.color};font-weight:700;">${nodeName.slice(0,2).toUpperCase()}</span>`
+    : `<img src="https://api.dicebear.com/7.x/notionists/svg?seed=${encodeURIComponent(nodeName)}" alt="${nodeName}" style="width:100%;height:100%;border-radius:inherit;" />`;
 
   const meta    = NODE_TYPE_META[node.type] || NODE_TYPE_META['Entity'];
   const isCore  = !node.id.startsWith('n');
@@ -254,7 +261,7 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
     const tMeta = NODE_TYPE_META[c.node.type] || NODE_TYPE_META['Entity'];
     return `
     <div class="nmd-conn-row nmd-chip--clickable"
-      data-cname="${c.node.label.replace(/"/g,'&quot;')}"
+      data-cname="${dispName(c.node).replace(/"/g,'&quot;')}"
       data-ctype="${c.node.type}"
       data-crel="${c.label.replace(/"/g,'&quot;')}"
       data-cdir="${c.dir}"
@@ -263,7 +270,7 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
       <span class="nmd-conn-body">
         <span class="nmd-conn-name">
           <span class="nmd-conn-icon" aria-hidden="true">${tMeta.icon}</span>
-          <span class="nmd-conn-label">${c.node.label}</span>
+          <span class="nmd-conn-label">${dispName(c.node)}</span>
         </span>
         <span class="nmd-conn-rel" style="color:${c.node.color};">${c.label}</span>
       </span>
@@ -298,7 +305,7 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
         ${nodeAvatar}
       </div>
       <div class="nmd-title-block">
-        <div class="nmd-label">${node.label}</div>
+        <div class="nmd-label">${nodeName}</div>
         <div class="nmd-role-tag" style="color:${node.color};">${meta.icon} ${meta.role}</div>
         <div style="display:flex;gap:5px;margin-top:4px;">
           <span class="badge" style="background:${node.color}2E;color:${node.color};border:1px solid ${node.color}55;font-weight:700;">${node.type}</span>
@@ -318,13 +325,13 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
         Role in this scenario
       </div>
-      <div class="nmd-explain-text">${insight || meta.desc(node.label)}</div>
+      <div class="nmd-explain-text">${insight || meta.desc(nodeName)}</div>
       ${keySignal ? `
         <div class="nmd-keysignal" style="border-left-color:${node.color};">
           <span class="nmd-keysignal-tag" style="color:${node.color};">Key signal</span>
-          <span style="opacity:.7;">${keySignal.dir === 'out' ? node.label : keySignal.node.label}</span>
+          <span style="opacity:.7;">${keySignal.dir === 'out' ? nodeName : dispName(keySignal.node)}</span>
           <span style="color:${keySignal.node.color};font-weight:600;font-style:italic;margin:0 4px;">${keySignal.dir === 'out' ? '→' : '←'} ${keySignal.label} →</span>
-          <span style="font-weight:600;color:var(--nmd-text, var(--text-primary));">${keySignal.dir === 'out' ? keySignal.node.label : node.label}</span>
+          <span style="font-weight:600;color:var(--nmd-text, var(--text-primary));">${keySignal.dir === 'out' ? dispName(keySignal.node) : nodeName}</span>
         </div>
       ` : ''}
     </div>
@@ -387,8 +394,8 @@ export function showNodeDetail(overlay, node, edges, allNodes) {
 
       const meta = NODE_TYPE_META[ctype] || NODE_TYPE_META['Entity'];
 
-      const fromLabel = cdir === 'out' ? node.label : cname;
-      const toLabel   = cdir === 'out' ? cname       : node.label;
+      const fromLabel = cdir === 'out' ? nodeName : cname;
+      const toLabel   = cdir === 'out' ? cname     : nodeName;
       const relHtml   = `<span style="opacity:.7">${fromLabel}</span> <span class="nmd-cpop-arrow">→</span> <em style="color:${ccolor};font-style:normal;font-weight:600;">${crel}</em> <span class="nmd-cpop-arrow">→</span> <span style="opacity:.7">${toLabel}</span>`;
 
       const fullDesc = meta.desc(cname);
