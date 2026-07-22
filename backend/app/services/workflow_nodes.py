@@ -271,6 +271,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
       except Exception as e:
         logger.warning(f"{node.id} topic classification failed (using defaults): {e}")
 
+    ctx.check_cancel()   # bail before axis generation if the user cancelled
     # Topic-tailored expansion axes (fixes the hardcoded tourism-biased list;
     # for government/company topics the first axes ARE the org hierarchy).
     _axes = None
@@ -324,6 +325,7 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:
         logger.warning(f"{node.id} keyword extractor schedule failed: {e}")
 
+    ctx.check_cancel()   # bail before the ~60s parallel expansion if cancelled
     try:
         # When the user uploaded a document on the Scenario page, its
         # extracted text rides in ctx.doc_text and gets injected here
@@ -1428,10 +1430,21 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
         max_queue_wait = 7200
     queue_poll = 20
     queued_for = 0
+    # Platform selection. "parallel" runs Twitter + Reddit concurrently in ONE
+    # process, holding both environments + agent graphs + recsys (twhin-bert)
+    # models at once — the heaviest memory mode (observed ~10GB peak, enough to
+    # OOM a 15GB host with the ~5.7GB baseline stack). Set SIM_PLATFORM=twitter
+    # (or reddit) to run a single platform: skips the other platform's env,
+    # agent graph and model entirely, roughly halving peak RAM — at the cost of
+    # that platform's discourse in the simulation. Defaults to parallel so
+    # behavior is unchanged unless the env var is set.
+    sim_platform = os.environ.get("SIM_PLATFORM", "parallel").strip().lower()
+    if sim_platform not in ("twitter", "reddit", "parallel"):
+        sim_platform = "parallel"
     while True:
         start = ctx.post_json("/api/simulation/start", {
             "simulation_id": ctx.simulation_id,
-            "platform": "parallel",
+            "platform": sim_platform,
             "max_rounds": ctx.max_rounds,
         })
         if start.get("success"):

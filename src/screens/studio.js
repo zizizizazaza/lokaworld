@@ -570,6 +570,83 @@ export function createStudio(onExit, onProfile) {
     }
   }
 
+  // PROACTIVE concurrency gate — one running simulation per account. Called at
+  // the scenario-entry choke points (home + work composers) BEFORE the intake
+  // pipeline fires, so a user who already has a run in flight is told UP FRONT
+  // instead of walking the whole intake Q&A only to bounce off the backend's
+  // 429 (concurrent_run_blocked) at launch. Resolves true when the run may
+  // proceed (no active run, the probe failed, or the user chose to stop the
+  // existing run and it went terminal), false when the user chose to wait (or
+  // the stop failed).
+  //
+  // Mirrors the backend's own gate (Project.status=='running' for this user):
+  // the dashboard's `active` bucket supplies candidates and each is verified
+  // against the live status endpoint, since that bucket can hold ZOMBIES (rows
+  // stuck at 'running' after a crash) — the same guard reattachLiveRun uses.
+  async function requireNoActiveRun() {
+    let active = null;
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const dash = await authFetchJson('/api/dashboard');
+      const rows = (dash && dash.data && dash.data.active) || [];
+      for (const p of rows) {
+        if (!p || !p.run_id) continue;
+        try {
+          const st = await authFetchJson(`/api/workflow/run/${encodeURIComponent(p.run_id)}/status`);
+          if (st && st.data && st.data.status === 'running') {
+            active = { runId: p.run_id, projectId: p.id, scenario: p.scenario || p.title || '' };
+            break;
+          }
+        } catch (_) { /* status probe failed for this row — not a confirmed blocker */ }
+      }
+    } catch (_) {
+      // Probe failed (network/backend) — don't hard-block here; the backend's
+      // own 429 at run-launch is the authoritative backstop.
+      return true;
+    }
+    if (!active) return true;
+    return await promptStopOrWait(active);
+  }
+
+  // The stop-or-wait modal: one simulation per account, so offer to STOP the
+  // running one and start this new scenario, or WAIT for it to finish. Uses
+  // the shared confirm modal (same visual language as plan.js / main.js's
+  // concurrent-run prompt). Returns true only after the running run has been
+  // stopped AND gone terminal (slot freed), so the caller can safely start.
+  async function promptStopOrWait(active) {
+    const { showConfirmModal } = await import('../components/confirm_modal.js');
+    const stop = await showConfirmModal({
+      title: 'A simulation is already running',
+      body: 'Only one simulation can run per account at a time. Stop the one '
+          + 'that is currently running to start this new one, or wait for it '
+          + 'to finish.',
+      confirmText: 'Stop it & start new',
+      cancelText: 'Wait for it to finish',
+      tone: 'danger',
+      footnote: active.scenario ? `Running: ${String(active.scenario).slice(0, 80)}` : undefined,
+    });
+    if (!stop) return false;   // user chose to wait — keep the typed text, do nothing
+    // Stop the running run and BLOCK until it goes terminal — the backend frees
+    // the one-run slot only then, so proceeding earlier would 429 at launch.
+    const overlay = document.createElement('div');
+    overlay.className = `${NS}-load-overlay`;
+    overlay.innerHTML = LOADER_HTML;
+    el.appendChild(overlay);
+    try {
+      await cancelRunAndAwaitTerminal(active.runId);
+      // The stopped run is no longer in flight — force-refresh Recents so it
+      // reappears as a normal (cancelled) row rather than a pulsing live one.
+      loadRecents(true);
+      return true;
+    } catch (e) {
+      console.warn('[studio] stop-active-run failed:', e);
+      bubble('sys', '⚠ Could not stop the running simulation — it is still going. Try again in a moment, or cancel it from the Dashboard.');
+      return false;
+    } finally {
+      overlay.remove();
+    }
+  }
+
   // Nav-rail identity pill: real signed-in identity when logged in, an explicit
   // "Sign in" prompt when logged out (the fallback "user" label read as a real
   // account). Re-run on login-state changes so the pill updates live.
@@ -1924,11 +2001,15 @@ export function createStudio(onExit, onProfile) {
     const syncSend = () => sendBtn.classList.toggle('is-ready', !!hi.value.trim());
     // Proactive invite gate before the run pipeline (same as submitInput) —
     // Cancel here does nothing instead of launching a run that later 403s.
+    // Then the concurrency gate: one run per account, so a user who already
+    // has one in flight is stopped here (stop-or-wait modal) rather than
+    // walking the whole intake only to bounce off the backend's 429 at launch.
     const submit = async () => {
       const t = hi.value.trim();
       if (!t) return;
       if (!requireLogin()) return;
       if (!await requireInvite()) return;
+      if (!await requireNoActiveRun()) return;
       beginFromScenario(t);
     };
     hi.addEventListener('input', () => { hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px'; syncSend(); });
@@ -3890,6 +3971,34 @@ export function createStudio(onExit, onProfile) {
     runSimulation();
   }
 
+  // Cancel a run and BLOCK until it actually leaves the 'running' state. The
+  // backend frees the one-run-per-account slot only once the row goes
+  // terminal, and cancel is cooperative (checked at node boundaries), so this
+  // can lag an in-flight LLM call by up to ~60s. Resolves once terminal;
+  // throws on a hard cancel error or if it never lands terminal within
+  // `timeoutMs`. "Already terminal" cancel errors count as success. Shared by
+  // the pre-run stop-or-wait gate and the mid-run "Run new analysis" flow.
+  async function cancelRunAndAwaitTerminal(runId, { timeoutMs = 60000 } = {}) {
+    try {
+      await cancelWorkflowRun(runId);
+    } catch (e) {
+      // "already terminal" flavours are fine — we just need it stopped.
+      if (!/terminal|already|completed|cancelled/i.test(String(e && e.message))) throw e;
+    }
+    const { authFetchJson } = await import('../lib/api.js');
+    const t0 = Date.now();
+    for (;;) {
+      let s = null;
+      try {
+        const res = await authFetchJson(`/api/workflow/run/${encodeURIComponent(runId)}/status`);
+        s = res && res.data && res.data.status;
+      } catch (_) { /* transient poll error — keep waiting */ }
+      if (s === 'cancelled' || s === 'failed' || s === 'completed' || s === 'interrupted') return;
+      if (Date.now() - t0 > timeoutMs) throw new Error('cancel timeout');
+      await new Promise((r) => { setTimeout(r, 2000); });
+    }
+  }
+
   // Mid-run "Run new analysis": confirm → cooperatively cancel the in-flight
   // run → WAIT until it actually lands terminal (cancel is checked at node
   // boundaries; can take a while mid-LLM-call) → clean relaunch. Nothing is
@@ -3903,30 +4012,12 @@ export function createStudio(onExit, onProfile) {
       danger: true,
     });
     if (!ok) return;
-    const rid = LIVE.runId;
     const overlay = document.createElement('div');
     overlay.className = `${NS}-load-overlay`;
     overlay.innerHTML = LOADER_HTML;
     el.appendChild(overlay);
     try {
-      try {
-        await cancelWorkflowRun(rid);
-      } catch (e) {
-        // "already terminal" flavours are fine — we just need it stopped.
-        if (!/terminal|already|completed|cancelled/i.test(String(e && e.message))) throw e;
-      }
-      const { authFetchJson } = await import('../lib/api.js');
-      const t0 = Date.now();
-      for (;;) {
-        let s = null;
-        try {
-          const res = await authFetchJson(`/api/workflow/run/${encodeURIComponent(rid)}/status`);
-          s = res && res.data && res.data.status;
-        } catch (_) { /* transient poll error — keep waiting */ }
-        if (s === 'cancelled' || s === 'failed' || s === 'completed' || s === 'interrupted') break;
-        if (Date.now() - t0 > 60000) throw new Error('cancel timeout');
-        await new Promise((r) => { setTimeout(r, 2000); });
-      }
+      await cancelRunAndAwaitTerminal(LIVE.runId);
       startFreshRun();
     } catch (e) {
       console.warn('[studio] cancel-and-rerun failed:', e);
@@ -4061,12 +4152,15 @@ export function createStudio(onExit, onProfile) {
     }
     // First free text in the scenario phase goes through intake triage
     // (chat / clarify / ready scenario) — never assume it is a scenario.
-    // PROACTIVE invite gate: this is the entry to the whole run pipeline, so
-    // block HERE (before intake fires) — not reactively mid-flight. On cancel,
-    // keep the typed scenario in the box and do nothing (the old reactive gate
-    // let a cancelled run launch anyway). Await before clearing / bubbling.
+    // PROACTIVE gates: this is the entry to the whole run pipeline, so block
+    // HERE (before intake fires) — not reactively mid-flight. First invite,
+    // then the one-run-per-account concurrency gate (stop-or-wait modal). On
+    // cancel of either, keep the typed scenario in the box and do nothing (the
+    // old reactive gate let a cancelled run launch anyway). Await before
+    // clearing / bubbling.
     if (state.phase === 'scenario' && !state.role && !state.ready && !state.simStarted) {
       if (!await requireInvite()) return;
+      if (!await requireNoActiveRun()) return;
       input.value = ''; input.style.height = 'auto';
       bubble('user', _esc(text));
       handleIntakeMessage(text);
@@ -5769,7 +5863,7 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-rpt-head">
           <div>
             <h2>${_esc(r.title || 'Analysis report')}</h2>
-            <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}${state.realProjectId ? ` · ${_esc(state.realProjectId)}` : ''}</p>
+            <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}</p>
           </div>
           <span class="${NS}-updated is-live"><i>↻</i> live data</span>
         </div>

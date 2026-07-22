@@ -387,15 +387,25 @@ class SimulationRunner:
         else:
             cls._graph_memory_enabled[simulation_id] = False
         
-        # 确定运行哪个脚本（脚本位于 backend/scripts/ 目录）
+        # ALL platforms run through run_parallel_simulation.py with the right
+        # flag. The standalone run_twitter_simulation.py / run_reddit_simulation.py
+        # are OUTDATED: they only write log/*.log (camel/oasis debug logs) and
+        # NEVER emit the twitter|reddit/actions.jsonl that _monitor_simulation
+        # reads to update run_state + detect the simulation_end event. Routing a
+        # single-platform run through them froze run_state at "round 0 / 0
+        # actions" forever, so the workflow's simulation_run node polled
+        # indefinitely and hung at Step 4. --twitter-only / --reddit-only on the
+        # parallel script keep the proper action logging AND still skip loading
+        # the other platform's env/graph/recsys model (the memory saving).
+        script_name = "run_parallel_simulation.py"
+        platform_flag = None
         if platform == "twitter":
-            script_name = "run_twitter_simulation.py"
             state.twitter_running = True
+            platform_flag = "--twitter-only"
         elif platform == "reddit":
-            script_name = "run_reddit_simulation.py"
             state.reddit_running = True
+            platform_flag = "--reddit-only"
         else:
-            script_name = "run_parallel_simulation.py"
             state.twitter_running = True
             state.reddit_running = True
         
@@ -421,7 +431,12 @@ class SimulationRunner:
                 script_path,
                 "--config", config_path,  # 使用完整配置文件路径
             ]
-            
+
+            # Single-platform → --twitter-only / --reddit-only on the parallel
+            # script (skips the other platform's env/model = the memory saving).
+            if platform_flag:
+                cmd.append(platform_flag)
+
             # 如果指定了最大轮数，添加到命令行参数
             if max_rounds is not None and max_rounds > 0:
                 cmd.extend(["--max-rounds", str(max_rounds)])
@@ -739,6 +754,71 @@ class SimulationRunner:
         # 至少有一个平台被启用且已完成
         return twitter_enabled or reddit_enabled
     
+    @classmethod
+    def kill_orphan_processes(cls) -> int:
+        """Kill simulation subprocesses left running by a PREVIOUS backend
+        process. Called once at (single-worker) startup: this process's
+        _processes registry is empty, so any sim whose run_state.json still
+        names a live PID is an orphan. A soft reload (SIGHUP) does NOT kill the
+        detached start_new_session subprocess, so it keeps running (holding
+        ~GBs of RAM) with no worker left to advance its workflow.
+
+        Each PID is VERIFIED before killing — its /proc cmdline must name a
+        run_*_simulation.py script — so a PID that was recycled after a full
+        container restart is never killed by mistake. Unix only (needs /proc +
+        process groups); a no-op on Windows. Returns the number killed."""
+        if IS_WINDOWS:
+            return 0
+        base = cls.RUN_STATE_DIR
+        terminal = ("completed", "failed", "cancelled", "stopped")
+        sim_scripts = ("run_parallel_simulation", "run_twitter_simulation",
+                       "run_reddit_simulation")
+        killed = 0
+        try:
+            sim_ids = os.listdir(base)
+        except OSError:
+            return 0
+        for sim_id in sim_ids:
+            state_file = os.path.join(base, sim_id, "run_state.json")
+            if not os.path.exists(state_file):
+                continue
+            try:
+                with open(state_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            except Exception:
+                continue
+            if data.get("runner_status") in terminal:
+                continue
+            pid = data.get("process_pid")
+            if not pid:
+                continue
+            # Confirm the PID is actually one of OUR sim processes right now.
+            try:
+                with open(f"/proc/{int(pid)}/cmdline", 'rb') as f:
+                    cmdline = f.read().decode('utf-8', 'replace')
+            except (OSError, ValueError):
+                continue  # not alive / no /proc → nothing to kill
+            if not any(s in cmdline for s in sim_scripts):
+                continue  # PID belongs to something else — never kill it
+            try:
+                os.killpg(os.getpgid(int(pid)), signal.SIGKILL)
+                killed += 1
+                logger.info(f"killed orphan sim process: sim={sim_id} pid={pid}")
+            except (OSError, ProcessLookupError) as e:
+                logger.debug(f"orphan sim kill skipped sim={sim_id} pid={pid}: {e}")
+            # Mark the sim state terminal so run-status stops reporting 'running'.
+            try:
+                data["runner_status"] = "failed"
+                data["error"] = (data.get("error")
+                                 or "orphan simulation process killed on backend restart")
+                with open(state_file, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False)
+            except Exception:
+                pass
+        if killed:
+            logger.info(f"kill_orphan_processes: killed {killed} orphan sim process(es)")
+        return killed
+
     @classmethod
     def _terminate_process(cls, process: subprocess.Popen, simulation_id: str, timeout: int = 10):
         """

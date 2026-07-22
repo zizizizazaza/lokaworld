@@ -713,6 +713,46 @@ def workflow_run_decision_post(run_id: str):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _mark_project_cancelled_now(run_id: str, owner_user_id: str) -> bool:
+    """Flip this user's running Project row for `run_id` to 'cancelled'
+    IMMEDIATELY, without waiting for the worker to reach its next cooperative
+    checkpoint.
+
+    Cooperative cancel stops the worker thread at a safe point (between nodes /
+    section iterations), which can be tens of seconds mid-node — until then the
+    DB row stays 'running', so the dashboard keeps the card in "Cancelling…"
+    and the one-run-per-account slot stays blocked. Flipping the row here makes
+    the cancel land instantly from the user's point of view; the worker still
+    unwinds in the background (kills the sim subprocess, drops resources) and
+    _promote_project_row guards against a late completion resurrecting this row.
+
+    Matched by run_id (not the placeholder id) so it works whether the row is
+    still the `run_<id>` placeholder or already promoted. Best-effort — returns
+    True if a row was flipped; the worker's own terminal write is the backstop.
+    """
+    try:
+        from datetime import datetime
+        from ..db import session_scope
+        from ..models_db import Project
+        flipped = 0
+        with session_scope() as s:
+            rows = s.query(Project).filter(
+                Project.run_id == run_id,
+                Project.owner_id == owner_user_id,
+                Project.status == 'running',
+            ).all()
+            for row in rows:
+                row.status = 'cancelled'
+                row.error = row.error or 'cancelled by user'
+                if row.finished_at is None:
+                    row.finished_at = datetime.utcnow()
+                flipped += 1
+        return flipped > 0
+    except Exception as e:
+        logger.warning(f"immediate cancel DB flip skipped for {run_id}: {e}")
+        return False
+
+
 @workflow_bp.route("/run/<run_id>/cancel", methods=["POST"])
 @login_required
 def workflow_run_cancel(run_id: str):
@@ -731,7 +771,13 @@ def workflow_run_cancel(run_id: str):
     try:
         result = request_cancel(run_id, g.user_id)
         if result.get("ok"):
-            return jsonify({"success": True, "data": {"run_id": run_id}})
+            # Flip the DB row to 'cancelled' NOW so the dashboard drops the run
+            # from "In progress" and the concurrency slot frees at once — the
+            # worker unwinds cooperatively in the background (see helper docs).
+            cancelled_now = _mark_project_cancelled_now(run_id, g.user_id)
+            return jsonify({"success": True, "data": {
+                "run_id": run_id, "cancelled": cancelled_now,
+            }})
         reason = result.get("reason") or "unknown"
         if reason == "run_not_found":
             # In-memory state lost (backend restart) but the DB row may
