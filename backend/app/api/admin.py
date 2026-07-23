@@ -283,14 +283,19 @@ def admin_stats():
             .limit(10)
         ).all()
 
-        # ── Users tab: per-owner run counts + 10 newest users ──
+        # ── Users tab: per-owner run counts + the full user list ──
+        # Full roster (not just the newest few) so admins can find any user,
+        # ordered by most-recent activity so returning users surface at the
+        # top. Capped so a huge table can't blow up the payload; `truncated`
+        # tells the frontend when the cap was hit.
+        USERS_CAP = 500
         run_counts = dict(s.execute(
             select(Project.owner_id, func.count()).group_by(Project.owner_id)
         ).all())
         recent_user_rows = s.execute(
             select(User.id, User.email, User.created_at, User.last_login_at, User.meta)
-            .order_by(User.created_at.desc())
-            .limit(10)
+            .order_by(func.coalesce(User.last_login_at, User.created_at).desc())
+            .limit(USERS_CAP)
         ).all()
 
     # ── Derive: runs_per_day, 30 contiguous days (fill gaps) ───

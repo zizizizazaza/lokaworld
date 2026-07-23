@@ -173,7 +173,7 @@ export function createAdminDashboard({ onExit } = {}) {
             ${kpiCard('New · 30 days', 'ku-30d', 'grad-blue')}
             ${kpiCard('Active · 7 days', 'ku-active', 'grad-purple')}
             ${chartCard(12, 'New Users', 'Last 30 days', 'ch-users-day')}
-            ${tableCard(12, 'Recent Users', 'Newest first', 'users-recent')}
+            ${tableCard(12, 'All Users', '<span id="users-count"></span>', 'users-recent')}
           </section>
 
           <!-- ══ Section · Runs ══ -->
@@ -809,7 +809,13 @@ export function createAdminDashboard({ onExit } = {}) {
     _fillTable('dash-recent', recent.slice(0, 6).map(_runRow), 'No runs yet.');
     _fillTable('runs-recent', recent.map(_runRow), 'No runs yet.');
     _fillTable('reports-recent', recent.filter((r) => r.status === 'completed').map(_reportRow), 'No completed reports yet.');
-    _fillTable('users-recent', (d.recent_users || []).map(_userRow), 'No users yet.');
+    const usersList = d.recent_users || [];
+    _fillTable('users-recent', usersList.map(_userRow), 'No users yet.');
+    const usersTotal = users.total || 0;
+    const cntEl = $('#users-count');
+    if (cntEl) cntEl.textContent = usersList.length < usersTotal
+      ? `showing ${usersList.length} of ${usersTotal}`
+      : `${usersTotal} total`;
 
     // updated stamp
     const up = $('#adm-updated');
