@@ -130,14 +130,14 @@ def send_run_completed_email(*, user_email: str,
         return False
 
     base = _app_base_url()
-    report_url = f"{base}/#report?project={project_id}"
+    report_url = f"{base}/#studio?project={project_id}"
     duration = _format_dur(started_at, finished_at)
     safe_title = (project_title or "Your analysis").strip()
     # Keep the share row out of the email entirely when no token exists
     # so the recipient never sees a half-built "share link: " line.
     share_block = ""
     if share_token:
-        share_url = f"{base}/?share={share_token}#report?project={project_id}"
+        share_url = f"{base}/?share={share_token}#studio?project={project_id}"
         share_block = (
             f'<tr><td style="padding-top:16px;font-size:13px;'
             f'color:#6b7280;line-height:1.55;">'

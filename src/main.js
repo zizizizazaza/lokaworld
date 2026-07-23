@@ -11,6 +11,7 @@ import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
 import { createStudio } from './screens/studio.js';
+import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -173,6 +174,9 @@ function _refreshNavUser() {
     _navSignin.style.display = '';
   }
 }
+// The admin console is intentionally unlinked from any UI button — it's
+// reached only by typing #admin in the URL, then passing the token gate
+// (see screens/admin.js).
 _refreshNavUser();
 // Backfill the email on the backend for users who logged in before
 // the sync endpoint existed. Idempotent — running every boot just
@@ -250,7 +254,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -402,7 +406,7 @@ function goToScreen(index, opts = {}) {
   //   - landing(0): hidden (it has its own marketing nav)
   //   - login(5): hidden (own minimal header)
   //   - all other screens (workflow + dashboard): shown
-  if (index === 0 || index === 5 || index === 8) {
+  if (index === 0 || index === 5 || index === 8 || index === 10) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
@@ -766,7 +770,11 @@ function init() {
   });
   // Index 9: studio — the new two-pane (chat + workbench) session prototype.
   const studio = createStudio(() => goToScreen(0), () => goToScreen(6));
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio);
+  // Index 10: admin — read-only analytics console (Datta-style skin). Its
+  // own sidebar/header chrome, so the flow-nav is hidden on this screen.
+  // "Back to app" / brand click returns to the user's dashboard (6).
+  const admin = createAdminDashboard({ onExit: () => goToScreen(6) });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -1002,13 +1010,13 @@ function init() {
     const m = hash.match(/project=([^&]+)/);
     const pid = m && m[1] ? decodeURIComponent(m[1]) : null;
     if (pid) {
-      // Run on the next tick so the screens are wired up first
-      // (createReport sets el._loadProject in its constructor body
-      // before init() returns). Without this delay the loadProject
-      // call lands on undefined.
+      // Route shared links into the STUDIO workbench (screen 9), not the
+      // legacy #report page — regardless of the hash (older links carry
+      // #report?project=…, which we still send to Studio). Studio's
+      // _onActivate detects share mode and renders the report read-only
+      // via the share-token-authorized project bundle.
       setTimeout(() => {
-        loadProjectIntoAllScreens(pid);
-        goToScreen(4, { replaceHistory: true, project: pid });
+        goToScreen(9, { replaceHistory: true, project: pid });
       }, 0);
     } else {
       console.warn('share mode: missing project_id in hash');

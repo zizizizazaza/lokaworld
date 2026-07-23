@@ -12,6 +12,7 @@
 //   GET  /api/workflow/<id>           -> retrieve cached DAG
 
 import { authFetch } from './api.js';
+import { isShareMode, withShareToken } from './share_mode.js';
 
 /**
  * Studio intake router (non-stream JSON). Prefer streamTriageIntake for UX.
@@ -417,7 +418,13 @@ export async function fetchRunGraph(runId) {
  * @returns {Promise<{events: object[], cursor: number}|null>}
  */
 export async function fetchRunTimeline(runId, cursor = 0) {
-  const res = await authFetch(`/api/workflow/run/${runId}/timeline?cursor=${cursor}`);
+  const path = `/api/workflow/run/${runId}/timeline?cursor=${cursor}`;
+  // Shared read-only viewers are anonymous — the timeline endpoint accepts
+  // ?share=<token> for the completed project that owns this run. Use a plain
+  // fetch with the token in the query (no Authorization header to send).
+  const res = isShareMode()
+    ? await fetch(withShareToken(path))
+    : await authFetch(path);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`fetchRunTimeline ${res.status}`);
   const body = await res.json();

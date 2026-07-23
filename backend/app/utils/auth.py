@@ -26,6 +26,7 @@ NEVER set ALLOW_ANON.
 
 from __future__ import annotations
 
+import hmac
 import os
 import time
 from functools import wraps
@@ -241,3 +242,50 @@ def login_required(fn):
 def get_current_user_id() -> Optional[str]:
     """Return the verified user_id for the current request, or None."""
     return getattr(g, "user_id", None)
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Admin gate — token-based access to the read-only analytics console.
+#
+# A single shared secret `ADMIN_TOKEN` (set in .env) guards every
+# /api/admin/* endpoint. The frontend collects it from a gate prompt on
+# the #admin route and sends it as the `X-Admin-Token` header on each
+# admin request. Access is independent of Privy login — the token alone
+# authorizes.
+#
+# Fail closed: if ADMIN_TOKEN is not configured on the server, admin
+# access is DENIED (no dev-open fallback — this is a privileged surface).
+# ──────────────────────────────────────────────────────────────────────
+
+
+def admin_token_configured() -> bool:
+    """True when ADMIN_TOKEN is set on the server."""
+    return bool((os.environ.get("ADMIN_TOKEN") or "").strip())
+
+
+def check_admin_token(provided: Optional[str]) -> bool:
+    """Constant-time compare the provided token against ADMIN_TOKEN.
+    Returns False when the server has no token configured (fail closed)."""
+    expected = (os.environ.get("ADMIN_TOKEN") or "").strip()
+    provided = (provided or "").strip()
+    if not expected or not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def admin_required(fn):
+    """Decorator: 403 unless the request carries a valid X-Admin-Token.
+    Independent of Privy login — the token alone authorizes admin access."""
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if not check_admin_token(request.headers.get("X-Admin-Token", "")):
+            code = "admin_token_required" if admin_token_configured() else "admin_not_configured"
+            return jsonify({
+                "success": False,
+                "error": "admin access denied",
+                "code": code,
+            }), 403
+        return fn(*args, **kwargs)
+
+    return wrapped

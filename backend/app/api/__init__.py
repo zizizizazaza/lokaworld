@@ -25,3 +25,6 @@ from .dashboard import dashboard_bp  # noqa: E402, F401
 
 # Population / survey simulation endpoints (Aaru-style subsystem).
 from .panel import panel_bp  # noqa: E402, F401
+
+# Read-only admin analytics console (users / runs / reports).
+from .admin import admin_bp  # noqa: E402, F401

@@ -676,8 +676,28 @@ def workflow_run_entities(run_id: str):
     return jsonify({"success": True, "data": data})
 
 
+def _share_grants_run(run_id: str) -> bool:
+    """True if the request's ?share=<token> is a valid COMPLETED-project share
+    token whose project owns this run_id (the shared report's own run). Lets an
+    anonymous shared viewer read that run's timeline read-only — the same trust
+    boundary as the /data + report.pdf share reads."""
+    raw = (request.args.get("share") or "").strip()
+    if not raw or len(raw) < 12 or len(raw) > 80:
+        return False
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            p = (s.query(Project)
+                  .filter(Project.share_token == raw)
+                  .first())
+            return bool(p and p.status == "completed" and p.run_id == run_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"share-run resolve failed: {e}")
+        return False
+
+
 @workflow_bp.route("/run/<run_id>/timeline", methods=["GET"])
-@login_required
 def workflow_run_timeline(run_id: str):
     """Return timeline events appended after `cursor` (default 0).
 
@@ -697,6 +717,13 @@ def workflow_run_timeline(run_id: str):
 
     Returns 404 if the run is unknown (never started or already evicted).
     """
+    # Dual-auth: a share token for the completed project that owns this run
+    # (read-only shared viewer) OR the normal login. Mirrors project /data.
+    if not _share_grants_run(run_id):
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
     try:
         cursor = int(request.args.get("cursor", "0") or "0")
     except (TypeError, ValueError):
