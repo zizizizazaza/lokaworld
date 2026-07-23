@@ -736,9 +736,10 @@ export const USE_CASE_DEMOS = [
       outcomeVars: 'Public cost committed vs the revenue that covers it (does it pay for itself?) · genuinely new tax receipts · net economic activity retained after displacement · durable vs one-off effect · temporary vs lasting jobs · who captures the gain.',
       horizonLabel: 'Tournament window (2026 Q2–Q3) + long run',
     },
-    // 02 · Method narrative — Fed-intro-paragraph-2 style: what data we pulled
-    // and how we simulated it, in plain prose. Honest: only what the run did.
-    methodNarrative: 'We instantiate a <b>496-agent</b> world model of the actors in this decision — national finance and statistics ministries, host-city finance offices, FIFA and the organizing entity, host businesses and taxpayers — and run it over <b>10 rounds</b> against a no-tournament 2026 counterfactual, letting each agent form and revise positions as the funding question unfolds. Tax additionality, retained activity and the local fiscal balance are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    // 02 · Method — a one-line conclusion headline + a quieter description
+    // (MGI/OWID "title + note" structure). Honest: only what the run did.
+    methodHeadline: 'We rebuild the funding decision as a live <b>496-agent</b> world model, run over <b>10 rounds</b> against a no-tournament 2026 counterfactual.',
+    methodNarrative: 'National finance and statistics ministries, host-city finance offices, FIFA and the organizing entity, host businesses and taxpayers each form and revise positions as the funding question unfolds. Tax additionality, retained activity and the local fiscal balance are read off the agents\' aggregated behaviour — scenario estimates grounded in the public sources cited throughout, not forecasts.',
     // 02 · Method — only what this run actually did (status:'active').
     method: [
       { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 496 agents over 10 rounds. Stakeholder agents (finance & statistics ministries, host-city offices, FIFA, businesses, taxpayers) take positions, and the government-wide stance is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
@@ -763,7 +764,8 @@ export const USE_CASE_DEMOS = [
         { name: 'New local tax receipts', lo: 180, hi: 320 },
         { name: 'Incremental public cost', lo: 300, hi: 550, primary: true },
       ],
-      conclusion: 'Hosting is a real proposition for economic activity but a leaky one for the public purse. Genuinely new host-city/county tax receipts (an estimated <b>$180–320M</b>) fall short of the incremental public host costs they must cover (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Retained activity is larger — <b>$2.9–4.3B</b> in the base scenario — but is not cash available to repay those local costs. Figures are scenario estimates, not forecasts.',
+      headline: 'A real economic-activity win — an estimated <b>$2.9–4.3B</b> retained — but a leaky one for the local public purse, which nets just <b>−$370M to +$20M</b>.',
+      conclusion: 'Genuinely new host-city/county tax receipts (an estimated <b>$180–320M</b>) fall short of the incremental public host costs they must cover (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Retained activity is larger — <b>$2.9–4.3B</b> in the base scenario — but is not cash available to repay those local costs. Figures are scenario estimates, not forecasts.',
       // Six-requirement KPIs — each foot carries net · timeframe · vs-baseline.
       kpis: [
         { value: '−$370M to +$20M', label: 'Net local public fiscal balance', sub: 'new local tax minus incremental public cost (excl. unpriced legacy)', foot: 'net · local govt · vs. no-tournament baseline', primary: true },

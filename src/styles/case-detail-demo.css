@@ -4036,13 +4036,13 @@ body.is-case .flow-nav {
   border-top: 1px solid rgba(233, 238, 244, 0.12);
 }
 
-/* 04 · Full report archive — tighten prose to a comfortable reading measure
-   (~68ch); tables and figures stay full-width. Cleaner sim-quote styling. */
+/* 04 · Full report archive — comfortable reading measure that still fills the
+   wide column; tables and figures stay full-width. Cleaner sim-quote styling. */
 .cd-doc .cd-report-section__body > p,
 .cd-doc .cd-report-section__body > ul,
-.cd-doc .cd-report-section__body > ol { max-width: 68ch; }
+.cd-doc .cd-report-section__body > ol { max-width: 86ch; }
 .cd-doc .cd-report-section__body blockquote {
-  max-width: 68ch; margin: 18px 0; padding: 4px 18px;
+  max-width: 86ch; margin: 18px 0; padding: 4px 18px;
   border-left: 3px solid rgba(169, 133, 63, 0.45);
   color: var(--ink-soft); font-style: italic;
 }
@@ -4092,13 +4092,22 @@ body.is-case .flow-nav {
 /* chapter heading (H2) on the flipped dark chapters */
 .cd-main.cd-doc .cd-chapter--dark .cd-chapter__title { color: var(--ink, #1c2530); }
 
-/* chart panel (.cd-main prefix beats the --dark-scoped originals) */
+/* chart panel (.cd-main prefix beats the --dark-scoped originals) — flat MGI
+   card: hairline border, NO drop shadow, no glass blur (shadows read dated). */
+.cd-doc .cd-chart-panel,
 .cd-doc .cd-chart-panel--dark {
   background: #fff; border: 1px solid var(--line, rgba(28,37,48,0.12));
+  box-shadow: none;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .cd-main.cd-doc .cd-chart-panel--dark .cd-chart-panel__title { color: var(--ink, #1c2530); }
 .cd-main.cd-doc .cd-chart-panel--dark .cd-chart-panel__sub,
 .cd-main.cd-doc .cd-chart-panel--dark .cd-chart-horizon { color: var(--ink-soft, #54585c); }
+/* infographic cards: same flat treatment (no dated drop shadow / cream fill) */
+.cd-doc .cd-infographic {
+  box-shadow: none; background: #fff;
+  border-color: var(--line, rgba(28,37,48,0.12));
+}
 
 /* numbered findings — .cd-main prefix raises specificity above the later
    generic .cd-finding rules so the light remap wins regardless of order. */
@@ -4317,8 +4326,8 @@ body.is-case .flow-nav {
 }
 /* the scroll thread + reading ornament: off for this case */
 .cd-main.cd-doc .cd-timeline { display: none; }
-/* TOC fold-out sub-list (the "dropdown"): keep the rail flat + calm */
-.cd-main.cd-doc .cd-toc__sub { display: none !important; }
+/* TOC fold-out sub-list: show the report's sections nested under 04 when active */
+.cd-main.cd-doc .cd-toc__sub { padding-left: 14px; margin-left: 13px; }
 /* slimmer rail typography */
 .cd-main.cd-doc .cd-toc__label { font-size: 10px; }
 .cd-main.cd-doc a.cd-toc__row { font-size: 13px; padding: 6px 6px 6px 12px; }
@@ -4328,13 +4337,24 @@ body.is-case .flow-nav {
    real-data exhibit right), clean tables, no drop-cap, quiet quotes.
    ══════════════════════════════════════════════════════════════════════ */
 /* two-column section */
-.cd-main.cd-doc .cd-sec-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
-  gap: clamp(28px, 3.4vw, 64px);
-  align-items: start;
+/* NO float. The exhibit stacks full-width beneath its prose (a stable single
+   column — figures never sit beside text, so line widths never jump). */
+.cd-main.cd-doc .cd-sec-cols { display: block; }
+.cd-main.cd-doc .cd-sec-cols > .cd-sec-ex {
+  float: none;
+  width: 100%;
+  max-width: none;
+  margin: 26px 0 8px;
 }
-@media (max-width: 980px) { .cd-main.cd-doc .cd-sec-cols { grid-template-columns: 1fr; } }
+.cd-main.cd-doc .cd-sec-ex--note {
+  border-top: 2px solid var(--accent, #2a5bd7);
+}
+.cd-main.cd-doc .cd-sec-note__q {
+  margin: 12px 0 0; font-family: 'Source Serif 4', Georgia, serif;
+  font-size: 17px; line-height: 1.5; font-style: italic;
+  color: var(--ink, #1c2530); letter-spacing: -0.005em;
+}
+.cd-main.cd-doc .cd-sec-note__q strong { font-weight: 600; font-style: normal; }
 /* exhibit column — sticky so the chart rides beside the prose (MGI feel) */
 .cd-main.cd-doc .cd-sec-ex {
   position: sticky; top: 96px;
@@ -4594,25 +4614,189 @@ body.is-case .flow-nav {
    ══════════════════════════════════════════════════════════════════════ */
 /* Type: conclusion paragraph + KPI figures → sans (match the clean findings/
    body). Serif stays only on display headings (hero + chapter titles). */
+/* Section leads — Research question · Method intro · Result headline share
+   ONE editorial treatment (was 3 different fonts/sizes/weights/colours): serif
+   display, medium weight, ink colour, one wide reading measure so none of them
+   is crammed into a narrow strip. */
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote,
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote--dark,
+.cd-main.cd-case--world-cup-2026 .cd-lead-head,
+.cd-main.cd-case--world-cup-2026 .cd-run-intro,
 .cd-main.cd-case--world-cup-2026 .cd-sc-lead {
+  font-family: 'Source Serif 4', Georgia, serif;
+  font-weight: 500;
+  font-size: clamp(22px, 2.05vw, 27px);
+  line-height: 1.42;
+  letter-spacing: -0.006em;
+  color: var(--ink, #1c2530);
+  max-width: 54ch;
+}
+/* the conclusion headline sits directly above its description */
+.cd-main.cd-case--world-cup-2026 .cd-lead-head { margin: 0 0 14px; }
+/* description tier — quieter, smaller sans under the headline so the takeaway
+   reads at a glance and the detail supports it (MGI / OWID "chart title + note"). */
+.cd-main.cd-case--world-cup-2026 .cd-lead-desc {
   font-family: 'Inter Tight', system-ui, sans-serif;
-  font-weight: 600; letter-spacing: -0.012em; font-size: clamp(20px, 1.9vw, 25px);
-  line-height: 1.45; max-width: 52ch;
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.62;
+  letter-spacing: 0;
+  color: var(--ink-soft, #54585c);
+  max-width: 62ch;
+  margin-top: 0;
+}
+.cd-main.cd-case--world-cup-2026 .cd-lead-desc b,
+.cd-main.cd-case--world-cup-2026 .cd-lead-desc strong {
+  font-weight: 600; color: var(--ink, #1c2530);
+}
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote b,
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote strong,
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote--dark b,
+.cd-main.cd-case--world-cup-2026 .cd-scenario-quote--dark strong,
+.cd-main.cd-case--world-cup-2026 .cd-run-intro b,
+.cd-main.cd-case--world-cup-2026 .cd-run-intro strong,
+.cd-main.cd-case--world-cup-2026 .cd-sc-lead b,
+.cd-main.cd-case--world-cup-2026 .cd-sc-lead strong {
+  font-weight: 600; color: var(--ink, #1c2530);
 }
 .cd-main.cd-case--world-cup-2026 .cd-stat-tile__num,
 .cd-main.cd-case--world-cup-2026 .cd-stat-tile.is-primary .cd-stat-tile__num {
-  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-family: 'Familjen Grotesk', 'Inter Tight', system-ui, sans-serif;
   font-weight: 700; letter-spacing: -0.02em;
 }
 
-/* Exhibits: embed inline in the content (NOT sticky, text no longer follows
-   a narrow column). Single-column section; chart is a full-width figure. */
-.cd-main.cd-case--world-cup-2026 .cd-sec-cols { display: block; }
+/* Exhibits: two-column beside the prose but NOT sticky — the chart scrolls
+   with its section (a short exhibit paired to a short passage), and the prose
+   column stays dominant so the text never gets cramped. */
 .cd-main.cd-case--world-cup-2026 .cd-sec-ex {
-  position: static; top: auto; max-width: 720px;
-  margin: 26px 0 4px; padding-top: 16px;
+  position: static; top: auto;
+  margin: 6px 0 0; padding-top: 14px;
   border-top: 1px solid var(--line, rgba(28,37,48,0.12));
 }
 .cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > p,
 .cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > ul,
-.cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > ol { max-width: 68ch; }
+.cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > ol { max-width: none; }
+
+/* Type roles: Familjen Grotesk = headings/titles/figures (the characterful
+   font); Inter Tight = body/paragraphs; JetBrains Mono = small data labels.
+   (Restores the Familjen headings; only the flashy SERIF was the problem.) */
+.cd-main.cd-case--world-cup-2026 .cd-finding__title,
+.cd-main.cd-case--world-cup-2026 .cd-method-card__title,
+.cd-main.cd-case--world-cup-2026 .cd-stat-tile__lbl,
+.cd-main.cd-case--world-cup-2026 .cd-hero-out,
+.cd-main.cd-case--world-cup-2026 .cd-hero-out--finding {
+  font-family: 'Familjen Grotesk', 'Inter Tight', system-ui, sans-serif;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Report archive (04) — tightened MGI type system. Was 30+ distinct type
+   styles on one screen (serif sub-heads, inline mono numbers, two blues,
+   near-duplicate sizes). Collapse to: one sans body at one size/weight, a bold
+   "lede" sentence opening each paragraph, ONE accent blue, one mono label size.
+   ══════════════════════════════════════════════════════════════════════════ */
+/* body + the opener share ONE size/weight — the opener is no longer a 20px block */
+.cd-main.cd-doc .cd-report-section__body,
+.cd-main.cd-doc .cd-report-section__body > p,
+.cd-main.cd-doc .cd-report-section__body > p.cd-lede-para {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 16px; font-weight: 400; line-height: 1.7;
+  color: var(--ink-soft, #54585c);
+}
+.cd-main.cd-doc .cd-report-section__body > p.cd-lede-para { margin-bottom: 16px; }
+/* the bold conclusion sentence that opens each paragraph (MGI lede) */
+.cd-main.cd-doc .cd-lede-sentence,
+.cd-main.cd-doc .cd-lede-sentence strong {
+  font-weight: 600; color: var(--ink, #1c2530);
+}
+/* inline figures/emphasis in body prose: NOT bold. Every number in this report
+   is wrapped in <strong>; bolding them all turned the page into a sea of black
+   and killed the hierarchy. Numbers now read as normal prose in a marginally
+   darker ink — the ONE bold thing on the page is the section's lede conclusion. */
+.cd-main.cd-doc .cd-report-section__body p strong,
+.cd-main.cd-doc .cd-report-section__body li strong,
+.cd-main.cd-doc .cd-report-section__body .cd-num {
+  font-family: inherit; font-weight: 400; color: var(--ink, #1c2530);
+  font-variant-numeric: tabular-nums;
+}
+/* the section lede conclusion is the single emphasis level */
+.cd-main.cd-doc .cd-lede-sentence,
+.cd-main.cd-doc .cd-lede-sentence strong {
+  font-weight: 600; color: var(--ink, #1c2530);
+}
+/* figures & tables always take the FULL column and clear the floated exhibit —
+   never squeezed into a narrow strip beside it (that was the "长短不一" mess) */
+.cd-main.cd-doc .cd-report-section__body .report-data-table,
+.cd-main.cd-doc .cd-report-section__body .inline-chart,
+.cd-main.cd-doc .cd-report-section__body table {
+  clear: both; width: 100%;
+}
+.cd-main.cd-doc .cd-report-section__body .report-data-table { margin: 20px 0; overflow-x: auto; }
+/* department-position blocks: drop the serif sub-head — sans, like everything else */
+.cd-main.cd-doc .cd-qual__title {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 15px; font-weight: 600; letter-spacing: -0.005em;
+}
+/* one mono size for every eyebrow / label / caption / source line */
+.cd-main.cd-doc .cd-qual__lbl,
+.cd-main.cd-doc .cd-infographic__cap,
+.cd-main.cd-doc .cd-sec-ex__src,
+.cd-main.cd-doc .cd-sec-ex__num { font-size: 10px; }
+/* citations: unify to the ONE accent blue as a quiet underlined link (no pill,
+   no second blue, no 🔗 icon). ID prefix matches the global #screen id spec. */
+#screen-case-detail .cd-doc .ev-cite,
+#screen-case-detail .cd-doc .ev-cite--deep {
+  background: none !important; border: 0 !important; border-radius: 0 !important;
+  border-bottom: 1px solid rgba(42, 91, 215, 0.4) !important;
+  color: var(--accent, #2a5bd7) !important;
+  font-family: 'Inter Tight', system-ui, sans-serif !important;
+  font-size: 14px !important; font-weight: 500 !important; padding: 0 1px !important;
+}
+#screen-case-detail .cd-doc .ev-cite__ico { display: none !important; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ROOT-CAUSE FIX (report archive looked "messy"): the cause was UNSTABLE WIDTH.
+   Prose ran 1006px while a 422px chart floated beside it and tables went full
+   width — line widths jumped 1006/584/422/full within one screen, so the eye
+   found no stable grid. Fix = ONE stable column: prose, quotes, tables and
+   charts are all the SAME width, top to bottom, no floats. Plus: blockquotes
+   drop their grey-box/serif-italic/quote-mark texture down to one quiet rule.
+   ══════════════════════════════════════════════════════════════════════════ */
+.cd-main.cd-doc .cd-report__col { max-width: 940px; }
+.cd-main.cd-doc .cd-report-section__body > p,
+.cd-main.cd-doc .cd-report-section__body > ul,
+.cd-main.cd-doc .cd-report-section__body > ol,
+.cd-main.cd-doc .cd-report-section__body blockquote { max-width: none; }
+/* one quiet quote texture — thin accent rule, sans, muted; no box, no italic,
+   no giant quote mark (uses !important to beat the report's inline styles) */
+.cd-main.cd-doc .cd-report-section__body blockquote {
+  background: none !important;
+  border: 0 !important;
+  border-left: 2px solid rgba(42, 91, 215, 0.35) !important;
+  border-radius: 0 !important;
+  font-style: normal !important;
+  font-family: 'Inter Tight', system-ui, sans-serif !important;
+  font-size: 15px !important;
+  line-height: 1.62 !important;
+  color: var(--ink-soft, #54585c) !important;
+  padding: 2px 0 2px 18px !important;
+  margin: 18px 0 !important;
+}
+.cd-main.cd-doc .cd-report-section__body blockquote p {
+  margin: 0 !important; font-family: inherit !important;
+  font-style: normal !important; color: inherit !important; font-size: inherit !important;
+}
+.cd-main.cd-doc .cd-report-section__body blockquote::before { display: none !important; }
+
+/* Table headers: drop the ALL-CAPS mono treatment (tiring to read on long
+   labels like "Counterfactual adjustment relevant to public returns"). Sans,
+   normal case, allowed to wrap so wide tables stop forcing horizontal scroll. */
+.cd-main.cd-doc .cd-report-section__body th {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 600;
+  color: var(--ink, #1c2530);
+  white-space: normal;
+  vertical-align: bottom;
+}

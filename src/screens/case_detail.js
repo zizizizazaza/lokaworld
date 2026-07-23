@@ -926,10 +926,10 @@ function _exSentiment(tl) {
   return _exFrame(grid + `<path d="${d}" fill="none" stroke="${EX_BLUE}" stroke-width="2.2"/>` + dots + xlbl, W, H);
 }
 // section-title → exhibit mapping (real analytics only; honest takeaways)
-function _sectionExhibit(title, an, exNum) {
-  if (!an) return '';
+function _sectionExhibit(title, an, exNum, body) {
   const t = title || '';
   let svg = '', head = '', sub = '';
+  if (an) {
   if (/executive/i.test(t) && an.gdp) {
     svg = _exGdp(an.gdp); head = 'Tournament-window activity runs above the no-event baseline — a pulse, not a level shift.';
     sub = 'Simulated activity index vs no-tournament baseline · by simulation week';
@@ -943,15 +943,49 @@ function _sectionExhibit(title, an, exNum) {
     svg = _exSentiment(an.sentiment); head = 'Stakeholder sentiment stays cautious — it recovers but never runs hot.';
     sub = 'Aggregate sentiment score by simulation round (0–100)';
   }
-  if (!svg) return '';
-  return `
+  }
+  if (svg) {
+    return {
+      isData: true,
+      html: `
     <aside class="cd-sec-ex">
       <div class="cd-sec-ex__num">Exhibit ${exNum}</div>
       <h4 class="cd-sec-ex__head">${_esc(head)}</h4>
       <div class="cd-sec-ex__sub">${_esc(sub)}</div>
       <div class="cd-sec-ex__fig">${svg}</div>
       <div class="cd-sec-ex__src">Source · Loka multi-agent simulation (496 agents · 10 rounds)</div>
-    </aside>`;
+    </aside>`,
+    };
+  }
+  // No data exhibit → no right-column element. Text-only sections read as a
+  // clean single column (title → conclusion → description), not a padded-out
+  // pull-quote. (Margin notes were removed: they added a serif-italic style and
+  // duplicated the prose, muddying the type system.)
+  return { html: '', isData: false };
+}
+
+// Pull a short "key point" out of a section body for the margin note. Reports
+// lead with quantified claims, so prefer the first substantive sentence that
+// carries a figure (digit / % / currency / range); fall back to the first
+// real sentence, and only then to a bolded run. Avoids weak label-fragments
+// like "Scenario framing." Returns sanitized text (≤180 chars) or ''.
+function _sectionKeyPoint(body) {
+  if (!body) return '';
+  const plain = body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const clip = (s) => { s = s.trim(); return _esc(s.length > 180 ? s.slice(0, 177).trim() + '…' : s); };
+  const sentences = plain.match(/[^.!?]*[.!?]/g) || [];
+  const substantive = sentences
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 40 && s.length <= 240);
+  const quant = substantive.find((s) => /[\d]|%|\$|£|€|HK\$|USD/.test(s));
+  if (quant) return clip(quant);
+  if (substantive.length) return clip(substantive[0]);
+  const strong = body.match(/<(?:strong|b)>([\s\S]*?)<\/(?:strong|b)>/i);
+  if (strong) {
+    const txt = strong[1].replace(/<[^>]+>/g, '').trim();
+    if (txt.length >= 20) return clip(txt);
+  }
+  return plain ? clip(plain.slice(0, 180)) : '';
 }
 
 // Generated reports embed <div class="inline-chart" data-chart="gdp|industry|
@@ -1444,13 +1478,15 @@ export function createCaseDetail() {
       } else if (!figCUsed && /\brisk\b|threat/i.test(title)) {
         fig = infographic('c', 'Risk matrix — simulated'); figCUsed = true;
       }
-      const exhibit = secAnalytics ? _sectionExhibit(title, secAnalytics, exNum + 1) : '';
-      if (exhibit) exNum++;
+      const ex = secAnalytics ? _sectionExhibit(title, secAnalytics, exNum + 1, s.body || '') : { html: '', isData: false };
+      const exhibit = ex.html;
+      if (exhibit && ex.isData) exNum++;
+      const colsMod = exhibit && !ex.isData ? ' cd-sec-cols--note' : '';
       const bodyHtml = `<div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>`;
       return `
       <section class="report-section cd-report-section${exhibit ? ' cd-report-section--cols' : ''}">
         <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>
-        ${exhibit ? `<div class="cd-sec-cols">${bodyHtml}${exhibit}</div>` : bodyHtml}
+        ${exhibit ? `<div class="cd-sec-cols${colsMod}">${bodyHtml}${exhibit}</div>` : bodyHtml}
       </section>`;
     }).join('');
     // Overview infographic leads the whole archive.
@@ -1606,7 +1642,8 @@ export function createCaseDetail() {
         toc: demo.method ? 'Method' : 'The Run',
         title: demo.method ? 'Method' : 'What the run actually did', band: 'light',
         html: `
-          <p class="cd-run-intro">${demo.methodNarrative
+          ${demo.methodHeadline ? `<p class="cd-lead-head reveal">${demo.methodHeadline}</p>` : ''}
+          <p class="cd-run-intro${demo.methodHeadline ? ' cd-lead-desc' : ''}">${demo.methodNarrative
             || (demo.method
               ? 'Not a lookup — a live multi-agent world. Here is the engine that ran it and the real-world sources every figure is grounded in.'
               : 'Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.')}</p>
@@ -1636,7 +1673,8 @@ export function createCaseDetail() {
       {
         id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
         html: outcome ? `
-          ${outcome.conclusion ? `<p class="cd-sc-lead reveal">${outcome.conclusion}</p>` : ''}
+          ${outcome.headline ? `<p class="cd-lead-head reveal">${outcome.headline}</p>` : ''}
+          ${outcome.conclusion ? `<p class="cd-sc-lead reveal${outcome.headline ? ' cd-lead-desc' : ''}">${outcome.conclusion}</p>` : ''}
           ${(outcome.kpis || []).length ? `<div class="cd-kpi-band reveal d1">${_outcomeStatsHtml({ metrics: outcome.kpis })}</div>` : ''}
           ${((outcome.estimates || []).length || (outcome.lines || []).length) ? `
           <figure class="cd-chart-panel cd-chart-panel--dark${outcome.exhibitLabel ? ' cd-exhibit' : ''} reveal d1">
