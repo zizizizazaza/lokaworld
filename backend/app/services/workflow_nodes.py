@@ -1458,12 +1458,28 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                 f"queue without a simulation slot opening — {err}")
         if queued_for == 0:
             logger.info(f"{node.id} queued for a simulation slot: {err}")
+        # Pull our place in line out of the runner's "you are #N in the queue"
+        # message (strict FIFO — see SimulationRunner._fifo_*). 0 = unknown.
+        import re as _re
+        _pm = _re.search(r"#(\d+)", err)
+        position = int(_pm.group(1)) if _pm else 0
+        pos_txt = f", position #{position}" if position else ""
         ctx.emit(node.id, 0,
-                 f"Queued — all simulation slots are busy; waiting for one "
-                 f"to free up ({queued_for // 60} min in queue)")
+                 f"Queued — waiting for a simulation slot{pos_txt} "
+                 f"({queued_for // 60} min in queue)")
+        # Structured event so the frontend can render a distinct "Queued" badge
+        # on the simulation step (not just the plain progress-message text).
+        ctx.emit_event("sim_queued", {
+            "seconds": queued_for,
+            "minutes": queued_for // 60,
+            "position": position,
+        })
         ctx.check_cancel()
         time.sleep(queue_poll)
         queued_for += queue_poll
+    # Slot acquired — clear the queued badge before the rounds start streaming.
+    if queued_for > 0:
+        ctx.emit_event("sim_queued", {"cleared": True})
     ctx.save("04a_start.json", start["data"])
 
     # Map each agent's OASIS user_id → its influence-graph node_id, so the action

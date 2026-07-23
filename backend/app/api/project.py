@@ -532,7 +532,10 @@ def project_share_mint(project_id: str):
         # `project=` lives in the hash (not the query) so the existing
         # hash-routing in main.js picks it up; the token sits in the
         # query so it survives clipboard pastes that strip fragments.
-        share_url = f"{base}/?share={token}#report?project={project_id}"
+        # Route shared links into the Studio workbench view (not the legacy
+        # #report page). Older #report links still resolve — main.js's
+        # share boot routes any shared link to Studio regardless of hash.
+        share_url = f"{base}/?share={token}#studio?project={project_id}"
         return jsonify({"success": True, "data": {
             "token": token,
             "url": share_url,
@@ -589,7 +592,7 @@ def project_share_get(project_id: str):
         return jsonify({"success": True, "data": {
             "shared": True,
             "token": token,
-            "url": f"{base}/?share={token}#report?project={project_id}",
+            "url": f"{base}/?share={token}#studio?project={project_id}",
         }})
     except Exception as e:
         logger.error(f"share get failed: {e}", exc_info=True)

@@ -14,6 +14,7 @@
 // graph and the Report tab renders its real generated sections. With no
 // project (e.g. anon/dev), both fall back to the mock.
 import { fetchProjectData, listProjects, adaptReportForFrontend, markdownToHtml } from '../lib/project_client.js';
+import { isShareMode, withShareToken } from '../lib/share_mode.js';
 import { getUser, getUserDisplay, isLoggedIn } from '../lib/auth.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
@@ -680,6 +681,7 @@ export function createStudio(onExit, onProfile) {
     LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.axesUserSeeded = false; LIVE.allTopics = []; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
+    LIVE.simQueued = false; LIVE.simQueuedMin = 0; LIVE.simQueuedPos = 0;
     _population = null;
     _realProfilesLoaded = false; _realProfilesPromise = null;
   }
@@ -1089,7 +1091,18 @@ export function createStudio(onExit, onProfile) {
         refreshDimsStatus();
         break;
       }
+      case 'sim_queued': {
+        // All machine simulation slots (SIM_MAX_CONCURRENT) are busy — this run
+        // waits for one. Show a distinct "Queued" badge on the simulation step
+        // instead of a stalled 0% round bar. Cleared once a slot is grabbed.
+        if (d.cleared) { LIVE.simQueued = false; }
+        else { LIVE.simQueued = true; LIVE.simQueuedMin = d.minutes || 0; LIVE.simQueuedPos = d.position || 0; }
+        if (!procCard3El) procCard3El = newProcCard();
+        refreshProc3();
+        break;
+      }
       case 'round_progress': {
+        LIVE.simQueued = false;   // rounds are streaming → no longer queued
         LIVE.totalRounds = d.total || LIVE.totalRounds;
         const cur = d.round ?? d.current ?? 0;
         const advanced = cur > LIVE.appendedRound;
@@ -3737,6 +3750,26 @@ export function createStudio(onExit, onProfile) {
     const total = totalRoundsNow();
     const pct = Math.min(100, Math.round((state.simRound / (total || 1)) * 100));
     const done = state.stageIdx >= 4;
+    // Waiting for a machine simulation slot (SIM_MAX_CONCURRENT full): show a
+    // distinct queued state rather than a 0% round bar (which reads as a stall).
+    // The run starts automatically the moment a slot frees. Gated on a LIVE,
+    // non-stopped run so it NEVER shows on a cancelled/completed/restored view
+    // (which set LIVE.stopped) even if a stale flag lingers.
+    if (!done && LIVE.simQueued && LIVE.active && !LIVE.stopped) {
+      const pos = LIVE.simQueuedPos > 0 ? ` · #${LIVE.simQueuedPos} in line` : '';
+      const waited = LIVE.simQueuedMin > 0 ? ` · waited ${LIVE.simQueuedMin} min` : '';
+      return `
+      <div class="${NS}-proc">
+        <div class="${NS}-proc-head"><i>◷</i><span>${stepLabel('simulate')}</span></div>
+        <div class="${NS}-queued">
+          <span class="${NS}-queued-dot" aria-hidden="true"></span>
+          <div class="${NS}-queued-main">
+            <b>Queued — waiting for a simulation slot${pos}${waited}</b>
+            <span>All simulation slots are busy right now. Runs start in the order they arrive — yours begins automatically when it reaches the front.</span>
+          </div>
+        </div>
+      </div>`;
+    }
     const groups = roundGroupsNow();
     const allTopics = groups.flatMap((g) => g.topics || []);
     const topicCount = allTopics.length;
@@ -4069,6 +4102,9 @@ export function createStudio(onExit, onProfile) {
   // the project dir) and replayed on session restore — refresh no longer
   // wipes the conversation. Both directions fail soft.
   async function replayChatHistory(pid) {
+    // Shared read-only viewers have the chat pane hidden and no auth for the
+    // (login-gated) chat endpoint — skip the fetch entirely.
+    if (isShareMode()) return;
     try {
       const { authFetchJson } = await import('../lib/api.js');
       const res = await authFetchJson(`/api/project/${encodeURIComponent(pid)}/chat`);
@@ -4828,14 +4864,7 @@ export function createStudio(onExit, onProfile) {
         renderConfigWork(); // re-render fields with the restored values
       });
     }
-    if (runBtn) runBtn.addEventListener('click', () => {
-      // A run still executing → confirm, cancel it, WAIT, then relaunch
-      // clean. (Clicking straight into runSimulation used to orphan the
-      // in-flight run and bounce off the one-run-per-account 429.)
-      if (LIVE.active && !LIVE.stopped && LIVE.runId && state.phase === 'simulating') {
-        confirmCancelAndRerun();
-        return;
-      }
+    if (runBtn) runBtn.addEventListener('click', async () => {
       const kind = configChangeKind();
       // A config-only change (rounds/agents/models…) on a REAL report cannot be
       // faked by the mock resim() — renderRealReport() ignores the resim seed,
@@ -4843,12 +4872,29 @@ export function createStudio(onExit, onProfile) {
       // Changing simulation parameters must actually re-run the backend. Only
       // the pure-mock demo report (no real report loaded) keeps the light resim.
       const realReportLoaded = LIVE.active && state.realReport;
-      if (kind === 'new' || state.stageIdx < STAGES.length || realReportLoaded) {
+      // A run still executing → confirm, cancel it, WAIT, then relaunch clean.
+      const midRun = LIVE.active && !LIVE.stopped && LIVE.runId && state.phase === 'simulating';
+      const willRunReal = midRun || kind === 'new'
+        || state.stageIdx < STAGES.length || realReportLoaded;
+      if (willRunReal) {
+        // A real backend run is an account action — gate it EXACTLY like the
+        // composer submit (login → invite approval → one-run cap). This closes
+        // the hole where a logged-out shared viewer could launch a real run
+        // straight from the Config tab, bypassing every check.
+        if (!requireLogin()) return;
+        // Shared read-only view: running belongs in the visitor's OWN Studio,
+        // not the shared session (the cached share token would 403 the new
+        // run's data fetches). Send them to a clean Studio.
+        if (isShareMode()) { _shareHardNav('#studio'); return; }
+        if (midRun) { confirmCancelAndRerun(); return; }
+        if (!await requireInvite()) return;
+        if (!await requireNoActiveRun()) return;
         // Structural change, an unfinished prior run, OR any change to a real
         // report → full rebuild on a clean slate that keeps the edited config.
         startFreshRun();
       } else {
         // Config-only change on the MOCK demo report → light re-sim of outputs.
+        // Pure client-side (no backend), so no login/invite gate needed.
         bubble('user', 'Update & re-run →');
         state.tab = 'report';
         snapshotRun();             // config is now the baseline for the next diff
@@ -5217,7 +5263,7 @@ export function createStudio(onExit, onProfile) {
   // SAME event consumer the live run uses (instant, no pacing), then the
   // completion chain drops the summary + report card. Old projects without a
   // run_id degrade to the read-only tabs (previous behaviour).
-  async function restoreSession(pid) {
+  async function restoreSession(pid, opts = {}) {
     // Switching to a saved session — bump the token and capture it, so a
     // slower restore the user navigated away from can't write its bundle /
     // replayed timeline / summary into whatever session is now on screen.
@@ -5261,7 +5307,9 @@ export function createStudio(onExit, onProfile) {
       state.ready = true;
       state.simStarted = true;
       state.phase = 'report';
-      state.tab = 'record';
+      // Owner restore lands on Discussion; a shared report link lands on the
+      // Report tab (opts.landingTab). Both keep every other tab available.
+      state.tab = opts.landingTab || 'record';
       // The report exists in a restored session — its tab is immediately
       // available (the open-from-card gate is for fresh completions).
       state.reportOpened = true;
@@ -6009,8 +6057,16 @@ export function createStudio(onExit, onProfile) {
             if (pid) {
               if (label) label.textContent = 'Preparing…';
               try {
-                const { authFetch } = await import('../lib/api.js');
-                const res = await authFetch(`/api/project/${encodeURIComponent(pid)}/report.pdf`);
+                // report.pdf accepts ?share=<token> (dual-auth, like /data), so
+                // a shared viewer gets the real vector PDF too — send the token
+                // via the query since they have no Authorization header.
+                let res;
+                if (isShareMode()) {
+                  res = await fetch(withShareToken(`/api/project/${encodeURIComponent(pid)}/report.pdf`));
+                } else {
+                  const { authFetch } = await import('../lib/api.js');
+                  res = await authFetch(`/api/project/${encodeURIComponent(pid)}/report.pdf`);
+                }
                 if (res.ok) {
                   const blob = await res.blob();
                   const url = URL.createObjectURL(blob);
@@ -6040,8 +6096,24 @@ export function createStudio(onExit, onProfile) {
             }
           } finally { btn.disabled = false; }
         } else if (act === 'share') {
-          const { openShareModal } = await import('../components/share_modal.js');
-          openShareModal({ projectId: pid, projectTitle: title });
+          if (isShareMode()) {
+            // Read-only viewer: "Share" copies the link they're already on —
+            // minting/revoking a share token is owner-only (401 for anon).
+            const label = btn.querySelector('span');
+            try {
+              await navigator.clipboard.writeText(window.location.href);
+              if (label) {
+                label.textContent = 'Link copied';
+                btn.classList.add('is-copied');
+                setTimeout(() => { label.textContent = 'Share'; btn.classList.remove('is-copied'); }, 1800);
+              }
+            } catch (_) {
+              window.prompt('Share link (Ctrl+C to copy):', window.location.href);
+            }
+          } else {
+            const { openShareModal } = await import('../components/share_modal.js');
+            openShareModal({ projectId: pid, projectTitle: title });
+          }
         } else if (act === 'cite') {
           const now = new Date();
           const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -6093,17 +6165,31 @@ export function createStudio(onExit, onProfile) {
     wireTabs();
   }
 
+  // In share mode, any rail navigation LEAVES the read-only shared view — hard
+  // nav to the clean URL so the ?share= token is dropped and the visitor lands
+  // in the real app (their own Studio if logged in, marketing home otherwise).
+  // This also avoids reusing the shared project's token for the viewer's own
+  // fetches (which would 403).
+  function _shareHardNav(hash) {
+    try { window.location.assign(window.location.pathname + (hash || '')); }
+    catch (_) { window.location.href = window.location.pathname + (hash || ''); }
+  }
   el.querySelector(`#${NS}-back`).addEventListener('click', () => {
+    if (isShareMode()) { _shareHardNav(''); return; }   // → marketing home, share dropped
     stopLiveRun();  // leaving the screen — halt the live pollers (backend keeps running)
     if (typeof onExit === 'function') onExit();
   });
   // Nav rail: New simulation → fresh session; profile → the Profile page;
   // a Recents item → load that (mock) finished session.
-  el.querySelector(`#${NS}-newchat`).addEventListener('click', goHome);
+  el.querySelector(`#${NS}-newchat`).addEventListener('click', () => {
+    if (isShareMode()) { _shareHardNav('#studio'); return; }   // start fresh in the real app
+    goHome();
+  });
   el.querySelector(`#${NS}-profile`).addEventListener('click', () => {
     // The profile pill opens the dashboard — an account-only view. Logged out,
     // pop the login modal instead of navigating into it.
-    if (!requireLogin()) return;
+    if (!requireLogin()) return;   // logged-out shared viewer → sign in, stay on the report
+    if (isShareMode()) { _shareHardNav('#dashboard'); return; }  // logged in → leave to dashboard
     if (typeof onProfile === 'function') onProfile();
   });
   el.querySelector(`#${NS}-navtoggle`).addEventListener('click', () => {
@@ -6167,6 +6253,10 @@ export function createStudio(onExit, onProfile) {
     if (e.target.closest(`.${NS}-nav-rename`)) return;
     const item = e.target.closest(`.${NS}-nav-item`);
     if (!item) return;
+    // Share mode (a logged-in viewer sees their own Recents): opening one of
+    // their projects leaves the shared view — hard nav to the clean URL so the
+    // ?share= token is dropped (else fetchProjectData reuses it and 403s).
+    if (isShareMode()) { _shareHardNav(`#studio?project=${encodeURIComponent(item.dataset.session)}`); return; }
     const sess = SESSIONS.find((s) => s.id === item.dataset.session);
     if (!sess) return;
     if (sess.running) {
@@ -6250,6 +6340,9 @@ export function createStudio(onExit, onProfile) {
     const shell = el.querySelector(`.${NS}-shell`);
     const isMobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width:768px)').matches;
     shell.classList.toggle(`${NS}-collapsed`, isMobile);
+    // Set up the nav rail FIRST (identity + Recents) so it reflects the current
+    // login state — this also drives the shared-view rail below (logged-out vs
+    // logged-in). loadRecents 401s harmlessly for an anonymous viewer.
     window.addEventListener('loka:auth-changed', _onAuthChanged);
     refreshNavIdentity();
     loadRecents();
@@ -6260,6 +6353,18 @@ export function createStudio(onExit, onProfile) {
     // home stays up with passive real-data enrichment for the tabs.
     const m = (window.location.hash || '').match(/project=([^&]+)/);
     const pid = (m && decodeURIComponent(m[1])) || null;
+    // Shared read-only link (?share=<token>): render the shared project's report
+    // in the workbench (full restore — report, population, config, and the
+    // Discussion with core-department highlighting, all from the share-authorized
+    // bundle + timeline). The nav rail set up above shows the normal login-state
+    // chrome, so it reads as a real Studio rather than a stripped shell.
+    if (isShareMode() && pid) {
+      el.classList.add(`${NS}-share`);
+      goWork();
+      start();
+      restoreSession(pid, { landingTab: 'report' });
+      return;
+    }
     // Logged out → never load real/anon project data (restore, reattach, or
     // the passive loadRealData enrichment all hit ALLOW_ANON and would surface
     // shared anonymous projects). Just land on the clean home view; any action
@@ -6521,6 +6626,18 @@ function _injectStyles() {
   .st-body--home{display:block; overflow-y:auto; background:var(--st-paper);}
   .st-body--home > .st-chat, .st-body--home > .st-work{display:none;}
   .st-body--home > .st-home{display:flex;}
+  /* Shared read-only view (?share=<token>): KEEP the login-state nav rail so it
+     reads as a real Studio — logged-out rail (brand + New simulation + "Sign in
+     to run simulations") for anonymous viewers, full rail (avatar + Recents)
+     for logged-in ones. Hide only the conversation pane + composer (a read-only
+     viewer can't chat) and let the workbench fill. The rail's own "Loka World"
+     brand replaces the injected share banner (hidden below). */
+  #screen-studio.st-share .st-chat,
+  #screen-studio.st-share .st-chatfab{display:none !important;}
+  #screen-studio.st-share .st-body{grid-template-columns:1fr;}
+  #screen-studio.st-share .st-work{margin:16px;}
+  #screen-studio.st-share .st-rr-abtn[data-act="new"]{display:none;}   /* the rail already has New simulation */
+  body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
   .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
   .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
@@ -6695,6 +6812,15 @@ function _injectStyles() {
 
   /* Step 4 · Run the Simulation — round progress + per-round discussion blocks. */
   .st-round{margin-bottom:.8rem;}
+  /* Simulation "Queued — waiting for a slot" badge (SIM_MAX_CONCURRENT full). */
+  .st-queued{display:flex; gap:.6rem; align-items:flex-start; margin-top:8px; padding:.7rem .8rem;
+    background:rgba(234,138,60,.09); border:1px solid rgba(234,138,60,.28); border-radius:12px;}
+  .st-queued-dot{flex:none; width:9px; height:9px; margin-top:5px; border-radius:50%; background:#ea8a3c;
+    animation:st-queued-pulse 1.6s ease-out infinite;}
+  @keyframes st-queued-pulse{0%{box-shadow:0 0 0 0 rgba(234,138,60,.45);}70%{box-shadow:0 0 0 7px rgba(234,138,60,0);}100%{box-shadow:0 0 0 0 rgba(234,138,60,0);}}
+  .st-queued-main{display:flex; flex-direction:column; gap:2px; min-width:0;}
+  .st-queued-main b{font-size:.84rem; color:#b3671f; font-weight:600;}
+  .st-queued-main span{font-size:.76rem; color:var(--st-mut); line-height:1.5;}
   .st-round-lbl{font-size:.76rem; color:var(--st-ink); margin-bottom:.4rem;}
   .st-round-lbl b{font-weight:700;}
   .st-round-bar{height:6px; background:var(--st-line); border-radius:99px; overflow:hidden;}

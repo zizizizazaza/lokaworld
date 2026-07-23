@@ -134,7 +134,7 @@ def create_app(config_class=Config):
     # 注册蓝图
     from .api import (graph_bp, simulation_bp, report_bp, chat_bp,
                        project_bp, workflow_bp, auth_bp, dashboard_bp,
-                       panel_bp)
+                       panel_bp, admin_bp)
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
@@ -144,6 +144,7 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(dashboard_bp, url_prefix='/api/dashboard')
     app.register_blueprint(panel_bp, url_prefix='/api/panel')
+    app.register_blueprint(admin_bp, url_prefix='/api/admin')
     
     # 健康检查
     @app.route('/health')

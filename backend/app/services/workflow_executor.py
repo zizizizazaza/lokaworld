@@ -358,7 +358,7 @@ def pause_for_decision(
     return choice
 
 
-def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
+def request_cancel(run_id: str, owner_user_id: str, admin: bool = False) -> Dict[str, Any]:
     """Cooperative cancel: flip the run's cancel flag and unblock any
     decision wait. Returns a dict describing the outcome:
 
@@ -366,6 +366,10 @@ def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
                                     next checkpoint (typically <60s)
       {"ok": False, "reason": ...} — already terminal, foreign owner,
                                     or run not in registry
+
+    `admin=True` skips the ownership check so a privileged caller (the
+    admin console) can cancel ANY user's run. Normal callers pass the
+    owner's id and may only cancel their own runs.
 
     Why cooperative: Python threads can't be force-killed and in-flight
     LLM HTTP requests have no abort path, so cancel reaches a safe
@@ -382,13 +386,13 @@ def request_cancel(run_id: str, owner_user_id: str) -> Dict[str, Any]:
             if not status or status.get("status") not in _LIVE_STATUSES:
                 return {"ok": False, "reason": "run_not_found"}
             owner = status.get("owner_user_id")
-            if owner and owner != owner_user_id:
+            if not admin and owner and owner != owner_user_id:
                 return {"ok": False, "reason": "forbidden"}
             signals().request_cancel(run_id, owner_user_id)
             logger.info(f"run {run_id} cancel published to signal bus "
                         f"by {owner_user_id[:24]}… (run owned by another worker)")
             return {"ok": True}
-        if state.owner_user_id and state.owner_user_id != owner_user_id:
+        if not admin and state.owner_user_id and state.owner_user_id != owner_user_id:
             return {"ok": False, "reason": "forbidden"}
         if state.status in ("completed", "failed", "cancelled"):
             return {"ok": False, "reason": "already_" + state.status}

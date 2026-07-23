@@ -222,6 +222,17 @@ class SimulationRunner:
     # 全局并发上限的原子门闩：名额判定 + spawn + 注册在同一把锁内完成，
     # 两个排队中的 run 同时重试也只会放进一个（见 start_simulation）。
     _spawn_lock = threading.Lock()
+    # STRICT FIFO wait queue for the SIM_MAX_CONCURRENT cap. Maps simulation_id
+    # -> last-seen timestamp, in ARRIVAL order (dict preserves insertion order).
+    # When slots are full a run registers here; a free slot is granted ONLY to
+    # the front-of-queue run, so grants follow arrival order (first-come, first
+    # served) rather than "whoever's 20s retry lands first". Single-worker
+    # deployment, so this in-process dict is authoritative for the whole host.
+    # A waiter that stops polling (cancelled / crashed) goes stale and is pruned
+    # after _QUEUE_STALE_SEC so it can't block the queue forever. All access is
+    # under _spawn_lock. (See start_simulation.)
+    _wait_queue: Dict[str, float] = {}
+    _QUEUE_STALE_SEC = 60   # ~3× the 20s queue poll → a missed-3-polls waiter is gone
     _action_queues: Dict[str, Queue] = {}
     _monitor_threads: Dict[str, threading.Thread] = {}
     _stdout_files: Dict[str, Any] = {}  # 存储 stdout 文件句柄
@@ -311,7 +322,41 @@ class SimulationRunner:
             json.dump(data, f, ensure_ascii=False, indent=2)
         
         cls._run_states[state.simulation_id] = state
-    
+
+    # ── Strict-FIFO wait-queue helpers (all called under _spawn_lock) ────────
+    @classmethod
+    def _fifo_prune(cls, now: float) -> None:
+        """Drop tickets whose waiter stopped polling (cancelled / crashed) so a
+        dead run at the front can't block the queue forever."""
+        for sid in [s for s, ts in cls._wait_queue.items()
+                    if now - ts > cls._QUEUE_STALE_SEC]:
+            cls._wait_queue.pop(sid, None)
+
+    @classmethod
+    def _fifo_touch(cls, simulation_id: str, now: float) -> None:
+        """Register on first sighting (records arrival order) or refresh the
+        heartbeat ts. Refreshing an existing key does NOT reorder the dict, so
+        arrival order is preserved."""
+        cls._wait_queue[simulation_id] = now
+
+    @classmethod
+    def _fifo_position(cls, simulation_id: str) -> int:
+        """1-based position in the arrival-ordered queue (0 if not queued)."""
+        for i, sid in enumerate(cls._wait_queue.keys()):
+            if sid == simulation_id:
+                return i + 1
+        return 0
+
+    @classmethod
+    def _fifo_is_front(cls, simulation_id: str) -> bool:
+        """True if this run is first in line (its turn for a freed slot)."""
+        return next(iter(cls._wait_queue.keys()), None) == simulation_id
+
+    @classmethod
+    def _fifo_drop(cls, simulation_id: str) -> None:
+        """Leave the queue (got a slot, or was cancelled/stopped)."""
+        cls._wait_queue.pop(simulation_id, None)
+
     @classmethod
     def start_simulation(
         cls,
@@ -464,14 +509,29 @@ class SimulationRunner:
             except ValueError:
                 max_concurrent = 5
             with cls._spawn_lock:
+                now = time.time()
+                cls._fifo_prune(now)              # drop abandoned tickets
+                cls._fifo_touch(simulation_id, now)  # take/refresh our place in line
                 live = sum(1 for p in cls._processes.values()
                            if p and p.poll() is None)
                 if live >= max_concurrent:
                     main_log_file.close()
+                    pos = cls._fifo_position(simulation_id)
                     raise ValueError(
                         f"Server busy: {live} simulations are already "
-                        f"running (limit {max_concurrent}). Please try "
-                        f"again once one finishes.")
+                        f"running (limit {max_concurrent}); you are #{pos} "
+                        f"in the queue. Waiting for a slot.")
+                # A slot is free — but honour STRICT arrival order: only the run
+                # at the FRONT of the queue may take it. A later-arrived run that
+                # happens to poll first still waits its turn; the front-runner
+                # grabs the slot on its next poll. Prevents queue-jumping.
+                if not cls._fifo_is_front(simulation_id):
+                    main_log_file.close()
+                    pos = cls._fifo_position(simulation_id)
+                    raise ValueError(
+                        f"Server busy: a slot is free but {pos - 1} run(s) "
+                        f"queued ahead of you — you are #{pos}. Waiting your turn.")
+                cls._fifo_drop(simulation_id)     # our turn → leave queue, spawn
                 process = subprocess.Popen(
                     cmd,
                     cwd=sim_dir,
@@ -878,6 +938,12 @@ class SimulationRunner:
     @classmethod
     def stop_simulation(cls, simulation_id: str) -> SimulationRunState:
         """停止模拟"""
+        # Leave the FIFO wait queue FIRST — a run cancelled WHILE QUEUED has no
+        # process yet, so the status guard below would bail before we could free
+        # its place in line and block the next run. Dropping here (plus the
+        # stale-ticket prune) guarantees a cancelled waiter never wedges the queue.
+        with cls._spawn_lock:
+            cls._fifo_drop(simulation_id)
         state = cls.get_run_state(simulation_id)
         if not state:
             raise ValueError(f"模拟不存在: {simulation_id}")
