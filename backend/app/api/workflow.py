@@ -28,6 +28,8 @@ from ..models.workflow import WorkflowDAG
 from ..services.workflow_planner import plan_workflow, refine_workflow
 from ..services.workflow_executor import (
     start_run,
+    reserve_run,
+    discard_reserved_run,
     read_run_status,
     read_run_timeline,
     resolve_decision,
@@ -109,6 +111,41 @@ def _cache_get_dag(workflow_id: str):
             with _CACHE_LOCK:
                 _DAG_CACHE[dag.workflow_id] = dag
     return dag
+
+
+def _concurrent_run_block(user_id: str, exclude_run_id: str = None):
+    """Return a 429 concurrent_run_blocked response tuple if `user_id` already
+    has a running Project row, else None. `exclude_run_id` skips the caller's
+    OWN reserved run (so /run doesn't 429 on the row /plan just reserved for it).
+
+    One in-progress run per user: each spends real LLM tokens + a long-lived
+    daemon thread, so a second parallel run is almost always a misclick. The
+    slot is claimed at reservation (eager /plan) and re-checked at /run.
+    Best-effort — a DB error returns None (don't hard-block on infra hiccups).
+    """
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            q = s.query(Project).filter(
+                Project.owner_id == user_id,
+                Project.status == 'running',
+            )
+            if exclude_run_id:
+                q = q.filter(Project.run_id != exclude_run_id)
+            existing = q.order_by(Project.created_at.desc()).first()
+            if existing is not None:
+                return jsonify({
+                    "success": False,
+                    "code": "concurrent_run_blocked",
+                    "error": "You already have a run in progress. "
+                             "Cancel it or wait for it to finish.",
+                    "active_run_id": existing.run_id,
+                    "active_project_id": existing.id,
+                }), 429
+    except Exception as e:
+        logger.warning(f"concurrency check skipped (db error): {e}")
+    return None
 
 
 @workflow_bp.route("/plan", methods=["POST"])
@@ -196,15 +233,35 @@ def workflow_plan():
             doc_text = ""
         doc_text = doc_text.strip()[:20000] or None
 
-        dag = plan_workflow(
-            question=question, mode=mode,
-            agent_count=agent_count, max_rounds=max_rounds,
-            time_horizon=time_horizon,
-            confidence_level=confidence_level,
-            scenario_mode=scenario_mode,
-            economic_models=economic_models,
-            analysis_focus=analysis_focus,
-        )
+        # Eager reservation: Studio sets eager_run so the run's placeholder
+        # Project row + one-run slot are created NOW, before the (slow) planning
+        # LLM call — so the dashboard shows the run and a mid-plan reattach can
+        # find it, instead of the "invisible until /run" window. /run reuses this
+        # run_id. Legacy callers (no eager_run) behave exactly as before.
+        eager_run = bool(body.get("eager_run"))
+        reserved_run_id = None
+        if eager_run and g.user_id:
+            blocked = _concurrent_run_block(g.user_id)
+            if blocked is not None:
+                return blocked
+            reserved_run_id = reserve_run(g.user_id, question)
+
+        try:
+            dag = plan_workflow(
+                question=question, mode=mode,
+                agent_count=agent_count, max_rounds=max_rounds,
+                time_horizon=time_horizon,
+                confidence_level=confidence_level,
+                scenario_mode=scenario_mode,
+                economic_models=economic_models,
+                analysis_focus=analysis_focus,
+            )
+        except Exception:
+            # Planning failed before the run ever started — undo the eager
+            # reservation so it doesn't linger as a phantom 'running' row.
+            if reserved_run_id:
+                discard_reserved_run(reserved_run_id)
+            raise
         # plan_workflow doesn't take doc_text directly (the planner only
         # needs the question), but we want it available at run time. So
         # stamp it onto the DAG after planning. The DAG is what
@@ -228,7 +285,13 @@ def workflow_plan():
             _DAG_CACHE[dag.workflow_id] = dag
         _persist_dag(dag)
 
-        return jsonify({"success": True, "data": dag.to_public_dict()})
+        data = dag.to_public_dict()
+        # Hand the reserved run_id back so the client can pass it to /run
+        # (which reuses the row) — kept OUT of the cached DAG object above so
+        # the DAG schema stays clean.
+        if reserved_run_id:
+            data["run_id"] = reserved_run_id
+        return jsonify({"success": True, "data": data})
     except ValidationError as e:
         logger.warning(f"plan validation failed: {e}")
         return jsonify({"success": False, "error": str(e)}), 400
@@ -476,34 +539,18 @@ def workflow_run():
                 "error": "decision_owner_overrides must be an object",
             }), 400
 
-        # Concurrency cap: one in-progress run per user. Each run spends
-        # real LLM tokens + a long-lived daemon thread on the server, so
-        # multiple parallel runs from the same user typically reflect a
-        # misclick rather than intent. Caller can cancel the existing
-        # run (POST /run/<id>/cancel) to free the slot. We surface the
-        # blocking run_id so the frontend can deep-link the user back.
-        try:
-            from ..db import session_scope
-            from ..models_db import Project
-            with session_scope() as s:
-                existing = s.query(Project).filter(
-                    Project.owner_id == g.user_id,
-                    Project.status == 'running',
-                ).order_by(Project.created_at.desc()).first()
-                if existing is not None:
-                    return jsonify({
-                        "success": False,
-                        "code": "concurrent_run_blocked",
-                        "error": "You already have a run in progress. "
-                                 "Cancel it or wait for it to finish.",
-                        "active_run_id": existing.run_id,
-                        "active_project_id": existing.id,
-                    }), 429
-        except Exception as e:
-            # DB unavailable → don't hard-block the user; log and proceed.
-            # The in-memory _RUNS dict still serialises ownership for cancel,
-            # this check is just the front gate.
-            logger.warning(f"concurrency check skipped (db error): {e}")
+        # Reserved run_id from an eager /plan (Studio). When present, /run
+        # REUSES that placeholder row instead of creating a new one, and the
+        # concurrency check must ignore it (else /run 429s on its own reserved
+        # row). Legacy callers omit it and create the row here in start_run.
+        reserved_run_id = (body.get("run_id") or "").strip() or None
+
+        # Concurrency cap: one in-progress run per user (see helper). Excludes
+        # the caller's own reserved run so an eager-planned run isn't blocked by
+        # the very row /plan created for it.
+        blocked = _concurrent_run_block(g.user_id, exclude_run_id=reserved_run_id)
+        if blocked is not None:
+            return blocked
 
         # Try cache (with shared-disk fallback) first; then the
         # caller-provided dag body.
@@ -535,6 +582,7 @@ def workflow_run():
 
         run_id = start_run(dag, decision_owner_overrides=overrides,
                            owner_user_id=g.user_id,
+                           run_id=reserved_run_id,
                            locale=get_locale())
         logger.info(f"started run {run_id} for workflow {workflow_id} "
                     f"(overrides={len(overrides)} owner={g.user_id[:24]}...)")

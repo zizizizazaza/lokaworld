@@ -129,6 +129,7 @@ export async function planWorkflow({
   audience = '',
   docText = '',
   topicAnalysis = null,
+  eagerRun = false,
 }) {
   const payload = {
     question,
@@ -167,12 +168,31 @@ export async function planWorkflow({
   if (docText && docText.trim()) {
     payload.doc_text = docText.trim();
   }
+  // Eager reservation (Studio): backend creates the run's placeholder row +
+  // holds the one-run slot BEFORE planning, and returns its run_id in the
+  // response so the caller can pass it to runWorkflow (which reuses the row).
+  if (eagerRun) payload.eager_run = true;
   const res = await authFetch('/api/workflow/plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(`planWorkflow ${res.status}`);
+  if (!res.ok) {
+    // Surface the structured status/code (esp. 429 concurrent_run_blocked,
+    // which an eager plan can now raise) so callers classify it like a /run
+    // rejection instead of a generic error.
+    let errMsg = `planWorkflow ${res.status}`;
+    let errBody = null;
+    try { errBody = await res.json(); if (errBody && errBody.error) errMsg = errBody.error; } catch {}
+    const err = new Error(errMsg);
+    err.status = res.status;
+    if (res.status === 429 && errBody && errBody.code === 'concurrent_run_blocked') {
+      err.code = 'concurrent_run_blocked';
+      err.activeRunId = errBody.active_run_id;
+      err.activeProjectId = errBody.active_project_id;
+    }
+    throw err;
+  }
   const body = await res.json();
   if (!body.success) throw new Error(body.error || 'planWorkflow failed');
   return body.data;
@@ -212,12 +232,15 @@ export async function refineWorkflow({ workflowId, instruction }) {
  *   the frontend has cached so Start Run never hits a 404.
  * @returns {Promise<{run_id: string, workflow_id: string, node_count: number}>}
  */
-export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag = null } = {}) {
+export async function runWorkflow(workflowId, { decisionOwnerOverrides = {}, dag = null, runId = null } = {}) {
   const payload = {
     workflow_id: workflowId,
     decision_owner_overrides: decisionOwnerOverrides,
   };
   if (dag) payload.dag = dag;
+  // Reserved run_id from an eager plan → backend reuses that placeholder row
+  // instead of creating a new one (and won't 429 on it in the concurrency gate).
+  if (runId) payload.run_id = runId;
 
   const res = await authFetch('/api/workflow/run', {
     method: 'POST',

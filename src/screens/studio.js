@@ -683,6 +683,13 @@ export function createStudio(onExit, onProfile) {
     _population = null;
     _realProfilesLoaded = false; _realProfilesPromise = null;
   }
+  // True from the moment THIS studio instance starts a run until the session is
+  // replaced (New simulation / open another) or the run fails. It survives a
+  // screen deactivate/reactivate, so returning to Studio mid-run RESUMES the run
+  // in place (see resumeOwnedRun) instead of resetting to home + dashboard-
+  // reattach — which can't see the run during the planning window (before the
+  // backend run/row exists), making a just-started run appear to vanish.
+  let _liveRunOwned = false;
   // Halt the live pollers WITHOUT wiping LIVE — used on every navigation exit
   // (back / New simulation / screen deactivate). pollLiveTimeline (guarded by
   // `while (LIVE.active && !LIVE.stopped)`) and watchLiveStatus's pollRun (which
@@ -1474,6 +1481,9 @@ export function createStudio(onExit, onProfile) {
     });
   }
   async function startRealRun() {
+    // Reserved run_id from the eager /plan below — held here so the catch can
+    // clean it up if the run never actually starts.
+    let reservedRunId = null;
     try {
       // The backend trusts a provided topic_analysis VERBATIM (no
       // re-classification), so only send the structure when it's real:
@@ -1515,11 +1525,22 @@ export function createStudio(onExit, onProfile) {
         // recommendations). Defaults to individual when the user skipped it.
         audience: state.role === 'organization' ? 'organization' : 'individual',
         topicAnalysis,
+        // Reserve the run (placeholder row + one-run slot + heartbeat) NOW,
+        // before this planning call runs — so the dashboard shows the run and a
+        // mid-plan reattach can find it during the whole planning window.
+        eagerRun: true,
       });
       // Shape guard: a {success:true, data:null} response makes planWorkflow
       // return null — reading dag.workflow_id would TypeError (or send an
       // undefined workflow_id downstream). Fail loud with a clear message.
       if (!dag || !dag.workflow_id) throw new Error('plan returned no workflow_id');
+      // Capture the reserved run_id and strip it off the DAG before /run
+      // validates the DAG (keep the run_id out of the WorkflowDAG schema).
+      reservedRunId = dag.run_id || null;
+      if (dag.run_id) delete dag.run_id;
+      // Adopt the reserved id NOW so a reattach/resume during the brief window
+      // before runWorkflow returns already points at the real backend run.
+      if (reservedRunId) LIVE.runId = reservedRunId;
       // A just-cancelled run can take a beat to release the one-run-per-
       // account slot — retry a single 429 once before surfacing it. Detect
       // 429 by the structured status/code (runWorkflow sets e.status and, for
@@ -1528,12 +1549,12 @@ export function createStudio(onExit, onProfile) {
       // longer contains "429".
       let run;
       try {
-        run = await runWorkflow(dag.workflow_id, { dag });
+        run = await runWorkflow(dag.workflow_id, { dag, runId: reservedRunId });
       } catch (e) {
         const is429 = (e && (e.status === 429 || e.code === 'concurrent_run_blocked'));
         if (!is429) throw e;
         await new Promise((r) => { setTimeout(r, 2500); });
-        run = await runWorkflow(dag.workflow_id, { dag });
+        run = await runWorkflow(dag.workflow_id, { dag, runId: reservedRunId });
       }
       // Same shape guard for the run response — an undefined run_id would make
       // LIVE.runId undefined and the pollers hit /run/undefined/status forever.
@@ -1546,6 +1567,14 @@ export function createStudio(onExit, onProfile) {
       watchLiveStatus();
     } catch (e) {
       LIVE.pending = false;
+      LIVE.runId = null;   // adopted the reserved id above; drop it — run never started
+      // The run never started (plan or run failed). If /plan had already
+      // reserved a row (reservedRunId set, i.e. the failure was at runWorkflow —
+      // a plan-time failure cleans up server-side), cancel it so it doesn't
+      // linger as a phantom 'running' row / held slot.
+      if (reservedRunId) {
+        try { cancelWorkflowRun(reservedRunId).catch(() => {}); } catch (_) { /* ignore */ }
+      }
       const msg = String((e && e.message) || e);
       // Classify by the structured HTTP status/code (set by workflow_client /
       // authFetch), not by regex on the message — the backend often replaces
@@ -1563,6 +1592,7 @@ export function createStudio(onExit, onProfile) {
       clearKGTimers();
       dropLiveRecent();   // never actually started
       state.simStarted = false;
+      _liveRunOwned = false;   // failed to start — nothing to resume
       state.phase = 'scenario';
       el.classList.remove(`${NS}-running`);
       renderWork();
@@ -2028,6 +2058,7 @@ export function createStudio(onExit, onProfile) {
     newSession();        // invalidate any in-flight async from the session we're leaving
     cancelDemoReplay();  // leaving the work view also ends a playing demo replay
     stopLiveRun();  // leaving the work view — halt the live pollers (backend keeps running)
+    _liveRunOwned = false;   // New simulation / back → stop owning the prior run
     clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
     // New simulation → default run config (1 round / 10 agents / …). Reset here
     // too (not just in start()) so the config is clean the moment the button is
@@ -2797,6 +2828,7 @@ export function createStudio(onExit, onProfile) {
     state._analysisPromise = null;
     state._structEdited = false;
     state.simStarted = false;
+    _liveRunOwned = false;   // fresh session — no longer own the prior run
     state.tab = 'graph';
     state.simProgress = 0;
     state.stageIdx = 0;
@@ -3880,6 +3912,7 @@ export function createStudio(onExit, onProfile) {
     // axis_expanded events) and advance via node_completed.
     state.stageIdx = liveOn() ? 1 : 2;
     state.simStarted = true;
+    _liveRunOwned = true;   // this instance now owns a live run → resume it on re-entry
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
     procCard2El = null; procCard3El = null; procCard4El = null;
@@ -6179,6 +6212,36 @@ export function createStudio(onExit, onProfile) {
   // pop on a gated action, or logs out). Re-sync the identity pill + Recents so
   // the rail reflects it live instead of staying on "Sign in" / stale data.
   const _onAuthChanged = () => { refreshNavIdentity(); loadRecents(); };
+
+  // Returning to Studio while THIS instance still owns an in-flight run
+  // (_liveRunOwned): resume it in place rather than resetting to home and
+  // reattaching via the dashboard. This is the fix for "click Run → switch to
+  // dashboard → switch back → the run vanished": during the planning window
+  // (startRealRun's planWorkflow, before the backend run/row exists) the
+  // dashboard active bucket is still empty, so a dashboard-reattach finds
+  // nothing and drops the run the screen's own closure is already driving.
+  // _onDeactivate halted the pollers (stopLiveRun → LIVE.stopped=true); re-arm.
+  function resumeOwnedRun() {
+    goWork();
+    LIVE.stopped = false;   // deactivate set this true to halt the pollers — clear it
+    if (LIVE.runId) {
+      // Backend run already exists (started before or during the away trip) —
+      // restart its pollers. LIVE wasn't wiped (no resetLive on this path), so
+      // the cursor is preserved and the timeline continues / catches up.
+      LIVE.active = true;
+      pollLiveTimeline();
+      watchLiveStatus();
+    } else {
+      // Still planning: startRealRun is in flight in this closure and will set
+      // LIVE + start the pollers when runWorkflow returns (they run now that
+      // `stopped` is cleared). Restore `pending` so the work view shows the
+      // "building the world model…" step, not the mock/empty fallback.
+      LIVE.pending = true;
+    }
+    renderWork();
+    updateProgressHeader();
+  }
+
   el._onActivate = () => {
     document.body.classList.add('st-studio-active');
     // Nav rail: expanded on desktop, collapsed (off-canvas drawer) on mobile so
@@ -6207,6 +6270,11 @@ export function createStudio(onExit, onProfile) {
       goWork();
       start();
       restoreSession(pid);
+    } else if (_liveRunOwned) {
+      // A run started in THIS instance is still live (or just finished) —
+      // resume it in place. Covers the planning window where the dashboard
+      // bucket has no row yet, so the reattach branch below would lose it.
+      resumeOwnedRun();
     } else {
       goHome();
       reattachLiveRun().then((ok) => { if (!ok) loadRealData(); });

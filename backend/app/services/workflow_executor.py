@@ -813,11 +813,90 @@ def _promote_project_row(run_id: str, project_id: str,
         logger.warning(f"_promote_project_row failed for {run_id}: {e}")
 
 
+def reserve_run(owner_user_id: str, question: str = "") -> str:
+    """Pre-create a placeholder Project row (status='running') and mint its
+    run_id BEFORE the (slow) DAG planning LLM call, so the dashboard shows the
+    run and the one-run-per-account slot is held from the instant the user
+    clicks Run — not only once /run fires. start_run(run_id=...) later REUSES
+    this row instead of creating a new one.
+
+    Seeds one heartbeat so the periodic reconcile's 120s grace covers the
+    planning window (before start_run's heartbeat loop takes over); planning is
+    normally well under that. Best-effort on the DB (mirrors start_run's
+    placeholder insert). Returns the reserved run_id.
+    """
+    run_id = _new_run_id()
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            s.add(Project(
+                id=f"run_{run_id}",       # placeholder id, renamed on promotion
+                owner_id=owner_user_id,
+                scenario=(question or "")[:500],
+                title=(question or "")[:200],
+                status="running",
+                run_id=run_id,
+            ))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"reserve_run: could not insert placeholder row: {e}")
+    # Seed a status file too, so /run/<id>/status reports 'running' during the
+    # planning gap (before start_run writes the real one). Without it, a fresh
+    # reattach — which VERIFIES status=='running' via that endpoint — would find
+    # no file (404) and drop the run even though the dashboard row exists.
+    try:
+        _run_status_path(run_id).write_text(json.dumps({
+            "run_id": run_id, "workflow_id": None, "status": "running",
+            "current_node_id": None, "current_node_pct": 0,
+            "message": "Preparing your run…", "progress": 0,
+            "nodes_done": [], "nodes_failed": [],
+            "project_id": None, "report_id": None,
+            "started_at": time.time(), "finished_at": None, "error": None,
+            "pending_decision": None, "pending_community": None,
+            "resolved_decisions": {}, "timeline_cursor": 0,
+            "owner_user_id": owner_user_id,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"reserve_run: status seed failed: {e}")
+    try:
+        signals().heartbeat(run_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"reserve_run: heartbeat seed failed: {e}")
+    return run_id
+
+
+def discard_reserved_run(run_id: str) -> None:
+    """Undo reserve_run when planning fails before the run ever starts, so a
+    reserved slot doesn't linger as a phantom 'running' row. Deletes the
+    placeholder row (only if still 'running') and clears its signals."""
+    try:
+        from ..db import session_scope
+        from ..models_db import Project
+        with session_scope() as s:
+            row = s.get(Project, f"run_{run_id}")
+            if row is not None and row.status == "running":
+                s.delete(row)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"discard_reserved_run failed for {run_id}: {e}")
+    # Remove the seeded status file so reconcile doesn't later "heal" a phantom.
+    try:
+        p = _run_status_path(run_id)
+        if p.exists():
+            p.unlink()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        signals().clear(run_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def start_run(dag: WorkflowDAG, *,
               decision_owner_overrides: Optional[Dict[str, bool]] = None,
               backend_url: Optional[str] = None,
               poll_interval: float = 3.0,
               owner_user_id: Optional[str] = None,
+              run_id: Optional[str] = None,
               locale: Optional[str] = None) -> str:
     """Kick off a workflow run in a background daemon thread. Returns
     the run_id immediately; the caller polls /run/<id>/status.
@@ -837,7 +916,12 @@ def start_run(dag: WorkflowDAG, *,
     """
     if backend_url is None:
         backend_url = _self_url()
-    run_id = _new_run_id()
+    # A run_id passed in means /plan already reserved this run (placeholder row
+    # + slot created eagerly, before planning). Reuse it and skip the row insert
+    # below; otherwise mint a fresh one and create the row here as before.
+    reused = bool(run_id)
+    if not run_id:
+        run_id = _new_run_id()
     state = _RunState(
         run_id=run_id,
         workflow_id=dag.workflow_id,
@@ -875,8 +959,9 @@ def start_run(dag: WorkflowDAG, *,
     # "running" entries before the run finishes. The real project_id
     # gets minted when the executor renames the temp dir; we update the
     # row at that point. Using run_id as the temporary project id since
-    # they're 1:1 until promotion.
-    if owner_user_id:
+    # they're 1:1 until promotion. Skipped when `reused` — /plan's
+    # reserve_run already created this row.
+    if owner_user_id and not reused:
         try:
             from ..db import session_scope
             from ..models_db import Project
