@@ -318,6 +318,12 @@ function goToScreen(index, opts = {}) {
   document.body.classList.toggle('is-dark', index === 3);
   // Parchment mode for the case-detail archive — warms the nav to match
   document.body.classList.toggle('is-case', index === 7);
+  // Case detail shows the report name in the nav (set in _loadCase); restore
+  // the LokaWorld brand on every other screen.
+  if (index !== 7) {
+    const bn = navbar.querySelector('.flow-nav__brand-name');
+    if (bn) bn.textContent = 'LokaWorld';
+  }
   // Profile/dashboard: collapse the brand to a bare "← back" (hide name + BETA)
   document.body.classList.toggle('is-dashboard', index === 6);
 
