@@ -46,6 +46,42 @@ def _pct(part: int, whole: int, ndigits: int = 1) -> float:
     return round(part / whole * 100, ndigits)
 
 
+def _identity(owner_id, email, meta):
+    """Resolve a display label + login method for a run/user owner.
+
+    Privy hands us different fields per login method: email logins have an
+    email; Google logins usually have an email too; X/Twitter logins have
+    NO email — only a handle + display name (stored in users.meta by
+    /auth/sync_profile). So "no email" != "anonymous"; only a missing
+    owner (or an anon: dev id) is truly account-less.
+    """
+    meta = meta or {}
+    method = (meta.get("login_method") or "").strip().lower() or None
+    display_name = (meta.get("display_name") or "").strip()
+    handle = (meta.get("handle") or "").strip()
+
+    if email:
+        label = email
+    elif display_name:
+        label = display_name
+    elif handle:
+        label = "@" + handle
+    elif owner_id and not str(owner_id).startswith("anon:"):
+        did = str(owner_id).split(":")[-1]           # drop the did:privy: prefix
+        label = "user " + (did[:8] + "…" if len(did) > 8 else did)
+    else:
+        label = "anonymous"
+
+    # Infer the method when sync_profile never recorded it explicitly.
+    if not method:
+        if handle:
+            method = "twitter"
+        elif email:
+            method = "email"
+
+    return {"label": label, "method": method}
+
+
 @admin_bp.route("/access", methods=["GET"])
 @admin_required
 def admin_access():
@@ -239,7 +275,8 @@ def admin_stats():
             select(
                 Project.id, Project.title, Project.scenario,
                 Project.status, Project.created_at, Project.finished_at,
-                Project.error, Project.share_token, Project.run_id, User.email,
+                Project.error, Project.share_token, Project.run_id,
+                Project.owner_id, User.email, User.meta,
             )
             .join(User, Project.owner_id == User.id, isouter=True)
             .order_by(Project.created_at.desc())
@@ -251,7 +288,7 @@ def admin_stats():
             select(Project.owner_id, func.count()).group_by(Project.owner_id)
         ).all())
         recent_user_rows = s.execute(
-            select(User.id, User.email, User.created_at, User.last_login_at)
+            select(User.id, User.email, User.created_at, User.last_login_at, User.meta)
             .order_by(User.created_at.desc())
             .limit(10)
         ).all()
@@ -283,11 +320,15 @@ def admin_stats():
         label = datetime(yy, mm, 1).strftime("%b")
         reports_per_month.append({"label": label, "count": month_counter.get((yy, mm), 0)})
 
-    recent_runs = [
-        {
+    recent_runs = []
+    for r in recent:
+        ident = _identity(r.owner_id, r.email, r.meta)
+        recent_runs.append({
             "id": r.id,
             "title": r.title or (r.scenario or "")[:120] or "(untitled run)",
             "email": r.email,
+            "user_label": ident["label"],
+            "login_method": ident["method"],
             "status": r.status,
             "run_id": r.run_id,
             "created_at": _utc_iso(r.created_at),
@@ -295,20 +336,20 @@ def admin_stats():
             "error": r.error,
             "shared": bool(r.share_token),
             "share_token": r.share_token,
-        }
-        for r in recent
-    ]
+        })
 
-    recent_users = [
-        {
+    recent_users = []
+    for u in recent_user_rows:
+        ident = _identity(u.id, u.email, u.meta)
+        recent_users.append({
             "id": u.id,
             "email": u.email,
+            "user_label": ident["label"],
+            "login_method": ident["method"],
             "created_at": _utc_iso(u.created_at),
             "last_login_at": _utc_iso(u.last_login_at),
             "run_count": run_counts.get(u.id, 0),
-        }
-        for u in recent_user_rows
-    ]
+        })
 
     return jsonify({
         "success": True,
