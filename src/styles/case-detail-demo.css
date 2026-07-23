@@ -4588,3 +4588,31 @@ body.is-case .flow-nav {
 .cd-main.cd-case--world-cup-2026 .cd-progress__fill {
   background: var(--accent, #2a5bd7); border-radius: 0;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   World Cup — v3: unify type to sans for body/figures; un-stick exhibits.
+   ══════════════════════════════════════════════════════════════════════ */
+/* Type: conclusion paragraph + KPI figures → sans (match the clean findings/
+   body). Serif stays only on display headings (hero + chapter titles). */
+.cd-main.cd-case--world-cup-2026 .cd-sc-lead {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-weight: 600; letter-spacing: -0.012em; font-size: clamp(20px, 1.9vw, 25px);
+  line-height: 1.45; max-width: 52ch;
+}
+.cd-main.cd-case--world-cup-2026 .cd-stat-tile__num,
+.cd-main.cd-case--world-cup-2026 .cd-stat-tile.is-primary .cd-stat-tile__num {
+  font-family: 'Inter Tight', system-ui, sans-serif;
+  font-weight: 700; letter-spacing: -0.02em;
+}
+
+/* Exhibits: embed inline in the content (NOT sticky, text no longer follows
+   a narrow column). Single-column section; chart is a full-width figure. */
+.cd-main.cd-case--world-cup-2026 .cd-sec-cols { display: block; }
+.cd-main.cd-case--world-cup-2026 .cd-sec-ex {
+  position: static; top: auto; max-width: 720px;
+  margin: 26px 0 4px; padding-top: 16px;
+  border-top: 1px solid var(--line, rgba(28,37,48,0.12));
+}
+.cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > p,
+.cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > ul,
+.cd-main.cd-case--world-cup-2026 .cd-sec-cols .cd-report-section__body > ol { max-width: 68ch; }
