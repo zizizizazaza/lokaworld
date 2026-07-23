@@ -344,6 +344,10 @@ export function createAdminDashboard({ onExit } = {}) {
       #screen-admin .adm-msg { color:var(--muted2); font-size:13px; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       #screen-admin .adm-msg.mono { font-family:ui-monospace,'JetBrains Mono',monospace; font-size:12px; }
       #screen-admin .adm-tbl tr[data-run-id] { cursor:pointer; }
+      #screen-admin .adm-method { display:inline-block; font-size:10px; font-weight:600; padding:1px 7px; border-radius:10px; margin-left:6px; vertical-align:middle; letter-spacing:0.02em; }
+      #screen-admin .adm-method--google { background:rgba(234,67,53,0.12); color:#c5372c; }
+      #screen-admin .adm-method--twitter { background:rgba(29,155,240,0.14); color:#1483c2; }
+      #screen-admin .adm-method--email { background:rgba(137,150,163,0.16); color:#5b6b79; }
       #screen-admin .adm-time { color:var(--muted2); font-size:13px; white-space:nowrap; }
       #screen-admin .adm-count { color:var(--head); font-weight:500; font-size:14px; white-space:nowrap; }
       #screen-admin .adm-badge { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:500; padding:5px 11px; border-radius:4px; color:#fff; }
@@ -435,12 +439,19 @@ export function createAdminDashboard({ onExit } = {}) {
     return '<span class="adm-badge b-red">Failed</span>';
   }
   const _statusDot = (s) => (s === 'completed' ? '#2ed8b6' : s === 'running' ? '#04a9f5' : '#f44236');
+  function _methodChip(m) {
+    if (m === 'google') return '<span class="adm-method adm-method--google">Google</span>';
+    if (m === 'twitter') return '<span class="adm-method adm-method--twitter">X</span>';
+    if (m === 'email') return '<span class="adm-method adm-method--email">Email</span>';
+    return '';
+  }
+  const _methodLabel = (m) => (m === 'google' ? 'Google' : m === 'twitter' ? 'X / Twitter' : m === 'email' ? 'Email' : '—');
 
   function _runRow(r) {
-    const seed = r.email || r.id || r.title;
+    const seed = r.email || r.user_label || r.id || r.title;
     return `<tr data-run-id="${_esc(r.id)}">
       <td style="width:56px"><span class="adm-av" style="background:${_avColor(seed)}">${_esc(_initials(r.title))}</span></td>
-      <td><h6>${_esc(r.title)}</h6><p class="adm-msg">${_esc(r.email || 'anonymous')}</p></td>
+      <td><h6>${_esc(r.title)}</h6><p class="adm-msg">${_esc(r.user_label || 'anonymous')}${_methodChip(r.login_method)}</p></td>
       <td><span class="adm-time"><span class="adm-dot" style="background:${_statusDot(r.status)};margin-right:8px"></span>${_esc(_relative(r.created_at))}</span></td>
       <td style="text-align:right">${_statusBadge(r.status)}</td>
     </tr>`;
@@ -457,10 +468,10 @@ export function createAdminDashboard({ onExit } = {}) {
     </tr>`;
   }
   function _userRow(u) {
-    const label = u.email || u.id || 'anonymous';
+    const label = u.user_label || u.email || u.id || 'anonymous';
     return `<tr>
-      <td style="width:56px"><span class="adm-av" style="background:${_avColor(label)}">${_esc(_initials(label))}</span></td>
-      <td><h6>${_esc(u.email || 'anonymous')}</h6><p class="adm-msg">joined ${_esc(_relative(u.created_at))}</p></td>
+      <td style="width:56px"><span class="adm-av" style="background:${_avColor(u.email || label)}">${_esc(_initials(label))}</span></td>
+      <td><h6>${_esc(label)}${_methodChip(u.login_method)}</h6><p class="adm-msg">joined ${_esc(_relative(u.created_at))}</p></td>
       <td><span class="adm-count tnum">${_num(u.run_count)}</span> <span class="adm-time">runs</span></td>
       <td style="text-align:right"><span class="adm-time">active ${_esc(_relative(u.last_login_at))}</span></td>
     </tr>`;
@@ -516,7 +527,7 @@ export function createAdminDashboard({ onExit } = {}) {
     const isRunning = status === 'running';
     const isFailed = status === 'failed' || status === 'cancelled';
     const isCompleted = status === 'completed';
-    const owner = r.email || 'anonymous';
+    const owner = r.user_label || 'anonymous';
     const shareUrl = r.share_token
       ? `${window.location.origin}/?share=${encodeURIComponent(r.share_token)}#studio?project=${encodeURIComponent(r.id)}`
       : '';
@@ -586,7 +597,8 @@ export function createAdminDashboard({ onExit } = {}) {
         </div>
         <div class="bd">
           <div class="meta">
-            <div><div class="k">Owner</div><div class="v">${_esc(owner)}</div></div>
+            <div><div class="k">Owner</div><div class="v">${_esc(owner)}${_methodChip(r.login_method)}</div></div>
+            <div><div class="k">Login method</div><div class="v">${_esc(_methodLabel(r.login_method))}</div></div>
             <div><div class="k">Status</div><div class="v">${_esc(status)}</div></div>
             <div><div class="k">Started</div><div class="v">${_esc(_relative(r.created_at))}</div></div>
             <div><div class="k">${isRunning ? 'State' : 'Finished'}</div><div class="v">${_esc(r.finished_at ? _relative(r.finished_at) : (isRunning ? 'running…' : '—'))}</div></div>
