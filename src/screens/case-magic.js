@@ -936,6 +936,45 @@ function _dvChartOption(echarts, spec, reduce) {
   };
 }
 
+// Wrap the first sentence of a paragraph in <strong class="cd-lede-sentence">
+// (the MGI bold "lede"). Preserves inline markup by moving whole child nodes
+// into the wrapper and splitting only the text node that straddles the sentence
+// boundary. No-ops (returns false) when there's no clean boundary, when the
+// lede would be the whole paragraph, or when it's already applied.
+function boldFirstSentence(p) {
+  if (!p || p.querySelector('.cd-lede-sentence')) return false;
+  const full = p.textContent || '';
+  const m = full.match(/^\s*[\s\S]*?[.!?](?=\s)/);
+  if (!m) return false;
+  const sentence = m[0];
+  const len = sentence.length;
+  if (sentence.trim().length < 30) return false;   // likely an abbreviation fragment
+  if (len > 240) return false;                      // too long to read as a lede
+  if (full.length - len < 30) return false;         // basically the whole paragraph
+  const strong = document.createElement('strong');
+  strong.className = 'cd-lede-sentence';
+  let consumed = 0;
+  while (p.firstChild) {
+    const node = p.firstChild;
+    const nodeLen = (node.textContent || '').length;
+    if (consumed + nodeLen <= len) {
+      strong.appendChild(node);                     // whole node fits in the lede
+      consumed += nodeLen;
+    } else {
+      if (node.nodeType === 3) {                    // split the straddling text node
+        const take = len - consumed;
+        strong.appendChild(document.createTextNode(node.nodeValue.slice(0, take)));
+        node.nodeValue = node.nodeValue.slice(take);
+      } else {
+        strong.appendChild(node);                   // rare: move a straddling element whole
+      }
+      break;
+    }
+  }
+  p.insertBefore(strong, p.firstChild);
+  return true;
+}
+
 function initReportArchive(main) {
   const report = main.querySelector('#ch-report');
   if (!report) return () => {};
@@ -945,6 +984,8 @@ function initReportArchive(main) {
   const chartInstances = [];
   let resizeHandler = null;
   let disposed = false;
+
+  const isDoc = main.classList.contains('cd-doc');
 
   // ── Section opener: first paragraph becomes a stand-first lede + drop cap ──
   report.querySelectorAll('.cd-report-section__body').forEach((body) => {
@@ -956,10 +997,24 @@ function initReportArchive(main) {
     p.classList.add('cd-lede-para');
     // Drop cap only when the paragraph actually starts with a letter (::first-
     // letter would land on a digit/quote otherwise, which reads as a typo).
-    if (/^[A-Za-z]/.test((p.textContent || '').trimStart())) {
+    // Not in the doc (MGI) archive — the bold lede sentence carries the opener.
+    if (!isDoc && /^[A-Za-z]/.test((p.textContent || '').trimStart())) {
       p.classList.add('cd-dropcap');
     }
   });
+
+  // ── MGI skim-layer: bold the opening sentence of every few paragraphs (the
+  // section opener, then a cadence) — enough that a reader scanning the page
+  // always finds a key point, but not so much that the page turns into a sea of
+  // bold. One bold lede roughly every third substantial paragraph. Doc only. ──
+  if (isDoc) {
+    report.querySelectorAll('.cd-report-section__body').forEach((body) => {
+      const paras = [...body.children].filter(
+        (el) => el.tagName === 'P' && (el.textContent || '').trim().length >= 90,
+      );
+      paras.forEach((p, i) => { if (i % 3 === 0) boldFirstSentence(p); });
+    });
+  }
 
   // ── First section only: hand-authored KPI headline band ────────────────────
   // Report tables are too heterogeneous to auto-extract a clean "key metric"
