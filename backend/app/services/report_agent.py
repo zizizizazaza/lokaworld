@@ -1176,6 +1176,9 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 - `grouped_bars`：`categories:[...]`,`series:[{name,data:[num,...]}]`(多类别分组)
 - `waterfall`：`series:[{label,delta}或{label,value,isTotal:true}]`(毛→扣减→净)
 - `timeseries`：`categories:[...]`,`series:[{name,data:[num,...],lead?}]`(轨迹;`delta` 可选)
+- `dumbbell`：`series:[{label,lo,hi}]`,`loLabel`/`hiLabel`(每类别两点+连线:基线 vs 情景 / 前 vs 后)
+- `bubble_scatter`：`xLabel`,`yLabel`,`points:[{name,x,y,size,color?}]`(两指标关系,气泡大小=第三量)
+- `connected_scatter`：`xLabel`,`yLabel`,`series:[{name,points:[[x,y],...]}]`,`frontier?:{points:[[x,y],...],label}`(轨迹+可选前沿曲线)
 
 规则:
 1. 每个数字必须是模拟真实产出(与正文口径一致);不确定给区间 `[lo,hi]`;绝不编造。
