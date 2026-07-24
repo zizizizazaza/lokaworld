@@ -107,6 +107,13 @@ def generate_report():
         if not isinstance(_raw_kv, list):
             _raw_kv = []
         run_key_variables = [str(v).strip()[:60] for v in _raw_kv if str(v).strip()][:12]
+        # Forecast horizon + confidence — POSTed by the workflow but previously
+        # dropped here, so the fact sheet & framing always used the "4w" default.
+        run_time_horizon = str(data.get('time_horizon') or '4w').strip()[:8] or '4w'
+        try:
+            run_confidence_level = int(data.get('confidence_level') or 80)
+        except (TypeError, ValueError):
+            run_confidence_level = 80
 
         # 获取模拟信息
         manager = SimulationManager()
@@ -215,6 +222,8 @@ def generate_report():
                     audience=run_audience,
                     user_doc=run_doc_text,
                     key_variables=run_key_variables,
+                    time_horizon=run_time_horizon,
+                    confidence_level=run_confidence_level,
                 )
                 
                 # 进度回调

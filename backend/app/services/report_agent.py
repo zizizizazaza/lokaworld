@@ -881,6 +881,13 @@ PLAN_SYSTEM_PROMPT = """\
 (可合并、可分散到不同章节;明显不适用的可省,但不得整体缺失。要件 ≠ 章节:
  一章可承载多个要件,一个要件也可拆到多章。)
 
+⚠️ 领域自适应总纲:下面的要件以「经济类话题」举例(GDP/就业/价格/贸易…)。
+   若本话题不是经济类(如舆情/公共事件/产品/选举),请把所有指标、部门、
+   二阶效应**替换成本领域对应的量**——以本话题世界模型给出的关键变量(key_variables)
+   为准(例:明星舆情→情绪/掉粉率/品牌解约/话题热度;产品发布→渗透率/复购/口碑)。
+   不要硬套经济指标。核心结构(命题+锚数、方法、基线对照、分布、二阶、情景区间、风险)
+   对任何领域都通用,只是"指标名"按领域换。
+
 A. **命题 + 锚数**:一句可判定命题(谁承担 / 多少 / 多久)+ 3–5 个锚数(每个带情景 +
    时间窗 + 相对基线)。〔通常在 Exec Summary〕
 B. **方法与关键指标构建**〔固定成一章〕:数据来源(模拟世界——agent 如何生成/抽样、
@@ -890,8 +897,9 @@ B. **方法与关键指标构建**〔固定成一章〕:数据来源(模拟世�
    那样写死)、保守口径声明 + 术语定义、校准锚点(有则带 URL、无则诚实说明未校准)。
 C. **冲击 / 公共承诺定义表**:把事件 / 政策量化成矩阵(谁 × 什么 × 多少 × 何时起,扣豁免);
    政府投入类写成"公共承诺 / 成本表"。
-D. **基线 + 指标面板**:一切结果报"相对无事件反事实基线的偏差";每个受影响地理重复同一组
-   指标(GDP / 就业FTE / 价格 / 客流或贸易 / 投资 / 财政)。
+D. **基线 + 指标面板**:一切结果报"相对无事件反事实基线的偏差";面板指标**取本话题世界模型的
+   关键变量(key_variables)**,每个受影响主体/地理重复同一组指标(经济类默认 GDP / 就业FTE /
+   价格 / 客流或贸易 / 投资 / 财政;非经济类换成本领域的关键变量)。
 E. **核心发现 + 分布层**:最相关 2–3 个部门"产出 / 就业 / 价格"三件套;赢家 vs 输家用计数
    同框;家庭 / 个体级($/户、% of income)按收入组拆。
 F. **二阶效应**:替代 / 转移 / 挤出 / 漏损,挑最重要的一个做成表。
@@ -1754,6 +1762,8 @@ class ReportAgent:
         audience: Optional[str] = None,
         user_doc: Optional[str] = None,
         key_variables: Optional[List[str]] = None,
+        time_horizon: str = "4w",
+        confidence_level: int = 80,
     ):
         """
         初始化Report Agent
@@ -1823,6 +1833,12 @@ class ReportAgent:
         # the fact-sheet builder so the KPI panel reports THESE specific metrics
         # per domain instead of the LLM guessing. Empty → old behaviour.
         self.key_variables = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
+
+        # Forecast horizon + confidence, forwarded from the run config. Were
+        # previously dropped (self.time_horizon fell back to "4w" via getattr),
+        # so the fact sheet & horizon-sensitive framing always used the default.
+        self.time_horizon = time_horizon or "4w"
+        self.confidence_level = confidence_level if isinstance(confidence_level, int) else 80
 
         # Numeric fact sheet — the single source of truth for every
         # quantity in the report. Built once in generate_report (before
