@@ -2203,8 +2203,25 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
         _marg = (ta or {}).get("marginals")
         if isinstance(_marg, dict) and _marg:
             world["marginals"] = _marg
-    except Exception:  # noqa: BLE001
-        pass
+        else:
+            # No population-angle marginals from step-0 (this is a government /
+            # company topic). But if the world has an AFFECTED PUBLIC node, give
+            # it a real demographic distribution anyway — so population anchoring
+            # (microsimulation) works for org/gov IMPACT topics too, not just
+            # crowd-driven ones. This is where 'who wins / who loses by income
+            # group' comes from — the CBO method, which is exactly what gov
+            # impact reports need.
+            _pub_labels = [n.get("name") for n in (world.get("nodes") or [])
+                           if isinstance(n, dict) and n.get("kind") == "public" and n.get("name")]
+            if _pub_labels:
+                _pm = world_builder.public_marginals(
+                    ctx.requirement, world.get("countries"), _pub_labels)
+                if _pm:
+                    world["marginals"] = _pm
+                    logger.info(f"{node.id} generated public marginals "
+                                f"{list(_pm.keys())} for affected public (org/gov topic)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} public marginals skipped: {e}")
 
     ctx.save("00_world.json", world)
     ctx.world = world
