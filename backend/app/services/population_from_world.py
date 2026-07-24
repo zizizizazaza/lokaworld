@@ -231,6 +231,37 @@ def _refine_institution_roles(world: Dict[str, Any], agents: List[Dict[str, Any]
         logger.info(f"refined real job titles for {refined} decision-core institutions")
 
 
+def _sample_segment(marginals: Dict[str, Any], seed_key: str) -> Dict[str, str]:
+    """Deterministically draw ONE demographic descriptor from the topic's real
+    population marginals — an independent weighted pick per dimension
+    (region/income/age-bracket/party/…), seeded by seed_key so runs are
+    reproducible. This is what anchors a 'public' agent to the real population
+    (a microcosm) instead of a generic persona. Returns {} when there are no
+    usable marginals (→ old behaviour)."""
+    import zlib
+    if not isinstance(marginals, dict) or not marginals:
+        return {}
+    seg: Dict[str, str] = {}
+    for dim, buckets in marginals.items():
+        if not isinstance(buckets, dict) or not buckets:
+            continue
+        items = [(str(k), float(v)) for k, v in buckets.items()
+                 if isinstance(v, (int, float)) and float(v) > 0]
+        if not items:
+            continue
+        total = sum(w for _, w in items) or 1.0
+        # deterministic point in [0,total) from (seed_key, dim)
+        x = (zlib.crc32(f"{seed_key}#{dim}".encode("utf-8")) % 100000) / 100000.0 * total
+        acc, pick = 0.0, items[-1][0]
+        for label, w in items:
+            acc += w
+            if x < acc:
+                pick = label
+                break
+        seg[str(dim)] = pick
+    return seg
+
+
 def build_population(world: Dict[str, Any],
                      target_count: int = 100,
                      complete_fn=None,
@@ -264,8 +295,13 @@ def build_population(world: Dict[str, Any],
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
         ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
         country = _country_for(n, world)
+        # Real population marginals (carried on the world). 'public' agents draw
+        # a demographic segment from these so the sim runs on a microcosm of the
+        # actual population — the fuel behind credible per-segment findings.
+        marg = world.get("marginals") or {}
         for i in range(count):
             role = ladder[i % len(ladder)]
+            seg = _sample_segment(marg, f"{n['id']}#{i}") if n.get("kind") == "public" else {}
             agents.append({
                 "id": f"{n['id']}__{i+1}",
                 "name": f"{n['name']}·{role}" + (f" {i//len(ladder)+1}" if count > len(ladder) else ""),
@@ -275,6 +311,7 @@ def build_population(world: Dict[str, Any],
                 "category": n.get("category"),
                 "age": _age_for(f"{n['id']}#{i}", role, n.get("kind")),
                 "country": country,
+                "segment": seg,
                 "role": role,
                 "objective": obj,
                 "constraint": con,
@@ -470,12 +507,22 @@ def persona_prompt(agent: Dict[str, Any]) -> str:
     to be prepended to the persona the profile generator produces."""
     stars = lambda k: "★" * int(agent.get(k, 1))
     listens = ", ".join(agent.get("listens_to") or []) or "(no explicit upstream)"
+    # Demographic profile (sampled from the real population marginals) — anchors
+    # a 'public' agent to a real person so its reactions reflect that segment,
+    # not a generic voice. Empty for institutions/groups → line omitted.
+    seg = agent.get("segment") or {}
+    seg_line = ""
+    if isinstance(seg, dict) and seg:
+        seg_line = ("Your demographic profile (drawn from the real population): "
+                    + ", ".join(f"{k}={v}" for k, v in seg.items())
+                    + " — reason and react as this specific person would.\n")
     return (
         f"You are the {agent['role']} of \"{agent['institution']}\".\n"
         f"Objective: {agent['objective']}\n"
         f"Constraint: {agent['constraint']}\n"
         f"Authority {stars('authority')} · Influence {stars('influence')} · Knowledge {stars('knowledge')}\n"
         f"Information boundary: {agent['information_boundary']}\n"
+        f"{seg_line}"
         f"You mainly react to moves from: {listens}\n"
         "Speak and act only from this social role and the information you "
         "actually have; never discuss matters beyond your mandate or "

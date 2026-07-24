@@ -2060,6 +2060,17 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
         ctx.emit(node.id, 100, "World step skipped")
         return
 
+    # Carry the topic's real population marginals INTO the world so the
+    # population builder can anchor 'public' agents to a real demographic
+    # microcosm (region/income/age/party sampled from these). Purely additive —
+    # absent marginals → agents built exactly as before.
+    try:
+        _marg = (ta or {}).get("marginals")
+        if isinstance(_marg, dict) and _marg:
+            world["marginals"] = _marg
+    except Exception:  # noqa: BLE001
+        pass
+
     ctx.save("00_world.json", world)
     ctx.world = world
 
