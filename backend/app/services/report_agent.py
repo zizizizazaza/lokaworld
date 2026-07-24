@@ -796,38 +796,46 @@ PLAN_SYSTEM_PROMPT = """\
 设计报告的大纲结构，严格遵循下面的**研究报告模板**。
 
 ═══════════════════════════════════════════════════════════════
-【强制模板 - 必须包含以下 6 个章节，顺序不能变】
+【报告结构:覆盖清单 + 自由编排(不是固定模板)】
 ═══════════════════════════════════════════════════════════════
 
-章节 1: **Executive Summary** (执行摘要)
-  - 1 页的核心结论 + 关键数字
-  - 角色: strategist
-  - 必备图表: 至少 1 个(推荐 gdp 或 industry)
+不要套用千篇一律的固定章节名。请**为当前这个具体场景量身设计**章节结构
+(专业论文如 PIIE / 美联储的章节都是贴着自己的论证走的,不是通用模板)。
 
-章节 2: **Situation Assessment** (现状评估)
-  - 场景背景 + 利益相关者地图 + 关键约束
-  - 角色: analyst
-  - 必备图表: 至少 1 个(推荐 flow 或 heatmap)
+- 总共 **4–7 个章节**;每个 `title` 用 **action title(一句结论/洞察)**,不是主题词。
+- **只有两个锚是固定的**:
+  · 第一章必须是 **Executive Summary**(执行摘要,结论先行)。
+  · 必须有一章 **Methodology & Key Metric Construction**(方法与关键指标构建,建议放靠前)
+    —— 这是可信度脊梁,任何场景都不可省。
+- 其余章节**由你按本场景自行设计、命名、排序**;通常以一章"决策相关的影响与权衡"收尾。
 
-章节 3: **Core Findings** (核心发现)
-  - 3-5 个带数据支撑的主要发现
-  - 角色: analyst
-  - 必备图表: 2-3 个(industry + flow + sentiment 组合)
+【整份报告必须覆盖以下要件】
+(可合并、可分散到不同章节;明显不适用的可省,但不得整体缺失。要件 ≠ 章节:
+ 一章可承载多个要件,一个要件也可拆到多章。)
 
-章节 4: **Scenario Analysis** (情景分析)
-  - Bull / Base / Bear 三种情景的数字对比
-  - 角色: strategist
-  - 必备图表: 至少 1 个(gdp 最合适)
+A. **命题 + 锚数**:一句可判定命题(谁承担 / 多少 / 多久)+ 3–5 个锚数(每个带情景 +
+   时间窗 + 相对基线)。〔通常在 Exec Summary〕
+B. **方法与关键指标构建**〔固定成一章〕:数据来源(模拟世界——agent 如何生成/抽样、
+   规模 agent数/轮次,真实遥测;+ 真实世界——web 来源与基线,带 URL)、样本/过滤、
+   "无事件反事实"基线、**每个头条指标的操作性定义**(含什么 / 扣什么:挤出 / 替代 /
+   漏损 / 进口 / 基线支出;毛净 / 单位 / 相对基线,像美联储"genuinely new only when…"
+   那样写死)、保守口径声明 + 术语定义、校准锚点(有则带 URL、无则诚实说明未校准)。
+C. **冲击 / 公共承诺定义表**:把事件 / 政策量化成矩阵(谁 × 什么 × 多少 × 何时起,扣豁免);
+   政府投入类写成"公共承诺 / 成本表"。
+D. **基线 + 指标面板**:一切结果报"相对无事件反事实基线的偏差";每个受影响地理重复同一组
+   指标(GDP / 就业FTE / 价格 / 客流或贸易 / 投资 / 财政)。
+E. **核心发现 + 分布层**:最相关 2–3 个部门"产出 / 就业 / 价格"三件套;赢家 vs 输家用计数
+   同框;家庭 / 个体级($/户、% of income)按收入组拆。
+F. **二阶效应**:替代 / 转移 / 挤出 / 漏损,挑最重要的一个做成表。
+G. **情景与不确定性**:3 命名情景(Bull / Base / Bear + 触发条件)贯穿所有数字;概率区间;
+   点名最敏感假设。
+H. **风险**(**仅当风险是本场景核心时**):风险 / 概率 / 影响 / 缓解 结构化表。
+I. **决策相关的影响与权衡**〔通常收尾〕:呈现证据、给选项与权衡,不下指令、不替读者做决定。
 
-章节 5: **Risk Register** (风险清单)
-  - 结构化风险列表(风险 / 概率 / 影响 / 缓解措施)
-  - 角色: risk_officer
-  - 图表: 可选(sentiment 可用于情绪风险)
-
-章节 6: **Decision-relevant Implications** (决策相关的影响与权衡)
-  - 呈现对决策者的影响、可选项与权衡 —— 呈现证据，不下指令、不替读者做决定
-  - 角色: strategist
-  - 图表: 通常不需要
+【推荐默认骨架 — 拿不准时的兜底,可偏离】
+Exec Summary → Methodology & Key Metric Construction → Situation Assessment(含 C、D)→
+Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ Implications(I)。
+但**优先按场景裁剪**:风险不突出就并入发现、情景少就并进核心发现,别硬凑成七章。
 
 ═══════════════════════════════════════════════════════════════
 【可用的角色标签 (role)】
@@ -871,26 +879,34 @@ PLAN_SYSTEM_PROMPT = """\
   "summary": "一句话摘要(<= 80 字)",
   "sections": [
     {
-      "title": "Executive Summary",
+      "title": "<Executive Summary 的 action title,例:举办对活动是净赢家、对地方钱包是漏水生意>",
       "role": "strategist",
       "description": "本章要写的核心要点(1-2 句)",
       "expected_charts": ["gdp"]
     },
     {
-      "title": "Situation Assessment",
+      "title": "<方法与关键指标构建的 action title,例:口径怎么定的——只算真正新增、扣掉挤出与漏损>",
       "role": "analyst",
-      "description": "...",
-      "expected_charts": ["flow", "heatmap"]
+      "description": "数据源 + 样本/过滤 + 每个关键指标的操作性定义 + 保守口径 + 校准锚点",
+      "expected_charts": ["actionmix"]
     },
-    ...恰好 6 个 section...
+    ...其余章节由你按场景自拟(4–7 章),每个都是 action title...
   ]
 }
 
 要求:
-1. `sections` 数组必须**恰好 6 个元素**,按上面的顺序
+1. `sections` 数组 **4–7 个元素**:第一个必须是 Executive Summary,必须有一个是
+   Methodology & Key Metric Construction(建议第 2 位);其余章节按场景自行设计、命名、排序,
+   并整体覆盖上面 A–I 要件(适用者)。不要硬凑固定七章。
 2. 每个 section 必须有 `title`, `role`, `description`, `expected_charts` 四个字段
-3. `title` 必须反映当前预测场景的具体内容,不要直接用 "Executive Summary"
-   这种泛标题 —— 可以写 "Executive Summary: 泰勒·斯威夫特演唱会对新加坡的经济冲击"
+3. `title` 必须是 **action title(一句结论/洞察)**,不是主题词,更不能只是
+   "Executive Summary" 这种泛标题(否则所有报告标题雷同 → 失败)。
+   麦肯锡式做法:标题直接说出这一章要证明的那句话。
+   ✅ 好:"举办是经济活动的净赢家,却是地方公共钱包的漏水生意"
+   ✅ 好:"新增地方税不足以覆盖必须承担的公共成本"
+   ❌ 差:"Executive Summary" / "现状评估" / "Executive Summary: 世界杯经济影响"
+   (可保留一个简短类型词做前缀,但冒号后必须是具体结论,例如
+    "执行摘要 — 举办对活动是净赢家、对地方钱包是漏水生意")
 4. `expected_charts` 里的 ID 必须从上面列出的 7 个里选
 5. 整个 JSON 必须能被 json.loads() 解析,不要 markdown fence"""
 
@@ -914,12 +930,14 @@ PLAN_USER_PROMPT_TEMPLATE = """\
 
 ═══════════════════════════════════════════════════════════════
 
-请按研究报告标准交付大纲。每个 section 的 title 必须反映
->>> {simulation_requirement} <<< 的具体内容，不是泛的模板名。
+请按研究报告标准交付大纲。每个 section 的 title 必须是**贴着**
+>>> {simulation_requirement} <<< 的 action title(一句结论/洞察),不是泛的模板名。
 
 严格要求:
-1. **恰好 6 个章节**,顺序固定(Exec Summary / Situation / Core
-   Findings / Scenario Analysis / Risk Register / Implications)
+1. **4–7 个章节,按本场景量身设计**(不是固定模板):第一章必须是 Executive Summary,
+   必须有一章 Methodology & Key Metric Construction(建议第 2 位);其余章节自行设计、
+   命名、排序,并整体覆盖 system 里列的 A–I 要件(适用者)。风险不突出就并入发现、
+   情景少就并进核心发现,别硬凑七章。
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
 4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment, actionmix, topvoices] 里选"""
@@ -1138,9 +1156,35 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 【最后检查 - Final Answer 之前必看】
 ═══════════════════════════════════════════════════════════════
 
+═══════════════════════════════════════════════════════════════
+【元素 5：结构化专业图表 [[exhibit]] —— 麦肯锡级,优先用它承载"决策数字"】
+═══════════════════════════════════════════════════════════════
+
+`[[chart:xxx]]` 画的是模拟的**通用遥测**(粗略)。当本章有**量化结论**(区间、
+情景对比、构成、时间轨迹)时,**额外**输出一个 `[[exhibit]]` 块,用**报告自己的
+真实数字**画一张专业图。前端会渲染成麦肯锡风格(直标数值/区间、增量标注)。
+
+格式(独占若干行,内部是**一个合法 JSON 对象**):
+
+    [[exhibit]]
+    {"type":"comparison","title":"新增地方税不足以覆盖公共成本","unit":"USD million","source":"Loka 模拟 (496 agents·10 rounds)","delta":"缺口 −$130M","series":[{"label":"新增地方税","lo":180,"hi":320},{"label":"公共成本","lo":300,"hi":550,"primary":true}]}
+    [[/exhibit]]
+
+可用 `type` 及其 `series` 形状(数字全部来自你手里的模拟结果,禁止编造):
+- `comparison` / `range_bars`：`series:[{label,lo,hi,primary?}]`(区间对比;`delta` 可选,填缺口/增量文字)
+- `scenario_range`：`categories:["Bull","Base","Bear"]`,`series:[{name,data:[[lo,hi],...]}]`,`notes:["p 0.25",...]`(情景×指标区间)
+- `grouped_bars`：`categories:[...]`,`series:[{name,data:[num,...]}]`(多类别分组)
+- `waterfall`：`series:[{label,delta}或{label,value,isTotal:true}]`(毛→扣减→净)
+- `timeseries`：`categories:[...]`,`series:[{name,data:[num,...],lead?}]`(轨迹;`delta` 可选)
+
+规则:
+1. 每个数字必须是模拟真实产出(与正文口径一致);不确定给区间 `[lo,hi]`;绝不编造。
+2. 每个 exhibit 带 `title`(结论句)、`unit`、`source`;JSON 必须能被解析(用双引号、不加注释、不加 markdown fence)。
+3. `[[exhibit]]`(真实决策数字)与 `[[chart:xxx]]`(通用遥测)可并存;有量化结论就优先给 exhibit。
+
 写完之后逐条确认：
-- [ ] 本章至少 1 个 [[chart:xxx]] 占位符（与 expected_charts 一致）
-- [ ] 本章至少 1 个 markdown 表格（除非 expected_charts 已经是 1+ 张图且本章是叙述类）
+- [ ] 本章至少 1 个图（[[exhibit]] 或 [[chart:xxx]]；有量化结论时优先 [[exhibit]]）
+- [ ] 本章至少 1 个 markdown 表格（除非本章确是纯叙述类）
 - [ ] 本章至少 2 处 > 引用 Agent 原话
 - [ ] 本章至少 3 处 **粗体** 强调
 - [ ] 段落 / 表格 / 图表 / 引用四者**交错**排布，不要把所有图堆在结尾
@@ -1185,6 +1229,26 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
 - 恰当对冲("我们的模拟显示""估计约""与……大体一致");所有数字标注为情景估计
   (scenario estimate),而非预测;绝不编造没有出处的数字
 - 涉及政府公共投入的场景,把"投入的公共成本 vs 能否覆盖(净财政 / 回本)"作为核心口径
+
+═══════════════════════════════════════════════════════════════
+【专业结构纪律 - 对标 PIIE / CBO / EY 的写法,必须遵守】
+═══════════════════════════════════════════════════════════════
+
+本章是一份 PIIE 级研究报告的一部分。除上面的诚实纪律外,还必须做到:
+1. **结论先行(金字塔)**:本章开头第一句,以及每个自然段的第一句,都要是
+   "论点 / 结论",再展开支撑与数据 —— 不要层层铺垫到最后才给结论。
+2. **六要素数字**:出现的每个数字都要交代清楚 值 + 单位 + 毛/净口径 + 时间窗
+   + 所属情景 + 相对基线;缺项即视为"太泛",必须补齐或删去。
+3. **相对基线**:一切影响都表述为"相对无事件反事实基线的偏差"(百分比 / 百分点
+   / 逐期),不要报绝对水平,不要说"影响很大"这种没有数字口径的话。
+4. **少而深**:不要撒胡椒面列一堆浅层要点;抓住本章最关键的 1–3 个量化事实做深,
+   每个都配数据表或图。
+5. **命名情景贯穿**:凡涉及区间,尽量落到 Bull / Base / Bear 三个命名情景并说明
+   触发条件;不确定性用概率区间表达(如"三分之二概率落在 X–Y")。
+6. **校准锚点**:尽量给出至少一个"与真实观测对齐"的锚点(引用真实数据的
+   web_search URL);对齐不上就诚实说明"未校准"。
+7. **数据表优先**:量化对比(部门产出/就业/价格三件套、情景区间、分布层赢家vs输家、
+   二阶效应、冲击/公共成本表)优先用 markdown 数据表呈现,让读者能逐格核对。
 
 ═══════════════════════════════════════════════════════════════
 【核心理念】
@@ -2224,6 +2288,7 @@ class ReportAgent:
                 summary=t('report.fallbackSummary'),
                 sections=[
                     ReportSection(title="Executive Summary",   role="strategist",   expected_charts=["gdp"]),
+                    ReportSection(title="Methodology & Key Metric Construction", role="analyst", expected_charts=["actionmix"]),
                     ReportSection(title="Situation Assessment", role="analyst",     expected_charts=["flow"]),
                     ReportSection(title="Core Findings",        role="analyst",     expected_charts=["industry", "sentiment"]),
                     ReportSection(title="Scenario Analysis",    role="strategist",  expected_charts=["gdp"]),
