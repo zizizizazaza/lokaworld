@@ -1154,6 +1154,26 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             _RESOLUTIONS.pop(run_id, None)
         logger.info(f"run {run_id} cancelled cleanly")
 
+    def _release_sim(where: str = "") -> None:
+        """Release this run's resident OASIS sim subprocess (idempotent).
+
+        The sim is kept alive after its rounds so the report agent can
+        interview agents; the report node frees it on the HAPPY path. But a run
+        that FAILS (or throws) after the sim started never reached that release,
+        leaving the ~1.5-2GB process alive — a 'zombie sim' that piles up across
+        runs and OOMs small hosts. Call this on every terminal path so no run
+        ever leaks it. No-op if there's no sim or it's already gone."""
+        sim_id = getattr(ctx, "simulation_id", None)
+        if not sim_id:
+            return
+        try:
+            from .simulation_runner import SimulationRunner
+            if SimulationRunner.shutdown_env(sim_id):
+                logger.info(f"run {run_id} released sim {sim_id}"
+                            + (f" ({where})" if where else ""))
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"run {run_id} sim release skipped: {e}")
+
     # Caller may cancel before the worker even gets here (very narrow
     # race window). Honour it immediately rather than running a node.
     if state.cancel_requested:
@@ -1225,6 +1245,9 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             _promote_project_row(run_id, f"run_{run_id}", status="failed",
                                  error=state.error,
                                  finished_at=state.finished_at)
+            # A node failed AFTER the sim may have started (e.g. the report
+            # node) — release the resident sim so a failed run never leaks it.
+            _release_sim("node failure")
             return
 
     # Success: move tmp run dir to project_id home so /project/<id>/data works
@@ -1257,6 +1280,9 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.current_message = "Workflow complete"
     state.finished_at = time.time()
     _write_status(state, total)
+    # Safety net: the report node frees the resident sim on the happy path;
+    # release again here (idempotent) so completion never leaves it behind.
+    _release_sim("completion")
     logger.info(f"run {run_id} completed -> project {project_id}")
 
     # Run-level timing summary — complements the per-section / per-tool
