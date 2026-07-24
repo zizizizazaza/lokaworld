@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Loka Chart Gallery</title>
+<style>
+  body { margin: 0; padding: 28px; background: #fff; font-family: 'Inter Tight', Inter, system-ui, sans-serif; color: #1c2530; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #6b7280; font-size: 13px; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .card { border: 1px solid rgba(28,37,48,0.10); border-radius: 10px; padding: 16px 18px; background: #fff; }
+  .t { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 2px; }
+  .k { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #2a5bd7; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; }
+  .b { width: 100%; }
+</style>
+</head>
+<body>
+  <h1>Loka Chart Gallery — professional (MGI-style) renderers</h1>
+  <p class="sub">Every chart type from inline-charts.js rendered with sample data. Open anytime to confirm the look without generating a report.</p>
+  <div class="grid" id="grid"></div>
+
+<script type="module">
+import { renderInlineChart, renderExhibit } from '/src/components/inline-charts.js';
+
+const grid = document.getElementById('grid');
+function card(kind, title) {
+  const c = document.createElement('div'); c.className = 'card';
+  const k = document.createElement('div'); k.className = 'k'; k.textContent = kind;
+  const t = document.createElement('div'); t.className = 't'; t.textContent = title;
+  const b = document.createElement('div'); b.className = 'b';
+  c.appendChild(k); c.appendChild(t); c.appendChild(b); grid.appendChild(c); return b;
+}
+
+// ── Telemetry charts (7 generic, via renderInlineChart) ──
+const A = {
+  gdp: { labels:['W1','W2','W3','W4','W5','W6','W7','W8','W9'], baseline:[100,100.5,101,101.5,101.9,102.4,102.9,103.4,103.9],
+    series:[ {name:'Bull',values:[103,105,107,109,110,112,113,115,116]}, {name:'Base',values:[102.5,103.7,105,106,107,108,109,110,111.6]}, {name:'Bear',values:[101.7,102.7,103.7,104.7,105.4,106.4,107.1,108.2,109.1]} ] },
+  industry:[ {label:'Security & Event Ops',value:125,growth:'+15.6%'},{label:'Public Finance',value:109,growth:'+13.6%'},{label:'Hospitality',value:71,growth:'+8.8%'},{label:'Construction',value:64,growth:'+8.1%'},{label:'Retail',value:12,growth:'+1.5%'} ],
+  sentiment:{ timeline:[{round:1,score:71},{round:2,score:59},{round:3,score:73},{round:4,score:71},{round:5,score:68},{round:6,score:67},{round:7,score:80},{round:8,score:63},{round:9,score:70},{round:10,score:71}] },
+  flow:{ sources:[{label:'Domestic',value:52},{label:'Regional',value:28},{label:'International',value:20}] },
+  actionmix:[ {label:'Create',value:40},{label:'Spread',value:35},{label:'React',value:25} ],
+  topvoices:[ {label:'Local News',value:14},{label:'Away-Fan Traveler',value:14},{label:'Public Broadcaster',value:13},{label:'IO Analyst',value:13},{label:'Host-City Taxpayer',value:12} ],
+};
+function tele(id, title) {
+  const b = card('[[chart:'+id+']]', title);
+  const cv = document.createElement('canvas'); cv.className = 'inline-chart__canvas';
+  cv.style.width = '100%'; cv.style.height = '240px';
+  b.appendChild(cv);
+  renderInlineChart(id, cv, A);
+}
+tele('gdp', 'Trajectory — line + area + endpoint values');
+tele('industry', 'Ranked bars — dual label (value + growth%)');
+tele('sentiment', 'Timeline — area + peak/trough + avg');
+tele('flow', 'Composition — donut');
+tele('topvoices', 'Ranked bars — actors');
+
+// ── Structured EXHIBITS (via renderExhibit) ──
+function ex(spec, title) { renderExhibit(card('[[exhibit '+spec.type+']]', title), spec); }
+
+ex({ type:'grouped_bars', title:'Grouped bars', ratios:['1.8×','1.6×','1.5×','1.3×','2.5×'],
+  categories:['R&D','Investment','Rev. growth','ROIC','Market cap'],
+  series:[ {name:'Europe 30', data:[3.7,690,2.7,14.0,12.5]}, {name:'US', data:[6.8,1100,4.0,17.8,31.4]} ] },
+  'Grouped bars — MGI hero ratios + two-tone');
+
+ex({ type:'comparison', delta:'shortfall −$130M',
+  series:[ {label:'New local tax', lo:180, hi:320}, {label:'National tax', lo:250, hi:500}, {label:'Public host cost', lo:300, hi:550, primary:true} ] },
+  'Comparison — lo–hi range bars + delta');
+
+ex({ type:'scenario_range', categories:['Bull','Base','Bear'], notes:['p 0.25','p 0.50','p 0.25'],
+  series:[ {name:'Net retained', data:[[4100,5900],[2900,4300],[2100,3200]]}, {name:'GDP', data:[[1900,2900],[1200,1900],[700,1100]]} ] },
+  'Scenario range — grouped ranges + probability');
+
+ex({ type:'waterfall',
+  series:[ {label:'Gross activity', value:4300, isTotal:true}, {label:'Crowd-out', delta:-900}, {label:'Substitution', delta:-500}, {label:'Leakage', delta:-400}, {label:'Net retained', value:2500, isTotal:true} ] },
+  'Waterfall — gross → deductions → net');
+
+ex({ type:'timeseries', delta:'+9.8% vs baseline', categories:['W1','W2','W3','W4','W5','W6','W7','W8','W9'],
+  series:[ {name:'Tournament', data:[102.6,103.7,105.5,107.2,108.8,110.4,111.6,113,114.1], lead:true}, {name:'Baseline', data:[100,100.5,101,101.5,101.9,102.4,102.9,103.4,103.9]} ] },
+  'Timeseries — multi-line + area + endpoint + delta');
+
+// Signature bespoke SVG chart — connected scatter + frontier (MGI productivity frontier)
+ex({ type:'connected_scatter', xLabel:'Productivity level, $', yLabel:'Growth, %',
+  frontier:{ points:[[6000,11],[30000,7.2],[80000,4],[150000,2]], label:'Productivity growth frontier' },
+  series:[
+    {name:'China', points:[[8000,3.4],[12000,6.8],[20000,7.9],[30000,6.6]]},
+    {name:'India', points:[[6000,3.3],[8000,4.4],[11000,5.5]]},
+    {name:'Emerging Asia', points:[[10000,1.4],[13000,2.6],[16000,3.5]]},
+    {name:'US', points:[[118000,0.9],[132000,1.6],[145000,2.3]]},
+    {name:'W. Europe', points:[[98000,0.6],[110000,0.9],[118000,1.1]]},
+  ] },
+  'Connected scatter + frontier — ECharts (value axes)');
+grid.lastElementChild.style.gridColumn = '1 / -1';
+
+ex({ type:'bubble_scatter', xLabel:'Geopolitical distance', yLabel:'Trade openness',
+  points:[ {name:'China',x:6,y:5.8,size:100,color:'#0b2948'},{name:'US',x:3.9,y:4.0,size:90,color:'#d63f7a'},{name:'Germany',x:2.4,y:2.6,size:55,color:'#2a5bd7'},{name:'India',x:4.0,y:3.6,size:45},{name:'Japan',x:4.3,y:4.4,size:50},{name:'Brazil',x:3.7,y:3.2,size:34} ] },
+  'Bubble scatter — x / y + size + colour');
+
+ex({ type:'dumbbell', loLabel:'No-event baseline', hiLabel:'With tournament',
+  series:[ {label:'Lodging & food',lo:400,hi:1300},{label:'Retail & ent.',lo:220,hi:700},{label:'Transport',lo:180,hi:500},{label:'Event ops',lo:60,hi:500} ] },
+  'Dumbbell — baseline vs scenario per sector');
+</script>
+</body>
+</html>
