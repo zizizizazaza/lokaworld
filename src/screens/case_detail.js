@@ -925,26 +925,77 @@ function _exSentiment(tl) {
   const xlbl = s.map((v, i) => i % 2 ? '' : `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="${EX_NEUTRAL}" font-family="JetBrains Mono,monospace">R${i + 1}</text>`).join('');
   return _exFrame(grid + `<path d="${d}" fill="none" stroke="${EX_BLUE}" stroke-width="2.2"/>` + dots + xlbl, W, H);
 }
+// scenario ranges — horizontal lo–hi bars (SVG fallback for the ECharts version)
+function _exScenario(sc) {
+  const rows = sc || [];
+  if (!rows.length) return '';
+  const W = 560, rowH = 52, pl = 56, pr = 96, pt = 10;
+  const H = pt + rows.length * rowH + 10;
+  const max = Math.max(...rows.map((r) => r.netHi));
+  const X = (v) => pl + (W - pl - pr) * (v / max);
+  let out = '';
+  rows.forEach((r, i) => {
+    const y = pt + i * rowH + 12;
+    const x1 = X(r.netLo), x2 = X(r.netHi);
+    out += `<text x="${pl - 8}" y="${y + 13}" text-anchor="end" font-size="12" font-weight="600" fill="${EX_INK}" font-family="Inter Tight,sans-serif">${_esc(r.name)}</text>
+      <rect x="${x1}" y="${y}" width="${Math.max(3, x2 - x1)}" height="18" rx="3" fill="${i === 1 ? EX_BLUE : 'rgba(42,91,215,0.4)'}"/>
+      <text x="${x2 + 8}" y="${y + 13}" font-size="11" fill="${EX_SOFT}" font-family="Inter Tight,sans-serif" font-feature-settings="'tnum'">${r.netLo.toLocaleString()}–${r.netHi.toLocaleString()}</text>`;
+  });
+  return _exFrame(out, W, H);
+}
+// generic lo–hi range bars (sectors, fiscal comparison) — SVG fallback
+function _exRangeBars(items) {
+  const rows = items || [];
+  if (!rows.length) return '';
+  const W = 560, rowH = 46, pl = 150, pr = 96, pt = 10;
+  const H = pt + rows.length * rowH + 10;
+  const max = Math.max(...rows.map((r) => r.hi));
+  const X = (v) => pl + (W - pl - pr) * (v / max);
+  let out = '';
+  rows.forEach((r, i) => {
+    const y = pt + i * rowH + 10;
+    const x1 = X(r.lo), x2 = X(r.hi);
+    out += `<text x="${pl - 8}" y="${y + 13}" text-anchor="end" font-size="11.5" fill="${EX_SOFT}" font-family="Inter Tight,sans-serif">${_esc(r.label)}</text>
+      <rect x="${x1}" y="${y}" width="${Math.max(3, x2 - x1)}" height="18" rx="3" fill="${r.primary ? EX_BLUE : 'rgba(42,91,215,0.42)'}"/>
+      <text x="${x2 + 8}" y="${y + 13}" font-size="11" fill="${EX_INK}" font-family="Inter Tight,sans-serif" font-feature-settings="'tnum'">${r.lo.toLocaleString()}–${r.hi.toLocaleString()}</text>`;
+  });
+  return _exFrame(out, W, H);
+}
 // section-title → exhibit mapping (real analytics only; honest takeaways)
 function _sectionExhibit(title, an, exNum, body) {
   const t = title || '';
-  let svg = '', head = '', sub = '';
+  let svg = '', head = '', sub = '', exKind = '', exData = null;
   if (an) {
   if (/executive/i.test(t) && an.gdp) {
     svg = _exGdp(an.gdp); head = 'Tournament-window activity runs above the no-event baseline — a pulse, not a level shift.';
     sub = 'Simulated activity index vs no-tournament baseline · by simulation week';
-  } else if (/situation/i.test(t) && an.topvoices) {
-    svg = _exBars(an.topvoices, 'value', 'label'); head = 'Who shaped the simulated debate — media, travelling fans and fiscal analysts lead.';
-    sub = 'Most-active voices in the multi-agent run · actions taken';
+    exKind = 'gdp'; exData = { baseline: an.gdp.baseline, withEvent: an.gdp.withEvent };
+  } else if (/situation/i.test(t) && an.sectors) {
+    svg = _exRangeBars(an.sectors); head = 'Retained activity concentrates in lodging, food and retail.';
+    sub = 'Net retained direct activity by sector · USD million (range)';
+    exKind = 'range'; exData = { items: an.sectors };
   } else if (/core findings/i.test(t) && an.industry) {
     svg = _exBars(an.industry, 'value', 'label', 'growth'); head = 'Hospitality and construction absorb most of the tournament-window activity.';
     sub = 'Sector-level absorption in the simulation · relative index / growth where stated';
+    exKind = 'bars'; exData = { items: (an.industry || []).filter((x) => x.value > 0).slice(0, 7).map((x) => ({ label: x.label, value: x.value, extra: (x.growth && x.growth !== '—') ? String(x.growth) : null })) };
+  } else if (/scenario/i.test(t) && an.scenarios) {
+    svg = _exScenario(an.scenarios); head = 'Activity stays positive in every scenario — the downside is smaller, not negative.';
+    sub = 'Net retained activity & GDP contribution by scenario · USD million (range) · probability-weighted';
+    exKind = 'scenario'; exData = { scenarios: an.scenarios };
   } else if (/risk/i.test(t) && an.sentiment) {
     svg = _exSentiment(an.sentiment); head = 'Stakeholder sentiment stays cautious — it recovers but never runs hot.';
     sub = 'Aggregate sentiment score by simulation round (0–100)';
+    exKind = 'sentiment'; exData = { scores: (an.sentiment || []).map((s) => s.score).filter(Number.isFinite) };
+  } else if (/(decision|implication|recommendation)/i.test(t) && an.fiscal) {
+    svg = _exRangeBars(an.fiscal); head = 'New local tax falls short of the public cost it must cover.';
+    sub = 'Genuinely new receipts vs incremental public host cost · USD million (range)';
+    exKind = 'range'; exData = { items: an.fiscal };
   }
   }
   if (svg) {
+    const figAttr = (exKind && exData)
+      ? ` data-echart="${exKind}" data-ex='${JSON.stringify(exData).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`
+      : '';
     return {
       isData: true,
       html: `
@@ -952,7 +1003,7 @@ function _sectionExhibit(title, an, exNum, body) {
       <div class="cd-sec-ex__num">Exhibit ${exNum}</div>
       <h4 class="cd-sec-ex__head">${_esc(head)}</h4>
       <div class="cd-sec-ex__sub">${_esc(sub)}</div>
-      <div class="cd-sec-ex__fig">${svg}</div>
+      <div class="cd-sec-ex__fig"${figAttr}>${svg}</div>
       <div class="cd-sec-ex__src">Source · Loka multi-agent simulation (496 agents · 10 rounds)</div>
     </aside>`,
     };
@@ -962,6 +1013,261 @@ function _sectionExhibit(title, an, exNum, body) {
   // pull-quote. (Margin notes were removed: they added a serif-italic style and
   // duplicated the prose, muddying the type system.)
   return { html: '', isData: false };
+}
+
+// MGI-style ECharts options for the section exhibits — minimal gridlines, no
+// chart frame, restrained blue/grey palette, values labelled directly on the
+// marks, series named at the line end (no legend box). Returns null on bad data.
+const EX_FONT = 'Inter Tight, system-ui, sans-serif';
+function _exhibitOption(kind, data, reduce) {
+  const dur = reduce ? 0 : 700;
+  const base = {
+    animationDuration: dur,
+    textStyle: { fontFamily: EX_FONT, color: EX_SOFT },
+    tooltip: {
+      trigger: kind === 'bars' ? 'item' : 'axis',
+      backgroundColor: '#fff', borderColor: 'rgba(28,37,48,0.12)', borderWidth: 1,
+      textStyle: { color: EX_INK, fontFamily: EX_FONT, fontSize: 12 },
+      extraCssText: 'box-shadow:0 4px 16px rgba(28,37,48,0.10);border-radius:6px;',
+    },
+  };
+  if (kind === 'gdp') {
+    const a = data.baseline || [], b = data.withEvent || [];
+    if (a.length < 2 || b.length < 2) return null;
+    const labels = b.map((_, i) => 'W' + (i + 1));
+    return {
+      ...base,
+      grid: { left: 4, right: 104, top: 22, bottom: 24, containLabel: true },
+      xAxis: {
+        type: 'category', data: labels, boundaryGap: false,
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } },
+        axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 11, fontFamily: EX_FONT, interval: Math.ceil(labels.length / 6) - 1 },
+      },
+      yAxis: {
+        type: 'value', scale: true,
+        axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false },
+        splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [
+        {
+          name: 'Baseline', type: 'line', data: a, symbol: 'none', smooth: false,
+          lineStyle: { color: EX_NEUTRAL, width: 2, type: 'dashed' }, itemStyle: { color: EX_NEUTRAL },
+          endLabel: { show: true, formatter: (p) => 'Baseline ' + Math.round(p.value), color: EX_NEUTRAL, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12.5, offset: [8, 0] },
+          emphasis: { disabled: true },
+        },
+        {
+          name: 'Tournament', type: 'line', data: b, symbol: 'none', smooth: false,
+          lineStyle: { color: EX_BLUE, width: 3 }, itemStyle: { color: EX_BLUE },
+          areaStyle: { color: 'rgba(42,91,215,0.08)' },
+          endLabel: { show: true, formatter: (p) => 'Tournament ' + Math.round(p.value), color: EX_BLUE, fontFamily: EX_FONT, fontWeight: 700, fontSize: 12.5, offset: [8, 0] },
+          emphasis: { disabled: true },
+        },
+      ],
+    };
+  }
+  if (kind === 'bars') {
+    const items = (data.items || []).slice(0, 7);
+    if (!items.length) return null;
+    return {
+      ...base,
+      grid: { left: 4, right: 64, top: 4, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { show: false } },
+      yAxis: {
+        type: 'category', inverse: true, data: items.map((x) => String(x.label)),
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 12.5, fontFamily: EX_FONT, width: 150, overflow: 'truncate' },
+      },
+      series: [{
+        type: 'bar', barWidth: '56%',
+        data: items.map((x, i) => ({
+          value: x.value,
+          itemStyle: { color: i === 0 ? EX_BLUE : 'rgba(42,91,215,0.34)', borderRadius: [0, 3, 3, 0] },
+          _extra: x.extra,
+        })),
+        label: {
+          show: true, position: 'right', color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12.5,
+          formatter: (p) => (p.data && p.data._extra) ? (Math.round(p.value) + '   ' + p.data._extra) : Math.round(p.value),
+        },
+        emphasis: { itemStyle: { color: EX_BLUE } },
+      }],
+    };
+  }
+  if (kind === 'sentiment') {
+    const s = data.scores || [];
+    if (s.length < 2) return null;
+    const lo = Math.max(0, Math.floor((Math.min(...s) - 6) / 5) * 5);
+    const hi = Math.min(100, Math.ceil((Math.max(...s) + 6) / 5) * 5);
+    return {
+      ...base,
+      grid: { left: 4, right: 18, top: 18, bottom: 22, containLabel: true },
+      xAxis: {
+        type: 'category', data: s.map((_, i) => 'R' + (i + 1)), boundaryGap: false,
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 10.5, fontFamily: EX_FONT },
+      },
+      yAxis: {
+        type: 'value', min: lo, max: hi,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 10.5, fontFamily: EX_FONT },
+        splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [{
+        name: 'Sentiment', type: 'line', data: s, smooth: true,
+        symbol: 'circle', symbolSize: 6,
+        lineStyle: { color: EX_BLUE, width: 2.6 }, itemStyle: { color: EX_BLUE },
+        areaStyle: { color: 'rgba(42,91,215,0.06)' }, emphasis: { disabled: true },
+        markPoint: {
+          symbol: 'circle', symbolSize: 8,
+          data: [{ type: 'max', name: 'peak' }, { type: 'min', name: 'trough' }],
+          itemStyle: { color: EX_BLUE },
+          label: { show: true, formatter: '{c}', color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11, position: 'top' },
+        },
+        markLine: {
+          silent: true, symbol: 'none',
+          data: [{ type: 'average', name: 'avg' }],
+          lineStyle: { color: EX_NEUTRAL, type: 'dashed', width: 1 },
+          label: { formatter: 'avg {c}', color: EX_SOFT, fontFamily: EX_FONT, fontSize: 10.5, position: 'insideEndTop' },
+        },
+      }],
+    };
+  }
+  if (kind === 'range') {
+    const items = (data.items || []).slice(0, 7);
+    if (!items.length) return null;
+    return {
+      ...base,
+      tooltip: {
+        trigger: 'item', backgroundColor: '#fff', borderColor: 'rgba(28,37,48,0.12)', borderWidth: 1,
+        textStyle: { color: EX_INK, fontFamily: EX_FONT, fontSize: 12 },
+        formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}` : p.name,
+        extraCssText: 'box-shadow:0 4px 16px rgba(28,37,48,0.10);border-radius:6px;',
+      },
+      grid: { left: 4, right: 72, top: 6, bottom: 6, containLabel: true },
+      xAxis: { type: 'value', min: 0, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { show: false } },
+      yAxis: {
+        type: 'category', inverse: true, data: items.map((x) => String(x.label)),
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 12.5, fontFamily: EX_FONT, width: 150, overflow: 'truncate' },
+      },
+      series: [
+        {
+          name: 'base', type: 'bar', stack: 'r', silent: true,
+          itemStyle: { color: 'transparent' }, data: items.map((x) => x.lo),
+          tooltip: { show: false },
+        },
+        {
+          name: 'range', type: 'bar', stack: 'r', barWidth: '52%',
+          data: items.map((x) => ({ value: x.hi - x.lo, lo: x.lo, hi: x.hi, itemStyle: { color: x.primary ? EX_BLUE : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
+          label: { show: true, position: 'right', formatter: (p) => `${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}`, color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12 },
+        },
+      ],
+    };
+  }
+  if (kind === 'scenario') {
+    const sc = data.scenarios || [];
+    if (!sc.length) return null;
+    const mid = (lo, hi) => Math.round((lo + hi) / 2);
+    const rangeLbl = (p) => `${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}`;
+    return {
+      ...base,
+      legend: {
+        data: ['Net retained activity', 'GDP contribution'], top: 0, left: 0,
+        icon: 'roundRect', itemWidth: 11, itemHeight: 11, itemGap: 18,
+        textStyle: { color: EX_SOFT, fontFamily: EX_FONT, fontSize: 12 },
+      },
+      grid: { left: 4, right: 12, top: 48, bottom: 40, containLabel: true },
+      xAxis: {
+        type: 'category', data: sc.map((s) => s.name),
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: {
+          color: EX_INK, fontFamily: EX_FONT, fontSize: 13, fontWeight: 600, lineHeight: 15,
+          formatter: (v, i) => `${v}\n{p|p ${sc[i].prob.toFixed(2)}}`,
+          rich: { p: { color: EX_SOFT, fontSize: 10.5, fontWeight: 400, padding: [3, 0, 0, 0] } },
+        },
+      },
+      yAxis: {
+        type: 'value', axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { show: false }, splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [
+        {
+          name: 'Net retained activity', type: 'bar', barWidth: '30%', barGap: '12%',
+          data: sc.map((s) => ({ value: mid(s.netLo, s.netHi), lo: s.netLo, hi: s.netHi })),
+          itemStyle: { color: EX_BLUE, borderRadius: [3, 3, 0, 0] },
+          label: { show: true, position: 'top', formatter: rangeLbl, color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11 },
+        },
+        {
+          name: 'GDP contribution', type: 'bar', barWidth: '30%',
+          data: sc.map((s) => ({ value: mid(s.gdpLo, s.gdpHi), lo: s.gdpLo, hi: s.gdpHi })),
+          itemStyle: { color: '#9db8ec', borderRadius: [3, 3, 0, 0] },
+          label: { show: true, position: 'top', formatter: rangeLbl, color: EX_SOFT, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11 },
+        },
+      ],
+    };
+  }
+  return null;
+}
+
+// Upgrade every .cd-sec-ex__fig[data-echart] from its static SVG to an
+// interactive ECharts figure (MGI styling). Mounts eagerly (IntersectionObserver
+// doesn't fire in this screen's scroll model) and uses a ResizeObserver to draw
+// once the archive gains width — echarts.init on a 0-width parent would render
+// blank otherwise. SVG stays as the no-ECharts fallback. Returns a teardown.
+function _mountReportExhibits(main) {
+  if (!main) return () => {};
+  const figs = Array.from(main.querySelectorAll('.cd-sec-ex__fig[data-echart]'));
+  if (!figs.length) return () => {};
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const charts = [];
+  let disposed = false;
+  const ro = ('ResizeObserver' in window)
+    ? new ResizeObserver((entries) => {
+      entries.forEach((e) => { const c = e.target.__exChart; if (c) { try { c.resize(); } catch (er) { /* noop */ } } });
+    })
+    : null;
+
+  import('echarts').then((mod) => {
+    const echarts = mod.default || mod;
+    if (disposed || !echarts || !echarts.init) return;
+    figs.forEach((fig) => {
+      if (disposed || fig.dataset.mounted === '1') return;
+      const kind = fig.getAttribute('data-echart');
+      let data = null;
+      try { data = JSON.parse(fig.getAttribute('data-ex') || 'null'); } catch (e) { data = null; }
+      const opt = data ? _exhibitOption(kind, data, reduce) : null;
+      if (!opt) return;
+      fig.dataset.mounted = '1';
+      const rows = (kind === 'bars' || kind === 'range') ? ((data.items || []).length) : 0;
+      const host = document.createElement('div');
+      host.className = 'cd-sec-ex__ec';
+      host.style.width = '100%';
+      host.style.height = ((kind === 'bars' || kind === 'range') ? Math.max(180, rows * 46 + 30) : 320) + 'px';
+      const svg = fig.querySelector('svg');
+      if (svg) svg.style.display = 'none';
+      fig.appendChild(host);
+      try {
+        const chart = echarts.init(host, null, { renderer: 'canvas' });
+        chart.setOption(opt);
+        host.__exChart = chart;
+        charts.push(chart);
+        if (ro) ro.observe(host);
+      } catch (e) {
+        if (svg) svg.style.display = '';
+        host.remove();
+      }
+    });
+  }).catch(() => {});
+
+  const onResize = () => charts.forEach((c) => { try { c.resize(); } catch (e) { /* noop */ } });
+  window.addEventListener('resize', onResize);
+
+  return () => {
+    disposed = true;
+    if (ro) ro.disconnect();
+    window.removeEventListener('resize', onResize);
+    charts.forEach((c) => { try { c.dispose(); } catch (e) { /* noop */ } });
+  };
 }
 
 // Pull a short "key point" out of a section body for the margin note. Reports
@@ -1302,6 +1608,7 @@ export function createCaseDetail() {
   let magicApi = null;
   let chartTeardown = null; // ECharts dispose + resize cleanup
   let inlineTeardown = null; // inline report charts dispose + observer cleanup
+  let exhibitTeardown = null; // section-exhibit ECharts dispose + observer cleanup
   let kgPlayed = false;   // growth/rotate has run this visit
   let kgIO = null;        // viewport observer that triggers the animation
   let navScroll = null;   // toggles the transparent-over-hero nav state
@@ -1393,6 +1700,7 @@ export function createCaseDetail() {
     if (magicApi) { magicApi.destroy(); magicApi = null; }
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
+    if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
   };
 
   el._loadCase = (index) => {
@@ -1400,6 +1708,7 @@ export function createCaseDetail() {
     if (magicApi) { magicApi.destroy(); magicApi = null; }
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
+    if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
     const demo = getDemoForIndex(index);
     if (!demo) return;
     currentDemo = demo;
@@ -1966,6 +2275,7 @@ export function createCaseDetail() {
     }
     _initRiskGauges(main); // confidence meter arc
     inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
+    exhibitTeardown = _mountReportExhibits(main); // section exhibits → professional ECharts (SVG fallback)
 
     // ── Evidence layer (A + B + C) ──────────────────────────────────────
     // Same shared helpers the report screen uses. Highlights inline

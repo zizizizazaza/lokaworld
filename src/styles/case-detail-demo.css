@@ -4718,9 +4718,11 @@ body.is-case .flow-nav {
   font-family: inherit; font-weight: 400; color: var(--ink, #1c2530);
   font-variant-numeric: tabular-nums;
 }
-/* the section lede conclusion is the single emphasis level */
-.cd-main.cd-doc .cd-lede-sentence,
-.cd-main.cd-doc .cd-lede-sentence strong {
+/* the bold conclusion lede — MUST out-specify the de-bold "p strong { 400 }"
+   rule above (the lede is itself a <strong> inside a <p>), so it stays bold */
+.cd-main.cd-doc .cd-report-section__body p strong.cd-lede-sentence,
+.cd-main.cd-doc .cd-report-section__body p strong.cd-lede-sentence strong,
+.cd-main.cd-doc .cd-report-section__body li strong.cd-lede-sentence {
   font-weight: 600; color: var(--ink, #1c2530);
 }
 /* figures & tables always take the FULL column and clear the floated exhibit —

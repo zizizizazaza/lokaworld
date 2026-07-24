@@ -5,7 +5,7 @@
 // Singapore — multi-agent world model simulation, ZH).
 
 import { fetchProjectData, adaptReportForFrontend } from '../lib/project_client.js';
-import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
+import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { getDemoCase } from '../lib/participation_state.js';
 import { enrichReport } from '../data/use_case_demos.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
@@ -1331,6 +1331,24 @@ export function createReport() {
           } catch (e) {
             console.warn('renderInlineChart failed for', chartId, e);
           }
+        });
+      });
+
+      // ── Hydrate structured EXHIBIT placeholders (Phase 2) ─────────────
+      // Backend emits `<div class="inline-exhibit" data-exhibit='<json>'>` for
+      // richer report-number charts (comparison / scenario_range / grouped_bars
+      // / waterfall / timeseries). Rendered via inline-charts.renderExhibit in
+      // the same MGI-blue style. Bad/empty spec → hide the placeholder.
+      docEl.querySelectorAll('.inline-exhibit[data-exhibit]').forEach((host) => {
+        let spec = null;
+        try { spec = JSON.parse(host.getAttribute('data-exhibit')); } catch (e) { spec = null; }
+        if (!spec || !spec.type) { host.style.display = 'none'; return; }
+        const cap = spec.title ? `<div class="inline-chart__caption">${spec.title}</div>` : '';
+        const sub = spec.subtitle ? `<div class="inline-chart__sub">${spec.subtitle}</div>` : '';
+        host.innerHTML = cap + sub;
+        requestAnimationFrame(() => {
+          try { renderExhibit(host, spec); }
+          catch (e) { console.warn('renderExhibit failed', e); }
         });
       });
 
