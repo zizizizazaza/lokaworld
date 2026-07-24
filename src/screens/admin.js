@@ -184,7 +184,7 @@ export function createAdminDashboard({ onExit } = {}) {
             ${kpiCard('Failed / Cancelled', 'kr-fail', 'grad-red')}
             ${chartCard(8, 'Daily Runs', 'Last 30 days', 'ch-runs-day')}
             ${chartCard(4, 'Status Split', 'All time', 'ch-runs-donut')}
-            ${tableCard(12, 'Recent Runs', 'Newest first', 'runs-recent')}
+            ${tableCard(12, 'All Runs', '<span id="runs-count"></span>', 'runs-recent')}
           </section>
 
           <!-- ══ Section · Reports ══ -->
@@ -194,7 +194,7 @@ export function createAdminDashboard({ onExit } = {}) {
             ${kpiCard('Completion Rate', 'kp-rate', 'grad-purple')}
             ${kpiCard('Invites Available', 'kp-invites', 'grad-blue')}
             ${chartCard(12, 'Reports Generated', 'Last 6 months', 'ch-reports-month')}
-            ${tableCard(12, 'Recent Reports', 'Completed runs', 'reports-recent')}
+            ${tableCard(12, 'All Reports', '<span id="reports-count"></span>', 'reports-recent')}
           </section>
         </div>
       </div>
@@ -804,18 +804,24 @@ export function createAdminDashboard({ onExit } = {}) {
       }).join('');
     }
 
+    // "showing N of M" (or "M total" when the whole set is present)
+    const _setCount = (id, shown, total) => {
+      const e = $('#' + id);
+      if (e) e.textContent = shown < total ? `showing ${shown} of ${total}` : `${total} total`;
+    };
+
     // tables
     const recent = d.recent_runs || [];
+    const reportsShown = recent.filter((r) => r.status === 'completed');
     _fillTable('dash-recent', recent.slice(0, 6).map(_runRow), 'No runs yet.');
     _fillTable('runs-recent', recent.map(_runRow), 'No runs yet.');
-    _fillTable('reports-recent', recent.filter((r) => r.status === 'completed').map(_reportRow), 'No completed reports yet.');
+    _fillTable('reports-recent', reportsShown.map(_reportRow), 'No completed reports yet.');
+    _setCount('runs-count', recent.length, runs.total || 0);
+    _setCount('reports-count', reportsShown.length, reports.total || 0);
+
     const usersList = d.recent_users || [];
     _fillTable('users-recent', usersList.map(_userRow), 'No users yet.');
-    const usersTotal = users.total || 0;
-    const cntEl = $('#users-count');
-    if (cntEl) cntEl.textContent = usersList.length < usersTotal
-      ? `showing ${usersList.length} of ${usersTotal}`
-      : `${usersTotal} total`;
+    _setCount('users-count', usersList.length, users.total || 0);
 
     // updated stamp
     const up = $('#adm-updated');

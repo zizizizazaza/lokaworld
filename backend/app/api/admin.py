@@ -280,7 +280,8 @@ def admin_stats():
             )
             .join(User, Project.owner_id == User.id, isouter=True)
             .order_by(Project.created_at.desc())
-            .limit(10)
+            .limit(500)   # full recent list; Dashboard slices to a short feed,
+                          # Runs / Reports render all of it
         ).all()
 
         # ── Users tab: per-owner run counts + the full user list ──
