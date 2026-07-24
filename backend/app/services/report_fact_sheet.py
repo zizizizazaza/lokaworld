@@ -437,6 +437,7 @@ def build_fact_sheet(
     user_doc: Optional[str] = None,
     web_context: Optional[str] = None,
     key_variables: Optional[List[str]] = None,
+    baseline_summary: Optional[str] = None,
     max_attempts: int = 2,
 ) -> Optional[Dict[str, Any]]:
     """Generate + machine-validate the fact sheet. None on failure (report
@@ -460,6 +461,14 @@ def build_fact_sheet(
             "\n本话题的关键变量(来自世界模型 —— KPI 面板必须覆盖这些量,"
             "每个都给出基线值与情景值;这是本领域该盯的核心指标):\n"
             + "、".join(_kv) + "\n"
+        )
+    # C1: a REAL no-event baseline sim ran — its aggregate is the baseline the
+    # scenario is measured against. Tell the fact sheet to treat it as the
+    # baseline reference (not an estimated one).
+    if isinstance(baseline_summary, str) and baseline_summary.strip():
+        kpi_block += (
+            "\n【已跑真实『无事件』反事实基线模拟 —— 结果请报相对它的偏差,不要凭空估基线】\n"
+            + baseline_summary.strip()[:1500] + "\n"
         )
     messages = [
         {"role": "system", "content": _FACT_SHEET_SYSTEM},

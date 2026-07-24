@@ -1764,6 +1764,7 @@ class ReportAgent:
         audience: Optional[str] = None,
         user_doc: Optional[str] = None,
         key_variables: Optional[List[str]] = None,
+        baseline_summary: Optional[str] = None,
         time_horizon: str = "4w",
         confidence_level: int = 80,
     ):
@@ -1835,6 +1836,12 @@ class ReportAgent:
         # the fact-sheet builder so the KPI panel reports THESE specific metrics
         # per domain instead of the LLM guessing. Empty → old behaviour.
         self.key_variables = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
+
+        # C1: compact summary of the no-event baseline simulation (if one ran).
+        # Injected into the fact-sheet builder so the report expresses results as
+        # deviations from a REAL simulated baseline. None → LLM-estimated baseline
+        # as before.
+        self.baseline_summary = (baseline_summary or "").strip()[:2000] or None
 
         # Forecast horizon + confidence, forwarded from the run config. Were
         # previously dropped (self.time_horizon fell back to "4w" via getattr),
@@ -3097,6 +3104,8 @@ class ReportAgent:
                     # Domain-adaptive KPI anchor: lock the panel's metrics to
                     # this topic's real key variables from the world model.
                     key_variables=self.key_variables,
+                    # C1: real simulated no-event baseline → report deviations.
+                    baseline_summary=self.baseline_summary,
                     # llm enables baseline-fact query planning: up to 3 web
                     # searches so real-world numbers (airport throughput, tax
                     # rate, venue capacity) land in baseline_facts verified.

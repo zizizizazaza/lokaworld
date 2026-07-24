@@ -107,6 +107,8 @@ def generate_report():
         if not isinstance(_raw_kv, list):
             _raw_kv = []
         run_key_variables = [str(v).strip()[:60] for v in _raw_kv if str(v).strip()][:12]
+        # C1: compact summary of the no-event baseline sim (deviation reference).
+        run_baseline_summary = str(data.get('baseline_summary') or '').strip()[:2000] or None
         # Forecast horizon + confidence — POSTed by the workflow but previously
         # dropped here, so the fact sheet & framing always used the "4w" default.
         run_time_horizon = str(data.get('time_horizon') or '4w').strip()[:8] or '4w'
@@ -222,6 +224,7 @@ def generate_report():
                     audience=run_audience,
                     user_doc=run_doc_text,
                     key_variables=run_key_variables,
+                    baseline_summary=run_baseline_summary,
                     time_horizon=run_time_horizon,
                     confidence_level=run_confidence_level,
                 )
