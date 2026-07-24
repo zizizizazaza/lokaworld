@@ -392,6 +392,9 @@ const _INK = '#54585c';
 const _GRID = 'rgba(28,37,48,0.08)';
 const _GREY = '#9aa3ad';
 const _GOLD_RAMP = ['#2a5bd7', '#5b83e3', '#8fb0ef', '#9aa3ad', '#b9cdf6', '#3f6fd8'];
+// MGI two-tone: deep navy (hero) + bright blue (comparison) — strong contrast.
+const _NAVY = '#0b2948';
+const _INK2 = '#1c2530';
 const _EXFONT = 'Inter Tight, Inter, system-ui, sans-serif';
 
 function _echOption(echarts, chartId, a) {
@@ -801,16 +804,20 @@ function _exhibitOption(echarts, spec) {
     const cats = spec.categories || [];
     const series = spec.series || [];
     if (!cats.length || !series.length) return null;
+    // MGI two-tone: hero series = deep navy, comparison = bright blue.
+    const colorFor = (si) => (series.length <= 1 ? _GOLD : (si === 0 ? _GOLD : _NAVY));
+    const hasRatios = Array.isArray(spec.ratios) && spec.ratios.length;
     return {
       ...base, graphic: deltaGraphic,
-      legend: series.length > 1 ? { data: series.map((s) => s.name), top: 0, left: 0, icon: 'roundRect', itemWidth: 11, itemHeight: 11, itemGap: 18, textStyle: { color: _INK, fontSize: 12, fontFamily: _EXFONT } } : undefined,
-      grid: { left: 4, right: 12, top: series.length > 1 ? 40 : 14, bottom: 24, containLabel: true },
-      xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel },
+      legend: series.length > 1 ? { data: series.map((s) => s.name), top: 0, right: 0, icon: 'rect', itemWidth: 11, itemHeight: 11, itemGap: 16, textStyle: { color: _INK2, fontSize: 12, fontFamily: _EXFONT } } : undefined,
+      // Extra top room when big ratio callouts sit above each group.
+      grid: { left: 4, right: 12, top: hasRatios ? 58 : (series.length > 1 ? 40 : 14), bottom: 24, containLabel: true },
+      xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel: { color: _INK2, fontFamily: _EXFONT, fontSize: 12, fontWeight: 500 } },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
-      series: series.map((s, si) => ({ name: s.name, type: 'bar', barWidth: series.length > 1 ? '28%' : '44%',
-        itemStyle: { color: si === 0 ? _GOLD : _GOLD_RAMP[si % _GOLD_RAMP.length], borderRadius: [3, 3, 0, 0] },
+      series: series.map((s, si) => ({ name: s.name, type: 'bar', barWidth: series.length > 1 ? '30%' : '46%', barGap: '10%',
+        itemStyle: { color: colorFor(si), borderRadius: [2, 2, 0, 0] },
         data: s.data,
-        label: { show: true, position: 'top', formatter: (p) => `${p.value}`, color: '#1c2530', fontFamily: _EXFONT, fontWeight: 600, fontSize: 11 } })),
+        label: { show: true, position: 'top', formatter: (p) => `${p.value}`, color: _INK2, fontFamily: _EXFONT, fontWeight: 600, fontSize: 11 } })),
     };
   }
 
@@ -854,6 +861,75 @@ function _exhibitOption(echarts, spec) {
     };
   }
 
+  // Connected scatter + frontier (ECharts — polished axes/ticks). Each series is
+  // a trajectory of [x,y] points; optional frontier drawn as a bold envelope.
+  if (t === 'connected_scatter') {
+    const series = (spec.series || []).filter((s) => Array.isArray(s.points) && s.points.length);
+    if (!series.length) return null;
+    const ramp = ['#0b2948', '#2a5bd7', '#d63f7a', '#0f9d8c', '#c98a2a', '#7a5bd0', '#3f9dd8'];
+    const nameTxt = (align) => ({ color: _INK, fontFamily: _EXFONT, fontSize: 11, fontWeight: 600, align });
+    const ser = series.map((s, i) => { const c = s.color || ramp[i % ramp.length]; return {
+      name: s.name, type: 'line', data: s.points, smooth: true, showSymbol: true, symbolSize: 7,
+      lineStyle: { color: c, width: 1.8, opacity: 0.5 }, itemStyle: { color: c }, emphasis: { disabled: true },
+      endLabel: { show: true, formatter: s.name, color: c, fontFamily: _EXFONT, fontWeight: 600, fontSize: 12 } }; });
+    if (spec.frontier && Array.isArray(spec.frontier.points) && spec.frontier.points.length) {
+      ser.push({ name: 'frontier', type: 'line', data: spec.frontier.points.slice().sort((a, b) => a[0] - b[0]),
+        smooth: true, showSymbol: false, lineStyle: { color: _INK2, width: 2.5 }, z: 1, silent: true, emphasis: { disabled: true },
+        endLabel: spec.frontier.label ? { show: true, formatter: spec.frontier.label, color: _INK2, fontFamily: _EXFONT, fontStyle: 'italic', fontSize: 11 } : undefined });
+    }
+    return {
+      ...base, tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.seriesName}<br/>${(+p.value[0]).toLocaleString()} · ${p.value[1]}` },
+      grid: { left: 8, right: 104, top: 18, bottom: 42, containLabel: true },
+      xAxis: { type: 'value', scale: true, name: spec.xLabel || '', nameLocation: 'end', nameGap: 6, nameTextStyle: nameTxt('right'),
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.25)' } }, axisTick: { show: false }, splitLine: { show: false },
+        axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10, formatter: (v) => (Math.abs(v) >= 1000 ? (v / 1000) + 'k' : v) } },
+      yAxis: { type: 'value', scale: true, name: spec.yLabel || '', nameLocation: 'end', nameGap: 8, nameTextStyle: nameTxt('left'),
+        axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10 }, splitLine: { lineStyle: { color: _GRID } } },
+      series: ser,
+    };
+  }
+
+  // Bubble scatter — x, y, size (magnitude), colour by category. MGI-style.
+  if (t === 'bubble_scatter') {
+    const pts = (spec.points || []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if (!pts.length) return null;
+    const maxS = Math.max(...pts.map((p) => p.size || 1), 1);
+    const nameTxt = (align) => ({ color: _INK, fontFamily: _EXFONT, fontSize: 11, fontWeight: 600, align });
+    return {
+      ...base, tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.data.name}<br/>${spec.xLabel || 'x'}: ${p.data.value[0]}<br/>${spec.yLabel || 'y'}: ${p.data.value[1]}` },
+      grid: { left: 8, right: 24, top: 18, bottom: 42, containLabel: true },
+      xAxis: { type: 'value', scale: true, name: spec.xLabel || '', nameLocation: 'end', nameGap: 6, nameTextStyle: nameTxt('right'),
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.25)' } }, axisTick: { show: false }, splitLine: { lineStyle: { color: _GRID } }, axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10 } },
+      yAxis: { type: 'value', scale: true, name: spec.yLabel || '', nameLocation: 'end', nameGap: 8, nameTextStyle: nameTxt('left'),
+        axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: _GRID } }, axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10 } },
+      series: [{ type: 'scatter',
+        data: pts.map((p) => ({ name: p.name, value: [p.x, p.y], symbolSize: 12 + (p.size || 1) / maxS * 38, itemStyle: { color: p.color || _GOLD, opacity: 0.6, borderColor: '#fff', borderWidth: 1 } })),
+        label: { show: true, position: 'right', formatter: (p) => p.data.name, color: _INK2, fontFamily: _EXFONT, fontSize: 11 }, labelLayout: { hideOverlap: true } }],
+    };
+  }
+
+  // Dumbbell — two points per category joined by a thin connector (before/after,
+  // baseline/scenario). rows: [{label, lo, hi}]. loLabel/hiLabel name the ends.
+  if (t === 'dumbbell') {
+    const rows = (spec.series || []).filter((r) => Number.isFinite(r.lo) && Number.isFinite(r.hi));
+    if (!rows.length) return null;
+    const cats = rows.map((r) => r.label);
+    const loName = spec.loLabel || 'Low', hiName = spec.hiLabel || 'High';
+    return {
+      ...base, tooltip: { ...base.tooltip, trigger: 'item' },
+      legend: { data: [loName, hiName], top: 0, right: 0, icon: 'circle', itemWidth: 10, itemHeight: 10, itemGap: 16, textStyle: { color: _INK2, fontSize: 12, fontFamily: _EXFONT } },
+      grid: { left: 8, right: 40, top: 34, bottom: 10, containLabel: true },
+      xAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: _GRID } }, axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10 } },
+      yAxis: { type: 'category', inverse: true, data: cats, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: _INK2, fontFamily: _EXFONT, fontSize: 12.5, fontWeight: 500 } },
+      series: [
+        { name: 'connector', type: 'bar', stack: 'd', silent: true, itemStyle: { color: 'transparent' }, data: rows.map((r) => Math.min(r.lo, r.hi)), barWidth: 2, tooltip: { show: false }, z: 1 },
+        { name: 'connector2', type: 'bar', stack: 'd', data: rows.map((r) => Math.abs(r.hi - r.lo)), barWidth: 2, itemStyle: { color: 'rgba(28,37,48,0.28)' }, tooltip: { show: false }, z: 1 },
+        { name: loName, type: 'scatter', data: rows.map((r) => [r.lo, r.label]), symbolSize: 13, itemStyle: { color: '#9db8ec' }, z: 3, label: { show: true, position: 'left', formatter: (p) => p.value[0], color: _INK2, fontFamily: _EXFONT, fontSize: 11, fontWeight: 600 } },
+        { name: hiName, type: 'scatter', data: rows.map((r) => [r.hi, r.label]), symbolSize: 13, itemStyle: { color: _GOLD }, z: 3, label: { show: true, position: 'right', formatter: (p) => p.value[0], color: _INK2, fontFamily: _EXFONT, fontSize: 11, fontWeight: 600 } },
+      ],
+    };
+  }
+
   return null;
 }
 
@@ -876,11 +952,27 @@ export function renderExhibit(host, spec) {
     try {
       const chart = echarts.init(div, null, { renderer: 'canvas' });
       chart.setOption(option);
-      const ro = ('ResizeObserver' in window) ? new ResizeObserver(() => { try { chart.resize(); } catch (e) { /* noop */ } }) : null;
+      // MGI "hero ratio" callouts: a big bold number above each group (e.g. 1.8×).
+      // Positioned after render via the category → pixel map, re-applied on resize.
+      const drawRatios = () => {
+        if (spec.type !== 'grouped_bars' || !Array.isArray(spec.ratios) || !spec.ratios.length) return;
+        const cats = spec.categories || [];
+        const g = spec.ratios.map((r, i) => {
+          if (r == null || r === '') return null;
+          let x;
+          try { x = chart.convertToPixel({ xAxisIndex: 0 }, cats[i]); } catch (e) { x = null; }
+          if (x == null) return null;
+          return { type: 'text', left: x, top: 20, style: { text: String(r), textAlign: 'center', fill: _INK2, font: '700 22px ' + _EXFONT }, z: 10 };
+        }).filter(Boolean);
+        chart.setOption({ graphic: g });
+      };
+      drawRatios();
+      const ro = ('ResizeObserver' in window) ? new ResizeObserver(() => { try { chart.resize(); drawRatios(); } catch (e) { /* noop */ } }) : null;
       if (ro) ro.observe(div);
-      window.addEventListener('resize', () => { try { chart.resize(); } catch (e) { /* noop */ } }, { passive: true });
+      window.addEventListener('resize', () => { try { chart.resize(); drawRatios(); } catch (e) { /* noop */ } }, { passive: true });
     } catch (e) {
       div.remove();
     }
   }).catch(() => { /* noop */ });
 }
+
