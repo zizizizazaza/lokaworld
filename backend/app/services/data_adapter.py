@@ -566,6 +566,50 @@ _CHART_WRAPPED_P_RE = re.compile(
     + r"\s*</p>"
 )
 
+# Structured EXHIBIT ([[exhibit]]{json}[[/exhibit]]) — richer report-number
+# charts. The JSON is base64-encoded into the sentinel so it survives the
+# markdown parser untouched (no chars markdown would interpret), then decoded
+# and HTML-escaped into a data-exhibit attribute in the post-process step.
+_EXHIBIT_SENTINEL_PRE = "§§§LOKAEXHIBIT_OPEN_"
+_EXHIBIT_SENTINEL_POST = "_LOKAEXHIBIT_CLOSE§§§"
+_EXHIBIT_BLOCK_RE = re.compile(
+    r"\[\[exhibit\]\]\s*(\{.*?\})\s*\[\[/exhibit\]\]",
+    flags=re.DOTALL,
+)
+_EXHIBIT_SENTINEL_RE = re.compile(
+    re.escape(_EXHIBIT_SENTINEL_PRE) + r"([A-Za-z0-9+/=]+)" + re.escape(_EXHIBIT_SENTINEL_POST)
+)
+_EXHIBIT_WRAPPED_P_RE = re.compile(
+    r"<p>\s*" + re.escape(_EXHIBIT_SENTINEL_PRE) + r"([A-Za-z0-9+/=]+)"
+    + re.escape(_EXHIBIT_SENTINEL_POST) + r"\s*</p>"
+)
+
+
+def _exhibit_to_sentinel(raw_json: str) -> str:
+    """Validate the exhibit JSON, then base64-encode it into a sentinel.
+    Returns '' (drop the block) if the JSON is invalid."""
+    import base64 as _b64
+    import json as _json
+    try:
+        obj = _json.loads(raw_json)
+        if not isinstance(obj, dict) or not obj.get("type"):
+            return ""
+        compact = _json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        b = _b64.b64encode(compact.encode("utf-8")).decode("ascii")
+        return f"\n\n{_EXHIBIT_SENTINEL_PRE}{b}{_EXHIBIT_SENTINEL_POST}\n\n"
+    except Exception:
+        return ""
+
+
+def _sentinel_to_exhibit_div(b64: str) -> str:
+    import base64 as _b64
+    import html as _html
+    try:
+        js = _b64.b64decode(b64.encode("ascii")).decode("utf-8")
+        return f'<div class="inline-exhibit" data-exhibit="{_html.escape(js, quote=True)}"></div>'
+    except Exception:
+        return ""
+
 
 # Citation source markers. markdown-it renders a blockquote like
 #   `> [WEB] World Bank ...`
@@ -696,6 +740,10 @@ def md_body_to_html(md: str) -> str:
         flags=re.MULTILINE,
     )
 
+    # [[exhibit]]{...json...}[[/exhibit]] → base64 sentinel (validated; bad
+    # JSON is dropped so no raw block leaks into the prose).
+    md_text = _EXHIBIT_BLOCK_RE.sub(lambda m: _exhibit_to_sentinel(m.group(1)), md_text)
+
     html = _get_md_renderer().render(md_text)
 
     # markdown-it wraps the sentinel in <p>…</p> since it sat on its
@@ -711,6 +759,10 @@ def md_body_to_html(md: str) -> str:
         lambda m: f'<div class="inline-chart" data-chart="{m.group(1)}"></div>',
         html,
     )
+
+    # Structured exhibits: unwrap the <p> the parser added, then bare sentinels.
+    html = _EXHIBIT_WRAPPED_P_RE.sub(lambda m: _sentinel_to_exhibit_div(m.group(1)), html)
+    html = _EXHIBIT_SENTINEL_RE.sub(lambda m: _sentinel_to_exhibit_div(m.group(1)), html)
 
     # Citation source tags. The LLM prefixes blockquote content with
     # `[WEB]` or `[SIM]` markers. Convert each marked blockquote to one

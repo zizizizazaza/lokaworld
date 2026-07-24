@@ -392,7 +392,7 @@ function _outcomeRangeHtml(o) {
   if (lo === hi) { lo -= 1; hi += 1; }
   const span = hi - lo, padd = span * 0.1;
   lo -= padd; hi += padd;
-  const W = 640, rowH = 48, top = 14, left = 156, right = 78;
+  const W = 640, rowH = 48, top = 14, left = 188, right = 78;
   const plotW = W - left - right;
   const X = (v) => left + ((v - lo) / (hi - lo)) * plotW;
   const H = top + est.length * rowH + 26;
@@ -402,9 +402,17 @@ function _outcomeRangeHtml(o) {
     const y = top + i * rowH + rowH / 2;
     const xa = X(Math.min(e.lo, e.hi)), xb = X(Math.max(e.lo, e.hi));
     const isDot = e.lo === e.hi;
-    const col = e.primary ? '#e8c98a' : 'rgba(255,255,255,0.42)';
-    const nameCol = e.primary ? '#fff' : 'rgba(255,255,255,0.72)';
-    const valCol = e.primary ? '#e8c98a' : 'rgba(255,255,255,0.68)';
+    // Light "document" palette (o.light) for the paper-themed case pages;
+    // default is the dark-band palette (gold on navy).
+    const col = o.light
+      ? (e.primary ? '#2a5bd7' : '#9aa3ad')
+      : (e.primary ? '#e8c98a' : 'rgba(255,255,255,0.42)');
+    const nameCol = o.light
+      ? (e.primary ? '#18191b' : '#54585c')
+      : (e.primary ? '#fff' : 'rgba(255,255,255,0.72)');
+    const valCol = o.light
+      ? (e.primary ? '#2a5bd7' : '#54585c')
+      : (e.primary ? '#e8c98a' : 'rgba(255,255,255,0.68)');
     const label = isDot ? _fmtOutcome(e.lo, o) : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`;
     let shape, valX, valAnchor;
     if (o.barsFromZero) {
@@ -423,12 +431,14 @@ function _outcomeRangeHtml(o) {
       valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
       valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
     }
-    rows += `<text x="${left - 14}" y="${y + 4}" text-anchor="end" font-size="13" fill="${nameCol}" font-weight="${e.primary ? 700 : 400}">${_esc(e.name)}</text>`
+    rows += `<text x="${left - 14}" y="${y + 4}" text-anchor="end" font-size="12" fill="${nameCol}" font-weight="${e.primary ? 700 : 400}">${_esc(e.name)}</text>`
       + shape
       + `<text x="${valX}" y="${y + 4}" text-anchor="${valAnchor}" font-size="12.5" font-family="'JetBrains Mono',monospace" font-weight="700" fill="${valCol}">${label}</text>`;
   });
-  const zero = `<line x1="${x0}" y1="${top - 2}" x2="${x0}" y2="${H - 22}" stroke="rgba(255,255,255,0.3)" stroke-dasharray="3 4"/>`
-    + `<text x="${x0}" y="${H - 6}" text-anchor="middle" font-size="11" fill="rgba(255,255,255,0.5)" font-family="'JetBrains Mono',monospace">0</text>`;
+  const zeroStroke = o.light ? 'rgba(24,25,27,0.28)' : 'rgba(255,255,255,0.3)';
+  const zeroText = o.light ? 'rgba(24,25,27,0.5)' : 'rgba(255,255,255,0.5)';
+  const zero = `<line x1="${x0}" y1="${top - 2}" x2="${x0}" y2="${H - 22}" stroke="${zeroStroke}" stroke-dasharray="3 4"/>`
+    + `<text x="${x0}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${zeroText}" font-family="'JetBrains Mono',monospace">0</text>`;
   return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'Estimate range')}">${zero}${rows}</svg>`;
 }
 
@@ -495,6 +505,7 @@ function _outcomeStatsHtml(o) {
       <div class="cd-stat-tile__num">${_esc(m.value)}</div>
       <div class="cd-stat-tile__lbl">${_esc(m.label)}</div>
       ${m.sub ? `<div class="cd-stat-tile__sub">${_esc(m.sub)}</div>` : ''}
+      ${m.foot ? `<div class="cd-stat-tile__foot">${_esc(m.foot)}</div>` : ''}
     </div>`).join('') + `</div>`;
 }
 
@@ -866,6 +877,431 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
 }
 
 // ── Inline report figures ────────────────────────────────────────────────────
+// ── Real-data section exhibits (MGI-style right rail) ─────────────────────
+// When a report module carries `analytics` (baked from the live run payload),
+// each archive section gets a REAL chart in a right-hand exhibit column:
+// bold takeaway title + clean SVG + source line. Blue/neutral palette.
+const EX_BLUE = '#2a5bd7', EX_NEUTRAL = '#9aa3ad', EX_INK = '#18191b',
+  EX_SOFT = '#54585c', EX_GRID = 'rgba(28,37,48,0.08)';
+function _exFrame(inner, W, H) {
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img">${inner}</svg>`;
+}
+// dual line: simulated activity index vs no-event baseline
+function _exGdp(g) {
+  const a = g.baseline || [], b = g.withEvent || [];
+  if (a.length < 2 || b.length < 2) return '';
+  const W = 560, H = 300, pl = 40, pr = 86, pt = 16, pb = 26;
+  const all = a.concat(b); const lo = Math.min(...all), hi = Math.max(...all);
+  const X = (i, n) => pl + (W - pl - pr) * (i / (n - 1));
+  const Y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / ((hi - lo) || 1));
+  const path = (s) => s.map((v, i) => `${i ? 'L' : 'M'}${X(i, s.length).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const grid = [0, 1, 2, 3].map(k => `<line x1="${pl}" y1="${pt + (H - pt - pb) * k / 3}" x2="${W - pr}" y2="${pt + (H - pt - pb) * k / 3}" stroke="${EX_GRID}"/>`).join('');
+  const endLbl = (s, col, txt) => `<circle cx="${X(s.length - 1, s.length)}" cy="${Y(s[s.length - 1])}" r="3.5" fill="${col}"/>
+    <text x="${X(s.length - 1, s.length) + 8}" y="${Y(s[s.length - 1]) + 4}" font-size="11" font-weight="600" fill="${col}" font-family="Inter Tight,sans-serif">${txt}</text>`;
+  return _exFrame(grid
+    + `<path d="${path(a)}" fill="none" stroke="${EX_NEUTRAL}" stroke-width="1.8" stroke-dasharray="5 4"/>`
+    + `<path d="${path(b)}" fill="none" stroke="${EX_BLUE}" stroke-width="2.4"/>`
+    + endLbl(b, EX_BLUE, 'Tournament') + endLbl(a, EX_NEUTRAL, 'Baseline'), W, H);
+}
+// horizontal bars (industry absorption / top voices)
+function _exBars(items, valueKey, labelKey, extraKey) {
+  const rows = (items || []).filter(x => (x[valueKey] || 0) > 0).slice(0, 7);
+  if (!rows.length) return '';
+  const W = 560, rowH = 40, pl = 190, pr = 66, pt = 8;
+  const H = pt + rows.length * rowH + 8;
+  const max = Math.max(...rows.map(x => x[valueKey]));
+  let out = '';
+  rows.forEach((x, i) => {
+    const y = pt + i * rowH + 7, bw = Math.max(4, (W - pl - pr) * (x[valueKey] / max));
+    out += `<text x="${pl - 10}" y="${y + 13}" text-anchor="end" font-size="11.5" fill="${EX_SOFT}" font-family="Inter Tight,sans-serif">${_esc(String(x[labelKey]).slice(0, 30))}</text>
+      <rect x="${pl}" y="${y}" width="${bw}" height="19" fill="${i === 0 ? EX_BLUE : 'rgba(42,91,215,0.4)'}"/>
+      <text x="${pl + bw + 8}" y="${y + 13}" font-size="11" font-weight="600" fill="${EX_INK}" font-family="Inter Tight,sans-serif" font-feature-settings="'tnum'">${extraKey && x[extraKey] && x[extraKey] !== '—' ? _esc(x[extraKey]) : Math.round(x[valueKey])}</text>`;
+  });
+  return _exFrame(out, W, H);
+}
+// sentiment score line across rounds
+function _exSentiment(tl) {
+  const s = (tl || []).map(t => t.score).filter(Number.isFinite);
+  if (s.length < 2) return '';
+  const W = 560, H = 240, pl = 40, pr = 30, pt = 14, pb = 26;
+  const lo = Math.min(...s) - 4, hi = Math.max(...s) + 4;
+  const X = (i) => pl + (W - pl - pr) * (i / (s.length - 1));
+  const Y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo));
+  const d = s.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const grid = [0, 1, 2].map(k => `<line x1="${pl}" y1="${pt + (H - pt - pb) * k / 2}" x2="${W - pr}" y2="${pt + (H - pt - pb) * k / 2}" stroke="${EX_GRID}"/>`).join('');
+  const dots = s.map((v, i) => `<circle cx="${X(i)}" cy="${Y(v)}" r="2.6" fill="${EX_BLUE}"/>`).join('');
+  const xlbl = s.map((v, i) => i % 2 ? '' : `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="${EX_NEUTRAL}" font-family="JetBrains Mono,monospace">R${i + 1}</text>`).join('');
+  return _exFrame(grid + `<path d="${d}" fill="none" stroke="${EX_BLUE}" stroke-width="2.2"/>` + dots + xlbl, W, H);
+}
+// scenario ranges — horizontal lo–hi bars (SVG fallback for the ECharts version)
+function _exScenario(sc) {
+  const rows = sc || [];
+  if (!rows.length) return '';
+  const W = 560, rowH = 52, pl = 56, pr = 96, pt = 10;
+  const H = pt + rows.length * rowH + 10;
+  const max = Math.max(...rows.map((r) => r.netHi));
+  const X = (v) => pl + (W - pl - pr) * (v / max);
+  let out = '';
+  rows.forEach((r, i) => {
+    const y = pt + i * rowH + 12;
+    const x1 = X(r.netLo), x2 = X(r.netHi);
+    out += `<text x="${pl - 8}" y="${y + 13}" text-anchor="end" font-size="12" font-weight="600" fill="${EX_INK}" font-family="Inter Tight,sans-serif">${_esc(r.name)}</text>
+      <rect x="${x1}" y="${y}" width="${Math.max(3, x2 - x1)}" height="18" rx="3" fill="${i === 1 ? EX_BLUE : 'rgba(42,91,215,0.4)'}"/>
+      <text x="${x2 + 8}" y="${y + 13}" font-size="11" fill="${EX_SOFT}" font-family="Inter Tight,sans-serif" font-feature-settings="'tnum'">${r.netLo.toLocaleString()}–${r.netHi.toLocaleString()}</text>`;
+  });
+  return _exFrame(out, W, H);
+}
+// generic lo–hi range bars (sectors, fiscal comparison) — SVG fallback
+function _exRangeBars(items) {
+  const rows = items || [];
+  if (!rows.length) return '';
+  const W = 560, rowH = 46, pl = 150, pr = 96, pt = 10;
+  const H = pt + rows.length * rowH + 10;
+  const max = Math.max(...rows.map((r) => r.hi));
+  const X = (v) => pl + (W - pl - pr) * (v / max);
+  let out = '';
+  rows.forEach((r, i) => {
+    const y = pt + i * rowH + 10;
+    const x1 = X(r.lo), x2 = X(r.hi);
+    out += `<text x="${pl - 8}" y="${y + 13}" text-anchor="end" font-size="11.5" fill="${EX_SOFT}" font-family="Inter Tight,sans-serif">${_esc(r.label)}</text>
+      <rect x="${x1}" y="${y}" width="${Math.max(3, x2 - x1)}" height="18" rx="3" fill="${r.primary ? EX_BLUE : 'rgba(42,91,215,0.42)'}"/>
+      <text x="${x2 + 8}" y="${y + 13}" font-size="11" fill="${EX_INK}" font-family="Inter Tight,sans-serif" font-feature-settings="'tnum'">${r.lo.toLocaleString()}–${r.hi.toLocaleString()}</text>`;
+  });
+  return _exFrame(out, W, H);
+}
+// section-title → exhibit mapping (real analytics only; honest takeaways)
+function _sectionExhibit(title, an, exNum, body) {
+  const t = title || '';
+  let svg = '', head = '', sub = '', exKind = '', exData = null;
+  if (an) {
+  if (/executive/i.test(t) && an.gdp) {
+    svg = _exGdp(an.gdp); head = 'Tournament-window activity runs above the no-event baseline — a pulse, not a level shift.';
+    sub = 'Simulated activity index vs no-tournament baseline · by simulation week';
+    exKind = 'gdp'; exData = { baseline: an.gdp.baseline, withEvent: an.gdp.withEvent };
+  } else if (/situation/i.test(t) && an.sectors) {
+    svg = _exRangeBars(an.sectors); head = 'Retained activity concentrates in lodging, food and retail.';
+    sub = 'Net retained direct activity by sector · USD million (range)';
+    exKind = 'range'; exData = { items: an.sectors };
+  } else if (/core findings/i.test(t) && an.industry) {
+    svg = _exBars(an.industry, 'value', 'label', 'growth'); head = 'Hospitality and construction absorb most of the tournament-window activity.';
+    sub = 'Sector-level absorption in the simulation · relative index / growth where stated';
+    exKind = 'bars'; exData = { items: (an.industry || []).filter((x) => x.value > 0).slice(0, 7).map((x) => ({ label: x.label, value: x.value, extra: (x.growth && x.growth !== '—') ? String(x.growth) : null })) };
+  } else if (/scenario/i.test(t) && an.scenarios) {
+    svg = _exScenario(an.scenarios); head = 'Activity stays positive in every scenario — the downside is smaller, not negative.';
+    sub = 'Net retained activity & GDP contribution by scenario · USD million (range) · probability-weighted';
+    exKind = 'scenario'; exData = { scenarios: an.scenarios };
+  } else if (/risk/i.test(t) && an.sentiment) {
+    svg = _exSentiment(an.sentiment); head = 'Stakeholder sentiment stays cautious — it recovers but never runs hot.';
+    sub = 'Aggregate sentiment score by simulation round (0–100)';
+    exKind = 'sentiment'; exData = { scores: (an.sentiment || []).map((s) => s.score).filter(Number.isFinite) };
+  } else if (/(decision|implication|recommendation)/i.test(t) && an.fiscal) {
+    svg = _exRangeBars(an.fiscal); head = 'New local tax falls short of the public cost it must cover.';
+    sub = 'Genuinely new receipts vs incremental public host cost · USD million (range)';
+    exKind = 'range'; exData = { items: an.fiscal };
+  }
+  }
+  if (svg) {
+    const figAttr = (exKind && exData)
+      ? ` data-echart="${exKind}" data-ex='${JSON.stringify(exData).replace(/&/g, '&amp;').replace(/'/g, '&#39;')}'`
+      : '';
+    return {
+      isData: true,
+      html: `
+    <aside class="cd-sec-ex">
+      <div class="cd-sec-ex__num">Exhibit ${exNum}</div>
+      <h4 class="cd-sec-ex__head">${_esc(head)}</h4>
+      <div class="cd-sec-ex__sub">${_esc(sub)}</div>
+      <div class="cd-sec-ex__fig"${figAttr}>${svg}</div>
+      <div class="cd-sec-ex__src">Source · Loka multi-agent simulation (496 agents · 10 rounds)</div>
+    </aside>`,
+    };
+  }
+  // No data exhibit → no right-column element. Text-only sections read as a
+  // clean single column (title → conclusion → description), not a padded-out
+  // pull-quote. (Margin notes were removed: they added a serif-italic style and
+  // duplicated the prose, muddying the type system.)
+  return { html: '', isData: false };
+}
+
+// MGI-style ECharts options for the section exhibits — minimal gridlines, no
+// chart frame, restrained blue/grey palette, values labelled directly on the
+// marks, series named at the line end (no legend box). Returns null on bad data.
+const EX_FONT = 'Inter Tight, system-ui, sans-serif';
+function _exhibitOption(kind, data, reduce) {
+  const dur = reduce ? 0 : 700;
+  const base = {
+    animationDuration: dur,
+    textStyle: { fontFamily: EX_FONT, color: EX_SOFT },
+    tooltip: {
+      trigger: kind === 'bars' ? 'item' : 'axis',
+      backgroundColor: '#fff', borderColor: 'rgba(28,37,48,0.12)', borderWidth: 1,
+      textStyle: { color: EX_INK, fontFamily: EX_FONT, fontSize: 12 },
+      extraCssText: 'box-shadow:0 4px 16px rgba(28,37,48,0.10);border-radius:6px;',
+    },
+  };
+  if (kind === 'gdp') {
+    const a = data.baseline || [], b = data.withEvent || [];
+    if (a.length < 2 || b.length < 2) return null;
+    const labels = b.map((_, i) => 'W' + (i + 1));
+    return {
+      ...base,
+      grid: { left: 4, right: 104, top: 22, bottom: 24, containLabel: true },
+      xAxis: {
+        type: 'category', data: labels, boundaryGap: false,
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } },
+        axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 11, fontFamily: EX_FONT, interval: Math.ceil(labels.length / 6) - 1 },
+      },
+      yAxis: {
+        type: 'value', scale: true,
+        axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false },
+        splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [
+        {
+          name: 'Baseline', type: 'line', data: a, symbol: 'none', smooth: false,
+          lineStyle: { color: EX_NEUTRAL, width: 2, type: 'dashed' }, itemStyle: { color: EX_NEUTRAL },
+          endLabel: { show: true, formatter: (p) => 'Baseline ' + Math.round(p.value), color: EX_NEUTRAL, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12.5, offset: [8, 0] },
+          emphasis: { disabled: true },
+        },
+        {
+          name: 'Tournament', type: 'line', data: b, symbol: 'none', smooth: false,
+          lineStyle: { color: EX_BLUE, width: 3 }, itemStyle: { color: EX_BLUE },
+          areaStyle: { color: 'rgba(42,91,215,0.08)' },
+          endLabel: { show: true, formatter: (p) => 'Tournament ' + Math.round(p.value), color: EX_BLUE, fontFamily: EX_FONT, fontWeight: 700, fontSize: 12.5, offset: [8, 0] },
+          emphasis: { disabled: true },
+        },
+      ],
+    };
+  }
+  if (kind === 'bars') {
+    const items = (data.items || []).slice(0, 7);
+    if (!items.length) return null;
+    return {
+      ...base,
+      grid: { left: 4, right: 64, top: 4, bottom: 4, containLabel: true },
+      xAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { show: false } },
+      yAxis: {
+        type: 'category', inverse: true, data: items.map((x) => String(x.label)),
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 12.5, fontFamily: EX_FONT, width: 150, overflow: 'truncate' },
+      },
+      series: [{
+        type: 'bar', barWidth: '56%',
+        data: items.map((x, i) => ({
+          value: x.value,
+          itemStyle: { color: i === 0 ? EX_BLUE : 'rgba(42,91,215,0.34)', borderRadius: [0, 3, 3, 0] },
+          _extra: x.extra,
+        })),
+        label: {
+          show: true, position: 'right', color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12.5,
+          formatter: (p) => (p.data && p.data._extra) ? (Math.round(p.value) + '   ' + p.data._extra) : Math.round(p.value),
+        },
+        emphasis: { itemStyle: { color: EX_BLUE } },
+      }],
+    };
+  }
+  if (kind === 'sentiment') {
+    const s = data.scores || [];
+    if (s.length < 2) return null;
+    const lo = Math.max(0, Math.floor((Math.min(...s) - 6) / 5) * 5);
+    const hi = Math.min(100, Math.ceil((Math.max(...s) + 6) / 5) * 5);
+    return {
+      ...base,
+      grid: { left: 4, right: 18, top: 18, bottom: 22, containLabel: true },
+      xAxis: {
+        type: 'category', data: s.map((_, i) => 'R' + (i + 1)), boundaryGap: false,
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 10.5, fontFamily: EX_FONT },
+      },
+      yAxis: {
+        type: 'value', min: lo, max: hi,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 10.5, fontFamily: EX_FONT },
+        splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [{
+        name: 'Sentiment', type: 'line', data: s, smooth: true,
+        symbol: 'circle', symbolSize: 6,
+        lineStyle: { color: EX_BLUE, width: 2.6 }, itemStyle: { color: EX_BLUE },
+        areaStyle: { color: 'rgba(42,91,215,0.06)' }, emphasis: { disabled: true },
+        markPoint: {
+          symbol: 'circle', symbolSize: 8,
+          data: [{ type: 'max', name: 'peak' }, { type: 'min', name: 'trough' }],
+          itemStyle: { color: EX_BLUE },
+          label: { show: true, formatter: '{c}', color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11, position: 'top' },
+        },
+        markLine: {
+          silent: true, symbol: 'none',
+          data: [{ type: 'average', name: 'avg' }],
+          lineStyle: { color: EX_NEUTRAL, type: 'dashed', width: 1 },
+          label: { formatter: 'avg {c}', color: EX_SOFT, fontFamily: EX_FONT, fontSize: 10.5, position: 'insideEndTop' },
+        },
+      }],
+    };
+  }
+  if (kind === 'range') {
+    const items = (data.items || []).slice(0, 7);
+    if (!items.length) return null;
+    return {
+      ...base,
+      tooltip: {
+        trigger: 'item', backgroundColor: '#fff', borderColor: 'rgba(28,37,48,0.12)', borderWidth: 1,
+        textStyle: { color: EX_INK, fontFamily: EX_FONT, fontSize: 12 },
+        formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}` : p.name,
+        extraCssText: 'box-shadow:0 4px 16px rgba(28,37,48,0.10);border-radius:6px;',
+      },
+      grid: { left: 4, right: 72, top: 6, bottom: 6, containLabel: true },
+      xAxis: { type: 'value', min: 0, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { show: false } },
+      yAxis: {
+        type: 'category', inverse: true, data: items.map((x) => String(x.label)),
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: EX_SOFT, fontSize: 12.5, fontFamily: EX_FONT, width: 150, overflow: 'truncate' },
+      },
+      series: [
+        {
+          name: 'base', type: 'bar', stack: 'r', silent: true,
+          itemStyle: { color: 'transparent' }, data: items.map((x) => x.lo),
+          tooltip: { show: false },
+        },
+        {
+          name: 'range', type: 'bar', stack: 'r', barWidth: '52%',
+          data: items.map((x) => ({ value: x.hi - x.lo, lo: x.lo, hi: x.hi, itemStyle: { color: x.primary ? EX_BLUE : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
+          label: { show: true, position: 'right', formatter: (p) => `${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}`, color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 12 },
+        },
+      ],
+    };
+  }
+  if (kind === 'scenario') {
+    const sc = data.scenarios || [];
+    if (!sc.length) return null;
+    const mid = (lo, hi) => Math.round((lo + hi) / 2);
+    const rangeLbl = (p) => `${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}`;
+    return {
+      ...base,
+      legend: {
+        data: ['Net retained activity', 'GDP contribution'], top: 0, left: 0,
+        icon: 'roundRect', itemWidth: 11, itemHeight: 11, itemGap: 18,
+        textStyle: { color: EX_SOFT, fontFamily: EX_FONT, fontSize: 12 },
+      },
+      grid: { left: 4, right: 12, top: 48, bottom: 40, containLabel: true },
+      xAxis: {
+        type: 'category', data: sc.map((s) => s.name),
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: {
+          color: EX_INK, fontFamily: EX_FONT, fontSize: 13, fontWeight: 600, lineHeight: 15,
+          formatter: (v, i) => `${v}\n{p|p ${sc[i].prob.toFixed(2)}}`,
+          rich: { p: { color: EX_SOFT, fontSize: 10.5, fontWeight: 400, padding: [3, 0, 0, 0] } },
+        },
+      },
+      yAxis: {
+        type: 'value', axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { show: false }, splitLine: { lineStyle: { color: EX_GRID } },
+      },
+      series: [
+        {
+          name: 'Net retained activity', type: 'bar', barWidth: '30%', barGap: '12%',
+          data: sc.map((s) => ({ value: mid(s.netLo, s.netHi), lo: s.netLo, hi: s.netHi })),
+          itemStyle: { color: EX_BLUE, borderRadius: [3, 3, 0, 0] },
+          label: { show: true, position: 'top', formatter: rangeLbl, color: EX_INK, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11 },
+        },
+        {
+          name: 'GDP contribution', type: 'bar', barWidth: '30%',
+          data: sc.map((s) => ({ value: mid(s.gdpLo, s.gdpHi), lo: s.gdpLo, hi: s.gdpHi })),
+          itemStyle: { color: '#9db8ec', borderRadius: [3, 3, 0, 0] },
+          label: { show: true, position: 'top', formatter: rangeLbl, color: EX_SOFT, fontFamily: EX_FONT, fontWeight: 600, fontSize: 11 },
+        },
+      ],
+    };
+  }
+  return null;
+}
+
+// Upgrade every .cd-sec-ex__fig[data-echart] from its static SVG to an
+// interactive ECharts figure (MGI styling). Mounts eagerly (IntersectionObserver
+// doesn't fire in this screen's scroll model) and uses a ResizeObserver to draw
+// once the archive gains width — echarts.init on a 0-width parent would render
+// blank otherwise. SVG stays as the no-ECharts fallback. Returns a teardown.
+function _mountReportExhibits(main) {
+  if (!main) return () => {};
+  const figs = Array.from(main.querySelectorAll('.cd-sec-ex__fig[data-echart]'));
+  if (!figs.length) return () => {};
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const charts = [];
+  let disposed = false;
+  const ro = ('ResizeObserver' in window)
+    ? new ResizeObserver((entries) => {
+      entries.forEach((e) => { const c = e.target.__exChart; if (c) { try { c.resize(); } catch (er) { /* noop */ } } });
+    })
+    : null;
+
+  import('echarts').then((mod) => {
+    const echarts = mod.default || mod;
+    if (disposed || !echarts || !echarts.init) return;
+    figs.forEach((fig) => {
+      if (disposed || fig.dataset.mounted === '1') return;
+      const kind = fig.getAttribute('data-echart');
+      let data = null;
+      try { data = JSON.parse(fig.getAttribute('data-ex') || 'null'); } catch (e) { data = null; }
+      const opt = data ? _exhibitOption(kind, data, reduce) : null;
+      if (!opt) return;
+      fig.dataset.mounted = '1';
+      const rows = (kind === 'bars' || kind === 'range') ? ((data.items || []).length) : 0;
+      const host = document.createElement('div');
+      host.className = 'cd-sec-ex__ec';
+      host.style.width = '100%';
+      host.style.height = ((kind === 'bars' || kind === 'range') ? Math.max(180, rows * 46 + 30) : 320) + 'px';
+      const svg = fig.querySelector('svg');
+      if (svg) svg.style.display = 'none';
+      fig.appendChild(host);
+      try {
+        const chart = echarts.init(host, null, { renderer: 'canvas' });
+        chart.setOption(opt);
+        host.__exChart = chart;
+        charts.push(chart);
+        if (ro) ro.observe(host);
+      } catch (e) {
+        if (svg) svg.style.display = '';
+        host.remove();
+      }
+    });
+  }).catch(() => {});
+
+  const onResize = () => charts.forEach((c) => { try { c.resize(); } catch (e) { /* noop */ } });
+  window.addEventListener('resize', onResize);
+
+  return () => {
+    disposed = true;
+    if (ro) ro.disconnect();
+    window.removeEventListener('resize', onResize);
+    charts.forEach((c) => { try { c.dispose(); } catch (e) { /* noop */ } });
+  };
+}
+
+// Pull a short "key point" out of a section body for the margin note. Reports
+// lead with quantified claims, so prefer the first substantive sentence that
+// carries a figure (digit / % / currency / range); fall back to the first
+// real sentence, and only then to a bolded run. Avoids weak label-fragments
+// like "Scenario framing." Returns sanitized text (≤180 chars) or ''.
+function _sectionKeyPoint(body) {
+  if (!body) return '';
+  const plain = body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const clip = (s) => { s = s.trim(); return _esc(s.length > 180 ? s.slice(0, 177).trim() + '…' : s); };
+  const sentences = plain.match(/[^.!?]*[.!?]/g) || [];
+  const substantive = sentences
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 40 && s.length <= 240);
+  const quant = substantive.find((s) => /[\d]|%|\$|£|€|HK\$|USD/.test(s));
+  if (quant) return clip(quant);
+  if (substantive.length) return clip(substantive[0]);
+  const strong = body.match(/<(?:strong|b)>([\s\S]*?)<\/(?:strong|b)>/i);
+  if (strong) {
+    const txt = strong[1].replace(/<[^>]+>/g, '').trim();
+    if (txt.length >= 20) return clip(txt);
+  }
+  return plain ? clip(plain.slice(0, 180)) : '';
+}
+
 // Generated reports embed <div class="inline-chart" data-chart="gdp|industry|
 // flow|sentiment"> markers. Without a renderer they showed as empty dashed
 // boxes mid-prose. Each type gets a small deterministic SVG figure (seeded by
@@ -1180,6 +1616,7 @@ export function createCaseDetail() {
   let magicApi = null;
   let chartTeardown = null; // ECharts dispose + resize cleanup
   let inlineTeardown = null; // inline report charts dispose + observer cleanup
+  let exhibitTeardown = null; // section-exhibit ECharts dispose + observer cleanup
   let kgPlayed = false;   // growth/rotate has run this visit
   let kgIO = null;        // viewport observer that triggers the animation
   let navScroll = null;   // toggles the transparent-over-hero nav state
@@ -1271,6 +1708,7 @@ export function createCaseDetail() {
     if (magicApi) { magicApi.destroy(); magicApi = null; }
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
+    if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
   };
 
   el._loadCase = (index) => {
@@ -1278,6 +1716,7 @@ export function createCaseDetail() {
     if (magicApi) { magicApi.destroy(); magicApi = null; }
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
+    if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
     const demo = getDemoForIndex(index);
     if (!demo) return;
     currentDemo = demo;
@@ -1341,6 +1780,10 @@ export function createCaseDetail() {
     let secUid = 0;
     let figBUsed = false;
     let figCUsed = false;
+    // Real-analytics exhibits (MGI two-column layout) when the module carries
+    // `analytics`; otherwise the classic single-column archive.
+    const secAnalytics = (r && r.analytics) || null;
+    let exNum = 0;
     const reportSectionsHtml = (r.sections || []).map(s => {
       const sid = `cd-sec-${secUid++}`;
       const title = s.title || '';
@@ -1352,10 +1795,15 @@ export function createCaseDetail() {
       } else if (!figCUsed && /\brisk\b|threat/i.test(title)) {
         fig = infographic('c', 'Risk matrix — simulated'); figCUsed = true;
       }
+      const ex = secAnalytics ? _sectionExhibit(title, secAnalytics, exNum + 1, s.body || '') : { html: '', isData: false };
+      const exhibit = ex.html;
+      if (exhibit && ex.isData) exNum++;
+      const colsMod = exhibit && !ex.isData ? ' cd-sec-cols--note' : '';
+      const bodyHtml = `<div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>`;
       return `
-      <section class="report-section cd-report-section">
+      <section class="report-section cd-report-section${exhibit ? ' cd-report-section--cols' : ''}">
         <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>
-        <div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>
+        ${exhibit ? `<div class="cd-sec-cols${colsMod}">${bodyHtml}${exhibit}</div>` : bodyHtml}
       </section>`;
     }).join('');
     // Overview infographic leads the whole archive.
@@ -1478,8 +1926,24 @@ export function createCaseDetail() {
     // .cd-chapter--dark and paint a full-bleed dark background via CSS.
     const chapters = [
       {
-        id: 'ch-question', num: '01', toc: 'The Question', title: 'The Question', band: 'dark',
-        html: `
+        id: 'ch-question', num: '01',
+        toc: demo.research ? 'Research question' : 'The Question',
+        title: demo.research ? 'Research question & approach' : 'The Question', band: 'dark',
+        html: demo.research ? `
+          <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
+          <div class="cd-q-grid">
+            <div class="cd-q-main">
+              <div class="cd-tagline cd-tagline--dark reveal">Research question · submitted to ${agents.toLocaleString()} agents</div>
+              <blockquote class="cd-scenario-quote cd-scenario-quote--dark reveal">${_esc(demo.research.question)}</blockquote>
+              <dl class="cd-research reveal d1">
+                ${demo.research.decision ? `<div class="cd-research__row"><dt>Decision</dt><dd>${_esc(demo.research.decision)}</dd></div>` : ''}
+                <div class="cd-research__row"><dt>Shock</dt><dd>${_esc(demo.research.shock)}</dd></div>
+                <div class="cd-research__row"><dt>Baseline</dt><dd>${_esc(demo.research.baseline)}</dd></div>
+                <div class="cd-research__row"><dt>Outcome variables</dt><dd>${_esc(demo.research.outcomeVars)}</dd></div>
+                <div class="cd-research__row"><dt>Horizon</dt><dd>${_esc(demo.research.horizonLabel || cardHorizon)}</dd></div>
+              </dl>
+            </div>
+          </div>` : `
           <img class="cd-chapter__bg" src="/case-media/case-${index}-question.jpg" alt="" loading="lazy" onerror="this.remove()">
           <div class="cd-q-grid">
             <div class="cd-q-main">
@@ -1491,9 +1955,26 @@ export function createCaseDetail() {
           </div>`,
       },
       {
-        id: 'ch-run', num: '02', toc: 'The Run', title: 'What the run actually did', band: 'light',
+        id: 'ch-run', num: '02',
+        toc: demo.method ? 'Method' : 'The Run',
+        title: demo.method ? 'Method' : 'What the run actually did', band: 'light',
         html: `
-          <p class="cd-run-intro">Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.</p>
+          ${demo.methodHeadline ? `<p class="cd-lead-head reveal">${demo.methodHeadline}</p>` : ''}
+          <p class="cd-run-intro${demo.methodHeadline ? ' cd-lead-desc' : ''}">${demo.methodNarrative
+            || (demo.method
+              ? 'Not a lookup — a live multi-agent world. Here is the engine that ran it and the real-world sources every figure is grounded in.'
+              : 'Not a lookup — a live multi-agent world. Here is what the engine actually ran to produce the result above.')}</p>
+          ${demo.method ? `
+          <div class="cd-method-panel reveal">
+            ${demo.method.filter((m) => m.status === 'active').map((m) => `
+              <div class="cd-method-card is-${m.status}">
+                <div class="cd-method-card__head">
+                  <span class="cd-method-card__title">${_esc(m.title)}</span>
+                  <span class="cd-method-card__badge">${m.status === 'active' ? 'Live' : 'Roadmap'}</span>
+                </div>
+                <p class="cd-method-card__detail">${_esc(m.detail)}</p>
+              </div>`).join('')}
+          </div>` : ''}
           <div class="cd-run-grid">
             ${runStats.map(s => `<div class="cd-run-stat"><div class="cd-run-num">${s.n}</div><div class="cd-run-lbl">${s.l}</div></div>`).join('')}
           </div>
@@ -1509,12 +1990,14 @@ export function createCaseDetail() {
       {
         id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
         html: outcome ? `
-          ${outcome.conclusion ? `<p class="cd-sc-lead reveal">${outcome.conclusion}</p>` : ''}
+          ${outcome.headline ? `<p class="cd-lead-head reveal">${outcome.headline}</p>` : ''}
+          ${outcome.conclusion ? `<p class="cd-sc-lead reveal${outcome.headline ? ' cd-lead-desc' : ''}">${outcome.conclusion}</p>` : ''}
           ${(outcome.kpis || []).length ? `<div class="cd-kpi-band reveal d1">${_outcomeStatsHtml({ metrics: outcome.kpis })}</div>` : ''}
           ${((outcome.estimates || []).length || (outcome.lines || []).length) ? `
-          <div class="cd-chart-panel cd-chart-panel--dark reveal d1">
+          <figure class="cd-chart-panel cd-chart-panel--dark${outcome.exhibitLabel ? ' cd-exhibit' : ''} reveal d1">
             <div class="cd-chart-panel__head">
               <div>
+                ${outcome.exhibitLabel ? `<div class="cd-exhibit-lbl">${_esc(outcome.exhibitLabel)}</div>` : ''}
                 <div class="cd-chart-panel__title">${_esc(outcome.metric || chartData.title)}</div>
                 <div class="cd-chart-panel__sub">${_esc(outcome.axisLabel || chartSub)}${outcome.horizon ? ` · <span class="cd-chart-horizon">${_esc(outcome.horizon)}</span>` : ''}</div>
               </div>
@@ -1525,8 +2008,25 @@ export function createCaseDetail() {
               </div>` : ''}
             </div>
             <div class="cd-chart-wrap cd-chart-wrap--range">${outcome.type === 'lines' ? _outcomeLinesHtml(outcome) : _outcomeRangeHtml(outcome)}</div>
-          </div>` : ''}
-          ${(outcome.details || []).length ? `<ul class="cd-sc-details reveal d2">${outcome.details.map((d) => `<li>${d}</li>`).join('')}</ul>` : (outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d2">${_esc(outcome.note)}</p>` : '')}` : `
+            ${outcome.exhibitNote ? `<figcaption class="cd-exhibit-note">${outcome.exhibitNote}</figcaption>` : ''}
+            ${outcome.exhibitSource ? `<div class="cd-exhibit-src">${_esc(outcome.exhibitSource)}</div>` : ''}
+          </figure>` : ''}
+          ${(outcome.findings || []).length ? `<ol class="cd-findings reveal d2">${outcome.findings.map((f) => `
+            <li class="cd-finding">
+              <div class="cd-finding__n">${_esc(f.n)}</div>
+              <div class="cd-finding__body"><h4 class="cd-finding__title">${_esc(f.title)}</h4><p>${f.body}</p></div>
+            </li>`).join('')}</ol>` : ((outcome.details || []).length ? `<ul class="cd-sc-details reveal d2">${outcome.details.map((d) => `<li>${d}</li>`).join('')}</ul>` : (outcome.note ? `<p class="cd-sc-note cd-sc-note--dark reveal d2">${_esc(outcome.note)}</p>` : ''))}
+          ${outcome.distribution ? `
+          <div class="cd-dist reveal d2">
+            <div class="cd-dist__col cd-dist__col--win">
+              <div class="cd-dist__h">${_esc(outcome.distribution.winLabel || 'Who captures the gain')}</div>
+              <ul>${(outcome.distribution.winners || []).map((w) => `<li>${w}</li>`).join('')}</ul>
+            </div>
+            <div class="cd-dist__col cd-dist__col--lose">
+              <div class="cd-dist__h">${_esc(outcome.distribution.loseLabel || 'Who is displaced or unaffected')}</div>
+              <ul>${(outcome.distribution.losers || []).map((l) => `<li>${l}</li>`).join('')}</ul>
+            </div>
+          </div>` : ''}` : `
           <div class="cd-chart-panel cd-chart-panel--dark reveal">
             <div class="cd-chart-panel__head">
               <div>
@@ -1558,18 +2058,26 @@ export function createCaseDetail() {
       },
       {
         id: 'ch-confidence', num: '05', toc: 'Confidence', title: 'Confidence & Limitations', band: 'light',
-        html: `
+        html: demo.confidence ? `
+          <p class="cd-conf-intro reveal">Confidence is stated against method, not a single number: what is anchored to reality, what the result is most sensitive to, and whether it has been validated out of sample.</p>
+          <div class="cd-conf-rows reveal d1">
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Calibration</div>
+              <p>${_esc(demo.confidence.calibration)}</p>
+            </div>
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Sensitivity</div>
+              <p>${_esc(demo.confidence.sensitivity)}</p>
+            </div>
+            <div class="cd-conf-item">
+              <div class="cd-conf-item__lbl">Backtest</div>
+              <p>${_esc(demo.confidence.backtest)}</p>
+            </div>
+          </div>` : `
           <div class="cd-conf-grid">
             <div class="cd-conf-card reveal">
               <div class="cd-conf-card__lbl">Confidence</div>
-              <div class="cd-conf-meter">
-                <div class="cd-conf-gauge" data-gauge="0.78" aria-hidden="true"></div>
-                <div class="cd-conf-verdict">
-                  <b>High</b>
-                  <span>in direction &amp; magnitude</span>
-                </div>
-              </div>
-              <p>High confidence in directional outcomes and order of magnitude; medium confidence in point estimates due to execution and external uncertainties.</p>
+              <p>This is a representative demonstration run. The figures are scenario estimates, not forecasts or calibrated point predictions. A commissioned run states confidence against calibrated anchors and out-of-sample backtests; see the Benchmark page for the backtesting protocol.</p>
             </div>
             <div class="cd-conf-card reveal d1">
               <div class="cd-conf-card__lbl">Limitations</div>
@@ -1682,6 +2190,17 @@ export function createCaseDetail() {
     const flowFinal = flowHtml
       .replace('__TOC__', tocHtml);
 
+    // Per-case hook + a shared `cd-doc` marker for the government-lens
+    // redesigned cases (research-deliverable "document" look). Reset each render.
+    main.className = 'cd-main cd-case--' + (demo.id || 'x') + (demo.research ? ' cd-doc' : '');
+
+    // Nav brand → the report name while reading (MGI-style); main.js restores
+    // "LokaWorld" when leaving the case screen.
+    try {
+      const navName = document.querySelector('.flow-nav__brand-name');
+      if (navName) navName.textContent = ((demo.report && demo.report.title) || shortName || 'Report').split(/[:—]/)[0].trim();
+    } catch (e) { /* noop */ }
+
     main.innerHTML = `
         <!-- Report timeline overlay — a single gold line threading chapters 01→07.
              Positioned/sized in JS (initReportTimeline) relative to .cd-main. -->
@@ -1710,8 +2229,11 @@ export function createCaseDetail() {
               ${runAgents != null ? `<span><b>${runAgents.toLocaleString()}</b> agents</span>` : ''}
               ${runRounds != null ? `<span><b>${runRounds}</b> rounds</span>` : ''}
               <span><b>${(r.sections || []).length}</b> report sections</span>
+              ${demo.method ? `<span>sources cited</span>` : ''}
             </div>
-            ${cardOutput ? `<p class="cd-hero-out"><span>Result</span> ${cardOutput}</p>` : ''}
+            ${demo.heroFinding
+              ? `<p class="cd-hero-out cd-hero-out--finding"><span>Finding</span> ${demo.heroFinding}</p>`
+              : (cardOutput ? `<p class="cd-hero-out"><span>Result</span> ${cardOutput}</p>` : '')}
             <a class="cd-hero-cue" href="#ch-question">Explore the report
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
             </a>
@@ -1761,6 +2283,7 @@ export function createCaseDetail() {
     }
     _initRiskGauges(main); // confidence meter arc
     inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
+    exhibitTeardown = _mountReportExhibits(main); // section exhibits → professional ECharts (SVG fallback)
 
     // ── Evidence layer (A + B + C) ──────────────────────────────────────
     // Same shared helpers the report screen uses. Highlights inline

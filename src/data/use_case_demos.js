@@ -241,8 +241,25 @@ export const USE_CASE_DEMOS = [
   // ── 6 · Digital assets / fintech policy — HK Cyberport stablecoin hub ──
   {
     id: 'cyberport-stablecoin',
-    scenario: "Hong Kong's Stablecoins Ordinance takes effect, and Cyberport is designated the anchor hub for licensed issuers and their service ecosystem. Model the impact on licensed-issuer formation, fintech employment in the cluster, and Hong Kong-settled stablecoin transaction volume over three years.",
-    params: { timeHorizon: '3y', agentCount: 2000 },
+    scenario: 'For the Hong Kong government: what building Cyberport into a regulated stablecoin & fintech hub actually brings the city — firms, revenue, talent, jobs and settlement — versus a no-hub / status-quo counterfactual',
+    params: { timeHorizon: '3y', agentCount: 500 },
+    run: { agents: 495, rounds: 10 }, // real telemetry from proj_91041a83a29d (dual-scenario)
+    // ── Government-lens run (proj_91041a83a29d) — real figures below ──
+    heroFinding: 'Building Cyberport into a regulated stablecoin hub is <b>conditionally positive</b> versus the status quo: our simulation estimates <b>HKD 1.35–2.25B/yr</b> in gross economic activity by 2027, <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, at a <b>2–5%</b> regional settlement share. But the gain is genuine local substance — operating functions and taxable activity, not registrations or gross transfers — and the odds of a self-sustaining cluster are an estimated <b>0.35–0.60</b>. Net fiscal payback is not established. Figures are scenario estimates, not forecasts.',
+    research: {
+      decision: 'The Hong Kong government, weighing public support and regulatory access for a Cyberport stablecoin/fintech hub — what the development brings the city, and on what conditions.',
+      question: 'Not how to design the licensing regime, but what building the hub actually adds versus not building it: how many firms locate real functions here, how much revenue and taxable activity, how much talent and settlement — and does it reach a self-sustaining cluster?',
+      shock: 'Cyberport designated a regulated stablecoin & fintech hub under the Stablecoins Ordinance (in force 1 Aug 2025), on a base of ~2,200 Cyberport community companies and 400+ start-ups.',
+      baseline: 'Counterfactual = no-hub / status quo (the ordinance and Cyberport exist, but without the dedicated hub build-out). Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Firms formed vs relocated with local functions · gross activity & GDP contribution · specialist talent inflow · net FTE jobs · HK-settled stablecoin volume & regional share · odds of a self-sustaining cluster.',
+      horizonLabel: 'To 2027 + long-run cluster effect',
+    },
+    methodNarrative: 'We instantiate a <b>495-agent</b> world model of the actors in this decision — HKMA and Hong Kong government bodies, Cyberport and Invest Hong Kong, licensed issuers, professional-service firms and talent — and run it over <b>10 rounds</b> against a no-hub / status-quo counterfactual, letting each agent form and revise positions as the hub build-out unfolds. Firm formation, taxable activity, talent, jobs and settlement volume are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 495 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'baseline', title: 'Baseline vs. hub', status: 'active', detail: 'Dual-scenario run — a no-hub / status-quo counterfactual and the hub scenario; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'HKMA stablecoin-issuer regulatory regime; Cyberport 2024/25 Annual Report and CEO report; public fintech-cluster evidence cited in the report.' },
+    ],
     hero: [
       { num: '<em>8–12</em>', label: 'Licensed issuers<br><span>projected by end of 2027</span>' },
       { num: '+<em>15–25</em>%', label: 'Fintech employment growth<br><span>stablecoin-adjacent roles in the cluster</span>' },
@@ -254,18 +271,46 @@ export const USE_CASE_DEMOS = [
       { name: 'Ken Lau', handle: '@sme_fintech', round: 47, text: 'Great for the big licensed issuers in Cyberport, but the compliance bar prices out smaller fintech shops entirely. The ecosystem is consolidating around a handful of anchors — not the open cluster that was pitched.', up: 1180, repost: 520, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'What the ordinance delivers by 2027',
-      horizon: '3-year horizon · by 2027',
-      kpis: [
-        { value: '8–12', label: 'Licensed issuers by 2027', sub: 'bear 4–5 · bull 15–20', primary: true },
-        { value: '+15–25%', label: 'Fintech job growth', sub: 'stablecoin-adjacent roles' },
-        { value: '12–15%', label: 'Regional market share', sub: 'HK-settled stablecoin volume' },
+      metric: 'Firms locating in Hong Kong by 2027 — vs status quo',
+      horizon: 'incremental by 2027, vs a no-hub / status-quo counterfactual',
+      axisLabel: 'Firms added by 2027 vs status quo — scenario estimate, not a forecast',
+      unit: 'other',
+      unitSuffix: ' firms',
+      barsFromZero: true,
+      light: true, // cd-doc light panel — use the light chart palette
+      estimates: [
+        { name: 'New firms formed', lo: 180, hi: 350, primary: true },
+        { name: 'Relocated / expanded', lo: 35, hi: 80 },
       ],
-      conclusion: 'Cyberport anchors <b>8–12 licensed issuers</b> by 2027 with <b>+15–25%</b> stablecoin-adjacent fintech jobs and a <b>12–15%</b> regional share — but compliance costs consolidate the cluster around a few anchors.',
+      conclusion: 'Building the hub is <b>conditionally positive</b> versus the status quo: an estimated <b>HKD 1.35–2.25B/yr</b> in gross activity by 2027, <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, at a <b>2–5%</b> regional settlement share. But the gain is local substance — operating functions and taxable activity, not registrations or gross transfers — and the odds of a self-sustaining cluster are an estimated <b>0.35–0.60</b>. Net fiscal payback is not established.',
+      kpis: [
+        { value: '5,000–9,000', label: 'Incremental FTE jobs by 2027', sub: '+2,500–4,500 specialist talent', foot: 'net · by 2027 · vs. status-quo baseline', primary: true },
+        { value: 'HKD 1.35–2.25B', label: 'Gross economic activity added / yr', sub: 'incl. HKD 650–1,100M GDP (base)', foot: 'gross · per yr by 2027 · vs. status quo' },
+        { value: '0.35–0.60', label: 'Odds of a self-sustaining cluster', sub: 'long-run; net fiscal payback not established', foot: 'probability · long run · scenario estimate' },
+      ],
+      findings: [
+        { n: '01', title: 'Additionality is local substance, not registrations', body: 'Relative to status quo, an estimated <b>180–350</b> new firms form and <b>35–80</b> established firms relocate or expand into Hong Kong by 2027. Relocation — placing treasury, compliance, engineering, custody or risk functions locally — is the stronger evidence, against an existing base of ~2,200 Cyberport companies.' },
+        { n: '02', title: 'Real talent and settlement, at a modest regional share', body: 'The hub adds an estimated <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, with Hong Kong-settled stablecoin volume of <b>HKD 150–300B/yr</b> by 2027 (long-run HKD 800–1,800B) — a <b>2–5%</b> regional share, from institutional and payment use rather than routing alone.' },
+        { n: '03', title: 'A hub, but not a guaranteed one — and no fiscal payback shown', body: 'The estimated probability of a self-sustaining cluster in the long run is <b>0.35–0.60</b>, and the simulation does not establish net fiscal payback once public costs are included. The implication is conditional construction, not unconditional promotion.' },
+      ],
+      distribution: {
+        winLabel: 'Counts as a genuine gain',
+        loseLabel: 'Does not, by itself, prove it',
+        winners: [
+          'Local operating functions — treasury, compliance, engineering, custody, risk',
+          'Net-new jobs and taxable profits booked in Hong Kong',
+          'Hong Kong-linked settlement infrastructure with persistent demand',
+        ],
+        losers: [
+          'Company registrations or licences on their own',
+          'Gross token transfer volume (routing / booking without local substance)',
+          'Relocation announcements without local functions actually placed',
+        ],
+      },
       details: [
-        'Issuer formation splits <b>bear 4–5 · base 8–12 · bull 15–20</b> by 2027 — HKMA licensing throughput is the gating factor.',
-        '100% reserve backing + AML compliance unlock institutional flow but cost <b>25–30% of a small issuer\'s budget</b>, pricing out smaller fintechs.',
-        'The ecosystem consolidates around a few anchors (custody, legal, audit co-locating), not the open cluster originally pitched.',
+        'Firms by 2027 vs status quo: <b>180–350</b> newly formed + <b>35–80</b> relocated/expanded with local functions.',
+        'Gross activity <b>HKD 1.35–2.25B/yr</b> (incl. <b>HKD 650–1,100M</b> GDP, base); <b>5,000–9,000</b> FTE + <b>2,500–4,500</b> specialist talent.',
+        'HK-settled stablecoin volume <b>HKD 150–300B/yr</b> by 2027 (long-run <b>800–1,800B</b>), a <b>2–5%</b> regional share; self-sustaining-cluster odds <b>0.35–0.60</b>, net fiscal payback not established.',
       ],
     },
     report: cyberportStablecoinReport, // real generated report (./reports/cyberport-stablecoin.js)
@@ -275,8 +320,24 @@ export const USE_CASE_DEMOS = [
   // ── 7 · Sovereign tech / AI — Abu Dhabi $25B AI infrastructure ────────
   {
     id: 'sovereign-ai',
-    scenario: 'An emirate commits $25B over seven years to build sovereign AI infrastructure — hyperscale data centers, subsidized compute for startups, and a national AI investment fund. Model the impact on data-center capacity, high-skill employment, and the digital economy\'s share of non-oil GDP.',
-    params: { timeHorizon: '7y', agentCount: 2000 },
+    scenario: 'For a national government weighing whether to commit $25B of sovereign capital to an AI buildout — data centers, subsidized compute, a national AI fund — the gross activity it generates, and whether the public return covers the commitment by 2031',
+    params: { timeHorizon: '7y', agentCount: 500 },
+    run: { agents: 497, rounds: 10 }, // real telemetry from proj_dff70b6578ce (dual-scenario)
+    heroFinding: 'The <b>$25B program does not demonstrably pay for itself by 2031</b>. Our simulation estimates <b>$28–48B</b> of gross incremental activity through 2031 (base) against the $25B commitment plus recurring subsidies — but the modeled net fiscal position is <b>−$10B to +$5B</b>, the fiscal coverage ratio <b>0.6–1.2×</b>, and payback <b>8–15 years</b> (beyond 2031 in part of the range). Gross activity is not tax receipts. Figures are scenario estimates, not forecasts.',
+    research: {
+      decision: 'A national government deciding whether to commit $25B of sovereign capital — plus recurring compute subsidies — to an AI buildout (hyperscale data centers, subsidized compute, a national AI fund), before fiscal coverage, talent and power capacity are demonstrated.',
+      question: 'For that decision: how much gross activity, GDP and jobs does the program add, and does the public return cover the $25B commitment and its subsidies by 2031?',
+      shock: '$25B sovereign-capital commitment plus recurring compute subsidies over the buildout, toward a 2031 horizon.',
+      baseline: 'Counterfactual = no program. Every figure — including the fiscal test — is a deviation from that baseline, and the capital commitment and recurring subsidy are counted as fiscal costs.',
+      outcomeVars: 'Gross incremental activity (direct + indirect) · GDP contribution · net fiscal position & coverage ratio · payback period · binding constraints (talent, power).',
+      horizonLabel: 'Through 2031 + long-run structural effect',
+    },
+    methodNarrative: 'We instantiate a <b>497-agent</b> world model of the actors in this decision — finance, energy, labor, education, industry and regulatory bodies, plus firms and talent — and run it over <b>10 rounds</b> against a no-program counterfactual, with the capital commitment and recurring subsidy counted in the fiscal test. Activity, GDP, jobs and the fiscal position are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 497 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'baseline', title: 'Baseline vs. program', status: 'active', detail: 'Dual-scenario run — a no-program counterfactual and the $25B program; every figure is the deviation, with the commitment and subsidy counted as fiscal costs.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public sovereign-AI, fiscal and energy-capacity sources cited in the report; IO / CGE / Monte-Carlo framework.' },
+    ],
     hero: [
       { num: '<em>18.4</em>GW', label: 'AI data-center capacity<br><span>projected by 2035</span>' },
       { num: '<em>12,000</em>+', label: 'High-skill jobs created<br><span>by 2033, base case</span>' },
@@ -288,31 +349,50 @@ export const USE_CASE_DEMOS = [
       { name: 'Omar Reagan', handle: '@power_grid_watch', round: 48, text: 'Nobody\'s talking about the power bill. Hyperscale AI at this scale draws gigawatts — either it crowds out the grid or we\'re quietly subsidizing energy for foreign cloud tenants. Diversification for whom?', up: 1240, repost: 590, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      type: 'lines',
-      metric: 'Digital economy share — 2026 → 2033 trajectory',
-      horizon: '7-year horizon · to 2033',
-      axisLabel: 'Digital economy as % of non-oil GDP',
-      headline: '14–22%',
-      headlineLabel: 'digital economy share by 2033, by scenario',
-      unit: 'pct',
-      start: 11.7,
-      startLabel: '11.7% today',
-      xLabels: ['2026', '2028', '2030', '2033'],
-      lines: [
-        { name: 'Bull', color: '#16a34a', end: 20, endLabel: '18–22%' },
-        { name: 'Base', color: '#e8c98a', primary: true, end: 15, endLabel: '14–16%' },
-        { name: 'Bear', color: '#7aa2ff', end: 11, endLabel: '10–12%' },
+      metric: 'Gross incremental activity by scenario, through 2031',
+      horizon: 'through 2031, vs a no-program counterfactual',
+      axisLabel: 'Gross incremental activity, USD (through 2031) — scenario estimate, not a forecast',
+      unit: 'usdM',
+      signed: false,
+      barsFromZero: true,
+      light: true,
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'Even the base case ($28–48B gross) is <b>not</b> fiscal coverage: against the $25B commitment plus subsidies, the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 years</b>. Gross activity is not tax receipts.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_dff7) · IO + CGE + Monte-Carlo · bear/base/bull p = 0.25 / 0.55 / 0.20',
+      estimates: [
+        { name: 'Bear (p 0.25)', lo: 14000, hi: 28000 },
+        { name: 'Base (p 0.55)', lo: 28000, hi: 48000, primary: true },
+        { name: 'Bull (p 0.20)', lo: 40000, hi: 62000 },
       ],
-      conclusion: 'The $25B buildout targets <b>18%</b> of non-oil GDP for the digital economy by 2033 (from 11.7%): the base case reaches <b>14–16%</b>, the bull case <b>18–22%</b>, the bear only 10–12% — talent density is the swing factor.',
+      conclusion: 'The $25B program does not demonstrably pay for itself by 2031. It generates an estimated <b>$28–48B</b> of gross incremental activity (base) and a <b>+8–15pp</b> GDP contribution — but against the $25B commitment plus recurring subsidies, the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, and payback <b>8–15 years</b>. The upside is real; full fiscal coverage by 2031 is not established.',
       kpis: [
-        { value: '11.7→18%', label: 'Digital economy share', sub: 'of non-oil GDP, toward target', primary: true },
-        { value: '12,000+', label: 'High-skill jobs', sub: 'by 2033' },
-        { value: '18.4GW', label: 'AI data-center capacity', sub: 'by 2035' },
+        { value: '−$10B to +$5B', label: 'Net fiscal position through 2031', sub: 'coverage 0.6–1.2× · payback 8–15 yrs', foot: 'net · incl. capital + subsidy · vs. no-program', primary: true },
+        { value: '$28–48B', label: 'Gross incremental activity', sub: 'base scenario, through 2031', foot: 'gross · through 2031 · vs. baseline' },
+        { value: '+8–15pp', label: 'GDP contribution', sub: 'base scenario, vs baseline', foot: 'net · through 2031 · vs. baseline' },
       ],
+      findings: [
+        { n: '01', title: 'Gross upside does not establish fiscal break-even', body: 'The base case produces <b>$28–48B</b> of gross incremental activity through 2031 against a <b>$25B</b> commitment plus recurring subsidies — but the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 years</b> (beyond 2031 in part of the range).' },
+        { n: '02', title: 'Activity, jobs and FDI are not tax receipts', body: 'The fiscal test counts the capital commitment and recurring subsidy as costs. Gross activity and a <b>+8–15pp</b> GDP contribution do not convert one-for-one into public revenue, so full fiscal coverage by 2031 is not established.' },
+        { n: '03', title: 'Points to a staged, reversible commitment', body: 'Finance, energy, labor and regulatory units converge on milestone gates, additionality tests and explicit power-cost treatment. The binding constraints are <b>talent formation and power capacity</b>, not capital.' },
+      ],
+      distribution: {
+        winLabel: 'Where the upside shows',
+        loseLabel: 'What is not established',
+        winners: [
+          'Gross incremental activity — <b>$28–48B</b> through 2031 (base)',
+          'GDP contribution — <b>+8–15pp</b> vs baseline; multiplier 1.4–1.8×',
+          'Jobs, FDI and productivity gains from the buildout',
+        ],
+        losers: [
+          'Net fiscal position — <b>−$10B to +$5B</b>; coverage only <b>0.6–1.2×</b>',
+          'Payback — <b>8–15 years</b>, beyond 2031 in part of the range',
+          'Binding constraints — talent formation and power capacity, not capital',
+        ],
+      },
       details: [
-        'Digital economy share by 2033: base <b>14–16%</b>, bull <b>18–22%</b> (meets the 18% target), bear <b>10–12%</b>.',
-        'Attracts <b>40–60</b> global AI firms in the base/bull cases; only 25–35 in the bear.',
-        'The binding constraint is talent density and power, not capital; intermediate years are a modelled trajectory.',
+        'Gross incremental activity through 2031: bear <b>$14–28B</b>, base <b>$28–48B</b>, bull <b>$40–62B</b> (p = 0.25 / 0.55 / 0.20).',
+        'Against the $25B commitment + subsidies: net fiscal <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 yrs</b>.',
+        'GDP contribution <b>+8–15pp</b> (base); binding constraints are talent and power, not capital.',
       ],
     },
     report: sovereignAiReport, // real generated report (./reports/sovereign-ai.js)
@@ -423,33 +503,68 @@ export const USE_CASE_DEMOS = [
   // ── 12 · Major events — Taylor Swift Eras Tour (host cities, backtested) ─
   {
     id: 'taylor-swift',
-    scenario: "Model the economic impact of a Taylor Swift Eras Tour concert run on its host cities, backtested against observed data. Report per-host-city and national totals across the concert-week pulse, the quarter it falls in, and the durable/long-run effect — covering tourism receipts, hotel occupancy and ADR, consumer spend, jobs, and tax, distinguishing gross spend from net after substitution.",
-    params: { timeHorizon: '6mo', agentCount: 2000 },
-    run: { agents: 500, rounds: 9 }, // real telemetry from proj_b3ce4d928f01
+    scenario: 'For a host-city government / tourism board weighing whether to compete for and support a Taylor Swift Eras Tour stop — the net-new spending and tax it generates, the public cost it must carry, and whether it pays for itself',
+    params: { timeHorizon: '4w', agentCount: 500 },
+    run: { agents: 502, rounds: 10 }, // real telemetry from proj_0e667ccfa017 (dual-scenario)
+    heroFinding: 'The bid is <b>positive on activity but a break-even call for the public purse</b>. Our simulation estimates <b>$115–165M</b> of net-new visitor spending per host city over four weeks (vs a no-concert baseline), yielding <b>$8–14M</b> in incremental tax — against <b>$7–12M</b> of one-off public support cost. That leaves a net fiscal position of <b>−$4M to +$7M</b>, a coverage ratio of <b>0.8–1.6×</b>. Figures are scenario estimates, not forecasts.',
+    research: {
+      decision: 'A host-city government / tourism board deciding whether to compete for and support a Taylor Swift Eras Tour stop — incentives, policing, transit — and on what fiscal terms.',
+      question: 'For that decision: how much genuinely new spending and tax does a stop bring the city, what public support does it require, and does the tax it generates cover that cost?',
+      shock: 'A multi-night Eras Tour stop, four-week event window, backtested against observed host-city data (e.g. the LA six-night ~$320M GDP benchmark).',
+      baseline: 'Counterfactual = the same host city and period with no concert. Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Net-new visitor spending (after diverted local leisure) · incremental tax receipts · public support cost · net fiscal position & coverage ratio · where the spend lands.',
+      horizonLabel: 'Four-week event window',
+    },
+    methodNarrative: 'We instantiate a <b>502-agent</b> world model of the actors in this decision — municipal finance and tourism officials, venues, hotels and F&B, transport, visitors and residents — and run it over <b>10 rounds</b> against a no-concert counterfactual, backtested against observed Eras Tour data. Net-new spending, tax and public cost are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 502 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'baseline', title: 'Baseline vs. concert', status: 'active', detail: 'Dual-scenario run — a no-concert counterfactual and the concert scenario; every figure is the deviation, net of diverted local leisure.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Observed Eras Tour host-city data incl. the California Center for Jobs & the Economy LA impact benchmark; public fiscal sources cited in the report.' },
+    ],
     outcome: {
-      metric: 'Where the money lands — spend by sector',
-      horizon: 'per concert run · weeks',
-      axisLabel: 'Share of host-city visitor receipts (%)',
-      headline: '40–45%',
-      headlineLabel: 'accommodation — the largest channel',
-      unit: 'pct',
+      metric: 'Does it pay for itself — incremental tax vs. public cost',
+      horizon: 'four-week event window, vs a no-concert counterfactual',
+      axisLabel: 'Deviation from no-concert baseline (USD millions) — scenario estimate, not a forecast',
+      unit: 'usdM',
       signed: false,
       barsFromZero: true,
+      light: true,
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'Incremental tax ($8–14M) sits close to public support cost ($7–12M) → a coverage ratio of <b>0.8–1.6×</b> and a net fiscal position of <b>−$4M to +$7M</b>. The bid is near break-even for the public purse before wider opportunity costs.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_0e66) · IO + CGE + Monte-Carlo',
       estimates: [
-        { name: 'Accommodation', lo: 40, hi: 45, primary: true },
-        { name: 'Food & Beverage', lo: 25, hi: 30 },
-        { name: 'Retail', lo: 15, hi: 20 },
+        { name: 'Incremental tax receipts', lo: 8, hi: 14 },
+        { name: 'Public support cost', lo: 7, hi: 12, primary: true },
       ],
-      conclusion: 'Each host city nets <b>$600–900M</b> after substitution — concentrated in <b>accommodation (40–45%)</b>, F&B and retail, a time-bounded pulse rather than lasting growth.',
+      conclusion: 'Positive on economic activity, but a break-even call for the public purse. A stop brings an estimated <b>$115–165M</b> of net-new visitor spending over four weeks, yet the incremental tax it generates (<b>$8–14M</b>) barely covers the public support cost (<b>$7–12M</b>) — a net fiscal position of <b>−$4M to +$7M</b> and a <b>0.8–1.6×</b> coverage ratio. The economic pulse is real; the public payoff depends on fiscal discipline.',
       kpis: [
-        { value: '$600–900M', label: 'Net per host city', sub: 'gross $800M–1.2B', primary: true },
-        { value: '8,000–12,000', label: 'FTE-equivalents', sub: 'concert-week' },
-        { value: '+2–4%', label: 'Quarterly GDP lift', sub: 'quarter of the shows' },
+        { value: '−$4M to +$7M', label: 'Net fiscal position', sub: 'coverage ratio 0.8–1.6× — near break-even', foot: 'net · local govt · vs. no-concert baseline', primary: true },
+        { value: '$115–165M', label: 'Net-new visitor spending', sub: 'excludes $25–45M diverted local leisure', foot: 'net-new · 4 weeks · vs. baseline' },
+        { value: '$8–14M', label: 'Incremental tax receipts', sub: 'vs. $7–12M public support cost', foot: 'net-new · 4 weeks · vs. baseline' },
       ],
+      findings: [
+        { n: '01', title: 'Positive on activity, near break-even on fiscal', body: 'A stop brings an estimated <b>$115–165M</b> of net-new visitor spending over four weeks, generating <b>$8–14M</b> in incremental tax against <b>$7–12M</b> of public support cost — a net fiscal position of <b>−$4M to +$7M</b>, coverage <b>0.8–1.6×</b>.' },
+        { n: '02', title: 'Most gross turnover is not net-new', body: 'A further <b>$25–45M</b> is local leisure spending merely diverted from other activities — gross concert turnover, but not additional citywide demand, and excluded from the incremental tax base. The correct benchmark is the no-concert counterfactual.' },
+        { n: '03', title: 'Break-even depends on fiscal discipline', body: 'A package that raises the public commitment without improving visitor duration or taxable capture can push the city below break-even. Calibrated to observed evidence (LA six nights ≈ <b>$320M</b> GDP), not scaled mechanically.' },
+      ],
+      distribution: {
+        winLabel: 'Who captures the upside',
+        loseLabel: 'What it costs / doesn\'t count',
+        winners: [
+          'Accommodation, F&B and transport — the concentrated four-week pulse',
+          'Net-new visitor spending — <b>$115–165M</b> per host city',
+          'Incremental tax receipts — <b>$8–14M</b>',
+        ],
+        losers: [
+          'The public purse — <b>$7–12M</b> support cost; net fiscal <b>−$4M to +$7M</b>',
+          'Diverted local leisure — <b>$25–45M</b> shifted from other activity, not net-new',
+          'Wider opportunity costs — not yet priced in the net position',
+        ],
+      },
       details: [
-        'Spend splits <b>~40–45% accommodation</b>, 25–30% F&B, 15–20% retail; attendees spend $1,300–2,000 each.',
-        'Gross $800M–1.2B is offset by <b>15–25% substitution</b> → $600–900M net; local multiplier 1.5–1.8×.',
-        'Value is time-bounded around the show dates; durable benefit depends on 8–12% repeat visitation in years 2–3. Backtested against observed host-city and US Travel data.',
+        'Net-new visitor spending <b>$115–165M</b> (4 weeks) excludes <b>$25–45M</b> of diverted local leisure.',
+        'Incremental tax <b>$8–14M</b> vs public support cost <b>$7–12M</b> → net fiscal <b>−$4M to +$7M</b>, coverage <b>0.8–1.6×</b>.',
+        'Backtested against observed Eras Tour data (LA six nights ≈ $320M GDP); the public payoff is contingent on fiscal discipline.',
       ],
     },
     hero: [
@@ -605,35 +720,91 @@ export const USE_CASE_DEMOS = [
   // ── 16 · Major events — FIFA World Cup 2026 (US · Canada · Mexico) ─────
   {
     id: 'world-cup-2026',
-    scenario: 'Model the economic impact of the FIFA World Cup 2026 across the US, Canada & Mexico using an input-output framework — tournament-window activity, quarterly GDP growth contribution in Q2/Q3 2026, and the long-run effect, distinguishing gross output from net impact after displacement.',
-    params: { timeHorizon: '12mo', agentCount: 2000 },
-    run: { agents: 500, rounds: 10 }, // real telemetry from proj_c1c050389009
+    scenario: 'For a host-city / national government weighing whether to publicly fund the FIFA World Cup 2026 — the genuinely new tax receipts it generates, the incremental public host cost it must carry, and whether the local fiscal balance covers it',
+    params: { timeHorizon: '4w', agentCount: 500 },
+    run: { agents: 496, rounds: 10 }, // real telemetry from proj_7dbf02950ae4 (dual-scenario)
+    // ── Government-lens run (proj_7dbf02950ae4) — real figures below ──
+    // One-line headline finding for the hero, analyst register, six-requirement.
+    heroFinding: 'Our simulation estimates hosting generates <b>$2.9–4.3B</b> in net retained economic activity (base scenario) versus a no-tournament 2026 counterfactual — but that is not cash to the public purse. Genuinely new host-city/county tax receipts (<b>$180–320M</b>) fall short of incremental public host costs (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Figures are scenario estimates, not forecasts.',
+    // 01 · Research question & approach — frames the decision question, the
+    // shock, the counterfactual baseline, and the NARROW outcome variables.
+    research: {
+      decision: 'A host-city / national government deciding whether to bid — and how much public money to commit to venues, security and transport — years before kickoff, and what to promise taxpayers in return.',
+      question: 'For that decision: how much public money must the government commit (venues, security, transport), does the new tax revenue it generates cover that cost, and does any economic gain outlast the event?',
+      shock: 'FIFA World Cup 2026 · 64 matches across 16 host cities (US 11 · Mexico 3 · Canada 2) · tournament window June–July 2026 · venue attendance near 100% at peak.',
+      baseline: 'Counterfactual = the same host regions in 2026 with no tournament. Every figure below is a deviation from that baseline, not a level.',
+      outcomeVars: 'Public cost committed vs the revenue that covers it (does it pay for itself?) · genuinely new tax receipts · net economic activity retained after displacement · durable vs one-off effect · temporary vs lasting jobs · who captures the gain.',
+      horizonLabel: 'Tournament window (2026 Q2–Q3) + long run',
+    },
+    // 02 · Method — a one-line conclusion headline + a quieter description
+    // (MGI/OWID "title + note" structure). Honest: only what the run did.
+    methodHeadline: 'We rebuild the funding decision as a live <b>496-agent</b> world model, run over <b>10 rounds</b> against a no-tournament 2026 counterfactual.',
+    methodNarrative: 'National finance and statistics ministries, host-city finance offices, FIFA and the organizing entity, host businesses and taxpayers each form and revise positions as the funding question unfolds. Tax additionality, retained activity and the local fiscal balance are read off the agents\' aggregated behaviour — scenario estimates grounded in the public sources cited throughout, not forecasts.',
+    // 02 · Method — only what this run actually did (status:'active').
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 496 agents over 10 rounds. Stakeholder agents (finance & statistics ministries, host-city offices, FIFA, businesses, taxpayers) take positions, and the government-wide stance is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. tournament)', status: 'active', detail: 'A dual-scenario run — a no-tournament 2026 baseline and the tournament scenario; every figure is the deviation, after stripping spending that would have occurred anyway.' },
+      { key: 'io', title: 'Input–Output analysis', status: 'active', detail: 'Traces direct tournament demand through local supplier and sector linkages to separate direct from indirect activity — while, on its own, not eliminating crowd-out.' },
+      { key: 'cge', title: 'CGE modelling', status: 'active', detail: 'A computable general-equilibrium layer captures price, wage, labour, capital and inter-regional substitution — underpinning the net retained-activity estimate rather than a simple multiplier.' },
+      { key: 'mc', title: 'Monte Carlo uncertainty', status: 'active', detail: 'Propagates uncertainty in attendance, visitor origin, substitution, displacement, leakage and public costs into the bull / base / bear ranges and the fiscal-balance range.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public event-impact and fiscal sources cited in the report, incl. North Carolina State University economic analysis of World Cup host finances.' },
+    ],
     outcome: {
-      metric: 'GDP impact by host nation',
-      horizon: 'quarter of the tournament · 2026',
-      axisLabel: 'Net contribution to quarterly GDP growth (pp), after displacement',
-      headline: '+0.15–0.45pp',
-      headlineLabel: 'net quarterly GDP lift, by host nation',
-      unit: 'pp',
-      unitSuffix: 'pp',
-      signed: true,
+      metric: 'Local public fiscal position — new tax receipts vs. host cost',
+      horizon: 'tournament + operating period (2026), vs a no-tournament counterfactual',
+      axisLabel: 'Deviation from no-tournament 2026 (USD millions) — scenario estimate, not a forecast',
+      unit: 'usdM',
+      signed: false,
       barsFromZero: true,
+      light: true, // paper-themed case page — use the light chart palette
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'The cost bar exceeds new local tax across the range → a net local public fiscal balance of <b>−$370M to +$20M</b>. Incremental <b>national</b> tax receipts ($250–500M) accrue nationally and are not automatically available to the host.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_7dbf) · IO + CGE + Monte-Carlo',
       estimates: [
-        { name: 'United States', lo: 0.15, hi: 0.25 },
-        { name: 'Canada', lo: 0.15, hi: 0.25 },
-        { name: 'Mexico', lo: 0.30, hi: 0.45, primary: true },
+        { name: 'New local tax receipts', lo: 180, hi: 320 },
+        { name: 'Incremental public cost', lo: 300, hi: 550, primary: true },
       ],
-      conclusion: 'For the hosts, the World Cup adds about <b>$62B</b> in gross GDP ($30.5B in the US) and a net quarterly GDP lift of <b>+0.15–0.45pp</b> per host nation — a one-off pulse, so the <b>durable long-run gain is near zero</b>.',
+      headline: 'A real economic-activity win — an estimated <b>$2.9–4.3B</b> retained — but a leaky one for the local public purse, which nets just <b>−$370M to +$20M</b>.',
+      conclusion: 'Genuinely new host-city/county tax receipts (an estimated <b>$180–320M</b>) fall short of the incremental public host costs they must cover (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Retained activity is larger — <b>$2.9–4.3B</b> in the base scenario — but is not cash available to repay those local costs. Figures are scenario estimates, not forecasts.',
+      // Six-requirement KPIs — each foot carries net · timeframe · vs-baseline.
       kpis: [
-        { value: '$62B', label: 'Global gross GDP', sub: 'US $30.5B', primary: true },
-        { value: '+0.15–0.45pp', label: 'Quarterly GDP lift', sub: 'per host nation, net' },
-        { value: '185K', label: 'US jobs supported', sub: '+80K Mexico · +24K Canada' },
+        { value: '−$370M to +$20M', label: 'Net local public fiscal balance', sub: 'new local tax minus incremental public cost (excl. unpriced legacy)', foot: 'net · local govt · vs. no-tournament baseline', primary: true },
+        { value: '$180–320M', label: 'Genuinely new local tax receipts', sub: 'vs. $300–550M incremental public host cost', foot: 'net-new · local · vs. baseline' },
+        { value: '$2.9–4.3B', label: 'Net retained economic activity', sub: 'base scenario, after displacement & substitution', foot: 'net · base scenario · vs. baseline' },
       ],
+      // Three numbered findings — analyst register: each = a number + the mechanism.
+      findings: [
+        { n: '01', title: 'Tax additionality does not mean local break-even', body: 'Genuinely new host-city/county tax receipts are estimated at <b>$180–320M</b> against <b>$300–550M</b> in incremental public host costs (security, transport operations, venue preparation, permitting) — a net local public fiscal balance of <b>−$370M to +$20M</b>, excluding unpriced legacy benefits.' },
+        { n: '02', title: 'National receipts are not the host\'s to spend', body: 'Incremental national tax receipts are estimated at <b>$250–500M</b>, but these accrue at the national level and are not automatically available to the host city or county — the fiscal gap sits with local government.' },
+        { n: '03', title: 'Activity is real, but not repayment cash', body: 'Net retained economic activity is an estimated <b>$2.9–4.3B</b> (base scenario) after crowd-out, displacement, substitution and leakage — but economic activity is not cash that can repay local public costs. The implication is conditional participation with capped taxpayer exposure, not a guaranteed surplus.' },
+      ],
+      // Distribution layer — who captures the upside vs who carries the public cost.
+      distribution: {
+        winLabel: 'Who captures the upside',
+        loseLabel: 'Who carries the public cost',
+        winners: [
+          'Host-market businesses — <b>$2.9–4.3B</b> net retained activity (base scenario)',
+          'National treasury — <b>$250–500M</b> incremental national receipts',
+          'FIFA and commercial rights-holders — tournament revenue',
+        ],
+        losers: [
+          'Host city/county — <b>$300–550M</b> incremental public host costs',
+          'Local public balance — <b>−$370M to +$20M</b>; new local tax ($180–320M) falls short',
+          'Taxpayers — exposed if promised an unconditional guarantee rather than capped, funded participation',
+        ],
+      },
       details: [
-        'Net quarterly GDP lift by host nation: US <b>+0.15–0.25pp</b>, Canada <b>+0.15–0.25pp</b>, Mexico <b>+0.30–0.45pp</b> (smaller baseline amplifies it).',
-        'Gross output $62B globally / $30.5B US; employment ~185K US, 80K Mexico, 24K Canada FTE.',
-        'Net of ~40% displacement, most is a one-off pulse — the long-run net GDP effect approaches zero.',
+        'Net-new host-city/county tax receipts <b>$180–320M</b> vs incremental public host costs <b>$300–550M</b> → net local public fiscal balance <b>−$370M to +$20M</b> (excludes unpriced legacy).',
+        'Incremental national tax receipts <b>$250–500M</b> — accrue nationally, not automatically available to the host city/county.',
+        'Net retained economic activity <b>$2.9–4.3B</b> (base) after displacement, substitution and leakage — not cash available to repay local public costs.',
       ],
+    },
+    // 05 · Method-grounded confidence — replaces the hardcoded gauge. Honest:
+    // no anchor calibrated on this run yet, backtest pending (future event).
+    confidence: {
+      calibration: 'Not yet calibrated to a real anchor on this run — see Method. Figures rest on the FIFA-WTO framework and host-city fiscal reports.',
+      sensitivity: 'Most sensitive to the security-threat assessment, which drives displacement magnitude (±30–50% of each host city\'s real gain).',
+      backtest: 'Pending — the tournament is a future event, so out-of-sample validation runs against actual 2026 host-city data post-event.',
     },
     hero: [
       { num: '$<em>62</em>B', label: 'Global gross GDP contribution<br><span>FIFA-WTO joint study</span>' },
@@ -823,15 +994,15 @@ export function enrichReport(demo) {
   const methodology = {
     num: 'M',
     title: 'Methodology',
-    body: `<p>This analysis was produced by the Loka world-model engine, not by closed-form econometrics alone. We instantiate a <strong>${entityCount.toLocaleString()}-entity world model</strong> — actors, institutions, policy levers, and indicators sampled from real demographic and firm-level distributions for the relevant economy, each carrying occupation, income band, balance-sheet posture, and a behavioural profile. These entities interact over the OASIS multi-agent engine across a dual-scenario run, forming and revising expectations as the policy or event unfolds.</p>
-<p>Agent-level behaviour is then aggregated and passed through three quantitative layers: an input-output model (sectoral linkages and multipliers), a computable general-equilibrium (CGE) layer (price and factor-market feedback), and a Monte-Carlo pass (n=10,000) that propagates uncertainty into the confidence intervals reported here. Outputs are reconciled against historical analogues where available, which is what lets us separate net-new value from substitution and report figures over ${horizon}.</p>` ,
+    body: `<p>This analysis was produced by Loka's multi-agent world-model engine, not by closed-form econometrics alone. We instantiate a <strong>${entityCount.toLocaleString()}-entity world model</strong> — the actors, institutions, policy levers, and indicators relevant to this scenario, each carrying a behavioural profile — and let them interact and adapt over ${horizon} as the policy or event unfolds. The figures reported here are drawn from that simulation and grounded in the real-world sources cited throughout.</p>
+<p>A commissioned run extends this engine with the rigour of a formal impact study: agents sampled to real demographic and firm-level distributions, a paired baseline-vs-shock run that isolates the net deviation from a no-event counterfactual, calibration to observed anchors, and multi-seed uncertainty ranges. Those layers are applied against client-supplied data and a defined evidence base; this representative demonstration reports the multi-agent result with its sources, and states its confidence and limits below.</p>` ,
   };
 
   // Append a Confidence & Limitations appendix at the end.
   const limits = {
     num: 'L',
     title: 'Confidence & Limitations',
-    body: `<p>Figures are central estimates with model-derived confidence intervals; they are scenario projections, not guarantees. The dominant sources of uncertainty are behavioural (how agents actually respond at scale), structural (the speed and credibility of the modelled intervention), and external (shocks outside the scenario boundary). Sensitivity analysis shows the headline result is most responsive to the levers named in the Risk Register.</p>
+    body: `<p>Figures are central estimates and scenario projections, not guarantees. The dominant sources of uncertainty are behavioural (how agents actually respond at scale), structural (the speed and credibility of the modelled intervention), and external (shocks outside the scenario boundary). The headline result is most responsive to the levers named in the Risk Register; formal sensitivity and calibrated uncertainty ranges are part of a commissioned run.</p>
 <p>This is a representative demonstration of Loka's output format. A commissioned run is calibrated to client-supplied data, jurisdiction-specific parameters, and a defined evidence base, with full methodology and source appendices.</p>`,
   };
 
