@@ -436,15 +436,31 @@ def build_fact_sheet(
     scenario_mode: str = "dual",
     user_doc: Optional[str] = None,
     web_context: Optional[str] = None,
+    key_variables: Optional[List[str]] = None,
     max_attempts: int = 2,
 ) -> Optional[Dict[str, Any]]:
     """Generate + machine-validate the fact sheet. None on failure (report
-    generation then proceeds without one, exactly the old behaviour)."""
+    generation then proceeds without one, exactly the old behaviour).
+
+    key_variables: this topic's measurable quantities from the world model.
+    When present, the fact sheet is told to include each as a metric so the
+    report's KPI panel is domain-adaptive (economic → 利率/汇率; public-opinion
+    → 掉粉率/情绪) instead of the LLM inventing which metrics to report."""
     user_doc_block = (
         f"\nUser-provided baseline document (its real figures take priority):\n{user_doc[:3000]}\n"
         if user_doc else ""
     )
     web_block = f"\n{web_context}\n" if web_context else ""
+    # Injected as extra user-prompt context (NOT a schema change) — soft-anchors
+    # the KPI panel to the domain's real variables.
+    kpi_block = ""
+    _kv = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
+    if _kv:
+        kpi_block = (
+            "\n本话题的关键变量(来自世界模型 —— KPI 面板必须覆盖这些量,"
+            "每个都给出基线值与情景值;这是本领域该盯的核心指标):\n"
+            + "、".join(_kv) + "\n"
+        )
     messages = [
         {"role": "system", "content": _FACT_SHEET_SYSTEM},
         {"role": "user", "content": _FACT_SHEET_USER.format(
@@ -453,7 +469,7 @@ def build_fact_sheet(
             scenario_mode=scenario_mode,
             user_doc_block=user_doc_block,
             web_block=web_block,
-        )},
+        ) + kpi_block},
     ]
     try:
         for attempt in range(1, max_attempts + 1):

@@ -1753,6 +1753,7 @@ class ReportAgent:
         analysis_focus: Optional[List[str]] = None,
         audience: Optional[str] = None,
         user_doc: Optional[str] = None,
+        key_variables: Optional[List[str]] = None,
     ):
         """
         初始化Report Agent
@@ -1816,6 +1817,12 @@ class ReportAgent:
         # section prompt builder injects it with an instruction to cite the
         # user's real figures and contrast them against model-projected values.
         self.user_doc = (user_doc or "").strip()[:6000] or None
+
+        # Domain-adaptive KPI anchor — this topic's key variables from the world
+        # model (economic → 利率/汇率; public-opinion → 掉粉率/情绪). Passed into
+        # the fact-sheet builder so the KPI panel reports THESE specific metrics
+        # per domain instead of the LLM guessing. Empty → old behaviour.
+        self.key_variables = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
 
         # Numeric fact sheet — the single source of truth for every
         # quantity in the report. Built once in generate_report (before
@@ -3069,6 +3076,9 @@ class ReportAgent:
                     time_horizon=getattr(self, "time_horizon", "4w"),
                     scenario_mode=self.scenario_mode,
                     user_doc=self.user_doc,
+                    # Domain-adaptive KPI anchor: lock the panel's metrics to
+                    # this topic's real key variables from the world model.
+                    key_variables=self.key_variables,
                     # llm enables baseline-fact query planning: up to 3 web
                     # searches so real-world numbers (airport throughput, tax
                     # rate, venue capacity) land in baseline_facts verified.

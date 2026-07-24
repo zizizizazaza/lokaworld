@@ -1693,6 +1693,19 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     #   - structure the Scenario Analysis section to match the user's
     #     chosen mode (single/dual/triple paths)
     #   - reference the user's requested economic models in methodology
+    # Domain-adaptive KPI anchor: forward THIS topic's key variables (the
+    # measurable quantities build_world identified — 利率/汇率 for an economic
+    # topic, 掉粉率/情绪 for a public-opinion one). The report locks its KPI
+    # panel to these so it reports the RIGHT metrics per domain instead of the
+    # LLM guessing. Guarded: no world file → empty list → old behaviour.
+    _key_vars = []
+    try:
+        _wp = ctx.run_dir / "00_world.json"
+        if _wp.exists():
+            _w = json.loads(_wp.read_text(encoding="utf-8"))
+            _key_vars = [str(v) for v in (_w.get("key_variables") or []) if str(v).strip()][:12]
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} key_variables load skipped: {e}")
     rep = ctx.post_json("/api/report/generate",
                         {"simulation_id": ctx.simulation_id,
                          "agent_count": ctx.agent_count,
@@ -1701,6 +1714,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "economic_models": list(ctx.economic_models or []),
                          "analysis_focus": list(ctx.analysis_focus or []),
                          "audience": ctx.audience or "",
+                         "key_variables": _key_vars,
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
