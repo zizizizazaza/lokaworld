@@ -9,6 +9,19 @@
 
 export const BENCHMARK = [
   {
+    id: 'CF-CGI-002', entity: 'A high-profile global initiative', tag: 'Program continuity', horizon: '12 mo', asOf: '2016-09-01',
+    question: 'After the election, will the flagship global initiative shut down or continue operating?',
+    prediction: {
+      headline: 'Suspended', ci: 'Categorical · confidence 0.90', confidence: 0.90,
+      narrative: 'Founder’s exit plus donors avoiding conflict-of-interest optics makes the annual-pledge model hard to sustain.',
+    },
+    actual: {
+      headline: 'Suspended', detail: 'Wound down after the Sept-2016 final meeting (~22 laid off); only relaunched in Sept-2022.', source: 'Public timeline / WARN notice',
+    },
+    verdict: { direction: true, valueErr: null, withinCI: null },
+    viz: { type: 'match', pred: 'Suspended', alt: 'Continues', conf: 0.90, act: 'Suspended · wound down Sept 2016' },
+  },
+  {
     id: 'CF-CHAI-003', entity: 'Clinton Health Access Initiative', tag: 'Program outcome', horizon: '36 mo', asOf: '2003-06-01',
     question: 'After launching drug-price negotiations, can it drastically cut HIV treatment cost in developing countries within a few years?',
     prediction: {
