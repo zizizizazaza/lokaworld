@@ -22,7 +22,7 @@ import {
   streamTriageIntake, analyzeTopic, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
-import { renderInlineChart, CHART_TITLES, hasChartData } from '../components/inline-charts.js';
+import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
 //
 // Three ideas this prototype demonstrates:
@@ -6026,6 +6026,28 @@ export function createStudio(onExit, onProfile) {
         try { renderInlineChart(chartId, canvas, analytics); }
         catch (e) { console.warn('[studio] chart render failed:', chartId, e); }
       });
+    });
+    // Hydrate [[exhibit]] placeholders (backend emits
+    // `<div class="inline-exhibit" data-exhibit='<json>'>` for structured
+    // report-number charts: comparison / scenario_range / grouped_bars /
+    // waterfall / timeseries / dumbbell / bubble_scatter / connected_scatter).
+    // Same pattern as the #report page and the chart block above — parse the
+    // spec, inject caption/sub, render via inline-charts.renderExhibit. A
+    // bad/empty spec hides the host so the report reads cleanly.
+    work.querySelectorAll('.inline-exhibit[data-exhibit]').forEach((host) => {
+      let spec = null;
+      try { spec = JSON.parse(host.getAttribute('data-exhibit')); } catch (e) { spec = null; }
+      if (!spec || !spec.type) { host.style.display = 'none'; return; }
+      const cap = spec.title ? `<div class="inline-chart__caption">${_esc(spec.title)}</div>` : '';
+      const sub = spec.subtitle ? `<div class="inline-chart__sub">${_esc(spec.subtitle)}</div>` : '';
+      host.innerHTML = cap + sub;
+      // renderExhibit sizes its own mount div (fixed px height) and defers the
+      // actual chart to an async echarts import, so — unlike the inline-chart
+      // block above, which needs a frame for CSS-driven canvas sizing — it does
+      // NOT need requestAnimationFrame. rAF here proved unreliable in the studio
+      // container (callbacks never fired), leaving exhibits blank; call directly.
+      try { renderExhibit(host, spec); }
+      catch (e) { console.warn('[studio] exhibit render failed:', spec.type, e); }
     });
     // Report actions (ported from the #report page): Download PDF / Share /
     // Cite / New scenario. Share needs a project that exists on THIS backend
