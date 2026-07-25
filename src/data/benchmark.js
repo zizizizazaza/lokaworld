@@ -22,20 +22,20 @@ export const BENCHMARK = [
     viz: { type: 'match', pred: 'Suspended', alt: 'Continues', conf: 0.90, act: 'Suspended · wound down Sept 2016' },
   },
   {
-    id: 'CF-CHAI-003', entity: 'Clinton Health Access Initiative', tag: 'Program outcome', horizon: '36 mo', asOf: '2003-06-01',
+    id: 'CF-CHAI-003', entity: 'A global health-access initiative', tag: 'Program outcome', horizon: '36 mo', asOf: '2003-06-01',
     question: 'After launching drug-price negotiations, can it drastically cut HIV treatment cost in developing countries within a few years?',
     prediction: {
       headline: 'Target achieved · ≈ $200 / yr', ci: '80% CI  $120–400 / patient-yr', confidence: 0.83,
       narrative: 'Volume commitments plus generic-manufacturer competition can push marginal cost toward the low hundreds of dollars.',
     },
     actual: {
-      headline: '≈ $140 / yr', detail: 'First-line ARV cost fell from ~$10,000 to ~$140 per patient-year; coverage scaled to millions.', source: 'CHAI / WHO impact reports',
+      headline: '≈ $140 / yr', detail: 'First-line ARV cost fell from ~$10,000 to ~$140 per patient-year; coverage scaled to millions.', source: 'Health NGO / WHO impact reports',
     },
     verdict: { direction: true, valueErr: '43%', withinCI: true },
     viz: { type: 'range', min: 0, max: 500, ci: [120, 400], pred: 200, act: 140, predLabel: '$200', actLabel: '$140', axis: ['$0', '$500 / patient-yr'], curve: { y0: 10000, min: 0, max: 10600, u: '$', what: 'ARV cost / patient-yr' } },
   },
   {
-    id: 'CF-HAITI-005', entity: 'Clinton Bush Haiti Fund', tag: 'Fundraising + sentiment', horizon: '36 mo', asOf: '2010-01-16',
+    id: 'CF-HAITI-005', entity: 'A high-profile Haiti relief fund', tag: 'Fundraising + sentiment', horizon: '36 mo', asOf: '2010-01-16',
     question: 'After a major disaster launches the fund, how much can it raise short-term — and will questions later arise over where the money went?',
     prediction: {
       headline: '≈ $50M raised · later scrutiny likely', ci: '80% CI  $35M–70M', confidence: 0.78,
