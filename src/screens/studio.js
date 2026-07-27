@@ -24,6 +24,7 @@ import {
 } from '../lib/workflow_client.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
+import { IS_LOCAL_DEV } from '../lib/invite.js';
 //
 // Three ideas this prototype demonstrates:
 //   1. Role/perspective — the system asks "individual vs organization",
@@ -437,6 +438,24 @@ export function createStudio(onExit, onProfile) {
     activeSession: null,          // nav rail — which Recents item is loaded (null = current/new)
     role: null,                   // individual | organization
     lens: 'investor',             // active perspective in report
+    // Step 3 · Your Perspective — asked only after Step 1/2 exist (the org +
+    // stakeholder list) so the picker has real options instead of asking
+    // blind. A two-level choice, not a flat list — a scenario can generate
+    // many orgs, so "which one" needs its own scrollable picker rather than
+    // one giant row of chips:
+    //   1. individual or organization?
+    //   2a. organization → which one (from decisionCore, or "other — not
+    //       listed", since the user's own org may genuinely not appear here)
+    //   2b. individual → affiliated with one of these orgs (personal voice,
+    //       not the institution's) · an outside professional/observer ·  a
+    //       fully independent individual with no institutional standing here
+    perspectiveMode: null,            // 'individual' | 'organization'
+    perspectiveOrgIdx: null,          // index into whichever list perspectiveEntityKind points at
+    perspectiveEntityKind: null,      // 'org' (decisionCore) | 'group' (axes) — which list perspectiveOrgIdx indexes
+    perspectiveIndividualKind: null,  // 'affiliated' | 'independent'
+    perspectiveOtherText: null,       // free text: "org not listed" detail, or outside-professional detail
+    perspectiveText: null,            // final human-readable seat string, derived by _derivePerspective()
+    _perspectiveOther: false,         // UI-only: is the "org not listed" text box open
     scenario: '',
     analysisFocus: [],            // collected conversationally, shown in the review card
     // Step 1 · Frame the Core — the user-editable decision core (organizations
@@ -1541,6 +1560,9 @@ export function createStudio(onExit, onProfile) {
         // "Who's asking?" → report framing (personal vs institutional
         // recommendations). Defaults to individual when the user skipped it.
         audience: state.role === 'organization' ? 'organization' : 'individual',
+        // Step 3's specific seat (see _derivePerspective) — the detail behind
+        // the coarse audience split above. Empty when Step 3 was skipped.
+        perspective: state.perspectiveText || '',
         topicAnalysis,
         // Reserve the run (placeholder row + one-run slot + heartbeat) NOW,
         // before this planning call runs — so the dashboard shows the run and a
@@ -1750,6 +1772,18 @@ export function createStudio(onExit, onProfile) {
   const thread = el.querySelector(`#${NS}-thread`);
   const work = el.querySelector(`#${NS}-work`);
   const askSlot = el.querySelector(`#${NS}-ask`);
+  // Dim the workspace whenever the setup wizard (Config / Step 1-3) is the
+  // thing on screen — it reads as a modal step, so the backdrop should recede.
+  // Driven by an observer rather than by each call site: the ask slot is
+  // cleared from ~10 different places (answered question, run start, session
+  // switch, error, reattach…), and any missed one would leave a stuck scrim.
+  if (askSlot) {
+    const syncSetupScrim = () => {
+      el.classList.toggle(`${NS}-setup-open`, !!askSlot.querySelector(`.${NS}-ask--review`));
+    };
+    new MutationObserver(syncSetupScrim).observe(askSlot, { childList: true, subtree: true });
+    syncSetupScrim();
+  }
   const input = el.querySelector(`#${NS}-input`);
   const sendBtn = el.querySelector(`#${NS}-send`);
   const demoBar = el.querySelector(`#${NS}-demobar`);
@@ -2455,6 +2489,8 @@ export function createStudio(onExit, onProfile) {
     // (reuse this same bubble) instead of stacking a new one.
     const retry = e.target.closest && e.target.closest(`.${NS}-retry-analyze`);
     if (retry) { e.preventDefault(); retryAnalysis(retry.closest(`.${NS}-msg`)); }
+    const devPreview = e.target.closest && e.target.closest(`.${NS}-devpreview-analyze`);
+    if (devPreview) { e.preventDefault(); seedDevPreview(devPreview.closest(`.${NS}-msg`)); }
   });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { closeAgentModal(); return; }
@@ -2975,7 +3011,12 @@ export function createStudio(onExit, onProfile) {
   let _analysisErrored = false;
   const analysisErrorHtml = () =>
     `⚠ The model service is unavailable right now. Please try again in a moment.`
-    + `<div class="${NS}-retry-wrap"><button type="button" class="${NS}-retry-analyze">↻ Retry</button></div>`;
+    + `<div class="${NS}-retry-wrap"><button type="button" class="${NS}-retry-analyze">↻ Retry</button>`
+    // Local-dev only (see IS_LOCAL_DEV) — there's no backend to call on
+    // localhost, so offer a clearly-labelled sample-data path into the real
+    // Step 1/2/3 wizard for UI testing. Never renders on a deployed origin.
+    + (IS_LOCAL_DEV ? `<button type="button" class="${NS}-devpreview-analyze">🔧 Dev preview (sample data)</button>` : '')
+    + `</div>`;
 
   // Surface an analysis failure THE MOMENT it happens — not after the user has
   // answered the intake questions. Cancels the pending question, drops the
@@ -3028,21 +3069,11 @@ export function createStudio(onExit, onProfile) {
     el.classList.add(`${NS}-running`);
     input.disabled = true;
     sendBtn.disabled = true;
-    startAnalysis(text);   // usually lands while the user answers the next two questions
-    bubble('sys', "Got it. A couple of quick questions before I build the plan — <strong>who's asking?</strong>");
-    const form = askForm("Who's asking?", [
-      { label: 'An individual', val: 'individual', icon: '👤' },
-      { label: 'An organization', val: 'organization', icon: '🏛' },
-    ]);
-    openForm = form;
-    form.promise.then((chosen) => { openForm = null; onRole(chosen.val); });
-  }
-
-  function onRole(val) {
-    state.role = val;
-    // Default lens follows role — still drives report framing even
-    // without a manual switcher UI.
-    state.lens = val === 'organization' ? 'policymaker' : 'investor';
+    startAnalysis(text);   // usually lands while the user answers the next question
+    // "Who's asking?" moved to Step 3, AFTER the decision core and stakeholder
+    // groups exist — picking a seat before that list is generated means
+    // picking blind (see Step 3 for why). Only the focus question stays here.
+    bubble('sys', 'Got it. One quick question before I build the plan — <strong>which angles should this analysis focus on?</strong>');
     const form = askForm('Which angles should this analysis focus on? Pick one or more.', FOCUS_OPTIONS, { multi: true });
     openForm = form;
     form.promise.then((chosen) => { openForm = null; onFocus(chosen); });
@@ -3057,6 +3088,36 @@ export function createStudio(onExit, onProfile) {
   // (the intake answers are already captured). Reuses the clicked error bubble
   // (bubbleEl) so the loading/outcome flips IN PLACE instead of stacking a new
   // box on every retry.
+  // Local-dev-only shortcut (see IS_LOCAL_DEV in ../lib/invite.js): there's no
+  // backend on localhost to generate a real decision core, so this seeds
+  // CLEARLY-LABELLED sample orgs/stakeholders and jumps straight to the real
+  // Step 1/2/3 wizard — same code path a real analysis would reveal, just
+  // fed fake data, so the actual UI (including the new Step 3 seat picker)
+  // can be clicked through and verified without a backend. Every seeded
+  // name is prefixed "Sample" so it can never be mistaken for a real result.
+  function seedDevPreview(bubbleEl) {
+    if (!state.scenario || state.ready || state.simStarted) return;
+    _analysisErrored = false;
+    state.analyzing = false;
+    state.decisionCore = [
+      { name: 'Sample Org A — Finance Ministry', role: 'Controls budget allocation', units: ['Budget office', 'Treasury'] },
+      { name: 'Sample Org B — Central Bank', role: 'Sets policy rate', units: ['Monetary policy committee'] },
+      { name: 'Sample Org C — Regulator', role: 'Approves licenses', units: ['Licensing unit'] },
+    ];
+    state.axes = [
+      { short: 'Investors', desc: 'Institutional & retail investors', eg: 'Funds, banks', by: 'Sample Org B — Central Bank' },
+      { short: 'Local firms', desc: 'Firms affected by the policy', eg: 'SMEs, corporates', by: 'Sample Org A — Finance Ministry' },
+    ];
+    const txt = bubbleEl && bubbleEl.querySelector(`.${NS}-txt`);
+    const html = '🔧 <strong>Dev preview</strong> — sample organizations/stakeholders below (no backend call). '
+      + 'Configuration ready — three quick setup steps: organizations, stakeholder groups, then your perspective. Edit any of them, then run.';
+    if (txt) txt.innerHTML = html; else bubble('sys', html);
+    state.ready = true;
+    state.setupStep = 0;
+    renderWork();
+    showReviewForm();
+  }
+
   function retryAnalysis(bubbleEl) {
     if (!state.scenario || state.ready || state.simStarted) return;
     el.classList.add(`${NS}-running`);   // hide composer again during the retry
@@ -3083,7 +3144,7 @@ export function createStudio(onExit, onProfile) {
       const txt = _analyzingBubble && _analyzingBubble.querySelector(`.${NS}-txt`);
       if (txt) txt.innerHTML = '✓ Scenario analyzed — the decision core and stakeholder groups below are generated from it.';
       _analyzingBubble = null;
-      bubble('sys', 'Configuration ready — first confirm the <strong>analysis parameters</strong>, then two quick setup steps: the <strong>organizations</strong> that drive the outcome, then the <strong>stakeholder groups</strong> around them. Edit any of them, then run.');
+      bubble('sys', 'Configuration ready — first confirm the <strong>analysis parameters</strong>, then three quick setup steps: the <strong>organizations</strong> that drive the outcome, the <strong>stakeholder groups</strong> around them, and finally <strong>your perspective</strong> — now that you can see the actual landscape. Edit any of them, then run.');
       state.ready = true;
       state.setupStep = 0;  // open on the config pre-step, before Step 1
       renderWork();       // right panel swaps the analyzing state for the Frame-the-Core preview
@@ -4303,6 +4364,7 @@ export function createStudio(onExit, onProfile) {
     }
     if (!state.ready) return { title: `Task Progress 0/${N}`, sub: `Stage 1: ${STAGES[0].name} — ${state.analyzing ? 'analyzing your scenario…' : 'ready to start'}` };
     if (state.setupStep === 0) return { title: `Task Progress 0/${N}`, sub: 'Setup: Configuration — confirm the analysis parameters' };
+    if (state.setupStep === 3) return { title: `Task Progress 0/${N}`, sub: 'Setup: Your Perspective — choose who this report is written for' };
     const done = Math.max(0, state.setupStep - 1);
     const s = STAGES[Math.min(done, N - 1)];
     return { title: `Task Progress ${done}/${N}`, sub: `Stage ${Math.max(1, state.setupStep)}: ${s.name} — ${s.out}` };
@@ -4501,8 +4563,9 @@ export function createStudio(onExit, onProfile) {
         <div class="${NS}-kg-overlay">${worldOverlayHtml()}</div>
       </div>`;
     wireProgress();
-    mountAmbience(state.setupStep === 2
-      ? 'Stakeholder groups mapping · run when ready'
+    mountAmbience(
+      state.setupStep === 3 ? 'Choosing your perspective · one click from running'
+      : state.setupStep === 2 ? 'Stakeholder groups mapping · your perspective comes next'
       : 'Core organizations locked · stakeholder groups come next');
   }
 
@@ -4618,9 +4681,151 @@ export function createStudio(onExit, onProfile) {
     return sections + orphanSection;
   }
 
-  // The intake is a two-step wizard, each its own card in the left slot:
+  // Step 3's seat picker — a TWO-LEVEL choice, not a flat chip row: a
+  // scenario can generate many core orgs, so "which one" gets its own
+  // scrollable list (orgPickerHtml) rather than ballooning into a wall of
+  // chips. Individual mode has three genuinely different sub-cases, so it
+  // gets short descriptions, not just a label — the reader-framing differs
+  // for each (personal voice inside an org vs an engaged outsider vs a
+  // private citizen with no institutional standing at all).
+  //
+  //   1. Individual or organization?
+  //   2a. Organization → which one (+ "not listed" free text — the user's
+  //       own org may genuinely not be in this scenario's decision core).
+  //   2b. Individual → affiliated with one of these orgs (same org picker,
+  //       personal voice) · an outside professional/observer · a fully
+  //       independent individual, unconnected to any of them.
+  // Pickable entities for the seat picker = core orgs (decisionCore) AND
+  // stakeholder groups (axes) — a real seat is just as likely to be "an
+  // investor" or "a local firm" as one of the 3-4 core orgs, so limiting the
+  // picker to core orgs only would leave most real seats unrepresented.
+  function perspectiveEntities() {
+    const orgs = state.decisionCore.map((c, i) => ({ ekind: 'org', idx: i, name: c.name, sub: c.role || '' }));
+    const groups = state.axes
+      .filter((a) => (a.short || '').trim())
+      .map((a, i) => ({ ekind: 'group', idx: i, name: a.short, sub: a.desc || '' }));
+    return [...orgs, ...groups];
+  }
+  function _pickedEntity() {
+    if (state._perspectiveOther) return null;
+    const list = perspectiveEntities();
+    return list.find((e) => e.ekind === state.perspectiveEntityKind && e.idx === state.perspectiveOrgIdx) || null;
+  }
+  // Plain radio list — no card boxes. A scenario can generate a dozen+
+  // entities, so the boxed-card look got heavy fast; a bare radio row reads
+  // lighter and scans faster for a long list.
+  function orgPickerHtml() {
+    const rows = perspectiveEntities().map((e) => `
+      <button type="button" data-orgpick="${e.ekind}:${e.idx}" class="${NS}-persp-row${(state.perspectiveEntityKind === e.ekind && state.perspectiveOrgIdx === e.idx && !state._perspectiveOther) ? ' is-on' : ''}">
+        <span class="${NS}-persp-radio"></span>
+        <span class="${NS}-persp-row-name">${_esc(e.name)}</span>
+        ${e.sub ? `<span class="${NS}-persp-row-role">${_esc(e.sub)}</span>` : ''}
+      </button>`).join('');
+    return `
+      <div class="${NS}-persp-orglist" id="${NS}-persp-orglist">
+        ${rows}
+        <button type="button" data-orgpick="other" class="${NS}-persp-row${state._perspectiveOther ? ' is-on' : ''}">
+          <span class="${NS}-persp-radio"></span>
+          <span class="${NS}-persp-row-name">Other — not listed above</span>
+        </button>
+      </div>
+      ${state._perspectiveOther ? `
+      <textarea id="${NS}-persp-other" class="${NS}-config-scn" rows="2"
+        placeholder="e.g. Risk officer at a regional bank not listed above">${_esc(state.perspectiveOtherText || '')}</textarea>` : ''}`;
+  }
+  // Two individual sub-cases, not three: "outside professional" and
+  // "independent individual" collapsed into one — the distinction rarely
+  // stays clean in practice (a retail investor is both personally affected
+  // AND reading this with a professional eye), and the report should keep
+  // an analytical, professional register either way, just from outside the
+  // room — not a separate "casual/personal" voice for this branch.
+  const INDIVIDUAL_KINDS = [
+    { val: 'affiliated', title: 'Affiliated with one of these organizations',
+      desc: 'Speaking personally, from inside one of the organizations above.' },
+    { val: 'independent', title: 'An independent, outside perspective',
+      desc: 'No stake in the organizations above — analysed with the same professional rigor.' },
+  ];
+  function perspectiveHtml() {
+    const mode = state.perspectiveMode;
+    const kind = state.perspectiveIndividualKind;
+    const orgSection = mode === 'organization' ? `
+      <div class="${NS}-persp-sub">
+        <p class="${NS}-persp-sub-lbl">Which organization or stakeholder group?</p>
+        ${orgPickerHtml()}
+      </div>` : '';
+    // Each row's expansion renders as its OWN immediate sibling, not after
+    // the whole list — so picking "Affiliated" (row 1) shows its org picker
+    // right there, not below an unrelated "Independent" row.
+    const kindRows = INDIVIDUAL_KINDS.map((k) => {
+      const isOn = kind === k.val;
+      const row = `
+        <button type="button" data-kind="${k.val}" class="${NS}-persp-kindrow${isOn ? ' is-on' : ''}">
+          <b>${_esc(k.title)}</b><span>${_esc(k.desc)}</span>
+        </button>`;
+      const expand = !isOn ? '' : k.val === 'affiliated'
+        ? `<div class="${NS}-persp-sub2">${orgPickerHtml()}</div>`
+        : `<div class="${NS}-persp-sub2">
+            <textarea id="${NS}-persp-outside" class="${NS}-config-scn" rows="2"
+              placeholder="Optional — add detail if useful (e.g. retail investor, financial journalist)">${_esc(state.perspectiveOtherText || '')}</textarea>
+          </div>`;
+      return row + expand;
+    }).join('');
+    const individualSection = mode !== 'organization' ? `
+      <div class="${NS}-persp-sub">
+        <p class="${NS}-persp-sub-lbl">What's your relationship to this decision?</p>
+        <div class="${NS}-persp-kind">${kindRows}</div>
+      </div>` : '';
+    const icoPerson = `<svg class="${NS}-persp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="7.8" r="3.3"/><path d="M5.2 19.5c.5-3.7 3.4-6.2 6.8-6.2s6.3 2.5 6.8 6.2"/></svg>`;
+    const icoOrg = `<svg class="${NS}-persp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5L12 4.2l8 4.3"/><path d="M6 9v8.3M10 9v8.3M14 9v8.3M18 9v8.3"/><path d="M4.5 17.8h15"/></svg>`;
+    return `
+      <div class="${NS}-review-seg" id="${NS}-persp-mode">
+        <button type="button" data-mode="individual" class="${mode !== 'organization' ? 'is-on' : ''}">${icoPerson}An individual</button>
+        <button type="button" data-mode="organization" class="${mode === 'organization' ? 'is-on' : ''}">${icoOrg}An organization</button>
+      </div>
+      ${orgSection}${individualSection}`;
+  }
+  // Pure derivation: turns the raw picks above into the one human-readable
+  // string (perspectiveText) the rest of the app echoes/sends, plus the
+  // legacy role/lens fields report narration already reads. Call after every
+  // Step 3 state change, before redrawing. Note: the independent/outside
+  // branch deliberately keeps lens='investor' (professional register), NOT
+  // 'citizen' (casual/personal) — see INDIVIDUAL_KINDS comment above.
+  function _derivePerspective() {
+    const mode = state.perspectiveMode;
+    if (mode === 'organization') {
+      const e = _pickedEntity();
+      state.perspectiveText = e ? `${e.name}${e.sub ? ` — ${e.sub}` : ''}` : (state.perspectiveOtherText || null);
+      state.role = 'organization';
+      state.lens = 'policymaker';
+      return;
+    }
+    if (mode === 'individual') {
+      const kind = state.perspectiveIndividualKind;
+      state.role = 'individual';
+      if (kind === 'affiliated') {
+        const e = _pickedEntity();
+        const label = e ? `${e.name}${e.sub ? ` (${e.sub})` : ''}` : (state.perspectiveOtherText ? `an organization not listed above (${state.perspectiveOtherText})` : null);
+        state.perspectiveText = label ? `An individual affiliated with ${label}` : null;
+        state.lens = 'investor';
+      } else if (kind === 'independent') {
+        state.perspectiveText = state.perspectiveOtherText
+          ? `An independent, outside perspective — ${state.perspectiveOtherText}`
+          : 'An independent, outside perspective — not affiliated with the organizations above';
+        state.lens = 'investor';
+      } else {
+        state.perspectiveText = null;
+      }
+      return;
+    }
+    state.perspectiveText = null;
+  }
+
+  // The intake is a three-step wizard, each its own card in the left slot:
   //   Step 1 · Organizations — the organizations that drive the outcome
   //   Step 2 · Stakeholder Groups — the participant groups recruited around the core
+  //   Step 3 · Your Perspective — which seat the report is written for, asked
+  //     LAST because it needs Step 1/2's real org list to offer real choices
+  //     instead of a blind individual/organization guess.
   function reviewHtml() {
     if (state.setupStep === 0) {
       // Pre-step: confirm the analysis parameters (horizon / confidence /
@@ -4644,6 +4849,18 @@ export function createStudio(onExit, onProfile) {
           </div>
           <div class="${NS}-step-actions">
             <button type="button" class="${NS}-step-back" id="${NS}-back-step">← Back</button>
+            <button type="button" class="${NS}-review-run" id="${NS}-next2">Next: your perspective →</button>
+          </div>
+        </div>`;
+    }
+    if (state.setupStep === 3) {
+      return `
+        <div class="${NS}-review ${NS}-step1">
+          <div class="${NS}-review-head"><h3>Step 3 · Your Perspective</h3>
+            <p>Who is this report written for? Pick a seat from the organizations you just confirmed, or describe your own — it doesn't need to be one of them.</p></div>
+          <div class="${NS}-ce-block">${perspectiveHtml()}</div>
+          <div class="${NS}-step-actions">
+            <button type="button" class="${NS}-step-back" id="${NS}-back-step3">← Back</button>
             <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
           </div>
         </div>`;
@@ -4716,6 +4933,9 @@ export function createStudio(onExit, onProfile) {
     const runBtn = el.querySelector(`#${NS}-run`);
     if (runBtn) runBtn.addEventListener('click', () => {
       recordDimsCard();               // record the confirmed dimensions in the thread
+      // Echo the chosen seat too, if Step 3 set one — makes the transcript
+      // show what perspective this run's report will be framed for.
+      if (state.perspectiveText) bubble('user', `Perspective: ${state.perspectiveText}`);
       // Echo WITHOUT the arrow — "Run simulation →" in a blue bubble read as
       // a still-clickable button sitting in the transcript.
       bubble('user', 'Run simulation');
@@ -4737,6 +4957,75 @@ export function createStudio(onExit, onProfile) {
       showReviewForm();
       updateProgressHeader();
       renderWork();   // back to the Step 1 ambience
+    });
+    // Step 2 → Step 3: the org + stakeholder lists are locked in, so the
+    // perspective picker can now offer real choices instead of a blind guess.
+    const next2Btn = el.querySelector(`#${NS}-next2`);
+    if (next2Btn) next2Btn.addEventListener('click', () => {
+      recordDimsCard();               // record the confirmed stakeholder groups in the thread
+      state.setupStep = 3;
+      showReviewForm();
+      updateProgressHeader();
+      renderWork();
+    });
+    const backStep3 = el.querySelector(`#${NS}-back-step3`);
+    if (backStep3) backStep3.addEventListener('click', () => {
+      state.setupStep = 2;
+      showReviewForm();
+      updateProgressHeader();
+      renderWork();
+    });
+    // Step 3 · Your Perspective — two levels (see perspectiveHtml/
+    // _derivePerspective above). Only a redraw of the review card is needed
+    // (showReviewForm), never renderWork(): picking a seat doesn't change
+    // the right-panel graph.
+    const modeSeg = el.querySelector(`#${NS}-persp-mode`);
+    if (modeSeg) modeSeg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      state.perspectiveMode = b.dataset.mode;
+      // Switching the top-level choice invalidates whatever was picked below it.
+      state.perspectiveOrgIdx = null;
+      state.perspectiveEntityKind = null;
+      state.perspectiveIndividualKind = null;
+      state.perspectiveOtherText = null;
+      state._perspectiveOther = false;
+      _derivePerspective();
+      showReviewForm();
+    }));
+    el.querySelectorAll(`.${NS}-persp-kindrow`).forEach((b) => b.addEventListener('click', () => {
+      state.perspectiveIndividualKind = b.dataset.kind;
+      state.perspectiveOrgIdx = null;
+      state.perspectiveEntityKind = null;
+      state.perspectiveOtherText = null;
+      state._perspectiveOther = false;
+      _derivePerspective();
+      showReviewForm();
+    }));
+    el.querySelectorAll(`.${NS}-persp-row`).forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.orgpick;
+      if (v === 'other') {
+        state._perspectiveOther = !state._perspectiveOther;
+        if (!state._perspectiveOther) state.perspectiveOtherText = null;
+        state.perspectiveOrgIdx = null;
+        state.perspectiveEntityKind = null;
+      } else {
+        // "org:2" / "group:1" — see perspectiveEntities()/orgPickerHtml().
+        const [ekind, idxStr] = v.split(':');
+        state.perspectiveEntityKind = ekind;
+        state.perspectiveOrgIdx = +idxStr;
+        state._perspectiveOther = false;
+      }
+      _derivePerspective();
+      showReviewForm();
+    }));
+    const otherInput = el.querySelector(`#${NS}-persp-other`);
+    if (otherInput) otherInput.addEventListener('input', () => {
+      state.perspectiveOtherText = otherInput.value;
+      _derivePerspective();
+    });
+    const outsideInput = el.querySelector(`#${NS}-persp-outside`);
+    if (outsideInput) outsideInput.addEventListener('input', () => {
+      state.perspectiveOtherText = outsideInput.value;
+      _derivePerspective();
     });
     // Live-edit the decision core. Any hand edit marks the structure as
     // user-authored, so startRealRun trusts it even if the analysis failed.
@@ -5950,16 +6239,11 @@ export function createStudio(onExit, onProfile) {
             <h2>${_esc(r.title || 'Analysis report')}</h2>
             <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}</p>
           </div>
-          <span class="${NS}-updated is-live"><i>↻</i> live data</span>
         </div>
         <div class="${NS}-rr-actions">
           <button type="button" class="${NS}-rr-abtn ${NS}-rr-abtn--primary" data-act="share" title="Share a read-only link or download a PDF">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share</span>
-          </button>
-          <button type="button" class="${NS}-rr-abtn" data-act="cite" title="Copy a citation string">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h4v4H7zM13 7h4v4h-4z"/><path d="M7 13c0 2 0 4-2 4M13 13c0 2 0 4-2 4"/></svg>
-            <span>Cite</span>
           </button>
         </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
@@ -6046,8 +6330,8 @@ export function createStudio(onExit, onProfile) {
       catch (e) { console.warn('[studio] exhibit render failed:', spec.type, e); }
     });
     // Report actions (ported from the #report page): Download PDF / Share /
-    // Cite / New scenario. Share needs a project that exists on THIS backend
-    // — the static demo replay has none, so it's disabled there.
+    // Share needs a project that exists on THIS backend — the static
+    // demo replay has none, so it's disabled there.
     const actionsRow = work.querySelector(`.${NS}-rr-actions`);
     if (actionsRow) {
       const pid = LIVE.projectId ? (state.realProjectId || LIVE.projectId) : '';
@@ -6105,22 +6389,6 @@ export function createStudio(onExit, onProfile) {
             shareUrl: isShareMode() ? window.location.href : '',
             onDownloadPdf: () => runPdfDownload(title),
           });
-        } else if (act === 'cite') {
-          const now = new Date();
-          const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-          const cite = `Loka Research (${now.getFullYear()}). ${title}. `
-            + `LokaWorld multi-agent simulation. Retrieved ${dateStr}.`;
-          const label = btn.querySelector('span');
-          try {
-            await navigator.clipboard.writeText(cite);
-            if (label) {
-              label.textContent = 'Copied';
-              btn.classList.add('is-copied');
-              setTimeout(() => { label.textContent = 'Cite'; btn.classList.remove('is-copied'); }, 1800);
-            }
-          } catch (_) {
-            window.prompt('Citation (Ctrl+C to copy):', cite);
-          }
         }
       });
     }
@@ -7129,6 +7397,18 @@ function _injectStyles() {
 
   .st-ask{background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
     padding:1.1rem 1.2rem; box-shadow:0 4px 16px rgba(16,17,22,.055);}
+  /* Setup wizard (Config / Step 1 / 2 / 3) reads as a modal step, so dim the
+     workspace behind it: a scrim over .st-shell, with the ask-slot card
+     lifted above it. Shell-level (not .st-body) so the nav rail dims too —
+     a body-level scrim left the sidebar bright and the modal half-committed.
+     Only while .st-setup-open is on the screen root. */
+  .st-shell::after{content:''; position:absolute; inset:0; background:rgba(16,17,22,.42);
+    opacity:0; pointer-events:none; transition:opacity .22s ease; z-index:20;}
+  .flow-screen--studio.st-setup-open .st-shell::after{opacity:1;}
+  .flow-screen--studio.st-setup-open .st-ask-slot{position:relative; z-index:21;}
+  /* The composer stays usable/visible above the scrim too, so the step card
+     doesn't look like it's floating on top of a dead input. */
+  .flow-screen--studio.st-setup-open .st-composer{position:relative; z-index:21;}
   /* The review/confirm form, hosted in the ask-slot above the composer.
      Compact enough to show in one view — no inner scroll. */
   /* The Step-1 editor can grow tall (add rows) — cap it and scroll inside so
@@ -7248,11 +7528,11 @@ function _injectStyles() {
     transition:background .15s, border-color .15s, color .15s;}
   .st-demobar-btn:hover{background:var(--st-card); border-color:var(--st-accent-soft); color:var(--st-accent);}
   /* Retry button inside the "analysis failed" error bubble — small + subtle. */
-  .st-retry-wrap{margin-top:.45rem;}
-  .st-retry-analyze{display:inline-flex; align-items:center; gap:.28rem; cursor:pointer;
+  .st-retry-wrap{margin-top:.45rem; display:flex; flex-wrap:wrap; gap:.4rem;}
+  .st-retry-analyze, .st-devpreview-analyze{display:inline-flex; align-items:center; gap:.28rem; cursor:pointer;
     font:inherit; font-size:.72rem; font-weight:500; color:var(--st-mut); background:transparent;
     border:1px solid var(--st-line); border-radius:8px; padding:.22rem .55rem; transition:color .15s, border-color .15s, background .15s;}
-  .st-retry-analyze:hover{color:var(--st-accent); border-color:var(--st-accent-soft); background:var(--st-card);}
+  .st-retry-analyze:hover, .st-devpreview-analyze:hover{color:var(--st-accent); border-color:var(--st-accent-soft); background:var(--st-card);}
   .st-load-overlay{position:absolute; inset:0; z-index:80; background:var(--st-paper);
     display:flex; align-items:flex-start; justify-content:center; overflow:hidden;
     padding:2.4rem 1.5rem;}
@@ -7365,12 +7645,43 @@ function _injectStyles() {
   .st-review-field select:focus{border-color:var(--st-accent);}
   .st-review-seg{display:flex; gap:2px; background:var(--st-card); border:1px solid #c7c3b8; border-radius:9px; padding:3px; width:fit-content;}
   .st-review-seg button{border:0; background:none; font:inherit; font-size:.8rem; color:var(--st-mut);
-    padding:5px 12px; border-radius:6px; cursor:pointer; transition:.15s;}
+    padding:5px 12px; border-radius:6px; cursor:pointer; transition:.15s; display:inline-flex; align-items:center; gap:5px;}
   .st-review-seg button.is-on{background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
+  .st-persp-ico{width:15px; height:15px; flex:none;}
   .st-review-chips{display:flex; flex-wrap:wrap; gap:.4rem;}
   .st-review-chips button{border:1px solid #c7c3b8; background:var(--st-card); font:inherit; font-size:.78rem;
     color:var(--st-mut); padding:.4rem .7rem; border-radius:14px; cursor:pointer; transition:.15s;}
   .st-review-chips button.is-on{border-color:var(--st-accent); background:var(--st-accent-bg); color:var(--st-accent); font-weight:500;}
+  /* Step 3 · Your Perspective — the two-level seat picker. */
+  .st-persp-sub{margin-top:.9rem;}
+  .st-persp-sub2{margin-top:.6rem; padding-left:.9rem; border-left:2px solid var(--st-line);}
+  .st-persp-sub-lbl{font-size:.82rem; font-weight:600; color:var(--st-ink); margin:0 0 .5rem;}
+  /* Scrollable so a scenario with many core orgs never balloons the card —
+     caps at ~4 rows visible, the rest scroll. */
+  /* Rows kept short (real scenarios can generate a dozen+ orgs/groups) —
+     the list scrolls at ~7 rows instead of ~3, so far more fit before
+     scrolling kicks in. */
+  .st-persp-orglist{display:flex; flex-direction:column; gap:.05rem; max-height:280px; overflow-y:auto; padding-right:2px;}
+  .st-persp-row{display:flex; align-items:baseline; gap:.5rem; text-align:left; width:100%;
+    border:0; background:none; border-radius:6px; padding:.3rem .35rem;
+    cursor:pointer; transition:background .15s; font:inherit;}
+  .st-persp-row:hover{background:var(--st-line-soft);}
+  .st-persp-radio{flex:none; width:14px; height:14px; margin-top:.15em; border-radius:50%;
+    border:1.5px solid #b9b4a6; position:relative; transition:border-color .15s;}
+  .st-persp-row.is-on .st-persp-radio{border-color:var(--st-accent);}
+  .st-persp-row.is-on .st-persp-radio::after{content:''; position:absolute; inset:2.5px; border-radius:50%; background:var(--st-accent);}
+  .st-persp-row-name{font-size:.8rem; font-weight:600; color:var(--st-ink);}
+  .st-persp-row.is-on .st-persp-row-name{color:var(--st-accent);}
+  .st-persp-row-role{font-size:.72rem; color:var(--st-mut);}
+  .st-persp-kind{display:flex; flex-direction:column; gap:.4rem;}
+  .st-persp-kindrow{display:flex; flex-direction:column; align-items:flex-start; gap:.15rem; text-align:left;
+    border:1px solid #c7c3b8; background:var(--st-card); border-radius:10px; padding:.6rem .8rem;
+    cursor:pointer; transition:border-color .15s, background .15s; font:inherit;}
+  .st-persp-kindrow:hover{border-color:var(--st-accent-soft);}
+  .st-persp-kindrow.is-on{border-color:var(--st-accent); background:var(--st-accent-bg);}
+  .st-persp-kindrow b{font-size:.84rem; color:var(--st-ink);}
+  .st-persp-kindrow.is-on b{color:var(--st-accent);}
+  .st-persp-kindrow span{font-size:.76rem; color:var(--st-mut); line-height:1.35;}
   .st-review-run{align-self:flex-start; border:0; background:var(--st-accent); color:#fff; font:inherit;
     font-size:.9rem; font-weight:600; padding:.75rem 1.3rem; border-radius:11px; cursor:pointer; transition:opacity .15s;}
   .st-review-run:hover{opacity:.9;}
@@ -7555,7 +7866,7 @@ function _injectStyles() {
   .st-rr .ev-sum__simsec{font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:#4a5568; margin-top:6px;}
   .st-rr .ev-sum__empty{color:#94a3b8; font-size:12.5px;}
   @media (max-width:900px){ .st-rr .ev-sum__stats{grid-template-columns:1fr;} }
-  /* Report action row — Download PDF / Share / Cite / New scenario, ported
+  /* Report action row — Download PDF / Share, ported
      from the #report page's inline actions, restyled as studio pills. */
   .st-rr-actions{display:flex; flex-wrap:wrap; gap:.45rem; margin:0 0 1.15rem;}
   .st-rr-abtn{display:inline-flex; align-items:center; gap:.42rem; border:1px solid var(--st-line);
