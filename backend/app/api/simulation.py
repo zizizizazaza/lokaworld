@@ -472,6 +472,14 @@ def prepare_simulation():
         
         # 获取模拟需求
         simulation_requirement = project.simulation_requirement or ""
+        # Optional counterfactual override (C1 baseline double-run): when the
+        # workflow prepares a NO-EVENT baseline sim, it passes a reframed
+        # requirement here, so the SAME config pipeline produces a "the event
+        # has NOT happened / normal conditions" event_config. Additive: the UI
+        # path never sends it → behaviour unchanged.
+        _req_override = data.get('requirement_override')
+        if isinstance(_req_override, str) and _req_override.strip():
+            simulation_requirement = _req_override.strip()
         if not simulation_requirement:
             return jsonify({
                 "success": False,

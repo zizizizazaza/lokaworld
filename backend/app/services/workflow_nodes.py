@@ -126,6 +126,11 @@ class NodeContext:
     project_id: Optional[str] = None
     graph_id: Optional[str] = None
     simulation_id: Optional[str] = None
+    # C1 baseline double-run (gated by LOKA_BASELINE_RUN): the transient no-event
+    # counterfactual sim's harvested actions + aggregate. None on the default
+    # (single-run) path. The main run's simulation_id is never touched.
+    baseline_actions_path: Optional[str] = None
+    baseline_analytics_path: Optional[str] = None
     report_id: Optional[str] = None
     report_markdown: Optional[str] = None
     population_id: Optional[str] = None
@@ -1411,10 +1416,120 @@ def _synthesize_graph_from_profiles(profiles_data, max_nodes: int = 2400,
     return {"nodes": nodes, "edges": edges, "_synthesized": True}
 
 
+def _run_baseline_sim(ctx: "NodeContext", node) -> None:
+    """C1 · no-event counterfactual baseline (GATED by LOKA_BASELINE_RUN).
+
+    Runs a SECOND, transient simulation in which the topic's event has NOT
+    happened, so the report can express results as deviations from 'what would
+    have happened anyway' — the single biggest cure for 'too subjective'.
+
+    SAFETY: default-off gate + fully best-effort. ANY failure logs and returns,
+    leaving the main (shock) run byte-for-byte unchanged. Never touches
+    ctx.simulation_id — the baseline sim is create→prepare→run→harvest→shutdown,
+    its id kept local. Cheaper by default (fewer rounds); keep agents equal so
+    the deviation is comparable."""
+    import os as _os
+    if (_os.environ.get("LOKA_BASELINE_RUN") or "").lower() not in ("1", "true", "yes"):
+        return
+    try:
+        b_agents = int(_os.environ.get("LOKA_BASELINE_AGENTS") or (ctx.agent_count or 100))
+        b_rounds = int(_os.environ.get("LOKA_BASELINE_ROUNDS") or min(ctx.max_rounds or 8, 8))
+    except (TypeError, ValueError):
+        b_agents, b_rounds = (ctx.agent_count or 100), min(ctx.max_rounds or 8, 8)
+    baseline_req = (
+        "BASELINE COUNTERFACTUAL — simulate NORMAL conditions in which the "
+        "following event has NOT occurred. Agents behave as in an ordinary "
+        "period: no such shock, no related news, no reaction to it. This is the "
+        "'what would have happened anyway' reference case:\n" + (ctx.requirement or "")
+    )
+    b_sim = None
+    try:
+        ctx.emit(node.id, 0, "Baseline (no-event) counterfactual run…")
+        cr = ctx.post_json("/api/simulation/create", {
+            "project_id": ctx.project_id, "enable_twitter": True,
+            "enable_reddit": True, "graph_id": ctx.graph_id or "",
+            "force_lite": not bool(ctx.graph_id)})
+        if not cr.get("success"):
+            return
+        b_sim = cr["data"]["simulation_id"]
+        pr = ctx.post_json("/api/simulation/prepare", {
+            "simulation_id": b_sim, "use_llm_for_profiles": True,
+            "target_agent_count": b_agents,
+            "analysis_focus": list(ctx.analysis_focus or []),
+            "topic_analysis": getattr(ctx, "topic_analysis", None),
+            "requirement_override": baseline_req})
+        if not pr.get("success"):
+            return
+        b_task = (pr.get("data") or {}).get("task_id")
+        _dl = time.time() + 2400
+        while time.time() < _dl:
+            _sb = {"simulation_id": b_sim}
+            if b_task:
+                _sb["task_id"] = b_task
+            _st = ctx.post_json("/api/simulation/prepare/status", _sb)
+            _s = (_st.get("data") or {}).get("status")
+            if _s in ("ready", "completed"):
+                break
+            if _s in ("failed", "error"):
+                return
+            time.sleep(ctx.poll_interval)
+        sr = ctx.post_json("/api/simulation/start", {
+            "simulation_id": b_sim, "platform": "parallel", "max_rounds": b_rounds})
+        if not sr.get("success"):
+            return
+        _dl = time.time() + 3600
+        while time.time() < _dl:
+            _rs = ctx.get(f"/api/simulation/{b_sim}/run-status")
+            _r = (_rs.get("data") or {}).get("runner_status", "idle")
+            if _r in ("completed", "stopped", "finished"):
+                break
+            if _r == "error":
+                return
+            ctx.emit(node.id, 0, f"Baseline run · round {(_rs.get('data') or {}).get('current_round', 0)}/{b_rounds}")
+            time.sleep(ctx.poll_interval)
+        # Harvest the baseline action log
+        _det = ctx.get(f"/api/simulation/{b_sim}/run-status/detail")
+        acts = ((_det.get("data") or {}).get("all_actions")) or []
+        if not acts:
+            _a2 = ctx.get(f"/api/simulation/{b_sim}/actions", params={"limit": 10000})
+            acts = ((_a2.get("data") or {}).get("actions")) or []
+        _bp = ctx.run_dir / "04f_baseline_actions.jsonl"
+        with open(_bp, "w", encoding="utf-8") as f:
+            for a in acts:
+                f.write(json.dumps(a, ensure_ascii=False) + "\n")
+        ctx.baseline_actions_path = str(_bp)
+        # Aggregate the baseline so the report can diff shock − baseline
+        try:
+            from .chart_aggregator import aggregate_all as _agg
+            _ba = _agg(acts, time_horizon=getattr(ctx, "time_horizon", "4w"),
+                       confidence_level=getattr(ctx, "confidence_level", 80))
+            _gp = ctx.run_dir / "04g_baseline_analytics.json"
+            ctx.save("04g_baseline_analytics.json", _ba)
+            ctx.baseline_analytics_path = str(_gp)
+        except Exception as _ae:  # noqa: BLE001
+            logger.warning(f"{node.id} baseline aggregate skipped: {_ae}")
+        logger.info(f"{node.id} baseline run: {len(acts)} actions harvested "
+                    f"({b_agents} agents, {b_rounds} rounds)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} baseline run skipped (best-effort, main run "
+                       f"unaffected): {e}")
+    finally:
+        if b_sim:
+            try:
+                from .simulation_runner import SimulationRunner
+                SimulationRunner.shutdown_env(b_sim)
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     """Start the OASIS simulation and poll until it finishes."""
     if not ctx.simulation_id:
         raise RuntimeError("simulation_run requires simulation_id")
+    # C1: optionally run a no-event baseline FIRST (gated + best-effort). This
+    # sets ctx.baseline_* for the report to express deviations; on the default
+    # path (gate off) it returns immediately and nothing below changes.
+    _run_baseline_sim(ctx, node)
     ctx.emit(node.id, 0, f"Running {ctx.max_rounds} rounds...")
 
     # Queue mode at the global concurrency cap: when the runner answers
@@ -1693,6 +1808,38 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     #   - structure the Scenario Analysis section to match the user's
     #     chosen mode (single/dual/triple paths)
     #   - reference the user's requested economic models in methodology
+    # Domain-adaptive KPI anchor: forward THIS topic's key variables (the
+    # measurable quantities build_world identified — 利率/汇率 for an economic
+    # topic, 掉粉率/情绪 for a public-opinion one). The report locks its KPI
+    # panel to these so it reports the RIGHT metrics per domain instead of the
+    # LLM guessing. Guarded: no world file → empty list → old behaviour.
+    _key_vars = []
+    try:
+        _wp = ctx.run_dir / "00_world.json"
+        if _wp.exists():
+            _w = json.loads(_wp.read_text(encoding="utf-8"))
+            _key_vars = [str(v) for v in (_w.get("key_variables") or []) if str(v).strip()][:12]
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} key_variables load skipped: {e}")
+
+    # C1: if a no-event baseline was run, hand the report a compact summary so it
+    # reports results as deviations from a REAL simulated baseline (not an
+    # LLM-estimated one). Empty on the default path → report behaves as before.
+    _baseline_summary = ""
+    try:
+        if getattr(ctx, "baseline_analytics_path", None):
+            _ba = json.loads(Path(ctx.baseline_analytics_path).read_text(encoding="utf-8"))
+            _stl = ((_ba.get("sentiment") or {}).get("timeline")) or []
+            _scores = [p.get("score") for p in _stl if isinstance(p, dict) and p.get("score") is not None]
+            _mix = _ba.get("actionmix") or {}
+            _baseline_summary = json.dumps({
+                "note": "no-event counterfactual baseline (simulated)",
+                "sentiment_avg": round(sum(_scores) / len(_scores), 2) if _scores else None,
+                "sentiment_points": len(_stl),
+                "actionmix": _mix if isinstance(_mix, dict) else {},
+            }, ensure_ascii=False)[:1500]
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} baseline summary skipped: {e}")
     rep = ctx.post_json("/api/report/generate",
                         {"simulation_id": ctx.simulation_id,
                          "agent_count": ctx.agent_count,
@@ -1701,6 +1848,8 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "economic_models": list(ctx.economic_models or []),
                          "analysis_focus": list(ctx.analysis_focus or []),
                          "audience": ctx.audience or "",
+                         "key_variables": _key_vars,
+                         "baseline_summary": _baseline_summary,
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
@@ -2045,6 +2194,34 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
         logger.warning(f"{node.id} world build failed: {e}")
         ctx.emit(node.id, 100, "World step skipped")
         return
+
+    # Carry the topic's real population marginals INTO the world so the
+    # population builder can anchor 'public' agents to a real demographic
+    # microcosm (region/income/age/party sampled from these). Purely additive —
+    # absent marginals → agents built exactly as before.
+    try:
+        _marg = (ta or {}).get("marginals")
+        if isinstance(_marg, dict) and _marg:
+            world["marginals"] = _marg
+        else:
+            # No population-angle marginals from step-0 (this is a government /
+            # company topic). But if the world has an AFFECTED PUBLIC node, give
+            # it a real demographic distribution anyway — so population anchoring
+            # (microsimulation) works for org/gov IMPACT topics too, not just
+            # crowd-driven ones. This is where 'who wins / who loses by income
+            # group' comes from — the CBO method, which is exactly what gov
+            # impact reports need.
+            _pub_labels = [n.get("name") for n in (world.get("nodes") or [])
+                           if isinstance(n, dict) and n.get("kind") == "public" and n.get("name")]
+            if _pub_labels:
+                _pm = world_builder.public_marginals(
+                    ctx.requirement, world.get("countries"), _pub_labels)
+                if _pm:
+                    world["marginals"] = _pm
+                    logger.info(f"{node.id} generated public marginals "
+                                f"{list(_pm.keys())} for affected public (org/gov topic)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} public marginals skipped: {e}")
 
     ctx.save("00_world.json", world)
     ctx.world = world

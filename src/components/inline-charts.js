@@ -763,17 +763,38 @@ function _exhibitOption(echarts, spec) {
   if (t === 'comparison' || t === 'range_bars') {
     const rows = (spec.series || []).slice(0, 8);
     if (!rows.length) return null;
+    const fmt = (n) => (n == null ? '' : Number(n).toLocaleString());
+    // The LLM emits comparison rows in TWO shapes: lo/hi RANGE bars
+    // ({label, lo, hi}) or single-VALUE bars ({label, value}). Detect which so
+    // a value-only spec doesn't crash the range formatters (undefined.lo).
+    const isRange = rows.some((r) => r.lo != null || r.hi != null);
+    const commonYAxis = { type: 'category', inverse: true, data: rows.map((r) => r.label), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: _INK, fontSize: 12.5, fontFamily: _EXFONT, width: 150, overflow: 'truncate' } };
+    if (!isRange) {
+      // Simple value bars (e.g. "2025 Actual 55" vs "2030 Target 65").
+      return {
+        ...base, graphic: deltaGraphic,
+        tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.name}: ${fmt(p.value)}${spec.unit ? ' ' + spec.unit : ''}` },
+        grid: { left: 4, right: 84, top: spec.delta ? 26 : 6, bottom: 4, containLabel: true },
+        xAxis: { type: 'value', min: 0, show: false },
+        yAxis: commonYAxis,
+        series: [
+          { name: 'value', type: 'bar', barWidth: '52%',
+            data: rows.map((r) => ({ value: r.value != null ? r.value : 0, itemStyle: { color: r.primary ? _GOLD : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
+            label: { show: true, position: 'right', formatter: (p) => `${fmt(p.value)}${spec.unit ? ' ' + spec.unit : ''}`, color: '#1c2530', fontFamily: _EXFONT, fontWeight: 600, fontSize: 12 } },
+        ],
+      };
+    }
     return {
       ...base, graphic: deltaGraphic,
-      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}` : p.name },
+      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${fmt(p.data.lo)}–${fmt(p.data.hi)}` : p.name },
       grid: { left: 4, right: 84, top: spec.delta ? 26 : 6, bottom: 4, containLabel: true },
       xAxis: { type: 'value', min: 0, show: false },
-      yAxis: { type: 'category', inverse: true, data: rows.map((r) => r.label), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: _INK, fontSize: 12.5, fontFamily: _EXFONT, width: 150, overflow: 'truncate' } },
+      yAxis: commonYAxis,
       series: [
-        { name: 'base', type: 'bar', stack: 'r', silent: true, itemStyle: { color: 'transparent' }, data: rows.map((r) => r.lo), tooltip: { show: false } },
+        { name: 'base', type: 'bar', stack: 'r', silent: true, itemStyle: { color: 'transparent' }, data: rows.map((r) => r.lo || 0), tooltip: { show: false } },
         { name: 'range', type: 'bar', stack: 'r', barWidth: '52%',
-          data: rows.map((r) => ({ value: (r.hi - r.lo) || 0.001, lo: r.lo, hi: r.hi, itemStyle: { color: r.primary ? _GOLD : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
-          label: { show: true, position: 'right', formatter: (p) => `${p.data.lo.toLocaleString()}–${p.data.hi.toLocaleString()}`, color: '#1c2530', fontFamily: _EXFONT, fontWeight: 600, fontSize: 12 } },
+          data: rows.map((r) => ({ value: ((r.hi || 0) - (r.lo || 0)) || 0.001, lo: r.lo, hi: r.hi, itemStyle: { color: r.primary ? _GOLD : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
+          label: { show: true, position: 'right', formatter: (p) => `${fmt(p.data.lo)}–${fmt(p.data.hi)}`, color: '#1c2530', fontFamily: _EXFONT, fontWeight: 600, fontSize: 12 } },
       ],
     };
   }

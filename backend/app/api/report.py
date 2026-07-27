@@ -99,6 +99,23 @@ def generate_report():
         run_audience = str(data.get('audience') or '').lower().strip()
         if run_audience not in ('individual', 'organization'):
             run_audience = None
+        # Domain-adaptive KPI anchor: this topic's key variables from the world
+        # model. The report locks its KPI panel to these (economic → 利率/汇率;
+        # public-opinion → 掉粉率/情绪), so it reports the right metrics per
+        # domain. Empty/absent → old behaviour (LLM chooses the metrics).
+        _raw_kv = data.get('key_variables') or []
+        if not isinstance(_raw_kv, list):
+            _raw_kv = []
+        run_key_variables = [str(v).strip()[:60] for v in _raw_kv if str(v).strip()][:12]
+        # C1: compact summary of the no-event baseline sim (deviation reference).
+        run_baseline_summary = str(data.get('baseline_summary') or '').strip()[:2000] or None
+        # Forecast horizon + confidence — POSTed by the workflow but previously
+        # dropped here, so the fact sheet & framing always used the "4w" default.
+        run_time_horizon = str(data.get('time_horizon') or '4w').strip()[:8] or '4w'
+        try:
+            run_confidence_level = int(data.get('confidence_level') or 80)
+        except (TypeError, ValueError):
+            run_confidence_level = 80
 
         # 获取模拟信息
         manager = SimulationManager()
@@ -206,6 +223,10 @@ def generate_report():
                     analysis_focus=run_analysis_focus,
                     audience=run_audience,
                     user_doc=run_doc_text,
+                    key_variables=run_key_variables,
+                    baseline_summary=run_baseline_summary,
+                    time_horizon=run_time_horizon,
+                    confidence_level=run_confidence_level,
                 )
                 
                 # 进度回调

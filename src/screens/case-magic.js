@@ -796,7 +796,7 @@ function initRailOnDark(main, screen) {
 // label; context series = thin grey. Bars = gold, horizontal, value labels at
 // the tail. Frameless, mono axis labels, faint gridlines — matches the tables.
 function _dvChartOption(echarts, spec, reduce) {
-  const GOLD = '#a9853f';
+  const GOLD = '#2a5bd7';
   const INK = '#7a8494';
   const GRID = 'rgba(28,37,48,0.10)';
   const GREY = '#9aa0a8';
@@ -809,7 +809,7 @@ function _dvChartOption(echarts, spec, reduce) {
     tooltip: {
       trigger: spec.type === 'bar' ? 'item' : 'axis',
       backgroundColor: 'rgba(255,255,255,0.96)',
-      borderColor: 'rgba(169,133,63,0.4)',
+      borderColor: 'rgba(42,91,215,0.35)',
       borderWidth: 1,
       textStyle: { color: '#1c2530', fontSize: 12 },
       extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
@@ -837,7 +837,7 @@ function _dvChartOption(echarts, spec, reduce) {
         label: {
           show: true, position: 'right',
           formatter: (p) => disp[p.dataIndex],
-          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28',
+          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#2a5bd7',
         },
       }],
     };
@@ -850,7 +850,7 @@ function _dvChartOption(echarts, spec, reduce) {
     // overrides the tooltip/label text (keeps the source range string intact).
     const slices = (spec.slices || []).filter((s) => Number.isFinite(s.value));
     // Warmest → faintest gold ramp; enough steps for up to 6 slices.
-    const RAMP = ['#a9853f', '#c2a15a', '#d4b872', '#9aa0a8', '#b9a06a', '#cbb583'];
+    const RAMP = ['#2a5bd7', '#5b83e3', '#8fb0ef', '#9aa0a8', '#b9cdf6', '#3f6fd8'];
     const data = slices.map((s, i) => ({
       name: s.label,
       value: s.value,
@@ -887,7 +887,7 @@ function _dvChartOption(echarts, spec, reduce) {
         avoidLabelOverlap: true, data,
         label: { show: false },
         labelLine: { show: false },
-        itemStyle: { borderColor: '#efece6', borderWidth: 2 },
+        itemStyle: { borderColor: '#ffffff', borderWidth: 2 },
         emphasis: { scale: true, scaleSize: 4, itemStyle: { shadowBlur: 10, shadowColor: 'rgba(20,30,45,.18)' } },
       }],
     };
@@ -1156,10 +1156,23 @@ function initReportArchive(main) {
         used.add(p);
         const fig = buildFig(f);
         if (!fig) return;
-        // side-before / side-after float and must precede the paragraph so the
-        // text wraps beside them; full-after sits after the paragraph as a block.
-        if (f.place === 'full-after') p.parentNode.insertBefore(fig, p.nextSibling);
-        else p.parentNode.insertBefore(fig, p); // side figures: before, float right
+        // Layout (MGI editorial): full-after = full-width block under the anchor
+        // paragraph. side = a two-column row — anchor paragraph on the LEFT, the
+        // figure as a large panel on the RIGHT (no more scattered 300px right-
+        // floats). Non-paragraph anchors (tables/lists) fall back to a full block.
+        if (f.place === 'full-after') {
+          p.parentNode.insertBefore(fig, p.nextSibling);
+        } else if (p.tagName === 'P') {
+          const split = document.createElement('div');
+          split.className = 'cd-dv-split';
+          p.parentNode.insertBefore(split, p);
+          fig.classList.remove('cd-dv--side');
+          split.appendChild(p);   // left: text
+          split.appendChild(fig); // right: chart panel
+        } else {
+          fig.classList.remove('cd-dv--side');
+          p.parentNode.insertBefore(fig, p.nextSibling); // full-width block
+        }
       });
     }
 
@@ -1176,11 +1189,10 @@ function initReportArchive(main) {
           if (disposed || !host.isConnected) return;
           const spec = host._ecSpec;
           // Height must be an explicit px BEFORE init (a CSS-class height isn't
-          // laid out yet → 0-height canvas). Side charts sit in a 300px column.
-          // Pie/donut needs a touch more room for the ring + side legend.
-          const side = spec.place !== 'full-after';
-          if (spec.type === 'pie') host.style.height = side ? '190px' : '260px';
-          else host.style.height = side ? '150px' : '220px';
+          // laid out yet → 0-height canvas). Charts are now large panels (either
+          // full-width or the right half of a two-column split), so give them
+          // proper room; pie/donut needs a touch more for the ring + legend.
+          host.style.height = spec.type === 'pie' ? '280px' : '240px';
           const chart = echarts.init(host, null, { renderer: 'canvas' });
           chart.setOption(_dvChartOption(echarts, spec, reduce));
           chartInstances.push(chart);
