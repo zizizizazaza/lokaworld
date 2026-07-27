@@ -293,6 +293,58 @@ def _ontology_hint(ontology: Optional[Dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
+def public_marginals(topic: str,
+                     countries: Optional[List[str]] = None,
+                     public_labels: Optional[List[str]] = None,
+                     complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+    """Generate demographic marginals for the PUBLIC AFFECTED by a topic — even
+    when the topic isn't a 'population-angle' one.
+
+    This is what makes population anchoring (microsimulation, the CBO method)
+    work for GOVERNMENT / COMPANY impact topics: the decision is institutional,
+    but the IMPACT lands on a public whose income/region/age distribution
+    decides who wins and who loses. So whenever the world has an affected
+    'public' node, we give it a real demographic distribution to sample from.
+
+    Returns {dimension: {bucket: share}} (shares>0), or {} on failure."""
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            return {}
+    if complete_fn is None:
+        return {}
+    cty = ", ".join(str(c) for c in (countries or []) if str(c).strip()) or "the relevant country"
+    who = "; ".join(str(p) for p in (public_labels or []) if str(p).strip()) or "the general public affected"
+    sys = (
+        "You design realistic demographic marginals for the PUBLIC affected by a "
+        "topic. Output ONLY JSON of the form {\"dimension\": {\"bucket\": share}}, "
+        "with 2-4 dimensions (e.g. region / income band / age band), each bucket "
+        "share in 0~1 and each dimension's shares summing to ≈1. Fit the "
+        "country's REAL population. All dimension and bucket names in ENGLISH."
+    )
+    user = (f"Topic: {topic}\nCountry/region: {cty}\nAffected public: {who}\n"
+            "Design demographic marginals for THIS affected public. Output ONLY the JSON object.")
+    try:
+        raw = complete_fn(sys, user) or ""
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        obj = json.loads(m.group(0)) if m else {}
+        out: Dict[str, Any] = {}
+        if isinstance(obj, dict):
+            for dim, buckets in obj.items():
+                if isinstance(buckets, dict) and buckets:
+                    clean = {str(k): float(v) for k, v in buckets.items()
+                             if isinstance(v, (int, float)) and float(v) > 0}
+                    if clean:
+                        out[str(dim)] = clean
+        if out:
+            logger.info(f"public_marginals: generated {list(out.keys())} for affected public")
+        return out
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"public_marginals failed: {e}")
+        return {}
+
+
 def _document_grounding(doc_text: Optional[str] = None,
                         real_entities: Optional[List[str]] = None) -> str:
     """Build the grounding block that ties the world to the user's uploaded data.
