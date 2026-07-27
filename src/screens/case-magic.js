@@ -796,7 +796,7 @@ function initRailOnDark(main, screen) {
 // label; context series = thin grey. Bars = gold, horizontal, value labels at
 // the tail. Frameless, mono axis labels, faint gridlines — matches the tables.
 function _dvChartOption(echarts, spec, reduce) {
-  const GOLD = '#a9853f';
+  const GOLD = '#2a5bd7';
   const INK = '#7a8494';
   const GRID = 'rgba(28,37,48,0.10)';
   const GREY = '#9aa0a8';
@@ -809,7 +809,7 @@ function _dvChartOption(echarts, spec, reduce) {
     tooltip: {
       trigger: spec.type === 'bar' ? 'item' : 'axis',
       backgroundColor: 'rgba(255,255,255,0.96)',
-      borderColor: 'rgba(169,133,63,0.4)',
+      borderColor: 'rgba(42,91,215,0.35)',
       borderWidth: 1,
       textStyle: { color: '#1c2530', fontSize: 12 },
       extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
@@ -837,7 +837,7 @@ function _dvChartOption(echarts, spec, reduce) {
         label: {
           show: true, position: 'right',
           formatter: (p) => disp[p.dataIndex],
-          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#7a5f28',
+          fontFamily: 'JetBrains Mono, monospace', fontSize: 11, color: '#2a5bd7',
         },
       }],
     };
@@ -850,7 +850,7 @@ function _dvChartOption(echarts, spec, reduce) {
     // overrides the tooltip/label text (keeps the source range string intact).
     const slices = (spec.slices || []).filter((s) => Number.isFinite(s.value));
     // Warmest → faintest gold ramp; enough steps for up to 6 slices.
-    const RAMP = ['#a9853f', '#c2a15a', '#d4b872', '#9aa0a8', '#b9a06a', '#cbb583'];
+    const RAMP = ['#2a5bd7', '#5b83e3', '#8fb0ef', '#9aa0a8', '#b9cdf6', '#3f6fd8'];
     const data = slices.map((s, i) => ({
       name: s.label,
       value: s.value,
@@ -887,7 +887,7 @@ function _dvChartOption(echarts, spec, reduce) {
         avoidLabelOverlap: true, data,
         label: { show: false },
         labelLine: { show: false },
-        itemStyle: { borderColor: '#efece6', borderWidth: 2 },
+        itemStyle: { borderColor: '#ffffff', borderWidth: 2 },
         emphasis: { scale: true, scaleSize: 4, itemStyle: { shadowBlur: 10, shadowColor: 'rgba(20,30,45,.18)' } },
       }],
     };
