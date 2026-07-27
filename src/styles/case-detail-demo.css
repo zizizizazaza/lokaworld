@@ -2894,6 +2894,20 @@ body.is-case-hero #nav-user-email { color: #fff; }
    caption language as the tables/KPI band — deliberately NOT AI illustration
    (which would clash with the editorial voice and read as slop). ──────────── */
 .flow-screen--case .cd-dv { margin: 26px 0; }
+/* MGI editorial split: anchor paragraph on the LEFT, the data-viz figure as a
+   large panel on the RIGHT. Replaces the old scattered 300px right-floats. */
+.flow-screen--case .cd-dv-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 46%);
+  gap: clamp(24px, 3.2vw, 48px);
+  align-items: center;
+  margin: 30px 0;
+}
+.flow-screen--case .cd-dv-split > .cd-dv { float: none; width: auto; margin: 0; }
+.flow-screen--case .cd-dv-split > p { margin: 0; }
+@media (max-width: 760px) {
+  .flow-screen--case .cd-dv-split { grid-template-columns: 1fr; gap: 18px; }
+}
 /* Side figures float right so prose wraps beside them (magazine sidebar). */
 .flow-screen--case .cd-dv--side {
   float: right;
