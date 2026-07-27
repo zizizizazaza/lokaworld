@@ -148,6 +148,19 @@ class WorkflowDAG(BaseModel):
         default=None,
         description="Report audience: 'individual' | 'organization'.",
     )
+    # The SPECIFIC seat the reader occupies, free text, chosen in the studio's
+    # Step 3 after the decision core exists — e.g. "Ministry of Finance —
+    # controls budget allocation", "An individual affiliated with the Central
+    # Bank", "An independent, outside perspective". `audience` above stays as
+    # the coarse individual/organization split (kept for back-compat and for
+    # the existing recommendation-framing hints); this carries the detail.
+    # Free text on purpose: the reader's actual seat may not be one of the
+    # generated core orgs at all, so an enum would lose it. Display/framing
+    # only — never changes the simulation structure.
+    perspective: Optional[str] = Field(
+        default=None,
+        description="Specific reader seat, free text (studio Step 3).",
+    )
     # Optional document text the user uploaded on the Scenario page.
     # Extracted server-side via /api/project/extract-doc-text (PDF/CSV/
     # XLSX/JSON → plain text) and injected into stakeholder_expander's

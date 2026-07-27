@@ -842,6 +842,7 @@ def project_data(project_id: str):
         "economic_models": workflow_dag.get("economic_models") or [],
         "analysis_focus": workflow_dag.get("analysis_focus") or [],
         "audience": workflow_dag.get("audience") or "",
+        "perspective": workflow_dag.get("perspective") or "",
     }
 
     return jsonify({

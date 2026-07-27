@@ -281,6 +281,12 @@ def workflow_plan():
         if _aud in ("individual", "organization"):
             dag.audience = _aud
 
+        # Specific reader seat (studio Step 3) — free text, so no enum check;
+        # just trim and cap so a pasted essay can't bloat the DAG/prompt.
+        _persp = str(body.get("perspective") or "").strip()
+        if _persp:
+            dag.perspective = _persp[:300]
+
         with _CACHE_LOCK:
             _DAG_CACHE[dag.workflow_id] = dag
         _persist_dag(dag)

@@ -61,6 +61,7 @@ def _build_config_hints(section_title: str,
                          economic_models: List[str],
                          analysis_focus: Optional[List[str]] = None,
                          audience: Optional[str] = None,
+                         perspective: Optional[str] = None,
                          user_doc: Optional[str] = None) -> str:
     """Render a short addendum that customises the section prompt to
     the user's scenario configuration. Returns an empty string when the
@@ -200,6 +201,34 @@ def _build_config_hints(section_title: str,
                     "position, regulatory exposure — over personal-finance "
                     "framing."
                 )
+
+    # The SPECIFIC seat the reader occupies (studio Step 3), e.g. "Ministry of
+    # Finance — controls budget allocation" or "An individual affiliated with
+    # the Central Bank". Narrower than `audience` above, so it goes last and
+    # wins on specifics. Two rules matter here:
+    #   1. Write for what THAT seat controls and is accountable for — the
+    #      levers it actually holds, the constraints it actually faces.
+    #   2. Keep the professional register regardless of the seat. An outside
+    #      or personal perspective still gets rigorous analysis, not casual
+    #      advice — only the vantage point changes, never the standard.
+    # The facts never change: same simulation, same numbers, framed for a
+    # different reader.
+    if perspective:
+        seat = str(perspective).strip()[:300]
+        out.append(
+            f"[Perspective] This report is written for a specific reader: "
+            f"{seat}. Frame the analysis from that vantage point — lead with "
+            "what this reader controls, is accountable for, or is exposed to, "
+            "and treat the other actors as part of the environment they must "
+            "navigate. Keep the analytical register professional and evidence-"
+            "led whatever the seat: an outside or personal perspective still "
+            "gets the same rigor, precision, and hedging discipline as an "
+            "institutional one — only the vantage point changes. Never soften "
+            "into casual or promotional language, and never restate the "
+            "reader's own identity back at them as if it were a finding. The "
+            "underlying facts, figures, and scenario ranges are fixed — only "
+            "the framing adapts."
+        )
 
     # Baseline anchor (B): the user attached a document with real figures.
     # Ground the report in those numbers and, crucially, CONTRAST them with
@@ -1762,6 +1791,7 @@ class ReportAgent:
         economic_models: Optional[List[str]] = None,
         analysis_focus: Optional[List[str]] = None,
         audience: Optional[str] = None,
+        perspective: Optional[str] = None,
         user_doc: Optional[str] = None,
         key_variables: Optional[List[str]] = None,
         baseline_summary: Optional[str] = None,
@@ -1825,6 +1855,10 @@ class ReportAgent:
         # Frames narrative voice and the recommendations sections (personal
         # exposure/actions vs institutional strategy/policy levers).
         self.audience = audience if audience in ("individual", "organization") else None
+        # The specific seat (studio Step 3) — free text, so just trim/cap.
+        # Narrows `audience` above: "organization" says how to frame
+        # recommendations, this says WHICH organization's chair to sit in.
+        self.perspective = (str(perspective).strip()[:300] or None) if perspective else None
 
         # User-uploaded document text (baseline anchor). Trimmed here; the
         # section prompt builder injects it with an instruction to cite the
@@ -2477,6 +2511,7 @@ class ReportAgent:
             economic_models=self.economic_models,
             analysis_focus=self.analysis_focus,
             audience=self.audience,
+            perspective=self.perspective,
             user_doc=self.user_doc,
         )
         if config_hints:

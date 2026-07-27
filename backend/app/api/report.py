@@ -99,6 +99,8 @@ def generate_report():
         run_audience = str(data.get('audience') or '').lower().strip()
         if run_audience not in ('individual', 'organization'):
             run_audience = None
+        # The specific seat (studio Step 3) — free text, trimmed/capped.
+        run_perspective = str(data.get('perspective') or '').strip()[:300] or None
         # Domain-adaptive KPI anchor: this topic's key variables from the world
         # model. The report locks its KPI panel to these (economic → 利率/汇率;
         # public-opinion → 掉粉率/情绪), so it reports the right metrics per
@@ -222,6 +224,7 @@ def generate_report():
                     economic_models=run_economic_models,
                     analysis_focus=run_analysis_focus,
                     audience=run_audience,
+                    perspective=run_perspective,
                     user_doc=run_doc_text,
                     key_variables=run_key_variables,
                     baseline_summary=run_baseline_summary,
