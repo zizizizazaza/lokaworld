@@ -318,7 +318,7 @@ export const USE_CASE_DEMOS = [
     ],
     outcome: {
       metric: 'Firms locating in Hong Kong by 2027 — vs status quo',
-      headline: 'Building the hub is <b>conditionally positive</b> — an estimated <b>HKD 1.35–2.25B/yr</b> in gross activity and <b>5,000–9,000</b> net FTE jobs by 2027 — but self-sustaining-cluster odds are just <b>0.35–0.60</b> and net fiscal payback is unproven.',
+      headline: 'Real local jobs and activity — but the hub pays off only if it reaches a self-sustaining cluster, which is far from certain.',
       horizon: 'incremental by 2027, vs a no-hub / status-quo counterfactual',
       axisLabel: 'Firms added by 2027 vs status quo — scenario estimate, not a forecast',
       unit: 'other',
@@ -398,7 +398,7 @@ export const USE_CASE_DEMOS = [
     ],
     outcome: {
       metric: 'Gross incremental activity by scenario, through 2031',
-      headline: 'The <b>$25B</b> AI program does not demonstrably pay for itself by 2031 — <b>$28–48B</b> of gross activity, but a net fiscal position of just <b>−$10B to +$5B</b> and coverage below 1.2×.',
+      headline: 'Plenty of gross activity, but no clear fiscal payback — the <b>$25B</b> buildout doesn\'t demonstrably cover its cost within the decade.',
       horizon: 'through 2031, vs a no-program counterfactual',
       axisLabel: 'Gross incremental activity, USD (through 2031) — scenario estimate, not a forecast',
       unit: 'usdM',
@@ -656,7 +656,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Long-run productivity loss by scenario',
       horizon: 'long-run · 15-year horizon',
       axisLabel: 'UK productivity vs. remaining in the EU (%)',
-      headline: 'A real activity win but a break-even call for the public purse — <b>$115–165M</b> of net-new visitor spending, yet the incremental tax (<b>$8–14M</b>) barely covers the <b>$7–12M</b> public support cost.',
+      headline: 'A win for local activity, a wash for the public purse — the tax a stop raises barely covers its public cost.',
       headlineLabel: 'base case (status quo)',
       unit: 'pct',
       estimates: [
@@ -910,7 +910,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Who bears it — tariff burden by income group',
       horizon: '1–2 years, trending to long-run',
       axisLabel: 'Effective tariff burden as % of household income',
-      headline: 'Tariffs are a hidden, regressive tax — consumers absorb <b>85–100%</b> of the cost, about <b>$700–1,200</b> per household a year, and the poorest tenth bear <b>4–6×</b> the relative burden of the richest.',
+      headline: 'A hidden, regressive tax — it lands on consumers, not exporters, and hits the poorest households hardest.',
       headlineLabel: 'poorest tenth vs. richest tenth',
       unit: 'pct',
       signed: false,
