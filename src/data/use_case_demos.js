@@ -44,6 +44,13 @@ export const USE_CASE_DEMOS = [
   // ── 0 · National strategy — Gulf diversification ──────────────────────
   {
     id: 'diversification',
+    methodHeadline: 'We rebuild the <b>$20B</b> funding decision as a <b>2,000-agent</b> world model, run against a no-program counterfactual.',
+    methodNarrative: 'Finance and planning ministries, sector regulators, private-sector firms, investors and workers each form and revise positions as the $20B commitment unfolds. The non-oil GDP share, private-sector employment, foreign direct investment and non-oil sector growth are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (finance & planning ministries, sector regulators, firms, investors and workers) take positions, and the economy-wide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. program)', status: 'active', detail: 'A dual-scenario run — a no-program baseline (the economy\'s existing diversification path) and the $20B program scenario; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public sovereign-diversification, FDI and labour-market sources cited in the report; IO / CGE framework.' },
+    ],
     research: {
       decision: 'A Gulf government weighing a $20B, five-year program to accelerate non-oil sectors — whether the spend measurably shifts the economy off oil and pays back in jobs and investment.',
       question: 'Not how to allocate the $20B across sectors, but what the program actually moves versus not running it: how far the non-oil share of GDP shifts, how many private-sector jobs form, and how much FDI it crowds in.',
@@ -68,7 +75,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Non-oil GDP share by year 5, by scenario',
       horizon: '5-year program window',
       axisLabel: 'Non-oil sectors as % of total GDP (from ~50–55% today)',
-      headline: '58–62%',
+      headline: 'A genuine, durable shift off oil — the non-oil economy moves from a slim majority (<b>~50–55%</b>) to a clear one, with private-sector jobs and FDI following.',
       headlineLabel: 'base case, by year 5',
       unit: 'pct',
       signed: false,
@@ -122,6 +129,13 @@ export const USE_CASE_DEMOS = [
   // ── 2 · Major events — cultural exposition ────────────────────────────
   {
     id: 'cultural-expo',
+    methodHeadline: 'We rebuild the hosting decision as a <b>2,000-agent</b> world model, run against a no-expo counterfactual.',
+    methodNarrative: 'City tourism and finance officials, hotels and airlines, F&B and transport operators, visitors and residents each form and revise positions as the year-long expo unfolds. Visitor volume, direct and indirect GDP, peak hotel occupancy and hospitality and aviation demand are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (city tourism & finance officials, hotels, airlines, F&B, visitors and residents) take positions, and the citywide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. expo)', status: 'active', detail: 'A dual-scenario run — a no-expo baseline (normal tourism and hospitality demand) and the year-long exposition scenario; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public event-impact, tourism and hospitality-sector statistics cited in the report.' },
+    ],
     research: {
       decision: 'A capital-city government weighing a year-long international cultural exposition — the visitors, activity and hospitality demand it brings, and how much is genuinely new.',
       question: 'Not how to program the expo, but what hosting it actually adds versus not hosting: visitor volume, direct + indirect GDP contribution, and the peak load it puts on hotels and aviation.',
@@ -146,7 +160,7 @@ export const USE_CASE_DEMOS = [
       metric: 'GDP contribution by scenario',
       horizon: 'over the 12-month event',
       axisLabel: 'Incremental GDP over the 12-month exposition ($)',
-      headline: '$2.8–4.2B',
+      headline: 'A large demand pulse, narrowly captured — the expo\'s visitor and GDP surge concentrates in hospitality and aviation.',
       headlineLabel: 'base case',
       unit: 'usdM',
       signed: false,
@@ -194,6 +208,13 @@ export const USE_CASE_DEMOS = [
   // ── 4 · Public policy — skilled residency visa ────────────────────────
   {
     id: 'residency-visa',
+    methodHeadline: 'We rebuild the visa decision as a <b>2,000-agent</b> world model, run against a no-visa counterfactual.',
+    methodNarrative: 'Immigration and investment authorities, employers and multinational firms, skilled migrants, investors and gateway-city residents each form and revise positions as the visa is introduced. Net skilled inflow, foreign direct investment and gateway-city housing prices are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (immigration & investment authorities, employers, skilled migrants, investors and residents) take positions, and the economy-wide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. visa)', status: 'active', detail: 'A dual-scenario run — a no-visa baseline (existing migration and investment paths) and the 10-year residency-visa scenario; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public skilled-migration, FDI and gateway-city housing statistics cited in the report.' },
+    ],
     research: {
       decision: 'A national government weighing a 10-year residency visa for skilled professionals — the talent and investment it draws, and the housing pressure it creates.',
       question: 'Not how to design the visa tiers, but what introducing it actually changes versus not: net skilled inflow, the FDI it accelerates, and the pressure it puts on gateway-city housing.',
@@ -218,7 +239,7 @@ export const USE_CASE_DEMOS = [
       metric: 'FDI unlocked by the visa',
       horizon: 'cumulative · 5–10 years',
       axisLabel: 'Cumulative visa-linked foreign direct investment ($)',
-      headline: '$4–6B',
+      headline: 'Talent and capital come in, higher rents follow — the visa accelerates FDI but adds real pressure on gateway-city housing.',
       headlineLabel: 'greenfield FDI, base case',
       unit: 'usdM',
       signed: false,
@@ -265,6 +286,7 @@ export const USE_CASE_DEMOS = [
   // ── 6 · Digital assets / fintech policy — HK Cyberport stablecoin hub ──
   {
     id: 'cyberport-stablecoin',
+    methodHeadline: 'We rebuild the hub decision as a live <b>495-agent</b> world model, run over <b>10 rounds</b> against a no-hub / status-quo counterfactual.',
     scenario: 'For the Hong Kong government: what building Cyberport into a regulated stablecoin & fintech hub actually brings the city — firms, revenue, talent, jobs and settlement — versus a no-hub / status-quo counterfactual',
     params: { timeHorizon: '3y', agentCount: 500 },
     run: { agents: 495, rounds: 10 }, // real telemetry from proj_91041a83a29d (dual-scenario)
@@ -296,6 +318,7 @@ export const USE_CASE_DEMOS = [
     ],
     outcome: {
       metric: 'Firms locating in Hong Kong by 2027 — vs status quo',
+      headline: 'Building the hub is <b>conditionally positive</b> — an estimated <b>HKD 1.35–2.25B/yr</b> in gross activity and <b>5,000–9,000</b> net FTE jobs by 2027 — but self-sustaining-cluster odds are just <b>0.35–0.60</b> and net fiscal payback is unproven.',
       horizon: 'incremental by 2027, vs a no-hub / status-quo counterfactual',
       axisLabel: 'Firms added by 2027 vs status quo — scenario estimate, not a forecast',
       unit: 'other',
@@ -344,6 +367,7 @@ export const USE_CASE_DEMOS = [
   // ── 7 · Sovereign tech / AI — Abu Dhabi $25B AI infrastructure ────────
   {
     id: 'sovereign-ai',
+    methodHeadline: 'We rebuild the <b>$25B</b> funding decision as a live <b>497-agent</b> world model, run over <b>10 rounds</b> against a no-program counterfactual.',
     scenario: 'For a national government weighing whether to commit $25B of sovereign capital to an AI buildout — data centers, subsidized compute, a national AI fund — the gross activity it generates, and whether the public return covers the commitment by 2031',
     params: { timeHorizon: '7y', agentCount: 500 },
     run: { agents: 497, rounds: 10 }, // real telemetry from proj_dff70b6578ce (dual-scenario)
@@ -374,6 +398,7 @@ export const USE_CASE_DEMOS = [
     ],
     outcome: {
       metric: 'Gross incremental activity by scenario, through 2031',
+      headline: 'The <b>$25B</b> AI program does not demonstrably pay for itself by 2031 — <b>$28–48B</b> of gross activity, but a net fiscal position of just <b>−$10B to +$5B</b> and coverage below 1.2×.',
       horizon: 'through 2031, vs a no-program counterfactual',
       axisLabel: 'Gross incremental activity, USD (through 2031) — scenario estimate, not a forecast',
       unit: 'usdM',
@@ -426,6 +451,13 @@ export const USE_CASE_DEMOS = [
   // ── 8 · Digital payments — Honduras stablecoin remittance corridors ───
   {
     id: 'honduras-remittance',
+    methodHeadline: 'We rebuild the corridor shift as a <b>2,000-agent</b> world model, run against the incumbent <b>~6%</b>-cost corridor as counterfactual.',
+    methodNarrative: 'Central-bank and finance policymakers, remittance-sending households, incumbent money-transfer operators, stablecoin providers and cash-out agents each form and revise positions as the rails shift. Household disposable income retained, the corridor volume migrated onto stablecoin rails and the GDP knock-on are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (policymakers, remittance-sending households, incumbent operators, stablecoin providers and cash-out agents) take positions, and the corridor-wide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. stablecoin rails)', status: 'active', detail: 'A dual-scenario run — an incumbent-corridor baseline (~6% transfer cost) and the sub-1% stablecoin-rails scenario; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public remittance-cost and corridor-volume data (e.g. World Bank Remittance Prices Worldwide) cited in the report.' },
+    ],
     research: {
       decision: 'A policymaker weighing stablecoin rails for Honduras\'s $9B in annual remittances — what households keep when transfer cost falls from ~6% to under 1%, and the wider effect.',
       question: 'Not how to build the rails, but what moving remittances onto them actually changes versus the incumbent corridor: household income retained, how much volume migrates, and the knock-on GDP effect.',
@@ -450,7 +482,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Remittance transfer cost — before vs. after',
       horizon: 'at scale · 3-year adoption',
       axisLabel: 'Cost of sending remittances, % of amount sent',
-      headline: '6→<1%',
+      headline: 'A direct income win for households — cheaper rails keep hundreds of millions a year at home and pull most of the corridor onto stablecoin rails.',
       headlineLabel: 'stablecoin rails vs. incumbents',
       unit: 'pct',
       signed: false,
@@ -535,6 +567,7 @@ export const USE_CASE_DEMOS = [
   // ── 12 · Major events — Taylor Swift Eras Tour (host cities, backtested) ─
   {
     id: 'taylor-swift',
+    methodHeadline: 'We rebuild the bid decision as a live <b>502-agent</b> world model, run over <b>10 rounds</b> against a no-concert counterfactual.',
     scenario: 'For a host-city government / tourism board weighing whether to compete for and support a Taylor Swift Eras Tour stop — the net-new spending and tax it generates, the public cost it must carry, and whether it pays for itself',
     params: { timeHorizon: '4w', agentCount: 500 },
     run: { agents: 502, rounds: 10 }, // real telemetry from proj_0e667ccfa017 (dual-scenario)
@@ -623,7 +656,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Long-run productivity loss by scenario',
       horizon: 'long-run · 15-year horizon',
       axisLabel: 'UK productivity vs. remaining in the EU (%)',
-      headline: '−4%',
+      headline: 'A real activity win but a break-even call for the public purse — <b>$115–165M</b> of net-new visitor spending, yet the incremental tax (<b>$8–14M</b>) barely covers the <b>$7–12M</b> public support cost.',
       headlineLabel: 'base case (status quo)',
       unit: 'pct',
       estimates: [
@@ -855,6 +888,13 @@ export const USE_CASE_DEMOS = [
   // ── 17 · Trade policy — US import tariff incidence ─────────────────────
   {
     id: 'tariffs-incidence',
+    methodHeadline: 'We rebuild tariff incidence as a <b>497-agent</b> world model, run over <b>10 rounds</b> against a pre-tariff counterfactual.',
+    methodNarrative: 'A fiscal authority and customs revenue office, importers and retailers, and households across the income deciles each form and revise positions as the tariffs pass through. Price pass-through, the CPI effect, cost per household by decile, revenue raised and the GDP drag are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    method: [
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 497 agents over 10 rounds. Stakeholder agents (fiscal authority, customs, importers, retailers and households across income deciles) take positions, and the economy-wide incidence is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (baseline vs. tariffs)', status: 'active', detail: 'A dual-scenario run — a pre-tariff price-and-demand baseline and the new-tariff scenario; every figure is the deviation, with gross revenue separated from net welfare loss.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'The Fed\'s real-time tariff pass-through methodology plus public trade and household-expenditure statistics cited in the report.' },
+    ],
     research: {
       decision: 'A fiscal authority weighing a new round of US import tariffs — who actually bears the cost across income deciles, and how much is revenue versus welfare loss.',
       question: 'Not whether to levy the tariffs, but who pays: how much passes through to consumer prices, the CPI and per-household cost, the revenue raised, the GDP drag — and how it splits by income decile.',
@@ -870,7 +910,7 @@ export const USE_CASE_DEMOS = [
       metric: 'Who bears it — tariff burden by income group',
       horizon: '1–2 years, trending to long-run',
       axisLabel: 'Effective tariff burden as % of household income',
-      headline: '4–6×',
+      headline: 'Tariffs are a hidden, regressive tax — consumers absorb <b>85–100%</b> of the cost, about <b>$700–1,200</b> per household a year, and the poorest tenth bear <b>4–6×</b> the relative burden of the richest.',
       headlineLabel: 'poorest tenth vs. richest tenth',
       unit: 'pct',
       signed: false,
