@@ -439,7 +439,6 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-nav-links">
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
-        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
@@ -453,7 +452,6 @@ export function createLanding(onStart, onDemo) {
         <p class="lw-hero-desc">Run thousands of autonomous agents to see how a policy, tariff, or shock plays out — before you commit. Predicted before. Proven after.</p>
         <div class="lw-hero-ctas">
           <button class="lw-btn" data-act="start">Start Simulation</button>
-          <button class="lw-btn lw-btn--ghost" data-act="benchmark">See the benchmark <span aria-hidden="true">→</span></button>
         </div>
       </div>
       <div class="lw-hero-stats">
@@ -630,36 +628,6 @@ export function createLanding(onStart, onDemo) {
       </div>
     </section>
 
-    <section class="lw-proof" data-sec="proof">
-      <div class="lw-container">
-        <div class="lw-proof-head lw-reveal">
-          <span class="lw-mono lw-muted">Benchmark</span>
-          <h2 class="lw-display lw-sechead">Predicted before.<br>Proven after.</h2>
-          <p class="lw-proof-lead">We ran LokaWorld on real historical decisions using only the data available beforehand — then checked the forecast against what actually happened.</p>
-        </div>
-        <div class="lw-proof-metrics lw-reveal">
-          <div class="lw-proof-metric">
-            <span class="lw-proof-num">${BENCHMARK_SUMMARY.dirPct}%</span>
-            <span class="lw-proof-label">Directional accuracy</span>
-            <span class="lw-proof-sub">${BENCHMARK_SUMMARY.dirCorrect} / ${BENCHMARK_SUMMARY.total} cases called the right way</span>
-          </div>
-          <div class="lw-proof-metric">
-            <span class="lw-proof-num">${BENCHMARK_SUMMARY.medianErr}%</span>
-            <span class="lw-proof-label">Median error</span>
-            <span class="lw-proof-sub">Typical gap between forecast and reality</span>
-          </div>
-          <div class="lw-proof-metric">
-            <span class="lw-proof-num">${BENCHMARK_SUMMARY.ciHit} / ${BENCHMARK_SUMMARY.ciTotal}</span>
-            <span class="lw-proof-label">Within confidence band</span>
-            <span class="lw-proof-sub">Outcomes landed inside the predicted range</span>
-          </div>
-        </div>
-        <div class="lw-proof-cta lw-reveal">
-          <button class="lw-btn" data-act="benchmark">See all ${BENCHMARK_SUMMARY.total} cases <span aria-hidden="true">→</span></button>
-        </div>
-      </div>
-    </section>
-
     <section class="lw-usecases" data-sec="uc">
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
@@ -808,7 +776,6 @@ export function createLanding(onStart, onDemo) {
               <span class="lw-foot-h">Explore</span>
               <button data-scroll="uc">Use Cases</button>
               <button data-scroll="research">Research</button>
-              <button data-act="benchmark">Benchmark</button>
             </div>
             <div class="lw-foot-col">
               <span class="lw-foot-h">Get started</span>
