@@ -5961,10 +5961,6 @@ export function createStudio(onExit, onProfile) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h4v4H7zM13 7h4v4h-4z"/><path d="M7 13c0 2 0 4-2 4M13 13c0 2 0 4-2 4"/></svg>
             <span>Cite</span>
           </button>
-          <button type="button" class="${NS}-rr-abtn" data-act="new" title="Start a new analysis">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            <span>New scenario</span>
-          </button>
         </div>
         ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
@@ -6125,8 +6121,6 @@ export function createStudio(onExit, onProfile) {
           } catch (_) {
             window.prompt('Citation (Ctrl+C to copy):', cite);
           }
-        } else if (act === 'new') {
-          goHome();
         }
       });
     }
@@ -6631,7 +6625,6 @@ function _injectStyles() {
   #screen-studio.st-share .st-chatfab{display:none !important;}
   #screen-studio.st-share .st-body{grid-template-columns:1fr;}
   #screen-studio.st-share .st-work{margin:16px;}
-  #screen-studio.st-share .st-rr-abtn[data-act="new"]{display:none;}   /* the rail already has New simulation */
   body.st-studio-active .loka-share-banner{display:none;}   /* rail brand covers it — no double top bar */
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
   .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
