@@ -20,7 +20,7 @@ const KG_TARGET = 720;
 
 // A static, dark "snapshot" of the simulated knowledge graph, drawn from the
 // case's anchor entities (deterministic layout — no WebGL, no randomness).
-const KG_COLORS = ['#c2a15a', '#d4b872', '#a9853f', '#c9b489', '#c2a15a', '#b89750', '#d4b872'];
+const KG_COLORS = ['#2a5bd7', '#5b83e3', '#2a5bd7', '#7f9ae8', '#2a5bd7', '#4a72de', '#5b83e3'];
 function _kgSnapshot(demo) {
   const W = 760, H = 380, cx = W / 2, cy = H / 2;
   const anchors = (demo.kg && demo.kg.nodes ? demo.kg.nodes : []).filter(n => n.type !== 'Metric');
@@ -70,9 +70,9 @@ function _decodeEntities(s) {
 // on a faint grid backdrop so each reads as a deliberate "instrument view" rather
 // than placeholder line-art. viewBox 300×360 matches the 5:6 frame.
 // Stage 1 (knowledge graph) reuses the real KG snapshot, injected by the caller.
-const _G = 'rgba(212,184,114,0.95)';  // bright gold
-const _GM = 'rgba(194,161,90,0.72)';  // mid gold
-const _GD = 'rgba(194,161,90,0.42)';  // faint gold
+const _G = 'rgba(91,131,227,0.95)';  // bright gold
+const _GM = 'rgba(42,91,215,0.72)';  // mid gold
+const _GD = 'rgba(42,91,215,0.42)';  // faint gold
 const _W = 'rgba(233,238,244,0.58)';  // faint white
 function _methodStageArt(i, ctx = {}) {
   // LANDSCAPE instrument panels (640x360) — the method card now runs the panel
@@ -84,7 +84,7 @@ function _methodStageArt(i, ctx = {}) {
   const chrome = (readout) => `
     <defs>
       <radialGradient id="mg${i}" cx="50%" cy="42%" r="70%">
-        <stop offset="0%" stop-color="rgba(194,161,90,0.12)"/>
+        <stop offset="0%" stop-color="rgba(42,91,215,0.12)"/>
         <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
       </radialGradient>
     </defs>
@@ -108,7 +108,7 @@ function _methodStageArt(i, ctx = {}) {
       const hub = [320, 183];
       return wrap(`
         ${blocks.map(([x, y, lbl]) => `
-          <rect x="${x - 62}" y="${y - 36}" width="124" height="72" rx="10" stroke="${_GM}" stroke-width="1.6" fill="rgba(194,161,90,0.06)"/>
+          <rect x="${x - 62}" y="${y - 36}" width="124" height="72" rx="10" stroke="${_GM}" stroke-width="1.6" fill="rgba(42,91,215,0.06)"/>
           ${mono(x, y - 16, lbl, _GM, 10.5, 'middle')}
           ${[0, 1, 2].map((b) => `<rect x="${x - 42 + b * 30}" y="${y + 24 - (10 + ((x + y + b * 37) % 15))}" width="20" height="${10 + ((x + y + b * 37) % 15)}" rx="2" fill="${b === 1 ? _GM : _GD}"/>`).join('')}
           <path class="adash" d="M${x + (x < hub[0] ? 62 : -62)} ${y} L${hub[0]} ${hub[1]}" stroke="${_GM}" stroke-width="1.4"/>`).join('')}
@@ -153,7 +153,7 @@ function _methodStageArt(i, ctx = {}) {
     case 2: { // Scenario engine — three futures + probability cone
       const o = [70, 185];
       return wrap(`
-        <path d="M${o[0]} ${o[1]} C 260 185, 360 78, 560 60 L 560 316 C 360 292, 260 185, ${o[0]} ${o[1]} Z" fill="rgba(212,184,114,0.07)"/>
+        <path d="M${o[0]} ${o[1]} C 260 185, 360 78, 560 60 L 560 316 C 360 292, 260 185, ${o[0]} ${o[1]} Z" fill="rgba(91,131,227,0.07)"/>
         <line x1="${o[0]}" y1="64" x2="${o[0]}" y2="318" stroke="${_GD}" stroke-width="1.1" stroke-dasharray="3 5"/>
         ${mono(o[0], 54, 'T0', _GD, 10.5, 'middle')}
         <path d="M${o[0]} ${o[1]} C 260 185, 360 78, 560 60" stroke="${_GM}" stroke-width="2.6"/>
@@ -194,7 +194,7 @@ function _methodStageArt(i, ctx = {}) {
         ${mono(242, 284, 'L', _GM, 10.5, 'middle')}
         ${mono(340, 150, 'CENTRAL CASE', _GD, 11)}
         <text x="340" y="${150 + fs + 14}" fill="${_G}" font-family="Source Serif 4, serif" font-size="${fs}" font-weight="600">${headline}</text>
-        <line x1="340" y1="${150 + fs + 34}" x2="580" y2="${150 + fs + 34}" stroke="rgba(194,161,90,0.35)" stroke-width="1"/>
+        <line x1="340" y1="${150 + fs + 34}" x2="580" y2="${150 + fs + 34}" stroke="rgba(42,91,215,0.35)" stroke-width="1"/>
         ${mono(340, 150 + fs + 56, 'BY HORIZON END · CITED', _GD, 10.5)}`,
       '8 sections · sources cited');
     }
@@ -299,7 +299,7 @@ function _initRiskGauges(root) {
       return p;
     }
     s.appendChild(arc(0, 0.4, '#5f7d63'));   // scn-up (cool green)
-    s.appendChild(arc(0.4, 0.7, '#a9853f')); // accent gold
+    s.appendChild(arc(0.4, 0.7, '#2a5bd7')); // accent gold
     s.appendChild(arc(0.7, 1, '#a2503a'));   // risk-high (cool brick)
     const ang = Math.PI - v * Math.PI;
     const nx = 23 + 15 * Math.cos(ang);
@@ -406,13 +406,13 @@ function _outcomeRangeHtml(o) {
     // default is the dark-band palette (gold on navy).
     const col = o.light
       ? (e.primary ? '#2a5bd7' : '#9aa3ad')
-      : (e.primary ? '#e8c98a' : 'rgba(255,255,255,0.42)');
+      : (e.primary ? '#5b83e3' : 'rgba(255,255,255,0.42)');
     const nameCol = o.light
       ? (e.primary ? '#18191b' : '#54585c')
       : (e.primary ? '#fff' : 'rgba(255,255,255,0.72)');
     const valCol = o.light
       ? (e.primary ? '#2a5bd7' : '#54585c')
-      : (e.primary ? '#e8c98a' : 'rgba(255,255,255,0.68)');
+      : (e.primary ? '#5b83e3' : 'rgba(255,255,255,0.68)');
     const label = isDot ? _fmtOutcome(e.lo, o) : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`;
     let shape, valX, valAnchor;
     if (o.barsFromZero) {
@@ -481,7 +481,7 @@ function _outcomeLinesHtml(o) {
   // one eased curve per line
   let paths = '';
   lines.forEach((l) => {
-    const col = l.color || (l.primary ? '#e8c98a' : 'rgba(255,255,255,0.55)');
+    const col = l.color || (l.primary ? '#5b83e3' : 'rgba(255,255,255,0.55)');
     const pts = [];
     for (let i = 0; i < N; i++) { const t = i / (N - 1); pts.push([X(i), Y(o.start + (l.end - o.start) * ease(t))]); }
     const dstr = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
@@ -491,7 +491,7 @@ function _outcomeLinesHtml(o) {
       + `<text x="${last[0] + 9}" y="${last[1] + 4}" font-size="12" font-family="'JetBrains Mono',monospace" font-weight="700" fill="${col}">${_esc(l.endLabel || '')}</text>`;
   });
   const legend = `<div class="cd-lines-legend">` + lines.map(l =>
-    `<span><i style="background:${l.color || (l.primary ? '#e8c98a' : 'rgba(255,255,255,0.55)')}"></i>${_esc(l.name)}</span>`).join('') + `</div>`;
+    `<span><i style="background:${l.color || (l.primary ? '#5b83e3' : 'rgba(255,255,255,0.55)')}"></i>${_esc(l.name)}</span>`).join('') + `</div>`;
   return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'trajectory')}">${grid}${xaxis}${paths}${marks}</svg>${legend}`;
 }
 
@@ -555,7 +555,7 @@ function _initScenarioChart(svg, chartData) {
   };
   const series = [
     { c: '#6f956f', p: up, lbl: pctMode ? scalePct(cd.target, 1.08) : '' },  // scn-up (lifted for dark bg)
-    { c: '#c2a15a', p: ce, lbl: centralEnd },                                // accent-2 gold
+    { c: '#2a5bd7', p: ce, lbl: centralEnd },                                // accent-2 gold
     { c: '#7c95bd', p: dn, lbl: pctMode ? scalePct(cd.target, 0.82) : '' },  // scn-down (lifted)
   ].map((s) => ({ ...s, v: s.p.slice(0, labels.length).map((p) => clampY(toRange(p))) }));
 
@@ -769,14 +769,14 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
     lineStyle: {
       color, width: opts.width || 2.6,
       // Gold central line glows; the others get a soft matching halo.
-      shadowColor: opts.hero ? 'rgba(212,184,114,0.7)' : color,
+      shadowColor: opts.hero ? 'rgba(91,131,227,0.7)' : color,
       shadowBlur: opts.hero ? 14 : 7,
     },
     itemStyle: {
       color,
       borderColor: 'rgba(255,255,255,0.85)',
       borderWidth: opts.hero ? 2 : 1.4,
-      shadowColor: opts.hero ? 'rgba(212,184,114,0.9)' : color,
+      shadowColor: opts.hero ? 'rgba(91,131,227,0.9)' : color,
       shadowBlur: opts.hero ? 18 : 9,
     },
     emphasis: { focus: 'series' },
@@ -802,7 +802,7 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
     tooltip: {
       trigger: 'axis',
       backgroundColor: 'rgba(11,18,28,.92)',
-      borderColor: 'rgba(194,161,90,.4)',
+      borderColor: 'rgba(42,91,215,.4)',
       textStyle: { color: '#e9eef4', fontSize: 12 },
       valueFormatter: (v) => `${Math.round(v)}%`,
     },
@@ -828,7 +828,7 @@ async function _mountScenarioChart(hostEl, svgEl, chartData) {
         end: endUp, dy: -14, width: 2.6, delay: reduce ? 0 : 0,
         area: areaOf('127,176,131', 0.14),
       }),
-      mkSeries('Central', ceV, '#e0be6e', {
+      mkSeries('Central', ceV, '#5b83e3', {
         end: endCe, width: 4, z: 3, hero: true, delay: reduce ? 0 : 560,
         area: areaOf('212,184,114', 0.30),
       }),
@@ -1309,8 +1309,8 @@ function _sectionKeyPoint(body) {
 // light palette. Static markup only — no per-chart JS after paint.
 const FIG_INK = '#7a8494';
 const FIG_GRID = 'rgba(28,37,48,0.10)';
-const FIG_GOLD = '#a9853f';
-const FIG_GOLD_2 = '#c2a15a';
+const FIG_GOLD = '#2a5bd7';
+const FIG_GOLD_2 = '#2a5bd7';
 const FIG_UP = '#5f7d63';
 const FIG_DOWN = '#7c95bd';
 function _inlineFigure(kind, seed, chartData) {
@@ -1389,7 +1389,7 @@ function _inlineFigure(kind, seed, chartData) {
 function _inlineEChartsOption(echarts, kind, seed, chartData, reduce) {
   const rnd = (i) => { const x = Math.sin(seed * 47 + i * 13.7) * 43758.5453; return x - Math.floor(x); };
   const INK = '#7a8494', GRID = 'rgba(28,37,48,0.10)';
-  const GOLD = '#a9853f', GOLD2 = '#c2a15a', UP = '#5f7d63', DOWN = '#7c95bd';
+  const GOLD = '#2a5bd7', GOLD2 = '#2a5bd7', UP = '#5f7d63', DOWN = '#7c95bd';
   const base = {
     backgroundColor: 'transparent',
     animation: !reduce,
@@ -1400,7 +1400,7 @@ function _inlineEChartsOption(echarts, kind, seed, chartData, reduce) {
     tooltip: {
       trigger: 'axis',
       backgroundColor: 'rgba(255,255,255,0.96)',
-      borderColor: 'rgba(169,133,63,0.4)',
+      borderColor: 'rgba(42,91,215,0.4)',
       borderWidth: 1,
       textStyle: { color: '#1c2530', fontSize: 12 },
       extraCssText: 'box-shadow:0 8px 24px rgba(20,30,45,.12);border-radius:8px;',
@@ -1475,7 +1475,7 @@ function _inlineEChartsOption(echarts, kind, seed, chartData, reduce) {
         type: 'line', data: vals, smooth: 0.3, showSymbol: false,
         lineStyle: { color: GOLD, width: 2.2 },
         areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(169,133,63,0.18)' }, { offset: 1, color: 'rgba(169,133,63,0)' },
+          { offset: 0, color: 'rgba(42,91,215,0.18)' }, { offset: 1, color: 'rgba(42,91,215,0)' },
         ]) },
         markLine: { silent: true, symbol: 'none', data: [{ yAxis: 50 }], lineStyle: { color: INK, type: 'dashed', opacity: 0.5 }, label: { formatter: 'neutral', color: INK, fontSize: 9 } },
       }],
@@ -1816,7 +1816,15 @@ export function createCaseDetail() {
     const chartUnit = chartData.isPct ? 'Percentage' : 'Indexed to target';
     const chartSub = `${chartUnit} · ${horizon} horizon`;
     // Real report-number outcome chart (range/dot plot) when the demo carries it.
-    const outcome = demo.outcome && ((demo.outcome.estimates || []).length || (demo.outcome.lines || []).length || (demo.outcome.kpis || []).length) ? demo.outcome : null;
+    const _rawOutcome = demo.outcome && ((demo.outcome.estimates || []).length || (demo.outcome.lines || []).length || (demo.outcome.kpis || []).length) ? demo.outcome : null;
+    // Doc/paper cases (demo.research) render on a WHITE page → force the light
+    // (blue/grey) chart palette so the Result chart isn't gold-on-white.
+    const outcome = _rawOutcome ? { ..._rawOutcome, light: demo.research ? true : _rawOutcome.light } : null;
+    // A headline is used as the big editorial LEAD only when it's a real
+    // sentence. Bare figures ("58–62%", "4–6×", "$4–6B") are NOT leads — they'd
+    // render as a lone, meaningless big number above the conclusion; let the
+    // conclusion lead instead (the figure still shows in the chart panel).
+    const _leadIsSentence = !!(outcome && outcome.headline && /[a-z]/.test(outcome.headline) && outcome.headline.trim().length > 24);
 
     // <div> (not <p>): the abstract HTML may contain a <blockquote>, which the
     // browser would hoist OUT of a <p> (invalid nesting), leaving the styled
@@ -1990,8 +1998,8 @@ export function createCaseDetail() {
       {
         id: 'ch-scenario', num: '03', toc: 'The Result', title: 'The Result', band: 'dark',
         html: outcome ? `
-          ${outcome.headline ? `<p class="cd-lead-head reveal">${outcome.headline}</p>` : ''}
-          ${outcome.conclusion ? `<p class="cd-sc-lead reveal${outcome.headline ? ' cd-lead-desc' : ''}">${outcome.conclusion}</p>` : ''}
+          ${_leadIsSentence ? `<p class="cd-lead-head reveal">${outcome.headline}</p>` : ''}
+          ${outcome.conclusion ? `<p class="cd-sc-lead reveal${_leadIsSentence ? ' cd-lead-desc' : ''}">${outcome.conclusion}</p>` : ''}
           ${(outcome.kpis || []).length ? `<div class="cd-kpi-band reveal d1">${_outcomeStatsHtml({ metrics: outcome.kpis })}</div>` : ''}
           ${((outcome.estimates || []).length || (outcome.lines || []).length) ? `
           <figure class="cd-chart-panel cd-chart-panel--dark${outcome.exhibitLabel ? ' cd-exhibit' : ''} reveal d1">

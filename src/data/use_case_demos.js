@@ -44,6 +44,14 @@ export const USE_CASE_DEMOS = [
   // ── 0 · National strategy — Gulf diversification ──────────────────────
   {
     id: 'diversification',
+    research: {
+      decision: 'A Gulf government weighing a $20B, five-year program to accelerate non-oil sectors — whether the spend measurably shifts the economy off oil and pays back in jobs and investment.',
+      question: 'Not how to allocate the $20B across sectors, but what the program actually moves versus not running it: how far the non-oil share of GDP shifts, how many private-sector jobs form, and how much FDI it crowds in.',
+      shock: 'A $20B sovereign commitment deployed over five years to accelerate non-oil sectors.',
+      baseline: 'Counterfactual = no program (the economy continues its existing diversification path). Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Non-oil share of GDP · private-sector employment & jobs multiplier · foreign direct investment · non-oil sector growth.',
+      horizonLabel: 'Over 5 years',
+    },
     scenario: 'A Gulf economy commits $20B to accelerate non-oil sectors over five years. Model the impact on GDP composition, private-sector employment, and foreign direct investment.',
     params: { timeHorizon: '5y', agentCount: 2000 },
     hero: [
@@ -114,6 +122,14 @@ export const USE_CASE_DEMOS = [
   // ── 2 · Major events — cultural exposition ────────────────────────────
   {
     id: 'cultural-expo',
+    research: {
+      decision: 'A capital-city government weighing a year-long international cultural exposition — the visitors, activity and hospitality demand it brings, and how much is genuinely new.',
+      question: 'Not how to program the expo, but what hosting it actually adds versus not hosting: visitor volume, direct + indirect GDP contribution, and the peak load it puts on hotels and aviation.',
+      shock: 'A capital city hosts a year-long international cultural exposition.',
+      baseline: 'Counterfactual = no expo (normal tourism and hospitality demand). Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Visitor volume · direct + indirect GDP contribution · peak hotel occupancy · hospitality and aviation demand.',
+      horizonLabel: 'Over the 12-month event',
+    },
     scenario: 'A capital city hosts a year-long international cultural exposition. Model the GDP impact, visitor volume, and effect on hospitality and aviation over the 12-month event.',
     params: { timeHorizon: '12mo', agentCount: 2000 },
     hero: [
@@ -178,6 +194,14 @@ export const USE_CASE_DEMOS = [
   // ── 4 · Public policy — skilled residency visa ────────────────────────
   {
     id: 'residency-visa',
+    research: {
+      decision: 'A national government weighing a 10-year residency visa for skilled professionals — the talent and investment it draws, and the housing pressure it creates.',
+      question: 'Not how to design the visa tiers, but what introducing it actually changes versus not: net skilled inflow, the FDI it accelerates, and the pressure it puts on gateway-city housing.',
+      shock: 'A nation introduces a 10-year residency visa for skilled professionals.',
+      baseline: 'Counterfactual = no long-term skilled-residency visa (existing migration and investment paths). Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Net skilled inflow · foreign direct investment · greenfield FDI · gateway-city housing prices.',
+      horizonLabel: 'Over 5 years',
+    },
     scenario: 'A nation introduces a 10-year residency visa for skilled professionals. Model the net skilled inflow, the effect on FDI, and pressure on housing demand.',
     params: { timeHorizon: '5y', agentCount: 2000 },
     hero: [
@@ -402,6 +426,14 @@ export const USE_CASE_DEMOS = [
   // ── 8 · Digital payments — Honduras stablecoin remittance corridors ───
   {
     id: 'honduras-remittance',
+    research: {
+      decision: 'A policymaker weighing stablecoin rails for Honduras\'s $9B in annual remittances — what households keep when transfer cost falls from ~6% to under 1%, and the wider effect.',
+      question: 'Not how to build the rails, but what moving remittances onto them actually changes versus the incumbent corridor: household income retained, how much volume migrates, and the knock-on GDP effect.',
+      shock: 'Stablecoin rails cut the cost of Honduras\'s $9B annual remittance inflows from roughly 6% to under 1%.',
+      baseline: 'Counterfactual = incumbent remittance corridor at ~6% cost. Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Household disposable income retained · transfer cost · corridor volume migrated to stablecoin rails · GDP knock-on.',
+      horizonLabel: 'Over 3 years',
+    },
     scenario: "Stablecoin rails cut the cost of Honduras's $9B annual remittance inflows from roughly 6% to under 1%. Model the impact on household disposable income, remittance-corridor volume shifting onto stablecoin rails, and the knock-on effect on GDP.",
     params: { timeHorizon: '3y', agentCount: 2000 },
     hero: [
@@ -823,6 +855,14 @@ export const USE_CASE_DEMOS = [
   // ── 17 · Trade policy — US import tariff incidence ─────────────────────
   {
     id: 'tariffs-incidence',
+    research: {
+      decision: 'A fiscal authority weighing a new round of US import tariffs — who actually bears the cost across income deciles, and how much is revenue versus welfare loss.',
+      question: 'Not whether to levy the tariffs, but who pays: how much passes through to consumer prices, the CPI and per-household cost, the revenue raised, the GDP drag — and how it splits by income decile.',
+      shock: 'A new round of US import tariffs, modelled with the Fed\'s real-time pass-through methodology.',
+      baseline: 'Counterfactual = the pre-tariff price and demand path. Gross revenue is separated from net welfare loss; every figure is a deviation from that baseline.',
+      outcomeVars: 'Price pass-through · CPI effect · cost per household by income decile · revenue raised · GDP drag · regressivity.',
+      horizonLabel: 'Over 1–2 years',
+    },
     scenario: 'Model who bears a new round of US import tariffs using the Fed\'s real-time pass-through methodology — price pass-through, CPI effect, cost per household, revenue raised, and the GDP drag, split by income decile and separating gross revenue from net welfare loss.',
     params: { timeHorizon: '2y', agentCount: 2000 },
     run: { agents: 497, rounds: 10 }, // real telemetry from proj_26e3ba163873
