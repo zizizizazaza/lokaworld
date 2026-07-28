@@ -913,7 +913,8 @@ PLAN_SYSTEM_PROMPT = """\
 ⚠️ 领域自适应总纲:下面的要件以「经济类话题」举例(GDP/就业/价格/贸易…)。
    若本话题不是经济类(如舆情/公共事件/产品/选举),请把所有指标、部门、
    二阶效应**替换成本领域对应的量**——以本话题世界模型给出的关键变量(key_variables)
-   为准(例:明星舆情→情绪/掉粉率/品牌解约/话题热度;产品发布→渗透率/复购/口碑)。
+   为准(e.g. celebrity-PR topic → sentiment / follower-loss rate / brand terminations / topic heat; product launch → penetration rate / repurchase rate / word-of-mouth)。
+   ⚠️ 示例里的指标名仅示意——最终写进报告的指标名/标签必须是英文(参见语言纪律)。
    不要硬套经济指标。核心结构(命题+锚数、方法、基线对照、分布、二阶、情景区间、风险)
    对任何领域都通用,只是"指标名"按领域换。
 
@@ -2317,7 +2318,23 @@ class ReportAgent:
             if params_desc:
                 desc_parts.append(f"  参数: {params_desc}")
         return "\n".join(desc_parts)
-    
+
+    def _fallback_title(self) -> str:
+        """Scenario-derived title used when outline planning fails after
+        retries (or when the LLM returns no title). Better than the generic
+        'Analysis Report' fallback — which also leaks into the left sidebar,
+        since the project list reads the report's first H1 as the project
+        name. Falls back to the locale string only when there's no scenario."""
+        req = (self.simulation_requirement or "").strip()
+        if not req:
+            return t('report.fallbackTitle')
+        # First sentence / line, collapsed to a single header-length string.
+        first = re.split(r"(?<=[.!?。！？])\s|\n", req, maxsplit=1)[0].strip()
+        first = re.sub(r"\s+", " ", first)
+        if len(first) > 90:
+            first = first[:88].rstrip() + "…"
+        return first or t('report.fallbackTitle')
+
     def plan_outline(
         self, 
         progress_callback: Optional[Callable] = None
@@ -2383,13 +2400,27 @@ class ReportAgent:
         )
 
         try:
-            response = self.llm.chat_json(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.3
-            )
+            # Retry the outline call: a single transient LLM/JSON failure must
+            # NOT doom the report's title (it becomes the report H1 and, via the
+            # project list, the sidebar name). Up to 3 attempts before the
+            # except-block's scenario-derived fallback.
+            response = None
+            _outline_err = None
+            for _attempt in range(3):
+                try:
+                    response = self.llm.chat_json(
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        temperature=0.3
+                    )
+                    break
+                except Exception as _e:
+                    _outline_err = _e
+                    logger.warning(f"outline plan attempt {_attempt + 1}/3 failed: {_e}")
+            if response is None:
+                raise _outline_err or RuntimeError("outline planning failed")
             
             if progress_callback:
                 progress_callback("planning", 80, t('progress.parsingOutline'))
@@ -2415,7 +2446,10 @@ class ReportAgent:
                 ))
 
             outline = ReportOutline(
-                title=response.get("title", "模拟分析报告"),
+                # A valid-JSON response that still omits the title → scenario-
+                # derived title, not the old Chinese default (which leaked into
+                # the English UI + sidebar).
+                title=(response.get("title") or "").strip() or self._fallback_title(),
                 summary=response.get("summary", ""),
                 sections=sections
             )
@@ -2437,7 +2471,7 @@ class ReportAgent:
             # ("分析报告" / "基于多智能体模拟的...") would leak into the
             # English UI exactly when something else already went wrong.
             return ReportOutline(
-                title=t('report.fallbackTitle'),
+                title=self._fallback_title(),
                 summary=t('report.fallbackSummary'),
                 sections=[
                     ReportSection(title="Executive Summary",   role="strategist",   expected_charts=["gdp"]),

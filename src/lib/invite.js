@@ -6,6 +6,13 @@
 
 const KEY = 'loka:invite-code';
 
+// True only when the app runs on a local dev host (localhost / 127.0.0.1 /
+// ::1). Gates local-dev-only shortcuts (e.g. studio's "Dev preview (sample
+// data)" button) so they NEVER render on a deployed origin. Matches the
+// hostname check used elsewhere (studio.js). SSR-safe via the window guard.
+export const IS_LOCAL_DEV = typeof window !== 'undefined'
+  && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname || '');
+
 export function getInviteCode() {
   try {
     return (localStorage.getItem(KEY) || '').trim();
