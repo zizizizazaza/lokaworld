@@ -3069,18 +3069,13 @@ export function createStudio(onExit, onProfile) {
     el.classList.add(`${NS}-running`);
     input.disabled = true;
     sendBtn.disabled = true;
-    startAnalysis(text);   // usually lands while the user answers the next question
-    // "Who's asking?" moved to Step 3, AFTER the decision core and stakeholder
-    // groups exist — picking a seat before that list is generated means
-    // picking blind (see Step 3 for why). Only the focus question stays here.
-    bubble('sys', 'Got it. One quick question before I build the plan — <strong>which angles should this analysis focus on?</strong>');
-    const form = askForm('Which angles should this analysis focus on? Pick one or more.', FOCUS_OPTIONS, { multi: true });
-    openForm = form;
-    form.promise.then((chosen) => { openForm = null; onFocus(chosen); });
-  }
-
-  function onFocus(chosenList) {
-    state.analysisFocus = chosenList.map((c) => c.val);
+    startAnalysis(text);
+    // Both intake questions moved into Step 3 ("who is this for" + "what should
+    // it weight"), which sits AFTER the decision core and stakeholder groups
+    // exist. Asked here they were guesses: the user hadn't yet seen which
+    // organizations this scenario actually produces. Nothing to ask now, so go
+    // straight to the analysis wait.
+    bubble('sys', 'Got it — analyzing the scenario to build the world.');
     awaitAnalysisThenReveal();
   }
 
@@ -4857,8 +4852,14 @@ export function createStudio(onExit, onProfile) {
       return `
         <div class="${NS}-review ${NS}-step1">
           <div class="${NS}-review-head"><h3>Step 3 · Your Perspective</h3>
-            <p>Who is this report written for? Pick a seat from the organizations you just confirmed, or describe your own — it doesn't need to be one of them.</p></div>
+            <p>Who is this report written for, and what should it weight? Pick a seat from the organizations you just confirmed, or describe your own — it doesn't need to be one of them.</p></div>
           <div class="${NS}-ce-block">${perspectiveHtml()}</div>
+          <div class="${NS}-persp-sub">
+            <p class="${NS}-persp-sub-lbl">Analysis focus <span class="${NS}-persp-opt">optional · pick any</span></p>
+            <div class="${NS}-review-chips" id="${NS}-persp-focus">
+              ${FOCUS_OPTIONS.map((o) => `<button type="button" data-val="${o.val}" class="${state.analysisFocus.includes(o.val) ? 'is-on' : ''}">${_esc(o.label)}</button>`).join('')}
+            </div>
+          </div>
           <div class="${NS}-step-actions">
             <button type="button" class="${NS}-step-back" id="${NS}-back-step3">← Back</button>
             <button type="button" class="${NS}-review-run" id="${NS}-run">Run simulation →</button>
@@ -5027,6 +5028,14 @@ export function createStudio(onExit, onProfile) {
       state.perspectiveOtherText = outsideInput.value;
       _derivePerspective();
     });
+    // Analysis focus — multi-select, so toggle in place rather than redrawing
+    // the whole card (a redraw would collapse any open perspective sub-picker).
+    el.querySelectorAll(`#${NS}-persp-focus button`).forEach((b) => b.addEventListener('click', () => {
+      const v = b.dataset.val;
+      const i = state.analysisFocus.indexOf(v);
+      if (i >= 0) state.analysisFocus.splice(i, 1); else state.analysisFocus.push(v);
+      b.classList.toggle('is-on', state.analysisFocus.includes(v));
+    }));
     // Live-edit the decision core. Any hand edit marks the structure as
     // user-authored, so startRealRun trusts it even if the analysis failed.
     el.querySelectorAll(`.${NS}-ce-name`).forEach((inp) => inp.addEventListener('input', () => {
@@ -7656,6 +7665,7 @@ function _injectStyles() {
   .st-persp-sub{margin-top:.9rem;}
   .st-persp-sub2{margin-top:.6rem; padding-left:.9rem; border-left:2px solid var(--st-line);}
   .st-persp-sub-lbl{font-size:.82rem; font-weight:600; color:var(--st-ink); margin:0 0 .5rem;}
+  .st-persp-opt{font-weight:400; font-size:.74rem; color:var(--st-mut); margin-left:.35rem;}
   /* Scrollable so a scenario with many core orgs never balloons the card —
      caps at ~4 rows visible, the rest scroll. */
   /* Rows kept short (real scenarios can generate a dozen+ orgs/groups) —
