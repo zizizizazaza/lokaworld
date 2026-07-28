@@ -44,6 +44,7 @@ export const USE_CASE_DEMOS = [
   // ── 0 · National strategy — Gulf diversification ──────────────────────
   {
     id: 'diversification',
+    heroFinding: 'Not on its own, and only at even odds. The programme moves the non-oil share of GDP <b>2.3–3.1 percentage points</b> beyond a baseline that was already growing <b>3.2%</b> a year without it, and the probability it reaches the published Vision 2030 target within five years is <b>52–71%</b> — base case <b>61%</b>. It creates <b>300,000–365,000</b> private-sector jobs, <b>68–75%</b> of them going to Saudi nationals, at <b>USD 52,000–72,000</b> of budget per job. The decisive driver is the private-sector capital response, which accounts for <b>70%</b> of outcome variance — not the size of the subsidy. Figures are scenario estimates, not forecasts.',
     methodHeadline: 'We rebuild the <b>$20B</b> programme as a live <b>500-agent</b> world model, run over <b>10 rounds</b> against a Saudi economy where the same capital stays in the sovereign portfolio.',
     methodNarrative: 'Finance and planning ministries, sector regulators, private-sector firms, investors and workers each form and revise positions as the $20B commitment unfolds. The non-oil GDP share, private-sector employment, foreign direct investment and non-oil sector growth are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
@@ -133,7 +134,8 @@ export const USE_CASE_DEMOS = [
   // ── 2 · Major events — cultural exposition ────────────────────────────
   {
     id: 'cultural-expo',
-    methodHeadline: 'We rebuild the hosting decision as a <b>2,000-agent</b> world model, run against a no-expo counterfactual.',
+    heroFinding: 'Only if the site earns after the gates close. The event window itself throws off <b>¥40–62B</b> in gate and prefectural tax on <b>28.2 million</b> visitors, <b>62%</b> of them from overseas — a near-term surplus. But the commitment runs a decade, and once the Expo closes the overseas share of visitors falls to <b>20–25%</b>, leaving the legacy site to generate <b>¥3–4B</b> a year to justify it. Departments inside the Prefecture disagree on whether it can: the ROI floor under debate moves from <b>1.8×</b> down to <b>1.2×</b>. Figures are scenario estimates, not forecasts.',
+    methodHeadline: 'We rebuild the Expo bill as a live <b>500-agent</b> world model, run over <b>10 rounds</b> against a Kansai in 2025 with no Expo.',
     methodNarrative: 'City tourism and finance officials, hotels and airlines, F&B and transport operators, visitors and residents each form and revise positions as the year-long expo unfolds. Visitor volume, direct and indirect GDP, peak hotel occupancy and hospitality and aviation demand are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
       { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (city tourism & finance officials, hotels, airlines, F&B, visitors and residents) take positions, and the citywide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
@@ -149,11 +151,12 @@ export const USE_CASE_DEMOS = [
       horizonLabel: 'Over the 12-month event',
     },
     scenario: 'A capital city hosts a year-long international cultural exposition. Model the GDP impact, visitor volume, and effect on hospitality and aviation over the 12-month event.',
-    params: { timeHorizon: '12mo', agentCount: 2000 },
+    params: { timeHorizon: '12mo', agentCount: 500 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_aef9bc9653ea (triple-scenario, 500 profiles)
     hero: [
-      { num: '<em>8–12</em>M', label: 'Visitor volume<br><span>over the 12-month exposition</span>' },
-      { num: '$<em>2.8–4.2</em>B', label: 'GDP contribution<br><span>direct + indirect, base corridor</span>' },
-      { num: '<em>82–88</em>%', label: 'Peak hotel occupancy<br><span>core-district hotels during the event</span>' },
+      { num: '¥<em>40–62</em>B', label: 'Event-window tax revenue<br><span>gate + prefectural, Apr–Oct 2025</span>' },
+      { num: '<em>62</em>% → <em>20–25</em>%', label: 'Overseas share of visitors<br><span>event phase vs after closure</span>' },
+      { num: '¥<em>3–4</em>B/yr', label: 'What the legacy site must earn<br><span>to justify a decade-long commitment</span>' },
     ],
     feed: [
       { name: 'Priya Menon', handle: '@corridor_cafe', round: 11, text: 'Expo opened three weeks ago and our little F&B spot near the grounds is doing double the covers. Booked solid through the weekend — this is the best season we\'ve ever had. #ExpoCity', up: 1490, repost: 340, sentiment: 'POSITIVE' },
@@ -161,24 +164,23 @@ export const USE_CASE_DEMOS = [
       { name: 'Daniel Ferreira', handle: '@offcorridor', round: 49, text: 'Everyone talks about the +1.9% GDP but my shop is 4km from the venue and I\'ve seen zero uplift — just clogged transport and pricier staff. The multiplier dies a few blocks out.', up: 1250, repost: 480, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'GDP contribution by scenario',
+      metric: 'Where the visitor spending comes from — only non-Kansai arrivals are net-new',
       horizon: 'over the 12-month event',
-      axisLabel: 'Incremental GDP over the 12-month exposition ($)',
+      axisLabel: 'Share of visitors by origin (%) — event phase vs after closure',
       headline: 'A large demand pulse, narrowly captured — the expo\'s visitor and GDP surge concentrates in hospitality and aviation.',
       headlineLabel: 'base case',
-      unit: 'usdM',
+      unit: 'pct',
       signed: false,
       barsFromZero: true,
       estimates: [
-        { name: 'Downside', lo: 2200, hi: 3400 },
-        { name: 'Base', lo: 2800, hi: 4200, primary: true },
-        { name: 'Upside', lo: 4300, hi: 5500 },
+        { name: 'Overseas share, event phase', lo: 62, hi: 62, primary: true },
+        { name: 'Overseas share, after closure', lo: 20, hi: 25 },
       ],
       conclusion: 'A year-long expo adds <b>$2.8–4.2B</b> in GDP and draws <b>8–12M visitors</b>, with peak core-district hotel occupancy of 82–88% — a demand shock concentrated in hospitality and aviation.',
       kpis: [
-        { value: '$2.8–4.2B', label: 'GDP contribution', sub: 'downside $2.2B · upside $5.5B', primary: true },
-        { value: '8–12M', label: 'Visitor volume', sub: 'over the 12-month event' },
-        { value: '82–88%', label: 'Peak hotel occupancy', sub: 'core-district hotels' },
+        { value: '¥40–62B', label: 'Event-window tax revenue', sub: 'gate and prefectural tax, April–October 2025', foot: 'gross · event phase · vs. no-Expo baseline', primary: true },
+        { value: '62% → 20–25%', label: 'Overseas share of visitors, event vs after closure', sub: 'only non-Kansai arrivals are net-new to the region', foot: 'the variable the legacy case rests on' },
+        { value: '¥3–4B / yr', label: 'What the legacy site must earn', sub: 'ROI floor under debate: 1.8× down to 1.2×', foot: 'over a 10-year horizon' },
       ],
       details: [
         'GDP by scenario: downside <b>$2.2–3.4B</b>, base <b>$2.8–4.2B</b> (~9M visitors), upside <b>$4.3–5.5B</b>.',
@@ -212,7 +214,8 @@ export const USE_CASE_DEMOS = [
   // ── 4 · Public policy — skilled residency visa ────────────────────────
   {
     id: 'residency-visa',
-    methodHeadline: 'We rebuild the visa decision as a <b>2,000-agent</b> world model, run against a no-visa counterfactual.',
+    heroFinding: 'It bought the talent, and the residents already there paid part of the bill. Skilled inflow ran <b>2.8×</b> the baseline rate, adding <b>40,000–60,000</b> professionals a year beyond a counterfactual growing <b>2–3%</b> annually, and the visa cohort put <b>USD 18.2B</b> into property. Over the same window prime Dubai rents rose <b>34%</b> from their Q4-2021 base and Abu Dhabi <b>19%</b> — a cost carried by expatriate residents without the visa. Federal talent targets and emirate affordability constraints remain unreconciled. Figures are scenario estimates, not forecasts.',
+    methodHeadline: 'We rebuild the 2022 expansion as a live <b>496-agent</b> world model, run over <b>10 rounds</b> against a UAE where only the pre-2022 regime existed.',
     methodNarrative: 'Immigration and investment authorities, employers and multinational firms, skilled migrants, investors and gateway-city residents each form and revise positions as the visa is introduced. Net skilled inflow, foreign direct investment and gateway-city housing prices are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
       { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (immigration & investment authorities, employers, skilled migrants, investors and residents) take positions, and the economy-wide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
@@ -228,11 +231,12 @@ export const USE_CASE_DEMOS = [
       horizonLabel: 'Over 5 years',
     },
     scenario: 'A nation introduces a 10-year residency visa for skilled professionals. Model the net skilled inflow, the effect on FDI, and pressure on housing demand.',
-    params: { timeHorizon: '5y', agentCount: 2000 },
+    params: { timeHorizon: '5y', agentCount: 500 },
+    run: { agents: 496, rounds: 10 }, // real telemetry from proj_53992ed44646 (triple-scenario, 496 profiles from a 500 target)
     hero: [
-      { num: '+<em>15–25</em>%', label: 'FDI acceleration<br><span>in high-value sectors, base case</span>' },
-      { num: '$<em>4–6</em>B', label: 'Cumulative greenfield FDI<br><span>visa-linked, base case</span>' },
-      { num: '+<em>3.8–4.2</em>%', label: 'Gateway-city housing prices<br><span>cumulative appreciation pressure</span>' },
+      { num: '<em>2.8</em>×', label: 'Skilled inflow vs baseline<br><span>+40,000–60,000 a year over a 2–3% base</span>' },
+      { num: '+<em>34</em>% / +<em>19</em>%', label: 'Prime rents, Dubai / Abu Dhabi<br><span>from the Q4-2021 base</span>' },
+      { num: 'USD <em>18.2</em>B', label: 'Property bought by the visa cohort<br><span>capital the expansion anchored</span>' },
     ],
     feed: [
       { name: 'Dr. Elena Popov', handle: '@relocated_eng', round: 12, text: 'Just moved my whole family over on the new 10-year visa. The long horizon is what tipped it — we bought a home instead of renting short-term. Finally planning past a two-year contract.', up: 1760, repost: 460, sentiment: 'POSITIVE' },
@@ -240,23 +244,23 @@ export const USE_CASE_DEMOS = [
       { name: 'Sami Al-Rashid', handle: '@renter_metro', round: 50, text: 'Great, more skilled arrivals — and my rent in the metro just jumped again, months before any new units get built. The talent inflow is outrunning housing supply and locals are eating the cost.', up: 1420, repost: 690, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'FDI unlocked by the visa',
+      metric: 'What the visa bought vs what it cost the residents already there',
       horizon: 'cumulative · 5–10 years',
-      axisLabel: 'Cumulative visa-linked foreign direct investment ($)',
+      axisLabel: 'Rent increase from the Q4-2021 base (%), by emirate',
       headline: 'Talent and capital come in, higher rents follow — the visa accelerates FDI but adds real pressure on gateway-city housing.',
       headlineLabel: 'greenfield FDI, base case',
-      unit: 'usdM',
+      unit: 'pct',
       signed: false,
       barsFromZero: true,
       estimates: [
-        { name: 'Greenfield FDI', lo: 4000, hi: 6000, primary: true },
-        { name: 'Knowledge-sector FDI', lo: 10000, hi: 14000 },
+        { name: 'Prime Dubai rents', lo: 34, hi: 34, primary: true },
+        { name: 'Abu Dhabi rents', lo: 19, hi: 19 },
       ],
       conclusion: 'The 10-year visa unlocks <b>$4–6B</b> of greenfield FDI (up to <b>$10–14B</b> into knowledge sectors) and a <b>+15–25%</b> FDI acceleration — but adds +3.8–4.2% pressure on gateway-city housing.',
       kpis: [
-        { value: '+15–25%', label: 'FDI acceleration', sub: 'high-value sectors', primary: true },
-        { value: '$4–6B', label: 'Greenfield FDI', sub: '$10–14B into knowledge sectors' },
-        { value: '+3.8–4.2%', label: 'Gateway-city housing prices', sub: 'cumulative pressure' },
+        { value: '2.8×', label: 'Skilled inflow vs the baseline rate', sub: '+40,000–60,000 professionals a year over a 2–3% baseline', foot: 'net-new · annual · vs. pre-2022 regime', primary: true },
+        { value: '+34% / +19%', label: 'Prime rents, Dubai / Abu Dhabi', sub: 'from the Q4-2021 base, borne by residents without the visa', foot: 'cumulative · vs. Q4-2021' },
+        { value: 'USD 18.2B', label: 'Property bought by the visa cohort', sub: 'the capital the expansion anchored', foot: 'cumulative · vs. baseline' },
       ],
       details: [
         'Talent availability, not headline incentives, unlocks the FDI; the response is non-linear once the long visa horizon is credible.',
@@ -796,7 +800,7 @@ export const USE_CASE_DEMOS = [
     // blended provincial+municipal number, and blending is what hides the
     // municipal hole. Kept in the hero because it is the answer to the card's
     // question ("does the tax cover the bill?") — no, and less than advertised.
-    heroFinding: 'No. Accommodation, property and business-licence taxes together recover an estimated <b>CAD 75–130M</b> of the <b>CAD 320–338M</b> the City of Vancouver committed — a coverage ratio of <b>23–32%</b> over the 36-month window, leaving a structural funding gap of <b>CAD 216–260M</b> that these three instruments cannot close. How wide that gap really is turns on one contested number: the City\'s own units assume displacement anywhere from <b>8–12%</b> to <b>35–45%</b>. Figures are scenario estimates, not forecasts.',
+    heroFinding: 'No — and not close. Accommodation tax (the 2.5% Major Events MRDT), property tax and business-licence fees are the three instruments the City can actually levy, and together they recover an estimated <b>CAD 75–130M</b> of the <b>CAD 320–338M</b> committed — a coverage ratio of <b>23–32%</b> over the 36-month window, leaving a structural gap of <b>CAD 216–260M</b>. How wide that gap really is turns on one contested number: departments inside City Hall assume displacement anywhere from <b>8–12%</b> to <b>35–45%</b>. Figures are scenario estimates, not forecasts.',
     // 01 · Research question & approach — frames the decision question, the
     // shock, the counterfactual baseline, and the NARROW outcome variables.
     research: {
@@ -841,7 +845,7 @@ export const USE_CASE_DEMOS = [
       kpis: [
         { value: '23–32%', label: 'Municipal coverage ratio (tax revenue ÷ committed cost)', sub: 'accommodation + property + business licence, against CAD 320–338M', foot: 'net · 36 months · vs. no-matches baseline', primary: true },
         { value: 'CAD 216–260M', label: 'Structural funding gap', sub: 'what the three municipal instruments cannot close', foot: 'net · 36 months · vs. baseline' },
-        { value: '8–45%', label: 'Displacement assumption, across City units', sub: 'Finance 8–12% · Audit &amp; Risk 18–22% · Revenue Projections 35–45%', foot: 'the widest single driver of the coverage range' },
+        { value: '8–12% vs 35–45%', label: 'Displacement assumption, Finance vs Revenue Projections', sub: 'Audit &amp; Risk sits between them at 18–22%', foot: 'the widest single driver of the coverage range' },
       ],
       // Three numbered findings — analyst register: each = a number + the mechanism.
       findings: [
@@ -895,6 +899,7 @@ export const USE_CASE_DEMOS = [
   // ── 17 · Trade policy — US import tariff incidence ─────────────────────
   {
     id: 'tariffs-incidence',
+    heroFinding: 'About <b>USD 1,700</b> a year for a household in the bottom two income deciles — and those deciles carry <b>35–40%</b> of the total welfare loss while capturing only <b>8–12%</b> of the revenue benefit. Every dollar the Treasury collects costs households <b>USD 1.30–1.60</b> in foregone consumption, widening to <b>2.1–3.5:1</b> once pass-through varies across import categories and retail margins. Independent CBO figures put the hit to after-tax income at <b>2%</b> for the bottom 95% of households against <b>1.7–1.5%</b> for top earners. Figures are scenario estimates, not forecasts.',
     methodHeadline: 'We rebuild tariff incidence as a live <b>505-agent</b> world model, run over <b>10 rounds</b> against a US economy where the April 2025 measures were never enacted.',
     methodNarrative: 'A fiscal authority and customs revenue office, importers and retailers, and households across the income deciles each form and revise positions as the tariffs pass through. Price pass-through, the CPI effect, cost per household by decile, revenue raised and the GDP drag are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
@@ -925,7 +930,7 @@ export const USE_CASE_DEMOS = [
         { name: 'Share of welfare loss borne by bottom two deciles', lo: 35, hi: 40, primary: true },
         { name: 'Share of Treasury benefit they capture', lo: 8, hi: 12 },
       ],
-      conclusion: 'Over 24 months the Treasury collected an estimated <b>USD 87.8–90.9B</b> in tariff revenue, against a household welfare loss <b>1.3–1.6×</b> as large — every dollar collected costs households <b>USD 1.30–1.60</b> in foregone consumption, and <b>2.1–3.5×</b> once pass-through variation across import categories is allowed for. The loss is not shared evenly: the bottom two income deciles bear <b>35–40%</b> of it, roughly <b>USD 1,700</b> a year per household, while capturing only <b>8–12%</b> of the revenue benefit. Independent CBO figures put 2025 tariff revenue at <b>USD 264B</b> and the hit to after-tax income at <b>2%</b> for the bottom 95% of households against <b>1.5–1.7%</b> for top earners',
+      conclusion: 'Over 24 months the Treasury collected an estimated <b>USD 87.8–90.9B</b> in tariff revenue, against a household welfare loss <b>1.3–1.6×</b> as large — every dollar collected costs households <b>USD 1.30–1.60</b> in foregone consumption, and <b>2.1–3.5×</b> once pass-through variation across import categories is allowed for. The loss is not shared evenly: the bottom two income deciles bear <b>35–40%</b> of it, roughly <b>USD 1,700</b> a year per household, while capturing only <b>8–12%</b> of the revenue benefit. Independent CBO figures put 2025 tariff revenue at <b>USD 264B</b> and the hit to after-tax income at <b>2%</b> for the bottom 95% of households against <b>1.7–1.5%</b> for top earners',
       kpis: [
         { value: '1.3–1.6:1', label: 'Household welfare loss per dollar of Treasury revenue', sub: 'deteriorates to 2.1–3.5:1 with pass-through variation', foot: 'net · 24 months · vs. no-tariff baseline', primary: true },
         { value: '35–40% vs 8–12%', label: 'Bottom two deciles: share of loss borne vs benefit captured', sub: 'about USD 1,700 a year per household', foot: 'the regressivity, stated as a gap' },
@@ -935,7 +940,7 @@ export const USE_CASE_DEMOS = [
         'Welfare-to-revenue ratio <b>1.3–1.6:1</b> over 24 months, widening to <b>2.1–3.5:1</b> once pass-through varies across import categories and retail margins.',
         'Bottom two income deciles bear <b>35–40%</b> of aggregate household welfare loss — about <b>USD 1,700</b> a year per household — while capturing <b>8–12%</b> of the Treasury benefit.',
         'Treasury collected an estimated <b>USD 87.8–90.9B</b> over 24 months against a <b>USD 370B</b> annual import base; initial official projections of USD 180–240B a year were not realised.',
-        'Independent CBO figures: <b>USD 264B</b> of tariff revenue in 2025, with after-tax income down <b>2%</b> for the bottom 95% of households against <b>1.5–1.7%</b> for top earners.',
+        'Independent CBO figures: <b>USD 264B</b> of tariff revenue in 2025, with after-tax income down <b>2%</b> for the bottom 95% of households against <b>1.7–1.5%</b> for top earners.',
       ],
     },
     hero: [
