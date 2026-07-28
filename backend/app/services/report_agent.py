@@ -75,6 +75,50 @@ def _build_config_hints(section_title: str,
     out = []
     title_lower = (section_title or "").lower()
 
+    # ── Calibration (methodology chapter only) ────────────────────────────
+    # Stating this as rule #6 of ten in the shared section discipline did not
+    # work: when the writer is on "Core Findings" the rule is irrelevant
+    # noise, and by the time it writes Methodology the requirement is diluted
+    # by nine competing rules. Observed: a full run with zero occurrences of
+    # the word "Calibration". Inject it alone, only for the chapter that owns
+    # it, so it has no competition.
+    if "methodolog" in title_lower or "key metric" in title_lower:
+        out.append(
+            "[Calibration — 本章必须交付的独立小节]\n"
+            "在本章内输出一个三级标题,标题逐字为 `### Calibration`。"
+            "内容只能是下面两种之一,不得省略、不得改写成别的说法:\n"
+            "  (a) 已校准 —— 一张 markdown 表,每行 [Model value | Observed value | "
+            "Deviation % | Source URL];观测值必须来自 web_search,URL 要完整可点。\n"
+            "  (b) 未校准 —— 逐字输出这一句(不得改写):\n"
+            "      \"This report has not been externally calibrated: no model output has "
+            "been checked against a realised observation. All figures are model-derived "
+            "scenario estimates and should be read accordingly.\"\n"
+            "选 (a) 还是 (b) 取决于你是否真的取到了可对照的观测值。"
+            "拿不到就诚实选 (b) —— 编造对照行比承认未校准严重得多。"
+            "⚠️ 本章若搜不到 `### Calibration` 这个标题,即为不合格。"
+        )
+
+    # ── First-mention plain language for the counterfactual baseline ──────
+    # Every report here is baseline-relative, so the abstract opens with
+    # "Against a counterfactual 2026 without matches…". Readers who are not
+    # methodologists parse that as "the model thinks the event didn't happen"
+    # — a real reader did. Keep the method, drop the jargon up front.
+    if ("executive" in title_lower or "summary" in title_lower
+            or "situation" in title_lower):
+        out.append(
+            "[反事实基线的首次表述 — 用白话]\n"
+            "本章(以及摘要)首次提到反事实基线时,**不要**直接用 "
+            "\"counterfactual\" 这个术语 —— 读者会误以为你在说事件没有发生。"
+            "改用日常说法,例如 \"measured against what Vancouver's economy would "
+            "have done in 2026 without the tournament\" / \"compared with what would "
+            "have happened had the policy not been enacted\"。"
+            "该术语只有在方法章正式定义之后才可以使用。\n"
+            "此外,在执行摘要里用一句话点明这个做法的价值,例如:"
+            "\"Most impact studies report gross activity; this one reports only what "
+            "would not have happened anyway.\" —— 这解释了本报告的数字为何低于"
+            "常见宣传口径,是可信度而非缺陷。"
+        )
+
     is_scenario = "scenario" in title_lower
     if is_scenario or scenario_mode != "dual":
         # Always communicate scenario_mode for Scenario Analysis. For
