@@ -44,7 +44,7 @@ export const USE_CASE_DEMOS = [
   // ── 0 · National strategy — Gulf diversification ──────────────────────
   {
     id: 'diversification',
-    methodHeadline: 'We rebuild the <b>$20B</b> funding decision as a <b>2,000-agent</b> world model, run against a no-program counterfactual.',
+    methodHeadline: 'We rebuild the <b>$20B</b> programme as a live <b>500-agent</b> world model, run over <b>10 rounds</b> against a Saudi economy where the same capital stays in the sovereign portfolio.',
     methodNarrative: 'Finance and planning ministries, sector regulators, private-sector firms, investors and workers each form and revise positions as the $20B commitment unfolds. The non-oil GDP share, private-sector employment, foreign direct investment and non-oil sector growth are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
       { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 2,000 agents. Stakeholder agents (finance & planning ministries, sector regulators, firms, investors and workers) take positions, and the economy-wide response is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
@@ -60,11 +60,12 @@ export const USE_CASE_DEMOS = [
       horizonLabel: 'Over 5 years',
     },
     scenario: 'A Gulf economy commits $20B to accelerate non-oil sectors over five years. Model the impact on GDP composition, private-sector employment, and foreign direct investment.',
-    params: { timeHorizon: '5y', agentCount: 2000 },
+    params: { timeHorizon: '5y', agentCount: 500 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_ef252ee2c063 (triple-scenario, 500 profiles)
     hero: [
-      { num: '<em>58–62</em>%', label: 'Non-oil share of GDP<br><span>by year 5, base case</span>' },
-      { num: '<em>1.7–1.8</em>×', label: 'Employment multiplier<br><span>jobs created per direct role</span>' },
-      { num: '+<em>6.5–8.2</em>%', label: 'Non-oil sector growth<br><span>annual, base case</span>' },
+      { num: '<em>61</em>%', label: 'Odds of hitting the Vision 2030 target<br><span>range 52–71% across scenarios</span>' },
+      { num: '+<em>2.3–3.1</em>pp', label: 'Marginal lift to non-oil GDP share<br><span>over a baseline already growing 3.2%/yr</span>' },
+      { num: '<em>68–75</em>%', label: 'New jobs going to Saudi nationals<br><span>187–234K of 300–365K total</span>' },
     ],
     feed: [
       { name: 'Layla Haddad', handle: '@freezone_jobs', round: 14, text: 'Started at the new logistics hub in the free zone today — pay is ~18% above my last role and they\'re still hiring hard. The non-oil push is real on the ground.', up: 1840, repost: 420, sentiment: 'POSITIVE' },
@@ -72,30 +73,33 @@ export const USE_CASE_DEMOS = [
       { name: 'Omar Farouk', handle: '@sme_voice', round: 47, text: 'Every anchor contract still goes to the big players. Without a local-content mandate, SMEs like mine never get into the supply chain. The benefit isn\'t reaching us.', up: 1310, repost: 540, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'Non-oil GDP share by year 5, by scenario',
-      horizon: '5-year program window',
-      axisLabel: 'Non-oil sectors as % of total GDP (from ~50–55% today)',
-      headline: 'A genuine, durable shift off oil — the non-oil economy moves from a slim majority (<b>~50–55%</b>) to a clear one, with private-sector jobs and FDI following.',
-      headlineLabel: 'base case, by year 5',
-      unit: 'pct',
+      // The programme's MARGINAL contribution, separated from the Vision 2030
+      // baseline trend — non-oil employment grows 3.2% a year without it, and
+      // crediting that trend to the $20B is the easiest way to overstate it.
+      metric: 'Jobs the programme creates, Saudi nationals vs expatriates',
+      horizon: '5-year programme window, marginal over the Vision 2030 baseline',
+      axisLabel: 'Private-sector jobs created by the programme (thousands)',
+      headline: 'The programme moves the non-oil share of GDP <b>2.3–3.1 percentage points</b> beyond the trend that was already running — and it hits Vision 2030\'s target on a coin flip: <b>61%</b>.',
+      headlineLabel: 'marginal effect, over 5 years',
+      unit: 'k',
+      unitSuffix: 'K',
       signed: false,
       barsFromZero: true,
       estimates: [
-        { name: 'Downside', lo: 54, hi: 56 },
-        { name: 'Base', lo: 58, hi: 62, primary: true },
-        { name: 'Upside', lo: 63, hi: 65 },
+        { name: 'Jobs for Saudi nationals', lo: 187, hi: 234, primary: true },
+        { name: 'Jobs for expatriates', lo: 120, hi: 145 },
       ],
-      conclusion: 'The $20B program lifts the non-oil GDP share to <b>58–62%</b> by year 5 (from ~50–55%), with <b>320–420K net jobs</b> and a near-doubling of annual FDI.',
+      conclusion: 'The $20B programme adds <b>2.3–3.1 percentage points</b> to the non-oil share of GDP over five years — measured against a baseline in which non-oil employment was already growing <b>3.2%</b> a year without it. It creates <b>300,000–365,000</b> private-sector jobs in total, of which <b>187,000–234,000</b> (<b>68–75%</b>) go to Saudi nationals and <b>120,000–145,000</b> to expatriates, at a budget cost of <b>USD 52,000–72,000</b> per job. The probability it reaches Vision 2030\'s published non-oil target within five years is <b>52–71%</b>, base case <b>61%</b>.',
       kpis: [
-        { value: '58–62%', label: 'Non-oil GDP share by year 5', sub: 'from ~50–55% today', primary: true },
-        { value: '320–420K', label: 'Net private-sector jobs', sub: 'central case' },
-        { value: '1.8×', label: 'Employment multiplier', sub: 'jobs per direct role' },
+        { value: '61%', label: 'Probability of hitting the Vision 2030 target', sub: 'range 52–71% across scenarios', foot: 'within 5 years · vs. published target', primary: true },
+        { value: '+2.3–3.1pp', label: 'Marginal lift to non-oil GDP share', sub: 'over and above the 3.2%/yr baseline trend', foot: 'net · 5 years · vs. no-programme baseline' },
+        { value: '68–75%', label: 'Share of new jobs going to Saudi nationals', sub: '187–234K of 300–365K total; expatriates take 120–145K', foot: 'the test Vision 2030 actually set' },
       ],
       details: [
-        'Non-oil GDP share by year 5: downside <b>54–56%</b>, base <b>58–62%</b>, upside up to <b>65%</b>.',
-        'Non-oil sector growth accelerates to <b>6.5–8.2%</b> annually in years 2–4, at peak deployment.',
-        'FDI nearly doubles once 100% foreign ownership and streamlined licensing are credible — a step change, not a smooth response to subsidy size.',
-        'Skilled-labour supply is the binding constraint; gains concentrate in logistics, advanced manufacturing, and tourism.',
+        'Marginal contribution to the non-oil GDP share: <b>+2.3–3.1 percentage points</b> over five years, isolated from a baseline already growing <b>3.2%</b> annually.',
+        'Total programme employment <b>300,000–365,000</b>: Saudi nationals <b>187,000–234,000</b> (<b>68–75%</b>), expatriates <b>120,000–145,000</b> (<b>25–32%</b>), at <b>USD 52,000–72,000</b> of budget per job.',
+        'Probability of reaching the published Vision 2030 non-oil target within five years: <b>52–71%</b>, base case <b>61%</b>.',
+        'The decisive driver is private-sector capital expenditure response, which accounts for <b>70%</b> of outcome variance — not the size of the subsidy.',
       ],
     },
     report: diversificationReport, // real generated report (./reports/diversification.js)
@@ -367,11 +371,11 @@ export const USE_CASE_DEMOS = [
   // ── 7 · Sovereign tech / AI — Abu Dhabi $25B AI infrastructure ────────
   {
     id: 'sovereign-ai',
-    methodHeadline: 'We rebuild the <b>$25B</b> funding decision as a live <b>497-agent</b> world model, run over <b>10 rounds</b> against a no-program counterfactual.',
+    methodHeadline: 'We rebuild the <b>$25B</b> funding decision as a live <b>481-agent</b> world model, run over <b>10 rounds</b> against a no-program counterfactual.',
     scenario: 'For a national government weighing whether to commit $25B of sovereign capital to an AI buildout — data centers, subsidized compute, a national AI fund — the gross activity it generates, and whether the public return covers the commitment by 2031',
     params: { timeHorizon: '7y', agentCount: 500 },
-    run: { agents: 497, rounds: 10 }, // real telemetry from proj_dff70b6578ce (dual-scenario)
-    heroFinding: 'The <b>$25B program does not demonstrably pay for itself by 2031</b>. Our simulation estimates <b>$28–48B</b> of gross incremental activity through 2031 (base) against the $25B commitment plus recurring subsidies — but the modeled net fiscal position is <b>−$10B to +$5B</b>, the fiscal coverage ratio <b>0.6–1.2×</b>, and payback <b>8–15 years</b> (beyond 2031 in part of the range). Gross activity is not tax receipts. Figures are scenario estimates, not forecasts.',
+    run: { agents: 481, rounds: 10 }, // real telemetry from proj_e8300ebb0a37 (dual-scenario, 481 profiles from a 480 target)
+    heroFinding: 'No — not on its own books. Coverage comes in at <b>0.62–0.71</b> by 2031, and it only approaches break-even when value captured offshore is counted as a return. Of the incremental activity the commitment generates, <b>USD 9.8–11.4B</b> stays inside Abu Dhabi while <b>USD 5.7–6.8B</b> accrues offshore. Split into three pools that must not be blended: portfolio gains <b>USD 15.8–19.2B</b> held by the investment vehicle, fiscal receipts <b>USD 5.2–7.1B</b> available to the emirate budget, and the remainder captured by foreign partners and chip vendors. Figures are scenario estimates, not forecasts.',
     research: {
       decision: 'A national government deciding whether to commit $25B of sovereign capital — plus recurring compute subsidies — to an AI buildout (hyperscale data centers, subsidized compute, a national AI fund), before fiscal coverage, talent and power capacity are demonstrated.',
       question: 'For that decision: how much gross activity, GDP and jobs does the program add, and does the public return cover the $25B commitment and its subsidies by 2031?',
@@ -380,16 +384,16 @@ export const USE_CASE_DEMOS = [
       outcomeVars: 'Gross incremental activity (direct + indirect) · GDP contribution · net fiscal position & coverage ratio · payback period · binding constraints (talent, power).',
       horizonLabel: 'Through 2031 + long-run structural effect',
     },
-    methodNarrative: 'We instantiate a <b>497-agent</b> world model of the actors in this decision — finance, energy, labor, education, industry and regulatory bodies, plus firms and talent — and run it over <b>10 rounds</b> against a no-program counterfactual, with the capital commitment and recurring subsidy counted in the fiscal test. Activity, GDP, jobs and the fiscal position are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
+    methodNarrative: 'We instantiate a <b>481-agent</b> world model of the actors in this decision — finance, energy, labor, education, industry and regulatory bodies, plus firms and talent — and run it over <b>10 rounds</b> against a no-program counterfactual, with the capital commitment and recurring subsidy counted in the fiscal test. Activity, GDP, jobs and the fiscal position are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
-      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 497 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 481 autonomous agents over 10 rounds, forward projection.' },
       { key: 'baseline', title: 'Baseline vs. program', status: 'active', detail: 'Dual-scenario run — a no-program counterfactual and the $25B program; every figure is the deviation, with the commitment and subsidy counted as fiscal costs.' },
       { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public sovereign-AI, fiscal and energy-capacity sources cited in the report; IO / CGE / Monte-Carlo framework.' },
     ],
     hero: [
-      { num: '<em>18.4</em>GW', label: 'AI data-center capacity<br><span>projected by 2035</span>' },
-      { num: '<em>12,000</em>+', label: 'High-skill jobs created<br><span>by 2033, base case</span>' },
-      { num: '<em>11.7→18</em>%', label: 'Digital economy share<br><span>of non-oil GDP, base case</span>' },
+      { num: '<em>0.62–0.71</em>', label: 'Coverage ratio by 2031<br><span>counting only returns that stay in the emirate</span>' },
+      { num: 'USD <em>9.8–11.4</em>B', label: 'Activity that stays inside Abu Dhabi<br><span>against USD 5.7–6.8B accruing offshore</span>' },
+      { num: '<em>8–15</em>GW', label: 'Installed compute by 2031<br><span>70–130 TWh a year — the payback linchpin</span>' },
     ],
     feed: [
       { name: 'Sara Al-Mansoori', handle: '@compute_founder', round: 13, text: 'Got our startup onto the subsidized compute tier this month — training runs that were impossible on our budget are suddenly viable. This is the single biggest unlock for local AI builders. #SovereignAI', up: 1880, repost: 510, sentiment: 'POSITIVE' },
@@ -397,27 +401,26 @@ export const USE_CASE_DEMOS = [
       { name: 'Omar Reagan', handle: '@power_grid_watch', round: 48, text: 'Nobody\'s talking about the power bill. Hyperscale AI at this scale draws gigawatts — either it crowds out the grid or we\'re quietly subsidizing energy for foreign cloud tenants. Diversification for whom?', up: 1240, repost: 590, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'Gross incremental activity by scenario, through 2031',
+      metric: 'What lands inside Abu Dhabi vs what accrues offshore, through 2031',
       headline: 'Plenty of gross activity, but no clear fiscal payback — the <b>$25B</b> buildout doesn\'t demonstrably cover its cost within the decade.',
       horizon: 'through 2031, vs a no-program counterfactual',
-      axisLabel: 'Gross incremental activity, USD (through 2031) — scenario estimate, not a forecast',
+      axisLabel: 'Incremental activity by where it lands, USD (through 2031) — scenario estimate, not a forecast',
       unit: 'usdM',
       signed: false,
       barsFromZero: true,
       light: true,
       exhibitLabel: 'Exhibit 1',
-      exhibitNote: 'Even the base case ($28–48B gross) is <b>not</b> fiscal coverage: against the $25B commitment plus subsidies, the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 years</b>. Gross activity is not tax receipts.',
-      exhibitSource: 'Source · Loka multi-agent simulation (proj_dff7) · IO + CGE + Monte-Carlo · bear/base/bull p = 0.25 / 0.55 / 0.20',
+      exhibitNote: 'Of the incremental activity, <b>USD 9.8–11.4B</b> lands inside the emirate against <b>USD 5.7–6.8B</b> offshore. Counting only what stays, coverage of the <b>USD 25B</b> commitment is <b>0.62–0.71</b> by 2031 — the ratio reaches break-even only if offshore capture is credited as a return.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_e830 · 481 agents / 10 rounds) · IO + CGE + Monte-Carlo · three-pool accounting',
       estimates: [
-        { name: 'Bear (p 0.25)', lo: 14000, hi: 28000 },
-        { name: 'Base (p 0.55)', lo: 28000, hi: 48000, primary: true },
-        { name: 'Bull (p 0.20)', lo: 40000, hi: 62000 },
+        { name: 'Stays inside the emirate', lo: 9800, hi: 11400, primary: true },
+        { name: 'Accrues offshore', lo: 5700, hi: 6800 },
       ],
-      conclusion: 'The $25B program does not demonstrably pay for itself by 2031. It generates an estimated <b>$28–48B</b> of gross incremental activity (base) and a <b>+8–15pp</b> GDP contribution — but against the $25B commitment plus recurring subsidies, the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, and payback <b>8–15 years</b>. The upside is real; full fiscal coverage by 2031 is not established.',
+      conclusion: 'The commitment does not cover itself on its own books by 2031: coverage is <b>0.62–0.71</b>, reaching break-even only when offshore value capture is counted. The three return pools stay separate by design — portfolio gains <b>USD 15.8–19.2B</b>, fiscal receipts <b>USD 5.2–7.1B</b>, and value captured by foreign partners and chip vendors — because blending them is what turns a shortfall into an apparent break-even. Installed compute reaches <b>8–15 GW</b> by 2031, drawing <b>70–130 TWh</b> a year, and electricity cost is the binding constraint on payback timing alongside high-skill employment density. Figures are scenario estimates, not forecasts.',
       kpis: [
-        { value: '−$10B to +$5B', label: 'Net fiscal position through 2031', sub: 'coverage 0.6–1.2× · payback 8–15 yrs', foot: 'net · incl. capital + subsidy · vs. no-program', primary: true },
-        { value: '$28–48B', label: 'Gross incremental activity', sub: 'base scenario, through 2031', foot: 'gross · through 2031 · vs. baseline' },
-        { value: '+8–15pp', label: 'GDP contribution', sub: 'base scenario, vs baseline', foot: 'net · through 2031 · vs. baseline' },
+        { value: '0.62–0.71', label: 'Coverage ratio by 2031', sub: 'counting only returns that stay inside the emirate', foot: 'net · through 2031 · vs. portfolio counterfactual', primary: true },
+        { value: 'USD 9.8–11.4B', label: 'Incremental activity that stays in Abu Dhabi', sub: 'against USD 5.7–6.8B that accrues offshore', foot: 'gross · through 2031 · vs. baseline' },
+        { value: '8–15 GW', label: 'Installed compute by 2031', sub: '70–130 TWh a year; electricity cost is the binding constraint', foot: 'the linchpin on payback timing' },
       ],
       findings: [
         { n: '01', title: 'Gross upside does not establish fiscal break-even', body: 'The base case produces <b>$28–48B</b> of gross incremental activity through 2031 against a <b>$25B</b> commitment plus recurring subsidies — but the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 years</b> (beyond 2031 in part of the range).' },
@@ -787,7 +790,7 @@ export const USE_CASE_DEMOS = [
     id: 'world-cup-2026',
     scenario: 'Vancouver has hosted its seven FIFA World Cup 2026 matches at BC Place, a stadium that already existed — so the public bill is operations, security and transport rather than venue construction. For the City of Vancouver and the Province of British Columbia: how much genuinely new tax revenue the matches generate, how that compares with the public cost each level committed, and how much of any gain outlasts the tournament',
     params: { timeHorizon: '52w', agentCount: 500 },
-    run: { agents: 500, rounds: 10 }, // real telemetry from proj_8c3bb67ac758 (triple-scenario, 501 profiles)
+    run: { agents: 501, rounds: 10 }, // real telemetry from proj_c5b241517004 (dual-scenario; 501 profiles instantiated from a 500 target)
     // ── Vancouver municipal-finance run (proj_8c3bb67ac758) — real figures ──
     // The finding that carries the page: the official coverage ratio is a
     // blended provincial+municipal number, and blending is what hides the
@@ -806,7 +809,7 @@ export const USE_CASE_DEMOS = [
     },
     // 02 · Method — a one-line conclusion headline + a quieter description
     // (MGI/OWID "title + note" structure). Honest: only what the run did.
-    methodHeadline: 'We rebuild Vancouver\'s hosting bill as a live <b>500-agent</b> world model, run over <b>10 rounds</b> against a 2026 Vancouver without the matches.',
+    methodHeadline: 'We rebuild Vancouver\'s hosting bill as a live <b>501-agent</b> world model, run over <b>10 rounds</b> against a 2026 Vancouver without the matches.',
     methodNarrative: 'City of Vancouver finance, engineering, police and parks departments, the BC Ministry of Finance, PavCo as stadium operator, hoteliers and residents each form and revise positions as the accounting unfolds. Tax additionality, retained activity and the coverage ratio are read off the agents\' aggregated behaviour — scenario estimates grounded in the public sources cited throughout, not forecasts.',
     // 02 · Method — only what this run actually did (status:'active').
     method: [
@@ -892,10 +895,10 @@ export const USE_CASE_DEMOS = [
   // ── 17 · Trade policy — US import tariff incidence ─────────────────────
   {
     id: 'tariffs-incidence',
-    methodHeadline: 'We rebuild tariff incidence as a <b>497-agent</b> world model, run over <b>10 rounds</b> against a pre-tariff counterfactual.',
+    methodHeadline: 'We rebuild tariff incidence as a live <b>505-agent</b> world model, run over <b>10 rounds</b> against a US economy where the April 2025 measures were never enacted.',
     methodNarrative: 'A fiscal authority and customs revenue office, importers and retailers, and households across the income deciles each form and revise positions as the tariffs pass through. Price pass-through, the CPI effect, cost per household by decile, revenue raised and the GDP drag are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
-      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 497 agents over 10 rounds. Stakeholder agents (fiscal authority, customs, importers, retailers and households across income deciles) take positions, and the economy-wide incidence is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 505 agents over 10 rounds. Stakeholder agents (fiscal authority, customs, importers, retailers and households across income deciles) take positions, and the economy-wide incidence is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
       { key: 'baseline', title: 'Counterfactual (baseline vs. tariffs)', status: 'active', detail: 'A dual-scenario run — a pre-tariff price-and-demand baseline and the new-tariff scenario; every figure is the deviation, with gross revenue separated from net welfare loss.' },
       { key: 'sources', title: 'Data sources', status: 'active', detail: 'The Fed\'s real-time tariff pass-through methodology plus public trade and household-expenditure statistics cited in the report.' },
     ],
@@ -908,37 +911,37 @@ export const USE_CASE_DEMOS = [
       horizonLabel: 'Over 1–2 years',
     },
     scenario: 'Model who bears a new round of US import tariffs using the Fed\'s real-time pass-through methodology — price pass-through, CPI effect, cost per household, revenue raised, and the GDP drag, split by income decile and separating gross revenue from net welfare loss.',
-    params: { timeHorizon: '2y', agentCount: 2000 },
-    run: { agents: 497, rounds: 10 }, // real telemetry from proj_26e3ba163873
+    params: { timeHorizon: '2y', agentCount: 500 },
+    run: { agents: 505, rounds: 10 }, // real telemetry from proj_5fa9ca23868f (triple-scenario, 505 profiles from a 500 target)
     outcome: {
-      metric: 'Who bears it — tariff burden by income group',
+      metric: 'Who bears the welfare loss vs who captures the Treasury gain',
       horizon: '1–2 years, trending to long-run',
-      axisLabel: 'Effective tariff burden as % of household income',
-      headline: 'A hidden, regressive tax — it lands on consumers, not exporters, and hits the poorest households hardest.',
-      headlineLabel: 'poorest tenth vs. richest tenth',
+      axisLabel: 'Share of the total, by income group (%) — bottom two deciles vs the rest',
+      headline: 'Households lose <b>USD 1.30–1.60</b> of consumption for every dollar the Treasury collects — and the bottom two deciles carry <b>35–40%</b> of that loss while capturing <b>8–12%</b> of the benefit.',
+      headlineLabel: 'bottom two deciles, over 24 months',
       unit: 'pct',
       signed: false,
       estimates: [
-        { name: 'Bottom 3 deciles', lo: 4.5, hi: 6, primary: true },
-        { name: 'Middle (deciles 4–7)', lo: 2, hi: 3.5 },
-        { name: 'Top 3 deciles', lo: 0.8, hi: 1.2 },
+        { name: 'Share of welfare loss borne by bottom two deciles', lo: 35, hi: 40, primary: true },
+        { name: 'Share of Treasury benefit they capture', lo: 8, hi: 12 },
       ],
-      conclusion: 'Tariffs are a hidden, regressive tax: consumers absorb <b>85–100%</b> of the cost — about <b>$700–1,200 per household</b> a year — and the poorest tenth pay <b>4–6×</b> the relative burden of the richest.',
+      conclusion: 'Over 24 months the Treasury collected an estimated <b>USD 87.8–90.9B</b> in tariff revenue, against a household welfare loss <b>1.3–1.6×</b> as large — every dollar collected costs households <b>USD 1.30–1.60</b> in foregone consumption, and <b>2.1–3.5×</b> once pass-through variation across import categories is allowed for. The loss is not shared evenly: the bottom two income deciles bear <b>35–40%</b> of it, roughly <b>USD 1,700</b> a year per household, while capturing only <b>8–12%</b> of the revenue benefit. Independent CBO figures put 2025 tariff revenue at <b>USD 264B</b> and the hit to after-tax income at <b>2%</b> for the bottom 95% of households against <b>1.5–1.7%</b> for top earners',
       kpis: [
-        { value: '85–100%', label: 'Consumer pass-through', sub: 'long-run, after ~7-mo lag', primary: true },
-        { value: '$700–1,200', label: 'Cost per household / yr', sub: 'hidden consumption tax' },
-        { value: '4–6×', label: 'Regressivity', sub: 'poorest vs. richest decile' },
+        { value: '1.3–1.6:1', label: 'Household welfare loss per dollar of Treasury revenue', sub: 'deteriorates to 2.1–3.5:1 with pass-through variation', foot: 'net · 24 months · vs. no-tariff baseline', primary: true },
+        { value: '35–40% vs 8–12%', label: 'Bottom two deciles: share of loss borne vs benefit captured', sub: 'about USD 1,700 a year per household', foot: 'the regressivity, stated as a gap' },
+        { value: 'USD 87.8–90.9B', label: 'Tariff revenue actually collected', sub: 'over 24 months, against a USD 370B annual import base', foot: 'gross · 24 months · vs. baseline' },
       ],
       details: [
-        'Burden by income: bottom deciles pay <b>4.5–6% of income</b> vs <b>0.8–1.2%</b> for the top — an $18k family bears ~5%, a $250k family under 1%.',
-        'Pass-through rises from 55–70% near-term to 85–100% long-run; effective rates run 10–20% (up to 20–35% under escalation).',
-        'The Treasury collects <b>$70–120B</b> gross, but that is offset by deadweight loss and reduced household spending.',
+        'Welfare-to-revenue ratio <b>1.3–1.6:1</b> over 24 months, widening to <b>2.1–3.5:1</b> once pass-through varies across import categories and retail margins.',
+        'Bottom two income deciles bear <b>35–40%</b> of aggregate household welfare loss — about <b>USD 1,700</b> a year per household — while capturing <b>8–12%</b> of the Treasury benefit.',
+        'Treasury collected an estimated <b>USD 87.8–90.9B</b> over 24 months against a <b>USD 370B</b> annual import base; initial official projections of USD 180–240B a year were not realised.',
+        'Independent CBO figures: <b>USD 264B</b> of tariff revenue in 2025, with after-tax income down <b>2%</b> for the bottom 95% of households against <b>1.5–1.7%</b> for top earners.',
       ],
     },
     hero: [
-      { num: '<em>85–100</em>%', label: 'Consumer pass-through<br><span>long-run, after the ~7-month lag</span>' },
-      { num: '$<em>700–1,200</em>', label: 'Cost per household / yr<br><span>hidden consumption tax</span>' },
-      { num: '<em>4–6</em>×', label: 'Regressivity<br><span>bottom-decile burden vs. top decile</span>' },
+      { num: '<em>1.3–1.6</em>:1', label: 'Household loss per dollar of revenue<br><span>2.1–3.5:1 with pass-through variation</span>' },
+      { num: '<em>35–40</em>%', label: 'Share of the loss on the bottom two deciles<br><span>while capturing 8–12% of the benefit</span>' },
+      { num: 'USD <em>264</em>B', label: 'Tariff revenue in 2025<br><span>CBO, independent of this simulation</span>' },
     ],
     feed: [
       { name: 'Customs & Revenue Desk', handle: '@cbp_receipts', round: 11, text: 'Gross tariff receipts through CBP are running ~18% above prior-year baseline — the Treasury take is real ($70–120B). But gross revenue isn\'t net benefit once you subtract the deadweight loss and the household hit.', up: 1690, repost: 470, sentiment: 'NEUTRAL' },
