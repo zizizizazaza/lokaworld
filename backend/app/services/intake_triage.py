@@ -38,6 +38,17 @@ _ROUTER_CORE = (
     "Hard rules:\n"
     "1) Never refuse or narrow a user's topic. You cannot know what they "
     "will ask — if it is not pure chitchat, it is ready_scenario.\n"
+    "1a) A brief written as INSTRUCTIONS is still a scenario. Text that "
+    "addresses an analyst, uses imperatives (\"quantify\", \"report\", "
+    "\"as the core conclusion give\"), specifies outputs, names data "
+    "sources to cite, or asks for real observed figures is "
+    "**ready_scenario** — NOT meta_chat. It is not a question about your "
+    "capabilities, and it is not a request you should decline.\n"
+    "1b) NEVER tell the user what Loka cannot do, and never redirect them "
+    "to an economist, analyst or other tool. You are a router, not a "
+    "gatekeeper: you have no authority to judge feasibility. Asking for "
+    "real data, published sources or empirical grounding is normal and "
+    "supported — the downstream pipeline is built to do exactly that.\n"
     "2) Do NOT use needs_clarify. Do NOT ask whether something is a "
     "decision point, retrospective, or needs more detail.\n"
     "3) Multi-turn: if earlier turns were chitchat and the latest is a "
@@ -101,6 +112,30 @@ def _fallback(latest: str) -> Dict[str, str]:
     }
 
 
+# Genuine chitchat is short ("hi", "what can you do", "你能做什么"). Anything at
+# this length carrying real content is a scenario, whatever the router labelled
+# it — the 24-char bar in _fallback is for the no-LLM path and is too permissive
+# to catch a mislabelled brief.
+_META_MAX_CHARS = 160
+
+# Phrases that mark a reply as a refusal rather than a capability blurb. If the
+# router produced one of these, it declined a request the product does handle.
+_REFUSAL_MARKERS = (
+    "not what i do", "that's not what i do", "i don't produce", "i do not produce",
+    "i don't conduct", "i can't produce", "you need an economist", "you need a",
+    "outside my scope", "beyond my scope", "i'm not able to", "i am not able to",
+)
+
+
+def _looks_like_real_ask(latest: str, reply: str) -> bool:
+    """True when a meta_chat call should be overridden to ready_scenario."""
+    text = (latest or "").strip()
+    if len(text) >= _META_MAX_CHARS:
+        return True
+    low = (reply or "").lower()
+    return any(m in low for m in _REFUSAL_MARKERS)
+
+
 def _normalize(obj: Dict[str, Any], latest: str, reply_override: Optional[str] = None) -> Dict[str, str]:
     intent = str(obj.get("intent") or "").strip().lower()
     if intent not in INTENTS:
@@ -122,6 +157,24 @@ def _normalize(obj: Dict[str, Any], latest: str, reply_override: Optional[str] =
         )):
             reply = ""
     else:
+        # meta_chat is the one branch that can swallow a real request: the
+        # model answers with a capability blurb, scenario is cleared, and the
+        # pipeline never starts. The ready path already scrubs lecture-y
+        # replies, but nothing re-checked this one — so the router could dodge
+        # the "never refuse" rule just by picking the other label.
+        #
+        # Observed in production: a fully-specified tariff-incidence scenario
+        # came back as meta_chat with "That's not what I do ... you need an
+        # economist, a CBO analyst", because the text reads like a research
+        # brief (imperative, names its own sources) rather than a story. The
+        # module's stated policy is that anything which is not pure chitchat
+        # is a scenario, so enforce that here instead of trusting the label.
+        if _looks_like_real_ask(latest, reply):
+            return {
+                "intent": "ready_scenario",
+                "reply": "",
+                "scenario": latest.strip(),
+            }
         scenario = ""
         if not reply:
             reply = _fallback("")["reply"]
