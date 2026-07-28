@@ -101,7 +101,9 @@ Rules — violations get the sheet rejected by a machine validator:
    results (cite them in note); "MODELED" for your estimate;
    "ASSUMED" for pure working assumptions.
 6. Write ALL labels/notes in ENGLISH regardless of the question's language
-   (the product output language); keys stay English too.
+   (the product output language); keys stay English too. This is strict:
+   any Chinese characters in the output are a defect — translate metric
+   names into English, never keep or transliterate the original.
 7. Be conservative: plausible ranges beat impressive point values. Sanity-
    check magnitudes (e.g. tickets = attendance x realistic average price).
 """
@@ -458,16 +460,20 @@ def build_fact_sheet(
     _kv = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
     if _kv:
         kpi_block = (
-            "\n本话题的关键变量(来自世界模型 —— KPI 面板必须覆盖这些量,"
-            "每个都给出基线值与情景值;这是本领域该盯的核心指标):\n"
-            + "、".join(_kv) + "\n"
+            "\nKEY VARIABLES for this topic (from the world model — the KPI "
+            "panel MUST cover these, giving a baseline value and a scenario "
+            "value for each; they are the core metrics to track for this "
+            "domain). Report every label in ENGLISH:\n"
+            + ", ".join(_kv) + "\n"
         )
     # C1: a REAL no-event baseline sim ran — its aggregate is the baseline the
     # scenario is measured against. Tell the fact sheet to treat it as the
     # baseline reference (not an estimated one).
     if isinstance(baseline_summary, str) and baseline_summary.strip():
         kpi_block += (
-            "\n【已跑真实『无事件』反事实基线模拟 —— 结果请报相对它的偏差,不要凭空估基线】\n"
+            "\n[A real no-event counterfactual baseline simulation was run — "
+            "report results as DEVIATIONS from it; do not invent an estimated "
+            "baseline]\n"
             + baseline_summary.strip()[:1500] + "\n"
         )
     messages = [

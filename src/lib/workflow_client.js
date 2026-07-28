@@ -128,6 +128,7 @@ export async function planWorkflow({
   economicModels = [],
   analysisFocus = [],
   audience = '',
+  perspective = '',
   docText = '',
   topicAnalysis = null,
   eagerRun = false,
@@ -159,6 +160,10 @@ export async function planWorkflow({
   // 'organization'). Frames the report's narrative + recommendations for
   // the reader; never changes the simulation structure.
   if (audience) payload.audience = audience;
+  // The SPECIFIC seat the reader occupies (studio Step 3, free text) — e.g.
+  // "An individual affiliated with the Central Bank". Narrows `audience`
+  // above; framing only, same as audience.
+  if (perspective) payload.perspective = perspective;
   // User-confirmed step-0 classification + edited hierarchy — stamped on
   // the DAG so the stakeholder/profile nodes organise the run around it.
   if (topicAnalysis) payload.topic_analysis = topicAnalysis;

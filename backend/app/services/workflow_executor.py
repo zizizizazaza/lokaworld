@@ -1088,6 +1088,7 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         analysis_focus=list(getattr(dag, 'analysis_focus', []) or []),
         doc_text=getattr(dag, 'doc_text', None),
         audience=getattr(dag, 'audience', None),
+        perspective=getattr(dag, 'perspective', None),
     )
     # User-confirmed step-0 analysis (angle + edited hierarchy): the
     # stakeholder node trusts it instead of re-classifying.

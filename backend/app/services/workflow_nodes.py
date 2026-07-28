@@ -90,6 +90,10 @@ class NodeContext:
     # "Who's asking?" answer. Forwarded to /api/report/generate only;
     # shapes framing and recommendations, never simulation structure.
     audience: Optional[str] = None
+    # The specific reader seat (studio Step 3), free text — e.g. "An individual
+    # affiliated with the Central Bank". Same path as `audience` above:
+    # forwarded to /api/report/generate for framing only.
+    perspective: Optional[str] = None
     # Plain-text content extracted from the user's uploaded document
     # (see /api/project/extract-doc-text). When non-empty, the
     # stakeholder_expansion node forwards it as extra_context to the
@@ -1848,6 +1852,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "economic_models": list(ctx.economic_models or []),
                          "analysis_focus": list(ctx.analysis_focus or []),
                          "audience": ctx.audience or "",
+                         "perspective": ctx.perspective or "",
                          "key_variables": _key_vars,
                          "baseline_summary": _baseline_summary,
                          "time_horizon": ctx.time_horizon,
