@@ -56,6 +56,43 @@ def _ends_like_sentence(text: str) -> bool:
     return tail[-1] in "。．.!?！?…;；\"”'’)）]】』|>-"
 
 
+# Bare consulting-template section names. The planner prompt bans these
+# ("otherwise all reports look alike → failure") but the LLM still emits them
+# on some runs, and nothing checked — one production run shipped all seven
+# chapters as bare template names. A title passes if it carries a conclusion
+# after the type word (":" / "—"), so "Executive Summary — the tax does not
+# cover the bill" is fine while "Executive Summary" is not.
+_BARE_SECTION_NAMES = {
+    "executive summary", "situation assessment", "core findings",
+    "scenario analysis", "risk register", "implications",
+    "decision-relevant implications", "recommendations",
+    "methodology", "methodology & key metric construction",
+    "second-order effects", "conclusion",
+}
+
+
+def _bare_outline_titles(sections) -> List[str]:
+    """Return the section titles that are bare template names (no conclusion).
+
+    Used to reject a lazy outline and re-prompt. Methodology is exempt: the
+    planner prompt pins its name deliberately so the chapter is findable.
+    """
+    bad = []
+    for s in sections:
+        raw = (getattr(s, "title", "") or "").strip()
+        # Anything after ':' or an em/en dash is the conclusion clause.
+        head = re.split(r"[—–:]", raw, 1)[0].strip().lower().rstrip(".")
+        if not raw:
+            bad.append(raw)
+            continue
+        has_clause = len(re.split(r"[—–:]", raw, 1)) > 1 and len(raw) > len(head) + 6
+        if head in _BARE_SECTION_NAMES and not has_clause:
+            if head.startswith("methodology"):
+                continue  # name is pinned on purpose
+            bad.append(raw)
+    return bad
+
+
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
@@ -772,11 +809,23 @@ class ReportOutline:
     title: str
     summary: str
     sections: List[ReportSection]
-    
+    # Why this outline is what it is. "llm" = planner returned a usable
+    # outline. Anything else means we shipped the hardcoded consulting
+    # skeleton, whose bare section names ("Executive Summary", "Core
+    # Findings") are exactly the "too generic" failure the planner prompt
+    # exists to prevent. Previously this only surfaced as a container log
+    # line, so a fallback run was indistinguishable from a good one in the
+    # saved artefacts — a whole report shipped on the skeleton before anyone
+    # noticed. Carried into to_dict() so it lands in the project payload.
+    outline_source: str = "llm"
+    outline_error: str = ""
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "title": self.title,
             "summary": self.summary,
+            "outline_source": self.outline_source,
+            "outline_error": self.outline_error,
             "sections": [s.to_dict() for s in self.sections]
         }
     
@@ -2478,21 +2527,58 @@ class ReportAgent:
             # except-block's scenario-derived fallback.
             response = None
             _outline_err = None
+            _nudge = ""
             for _attempt in range(3):
                 try:
                     response = self.llm.chat_json(
                         messages=[
-                            {"role": "system", "content": system_prompt},
+                            {"role": "system", "content": system_prompt + _nudge},
                             {"role": "user", "content": user_prompt}
                         ],
-                        temperature=0.3
+                        temperature=0.3,
+                        # chat_json defaults to 4096, which this call outgrew:
+                        # 4–7 sections each carrying a full action title plus a
+                        # description ran past the cap, so the model emitted a
+                        # valid-looking but truncated object and every attempt
+                        # died on json.loads. Observed in production — three
+                        # straight failures, ~35s each (i.e. generating right up
+                        # to the cap), and the report shipped on the bare
+                        # skeleton. The outline is one call per report, so the
+                        # headroom is cheap.
+                        max_tokens=8192,
                     )
+                    # Reject a lazy outline the same way we reject a failed
+                    # call: bare template names are the "too generic" defect
+                    # the planner prompt is meant to prevent, and shipping
+                    # them silently is worse than one more LLM round-trip.
+                    _bare = _bare_outline_titles([
+                        type("_S", (), {"title": (s or {}).get("title", "")})
+                        for s in (response.get("sections") or [])
+                    ])
+                    if _bare and _attempt < 2:
+                        logger.warning(
+                            "outline attempt %d/3 returned bare template titles "
+                            "%s — re-prompting", _attempt + 1, _bare)
+                        _nudge = (
+                            "\n\n⚠️ 上一次你返回的章节标题是光秃秃的模板名:"
+                            + " / ".join(_bare)
+                            + "。这是明确禁止的。每个 title 都必须是 action title —— "
+                            "在类型词后面用破折号或冒号接上**这一章要证明的那句结论**"
+                            "(例:'Executive Summary — new local tax covers only a "
+                            "third of the public bill')。重新输出完整 JSON。"
+                        )
+                        response = None
+                        continue
+                    if _bare:
+                        logger.error(
+                            "outline still bare after 3 attempts: %s", _bare)
                     break
                 except Exception as _e:
                     _outline_err = _e
                     logger.warning(f"outline plan attempt {_attempt + 1}/3 failed: {_e}")
             if response is None:
-                raise _outline_err or RuntimeError("outline planning failed")
+                raise _outline_err or RuntimeError(
+                    "outline planning returned only bare template titles")
             
             if progress_callback:
                 progress_callback("planning", 80, t('progress.parsingOutline'))
@@ -2534,6 +2620,14 @@ class ReportAgent:
 
         except Exception as e:
             logger.error(t('report.outlinePlanFailed', error=str(e)))
+            # Loud + traceable: the bare-skeleton outline below is the single
+            # biggest silent quality regression this pipeline has (it reads as
+            # a normal report but every chapter title is a generic template
+            # name). Log the traceback and stamp the reason onto the outline
+            # so a batch of runs can be triaged from the saved payload rather
+            # than by diffing chapter titles by hand.
+            logger.exception("OUTLINE FALLBACK ENGAGED — shipping the bare "
+                             "consulting skeleton for this report")
             # Fallback: the full 6-section consulting template with
             # sensible role / chart defaults so the UI still gets
             # a well-structured report even if the LLM planning call fails.
@@ -2545,6 +2639,8 @@ class ReportAgent:
             return ReportOutline(
                 title=self._fallback_title(),
                 summary=t('report.fallbackSummary'),
+                outline_source="fallback_skeleton",
+                outline_error=f"{type(e).__name__}: {e}"[:400],
                 sections=[
                     ReportSection(title="Executive Summary",   role="strategist",   expected_charts=["gdp"]),
                     ReportSection(title="Methodology & Key Metric Construction", role="analyst", expected_charts=["actionmix"]),
