@@ -1013,8 +1013,12 @@ Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ I
    ❌ 差:"Executive Summary" / "现状评估" / "Executive Summary: 世界杯经济影响"
    (可保留一个简短类型词做前缀,但冒号后必须是具体结论,例如
     "执行摘要 — 举办对活动是净赢家、对地方钱包是漏水生意")
-4. `expected_charts` 里的 ID 必须从上面列出的 7 个里选
-5. 整个 JSON 必须能被 json.loads() 解析,不要 markdown fence"""
+4. **主体锁定**:若预测需求点名了具体主体(城市 / 国家 / 机构),整份大纲必须围绕
+   **这一个主体**展开,章节标题里出现的主语就是它的真名。严禁把大纲设计成对
+   "一类主体"的通论(如"主办城市普遍面临…"),也严禁把多个主体的情况平均成一个
+   典型值 —— 那会让整份报告失去可核对性。
+5. `expected_charts` 里的 ID 必须从上面列出的 7 个里选
+6. 整个 JSON 必须能被 json.loads() 解析,不要 markdown fence"""
 
 PLAN_USER_PROMPT_TEMPLATE = """\
 ═══════════════════════════════════════════════════════════════
@@ -1354,12 +1358,36 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    每个都配数据表或图。
 5. **命名情景贯穿**:凡涉及区间,尽量落到 Bull / Base / Bear 三个命名情景并说明
    触发条件;不确定性用概率区间表达(如"三分之二概率落在 X–Y")。
-6. **校准锚点(硬性)**:方法章节**必须**包含校准状态——二选一,不得省略:
-   (a) 至少 1 个"模型值 ↔ 真实观测"的对齐锚点,写清 [模型值 vs 观测值 vs 来源URL]
-   (用 web_search 取真实数);或 (b) 一句显式声明"本报告未做外部校准,数字为模型推演,
-   请据此审慎解读"。宁可诚实说未校准,也不许含糊带过。
+6. **校准锚点(硬性)**:方法章节**必须**包含一个独立小节,标题逐字写作
+   **"Calibration"**(可加副标题)。该小节只能是下面两种写法之一,不得含糊带过、
+   也不得只在别处零散提"anchor"就算数:
+   (a) **已校准** — 至少 1 行对照:[模型值 | 真实观测值 | 偏差% | 来源URL],
+       真实观测值必须用 web_search 取到,URL 要完整;或
+   (b) **未校准** — 逐字写出这句:"This report has not been externally calibrated:
+       no model output has been checked against a realised observation. All figures
+       are model-derived scenario estimates and should be read accordingly."
+   ⚠️ 判定标准:审稿人应能在报告里搜到 "Calibration" 这个词并立刻看出是 (a) 还是 (b)。
+   搜不到 = 本章不合格。宁可诚实选 (b),也不许跳过。
 7. **数据表优先**:量化对比(部门产出/就业/价格三件套、情景区间、分布层赢家vs输家、
    二阶效应、冲击/公共成本表)优先用 markdown 数据表呈现,让读者能逐格核对。
+8. **主体锁定(硬性)**:场景中点名的具体主体(城市 / 国家 / 机构)必须贯穿全文,
+   每次提及都用它的真名。**严禁**退回 "a host city" / "a Gulf state" / "the government"
+   这类泛指主语来陈述结论。每个头条数字都必须归属到这一个具体主体,**不得**是
+   跨城市 / 跨国家的平均值或行业通例 —— 把多个不可比的主体平均成一个"典型值",
+   是本报告最严重的失败模式。同类主体的数据只能作为**对照参照**出现,并明确标注
+   "供对比,非本主体数值"。
+9. **区间宽度要负责**:任何区间,若上界 / 下界之比 > 2×(或跨越零),必须在同一段里
+   补齐**两句话**,缺一不可:
+   (i) 归因 —— "这个宽度主要来自 <一个具名变量>";
+   (ii) **收窄后的具体数值** —— "若 <该变量> 落定在 <某取值>,区间收窄到 <X–Y>"。
+   ⚠️ 第 (ii) 句**必须给出一对真实数字**,不能只说"会显著收窄""不确定性会下降"
+   这类没有数值的话 —— 没有 X–Y 就等于没写。
+   宽区间只有在两句都补齐时才可接受;否则必须改为窄区间或删去。
+   禁止用扩大区间来回避判断。
+10. **头条数字必须给算式**:每一个作为头条呈现的金额 / 数量,必须给出它的构成拆解
+   (例:酒店税 X + 销售税 Y + 门票税 Z = 头条总额;或 客流 N × 人均支出 P × 留存率 r),
+   各分项之和必须等于头条数。**拆不出构成的数字不得作为头条**,只能降级为正文提及
+   并标注来源。六要素齐全但看不到怎么加出来的数字,读者仍然无法核对。
 
 ═══════════════════════════════════════════════════════════════
 【核心理念】
@@ -2550,6 +2578,25 @@ class ReportAgent:
         )
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"
+
+        # Run telemetry: the model never saw the real simulation scale, so
+        # when a section (or an exhibit's `source` field) wanted to cite it,
+        # it invented one — observed: a 36-profile / 1-round run whose
+        # exhibit source read "simulation model (496 agents, 10 rounds)".
+        # Feed the real configured scale and forbid inventing it.
+        if self.agent_count or self.max_rounds:
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                "【本次运行的真实规模 — 硬性事实,不得改写】\n"
+                f"- agent 数量:{self.agent_count if self.agent_count is not None else '未知'}\n"
+                f"- 模拟轮次:{self.max_rounds if self.max_rounds is not None else '未知'}\n"
+                "凡在正文、方法章节、表格或图表的 source 字段里提及模拟规模,"
+                "必须逐字使用上面这两个数字。**严禁**自行编造或沿用其他报告里的"
+                "agent 数 / 轮次(例如写成 '496 agents, 10 rounds' 而实际并非如此)——"
+                "模拟规模是可被读者核对的事实,写错等同于伪造方法学。"
+                "若上面标注为'未知',则完全不要提及具体数量,改写为 'the simulated "
+                "stakeholder agents' 这类不含数字的表述。"
+            )
 
         # Numeric discipline: every section quotes the SAME locked fact
         # sheet instead of inventing its own economics. This is the fix
