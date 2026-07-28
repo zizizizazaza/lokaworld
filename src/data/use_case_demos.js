@@ -785,96 +785,100 @@ export const USE_CASE_DEMOS = [
   // ── 16 · Major events — FIFA World Cup 2026 (US · Canada · Mexico) ─────
   {
     id: 'world-cup-2026',
-    scenario: 'For a host-city / national government weighing whether to publicly fund the FIFA World Cup 2026 — the genuinely new tax receipts it generates, the incremental public host cost it must carry, and whether the local fiscal balance covers it',
-    params: { timeHorizon: '4w', agentCount: 500 },
-    run: { agents: 496, rounds: 10 }, // real telemetry from proj_7dbf02950ae4 (dual-scenario)
-    // ── Government-lens run (proj_7dbf02950ae4) — real figures below ──
-    // One-line headline finding for the hero, analyst register, six-requirement.
-    heroFinding: 'Our simulation estimates hosting generates <b>$2.9–4.3B</b> in net retained economic activity (base scenario) versus a no-tournament 2026 counterfactual — but that is not cash to the public purse. Genuinely new host-city/county tax receipts (<b>$180–320M</b>) fall short of incremental public host costs (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Figures are scenario estimates, not forecasts.',
+    scenario: 'Vancouver has hosted its seven FIFA World Cup 2026 matches at BC Place, a stadium that already existed — so the public bill is operations, security and transport rather than venue construction. For the City of Vancouver and the Province of British Columbia: how much genuinely new tax revenue the matches generate, how that compares with the public cost each level committed, and how much of any gain outlasts the tournament',
+    params: { timeHorizon: '52w', agentCount: 500 },
+    run: { agents: 500, rounds: 10 }, // real telemetry from proj_8c3bb67ac758 (triple-scenario, 501 profiles)
+    // ── Vancouver municipal-finance run (proj_8c3bb67ac758) — real figures ──
+    // The finding that carries the page: the official coverage ratio is a
+    // blended provincial+municipal number, and blending is what hides the
+    // municipal hole. Kept in the hero because it is the answer to the card's
+    // question ("does the tax cover the bill?") — no, and less than advertised.
+    heroFinding: 'No. Accommodation, property and business-licence taxes together recover an estimated <b>CAD 75–130M</b> of the <b>CAD 320–338M</b> the City of Vancouver committed — a coverage ratio of <b>23–32%</b> over the 36-month window, leaving a structural funding gap of <b>CAD 216–260M</b> that these three instruments cannot close. How wide that gap really is turns on one contested number: the City\'s own units assume displacement anywhere from <b>8–12%</b> to <b>35–45%</b>. Figures are scenario estimates, not forecasts.',
     // 01 · Research question & approach — frames the decision question, the
     // shock, the counterfactual baseline, and the NARROW outcome variables.
     research: {
-      decision: 'A host-city / national government deciding whether to bid — and how much public money to commit to venues, security and transport — years before kickoff, and what to promise taxpayers in return.',
-      question: 'For that decision: how much public money must the government commit (venues, security, transport), does the new tax revenue it generates cover that cost, and does any economic gain outlast the event?',
-      shock: 'FIFA World Cup 2026 · 64 matches across 16 host cities (US 11 · Mexico 3 · Canada 2) · tournament window June–July 2026 · venue attendance near 100% at peak.',
-      baseline: 'Counterfactual = the same host regions in 2026 with no tournament. Every figure below is a deviation from that baseline, not a level.',
-      outcomeVars: 'Public cost committed vs the revenue that covers it (does it pay for itself?) · genuinely new tax receipts · net economic activity retained after displacement · durable vs one-off effect · temporary vs lasting jobs · who captures the gain.',
-      horizonLabel: 'Tournament window (2026 Q2–Q3) + long run',
+      decision: 'The City of Vancouver and the Province of British Columbia accounting for what they committed to host seven matches — and what they can tell taxpayers came back.',
+      question: 'Does the genuinely new tax revenue the matches generate cover the public cost each level of government committed — and does any gain outlast the tournament?',
+      shock: 'Seven FIFA World Cup 2026 fixtures at BC Place, Vancouver · tournament window June–July 2026 · stadium already built, so the public bill is operations, security and transport rather than venue construction.',
+      baseline: 'Measured against what Vancouver\'s economy would have done in 2026 without the matches. Every figure below is a deviation from that, not a level.',
+      outcomeVars: 'Public cost committed, by level of government · genuinely new tax receipts, municipal vs provincial vs federal · activity retained after displacement and leakage · durable vs temporary jobs · coverage ratio and payback period · who captures the gain.',
+      horizonLabel: 'Tournament window + 36-month revenue realisation',
     },
     // 02 · Method — a one-line conclusion headline + a quieter description
     // (MGI/OWID "title + note" structure). Honest: only what the run did.
-    methodHeadline: 'We rebuild the funding decision as a live <b>496-agent</b> world model, run over <b>10 rounds</b> against a no-tournament 2026 counterfactual.',
-    methodNarrative: 'National finance and statistics ministries, host-city finance offices, FIFA and the organizing entity, host businesses and taxpayers each form and revise positions as the funding question unfolds. Tax additionality, retained activity and the local fiscal balance are read off the agents\' aggregated behaviour — scenario estimates grounded in the public sources cited throughout, not forecasts.',
+    methodHeadline: 'We rebuild Vancouver\'s hosting bill as a live <b>500-agent</b> world model, run over <b>10 rounds</b> against a 2026 Vancouver without the matches.',
+    methodNarrative: 'City of Vancouver finance, engineering, police and parks departments, the BC Ministry of Finance, PavCo as stadium operator, hoteliers and residents each form and revise positions as the accounting unfolds. Tax additionality, retained activity and the coverage ratio are read off the agents\' aggregated behaviour — scenario estimates grounded in the public sources cited throughout, not forecasts.',
     // 02 · Method — only what this run actually did (status:'active').
     method: [
-      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 496 agents over 10 rounds. Stakeholder agents (finance & statistics ministries, host-city offices, FIFA, businesses, taxpayers) take positions, and the government-wide stance is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
-      { key: 'baseline', title: 'Counterfactual (baseline vs. tournament)', status: 'active', detail: 'A dual-scenario run — a no-tournament 2026 baseline and the tournament scenario; every figure is the deviation, after stripping spending that would have occurred anyway.' },
+      { key: 'engine', title: 'Multi-agent simulation', status: 'active', detail: 'A LokaWorld multi-agent world model — 500 agents over 10 rounds. Stakeholder agents (City finance and line departments, BC Ministry of Finance, PavCo, hoteliers, residents) take positions, and the government-wide stance is rolled up from their actions. Treated as scenario evidence, not a forecast.' },
+      { key: 'baseline', title: 'Counterfactual (no-matches Vancouver)', status: 'active', detail: 'A triple-scenario run against a 2026 Vancouver with no matches; every figure is the deviation, after stripping spending that would have occurred anyway. Because BC Place already existed, venue construction is excluded from the public bill by construction.' },
       { key: 'io', title: 'Input–Output analysis', status: 'active', detail: 'Traces direct tournament demand through local supplier and sector linkages to separate direct from indirect activity — while, on its own, not eliminating crowd-out.' },
-      { key: 'cge', title: 'CGE modelling', status: 'active', detail: 'A computable general-equilibrium layer captures price, wage, labour, capital and inter-regional substitution — underpinning the net retained-activity estimate rather than a simple multiplier.' },
-      { key: 'mc', title: 'Monte Carlo uncertainty', status: 'active', detail: 'Propagates uncertainty in attendance, visitor origin, substitution, displacement, leakage and public costs into the bull / base / bear ranges and the fiscal-balance range.' },
-      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Public event-impact and fiscal sources cited in the report, incl. North Carolina State University economic analysis of World Cup host finances.' },
+      { key: 'cge', title: 'CGE modelling', status: 'active', detail: 'A computable general-equilibrium layer captures price, wage, labour, capital and inter-regional substitution — underpinning the retained-activity estimate rather than a simple multiplier.' },
+      { key: 'mc', title: 'Monte Carlo uncertainty', status: 'active', detail: 'Propagates uncertainty in attendance, visitor origin, substitution, displacement, leakage and public costs into the bull / base / bear ranges and the coverage-ratio range.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'Parliamentary Budget Officer filings on federal support, BC government cost-projection releases, City of Vancouver fiscal reporting, and CBC / Business in Vancouver coverage — all cited inline in the report.' },
     ],
     outcome: {
-      metric: 'Local public fiscal position — new tax receipts vs. host cost',
-      horizon: 'tournament + operating period (2026), vs a no-tournament counterfactual',
-      axisLabel: 'Deviation from no-tournament 2026 (USD millions) — scenario estimate, not a forecast',
-      unit: 'usdM',
+      metric: 'Do new provincial + municipal tax receipts cover what the two governments committed?',
+      horizon: '36-month revenue realisation, vs a 2026 Vancouver without the matches',
+      axisLabel: 'Deviation from a no-matches Vancouver 2026 (CAD millions) — scenario estimate, not a forecast',
+      unit: 'cadM',
       signed: false,
       barsFromZero: true,
       light: true, // paper-themed case page — use the light chart palette
       exhibitLabel: 'Exhibit 1',
-      exhibitNote: 'The cost bar exceeds new local tax across the range → a net local public fiscal balance of <b>−$370M to +$20M</b>. Incremental <b>national</b> tax receipts ($250–500M) accrue nationally and are not automatically available to the host.',
-      exhibitSource: 'Source · Loka multi-agent simulation (proj_7dbf) · IO + CGE + Monte-Carlo',
+      exhibitNote: 'The three municipal instruments recover <b>23–32%</b> of what the City committed, leaving a structural gap of <b>CAD 216–260M</b>. Accommodation tax is the largest of the three and also the most exposed to displacement — the assumption the City\'s own units disagree on most.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_c5b2 · 500 agents / 10 rounds) · IO + CGE + Monte-Carlo',
       estimates: [
-        { name: 'New local tax receipts', lo: 180, hi: 320 },
-        { name: 'Incremental public cost', lo: 300, hi: 550, primary: true },
+        { name: 'Municipal tax revenue (accommodation + property + licence)', lo: 75, hi: 130 },
+        { name: "City of Vancouver's committed cost", lo: 320, hi: 338, primary: true },
       ],
-      headline: 'A real economic-activity win — an estimated <b>$2.9–4.3B</b> retained — but a leaky one for the local public purse, which nets just <b>−$370M to +$20M</b>.',
-      conclusion: 'Genuinely new host-city/county tax receipts (an estimated <b>$180–320M</b>) fall short of the incremental public host costs they must cover (<b>$300–550M</b>), leaving a net local public fiscal balance of <b>−$370M to +$20M</b>. Retained activity is larger — <b>$2.9–4.3B</b> in the base scenario — but is not cash available to repay those local costs. Figures are scenario estimates, not forecasts.',
+      headline: 'Three municipal tax instruments cover <b>23–32%</b> of the <b>CAD 320–338M</b> the City committed — a structural gap of <b>CAD 216–260M</b> over 36 months.',
+      conclusion: 'Municipal tax revenue of an estimated <b>CAD 75–130M</b> over the 36-month window stands against the <b>CAD 320–338M</b> the City of Vancouver committed — a coverage ratio of <b>23–32%</b>, leaving <b>CAD 216–260M</b> that accommodation, property and business-licence taxes cannot close. The width of that estimate is driven by one contested assumption: displacement, which the City\'s Finance Department puts at <b>8–12%</b>, Audit &amp; Risk Management at <b>18–22%</b>, and Revenue Projections at <b>35–45%</b>. Figures are scenario estimates, not forecasts.',
       // Six-requirement KPIs — each foot carries net · timeframe · vs-baseline.
       kpis: [
-        { value: '−$370M to +$20M', label: 'Net local public fiscal balance', sub: 'new local tax minus incremental public cost (excl. unpriced legacy)', foot: 'net · local govt · vs. no-tournament baseline', primary: true },
-        { value: '$180–320M', label: 'Genuinely new local tax receipts', sub: 'vs. $300–550M incremental public host cost', foot: 'net-new · local · vs. baseline' },
-        { value: '$2.9–4.3B', label: 'Net retained economic activity', sub: 'base scenario, after displacement & substitution', foot: 'net · base scenario · vs. baseline' },
+        { value: '23–32%', label: 'Municipal coverage ratio (tax revenue ÷ committed cost)', sub: 'accommodation + property + business licence, against CAD 320–338M', foot: 'net · 36 months · vs. no-matches baseline', primary: true },
+        { value: 'CAD 216–260M', label: 'Structural funding gap', sub: 'what the three municipal instruments cannot close', foot: 'net · 36 months · vs. baseline' },
+        { value: '8–45%', label: 'Displacement assumption, across City units', sub: 'Finance 8–12% · Audit &amp; Risk 18–22% · Revenue Projections 35–45%', foot: 'the widest single driver of the coverage range' },
       ],
       // Three numbered findings — analyst register: each = a number + the mechanism.
       findings: [
-        { n: '01', title: 'Tax additionality does not mean local break-even', body: 'Genuinely new host-city/county tax receipts are estimated at <b>$180–320M</b> against <b>$300–550M</b> in incremental public host costs (security, transport operations, venue preparation, permitting) — a net local public fiscal balance of <b>−$370M to +$20M</b>, excluding unpriced legacy benefits.' },
-        { n: '02', title: 'National receipts are not the host\'s to spend', body: 'Incremental national tax receipts are estimated at <b>$250–500M</b>, but these accrue at the national level and are not automatically available to the host city or county — the fiscal gap sits with local government.' },
-        { n: '03', title: 'Activity is real, but not repayment cash', body: 'Net retained economic activity is an estimated <b>$2.9–4.3B</b> (base scenario) after crowd-out, displacement, substitution and leakage — but economic activity is not cash that can repay local public costs. The implication is conditional participation with capped taxpayer exposure, not a guaranteed surplus.' },
+        { n: '01', title: 'Three instruments cannot close a CAD 320–338M commitment', body: 'Accommodation tax (the 2.5% Major Events MRDT), property tax and business-licence revenue together recover an estimated <b>CAD 75–130M</b> over 36 months against the City\'s <b>CAD 320–338M</b> commitment — a coverage ratio of <b>23–32%</b> and a structural gap of <b>CAD 216–260M</b>. The gap is not a timing problem the three instruments eventually solve; it is a capacity ceiling.' },
+        { n: '02', title: 'The City disagrees with itself about displacement by a factor of four', body: 'Finance assumes displacement of <b>8–12%</b>, Audit &amp; Risk Management <b>18–22%</b>, and Revenue Projections <b>35–45%</b> — "for every CAD 100M in potential accommodation tax growth, approximately CAD 35–45M flows elsewhere." That single unresolved assumption, not model noise, is what makes the coverage estimate a range instead of a number.' },
+        { n: '03', title: 'The most exposed instrument is also the largest', body: 'Accommodation tax is the biggest of the three revenue streams and the one most sensitive to displacement and leakage. Observed pressure is already visible: hotel bookings during the tournament period ran <b>20%</b> below the prior year, against a revenue model that assumed an event-driven uplift.' },
       ],
       // Distribution layer — who captures the upside vs who carries the public cost.
       distribution: {
         winLabel: 'Who captures the upside',
         loseLabel: 'Who carries the public cost',
         winners: [
-          'Host-market businesses — <b>$2.9–4.3B</b> net retained activity (base scenario)',
-          'National treasury — <b>$250–500M</b> incremental national receipts',
-          'FIFA and commercial rights-holders — tournament revenue',
+          'Downtown Vancouver hospitality and retail — incremental spending concentrates in the core',
+          'Senior governments — provincial and federal tax bases are broader and less exposed to displacement',
+          'FIFA and commercial rights-holders — tournament revenue, with FIFA operating the 2026 event directly',
         ],
         losers: [
-          'Host city/county — <b>$300–550M</b> incremental public host costs',
-          'Local public balance — <b>−$370M to +$20M</b>; new local tax ($180–320M) falls short',
-          'Taxpayers — exposed if promised an unconditional guarantee rather than capped, funded participation',
+          'City of Vancouver — <b>CAD 320–338M</b> committed against <b>CAD 75–130M</b> recovered',
+          'Metro Vancouver taxpayers — costs distributed region-wide while incremental revenue concentrates downtown',
+          'Competing regional destinations — Burnaby, Richmond, Whistler and Seattle absorb displaced visitor spending',
         ],
       },
       details: [
-        'Net-new host-city/county tax receipts <b>$180–320M</b> vs incremental public host costs <b>$300–550M</b> → net local public fiscal balance <b>−$370M to +$20M</b> (excludes unpriced legacy).',
-        'Incremental national tax receipts <b>$250–500M</b> — accrue nationally, not automatically available to the host city/county.',
-        'Net retained economic activity <b>$2.9–4.3B</b> (base) after displacement, substitution and leakage — not cash available to repay local public costs.',
+        'Municipal tax revenue <b>CAD 75–130M</b> over 36 months vs the City\'s <b>CAD 320–338M</b> commitment → coverage <b>23–32%</b>, structural gap <b>CAD 216–260M</b>.',
+        'Displacement assumptions diverge across City units — Finance <b>8–12%</b>, Audit &amp; Risk <b>18–22%</b>, Revenue Projections <b>35–45%</b> — and drive the width of the coverage range.',
+        'Accommodation tax (2.5% Major Events MRDT) is the largest and most displacement-exposed of the three instruments; tournament-period hotel bookings ran <b>20%</b> below the prior year.',
       ],
     },
     // 05 · Method-grounded confidence — replaces the hardcoded gauge. Honest:
-    // no anchor calibrated on this run yet, backtest pending (future event).
+    // the report's own Calibration section declares no external calibration,
+    // so this must say the same thing rather than implying more.
     confidence: {
-      calibration: 'Not yet calibrated to a real anchor on this run — see Method. Figures rest on the FIFA-WTO framework and host-city fiscal reports.',
-      sensitivity: 'Most sensitive to the security-threat assessment, which drives displacement magnitude (±30–50% of each host city\'s real gain).',
-      backtest: 'Pending — the tournament is a future event, so out-of-sample validation runs against actual 2026 host-city data post-event.',
+      calibration: 'Not externally calibrated: no model output on this run has been checked against a realised observation. Figures are anchored to published BC government cost projections, PBO filings and City of Vancouver fiscal reporting, but the model itself carries no validated anchor.',
+      sensitivity: 'Most sensitive to the displacement rate and to post-tournament revenue durability. Departmental estimates of durable revenue diverge from 2–3% to 8–12% persistence — roughly a CAD 15–18M annual swing, and the single largest driver of the payback range.',
+      backtest: 'Now possible for the first time: the tournament has taken place, so hotel occupancy, MRDT receipts and match attendance can be scored against published outcome data as it lands.',
     },
     hero: [
-      { num: '$<em>62</em>B', label: 'Global gross GDP contribution<br><span>FIFA-WTO joint study</span>' },
-      { num: '$<em>30.5</em>B', label: 'US economic output<br><span>incl. venue capex · ~185K jobs</span>' },
-      { num: '≈<em>0</em>', label: 'Net long-run GDP effect<br><span>after displacement & substitution</span>' },
+      { num: '<em>23–32</em>%', label: 'Municipal coverage ratio<br><span>tax revenue ÷ CAD 320–338M committed</span>' },
+      { num: 'CAD <em>216–260</em>M', label: 'Structural funding gap<br><span>over the 36-month window</span>' },
+      { num: '<em>8–45</em>%', label: 'Displacement assumption<br><span>range across the City\'s own units</span>' },
     ],
     feed: [
       { name: 'Host City Economics', handle: '@wc2026_econ', round: 12, text: 'Headline is $62B global gross output ($30.5B in the US), but a lot of that is venue capex and reallocated spending. The honest read: a real tournament-window pulse, a modest quarterly bump, and a net long-run effect that approaches zero.', up: 1760, repost: 500, sentiment: 'NEUTRAL' },

@@ -4030,6 +4030,79 @@ body.is-case .flow-nav {
 }
 
 /* 02 · Method panel — the four-piece set, light band. */
+/* "Who the simulation was made of" — stakeholder mix behind the agent count.
+   Sits under the run stats in the Method chapter, so it reads as part of the
+   method disclosure rather than as a finding. */
+.flow-screen--case .cd-comp {
+  margin: clamp(20px, 2.6vh, 30px) 0 clamp(24px, 3.2vh, 36px);
+  padding: clamp(18px, 2vw, 24px);
+  border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(28, 37, 48, 0.02);
+}
+.flow-screen--case .cd-comp__top {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; margin-bottom: 16px;
+  padding-bottom: 12px; border-bottom: 1px solid var(--line-light);
+}
+.flow-screen--case .cd-comp__title {
+  margin: 0; font-size: clamp(1rem, 1.2vw, 1.12rem); font-weight: 600; color: var(--ink);
+}
+.flow-screen--case .cd-comp__total {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--muted); white-space: nowrap;
+}
+/* min-width:0 down the whole chain: a grid/flex item defaults to min-width
+   auto, i.e. its min-content width, so the nowrap group names below pushed
+   every row wider than the panel and defeated their own ellipsis. */
+.flow-screen--case .cd-comp__rows { display: grid; gap: 16px; min-width: 0; }
+.flow-screen--case .cd-comp__row { min-width: 0; }
+/* Wraps rather than overflowing: at phone width the dot + label + count +
+   share row cannot fit on one line, and without this the panel scrolled
+   sideways inside the chapter. */
+.flow-screen--case .cd-comp__head {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.flow-screen--case .cd-comp__dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+}
+.flow-screen--case .cd-comp__label {
+  font-weight: 600; font-size: .95rem; color: var(--ink);
+  flex: 1 1 auto; min-width: 0;
+}
+/* Count and share sit hard right, tabular so the column lines up down the list. */
+.flow-screen--case .cd-comp__count {
+  margin-left: auto; font-family: var(--mono); font-weight: 600; font-size: .9rem;
+  color: var(--accent-ink); font-variant-numeric: tabular-nums;
+}
+.flow-screen--case .cd-comp__pct {
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+  min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums;
+}
+.flow-screen--case .cd-comp__bar {
+  height: 4px; border-radius: 2px; background: rgba(28, 37, 48, 0.07); overflow: hidden;
+}
+.flow-screen--case .cd-comp__bar > i { display: block; height: 100%; border-radius: 2px; }
+.flow-screen--case .cd-comp__groups {
+  list-style: none; margin: 8px 0 0; padding: 0 0 0 16px;
+  display: grid; gap: 3px;
+}
+.flow-screen--case .cd-comp__groups li {
+  display: flex; gap: 10px; align-items: baseline; min-width: 0;
+  font-size: .84rem; color: var(--muted);
+}
+.flow-screen--case .cd-comp__gname {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.flow-screen--case .cd-comp__gnum {
+  font-family: var(--mono); font-variant-numeric: tabular-nums; flex: 0 0 auto;
+}
+.flow-screen--case .cd-comp__note {
+  margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line-light);
+  font-size: .82rem; line-height: 1.5; color: var(--muted);
+}
+
 .flow-screen--case .cd-method-panel {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: clamp(14px, 1.6vw, 22px);
   margin: clamp(22px, 3vh, 34px) 0 clamp(26px, 3.4vh, 40px);

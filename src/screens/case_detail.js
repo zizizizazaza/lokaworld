@@ -18,6 +18,50 @@ import { USE_CASES } from './landing.js';
 // without the frame-rate hit a 1000-node force layout takes on weak hardware.
 const KG_TARGET = 720;
 
+// "Who the run instantiated" — the stakeholder mix behind the agent count.
+// A bare "500 agents" says nothing about whether visitors, residents or only
+// civil servants were modelled, which is the first thing anyone asks of a
+// simulation. Reads report.composition, emitted by the demo-module generator
+// from the run's own graph (group node labels + "<group>·<role>" agent names),
+// so the numbers are the run's, not a hand-authored guess.
+// Renders nothing when a case carries no composition — older demo modules
+// predate the field and must not show an empty panel.
+const CD_COMP_COLORS = {
+  public: '#2a5bd7', government: '#a9853f', market: '#3a7a72', external: '#8c6e38',
+};
+function _compositionHtml(demo) {
+  const c = demo && demo.report && demo.report.composition;
+  const cats = (c && Array.isArray(c.categories)) ? c.categories.filter(r => r.count > 0) : [];
+  if (!cats.length || !c.total) return '';
+  const rows = cats.map((r) => {
+    const pct = Math.round((r.count / c.total) * 100);
+    const tint = CD_COMP_COLORS[r.key] || '#2a5bd7';
+    const groups = (r.groups || []).map(g =>
+      `<li><span class="cd-comp__gname">${_esc(g.name)}</span><span class="cd-comp__gnum">${g.count}</span></li>`
+    ).join('');
+    return `
+      <div class="cd-comp__row">
+        <div class="cd-comp__head">
+          <span class="cd-comp__dot" style="background:${tint}"></span>
+          <span class="cd-comp__label">${_esc(r.label)}</span>
+          <span class="cd-comp__count">${r.count.toLocaleString()}</span>
+          <span class="cd-comp__pct">${pct}%</span>
+        </div>
+        <div class="cd-comp__bar"><i style="width:${pct}%;background:${tint}"></i></div>
+        ${groups ? `<ul class="cd-comp__groups">${groups}</ul>` : ''}
+      </div>`;
+  }).join('');
+  return `
+    <div class="cd-comp reveal">
+      <div class="cd-comp__top">
+        <h4 class="cd-comp__title">Who the simulation was made of</h4>
+        <span class="cd-comp__total">${c.total.toLocaleString()} agents</span>
+      </div>
+      <div class="cd-comp__rows">${rows}</div>
+      ${c.note ? `<p class="cd-comp__note">${_esc(c.note)}</p>` : ''}
+    </div>`;
+}
+
 // A static, dark "snapshot" of the simulated knowledge graph, drawn from the
 // case's anchor entities (deterministic layout — no WebGL, no randomness).
 const KG_COLORS = ['#2a5bd7', '#5b83e3', '#2a5bd7', '#7f9ae8', '#2a5bd7', '#4a72de', '#5b83e3'];
@@ -380,6 +424,13 @@ function _fmtOutcome(v, o) {
   if (o.unit === 'usdM') {
     if (a === 0) return '≈$0';
     return a >= 1000 ? `${sign}$${(a / 1000).toFixed(1)}B` : `${sign}$${a}M`;
+  }
+  // Runs denominated in a non-USD currency need the code spelled out — a bare
+  // "$320M" on a Canadian fiscal case reads as USD and silently misstates the
+  // figure by ~35%. Keep the same magnitude formatting, swap the prefix.
+  if (o.unit === 'cadM') {
+    if (a === 0) return '≈CAD 0';
+    return a >= 1000 ? `${sign}CAD ${(a / 1000).toFixed(1)}B` : `${sign}CAD ${a}M`;
   }
   if (o.unit === 'pct') return `${sign}${a}%`;
   return `${sign}${a}${o.unitSuffix || ''}`;
@@ -1553,6 +1604,23 @@ function _applyCaseEvidence(main) {
         : renderEvidenceSummaryHtml(ev);
       mount.dataset.filled = '1';
     }
+
+    // Hero stat: "sources cited" used to be a bare label sitting between two
+    // numbered stats ("500 agents · 10 rounds · 9 report sections · sources
+    // cited"), which read like a number had failed to render. Fill it from the
+    // same de-duplicated count the References chapter uses, so the two can
+    // never disagree — and drop the stat entirely when nothing was cited
+    // rather than showing a zero.
+    const srcStat = main.querySelector('[data-cd-src-stat]');
+    if (srcStat) {
+      const n = ev.totals.uniqueSources || 0;
+      if (n > 0) {
+        srcStat.querySelector('b').textContent = String(n);
+        srcStat.hidden = false;
+      } else {
+        srcStat.remove();
+      }
+    }
   } catch (e) {
     console.warn('[case_detail] evidence layer failed:', e);
   }
@@ -2016,6 +2084,7 @@ export function createCaseDetail() {
           <div class="cd-run-grid">
             ${runStats.map(s => `<div class="cd-run-stat"><div class="cd-run-num">${s.n}</div><div class="cd-run-lbl">${s.l}</div></div>`).join('')}
           </div>
+          ${_compositionHtml(demo)}
           <div class="cd-hero-stage cd-run-stage">
             <div class="cd-hero-screen cd-run-screen">
               <div class="cd-hero-screen__bezel">
@@ -2267,7 +2336,7 @@ export function createCaseDetail() {
               ${runAgents != null ? `<span><b>${runAgents.toLocaleString()}</b> agents</span>` : ''}
               ${runRounds != null ? `<span><b>${runRounds}</b> rounds</span>` : ''}
               <span><b>${(r.sections || []).length}</b> report sections</span>
-              ${demo.method ? `<span>sources cited</span>` : ''}
+              ${demo.method ? `<span data-cd-src-stat hidden><b></b> sources cited</span>` : ''}
             </div>
             ${demo.heroFinding
               ? `<p class="cd-hero-out cd-hero-out--finding"><span>Finding</span> ${demo.heroFinding}</p>`
