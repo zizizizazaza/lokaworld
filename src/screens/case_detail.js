@@ -1222,6 +1222,33 @@ function _exhibitOption(kind, data, reduce) {
 // doesn't fire in this screen's scroll model) and uses a ResizeObserver to draw
 // once the archive gains width — echarts.init on a 0-width parent would render
 // blank otherwise. SVG stays as the no-ECharts fallback. Returns a teardown.
+// Hydrate [[exhibit]] blocks embedded in the archive prose. The backend emits
+// `<div class="inline-exhibit" data-exhibit='<json>'>` for structured
+// report-number charts (scenario_range / comparison / waterfall / dumbbell /
+// grouped_bars / …); without this they render as empty boxes mid-paragraph.
+// Same renderer the #report and studio surfaces use, so all three match.
+// Mounted eagerly (no IntersectionObserver — it never fires in this screen).
+function _renderInlineExhibits(main) {
+  if (!main) return () => {};
+  const hosts = Array.from(main.querySelectorAll('.inline-exhibit[data-exhibit]'));
+  if (!hosts.length) return () => {};
+  let disposed = false;
+  import('../components/inline-charts.js').then(({ renderExhibit }) => {
+    if (disposed) return;
+    hosts.forEach((host) => {
+      let spec = null;
+      try { spec = JSON.parse(host.getAttribute('data-exhibit')); } catch (e) { spec = null; }
+      if (!spec || !spec.type) { host.style.display = 'none'; return; }
+      const cap = spec.title ? `<div class="inline-chart__caption">${_esc(spec.title)}</div>` : '';
+      const sub = spec.subtitle ? `<div class="inline-chart__sub">${_esc(spec.subtitle)}</div>` : '';
+      host.innerHTML = cap + sub;
+      try { renderExhibit(host, spec); }
+      catch (e) { console.warn('[case] exhibit render failed:', spec.type, e); }
+    });
+  }).catch(() => { /* echarts unavailable → prose stands on its own */ });
+  return () => { disposed = true; };
+}
+
 function _mountReportExhibits(main) {
   if (!main) return () => {};
   const figs = Array.from(main.querySelectorAll('.cd-sec-ex__fig[data-echart]'));
@@ -1617,6 +1644,7 @@ export function createCaseDetail() {
   let chartTeardown = null; // ECharts dispose + resize cleanup
   let inlineTeardown = null; // inline report charts dispose + observer cleanup
   let exhibitTeardown = null; // section-exhibit ECharts dispose + observer cleanup
+  let inlineExhibitTeardown = null; // [[exhibit]] blocks in the archive prose
   let kgPlayed = false;   // growth/rotate has run this visit
   let kgIO = null;        // viewport observer that triggers the animation
   let navScroll = null;   // toggles the transparent-over-hero nav state
@@ -1709,6 +1737,7 @@ export function createCaseDetail() {
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
     if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
+    if (inlineExhibitTeardown) { try { inlineExhibitTeardown(); } catch (e) { /* noop */ } inlineExhibitTeardown = null; }
   };
 
   el._loadCase = (index) => {
@@ -1717,6 +1746,7 @@ export function createCaseDetail() {
     if (chartTeardown) { try { chartTeardown(); } catch (e) { /* noop */ } chartTeardown = null; }
     if (inlineTeardown) { try { inlineTeardown(); } catch (e) { /* noop */ } inlineTeardown = null; }
     if (exhibitTeardown) { try { exhibitTeardown(); } catch (e) { /* noop */ } exhibitTeardown = null; }
+    if (inlineExhibitTeardown) { try { inlineExhibitTeardown(); } catch (e) { /* noop */ } inlineExhibitTeardown = null; }
     const demo = getDemoForIndex(index);
     if (!demo) return;
     currentDemo = demo;
@@ -2292,6 +2322,7 @@ export function createCaseDetail() {
     _initRiskGauges(main); // confidence meter arc
     inlineTeardown = _renderInlineCharts(main, chartData); // archive figures → interactive ECharts (SVG fallback)
     exhibitTeardown = _mountReportExhibits(main); // section exhibits → professional ECharts (SVG fallback)
+    inlineExhibitTeardown = _renderInlineExhibits(main); // [[exhibit]] blocks inside the archive prose
 
     // ── Evidence layer (A + B + C) ──────────────────────────────────────
     // Same shared helpers the report screen uses. Highlights inline
