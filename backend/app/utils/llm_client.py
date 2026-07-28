@@ -14,6 +14,69 @@ from .logger import get_logger
 
 logger = get_logger('mirofish.llm_client')
 
+
+def _salvage_truncated_json(text: str) -> Optional[Any]:
+    """Recover the complete prefix of a JSON document cut off mid-write.
+
+    A max_tokens truncation leaves well-formed JSON followed by a partial
+    token, so walking the string with a bracket/quote scanner and closing
+    whatever is still open yields every element that finished. Returns None
+    when the text isn't recoverable (not JSON at all, or nothing complete
+    inside it) — callers should treat that as a genuine parse failure.
+    """
+    if not text or text[0] not in "{[":
+        return None
+    stack, in_str, escaped = [], False, False
+    # Longest prefix that ends on a completed element, plus the closers it needs.
+    cut = None
+    for i, ch in enumerate(text):
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+            cut = i + 1
+        elif ch == "," and stack:
+            # A comma at depth means the element before it closed cleanly.
+            cut = i
+    if cut is None:
+        return None
+    for candidate in (text, text[:cut]):
+        head = candidate.rstrip().rstrip(",")
+        depth, s, esc = [], False, False
+        for ch in head:
+            if s:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    s = False
+                continue
+            if ch == '"':
+                s = True
+            elif ch in "{[":
+                depth.append("}" if ch == "{" else "]")
+            elif ch in "}]" and depth:
+                depth.pop()
+        if s:  # cut inside a string literal — that element is unusable
+            continue
+        try:
+            return json.loads(head + "".join(reversed(depth)))
+        except json.JSONDecodeError:
+            continue
+    return None
+
 # HTTP statuses worth a LONG retry: rate limits and gateway/origin failures.
 # Cloudflare 502s from the LLM gateway explicitly say "back off at least 60
 # seconds" — the SDK's built-in retries all fire within ~10s and can't
@@ -245,5 +308,22 @@ class LLMClient:
         try:
             return json.loads(cleaned_response)
         except json.JSONDecodeError:
-            raise ValueError(f"LLM返回的JSON格式无效: {cleaned_response}")
+            pass
+
+        # Truncation salvage. When a response hits max_tokens the model stops
+        # mid-object, so the text is valid JSON right up to the cut — dropping
+        # the incomplete tail and closing the open brackets recovers every
+        # complete element. Worth doing because the alternative is a total
+        # failure: production lost a whole report outline this way (three
+        # attempts, each truncated, then the bare-skeleton fallback).
+        salvaged = _salvage_truncated_json(cleaned_response)
+        if salvaged is not None:
+            logger.warning(
+                "chat_json: response was truncated (likely hit max_tokens=%s); "
+                "salvaged the complete prefix", max_tokens)
+            return salvaged
+
+        # Keep the raw text in the message — it is the only way to tell a
+        # truncation apart from a refusal or a wrapped-in-prose reply.
+        raise ValueError(f"LLM返回的JSON格式无效: {cleaned_response}")
 
