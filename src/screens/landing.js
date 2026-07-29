@@ -439,6 +439,7 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-nav-links">
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
+        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
     </nav>
@@ -779,6 +780,7 @@ export function createLanding(onStart, onDemo) {
               <span class="lw-foot-h">Explore</span>
               <button data-scroll="uc">Use Cases</button>
               <button data-scroll="research">Research</button>
+              <button data-act="benchmark">Benchmark</button>
             </div>
             <div class="lw-foot-col">
               <span class="lw-foot-h">Get started</span>

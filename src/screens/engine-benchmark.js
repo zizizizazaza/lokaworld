@@ -23,8 +23,11 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import {
   TASK, ENGINES, HIGHLIGHTS, PARITY, COVERAGE, COVERAGE_NOTES,
-  MEASURED, REPRODUCIBILITY, INTEGRITY, RELIABILITY, VERDICT,
+  MEASURED, REPRODUCIBILITY, EXCERPTS, EXCERPTS_NOTE, REPORTS, REPORTS_NOTE,
+  INTEGRITY, RELIABILITY, VERDICT,
 } from '../data/engine_benchmark.js';
+import { loadEngineReport } from '../lib/engine_report_loader.js';
+import { downloadElementAsPdf } from '../lib/report_pdf.js';
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 
@@ -52,6 +55,7 @@ const SECTIONS = [
   { id: 'coverage',    label: 'Task coverage' },
   { id: 'measured',    label: 'Measured' },
   { id: 'repro',       label: 'Reproducibility' },
+  { id: 'excerpts',    label: 'Side by side' },
   { id: 'integrity',   label: 'Output integrity' },
   { id: 'reliability', label: 'Run reliability' },
   { id: 'verdict',     label: 'Verdict' },
@@ -84,23 +88,71 @@ function hero() {
     `<span class="aa-chip">Scope · <strong>single task · repeat runs</strong></span>`,
   ].join('');
   return `
-    <div class="aa-hero"><div class="aa-hero-inner">
-      <div class="aa-bar">
-        <button class="aa-brand" data-act="home">LokaWorld</button>
-        <div class="aa-bar-actions">
-          <button class="aa-btn" data-act="home">Back to home</button>
-          <button class="aa-btn aa-btn--solid" data-act="start">Run your own scenario</button>
-        </div>
+    <nav class="aa-nav"><div class="aa-nav-inner">
+      <button class="aa-brand" data-act="home">LokaWorld</button>
+      <div class="aa-nav-links">
+        <button class="aa-navlink" data-nav="uc">Use Cases</button>
+        <button class="aa-navlink" data-nav="research">Research</button>
+        <button class="aa-navlink is-current" data-nav="benchmark">Benchmark</button>
+        <button class="aa-navcta" data-act="start">Start Simulation</button>
       </div>
-      <div class="aa-eyebrow">${esc(TASK.eyebrow)}</div>
-      <h1 class="aa-h1">${esc(ENGINES.loka.name)} <span class="aa-vs">vs.</span> ${esc(ENGINES.mirofish.name)}</h1>
-      <p class="aa-lede">${esc(TASK.subtitle)}</p>
-      <div class="aa-chips">${chips}</div>
-      <details class="aa-details">
-        <summary>The prompt, verbatim — submitted unchanged to both engines</summary>
-        <p>${esc(TASK.prompt)}</p>
-      </details>
+    </div></nav>
+    <div class="aa-hero"><div class="aa-hero-inner">
+      <div class="aa-hero-cols">
+        <div class="aa-hero-main">
+          <div class="aa-eyebrow">${esc(TASK.eyebrow)}</div>
+          <h1 class="aa-h1">${esc(ENGINES.loka.name)} <span class="aa-vs">vs.</span> ${esc(ENGINES.mirofish.name)}</h1>
+          <p class="aa-lede">${esc(TASK.subtitle)}</p>
+          <div class="aa-chips">${chips}</div>
+          <details class="aa-details">
+            <summary>The prompt, verbatim — submitted unchanged to both engines</summary>
+            <p>${esc(TASK.prompt)}</p>
+          </details>
+        </div>
+        ${downloadPanel()}
+      </div>
     </div></div>`;
+}
+
+// Two artifact cards. The face is the report's own opening text at small size,
+// not a rasterised thumbnail — see the note on REPORTS in the data file.
+function downloadPanel() {
+  const cards = REPORTS.filter(r => r.hero).map(r => {
+    const p = r.preview || {};
+    const lines = (p.lines || []).map(l => `<p class="aa-dlcard-fl">${esc(l)}</p>`).join('');
+    // The card itself opens the reader; the PDF link inside is a separate
+    // target. A <button> cannot contain a <button>, so the card is a
+    // div with a button role and its own key handling.
+    return `
+      <div class="aa-dlcard aa-dlcard--${r.engine}" data-report="${esc(r.id)}"
+           role="button" tabindex="0" title="Read ${esc(r.label)} in the browser">
+        <span class="aa-dlcard-face">
+          ${p.title ? `<p class="aa-dlcard-ft">${esc(p.title)}</p>` : ''}
+          <span class="aa-dlcard-rule"></span>
+          ${lines}
+          <span class="aa-dlcard-badge">PDF</span>
+        </span>
+        <span class="aa-dlcard-meta">
+          <span class="aa-dlcard-eng">
+            <span class="aa-sw" style="background:${r.engine === 'loka' ? C.loka : C.mirofish}"></span>
+            ${esc(r.label)}
+          </span>
+          <span class="aa-dlcard-sub">${esc(r.sub || '')}</span>
+          <span class="aa-dlcard-row">
+            <span class="aa-dlcard-act">Read report →</span>
+            <button type="button" class="aa-dlcard-dl" data-dl="${esc(r.id)}"
+                    title="Download as PDF"><span data-dl-act>PDF ↓</span></button>
+          </span>
+        </span>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="aa-dl">
+      <p class="aa-dl-h">Full reports</p>
+      <div class="aa-dl-grid">${cards}</div>
+      <p class="aa-dl-foot">Click a report to read it here; the PDF link exports the same document.</p>
+    </div>`;
 }
 
 function toc() {
@@ -119,65 +171,126 @@ const secHead = (title, note, kind) => `
     ${note ? `<p class="aa-h2-note">${esc(note)}</p>` : ''}
   </div>`;
 
-// ── Highlights: swatch + serif title + two-bar chart ─────────────────────
-function highlights() {
-  const cards = HIGHLIGHTS.map((h, i) => {
-    const accent = HL_COLORS[i % HL_COLORS.length];
-    const vals = ENG_KEYS.map(k => (h[k] && !h[k].pending && h[k].value != null) ? h[k].value : null);
-    const of = ENG_KEYS.map(k => (h[k] && h[k].of) || 0);
-    const max = Math.max(...of, ...vals.filter(v => v != null), 1);
+// ── Highlights ────────────────────────────────────────────────────────────
+// Two card shapes. 'answer' states each engine's actual conclusion — not a
+// scalar, so it is set as type rather than forced into a bar. 'stat' is a
+// two-bar chart. Tooltips are off on these small charts: the value is already
+// printed above each bar, so a hover panel only covers it up.
 
-    const bars = ENG_KEYS.map((k, j) => ({
-      value: vals[j] == null ? 0 : vals[j],
-      itemStyle: {
-        color: vals[j] == null ? C.pend : (k === 'loka' ? accent : C.mirofish),
-        borderRadius: [3, 3, 0, 0],
-      },
-      label: {
-        show: true, position: 'top', color: vals[j] == null ? C.pend : '#1a1a1a',
-        fontSize: 12, fontFamily: MONO,
-        formatter: () => vals[j] == null ? '—' : String(vals[j]),
-      },
-    }));
-
-    const option = {
-      grid: { left: 2, right: 2, top: 24, bottom: 20, containLabel: true },
-      tooltip: { ...tip, formatter: (ps) => {
-        const p = ps[0];
-        const v = vals[p.dataIndex];
-        return `${ENGINES[ENG_KEYS[p.dataIndex]].name}<br/><b>${v == null ? 'not measured' : v + (of[p.dataIndex] ? ' / ' + of[p.dataIndex] : '')}</b>`;
-      } },
-      xAxis: {
-        type: 'category', data: ENG_KEYS.map(k => ENGINES[k].short),
-        axisLabel: { ...axisLabel, fontSize: 11, color: C.mute },
-        axisTick: { show: false }, axisLine: { lineStyle: { color: C.line } },
-      },
-      yAxis: { type: 'value', max, show: false, splitLine },
-      series: [{ type: 'bar', barWidth: '44%', data: bars, silent: false }],
-    };
-
-    const legend = ENG_KEYS.map((k, j) => `
-      <span class="aa-hl-leg">
-        <i style="background:${vals[j] == null ? C.pend : (k === 'loka' ? accent : C.mirofish)}"></i>
-        ${esc(ENGINES[k].short)} · ${(h[k] && h[k].label) ? `<span${vals[j] == null ? ' class="aa-pend"' : ''}>${esc(h[k].label)}</span>` : ''}
-      </span>`).join('');
-
+// Full-width band, not a grid cell. Putting it in the grid made one card span
+// two columns of four, which pushed the last card onto its own row and left a
+// three-column hole.
+function answerBand(h, accent) {
+  const cols = ENG_KEYS.map(k => {
+    const d = h[k] || {};
+    const runs = (d.runs || []).map(r =>
+      `<li><span>${esc(r.k)}</span><b>${esc(r.v)}</b></li>`).join('');
     return `
-      <div class="aa-card">
-        <div class="aa-hl-top">
-          <span class="aa-sw" style="background:${accent}"></span>
-          <p class="aa-hl-title">${esc(h.title)}</p>
+      <div class="aa-ans-col">
+        <div class="aa-ans-eng">
+          <span class="aa-sw" style="background:${k === 'loka' ? accent : C.mirofish}"></span>
+          ${esc(ENGINES[k].name)}
         </div>
-        <p class="aa-hl-note">${esc(h.note)}</p>
-        ${chart('aa-hl-chart', 132, option)}
-        <div class="aa-hl-legend">${legend}</div>
+        <p class="aa-ans-val${d.negative ? ' aa-ans-val--neg' : ''}">${esc(d.value)}</p>
+        ${runs ? `<ul class="aa-ans-runs">${runs}</ul>` : ''}
+        ${d.label ? `<p class="aa-ans-label">${esc(d.label)}</p>` : ''}
       </div>`;
   }).join('');
 
   return `
+    <div class="aa-ansband">
+      <div class="aa-ansband-top">
+        <span class="aa-sw" style="background:${accent}"></span>
+        <p class="aa-hl-title">${esc(h.title)}</p>
+      </div>
+      <p class="aa-ansband-note">${esc(h.note)}</p>
+      <div class="aa-ans">${cols}</div>
+    </div>`;
+}
+
+// Paired horizontal bars, in CSS. A two-bar echarts canvas left most of the
+// card empty — the reference page's charts look full because they carry ten
+// peers, context this comparison does not have.
+function statCard(h, accent) {
+  const vals = ENG_KEYS.map(k => (h[k] && h[k].value != null) ? h[k].value : null);
+  const scale = Math.max(...ENG_KEYS.map(k => (h[k] && h[k].of) || 0), ...vals.filter(v => v != null), 1);
+
+  const rows = ENG_KEYS.map((k, j) => {
+    const d = h[k] || {};
+    const v = vals[j];
+    const pct = v == null ? 0 : Math.max(0, Math.min(100, (v / scale) * 100));
+    const color = v == null ? C.pend : (k === 'loka' ? accent : C.mirofish);
+    return `
+      <div>
+        <div class="aa-hb-top">
+          <span class="aa-hb-eng">
+            <span class="aa-sw" style="background:${color}"></span>
+            ${esc(ENGINES[k].short)}${d.win ? '<span class="aa-win">leads</span>' : ''}
+          </span>
+          <span class="aa-hb-val${v == null ? ' aa-hb-val--pend' : ''}">${v == null ? 'not measured' : esc(v)}</span>
+        </div>
+        <div class="aa-hb-track"><div class="aa-hb-fill" style="width:${pct.toFixed(1)}%;background:${color}"></div></div>
+        ${d.label ? `<p class="aa-hb-note">${esc(d.label)}</p>` : ''}
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="aa-card">
+      <div class="aa-hl-top">
+        <span class="aa-sw" style="background:${accent}"></span>
+        <p class="aa-hl-title">${esc(h.title)}</p>
+      </div>
+      <p class="aa-hl-note">${esc(h.note)}</p>
+      <div class="aa-hb">${rows}</div>
+    </div>`;
+}
+
+// Capability matrix — what the engine can do, as distinct from what this
+// particular answer contained. Ticks, not bars: these are binary.
+function matrixCard(h, accent) {
+  const rows = (h.rows || []).map(r => `
+    <div class="aa-mx-row">
+      <span class="aa-mx-label">${esc(r.label)}</span>
+      <span class="aa-mx-cells">
+        ${ENG_KEYS.map(k => `
+          <span class="aa-mx-cell ${r[k] ? 'is-yes' : 'is-no'}"
+                title="${esc(ENGINES[k].name)}: ${r[k] ? 'yes' : 'no'}">${r[k] ? '✓' : '—'}</span>`).join('')}
+      </span>
+      ${r.note ? `<span class="aa-mx-note">${esc(r.note)}</span>` : ''}
+    </div>`).join('');
+
+  return `
+    <div class="aa-card">
+      <div class="aa-hl-top">
+        <span class="aa-sw" style="background:${accent}"></span>
+        <p class="aa-hl-title">${esc(h.title)}</p>
+      </div>
+      <p class="aa-hl-note">${esc(h.note)}</p>
+      <div class="aa-mx">
+        <div class="aa-mx-head">
+          <span></span>
+          <span class="aa-mx-cells">
+            ${ENG_KEYS.map(k => `<span class="aa-mx-cell">${esc(ENGINES[k].short)}</span>`).join('')}
+          </span>
+        </div>
+        ${rows}
+      </div>
+    </div>`;
+}
+
+function highlights() {
+  const answer = HIGHLIGHTS.find(h => h.kind === 'answer');
+  const stats = HIGHLIGHTS.filter(h => h.kind !== 'answer');
+  const cards = stats.map((h, i) => {
+    const accent = HL_COLORS[(i + 1) % HL_COLORS.length];
+    return h.kind === 'matrix' ? matrixCard(h, accent) : statCard(h, accent);
+  }).join('');
+
+  return `
     <section class="aa-sec" id="highlights">
-      ${secHead('Highlights', 'Four summary measures. Every figure is sourced in the sections that follow.')}
-      <div class="aa-grid aa-grid--4">${cards}</div>
+      ${secHead('Highlights', 'What each engine concluded, and three measures behind it. Every figure is sourced in the sections that follow.')}
+      ${answer ? answerBand(answer, HL_COLORS[0]) : ''}
+      <div class="aa-grid aa-grid--3">${cards}</div>
     </section>`;
 }
 
@@ -375,6 +488,23 @@ function measured() {
     </section>`;
 }
 
+// Every generation behind the divergence claim, readable in place. The claim
+// that one engine gave three answers is only as good as the three documents.
+function runLinks(engKey) {
+  const rows = REPORTS.filter(r => r.engine === engKey);
+  if (rows.length < 2) return '';
+  return `
+    <div class="aa-runlinks">
+      <p class="aa-runlinks-h">Read the generations</p>
+      ${rows.map(r => `
+        <button type="button" class="aa-runlink" data-report="${esc(r.id)}">
+          <span class="aa-runlink-label">${esc(r.label)}</span>
+          <span class="aa-runlink-sub">${esc(r.sub || '')}</span>
+          <span class="aa-runlink-go">Read →</span>
+        </button>`).join('')}
+    </div>`;
+}
+
 // ── Reproducibility: slope chart of MiroFish coverage across 3 runs ──────
 function reproBlock(engKey) {
   const d = REPRODUCIBILITY[engKey];
@@ -422,6 +552,7 @@ function reproBlock(engKey) {
       <h3 class="aa-h3">${esc(eng.name)}</h3>
       ${d.keyFinding ? `<div class="aa-repro-hero"><p>${esc(d.keyFinding)}</p></div>` : ''}
       ${slope}
+      ${runLinks(engKey)}
       <div class="aa-tbl-scroll">
         <table class="aa-tbl aa-repro-tbl">
           <thead><tr><th>Output</th>${head}</tr></thead>
@@ -437,6 +568,58 @@ function reproducibility() {
       ${secHead('Reproducibility', 'The same engine, the same prompt, the same evidence. Whether an engine returns the same answer twice is a property of the engine, not a matter of taste.', 'same input')}
       ${reproBlock('mirofish')}
       <div style="margin-top:34px">${reproBlock('loka')}</div>
+    </section>`;
+}
+
+// ── Excerpts: aligned quotation pairs, one deliverable at a time ─────────
+function exCol(engKey, d) {
+  if (!d || !d.quote) {
+    return `<div class="aa-ex-col aa-ex-col--${engKey}">
+        <div class="aa-ex-top"><span class="aa-ex-eng">${esc(ENGINES[engKey].name)}</span></div>
+        <p class="aa-ex-read aa-pend" style="border-top:0;padding-top:0">No excerpt recorded.</p>
+      </div>`;
+  }
+  return `
+    <div class="aa-ex-col aa-ex-col--${engKey}">
+      <div class="aa-ex-top">
+        <span class="aa-ex-eng">
+          <span class="aa-sw" style="background:${engKey === 'loka' ? C.loka : C.mirofish}"></span>
+          ${esc(ENGINES[engKey].name)}
+        </span>
+        ${d.status ? `<span class="aa-st aa-st--${d.status}">${esc(d.status)}</span>` : ''}
+      </div>
+      <p class="aa-ex-quote">${esc(d.quote)}</p>
+      ${d.ref ? `<p class="aa-ex-ref">${esc(d.ref)}</p>` : ''}
+      ${d.read ? `<p class="aa-ex-read">${esc(d.read)}</p>` : ''}
+    </div>`;
+}
+
+function excerpts() {
+  const items = EXCERPTS.map(x => `
+    <div class="aa-ex">
+      <div class="aa-ex-head">
+        <span class="aa-ex-n">${String(x.n).padStart(2, '0')}</span>
+        <span class="aa-ex-ask">${esc(x.ask)}</span>
+      </div>
+      <div class="aa-ex-cols">${ENG_KEYS.map(k => exCol(k, x[k])).join('')}</div>
+    </div>`).join('');
+
+  // The downloads live in the hero; here we only point back to them so the
+  // section does not carry a second, competing copy of the same list.
+  const reports = REPORTS.map(r => `
+    <button type="button" class="aa-rep" data-report="${esc(r.id)}">
+      <span class="aa-sw" style="background:${r.engine === 'loka' ? C.loka : C.mirofish}"></span>
+      <span class="aa-rep-label">${esc(r.label)}</span>
+      <span class="aa-rep-meta">${esc(r.meta)}</span>
+      <span class="aa-rep-open">Read →</span>
+    </button>`).join('');
+
+  return `
+    <section class="aa-sec" id="excerpts">
+      ${secHead('Side by side', EXCERPTS_NOTE, 'verbatim')}
+      ${items}
+      <p class="aa-reports-h">${esc(REPORTS_NOTE)} Both are downloadable as PDF from the top of this page.</p>
+      <div class="aa-reports">${reports}</div>
     </section>`;
 }
 
@@ -522,8 +705,14 @@ function reliability() {
 
 // ── Verdict ───────────────────────────────────────────────────────────────
 function verdict() {
+  const paras = (VERDICT.paras || []).map(p => `
+    <div class="aa-vd-para">
+      <h3 class="aa-vd-h">${esc(p.h)}</h3>
+      <p class="aa-vd-b">${esc(p.body)}</p>
+    </div>`).join('');
+
   const body = VERDICT.headline
-    ? `<p class="aa-int-ev">${esc(VERDICT.headline)}</p>`
+    ? `<p class="aa-vd-lead">${esc(VERDICT.headline)}</p>${paras}`
     : `<div class="aa-verdict-hold">
          <h3>No overall verdict yet</h3>
          <p>${esc(VERDICT.note)}</p>
@@ -543,12 +732,173 @@ function verdict() {
     </section>`;
 }
 
+// ── Report viewer ─────────────────────────────────────────────────────────
+// One overlay, reused. Content is fetched on first open and cached by the
+// loader, so re-opening is instant and nothing is bundled that isn't read.
+function viewerMarkup() {
+  return `
+    <div class="aa-modal" id="aa-viewer" role="dialog" aria-modal="true" aria-label="Full report">
+      <div class="aa-modal-box">
+        <div class="aa-modal-bar">
+          <span class="aa-modal-eng" id="aa-viewer-eng"></span>
+          <div class="aa-modal-acts">
+            <button type="button" class="aa-btn" data-viewer="pdf" id="aa-viewer-pdf">Download PDF</button>
+            <button type="button" class="aa-btn" data-viewer="close">Close</button>
+          </div>
+        </div>
+        <div class="aa-modal-body" id="aa-viewer-body"></div>
+      </div>
+    </div>`;
+}
+
+function docMarkup(doc) {
+  const secs = (doc.sections || []).map(s => `
+    <div class="aa-doc-sec">
+      ${s.num ? `<span class="aa-doc-sec-n">Section ${esc(s.num)}</span>` : ''}
+      <h3 class="aa-doc-sec-t">${esc(s.title || '')}</h3>
+      <div class="aa-doc-b">${s.body || ''}</div>
+    </div>`).join('');
+
+  return `
+    <article class="aa-doc">
+      ${doc.note ? `<p class="aa-doc-note" data-noprint>${esc(doc.note)}</p>` : ''}
+      <h2 class="aa-doc-title">${esc(doc.title || '')}</h2>
+      ${doc.subtitle ? `<p class="aa-doc-sub">${esc(doc.subtitle)}</p>` : ''}
+      ${doc.meta ? `<p class="aa-doc-meta">${esc(doc.meta)}</p>` : ''}
+      ${doc.note ? `<p class="aa-doc-provenance">${esc(doc.note)}</p>` : ''}
+      ${secs}
+    </article>`;
+}
+
+// Download without opening the viewer: load the report, build its document
+// node in a hidden stage, hand that node to the exporter, then discard it.
+// The exporter mounts its own off-screen stage from whatever node it is given,
+// so this never has to be on screen.
+async function downloadReport(id, actEl, btnEl) {
+  const entry = REPORTS.find(r => r.id === id);
+  if (!entry) return;
+  const prev = actEl ? actEl.textContent : null;
+  if (btnEl) btnEl.disabled = true;
+  if (actEl) actEl.textContent = 'Preparing…';
+
+  let stage = null;
+  try {
+    const doc = await loadEngineReport(entry);
+    stage = document.createElement('div');
+    stage.style.cssText = 'position:fixed;left:0;top:0;width:794px;opacity:0;z-index:-1;pointer-events:none;';
+    stage.innerHTML = docMarkup(doc);
+    document.body.appendChild(stage);
+    const node = stage.querySelector('.aa-doc');
+    if (actEl) actEl.textContent = 'Generating PDF…';
+    await downloadElementAsPdf({
+      sourceEl: node,
+      title: `${entry.label} — ${entry.sub || ''}`.trim(),
+      stripSelectors: ['[data-noprint]'],
+    });
+  } catch (err) {
+    if (actEl) actEl.textContent = 'Export failed';
+    console.warn('engine-benchmark PDF export failed', err);
+    // Leave the failure visible briefly rather than snapping back to idle.
+    await new Promise(r => setTimeout(r, 1600));
+  } finally {
+    if (stage) stage.remove();
+    if (actEl) actEl.textContent = prev || 'PDF ↓';
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+function wireViewer(el) {
+  const modal = el.querySelector('#aa-viewer');
+  const body = el.querySelector('#aa-viewer-body');
+  const engLbl = el.querySelector('#aa-viewer-eng');
+  const pdfBtn = el.querySelector('#aa-viewer-pdf');
+  if (!modal || !body) return;
+
+  let current = null;
+
+  const close = () => {
+    modal.classList.remove('is-open');
+    document.body.style.overflow = '';
+  };
+
+  const open = async (id) => {
+    const entry = REPORTS.find(r => r.id === id);
+    if (!entry) return;
+    current = entry;
+    engLbl.innerHTML =
+      `<span class="aa-sw" style="background:${entry.engine === 'loka' ? C.loka : C.mirofish}"></span>${esc(ENGINES[entry.engine].name)}`;
+    body.innerHTML = '<p class="aa-doc-load">Loading report…</p>';
+    modal.classList.add('is-open');
+    modal.scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+    try {
+      const doc = await loadEngineReport(entry);
+      // A second click while this one was in flight wins.
+      if (current !== entry) return;
+      body.innerHTML = docMarkup(doc);
+    } catch (err) {
+      body.innerHTML = `<p class="aa-doc-err">Could not load this report: ${esc(err && err.message)}</p>`;
+    }
+  };
+
+  el.addEventListener('click', (e) => {
+    // The PDF button sits inside a card that also opens the reader — matching
+    // it first is what keeps the outer handler from firing too.
+    const dl = e.target.closest('[data-dl]');
+    if (dl) {
+      e.stopPropagation();
+      downloadReport(dl.dataset.dl, dl.querySelector('[data-dl-act]'), dl);
+      return;
+    }
+    const rep = e.target.closest('[data-report]');
+    if (rep) { open(rep.dataset.report); return; }
+    const act = e.target.closest('[data-viewer]');
+    if (!act) return;
+    if (act.dataset.viewer === 'close') { close(); return; }
+    if (act.dataset.viewer === 'pdf') {
+      const doc = body.querySelector('.aa-doc');
+      if (!doc || !current) return;
+      // Reuses the #report screen's page-sliced exporter: one html2canvas pass
+      // per page, so CJK renders through the browser and long reports do not
+      // blow the max-canvas limit.
+      downloadElementAsPdf({
+        sourceEl: doc,
+        title: current.label,
+        // The viewer note is our annotation, not part of the artifact.
+        stripSelectors: ['[data-noprint]'],
+        labelEl: pdfBtn,
+        restoreLabel: 'Download PDF',
+      });
+    }
+  });
+
+  // The hero cards are divs with a button role, so they need their own keys.
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('.aa-dlcard[data-report]');
+    if (!card) return;
+    e.preventDefault();
+    open(card.dataset.report);
+  });
+
+  // Backdrop click closes; clicks inside the panel must not.
+  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal.classList.contains('is-open')) close();
+  });
+}
+
 // ── Factory ───────────────────────────────────────────────────────────────
 export function createEngineBenchmark({ onHome, onStart } = {}) {
   charts.length = 0;
 
   const el = document.createElement('div');
-  el.className = 'aa';
+  // `screen` puts it under the router's display:none/.active toggle, exactly
+  // like every other screen — without it the element is never hidden and
+  // stacks at the bottom of every page (e.g. under #benchmark). `aa` scopes
+  // all the engine-benchmark styling. Charts still lazily init via the
+  // IntersectionObserver below once .active makes the node visible.
+  el.className = 'screen aa';
   const main = `
     ${highlights()}
     ${parity()}
@@ -556,6 +906,7 @@ export function createEngineBenchmark({ onHome, onStart } = {}) {
     ${coverage()}
     ${measured()}
     ${reproducibility()}
+    ${excerpts()}
     ${integrity()}
     ${reliability()}
     ${verdict()}`;
@@ -565,13 +916,25 @@ export function createEngineBenchmark({ onHome, onStart } = {}) {
     <div class="aa-body">
       ${toc()}
       <main>${main}</main>
-    </div>`;
+    </div>
+    ${viewerMarkup()}`;
+
+  wireViewer(el);
 
   el.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-act]');
     if (btn) {
       if (btn.dataset.act === 'home' && typeof onHome === 'function') onHome();
       if (btn.dataset.act === 'start' && typeof onStart === 'function') onStart();
+      return;
+    }
+    // Site nav from the page's own bar: Use Cases / Research land on the
+    // landing sections; Benchmark opens the hub. Global events; main.js routes.
+    const nav = e.target.closest('[data-nav]');
+    if (nav) {
+      const which = nav.dataset.nav;
+      if (which === 'benchmark') window.dispatchEvent(new CustomEvent('loka:open-benchmark'));
+      else window.dispatchEvent(new CustomEvent('loka:go-section', { detail: { section: which } }));
       return;
     }
     const link = e.target.closest('[data-toc]');

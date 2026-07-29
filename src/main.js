@@ -413,7 +413,7 @@ function goToScreen(index, opts = {}) {
   //   - landing(0): hidden (it has its own marketing nav)
   //   - login(5): hidden (own minimal header)
   //   - all other screens (workflow + dashboard): shown
-  if (index === 0 || index === 5 || index === 8 || index === 10) {
+  if (index === 0 || index === 5 || index === 8 || index === 10 || index === 11) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
