@@ -218,6 +218,13 @@ export function createBenchmark({ onHome, onStart } = {}) {
           </div>
         </header>
 
+        <button class="lw-bm-entry lw-reveal" data-act="engine" aria-label="Open the LokaWorld vs MiroFish engine comparison">
+          <span class="lw-bm-entry-kicker">Engine comparison · new</span>
+          <span class="lw-bm-entry-title lw-display">LokaWorld <i>vs.</i> MiroFish</span>
+          <span class="lw-bm-entry-sub">A different test: one identical task — the Vancouver FIFA World Cup 2026 fiscal question — run through both engines on the same evidence pack. Coverage, sourcing, reproducibility and output integrity, side by side.</span>
+          <span class="lw-bm-entry-go">Open the comparison <i>&rarr;</i></span>
+        </button>
+
         <div class="lw-bm-list">
           ${BENCHMARK.map(c => `
             <article class="lw-bm-case lw-reveal">
@@ -251,6 +258,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
   el.querySelectorAll('[data-go="top"]').forEach(b => b.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' })));
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-section]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:go-section', { detail: { section: b.dataset.section } }))));
+  el.querySelectorAll('[data-act="engine"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-engine-benchmark'))));
   el.querySelectorAll('[data-act="signin"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-signin'))));
 
   const reveals = el.querySelectorAll('.lw-reveal');

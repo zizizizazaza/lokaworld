@@ -657,8 +657,11 @@ export function createLanding(onStart, onDemo) {
               </div>
             </button>`).join('')}
         </div>
+        <!-- One dot per RENDERED card. The cards above are filtered by their
+             hidden flag, so mapping the unfiltered USE_CASES here left dots for
+             cards that do not exist (12 dots over 3 cards), most unreachable. -->
         <div class="lw-uc-dots" data-uc-dots aria-hidden="true">
-          ${USE_CASES.map((_, k) => `<button class="lw-uc-dot${k === 0 ? ' is-active' : ''}" data-uc-dot="${k}" tabindex="-1"></button>`).join('')}
+          ${USE_CASES.filter((c) => !c.hidden).map((_, k) => `<button class="lw-uc-dot${k === 0 ? ' is-active' : ''}" data-uc-dot="${k}" tabindex="-1"></button>`).join('')}
         </div>
       </div>
     </section>
@@ -811,9 +814,14 @@ export function createLanding(onStart, onDemo) {
     ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(btn => btn.addEventListener('click', () => {
       const f = btn.dataset.filter;
       ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(b => b.classList.toggle('is-on', b === btn));
-      ucCards.forEach(card => {
+      // Dots are index-aligned with the rendered cards, so a filtered-out card
+      // must take its dot with it — otherwise the carousel shows dots that
+      // scroll to nothing (3 dots over 1 visible card).
+      const dots = [...el.querySelectorAll('[data-uc-dot]')];
+      ucCards.forEach((card, i) => {
         const match = f === 'all' || card.dataset.evidence === f || card.dataset.domain === f;
         card.classList.toggle('lw-uc--hidden', !match);
+        if (dots[i]) dots[i].classList.toggle('lw-uc-dot--hidden', !match);
         if (match) card.classList.add('is-in'); // keep revealed even if never scrolled into view
       });
     }));
@@ -1019,7 +1027,13 @@ export function createLanding(onStart, onDemo) {
       // index whose left edge is nearest the scroller's scroll offset
       const x = ucScroller.scrollLeft;
       let best = 0, bestD = Infinity;
-      ucCards.forEach((c, i) => { const d = Math.abs(c.offsetLeft - ucScroller.offsetLeft - x); if (d < bestD) { bestD = d; best = i; } });
+      // Skip filtered-out cards — a hidden card collapses to the same offset as
+      // its neighbour and would win the nearest-edge test spuriously.
+      ucCards.forEach((c, i) => {
+        if (c.classList.contains('lw-uc--hidden')) return;
+        const d = Math.abs(c.offsetLeft - ucScroller.offsetLeft - x);
+        if (d < bestD) { bestD = d; best = i; }
+      });
       ucDots.forEach((dt, i) => dt.classList.toggle('is-active', i === best));
     };
     ucScroller.addEventListener('scroll', () => { if (!ucRaf) ucRaf = requestAnimationFrame(syncDots); }, { passive: true });

@@ -379,6 +379,9 @@
 .lw-uc-dots { display: none; }
 .lw-uc-dot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; background: rgba(16,17,22,0.18); cursor: pointer; transition: background .3s var(--ease-out-expo), transform .3s var(--ease-out-expo); }
 .lw-uc-dot.is-active { background: #2547f4; transform: scale(1.25); }
+/* A dot whose card the evidence/domain filter removed. display:none rather than
+   opacity so the remaining dots re-centre as a group. */
+.lw-uc-dot--hidden { display: none; }
 
 /* research */
 /* Research — frameless bento on light: Turing laureate + logos + profiles. */
@@ -662,6 +665,20 @@
 .lw-bmm-dots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; width: 104px; margin-top: 0.5rem; }
 .lw-bmm-dots i { width: 8px; height: 8px; border-radius: 50%; background: #2547f4; justify-self: center; }
 @media (max-width: 820px) { .lw-bmh-metrics { grid-template-columns: 1fr 1fr; gap: 2.4rem 1rem; } }
+
+/* engine-comparison entry — dark feature band linking to #engine-benchmark.
+   Near-black (MiroFish's subject colour) with violet (LokaWorld's) accents,
+   so it reads as "different thing, click me" on the light scorecard page. */
+.lw-bm-entry { display: block; width: 100%; text-align: left; cursor: pointer; margin-bottom: 2.6rem; padding: clamp(1.8rem, 4vw, 2.9rem); background: #101116; color: #fff; border: 0; border-radius: 3px; position: relative; overflow: hidden; transition: transform .45s var(--ease-out-expo), box-shadow .45s var(--ease-out-expo); }
+.lw-bm-entry::after { content: ''; position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: #7f4bf3; }
+.lw-bm-entry:hover { transform: translateY(-3px); box-shadow: 0 22px 54px rgba(16,17,22,0.24); }
+.lw-bm-entry-kicker { display: inline-block; font-family: var(--font-mono); font-size: 0.64rem; letter-spacing: 0.26em; text-transform: uppercase; color: #a986ff; margin-bottom: 1.1rem; }
+.lw-bm-entry-title { display: block; font-family: var(--font-display); font-weight: 500; font-size: clamp(2rem, 4.4vw, 3.3rem); line-height: 1; color: #fff; margin-bottom: 1.1rem; }
+.lw-bm-entry-title i { font-style: italic; color: #8a8a92; }
+.lw-bm-entry-sub { display: block; max-width: 62ch; font-family: var(--font-sans); font-size: clamp(0.95rem, 1.4vw, 1.08rem); line-height: 1.62; color: rgba(255,255,255,0.72); margin-bottom: 1.7rem; }
+.lw-bm-entry-go { display: inline-flex; align-items: center; gap: 0.55rem; font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.16em; text-transform: uppercase; color: #fff; border-bottom: 1px solid rgba(255,255,255,0.45); padding-bottom: 5px; }
+.lw-bm-entry-go i { font-style: normal; transition: transform .3s var(--ease-out-expo); }
+.lw-bm-entry:hover .lw-bm-entry-go i { transform: translateX(5px); }
 
 /* the scoreboard IS the argument — four huge figures, full width */
 .lw-bm-scoreboard { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid rgba(0,0,0,0.35); border-bottom: 1px solid rgba(0,0,0,0.16); padding: 3rem 0 2.6rem; margin-bottom: 1.4rem; }
