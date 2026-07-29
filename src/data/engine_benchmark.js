@@ -26,6 +26,9 @@
 export const TASK = {
   id: 'FWC26-VAN-FISCAL',
   title: 'Vancouver FIFA World Cup 2026 — public cost recovery',
+  // The real-world question the page leads with (the H1). The engines are the
+  // context, not the headline — kept in the eyebrow.
+  question: 'Does the new tax from Vancouver’s World Cup cover the public bill?',
   eyebrow: 'Engine comparison',
   asOf: '2026-07-29',
   subtitle: 'One task, submitted verbatim to both engines with the same evidence pack. Repeat-run evaluation — LokaWorld two runs; MiroFish two simulation runs across three report generations, shown separately.',

@@ -100,8 +100,8 @@ function hero() {
     <div class="aa-hero"><div class="aa-hero-inner">
       <div class="aa-hero-cols">
         <div class="aa-hero-main">
-          <div class="aa-eyebrow">${esc(TASK.eyebrow)}</div>
-          <h1 class="aa-h1">${esc(ENGINES.loka.name)} <span class="aa-vs">vs.</span> ${esc(ENGINES.mirofish.name)}</h1>
+          <div class="aa-eyebrow">${esc(TASK.eyebrow)} · ${esc(ENGINES.loka.name)} <span class="aa-vs">vs</span> ${esc(ENGINES.mirofish.name)}</div>
+          <h1 class="aa-h1">${esc(TASK.question)}</h1>
           <p class="aa-lede">${esc(TASK.subtitle)}</p>
           <div class="aa-chips">${chips}</div>
           <details class="aa-details">
