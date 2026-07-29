@@ -785,7 +785,9 @@ function init() {
   // Separate from index 8 (the predictive backtest), which is unchanged.
   const engineBenchmark = createEngineBenchmark({
     onHome:  () => goToScreen(0),
-    onStart: () => goToScreen(1),
+    // Start Simulation → Studio (screen 9), same as the landing/hub CTAs — not
+    // the older #scenario flow (screen 1).
+    onStart: () => goToScreen(9),
   });
   screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark);
 
