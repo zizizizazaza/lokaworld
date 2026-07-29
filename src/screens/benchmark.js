@@ -1,198 +1,157 @@
-// Benchmark — a standalone page (screen index 8). Real historical events,
-// asked of Loka as of a date *before* the outcome was known, scored against
-// what actually happened. Shares the dark-landing visual system (.lw scope).
+// Benchmark hub (screen index 8) — an index of engine-comparison cases.
 //
-// Card anatomy (ruthlessly simple):
-//   entity + the QUESTION as the card's subtitle
-//   → two panels side by side: LOKA PREDICTED (orange curve + CI fan)
-//     vs WHAT ACTUALLY HAPPENED (ink curve) — same axes, same seed, so
-//     "the two pictures look the same" IS the message
-//   → one verdict line, one source line. Nothing else.
-// Categorical cases (suspended / delayed / above-offer) show the two
-// answers as big words instead of curves.
+// Display follows artificialanalysis.ai's model-comparison page, whose clearest
+// element is a plain comparison TABLE: metric | LokaWorld | MiroFish | a one-line
+// "how to read it". No scores to decode, no metaphor — it works with exactly two
+// engines and explains itself. The headline "core answer" stays as two tiles.
 //
-// Curves are illustrative paths from the case's start value to its end
-// value (the page's preview note says so); endpoints and CI are the data.
+// Rows come straight from HIGHLIGHTS (single source):
+//   · kind:'answer' → the two headline tiles (with per-run breakdown).
+//   · kind:'stat'   → a numeric row (values + auto-composed read).
+//   · kind:'matrix' → each capability becomes a ✓/✗ row (its note is the read).
+// Unknown/!shaped entries are skipped, never crash.
 //
-// createBenchmark({ onHome, onStart }):
-//   onHome  — brand/logo + "Back to home" (→ landing)
-//   onStart — "Start simulation" CTA (login gate handled in main.js)
+// The old "Simulated vs. Reality" backtest is retired from view (still in git).
+//
+// createBenchmark({ onHome, onStart })
 
 import '../dark-landing.css';
-import { BENCHMARK, BENCHMARK_SUMMARY } from '../data/benchmark.js';
-import { echarts, buildOption, buildCombinedOption } from './benchmarkChart.js';
+import { HIGHLIGHTS } from '../data/engine_benchmark.js';
 
-const smooth = (t) => t * t * (3 - 2 * t);
+const esc = (s) => String(s == null ? '' : s)
+  .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// deterministic per-case seed so pred/act share the same noise track → the
-// two panels rhyme, and only the endpoint differs
-function seedOf(id) { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 997; return h + 1; }
-function makeRng(seed) { let s = seed; return () => { s = (s * 9301 + 49297) % 233280; return (s / 233280) * 2 - 1; }; }
+const BENCH_CASES = [
+  {
+    rank: '01',
+    kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
+    question: 'Does the new tax from Vancouver’s World Cup cover the public bill?',
+    engines: ['LokaWorld', 'MiroFish'],
+    status: 'Live',
+    open: 'loka:open-engine-benchmark',
+  },
+];
 
-// Monthly-ish series: smooth trend from y0 to `end`, plus an AR(1) noise
-// track (momentum, like a real time series). Envelope pins both endpoints.
-function makeSeries(curve, end, seed) {
-  const { y0, min, max } = curve;
-  const N = 36;
-  const rng = makeRng(seed);
-  const vol = (max - min) * 0.022;
-  let n = 0;
-  const ys = [];
-  for (let i = 0; i <= N; i++) {
-    const t = i / N;
-    n = n * 0.62 + rng() * vol;
-    const env = Math.sin(Math.PI * t);          // zero at both endpoints
-    ys.push(y0 + (end - y0) * smooth(t) + n * env * 2.4);
-  }
-  ys[N] = end;
-  return ys;
+// ── kind:'answer' — two conclusion tiles with a per-run breakdown ─────────
+function answerRow(m) {
+  const tile = (key, d) => {
+    const good = !d.negative;
+    return `
+    <div class="bh-ans bh-ans--${key === 'loka' ? 'loka' : 'mf'}${d.negative ? ' is-neg' : ''}">
+      <div class="bh-ans-top">
+        <span class="bh-ans-eng">${esc(key === 'loka' ? 'LokaWorld' : 'MiroFish')}</span>
+        <span class="bh-ans-tag ${good ? 'is-good' : 'is-bad'}">${good ? 'Consistent' : 'Unstable'}</span>
+      </div>
+      <span class="bh-ans-val">${esc(d.value)}</span>
+      ${Array.isArray(d.runs) && d.runs.length ? `<div class="bh-ans-runs">${d.runs.map(r => `<span class="bh-ans-run"><em>${esc(r.k)}</em> ${esc(r.v)}</span>`).join('')}</div>` : ''}
+      ${d.label ? `<span class="bh-ans-note">${esc(d.label)}</span>` : ''}
+    </div>`;
+  };
+  return `
+    <div class="bh-answer">
+      <span class="bh-score-label">The core answer</span>
+      <p class="bh-answer-help">The same question, put to both engines — did each return one clear, stable answer? LokaWorld gave the same result on a repeat run; MiroFish gave a different one each time.</p>
+      <div class="bh-answer-tiles">${tile('loka', m.loka)}${tile('mirofish', m.mirofish)}</div>
+    </div>`;
 }
 
-// Compute the series (and, for pred, the CI band) once — echarts renders it
-// on activate. CI band rides the same noise track, widening to the horizon —
-// exactly as the old hand-drawn fan did.
-function seriesFor(c, which) {
-  const v = c.viz, cu = v.curve;
-  const isPred = which === 'pred';
-  const end = isPred ? v.pred : v.act;
-  const ys = makeSeries(cu, end, seedOf(c.id));
-  let ciBands = null;
-  if (isPred && v.ci) {
-    const N = ys.length - 1;
-    const lower = [], upper = [];
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      lower.push(ys[i] + (v.ci[0] - end) * smooth(t));
-      upper.push(ys[i] + (v.ci[1] - end) * smooth(t));
+// ── AA-style comparison table ────────────────────────────────────────────
+function buildRows() {
+  const rows = [];
+  HIGHLIGHTS.forEach(h => {
+    if (h.kind === 'stat' && h.loka && h.mirofish && h.loka.value != null && h.mirofish.value != null) {
+      const invert = !!h.invert || /lower is better/i.test(h.note || '');
+      const unit = /minute/i.test(h.note || '') ? ' min' : '';
+      const L = Number(h.loka.value), M = Number(h.mirofish.value);
+      const tie = L === M;
+      const lokaWins = invert ? L <= M : L >= M;
+      const win = lokaWins ? 'LokaWorld' : 'MiroFish';
+      const read = tie
+        ? `Even — both ${h.loka.value}${unit}.`
+        : `${win} leads, ${lokaWins ? h.loka.value : h.mirofish.value}${unit} to ${lokaWins ? h.mirofish.value : h.loka.value}${unit}.`;
+      rows.push({
+        kind: 'num', metric: h.title,
+        loka: `${h.loka.value}${unit}`, mirofish: `${h.mirofish.value}${unit}`,
+        lokaWins, tie, read,
+      });
+    } else if (h.kind === 'matrix' && Array.isArray(h.rows)) {
+      h.rows.forEach(r => rows.push({
+        kind: 'bool', metric: r.label,
+        loka: r.loka === true, mirofish: r.mirofish === true,
+        lokaWins: r.loka === true && r.mirofish !== true,
+        tie: (r.loka === true) === (r.mirofish === true),
+        read: r.note || '',
+      }));
     }
-    ciBands = { lower, upper };
-  }
-  return { ys, ciBands };
+  });
+  return rows;
 }
 
-function _chartPanel(c, which) {
-  const v = c.viz, cu = v.curve;
-  const isPred = which === 'pred';
+function markCell(v) {
+  return v ? '<span class="bh-tbl-yes">✓</span>' : '<span class="bh-tbl-no">✕</span>';
+}
+
+function comparisonTable() {
+  const rows = buildRows();
+  if (!rows.length) return '';
+  const body = rows.map(r => `
+    <tr>
+      <td class="bh-tbl-metric">${esc(r.metric)}</td>
+      <td class="bh-tbl-v${r.lokaWins && !r.tie ? ' is-win is-win--loka' : ''}">${r.kind === 'bool' ? markCell(r.loka) : esc(r.loka)}</td>
+      <td class="bh-tbl-v${!r.lokaWins && !r.tie ? ' is-win is-win--mf' : ''}">${r.kind === 'bool' ? markCell(r.mirofish) : esc(r.mirofish)}</td>
+      <td class="bh-tbl-read">${esc(r.read)}</td>
+    </tr>`).join('');
   return `
-    <div class="lw-bm-panel lw-bm-panel--${which}">
-      <span class="lw-bm-panel-lbl">${isPred ? 'Simulated' : 'Reality'}</span>
-      <div class="lw-bm-panel-chart">
-        ${isPred ? `<span class="lw-bm-panel-what">${cu.what}</span>` : ''}
-        <div class="lw-bm-echart" data-case="${c.id}" data-which="${which}" aria-hidden="true"></div>
-        <span class="lw-bm-panel-val">${isPred ? v.predLabel : v.actLabel}</span>
+    <span class="bh-score-label bh-score-label--hi">Side by side</span>
+    <div class="bh-tbl-wrap">
+      <table class="bh-tbl">
+        <thead><tr>
+          <th class="bh-tbl-metric"></th>
+          <th class="bh-tbl-eng bh-tbl-eng--loka"><span class="bh-tbl-eng-tag">Engine</span>LokaWorld</th>
+          <th class="bh-tbl-eng bh-tbl-eng--mf"><span class="bh-tbl-eng-tag">Engine</span>MiroFish</th>
+          <th class="bh-tbl-read bh-tbl-read--head">How to read it</th>
+        </tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>`;
+}
+
+function caseCard(c) {
+  const engines = c.engines.map((e, j) =>
+    `<span class="bh-eng bh-eng--${j === 0 ? 'loka' : 'mf'}">${esc(e)}</span>`
+  ).join('<span class="bh-vs">vs.</span>');
+
+  const answers = HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('');
+
+  return `
+    <button class="bh-case lw-reveal" data-open="${esc(c.open)}" aria-label="Open the ${esc(c.question)} comparison">
+      <div class="bh-case-head">
+        <div class="bh-case-id">
+          <span class="bh-case-rank">${esc(c.rank)}</span>
+          <div>
+            <span class="bh-case-kicker">${esc(c.kicker)}</span>
+            <span class="bh-case-title lw-display">${esc(c.question)}</span>
+            <span class="bh-engines"><span class="bh-engines-lbl">Engines</span>${engines}</span>
+          </div>
+        </div>
+        <span class="bh-status">${esc(c.status)}</span>
       </div>
-    </div>`;
-}
-
-function _wordPanel(c, which) {
-  const v = c.viz;
-  const isPred = which === 'pred';
-  const isMatch = v.type === 'match';
-  const word = isPred ? (isMatch ? v.pred : v.predLabel) : (isMatch ? (v.act || '').split('·')[0].trim() : v.actLabel);
-  const sub = isPred
-    ? (v.conf ? `confidence ${v.conf.toFixed(2)}` : (c.prediction.confidence ? `confidence ${c.prediction.confidence.toFixed(2)}` : ''))
-    : c.actual.detail;
-  return `
-    <div class="lw-bm-panel lw-bm-panel--${which} lw-bm-panel--word">
-      <span class="lw-bm-panel-lbl">${isPred ? 'Simulated' : 'Reality'}</span>
-      <div class="lw-bm-panel-big">${word}</div>
-      <div class="lw-bm-panel-sub">${sub}</div>
-    </div>`;
-}
-
-// Simulated + Reality on a single combined chart (curve cases). Match-type
-// cases have no curve, so they keep the two word panels.
-function _combined(c) {
-  const hasCurve = c.viz && c.viz.curve;
-  if (!hasCurve) return `<div class="lw-bm-twin">${_wordPanel(c, 'pred')}${_wordPanel(c, 'act')}</div>`;
-  const v = c.viz, cu = v.curve;
-  return `
-    <div class="lw-bm-combo">
-      <div class="lw-bm-combo-head">
-        <span class="lw-bm-leg lw-bm-leg--pred"><i></i>Simulated <b>${v.predLabel}</b></span>
-        <span class="lw-bm-leg lw-bm-leg--act"><i></i>Reality <b>${v.actLabel}</b></span>
-        ${cu.what ? `<span class="lw-bm-combo-what">${cu.what}</span>` : ''}
+      <div class="bh-score">
+        ${answers}
+        ${comparisonTable()}
       </div>
-      <div class="lw-bm-echart lw-bm-echart--combo" data-case="${c.id}" data-which="combined" aria-hidden="true"></div>
-    </div>`;
-}
-
-// Verdict badge — a bullseye target with a checkmark punched dead-centre
-// (a "hit"), with the verdict dimensions listed below. Slams in on reveal.
-function _seal(c) {
-  const v = c.verdict || {};
-  const hit = v.withinCI === true || v.direction === true;
-  const caps = [];
-  if (v.direction === true) caps.push('Direction correct');
-  if (v.withinCI === true) caps.push('Within 80% CI');
-  if (!caps.length) caps.push('Off band');
-  return `<div class="lw-bm-seal ${hit ? 'is-hit' : 'is-miss'}" aria-label="${hit ? 'Hit' : 'Miss'}">
-    <span class="lw-bm-seal-target">
-      <svg viewBox="0 0 52 52" aria-hidden="true">
-        <circle cx="26" cy="26" r="23"/>
-        <circle cx="26" cy="26" r="15"/>
-      </svg>
-      <span class="lw-bm-seal-mark">${hit ? '✓' : '✕'}</span>
-    </span>
-    <span class="lw-bm-seal-caps">${caps.map(t => `<span>${t}</span>`).join('')}</span>
-  </div>`;
-}
-
-// ── header metrics, graphically ────────────────────────────────────────
-// A circular ring gauge — the fill sweep makes "how close to perfect" legible
-// without reading the number. Used for the two accuracy percentages.
-function _ring(pct, big, label, sub) {
-  const R = 34, C = (2 * Math.PI * R).toFixed(1);
-  const off = (C * (1 - pct / 100)).toFixed(1);
-  return `
-    <div class="lw-bmm lw-bmm--ring">
-      <div class="lw-bmm-gauge" style="--dash:${C};--off:${off}">
-        <svg viewBox="0 0 80 80" aria-hidden="true">
-          <circle class="lw-bmm-track" cx="40" cy="40" r="${R}"/>
-          <circle class="lw-bmm-fill" cx="40" cy="40" r="${R}"/>
-        </svg>
-        <span class="lw-bmm-num">${big}</span>
+      <div class="bh-case-foot">
+        <span class="bh-foot-note">Numbers and marks read off run logs and output artifacts.</span>
+        <span class="bh-case-go">View the full comparison <i>&rarr;</i></span>
       </div>
-      <span class="lw-bmm-lbl">${label}</span>
-      <span class="lw-bmm-sub">${sub}</span>
-    </div>`;
-}
-// Median error — a track with a tiny marker: visually small = good.
-function _errBlock(err) {
-  return `
-    <div class="lw-bmm lw-bmm--bar">
-      <span class="lw-bmm-big">${err}%</span>
-      <div class="lw-bmm-bar-track"><i style="width:${Math.min(100, err * 4)}%"></i></div>
-      <span class="lw-bmm-lbl">Median point error</span>
-      <span class="lw-bmm-sub">how far the number was off</span>
-    </div>`;
-}
-// Sample size — dots you can count.
-function _casesBlock(n) {
-  const dots = Array.from({ length: n }, () => '<i></i>').join('');
-  return `
-    <div class="lw-bmm lw-bmm--dots">
-      <span class="lw-bmm-big">${n}</span>
-      <div class="lw-bmm-dots">${dots}</div>
-      <span class="lw-bmm-lbl">Historical cases</span>
-      <span class="lw-bmm-sub">tested end-to-end</span>
-    </div>`;
-}
-
-// One line that says the conclusion for the reader.
-function _closeness(c) {
-  const v = c.verdict;
-  if (c.viz && c.viz.type === 'match') return 'Exactly as predicted.';
-  if (v.valueErr && v.withinCI) return `Off by only ${v.valueErr} — inside Loka’s 80% confidence band.`;
-  if (v.withinCI) return 'Landed inside Loka’s 80% confidence band.';
-  if (v.direction) return 'Direction called correctly.';
-  return '';
+    </button>`;
 }
 
 export function createBenchmark({ onHome, onStart } = {}) {
   const el = document.createElement('div');
   el.className = 'screen lw lw-bm-screen';
   el.id = 'screen-benchmark';
+
   el.innerHTML = `
     <nav class="lw-nav lw-nav--solid">
       <button class="lw-logo" data-go="home">LokaWorld</button>
@@ -205,39 +164,16 @@ export function createBenchmark({ onHome, onStart } = {}) {
     </nav>
 
     <main class="lw-bm-page">
-      <div class="lw-container">
-        <header class="lw-bmh">
-          <span class="lw-bmh-kicker lw-reveal">Benchmark · predicted before, proven after</span>
-          <h1 class="lw-bmh-title lw-display lw-reveal">Simulated <span class="lw-bmh-vs">vs.</span> Reality</h1>
-          <p class="lw-bmh-sub lw-reveal">We ask Loka real historical questions <em>before the outcome was known</em>, then lay its forecast beside what actually happened. Here is the scorecard.</p>
-          <div class="lw-bmh-metrics lw-reveal">
-            ${_ring(BENCHMARK_SUMMARY.dirPct, `${BENCHMARK_SUMMARY.dirPct}%`, 'Direction correct', `${BENCHMARK_SUMMARY.dirCorrect} of ${BENCHMARK_SUMMARY.total} cases`)}
-            ${_ring(BENCHMARK_SUMMARY.ciPct, `${BENCHMARK_SUMMARY.ciPct}%`, 'Within 80% CI', `${BENCHMARK_SUMMARY.ciHit} of ${BENCHMARK_SUMMARY.ciTotal} numeric`)}
-            ${_errBlock(BENCHMARK_SUMMARY.medianErr)}
-            ${_casesBlock(BENCHMARK_SUMMARY.total)}
-          </div>
+      <div class="lw-container bh-wrap">
+        <header class="bh-head lw-reveal">
+          <span class="bh-kicker">Benchmarks</span>
+          <h1 class="bh-title lw-display">How Loka compares.</h1>
+          <p class="bh-sub">Each scenario is put to competing simulation engines as one identical task on the same evidence pack. We publish the full result — coverage, sourcing, reproducibility and output integrity — including where Loka falls short.</p>
         </header>
 
-        <div class="lw-bm-list">
-          ${BENCHMARK.map(c => `
-            <article class="lw-bm-case lw-reveal">
-              <div class="lw-bm-case-head">
-                <div>
-                  <h3>${c.entity}</h3>
-                  <span class="lw-bm-when">As of ${c.asOf} · horizon ${c.horizon}</span>
-                </div>
-                ${_seal(c)}
-              </div>
-              <p class="lw-bm-q">${c.question}</p>
-              ${_combined(c)}
-              <p class="lw-bm-close">${_closeness(c)}</p>
-              <div class="lw-bm-foot">
-                <span class="lw-bm-ev-kicker">Evidence</span>
-                <span class="lw-bm-ev-data">${c.actual.detail}</span>
-                <span class="lw-bm-ev-src">${c.actual.source}</span>
-              </div>
-            </article>`).join('')}
-        </div>
+        <div class="bh-list">${BENCH_CASES.map(caseCard).join('')}</div>
+
+        <p class="bh-more lw-reveal">More scenarios coming soon — Hong Kong stablecoin hub · Saudi non-oil program.</p>
 
         <div class="lw-bm-cta lw-reveal">
           <h2 class="lw-display">Run your own scenario.</h2>
@@ -251,54 +187,15 @@ export function createBenchmark({ onHome, onStart } = {}) {
   el.querySelectorAll('[data-go="top"]').forEach(b => b.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' })));
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-section]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:go-section', { detail: { section: b.dataset.section } }))));
-  el.querySelectorAll('[data-act="signin"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-signin'))));
+  el.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent(b.dataset.open))));
 
   const reveals = el.querySelectorAll('.lw-reveal');
-  // by case id → its computed { pred, act } series, built once
-  const seriesCache = new Map();
-  const charts = [];        // live echarts instances (for dispose/resize)
-  let resizeRaf = 0;
-  const onResize = () => {
-    cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => charts.forEach(ch => ch && ch.resize()));
-  };
-
-  function initCharts() {
-    if (charts.length) return;                 // already mounted
-    el.querySelectorAll('.lw-bm-echart').forEach(node => {
-      const id = node.dataset.case, which = node.dataset.which;
-      const c = BENCHMARK.find(x => x.id === id);
-      if (!c) return;
-      let cached = seriesCache.get(id);
-      if (!cached) { cached = { pred: seriesFor(c, 'pred'), act: seriesFor(c, 'act') }; seriesCache.set(id, cached); }
-      const chart = echarts.init(node, null, { renderer: 'canvas' });
-      if (which === 'combined') {
-        chart.setOption(buildCombinedOption({ c, pred: cached.pred, act: cached.act }));
-      } else {
-        const { ys, ciBands } = cached[which];
-        chart.setOption(buildOption({ c, which, ys, ciBands }));
-      }
-      charts.push(chart);
-    });
-    window.addEventListener('resize', onResize);
-  }
-  function disposeCharts() {
-    window.removeEventListener('resize', onResize);
-    charts.forEach(ch => ch && ch.dispose());
-    charts.length = 0;
-  }
-
-  // On a dedicated page the IntersectionObserver-based reveal is unreliable
-  // (the screen is display-toggled), so just play them in on activate.
   el._onActivate = () => {
     window.scrollTo(0, 0);
-    reveals.forEach((n, i) => setTimeout(() => n.classList.add('is-in'), 60 + i * 45));
-    // charts need a laid-out (visible, sized) container; wait a frame
-    requestAnimationFrame(initCharts);
+    reveals.forEach((n, i) => setTimeout(() => n.classList.add('is-in'), 60 + i * 60));
   };
   el._onDeactivate = () => {
     reveals.forEach(n => n.classList.remove('is-in'));
-    disposeCharts();
   };
 
   return el;

@@ -10,6 +10,7 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
+import { createEngineBenchmark } from './screens/engine-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -254,7 +255,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -412,7 +413,7 @@ function goToScreen(index, opts = {}) {
   //   - landing(0): hidden (it has its own marketing nav)
   //   - login(5): hidden (own minimal header)
   //   - all other screens (workflow + dashboard): shown
-  if (index === 0 || index === 5 || index === 8 || index === 10) {
+  if (index === 0 || index === 5 || index === 8 || index === 10 || index === 11) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
@@ -780,7 +781,13 @@ function init() {
   // own sidebar/header chrome, so the flow-nav is hidden on this screen.
   // "Back to app" / brand click returns to the user's dashboard (6).
   const admin = createAdminDashboard({ onExit: () => goToScreen(6) });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin);
+  // Index 11: engine benchmark — LokaWorld vs MiroFish on one identical task.
+  // Separate from index 8 (the predictive backtest), which is unchanged.
+  const engineBenchmark = createEngineBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(1),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -800,6 +807,11 @@ function init() {
   // The landing nav "Benchmark" link opens the standalone benchmark screen.
   window.addEventListener('loka:open-benchmark', () => {
     goToScreen(8);
+    window.scrollTo(0, 0);
+  });
+  // Engine comparison (LokaWorld vs MiroFish) — its own screen at #engine-benchmark.
+  window.addEventListener('loka:open-engine-benchmark', () => {
+    goToScreen(11);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.
