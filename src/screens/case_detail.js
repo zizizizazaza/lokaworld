@@ -36,14 +36,27 @@ function _compositionHtml(demo) {
   const rows = cats.map((r) => {
     const pct = Math.round((r.count / c.total) * 100);
     const tint = CD_COMP_COLORS[r.key] || '#2a5bd7';
-    const groups = (r.groups || []).map(g =>
-      `<li><span class="cd-comp__gname">${_esc(g.name)}</span><span class="cd-comp__gnum">${g.count}</span></li>`
+    const gs = r.groups || [];
+    // The generator hands every group in a tier the same quota (8 city
+    // departments × 18 agents, 3 visitor groups × 71). Printing that identical
+    // number against each row carries no information and reads as placeholder
+    // data, so state the quota once on the category and let the group rows be
+    // names. Only fall back to per-row counts when they actually differ.
+    const uniform = gs.length > 1 && gs.every(g => g.count === gs[0].count);
+    const groups = gs.map(g =>
+      `<li><span class="cd-comp__gname">${_esc(g.name)}</span>`
+      + (uniform ? '' : `<span class="cd-comp__gnum">${g.count}</span>`)
+      + `</li>`
     ).join('');
+    const quota = uniform
+      ? `<span class="cd-comp__quota">${gs.length} groups × ${gs[0].count} agents</span>`
+      : '';
     return `
       <div class="cd-comp__row">
         <div class="cd-comp__head">
           <span class="cd-comp__dot" style="background:${tint}"></span>
           <span class="cd-comp__label">${_esc(r.label)}</span>
+          ${quota}
           <span class="cd-comp__count">${r.count.toLocaleString()}</span>
           <span class="cd-comp__pct">${pct}%</span>
         </div>
@@ -428,12 +441,68 @@ function _fmtOutcome(v, o) {
   // Runs denominated in a non-USD currency need the code spelled out — a bare
   // "$320M" on a Canadian fiscal case reads as USD and silently misstates the
   // figure by ~35%. Keep the same magnitude formatting, swap the prefix.
-  if (o.unit === 'cadM') {
-    if (a === 0) return '≈CAD 0';
-    return a >= 1000 ? `${sign}CAD ${(a / 1000).toFixed(1)}B` : `${sign}CAD ${a}M`;
+  const CODES = { cadM: 'CAD', sgdM: 'SGD', hkdM: 'HKD', aedM: 'AED' };
+  if (CODES[o.unit]) {
+    const c = CODES[o.unit];
+    if (a === 0) return `≈${c} 0`;
+    return a >= 1000 ? `${sign}${c} ${(a / 1000).toFixed(1)}B` : `${sign}${c} ${a}M`;
+  }
+  // JPY has no sub-billion "M" convention worth showing at these magnitudes —
+  // the Osaka figures run in the tens of billions of yen.
+  if (o.unit === 'jpyB') {
+    if (a === 0) return '≈¥0';
+    return `${sign}¥${a}B`;
   }
   if (o.unit === 'pct') return `${sign}${a}%`;
   return `${sign}${a}${o.unitSuffix || ''}`;
+}
+// Report bodies arrive as HTML, but a run occasionally emits a table as raw
+// markdown pipes instead of <table> — those rendered as a wall of "| … | … |"
+// text mid-chapter. Convert any pipe block carrying a |---|---| separator row.
+//
+// The whole block usually arrives wrapped in a single <p>, so the opening tag
+// is part of the match and is dropped (a <table> cannot live inside a <p> —
+// the browser would hoist it out and leave the wrapper empty). A trailing
+// </p> on the last row is consumed for the same reason.
+const _MD_TABLE_RE = new RegExp(
+  '(^|\\n|<p>)[ \\t]*\\|(.+)\\|[ \\t]*\\n'          // header row
+  + '[ \\t]*\\|[ \\t]*:?-{2,}[-|: \\t]*\\|[ \\t]*\\n' // |---|---| separator
+  + '((?:[ \\t]*\\|.*\\|[ \\t]*(?:<\\/p>)?[ \\t]*(?:\\n|$))+)', 'g');
+// Every sim-quote blockquote the report pipeline emits is missing the ">" that
+// should close its opening tag — it runs `<blockquote … style="…;"<p>quote…`.
+// The parser then swallows the "<p" as a stray attribute and the orphaned
+// "</p>" later materialises an empty paragraph, so each quote left a phantom
+// blank block behind it (135 of them across the eight live cases). Repaired on
+// read so already-generated modules render correctly; the emitter needs the
+// same fix to stop producing it.
+function _fixUnclosedTags(html) {
+  return html.replace(/(<blockquote\b[^>]*?")(<)/g, '$1>$2');
+}
+function _mdTablesToHtml(html) {
+  if (!html) return '';
+  html = _fixUnclosedTags(html);
+  if (html.indexOf('|') < 0) return html;
+  const cells = (line) => line.trim()
+    .replace(/<\/p>\s*$/, '')
+    .replace(/^\||\|$/g, '')
+    .split('|').map(c => c.trim());
+  return html.replace(_MD_TABLE_RE, (m, lead, headRow, bodyRows) => {
+    const head = cells(headRow);
+    const rows = bodyRows.trimEnd().split('\n').filter(l => l.includes('|')).map(cells);
+    if (head.length < 2 || !rows.length) return m;
+    const th = head.map(c => `<th>${c}</th>`).join('');
+    const tb = rows.map(r => {
+      // Pad or trim to the header's column count — models emit ragged rows and
+      // separator rows with the wrong number of dashes, which would otherwise
+      // throw the column alignment out.
+      const cs = r.slice(0, head.length);
+      while (cs.length < head.length) cs.push('');
+      return `<tr>${cs.map(c => `<td>${c}</td>`).join('')}</tr>`;
+    }).join('');
+    // Keep a real newline lead, drop a <p> lead.
+    const keep = lead === '<p>' ? '' : lead;
+    return `${keep}<table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table>\n`;
+  });
 }
 function _outcomeRangeHtml(o) {
   const est = (o && o.estimates) || [];
@@ -443,7 +512,17 @@ function _outcomeRangeHtml(o) {
   if (lo === hi) { lo -= 1; hi += 1; }
   const span = hi - lo, padd = span * 0.1;
   lo -= padd; hi += padd;
-  const W = 640, rowH = 48, top = 14, left = 188, right = 78;
+  // Value labels sit to the right of each bar, so the right gutter has to fit
+  // the longest one. A fixed 78px reserve clipped currency labels like
+  // "CAD 320M … CAD 338M" (~145px at 12.5px bold monospace) straight out of the
+  // viewBox. Measure in advance: monospace advance is ~0.6em.
+  const CH = 12.5 * 0.61;
+  const labelOf = (e) => (e.lo === e.hi
+    ? _fmtOutcome(e.lo, o)
+    : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`);
+  const maxLabelW = Math.max(...est.map(e => labelOf(e).length * CH), 0);
+  const W = 640, rowH = 48, top = 14, left = 188;
+  const right = Math.max(78, Math.ceil(maxLabelW) + 22);
   const plotW = W - left - right;
   const X = (v) => left + ((v - lo) / (hi - lo)) * plotW;
   const H = top + est.length * rowH + 26;
@@ -464,23 +543,27 @@ function _outcomeRangeHtml(o) {
     const valCol = o.light
       ? (e.primary ? '#2a5bd7' : '#54585c')
       : (e.primary ? '#5b83e3' : 'rgba(255,255,255,0.68)');
-    const label = isDot ? _fmtOutcome(e.lo, o) : `${_fmtOutcome(e.lo, o)} … ${_fmtOutcome(e.hi, o)}`;
+    const label = labelOf(e);
+    // Flip inward when the label itself — not just its anchor point — would
+    // cross the right edge.
+    const labelW = label.length * CH;
+    const fits = (anchorX) => anchorX + 12 + labelW <= W - 4;
     let shape, valX, valAnchor;
     if (o.barsFromZero) {
       // Bar-chart mode: every row is a bar from the zero baseline to its value.
       const xv = X(e.hi);
       const bx = Math.min(x0, xv), bw = Math.max(3, Math.abs(xv - x0));
       shape = `<rect x="${bx}" y="${y - 8}" width="${bw}" height="16" rx="3" fill="${col}"/>`;
-      valX = xv + 12 > W - 4 ? xv - 12 : xv + 12;
-      valAnchor = xv + 12 > W - 4 ? 'end' : 'start';
+      valX = fits(xv) ? xv + 12 : xv - 12;
+      valAnchor = fits(xv) ? 'start' : 'end';
     } else if (isDot) {
       shape = `<circle cx="${xa}" cy="${y}" r="6.5" fill="${col}"/>`;
-      valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
-      valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+      valX = fits(xb) ? xb + 12 : xa - 12;
+      valAnchor = fits(xb) ? 'start' : 'end';
     } else {
       shape = `<rect x="${xa}" y="${y - 6}" width="${Math.max(3, xb - xa)}" height="12" rx="6" fill="${col}"/>`;
-      valX = xb + 12 > W - 4 ? xa - 12 : xb + 12;
-      valAnchor = xb + 12 > W - 4 ? 'end' : 'start';
+      valX = fits(xb) ? xb + 12 : xa - 12;
+      valAnchor = fits(xb) ? 'start' : 'end';
     }
     rows += `<text x="${left - 14}" y="${y + 4}" text-anchor="end" font-size="12" fill="${nameCol}" font-weight="${e.primary ? 700 : 400}">${_esc(e.name)}</text>`
       + shape
@@ -1897,7 +1980,7 @@ export function createCaseDetail() {
       const exhibit = ex.html;
       if (exhibit && ex.isData) exNum++;
       const colsMod = exhibit && !ex.isData ? ' cd-sec-cols--note' : '';
-      const bodyHtml = `<div class="report-section__body cd-report-section__body">${s.body || ''}${fig}</div>`;
+      const bodyHtml = `<div class="report-section__body cd-report-section__body">${_mdTablesToHtml(s.body)}${fig}</div>`;
       return `
       <section class="report-section cd-report-section${exhibit ? ' cd-report-section--cols' : ''}">
         <h2 class="cd-report-section__h cd-anchor" id="${sid}">${s.num ? `<span>${/^\d$/.test(s.num) ? '0' + s.num : s.num}</span>` : ''}${_esc(s.title || '')}</h2>

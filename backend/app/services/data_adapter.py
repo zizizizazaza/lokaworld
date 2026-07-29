@@ -770,18 +770,23 @@ def md_body_to_html(md: str) -> str:
     # badge ("Web source" / "Simulation"). Blockquotes without a marker
     # default to data-source="sim" — the simulation tools are the
     # default-source for all LokaWorld content.
+    # The ">" closing the opening tag is matched by each pattern but is NOT
+    # captured, so every replacement has to put it back. Omitting it emitted
+    # `<blockquote data-source="sim" style="…"<p>quote`, an unclosed tag: the
+    # parser took the "<p" as a stray attribute and the orphaned "</p>" later
+    # produced an empty paragraph after every quote.
     html = _SOURCE_WEB_RE.sub(
-        r'<blockquote data-source="web" \1\2',
+        r'<blockquote data-source="web"\1>\2',
         html,
     )
     html = _SOURCE_SIM_RE.sub(
-        r'<blockquote data-source="sim" \1\2',
+        r'<blockquote data-source="sim"\1>\2',
         html,
     )
     # Any remaining unmarked blockquote gets the implicit "sim" tag so
     # the frontend renders consistently — no naked blockquotes.
     html = _BLOCKQUOTE_UNTAGGED_RE.sub(
-        r'<blockquote data-source="sim" \1',
+        r'<blockquote data-source="sim"\1>',
         html,
     )
     return html
