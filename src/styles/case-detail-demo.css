@@ -4071,10 +4071,20 @@ body.is-case .flow-nav {
   flex: 1 1 auto; min-width: 0;
 }
 /* Count and share sit hard right, tabular so the column lines up down the list. */
+/* States the per-group quota once ("8 groups × 18 agents") in place of printing
+   the same number against every group row. Pushed to the right of the label so
+   the count and share stay in their columns. */
+.flow-screen--case .cd-comp__quota {
+  margin-left: auto; font-family: var(--mono); font-size: 10.5px;
+  color: var(--muted); letter-spacing: .01em; white-space: nowrap;
+}
 .flow-screen--case .cd-comp__count {
   margin-left: auto; font-family: var(--mono); font-weight: 600; font-size: .9rem;
   color: var(--accent-ink); font-variant-numeric: tabular-nums;
 }
+/* When the quota already claimed the auto margin, the count must not claim it
+   again or it would push the share off the row. */
+.flow-screen--case .cd-comp__quota ~ .cd-comp__count { margin-left: 10px; }
 .flow-screen--case .cd-comp__pct {
   font-family: var(--mono); font-size: 11px; color: var(--muted);
   min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums;

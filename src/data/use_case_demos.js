@@ -105,9 +105,10 @@ export const USE_CASE_DEMOS = [
     },
     report: diversificationReport, // real generated report (./reports/diversification.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B program lifts the non-oil GDP share to 58–62% by year 5 (from ~50–55%), with a 1.8× direct employment multiplier and a near-doubling of annual FDI inflows. Gains concentrate in logistics, advanced manufacturing, and tourism; skilled-labour supply is the binding constraint.' },
-      { re: /risk|风险|downside/i, a: 'Top risks: (1) skilled-labour shortfall — ~45% of new roles need imported/retrained talent; (2) regional substitution as neighbouring free zones compete for the same anchors; (3) Dutch-disease real-exchange drag if hydrocarbon revenue stays dominant. See the Risk Register.' },
-      { re: /fdi|invest|外资/i, a: 'FDI responds non-linearly: the model shows a step change once 100% foreign ownership and streamlined licensing are credible — not a smooth response to subsidy size. The base case points to a near-doubling of annual FDI inflows by year 5.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: the $20B programme moves the non-oil share of GDP 2.3–3.1 percentage points beyond a baseline that was already growing 3.2% a year without it, and the probability it reaches the published Vision 2030 target within five years is 52–71% (base case 61%). It creates 300,000–365,000 private-sector jobs, of which 187,000–234,000 (68–75%) go to Saudi nationals, at USD 52,000–72,000 of budget per job.' },
+      { re: /risk|风险|downside/i, a: 'The decisive risk is the private-sector capital response, which accounts for 70% of outcome variance — more than any policy lever. Beyond that: absorption capacity in the private sector, and the fact that the baseline diversification trend continues regardless, so attributing that trend to the programme would overstate it by design.' },
+      { re: /job|employment|就业|nationals/i, a: 'Total programme employment is 300,000–365,000 positions: 187,000–234,000 for Saudi nationals (68–75%, base-case midpoint 210,500) and 120,000–145,000 for expatriates (25–32%). Budget cost is USD 52,000–72,000 per job once wage subsidies and training are counted. The national-vs-expatriate split is the test Vision 2030 actually set.' },
+      { re: /probability|odds|概率|target/i, a: 'Probability of reaching the published Vision 2030 non-oil target within five years: 52–71%, base case 61%. That band is driven almost entirely by how private capital responds — 70% of outcome variance — not by the size of the $20B itself.' },
     ],
     kg: diversificationReport.kg,
   },
@@ -176,16 +177,17 @@ export const USE_CASE_DEMOS = [
         { name: 'Overseas share, event phase', lo: 62, hi: 62, primary: true },
         { name: 'Overseas share, after closure', lo: 20, hi: 25 },
       ],
-      conclusion: 'A year-long expo adds <b>$2.8–4.2B</b> in GDP and draws <b>8–12M visitors</b>, with peak core-district hotel occupancy of 82–88% — a demand shock concentrated in hospitality and aviation.',
+      conclusion: 'The event window returned <b>¥40–62B</b> in gate and prefectural tax on <b>28.2 million</b> visitors, <b>62%</b> of them from overseas. After closure that overseas share falls to <b>20–25%</b>, leaving the Yumeshima site to earn <b>¥3–4B</b> a year to justify a decade-long commitment — and the internal ROI floor has already been renegotiated from <b>1.8×</b> toward <b>1.2×</b>. A near-term surplus concentrated in hospitality and aviation.',
       kpis: [
         { value: '¥40–62B', label: 'Event-window tax revenue', sub: 'gate and prefectural tax, April–October 2025', foot: 'gross · event phase · vs. no-Expo baseline', primary: true },
         { value: '62% → 20–25%', label: 'Overseas share of visitors, event vs after closure', sub: 'only non-Kansai arrivals are net-new to the region', foot: 'the variable the legacy case rests on' },
         { value: '¥3–4B / yr', label: 'What the legacy site must earn', sub: 'ROI floor under debate: 1.8× down to 1.2×', foot: 'over a 10-year horizon' },
       ],
       details: [
-        'GDP by scenario: downside <b>$2.2–3.4B</b>, base <b>$2.8–4.2B</b> (~9M visitors), upside <b>$4.3–5.5B</b>.',
-        'Core-district ADR rises sharply and occupancy peaks at 82–88% during the event window.',
-        'Durable benefit depends on converting first-time visitors and on the legacy use of the venue after the expo closes.',
+        'Event-window tax revenue <b>¥40–62B</b> (gate plus prefectural) on <b>28.2 million</b> visitors, April–October 2025.',
+        'Overseas share of visitors <b>62%</b> during the event, falling to <b>20–25%</b> after closure — only non-Kansai arrivals are net-new to the region.',
+        'The Yumeshima legacy site must generate <b>¥3–4B</b> a year in ancillary revenue to justify the decade-long commitment.',
+        'Internal ROI floor under debate has moved from <b>1.8×</b> to a proposed <b>1.2×</b> — the Prefecture is already renegotiating its own test.',
       ],
     },
     report: culturalExpoReport, // real generated report (./reports/cultural-expo.js)
@@ -256,16 +258,17 @@ export const USE_CASE_DEMOS = [
         { name: 'Prime Dubai rents', lo: 34, hi: 34, primary: true },
         { name: 'Abu Dhabi rents', lo: 19, hi: 19 },
       ],
-      conclusion: 'The 10-year visa unlocks <b>$4–6B</b> of greenfield FDI (up to <b>$10–14B</b> into knowledge sectors) and a <b>+15–25%</b> FDI acceleration — but adds +3.8–4.2% pressure on gateway-city housing.',
+      conclusion: 'The expansion drew skilled inflow at <b>2.8×</b> the baseline rate — <b>+40,000–60,000</b> professionals a year over a counterfactual already growing <b>2–3%</b> annually — and anchored <b>USD 18.2B</b> of property purchases by the visa cohort. The cost lands on residents without the visa: prime rents rose <b>34%</b> in Dubai and <b>19%</b> in Abu Dhabi from the Q4-2021 base. Pressure on gateway-city housing.',
       kpis: [
         { value: '2.8×', label: 'Skilled inflow vs the baseline rate', sub: '+40,000–60,000 professionals a year over a 2–3% baseline', foot: 'net-new · annual · vs. pre-2022 regime', primary: true },
         { value: '+34% / +19%', label: 'Prime rents, Dubai / Abu Dhabi', sub: 'from the Q4-2021 base, borne by residents without the visa', foot: 'cumulative · vs. Q4-2021' },
         { value: 'USD 18.2B', label: 'Property bought by the visa cohort', sub: 'the capital the expansion anchored', foot: 'cumulative · vs. baseline' },
       ],
       details: [
-        'Talent availability, not headline incentives, unlocks the FDI; the response is non-linear once the long visa horizon is credible.',
-        'Housing supply lags inflows by 24–36 months, so gateway-city prices rise 3.8–4.2%.',
-        'Visa-processing throughput is the real throttle on the skilled inflow.',
+        'Skilled inflow <b>2.8×</b> the baseline rate: <b>+40,000–60,000</b> professionals a year over a counterfactual already growing <b>2–3%</b> annually; annual flow <b>60,000–90,000</b> in the base case.',
+        'Prime rents rose <b>34%</b> in Dubai and <b>19%</b> in Abu Dhabi from the Q4-2021 base — reported by emirate, never as a single national average.',
+        'Visa cohort property deployment <b>USD 18.2B</b>; skilled professionals were <b>40–50%</b> of total Golden Visa issuances.',
+        'Rent effects attributable to visa demand are separated from the wider 2022–2026 Dubai property cycle, which was rising for its own reasons.',
       ],
     },
     report: residencyVisaReport, // real generated report (./reports/residency-visa.js)
@@ -297,9 +300,9 @@ export const USE_CASE_DEMOS = [
     methodHeadline: 'We rebuild the hub decision as a live <b>495-agent</b> world model, run over <b>10 rounds</b> against a no-hub / status-quo counterfactual.',
     scenario: 'For the Hong Kong government: what building Cyberport into a regulated stablecoin & fintech hub actually brings the city — firms, revenue, talent, jobs and settlement — versus a no-hub / status-quo counterfactual',
     params: { timeHorizon: '3y', agentCount: 500 },
-    run: { agents: 495, rounds: 10 }, // real telemetry from proj_91041a83a29d (dual-scenario)
+    run: { agents: 504, rounds: 10 }, // real telemetry from proj_a857ade6e0a7 (triple-scenario, 504 profiles from a 500 target)
     // ── Government-lens run (proj_91041a83a29d) — real figures below ──
-    heroFinding: 'Building Cyberport into a regulated stablecoin hub is <b>conditionally positive</b> versus the status quo: our simulation estimates <b>HKD 1.35–2.25B/yr</b> in gross economic activity by 2027, <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, at a <b>2–5%</b> regional settlement share. But the gain is genuine local substance — operating functions and taxable activity, not registrations or gross transfers — and the odds of a self-sustaining cluster are an estimated <b>0.35–0.60</b>. Net fiscal payback is not established. Figures are scenario estimates, not forecasts.',
+    heroFinding: 'On current evidence, probably not — <b>35–60%</b> by August 2028. The report sets its own bar rather than leaving \"cluster\" undefined: at least <b>5</b> licensed issuers, about <b>120</b> local full-time staff across issuer compliance and the law, audit and custody firms around them, and <b>HKD 30–143M</b> a year in combined licence fees and profits tax. Against that bar the observed record is thin — <b>2</b> licensed issuers as of April 2026 and a <b>5.6%</b> approval rate across 36 formal applications. What decides it is whether issuers put real operations in Hong Kong or merely book regional business through it. Figures are scenario estimates, not forecasts.',
     research: {
       decision: 'The Hong Kong government, weighing public support and regulatory access for a Cyberport stablecoin/fintech hub — what the development brings the city, and on what conditions.',
       question: 'Not how to design the licensing regime, but what building the hub actually adds versus not building it: how many firms locate real functions here, how much revenue and taxable activity, how much talent and settlement — and does it reach a self-sustaining cluster?',
@@ -315,9 +318,9 @@ export const USE_CASE_DEMOS = [
       { key: 'sources', title: 'Data sources', status: 'active', detail: 'HKMA stablecoin-issuer regulatory regime; Cyberport 2024/25 Annual Report and CEO report; public fintech-cluster evidence cited in the report.' },
     ],
     hero: [
-      { num: '<em>8–12</em>', label: 'Licensed issuers<br><span>projected by end of 2027</span>' },
-      { num: '+<em>15–25</em>%', label: 'Fintech employment growth<br><span>stablecoin-adjacent roles in the cluster</span>' },
-      { num: '<em>12–15</em>%', label: 'Regional market share<br><span>HK-settled stablecoin volume, base case</span>' },
+      { num: '<em>35–60</em>%', label: 'Odds the hub becomes self-sustaining<br><span>by August 2028</span>' },
+      { num: '<em>5</em> issuers · <em>120</em> staff', label: 'The bar the report sets itself<br><span>plus HKD 30–143M a year in fees and tax</span>' },
+      { num: '<em>2</em> · <em>5.6</em>%', label: 'Licensed so far, and the approval rate<br><span>observed as of April 2026 — real data</span>' },
     ],
     feed: [
       { name: 'Cyberport Ventures', handle: '@cyberport_hub', round: 12, text: 'Two more issuers just co-located their compliance + treasury teams on-site this quarter. The anchor-hub effect is real — legal, custody and audit partners are clustering around them fast. #FintechHK', up: 1720, repost: 460, sentiment: 'POSITIVE' },
@@ -325,28 +328,28 @@ export const USE_CASE_DEMOS = [
       { name: 'Ken Lau', handle: '@sme_fintech', round: 47, text: 'Great for the big licensed issuers in Cyberport, but the compliance bar prices out smaller fintech shops entirely. The ecosystem is consolidating around a handful of anchors — not the open cluster that was pitched.', up: 1180, repost: 520, sentiment: 'NEGATIVE' },
     ],
     outcome: {
-      metric: 'Firms locating in Hong Kong by 2027 — vs status quo',
+      metric: 'The self-sustaining bar vs what has actually been licensed',
       headline: 'Real local jobs and activity — but the hub pays off only if it reaches a self-sustaining cluster, which is far from certain.',
-      horizon: 'incremental by 2027, vs a no-hub / status-quo counterfactual',
-      axisLabel: 'Firms added by 2027 vs status quo — scenario estimate, not a forecast',
+      horizon: 'within 36 months, vs licensing without a dedicated Cyberport hub',
+      axisLabel: 'Licensed issuers — the bar required vs the number actually licensed',
       unit: 'other',
-      unitSuffix: ' firms',
+      unitSuffix: ' issuers',
       barsFromZero: true,
       light: true, // cd-doc light panel — use the light chart palette
       estimates: [
-        { name: 'New firms formed', lo: 180, hi: 350, primary: true },
-        { name: 'Relocated / expanded', lo: 35, hi: 80 },
+        { name: 'Licensed issuers required to self-sustain', lo: 5, hi: 5, primary: true },
+        { name: 'Licensed as of April 2026 (observed)', lo: 2, hi: 2 },
       ],
-      conclusion: 'Building the hub is <b>conditionally positive</b> versus the status quo: an estimated <b>HKD 1.35–2.25B/yr</b> in gross activity by 2027, <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, at a <b>2–5%</b> regional settlement share. But the gain is local substance — operating functions and taxable activity, not registrations or gross transfers — and the odds of a self-sustaining cluster are an estimated <b>0.35–0.60</b>. Net fiscal payback is not established.',
+      conclusion: 'The hub crosses its self-sustaining threshold with <b>35–60%</b> probability by August 2028. The threshold is stated rather than left vague: at least <b>5</b> licensed issuers, roughly <b>120</b> local full-time staff spread across issuer compliance teams and the law, audit and custody firms around them, and combined annual licence fees and profits tax of <b>HKD 30–143M</b>. Measured against that bar, the observed record is thin — <b>2</b> licensed issuers as of April 2026, from 36 formal applications at a <b>5.6%</b> approval rate. The decisive variable is whether issuers place genuine operations in Hong Kong or merely book regional business through a Hong Kong entity; <b>30–40%</b> are expected to take the booking route first. Figures are scenario estimates, not forecasts.',
       kpis: [
-        { value: '5,000–9,000', label: 'Incremental FTE jobs by 2027', sub: '+2,500–4,500 specialist talent', foot: 'net · by 2027 · vs. status-quo baseline', primary: true },
-        { value: 'HKD 1.35–2.25B', label: 'Gross economic activity added / yr', sub: 'incl. HKD 650–1,100M GDP (base)', foot: 'gross · per yr by 2027 · vs. status quo' },
-        { value: '0.35–0.60', label: 'Odds of a self-sustaining cluster', sub: 'long-run; net fiscal payback not established', foot: 'probability · long run · scenario estimate' },
+        { value: '35–60%', label: 'Probability the hub becomes self-sustaining', sub: 'by August 2028, against the bar the report defines below', foot: 'net · 36 months · vs. licensing without a hub', primary: true },
+        { value: '5 issuers · 120 staff', label: 'The self-sustaining bar', sub: 'plus HKD 30–143M a year in licence fees and profits tax', foot: 'the threshold being tested, stated not assumed' },
+        { value: '2 licensed · 5.6%', label: 'Observed record as of April 2026', sub: '2 issuers licensed; 5.6% approved across 36 formal applications', foot: 'real data, not simulated' },
       ],
       findings: [
-        { n: '01', title: 'Additionality is local substance, not registrations', body: 'Relative to status quo, an estimated <b>180–350</b> new firms form and <b>35–80</b> established firms relocate or expand into Hong Kong by 2027. Relocation — placing treasury, compliance, engineering, custody or risk functions locally — is the stronger evidence, against an existing base of ~2,200 Cyberport companies.' },
-        { n: '02', title: 'Real talent and settlement, at a modest regional share', body: 'The hub adds an estimated <b>5,000–9,000</b> net FTE jobs and <b>2,500–4,500</b> specialist talent, with Hong Kong-settled stablecoin volume of <b>HKD 150–300B/yr</b> by 2027 (long-run HKD 800–1,800B) — a <b>2–5%</b> regional share, from institutional and payment use rather than routing alone.' },
-        { n: '03', title: 'A hub, but not a guaranteed one — and no fiscal payback shown', body: 'The estimated probability of a self-sustaining cluster in the long run is <b>0.35–0.60</b>, and the simulation does not establish net fiscal payback once public costs are included. The implication is conditional construction, not unconditional promotion.' },
+        { n: '01', title: 'The bar is stated, not assumed', body: 'Rather than leaving cluster formation undefined, the run fixes a testable threshold: <b>5</b> licensed issuers, about <b>120</b> local full-time staff, and <b>HKD 30–143M</b> a year in licence fees plus profits tax. That is the point at which ecosystem employment stabilises, Cyberport leasing becomes recurrent, and tax contribution justifies the regulatory investment.' },
+        { n: '02', title: 'Licensing velocity is far below the bar', body: 'As of April 2026 Hong Kong had <b>2</b> licensed issuers — 2 in the nine months since the Ordinance took effect — against 36 formal applications approved at a <b>5.6%</b> rate. Reaching 5 issuers by August 2028 requires the pace to change, which is why the probability sits at <b>35–60%</b> rather than higher.' },
+        { n: '03', title: 'Local operations versus regional booking decides it', body: 'The pivot is whether issuers staff real functions in Hong Kong or route regional business through a Hong Kong entity for regulatory convenience. An estimated <b>30–40%</b> take the booking route first. Registrations and settlement volume can both rise without the local substance the threshold measures.' },
       ],
       distribution: {
         winLabel: 'Counts as a genuine gain',
@@ -363,9 +366,10 @@ export const USE_CASE_DEMOS = [
         ],
       },
       details: [
-        'Firms by 2027 vs status quo: <b>180–350</b> newly formed + <b>35–80</b> relocated/expanded with local functions.',
-        'Gross activity <b>HKD 1.35–2.25B/yr</b> (incl. <b>HKD 650–1,100M</b> GDP, base); <b>5,000–9,000</b> FTE + <b>2,500–4,500</b> specialist talent.',
-        'HK-settled stablecoin volume <b>HKD 150–300B/yr</b> by 2027 (long-run <b>800–1,800B</b>), a <b>2–5%</b> regional share; self-sustaining-cluster odds <b>0.35–0.60</b>, net fiscal payback not established.',
+        'Self-sustaining threshold: at least <b>5</b> licensed issuers, about <b>120</b> local full-time staff, and <b>HKD 30–143M</b> a year in combined licence fees and profits tax.',
+        'Probability of crossing that threshold by August 2028: <b>35–60%</b>, driven by HKMA enforcement credibility and Cyberport hub commitment.',
+        'Observed baseline: <b>2</b> licensed issuers as of April 2026, from 36 formal applications at a <b>5.6%</b> approval rate — 2 issuers in the 9 months since the Ordinance took effect.',
+        'An estimated <b>30–40%</b> of issuers book regional business through Hong Kong before placing local operations; only the latter counts toward the threshold.',
       ],
     },
     report: cyberportStablecoinReport, // real generated report (./reports/cyberport-stablecoin.js)
@@ -427,28 +431,29 @@ export const USE_CASE_DEMOS = [
         { value: '8–15 GW', label: 'Installed compute by 2031', sub: '70–130 TWh a year; electricity cost is the binding constraint', foot: 'the linchpin on payback timing' },
       ],
       findings: [
-        { n: '01', title: 'Gross upside does not establish fiscal break-even', body: 'The base case produces <b>$28–48B</b> of gross incremental activity through 2031 against a <b>$25B</b> commitment plus recurring subsidies — but the modeled net fiscal position is <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 years</b> (beyond 2031 in part of the range).' },
-        { n: '02', title: 'Activity, jobs and FDI are not tax receipts', body: 'The fiscal test counts the capital commitment and recurring subsidy as costs. Gross activity and a <b>+8–15pp</b> GDP contribution do not convert one-for-one into public revenue, so full fiscal coverage by 2031 is not established.' },
-        { n: '03', title: 'Points to a staged, reversible commitment', body: 'Finance, energy, labor and regulatory units converge on milestone gates, additionality tests and explicit power-cost treatment. The binding constraints are <b>talent formation and power capacity</b>, not capital.' },
+        { n: '01', title: 'Coverage falls short on the emirate own books', body: 'Counting only returns that stay in Abu Dhabi, coverage of the <b>USD 25B</b> commitment reaches <b>0.62–0.71</b> by 2031. The ratio approaches break-even only when value captured by foreign partners and chip vendors is credited as a return — a different question from whether the emirate got its money back.' },
+        { n: '02', title: 'Three pools, kept apart on purpose', body: 'Portfolio gains of <b>USD 15.8–19.2B</b> sit with the investment vehicle; fiscal receipts of <b>USD 5.2–7.1B</b> are what actually reaches the emirate budget; the remainder is captured offshore. Of the incremental activity generated, <b>USD 9.8–11.4B</b> stays inside Abu Dhabi against <b>USD 5.7–6.8B</b> that accrues elsewhere.' },
+        { n: '03', title: 'Electricity is the binding constraint on payback', body: 'Installed compute reaches <b>8–15 GW</b> by 2031, drawing <b>70–130 TWh</b> a year. Power cost, together with high-skill employment density and data-centre lease revenue, governs payback timing — not the headline size of the commitment.' },
       ],
       distribution: {
         winLabel: 'Where the upside shows',
         loseLabel: 'What is not established',
         winners: [
-          'Gross incremental activity — <b>$28–48B</b> through 2031 (base)',
-          'GDP contribution — <b>+8–15pp</b> vs baseline; multiplier 1.4–1.8×',
+          'Activity retained inside the emirate — <b>USD 9.8–11.4B</b> through 2031',
+          'Portfolio gains held by the investment vehicle — <b>USD 15.8–19.2B</b>',
           'Jobs, FDI and productivity gains from the buildout',
         ],
         losers: [
-          'Net fiscal position — <b>−$10B to +$5B</b>; coverage only <b>0.6–1.2×</b>',
+          'Coverage on the emirate own books — only <b>0.62–0.71</b> by 2031',
           'Payback — <b>8–15 years</b>, beyond 2031 in part of the range',
           'Binding constraints — talent formation and power capacity, not capital',
         ],
       },
       details: [
-        'Gross incremental activity through 2031: bear <b>$14–28B</b>, base <b>$28–48B</b>, bull <b>$40–62B</b> (p = 0.25 / 0.55 / 0.20).',
-        'Against the $25B commitment + subsidies: net fiscal <b>−$10B to +$5B</b>, coverage <b>0.6–1.2×</b>, payback <b>8–15 yrs</b>.',
-        'GDP contribution <b>+8–15pp</b> (base); binding constraints are talent and power, not capital.',
+        'Coverage of the <b>USD 25B</b> commitment: <b>0.62–0.71</b> by 2031 counting only returns retained in the emirate; break-even only if offshore capture is credited.',
+        'Three return pools kept separate: portfolio gains <b>USD 15.8–19.2B</b>, fiscal receipts to the emirate budget <b>USD 5.2–7.1B</b>, remainder to foreign partners and chip vendors.',
+        'Incremental activity splits <b>USD 9.8–11.4B</b> inside Abu Dhabi against <b>USD 5.7–6.8B</b> offshore.',
+        'Installed compute <b>8–15 GW</b> by 2031 at <b>70–130 TWh</b> a year; electricity cost and high-skill employment density are the binding constraints on payback.',
       ],
     },
     report: sovereignAiReport, // real generated report (./reports/sovereign-ai.js)
@@ -577,8 +582,8 @@ export const USE_CASE_DEMOS = [
     methodHeadline: 'We rebuild the bid decision as a live <b>502-agent</b> world model, run over <b>10 rounds</b> against a no-concert counterfactual.',
     scenario: 'For a host-city government / tourism board weighing whether to compete for and support a Taylor Swift Eras Tour stop — the net-new spending and tax it generates, the public cost it must carry, and whether it pays for itself',
     params: { timeHorizon: '4w', agentCount: 500 },
-    run: { agents: 502, rounds: 10 }, // real telemetry from proj_0e667ccfa017 (dual-scenario)
-    heroFinding: 'The bid is <b>positive on activity but a break-even call for the public purse</b>. Our simulation estimates <b>$115–165M</b> of net-new visitor spending per host city over four weeks (vs a no-concert baseline), yielding <b>$8–14M</b> in incremental tax — against <b>$7–12M</b> of one-off public support cost. That leaves a net fiscal position of <b>−$4M to +$7M</b>, a coverage ratio of <b>0.8–1.6×</b>. Figures are scenario estimates, not forecasts.',
+    run: { agents: 501, rounds: 10 }, // real telemetry from proj_34d368d6fa32 (triple-scenario, 501 profiles from a 500 target)
+    heroFinding: 'Up to <b>SGD 47–58M</b> — that is the largest grant the six shows could have repaid out of twelve months of genuinely new government revenue, and the repayment probability is <b>62%</b>. Regional Southeast Asian arrivals did the work: they drove <b>68%</b> of the new government revenue, which is what the exclusivity was bought for. Keep the pools apart — promoters, airlines and venue operators captured <b>SGD 156–189M</b>, none of which reaches the public purse. Figures are scenario estimates, not forecasts.',
     research: {
       decision: 'A host-city government / tourism board deciding whether to compete for and support a Taylor Swift Eras Tour stop — incentives, policing, transit — and on what fiscal terms.',
       question: 'For that decision: how much genuinely new spending and tax does a stop bring the city, what public support does it require, and does the tax it generates cover that cost?',
@@ -594,61 +599,62 @@ export const USE_CASE_DEMOS = [
       { key: 'sources', title: 'Data sources', status: 'active', detail: 'Observed Eras Tour host-city data incl. the California Center for Jobs & the Economy LA impact benchmark; public fiscal sources cited in the report.' },
     ],
     outcome: {
-      metric: 'Does it pay for itself — incremental tax vs. public cost',
+      metric: 'The break-even grant vs what the private side captured',
       horizon: 'four-week event window, vs a no-concert counterfactual',
       axisLabel: 'Deviation from no-concert baseline (USD millions) — scenario estimate, not a forecast',
-      unit: 'usdM',
+      unit: 'sgdM',
       signed: false,
       barsFromZero: true,
       light: true,
       exhibitLabel: 'Exhibit 1',
-      exhibitNote: 'Incremental tax ($8–14M) sits close to public support cost ($7–12M) → a coverage ratio of <b>0.8–1.6×</b> and a net fiscal position of <b>−$4M to +$7M</b>. The bid is near break-even for the public purse before wider opportunity costs.',
-      exhibitSource: 'Source · Loka multi-agent simulation (proj_0e66) · IO + CGE + Monte-Carlo',
+      exhibitNote: 'The largest grant twelve months of new government revenue could repay is <b>SGD 47–58M</b>; the six shows in fact recovered <b>60–75%</b> of their cost. Set against that, promoters, airlines and venue operators captured <b>SGD 156–189M</b> — a separate pool that never reaches the public purse, and the reason a single \"economic impact\" figure flatters the decision.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_34d3 · 501 agents / 10 rounds) · IO + CGE + Monte-Carlo · out-of-country spend only',
       estimates: [
-        { name: 'Incremental tax receipts', lo: 8, hi: 14 },
-        { name: 'Public support cost', lo: 7, hi: 12, primary: true },
+        { name: 'Break-even grant (what public revenue could repay)', lo: 47, hi: 58, primary: true },
+        { name: 'Captured by promoters, airlines and venues', lo: 156, hi: 189 },
       ],
-      conclusion: 'Positive on economic activity, but a break-even call for the public purse. A stop brings an estimated <b>$115–165M</b> of net-new visitor spending over four weeks, yet the incremental tax it generates (<b>$8–14M</b>) barely covers the public support cost (<b>$7–12M</b>) — a net fiscal position of <b>−$4M to +$7M</b> and a <b>0.8–1.6×</b> coverage ratio. The economic pulse is real; the public payoff depends on fiscal discipline.',
+      conclusion: 'Six shows could have repaid a grant of at most <b>SGD 47–58M</b> out of twelve months of genuinely new government revenue, and on the base case they recovered <b>60–75%</b> of what was spent — repayment probability <b>62%</b>. The exclusivity did what it was bought to do: regional Southeast Asian arrivals from Malaysia, Indonesia, Thailand and the Philippines produced <b>68%</b> of the new government revenue, while long-haul markets underperformed at <b>38%</b> of incremental visitation against a <b>55%</b> forecast. Promoters, airlines and venue operators captured <b>SGD 156–189M</b> in a pool that is not government revenue and must not be added to it. Figures are scenario estimates, not forecasts.',
       kpis: [
-        { value: '−$4M to +$7M', label: 'Net fiscal position', sub: 'coverage ratio 0.8–1.6× — near break-even', foot: 'net · local govt · vs. no-concert baseline', primary: true },
-        { value: '$115–165M', label: 'Net-new visitor spending', sub: 'excludes $25–45M diverted local leisure', foot: 'net-new · 4 weeks · vs. baseline' },
-        { value: '$8–14M', label: 'Incremental tax receipts', sub: 'vs. $7–12M public support cost', foot: 'net-new · 4 weeks · vs. baseline' },
+        { value: 'SGD 47–58M', label: 'Largest grant the new revenue could repay', sub: 'repayment probability 62%; the six shows recovered 60–75% of cost', foot: 'net · 12 months · vs. no-Eras-stop baseline', primary: true },
+        { value: '68%', label: 'Share of new government revenue from regional arrivals', sub: 'Malaysia, Indonesia, Thailand and the Philippines — what exclusivity bought', foot: 'net-new · out-of-country only' },
+        { value: 'SGD 156–189M', label: 'Captured by promoters, airlines and venue operators', sub: 'a separate pool — none of it reaches the public purse', foot: 'gross · not government revenue' },
       ],
       findings: [
-        { n: '01', title: 'Positive on activity, near break-even on fiscal', body: 'A stop brings an estimated <b>$115–165M</b> of net-new visitor spending over four weeks, generating <b>$8–14M</b> in incremental tax against <b>$7–12M</b> of public support cost — a net fiscal position of <b>−$4M to +$7M</b>, coverage <b>0.8–1.6×</b>.' },
-        { n: '02', title: 'Most gross turnover is not net-new', body: 'A further <b>$25–45M</b> is local leisure spending merely diverted from other activities — gross concert turnover, but not additional citywide demand, and excluded from the incremental tax base. The correct benchmark is the no-concert counterfactual.' },
-        { n: '03', title: 'Break-even depends on fiscal discipline', body: 'A package that raises the public commitment without improving visitor duration or taxable capture can push the city below break-even. Calibrated to observed evidence (LA six nights ≈ <b>$320M</b> GDP), not scaled mechanically.' },
+        { n: '01', title: 'Solve for the grant, do not assume it', body: 'The grant Singapore paid was never officially confirmed, so the useful output is the ceiling: <b>SGD 47–58M</b> is the largest grant twelve months of new government revenue could have repaid. On the base case the six shows recovered <b>60–75%</b> of their cost, with a repayment probability of <b>62%</b>.' },
+        { n: '02', title: 'Regional exclusivity is what produced the revenue', body: 'Arrivals from Malaysia, Indonesia, Thailand and the Philippines generated <b>68%</b> of the new government revenue — precisely the diversion the exclusivity was bought to create. Long-haul markets underperformed, contributing <b>38%</b> of incremental visitation against a <b>55%</b> forecast.' },
+        { n: '03', title: 'The private pool is not the public pool', body: 'Promoters, airlines and venue operators captured <b>SGD 156–189M</b>. It is real economic activity and it is not government revenue; adding the two into one \"economic impact\" number is what makes a break-even call look like a windfall.' },
       ],
       distribution: {
         winLabel: 'Who captures the upside',
-        loseLabel: 'What it costs / doesn\'t count',
+        loseLabel: 'What it cost, and what does not count',
         winners: [
-          'Accommodation, F&B and transport — the concentrated four-week pulse',
-          'Net-new visitor spending — <b>$115–165M</b> per host city',
-          'Incremental tax receipts — <b>$8–14M</b>',
+          'Promoters, airlines and venue operators — <b>SGD 156–189M</b>, none of it public revenue',
+          'Accommodation, F&amp;B and transport around the National Stadium — the concentrated six-night pulse',
+          'Regional fans who avoided long-haul travel to see the tour',
         ],
         losers: [
-          'The public purse — <b>$7–12M</b> support cost; net fiscal <b>−$4M to +$7M</b>',
-          'Diverted local leisure — <b>$25–45M</b> shifted from other activity, not net-new',
-          'Wider opportunity costs — not yet priced in the net position',
+          'The public purse — recovered only <b>60–75%</b> of the grant within twelve months',
+          'Competing regional stops — Malaysia, Indonesia, Thailand and the Philippines gave up the arrivals',
+          'Long-haul forecast — <b>38%</b> of incremental visitation against a <b>55%</b> assumption',
         ],
       },
       details: [
-        'Net-new visitor spending <b>$115–165M</b> (4 weeks) excludes <b>$25–45M</b> of diverted local leisure.',
-        'Incremental tax <b>$8–14M</b> vs public support cost <b>$7–12M</b> → net fiscal <b>−$4M to +$7M</b>, coverage <b>0.8–1.6×</b>.',
-        'Backtested against observed Eras Tour data (LA six nights ≈ $320M GDP); the public payoff is contingent on fiscal discipline.',
+        'Break-even grant <b>SGD 47–58M</b> — the largest a twelve-month window of new government revenue could repay; observed recovery <b>60–75%</b> of cost, repayment probability <b>62%</b>.',
+        'Regional Southeast Asian arrivals produced <b>68%</b> of new government revenue; long-haul delivered <b>38%</b> of incremental visitation against a <b>55%</b> forecast.',
+        'Promoters, airlines and venue operators captured <b>SGD 156–189M</b> — tracked as a separate pool, never added to government revenue.',
+        'Only out-of-country spending on accommodation, F&amp;B and entry counts as net-new; resident spending is treated as diverted, not additional.',
       ],
     },
     hero: [
-      { num: '$<em>600–900</em>M', label: 'Net contribution per host city<br><span>after 15–25% substitution</span>' },
-      { num: '<em>1.5–1.8</em>×', label: 'Economic multiplier<br><span>spending recirculated locally</span>' },
-      { num: '+<em>2–4</em>%', label: 'Quarterly GDP lift<br><span>host city, quarter of the shows</span>' },
+      { num: 'SGD <em>47–58</em>M', label: 'Largest grant the new revenue could repay<br><span>repayment probability 62%</span>' },
+      { num: '<em>68</em>%', label: 'New government revenue from regional arrivals<br><span>what the exclusivity was bought for</span>' },
+      { num: 'SGD <em>156–189</em>M', label: 'Captured by promoters, airlines and venues<br><span>a separate pool from the public purse</span>' },
     ],
     report: taylorSwiftReport, // real generated report (./reports/taylor-swift.js)
     chat: [
-      { re: /summary|key|finding|核心|总结/i, a: 'Headline: gross spending of $800M–1.2B per host city is offset by 15–25% substitution, yielding $600–900M net contribution and a 2–4% quarterly GDP lift, plus 8,000–12,000 FTE-equivalents. Concentrated in hospitality, transport and retail and time-bounded around the show dates; backtested against observed host-city data.' },
-      { re: /risk|风险|substitut|替代/i, a: 'Main risks: substitution (some visitors reallocate existing travel/leisure budgets), capacity strain (hotel/transport ceilings), margin compression from labour and ancillary shortfalls, and the one-off nature of the pulse. Durable benefit depends on converting first-time visitors (8–12% repeat lift in years 2–3).' },
-      { re: /hotel|hospitality|酒店/i, a: 'Accommodation is the largest channel, with peak occupancy near capacity and surge ADR; international fans book multi-night packages rather than single rooms, and spending spills 10+ miles out from the venue.' },
+      { re: /summary|key|finding|核心|总结/i, a: 'Headline: SGD 47–58M is the largest grant that twelve months of genuinely new government revenue could have repaid, and the six shows recovered 60–75% of their cost (repayment probability 62%). Regional Southeast Asian arrivals drove 68% of the new government revenue — the exclusivity worked as intended. Promoters, airlines and venue operators captured a separate SGD 156–189M that never reaches the public purse.' },
+      { re: /risk|风险|substitut|替代/i, a: 'Main risks: long-haul underperformance (38% of incremental visitation against a 55% forecast), resident spending being counted as net-new when it is diverted from other local leisure, and the grant figure itself never having been officially confirmed — which is why the model solves for the break-even ceiling instead of assuming an amount.' },
+      { re: /grant|break-?even|补贴/i, a: 'The break-even grant is SGD 47–58M. Above that ceiling, twelve months of new government revenue cannot repay the outlay. Note this counts only revenue reaching the Singapore government — the SGD 156–189M captured by promoters, airlines and venues is a separate pool and is deliberately excluded.' },
     ],
     kg: taylorSwiftReport.kg,
   },
@@ -885,7 +891,7 @@ export const USE_CASE_DEMOS = [
     hero: [
       { num: '<em>23–32</em>%', label: 'Municipal coverage ratio<br><span>tax revenue ÷ CAD 320–338M committed</span>' },
       { num: 'CAD <em>216–260</em>M', label: 'Structural funding gap<br><span>over the 36-month window</span>' },
-      { num: '<em>8–45</em>%', label: 'Displacement assumption<br><span>range across the City\'s own units</span>' },
+      { num: '<em>8–12</em>% vs <em>35–45</em>%', label: 'Displacement assumption, Finance vs Revenue Projections<br><span>Audit &amp; Risk sits between them at 18–22%</span>' },
     ],
     feed: [
       { name: 'Host City Economics', handle: '@wc2026_econ', round: 12, text: 'Headline is $62B global gross output ($30.5B in the US), but a lot of that is venue capex and reallocated spending. The honest read: a real tournament-window pulse, a modest quarterly bump, and a net long-run effect that approaches zero.', up: 1760, repost: 500, sentiment: 'NEUTRAL' },
@@ -1123,14 +1129,14 @@ export function enrichReport(demo) {
 // initReportArchive in case-magic.js off #ch-report[data-kpi].
 const CASE_KPIS = {
   'cyberport-stablecoin': [
-    { v: '+8–12', l: 'New licensed issuers', s: 'Months 1–12 · projected' },
-    { v: '15–25%', l: 'Fintech employment growth', s: 'Stablecoin-adjacent roles' },
-    { v: '$2–4T', l: 'HK-settled volume / yr', s: 'Baseline by Month 36' },
+    { v: '35–60%', l: 'Probability the hub becomes self-sustaining', s: 'by August 2028' },
+    { v: '5 issuers · 120 staff', l: 'The self-sustaining bar', s: 'plus HKD 30–143M a year in fees and tax' },
+    { v: '2 licensed · 5.6%', l: 'Observed record as of April 2026', s: 'from 36 formal applications — real data' },
   ],
   'diversification': [
-    { v: '$28–36B', l: 'Total economic activity unlocked', s: '5-year · multiplier 1.4–1.8x' },
-    { v: '58–62%', l: 'Non-oil GDP share by Year 5', s: 'Base case · up from ~50–55%' },
-    { v: '320–420K', l: 'Net private-sector jobs', s: '5-year horizon · central case' },
+    { v: '61%', l: 'Probability of hitting the Vision 2030 target', s: 'range 52–71% across scenarios' },
+    { v: '+2.3–3.1pp', l: 'Marginal lift to non-oil GDP share', s: 'over a baseline already growing 3.2% a year' },
+    { v: '68–75%', l: 'Share of new jobs going to Saudi nationals', s: '187–234K of 300–365K total' },
   ],
   'clean-water': [
     { v: '$4.30', l: 'Return per dollar invested', s: 'WHO/UN-Water · 10-year basis' },
@@ -1138,9 +1144,9 @@ const CASE_KPIS = {
     { v: '300–600K', l: 'Cumulative DALYs averted', s: '2M-beneficiary cohort' },
   ],
   'cultural-expo': [
-    { v: '$2.8–4.2B', l: 'Incremental GDP contribution', s: 'Year-long · multiplier effect' },
-    { v: '8–12M', l: 'Total visitor volume', s: '60–65% international' },
-    { v: '82–88%', l: 'Average hotel occupancy', s: 'vs. baseline 72–78%' },
+    { v: '¥40–62B', l: 'Event-window tax revenue', s: 'gate and prefectural, April–October 2025' },
+    { v: '62% → 20–25%', l: 'Overseas share of visitors', s: 'event phase vs after closure' },
+    { v: '¥3–4B / yr', l: 'What the Yumeshima legacy site must earn', s: 'ROI floor renegotiated from 1.8× toward 1.2×' },
   ],
   'microfinance': [
     { v: '20–40%', l: 'Household income uplift', s: 'With paired training' },
@@ -1148,9 +1154,9 @@ const CASE_KPIS = {
     { v: '65–85%', l: '24-month business survival', s: 'Credit + training' },
   ],
   'residency-visa': [
-    { v: '15–25%', l: 'FDI increase, knowledge sectors', s: 'Within 2–3 years' },
-    { v: '3.2–3.8%', l: 'Cumulative skilled inflow', s: 'By Year 10 · of workforce' },
-    { v: '35–50%', l: 'Housing price rise, gateway cities', s: 'Year 1–10 cumulative' },
+    { v: '2.8×', l: 'Skilled inflow vs the baseline rate', s: '+40,000–60,000 a year over a 2–3% baseline' },
+    { v: '+34% / +19%', l: 'Prime rents, Dubai / Abu Dhabi', s: 'from the Q4-2021 base' },
+    { v: 'USD 18.2B', l: 'Property bought by the visa cohort', s: 'the capital the expansion anchored' },
   ],
   'climate-adaptation': [
     { v: '$10.50', l: 'Benefits per dollar invested', s: 'By 2040 · adaptation baseline' },
@@ -1158,9 +1164,9 @@ const CASE_KPIS = {
     { v: '18,500', l: 'Resilient jobs created', s: '2026–2040 · all phases' },
   ],
   'sovereign-ai': [
-    { v: '$25B', l: 'Seven-year infrastructure commitment', s: 'Sovereign AI initiative' },
-    { v: '8→18%', l: 'Digital economy share, non-oil GDP', s: 'By 2033 · projected' },
-    { v: '12,000+', l: 'High-skill jobs created', s: 'Direct + indirect · 7 years' },
+    { v: '0.62–0.71', l: 'Coverage ratio by 2031', s: 'counting only returns retained in the emirate' },
+    { v: 'USD 9.8–11.4B', l: 'Activity that stays inside Abu Dhabi', s: 'against USD 5.7–6.8B accruing offshore' },
+    { v: '8–15 GW', l: 'Installed compute by 2031', s: '70–130 TWh a year — the payback linchpin' },
   ],
   'honduras-remittance': [
     { v: '$450–540M', l: 'Annual household savings', s: 'Cost cut · 2.5M households' },
@@ -1183,9 +1189,9 @@ const CASE_KPIS = {
     { v: '121%', l: 'UAE AI talent growth rate', s: 'Global-leading' },
   ],
   'taylor-swift': [
-    { v: 'S$400–600M', l: 'Direct visitor spending', s: 'Five key channels' },
-    { v: '1.8–2.2x', l: 'GDP multiplier effect', s: 'Cascading sectors' },
-    { v: 'S$720M–1.3B', l: 'Total GDP contribution', s: '0.3–0.6pp annual growth' },
+    { v: 'SGD 47–58M', l: 'Largest grant the new revenue could repay', s: 'repayment probability 62%' },
+    { v: '68%', l: 'New government revenue from regional arrivals', s: 'what the exclusivity was bought for' },
+    { v: 'SGD 156–189M', l: 'Captured by promoters, airlines and venues', s: 'a separate pool from the public purse' },
   ],
 };
 
