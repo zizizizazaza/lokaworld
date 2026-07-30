@@ -773,7 +773,7 @@ export function createLanding(onStart, onDemo) {
         <div class="lw-foot-top">
           <div class="lw-foot-brand">
             <span class="lw-foot-logo">LokaWorld</span>
-            <p class="lw-foot-tag">Simulate the economy before you decide. Built by Advaita Lab.</p>
+            <p class="lw-foot-tag">Simulate the economy before you decide. Built by Loka Labs.</p>
           </div>
           <nav class="lw-foot-cols">
             <div class="lw-foot-col">
@@ -790,7 +790,7 @@ export function createLanding(onStart, onDemo) {
           </nav>
         </div>
         <div class="lw-foot-meta">
-          <span>© 2026 Advaita Lab · LokaWorld</span>
+          <span>© 2026 Loka Labs · LokaWorld</span>
           <span>Terms &amp; Privacy</span>
         </div>
       </div>

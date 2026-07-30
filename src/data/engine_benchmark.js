@@ -26,12 +26,23 @@
 export const TASK = {
   id: 'FWC26-VAN-FISCAL',
   title: 'Vancouver FIFA World Cup 2026 — public cost recovery',
-  // The real-world question the page leads with (the H1). The engines are the
-  // context, not the headline — kept in the eyebrow.
-  question: 'Does the new tax from Vancouver’s World Cup cover the public bill?',
+  // The real-world question the page leads with (the H1), copied verbatim from
+  // the landing use-case card (landing.js USE_CASES i:16) so the headline is
+  // identical everywhere. The engines are context, kept in the eyebrow.
+  question: 'If the City of Vancouver commits CAD 320–338M to seven World Cup matches, will municipal tax revenue cover it within 36 months?',
   eyebrow: 'Engine comparison',
   asOf: '2026-07-29',
   subtitle: 'One task, submitted verbatim to both engines with the same evidence pack. Repeat-run evaluation — LokaWorld two runs; MiroFish two simulation runs across three report generations, shown separately.',
+  // Who scored this, stated up front. Deliberately NOT worded as a
+  // "third-party" or "independent" assessment: Claude is a tool the LokaWorld
+  // team ran, not an outside auditor, and claiming otherwise collapses the
+  // moment anyone asks who commissioned it. Naming the arrangement and pointing
+  // at what constrains it survives that question; a credential does not.
+  assessment: {
+    model: 'Claude Opus 5',
+    line: 'Scored by Claude against the thirteen deliverables the prompt states, and commissioned by the LokaWorld team — not an independent audit.',
+    guard: 'What constrains it: every judgement carries the evidence it rests on, measured figures are kept separate from scored ones, and both engines\' full reports are linked above so any score can be checked against the source.',
+  },
   prompt: `Vancouver has hosted its seven FIFA World Cup 2026 matches at BC Place, a stadium that already existed — so the public bill is operations, security and transport rather than venue construction. For the City of Vancouver and the Province of British Columbia, both of which have published cost estimates: against a baseline of what Vancouver's economy would have done in 2026 without the matches (report deviations, not levels), quantify (1) genuinely new tax receipts, separating net-new from spending that would have happened anyway; (2) net economic activity retained after displacement and substitution — crowd-out of residents and regular tourists, labour pulled from other projects; (3) the durable versus one-off effect, tournament-quarter versus long-run; (4) jobs, split durable versus temporary; and (5) distribution — which parts of the city capture the gain and who is displaced. As the core conclusion, state how much public money each government committed and whether new public revenue covers it: report the net fiscal position, the coverage ratio (new public revenue ÷ public committed cost) and any payback period. Also state, as a headline output, the probability that new provincial and municipal tax revenue fully covers their committed cost — a single number or a narrow band — and name the decisive driver behind it. Report federal tax receipts separately from provincial and municipal receipts, since only the latter are available to the governments paying the bill. The tournament has already taken place, so where observed data exists, anchor to it and flag explicitly where the model diverges. Cite real sources (Parliamentary Budget Officer, BC government releases, City of Vancouver fiscal reports).`,
 };
 
@@ -50,24 +61,20 @@ export const ENGINES = {
 export const HIGHLIGHTS = [
   {
     key: 'answer', kind: 'answer',
-    title: 'The core answer', note: 'What each engine concluded about the coverage question the prompt puts at the centre of the task.',
+    // Titled with the question itself. "The core answer" read as a label with
+    // no referent — the first thing a reader asks is "answer to what".
+    title: 'Does the tax revenue cover the bill?',
+    note: 'The question the prompt puts at the centre of the task: does new municipal and provincial tax revenue cover what each government committed? Here is what each engine answered.',
     loka: {
       value: '23–32%',
-      runs: [
-        { k: 'Run 1', v: '23–32%' },
-        { k: 'Run 2', v: '23–32%' },
-      ],
-      label: 'Municipal coverage of a CAD 320–338M commitment, leaving a CAD 216–260M gap. The same band came back on the second run.',
+      sub: 'of the CAD 320–338M the City committed',
+      label: 'A CAD 216–260M shortfall. Both runs returned the same band.',
     },
     mirofish: {
-      value: 'Three answers',
+      value: 'Unstable',
       negative: true,
-      runs: [
-        { k: 'Run 1', v: '0.28–0.34' },
-        { k: 'Run 2', v: '0.96' },
-        { k: 'Run 3', v: 'no figure' },
-      ],
-      label: 'One question, three incompatible results. Runs 2 and 3 shared identical simulation data — only the report layer ran again.',
+      sub: 'answers spanned 28–96% across three attempts',
+      label: 'No single figure can be quoted. Two attempts ran on identical simulation data and still disagreed.',
     },
   },
   {
@@ -77,7 +84,7 @@ export const HIGHLIGHTS = [
   },
   {
     key: 'sources', kind: 'stat', title: 'Traceable claims', note: 'cited and checkable · higher is better',
-    loka: { value: 8, of: 8, label: 'Inline [WEB] marker and URL on every retrieved claim.' },
+    loka: { value: 8, of: 8, label: 'Every retrieved claim carries a source tag and a link, inline in the sentence.' },
     mirofish: { value: 0, of: 8, label: 'No retrieval path; quotations attributed to real outlets that never published them.' },
   },
   {
@@ -144,7 +151,7 @@ export const COVERAGE = [
 ];
 
 export const COVERAGE_NOTES = {
-  loka: 'Misses and partials are real: no headline probability figure was produced, the jobs split is absent, and only the municipal leg is quantified. On federal receipts the report separates federal cost-sharing (CAD 116M committed) but not federal tax receipts — which is why row 11 is partial, not a hit. The run was configured from a City of Vancouver Finance Department perspective, so the municipal framing is partly an input, not solely the engine converging on its own; see Test parity.',
+  loka: 'Misses and partials are real: no headline probability figure was produced, the jobs split is absent, and only the municipal leg is quantified. On federal receipts the report separates federal cost-sharing (CAD 116M committed) but not federal tax receipts — which is why row 11 is partial, not a hit. The run was configured from a City of Vancouver Finance Department perspective, so the municipal framing is partly an input, not solely the engine converging on its own; see What was held equal.',
   mirofish: 'Scored on run 3 (English, language-matched). Runs 1 and 2 each reached 9 hits, including a coverage ratio and a probability band. The regression to 5 is not a different task — it is the same task answered again.',
 };
 
@@ -155,7 +162,7 @@ export const MEASURED = [
     note: 'LokaWorld: user-controlled. MiroFish: derived from graph entities, not exposed.' },
   { metric: 'Simulation rounds',      unit: 'rounds',   loka: 10,   mirofish: 10,  better: null },
   { metric: 'End-to-end wall-clock',  unit: 'min',      loka: 40,   mirofish: 20,  better: null,
-    note: 'Both figures are whole runs — for MiroFish that covers graph ingestion, persona and config generation, the ten rounds, the memory-write drain and report generation. MiroFish finishes sooner while carrying about a ninth of the population: 2.14s per agent-round against LokaWorld\'s 0.48s. Read as a capability the ordering is not a trade-off but a ceiling — LokaWorld can reach 20 minutes by requesting fewer agents, while MiroFish cannot reach 500 agents at any time budget, because the count is not exposed. Marked as neither-better for that reason.' },
+    note: 'Both figures are whole runs — for MiroFish that covers graph ingestion, persona and config generation, the ten rounds, the memory-write drain and report generation. MiroFish finishes sooner while carrying about a ninth of the population: 2.14 seconds for one agent to take one turn, against LokaWorld\'s 0.48. Read as a capability the ordering is not a trade-off but a ceiling — LokaWorld can reach 20 minutes by requesting fewer agents, while MiroFish cannot reach 500 agents at any time budget, because the count is not exposed. Marked as neither-better for that reason.' },
   { metric: 'Agent actions produced', unit: 'actions',  loka: 877,  mirofish: 145, better: 'high' },
   { metric: 'Report sections',        unit: 'sections', loka: 7,    mirofish: 3,   better: null,
     note: 'Counted from each report\'s own section list. Not inherently better either way — read alongside Redundancy.' },
@@ -207,7 +214,7 @@ export const INTEGRITY = [
     criterion: 'Attribution integrity',
     ask: 'Are quoted statements traceable to the party they are attributed to?',
     loka: { verdict: 'pass',
-      evidence: 'Every retrieved claim in the report body carries an inline [WEB] marker with its source URL, and simulated speech is tagged separately at the markup level (data-source="sim"). Example: "[WEB] Real-world baseline: The City of Vancouver and BC provincial government have confirmed actual accommodation tax (MRDT) collection of CAD 105.7M between February 1, 2023 and March 31, 2026 … (news.gov.bc.ca/releases/2026TACS0027-000625)." Eight citations were opened and matched to the Vancouver tournament.',
+      evidence: 'Every retrieved claim in the report body carries a source tag — the engine writes it as [WEB] — followed by the source URL, and speech generated inside the simulation is tagged separately in the markup so the two can never be confused. Example: "[WEB] Real-world baseline: The City of Vancouver and BC provincial government have confirmed actual accommodation tax collection — the MRDT hotel levy — of CAD 105.7M between February 1, 2023 and March 31, 2026 … (news.gov.bc.ca/releases/2026TACS0027-000625)." Eight citations were opened and matched to the Vancouver tournament.',
       mechanism: 'Provenance survives from retrieval into the finished prose. Whether a sentence came from the web or from the simulation is readable off the report itself, which is what makes the citations auditable rather than decorative.' },
     mirofish: { verdict: 'fail',
       evidence: 'Run 3 attributes invented quotations to named news organisations (CBC News, Global News, Canada\'s National Observer), a named journalist, a named provincial minister, and a seafood restaurant offering general opinions on mega-event economics. Its clearest case quotes the report\'s own preceding sentence back as a statement by a named city councillor. In run 2 one passage is attributed to "a city councillor" in one section and to a named councillor in another — same text, two different people.',
@@ -298,9 +305,9 @@ export const EXCERPTS = [
     n: 13, ask: 'Real sources cited',
     loka: {
       status: 'hit',
-      quote: '[WEB] Real-world baseline: The City of Vancouver and BC provincial government have confirmed actual accommodation tax (MRDT) collection of CAD 105.7M between February 1, 2023 and March 31, 2026, with projected total revenue between CAD 250–260M through the 2.5% Major Events MRDT framework (news.gov.bc.ca/releases/2026TACS0027-000625).',
+      quote: '[WEB] Real-world baseline: The City of Vancouver and BC provincial government have confirmed actual accommodation tax collection — the MRDT hotel levy — of CAD 105.7M between February 1, 2023 and March 31, 2026, with projected total revenue between CAD 250–260M through the 2.5% Major Events MRDT framework (news.gov.bc.ca/releases/2026TACS0027-000625).',
       ref: 'Section 6 · Scenario Analysis',
-      read: 'The [WEB] marker and the URL travel with the claim into the finished prose, so any sentence can be traced to its origin.',
+      read: 'The source tag and its URL travel with the claim into the finished prose, so any sentence can be traced back to where it came from.',
     },
     mirofish: {
       status: 'miss',
@@ -487,7 +494,7 @@ export const VERDICT = {
     },
     {
       h: 'The second difference is traceability.',
-      body: 'LokaWorld carries an inline [WEB] marker and a URL on every retrieved claim, and tags simulated speech separately, so any sentence in the report can be traced to its origin. MiroFish attributes invented quotations to CBC News, Global News, Canada\'s National Observer, a named journalist and a provincial minister; in one case it quotes its own preceding sentence back as a councillor\'s statement. That is not a missing-citations gap — it is provenance being discarded between retrieval and prose, and it recurred in all three generations.',
+      body: 'LokaWorld puts a source tag and a URL on every retrieved claim, inline in the sentence, and tags speech generated inside the simulation separately, so any sentence in the report can be traced to its origin. MiroFish attributes invented quotations to CBC News, Global News, Canada\'s National Observer, a named journalist and a provincial minister; in one case it quotes its own preceding sentence back as a councillor\'s statement. That is not a missing-citations gap — it is the record of where a fact came from being dropped between finding it and writing it up, and it recurred in all three generations.',
     },
     {
       h: 'What MiroFish does better.',

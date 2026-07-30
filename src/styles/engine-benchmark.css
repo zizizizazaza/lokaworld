@@ -170,8 +170,8 @@
 .aa-eyebrow { font-size: 11px; letter-spacing: .11em; text-transform: uppercase; color: #7d8798; margin-bottom: 14px; }
 .aa-h1 {
   font-family: var(--aa-serif); font-weight: 400;
-  font-size: clamp(32px, 4.6vw, 52px); line-height: 1.07;
-  letter-spacing: -.008em; margin: 0 0 20px; max-width: 22ch;
+  font-size: clamp(27px, 3.4vw, 40px); line-height: 1.14;
+  letter-spacing: -.008em; margin: 0 0 20px; max-width: 26ch;
 }
 .aa-h1 .aa-vs { color: #8d97a8; font-style: italic; }
 .aa-lede { font-size: 15.5px; color: #414a58; max-width: 66ch; margin: 0; }
@@ -182,6 +182,27 @@
   border-radius: 999px; padding: 5px 12px;
 }
 .aa-chip strong { color: var(--aa-ink); font-weight: 500; }
+/* ── Hero attribution ──────────────────────────────────────────────────── */
+.aa-assess {
+  display: flex; gap: 11px; align-items: flex-start;
+  margin: 20px 0 0; padding: 13px 15px;
+  background: rgba(255,255,255,.55);
+  border: 1px solid rgba(30,50,80,.13);
+  border-left: 2px solid #d97757;
+  border-radius: 7px;
+  max-width: 68ch;
+}
+.aa-assess-ico { flex-shrink: 0; margin-top: 1px; display: block; }
+.aa-assess-body { margin: 0; font-size: 12.5px; line-height: 1.62; color: #4c5563; }
+.aa-assess-model {
+  font-weight: 600; color: #2b3340;
+  letter-spacing: -.005em; margin-right: 2px;
+}
+.aa-assess-model::after { content: ' ·'; color: #97a1b0; font-weight: 400; }
+/* The mitigations read quieter than the concession — the admission should land
+   first, not be softened by what follows it. */
+.aa-assess-guard { display: block; margin-top: 6px; color: #7d8798; font-size: 11.5px; }
+
 .aa-details {
   margin: 22px 0 0; border: 1px solid rgba(0,0,0,.14);
   background: rgba(255,255,255,.5); border-radius: var(--aa-r); padding: 13px var(--aa-pad);
@@ -253,6 +274,29 @@
 .aa-grid--4 { grid-template-columns: repeat(4, 1fr); }
 .aa-grid--2 { grid-template-columns: repeat(2, 1fr); }
 
+/* ── Provenance badge, right of each section heading ───────────────────── */
+.aa-sec-top {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 20px; flex-wrap: wrap;
+}
+/* No pill, no fill — the page's own micro-label idiom (see .aa-dl-h): small
+   uppercase letterspaced text in a faint tone. A bordered chip read as an
+   afterthought bolted to the heading. */
+.aa-by {
+  display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
+  font-size: 10px; letter-spacing: .1em; text-transform: uppercase;
+  white-space: nowrap; color: var(--aa-faint); cursor: help;
+  padding-bottom: 3px;
+}
+/* Uniform. An earlier version faded the mark on record sections and showed it
+   full-strength on judged ones — but the label already says "scored" versus
+   "compiled", so the opacity added no information and simply read as an
+   inconsistency. The words carry the distinction. */
+.aa-by-ico { width: 14px; height: 14px; flex-shrink: 0; display: block; }
+@media (max-width: 680px) {
+  .aa-sec-top { flex-direction: column; gap: 9px; }
+}
+
 /* ── Capability matrix card ────────────────────────────────────────────── */
 .aa-mx { margin-top: 14px; }
 .aa-mx-head, .aa-mx-row {
@@ -296,16 +340,11 @@
   letter-spacing: -.012em;
 }
 .aa-ans-val--neg { color: var(--aa-miss); }
-/* Run values as discrete lines — a single mono paragraph ran them together. */
-.aa-ans-runs { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
-.aa-ans-runs li {
-  display: flex; justify-content: space-between; gap: 14px;
-  font-family: var(--aa-mono); font-size: 12px; color: var(--aa-mute);
-  padding-bottom: 4px; border-bottom: 1px dotted var(--aa-line);
+.aa-ans-sub { font-size: 13px; line-height: 1.5; color: #3a3a36; margin: 0 0 14px; }
+.aa-ans-label {
+  font-size: 12.5px; line-height: 1.55; color: var(--aa-mute); margin: 0;
+  padding-top: 12px; border-top: 1px solid var(--aa-line-soft);
 }
-.aa-ans-runs li:last-child { border-bottom: 0; }
-.aa-ans-runs b { color: #1d1d1d; font-weight: 500; }
-.aa-ans-label { font-size: 13px; line-height: 1.55; color: var(--aa-mute); margin: 0; }
 
 /* ── Stat card — horizontal paired bars ───────────────────────────────── */
 /* Two subjects cannot fill a 12-bar chart card the way the reference page's
