@@ -2766,6 +2766,32 @@ class ReportAgent:
             f"\n\n{_strict_language_directive()}"
         )
 
+        # web_search unavailable (Tavily key not set): the template marks
+        # web_search MANDATORY ("HARD CHECK / 系统会自动拒收"), so with no key the
+        # model cannot satisfy it and REFUSES — a live run shipped an entire
+        # chapter reading "I cannot produce this chapter…". The orchestration
+        # already relaxes enforcement when Tavily is off (_enforce_web_search
+        # below); make the PROMPT match so the model never refuses on this basis.
+        # Appended LAST so it overrides the mandatory-web_search rule above.
+        try:
+            from .web_search import is_configured as _ws_cfg
+            _ws_available = _ws_cfg()
+        except Exception:
+            _ws_available = False
+        if not _ws_available:
+            system_prompt = f"{system_prompt}\n\n" + (
+                "【本次运行 web_search 不可用 — 覆盖上面“必须调用 web_search”的硬性规则】\n"
+                "- 本次没有联网检索能力：不要调用 web_search，也不要把它当作必需项；"
+                "上面关于“至少 1 次 web_search / HARD CHECK / 否则拒收”的要求在本次运行作废。\n"
+                "- 照常至少调用一次模拟世界工具，把报告 grounded 在模拟 agent 的行为与发言"
+                "（[SIM] 引用）以及你自身的领域知识上；真实世界数字按情景估计（scenario "
+                "estimate）给出并对冲措辞，不编造带 URL 的假引用。\n"
+                "- Calibration 小节改用未校准写法（上面第 6(b) 条那句原文），不要因为拿不到"
+                "真实观测值就说本章无法完成。\n"
+                "- 绝对禁止输出任何“我无法完成/无法产出本章”“工具不可用，请指示我该怎么做”"
+                "之类对读者说话的内容。无论工具是否可用，都必须交付一章正常的报告正文。"
+            )
+
         # 构建用户prompt。previous_sections 现在是各章的"数字摘要"
         # （extract_numeric_digest 的产物，每章约几百字）而不是原文 —
         # 旧的 [:4000] 截断恰好把章节中后部的数字表格全部切掉，是跨章
