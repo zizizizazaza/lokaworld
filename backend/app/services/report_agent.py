@@ -2761,18 +2761,17 @@ class ReportAgent:
                 f"{FACT_SHEET_SECTION_DIRECTIVE.format(fact_sheet_md=self.fact_sheet_md)}"
             )
 
-        system_prompt = (
-            f"{system_prompt}\n\n{_current_date_directive()}"
-            f"\n\n{_strict_language_directive()}"
-        )
-
         # web_search unavailable (Tavily key not set): the template marks
         # web_search MANDATORY ("HARD CHECK / 系统会自动拒收"), so with no key the
         # model cannot satisfy it and REFUSES — a live run shipped an entire
         # chapter reading "I cannot produce this chapter…". The orchestration
         # already relaxes enforcement when Tavily is off (_enforce_web_search
         # below); make the PROMPT match so the model never refuses on this basis.
-        # Appended LAST so it overrides the mandatory-web_search rule above.
+        # WRITTEN IN ENGLISH and appended BEFORE the language directive: an
+        # earlier Chinese version placed AFTER it planted a Chinese-language
+        # signal and displaced the "write in English" instruction as the final
+        # word, so sections drifted into Chinese. Keep this language-neutral and
+        # let the language directive below stay last.
         try:
             from .web_search import is_configured as _ws_cfg
             _ws_available = _ws_cfg()
@@ -2780,17 +2779,33 @@ class ReportAgent:
             _ws_available = False
         if not _ws_available:
             system_prompt = f"{system_prompt}\n\n" + (
-                "【本次运行 web_search 不可用 — 覆盖上面“必须调用 web_search”的硬性规则】\n"
-                "- 本次没有联网检索能力：不要调用 web_search，也不要把它当作必需项；"
-                "上面关于“至少 1 次 web_search / HARD CHECK / 否则拒收”的要求在本次运行作废。\n"
-                "- 照常至少调用一次模拟世界工具，把报告 grounded 在模拟 agent 的行为与发言"
-                "（[SIM] 引用）以及你自身的领域知识上；真实世界数字按情景估计（scenario "
-                "estimate）给出并对冲措辞，不编造带 URL 的假引用。\n"
-                "- Calibration 小节改用未校准写法（上面第 6(b) 条那句原文），不要因为拿不到"
-                "真实观测值就说本章无法完成。\n"
-                "- 绝对禁止输出任何“我无法完成/无法产出本章”“工具不可用，请指示我该怎么做”"
-                "之类对读者说话的内容。无论工具是否可用，都必须交付一章正常的报告正文。"
+                "[WEB SEARCH UNAVAILABLE THIS RUN — this OVERRIDES the "
+                "\"must call web_search\" hard rule above]\n"
+                "- There is no internet retrieval this run: do NOT call "
+                "web_search and do NOT treat it as required. The rule above "
+                "(\"at least 1 web_search / HARD CHECK / else rejected\") is "
+                "VOID for this run.\n"
+                "- Still make at least one simulation-world tool call and ground "
+                "the report in the simulated agents' behavior and quotes ([SIM] "
+                "citations) plus your own domain knowledge; give real-world "
+                "figures as hedged scenario estimates and never fabricate cited "
+                "URLs.\n"
+                "- In the Calibration subsection use the NOT-calibrated wording "
+                "(rule 6(b) verbatim); do NOT claim the chapter cannot be "
+                "produced just because no real observation is available.\n"
+                "- It is STRICTLY FORBIDDEN to output any text addressed to the "
+                "reader such as \"I cannot produce this chapter\" or \"the tools "
+                "are unavailable, please advise\". Regardless of tool "
+                "availability you MUST deliver a normal report chapter."
             )
+
+        # Language enforcement stays LAST so it is the final instruction the
+        # model reads before writing — the section must be in the report's
+        # language no matter what the (Chinese) instructions above look like.
+        system_prompt = (
+            f"{system_prompt}\n\n{_current_date_directive()}"
+            f"\n\n{_strict_language_directive()}"
+        )
 
         # 构建用户prompt。previous_sections 现在是各章的"数字摘要"
         # （extract_numeric_digest 的产物，每章约几百字）而不是原文 —
