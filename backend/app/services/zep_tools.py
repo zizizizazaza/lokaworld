@@ -316,9 +316,17 @@ _TASK_DECLINE_PAT = __import__("re").compile(
     r"I need to be direct|I need to clarify my role|"
     r"I (?:cannot|can't|can not|won'?t) (?:complete|help|provide|assist|"
     r"proceed|fabricate|roleplay|authentically|adopt|do th)|"
+    # Refusing to PRODUCE the report artifact itself. Anchored to a report
+    # noun so it won't fire on "cannot produce reliable estimates" in real
+    # prose. A live case shipped an entire chapter opening "I cannot produce
+    # this chapter." — the verb "produce" wasn't in the list above.
+    r"(?:cannot|can't|can not|won'?t|unable to) (?:produce|write|generate|"
+    r"create|deliver|complete|finish) (?:this|the) (?:chapter|section|report|"
+    r"analysis|content)|exhausted my (?:available )?tool|"
     r"cannot authentically roleplay|falls outside my (?:core )?capabilities|"
     r"(?:decline|refuse) to (?:roleplay|answer|complete|adopt|participate)|"
-    r"我无法(?:完成|扮演|回答|以|按|继续|提供)|我不能(?:扮演|以|编造|伪造)|"
+    r"我无法(?:完成|扮演|回答|以|按|继续|提供|生成|撰写|输出|产出)|"
+    r"我不能(?:扮演|以|编造|伪造)|无法(?:完成|生成|撰写|输出)本(?:章|节|报告)|"
     r"我需要(?:对|保持透明|澄清)|拒绝(?:参与|编造|扮演)",
     __import__("re").IGNORECASE)
 
