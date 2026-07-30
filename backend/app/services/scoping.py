@@ -26,6 +26,13 @@ except ImportError:  # standalone (tests)
     from population_models import Angle, GeoScope, SimulationScope
     import org_builder as ob
 
+try:
+    from ..utils.logger import get_logger
+    logger = get_logger("mirofish.scoping")
+except ImportError:  # standalone (tests)
+    import logging
+    logger = logging.getLogger("mirofish.scoping")
+
 AnalyzeFn = Callable[[str, str], str]   # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -171,10 +178,16 @@ _STRUCT_SYS = (
     "simulation. Given a topic and angle, output a JSON array whose items are "
     "{\"name\":\"unit name\",\"mandate\":\"one-sentence mandate\","
     "\"children\":[\"subordinate bureau/unit name\"]}. "
-    "Rules: 1) Units must be the REAL, relevant ministries/departments of the "
-    "country/company the topic belongs to (≤10 of them; children lists only the "
-    "most relevant subordinate units and may be an empty array); do not list "
-    "anything unrelated to the topic. "
+    "This is ALWAYS a valid request: EVERY topic — including an empirical, "
+    "economic, statistical, or data-analysis scenario — has real organizations "
+    "that set policy for, regulate, or respond to the situation it describes. "
+    "Identify THOSE organizations. Do NOT refuse, do NOT question or reframe the "
+    "task, and do NOT add any prose, preamble, or apology; if you are unsure, "
+    "still return your best-guess array of the most relevant real organizations. "
+    "Rules: 1) Units must be the REAL, relevant ministries/departments/agencies "
+    "of the country/company the topic belongs to (≤10 of them; children lists "
+    "only the most relevant subordinate units and may be an empty array); do "
+    "not list anything unrelated to the topic. "
     "2) LANGUAGE: write ALL name/mandate/children values in ENGLISH only "
     "(e.g. Revenue Management Dept); translate any local-language names, and "
     "never use Chinese or any other language. Output ONLY the JSON array."
@@ -206,19 +219,53 @@ def propose_structure(topic: str, angle: Any, *, marginals: Optional[Dict[str, A
         try:
             from .llm_adapter import complete as complete_fn  # type: ignore
         except ImportError:
+            logger.warning("propose_structure: no LLM adapter available → empty structure")
             return []
-    try:
-        raw = complete_fn(_STRUCT_SYS, f"Topic: {topic}\nAngle: {a}\nOutput the JSON array.")
-        m = _JSON_RE.search(raw or "")
-        # structure is an array — search for it explicitly
-        import re as _re
-        m2 = _re.search(r"\[.*\]", raw or "", _re.DOTALL)
-        arr = json.loads(m2.group(0)) if m2 else []
-    except Exception:
-        return []
+    # A valid request no matter the topic — but a heavily "empirical analysis"
+    # framing can make the model refuse the org-hierarchy task and answer with
+    # prose instead of the JSON array, which surfaces to the user as a bogus
+    # "model service unavailable". Retry once with a firmer nudge, and log each
+    # attempt's outcome + a raw snippet so a genuine failure stays diagnosable.
+    # The split (call vs. parse vs. empty) says WHICH step produced the empty.
+    user_base = f"Topic: {topic}\nAngle: {a}\nOutput the JSON array."
+    reinforce = (
+        " Do NOT refuse, explain, or reframe the task — output ONLY a JSON "
+        "array of the real organizations that govern, regulate, or respond to "
+        "this topic."
+    )
     out = []
-    for it in arr if isinstance(arr, list) else []:
-        if isinstance(it, dict) and it.get("name"):
-            out.append({"name": str(it["name"]), "mandate": str(it.get("mandate") or ""),
-                        "children": [str(c) for c in (it.get("children") or []) if str(c).strip()]})
+    for attempt in (1, 2):
+        user_msg = user_base if attempt == 1 else user_base + reinforce
+        try:
+            raw = complete_fn(_STRUCT_SYS, user_msg)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"propose_structure: LLM call failed (attempt {attempt}): {e}")
+            continue
+        try:
+            # structure is an array — search for it explicitly.
+            m2 = re.search(r"\[.*\]", raw or "", re.DOTALL)
+            arr = json.loads(m2.group(0)) if m2 else []
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                f"propose_structure: could not parse JSON array (attempt {attempt}): {e}; "
+                f"raw[:300]={(raw or '')[:300]!r}"
+            )
+            continue
+        out = []
+        for it in arr if isinstance(arr, list) else []:
+            if isinstance(it, dict) and it.get("name"):
+                out.append({"name": str(it["name"]), "mandate": str(it.get("mandate") or ""),
+                            "children": [str(c) for c in (it.get("children") or []) if str(c).strip()]})
+        if out:
+            logger.info(
+                f"propose_structure: {len(out)} core org(s) proposed"
+                + (f" (recovered on retry {attempt})" if attempt > 1 else "")
+            )
+            break
+        logger.warning(
+            f"propose_structure: LLM returned no usable orgs (attempt {attempt}); "
+            f"parsed_type={type(arr).__name__} "
+            f"len={len(arr) if isinstance(arr, list) else 'n/a'}; "
+            f"raw[:300]={(raw or '')[:300]!r}"
+        )
     return out[:12]
