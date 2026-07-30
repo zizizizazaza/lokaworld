@@ -684,7 +684,7 @@
 .bh-case-id { display: flex; gap: 1rem; align-items: baseline; }
 .bh-case-rank { font-family: var(--font-mono); font-size: 0.85rem; color: #c4c4ca; font-variant-numeric: tabular-nums; }
 .bh-case-kicker { display: block; font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.12em; text-transform: uppercase; color: #9a9aa0; margin-bottom: 0.55rem; }
-.bh-case-title { display: block; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.3rem, 2.5vw, 1.9rem); line-height: 1.16; color: #101116; letter-spacing: -0.01em; }
+.bh-case-title { display: block; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.3rem, 2.5vw, 1.9rem); line-height: 1.16; color: #101116; letter-spacing: -0.01em; font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1; }
 .bh-status { flex: none; font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.1em; text-transform: uppercase; color: #157a41; border: 1px solid #bcd9c7; background: #f4faf6; border-radius: 999px; padding: 4px 10px; }
 
 .bh-engines { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.9rem; flex-wrap: wrap; }
@@ -692,6 +692,35 @@
 .bh-eng { font-family: var(--font-sans); font-size: 0.78rem; font-weight: 500; padding: 3px 9px; border-radius: 999px; }
 .bh-eng--loka { color: #fff; background: #2547f4; }
 .bh-eng--mf { color: #fff; background: #1f1f1f; }
+.bh-eng--remi { color: #fff; background: #cc785c; }
+
+/* Card 02 carries an extra tag: it is the one benchmark with ground truth. */
+.bh-case-tags { display: flex; align-items: center; gap: 8px; flex: none; }
+.bh-badge {
+  font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.08em;
+  text-transform: uppercase; color: #0b4f9e; border: 1px solid #bfd6ef;
+  background: #f1f7fd; border-radius: 999px; padding: 4px 10px; white-space: nowrap;
+}
+
+/* Card 02 (RIF) reuses the .bh-tbl skin from the World Cup card so both read as
+   one family. Only the extra column colours (REMI terracotta, Observed green,
+   separated by a rule so it doesn't read as a fourth engine) and the
+   not-produced / pending states are added on top of .bh-tbl. */
+.bh-tbl--rif { min-width: 760px; }
+.bh-tbl-eng--remi { border-top-color: #cc785c; }
+.bh-tbl-eng--actual { border-top-color: #2f7d4f; border-left: 1px solid rgba(0,0,0,0.16); }
+.bh-tbl-v--na { color: #b0b0b6; font-style: italic; font-weight: 400; font-size: 0.82rem; }
+.bh-tbl-v--ref { color: #2f7d4f; font-weight: 700; border-left: 1px solid rgba(0,0,0,0.16); }
+.bh-tbl-pending { color: #b0b0b6; font-style: italic; font-weight: 400; font-size: 0.82rem; }
+/* A figure that exists but measures something other than the reference. Dimmed
+   and dotted rather than hidden: the engine did answer, and the row it sits on
+   carries the reason. */
+.bh-tbl-v--off { color: #9a9aa0; border-bottom: 1px dotted rgba(0,0,0,0.22); }
+.bh-tbl-flag {
+  display: block; font-family: var(--font-mono); font-size: 0.52rem;
+  letter-spacing: 0.08em; text-transform: uppercase; color: #9a9aa0;
+  font-weight: 400; margin-top: 4px;
+}
 .bh-vs { font-family: var(--font-display); font-style: italic; font-size: 0.82rem; color: #9a9aa0; }
 
 /* scoreboard */

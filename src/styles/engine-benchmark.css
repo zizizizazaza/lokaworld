@@ -172,6 +172,7 @@
   font-family: var(--aa-serif); font-weight: 400;
   font-size: clamp(27px, 3.4vw, 40px); line-height: 1.14;
   letter-spacing: -.008em; margin: 0 0 20px; max-width: 26ch;
+  font-variant-numeric: lining-nums; font-feature-settings: "lnum" 1;
 }
 .aa-h1 .aa-vs { color: #8d97a8; font-style: italic; }
 .aa-lede { font-size: 15.5px; color: #414a58; max-width: 66ch; margin: 0; }
