@@ -50,7 +50,7 @@ const HL_COLORS = [C.loka, C.c4, C.c6, C.c3];
 
 const SECTIONS = [
   { id: 'highlights',  label: 'Highlights' },
-  { id: 'parity',      label: 'Test parity' },
+  { id: 'parity',      label: 'What was held equal' },
   { id: 'head-to-head',label: 'Head-to-head' },
   { id: 'coverage',    label: 'Task coverage' },
   { id: 'measured',    label: 'Measured' },
@@ -104,6 +104,7 @@ function hero() {
           <h1 class="aa-h1">${esc(TASK.question)}</h1>
           <p class="aa-lede">${esc(TASK.subtitle)}</p>
           <div class="aa-chips">${chips}</div>
+          ${assessmentNote()}
           <details class="aa-details">
             <summary>The prompt, verbatim — submitted unchanged to both engines</summary>
             <p>${esc(TASK.prompt)}</p>
@@ -112,6 +113,24 @@ function hero() {
         ${downloadPanel()}
       </div>
     </div></div>`;
+}
+
+// Attribution block. Sits in the hero because who scored the page is the most
+// credibility-relevant fact on it, and the commissioning relationship is worth
+// conceding before a reader finds it.
+function assessmentNote() {
+  const a = TASK.assessment;
+  if (!a) return '';
+  return `
+    <div class="aa-assess">
+      <img class="aa-assess-ico" src="${import.meta.env.BASE_URL}claude-color.svg"
+           alt="" aria-hidden="true" width="17" height="17">
+      <p class="aa-assess-body">
+        <span class="aa-assess-model">${esc(a.model)}</span>
+        ${esc(a.line)}
+        <span class="aa-assess-guard">${esc(a.guard)}</span>
+      </p>
+    </div>`;
 }
 
 // Two artifact cards. The face is the report's own opening text at small size,
@@ -165,9 +184,50 @@ function toc() {
     </nav>`;
 }
 
-const secHead = (title, note, kind) => `
+// Provenance badge, right of every section heading. The wording differs by
+// section on purpose: labelling a figure read straight off a run log as a
+// Claude judgement would overstate what was judged, and understating the
+// scored sections would hide who did the scoring. `judged: true` marks the
+// sections that are opinion.
+const BY = {
+  highlights:    { text: 'Summarised by Claude' },
+  parity:        { text: 'Compiled by Claude' },
+  'head-to-head':{ text: 'Compiled by Claude' },
+  coverage:      { text: 'Scored by Claude', judged: true },
+  measured:      { text: 'Run logs · compiled by Claude' },
+  repro:         { text: 'Run outputs · compiled by Claude' },
+  excerpts:      { text: 'Verbatim quotes · selected by Claude' },
+  integrity:     { text: 'Scored by Claude', judged: true },
+  reliability:   { text: 'Observed · compiled by Claude' },
+  verdict:       { text: 'Written by Claude', judged: true },
+};
+
+// The official Claude mark from public/claude-color.svg. Its coral is baked
+// into the file, so judged and compiled sections are separated by opacity on
+// the icon plus the label's tone — not by recolouring the brand asset.
+const CLAUDE_MARK =
+  `<img class="aa-by-ico" src="${import.meta.env.BASE_URL}claude-color.svg" alt="" aria-hidden="true" width="14" height="14">`;
+
+const byBadge = (id) => {
+  const b = BY[id];
+  if (!b) return '';
+  // `judged` no longer changes the styling — the label wording carries that.
+  // It still selects the hover text, which is where the distinction is spelled
+  // out for anyone who wants it.
+  return `<span class="aa-by"
+                title="${b.judged
+                  ? 'A judgement made by Claude, not a measurement. Every verdict on this page carries the evidence it rests on.'
+                  : 'Assembled by Claude from run logs and output artifacts. The underlying figures are not judgements.'}">
+    ${CLAUDE_MARK}<span>${esc(b.text)}</span>
+  </span>`;
+};
+
+const secHead = (title, note, kind, id) => `
   <div class="aa-sec-head">
-    <h2 class="aa-h2">${esc(title)}${kind ? `<span class="aa-kind${kind === 'scored' ? ' aa-kind--scored' : ''}">${esc(kind)}</span>` : ''}</h2>
+    <div class="aa-sec-top">
+      <h2 class="aa-h2">${esc(title)}${kind ? `<span class="aa-kind${kind === 'scored' ? ' aa-kind--scored' : ''}">${esc(kind)}</span>` : ''}</h2>
+      ${byBadge(id)}
+    </div>
     ${note ? `<p class="aa-h2-note">${esc(note)}</p>` : ''}
   </div>`;
 
@@ -183,8 +243,6 @@ const secHead = (title, note, kind) => `
 function answerBand(h, accent) {
   const cols = ENG_KEYS.map(k => {
     const d = h[k] || {};
-    const runs = (d.runs || []).map(r =>
-      `<li><span>${esc(r.k)}</span><b>${esc(r.v)}</b></li>`).join('');
     return `
       <div class="aa-ans-col">
         <div class="aa-ans-eng">
@@ -192,7 +250,7 @@ function answerBand(h, accent) {
           ${esc(ENGINES[k].name)}
         </div>
         <p class="aa-ans-val${d.negative ? ' aa-ans-val--neg' : ''}">${esc(d.value)}</p>
-        ${runs ? `<ul class="aa-ans-runs">${runs}</ul>` : ''}
+        ${d.sub ? `<p class="aa-ans-sub">${esc(d.sub)}</p>` : ''}
         ${d.label ? `<p class="aa-ans-label">${esc(d.label)}</p>` : ''}
       </div>`;
   }).join('');
@@ -288,7 +346,7 @@ function highlights() {
 
   return `
     <section class="aa-sec" id="highlights">
-      ${secHead('Highlights', 'What each engine concluded, and three measures behind it. Every figure is sourced in the sections that follow.')}
+      ${secHead('Highlights', 'What each engine concluded, and three measures behind it. Every figure is sourced in the sections that follow.', null, 'highlights')}
       ${answer ? answerBand(answer, HL_COLORS[0]) : ''}
       <div class="aa-grid aa-grid--3">${cards}</div>
     </section>`;
@@ -298,7 +356,7 @@ function highlights() {
 function parity() {
   return `
     <section class="aa-sec" id="parity">
-      ${secHead('Test parity', 'What was held identical, and what could not be. The asymmetries are stated here rather than left to be discovered.')}
+      ${secHead('What was held equal', 'Everything both engines received in common, and the four things that could not be made equal. Stated here rather than left for a reader to discover.', null, 'parity')}
       <div class="aa-grid aa-grid--2">
         <div class="aa-card">
           <p class="aa-parity-h">Held identical</p>
@@ -344,7 +402,7 @@ function headToHead() {
 
   return `
     <section class="aa-sec" id="head-to-head">
-      ${secHead('Head-to-head', 'Every measured row on one surface, with a plain-language read of each comparison.')}
+      ${secHead('Head-to-head', 'Every measured row on one surface, with a plain-language read of each comparison.', null, 'head-to-head')}
       <div class="aa-h2h"><div class="aa-h2h-scroll">
         <table>
           <thead><tr>
@@ -408,14 +466,14 @@ function coverage() {
 
   return `
     <section class="aa-sec" id="coverage">
-      ${secHead('Task coverage', 'The 13 deliverables the prompt states explicitly, scored on the same ruler for both engines.', 'checklist')}
+      ${secHead('Task coverage', 'The 13 deliverables the prompt states explicitly, scored on the same ruler for both engines.', 'checklist', 'coverage')}
       ${chart('aa-cov-chart', 92, option)}
       <div class="aa-tbl-scroll">
         <table class="aa-tbl">
           <thead><tr>
             <th class="aa-num">#</th><th>Deliverable</th>
             <th class="aa-eng">${esc(ENGINES.loka.short)}</th>
-            <th class="aa-eng">${esc(ENGINES.mirofish.short)}<span class="aa-repro-meta">run 3 · trace = runs 1→3</span></th>
+            <th class="aa-eng">${esc(ENGINES.mirofish.short)}<span class="aa-repro-meta">scored on run 3 · the three cells below each verdict are attempts 1, 2, 3</span></th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
@@ -482,7 +540,7 @@ function measured() {
 
   return `
     <section class="aa-sec" id="measured">
-      ${secHead('Measured', 'Read off run logs and output artifacts. Bars are normalised to the larger value on each row; the printed figure is the raw one.', 'no judgement')}
+      ${secHead('Measured', 'Read off run logs and output artifacts. Bars are normalised to the larger value on each row; the printed figure is the raw one.', null, 'measured')}
       ${chart('aa-m-chart', 430, option)}
       <div class="aa-m-notes">${notes}</div>
     </section>`;
@@ -565,7 +623,7 @@ function reproBlock(engKey) {
 function reproducibility() {
   return `
     <section class="aa-sec" id="repro">
-      ${secHead('Reproducibility', 'The same engine, the same prompt, the same evidence. Whether an engine returns the same answer twice is a property of the engine, not a matter of taste.', 'same input')}
+      ${secHead('Reproducibility', 'The same engine, the same prompt, the same evidence. Whether an engine returns the same answer twice is a property of the engine, not a matter of taste.', null, 'repro')}
       ${reproBlock('mirofish')}
       <div style="margin-top:34px">${reproBlock('loka')}</div>
     </section>`;
@@ -616,7 +674,7 @@ function excerpts() {
 
   return `
     <section class="aa-sec" id="excerpts">
-      ${secHead('Side by side', EXCERPTS_NOTE, 'verbatim')}
+      ${secHead('Side by side', EXCERPTS_NOTE, 'verbatim', 'excerpts')}
       ${items}
       <p class="aa-reports-h">${esc(REPORTS_NOTE)} Both are downloadable as PDF from the top of this page.</p>
       <div class="aa-reports">${reports}</div>
@@ -675,7 +733,7 @@ function integrity() {
 
   return `
     <section class="aa-sec" id="integrity">
-      ${secHead('Output integrity', 'Judgement, not measurement. Every verdict carries the evidence it rests on; a verdict without evidence is not displayed.', 'scored')}
+      ${secHead('Output integrity', 'Judgement, not measurement. Every verdict carries the evidence it rests on; a verdict without evidence is not displayed.', null, 'integrity')}
       ${chart('aa-int-chart', 150, option)}
       ${items}
     </section>`;
@@ -698,7 +756,7 @@ function reliability() {
 
   return `
     <section class="aa-sec" id="reliability">
-      ${secHead('Run reliability', 'Defects encountered while producing the runs above, each with a reference that can be opened. No LokaWorld failures are listed because none were recorded — not because none occurred.', 'observed')}
+      ${secHead('Run reliability', 'Defects encountered while producing the runs above, each with a reference that can be opened. No LokaWorld failures are listed because none were recorded — not because none occurred.', null, 'reliability')}
       <div class="aa-rel">${items}</div>
     </section>`;
 }
@@ -719,7 +777,7 @@ function verdict() {
        </div>`;
   return `
     <section class="aa-sec" id="verdict">
-      ${secHead('Verdict')}
+      ${secHead('Verdict', null, null, 'verdict')}
       ${body}
       <p class="aa-foot">
         Single-task evaluation with repeat runs per engine. Coverage and integrity are

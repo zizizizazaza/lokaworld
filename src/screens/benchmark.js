@@ -16,7 +16,7 @@
 // createBenchmark({ onHome, onStart })
 
 import '../dark-landing.css';
-import { HIGHLIGHTS } from '../data/engine_benchmark.js';
+import { HIGHLIGHTS, TASK } from '../data/engine_benchmark.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -25,7 +25,7 @@ const BENCH_CASES = [
   {
     rank: '01',
     kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
-    question: 'Does the new tax from Vancouver’s World Cup cover the public bill?',
+    question: TASK.question,   // shared verbatim with the detail page + landing card
     engines: ['LokaWorld', 'MiroFish'],
     status: 'Live',
     open: 'loka:open-engine-benchmark',
