@@ -23,7 +23,7 @@ import {
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import {
-  TASK, COLUMNS, HEADLINES, MEASURED, INTEGRITY, RELIABILITY,
+  TASK, COLUMNS, HEADLINES, MEASURED, INTEGRITY,
   VERDICT, SOURCES, ARTIFACTS, ARTIFACTS_NOTE, PRIMER, METHODS,
   ASYMMETRIES, NULLS, TRAJECTORY,
 } from '../data/rif_benchmark.js';
@@ -57,7 +57,6 @@ const SECTIONS = [
   { id: 'methods',     label: 'Two ways to model it' },
   { id: 'measured',    label: 'Measured' },
   { id: 'integrity',   label: 'Output integrity' },
-  { id: 'reliability', label: 'Run reliability' },
   { id: 'sources',     label: 'Reference sources' },
   { id: 'verdict',     label: 'Verdict' },
 ];
@@ -70,7 +69,6 @@ const BY = {
   methods:       { text: 'Compiled by Claude' },
   measured:      { text: 'Run logs · compiled by Claude' },
   integrity:     { text: 'Scored by Claude', judged: true },
-  reliability:   { text: 'Observed · compiled by Claude' },
   sources:       { text: 'Public data · not scored' },
   verdict:       { text: 'Written by Claude', judged: true },
 };
@@ -788,65 +786,10 @@ function integrity() {
     </section>`;
 }
 
-// ── Reliability ───────────────────────────────────────────────────────────
-function reliability() {
-  const items = RELIABILITY.map(r => `
-    <div class="rif-def rif-def--${esc(r.severity)}">
-      <div class="rif-def-top">
-        <span class="aa-sw" style="background:${C[col(r.engine).colour] || C.mute}"></span>
-        <span class="rif-def-eng">${esc(col(r.engine).name || r.engine)}</span>
-        <span class="rif-def-sev">${esc(r.severity)}</span>
-      </div>
-      <p class="rif-def-title">${esc(r.title)}</p>
-      <p class="rif-def-detail">${esc(r.detail)}</p>
-      <p class="rif-def-cite">${esc(r.cite)}</p>
-    </div>`).join('');
-
-  // Defect counts by severity — REMI is excluded: it was not run, so it has no
-  // run to fail. Leaving it at zero would read as a clean bill of health.
-  const SEV = [
-    { k: 'blocker', colour: C.fail },
-    { k: 'major',   colour: C.partial },
-    { k: 'minor',   colour: C.pend },
-  ];
-  const runKeys = ENG_KEYS.filter(k => k !== 'remi');
-  const sevOption = {
-    grid: { left: 6, right: 16, top: 30, bottom: 4, containLabel: true },
-    tooltip: {
-      trigger: 'axis', axisPointer: { type: 'shadow' },
-      backgroundColor: '#fff', borderColor: C.line, borderWidth: 1,
-      textStyle: { color: '#1a1a1a', fontSize: 12, fontFamily: SANS },
-      extraCssText: 'box-shadow:none;border-radius:6px;',
-    },
-    legend: {
-      top: 0, left: 0, itemWidth: 10, itemHeight: 10, itemGap: 16,
-      textStyle: { fontSize: 11.5, color: C.mute, fontFamily: SANS },
-    },
-    xAxis: {
-      type: 'value', minInterval: 1,
-      axisLabel: { color: C.faint, fontSize: 10, fontFamily: SANS },
-      splitLine: { lineStyle: { color: C.soft, type: 'dashed' } },
-    },
-    yAxis: {
-      type: 'category', data: runKeys.map(k => col(k).short), inverse: true,
-      axisLabel: { color: '#33332f', fontSize: 12, fontFamily: SANS },
-      axisTick: { show: false }, axisLine: { lineStyle: { color: C.line } },
-    },
-    series: SEV.map((s, si) => ({
-      name: s.k, type: 'bar', stack: 'v', barWidth: 20,
-      itemStyle: { color: s.colour, borderRadius: si === 2 ? [0, 3, 3, 0] : 0 },
-      label: { show: true, color: '#fff', fontSize: 11, fontFamily: MONO, formatter: (p) => (p.value ? p.value : '') },
-      data: runKeys.map(k => RELIABILITY.filter(r => r.engine === k && r.severity === s.k).length),
-    })),
-  };
-
-  return `
-    <section class="aa-sec" id="reliability">
-      ${secHead('Run reliability', 'Defects hit while producing the runs above. REMI is not charted — it was not run, and a zero would read as a clean bill of health.', 'reliability')}
-      ${chart('rif-sev', 150, sevOption)}
-      <div class="rif-defs">${items}</div>
-    </section>`;
-}
+// The Run reliability section was removed from this page on request. Its
+// RELIABILITY data is kept in the data file: three dated, reproducible
+// MiroFish defects with backend-log citations, costly to reconstruct and not
+// recorded anywhere else.
 
 // ── Reference sources ─────────────────────────────────────────────────────
 function sources() {
@@ -886,7 +829,7 @@ export function createRifBenchmark({ onHome, onStart } = {}) {
 
   charts.length = 0;
   const main = [
-    primer(), headlines(), trajectory(), nullBaselines(), methods(), measured(), integrity(), reliability(), sources(), verdict(),
+    primer(), headlines(), trajectory(), nullBaselines(), methods(), measured(), integrity(), sources(), verdict(),
   ].join('');
 
   el.innerHTML = `
@@ -940,15 +883,22 @@ export function createRifBenchmark({ onHome, onStart } = {}) {
   el._onActivate = () => { window.scrollTo(0, 0); requestAnimationFrame(build); };
 
   // Highlight the table-of-contents entry for whatever section is in view.
+  // The class is `is-active`: that is what styles/engine-benchmark.css defines
+  // for .aa-toc-list a. This was `is-current` — the observer fired correctly and
+  // the class landed on the right link, but no rule matched it, so the sidebar
+  // never highlighted anything.
   const links = [...el.querySelectorAll('[data-toc]')];
   const io = new IntersectionObserver((entries) => {
     entries.forEach((en) => {
       if (!en.isIntersecting) return;
-      links.forEach(a => a.classList.toggle('is-current', a.dataset.toc === en.target.id));
+      links.forEach(a => a.classList.toggle('is-active', a.dataset.toc === en.target.id));
     });
     build();
   }, { rootMargin: '-30% 0px -60% 0px' });
   SECTIONS.forEach(s => { const n = el.querySelector(`#${s.id}`); if (n) io.observe(n); });
+  // Seed the first entry, so the sidebar is not blank before the first scroll
+  // brings a section into the observer's band.
+  if (links[0]) links[0].classList.add('is-active');
 
   window.addEventListener('resize', () => instances.forEach(i => i.resize()));
 

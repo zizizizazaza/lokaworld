@@ -175,7 +175,7 @@
 .rif-ref-der { flex-basis: 100%; font-size: 10.5px; color: var(--aa-faint); line-height: 1.5; }
 
 /* ── Charts ─────────────────────────────────────────────────────────────── */
-.rif-tally, .rif-sev { width: 100%; margin-bottom: 22px; }
+.rif-tally { width: 100%; margin-bottom: 22px; }
 
 /* Full width, not a card: it is one chart and the only one on the page with a
    time axis, so it gets the section to itself. */
@@ -285,24 +285,6 @@
 .rif-verdict.is-pend    { color: var(--aa-pending); background: transparent; border: 1px dashed var(--aa-line); font-weight: 500; }
 .rif-int-ev { font-size: 12px; line-height: 1.6; color: #3c3c38; margin: 0; }
 
-/* ── Reliability ────────────────────────────────────────────────────────── */
-.rif-defs { display: grid; gap: 10px; }
-.rif-def {
-  border: 1px solid var(--aa-line); border-left-width: 3px; border-radius: var(--aa-r);
-  padding: 14px 16px;
-}
-.rif-def--blocker { border-left-color: #b03636; }
-.rif-def--major   { border-left-color: #b8860b; }
-.rif-def--minor   { border-left-color: var(--aa-line); }
-.rif-def-top { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
-.rif-def-eng { font-size: 12px; font-weight: 500; }
-.rif-def-sev {
-  font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase;
-  color: var(--aa-faint); margin-left: auto;
-}
-.rif-def-title { font-size: 13.5px; font-weight: 500; margin: 0 0 6px; }
-.rif-def-detail { font-size: 12.5px; line-height: 1.62; color: #3c3c38; margin: 0 0 8px; max-width: 84ch; }
-.rif-def-cite { font-family: var(--aa-mono); font-size: 10.5px; color: var(--aa-faint); margin: 0; }
 
 /* ── Reference sources ──────────────────────────────────────────────────── */
 .rif-srcs { display: grid; gap: 7px; }

@@ -22,13 +22,13 @@ import { TASK as RIF_TASK, HEADLINES as RIF_HEADLINES, COLUMNS as RIF_COLUMNS } 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// `rank` is the benchmark's own number, not its position in this list. It used
-// to be the position, which put "01" on the card for the case whose own page is
-// titled Benchmark 02 — click 01, land on 02. Newest still sorts first, so the
-// numbers now run 02, 01.
+// `rank` and the detail page's own eyebrow have to agree — a card numbered 01
+// that opens a page titled "Benchmark 02" reads as a mistake. With the Vancouver
+// card withdrawn this is the only case on the hub, so both were set to 01.
+// Vancouver's page carries no number of its own, so nothing collides.
 const BENCH_CASES = [
   {
-    rank: '02',
+    rank: '01',
     kicker: 'Labour · policy · US federal workforce reductions',
     question: RIF_TASK.question,
     // Three predictors here, not two: REMI published a dated forecast of the
@@ -45,14 +45,19 @@ const BENCH_CASES = [
     foot: 'Forecasts read off run logs and output artifacts · observed column from BLS, BEA and Brookings, all published after the forecast date.',
     open: 'loka:open-rif-benchmark',
   },
-  {
-    rank: '01',
-    kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
-    question: TASK.question,   // shared verbatim with the detail page + landing card
-    engines: ['LokaWorld', 'MiroFish'],
-    status: 'Live',
-    open: 'loka:open-engine-benchmark',
-  },
+  // Benchmark 01 — Vancouver FIFA World Cup 2026 — is off the hub for now. Its
+  // detail page is untouched and still live at #engine-benchmark; only the card
+  // is withdrawn, so restoring it is uncommenting this entry. The two-engine
+  // renderers below (answerRow, comparisonTable, buildRows) are kept for the
+  // same reason — they are this case's body and nothing else uses them.
+  // {
+  //   rank: '01',
+  //   kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
+  //   question: TASK.question,   // shared verbatim with the detail page + landing card
+  //   engines: ['LokaWorld', 'MiroFish'],
+  //   status: 'Live',
+  //   open: 'loka:open-engine-benchmark',
+  // },
 ];
 
 // ── kind:'answer' — two conclusion tiles with a per-run breakdown ─────────

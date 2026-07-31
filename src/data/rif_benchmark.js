@@ -39,7 +39,7 @@ export const TASK = {
   id: 'US-FED-RIF-2025',
   title: 'US federal workforce reductions — private-sector spillover',
   question: 'If the federal workforce is cut by 275,000 in 2025, how many additional non-federal jobs go with it in the Washington, D.C. metro area (DMV) — and how fast does the spillover arrive?',
-  eyebrow: 'Benchmark 02 · Labour · policy',
+  eyebrow: 'Benchmark 01 · Labour · policy',
   asOf: '2026-07-30',
   forecastDate: '2025-04-10',
   // One line, not three. It still has to carry the premise — that this is a
