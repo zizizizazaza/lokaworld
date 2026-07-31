@@ -1,0 +1,314 @@
+/* Benchmark 02 — additions on top of engine-benchmark.css, which supplies the
+   shell (hero, nav, table of contents, section heads, provenance badges).
+   Only what the three-predictor-plus-reference layout needs lives here. */
+
+.aa { --rif-loka: #7f4bf3; --rif-mirofish: #1f1f1f; --rif-remi: #cc785c; --rif-actual: #2f7d4f; }
+
+/* The hero legend was removed: every chart's axis already names the engine, and
+   the per-engine notes it carried are repeated in Measured and on the document
+   cards. It sat as two rows of dense small text exactly where the eye wants to
+   move into the content. The notes themselves stay in COLUMNS[].note, which
+   those sections still read. */
+
+/* ── The three artifacts, in the hero's right rail ──────────────────────── */
+.rif-artifacts { margin: 0; }
+/* One per row. Two-up at rail width leaves ~190px per card, and three cards
+   would leave ~125px — too narrow for the preview text to carry any meaning. */
+.rif-art-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.rif-art { text-decoration: none; color: inherit; }
+/* Shorter face than the Vancouver cards, because three of them stack here.
+   Full rail width buys back the legibility the height gives up. */
+.rif-art .aa-dlcard-face { height: 92px; padding: 10px 12px 0; }
+.rif-art .aa-dlcard-ft { font-size: 7.5px; line-height: 1.45; margin-bottom: 4px; }
+.rif-art .aa-dlcard-fl { font-size: 6px; line-height: 1.6; margin-bottom: 3px; }
+.rif-art .aa-dlcard-face::after { height: 34px; }
+.rif-art .aa-dlcard-meta { padding: 9px 12px 10px; }
+.rif-art-act { font-size: 10.5px; font-weight: 500; text-decoration: none; display: block; margin-top: 6px; }
+.rif-art--loka     .rif-art-act { color: var(--rif-loka); }
+.rif-art--remi     .rif-art-act { color: var(--rif-remi); }
+.rif-art--mirofish .rif-art-act { color: #3d3d3d; }
+.rif-art:focus-visible { outline: 2px solid var(--rif-loka); outline-offset: 2px; }
+@media (max-width: 1080px) { .rif-art-grid { max-width: 420px; } }
+
+/* ── Primer — vocabulary before any figure ──────────────────────────────── */
+.rif-terms {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 30px;
+  padding-bottom: 6px; margin-bottom: 24px;
+}
+.rif-term { padding: 13px 0; border-top: 1px solid var(--aa-line-soft); }
+.rif-term-h { font-size: 13px; font-weight: 600; margin: 0 0 5px; }
+.rif-term-b { font-size: 12.5px; line-height: 1.65; color: #3c3c38; margin: 0; }
+
+.rif-metrics { display: grid; gap: 12px; }
+.rif-metric-card {
+  border: 1px solid var(--aa-line); border-left: 3px solid var(--rif-loka);
+  border-radius: var(--aa-r); padding: 15px 18px 16px;
+}
+.rif-metric-h { font-family: var(--aa-serif); font-size: 17px; font-weight: 400; margin: 0 0 4px; }
+.rif-metric-plain { font-size: 13.5px; line-height: 1.6; color: #23231f; margin: 0 0 11px; }
+.rif-metric-eg, .rif-metric-why {
+  font-size: 12.5px; line-height: 1.62; color: var(--aa-mute);
+  margin: 0; padding-top: 10px; border-top: 1px dotted var(--aa-line);
+}
+.rif-metric-eg span, .rif-metric-why span {
+  display: block; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--aa-faint); margin-bottom: 4px;
+}
+.rif-metric-why { margin-top: 9px; }
+
+/* ── Method comparison ──────────────────────────────────────────────────── */
+.rif-mth { padding: 20px 0; border-top: 1px solid var(--aa-line); }
+.rif-mth:first-of-type { border-top: 0; padding-top: 4px; }
+.rif-mth-axis { font-size: 14.5px; font-weight: 500; margin: 0 0 13px; }
+.rif-mth-cols { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+.rif-mth-col { min-width: 0; }
+.rif-mth-eng {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12px; font-weight: 500; margin: 0 0 6px;
+}
+.rif-mth-b { font-size: 12.5px; line-height: 1.62; color: #3c3c38; margin: 0; }
+.rif-mth-read {
+  font-size: 12.5px; line-height: 1.62; color: var(--aa-mute);
+  margin: 14px 0 0; padding-top: 12px; border-top: 1px dotted var(--aa-line);
+  max-width: 84ch;
+}
+
+/* The headline cards carry no caveat box. Limits on a figure belong in the
+   card's own closing line, in the Observed strip's derivation, or in the
+   Verdict — a tinted panel per card turned the section into a wall of warnings
+   and set every card's height by its longest disclaimer. */
+
+@media (max-width: 1080px) {
+  .rif-terms { grid-template-columns: 1fr; gap: 0; }
+  .rif-mth-cols { grid-template-columns: 1fr; gap: 16px; }
+}
+
+/* ── Declared asymmetries, above the first figure ───────────────────────── */
+/* Deliberately plain — no tinted panel. These two paragraphs argue against the
+   page's own result, and dressing them as a warning box would make them read as
+   boilerplate to be skipped. A left rule and real line length instead. */
+.rif-asym {
+  border-left: 2px solid var(--aa-line); padding: 2px 0 2px 16px;
+  margin: 0 0 22px; max-width: 88ch;
+}
+.rif-asym-h {
+  font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--aa-faint); font-weight: 600; margin: 0 0 10px;
+}
+.rif-asym .rif-asym-item + .rif-asym-item { margin-top: 12px; }
+.rif-asym-axis { font-size: 12.5px; font-weight: 600; color: #23231f; margin: 0 0 3px; }
+.rif-asym-detail { font-size: 12.5px; line-height: 1.62; color: #3c3c38; margin: 0; }
+
+/* ── Null baselines — every predictor against the cheapest possible answer ── */
+.rif-null-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 20px; }
+.rif-null-card {
+  border: 1px solid var(--aa-line); border-radius: var(--aa-r);
+  padding: 15px 16px 14px; min-width: 0;
+}
+/* Card head in the reference page's idiom: accent square, serif title, one
+   subtitle line saying which direction is good. Green square because both cards
+   measure distance from the observed value, and green is the reference colour
+   everywhere else on this page. */
+.rif-null-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.rif-null-title { font-family: var(--aa-serif); font-size: 17px; font-weight: 400; margin: 0; }
+.rif-null-note { font-size: 11px; line-height: 1.5; color: var(--aa-faint); margin: 0 0 4px; }
+.rif-null-chart { width: 100%; }
+.rif-null-key {
+  font-size: 10.5px; line-height: 1.55; color: var(--aa-faint);
+  margin: 4px 0 0; padding-top: 8px; border-top: 1px dotted var(--aa-line);
+}
+@media (max-width: 1080px) { .rif-null-grid { grid-template-columns: 1fr; } }
+
+/* ── The four headline cards ────────────────────────────────────────────── */
+/* The card is a flex column so the settle/observed strips reserve a fixed slot
+   and the "read" footer pins to the bottom — charts and footers line up across
+   a row however much the text above them varies.
+   Rows size to their own content. This was grid-auto-rows:1fr, which equalises
+   every row in the grid against the single tallest card anywhere in it: one long
+   footer four cards away opened ~120px of dead space under the charts in the
+   rows above. Default stretch still equalises the two cards within a row, which
+   is the alignment a reader actually sees. */
+.rif-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.rif-card {
+  border: 1px solid var(--aa-line); border-radius: var(--aa-r);
+  padding: 17px 18px 18px; background: #fff; min-width: 0;
+  display: flex; flex-direction: column;
+}
+.rif-card-label { font-family: var(--aa-serif); font-size: 18px; font-weight: 400; margin: 0 0 3px; line-height: 1.25; }
+.rif-card-sub { font-size: 11.5px; color: var(--aa-faint); margin: 0 0 12px; line-height: 1.45; }
+
+/* Whether observation can decide the row. Full-width strip, not a chip: the
+   labels are sentences and a fixed-width chip overflowed the card. This
+   distinction matters more than any score here — most of REMI's published
+   output sits on the "no" side. */
+.rif-settle {
+  font-size: 11.5px; line-height: 1.55; margin: 0 0 12px;
+  padding: 8px 11px; border-radius: 5px;
+  min-height: 52px; box-sizing: border-box;
+}
+.rif-settle b { font-weight: 600; }
+.rif-settle.is-yes { color: #2c6244; background: #f4faf6; border: 1px solid #d3e6da; }
+.rif-settle.is-no  { color: #75643a; background: #fdfaf1; border: 1px solid #e8dcb8; }
+/* Neither of the other two: the figure is coming, it just is not here. Neutral
+   grey, because it is a statement about the calendar, not about the forecast. */
+.rif-settle.is-pend { color: #4a4a46; background: var(--aa-stripe); border: 1px solid var(--aa-line); }
+
+/* The reference value, stated above the plot. echarts renders a markLine label
+   rotated into the plot area, where it sat on top of the bars — so the line
+   inside the chart is left bare and its value is printed here. */
+.rif-ref {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 9px;
+  padding: 7px 0 8px; border-top: 1px solid var(--aa-line-soft);
+  border-bottom: 1px solid var(--aa-line-soft);
+  min-height: 44px; box-sizing: border-box;
+}
+.rif-ref-name {
+  font-size: 10px; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--rif-actual); font-weight: 600;
+}
+.rif-ref-as { font-size: 10.5px; color: var(--aa-faint); }
+.rif-ref-src {
+  font-size: 10.5px; color: var(--rif-actual); text-decoration: none;
+  border-bottom: 1px solid rgba(4,122,254,.3); margin-left: auto;
+}
+.rif-ref-src:hover { border-bottom-color: var(--rif-actual); }
+.rif-ref-der { flex-basis: 100%; font-size: 10.5px; color: var(--aa-faint); line-height: 1.5; }
+
+/* ── Charts ─────────────────────────────────────────────────────────────── */
+.rif-tally { width: 100%; margin-bottom: 22px; }
+
+/* Full width, not a card: it is one chart and the only one on the page with a
+   time axis, so it gets the section to itself. */
+.rif-traj-chart { width: 100%; margin: 4px 0 14px; }
+
+/* Height is set per card from the bar count (see headlineCard). The margin gives
+   the plot room off the Observed strip above and the notes below — at 6px/2px
+   the top bar sat almost on the strip's rule. */
+.rif-chart { width: 100%; margin: 12px 0 6px; }
+
+/* A predictor that gave no figure, and why. Stated on the card rather than in
+   a tooltip: an unexplained empty row reads as missing data, when the refusal
+   is itself the result. */
+.rif-card-none {
+  list-style: none; margin: 8px 0 0; padding: 9px 0 0;
+  border-top: 1px dotted var(--aa-line);
+}
+.rif-card-none li {
+  font-size: 11.5px; line-height: 1.55; color: var(--aa-mute);
+  padding-left: 13px; position: relative;
+}
+.rif-card-none li + li { margin-top: 5px; }
+.rif-card-none li::before {
+  content: '—'; position: absolute; left: 0; top: 0; color: var(--aa-pending);
+}
+.rif-card-none b { color: #33332f; font-weight: 500; }
+
+.rif-card-why {
+  font-size: 11.5px; line-height: 1.55; color: var(--aa-faint);
+  margin: 8px 0 0; padding-top: 9px; border-top: 1px dotted var(--aa-line);
+}
+.rif-card-why b { color: var(--aa-mute); font-weight: 500; }
+.rif-card-read {
+  font-size: 12.5px; line-height: 1.6; color: #33332f;
+  margin: auto 0 0; padding-top: 11px; border-top: 1px solid var(--aa-line-soft);
+}
+
+/* ── Measured — the reference page's comparison table ───────────────────── */
+.rif-tablewrap { overflow-x: auto; margin-top: 4px; }
+.rif-table { width: 100%; border-collapse: collapse; min-width: 700px; }
+
+/* Header cells sit in a tinted block with the subject's accent on top, the way
+   the reference page frames the two models it is comparing. */
+.rif-head {
+  text-align: center; vertical-align: bottom;
+  font-size: 13.5px; font-weight: 600; color: #1a1a1a;
+  background: var(--aa-stripe); border-top: 3px solid var(--aa-line);
+  padding: 10px 14px 12px; white-space: nowrap;
+}
+.rif-head--loka     { border-top-color: var(--rif-loka); }
+.rif-head--mirofish { border-top-color: var(--rif-mirofish); }
+.rif-head--remi     { border-top-color: var(--rif-remi); }
+.rif-head-tag {
+  display: block; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--aa-faint); font-weight: 500; margin-bottom: 3px;
+}
+
+.rif-table tbody tr { border-bottom: 1px solid var(--aa-line-soft); }
+.rif-table tbody tr:nth-child(even) { background: #fcfcfc; }
+
+.rif-metric {
+  text-align: left; font-size: 13px; color: #23231f;
+  padding: 13px 18px 13px 0; vertical-align: middle; width: 1%; white-space: nowrap;
+}
+.rif-v { text-align: center; padding: 13px 14px; vertical-align: middle; white-space: nowrap; }
+.rif-num { font-family: var(--aa-mono); font-size: 16px; font-variant-numeric: tabular-nums; }
+.rif-v em { font-style: normal; font-size: 10.5px; color: var(--aa-faint); margin-left: 4px; }
+.rif-v--na { color: var(--aa-pending); font-size: 12px; }
+
+/* Leading value on rows where "better" is defined. Rounds and chapter counts
+   have no winner and are left unmarked. */
+.rif-v.is-win .rif-num { font-weight: 600; }
+.rif-v.is-win--loka     .rif-num { color: var(--rif-loka); }
+.rif-v.is-win--mirofish .rif-num { color: var(--rif-mirofish); }
+.rif-v.is-win--remi     .rif-num { color: var(--rif-remi); }
+
+.rif-read {
+  font-size: 12px; line-height: 1.6; color: var(--aa-mute);
+  padding: 13px 0 13px 20px; vertical-align: middle; max-width: 34ch;
+  border-left: 1px solid var(--aa-line-soft);
+}
+.rif-read--head {
+  font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--aa-faint); font-weight: 500; vertical-align: bottom;
+  padding-bottom: 12px; border-left: 0;
+}
+
+/* ── Integrity — one block per criterion, three columns of evidence ─────── */
+.rif-int { padding: 20px 0; border-top: 1px solid var(--aa-line); }
+.rif-int:first-of-type { border-top: 0; padding-top: 4px; }
+.rif-int-head { margin-bottom: 15px; max-width: 76ch; }
+.rif-int-crit { font-size: 14.5px; font-weight: 500; margin: 0 0 4px; }
+.rif-int-ask { font-size: 12.5px; color: var(--aa-mute); margin: 0; font-style: italic; }
+.rif-int-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.rif-int-col { min-width: 0; }
+.rif-int-eng {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12px; font-weight: 500; margin: 0 0 7px;
+}
+.rif-verdict {
+  display: inline-block; font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase;
+  border-radius: 4px; padding: 3px 8px; margin-bottom: 8px; font-weight: 600;
+}
+.rif-verdict.is-pass    { color: #1f6f42; background: #f2f9f5; border: 1px solid #cbe3d5; }
+.rif-verdict.is-partial { color: #8a6a1f; background: #fdfaf1; border: 1px solid #e8dcb8; }
+.rif-verdict.is-fail    { color: #94302f; background: #fdf4f3; border: 1px solid #e8c9c6; }
+.rif-verdict.is-pend    { color: var(--aa-pending); background: transparent; border: 1px dashed var(--aa-line); font-weight: 500; }
+.rif-int-ev { font-size: 12px; line-height: 1.6; color: #3c3c38; margin: 0; }
+
+
+/* ── Reference sources ──────────────────────────────────────────────────── */
+.rif-srcs { display: grid; gap: 7px; }
+.rif-src {
+  display: grid; grid-template-columns: 132px 1fr auto; gap: 14px; align-items: baseline;
+  border: 1px solid var(--aa-line); border-radius: var(--aa-r);
+  padding: 11px 14px; text-decoration: none; color: var(--aa-ink);
+  transition: background .14s, border-color .14s;
+}
+.rif-src:hover { background: var(--aa-wash); border-color: #c2c2c2; }
+.rif-src-org {
+  font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--rif-actual); font-weight: 500;
+}
+.rif-src-label { font-size: 12.5px; line-height: 1.5; }
+.rif-src-go { font-size: 12px; color: var(--aa-faint); }
+
+@media (max-width: 1080px) {
+  .rif-cards { grid-template-columns: 1fr; }
+  .rif-int-cols { grid-template-columns: 1fr; gap: 16px; }
+  .rif-int-col { padding-bottom: 14px; border-bottom: 1px solid var(--aa-line-soft); }
+  .rif-int-col:last-child { border-bottom: 0; padding-bottom: 0; }
+}
+@media (max-width: 680px) {
+  .rif-src { grid-template-columns: 1fr; gap: 4px; }
+  .rif-legend { flex-direction: column; gap: 9px; }
+}

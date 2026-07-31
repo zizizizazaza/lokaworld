@@ -56,6 +56,67 @@ def _ends_like_sentence(text: str) -> bool:
     return tail[-1] in "。．.!?！?…;；\"”'’)）]】』|>-"
 
 
+# ── ReACT scaffolding leak guard ─────────────────────────────────────────
+# When a section's ReACT loop exhausts its iterations while the model is still
+# in tool-calling mode, the forced-finalization fallback used to ship the raw
+# model turn — reasoning + a <tool_call> block — as the chapter body. A live
+# run shipped "Understood. I have now made 2 tool calls. Let me make one final
+# call… <tool_call>{…}</tool_call>" as an entire section. These helpers detect
+# and strip that scaffolding. Deliberately conservative: <tool_call> tags are
+# removed wholesale (they never occur in real report prose), and narration is
+# stripped ONLY from the leading run of lines and only when a line is
+# unmistakably ReACT chatter, so genuine body prose is never touched.
+_TOOL_CALL_BLOCK_RE = re.compile(r'<tool_call>.*?</tool_call>', re.DOTALL | re.IGNORECASE)
+_TOOL_CALL_OPEN_RE = re.compile(r'<tool_call>.*$', re.DOTALL | re.IGNORECASE)
+_REACT_LEAD_LINE_RE = re.compile(
+    r'^\s*(?:'
+    r'understood[.,!:]*\s*$|got it[.,!:]*\s*$|okay[.,!:]*\s*$|ok[.,!:]*\s*$|'
+    r'sure[.,!:]*\s*$|alright[.,!:]*\s*$|'
+    # Only "let me / i'll / i will" + a TOOL-ACTION verb — never plain content
+    # openers like "Let me be clear" or "I will now summarize".
+    r'let me (?:make|do|try|run|call|search) (?:a|an|one|another|the|my|more)?\s*'
+    r'(?:tool|call|search|quer|final)?|'
+    r"i'?ll (?:make|do|try|run|call|search) (?:a|an|one|another|the|my|more)?\s*"
+    r'(?:tool|call|search|quer|final)?|'
+    r'i will (?:make|do|try|run|call|search) (?:a|an|one|another|the|my|more)?\s*'
+    r'(?:tool|call|search|quer|final)?|'
+    r"i(?:'ve| have) (?:now )?made \d+ tool call|"
+    r'before (?:outputting|writing|producing|giving) (?:the )?final answer|'
+    r'(?:action|observation|thought)\s*:|'
+    r'明白了?[。，,！]*\s*$|好的[。，,！]*\s*$|收到[。，,！]*\s*$|'
+    r'让我(?:先|再|来|现在)*(?:调用|搜索|执行)(?:工具|一次)?|'
+    r'我(?:现在|将|需要|应该|先|再)*(?:调用工具|再(?:搜索|调用)|执行工具)'
+    r')',
+    re.IGNORECASE)
+
+
+def _has_react_scaffolding(text: str) -> bool:
+    """True when `text` still carries a ReACT tool-call block — the
+    unambiguous signal that a raw agent turn leaked instead of chapter prose.
+    (Leading narration alone is handled by stripping, not by this trigger.)"""
+    return bool(text) and "<tool_call>" in text.lower()
+
+
+def _strip_react_scaffolding(text: str) -> str:
+    """Remove ReACT tool-call blocks and leading narration that can leak into
+    a section body. Conservative: only <tool_call> blocks (never valid report
+    prose) and a LEADING run of unmistakable ReACT chatter lines are removed;
+    stripping stops at the first real content line so body prose is untouched."""
+    if not text:
+        return text
+    cleaned = _TOOL_CALL_BLOCK_RE.sub("", text)
+    cleaned = _TOOL_CALL_OPEN_RE.sub("", cleaned)  # dangling opener (cut-off turn)
+    lines = cleaned.split("\n")
+    i = 0
+    while i < len(lines):
+        ln = lines[i].strip()
+        if ln == "" or _REACT_LEAD_LINE_RE.match(ln):
+            i += 1
+            continue
+        break
+    return "\n".join(lines[i:]).strip()
+
+
 # Bare consulting-template section names. The planner prompt bans these
 # ("otherwise all reports look alike → failure") but the LLM still emits them
 # on some runs, and nothing checked — one production run shipped all seven
@@ -1854,7 +1915,11 @@ REACT_TOOL_LIMIT_MSG = (
 
 REACT_UNUSED_TOOLS_HINT = "\n💡 你还没有使用过: {unused_list}，建议尝试不同工具获取多角度信息"
 
-REACT_FORCE_FINAL_MSG = "已达到工具调用限制，请直接输出 Final Answer: 并生成章节内容。"
+REACT_FORCE_FINAL_MSG = (
+    "工具调用通道已关闭，本轮你只能输出章节正文。"
+    "禁止再输出任何 <tool_call> 或工具调用；禁止说“让我再搜一次/再调用一次”这类话。"
+    "请立刻以 'Final Answer:' 开头，直接输出本章完整 Markdown 正文。"
+)
 
 # ── Chat prompt ──
 
@@ -2664,8 +2729,37 @@ class ReportAgent:
                 ]
             )
     
+    def _clean_rewrite_section(self, section, system_prompt: str,
+                               previous_content: str) -> str:
+        """Tool-free 'just write the chapter' rewrite. Used when the ReACT loop
+        ends without a usable Final Answer (forced-finalization) or the reply is
+        polluted with tool-call scaffolding — so we regenerate clean body text
+        instead of shipping the scaffolding. Returns clean text, or "" on
+        failure so the caller can fall back to a placeholder."""
+        try:
+            fb_user = (
+                f"工具通道已关闭。请直接输出章节《{section.title}》的完整 Markdown 正文。\n"
+                f"约束：不调用任何工具；不要输出任何 <tool_call>；不要写“让我再搜/再调用”"
+                f"或“我已经调用了N次工具”这类话；不要任何前言、寒暄或解释，直接从正文开始。"
+                f"所有数字只准来自系统提示中的锁定事实表，基于事实表与前文脉络做定性+定量分析。\n\n"
+                f"前文脉络：\n{(previous_content or '')[:6000]}")
+            fb = (self.llm.chat(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": fb_user},
+                ],
+                temperature=0.4, max_tokens=4096) or "").strip()
+            fb = fb.split("Final Answer:")[-1].strip()
+            fb = _strip_react_scaffolding(fb)
+            from .zep_tools import looks_like_llm_refusal
+            if fb and not looks_like_llm_refusal(fb) and not _has_react_scaffolding(fb):
+                return fb
+        except Exception as e:
+            logger.warning(f"clean rewrite failed: {e}")
+        return ""
+
     def _generate_section_react(
-        self, 
+        self,
         section: ReportSection,
         outline: ReportOutline,
         previous_sections: List[str],
@@ -3255,15 +3349,34 @@ class ReportAgent:
             max_tokens=4096
         )
 
-        # 检查强制收尾时 LLM 返回是否为 None
+        # Extract the chapter body from the forced-final reply. The old code
+        # did `else: final_answer = response`, shipping a raw model turn
+        # verbatim when it lacked a "Final Answer:" marker — so a model still
+        # stuck in ReACT mode leaked its reasoning + a <tool_call> block as the
+        # whole chapter. Now: if the reply still carries tool-call scaffolding
+        # (or is too thin to be a real chapter), do ONE clean, tool-free rewrite
+        # instead of shipping the scaffolding.
         if response is None:
             logger.error(t('report.sectionForceFailed', title=section.title))
             final_answer = t('report.sectionGenFailedContent')
-        elif "Final Answer:" in response:
-            final_answer = response.split("Final Answer:")[-1].strip()
         else:
-            final_answer = response
-        
+            final_answer = (
+                response.split("Final Answer:")[-1] if "Final Answer:" in response
+                else response
+            ).strip()
+            sanitized = _strip_react_scaffolding(final_answer)
+            if _has_react_scaffolding(final_answer) or len(sanitized) < 200:
+                logger.warning(
+                    f"section '{section.title[:40]}': forced-final reply was "
+                    f"tool-call/ReACT scaffolding or too thin — doing one clean rewrite")
+                final_answer = (
+                    self._clean_rewrite_section(section, system_prompt, previous_content)
+                    or sanitized
+                    or t('report.sectionGenFailedContent')
+                )
+            else:
+                final_answer = sanitized
+
         # 记录章节内容生成完成日志
         if self.report_logger:
             self.report_logger.log_section_content(
@@ -3500,6 +3613,12 @@ class ReportAgent:
                     section_index=section_num
                 )
 
+                # Strip any leaked ReACT scaffolding (tool-call blocks / lead
+                # narration) before section_content feeds the digest, the saved
+                # file, and the assembled report — one place covering every
+                # return path of the generator.
+                section_content = _strip_react_scaffolding(section_content)
+
                 # Finalise timing and push to the report-level summary.
                 _section_elapsed = _time.time() - _section_t0
                 self._current_section_timing["seconds"] = round(_section_elapsed, 2)
@@ -3577,7 +3696,9 @@ class ReportAgent:
                     )
                     _md = report.markdown_content or ""
                     _method = None
-                    if _rc_fast(_md):
+                    if "<tool_call>" in _md.lower():
+                        _method = "tool_call_leak"
+                    elif _rc_fast(_md):
                         _method = "regex_fastpath"
                     elif _rc_judge(_md, llm_client=self.llm):
                         _method = "semantic_judge"
@@ -4192,10 +4313,17 @@ class ReportManager:
             清理后的内容
         """
         import re
-        
+
         if not content:
             return content
-        
+
+        # Defensive strip of any leaked ReACT scaffolding (tool-call blocks /
+        # lead narration) — the save chokepoint for every section, belt to the
+        # generator-side strip.
+        content = _strip_react_scaffolding(content)
+        if not content:
+            return content
+
         content = content.strip()
         lines = content.split('\n')
         cleaned_lines = []

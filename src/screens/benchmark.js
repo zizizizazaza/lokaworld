@@ -17,19 +17,47 @@
 
 import '../dark-landing.css';
 import { HIGHLIGHTS, TASK } from '../data/engine_benchmark.js';
+import { TASK as RIF_TASK, HEADLINES as RIF_HEADLINES, COLUMNS as RIF_COLUMNS } from '../data/rif_benchmark.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// `rank` and the detail page's own eyebrow have to agree — a card numbered 01
+// that opens a page titled "Benchmark 02" reads as a mistake. With the Vancouver
+// card withdrawn this is the only case on the hub, so both were set to 01.
+// Vancouver's page carries no number of its own, so nothing collides.
 const BENCH_CASES = [
   {
     rank: '01',
-    kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
-    question: TASK.question,   // shared verbatim with the detail page + landing card
-    engines: ['LokaWorld', 'MiroFish'],
+    kicker: 'Labour · policy · US federal workforce reductions',
+    question: RIF_TASK.question,
+    // Three predictors here, not two: REMI published a dated forecast of the
+    // same shock, so it joins as an industry comparator. "Compared", not
+    // "Engines" — REMI never received the prompt and was never run.
+    engines: ['LokaWorld', 'MiroFish', 'REMI'],
+    enginesLabel: 'Compared',
     status: 'Live',
-    open: 'loka:open-engine-benchmark',
+    // The one benchmark with ground truth — fifteen months of BLS, BEA and
+    // Census data now settle part of it. Worth flagging on the card.
+    badge: 'Checked against observed data',
+    // The default footnote is wrong for this card: its right-hand column is not
+    // read off any run log.
+    foot: 'Forecasts read off run logs and output artifacts · observed column from BLS, BEA and Brookings, all published after the forecast date.',
+    open: 'loka:open-rif-benchmark',
   },
+  // Benchmark 01 — Vancouver FIFA World Cup 2026 — is off the hub for now. Its
+  // detail page is untouched and still live at #engine-benchmark; only the card
+  // is withdrawn, so restoring it is uncommenting this entry. The two-engine
+  // renderers below (answerRow, comparisonTable, buildRows) are kept for the
+  // same reason — they are this case's body and nothing else uses them.
+  // {
+  //   rank: '01',
+  //   kicker: 'Public finance · event · Vancouver FIFA World Cup 2026',
+  //   question: TASK.question,   // shared verbatim with the detail page + landing card
+  //   engines: ['LokaWorld', 'MiroFish'],
+  //   status: 'Live',
+  //   open: 'loka:open-engine-benchmark',
+  // },
 ];
 
 // ── kind:'answer' — two conclusion tiles with a per-run breakdown ─────────
@@ -116,12 +144,80 @@ function comparisonTable() {
     </div>`;
 }
 
+// ── Card 02 body — three predictors against a reference ──────────────────
+// Card 01's body is the two-tile answer plus the HIGHLIGHTS table, which is
+// specific to a two-engine comparison. The RIF case has three predictors and
+// an observed-data column, so it gets its own compact summary rather than
+// being forced through the same renderer.
+function rifSummary() {
+  const engines = RIF_COLUMNS.filter(c => c.kind === 'engine');
+  const engMod = ['loka', 'mf', 'remi'];
+  // REMI is a dated publication, not a run — the detail page's Measured table
+  // already tags it this way, and this card was the one place still calling it
+  // an engine.
+  const head = engines.map((c, i) =>
+    `<th class="bh-tbl-eng bh-tbl-eng--${engMod[i] || 'mf'}"><span class="bh-tbl-eng-tag">${
+      c.key === 'remi' ? 'Comparator' : 'Engine'}</span>${esc(c.short)}</th>`
+  ).join('');
+
+  const rows = RIF_HEADLINES.map(h => {
+    // A forecast carrying `comparable: false` answered a different quantity than
+    // the reference measures. Flat cells invited the one comparison the detail
+    // page tells readers not to make — on the employment row that reads as
+    // "REMI nearly nailed it, LokaWorld was half", which is not a finding.
+    const offBasis = engines.some(c => h[c.key] && h[c.key].value != null && h[c.key].comparable === false);
+
+    const cells = engines.map(c => {
+      const d = h[c.key] || {};
+      if (d.value == null) return `<td class="bh-tbl-v bh-tbl-v--na">not produced</td>`;
+      const off = d.comparable === false;
+      return `<td class="bh-tbl-v${off ? ' bh-tbl-v--off' : ''}"${
+        off && d.scope ? ` title="${esc(d.scope)}"` : ''}>${esc(d.band || d.value)}</td>`;
+    }).join('');
+
+    // Two kinds of absent reference, and they are not the same claim: a
+    // `settled: false` row can never be observed, a 'pending' one is simply not
+    // published yet. Both used to render as "pending", which told a reader the
+    // US ratio was on its way when nothing can ever settle it.
+    const a = h.actual || {};
+    const ref = (a.band || a.value) != null
+      ? `<td class="bh-tbl-v bh-tbl-v--ref">${esc(a.band || a.value)}</td>`
+      : `<td class="bh-tbl-v bh-tbl-v--ref"><span class="bh-tbl-pending">${
+          h.settled === false ? 'not observable' : 'not yet published'}</span></td>`;
+
+    return `<tr><td class="bh-tbl-metric">${esc(h.label)}${
+      offBasis ? '<span class="bh-tbl-flag">not scored · different basis</span>' : ''
+    }</td>${cells}${ref}</tr>`;
+  }).join('');
+
+  // Same .bh-tbl skin as the World Cup card — extra column colours (REMI,
+  // Observed) and not-produced/pending states are the only additions.
+  return `
+    <div class="bh-answer">
+      <span class="bh-score-label">The numbers</span>
+      <p class="bh-answer-help">Four figures were asked for and observation settles two. The fifth row was not asked for — it is the quantity REMI was built to produce, kept so the metrics are not chosen to favour one side. The right-hand column is what happened, not a fourth entrant.</p>
+      <div class="bh-tbl-wrap">
+        <table class="bh-tbl bh-tbl--rif">
+          <thead><tr>
+            <th class="bh-tbl-metric"></th>
+            ${head}
+            <th class="bh-tbl-eng bh-tbl-eng--actual"><span class="bh-tbl-eng-tag">Observed</span>Actual</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
 function caseCard(c) {
+  const CLS = ['loka', 'mf', 'remi'];
   const engines = c.engines.map((e, j) =>
-    `<span class="bh-eng bh-eng--${j === 0 ? 'loka' : 'mf'}">${esc(e)}</span>`
+    `<span class="bh-eng bh-eng--${CLS[j] || 'mf'}">${esc(e)}</span>`
   ).join('<span class="bh-vs">vs.</span>');
 
-  const answers = HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('');
+  const body = c.open === 'loka:open-rif-benchmark'
+    ? rifSummary()
+    : HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('') + comparisonTable();
 
   return `
     <button class="bh-case lw-reveal" data-open="${esc(c.open)}" aria-label="Open the ${esc(c.question)} comparison">
@@ -131,17 +227,17 @@ function caseCard(c) {
           <div>
             <span class="bh-case-kicker">${esc(c.kicker)}</span>
             <span class="bh-case-title lw-display">${esc(c.question)}</span>
-            <span class="bh-engines"><span class="bh-engines-lbl">Engines</span>${engines}</span>
+            <span class="bh-engines"><span class="bh-engines-lbl">${esc(c.enginesLabel || 'Engines')}</span>${engines}</span>
           </div>
         </div>
-        <span class="bh-status">${esc(c.status)}</span>
+        <div class="bh-case-tags">
+          ${c.badge ? `<span class="bh-badge">${esc(c.badge)}</span>` : ''}
+          <span class="bh-status">${esc(c.status)}</span>
+        </div>
       </div>
-      <div class="bh-score">
-        ${answers}
-        ${comparisonTable()}
-      </div>
+      <div class="bh-score">${body}</div>
       <div class="bh-case-foot">
-        <span class="bh-foot-note">Numbers and marks read off run logs and output artifacts.</span>
+        <span class="bh-foot-note">${esc(c.foot || 'Numbers and marks read off run logs and output artifacts.')}</span>
         <span class="bh-case-go">View the full comparison <i>&rarr;</i></span>
       </div>
     </button>`;

@@ -11,6 +11,7 @@ import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
 import { createEngineBenchmark } from './screens/engine-benchmark.js';
+import { createRifBenchmark } from './screens/rif-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -255,7 +256,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -789,7 +790,14 @@ function init() {
     // the older #scenario flow (screen 1).
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark);
+  // Index 12: benchmark 02 — federal workforce reductions. Its own screen
+  // rather than a mode of index 11: three predictors plus an observed-data
+  // reference column, which the two-engine renderer does not model.
+  const rifBenchmark = createRifBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -814,6 +822,11 @@ function init() {
   // Engine comparison (LokaWorld vs MiroFish) — its own screen at #engine-benchmark.
   window.addEventListener('loka:open-engine-benchmark', () => {
     goToScreen(11);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 02 — federal workforce reductions, at #rif-benchmark.
+  window.addEventListener('loka:open-rif-benchmark', () => {
+    goToScreen(12);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.
