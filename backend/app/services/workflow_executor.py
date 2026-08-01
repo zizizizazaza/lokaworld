@@ -22,6 +22,7 @@ auto-resolve without pausing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import threading
@@ -540,6 +541,29 @@ def read_run_status(run_id: str) -> Optional[Dict[str, Any]]:
 _LIVE_STATUSES = {"running", "queued", "planning",
                   "awaiting_decision", "awaiting_community"}
 
+# Never heal a run younger than this, whatever its heartbeat says. A backstop
+# for the gap between reserve_run() and start_run(): the row exists and is
+# 'running', but no worker owns it yet, so the only thing standing between it
+# and reconcile is a heartbeat. keep_alive() now covers the planning call, but
+# any future pre-start step that nobody remembers to instrument would reopen
+# the same hole — and the cost of being wrong in this direction is a real run
+# killed mid-plan, against at most this many minutes of a dead run holding an
+# owner's concurrency slot.
+try:
+    _MIN_ORPHAN_AGE_SEC = max(120, int(os.environ.get("RECONCILE_MIN_AGE_SEC", "600")))
+except ValueError:
+    _MIN_ORPHAN_AGE_SEC = 600
+
+# What actually happened, as far as reconcile can tell. The old single string
+# said "backend restarted; worker lost" for every case, which was wrong for the
+# common one — nothing had restarted; the run was still being planned.
+_ERR_NEVER_STARTED = ("run interrupted before it started — planning did not "
+                      "finish. Nothing ran; safe to start again.")
+_ERR_LOST_WORKER = ("run interrupted — the backend was replaced while this "
+                    "run was in progress.")
+_ERR_NO_OWNER = ("run interrupted — no worker was running it. Safe to start "
+                 "again.")
+
 
 def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
     """Mark every on-disk run that LOOKS live but has no in-memory worker as
@@ -589,10 +613,18 @@ def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
         hb = signals().last_heartbeat(run_id)
         if hb is not None and (time.time() - hb) < 120:
             continue
+        # Age floor — see _MIN_ORPHAN_AGE_SEC. reserve_run() writes one of these
+        # files before the worker exists, so this pass races the planner too.
+        started = data.get("started_at")
+        if isinstance(started, (int, float)) and (time.time() - started) < _MIN_ORPHAN_AGE_SEC:
+            continue
         # Orphan: freeze it as interrupted so it stops looking live.
+        # A run with no workflow_id and no finished nodes never got past
+        # planning; anything else was mid-flight when its worker vanished.
+        never_started = not data.get("workflow_id") and not data.get("nodes_done")
         data["status"] = "interrupted"
         data["error"] = (data.get("error")
-                         or "run interrupted (backend restarted; worker lost)")
+                         or (_ERR_NEVER_STARTED if never_started else _ERR_LOST_WORKER))
         if data.get("finished_at") is None:
             data["finished_at"] = time.time()
         try:
@@ -614,7 +646,8 @@ def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
                         run_id=run_id, status="running").all():
                     prow.status = "failed"
                     prow.error = (prow.error
-                                  or "run interrupted (backend restarted; worker lost)")
+                                  or (_ERR_NEVER_STARTED if never_started
+                                      else _ERR_LOST_WORKER))
                     # Stamp a finish time so the frontend doesn't render a
                     # terminal-but-unfinished row as still in-progress.
                     if prow.finished_at is None:
@@ -632,6 +665,7 @@ def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
         from ..db import session_scope
         from ..models_db import Project
         with session_scope() as s_db:
+            now_utc = datetime.utcnow()
             for prow in s_db.query(Project).filter_by(status="running").all():
                 rid = prow.run_id or ""
                 with _RUNS_LOCK:
@@ -641,11 +675,25 @@ def reconcile_orphan_runs(clear_heartbeats: bool = False) -> int:
                 hb = signals().last_heartbeat(rid) if rid else None
                 if hb is not None and (time.time() - hb) < 120:
                     continue
+                # Age floor. This pass is the one that produced every false
+                # positive we have on record: reserve_run() inserts the row as
+                # 'running' before the worker exists, so between the seeded
+                # heartbeat expiring at 120s and the next 90s sweep, a run still
+                # being planned looked exactly like a dead one. Every wrongly
+                # healed row in the DB died at 2:05–3:13 — squarely inside that
+                # [120s, 210s] window and nowhere near a real interruption.
+                # created_at is UTC-naive (datetime.utcnow), same as now_utc.
+                created = prow.created_at
+                if created is not None:
+                    try:
+                        if (now_utc - created).total_seconds() < _MIN_ORPHAN_AGE_SEC:
+                            continue
+                    except TypeError:
+                        pass  # tz-aware row from an older build — don't guess
                 prow.status = "failed"
-                prow.error = (prow.error
-                              or "run interrupted (backend restarted; worker lost)")
+                prow.error = prow.error or _ERR_NO_OWNER
                 if prow.finished_at is None:
-                    prow.finished_at = datetime.utcnow()
+                    prow.finished_at = now_utc
                 healed += 1
     except Exception as db_err:  # noqa: BLE001
         logger.warning(f"reconcile: DB running-row sweep skipped: {db_err}")
@@ -869,6 +917,42 @@ def reserve_run(owner_user_id: str, question: str = "") -> str:
     return run_id
 
 
+@contextlib.contextmanager
+def keep_alive(run_id: Optional[str], every: float = 30.0):
+    """Heartbeat `run_id` on a timer for the duration of the block.
+
+    reserve_run() seeds exactly one heartbeat and start_run() only begins the
+    real heartbeat loop once the worker thread exists. Everything in between —
+    the Manager Agent's planning call, retries included — was covered by nothing
+    but that single beat and reconcile's 120s grace. Planning slower than that
+    got the run marked "interrupted" while it was still being planned, which is
+    what the 2:05–3:13 cluster of failed runs in the DB all were.
+
+    A timer rather than a beat between attempts: one slow LLM call can outlast
+    the grace on its own, so the beat has to be independent of attempt
+    boundaries. No-ops when run_id is falsy so non-eager callers can wrap
+    unconditionally.
+    """
+    if not run_id:
+        yield
+        return
+    stop = threading.Event()
+
+    def _beat() -> None:
+        while not stop.wait(every):
+            try:
+                signals().heartbeat(run_id)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"keep_alive heartbeat failed for {run_id}: {e}")
+
+    t = threading.Thread(target=_beat, name=f"keepalive-{run_id}", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+
+
 def discard_reserved_run(run_id: str) -> None:
     """Undo reserve_run when planning fails before the run ever starts, so a
     reserved slot doesn't linger as a phantom 'running' row. Deletes the
@@ -997,6 +1081,32 @@ def start_run(dag: WorkflowDAG, *,
     return run_id
 
 
+def _unmet_tool_prereqs(dag: WorkflowDAG, ordered) -> List[str]:
+    """Tool prerequisites that the execution order does not satisfy.
+
+    Uses the topological order rather than the raw edge list: that is the
+    sequence nodes will actually run in, so "does the producer run before the
+    consumer" is exactly the question being asked. The rule table lives on
+    WorkflowDAG so the planner's validator and this check cannot drift apart.
+    """
+    from ..models.workflow import TOOL_PREREQS as prereqs
+    if not prereqs:
+        return []
+    problems: List[str] = []
+    seen_tools: set = set()
+    for node in ordered:
+        tool = getattr(node, "tool", None)
+        for need in prereqs.get(tool or "", ()):
+            if need not in seen_tools:
+                problems.append(
+                    f"node '{node.id}' needs a '{need}' node to run before it, "
+                    f"and none does"
+                )
+        if tool:
+            seen_tools.add(tool)
+    return problems
+
+
 def _run_worker(run_id: str, dag: WorkflowDAG,
                 backend_url: str, poll_interval: float,
                 decision_owner_overrides: Dict[str, bool],
@@ -1025,6 +1135,20 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
         state.finished_at = time.time()
         _write_status(state, total)
         logger.error(f"run {run_id} failed sort: {e}")
+        return
+
+    # Pre-flight. WorkflowDAG already rejects a plan whose tool prerequisites
+    # are missing, but a DAG can also reach the executor from a cache, a
+    # resumed run, or a hand-edited override — paths that never re-validate.
+    # Checking here costs nothing and turns "died on the last node after eight
+    # nodes of real work" into "failed in the first second".
+    missing = _unmet_tool_prereqs(dag, ordered)
+    if missing:
+        state.status = "failed"
+        state.error = "; ".join(missing)
+        state.finished_at = time.time()
+        _write_status(state, total)
+        logger.error(f"run {run_id} failed pre-flight: {state.error}")
         return
 
     # Per-run scratch dir. After success we rename it to the project_id

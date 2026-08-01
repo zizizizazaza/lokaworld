@@ -46,7 +46,11 @@ export const TASK = {
   // hindcast, that the cut-off is REMI's own publication date, and that the
   // months since are the answer key. Without it the hero shows two bare dates
   // and leaves a reader to reconstruct the experiment from them.
-  subtitle: 'A hindcast: both engines held to what was public on 10 April 2025 — the day REMI published its own forecast — and checked against the fifteen months since.',
+  // "Both engines held to 10 April 2025" was the intent, not what happened:
+  // MiroFish got the dated evidence pack, LokaWorld got the prompt alone with
+  // retrieval switched off. The cut-off is what the task was set at; only one
+  // engine was actually held to it by its inputs. See the asymmetries.
+  subtitle: 'A hindcast set at 10 April 2025 — the day REMI published its own forecast — and checked against the fifteen months since. The inputs the two engines received were not identical; the asymmetries are set out below.',
   assessment: {
     model: 'Claude Opus 5',
     line: 'Compiled by Claude and commissioned by the LokaWorld team — not an independent audit.',
@@ -181,6 +185,18 @@ export const ASYMMETRIES = [
   {
     axis: 'The evidence pack\'s wording may have caused MiroFish\'s refusal',
     detail: 'The pack excluded the job-loss multiplier, then said "do not supply these from memory or from retrieval". That meant "do not look it up". It can be read as "do not state one", and MiroFish appears to have read it that way. Its score here is partly a score on our instruction.',
+  },
+  {
+    // Found after the page was built, by asking how each run was actually
+    // launched. It cuts the other way from every other asymmetry here, so it
+    // is stated rather than buried: the engine that scored worse is the one
+    // that was given more to work with.
+    axis: 'Only MiroFish received the evidence pack',
+    detail: 'The 10,719-character pack was uploaded to MiroFish. LokaWorld was given the prompt alone, which carries the shock definition — 135,000 separations, 150,000 planned, a 3.0 million workforce — but none of the supporting material: federal employment shares by state, the federal wage premium, the agency-level distribution of the planned cuts, the 1990s downsizing precedent. Both engines answered the same question; only one was handed the same facts to answer it from.',
+  },
+  {
+    axis: 'LokaWorld\'s run had neither the pack nor retrieval',
+    detail: 'Tavily was disabled to keep post-April-2025 data out, and the pack was not supplied. Whatever is not in the prompt therefore came from the model\'s own parameters, which include 2025 and 2026 information. Its 0.48–0.55 cannot be shown to be a derivation from April-2025 facts rather than a partial recollection of what followed. The number is not close to the observed 0.84, which argues against straightforward recall, but the risk cannot be quantified and the two undocumented inputs in Output integrity sit inside it.',
   },
 ];
 

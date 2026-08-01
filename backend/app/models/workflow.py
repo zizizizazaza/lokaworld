@@ -87,6 +87,33 @@ class WorkflowNode(BaseModel):
         return v
 
 
+# Tool prerequisites, enforced at plan time rather than at run time.
+# Everything a tool needs from an earlier node is state on NodeContext, and a
+# DAG that never sets that state is schema-valid but impossible to execute —
+# which is how a plan once reached report_generation with no simulation behind
+# it and died on the last node after eight nodes of real work.
+#
+# Producer of each context field, by tool:
+#   project_id     ← ontology_generation
+#   simulation_id  ← profile_generation   (it calls /api/simulation/create)
+#
+# report_generation needs simulation_run as well as profile_generation: a
+# simulation that was created but never run has an id and an empty action log,
+# so the report would be written over nothing.
+#
+# Module-level, not a class attribute: pydantic v2 turns a leading-underscore
+# class attribute into a ModelPrivateAttr, and the validator would read the
+# descriptor instead of the dict. The executor imports this same table for its
+# pre-flight check so the two cannot drift apart.
+TOOL_PREREQS = {
+    "report_generation":  ("profile_generation", "simulation_run"),
+    "simulation_run":     ("profile_generation",),
+    "chart_aggregation":  ("simulation_run",),
+    "profile_generation": ("ontology_generation",),
+    "entity_extraction":  ("graph_construction",),
+}
+
+
 class WorkflowDAG(BaseModel):
     workflow_id: str
     question: str
@@ -208,6 +235,53 @@ class WorkflowDAG(BaseModel):
                 raise ValueError(
                     f"edge ({a}, {b}) references unknown node"
                 )
+        return v
+
+    @field_validator("edges")
+    @classmethod
+    def _tool_prereqs_present_upstream(cls, v, info):
+        nodes = info.data.get("nodes", [])
+        if not nodes:
+            return v
+        by_tool = {}
+        for n in nodes:
+            if n.tool:
+                by_tool.setdefault(n.tool, []).append(n.id)
+
+        # Ancestors of each node, from the edge list. Presence alone is not
+        # enough — a producer sitting on a parallel branch that never reaches
+        # the consumer leaves the same hole at run time.
+        parents = {}
+        for a, b in v:
+            parents.setdefault(b, set()).add(a)
+
+        def ancestors(start):
+            seen, stack = set(), list(parents.get(start, ()))
+            while stack:
+                cur = stack.pop()
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                stack.extend(parents.get(cur, ()))
+            return seen
+
+        for n in nodes:
+            for need in TOOL_PREREQS.get(n.tool or "", ()):
+                producers = by_tool.get(need, [])
+                if not producers:
+                    raise ValueError(
+                        f"node '{n.id}' uses tool '{n.tool}', which requires a "
+                        f"'{need}' node — none is present. Either add one "
+                        f"upstream or drop the '{n.tool}' node."
+                    )
+                up = ancestors(n.id)
+                if not any(p in up for p in producers):
+                    raise ValueError(
+                        f"node '{n.id}' uses tool '{n.tool}', which requires "
+                        f"'{need}' to run before it. A '{need}' node exists "
+                        f"({', '.join(producers)}) but is not upstream of "
+                        f"'{n.id}' — add the missing edge."
+                    )
         return v
 
     def to_public_dict(self) -> dict:

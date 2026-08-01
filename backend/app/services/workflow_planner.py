@@ -161,8 +161,24 @@ Rules:
      graph is a core product surface (the live graph the user watches) —
      include graph_construction + entity_extraction BY DEFAULT. Only omit
      them when the deployment has no Zep key (the runtime will tell you).
-     You may skip steps or reorder if the question doesn't need them.
-  9. Emit ONLY the JSON object, no prose before or after."""
+     You may skip steps or reorder if the question doesn't need them —
+     EXCEPT where rule 9 forbids it.
+  9. HARD TOOL PREREQUISITES. These are not style preferences; a plan that
+     breaks one is rejected and you will be asked to replan. Each required
+     node must be an ANCESTOR of the node that needs it, not merely present
+     somewhere in the graph.
+       - report_generation  requires profile_generation AND simulation_run
+       - simulation_run     requires profile_generation
+       - chart_aggregation  requires simulation_run
+       - profile_generation requires ontology_generation
+       - entity_extraction  requires graph_construction
+     Why: profile_generation is the node that creates the simulation, and
+     report_generation reads that simulation's action log. A report node with
+     no simulation behind it has nothing to write about and fails at run time.
+     If the question genuinely needs no social simulation, that is fine —
+     but then do NOT emit a report_generation node either. Answer with
+     single-agent / multi-agent analysis nodes and end there.
+  10. Emit ONLY the JSON object, no prose before or after."""
 
 
 def _default_linear_dag(question: str, mode: RunMode,
