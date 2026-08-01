@@ -90,6 +90,14 @@ _REACT_LEAD_LINE_RE = re.compile(
     re.IGNORECASE)
 
 
+# "Final Answer" alone on a line (optionally "#"-prefixed or ":"-suffixed).
+# Anchored to a whole line so a mention inside prose — "before writing the
+# Final Answer I checked ..." — is not mistaken for the marker.
+_FINAL_ANSWER_LINE_RE = re.compile(
+    r"^[ \t]*#*[ \t]*final[ \t]*answer[ \t]*[:：]?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE)
+
+
 def _has_react_scaffolding(text: str) -> bool:
     """True when `text` still carries a ReACT tool-call block — the
     unambiguous signal that a raw agent turn leaked instead of chapter prose.
@@ -106,6 +114,22 @@ def _strip_react_scaffolding(text: str) -> str:
         return text
     cleaned = _TOOL_CALL_BLOCK_RE.sub("", text)
     cleaned = _TOOL_CALL_OPEN_RE.sub("", cleaned)  # dangling opener (cut-off turn)
+
+    # A "Final Answer:" line of its own means everything above it was
+    # bookkeeping, however chatty. Line-by-line stripping alone could not
+    # clear this production leak, whose Thought block was a prose list the
+    # lead-line patterns do not match:
+    #     Thought
+    #     I've now exhausted my 3 tool calls:
+    #     interview_agents — returned declining responses ...
+    #     Final Answer
+    #     Market contraction in China presents ...
+    # Take the LAST marker, and only when real content follows it.
+    for _m in _FINAL_ANSWER_LINE_RE.finditer(cleaned):
+        _tail = cleaned[_m.end():].strip()
+        if _tail:
+            cleaned = _tail
+
     lines = cleaned.split("\n")
     i = 0
     while i < len(lines):
@@ -3328,7 +3352,11 @@ class ReportAgent:
             # 工具调用已足够，LLM 输出了内容但没带 "Final Answer:" 前缀
             # 直接将这段内容作为最终答案，不再空转
             logger.info(t('report.sectionNoPrefix', title=section.title, count=tool_calls_count))
-            final_answer = response.strip()
+            final_answer = _strip_react_scaffolding(response)
+            if len(final_answer) != len(response.strip()):
+                logger.info(f"section '{section.title[:40]}': stripped "
+                            f"{len(response.strip()) - len(final_answer)} chars of "
+                            f"ReAct scaffolding before adopting the output")
 
             if self.report_logger:
                 self.report_logger.log_section_content(
