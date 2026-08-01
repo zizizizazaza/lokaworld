@@ -144,6 +144,94 @@ def _rel_err(a: float, b: float) -> float:
     return abs(a - b) / denom
 
 
+def _bounds(v: Any) -> Optional[tuple]:
+    """(low, high) of a value that may be a number or [low, high]."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return (float(v), float(v))
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        try:
+            lo, hi = float(v[0]), float(v[1])
+            return (min(lo, hi), max(lo, hi))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def unit_estimate_spans(unit_estimates: Any) -> Dict[str, Dict[str, Any]]:
+    """Lowest and highest value any single simulated unit put on each metric.
+
+    Shape in:  [{"metric": "<key>", "unit_label": "...", "value": <n or [lo,hi]>}]
+    Shape out: {"<key>": {"low": f, "high": f, "mid": f, "n": int,
+                          "low_unit": str, "high_unit": str}}
+    """
+    spans: Dict[str, Dict[str, Any]] = {}
+    for e in (unit_estimates or []):
+        if not isinstance(e, dict):
+            continue
+        key = str(e.get("metric") or "").strip()
+        b = _bounds(e.get("value"))
+        if not key or b is None:
+            continue
+        label = str(e.get("unit_label") or "a unit").strip()[:60]
+        s = spans.setdefault(key, {"low": b[0], "high": b[1], "n": 0,
+                                   "low_unit": label, "high_unit": label})
+        if b[0] < s["low"]:
+            s["low"], s["low_unit"] = b[0], label
+        if b[1] > s["high"]:
+            s["high"], s["high_unit"] = b[1], label
+        s["n"] += 1
+    for s in spans.values():
+        s["mid"] = (s["low"] + s["high"]) / 2.0
+    return spans
+
+
+def check_unit_coverage(fs: Dict[str, Any],
+                        spans: Dict[str, Dict[str, Any]]) -> List[str]:
+    """The locked headline must be an aggregation of the run, not a second
+    independent guess.
+
+    The fact sheet is built before any section runs and, until this check
+    existed, never saw what the simulated units concluded — so nothing tied
+    the two together. Both failure directions were observed against known
+    answers: a total locked at 1,300-1,450 while units spanned 1,300-1,950
+    (the outturn, 1,590, sat in the units' range and outside the published
+    one), and a regional cell locked at 5 to 10.5 while the unit that owns
+    that region said 2 to 4.
+
+    Intersection alone is too weak — 1,300-1,450 does intersect 1,300-1,950
+    and still drops the answer. So both must hold:
+      * the locked midpoint sits inside the unit span, and
+      * the locked range contains the unit span's midpoint.
+    A single unit is not a spread, so n < 2 metrics are skipped.
+    """
+    errors: List[str] = []
+    if not spans:
+        return errors
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        s = spans.get(str(m.get("key") or "").strip())
+        if not s or s.get("n", 0) < 2:
+            continue
+        b = _bounds(m.get("value"))
+        mid = _midpoint(m.get("value"))
+        if b is None or mid is None:
+            continue
+        if not (s["low"] <= mid <= s["high"]):
+            errors.append(
+                f"metrics.{m.get('key')}: locked midpoint {mid:g} falls outside "
+                f"the {s['n']} simulated units' range {s['low']:g}..{s['high']:g} "
+                f"({s['low_unit']} lowest, {s['high_unit']} highest). The locked "
+                f"value must aggregate what the run produced, not replace it.")
+        elif not (b[0] <= s["mid"] <= b[1]):
+            errors.append(
+                f"metrics.{m.get('key')}: locked range {b[0]:g}..{b[1]:g} excludes "
+                f"the midpoint {s['mid']:g} of the units' range "
+                f"{s['low']:g}..{s['high']:g} — it clips one side of the run's "
+                f"own spread. Widen it or justify the narrowing in the note.")
+    return errors
+
+
 def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     """Code-side arithmetic/shape checks. Returns [] when the sheet is sound."""
     errors: List[str] = []
@@ -391,6 +479,117 @@ def collect_web_context(requirement: str, llm=None) -> Optional[str]:
         return None
 
 
+_UNIT_POLL_SYSTEM = """\
+A report is about to lock its headline numbers for the question below. First
+we poll the simulated organisation for what ITS OWN units think those numbers
+are. List the interview topics that will surface a NUMBER from each distinct
+unit — one topic per headline quantity the report must answer, phrased to ask
+for a figure and its basis, not an opinion.
+Output STRICT JSON only: {"topics": ["<interview topic>", ...]} — 1 to 4."""
+
+_UNIT_DISTIL_SYSTEM = """\
+Below are transcripts of simulated organisational units answering questions
+about the quantities a report must forecast. Extract every NUMERIC position a
+unit took on a headline quantity.
+
+Output STRICT JSON only:
+{"estimates": [{"metric": "<snake_case id, reused across units for the SAME
+quantity>", "unit_label": "<which unit said it>", "value": <number or
+[low, high]>, "unit": "<unit of measure>"}]}
+
+Rules:
+- The same quantity must get the same "metric" key across units, otherwise the
+  spread cannot be computed. Two units disagreeing about 2025 total demand are
+  two entries with one shared key.
+- Only real numeric positions. Skip prose, confidence scores, probabilities
+  and sensitivity coefficients — those are not forecasts of the quantity.
+- Empty list if the transcripts contain no numeric positions."""
+
+
+def collect_unit_estimates(ask_fn, requirement: str, llm=None,
+                           max_agents: int = 8) -> Optional[List[Dict[str, Any]]]:
+    """Poll the simulated units for their own numeric positions, BEFORE the
+    fact sheet locks anything.
+
+    ask_fn(topic: str, max_agents: int) -> str is the caller's interview
+    facility (ReportAgent passes its `interview_agents` tool). Mirrors
+    collect_web_context: best-effort, any failure returns None and the fact
+    sheet is built exactly as it was before.
+
+    Without this the fact sheet has the question, the user doc, the world
+    model's key variables and web search — but nothing the run itself
+    produced, so the headline is free to contradict the body. See
+    check_unit_coverage for the two production failures that motivated it.
+    """
+    if not callable(ask_fn):
+        return None
+    try:
+        topics = [(requirement or "")[:300]]
+        if llm is not None:
+            try:
+                plan = llm.chat_json(
+                    messages=[
+                        {"role": "system", "content": _UNIT_POLL_SYSTEM},
+                        {"role": "user", "content": (requirement or "")[:1500]},
+                    ],
+                    temperature=0.1,
+                )
+                extra = [q for q in (plan or {}).get("topics", [])
+                         if isinstance(q, str) and q.strip()][:4]
+                if extra:
+                    topics = [q.strip()[:200] for q in extra]
+            except Exception as e:
+                logger.warning(f"unit-poll topic planning skipped: {e}")
+
+        blocks = []
+        for i, topic in enumerate(topics):
+            try:
+                text = ask_fn(topic, max_agents)
+                if isinstance(text, str) and text.strip():
+                    blocks.append(f"--- Unit poll {i + 1}: {topic}\n{text.strip()}")
+            except Exception as e:
+                logger.warning(f"unit poll '{topic[:60]}' failed: {e}")
+        if not blocks:
+            return None
+        if llm is None:
+            return None
+
+        result = llm.chat_json(
+            messages=[
+                {"role": "system", "content": _UNIT_DISTIL_SYSTEM},
+                {"role": "user", "content": "\n\n".join(blocks)[:20000]},
+            ],
+            temperature=0.1,
+        )
+        estimates = [e for e in (result or {}).get("estimates") or []
+                     if isinstance(e, dict) and e.get("metric")
+                     and _bounds(e.get("value")) is not None]
+        logger.info(f"unit estimates collected: {len(estimates)} numeric "
+                    f"positions from {len(blocks)} polls")
+        return estimates or None
+    except Exception as e:
+        logger.warning(f"unit estimate collection skipped: {e}")
+        return None
+
+
+def render_unit_spans_block(spans: Dict[str, Dict[str, Any]]) -> str:
+    """The units' own spread, injected into the fact-sheet prompt."""
+    if not spans:
+        return ""
+    lines = ["\nWHAT THE SIMULATED UNITS THEMSELVES ESTIMATED — your locked "
+             "values must aggregate these, not replace them. Reuse these "
+             "metric keys where they match a metric you are locking:"]
+    for key, s in spans.items():
+        if s.get("n", 0) < 1:
+            continue
+        lines.append(
+            f"  {key}: {s['low']:g} to {s['high']:g} across {s['n']} unit(s) "
+            f"(lowest {s['low_unit']}, highest {s['high_unit']})")
+    lines.append("A locked value whose midpoint falls outside a unit range, or "
+                 "a locked range that clips one side of it, will be rejected.\n")
+    return "\n".join(lines)
+
+
 _NOTE_AUDIT_SYSTEM = """\
 You audit the arithmetic INSIDE a fact sheet's notes. For each metric whose
 note shows an explicit calculation (e.g. "6 shows x 55k capacity x 400-600
@@ -440,6 +639,7 @@ def build_fact_sheet(
     web_context: Optional[str] = None,
     key_variables: Optional[List[str]] = None,
     baseline_summary: Optional[str] = None,
+    unit_estimates: Optional[List[Dict[str, Any]]] = None,
     max_attempts: int = 2,
 ) -> Optional[Dict[str, Any]]:
     """Generate + machine-validate the fact sheet. None on failure (report
@@ -476,6 +676,14 @@ def build_fact_sheet(
             "baseline]\n"
             + baseline_summary.strip()[:1500] + "\n"
         )
+    # The run's own numbers. Until this block existed the sheet was built from
+    # the question, the user doc, the key variables and web search — nothing
+    # the simulation produced — so the locked headline could contradict the
+    # body freely. Gate: REPORT_UNIT_COVERAGE (default on).
+    spans = (unit_estimate_spans(unit_estimates)
+             if env_on("REPORT_UNIT_COVERAGE") else {})
+    kpi_block += render_unit_spans_block(spans)
+
     messages = [
         {"role": "system", "content": _FACT_SHEET_SYSTEM},
         {"role": "user", "content": _FACT_SHEET_USER.format(
@@ -494,19 +702,21 @@ def build_fact_sheet(
             else:
                 errors = validate_fact_sheet(fs)
             if not errors:
-                # Code validation passed — spot-check note arithmetic. Found
-                # issues feed the same retry loop; on the LAST attempt accept
-                # the sheet anyway (a note-level flaw beats losing the whole
-                # locking mechanism).
-                note_errors = _check_note_arithmetic(llm, fs)
-                if not note_errors or attempt >= max_attempts:
-                    if note_errors:
-                        logger.warning("fact sheet accepted with note-arithmetic "
-                                       f"issues on final attempt: {note_errors}")
+                # Shape and arithmetic are sound. The remaining two checks are
+                # soft: they drive a retry but are ACCEPTED on the last attempt,
+                # because a sheet that mildly violates one of them still beats
+                # losing the locking mechanism altogether and letting every
+                # section invent its own numbers again.
+                soft = check_unit_coverage(fs, spans) + _check_note_arithmetic(llm, fs)
+                if not soft or attempt >= max_attempts:
+                    if soft:
+                        logger.warning("fact sheet accepted with unresolved soft "
+                                       f"checks on final attempt: {soft}")
                     logger.info(f"fact sheet locked on attempt {attempt} "
-                                f"({len(fs.get('metrics', []))} metrics)")
+                                f"({len(fs.get('metrics', []))} metrics, "
+                                f"{len(spans)} unit-covered)")
                     return fs
-                errors = note_errors
+                errors = soft
             logger.warning(f"fact sheet attempt {attempt} failed validation: {errors}")
             messages.append({"role": "assistant", "content": json.dumps(fs, ensure_ascii=False)})
             messages.append({"role": "user", "content": _RETRY_TEMPLATE.format(
