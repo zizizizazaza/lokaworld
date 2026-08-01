@@ -65,8 +65,19 @@ class DecisionPoint(BaseModel):
 
 class WorkflowNode(BaseModel):
     id: str = Field(..., pattern=r"^[a-z0-9_]+$")
-    name: str = Field(..., max_length=80)
-    description: str = Field(..., max_length=300)
+    # No tight limit on either. These used to be max_length=80 / 300 and reject
+    # on overflow, so one long sentence failed the whole plan, burned all three
+    # planning attempts and dropped the run onto the generic default DAG.
+    #
+    # Neither limit was buying anything. The frontend already truncates for
+    # display on its own (plan.js slices description to 220), and `description`
+    # is handed to the agent as its task brief — cutting it at 300 deletes the
+    # instructions the agent is supposed to follow, which is worse than a long
+    # card. What remains below is a runaway guard, not a style rule: the brief
+    # goes into a downstream prompt, so a pathological multi-KB output should
+    # still be bounded before it gets there. In normal operation it never fires.
+    name: str
+    description: str
     type: NodeType
     tool: Optional[str] = Field(
         None,
@@ -76,6 +87,15 @@ class WorkflowNode(BaseModel):
     produces: List[str] = Field(default_factory=list)
     decision_point: Optional[DecisionPoint] = None
     est_minutes: int = Field(3, ge=1, le=120)
+
+    @field_validator("name", "description", mode="before")
+    @classmethod
+    def _clamp_runaway(cls, v, info):
+        """Bound pathological output. Set high enough never to fire normally."""
+        limit = 200 if info.field_name == "name" else 4000
+        if isinstance(v, str) and len(v) > limit:
+            return v[:limit - 1].rstrip() + "…"
+        return v
 
     @field_validator("tool")
     @classmethod

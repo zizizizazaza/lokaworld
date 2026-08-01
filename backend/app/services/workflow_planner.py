@@ -154,7 +154,10 @@ Rules:
      true so the user will be asked; set to false if the decision is minor
      enough that it can auto-resolve by agent majority. In sandbox/community
      modes this flag is ignored.
-  7. Keep names <= 80 chars, descriptions <= 300 chars.
+  7. Keep names short (a few words) and descriptions to a couple of sentences.
+     A preference, not a limit — a longer description is accepted, and the
+     description is the brief the node's agent actually works from, so say what
+     the node must do rather than truncating to hit a length.
   8. The default linear DAG for complex multi-stakeholder questions is:
      stakeholders → ontology → graph_construction → entity_extraction →
      profiles → simulation → charts → report (8 nodes). The Zep knowledge
@@ -516,6 +519,7 @@ def plan_workflow(
 
     workflow_id = _new_workflow_id()
     last_error: str | None = None
+    last_raw: str | None = None
 
     for attempt in range(1, MAX_PLAN_RETRIES + 1):
         messages = [
@@ -523,14 +527,35 @@ def plan_workflow(
             {"role": "user", "content": user},
         ]
         if last_error:
-            messages.append({
-                "role": "user",
-                "content": f"Your previous output failed validation: {last_error}\n"
-                           f"Please output corrected JSON only.",
-            })
+            # The rejected output goes back as an assistant turn. Without it the
+            # retry was two consecutive user messages, the second one saying
+            # "your previous output failed validation" about something that was
+            # nowhere in the conversation — these calls are stateless. A model
+            # once answered that literally ("I don't have access to previous
+            # outputs... in this conversation") and burned the whole attempt on
+            # a clarifying question. Given the actual text, it has something to
+            # repair rather than a phantom to guess at.
+            if last_raw:
+                messages.append({"role": "assistant", "content": last_raw})
+                messages.append({
+                    "role": "user",
+                    "content": f"That output failed validation:\n{last_error}\n"
+                               f"Return the corrected JSON object only — no prose.",
+                })
+            else:
+                messages.append({
+                    "role": "user",
+                    "content": f"A previous attempt at this task failed with: "
+                               f"{last_error}\nAvoid that. Return the JSON "
+                               f"object only — no prose.",
+                })
         try:
             raw = client.chat_json(messages=messages, temperature=0.4,
                                     max_tokens=4096)
+            try:
+                last_raw = json.dumps(raw, ensure_ascii=False)[:6000]
+            except Exception:  # noqa: BLE001
+                last_raw = None
             # Force the user-specified horizon/confidence onto the DAG
             # rather than trusting whatever the LLM included — those are
             # strictly user inputs, not part of the planning decision.

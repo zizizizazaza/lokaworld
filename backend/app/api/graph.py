@@ -248,6 +248,11 @@ def generate_ontology():
         })
         
     except Exception as e:
+        # Log before returning. These handlers used to put the traceback in the
+        # response body and nowhere else, so a failure was invisible in the
+        # container log — the caller's raise_for_status() dropped the body and
+        # all that survived was "500 Server Error for url: ...".
+        logger.exception(f"{request.path} failed: {e}")
         return jsonify({
             "success": False,
             "error": str(e),
@@ -522,6 +527,11 @@ def build_graph():
         })
         
     except Exception as e:
+        # Log before returning. These handlers used to put the traceback in the
+        # response body and nowhere else, so a failure was invisible in the
+        # container log — the caller's raise_for_status() dropped the body and
+        # all that survived was "500 Server Error for url: ...".
+        logger.exception(f"{request.path} failed: {e}")
         return jsonify({
             "success": False,
             "error": str(e),
@@ -587,6 +597,11 @@ def get_graph_data(graph_id: str):
         })
         
     except Exception as e:
+        # Log before returning. These handlers used to put the traceback in the
+        # response body and nowhere else, so a failure was invisible in the
+        # container log — the caller's raise_for_status() dropped the body and
+        # all that survived was "500 Server Error for url: ...".
+        logger.exception(f"{request.path} failed: {e}")
         return jsonify({
             "success": False,
             "error": str(e),
@@ -615,6 +630,11 @@ def delete_graph(graph_id: str):
         })
         
     except Exception as e:
+        # Log before returning. These handlers used to put the traceback in the
+        # response body and nowhere else, so a failure was invisible in the
+        # container log — the caller's raise_for_status() dropped the body and
+        # all that survived was "500 Server Error for url: ...".
+        logger.exception(f"{request.path} failed: {e}")
         return jsonify({
             "success": False,
             "error": str(e),
