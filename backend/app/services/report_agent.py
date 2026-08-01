@@ -3504,6 +3504,7 @@ class ReportAgent:
                 env_on as _fs_env_on,
                 build_fact_sheet as _build_fact_sheet,
                 collect_web_context as _fs_web_context,
+                collect_unit_estimates as _fs_unit_estimates,
                 render_fact_sheet_md as _render_fact_sheet_md,
             )
             self.fact_sheet = None
@@ -3517,12 +3518,29 @@ class ReportAgent:
                 if progress_callback:
                     progress_callback("planning", 17,
                                       "Locking numeric baseline (fact sheet)...")
+                # Poll the simulated units for their OWN numeric positions
+                # before locking anything. Until this existed the sheet never
+                # saw the run's output, so the locked headline was free to
+                # contradict the body — twice observed against known answers,
+                # once clipping the units' top end and once sitting entirely
+                # above the unit that owned the cell. Gate: REPORT_UNIT_COVERAGE.
+                _unit_estimates = None
+                if _fs_env_on("REPORT_UNIT_COVERAGE") and "interview_agents" in self.tools:
+                    _unit_estimates = _fs_unit_estimates(
+                        lambda topic, n: self._execute_tool(
+                            "interview_agents",
+                            {"interview_topic": topic, "max_agents": n}),
+                        self.simulation_requirement,
+                        llm=self.llm,
+                    )
+
                 self.fact_sheet = _build_fact_sheet(
                     self.llm,
                     self.simulation_requirement,
                     time_horizon=getattr(self, "time_horizon", "4w"),
                     scenario_mode=self.scenario_mode,
                     user_doc=self.user_doc,
+                    unit_estimates=_unit_estimates,
                     # Domain-adaptive KPI anchor: lock the panel's metrics to
                     # this topic's real key variables from the world model.
                     key_variables=self.key_variables,
