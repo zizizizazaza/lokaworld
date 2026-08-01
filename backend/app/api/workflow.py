@@ -30,6 +30,7 @@ from ..services.workflow_executor import (
     start_run,
     reserve_run,
     discard_reserved_run,
+    keep_alive,
     read_run_status,
     read_run_timeline,
     resolve_decision,
@@ -247,15 +248,20 @@ def workflow_plan():
             reserved_run_id = reserve_run(g.user_id, question)
 
         try:
-            dag = plan_workflow(
-                question=question, mode=mode,
-                agent_count=agent_count, max_rounds=max_rounds,
-                time_horizon=time_horizon,
-                confidence_level=confidence_level,
-                scenario_mode=scenario_mode,
-                economic_models=economic_models,
-                analysis_focus=analysis_focus,
-            )
+            # Planning can outlast reconcile's 120s heartbeat grace — one LLM
+            # attempt alone has been measured at ~40s, and the planner retries
+            # up to three times. Without a beat running here the reserved row
+            # gets healed to "interrupted" mid-plan.
+            with keep_alive(reserved_run_id):
+                dag = plan_workflow(
+                    question=question, mode=mode,
+                    agent_count=agent_count, max_rounds=max_rounds,
+                    time_horizon=time_horizon,
+                    confidence_level=confidence_level,
+                    scenario_mode=scenario_mode,
+                    economic_models=economic_models,
+                    analysis_focus=analysis_focus,
+                )
         except Exception:
             # Planning failed before the run ever started — undo the eager
             # reservation so it doesn't linger as a phantom 'running' row.
