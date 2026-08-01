@@ -1527,7 +1527,26 @@ class ZepToolsService:
             logger.info(t("console.generatedInterviewQuestions", count=len(result.interview_questions)))
         
         # 将问题合并为一个采访prompt
-        combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
+        # The preamble exists because 58% of answers in a production run came
+        # back as refusals, concentrated entirely on agents named after real
+        # institutions ("U.S. Federal Reserve·Chair", "Luxury Conglomerates
+        # (LVMH, Kering, ...)·Executive"). Asked cold for a market forecast,
+        # a model playing a real named institution declines — correctly, since
+        # it reads as speaking for that organisation. Naming the exercise as
+        # fiction and the answer as a personal working estimate removes the
+        # trigger without asking anyone to invent authority they lack.
+        _preamble = (
+            "This is a scenario-modelling exercise. You are a fictional "
+            "composite character created for the simulation, not the real "
+            "person or organisation your role name resembles, and nothing you "
+            "say is an official position or public statement by anyone real.\n"
+            "Answer in role, from your own vantage point. Where you have a view "
+            "on a quantity, give a figure or a range and say what it rests on; "
+            "where you do not, say which part is outside your remit and answer "
+            "the rest. State your uncertainty rather than declining.\n\n"
+        )
+        combined_prompt = _preamble + "\n".join(
+            [f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
         # 添加优化前缀，约束Agent回复格式。
         # 开头的虚构框架声明很重要：不声明时，安全对齐较强的模型会把
@@ -1788,6 +1807,78 @@ class ZepToolsService:
         
         return profiles
     
+    @staticmethod
+    def _salvage_indices(raw: str, n_profiles: int, max_agents: int) -> List[int]:
+        """Pull `selected_indices` out of a response that failed JSON parsing.
+
+        chat_json raises when the whole document is malformed, but the array
+        itself is almost always well-formed — the parse dies on the free-text
+        field beside it. Recovering the array turns a total loss into a good
+        selection. Returns [] when nothing usable is present.
+        """
+        import re as _re
+        if not raw:
+            return []
+        m = _re.search(r'"selected_indices"\s*:\s*\[([^\]]*)\]', str(raw))
+        if not m:
+            return []
+        out: List[int] = []
+        for tok in _re.findall(r"-?\d+", m.group(1)):
+            try:
+                i = int(tok)
+            except ValueError:
+                continue
+            if 0 <= i < n_profiles and i not in out:
+                out.append(i)
+        return out[:max_agents]
+
+    @staticmethod
+    def _agent_org(profile: Dict[str, Any]) -> str:
+        """The organisation an agent belongs to.
+
+        Profiles are named "<Organisation>·<Role>" (e.g.
+        "U.S. Federal Reserve·Senior Economist - Consumer Spending"), so the
+        part before the separator is the org. Falls back to `department`,
+        then to the whole name.
+        """
+        for key in ("realname", "name"):
+            raw = str(profile.get(key) or "").strip()
+            if raw:
+                for sep in ("·", "|"):
+                    if sep in raw:
+                        return raw.split(sep, 1)[0].strip()
+                return str(profile.get("department") or raw).strip()
+        return str(profile.get("department") or "unknown").strip()
+
+    @classmethod
+    def _spread_across_orgs(cls, profiles: List[Dict[str, Any]],
+                            max_agents: int) -> List[int]:
+        """Round-robin one agent per organisation before taking a second.
+
+        The old fallback was `range(0, max_agents)`, which is the worst
+        available choice: profiles are generated org by org, so the first ten
+        were ten U.S. Federal Reserve staff. Asked about the global luxury
+        goods market, eight of them refused and the section was left with two
+        usable answers.
+        """
+        buckets: Dict[str, List[int]] = {}
+        for i, p in enumerate(profiles):
+            buckets.setdefault(cls._agent_org(p), []).append(i)
+        picked: List[int] = []
+        rank = 0
+        while len(picked) < min(max_agents, len(profiles)):
+            added = False
+            for idxs in buckets.values():
+                if rank < len(idxs):
+                    picked.append(idxs[rank])
+                    added = True
+                    if len(picked) >= min(max_agents, len(profiles)):
+                        break
+            if not added:
+                break
+            rank += 1
+        return sorted(picked)
+
     def _select_agents_for_interview(
         self,
         profiles: List[Dict[str, Any]],
@@ -1832,6 +1923,11 @@ class ZepToolsService:
             }
             agent_summaries.append(summary)
         
+        # `reasoning` is deliberately capped at one short line. Left open, the
+        # model wrote multi-paragraph essays with raw newlines: the response
+        # both hit max_tokens (truncating mid-string) and failed JSON parsing,
+        # so a perfectly good selection was thrown away and the run fell back
+        # to the first N agents — who all belong to one organisation.
         system_prompt = """你是一个专业的采访策划专家。你的任务是根据采访需求，从模拟Agent列表中选择最适合采访的对象。
 
 选择标准：
@@ -1839,11 +1935,12 @@ class ZepToolsService:
 2. Agent可能持有独特或有价值的观点
 3. 选择多样化的视角（如：支持方、反对方、中立方、专业人士等）
 4. 优先选择与事件直接相关的角色
+5. 覆盖多个不同机构/组织，不要把名额集中在同一家
 
-返回JSON格式：
+返回JSON格式（reasoning 必须是不含换行的单行，最多40字）：
 {
     "selected_indices": [选中Agent的索引列表],
-    "reasoning": "选择理由说明"
+    "reasoning": "一行简述"
 }"""
 
         user_prompt = f"""采访需求：
@@ -1880,11 +1977,23 @@ class ZepToolsService:
             return selected_agents, valid_indices, reasoning
             
         except Exception as e:
+            # Salvage before degrading. chat_json raises on malformed JSON, but
+            # the indices are usually intact and correct — what breaks the parse
+            # is the free-text `reasoning` beside them. Observed: a well-judged
+            # [0, 11, 22, 6, 17, 28, 110, 132, 154, 88] discarded because the
+            # essay next to it contained raw newlines.
+            salvaged = self._salvage_indices(getattr(e, "raw", None) or str(e),
+                                             len(profiles), max_agents)
+            if salvaged:
+                logger.warning(
+                    f"agent selection JSON was malformed; salvaged "
+                    f"{len(salvaged)} indices from the raw response: {salvaged}")
+                return [profiles[i] for i in salvaged], salvaged, "salvaged from malformed JSON"
+
             logger.warning(t("console.llmSelectAgentFailed", error=e))
-            # 降级：选择前N个
-            selected = profiles[:max_agents]
-            indices = list(range(min(max_agents, len(profiles))))
-            return selected, indices, "使用默认选择策略"
+            indices = self._spread_across_orgs(profiles, max_agents)
+            logger.warning(f"falling back to org-stratified selection: {indices}")
+            return [profiles[i] for i in indices], indices, "使用默认选择策略（跨机构分层）"
     
     def _generate_interview_questions(
         self,
