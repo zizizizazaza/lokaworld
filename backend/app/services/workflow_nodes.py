@@ -49,6 +49,36 @@ CommunityResolver = Callable[
 ]
 
 
+def _raise_with_body(r, route: str) -> None:
+    """raise_for_status(), but keep what the server said.
+
+    Several internal endpoints return their real traceback in the response
+    body — api/graph.py's handlers put it under "traceback" — and plain
+    raise_for_status() discards it, leaving only "500 Server Error for url:
+    ...". An ontology node once failed that way and the cause was
+    unrecoverable from the logs: the answer had been in the 3.6 KB body that
+    both ends threw away.
+    """
+    if r.status_code < 400:
+        return
+    detail = ""
+    try:
+        payload = r.json()
+        if isinstance(payload, dict):
+            detail = str(payload.get("error") or payload.get("message") or "")
+            tb = payload.get("traceback")
+            if tb:
+                # Log the server's stack in full; keep the raised message short.
+                logger.error(f"{route} -> {r.status_code}; remote traceback:\n{tb}")
+    except Exception:  # noqa: BLE001
+        detail = (r.text or "")[:800]
+    if not detail:
+        detail = (r.text or "")[:800]
+    raise requests.HTTPError(
+        f"{r.status_code} from {route}: {detail[:800]}", response=r
+    )
+
+
 @dataclass
 class NodeContext:
     """Shared state threaded through handlers.
@@ -216,13 +246,13 @@ class NodeContext:
             merged_headers.update(kwargs.pop('headers'))
         r = requests.get(f"{self.backend_url}{route}", timeout=120,
                          headers=merged_headers, **kwargs)
-        r.raise_for_status()
+        _raise_with_body(r, route)
         return r.json()
 
     def post_json(self, route: str, body: Dict) -> Dict:
         r = requests.post(f"{self.backend_url}{route}", json=body, timeout=600,
                           headers=self._i18n_headers())
-        r.raise_for_status()
+        _raise_with_body(r, route)
         return r.json()
 
 
@@ -528,7 +558,7 @@ def handle_ontology_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             f"{ctx.backend_url}/api/graph/ontology/generate",
             files=files, data=data, timeout=600,
         )
-    r.raise_for_status()
+    _raise_with_body(r, "/api/graph/ontology/generate")
     body = r.json()
     if not body.get("success"):
         raise RuntimeError(f"ontology generation failed: {body.get('error')}")
