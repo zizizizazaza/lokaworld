@@ -19,7 +19,7 @@ If a caller really wants more, they can loop and concatenate — see the
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
@@ -89,11 +89,69 @@ Cover AT LEAST these categories where relevant:
 - Adjacent industries affected by spillover
 - Financial institutions and analysts
 - International comparables and competitors
+- Bear-side and upstream-constraint analysts (see the dissent requirement below)
+
+# Dissent requirement
+
+At least 20 of your stakeholders must be actors whose reading of the same
+evidence runs AGAINST the sector's own consensus, and who sit where they can
+see the transmission channels the value chain cannot. Draw them from:
+
+- Short sellers and bear-side sell-side research covering the sector
+- Analysts of the UPSTREAM CONSTRAINT rather than of the sector itself —
+  property and household-balance-sheet analysts for a consumption forecast,
+  grid and interconnection analysts for a generation forecast, mining and
+  refining analysts for a battery-demand forecast
+- Independent statistical, survey and audit bodies outside the value chain
+- Actors who profit if the sector's consensus turns out wrong: substitutes,
+  competing asset classes, distressed-debt buyers
+
+This is mandatory, not decorative. A stakeholder map drawn from one industry's
+own value chain reproduces that industry's consensus, and the simulation can
+then only rediscover it. In a production run forecasting luxury demand, the map
+returned LVMH, Kering, Richemont, their consultancies and their customers:
+every unit but one forecast growth, the single dissenting research desk was
+averaged out of the published range, and the outturn was a 19-point contraction
+that nobody in the room was positioned to see.
 
 Target total: 200-300 specific named stakeholders across all categories.
 Prefer real named entities over generic types. Return ONLY the markdown
 document, no preamble.
 """
+
+
+# Marks of a genuinely adversarial vantage point, as opposed to another link in
+# the sector's own value chain. Deliberately not sentiment words ("bearish",
+# "cautious") — a value-chain insider being cautious is still an insider.
+_DISSENT_MARKERS = (
+    "short seller", "short-seller", "short interest", "bear case", "bear-case",
+    "bear-side", "sell-side bear", "distressed", "activist short",
+    "property analyst", "real estate analyst", "household balance sheet",
+    "balance-sheet", "upstream constraint", "grid operator analyst",
+    "interconnection", "refining analyst", "substitute", "competing asset",
+    "independent survey", "independent statistical", "audit bureau",
+    "statistics bureau", "national bureau of statistics", "consumer confidence "
+    "index", "credit bureau",
+)
+
+
+def audit_dissent_coverage(markdown: str) -> Dict[str, Any]:
+    """How much of the map can see past the sector's own consensus.
+
+    A stakeholder map built only from an industry's value chain can only
+    rediscover that industry's view. One production run forecasting luxury
+    demand drew LVMH, Kering, Richemont, their consultancies and their
+    customers; all but one unit forecast growth and the outturn was a 19-point
+    contraction. Reported, not enforced — the map is still usable, but a run
+    with `dissent_hits` near zero should be read as consensus-bound.
+    """
+    low = (markdown or "").lower()
+    hits = sorted({m for m in _DISSENT_MARKERS if m in low})
+    return {
+        "dissent_hits": len(hits),
+        "markers_found": hits,
+        "consensus_bound": len(hits) < 3,
+    }
 
 
 def _fetch_real_world_seed(requirement: str) -> str:
@@ -205,6 +263,16 @@ def expand_requirement(
         max_tokens=max_tokens,
     )
     logger.info(f"stakeholder expansion produced {len(reply)} chars")
+    _d = audit_dissent_coverage(reply)
+    if _d["consensus_bound"]:
+        logger.warning(
+            f"stakeholder map looks consensus-bound: only {_d['dissent_hits']} "
+            f"adversarial-vantage marker(s) {_d['markers_found']}. The "
+            f"simulation drawn from it will tend to reproduce the sector's own "
+            f"view rather than test it.")
+    else:
+        logger.info(f"stakeholder map dissent coverage: {_d['dissent_hits']} "
+                    f"marker(s) {_d['markers_found']}")
     return reply
 
 
@@ -222,6 +290,14 @@ DEFAULT_AXES = [
     "hospitality: hotels, restaurants, F&B chains, nightlife venues (name specific brands)",
     "financial institutions, payment processors, analysts, and rating agencies",
     "adjacent industries: retail, luxury, insurance, real estate, and international comparables",
+    # Adversarial vantage points. Every other default axis is a link in the
+    # value chain of the thing being forecast, so a map built from them can
+    # only return that chain's consensus — see audit_dissent_coverage.
+    "adversarial vantage points: short sellers and bear-side research, analysts "
+    "of the upstream constraint rather than the sector itself (property and "
+    "household-balance-sheet, grid and interconnection, mining and refining), "
+    "independent statistical and survey bodies outside the value chain, and "
+    "holders of substitutes or competing assets",
 ]
 
 _AXES_SYS = (
@@ -243,6 +319,16 @@ _AXES_SYS = (
     "analysts; the most affected industries; and one demographic-segments axis "
     "phrased for THIS topic (voters by state/party for an election; tourists by "
     "origin for a mega-event; customers by segment for a product).\n"
+    "- ALWAYS include ONE axis of adversarial vantage points: actors who read "
+    "the same evidence against the sector's consensus and sit where they can "
+    "see the constraint the value chain cannot — short sellers and bear-side "
+    "research, analysts of the UPSTREAM constraint rather than the sector "
+    "itself (property and household-balance-sheet analysts for a consumption "
+    "forecast; grid and interconnection analysts for a generation forecast; "
+    "mining and refining for a battery forecast), independent statistical and "
+    "survey bodies outside the value chain, and holders of substitutes or "
+    "competing assets. Without it the axes span one industry's own value chain "
+    "and the simulation can only rediscover that industry's consensus.\n"
     "- Each axis is one concrete line an LLM can list 40-80 NAMED stakeholders "
     "under, and MUST name 3-5 example stakeholders in parentheses.\n"
     "- FORMAT every axis as 'ShortName: detailed description (examples)'. The "
@@ -533,4 +619,14 @@ def expand_parallel(
         f"~{bullet_count} bullets across {len(axis_stats)} axes "
         f"({sum(1 for a in axis_stats if a['count'])} non-empty)"
     )
+    _d = audit_dissent_coverage(combined)
+    if _d["consensus_bound"]:
+        logger.warning(
+            f"stakeholder map looks consensus-bound: only {_d['dissent_hits']} "
+            f"adversarial-vantage marker(s) {_d['markers_found']}. The "
+            f"simulation drawn from it will tend to reproduce the sector's own "
+            f"view rather than test it.")
+    else:
+        logger.info(f"stakeholder map dissent coverage: {_d['dissent_hits']} "
+                    f"marker(s) {_d['markers_found']}")
     return combined, axis_stats
