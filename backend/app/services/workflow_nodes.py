@@ -342,6 +342,26 @@ def handle_stakeholder_expansion(ctx: NodeContext, node: WorkflowNode) -> None:
         except Exception as e:
             logger.warning(f"{node.id} axis generation failed, using DEFAULT_AXES: {e}")
 
+    # Both branches converge here, which is the only place the guarantee can
+    # hold: confirmed axes are used verbatim above, so a requirement expressed
+    # in the generation prompt never reaches a project whose Step-2 card was
+    # confirmed before that requirement existed. Without an adversarial axis
+    # the map spans one industry's value chain and the simulation can only
+    # rediscover that industry's consensus — a luxury-demand run returned
+    # LVMH, Kering, Richemont, their consultancies and their customers, all but
+    # one unit forecast growth, and the outturn was a 19-point contraction.
+    # Gate: STAKEHOLDER_DISSENT_AXIS=0 to restore the old behaviour.
+    if (os.environ.get("STAKEHOLDER_DISSENT_AXIS") or "1").strip().lower() \
+            not in ("0", "false", "off", "no"):
+        _axes, _appended = stakeholder_expander.ensure_dissent_axis(_axes)
+        if _appended:
+            logger.warning(
+                f"{node.id}: axis set carried no adversarial vantage point; "
+                f"appended one (now {len(_axes)} axes). The confirmed set spans "
+                f"the sector's own value chain only.")
+            if _owners:
+                _owners = _owners + [""]
+
     # Run the keyword extractor in PARALLEL with the stakeholder axes.
     # Sequentially these were ~60s + ~20s = ~80s; in parallel the
     # keyword call (~20s) finishes inside the axes' wait window so we

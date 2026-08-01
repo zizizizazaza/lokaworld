@@ -28,8 +28,27 @@ for _name in ("openai", "zep_cloud", "zep_cloud.client",
 
 from app.services.stakeholder_expander import (  # noqa: E402
     DEFAULT_AXES,
+    DISSENT_AXIS,
     audit_dissent_coverage,
+    ensure_dissent_axis,
 )
+
+# The 12 axes a real project had confirmed on the Step-2 card. Used verbatim by
+# the workflow, which is why a generation-prompt requirement never reached it.
+_CONFIRMED_VALUE_CHAIN_AXES = [
+    "Luxury conglomerates: LVMH, Kering, Richemont, Hermès",
+    "Regional retail networks: Saks, Selfridges, Galeries Lafayette",
+    "Consultancies and research: Bain, McKinsey, Deloitte",
+    "Government bodies: Chinese Ministry of Commerce, US Commerce",
+    "Central banks: Federal Reserve, ECB, People's Bank of China",
+    "Media outlets: Business of Fashion, WWD, Jing Daily",
+    "E-commerce platforms: Tmall Luxury Pavilion, Farfetch, Mytheresa",
+    "Demographic segments: high-net-worth consumers by region",
+    "Logistics and duty-free: DFS, Dufry, airport concessions",
+    "Adjacent industries: hospitality, fine dining, private aviation",
+    "International comparables: Japan, South Korea, Middle East markets",
+    "Financial institutions: institutional equity research desks",
+]
 
 # The map that actually shipped: nothing but the sector's own value chain.
 _VALUE_CHAIN_ONLY = """
@@ -73,9 +92,18 @@ class TestAuditDissentCoverage:
                "about the outlook, warning of a pessimistic downturn.")
         assert audit_dissent_coverage(txt)["dissent_hits"] == 0
 
+    def test_scenario_block_is_not_dissent(self):
+        # every report carries one of these; it fooled the first version of the
+        # marker list and reported dissent on a run that had none
+        txt = ("Bull case (+5-7%) hinges on wealth effect persistence; base "
+               "case (+3-5%) assumes normalization; bear case (+0-2%) triggers "
+               "on geopolitical shock. Consumer balance sheet analysis informs "
+               "the downside.")
+        assert audit_dissent_coverage(txt)["dissent_hits"] == 0
+
     def test_upstream_constraint_counts(self):
-        for phrase in ("property analyst", "household balance sheet",
-                       "interconnection", "refining analyst"):
+        for phrase in ("property analyst", "housing analyst",
+                       "interconnection queue", "refining analyst"):
             assert audit_dissent_coverage(f"- **X** ({phrase}) — y")["dissent_hits"] >= 1
 
     def test_markers_are_reported_for_the_log_line(self):
@@ -102,3 +130,39 @@ class TestDefaultAxes:
         for kept in ("government bodies", "media outlets", "infrastructure",
                      "financial institutions"):
             assert kept in joined
+
+
+class TestEnsureDissentAxis:
+    def test_confirmed_value_chain_set_gets_one_appended(self):
+        """The bypass this exists for: axes confirmed on the Step-2 card are
+        used verbatim, so nothing in the generation prompt can reach them."""
+        assert audit_dissent_coverage(
+            "\n".join(_CONFIRMED_VALUE_CHAIN_AXES))["dissent_hits"] == 0
+        axes, appended = ensure_dissent_axis(_CONFIRMED_VALUE_CHAIN_AXES)
+        assert appended is True
+        assert len(axes) == 13
+        assert axes[-1] == DISSENT_AXIS
+        assert audit_dissent_coverage("\n".join(axes))["dissent_hits"] >= 1
+
+    def test_original_axes_are_never_reordered_or_dropped(self):
+        axes, _ = ensure_dissent_axis(_CONFIRMED_VALUE_CHAIN_AXES)
+        assert axes[:12] == _CONFIRMED_VALUE_CHAIN_AXES
+
+    def test_set_that_already_has_dissent_is_left_alone(self):
+        src = _CONFIRMED_VALUE_CHAIN_AXES + [
+            "Bear-side research: short sellers covering listed luxury names"]
+        axes, appended = ensure_dissent_axis(src)
+        assert appended is False and axes == src
+
+    def test_default_axes_need_no_append(self):
+        axes, appended = ensure_dissent_axis(DEFAULT_AXES)
+        assert appended is False and len(axes) == len(DEFAULT_AXES)
+
+    def test_blank_entries_dropped_and_still_appended(self):
+        axes, appended = ensure_dissent_axis(["a", "", "  ", "b"])
+        assert appended is True and axes[:2] == ["a", "b"] and len(axes) == 3
+
+    def test_empty_and_none(self):
+        for v in ([], None):
+            axes, appended = ensure_dissent_axis(v)
+            assert appended is True and axes == [DISSENT_AXIS]
