@@ -123,16 +123,48 @@ document, no preamble.
 # Marks of a genuinely adversarial vantage point, as opposed to another link in
 # the sector's own value chain. Deliberately not sentiment words ("bearish",
 # "cautious") — a value-chain insider being cautious is still an insider.
+#
+# "bear case" and "balance sheet" were in this list and had to come out: every
+# report carries a bull/base/bear scenario block, and value-chain insiders
+# discuss balance sheets routinely, so both matched on runs with no dissenting
+# actor at all. A marker has to name a POSITION nobody inside the value chain
+# occupies.
 _DISSENT_MARKERS = (
-    "short seller", "short-seller", "short interest", "bear case", "bear-case",
-    "bear-side", "sell-side bear", "distressed", "activist short",
-    "property analyst", "real estate analyst", "household balance sheet",
-    "balance-sheet", "upstream constraint", "grid operator analyst",
-    "interconnection", "refining analyst", "substitute", "competing asset",
+    "short seller", "short-seller", "short interest", "activist short",
+    "bear-side research", "sell-side bear", "distressed debt", "distressed-debt",
+    "property analyst", "real estate analyst", "housing analyst",
+    "upstream constraint", "interconnection queue", "refining analyst",
+    "mining analyst", "substitute good", "competing asset class",
     "independent survey", "independent statistical", "audit bureau",
-    "statistics bureau", "national bureau of statistics", "consumer confidence "
-    "index", "credit bureau",
+    "statistics bureau", "national bureau of statistics", "credit bureau",
 )
+
+# Appended verbatim when a resolved axis set carries none of the markers above.
+DISSENT_AXIS = (
+    "Adversarial vantage points: actors who read the same evidence against the "
+    "sector's consensus and sit where they can see the constraint the value "
+    "chain cannot — short sellers and bear-side research, analysts of the "
+    "upstream constraint rather than the sector itself (property and housing "
+    "analysts for a consumption forecast, interconnection-queue analysts for a "
+    "generation forecast, mining and refining analysts for a battery forecast), "
+    "independent statistical and survey bodies outside the value chain, and "
+    "holders of substitute goods or competing asset classes"
+)
+
+
+def ensure_dissent_axis(axes):
+    """Guarantee one adversarial-vantage axis in a resolved axis set.
+
+    Placed here rather than in the axis-generation prompt because a project
+    whose axes were confirmed on the Step-2 card is used *verbatim, no
+    re-generation* — so a prompt-side requirement never reaches it, and the
+    stored value-chain-only set survives every redeploy. Returns
+    (axes, appended) and never removes or reorders what the caller had.
+    """
+    kept = [str(a) for a in (axes or []) if str(a).strip()]
+    if audit_dissent_coverage("\n".join(kept))["dissent_hits"] >= 1:
+        return kept, False
+    return kept + [DISSENT_AXIS], True
 
 
 def audit_dissent_coverage(markdown: str) -> Dict[str, Any]:
