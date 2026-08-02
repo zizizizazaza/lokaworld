@@ -12,6 +12,7 @@ import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
 import { createEngineBenchmark } from './screens/engine-benchmark.js';
 import { createRifBenchmark } from './screens/rif-benchmark.js';
+import { createLuxuryBenchmark } from './screens/luxury-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -256,7 +257,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -797,7 +798,15 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark);
+  // Index 13: benchmark 03 — global personal luxury goods. Same two-predictors
+  // -plus-reference shape as index 12 and shares its stylesheet; separate
+  // because the comparator published one year rather than a path, so there is
+  // no trajectory section.
+  const luxuryBenchmark = createLuxuryBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -827,6 +836,11 @@ function init() {
   // Benchmark 02 — federal workforce reductions, at #rif-benchmark.
   window.addEventListener('loka:open-rif-benchmark', () => {
     goToScreen(12);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 03 — global personal luxury goods, at #luxury-benchmark.
+  window.addEventListener('loka:open-luxury-benchmark', () => {
+    goToScreen(13);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.

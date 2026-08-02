@@ -18,6 +18,7 @@
 import '../dark-landing.css';
 import { HIGHLIGHTS, TASK } from '../data/engine_benchmark.js';
 import { TASK as RIF_TASK, HEADLINES as RIF_HEADLINES, COLUMNS as RIF_COLUMNS } from '../data/rif_benchmark.js';
+import { TASK as LUX_TASK, HEADLINES as LUX_HEADLINES, COLUMNS as LUX_COLUMNS } from '../data/luxury_benchmark.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -44,6 +45,21 @@ const BENCH_CASES = [
     // read off any run log.
     foot: 'Forecasts read off run logs and output artifacts · observed column from BLS, BEA and Brookings, all published after the forecast date.',
     open: 'loka:open-rif-benchmark',
+  },
+  {
+    rank: '02',
+    kicker: 'Consumer · demand · global personal luxury goods',
+    question: LUX_TASK.question,
+    // Two entrants, not three: MiroFish was not run on this task. McKinsey is a
+    // dated publication rather than a run, same as REMI above.
+    engines: ['LokaWorld', 'McKinsey'],
+    enginesLabel: 'Compared',
+    status: 'Live',
+    badge: 'Checked against observed data',
+    // The honest headline for this card. "Both wrong" is the finding, and
+    // burying it would make the page look like a win it is not.
+    foot: 'Both forecasts missed — the outturn was a 19-point contraction nobody called. Scored on the one cell where both published a number, plus the regional ordering.',
+    open: 'loka:open-luxury-benchmark',
   },
   // Benchmark 01 — Vancouver FIFA World Cup 2026 — is off the hub for now. Its
   // detail page is untouched and still live at #engine-benchmark; only the card
@@ -149,9 +165,12 @@ function comparisonTable() {
 // specific to a two-engine comparison. The RIF case has three predictors and
 // an observed-data column, so it gets its own compact summary rather than
 // being forced through the same renderer.
-function rifSummary() {
-  const engines = RIF_COLUMNS.filter(c => c.kind === 'engine');
-  const engMod = ['loka', 'mf', 'remi'];
+// Shared by both reference-column cases. Was rifSummary() with the data
+// hard-wired; benchmark 03 has the identical shape (predictors + a reference)
+// and duplicating 60 lines to change three strings was the wrong trade.
+function benchSummary(COLS, ROWS, { comparator, help }) {
+  const engines = COLS.filter(c => c.kind === 'engine');
+  const engMod = ['loka', 'remi', 'mf'];
   // REMI is a dated publication, not a run — the detail page's Measured table
   // already tags it this way, and this card was the one place still calling it
   // an engine.
@@ -160,7 +179,7 @@ function rifSummary() {
       c.key === 'remi' ? 'Comparator' : 'Engine'}</span>${esc(c.short)}</th>`
   ).join('');
 
-  const rows = RIF_HEADLINES.map(h => {
+  const rows = ROWS.map(h => {
     // A forecast carrying `comparable: false` answered a different quantity than
     // the reference measures. Flat cells invited the one comparison the detail
     // page tells readers not to make — on the employment row that reads as
@@ -195,7 +214,7 @@ function rifSummary() {
   return `
     <div class="bh-answer">
       <span class="bh-score-label">The numbers</span>
-      <p class="bh-answer-help">Four figures were asked for and observation settles two. The fifth row was not asked for — it is the quantity REMI was built to produce, kept so the metrics are not chosen to favour one side. The right-hand column is what happened, not a fourth entrant.</p>
+      <p class="bh-answer-help">${help}</p>
       <div class="bh-tbl-wrap">
         <table class="bh-tbl bh-tbl--rif">
           <thead><tr>
@@ -215,9 +234,20 @@ function caseCard(c) {
     `<span class="bh-eng bh-eng--${CLS[j] || 'mf'}">${esc(e)}</span>`
   ).join('<span class="bh-vs">vs.</span>');
 
-  const body = c.open === 'loka:open-rif-benchmark'
-    ? rifSummary()
-    : HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('') + comparisonTable();
+  let body;
+  if (c.open === 'loka:open-rif-benchmark') {
+    body = benchSummary(RIF_COLUMNS, RIF_HEADLINES, {
+      comparator: 'remi',
+      help: 'Four figures were asked for and observation settles two. The fifth row was not asked for — it is the quantity REMI was built to produce, kept so the metrics are not chosen to favour one side. The right-hand column is what happened, not a fourth entrant.',
+    });
+  } else if (c.open === 'loka:open-luxury-benchmark') {
+    body = benchSummary(LUX_COLUMNS, LUX_HEADLINES, {
+      comparator: 'mckinsey',
+      help: 'Four figures were asked for. Only China has a number on both sides — McKinsey published no global luxury figure, and the reference reports Europe and the US qualitatively. The right-hand column is what happened, not a third entrant.',
+    });
+  } else {
+    body = HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('') + comparisonTable();
+  }
 
   return `
     <button class="bh-case lw-reveal" data-open="${esc(c.open)}" aria-label="Open the ${esc(c.question)} comparison">
