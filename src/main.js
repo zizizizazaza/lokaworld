@@ -264,6 +264,22 @@ const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#da
 // #agents?project=X or #report?project=X from riding along to Home/Scenario.
 const PROJECT_SCREENS = new Set([3, 4, 9]); // 3=Simulation, 4=Report, 9=Studio (read-only real graph/report)
 
+// Screens that ship their own top nav and must NOT get the app's .flow-nav on
+// top of it. The benchmark pages render a fixed .aa-nav at z-index 100 over the
+// flow-nav's z-index 60 — both bars are translucent, so a missing entry here
+// doesn't hide the flow-nav, it bleeds its "← back" and account chip through
+// the page's own logo and Start-Simulation button. Add every new marketing /
+// benchmark screen here.
+const NO_NAVBAR_SCREENS = new Set([
+  0,  // landing            — own marketing nav
+  5,  // login              — own minimal header
+  8,  // benchmark hub      — own .lw-nav
+  10, // admin
+  11, // engine-benchmark   — own .aa-nav
+  12, // rif-benchmark      — own .aa-nav
+  13, // luxury-benchmark   — own .aa-nav
+]);
+
 // Build the full URL for a destination screen from an explicit param model,
 // NEVER by inheriting the current location.search / hash query. Callers state
 // what the destination should carry:
@@ -411,11 +427,9 @@ function goToScreen(index, opts = {}) {
     }
   }
 
-  // Navbar visibility:
-  //   - landing(0): hidden (it has its own marketing nav)
-  //   - login(5): hidden (own minimal header)
-  //   - all other screens (workflow + dashboard): shown
-  if (index === 0 || index === 5 || index === 8 || index === 10 || index === 11) {
+  // Navbar visibility: hidden on every screen that carries its own top bar
+  // (see NO_NAVBAR_SCREENS), shown on the workflow + dashboard screens.
+  if (NO_NAVBAR_SCREENS.has(index)) {
     navbar.style.transform = 'translateY(-100%)';
   } else {
     navbar.style.transform = 'translateY(0)';
