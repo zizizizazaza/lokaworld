@@ -1120,7 +1120,7 @@ export function createStudio(onExit, onProfile) {
         // instead of a stalled 0% round bar. Cleared once a slot is grabbed.
         if (d.cleared) { LIVE.simQueued = false; }
         else { LIVE.simQueued = true; LIVE.simQueuedMin = d.minutes || 0; LIVE.simQueuedPos = d.position || 0; }
-        if (!procCard3El) procCard3El = newProcCard();
+        ensureRunSimCard();
         refreshProc3();
         break;
       }
@@ -1254,7 +1254,7 @@ export function createStudio(onExit, onProfile) {
         const nid = String(ev.node_id || '').toLowerCase();
         if (/profile|populat/.test(nid) && !procCard2El) {
           state.agentCards = 0; state.agentGen = 0;
-          procCard2El = newProcCard();
+          procCard2El = newProcCard(3);
           refreshProc2();
           refreshDimsStatus();   // stage-2 footer flips ✓ (handover complete)
         }
@@ -1278,7 +1278,7 @@ export function createStudio(onExit, onProfile) {
         if (!LIVE.reportSections.some((s) => s.file === f)) {
           LIVE.reportSections.push({ file: f, title: d.title || f, done: false });
         }
-        if (!procCard4El) procCard4El = newProcCard();
+        if (!procCard4El) procCard4El = newProcCard(5);
         refreshProc4();
         break;
       }
@@ -1291,7 +1291,7 @@ export function createStudio(onExit, onProfile) {
         LIVE.reportProgress = Math.max(LIVE.reportProgress, d.progress || 0);
         LIVE.reportTotal = d.total_sections || LIVE.reportTotal;
         LIVE.reportCurrent = d.current_section || '';
-        if (!procCard4El && state.stageIdx >= 4) procCard4El = newProcCard();
+        if (!procCard4El && state.stageIdx >= 4) procCard4El = newProcCard(5);
         refreshProc4();
         break;
       case 'node_failed':
@@ -1304,7 +1304,10 @@ export function createStudio(onExit, onProfile) {
   // Mirrors the mock populate-timer's completion block (kept in sync by hand).
   function populateDoneLive() {
     flushAgentQueue();            // the beat is over — admit any queued agents now
-    if (state.stageIdx >= 3) return;
+    // Already past populate (completion poll ran ahead of the replay, or a
+    // restore closed the beats): the handoff below is a no-op, but the Step-4
+    // card it normally creates still has to exist.
+    if (state.stageIdx >= 3) { ensureRunSimCard(); return; }
     state.agentGen = Math.max(state.agentGen, LIVE.agents.length);
     state.stageIdx = 3;
     updateProgressHeader();
@@ -1323,7 +1326,8 @@ export function createStudio(onExit, onProfile) {
   // Mirrors the mock run-timer's completion block.
   function runSimDoneLive() {
     flushAgentQueue();            // safety: no queued agents past the sim beat
-    if (state.stageIdx >= 4) return;
+    ensureRunSimCard();           // Step 4 exists even when its beat was skipped
+    if (state.stageIdx >= 4) { openDistillPending(); return; }
     // Flush any rounds whose block hasn't been appended yet.
     liveRoundGroups().forEach((g) => {
       if (g.round > LIVE.appendedRound && procCard3El) { LIVE.appendedRound = g.round; appendRoundBlock(g); }
@@ -1348,7 +1352,7 @@ export function createStudio(onExit, onProfile) {
   // minutes (graph construction sits between), and without this the left column
   // sat at "Step 4 · 100%" with no Step 5 card for that whole gap.
   function openDistillPending() {
-    if (LIVE.active && !procCard4El) { procCard4El = newProcCard(); refreshProc4(); }
+    if (LIVE.active && !procCard4El) { procCard4El = newProcCard(5); refreshProc4(); }
   }
   // Distill process card — one row per report section, live-updating as the
   // writer reaches/finishes each one. Reuses the setup-card row classes so
@@ -1864,6 +1868,23 @@ export function createStudio(onExit, onProfile) {
     if (state.activeSession === LIVE_SESSION_ID) state.activeSession = null;
     if (SESSIONS.length !== before) renderRecents();
   }
+  // Is the optimistic in-flight rail row still backed by an EXECUTING run?
+  // Our own pollers are authoritative while they're armed, and so is a run
+  // this instance just submitted (LIVE.runId isn't assigned until /plan
+  // returns, so a fresh Run would otherwise fail the backend check and drop
+  // its own row). Otherwise ask the backend's active bucket — the same source
+  // reattachLiveRun trusts. A failed check KEEPS the row: never retire a real
+  // run over a network blip.
+  async function liveRunStillExecuting() {
+    if (_liveRunOwned || (LIVE.runId && !LIVE.stopped)) return true;
+    try {
+      const { authFetchJson } = await import('../lib/api.js');
+      const dash = await authFetchJson('/api/dashboard');
+      return ((dash && dash.data && dash.data.active) || []).some((p) => p && p.run_id);
+    } catch (_) {
+      return true;
+    }
+  }
   let recentsLoading = false;
   async function loadRecents(force) {
     // Logged out → no Recents. The backend's ALLOW_ANON path would otherwise
@@ -1886,11 +1907,19 @@ export function createStudio(onExit, onProfile) {
           pinned: !!m.pinned,
         };
       });
-      // Preserve the in-flight entry unconditionally: opening ANOTHER project
-      // mid-run clobbers LIVE (stopped=true) even though the run is still
-      // executing on the backend — a liveOn() guard here silently dropped the
-      // row. It's retired explicitly (dropLiveRecent) on completion/failure.
-      if (liveEntry) SESSIONS.unshift(liveEntry);
+      // The in-flight entry can't be gated on local LIVE state (opening
+      // ANOTHER project mid-run clobbers LIVE even though the run is still
+      // executing — a liveOn() guard here silently dropped the row), but
+      // preserving it UNCONDITIONALLY was worse: it made the row's retirement
+      // depend on the poller that created it, and the #studio?project= entry
+      // path restores a saved project without ever re-arming that poller. A
+      // run that finished while the user was on the Dashboard then left a
+      // phantom green "running" row at the top of the rail, self-correcting
+      // only when clicked. Ask the backend which it is.
+      if (liveEntry) {
+        if (await liveRunStillExecuting()) SESSIONS.unshift(liveEntry);
+        else if (state.activeSession === LIVE_SESSION_ID) state.activeSession = null;
+      }
     } catch (e) {
       console.debug('[studio] recents skipped:', e && e.message);
     } finally {
@@ -2111,6 +2140,10 @@ export function createStudio(onExit, onProfile) {
     stopLiveRun();  // leaving the work view — halt the live pollers (backend keeps running)
     _liveRunOwned = false;   // New simulation / back → stop owning the prior run
     clearInterval(simTimer); clearInterval(popTimer); clearKGTimers(); teardownKG();
+    // The setup wizard belongs to the session we're abandoning. Leaving it in
+    // the ask slot kept `.st-ask--review` alive, so the scrim observer never
+    // fired and the fresh home rendered under a stuck dim (nav rail included).
+    if (askSlot) askSlot.innerHTML = '';
     // New simulation → default run config (1 round / 10 agents / …). Reset here
     // too (not just in start()) so the config is clean the moment the button is
     // clicked, even before the user types a scenario. start() resets it again
@@ -2541,7 +2574,9 @@ export function createStudio(onExit, onProfile) {
         <span class="${NS}-rcard-open">Open →</span>
       </button>`;
     row.querySelector(`.${NS}-rcard`).addEventListener('click', () => openReport(entry.id));
-    thread.appendChild(row);
+    // Stage 6 — past every step card, so a Distill card that only materialises
+    // after completion still slots in above the report it produced.
+    placeStageCard(row, 6);
     toBottom();
   }
   // Show the Report tab in the workbench header as soon as a report exists.
@@ -2613,7 +2648,7 @@ export function createStudio(onExit, onProfile) {
     // restored record (phase 'report') with no replayed structure is simply
     // an empty ✓ card ("none set"), not a forever-spinning one.
     const done = rows.length > 0 || state.phase !== 'simulating' || !(liveOn() && state.simStarted);
-    if (!groupsCardEl) { groupsCardEl = document.createElement('div'); groupsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(groupsCardEl); }
+    if (!groupsCardEl) { groupsCardEl = document.createElement('div'); groupsCardEl.className = `${NS}-msg ${NS}-msg--setup`; placeStageCard(groupsCardEl, 1); }
     groupsCardEl.innerHTML = setupCardHtml('groups', rows, '', done);
     toBottom();
   }
@@ -2698,7 +2733,7 @@ export function createStudio(onExit, onProfile) {
         ? `<div class="${NS}-scard-run">◷ ${_esc(txt)}<span class="${NS}-proc-dots">…</span></div>${bar}`
         : `<div class="${NS}-proc-done"><i>✓</i> ${_esc(txt)}</div>`;
     }
-    if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; thread.appendChild(dimsCardEl); }
+    if (!dimsCardEl) { dimsCardEl = document.createElement('div'); dimsCardEl.className = `${NS}-msg ${NS}-msg--setup`; placeStageCard(dimsCardEl, 2); }
     dimsCardEl.innerHTML = `
       <div class="${NS}-proc ${NS}-scard">
         <div class="${NS}-proc-head"><i>${stage2Done ? '✓' : '◷'}</i><span>${stepLabel('dimensions')}</span></div>
@@ -3220,11 +3255,40 @@ export function createStudio(onExit, onProfile) {
   //   Card 2 — Run the Simulation  (round progress + action feed)
   let procCard2El = null, procCard3El = null, procCard4El = null;
 
-  function newProcCard() {
+  // Every step card is created lazily by its OWN trigger, and those triggers do
+  // not arrive in step order: `sim_queued` precedes populate, a completion
+  // status poll can beat the cursor-0 timeline replay, and restore/reattach
+  // close the beats out of band. Blind appendChild is what put "Step 5 ·
+  // Distill" above "Step 3 · Populate" in the thread. Anchor each card to its
+  // step number and drop it into that slot instead, so the column always reads
+  // 1 → 5 whichever card gets built first. Bubbles stay unnumbered and keep
+  // their natural append position.
+  function placeStageCard(node, stage) {
+    node.dataset.stage = String(stage);
+    const later = Array.from(thread.querySelectorAll('[data-stage]'))
+      .find((n) => Number(n.dataset.stage) > stage);
+    if (later) thread.insertBefore(node, later);
+    else thread.appendChild(node);
+    return node;
+  }
+
+  function newProcCard(stage) {
     const d = document.createElement('div');
     d.className = `${NS}-msg ${NS}-msg--sys`;
-    thread.appendChild(d);
-    return d;
+    return placeStageCard(d, stage);
+  }
+
+  // The Step-4 card must exist whenever the simulation beat is closed out —
+  // including the paths that never run startRunSim() because the stage index
+  // already moved past populate (completion poll ahead of the replay, restore,
+  // a populateDoneLive that threw before its handoff). Those paths used to
+  // leave a Step-3 → Step-5 hole where Step 4 should be. Separate from
+  // startRunSim() because that one also RESETS the round counters, which is
+  // wrong when the rounds already happened.
+  function ensureRunSimCard() {
+    if (procCard3El) return;
+    procCard3El = newProcCard(4);
+    refreshProc3();
   }
 
   // The stage-2 run progress (stakeholder expansion → world building) lives
@@ -3882,7 +3946,7 @@ export function createStudio(onExit, onProfile) {
   // profiles stream in; once populated, freeze the graph and run.
   function startPopulate() {
     state.agentCards = 0; state.agentGen = 0;
-    procCard2El = newProcCard();
+    procCard2El = newProcCard(3);
     refreshProc2();
     // Real run: agent_spawned / node_completed events drive the ramp and the
     // handoff to the next beat — no mock timer.
@@ -3933,7 +3997,7 @@ export function createStudio(onExit, onProfile) {
   // agent initiates a topic, dozens pile in), then hand off to the report.
   function startRunSim() {
     state.simRound = 0; state.simProgress = 0;
-    procCard3El = newProcCard();
+    ensureRunSimCard();
     refreshProc3();
     // Real run: round_progress / round_action events append the blocks and
     // node_completed(simulation) closes the beat — no mock timer.
@@ -5570,6 +5634,13 @@ export function createStudio(onExit, onProfile) {
     // slower restore the user navigated away from can't write its bundle /
     // replayed timeline / summary into whatever session is now on screen.
     const tok = newSession();
+    // Drop the outgoing session's setup wizard NOW, not after the bundle
+    // lands. The clear used to sit past the `await` (line ~5700), so the two
+    // failure exits below — null bundle and the catch, both of which bail to
+    // loadRealData() — left the wizard in the ask slot with its scrim still
+    // dimming the whole shell. Clearing on commit covers every exit by
+    // construction, and the load overlay hides the empty slot meanwhile.
+    if (askSlot) askSlot.innerHTML = '';
     // Loading overlay (the LOADING letters loader) over the CONTENT area —
     // chat + workbench — while the saved run's APIs load (bundle + timeline
     // + discussion take a few seconds). The nav rail stays visible and
@@ -5642,8 +5713,8 @@ export function createStudio(onExit, onProfile) {
       state.axes = [];
       recordGroupsCard();
       recordDimsCard();
-      procCard2El = newProcCard();
-      procCard3El = newProcCard();
+      procCard2El = newProcCard(3);
+      procCard3El = newProcCard(4);
       if (bundle.run_id) {
         try {
           const tl = await fetchRunTimeline(bundle.run_id, 0);
@@ -7413,7 +7484,10 @@ function _injectStyles() {
      Only while .st-setup-open is on the screen root. */
   .st-shell::after{content:''; position:absolute; inset:0; background:rgba(16,17,22,.42);
     opacity:0; pointer-events:none; transition:opacity .22s ease; z-index:20;}
-  .flow-screen--studio.st-setup-open .st-shell::after{opacity:1;}
+  /* :not(.st-athome) — the scrim is a WORK-view modal backdrop. .st-athome is
+     set the instant we land on home, so even a stale .st-setup-open (an ask
+     slot some path forgot to clear) can't dim the landing page. */
+  .flow-screen--studio.st-setup-open .st-shell:not(.st-athome)::after{opacity:1;}
   .flow-screen--studio.st-setup-open .st-ask-slot{position:relative; z-index:21;}
   /* The composer stays usable/visible above the scrim too, so the step card
      doesn't look like it's floating on top of a dead input. */
