@@ -13,6 +13,8 @@ import { createBenchmark } from './screens/benchmark.js';
 import { createEngineBenchmark } from './screens/engine-benchmark.js';
 import { createRifBenchmark } from './screens/rif-benchmark.js';
 import { createLuxuryBenchmark } from './screens/luxury-benchmark.js';
+import { createTradeBenchmark } from './screens/trade-benchmark.js';
+import { createSepBenchmark } from './screens/sep-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -257,7 +259,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -820,7 +822,18 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark);
+  // Index 14: benchmark 04 — world merchandise trade volume. Same shape as 13;
+  // separate because the comparator and the reference are one institution.
+  const tradeBenchmark = createTradeBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  // Index 15: benchmark 05 — the Fed's own projections. Same shape as 14.
+  const sepBenchmark = createSepBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -855,6 +868,16 @@ function init() {
   // Benchmark 03 — global personal luxury goods, at #luxury-benchmark.
   window.addEventListener('loka:open-luxury-benchmark', () => {
     goToScreen(13);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 04 — world merchandise trade volume, at #trade-benchmark.
+  window.addEventListener('loka:open-trade-benchmark', () => {
+    goToScreen(14);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 05 — the Fed's own projections, at #sep-benchmark.
+  window.addEventListener('loka:open-sep-benchmark', () => {
+    goToScreen(15);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.

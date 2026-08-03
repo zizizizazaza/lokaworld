@@ -19,6 +19,8 @@ import '../dark-landing.css';
 import { HIGHLIGHTS, TASK } from '../data/engine_benchmark.js';
 import { TASK as RIF_TASK, HEADLINES as RIF_HEADLINES, COLUMNS as RIF_COLUMNS } from '../data/rif_benchmark.js';
 import { TASK as LUX_TASK, HEADLINES as LUX_HEADLINES, COLUMNS as LUX_COLUMNS } from '../data/luxury_benchmark.js';
+import { TASK as TRD_TASK, HEADLINES as TRD_HEADLINES, COLUMNS as TRD_COLUMNS } from '../data/trade_benchmark.js';
+import { TASK as SEP_TASK, HEADLINES as SEP_HEADLINES, COLUMNS as SEP_COLUMNS } from '../data/sep_benchmark.js';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -60,6 +62,32 @@ const BENCH_CASES = [
     // burying it would make the page look like a win it is not.
     foot: 'Both forecasts missed — the outturn was a 19-point contraction nobody called. Scored on the one cell where both published a number, plus the regional ordering.',
     open: 'loka:open-luxury-benchmark',
+  },
+  {
+    rank: '03',
+    kicker: 'Trade · logistics · supply chain · world merchandise trade volume',
+    question: TRD_TASK.question,
+    engines: ['LokaWorld', 'WTO'],
+    enginesLabel: 'Compared',
+    status: 'Live',
+    badge: 'Checked against observed data',
+    // The one case where the comparator also publishes the ruler. Worth
+    // flagging on the card: it is why this page carries no basis caveat.
+    foot: 'The WTO published both the forecast and the statistic that settles it — no definitional gap to argue about. A draw: both missed 2023 in the same direction, both were accurate on 2024.',
+    open: 'loka:open-trade-benchmark',
+  },
+  {
+    rank: '04',
+    kicker: 'Economics · finance · US macroeconomy 2024',
+    question: SEP_TASK.question,
+    engines: ['LokaWorld', 'FOMC SEP'],
+    enginesLabel: 'Compared',
+    status: 'Live',
+    badge: 'Checked against observed data',
+    // The strongest single result on the site, and the reason is checkable in
+    // one line: the SEP publishes all nineteen projections.
+    foot: 'On 2024 growth the outturn landed at the exact top of the Committee\'s full nineteen-participant range — nobody on the FOMC forecast a number that high. The engine was 0.2 points out, the Fed 1.1.',
+    open: 'loka:open-sep-benchmark',
   },
   // Benchmark 01 — Vancouver FIFA World Cup 2026 — is off the hub for now. Its
   // detail page is untouched and still live at #engine-benchmark; only the card
@@ -244,6 +272,16 @@ function caseCard(c) {
     body = benchSummary(LUX_COLUMNS, LUX_HEADLINES, {
       comparator: 'mckinsey',
       help: 'Four figures were asked for. Only China has a number on both sides — McKinsey published no global luxury figure, and the reference reports Europe and the US qualitatively. The right-hand column is what happened, not a third entrant.',
+    });
+  } else if (c.open === 'loka:open-trade-benchmark') {
+    body = benchSummary(TRD_COLUMNS, TRD_HEADLINES, {
+      comparator: 'wto',
+      help: 'Two years, both settled by the WTO\'s own later measurement — the same institution published the forecast and the statistic that checks it. The right-hand column is what happened, not a third entrant.',
+    });
+  } else if (c.open === 'loka:open-sep-benchmark') {
+    body = benchSummary(SEP_COLUMNS, SEP_HEADLINES, {
+      comparator: 'sep',
+      help: 'Four cells, all settled by BEA, BLS and the Fed\'s own realised target range. The comparator is the median of nineteen FOMC participants — the Fed\'s own forecast, not a survey it publishes for others.',
     });
   } else {
     body = HIGHLIGHTS.filter(m => m.kind === 'answer').map(answerRow).join('') + comparisonTable();
