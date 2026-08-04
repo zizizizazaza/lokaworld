@@ -29,13 +29,73 @@ _MD_NAME = "05c_report.md"
 # concurrent lazy-download requests for the same project would duplicate work.
 _gen_lock = threading.Lock()
 
-# Inline-chart placeholders render onto a <canvas> in the browser; in a
-# static PDF they are just empty boxes. Drop the host div plus a trailing
-# "*caption*" paragraph that only makes sense under a visible chart.
+# `.inline-chart` placeholders are drawn by a browser-side canvas renderer from
+# the run's analytics payload; there is nothing in the HTML to draw from here, so
+# they are still dropped, along with a trailing "*caption*" paragraph that only
+# makes sense under a visible figure.
 _CHART_DIV_RE = re.compile(
     r'<div class="inline-chart"[^>]*>\s*</div>\s*(<p>\s*\*[^<]*</p>)?',
     flags=re.IGNORECASE,
 )
+
+# `.inline-exhibit` is a different story and used to be dropped by mistake. Its
+# whole dataset is HTML-escaped into the data-exhibit attribute right here in the
+# document (see data_adapter._sentinel_to_exhibit_div), so the server can draw it
+# without a browser: parse the JSON, emit SVG, let WeasyPrint render it. Vector,
+# so it stays sharp when the PDF is printed. Exhibits carry most of a report's
+# real figures, which is why the exported PDF contained none.
+_EXHIBIT_DIV_RE = re.compile(
+    r'<div class="inline-exhibit"[^>]*\sdata-exhibit="([^"]*)"[^>]*>\s*</div>',
+    flags=re.IGNORECASE,
+)
+
+
+def _exhibits_to_svg(html: str) -> str:
+    """Replace every inline-exhibit placeholder with a rendered SVG figure.
+
+    A spec whose type this build cannot draw returns '' from exhibit_to_svg, and
+    the placeholder is removed as before — an unimplemented chart type must not
+    leave an empty bordered box in the PDF, and must not fail the export.
+    """
+    if not html or "inline-exhibit" not in html:
+        return html or ""
+    from . import exhibit_svg as _ex
+
+    drawn = 0
+    dropped = 0
+
+    def _sub(m: "re.Match") -> str:
+        nonlocal drawn, dropped
+        try:
+            spec = json.loads(_unescape(m.group(1)))
+        except Exception:
+            dropped += 1
+            return ""
+        svg = _ex.exhibit_to_svg(spec)
+        if not svg:
+            dropped += 1
+            return ""
+        drawn += 1
+        title = spec.get("title") or ""
+        sub = spec.get("subtitle") or ""
+        return (
+            '<figure class="exhibit">'
+            + (f'<figcaption class="exhibit-cap">{_esc(title)}</figcaption>' if title else "")
+            + (f'<p class="exhibit-sub">{_esc(sub)}</p>' if sub else "")
+            + svg
+            + "</figure>"
+        )
+
+    out = _EXHIBIT_DIV_RE.sub(_sub, html)
+    if drawn or dropped:
+        logger.info("report pdf: exhibits drawn=%d dropped=%d", drawn, dropped)
+    return out
+
+
+def _unescape(s: str) -> str:
+    """Reverse html.escape(quote=True) on the data-exhibit attribute."""
+    import html as _h
+    return _h.unescape(s or "")
 
 
 def _load_json(d: Path, name: str) -> dict:
@@ -83,7 +143,9 @@ def _build_html(project_dir: Path) -> Optional[str]:
     )
 
     def _clean(html: str) -> str:
-        return _CHART_DIV_RE.sub("", html or "")
+        # Order matters: draw exhibits BEFORE the canvas-placeholder sweep, so a
+        # figure is never removed by the broader rule on its way past.
+        return _CHART_DIV_RE.sub("", _exhibits_to_svg(html or ""))
 
     sections_html = "".join(
         f"""
@@ -133,6 +195,19 @@ def _build_html(project_dir: Path) -> Optional[str]:
     display: block; font-family: "DejaVu Sans Mono", monospace; font-size: 7.5pt;
     letter-spacing: .08em; text-transform: uppercase; color: #a9853f; margin-bottom: 4pt;
   }}
+  /* Server-rendered exhibits. `break-inside: avoid` keeps a figure and its
+     caption on one page — WeasyPrint will otherwise split an SVG across the
+     page boundary and print half a chart. */
+  figure.exhibit {{
+    margin: 12pt 0 14pt; padding: 0; break-inside: avoid; page-break-inside: avoid;
+  }}
+  figure.exhibit svg {{ width: 100%; height: auto; display: block; }}
+  .exhibit-cap {{
+    font-family: "DejaVu Sans Mono", monospace; font-size: 7.5pt;
+    letter-spacing: .07em; text-transform: uppercase; color: #64748b;
+    margin: 0 0 3pt; padding-bottom: 3pt; border-bottom: .5pt solid #e2e8f0;
+  }}
+  .exhibit-sub {{ font-size: 8.5pt; color: #94a3b8; margin: 0 0 5pt; font-style: italic; }}
   section {{ margin: 0 0 16pt; }}
   h2 {{
     font-size: 14pt; color: #0f172a; margin: 18pt 0 8pt;
