@@ -1143,8 +1143,6 @@ Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ I
                      适合: Core Findings / Exec Summary
 - **"flow"**      ← 国家/地区来源的饼图
                      适合: Situation Assessment / Core Findings
-- **"heatmap"**   ← 地理热力图(只在有地理维度的场景下有意义)
-                     适合: Situation Assessment(如果是地理场景)
 - **"sentiment"** ← 情绪演化曲线
                      适合: Risk Register / Core Findings
 - **"actionmix"** ← 智能体动作类型分布饼图(创作 vs 传播 vs 反应)
@@ -1152,7 +1150,7 @@ Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ I
 - **"topvoices"** ← 最活跃主体排行柱状图(谁主导了讨论)
                      适合: 利益相关方行为 / 关键参与者 类章节
 
-如果当前场景没有地理维度(比如宏观金融、科技财报),不要放 heatmap。
+图表 ID 只能从下面六个里选 —— heatmap 已停用，写了会被前端丢弃。
 
 ═══════════════════════════════════════════════════════════════
 【输出格式 - 严格的 JSON】
@@ -1228,7 +1226,7 @@ PLAN_USER_PROMPT_TEMPLATE = """\
    情景少就并进核心发现,别硬凑七章。
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
-4. 图表 ID 只能从 [gdp, industry, flow, heatmap, sentiment, actionmix, topvoices] 里选"""
+4. 图表 ID 只能从 [gdp, industry, flow, sentiment, actionmix, topvoices] 里选"""
 
 # ── 章节生成 prompt ──
 
@@ -1312,16 +1310,14 @@ CHART_PLACEHOLDER_GUIDANCE = """\
     [[chart:gdp]]
     [[chart:industry]]
     [[chart:flow]]
-    [[chart:heatmap]]
     [[chart:sentiment]]
     [[chart:actionmix]]
     [[chart:topvoices]]
 
-【7 个可用图表 — 选最贴本章主题的】
+【6 个可用图表 — 选最贴本章主题的】
 - `gdp`       : 时间序列折线图（随模拟回合演化的趋势）
 - `industry`  : 行业影响条形图
 - `flow`      : 地区/国家来源饼图
-- `heatmap`   : 地理热力图（仅当场景有地理维度时）
 - `sentiment` : 情绪演化曲线
 - `actionmix` : 智能体动作类型分布饼图（创作 vs 传播 vs 反应）——适合"讨论如何展开/舆论动态"章节
 - `topvoices` : 最活跃主体排行条形图（谁主导了讨论）——适合"利益相关方行为/关键参与者"章节
@@ -2685,7 +2681,12 @@ class ReportAgent:
                 progress_callback("planning", 80, t('progress.parsingOutline'))
             
             # 解析大纲 — consulting template schema with role + expected_charts
-            valid_charts = {"gdp", "industry", "flow", "heatmap", "sentiment",
+            # heatmap is deliberately absent: inline-charts.js hasChartData()
+            # returns false for it unconditionally (the chart was retired), so an
+            # accepted heatmap id becomes a placeholder the frontend deletes along
+            # with its caption — spending one of the chapter's two visual slots on
+            # nothing. Rejecting it here makes the planner pick a chart that renders.
+            valid_charts = {"gdp", "industry", "flow", "sentiment",
                             "actionmix", "topvoices"}
             valid_roles = {"strategist", "analyst", "risk_officer", "finance", "policy"}
             sections = []

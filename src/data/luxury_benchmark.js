@@ -34,9 +34,9 @@
 
 export const TASK = {
   id: 'LUX-2024',
-  title: 'Global personal luxury goods — 2024 regional growth',
-  question: 'If the post-pandemic luxury surge is fading, how does the personal luxury goods market grow in 2024 — globally and across China, Europe and the United States?',
-  eyebrow: 'Benchmark 03 · Consumer · demand',
+  title: 'China\'s personal luxury goods market, 2024 — against McKinsey\'s regional call',
+  question: 'With the post-pandemic luxury surge fading, McKinsey put China first of its three regions for 2024. How much did China actually grow?',
+  eyebrow: 'Benchmark 02 · Consumer · demand',
   asOf: '2026-08-02',
   forecastDate: '2023-11-28',
   // The cut-off is McKinsey's own publication date, so both sides answered on

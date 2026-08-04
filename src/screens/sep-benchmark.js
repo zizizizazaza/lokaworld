@@ -47,6 +47,10 @@ const esc = (s) => String(s == null ? '' : s)
 
 const C = {
   loka: '#7f4bf3', sep: '#cc785c', remi: '#cc785c', actual: '#2f7d4f',
+  // Near-black for the third predictor. The DSGE is a peer model rather than an
+  // authority, so it reads as its own entrant instead of borrowing the
+  // comparator's orange.
+  dsge: '#1f1f1f',
   mute: '#5f5f5f', faint: '#949494', line: '#d9d9d9', soft: '#ececec',
   pass: '#2f7d4f', partial: '#b8860b', fail: '#b03636', pend: '#c4c4c4',
 };
@@ -245,7 +249,7 @@ function methods() {
           <p class="rif-mth-b">${esc(r.loka)}</p>
         </div>
         <div class="rif-mth-col">
-          <p class="rif-mth-eng"><span class="aa-sw" style="background:${C.sep}"></span>McKinsey</p>
+          <p class="rif-mth-eng"><span class="aa-sw" style="background:${C.sep}"></span>FOMC SEP</p>
           <p class="rif-mth-b">${esc(r.sep)}</p>
         </div>
       </div>
@@ -437,7 +441,7 @@ function asymmetries() {
 function headlines() {
   return `
     <section class="aa-sec" id="headlines">
-      ${secHead('The numbers', 'Two years, both settled by the WTO\'s own later measurement. The green bar is what happened.', 'headlines')}
+      ${secHead('The numbers', 'Four cells, all settled — by the BEA, the BLS and the Committee\'s own realised target range. The green bar is what happened.', 'headlines')}
       ${asymmetries()}
       <div class="rif-cards">${HEADLINES.map(headlineCard).join('')}</div>
     </section>`;
@@ -692,7 +696,7 @@ function integrity() {
 
   return `
     <section class="aa-sec" id="integrity">
-      ${secHead(`Output integrity`, `Judgement, not measurement. Three of the six criteria do not apply to a published projections table, and are shown as n/a rather than silently dropped.`, 'integrity')}
+      ${secHead(`Output integrity`, `Judgement, not measurement. Six criteria, three entrants. Several do not apply to a published table or a published model and are shown as n/a rather than silently dropped.`, 'integrity')}
       ${chart('rif-tally', 180, tallyOption)}
       ${items}
     </section>`;

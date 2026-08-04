@@ -663,58 +663,89 @@ export function renderInlineChart(chartId, canvas, analyticsPayload) {
 //   sentiment: data.series or data.values
 // When in doubt we err on the side of showing — better to display a
 // "No data" placeholder than silently drop a real chart.
+// Every chart the guard rejects, with the reason and what the payload actually
+// held. Three of these guards have already shipped checking a field name the
+// aggregator never returns — `industry`, `flow` and `sentiment` were each
+// invisible for a while with perfectly good data behind them — and the failure
+// mode is silent: report.js deletes the placeholder and its caption, so nobody
+// can tell "the model never asked for a chart" from "the guard threw one away".
+// Read it in the console as `window.__lokaChartDrops`.
+const _drops = [];
+function _drop(chartId, reason, payload) {
+  const keys = payload && typeof payload === 'object'
+    ? (Array.isArray(payload) ? `array(${payload.length})` : Object.keys(payload).join(','))
+    : String(payload);
+  _drops.push({ chartId, reason, sawKeys: keys });
+  try {
+    // eslint-disable-next-line no-console
+    console.warn(`[chart-drop] ${chartId} — ${reason} · payload keys: ${keys}`);
+    if (typeof window !== 'undefined') window.__lokaChartDrops = _drops;
+  } catch { /* console unavailable — the array still holds the record */ }
+  return false;
+}
+
 export function hasChartData(chartId, analyticsPayload) {
-  if (!analyticsPayload) return false;
+  if (!analyticsPayload) return _drop(chartId, 'no analytics payload at all', null);
   // The dept-sentiment chart's data lives under `department_positions`, not a
   // key matching its chart id — remap so the guard reads the right object.
   const a = chartId === 'deptsentiment'
     ? analyticsPayload.department_positions
     : analyticsPayload[chartId];
-  if (!a || typeof a !== 'object') return false;
+  if (!a || typeof a !== 'object') {
+    return _drop(chartId, `payload has no usable "${chartId === 'deptsentiment' ? 'department_positions' : chartId}" object`,
+                 analyticsPayload);
+  }
   switch (chartId) {
     case 'gdp':
-      return (Array.isArray(a.series) && a.series.length > 0
-              && a.series.some(s => Array.isArray(s.values) && s.values.length))
-          || (Array.isArray(a.withConcert) && a.withConcert.length > 0);
+      return ((Array.isArray(a.series) && a.series.length > 0
+               && a.series.some(s => Array.isArray(s.values) && s.values.length))
+              || (Array.isArray(a.withConcert) && a.withConcert.length > 0))
+          || _drop(chartId, 'needs series[].values or withConcert[]', a);
     case 'industry':
       // aggregate_industry returns a BARE array [{label,value,...}] — `a` IS it.
       // (Old guard checked a.industries/a.values, which never exist → the
       // industry chart was always hidden even with real data.)
-      return (Array.isArray(a) && a.some(d => Number.isFinite(d && d.value)))
-          || (Array.isArray(a.industries) && a.industries.length > 0);
+      return ((Array.isArray(a) && a.some(d => Number.isFinite(d && d.value)))
+              || (Array.isArray(a.industries) && a.industries.length > 0))
+          || _drop(chartId, 'needs a bare array of {value} or industries[]', a);
     case 'flow':
       // aggregate_flow returns {sources:[...]} — check the real field.
-      return (Array.isArray(a.sources) && a.sources.length > 0)
-          || (Array.isArray(a.origins) && a.origins.length > 0);
+      return ((Array.isArray(a.sources) && a.sources.length > 0)
+              || (Array.isArray(a.origins) && a.origins.length > 0))
+          || _drop(chartId, 'needs sources[] or origins[]', a);
     case 'heatmap':
       // Geographic Heatmap is intentionally retired — the bubble-scatter proxy
       // was confusing (not a real map) and added little over the other figures.
       // Always report "no data" so report.js hides the placeholder + its caption
-      // wherever the LLM still asks for a [[chart:heatmap]].
-      return false;
+      // wherever the LLM still asks for a [[chart:heatmap]]. It is also out of
+      // the planner's whitelist now, so reaching here means a stale placeholder.
+      return _drop(chartId, 'chart type retired — always hidden', a);
     case 'sentiment':
       // aggregate_sentiment returns {timeline:[{round,score}]}; the renderer
       // needs ≥3 points. (Old guard checked a.series/a.values → sentiment was
       // always hidden even with a full timeline.)
-      return (Array.isArray(a.timeline) && a.timeline.length >= 3)
-          || (Array.isArray(a.series) && a.series.length > 0)
-          || (Array.isArray(a.values) && a.values.length > 0);
+      return ((Array.isArray(a.timeline) && a.timeline.length >= 3)
+              || (Array.isArray(a.series) && a.series.length > 0)
+              || (Array.isArray(a.values) && a.values.length > 0))
+          || _drop(chartId, 'needs timeline[] with 3+ points, or series[]/values[]', a);
     case 'deptsentiment':
       // Department roll-up: chartable only with ≥2 rounds and ≥1 series.
       return !!(a.has_data && a.timeline
                 && Array.isArray(a.timeline.rounds) && a.timeline.rounds.length >= 2
-                && Array.isArray(a.timeline.series) && a.timeline.series.length > 0);
+                && Array.isArray(a.timeline.series) && a.timeline.series.length > 0)
+          || _drop(chartId, 'needs has_data + timeline.rounds>=2 + timeline.series', a);
     case 'actionmix':
     case 'topvoices':
       // These aggregators return a bare array of {label,value}. `a` IS that
       // array — show if it has at least one positive-valued row.
-      return Array.isArray(a) && a.some(d => Number.isFinite(d && d.value) && d.value > 0);
+      return (Array.isArray(a) && a.some(d => Number.isFinite(d && d.value) && d.value > 0))
+          || _drop(chartId, 'needs a bare array with at least one value > 0', a);
     default:
       // Unknown chart id (no Canvas/ECharts renderer for it) — hide the
       // placeholder instead of rendering a grey "Unknown chart: xxx" box.
       // We can only paint charts we have a renderer for, so if there's no
       // entry in RENDERERS this id can never produce anything meaningful.
-      return false;
+      return _drop(chartId, 'no renderer exists for this chart id', a);
   }
 }
 

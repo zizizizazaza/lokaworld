@@ -694,7 +694,11 @@
 .bh-eng--mf { color: #fff; background: #1f1f1f; }
 .bh-eng--remi { color: #fff; background: #cc785c; }
 
-/* Card 02 carries an extra tag: it is the one benchmark with ground truth. */
+/* PARKED — nothing renders .bh-case-tags / .bh-badge / .bh-status / .bh-scope
+   any more. All three chips were dropped from the card header: two carried the
+   same string on all six cases, and the third counted rows the charts and the
+   unscored bullets already show (see caseCard). Kept so restoring a chip stays
+   a one-line change in the template; delete this block if that never happens. */
 .bh-case-tags { display: flex; align-items: center; gap: 8px; flex: none; }
 .bh-badge {
   font-family: var(--font-mono); font-size: 0.58rem; letter-spacing: 0.08em;
@@ -732,6 +736,59 @@
 .bh-answer { margin-bottom: 1.6rem; }
 .bh-answer-help { max-width: 82ch; margin: 0.4rem 0 0.9rem; font-family: var(--font-sans); font-size: 0.82rem; line-height: 1.55; color: #6b6b70; }
 .bh-answer-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; }
+
+/* ── Hub error charts ──────────────────────────────────────────────────────
+   Replaced the values table on every reference-column card. Bar height is
+   absolute error, so a short bar is a good forecast; the chart itself is built
+   in benchmark.js and mirrors the detail pages' null-baseline chart exactly, so
+   a card and the page it opens read as one family.
+
+   Styles are local (bh-ch-*) rather than imported from rif-benchmark.css: that
+   file is written against engine-benchmark.css's custom properties, and pulling
+   both into the hub would lay a second cascade over dark-landing.css, which is
+   what styles every other class on this screen. */
+.bh-ch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0.85rem; }
+/* One scored cell (gold, WTO-2019): a single chart turned on its side, running
+   the full measure of the card. It replaces a chart-left/figures-right split
+   whose left box was too narrow for the null RULE names these two cases use as
+   categories ("Carry the post-conflict level" at 34° ate half the plot) and
+   whose right column was two-thirds empty. See errCardWide() for the rest. */
+.bh-ch-grid.is-single { grid-template-columns: minmax(0, 1fr); }
+
+/* The ruler, under the bars it is measured from. Green because observed is
+   green everywhere on the site, and set apart from the entrants above because
+   it is not one of them. */
+.bh-ch-obs { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.55rem; padding: 0.5rem 0 0 0.7rem;
+  border-top: 1px solid rgba(0,0,0,0.07); border-left: 2px solid #2f7d4f; }
+.bh-ch-obs-lbl { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: #85858c; }
+.bh-ch-obs-val { font-family: var(--font-mono); font-size: 0.98rem; font-weight: 600; color: #2f7d4f; white-space: nowrap; }
+.bh-ch-obs-sub { font-family: var(--font-sans); font-size: 0.7rem; color: #9a9aa1; }
+.bh-ch-card { border: 1px solid rgba(0,0,0,0.1); border-radius: 4px; padding: 0.85rem 0.9rem 0.7rem; background: #fcfcfd; min-width: 0; overflow: hidden; }
+.bh-ch-top { display: flex; align-items: center; gap: 0.45rem; }
+/* Green square: every one of these charts measures distance from the observed
+   value, and green is the observed colour everywhere else on the site. */
+.bh-ch-sw { width: 9px; height: 9px; border-radius: 2px; background: #2f7d4f; flex: none; }
+.bh-ch-title { margin: 0; font-family: var(--font-sans); font-size: 0.78rem; font-weight: 600; line-height: 1.3; color: #26262b; }
+.bh-ch-note { margin: 0.3rem 0 0.1rem; font-family: var(--font-sans); font-size: 0.66rem; line-height: 1.4; color: #8a8a91; }
+/* The legend, once per card under the chart row — not repeated in every chart's
+   own caption, which is what it used to be (twice here, four times on SEP). */
+.bh-ch-legend { margin: 0.6rem 0 0; font-family: var(--font-sans); font-size: 0.68rem; line-height: 1.45; color: #8a8a91; }
+.bh-ch-plot { width: 100%; min-width: 0; max-width: 100%; }
+/* Rows no chart can carry. Six of the nineteen across the six cases, and each
+   one is a finding — a comparator that published nothing, an outcome that can
+   never be observed, a quantity on a different basis. */
+.bh-ch-unscored { margin: 0.85rem 0 0; padding: 0.7rem 0 0; list-style: none; border-top: 1px solid rgba(0,0,0,0.07); }
+.bh-ch-unscored li { position: relative; padding-left: 0.85rem; margin-bottom: 0.35rem; font-family: var(--font-sans); font-size: 0.72rem; line-height: 1.5; color: #7a7a80; }
+.bh-ch-unscored li::before { content: ''; position: absolute; left: 0; top: 0.5em; width: 4px; height: 4px; border-radius: 1px; background: #c4c4c4; }
+.bh-ch-unscored b { font-weight: 600; color: #4a4a50; }
+
+/* Scope chip. States the geography and how many of the case's cells an observed
+   figure can actually settle, so breadth is comparable across the six cards
+   instead of being buried in how each question happens to be worded. The cell
+   count is DERIVED from the headlines — see scopeCells() — because a chip that
+   disagreed with the charts under it would be worse than no chip. */
+.bh-scope { display: inline-flex; align-items: baseline; gap: 0.4rem; padding: 0.24rem 0.6rem; border: 1px solid rgba(0,0,0,0.14); border-radius: 3px; background: #fff; font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.04em; color: #4a4a50; white-space: nowrap; }
+.bh-scope em { font-style: normal; font-size: 0.55rem; letter-spacing: 0.12em; text-transform: uppercase; color: #9a9aa1; }
 .bh-ans { border: 1px solid rgba(0,0,0,0.1); border-left: 3px solid #2547f4; border-radius: 4px; padding: 0.95rem 1.1rem; background: #f6f8ff; }
 .bh-ans--mf { border-left-color: #1f1f1f; background: #fafafa; }
 .bh-ans.is-neg { border-left-color: #b03636; background: #fdf6f5; }

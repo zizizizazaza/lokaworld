@@ -35,15 +35,69 @@ export async function downloadElementAsPdf({
     const src = img.getAttribute('src') || '';
     if (/google\.com\/s2\/favicons|gstatic\.com\/faviconV2/.test(src)) img.remove();
   });
-  // Inline charts draw onto a <canvas> at runtime; cloneNode copies the
-  // element but NOT its bitmap, so the clone's charts are always blank.
-  // Remove them plus any trailing italic "*caption" paragraph.
-  clone.querySelectorAll('.inline-chart').forEach((chart) => {
-    const next = chart.nextElementSibling;
-    if (next && next.tagName === 'P' && (next.textContent || '').trim().startsWith('*')) {
-      next.remove();
+  // Inline charts draw onto a <canvas> (or an ECharts <canvas>/<svg>) at
+  // runtime. cloneNode copies the element but NOT the bitmap, so a cloned chart
+  // rasterizes blank — and the previous fix for that was to DELETE every chart
+  // before capture, which is why exported PDFs contained no figures at all
+  // while the on-screen report showed them.
+  //
+  // The bitmap does exist: it is on the live node the user is looking at. So
+  // walk the live charts and the cloned charts in parallel (cloneNode preserves
+  // document order, so index i matches) and swap each clone for a flat <img> of
+  // its live pixels. Anything that cannot be snapshotted still gets removed
+  // rather than left as an empty box.
+  const liveCharts = sourceEl.querySelectorAll('.inline-chart');
+  clone.querySelectorAll('.inline-chart').forEach((chartEl, i) => {
+    const live = liveCharts[i];
+    let dataUrl = '';
+    let w = 0;
+    let h = 0;
+    try {
+      const canvas = live && live.querySelector('canvas');
+      if (canvas && canvas.width && canvas.height) {
+        dataUrl = canvas.toDataURL('image/png');
+        // CSS box, not the backing store: echarts renders at devicePixelRatio,
+        // so canvas.width can be 2x the laid-out width and the image would
+        // print at double size.
+        const r = canvas.getBoundingClientRect();
+        w = Math.round(r.width) || canvas.width;
+        h = Math.round(r.height) || canvas.height;
+      } else if (live) {
+        // SVG renderer path: serialise the vector and hand it over as a data
+        // URI. html2canvas rasterises an <img> with an SVG source fine, where a
+        // cloned live <svg> can lose its computed styles.
+        const svg = live.querySelector('svg');
+        if (svg) {
+          const r = svg.getBoundingClientRect();
+          w = Math.round(r.width);
+          h = Math.round(r.height);
+          const xml = new XMLSerializer().serializeToString(svg);
+          dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+        }
+      }
+    } catch (err) {
+      // A tainted canvas (cross-origin pixels) throws on toDataURL. Fall
+      // through to removal — one missing figure beats a failed export.
+      dataUrl = '';
     }
-    chart.remove();
+
+    if (!dataUrl) {
+      const next = chartEl.nextElementSibling;
+      if (next && next.tagName === 'P' && (next.textContent || '').trim().startsWith('*')) {
+        next.remove();
+      }
+      chartEl.remove();
+      return;
+    }
+
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.style.cssText = `display:block;width:100%;max-width:${w}px;height:auto;`;
+    if (w) img.setAttribute('width', String(w));
+    if (h) img.setAttribute('height', String(h));
+    // Keep the wrapper's own margins so the figure does not collide with the
+    // caption paragraph the report puts underneath it.
+    chartEl.replaceChildren(img);
   });
   // Clean white print surface — tinted panel backgrounds rasterize muddy.
   clone.style.background = '#ffffff';
@@ -65,6 +119,23 @@ export async function downloadElementAsPdf({
   stage.appendChild(clone);
   document.body.appendChild(stage);
   try {
+    // The chart snapshots above are data URIs, and html2canvas reads the DOM
+    // synchronously — an <img> that has not decoded yet captures as blank, which
+    // would reproduce the original bug by a different route. Wait for every
+    // image in the clone to settle (resolve on error too, so one bad figure
+    // cannot hang the export), with a ceiling in case a decode never fires.
+    await Promise.race([
+      Promise.all([...clone.querySelectorAll('img')].map((img) => (
+        img.complete && img.naturalWidth
+          ? Promise.resolve()
+          : new Promise((res) => {
+              img.addEventListener('load', res, { once: true });
+              img.addEventListener('error', res, { once: true });
+            })
+      ))),
+      new Promise((res) => setTimeout(res, 4000)),
+    ]);
+
     const { default: html2canvas } = await import('html2canvas');
     const { jsPDF } = await import('jspdf');
     const filename = ((title || 'Loka Report')
