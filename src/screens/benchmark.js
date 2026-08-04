@@ -405,7 +405,9 @@ function errCard(COLS, h, nullsRow, cols = 2) {
   const rot = (longest * 6.2 + 8 <= per) ? 0 : 34;
 
   const option = {
-    grid: { left: 2, right: 2, top: 34, bottom: 2, containLabel: true },
+    // top: 20, not 34 — the bar label is one line now, so the reserved strip
+    // above the plot shrinks and the 14px goes back to bar height.
+    grid: { left: 2, right: 2, top: 20, bottom: 2, containLabel: true },
     tooltip,
     xAxis: {
       ...catAxis,
@@ -420,16 +422,16 @@ function errCard(COLS, h, nullsRow, cols = 2) {
       data: all.map(e => ({
         value: e.err,
         itemStyle: { color: e.colour, borderRadius: [3, 3, 0, 0] },
+        // The error only. A second line carrying "said <forecast>" used to sit
+        // under it, and on a card with four or five entrants it did not fit:
+        // "said +3.1% to +3.5%" is ~110px of text over a ~46px category band,
+        // so the labels overlapped each other and the bars. The forecast is not
+        // lost — the tooltip gives it against the observed figure, and the
+        // detail page states it in full. On the hub the bar length is the point.
         label: {
           show: true, position: 'top', distance: 5,
-          // "said" earns its four characters: the two stacked numbers are an
-          // error and a forecast, and without it a reader has to work out which
-          // is which from the caption above the chart.
-          formatter: `{v|${e.err}}\n{f|said ${e.shown}}`,
-          rich: {
-            v: { fontSize: 12, fontFamily: CH_MONO, color: '#1a1a1a', fontWeight: 600, lineHeight: 15 },
-            f: { fontSize: 9.5, fontFamily: CH_MONO, color: CH.faint, lineHeight: 12 },
-          },
+          formatter: String(e.err),
+          fontSize: 12, fontFamily: CH_MONO, color: '#1a1a1a', fontWeight: 600,
         },
       })),
     }],
