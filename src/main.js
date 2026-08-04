@@ -15,6 +15,8 @@ import { createRifBenchmark } from './screens/rif-benchmark.js';
 import { createLuxuryBenchmark } from './screens/luxury-benchmark.js';
 import { createTradeBenchmark } from './screens/trade-benchmark.js';
 import { createSepBenchmark } from './screens/sep-benchmark.js';
+import { createGoldBenchmark } from './screens/gold-benchmark.js';
+import { createWto2019Benchmark } from './screens/wto2019-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -259,7 +261,7 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -280,6 +282,10 @@ const NO_NAVBAR_SCREENS = new Set([
   11, // engine-benchmark   — own .aa-nav
   12, // rif-benchmark      — own .aa-nav
   13, // luxury-benchmark   — own .aa-nav
+  14, // trade-benchmark    — own .aa-nav
+  15, // sep-benchmark      — own .aa-nav
+  16, // gold-benchmark     — own .aa-nav
+  17, // wto2019-benchmark  — own .aa-nav
 ]);
 
 // Build the full URL for a destination screen from an explicit param model,
@@ -833,7 +839,21 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark);
+  // Index 16: benchmark 06 — the World Bank's 2024 gold price forecast. Same
+  // shape as 15; the first case scored in dollars rather than percentage points.
+  const goldBenchmark = createGoldBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  // Index 17: benchmark 06 — the WTO's 2019 trade forecast. Same series as
+  // index 14 at a different date, so the engine now has three scored years on
+  // one statistic. The only page whose Actual sits across zero from both
+  // entrants, and the only one where a null beats them both.
+  const wto2019Benchmark = createWto2019Benchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -878,6 +898,16 @@ function init() {
   // Benchmark 05 — the Fed's own projections, at #sep-benchmark.
   window.addEventListener('loka:open-sep-benchmark', () => {
     goToScreen(15);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 05 — the World Bank's 2024 gold price forecast, at #gold-benchmark.
+  window.addEventListener('loka:open-gold-benchmark', () => {
+    goToScreen(16);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 06 — the WTO's 2019 trade forecast, at #wto2019-benchmark.
+  window.addEventListener('loka:open-wto2019-benchmark', () => {
+    goToScreen(17);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.

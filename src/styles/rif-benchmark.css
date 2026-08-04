@@ -227,6 +227,9 @@
 }
 .rif-head--loka     { border-top-color: var(--rif-loka); }
 .rif-head--mirofish { border-top-color: var(--rif-mirofish); }
+/* Third predictor on the SEP page: the New York Fed DSGE. Shares the near-black
+   slot because it is a peer model, not a comparator publication. */
+.rif-head--dsge { border-top-color: #1f1f1f; }
 .rif-head--remi     { border-top-color: var(--rif-remi); }
 .rif-head-tag {
   display: block; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;

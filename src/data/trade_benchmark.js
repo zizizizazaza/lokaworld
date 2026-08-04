@@ -27,8 +27,8 @@
 export const TASK = {
   id: 'WTO-TRADE-2023',
   title: 'World merchandise trade volume — 2023 and 2024',
-  question: 'If the post-pandemic trade surge is over, does world merchandise trade grow or contract in 2023 — and how fast does it come back in 2024?',
-  eyebrow: 'Benchmark 04 · Trade · logistics · supply chain',
+  question: 'For a port operator planning terminal capacity: with the post-pandemic surge over, does WORLD merchandise volume shrink in 2023 — and how fast does it come back in 2024?',
+  eyebrow: 'Benchmark 03 · Trade · logistics · supply chain',
   asOf: '2026-08-03',
   forecastDate: '2023-04-05',
   subtitle: 'A hindcast set at 5 April 2023 — the day the WTO published its Global Trade Outlook — and checked against the WTO\'s own measurement of the two years that followed. Both sides answered on information available that day.',
