@@ -80,6 +80,30 @@ const hubChart = (height, option) => {
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&(?!(?:amp|lt|gt|quot|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// One tooltip for every hub chart. It was inlined twice, identically apart from
+// a max-width, which is how `appendToBody` came to be missing: fixing clipping in
+// one place would have left the other half of the cards clipped.
+//
+// appendToBody moves the tooltip's DOM out of the chart container and onto
+// document.body. Without it echarts renders the tooltip INSIDE the container,
+// where .bh-ch-card's `overflow: hidden` cuts it off at the card edge — badly on
+// the four-chart cards, whose cards are barely wider than the tooltip. Not
+// `confine: true`: that keeps the tooltip inside the plot rect, which on a 230px
+// card is the same problem wearing a different hat.
+const chTooltip = (all, obs, unit, maxWidth = 260) => ({
+  trigger: 'item', appendToBody: true,
+  backgroundColor: '#fff', borderColor: CH.line, borderWidth: 1,
+  textStyle: { color: '#1a1a1a', fontSize: 12, fontFamily: CH_SANS },
+  extraCssText: `box-shadow:0 4px 16px rgba(16,17,22,0.10);border-radius:6px;`
+              + `max-width:${maxWidth}px;white-space:normal;`,
+  formatter: (p) => {
+    const e = all[p.dataIndex];
+    return `<b>${esc(e.full)}</b>${e.isNull ? ' <span style="color:#949494">· null</span>' : ''}`
+      + `<br/>said ${esc(e.shown)} · observed ${esc(chFmt(obs, unit))}`
+      + (e.why ? `<br/><span style="color:#777">${esc(e.why)}</span>` : '');
+  },
+});
+
 // `rank` and the detail page's own eyebrow have to agree — a card numbered 01
 // that opens a page titled "Benchmark 02" reads as a mistake. Vancouver's page
 // carries no number of its own, so nothing collides.
@@ -357,17 +381,7 @@ function errCard(COLS, h, nullsRow, cols = 2) {
   // on the detail pages instead of leaving a third of it empty.
   const max = Math.max(...all.map(e => e.err), 0.001) * 1.06;
 
-  const tooltip = {
-    trigger: 'item', backgroundColor: '#fff', borderColor: CH.line, borderWidth: 1,
-    textStyle: { color: '#1a1a1a', fontSize: 12, fontFamily: CH_SANS },
-    extraCssText: 'box-shadow:none;border-radius:6px;max-width:250px;white-space:normal;',
-    formatter: (p) => {
-      const e = all[p.dataIndex];
-      return `<b>${esc(e.full)}</b>${e.isNull ? ' <span style="color:#949494">· null</span>' : ''}`
-        + `<br/>said ${esc(e.shown)} · observed ${esc(chFmt(obs, unit))}`
-        + (e.why ? `<br/><span style="color:#777">${esc(e.why)}</span>` : '');
-    },
-  };
+  const tooltip = chTooltip(all, obs, unit, 250);
 
   const catAxis = {
     type: 'category', data: all.map(e => e.name),
@@ -476,17 +490,7 @@ function errCardWide(COLS, h, nullsRow) {
     .map(e => ({ ...e, err: +Math.abs(e.value - obs).toFixed(3) }))
     .sort((a, b) => a.err - b.err);
 
-  const tooltip = {
-    trigger: 'item', backgroundColor: '#fff', borderColor: CH.line, borderWidth: 1,
-    textStyle: { color: '#1a1a1a', fontSize: 12, fontFamily: CH_SANS },
-    extraCssText: 'box-shadow:none;border-radius:6px;max-width:280px;white-space:normal;',
-    formatter: (p) => {
-      const e = all[p.dataIndex];
-      return `<b>${esc(e.full)}</b>${e.isNull ? ' <span style="color:#949494">· null</span>' : ''}`
-        + `<br/>said ${esc(e.shown)} · observed ${esc(chFmt(obs, unit))}`
-        + (e.why ? `<br/><span style="color:#777">${esc(e.why)}</span>` : '');
-    },
-  };
+  const tooltip = chTooltip(all, obs, unit, 280);
 
   const option = {
     // `right: 118` is a gutter, not padding: the end-of-bar labels are series

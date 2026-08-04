@@ -46,14 +46,33 @@ export async function downloadElementAsPdf({
   // document order, so index i matches) and swap each clone for a flat <img> of
   // its live pixels. Anything that cannot be snapshotted still gets removed
   // rather than left as an empty box.
-  const liveCharts = sourceEl.querySelectorAll('.inline-chart');
-  clone.querySelectorAll('.inline-chart').forEach((chartEl, i) => {
+  // BOTH container classes, in one selector so the live/clone index pairing
+  // stays aligned. report.js hydrates two different kinds of figure:
+  //   .inline-chart   — [[chart:xxx]] placeholders, canvas renderers
+  //   .inline-exhibit — data-exhibit JSON, mounted by renderExhibit() as an
+  //                     ECharts canvas nested in a .inline-chart__ec div
+  // The first version of this fix matched only .inline-chart, so exhibits — the
+  // titled, legended, multi-series figures that carry most of a report's real
+  // charts — were still deleted, and the PDF still came out with none.
+  const FIG = '.inline-chart, .inline-exhibit';
+  const liveCharts = sourceEl.querySelectorAll(FIG);
+  const cloneCharts = clone.querySelectorAll(FIG);
+  // Instrumented on purpose. Two rounds of this fix looked correct and still
+  // shipped a figureless PDF, so the export now says out loud what it found:
+  // read `window.__lokaPdfFigures` (or the console) after a download to see how
+  // many figures were located, how many were snapshotted, and why any failed.
+  const figLog = { found: cloneCharts.length, live: liveCharts.length, ok: 0, failed: [] };
+  clone.querySelectorAll(FIG).forEach((chartEl, i) => {
     const live = liveCharts[i];
     let dataUrl = '';
     let w = 0;
     let h = 0;
+    let why = '';
     try {
       const canvas = live && live.querySelector('canvas');
+      if (!live) why = 'no matching live element at this index';
+      else if (!canvas) why = `live has no <canvas> (children: ${[...live.children].map(n => n.className || n.tagName).join('|') || 'none'})`;
+      else if (!canvas.width || !canvas.height) why = `canvas is ${canvas.width}x${canvas.height}`;
       if (canvas && canvas.width && canvas.height) {
         dataUrl = canvas.toDataURL('image/png');
         // CSS box, not the backing store: echarts renders at devicePixelRatio,
@@ -79,9 +98,15 @@ export async function downloadElementAsPdf({
       // A tainted canvas (cross-origin pixels) throws on toDataURL. Fall
       // through to removal — one missing figure beats a failed export.
       dataUrl = '';
+      why = `threw: ${err && err.name}: ${err && err.message}`;
     }
 
     if (!dataUrl) {
+      figLog.failed.push({
+        i,
+        cls: chartEl.className,
+        why: why || 'no canvas and no svg found',
+      });
       const next = chartEl.nextElementSibling;
       if (next && next.tagName === 'P' && (next.textContent || '').trim().startsWith('*')) {
         next.remove();
@@ -95,10 +120,24 @@ export async function downloadElementAsPdf({
     img.style.cssText = `display:block;width:100%;max-width:${w}px;height:auto;`;
     if (w) img.setAttribute('width', String(w));
     if (h) img.setAttribute('height', String(h));
-    // Keep the wrapper's own margins so the figure does not collide with the
-    // caption paragraph the report puts underneath it.
-    chartEl.replaceChildren(img);
+
+    // Replace ONLY the drawing surface, never the whole container. An exhibit's
+    // title and subtitle are DOM siblings of the canvas — report.js sets
+    // host.innerHTML to .inline-chart__caption + .inline-chart__sub and THEN
+    // appends the .inline-chart__ec div that echarts draws into. Calling
+    // replaceChildren() on the container would have printed the figure and
+    // silently dropped its title.
+    const surface = chartEl.querySelector('.inline-chart__ec, canvas, svg');
+    if (surface && surface.parentNode) surface.parentNode.replaceChild(img, surface);
+    else chartEl.appendChild(img);
+    figLog.ok += 1;
   });
+  try {
+    console.info(`[pdf-figures] found ${figLog.found} (live ${figLog.live}) · snapshotted ${figLog.ok} · failed ${figLog.failed.length}`);
+    figLog.failed.forEach(f => console.warn(`[pdf-figures] #${f.i} ${f.cls} — ${f.why}`));
+    if (typeof window !== 'undefined') window.__lokaPdfFigures = figLog;
+  } catch { /* console unavailable */ }
+
   // Clean white print surface — tinted panel backgrounds rasterize muddy.
   clone.style.background = '#ffffff';
   clone.style.padding = '24px';
