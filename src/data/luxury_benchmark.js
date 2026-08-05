@@ -36,7 +36,14 @@ export const TASK = {
   id: 'LUX-2024',
   title: 'China\'s personal luxury goods market, 2024 — against McKinsey\'s regional call',
   question: 'With the post-pandemic luxury surge fading, McKinsey put China first of its three regions for 2024. How much did China actually grow?',
-  eyebrow: 'Benchmark 02 · Consumer · demand',
+  // No number. This case held the Benchmark 02 slot until August 2026, when the
+  // World Bank copper/nickel case took it — on structure, not score: forecasting
+  // against McKinsey while being settled by Bain puts two different consultancies
+  // on the two sides, the ruler is a private index rather than a public series,
+  // and three of the five rows below can never be settled. The page stays live
+  // and reachable; it simply carries no rank of its own, exactly as the withdrawn
+  // Vancouver page does, so nothing collides with the new 02.
+  eyebrow: 'Consumer · demand · retired from the hub',
   asOf: '2026-08-02',
   forecastDate: '2023-11-28',
   // The cut-off is McKinsey's own publication date, so both sides answered on

@@ -465,7 +465,7 @@ function nullBaselines() {
       value: h[k].value, shown: h[k].band || String(h[k].value), isNull: false,
     }));
     const ns = r.nulls.map(n => ({
-      name: n.label, full: n.label, colour: C.pend,
+      name: n.label, full: n.full || n.label, colour: C.pend,
       value: n.value, shown: fmt(n.value, r.unit), isNull: true, why: n.why,
     }));
 

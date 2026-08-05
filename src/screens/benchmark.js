@@ -39,6 +39,10 @@ import { NULLS as TRD_NULLS } from '../data/trade_benchmark.js';
 import { NULLS as SEP_NULLS } from '../data/sep_benchmark.js';
 import { NULLS as GLD_NULLS } from '../data/gold_benchmark.js';
 import { NULLS as W19_NULLS } from '../data/wto2019_benchmark.js';
+// Benchmark 02 as of August 2026 — the World Bank's copper and nickel forecasts.
+// It took the slot the McKinsey luxury case held; that case's imports stay above
+// because its page is still reachable, only its hub card is withdrawn.
+import { TASK as MTL_TASK, HEADLINES as MTL_HEADLINES, COLUMNS as MTL_COLUMNS, NULLS as MTL_NULLS } from '../data/metals_benchmark.js';
 
 const nullRows = (N) => ((N && N.rows) || []);
 
@@ -136,19 +140,36 @@ const BENCH_CASES = [
   },
   {
     rank: '02',
-    kicker: 'Consumer · demand · China personal luxury goods',
-    question: LUX_TASK.question,
-    // Two entrants, not three: MiroFish was not run on this task. McKinsey is a
-    // dated publication rather than a run, same as REMI above.
-    engines: ['LokaWorld', 'McKinsey'],
+    kicker: 'Economics · finance · commodities · copper and nickel',
+    question: MTL_TASK.question,
+    engines: ['LokaWorld', 'World Bank'],
     enginesLabel: 'Compared',
     status: 'Live',
     badge: 'Checked against observed data',
-    // The honest headline for this card. "Both wrong" is the finding, and
-    // burying it would make the page look like a win it is not.
-    foot: 'Both forecasts missed — the outturn was a 19-point contraction nobody called. Scored on the one cell where both published a number, plus the regional ordering.',
-    open: 'loka:open-luxury-benchmark',
+    // The split is the finding, and it is the reason the case uses two metals.
+    // A card that advertised only the copper win would be selling the half of
+    // the page that flatters us.
+    foot: 'The World Bank missed both metals in OPPOSITE directions — 14.7% too low on copper, 18.9% too high on nickel. The engine won copper by a factor of 3.7 on error and by direction, and lost nickel by 1.5% of the price. Neither of them saw the nickel fall.',
+    open: 'loka:open-metals-benchmark',
   },
+  // Benchmark 02 was the McKinsey personal-luxury case until August 2026. It was
+  // withdrawn from the hub on STRUCTURE, not score: its comparator was McKinsey
+  // and its ruler was Bain — two different consultancies — its ruler was a
+  // private index a reader cannot independently check, and three of its five
+  // rows could never be settled. The page is untouched and still live at
+  // #luxury-benchmark; restoring the card is uncommenting this entry, and its
+  // eyebrow has had its number removed so nothing collides with the new 02.
+  // {
+  //   rank: '02',
+  //   kicker: 'Consumer · demand · China personal luxury goods',
+  //   question: LUX_TASK.question,
+  //   engines: ['LokaWorld', 'McKinsey'],
+  //   enginesLabel: 'Compared',
+  //   status: 'Live',
+  //   badge: 'Checked against observed data',
+  //   foot: 'Both forecasts missed — the outturn was a 19-point contraction nobody called. Scored on the one cell where both published a number, plus the regional ordering.',
+  //   open: 'loka:open-luxury-benchmark',
+  // },
   {
     rank: '03',
     kicker: 'Trade · logistics · supply chain · world merchandise trade volume',
@@ -367,7 +388,7 @@ function errCard(COLS, h, nullsRow, cols = 2) {
     }));
 
   const ns = ((nullsRow && nullsRow.nulls) || []).map(n => ({
-    name: n.label, full: n.label, colour: CH.pend,
+    name: n.label, full: n.full || n.label, colour: CH.pend,
     value: n.value, shown: chFmt(n.value, nullsRow.unit || unit),
     isNull: true, why: n.why,
   }));
@@ -399,6 +420,11 @@ function errCard(COLS, h, nullsRow, cols = 2) {
   // chart holds two bars, and only gets tight at five. 34° was applied to all of
   // them, costing ~35px of plot height and legibility where there was room to
   // spare. ~6.2px per character at 10.5px sans, plus a gutter.
+  //
+  // At five bars in a four-card row the slot is ~58px (~8 characters). Nulls
+  // that used to read "Hit the target" / "Long-run trend" are shortened in the
+  // data so this stays at 0° and the row shares one baseline with the two-bar
+  // neighbours; `full` + `why` still carry the long form in the tooltip.
   const cell = cols <= 2 ? 580 : 1160 / cols;
   const per = cell / all.length;
   const longest = Math.max(...all.map(e => String(e.name).length));
@@ -483,7 +509,7 @@ function errCardWide(COLS, h, nullsRow) {
     }));
 
   const ns = ((nullsRow && nullsRow.nulls) || []).map(n => ({
-    name: n.label, full: n.label, colour: CH.pend,
+    name: n.label, full: n.full || n.label, colour: CH.pend,
     value: n.value, shown: chFmt(n.value, nullsRow.unit || unit),
     isNull: true, why: n.why,
   }));
@@ -643,7 +669,14 @@ function caseCard(c) {
       comparator: 'remi', nulls: nullRows(RIF_NULLS),
       help: 'Three predictors. One row was never asked for — REMI\'s own native quantity, kept so the metrics are not chosen to favour one side.',
     });
+  } else if (c.open === 'loka:open-metals-benchmark') {
+    body = benchSummary(MTL_COLUMNS, MTL_HEADLINES, {
+      comparator: 'wb', nulls: nullRows(MTL_NULLS),
+      help: 'Two metals from one table, and the comparator missed them in OPPOSITE directions — 14.7% too low on copper, 18.9% too high on nickel. That split is why the case uses two cells: one commodity cannot separate a reasoned answer from a directional bet.',
+    });
   } else if (c.open === 'loka:open-luxury-benchmark') {
+    // Card withdrawn from the hub — see BENCH_CASES — but the page is still
+    // reachable and this branch keeps it rendering if it is ever restored.
     body = benchSummary(LUX_COLUMNS, LUX_HEADLINES, {
       comparator: 'mckinsey', nulls: nullRows(LUX_NULLS),
       help: 'Only China has a number on both sides: McKinsey published no global luxury figure and reports Europe and the US qualitatively.',

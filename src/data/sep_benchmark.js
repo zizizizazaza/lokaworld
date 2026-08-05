@@ -35,7 +35,10 @@
 export const TASK = {
   id: 'FOMC-SEP-2024',
   title: 'US macroeconomy 2024 — against the Fed\'s own projections',
-  question: 'A sovereign fund setting its 2024 allocation needs one thing settled: does the tightest policy in two decades actually slow the UNITED STATES economy — and where do US rates end the year?',
+  // "How far … actually" leaves room for the answer this page reports, which is
+  // that it barely slowed at all. "How much does it slow" would presuppose a
+  // slowdown and give the finding away in the title.
+  question: 'How far does the UNITED STATES economy actually slow in 2024 under the tightest policy in two decades — and where do US rates end the year?',
   eyebrow: 'Benchmark 04 · Economics · finance',
   asOf: '2026-08-03',
   forecastDate: '2023-12-13',
@@ -278,15 +281,19 @@ export const NULLS = {
     {
       key: 'gdp', label: 'Real GDP growth, 2024', observed: 2.5, unit: '%',
       nulls: [
-        { label: 'Carry Q3 2023', value: 5, why: 'assume the ~5% annualised third quarter simply continues' },
-        { label: 'Long-run trend', value: 2, why: 'assume the economy reverts to its roughly 2% trend rate' },
+        // Axis labels stay ≤8 chars: a 4-card hub row leaves ~58px per bar when
+        // the chart holds five, and anything longer rotates 34° — which is what
+        // made GDP / Core PCE taller at the bottom than the two-bar neighbours.
+        // Full wording lives in `why` (tooltip) and the detail page.
+        { label: 'Carry Q3', full: 'Carry Q3 2023', value: 5, why: 'assume the ~5% annualised Q3 2023 rate simply continues' },
+        { label: 'Trend', full: 'Long-run trend', value: 2, why: 'assume the economy reverts to its roughly 2% long-run trend rate' },
       ],
     },
     {
       key: 'corepce', label: 'Core PCE inflation, 2024', observed: 2.8, unit: '%',
       nulls: [
-        { label: 'No change', value: 3.5, why: 'assume October 2023\'s 3.5% year-on-year rate persists' },
-        { label: 'Hit the target', value: 2, why: 'assume the Fed\'s 2% objective is reached' },
+        { label: 'Hold', full: 'No change', value: 3.5, why: 'assume October 2023\'s 3.5% year-on-year rate persists' },
+        { label: 'Target', full: 'Hit the target', value: 2, why: 'assume the Fed\'s 2% objective is reached' },
       ],
     },
   ],

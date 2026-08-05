@@ -34,6 +34,9 @@ import brexitProductivityReport from './reports/brexit-productivity.js';
 import glp1EconomyReport from './reports/glp1-economy.js';
 import aiDatacenterPowerReport from './reports/ai-datacenter-power.js';
 import worldCup2026Report from './reports/world-cup-2026.js';
+import usMacro2024Report from './reports/us-macro-2024.js';
+import gold2024Report from './reports/gold-2024.js';
+import wtoTrade2019Report from './reports/wto-trade-2019.js';
 import tariffsIncidenceReport from './reports/tariffs-incidence.js';
 
 // Small helper so KG authoring stays terse.
@@ -313,7 +316,7 @@ export const USE_CASE_DEMOS = [
     },
     methodNarrative: 'We instantiate a <b>495-agent</b> world model of the actors in this decision — HKMA and Hong Kong government bodies, Cyberport and Invest Hong Kong, licensed issuers, professional-service firms and talent — and run it over <b>10 rounds</b> against a no-hub / status-quo counterfactual, letting each agent form and revise positions as the hub build-out unfolds. Firm formation, taxable activity, talent, jobs and settlement volume are read off the agents\' aggregated behaviour; figures are scenario estimates grounded in the public sources cited throughout.',
     method: [
-      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 495 autonomous agents over 10 rounds, forward projection.' },
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — 504 autonomous agents over 10 rounds, forward projection.' },
       { key: 'baseline', title: 'Baseline vs. hub', status: 'active', detail: 'Dual-scenario run — a no-hub / status-quo counterfactual and the hub scenario; every figure is the deviation between them.' },
       { key: 'sources', title: 'Data sources', status: 'active', detail: 'HKMA stablecoin-issuer regulatory regime; Cyberport 2024/25 Annual Report and CEO report; public fintech-cluster evidence cited in the report.' },
     ],
@@ -962,6 +965,302 @@ export const USE_CASE_DEMOS = [
     report: tariffsIncidenceReport, // real generated report (./reports/tariffs-incidence.js)
     kg: tariffsIncidenceReport.kg,
   },
+  // ── 18 · Macro forecast — US calendar 2024 from a Q3-2023 baseline ────
+  {
+    id: 'us-macro-2024',
+    scenario: 'From a Q3 2023 baseline, firms, households, workers, banks and insurers each form a view on where the US economy lands in calendar 2024 — and the Fed Chair and the systemically important banks do not agree on the rate path that gets there.',
+    params: { timeHorizon: '52w' },
+    // No `run` block on purpose — see the module header for why this case states
+    // no agent count. `params.agentCount` is omitted for the same reason.
+    heroFinding: 'It slows without breaking, and the cuts arrive late. The integrated forecast puts 2024 real GDP growth at <b>2.1–2.5%</b> (midpoint <b>2.3%</b>), unemployment at <b>3.9–4.3%</b> (midpoint <b>4.1%</b>) and core PCE at <b>3.1–3.5%</b> (midpoint <b>3.3%</b>), with the fed funds rate down to <b>4.25–4.75%</b> by year-end — first cut late Q3 to Q4. That single path is a compromise between two irreconcilable positions: the Fed Chair holds <b>5.25–5.50%</b> through Q2 to protect inflation credibility, while the systemically important banks want cuts by mid-Q3 to stop deposit outflows and a bank-driven credit squeeze. Figures are scenario estimates, not forecasts.',
+    research: {
+      decision: 'The Federal Reserve Board, setting the 2024 rate path from a Q3-2023 starting point — how far to hold, when to cut, and whether disinflation arrives without forcing a contraction.',
+      question: 'Not how to model the economy, but where calendar 2024 actually lands: how much growth decelerates, how much labour slack opens up, how far core inflation falls — and whether that is far enough to justify cuts.',
+      shock: 'The 2023 tightening cycle, with fed funds at 5.25–5.50% as of Q3 2023, transmitting through household balance sheets, business capex and bank credit supply.',
+      baseline: 'Counterfactual = a US economy in which the 2023 tightening never happened. Every figure is a deviation from that baseline, not a level.',
+      outcomeVars: 'Real GDP growth · unemployment rate · core PCE inflation · year-end fed funds rate · rate-cut timing · organisational divergence between the Fed Chair and the banks.',
+      horizonLabel: 'Calendar 2024, forecast from a Q3-2023 baseline',
+    },
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — firms, households, workers, banks, insurers and the federal statistical and supervisory agencies over 10 rounds, projected forward from a Q3-2023 baseline.' },
+      { key: 'baseline', title: 'Baseline vs. tightening', status: 'active', detail: 'Dual-scenario run — a no-tightening counterfactual and the observed 2023 tightening path; every figure is the deviation between them.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'BEA national accounts, Bureau of Labor Statistics employment and wage series, FOMC communications, and private forecasters (Blue Chip, Bloomberg) as referenced in the report. Named in prose; this run carries no linked citations.' },
+    ],
+    methodHeadline: 'We rebuild the 2024 outlook as a live multi-agent world model, run over <b>10 rounds</b> from a Q3-2023 baseline against a US economy where the 2023 tightening never happened.',
+    methodNarrative: 'The Federal Reserve Board, Treasury, BLS, BEA and the bank regulators sit alongside systemically important banks, regional lenders, rating agencies, forecasting firms, non-financial corporates, CRE developers, households and workers. Each forms and revises a position on growth, employment, inflation and the rate path as the others move, so the published forecast is the settled compromise rather than any one desk\'s view.',
+    outcome: {
+      // Absolute-error bars — same chart idiom as the #benchmark hub (errCard
+      // grid): four scored cells, bar height = |forecast − observed|.
+      type: 'errorBars',
+      metric: 'Absolute error vs the 2024 outturn — growth, rates, jobs, inflation',
+      horizon: 'calendar 2024, forecast from a Q3-2023 baseline · scored against observed data',
+      axisLabel: 'Bar length is distance from the observed figure · shorter is better',
+      headline: 'The economy slows without breaking — growth <b>2.1–2.5%</b>, unemployment <b>3.9–4.3%</b>, core PCE <b>3.1–3.5%</b> — but no single rate path satisfies both inflation credibility and financial stability.',
+      headlineLabel: 'integrated forecast, year-end 2024',
+      unit: '%',
+      signed: false,
+      light: true,
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'On growth the engine is <b>0.2</b> out against the SEP\'s <b>1.1</b> and the DSGE\'s <b>1.3</b> — and it beats the long-run-trend null (<b>0.5</b>) too. Unemployment is an exact tie at <b>0.1</b>. Core PCE is the one cell the Committee wins, by <b>0.1</b>. The funds-rate margin (<b>0.125</b> vs <b>0.225</b>) sits inside noise.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_4b3f · 10 rounds) vs FOMC SEP Dec 2023 + NY Fed DSGE · outturns from BEA / BLS / FOMC',
+      errorCharts: [
+        {
+          chartTitle: 'Real GDP growth, 2024',
+          unit: '%',
+          observed: { value: 2.5, band: '+2.5%', asOf: '2024 Q4 over 2023 Q4' },
+          errorBars: [
+            { name: 'Loka', full: 'LokaWorld', value: 2.3, shown: '+2.1% to +2.5%', colour: 'loka' },
+            { name: 'SEP', full: 'FOMC SEP', value: 1.4, shown: '+1.4%', colour: 'remi' },
+            { name: 'DSGE', full: 'NY Fed DSGE', value: 1.2, shown: '+1.2%', colour: 'dsge' },
+            { name: 'Trend', full: 'Long-run trend', value: 2, shown: '2%', colour: 'null', isNull: true, why: 'assume the economy reverts to its roughly 2% long-run trend rate' },
+            { name: 'Carry Q3', full: 'Carry Q3 2023', value: 5, shown: '5%', colour: 'null', isNull: true, why: 'assume the ~5% annualised Q3 2023 rate simply continues' },
+          ],
+        },
+        {
+          chartTitle: 'Federal funds rate, end-2024',
+          unit: '%',
+          observed: { value: 4.375, band: '4.25–4.50%', asOf: 'December 2024' },
+          errorBars: [
+            { name: 'Loka', full: 'LokaWorld', value: 4.5, shown: '4.25% to 4.75%', colour: 'loka' },
+            { name: 'SEP', full: 'FOMC SEP', value: 4.6, shown: '4.6%', colour: 'remi' },
+          ],
+        },
+        {
+          chartTitle: 'Unemployment rate, 2024 Q4',
+          unit: '%',
+          observed: { value: 4.2, band: '4.2%', asOf: '2024 Q4 average' },
+          errorBars: [
+            { name: 'Loka', full: 'LokaWorld', value: 4.1, shown: '3.9% to 4.3%', colour: 'loka' },
+            { name: 'SEP', full: 'FOMC SEP', value: 4.1, shown: '4.1%', colour: 'remi' },
+          ],
+        },
+        {
+          chartTitle: 'Core PCE inflation, 2024',
+          unit: '%',
+          observed: { value: 2.8, band: '+2.8%', asOf: '2024 Q4 over 2023 Q4' },
+          errorBars: [
+            { name: 'Loka', full: 'LokaWorld', value: 3.3, shown: '+3.1% to +3.5%', colour: 'loka' },
+            { name: 'SEP', full: 'FOMC SEP', value: 2.4, shown: '+2.4%', colour: 'remi' },
+            { name: 'DSGE', full: 'NY Fed DSGE', value: 2.2, shown: '+2.2%', colour: 'dsge' },
+            { name: 'Hold', full: 'No change', value: 3.5, shown: '3.5%', colour: 'null', isNull: true, why: 'assume October 2023\'s 3.5% year-on-year rate persists' },
+            { name: 'Target', full: 'Hit the target', value: 2, shown: '2%', colour: 'null', isNull: true, why: 'assume the Fed\'s 2% objective is reached' },
+          ],
+        },
+      ],
+      conclusion: 'The 2023 tightening slows the US economy through 2024 without tipping it over: real GDP growth <b>2.1–2.5%</b> (midpoint <b>2.3%</b>), unemployment <b>3.9–4.3%</b> (midpoint <b>4.1%</b>), core PCE <b>3.1–3.5%</b> (midpoint <b>3.3%</b>). Disinflation arrives, but not to target — and it arrives partly because banks tighten credit on their own, independent of any further Fed decision. That is why the year-end rate lands at <b>4.25–4.75%</b>, below the Fed Chair\'s hold and below what the banks asked for. Figures are scenario estimates, not forecasts.',
+      kpis: [
+        { value: '2.1–2.5%', label: '2024 real GDP growth', sub: 'midpoint 2.3% — a slowdown, not a recession', foot: 'net · calendar 2024 · vs. no-tightening baseline', primary: true },
+        { value: '3.9–4.3%', label: '2024 unemployment', sub: 'midpoint 4.1%; labour slack is what enables the disinflation', foot: 'net · calendar 2024 · vs. baseline' },
+        { value: '3.1–3.5%', label: '2024 core PCE', sub: 'inflation falls but does not reach target', foot: 'net · calendar 2024 · vs. baseline' },
+      ],
+      findings: [
+        { n: '01', title: 'A slowdown, not a recession', body: 'Household balance-sheet repair, deferred business capex and tighter credit together bring real GDP growth to <b>2.1–2.5%</b> and push unemployment to <b>3.9–4.3%</b>. Those are the mechanisms demand-side recession models describe, operating at a magnitude that stops short of one — growth below <b>1.0%</b> is what would trigger the recession branch of the forecast tree.' },
+        { n: '02', title: 'The banks tighten credit whether or not the Fed does', body: 'Regional and systemically important lenders pull back on their own, to defend deposits and margins. That credit tightening is independent of further Fed decisions, and it delivers part of the disinflation the Fed is trying to engineer — which is why the settled year-end rate sits below the Fed Chair\'s own hold path.' },
+        { n: '03', title: 'No single rate path satisfies both mandates', body: 'The Fed Chair holds <b>5.25–5.50%</b> through Q2 to anchor inflation expectations; the systemically important banks want <b>4.5–5.0%</b> by year-end to forestall deposit flight and a credit crunch. The integrated forecast of <b>4.25–4.75%</b> is a compromise neither desk would have chosen, and the report says so rather than presenting it as consensus.' },
+      ],
+      distribution: {
+        winLabel: 'Where the adjustment lands softly',
+        loseLabel: 'Who carries the tightening',
+        winners: [
+          'Inflation credibility — core PCE falls to <b>3.1–3.5%</b> without a contraction',
+          'Borrowers who reach the late-Q3 to Q4 cuts intact',
+          'Depositors, as banks compete for balances',
+        ],
+        losers: [
+          'Workers — unemployment rises to <b>3.9–4.3%</b>, and that slack is the mechanism',
+          'Firms needing credit in H1, before any cut arrives',
+          'Commercial real estate and regional lenders, tightening into their own funding pressure',
+        ],
+      },
+      details: [
+        'Integrated forecast for calendar 2024: real GDP <b>2.1–2.5%</b> (midpoint 2.3%), unemployment <b>3.9–4.3%</b> (midpoint 4.1%), core PCE <b>3.1–3.5%</b> (midpoint 3.3%), fed funds <b>4.25–4.75%</b> by year-end.',
+        'Rate-path divergence: Fed Chair holds <b>5.25–5.50%</b> through Q2 then cuts <b>25–50 bps</b>; systemically important banks want <b>4.5–5.0%</b> by year-end with cuts from mid-Q3.',
+        'Bank credit tightening proceeds independently of further Fed decisions and delivers part of the disinflation, pulling the settled rate below both stated positions.',
+        'Growth below <b>1.0%</b> is the stated trigger for the recession branch; the base case does not reach it.',
+      ],
+    },
+    hero: [
+      { num: '<em>2.1–2.5</em>%', label: '2024 real GDP growth<br><span>midpoint 2.3% — a slowdown, not a recession</span>' },
+      { num: '<em>3.1–3.5</em>%', label: '2024 core PCE<br><span>inflation falls, but not to target</span>' },
+      { num: '<em>4.25–4.75</em>%', label: 'Fed funds by year-end<br><span>below both the Fed Chair and the banks</span>' },
+    ],
+    report: usMacro2024Report, // real generated report (./reports/us-macro-2024.js)
+    kg: usMacro2024Report.kg,
+  },
+
+  // ── 19 · Commodity hindcast — gold in calendar 2024, vs the World Bank ──
+  {
+    id: 'gold-2024',
+    scenario: 'Set at 26 October 2023, the release date on the World Bank\'s own forecast table: central banks, institutional investors, jewellery retailers and miners each hold a position on where gold averages over calendar 2024, with real rates at a two-decade high and a war just started in the Middle East.',
+    params: { timeHorizon: '52w' },
+    // No `run` block and no `composition` on the report — see the module header.
+    heroFinding: 'Neither called the rally, but the engine was less wrong. Gold averaged <b>$2,388</b> over 2024. From the same date, on the same series and the same annual-average definition, the World Bank printed <b>$1,900</b> and this run <b>$1,950–$2,050</b> — errors of <b>$488</b> and <b>$388</b> on the midpoint, a <b>20.5%</b> smaller miss that survives every way of collapsing a band to a point. What separates them is the mechanism: the World Bank attributed gold to the dollar, real rates and geopolitics, and its executive summary mentions central bank purchases <b>zero</b> times. This run\'s headline names central bank accumulation as the dominant driver — which is what actually drove 2024. Figures are scenario estimates, not forecasts.',
+    methodHeadline: 'We rebuild the 2024 gold question as a live multi-agent world model, run over <b>10 rounds</b> from October 2023 conditions — scored against the World Bank\'s forecast for the same year.',
+    methodNarrative: 'The Federal Reserve and FOMC, the ECB, the People\'s Bank of China, the Bank of England, the IMF, the LBMA and the CFTC sit alongside the World Gold Council, institutional asset managers, jewellery retailers and mining producers. Each holds and revises a price position as the others move, so the published band is the settled disagreement rather than any one desk\'s call.',
+    research: {
+      decision: 'A reserve manager or allocator deciding what to assume for gold across 2024 — with the World Bank\'s published number on the table as the default.',
+      question: 'Not whether gold rises, but what it averages over the whole of calendar 2024 — and whether a multi-agent run beats the institutional forecast available on the same day.',
+      shock: 'October 2023 conditions: real rates at a two-decade high, the Middle East conflict days old, and gold already up 8% since it began.',
+      baseline: 'Comparator = the World Bank\'s Commodity Markets Outlook forecast of $1,900 for 2024, published 26 October 2023. Reference = the realised annual average in a later edition of the same table.',
+      outcomeVars: 'Average 2024 spot price · error against the outturn · error against the World Bank · the driver each side named.',
+      horizonLabel: 'Calendar 2024, hindcast set at 26 October 2023',
+    },
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — central banks, institutional investors, jewellery retailers and mining producers over 10 rounds, projected forward from October 2023 conditions.' },
+      { key: 'baseline', title: 'Scored against', status: 'active', detail: 'The World Bank\'s own $1,900 forecast for 2024 (Commodity Markets Outlook, 26 Oct 2023), with the realised annual average read from the same table in a later edition — same institution, same series, same unit.' },
+      { key: 'sources', title: 'Data sources', status: 'active', detail: 'World Bank Commodity Markets Outlook (forecast and outturn), LBMA price series, World Gold Council demand data, and central bank reserve disclosures as referenced in the report. Named in prose; this run carries no linked citations.' },
+    ],
+    outcome: {
+      // Absolute-error bars — same chart idiom as the #benchmark hub (errCard):
+      // bar height is |forecast − observed|, shorter is better; grey = null.
+      type: 'errorBars',
+      metric: 'Average 2024 gold price — absolute error vs the outturn',
+      chartTitle: 'Average gold price, calendar 2024',
+      horizon: 'calendar 2024, hindcast set at 26 October 2023',
+      axisLabel: 'Dollar error per troy ounce · shorter is better',
+      headline: 'Gold averaged <b>$2,388</b> in 2024. Both forecasts undershot — the World Bank by <b>$488</b>, this run by <b>$388</b>.',
+      headlineLabel: 'midpoint error, calendar 2024',
+      unit: '$',
+      signed: false,
+      light: true,
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'The engine\'s <b>20.5%</b> smaller error holds however a band is collapsed to a point — nearest edge <b>338</b>, midpoint <b>388</b>, furthest edge <b>438</b>, against <b>488</b> in all three. Both underestimated, by <b>16.2%</b> and <b>20.4%</b> of the outturn. The stronger null — carry 2022 and add the 8% already in the brief — lands at <b>$443</b>: the engine beats it, the World Bank does not.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_e768 · 10 rounds) vs World Bank Commodity Markets Outlook, 26 Oct 2023 · outturn from the same table in a later edition',
+      observed: { value: 2388, band: '$2,388', asOf: 'calendar 2024 average' },
+      errorBars: [
+        { name: 'Loka', full: 'LokaWorld', value: 2000, shown: '$1,950–$2,050', colour: 'loka' },
+        { name: 'World Bank', full: 'World Bank', value: 1900, shown: '$1,900', colour: 'remi' },
+        { name: 'Carry post-conflict', full: 'Carry the post-conflict level', value: 1945, shown: '$1,945', colour: 'null', isNull: true, why: 'take the brief\'s 2022 average and add the 8% it says gold has risen since 7 October' },
+        { name: 'Carry 2022', full: 'Carry 2022', value: 1801, shown: '$1,801', colour: 'null', isNull: true, why: 'assume the $1,801 average the brief gives for 2022 simply repeats' },
+      ],
+      conclusion: 'Gold averaged <b>$2,388</b> per troy ounce over calendar 2024. Set at 26 October 2023, the World Bank forecast <b>$1,900</b> and this run <b>$1,950–$2,050</b> — midpoint errors of <b>$488</b> and <b>$388</b>, a <b>20.5%</b> smaller miss for the engine that survives nearest-edge, midpoint and furthest-edge collapsing alike. Neither called the rally. The separation is in the mechanism: the World Bank\'s executive summary attributes gold to the dollar, real rates and geopolitics and mentions central bank purchases <b>zero</b> times, while this run\'s own headline names central bank accumulation as the dominant structural support — with the People\'s Bank of China treating it as permanent de-dollarisation rather than a cyclical trade. Figures are scenario estimates, not forecasts.',
+      kpis: [
+        { value: '$388 vs $488', label: 'Midpoint error — this run vs the World Bank', sub: 'a 20.5% smaller miss, on the same date and the same series', foot: 'scored · calendar 2024 · vs. the realised annual average', primary: true },
+        { value: '$2,388', label: 'What gold actually averaged in 2024', sub: 'read from the same World Bank table that carried the forecast', foot: 'the reference, not a model output' },
+        { value: 'zero', label: 'Times the World Bank summary mentions central bank buying', sub: 'the driver this run named as dominant — and the one that moved 2024', foot: 'the reasoning gap, not the arithmetic one' },
+      ],
+      findings: [
+        { n: '01', title: 'Less wrong, on the comparator\'s own terms', body: 'Both sides answered the same question on the same day about the same series: the average 2024 gold price. The World Bank said <b>$1,900</b>, this run <b>$1,950–$2,050</b>, the outturn was <b>$2,388</b>. Errors of <b>$488</b> and <b>$388</b> — and the engine\'s margin does not depend on how a band is reduced to a point.' },
+        { n: '02', title: 'The miss was a weighting error, not an unforeseeable shock', body: 'A comparator is only worth running against if its miss came from reasoning available at the cut-off. In the same document as its <b>$1,900</b>, the World Bank wrote that "heightened geopolitical risk could lead to much higher gold prices" and recorded that gold had already risen <b>8%</b> since the conflict began. It held the information and still printed the number.' },
+        { n: '03', title: 'The mechanism was withheld from the brief and the run found it', body: 'Central bank accumulation is what drove 2024, and the World Bank\'s executive summary mentions it <b>zero</b> times. The brief given to the engine named central banks as actors but supplied no conclusion about them; the run\'s own headline nevertheless identifies their accumulation as the dominant structural support, with the People\'s Bank of China projecting <b>$2,050–$2,350</b> on de-dollarisation grounds.' },
+      ],
+      distribution: {
+        winLabel: 'What the run got right',
+        loseLabel: 'What it still missed',
+        winners: [
+          'Named central bank accumulation as the dominant driver — the World Bank did not',
+          'Separated structural buying (PBOC, <b>$2,050–$2,350</b>) from cyclical positioning',
+          'Caught the jewellery-side weakness: retailers had locked only <b>35–50%</b> of 2024 procurement',
+        ],
+        losers: [
+          'Undershot the outturn by <b>$388</b> — it did not call the rally either',
+          'Its published band <b>$1,950–$2,050</b> sat below its own modal band of <b>$2,000–$2,150</b>',
+          'The tail band topped out at <b>$2,400</b>, barely above an outturn of <b>$2,388</b>',
+        ],
+      },
+      details: [
+        'Average 2024 gold: outturn <b>$2,388</b>; this run <b>$1,950–$2,050</b> (error <b>$388</b>); World Bank <b>$1,900</b> (error <b>$488</b>) — a <b>20.5%</b> smaller miss.',
+        'The margin holds on nearest edge (<b>338</b>), midpoint (<b>388</b>) and furthest edge (<b>438</b>) against <b>488</b>. Both underestimated, by <b>16.2%</b> and <b>20.4%</b>.',
+        'Mechanism: the run named central bank accumulation as dominant; the World Bank summary mentions it <b>zero</b> times, attributing gold to the dollar, real rates and geopolitics.',
+        'Scored on the published headline band, not on the run\'s more favourable modal band of <b>$2,000–$2,150</b> — that would have scored <b>313</b>. The rule does not reverse when it helps.',
+      ],
+    },
+    hero: [
+      { num: '$<em>388</em> vs $<em>488</em>', label: 'Midpoint error — this run vs the World Bank<br><span>same date, same series, same definition</span>' },
+      { num: '$<em>2,388</em>', label: 'What gold actually averaged in 2024<br><span>the reference, from the World Bank\'s own table</span>' },
+      { num: '<em>zero</em>', label: 'Mentions of central bank buying in the WB summary<br><span>the driver this run named as dominant</span>' },
+    ],
+    report: gold2024Report, // real generated report (./reports/gold-2024.js)
+    kg: gold2024Report.kg,
+  },
+
+  // ── 20 · Trade hindcast — world merchandise volume 2019, vs the WTO ─────
+  {
+    id: 'wto-trade-2019',
+    scenario: 'Set at 2 April 2019, the release date on the WTO\'s own forecast: manufacturers and exporters, importers and wholesalers, retailers, shipping lines, port operators, trade financiers and credit insurers each hold a position on how much world merchandise trade grows over the year — with tariffs escalating and Q4 2018 already down 0.3%.',
+    params: { timeHorizon: '52w' },
+    // No `run` block and no `composition` on the report — see the module header.
+    heroFinding: 'Trade did not grow at all — it fell <b>0.1%</b> — and the engine got closer than the institution that publishes the series. From 2 April 2019 the WTO forecast <b>+2.6%</b> and this run <b>+0.8%</b>, errors of <b>2.7</b> and <b>0.9</b> points. The engine simulated the WTO itself as one of the actors, heard its forecaster argue that same <b>2.6%</b>, and still settled at <b>0.8%</b>. One thing this page will not hide: the cheapest arithmetic available in the brief — carrying Q4 2018\'s <b>−0.3%</b> straight through the year — was <b>0.2</b> out and beat them both. Figures are scenario estimates, not forecasts.',
+    methodHeadline: 'We rebuild the 2019 trade-volume question as a live multi-agent world model, run over <b>9 rounds</b> from 2 April 2019 conditions — scored against the WTO\'s forecast for the same year.',
+    methodNarrative: 'Manufacturers and exporters, importers and wholesalers, retailers, shipping lines and port operators sit alongside trade finance banks, credit insurers, consumers, and the institutions that publish on trade — the WTO, IMF, BIS, Federal Reserve, ECB and People\'s Bank of China. Each holds and revises a volume position as the others move, so the published figure is the settled disagreement rather than any single desk\'s call.',
+    research: {
+      decision: 'Anyone setting a 2019 trade-volume assumption in April 2019 — with the WTO\'s published +2.6% as the default on the table.',
+      question: 'Not whether tariffs bite, but how much world merchandise trade volume actually grows across calendar 2019 — and whether a multi-agent run beats the institution that publishes the series.',
+      shock: 'Conditions at 2 April 2019: tariff escalation under way, Q4 2018 merchandise volume already down 0.3%, and the WTO\'s own forward indicators pointing to continued weakness.',
+      baseline: 'Comparator = the WTO\'s 2 April 2019 forecast of +2.6% for 2019. Reference = the same institution\'s April 2020 measurement of the same series, −0.1%.',
+      outcomeVars: 'Year-on-year change in world merchandise trade volume · error against the outturn · error against the WTO · error against the naive nulls.',
+      horizonLabel: 'Calendar 2019, hindcast set at 2 April 2019',
+    },
+    method: [
+      { key: 'engine', title: 'Engine', status: 'active', detail: 'Multi-agent world model — commercial cohorts (manufacturers, importers, retailers, shipping, ports, trade finance, insurers, consumers) alongside the publishing institutions, over 9 rounds from 2 April 2019 conditions.' },
+      { key: 'baseline', title: 'Scored against', status: 'active', detail: 'The WTO\'s own +2.6% forecast for 2019 (release of 2 April 2019), with the outturn read from the same institution\'s April 2020 measurement of the same series — same body, same series, same volume basis.' },
+      { key: 'nulls', title: 'Naive nulls', status: 'active', detail: 'Three arithmetic baselines built only from figures stated in the brief: carry Q4 2018 forward (−0.3%, error 0.2), annualise Q4 2018 (−1.2%, error 1.1), carry 2018 (+3.0%, error 3.1). The first beats both forecasts and is reported as a failure for the engine.' },
+    ],
+    outcome: {
+      // Absolute-error bars — same chart idiom as the #benchmark hub (errCard):
+      // bar height is |forecast − observed|, shorter is better; grey = null.
+      type: 'errorBars',
+      metric: '2019 trade volume — absolute error vs the outturn',
+      chartTitle: 'World merchandise trade volume, 2019',
+      horizon: 'calendar 2019, hindcast set at 2 April 2019',
+      axisLabel: 'Error in percentage points · shorter is better',
+      headline: 'World trade fell <b>0.1%</b> in 2019. The WTO forecast <b>+2.6%</b>, this run <b>+0.8%</b> — but carrying Q4 2018 forward would have been closer than either.',
+      headlineLabel: 'calendar 2019, volume basis',
+      unit: '%',
+      signed: true,
+      light: true,
+      exhibitLabel: 'Exhibit 1',
+      exhibitNote: 'Errors on the outturn of <b>−0.1%</b>: naive carry-forward <b>0.2</b>, this run <b>0.9</b>, the WTO <b>2.7</b>. The engine beats the institution by a factor of three and loses to one line of arithmetic — both are stated, because the null column exists to catch exactly this.',
+      exhibitSource: 'Source · Loka multi-agent simulation (proj_ebde · 9 rounds) vs WTO press release 2 Apr 2019 · outturn from the WTO\'s April 2020 measurement of the same series',
+      observed: { value: -0.1, band: '−0.1%', asOf: 'calendar 2019' },
+      errorBars: [
+        { name: 'Loka', full: 'LokaWorld', value: 0.8, shown: '+0.8%', colour: 'loka' },
+        { name: 'WTO', full: 'WTO', value: 2.6, shown: '+2.6%', colour: 'remi' },
+        { name: 'Carry Q4 2018', full: 'Carry Q4 2018 forward', value: -0.3, shown: '−0.3%', colour: 'null', isNull: true, why: 'assume the 0.3% fourth-quarter decline the brief states simply continues all year' },
+        { name: 'Annualise Q4', full: 'Annualise Q4 2018', value: -1.2, shown: '−1.2%', colour: 'null', isNull: true, why: 'treat the 0.3% quarterly decline as a rate and compound it over four quarters' },
+        { name: 'Carry 2018', full: 'Carry 2018', value: 3, shown: '+3.0%', colour: 'null', isNull: true, why: 'assume the 3.0% growth of 2018 repeats' },
+      ],
+      conclusion: 'World merchandise trade volume fell <b>0.1%</b> in calendar 2019, against a 2018 base of <b>+3.0%</b>. Set at 2 April 2019, the WTO forecast <b>+2.6%</b> and this run <b>+0.8%</b> (band <b>0.5–1.5%</b>, agent-level positions spanning <b>−1.5%</b> to <b>+2.8%</b>) — errors of <b>2.7</b> and <b>0.9</b> points. The run named tariff policy uncertainty rather than demand destruction as the decisive driver, and it reached <b>0.8%</b> while simulating the WTO itself as one of the actors, whose forecaster argued the WTO\'s own <b>2.6%</b>. Against the naive nulls the engine wins two and loses one: carrying Q4 2018\'s <b>−0.3%</b> forward was <b>0.2</b> out. Figures are scenario estimates, not forecasts.',
+      kpis: [
+        { value: '0.9 vs 2.7', label: 'Error in points — this run vs the WTO', sub: 'outturn −0.1%; the engine is three times closer', foot: 'scored · calendar 2019 · vs. the WTO\'s own later measurement', primary: true },
+        { value: '−0.1%', label: 'What world trade volume actually did in 2019', sub: 'against a 2018 base of +3.0% — it contracted', foot: 'the reference, not a model output' },
+        { value: '0.2', label: 'Error of the cheapest arithmetic in the brief', sub: 'carry Q4 2018\'s −0.3% forward — beats both forecasts', foot: 'reported as a failure for the engine, not omitted' },
+      ],
+      findings: [
+        { n: '01', title: 'Three times closer than the body that publishes the series', body: 'Both answered the same question on the same day on the same volume basis. The WTO said <b>+2.6%</b>, this run <b>+0.8%</b>, the outturn was <b>−0.1%</b> — errors of <b>2.7</b> and <b>0.9</b> points. The WTO had written in that same release that Q4 2018 was already down <b>0.3%</b> and that its forward indicators pointed to continued weakness, and still printed 2.6.' },
+        { n: '02', title: 'It simulated the WTO and disagreed with it', body: 'The population includes the institution being scored: a WTO forecaster argues the WTO\'s own <b>2.6%</b> inside the run. The integrated answer still settles at <b>0.8%</b>, moving away from the comparator rather than anchoring on it — the engine identified the right actor and then did not defer to it.' },
+        { n: '03', title: 'A single line of arithmetic beat them both', body: 'Carrying the <b>−0.3%</b> fourth quarter straight through 2019 gives an error of <b>0.2</b>, against <b>0.9</b> for the engine and <b>2.7</b> for the WTO. The engine clears the other two nulls — annualising Q4 (<b>1.1</b>) and repeating 2018 (<b>3.1</b>) — but not the cheapest one. Stated rather than dropped, because a null column that only appears when it flatters is not a test.' },
+      ],
+      distribution: {
+        winLabel: 'What the run got right',
+        loseLabel: 'What it still got wrong',
+        winners: [
+          'Halved the 2018 growth rate when the WTO carried most of it forward',
+          'Named tariff policy uncertainty, not demand destruction, as the decisive driver',
+          'Diverged from a WTO forecaster inside its own population arguing <b>2.6%</b>',
+        ],
+        losers: [
+          'Still forecast growth (<b>+0.8%</b>) where trade actually contracted (<b>−0.1%</b>)',
+          'Lost to a one-step null that simply carried Q4 2018 forward (<b>0.2</b> vs <b>0.9</b>)',
+          'Its published band <b>0.5–1.5%</b> never included the outturn',
+        ],
+      },
+      details: [
+        '2019 world merchandise trade volume: outturn <b>−0.1%</b>; this run <b>+0.8%</b> (error <b>0.9</b>); WTO <b>+2.6%</b> (error <b>2.7</b>) — against a 2018 base of <b>+3.0%</b>.',
+        'Scenario span: bull <b>+1.8%</b>, base <b>+0.8%</b>, bear <b>−0.5%</b>; agent-level positions ranged <b>−1.5%</b> to <b>+2.8%</b>.',
+        'The WTO is one of the simulated actors and its forecaster argues <b>2.6%</b>; the integrated answer settles at <b>0.8%</b> regardless.',
+        'Naive nulls from the brief alone: carry Q4 2018 forward <b>0.2</b> (beats both), annualise Q4 <b>1.1</b>, carry 2018 <b>3.1</b>.',
+      ],
+    },
+    hero: [
+      { num: '<em>0.9</em> vs <em>2.7</em>', label: 'Error in points — this run vs the WTO<br><span>outturn −0.1%; three times closer</span>' },
+      { num: '−<em>0.1</em>%', label: 'What world trade actually did in 2019<br><span>against a 2018 base of +3.0%</span>' },
+      { num: '<em>0.2</em>', label: 'Error of the cheapest arithmetic in the brief<br><span>it beat both forecasts — stated, not hidden</span>' },
+    ],
+    report: wtoTrade2019Report, // real generated report (./reports/wto-trade-2019.js)
+    kg: wtoTrade2019Report.kg,
+  },
+
 ];
 
 export function getDemoForIndex(i) {
@@ -1192,6 +1491,21 @@ const CASE_KPIS = {
     { v: 'SGD 47–58M', l: 'Largest grant the new revenue could repay', s: 'repayment probability 62%' },
     { v: '68%', l: 'New government revenue from regional arrivals', s: 'what the exclusivity was bought for' },
     { v: 'SGD 156–189M', l: 'Captured by promoters, airlines and venues', s: 'a separate pool from the public purse' },
+  ],
+  'us-macro-2024': [
+    { v: '2.1-2.5%', l: '2024 real GDP growth', s: 'midpoint 2.3% - a slowdown, not a recession' },
+    { v: '3.1-3.5%', l: '2024 core PCE', s: 'inflation falls, but not to target' },
+    { v: '4.25-4.75%', l: 'Fed funds by year-end', s: 'below both the Fed Chair and the banks' },
+  ],
+  'gold-2024': [
+    { v: '$388 vs $488', l: 'Midpoint error - this run vs the World Bank', s: 'same date, same series, same definition' },
+    { v: '$2,388', l: 'What gold actually averaged in 2024', s: 'the reference, from the World Bank\'s own table' },
+    { v: 'zero', l: 'WB summary mentions of central bank buying', s: 'the driver this run named as dominant' },
+  ],
+  'wto-trade-2019': [
+    { v: '0.9 vs 2.7', l: 'Error in points - this run vs the WTO', s: 'outturn -0.1%; three times closer' },
+    { v: '-0.1%', l: 'What world trade volume actually did', s: 'against a 2018 base of +3.0%' },
+    { v: '0.2', l: 'Error of the cheapest arithmetic in the brief', s: 'it beat both forecasts - stated, not hidden' },
   ],
 };
 
@@ -2089,5 +2403,39 @@ const CASE_DATAVIZ = {
         { label: 'Direct wages', value: 35, display: 'S$30–40' },
         { label: 'Maintenance', value: 22.5, display: 'S$20–25' },
       ] },
+  ],
+  'us-macro-2024': [
+    { type: 'bar', place: 'full-after', anchor: 'These dynamics move the Federal Reserve toward monetary', cap: '2024 core PCE — each desk, and the number they settled on', bars: [{ label: 'Fed Chair', value: 2.75, display: '2.5-3.0%' }, { label: 'SIB executive', value: 3.0, display: '2.8-3.2%' }, { label: 'Integrated forecast', value: 3.3, display: '3.1-3.5%' }] },
+    { type: 'big', place: 'side-before', anchor: 'Parameterization of Agent Classes and Operational Decision', v: '5% to 2.3%', l: 'Q3 2023 annualised growth to the 2024 forecast', s: 'The deceleration the whole run is built to measure' },
+    { type: 'bar', place: 'full-after', anchor: 'As simulated unemployment rises from', cap: 'Unemployment by scenario, midpoint', bars: [{ label: 'Bull, 25%', value: 3.65, display: '3.5-3.8%' }, { label: 'Base, 50%', value: 4.1, display: '3.9-4.3%' }, { label: 'Bear, 25%', value: 4.85, display: '4.5-5.2%' }] },
+    { type: 'matrix', place: 'side-before', anchor: 'The simulation reveals that the', cap: 'When the first cut lands', rows: [{ name: 'SIB executive: mid-to-late Q3', level: 3, lead: true }, { name: 'Fed Chair: late Q3 to Q4', level: 2 }, { name: 'Integrated: late Q3 to Q4', level: 2 }] },
+    { type: 'bar', place: 'full-after', anchor: 'GDP growth moderating to', cap: 'The integrated 2024 forecast, midpoints', bars: [{ label: 'Real GDP growth', value: 2.3, display: '2.3%' }, { label: 'Unemployment', value: 4.1, display: '4.1%' }, { label: 'Core PCE', value: 3.3, display: '3.3%' }, { label: 'Fed funds, year-end', value: 4.5, display: '4.5%' }] },
+    { type: 'matrix', place: 'side-before', anchor: 'The Federal Reserve and systemically important banks', cap: 'Year-end rate path - who wants what', rows: [{ name: 'Fed Chair: hold 5.25-5.50% through Q2', level: 3, lead: true }, { name: 'Systemically important banks: 4.5-5.0%', level: 2 }, { name: 'Integrated forecast: 4.25-4.75%', level: 1 }] },
+    { type: 'bar', place: 'full-after', anchor: 'Core Scenario Framework', cap: 'Real GDP growth by scenario, midpoint (probability in label)', bars: [{ label: 'Bull, 25%', value: 3.05, display: '2.8-3.3%' }, { label: 'Base, 50%', value: 2.6, display: '2.3-2.9%' }, { label: 'Bear, 25%', value: 1.55, display: '1.1-2.0%' }] },
+    { type: 'big', place: 'side-before', anchor: 'Labor market slack emerging across', v: '3.9-4.3%', l: 'Unemployment, 2024', s: 'The slack is the mechanism that delivers the disinflation' },
+    { type: 'timeline', place: 'full-after', anchor: 'Three Distinct Paths for', cap: 'Rate-path sequencing in the base case', rows: [{ t: 'Q1-Q2', d: 'Hold at 5.25-5.50% - inflation credibility prioritised' }, { t: 'Late Q3', d: 'First cut, 25-50 bps, as labour slack becomes visible' }, { t: 'Q4', d: 'Second cut; year-end lands at 4.25-4.75%' }] },
+    { type: 'matrix', place: 'side-before', anchor: 'While the integrated forecast spans real GDP growth', cap: 'Bear-case triggers, any one sufficient', rows: [{ name: 'Unemployment above 4.5%', level: 3, lead: true }, { name: 'Core PCE stalled above 3.2% through Q3', level: 2 }, { name: 'Commercial real-estate defaults accelerate', level: 2 }] },
+  ],
+  'gold-2024': [
+    { type: 'matrix', place: 'side-before', anchor: 'Demand Aggregation Framework and October', cap: 'The four constituencies aggregated', rows: [{ name: 'Central banks - reserve accumulation', level: 3, lead: true }, { name: 'Institutional investors - allocation', level: 2 }, { name: 'Jewellery retailers - procurement', level: 2 }, { name: 'Mining producers - supply response', level: 1 }] },
+    { type: 'big', place: 'side-before', anchor: 'Central Banks Driving Structural Accumulation', v: '$1,800-2,400', l: 'The full tail band the run allowed', s: 'The outturn of $2,388 sat inside the tail but above the headline' },
+    { type: 'big', place: 'side-before', anchor: 'Jewellery Demand Forms Soft Floor but Lacks Conviction', v: '35-50%', l: '2024 procurement locked by October 2023', s: 'Below the historical norm - the floor was softer than usual' },
+    { type: 'bar', place: 'full-after', anchor: 'Central bank gold accumulation emerges as the dominant', cap: 'Average 2024 gold price - forecasts against the outturn', bars: [{ label: 'Outturn (World Bank)', value: 2388, display: '$2,388' }, { label: 'This run (midpoint)', value: 2000, display: '$1,950-2,050' }, { label: 'World Bank forecast', value: 1900, display: '$1,900' }] },
+    { type: 'big', place: 'side-before', anchor: 'Central banks operationalized', v: '$2,050-2,350', l: 'The PBOC\'s own valuation band', s: 'Framed as permanent de-dollarisation, not a cyclical trade' },
+    { type: 'matrix', place: 'side-before', anchor: 'Structural Shift from Cyclical Reserve Asset to Permanent', cap: 'Conviction by constituency', rows: [{ name: 'Central banks - structural accumulation', level: 3, lead: true }, { name: 'Institutional investors - conditional on real rates', level: 2 }, { name: 'Jewellery retailers - soft floor, low conviction', level: 1 }] },
+    { type: 'bar', place: 'full-after', anchor: 'Rather than converging on a single forecast', cap: 'The run\'s own scenario bands, with stated probabilities', bars: [{ label: 'Bull, 25%', value: 2275, display: '$2,150-2,400+' }, { label: 'Base, 60%', value: 2075, display: '$2,000-2,150' }, { label: 'Bear, 15%', value: 1875, display: '$1,800-1,950' }] },
+    { type: 'timeline', place: 'full-after', anchor: 'Fed Policy Reversal as First-Order Price Drivers', cap: 'Risk register - first-order price drivers', rows: [{ t: 'Geopolitical shock', d: 'Escalation lifts the safe-haven bid beyond the modelled band' }, { t: 'EM currency crisis', d: 'Reserve diversification accelerates; central bank buying deepens' }, { t: 'Fed policy reversal', d: 'Real-rate compression removes the principal cap on price' }] },
+    { type: 'big', place: 'side-before', anchor: 'The consensus forecast for', v: '$388 vs $488', l: 'Midpoint error - this run vs the World Bank', s: 'A 20.5% smaller miss; neither called the rally' },
+  ],
+  'wto-trade-2019': [
+    { type: 'bar', place: 'full-after', anchor: 'The Policy Uncertainty Premium', cap: 'Aggregate volume signal by tariff effective rate, midpoint', bars: [{ label: 'Tariffs 5-10%', value: 1.15, display: '+0.8 to +1.5%' }, { label: 'Tariffs 15-20%', value: 0.1, display: '-0.3 to +0.5%' }, { label: 'Tariffs 25%+', value: -1.0, display: '-1.5 to -0.5%' }] },
+    { type: 'bar', place: 'full-after', anchor: 'This disagreement amplifies volume downside risk through', cap: 'Tail risks, points off the 0.8% base (midpoint)', bars: [{ label: 'Apparel spike to 25-35%', value: -1.0, display: '-0.8 to -1.2pp' }, { label: 'EU auto/electronics retaliation', value: -0.45, display: '-0.3 to -0.6pp' }, { label: 'Capital hold extends into H2', value: -0.35, display: '-0.2 to -0.5pp' }] },
+    { type: 'big', place: 'side-before', anchor: 'This distinction between volume and value is', v: 'Volume, not value', l: 'The basis both sides answered on', s: 'Quantity of goods traded, with price changes stripped out' },
+    { type: 'bar', place: 'full-after', anchor: 'World merchandise trade volume is estimated to grow', cap: '2019 trade volume - forecasts, outturn, and the cheapest null', bars: [{ label: 'WTO forecast (2 Apr 2019)', value: 2.6, display: '+2.6%' }, { label: 'This run', value: 0.8, display: '+0.8%' }, { label: 'Naive: carry Q4 2018 forward', value: -0.3, display: '-0.3%' }, { label: 'Outturn (WTO, Apr 2020)', value: -0.1, display: '-0.1%' }] },
+    { type: 'big', place: 'side-before', anchor: 'This projection reflects a simulated cohort of', v: '3.0% to -0.1%', l: 'From the 2018 base to the 2019 outturn', s: 'The run halved the base; the WTO carried most of it forward' },
+    { type: 'matrix', place: 'side-before', anchor: 'Order commitment reductions across early', cap: 'Who pulled back hardest', rows: [{ name: 'Exporters and manufacturers - inventory cut 15-20%', level: 3, lead: true }, { name: 'Shipping lines - sailing frequency cut 10-15%', level: 2 }, { name: 'Capacity utilisation fell from 95%+ to 85-90%', level: 2 }] },
+    { type: 'bar', place: 'full-after', anchor: 'Three contingent scenarios structure the', cap: 'Trade volume growth by scenario', bars: [{ label: 'Bull', value: 1.8, display: '+1.8%' }, { label: 'Base', value: 0.8, display: '+0.8%' }, { label: 'Bear', value: -0.5, display: '-0.5%' }] },
+    { type: 'timeline', place: 'full-after', anchor: 'Order timing compression and deliberate inventory', cap: 'Second-order mechanics', rows: [{ t: 'Order timing', d: 'Commitments compressed as forward visibility shortened' }, { t: 'Inventory', d: 'Deliberate liquidation rather than restocking' }, { t: 'If tariffs hit 25%', d: 'Capacity cuts of 20-25%; sailings down a further 20-35%' }] },
+    { type: 'matrix', place: 'side-before', anchor: 'This functional divergence reflects asymmetric exposure to', cap: 'Error against the outturn, in points', rows: [{ name: 'Naive carry-forward: 0.2', level: 1, lead: true }, { name: 'This run: 0.9', level: 2 }, { name: 'WTO: 2.7', level: 3 }] },
   ],
 };

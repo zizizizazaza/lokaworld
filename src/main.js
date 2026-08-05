@@ -17,6 +17,7 @@ import { createTradeBenchmark } from './screens/trade-benchmark.js';
 import { createSepBenchmark } from './screens/sep-benchmark.js';
 import { createGoldBenchmark } from './screens/gold-benchmark.js';
 import { createWto2019Benchmark } from './screens/wto2019-benchmark.js';
+import { createMetalsBenchmark } from './screens/metals-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
@@ -261,7 +262,18 @@ _navSignin.addEventListener('click', () => openLoginModal());
 // Index 2 (Plan) is retired from the flow — its slot stays so screen indices
 // don't shift, but it has no hash: a stale `#plan` deep-link falls through to
 // Scenario via the router below rather than opening the orphaned screen.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark'];
+// The app owns scroll position; the browser must not also try to own it.
+// With the default 'auto', every history entry carries a remembered offset that
+// the browser re-applies ASYNCHRONOUSLY, after goToScreen's synchronous
+// scrollTo(0, 0) has already run. Whichever lands second wins, so navigating
+// into a short screen from a tall one would sometimes leave the viewport parked
+// below the content — intermittently, and only on entries that had a stored
+// offset, which is why a plain refresh always "fixed" it.
+if ('scrollRestoration' in history) {
+  try { history.scrollRestoration = 'manual'; } catch { /* older Safari */ }
+}
+
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -286,6 +298,7 @@ const NO_NAVBAR_SCREENS = new Set([
   15, // sep-benchmark      — own .aa-nav
   16, // gold-benchmark     — own .aa-nav
   17, // wto2019-benchmark  — own .aa-nav
+  18, // metals-benchmark   — own .aa-nav
 ]);
 
 // Build the full URL for a destination screen from an explicit param model,
@@ -347,13 +360,32 @@ function _indexForHash(hash) {
 }
 
 function goToScreen(index, opts = {}) {
-  if (index === currentScreen) return;
-  if (screens[currentScreen]) {
+  // The early return used to trust `currentScreen` alone. That variable is
+  // assigned in two places — here and once directly at the end of init() — so
+  // it can say "we are already on screen N" while the DOM shows something else,
+  // and then this returns without ever swapping a class. The result is a screen
+  // that never appears, or a previous one that never leaves; both are
+  // intermittent because they depend on whether an async route (the 100ms hash
+  // timeout, an OAuth resolution, a reattach) got there first.
+  //
+  // Skip only when the variable AND the DOM agree. Otherwise fall through and
+  // repair, which is idempotent — the loop below leaves exactly one .active.
+  const target = screens[index];
+  if (index === currentScreen && target && target.classList.contains('active')
+      && document.querySelectorAll('.screen.active').length === 1) {
+    return;
+  }
+  if (screens[currentScreen] && screens[currentScreen] !== target) {
     if (screens[currentScreen]._onDeactivate) {
       try { screens[currentScreen]._onDeactivate(); } catch (e) { console.warn(e); }
     }
-    screens[currentScreen].classList.remove('active');
   }
+  // Deactivate by sweeping every screen rather than only the one `currentScreen`
+  // points at: if state and DOM had already diverged, the stale one is exactly
+  // the screen that variable does NOT name, and it would be left visible —
+  // stacking two screens and giving the page a scrollable region of dead space
+  // below the real content.
+  screens.forEach((s, i) => { if (s && i !== index) s.classList.remove('active'); });
 
   // Brand back-link: hide on Home, show on every other screen.
   // (Step-pill highlight is updated further below, in one place.)
@@ -498,9 +530,16 @@ function goToScreen(index, opts = {}) {
 
 // Browser back / forward → switch screen without pushing a new history entry.
 window.addEventListener('popstate', (e) => {
+  // A bare URL is the landing screen, not "no destination". The initial history
+  // entry is created by the browser with state === null, and _indexForHash('')
+  // returns null, so going back to it produced target === null and the guard
+  // below (typeof target === 'number') silently did nothing: the hash cleared
+  // but the screen never changed. Verified against production before the fix.
+  const hash = window.location.hash || '';
+  const fromHash = _indexForHash(hash);
   const target = (e.state && typeof e.state.screen === 'number')
     ? e.state.screen
-    : _indexForHash(window.location.hash);
+    : (fromHash != null ? fromHash : 0);
   // Case detail hosts DIFFERENT cases under one screen (#case?index=N):
   // re-parse the index so back/forward between two case URLs swaps content
   // (screen-only routing left the previous case's page on screen).
@@ -513,7 +552,10 @@ window.addEventListener('popstate', (e) => {
       window.scrollTo(0, 0);
     }
   }
-  if (typeof target === 'number' && target !== currentScreen) {
+  // No `target !== currentScreen` pre-check: that is the same trust-the-variable
+  // mistake goToScreen just stopped making, and it would re-open the hole here.
+  // goToScreen returns immediately when state and DOM already agree.
+  if (typeof target === 'number') {
     goToScreen(target, { skipHistory: true });
   }
 });
@@ -853,7 +895,13 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark);
+  // Index 18: benchmark 02 — the World Bank's 2024 copper and nickel forecasts.
+  // Took the luxury case's hub slot; the luxury page stays reachable at index 13.
+  const metalsBenchmark = createMetalsBenchmark({
+    onHome:  () => goToScreen(0),
+    onStart: () => goToScreen(9),
+  });
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -908,6 +956,11 @@ function init() {
   // Benchmark 06 — the WTO's 2019 trade forecast, at #wto2019-benchmark.
   window.addEventListener('loka:open-wto2019-benchmark', () => {
     goToScreen(17);
+    window.scrollTo(0, 0);
+  });
+  // Benchmark 02 — the World Bank's copper and nickel forecasts, at #metals-benchmark.
+  window.addEventListener('loka:open-metals-benchmark', () => {
+    goToScreen(18);
     window.scrollTo(0, 0);
   });
   // Benchmark-page nav links that point at landing sections: go home, then scroll.
