@@ -27,7 +27,9 @@
 export const TASK = {
   id: 'WTO-TRADE-2023',
   title: 'World merchandise trade volume — 2023 and 2024',
-  question: 'For a port operator planning terminal capacity: with the post-pandemic surge over, does WORLD merchandise volume shrink in 2023 — and how fast does it come back in 2024?',
+  // "How much does it move", not "does it shrink" — the second presupposes the
+  // answer, and the answer is the finding. Direction stays open in the wording.
+  question: 'How much does the WORLD merchandise volume a port operator plans terminal capacity against move in 2023 — and how fast does it come back in 2024?',
   eyebrow: 'Benchmark 03 · Trade · logistics · supply chain',
   asOf: '2026-08-03',
   forecastDate: '2023-04-05',

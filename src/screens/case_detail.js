@@ -576,6 +576,186 @@ function _outcomeRangeHtml(o) {
   return `<svg class="cd-outcome-range" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${_esc(o.axisLabel || 'Estimate range')}">${zero}${rows}</svg>`;
 }
 
+// Absolute-error bar chart — same idiom as #benchmark hub cards (errCard):
+// bar height = |forecast − observed|, shorter is better; grey bars are nulls.
+// Palette copied as literals so case-detail does not pull dark-landing.css.
+const _ERR_CH = {
+  loka: '#7f4bf3', remi: '#cc785c', comparator: '#cc785c',
+  mirofish: '#1f1f1f', dsge: '#1f1f1f', null: '#c4c4c4', pend: '#c4c4c4',
+  faint: '#949494', line: '#d9d9d9', soft: '#ececec', actual: '#2f7d4f',
+};
+const _ERR_SANS = "suisseIntl, Inter, ui-sans-serif, system-ui, sans-serif";
+const _ERR_MONO = "ui-monospace, 'JetBrains Mono', Menlo, monospace";
+function _errFmt(v, unit) {
+  if (unit === '%') return `${v}%`;
+  if (unit === '$') return `$${Number(v).toLocaleString('en-US')}`;
+  return String(v);
+}
+// One chart's ranked bars. Shared by the single-card shape (gold / WTO) and
+// each cell of a multi-card grid (US macro / SEP).
+function _outcomeErrorBarsPack(chart) {
+  const obs = chart && chart.observed && chart.observed.value;
+  if (!Number.isFinite(obs)) return null;
+  const unit = chart.unit || '';
+  const bars = (chart.errorBars || [])
+    .filter((b) => Number.isFinite(b.value))
+    .map((b) => ({
+      name: b.name,
+      full: b.full || b.name,
+      colour: _ERR_CH[b.colour] || (b.isNull ? _ERR_CH.null : _ERR_CH.comparator),
+      value: b.value,
+      shown: b.shown != null ? String(b.shown) : _errFmt(b.value, unit),
+      isNull: !!b.isNull,
+      why: b.why || '',
+      err: +Math.abs(b.value - obs).toFixed(3),
+    }))
+    .sort((a, b) => a.err - b.err);
+  if (!bars.length) return null;
+  return {
+    chartTitle: chart.chartTitle || 'Absolute error vs observed',
+    obs, unit, bars,
+    observed: chart.observed || {},
+  };
+}
+// Accept either `errorCharts: [...]` (SEP-style grid) or the single-card shape
+// used by gold / WTO (`observed` + `errorBars` on the outcome itself).
+function _normalizeErrorCharts(o) {
+  if (!o) return [];
+  if (Array.isArray(o.errorCharts) && o.errorCharts.length) {
+    return o.errorCharts.map(_outcomeErrorBarsPack).filter(Boolean);
+  }
+  const one = _outcomeErrorBarsPack(o);
+  return one ? [one] : [];
+}
+function _errCardHtml(pack, cols, withObsFooter) {
+  const { chartTitle, obs, unit, bars, observed: a } = pack;
+  const payload = JSON.stringify({
+    obs, unit, cols,
+    bars: bars.map(({ name, full, colour, value, shown, isNull, why, err }) =>
+      ({ name, full, colour, value, shown, isNull, why, err })),
+  });
+  return `
+    <div class="cd-err-card">
+      <div class="cd-err-top">
+        <span class="cd-err-sw"></span>
+        <p class="cd-err-title">${_esc(chartTitle)}</p>
+      </div>
+      <p class="cd-err-note">Observed ${_esc(_errFmt(obs, unit))}</p>
+      <div class="cd-err-plot" data-err='${payload.replace(/&/g, '&amp;').replace(/'/g, '&#39;')}' style="height:212px"></div>
+      ${withObsFooter ? `
+      <div class="cd-err-obs">
+        <span class="cd-err-obs-lbl">Observed</span>
+        <span class="cd-err-obs-val">${_esc(a.band || _errFmt(obs, unit))}</span>
+        <span class="cd-err-obs-sub">${_esc(a.asOf || 'what happened')}</span>
+      </div>` : ''}
+    </div>`;
+}
+// Shell markup only — ECharts mounts into each .cd-err-plot after the DOM is
+// live (same reason hub charts instantiate on activate: zero width while hidden).
+function _outcomeErrorBarsHtml(o) {
+  const charts = _normalizeErrorCharts(o);
+  if (!charts.length) return '';
+  const multi = charts.length > 1;
+  // Single-card cases (gold, WTO) keep the observed footer strip under the
+  // bars — matching errCardWide on the hub. Multi-card grids drop it: each
+  // vertical card already prints "Observed X" above the plot, like errCard.
+  const anyNull = charts.some((c) => c.bars.some((b) => b.isNull));
+  const legend = `Bar length is the distance from the observed figure — shorter is better.${
+    anyNull ? ' Grey is a null: what somebody with no model would have said.' : ''}`;
+  return `
+    <div class="cd-err${multi ? ' cd-err--multi' : ''}">
+      <div class="cd-err-grid${multi ? '' : ' is-single'}">${
+        charts.map((c) => _errCardHtml(c, charts.length, !multi)).join('')
+      }</div>
+      <p class="cd-err-legend">${_esc(legend)}</p>
+    </div>`;
+}
+function _mountOneErrPlot(host, data) {
+  if (!host || !data || !(data.bars || []).length) return () => {};
+  const { obs, unit, bars: all } = data;
+  const cols = data.cols || 1;
+  const max = Math.max(...all.map((e) => e.err), 0.001) * 1.06;
+  const longest = Math.max(...all.map((e) => String(e.name).length));
+  // Same fit rule as benchmark errCard: rotate only when labels won't fit
+  // unrotated in the available category slot.
+  const cell = cols <= 2 ? 580 : 1160 / cols;
+  const per = cell / all.length;
+  const rot = (longest * 6.2 + 8 <= per) ? 0 : 34;
+  const labelColour = (v) => ((all.find((e) => e.name === v) || {}).isNull ? _ERR_CH.faint : '#33332f');
+  let disposed = false;
+  let chart = null;
+  const onResize = () => { if (chart) chart.resize(); };
+  import('echarts').then((mod) => {
+    if (disposed) return;
+    const echarts = mod.default || mod;
+    if (!echarts || !echarts.init) return;
+    chart = echarts.init(host, null, { renderer: 'canvas' });
+    chart.setOption({
+      animationDuration: 700,
+      grid: { left: 2, right: 2, top: 20, bottom: 2, containLabel: true },
+      tooltip: {
+        trigger: 'item', appendToBody: true,
+        backgroundColor: '#fff', borderColor: _ERR_CH.line, borderWidth: 1,
+        textStyle: { color: '#1a1a1a', fontSize: 12, fontFamily: _ERR_SANS },
+        extraCssText: 'box-shadow:0 4px 16px rgba(28,37,48,0.10);border-radius:6px;max-width:260px;',
+        formatter: (p) => {
+          const e = all[p.dataIndex];
+          if (!e) return '';
+          const head = `<div style="font-weight:600;margin-bottom:4px">${_esc(e.full)}</div>`;
+          const said = e.isNull
+            ? `Null said ${_errFmt(e.value, unit)}`
+            : `Said ${_esc(e.shown)}`;
+          const gap = ` · error ${_errFmt(e.err, unit)} vs observed ${_errFmt(obs, unit)}`;
+          const why = e.why ? `<div style="margin-top:4px;color:${_ERR_CH.faint}">${_esc(e.why)}</div>` : '';
+          return head + said + gap + why;
+        },
+      },
+      xAxis: {
+        type: 'category', data: all.map((e) => e.name),
+        axisTick: { show: false }, axisLine: { lineStyle: { color: _ERR_CH.line } },
+        axisLabel: {
+          interval: 0, rotate: rot, align: rot ? 'right' : 'center', margin: 9,
+          fontSize: 10.5, fontFamily: _ERR_SANS, color: labelColour,
+        },
+      },
+      yAxis: {
+        type: 'value', max,
+        axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false },
+        splitLine: { lineStyle: { color: _ERR_CH.soft, type: 'dashed' } },
+      },
+      series: [{
+        type: 'bar', barWidth: '48%',
+        data: all.map((e) => ({
+          value: e.err,
+          itemStyle: { color: e.colour, borderRadius: [3, 3, 0, 0] },
+          label: {
+            show: true, position: 'top', distance: 5,
+            formatter: String(e.err),
+            fontSize: 12, fontFamily: _ERR_MONO, color: '#1a1a1a', fontWeight: 600,
+          },
+        })),
+      }],
+    });
+    requestAnimationFrame(() => { if (!disposed && chart) chart.resize(); });
+    window.addEventListener('resize', onResize);
+  }).catch(() => {});
+  return () => {
+    disposed = true;
+    window.removeEventListener('resize', onResize);
+    if (chart) { try { chart.dispose(); } catch (e) { /* noop */ } chart = null; }
+  };
+}
+function _mountOutcomeErrorBars(main) {
+  const hosts = main ? Array.from(main.querySelectorAll('.cd-err-plot[data-err]')) : [];
+  if (!hosts.length) return () => {};
+  const teardowns = hosts.map((host) => {
+    let data = null;
+    try { data = JSON.parse(host.getAttribute('data-err')); } catch (e) { data = null; }
+    return _mountOneErrPlot(host, data);
+  });
+  return () => { teardowns.forEach((td) => { try { td(); } catch (e) { /* noop */ } }); };
+}
+
 // Multi-line trajectory chart (outcome.type === 'lines'). Draws one eased curve
 // per scenario from a shared start value to each scenario's endpoint over the
 // x-axis span. Endpoints are real report figures; the path between is a modelled
@@ -1997,7 +2177,7 @@ export function createCaseDetail() {
     const chartUnit = chartData.isPct ? 'Percentage' : 'Indexed to target';
     const chartSub = `${chartUnit} · ${horizon} horizon`;
     // Real report-number outcome chart (range/dot plot) when the demo carries it.
-    const _rawOutcome = demo.outcome && ((demo.outcome.estimates || []).length || (demo.outcome.lines || []).length || (demo.outcome.kpis || []).length) ? demo.outcome : null;
+    const _rawOutcome = demo.outcome && ((demo.outcome.estimates || []).length || (demo.outcome.lines || []).length || (demo.outcome.kpis || []).length || (demo.outcome.errorBars || []).length || (demo.outcome.errorCharts || []).length) ? demo.outcome : null;
     // Doc/paper cases (demo.research) render on a WHITE page → force the light
     // (blue/grey) chart palette so the Result chart isn't gold-on-white.
     const outcome = _rawOutcome ? { ..._rawOutcome, light: demo.research ? true : _rawOutcome.light } : null;
@@ -2183,8 +2363,8 @@ export function createCaseDetail() {
           ${_leadIsSentence ? `<p class="cd-lead-head reveal">${outcome.headline}</p>` : ''}
           ${outcome.conclusion ? `<p class="cd-sc-lead reveal${_leadIsSentence ? ' cd-lead-desc' : ''}">${outcome.conclusion}</p>` : ''}
           ${(outcome.kpis || []).length ? `<div class="cd-kpi-band reveal d1">${_outcomeStatsHtml({ metrics: outcome.kpis })}</div>` : ''}
-          ${((outcome.estimates || []).length || (outcome.lines || []).length) ? `
-          <figure class="cd-chart-panel cd-chart-panel--dark${outcome.exhibitLabel ? ' cd-exhibit' : ''} reveal d1">
+          ${((outcome.estimates || []).length || (outcome.lines || []).length || (outcome.errorBars || []).length || (outcome.errorCharts || []).length) ? `
+          <figure class="cd-chart-panel cd-chart-panel--dark${outcome.exhibitLabel ? ' cd-exhibit' : ''}${outcome.type === 'errorBars' ? ' cd-exhibit--err' : ''} reveal d1">
             <div class="cd-chart-panel__head">
               <div>
                 ${outcome.exhibitLabel ? `<div class="cd-exhibit-lbl">${_esc(outcome.exhibitLabel)}</div>` : ''}
@@ -2197,7 +2377,11 @@ export function createCaseDetail() {
                 <span class="cd-chart-figure__lbl">${_esc(outcome.headlineLabel || 'Central estimate')}</span>
               </div>` : ''}
             </div>
-            <div class="cd-chart-wrap cd-chart-wrap--range">${outcome.type === 'lines' ? _outcomeLinesHtml(outcome) : _outcomeRangeHtml(outcome)}</div>
+            <div class="cd-chart-wrap cd-chart-wrap--range${outcome.type === 'errorBars' ? ' cd-chart-wrap--err' : ''}">${
+              outcome.type === 'lines' ? _outcomeLinesHtml(outcome)
+                : outcome.type === 'errorBars' ? _outcomeErrorBarsHtml(outcome)
+                : _outcomeRangeHtml(outcome)
+            }</div>
             ${outcome.exhibitNote ? `<figcaption class="cd-exhibit-note">${outcome.exhibitNote}</figcaption>` : ''}
             ${outcome.exhibitSource ? `<div class="cd-exhibit-src">${_esc(outcome.exhibitSource)}</div>` : ''}
           </figure>` : ''}
@@ -2466,7 +2650,11 @@ export function createCaseDetail() {
     // ECharts when installed, else the SVG fallback (identical data). Skipped
     // entirely when the case renders the real report-number outcome chart
     // (static SVG in the markup — no #cd-chart element to mount into).
-    if (!outcome) {
+    // Absolute-error exhibits (type:'errorBars') mount their own echarts bar
+    // chart — same idiom as the #benchmark hub cards.
+    if (outcome && outcome.type === 'errorBars') {
+      chartTeardown = _mountOutcomeErrorBars(main);
+    } else if (!outcome) {
       _mountScenarioChart(main.querySelector('#cd-echart'), main.querySelector('#cd-chart'), chartData)
         .then((td) => { chartTeardown = td; })
         .catch(() => {});

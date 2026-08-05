@@ -47,7 +47,7 @@
 export const TASK = {
   id: 'WB-GOLD-2024',
   title: 'Gold in 2024 — against the World Bank\'s own price forecast',
-  question: 'With real rates at a two-decade high and a war just started in the Middle East, what does an ounce of gold average on the WORLD market over the whole of 2024?',
+  question: 'How much does an ounce of gold average on the WORLD market over the whole of 2024, with real rates at a two-decade high and a war just started in the Middle East?',
   eyebrow: 'Benchmark 05 · Economics · finance · commodities',
   asOf: '2026-08-03',
   forecastDate: '2023-10-26',

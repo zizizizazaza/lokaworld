@@ -38,9 +38,9 @@ const norm = (t) => String(t ?? '')
 // useful signal — a bare "61" appears in dates, counts and citations.
 const RANGE_RE = /[\d][\d.]*-[\d][\d.]*(?:%|pp|B|M|K|GW|TWh|T)?/g;
 
-// Tokens that legitimately differ from the report body: date fragments the
-// tokeniser mistakes for ranges.
-const IGNORE = new Set(['4-2021', '2022-2026']);
+// Tokens that legitimately differ from the report body: quarter/year fragments
+// the tokeniser mistakes for ranges ("Q3-2023" → "3-2023").
+const IGNORE = new Set(['4-2021', '3-2023', '2022-2026']);
 
 const landing = fs.readFileSync(path.join(REPO, 'src/screens/landing.js'), 'utf8');
 const cards = eval(

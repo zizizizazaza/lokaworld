@@ -55,7 +55,10 @@
 export const TASK = {
   id: 'WTO-TRADE-2019',
   title: 'World merchandise trade volume, 2019 — against the WTO\'s own forecast',
-  question: 'A port operator enters 2019 with tariffs already in force and the previous quarter already negative: does WORLD merchandise volume grow at all this year?',
+  // "if at all" keeps the door open for the contraction that actually happened,
+  // without a bare "does it grow" that reads as a yes/no when the scored cell is
+  // a magnitude.
+  question: 'How much does WORLD merchandise volume grow in 2019 — if at all — with tariffs already in force and the previous quarter already negative?',
   eyebrow: 'Benchmark 06 · Trade · logistics · supply chain',
   asOf: '2026-08-03',
   forecastDate: '2019-04-02',

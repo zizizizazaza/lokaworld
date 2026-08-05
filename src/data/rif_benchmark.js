@@ -38,7 +38,11 @@
 export const TASK = {
   id: 'US-FED-RIF-2025',
   title: 'US federal workforce reductions — private-sector spillover',
-  question: 'If the federal workforce is cut by 275,000 in 2025, how many additional non-federal jobs go with it in the Washington, D.C. metro area (DMV) — and how fast does the spillover arrive?',
+  // "How", not "If". The cut happened and the outturn is measured, so a
+  // conditional would frame a settled year as a hypothesis — and blur the line
+  // between these pages and the homepage's genuine counterfactuals, which is the
+  // distinction the whole site's credibility rests on.
+  question: 'How many additional non-federal jobs go with a 275,000 cut to the federal workforce in the Washington, D.C. metro area (DMV) — and how fast does the spillover arrive?',
   eyebrow: 'Benchmark 01 · Labour · policy',
   asOf: '2026-07-30',
   forecastDate: '2025-04-10',

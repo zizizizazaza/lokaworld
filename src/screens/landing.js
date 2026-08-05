@@ -251,27 +251,25 @@ function buildArchSide() {
 //   evidence — how verifiable it is: backtested (已发生) / live (进行中) / projection (假设)
 //   domain   — what kind of impact: event / tech / policy / trade / investment
 export const USE_CASES = [
-  { i: 16, type: 'Predict a real event', evidence: 'live', domain: 'event', title: 'If the City of Vancouver commits CAD 320–338M to seven World Cup matches, will municipal tax revenue cover it within 36 months?', scenario: "Seven matches at BC Place, the city's existing stadium — what three municipal taxes recover against what the City committed", output: 'municipal tax CAD 75–130M vs CAD 320–338M committed · coverage 23–32% · gap CAD 216–260M', horizon: '12 months', img: 'https://images.unsplash.com/photo-1762013315117-1c8005ad2b41?q=80&w=1400&auto=format&fit=crop' },
+  { i: 16, type: 'Predict a real event', evidence: 'live', domain: 'event', title: 'If the City of Vancouver commits CAD 320–338M to seven World Cup matches, will municipal tax revenue cover it within 36 months?', scenario: "Seven matches at BC Place, the city's existing stadium — what three municipal taxes recover against what the City committed", output: 'municipal tax CAD 75–130M vs CAD 320–338M committed · coverage 23–32% · gap CAD 216–260M', horizon: '12 months', img: 'https://images.unsplash.com/photo-1762013315117-1c8005ad2b41?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 12, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: 'If Singapore bought six exclusive Eras Tour shows, how large a grant could the new tax revenue actually repay?', scenario: 'For the Singapore Tourism Board — the break-even grant six March-2024 shows could cover from genuinely new visitor tax', output: 'break-even grant SGD 47–58M · repayment odds 62% · 68% of new revenue from regional arrivals', horizon: '4 weeks', img: 'https://images.unsplash.com/photo-1760966362386-e1012dbc3657?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 7, type: 'Explore a what-if', evidence: 'projection', domain: 'tech', title: 'If Abu Dhabi commits $25B of sovereign capital to AI, will the return to the emirate cover it by 2031?', scenario: 'For the Abu Dhabi Executive Council — fiscal and portfolio return against the $25B committed, counting only what lands inside the emirate', output: 'coverage 0.62–0.71 by 2031 · USD 9.8–11.4B stays inside the emirate vs 5.7–6.8B offshore', horizon: 'to 2031', img: 'https://images.unsplash.com/photo-1716436329478-e4261139e1ca?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 15, hidden: true, type: 'Predict a real event', evidence: 'live', domain: 'tech', title: 'If AI data centers keep scaling through 2031, who ends up paying for the power?', scenario: 'The 2026–31 AI data-center buildout — grid load, peak-demand share and price pass-through', output: 'power 280→620–680GW · 15–20% of peak grid · $7.6–8.1T capex', horizon: '5 years', img: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?q=80&w=1400&auto=format&fit=crop' },
-  { i: 6, type: 'Simulate a policy', evidence: 'live', domain: 'policy', title: 'If Hong Kong builds a licensed stablecoin hub, do enough firms show up to make it a cluster?', scenario: 'For the HK government and the HKMA — what a Cyberport hub brings the city versus licensing without one', output: 'self-sustaining bar 5 issuers + 120 staff + HKD 30–143M/yr · odds 35–60% · only 2 licensed so far', horizon: '3 years', img: 'https://images.unsplash.com/photo-1768321140168-fa4795cb03f8?q=80&w=1400&auto=format&fit=crop' },
+  { i: 6, type: 'Simulate a policy', evidence: 'live', domain: 'policy', title: 'If Hong Kong builds a licensed stablecoin hub, do enough firms show up to make it a cluster?', scenario: 'For the HK government and the HKMA — what a Cyberport hub brings the city versus licensing without one', output: 'self-sustaining bar 5 issuers + 120 staff + HKD 30–143M/yr · odds 35–60% · only 2 licensed so far', horizon: '3 years', img: 'https://images.unsplash.com/photo-1768321140168-fa4795cb03f8?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 17, type: 'Simulate a policy', evidence: 'live', domain: 'trade', title: 'If the April 2025 US tariffs pass through to retail prices, what does the poorest decile pay — and how many times the richest?', scenario: 'For the Congressional Budget Office — annual cost per household by income decile, and whether the revenue raised exceeds the welfare loss imposed', output: 'USD 1.30–1.60 lost per dollar collected · bottom two deciles bear 35–40%, capture 8–12%', horizon: '1–2 years', img: 'https://images.unsplash.com/photo-1759216373394-91146ca977c7?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 14, hidden: true, type: 'Explore a what-if', evidence: 'backtested', domain: 'tech', title: 'If GLP-1 drugs go mainstream, which parts of the grocery aisle shrink?', scenario: 'Mass adoption of GLP-1 weight-loss drugs — grocery spend by category and GDP', output: 'grocery −5.3–6% · processed snacks hit hardest · GDP +0.4%', horizon: '5 years', img: 'https://images.unsplash.com/photo-1599082642130-d7fc84cddb44?q=80&w=1400&auto=format&fit=crop' },
   { i: 13, hidden: true, type: 'Simulate a policy', evidence: 'live', domain: 'trade', title: 'If the UK trades with the EU under the post-Brexit regime, what does it cost over fifteen years?', scenario: 'The UK–EU post-Brexit trade regime — trade volume, investment and long-run productivity', output: 'trade −15% · investment −12–18% · productivity −4%', horizon: '15 years', img: 'https://images.unsplash.com/photo-1758901433276-e9eba4ed0331?q=80&w=1400&auto=format&fit=crop' },
-  { i: 0, type: 'Simulate a policy', evidence: 'projection', domain: 'investment', title: 'If Saudi Arabia puts $20B into one non-oil programme, how much of the gap to its Vision 2030 target closes in five years?', scenario: 'For the Ministry of Economy and Planning — what one $20B programme moves on its own, separated from the diversification trend already underway', output: '+2.3–3.1pp on non-oil GDP share · 61% odds of hitting the Vision 2030 target · 300,000–365,000 jobs', horizon: '5 years', img: 'https://images.unsplash.com/photo-1748373448914-1d7f882700e2?q=80&w=1400&auto=format&fit=crop' },
+  { i: 0, type: 'Simulate a policy', evidence: 'projection', domain: 'investment', title: 'If Saudi Arabia puts $20B into one non-oil programme, how much of the gap to its Vision 2030 target closes in five years?', scenario: 'For the Ministry of Economy and Planning — what one $20B programme moves on its own, separated from the diversification trend already underway', output: '+2.3–3.1pp on non-oil GDP share · 61% odds of hitting the Vision 2030 target · 300,000–365,000 jobs', horizon: '5 years', img: 'https://images.unsplash.com/photo-1748373448914-1d7f882700e2?q=80&w=1400&auto=format&fit=crop', hidden: true },
   { i: 2, type: 'Predict a real event', evidence: 'backtested', domain: 'event', title: 'If Osaka builds an Expo on an artificial island, what is still standing after it closes?', scenario: 'For the Osaka Prefectural Government — what the event window returned, and what the site on Yumeshima must earn now that it has closed', output: '¥40–62B event-window tax · overseas share 62% → 20–25% after closure · legacy must earn ¥3–4B/yr', horizon: '12 months', img: 'https://images.unsplash.com/photo-1470004914212-05527e49370b?q=80&w=1600&auto=format&fit=crop', hidden: true },
   { i: 4, type: 'Simulate a policy', evidence: 'projection', domain: 'policy', title: 'If the UAE opens a 10-year visa to skilled professionals, what does it cost the residents already there?', scenario: 'For the UAE Ministry of Economy — talent and capital the 2022 expansion unlocked, against the rent it added for residents without the visa', output: 'skilled inflow 2.8× baseline · prime rents +34% Dubai / +19% Abu Dhabi · USD 18.2B property', horizon: '5 years', img: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?q=80&w=1600&auto=format&fit=crop', hidden: true },
   { i: 8, type: 'Simulate a policy', evidence: 'projection', domain: 'policy', title: 'If sending money to Honduras costs 1% instead of 6%, how much of that reaches the household?', scenario: "Honduras's $9B remittance corridor on stablecoin rails — household income retained and corridor shift", output: '6→<1% cost · $450–540M/yr retained · 52–62% corridor migrated', horizon: '3 years', img: 'https://images.unsplash.com/photo-1744130400717-c879b6ee0b78?q=80&w=1400&auto=format&fit=crop', hidden: true },
+  { i: 18, type: 'Forecast a macro year', evidence: 'backtested', domain: 'trade', title: 'How much does the US economy slow through 2024 — and does inflation fall far enough for the Fed to cut?', scenario: 'For the Federal Reserve Board — growth, jobs and core inflation through calendar 2024, forecast from a Q3-2023 baseline', output: 'GDP 2.1–2.5% · unemployment 3.9–4.3% · core PCE 3.1–3.5% · Fed cuts to 4.25–4.75%', horizon: '12 months', img: 'https://images.unsplash.com/photo-1633059050703-0f1b50828402?q=80&w=1400&auto=format&fit=crop' },
+  { i: 19, type: 'Score against an institution', evidence: 'backtested', domain: 'investment', title: 'If the World Bank forecast gold at $1,900 for 2024, could a multi-agent run do better?', scenario: "Set at 26 October 2023, the date on the World Bank's own forecast table — scored against the outturn it later published in the same table", output: 'outturn $2,388 · this run out by $388 · World Bank out by $488 · a 20.5% smaller miss', horizon: '12 months', img: 'https://images.unsplash.com/photo-1610375461246-83df859d849d?q=80&w=1400&auto=format&fit=crop' },
+  { i: 20, type: 'Score against an institution', evidence: 'backtested', domain: 'trade', title: 'If the WTO forecast world trade to grow 2.6% in 2019, could a multi-agent run get closer?', scenario: "Set at 2 April 2019, the date on the WTO's own forecast — scored against the outturn the same institution measured a year later", output: 'outturn −0.1% · this run out by 0.9pt · WTO out by 2.7pt · but a naive carry-forward was 0.2pt', horizon: '12 months', img: 'https://images.unsplash.com/photo-1759216373394-91146ca977c7?q=80&w=1400&auto=format&fit=crop' },
 ];
-// Tag display labels + the top filter bar (evidence group, then domain group).
+// Tag display labels for the chips on each use-case card.
 const UC_EVIDENCE = { backtested: 'Backtested', live: 'Live', projection: 'Hypothetical' };
 const UC_DOMAIN = { event: 'Event', tech: 'Tech', policy: 'Policy', trade: 'Trade & Fiscal', investment: 'Investment' };
-const UC_FILTERS = [
-  ['all', 'All'],
-  ['backtested', 'Backtested'], ['live', 'Live'], ['projection', 'Hypothetical'],
-  ['event', 'Event'], ['tech', 'Tech'], ['policy', 'Policy'], ['trade', 'Trade & Fiscal'], ['investment', 'Investment'],
-];
 // Evidence-tag icons (keyed by evidence value): check = Verified, broadcast = Live, flask = Hypothetical.
 const UC_ICON = {
   backtested: '<svg class="lw-uc-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.4 12.3l2.4 2.4 4.8-5.2"/></svg>',
@@ -633,9 +631,6 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-container">
         <span class="lw-mono lw-muted lw-reveal" style="display:block;margin-bottom:1.4rem">Use Cases</span>
         <h2 class="lw-display lw-sechead lw-sechead--sm lw-reveal">One engine,<br>many decisions.</h2>
-        <div class="lw-uc-filter lw-reveal" id="lw-uc-filter">
-          ${UC_FILTERS.map(([v, l]) => `<button type="button" class="lw-uc-fbtn${UC_ICON[v] ? ' lw-uc-fbtn--ico' : ''}${v === 'all' ? ' is-on' : ''}" data-filter="${v}">${UC_ICON[v] || ''}${l}</button>${v === 'projection' ? '<span class="lw-uc-fdiv" aria-hidden="true"></span>' : ''}`).join('')}
-        </div>
         <!-- Desktop: 3-col grid. Mobile: this becomes a horizontal scroll-snap
              carousel (see dark-landing.css @900px) — the dots below track it. -->
         <div class="lw-uc-grid" data-uc-scroller>
@@ -809,25 +804,6 @@ export function createLanding(onStart, onDemo) {
   tickerTrack.innerHTML = tickerHtml + tickerHtml;
   el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
   el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
-  // Use-case tag filter — match on either evidence or domain; "all" resets.
-  const ucFilter = el.querySelector('#lw-uc-filter');
-  if (ucFilter) {
-    const ucCards = [...el.querySelectorAll('.lw-uc-grid [data-case]')];
-    ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(btn => btn.addEventListener('click', () => {
-      const f = btn.dataset.filter;
-      ucFilter.querySelectorAll('.lw-uc-fbtn').forEach(b => b.classList.toggle('is-on', b === btn));
-      // Dots are index-aligned with the rendered cards, so a filtered-out card
-      // must take its dot with it — otherwise the carousel shows dots that
-      // scroll to nothing (3 dots over 1 visible card).
-      const dots = [...el.querySelectorAll('[data-uc-dot]')];
-      ucCards.forEach((card, i) => {
-        const match = f === 'all' || card.dataset.evidence === f || card.dataset.domain === f;
-        card.classList.toggle('lw-uc--hidden', !match);
-        if (dots[i]) dots[i].classList.toggle('lw-uc-dot--hidden', !match);
-        if (match) card.classList.add('is-in'); // keep revealed even if never scrolled into view
-      });
-    }));
-  }
   el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   el.querySelectorAll('[data-scroll]').forEach(b => b.addEventListener('click', () => {
     const t = el.querySelector(`[data-sec="${b.dataset.scroll}"]`);
