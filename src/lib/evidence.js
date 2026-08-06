@@ -25,8 +25,15 @@
 // may carry a path/date tail. We keep it deliberately conservative: the
 // parenthetical must END in a domain-ish token so we don't grab ordinary
 // prose parentheses.
+// The tail after the domain tolerates ONE level of nested parentheses, because
+// real source URLs contain them and the original `[^()]*?` tail made the whole
+// match fail when they did. Observed in a shipped report: the citation
+//   (OCBC, https://www.ocbc.com/…/ASEAN-5%20Key%20themes%20for%202026%20(13Jan26).pdf)
+// was left as raw text mid-sentence — a 130-character URL with no pill — purely
+// because of the `(13Jan26)` in the filename. One level is deliberate: allowing
+// arbitrary nesting would let a runaway match swallow following prose.
 const CITATION_RE =
-  /\(([^()]*?\b[a-z0-9][a-z0-9-]*\.(?:com|org|gov|edu|net|io|ai|co)\b[^()]*?)\)/gi;
+  /\(([^()]*?\b[a-z0-9][a-z0-9-]*\.(?:com|org|gov|edu|net|io|ai|co)\b(?:[^()]|\([^()]*\))*?)\)/gi;
 
 // Pull the first domain out of a citation body so we can build an href and a
 // short display label. "McKinsey, mckinsey.com" -> "mckinsey.com".
@@ -289,7 +296,17 @@ export function collectEvidence(docEl) {
           // which lives in a <span> inside the heading and glues onto textContent.
           .replace(/^\d{1,2}(?=[A-Z])/, '')
       : '';
-    sim.push({ text: (bq.textContent || '').trim(), section: secTitle });
+    // An empty [SIM] blockquote is not evidence, and collecting it produced a
+    // row rendering as a bare “” in the Evidence summary — several per report.
+    // Two causes seen in shipped output: the model emitted the quote markers
+    // with nothing between them, and a quote whose entire content was itself a
+    // pair of quote characters, which the renderer's quote-stripping then
+    // reduced to nothing. Drop anything that has no word characters left after
+    // the same stripping the renderer applies, so the two stay in agreement.
+    const raw = (bq.textContent || '').trim();
+    const stripped = raw.replace(/^["'“”«»]+/, '').replace(/["'“”«»]+$/, '').trim();
+    if (!stripped || !/[\p{L}\p{N}]/u.test(stripped)) return;
+    sim.push({ text: raw, section: secTitle });
   });
 
   const real = Array.from(realMap.values()).sort((a, b) => b.count - a.count);
@@ -329,12 +346,21 @@ export function renderEvidenceSummaryHtml(ev) {
     </li>`;
   }).join('');
 
-  const simRows = ev.sim.length ? ev.sim.map(s => {
+  // Second guard, deliberately duplicating the collector's: this function is
+  // exported and can be handed a `sim` array built elsewhere, so it cannot
+  // assume the entries were filtered. An empty quote renders as “” and reads as
+  // a defect in the report rather than in the summary.
+  const simUsable = (ev.sim || []).map(s => {
     // Some quotes already begin/end with a quote character (the backend stored
     // the speaker's words already quoted); we wrap every quote in “ ” below, so
     // without stripping we'd render a doubled quote (““…”). Trim any leading/
     // trailing straight or curly quotes first, then apply the one wrapper.
     const clean = String(s.text || '').trim().replace(/^["'“”«»]+/, '').replace(/["'“”«»]+$/, '').trim();
+    return { ...s, clean };
+  }).filter(s => s.clean && /[\p{L}\p{N}]/u.test(s.clean));
+
+  const simRows = simUsable.length ? simUsable.map(s => {
+    const clean = s.clean;
     const shown = clean.slice(0, 260);
     return `
     <li class="ev-sum__simrow">
