@@ -969,9 +969,22 @@ export const USE_CASE_DEMOS = [
   {
     id: 'us-macro-2024',
     scenario: 'From a Q3 2023 baseline, firms, households, workers, banks and insurers each form a view on where the US economy lands in calendar 2024 — and the Fed Chair and the systemically important banks do not agree on the rate path that gets there.',
-    params: { timeHorizon: '52w' },
-    // No `run` block on purpose — see the module header for why this case states
-    // no agent count. `params.agentCount` is omitted for the same reason.
+    params: { timeHorizon: '52w', agentCount: 101 },
+    // Real telemetry, read off this run's own artifacts in
+    // backend/uploads/projects/proj_4b3f4311e7d4 (03d_profiles.json: 101
+    // profiles built against the 100 requested in 01_workflow_dag.json).
+    //
+    // 101, not 100, because `run.agents` is the instantiated count everywhere —
+    // the generator overshoots slightly and the other cases record the overshoot
+    // too (496, 501, 504, 481). The report's prose says "100 agents" because
+    // that is what was asked for; world-cup has exactly the same split, 501 here
+    // against "500 agents" eight times in its body.
+    //
+    // Withheld until now on the argument that this run's smaller size would only
+    // surface here. It would not: "100 agents, 10 rounds" is already printed six
+    // times in the report's own exhibit sources, so the omission hid nothing and
+    // left the stat row with a single tile and two empty columns.
+    run: { agents: 101, rounds: 10 },
     heroFinding: 'It slows without breaking, and the cuts arrive late. The integrated forecast puts 2024 real GDP growth at <b>2.1–2.5%</b> (midpoint <b>2.3%</b>), unemployment at <b>3.9–4.3%</b> (midpoint <b>4.1%</b>) and core PCE at <b>3.1–3.5%</b> (midpoint <b>3.3%</b>), with the fed funds rate down to <b>4.25–4.75%</b> by year-end — first cut late Q3 to Q4. That single path is a compromise between two irreconcilable positions: the Fed Chair holds <b>5.25–5.50%</b> through Q2 to protect inflation credibility, while the systemically important banks want cuts by mid-Q3 to stop deposit outflows and a bank-driven credit squeeze. Figures are scenario estimates, not forecasts.',
     research: {
       decision: 'The Federal Reserve Board, setting the 2024 rate path from a Q3-2023 starting point — how far to hold, when to cut, and whether disinflation arrives without forcing a contraction.',
@@ -1092,8 +1105,12 @@ export const USE_CASE_DEMOS = [
   {
     id: 'gold-2024',
     scenario: 'Set at 26 October 2023, the release date on the World Bank\'s own forecast table: central banks, institutional investors, jewellery retailers and miners each hold a position on where gold averages over calendar 2024, with real rates at a two-decade high and a war just started in the Middle East.',
-    params: { timeHorizon: '52w' },
-    // No `run` block and no `composition` on the report — see the module header.
+    params: { timeHorizon: '52w', agentCount: 198 },
+    // Real telemetry from proj_e768ee671f4c's own artifacts: 198 profiles built
+    // against the 200 requested. `run.agents` is the INSTANTIATED count on every
+    // case, and the generator does not always land on what was asked for — it
+    // overshot elsewhere (500→501, 500→504) and undershot here.
+    run: { agents: 198, rounds: 10 },
     heroFinding: 'Neither called the rally, but the engine was less wrong. Gold averaged <b>$2,388</b> over 2024. From the same date, on the same series and the same annual-average definition, the World Bank printed <b>$1,900</b> and this run <b>$1,950–$2,050</b> — errors of <b>$488</b> and <b>$388</b> on the midpoint, a <b>20.5%</b> smaller miss that survives every way of collapsing a band to a point. What separates them is the mechanism: the World Bank attributed gold to the dollar, real rates and geopolitics, and its executive summary mentions central bank purchases <b>zero</b> times. This run\'s headline names central bank accumulation as the dominant driver — which is what actually drove 2024. Figures are scenario estimates, not forecasts.',
     methodHeadline: 'We rebuild the 2024 gold question as a live multi-agent world model, run over <b>10 rounds</b> from October 2023 conditions — scored against the World Bank\'s forecast for the same year.',
     methodNarrative: 'The Federal Reserve and FOMC, the ECB, the People\'s Bank of China, the Bank of England, the IMF, the LBMA and the CFTC sit alongside the World Gold Council, institutional asset managers, jewellery retailers and mining producers. Each holds and revises a price position as the others move, so the published band is the settled disagreement rather than any one desk\'s call.',
@@ -1178,8 +1195,11 @@ export const USE_CASE_DEMOS = [
   {
     id: 'wto-trade-2019',
     scenario: 'Set at 2 April 2019, the release date on the WTO\'s own forecast: manufacturers and exporters, importers and wholesalers, retailers, shipping lines, port operators, trade financiers and credit insurers each hold a position on how much world merchandise trade grows over the year — with tariffs escalating and Q4 2018 already down 0.3%.',
-    params: { timeHorizon: '52w' },
-    // No `run` block and no `composition` on the report — see the module header.
+    params: { timeHorizon: '52w', agentCount: 209 },
+    // Real telemetry from proj_ebdec49d534d's own artifacts: 209 profiles built
+    // against the 210 requested. Nine rounds, not the ten every other case ran —
+    // taken from the run's own 01_workflow_dag.json rather than assumed.
+    run: { agents: 209, rounds: 9 },
     heroFinding: 'Trade did not grow at all — it fell <b>0.1%</b> — and the engine got closer than the institution that publishes the series. From 2 April 2019 the WTO forecast <b>+2.6%</b> and this run <b>+0.8%</b>, errors of <b>2.7</b> and <b>0.9</b> points. The engine simulated the WTO itself as one of the actors, heard its forecaster argue that same <b>2.6%</b>, and still settled at <b>0.8%</b>. One thing this page will not hide: the cheapest arithmetic available in the brief — carrying Q4 2018\'s <b>−0.3%</b> straight through the year — was <b>0.2</b> out and beat them both. Figures are scenario estimates, not forecasts.',
     methodHeadline: 'We rebuild the 2019 trade-volume question as a live multi-agent world model, run over <b>9 rounds</b> from 2 April 2019 conditions — scored against the WTO\'s forecast for the same year.',
     methodNarrative: 'Manufacturers and exporters, importers and wholesalers, retailers, shipping lines and port operators sit alongside trade finance banks, credit insurers, consumers, and the institutions that publish on trade — the WTO, IMF, BIS, Federal Reserve, ECB and People\'s Bank of China. Each holds and revises a volume position as the others move, so the published figure is the settled disagreement rather than any single desk\'s call.',

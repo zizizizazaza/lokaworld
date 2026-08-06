@@ -346,6 +346,23 @@ function _buildScreenUrl(index, opts = {}) {
   const search = (run ? `?run=${encodeURIComponent(run)}` : '') + shareQ;
   let hash = base;
   if (base && project) hash = `${base}?project=${encodeURIComponent(project)}`;
+
+  // Screen 7 hosts every case study under one hash and distinguishes them with
+  // ?index=N. This function only knew about project / run / share, so it
+  // rebuilt "#case?index=18" as a bare "#case" and the replaceState that
+  // follows wrote that back to the address bar. Clicking a card hid the damage
+  // — that call site patched the index back in by hand right afterwards — but a
+  // refresh went through the init route, which has no such patch: the URL lost
+  // its index, and the NEXT refresh fell back to index 0 and silently rendered
+  // a different case.
+  if (index === 7) {
+    let ci = (typeof opts.caseIndex === 'number') ? opts.caseIndex : null;
+    if (ci == null && opts.keepParams) {
+      const m = (window.location.hash || '').match(/index=([^&]+)/);
+      if (m) ci = parseInt(decodeURIComponent(m[1]), 10);
+    }
+    if (Number.isFinite(ci)) hash = `${base}?index=${encodeURIComponent(ci)}`;
+  }
   return window.location.pathname + search + hash;
 }
 
@@ -910,8 +927,11 @@ function init() {
   window.addEventListener('loka:open-case-detail', (e) => {
     const idx = (e && e.detail && typeof e.detail.index === 'number') ? e.detail.index : 0;
     try { caseDetail._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
-    goToScreen(7);
-    try { history.replaceState({ screen: 7 }, '', `#case?index=${encodeURIComponent(idx)}`); } catch {}
+    // caseIndex goes through _buildScreenUrl now. This used to call goToScreen
+    // bare and then repair the URL with its own replaceState, which both hid
+    // the missing-index bug from this path and cost the entry its history
+    // state — the manual call overwrote { screen: 7 } with a fresh one.
+    goToScreen(7, { caseIndex: idx });
     window.scrollTo(0, 0);
   });
   window.addEventListener('loka:case-detail-back', () => goToScreen(0));
@@ -1209,7 +1229,9 @@ function init() {
       const idx = idxMatch ? parseInt(decodeURIComponent(idxMatch[1]), 10) || 0 : 0;
       setTimeout(() => {
         try { caseDetail._loadCase(idx); } catch (err) { console.warn('case detail failed', err); }
-        goToScreen(7, { replaceHistory: true });
+        // Carry the index the hash was opened with, or replaceHistory writes a
+        // bare #case over it — the refresh path that lost it in the first place.
+        goToScreen(7, { replaceHistory: true, caseIndex: idx });
         window.scrollTo(0, 0);
       }, 100);
     } else if (targetScreen != null && targetScreen > 0 && !shareActive) {
