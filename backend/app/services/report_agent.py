@@ -147,6 +147,16 @@ def _strip_react_scaffolding(text: str) -> str:
 # chapters as bare template names. A title passes if it carries a conclusion
 # after the type word (":" / "—"), so "Executive Summary — the tax does not
 # cover the bill" is fine while "Executive Summary" is not.
+# Does a section body carry a figure? Used by the hard check that rejects a
+# figureless Final Answer. Accepts EITHER block type: the exhibit is what we
+# want (real report numbers, its own JSON spec) but a chart placeholder still
+# puts a visual on the page, and rejecting a section that supplied one would be
+# pedantry. Tolerates the whitespace variants a model produces.
+_FIGURE_BLOCK_RE = re.compile(
+    r"\[\[\s*exhibit\s*\]\]|\[\[\s*chart\s*:\s*[a-z_]+\s*\]\]",
+    flags=re.IGNORECASE,
+)
+
 _BARE_SECTION_NAMES = {
     "executive summary", "situation assessment", "core findings",
     "scenario analysis", "risk register", "implications",
@@ -427,6 +437,20 @@ def _build_config_hints(section_title: str,
             out.append(anchor)
 
     return "\n\n".join(out)
+
+
+# Appended to every Chinese mid-loop control message. The strict language
+# directive is applied to the SYSTEM prompt (3 places) but the loop injects 15
+# Chinese user turns — per-round reminders, tool-format corrections, the
+# web_search rejection, the figure rejection — and a model answers in the
+# language of the most recent user message, not the system prompt. Observed in
+# a shipped report: English chapter titles with a Chinese body, in exactly the
+# chapter that had triggered a retry.
+ZH_CONTROL_EN_TAIL = (
+    "\n\n[LANGUAGE] This control message is in Chinese for internal "
+    "precision. The report itself is ENGLISH ONLY — write the section in "
+    "English regardless of the language of this instruction."
+)
 
 
 def _strict_language_directive() -> str:
@@ -1150,7 +1174,17 @@ Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ I
 - **"topvoices"** ← 最活跃主体排行柱状图(谁主导了讨论)
                      适合: 利益相关方行为 / 关键参与者 类章节
 
-图表 ID 只能从下面六个里选 —— heatmap 已停用，写了会被前端丢弃。
+图表 ID 只能从上面六个里选 —— heatmap 已停用（渲染守卫写死返回 false），写了会被前端丢弃。
+
+⚠️ 重要：`expected_charts` 只是**给写章节的人提个建议**，它本身不会渲染出任何图。
+后端把它合进 `section.charts`，而前端从来不读这个字段 —— 这条链路是死的。
+
+真正会出现在报告里的图只有两种，都必须写在**章节正文**里：
+  · `[[chart:sentiment]]` 这样的占位符（对应上面六个 ID）
+  · `[[exhibit]]{...}[[/exhibit]]` 结构化数据图
+
+实测 21 份已交付报告：正文里的 `[[chart:xxx]]` 出现 **0 次**，`[[exhibit]]` 共 35 次，
+平均 7,500 词才有一张图，其中 9 份一张图都没有。写章节时不要指望 `expected_charts` 出图。
 
 ═══════════════════════════════════════════════════════════════
 【输出格式 - 严格的 JSON】
@@ -1464,13 +1498,33 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 - `bubble_scatter`：`xLabel`,`yLabel`,`points:[{name,x,y,size,color?}]`(两指标关系,气泡大小=第三量)
 - `connected_scatter`：`xLabel`,`yLabel`,`series:[{name,points:[[x,y],...]}]`,`frontier?:{points:[[x,y],...],label}`(轨迹+可选前沿曲线)
 
+【什么时候必须画图 —— 不是"可以",是"必须"】
+
+以下内容出现在本章时,**必须用 `[[exhibit]]` 承载,不要只写成文字或 markdown 表格**:
+
+| 本章出现了…… | 必须用的 type |
+|---|---|
+| 跨组 / 跨主体 / 跨地区的数值对比 | `comparison` |
+| 牛 / 基准 / 熊,或任何 2 个以上情景 | `scenario_range` |
+| 随时间变化的路径(月度、季度、年度) | `timeseries` |
+| 从毛值到净值的分解(毛 → 扣减 → 净) | `waterfall` |
+| 同一指标在多个分组上的取值 | `grouped_bars` |
+| 基线 vs 情景、改动前 vs 改动后 | `dumbbell` |
+
+**已经写成文字或表格的,把它改成图,不要文字和图各写一遍。** 一段"采购部门给
+8–12%、履约部门给 3–5%、风控给 1–2%"就是一张 `comparison`;一段"牛市 2,200–2,300、
+基准 2,050–2,150、熊市 1,800–1,950"就是一张 `scenario_range`。这些数字你手里已经
+有了,只是没画出来。
+
 规则:
 1. 每个数字必须是模拟真实产出(与正文口径一致);不确定给区间 `[lo,hi]`;绝不编造。
 2. 每个 exhibit 带 `title`(结论句)、`unit`、`source`;JSON 必须能被解析(用双引号、不加注释、不加 markdown fence)。
 3. `[[exhibit]]`(真实决策数字)与 `[[chart:xxx]]`(通用遥测)可并存;有量化结论就优先给 exhibit。
 
 写完之后逐条确认：
-- [ ] 本章至少 1 个图（[[exhibit]] 或 [[chart:xxx]]；有量化结论时优先 [[exhibit]]）
+- [ ] **本章至少 1 个 `[[exhibit]]`（系统强制执行 — HARD CHECK）**
+      没有图表的 Final Answer 会被自动拒收并要求重写，不要浪费 token 交一份没有图的章节。
+- [ ] 上面「必须画图」表里本章命中的每一行，都真的画了图，而不是只用文字描述
 - [ ] 本章至少 1 个 markdown 表格（除非本章确是纯叙述类）
 - [ ] 本章至少 2 处 > 引用 Agent 原话
 - [ ] 本章至少 3 处 **粗体** 强调
@@ -2991,6 +3045,11 @@ class ReportAgent:
             _enforce_web_search = False
         _web_search_retries = 0
         _MAX_WEB_SEARCH_RETRIES = 2
+        # Same shape as the web_search counter above, for the figure rule. Two
+        # retries: enough to correct a section that simply forgot, not enough to
+        # spend the section's whole budget arguing with a model that will not.
+        _figure_retries = 0
+        _MAX_FIGURE_RETRIES = 2
 
         # 报告上下文，用于InsightForge的子问题生成
         report_context = f"章节标题: {section.title}\n模拟需求: {self.simulation_requirement}"
@@ -3044,7 +3103,7 @@ class ReportAgent:
                         f"- 如果调用工具，query 中必须包含上述预测需求中的具体关键词，"
                         f"不允许用泛词（如'人群反应''未来趋势'）作为 query。\n"
                         f"- 如果进入 Final Answer，每一段都必须在回答上述预测需求的某一个具体方面。"
-                    ),
+                    ) + ZH_CONTROL_EN_TAIL,
                 })
 
             # 调用LLM
@@ -3090,7 +3149,7 @@ class ReportAgent:
                             "- 调用一个工具（输出一个 <tool_call> 块，不要写 Final Answer）\n"
                             "- 输出最终内容（以 'Final Answer:' 开头，不要包含 <tool_call>）\n"
                             "请重新回复，只做其中一件事。"
-                        ),
+                        ) + ZH_CONTROL_EN_TAIL,
                     })
                     continue
                 else:
@@ -3130,7 +3189,7 @@ class ReportAgent:
                             tool_calls_count=tool_calls_count,
                             min_tool_calls=min_tool_calls,
                             unused_hint=unused_hint,
-                        ),
+                        ) + ZH_CONTROL_EN_TAIL,
                     })
                     continue
 
@@ -3162,11 +3221,51 @@ class ReportAgent:
                             "</tool_call>\n\n"
                             "工具结果返回后，再以 Final Answer: 输出章节内容，"
                             "记得至少有 1 个引用块用 [WEB] 标记并附上真实 URL。"
-                        ),
+                        ) + ZH_CONTROL_EN_TAIL,
                     })
                     logger.info(
                         f"section '{section.title[:40]}': rejected Final Answer "
                         f"(no web_search call yet, retry {_web_search_retries}/{_MAX_WEB_SEARCH_RETRIES})"
+                    )
+                    continue
+
+                # Hard enforcement, second rule: every section must carry at
+                # least one figure. The prompt has asked for this ever since the
+                # exhibit block was added — it sits in the section checklist as
+                # "本章至少 1 个图" — and it was simply ignored. Measured across 21
+                # shipped reports: 263,343 words carrying 35 [[exhibit]] blocks
+                # and ZERO [[chart:xxx]] blocks, so 9 of the 21 had no figure at
+                # all and the average was one figure per 7,524 words. McKinsey's
+                # State of Fashion 2024 runs one per ~1,900.
+                #
+                # The lesson from the web_search rule above is that a checklist
+                # line does not bind and a rejection loop does, so this mirrors it
+                # exactly, retry cap included.
+                if (_figure_retries < _MAX_FIGURE_RETRIES
+                        and not _FIGURE_BLOCK_RE.search(response)):
+                    _figure_retries += 1
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "❌ 拒收 Final Answer：本章节没有任何图表。\n\n"
+                            "硬性规定：**每个章节必须至少包含 1 个 `[[exhibit]]` 数据图**。"
+                            "纯文字章节的信息密度太低 —— 专业研究报告平均每 1,900 词一张图，"
+                            "我们目前平均 7,500 词才有一张。\n\n"
+                            "以下内容出现时必须画图，不要只用文字或表格描述：\n"
+                            "  · 跨组 / 跨主体 / 跨地区的数值对比 → type: \"comparison\"\n"
+                            "  · 牛 / 基准 / 熊，或任何 2 个以上情景 → type: \"scenario_range\"\n"
+                            "  · 随时间变化的路径 → type: \"timeseries\"\n"
+                            "  · 从毛值到净值的分解 → type: \"waterfall\"\n"
+                            "  · 同一指标在多个分组上的取值 → type: \"grouped_bars\"\n\n"
+                            "本章如果已经用文字或表格写了上述任何一种，**把它改成 "
+                            "[[exhibit]]**，不要文字和图重复一遍。\n\n"
+                            "请重新输出 Final Answer，把图表块放在它支撑的那段结论后面。"
+                        ) + ZH_CONTROL_EN_TAIL,
+                    })
+                    logger.info(
+                        f"section '{section.title[:40]}': rejected Final Answer "
+                        f"(no figure block, retry {_figure_retries}/{_MAX_FIGURE_RETRIES})"
                     )
                     continue
 
@@ -3276,7 +3375,7 @@ class ReportAgent:
                         "content": REACT_TOOL_LIMIT_MSG.format(
                             tool_calls_count=tool_calls_count,
                             max_tool_calls=self.MAX_TOOL_CALLS_PER_SECTION,
-                        ),
+                        ) + ZH_CONTROL_EN_TAIL,
                     })
                     continue
 
@@ -3328,7 +3427,7 @@ class ReportAgent:
                         max_tool_calls=self.MAX_TOOL_CALLS_PER_SECTION,
                         used_tools_str=", ".join(used_tools),
                         unused_hint=unused_hint,
-                    ),
+                    ) + ZH_CONTROL_EN_TAIL,
                 })
                 continue
 
@@ -3346,7 +3445,7 @@ class ReportAgent:
                         tool_calls_count=tool_calls_count,
                         min_tool_calls=min_tool_calls,
                         unused_hint=unused_hint,
-                    ),
+                    ) + ZH_CONTROL_EN_TAIL,
                 })
                 continue
 
