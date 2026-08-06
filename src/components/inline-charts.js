@@ -786,43 +786,22 @@ function _exhibitOption(echarts, spec) {
   const base = _exhibitBase();
   const axisLabel = { color: _INK, fontSize: 11, fontFamily: _EXFONT };
   const t = spec.type;
-  // Optional delta annotation, pinned top-right (the MGI "+76%" touch).
+  // `spec.delta` is NOT DRAWN. It used to render as a bold accent pinned to the
+  // top-right corner — the MGI "+76%" touch — and it collided with something in
+  // every layout it was tried in: first the legend, then, after being moved down
+  // and width-capped, the bar value labels and the bars themselves.
   //
-  // Constrained on purpose. The field is designed for a short accent — "+76%",
-  // "gap −$130M" — but the model writes whole sentences into it, and an
-  // unbounded non-wrapping text pinned to `right: 12` then runs leftward across
-  // the full canvas and prints straight through the legend. Seen in a shipped
-  // report: "driven by import content (0–60%), construction by sectoral
-  // composition and labor-income elasticity" overprinting a three-item legend.
+  // The root cause is not the geometry. The field is specified as a short accent
+  // and the model writes whole sentences into it ("Tourism range driven by import
+  // content (10–60%), construction by sectoral and labor-income elasticity"), so
+  // no fixed corner can hold it. A floating absolutely-positioned text over a
+  // 320px plot has nowhere safe to go.
   //
-  // So: cap the width so it wraps instead of spanning, hard-truncate anything
-  // absurd, and drop it below the legend row when the chart has one.
-  const deltaTxt = String(spec.delta == null ? '' : spec.delta).trim();
-  const deltaShown = deltaTxt.length > 96 ? deltaTxt.slice(0, 95) + '…' : deltaTxt;
-  // A legend is drawn at the top for these types, so the accent has to start
-  // under it rather than in it.
-  const hasTopLegend = (t) => (
-    t === 'scenario_range'
-    || (t === 'grouped_bars' && (spec.series || []).length > 1)
-  );
-  const mkDelta = (type) => (deltaShown ? [{
-    type: 'text',
-    right: 12,
-    top: hasTopLegend(type) ? 24 : 4,
-    style: {
-      text: deltaShown,
-      fill: _GOLD,
-      font: '700 13px ' + _EXFONT,
-      align: 'right',
-      // Wrap rather than span. 300px keeps it clear of a left-aligned legend on
-      // the ~640px canvases these render at.
-      width: 300,
-      overflow: 'break',
-      lineHeight: 16,
-    },
-    z: 12,
-  }] : undefined);
-  const deltaGraphic = mkDelta(spec.type);
+  // Deleted rather than tuned again. The information is not lost: `delta` is a
+  // restatement of a conclusion the surrounding prose already carries, and the
+  // chart keeps its own value labels. Charts that cannot be laid out reliably
+  // are worse than charts without decoration.
+  const deltaGraphic = undefined;
 
   if (t === 'comparison' || t === 'range_bars') {
     const rows = (spec.series || []).slice(0, 8);
@@ -838,7 +817,7 @@ function _exhibitOption(echarts, spec) {
       return {
         ...base, graphic: deltaGraphic,
         tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => `${p.name}: ${fmt(p.value)}${spec.unit ? ' ' + spec.unit : ''}` },
-        grid: { left: 4, right: 84, top: spec.delta ? 26 : 6, bottom: 4, containLabel: true },
+        grid: { left: 4, right: 84, top: 6, bottom: 4, containLabel: true },
         xAxis: { type: 'value', min: 0, show: false },
         yAxis: commonYAxis,
         series: [
@@ -851,7 +830,7 @@ function _exhibitOption(echarts, spec) {
     return {
       ...base, graphic: deltaGraphic,
       tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${fmt(p.data.lo)}–${fmt(p.data.hi)}` : p.name },
-      grid: { left: 4, right: 84, top: spec.delta ? 26 : 6, bottom: 4, containLabel: true },
+      grid: { left: 4, right: 84, top: 6, bottom: 4, containLabel: true },
       xAxis: { type: 'value', min: 0, show: false },
       yAxis: commonYAxis,
       series: [
@@ -872,18 +851,18 @@ function _exhibitOption(echarts, spec) {
     return {
       ...base, graphic: deltaGraphic,
       legend: { data: series.map((s) => s.name), top: 0, left: 0, icon: 'roundRect', itemWidth: 11, itemHeight: 11, itemGap: 18, textStyle: { color: _INK, fontSize: 12, fontFamily: _EXFONT } },
-      grid: { left: 4, right: 12, top: 44, bottom: spec.notes ? 38 : 24, containLabel: true },
+      grid: { left: 4, right: 12, top: 44, bottom: 8, containLabel: true },
       xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
-        // interval 0 + a width cap, but deliberately NO rotation: this label
-        // carries a two-line rich formatter (category over its probability
-        // note), and rotating that reads as broken. Wrapping inside a fixed
-        // width keeps every category visible — without interval 0 echarts
-        // silently drops colliding labels, which on a scenario chart hides
-        // which scenario a bar belongs to.
+        // `spec.notes` is NOT DRAWN. It used to append a second line under each
+        // category label ("p 0.25 (Conservative)"), which was fine for a short
+        // probability tag and unusable once the model started writing sentences
+        // into it ("Tourism assumes 70–75% post-event demand retention; Finance
+        // assumes 40–50%"). An axis label is not a place for a sentence, and the
+        // scenario names in the legend already say which is which.
+        //
+        // Category label only, wrapped inside a fixed width, every one shown.
         axisLabel: { color: '#1c2530', fontFamily: _EXFONT, fontSize: 13, fontWeight: 600, lineHeight: 15,
-          interval: 0, width: 110, overflow: 'break',
-          formatter: spec.notes ? ((v, i) => `${v}\n{p|${spec.notes[i] || ''}}`) : undefined,
-          rich: { p: { color: _INK, fontSize: 10.5, fontWeight: 400, padding: [3, 0, 0, 0] } } } },
+          interval: 0, width: 110, overflow: 'break' } },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
       series: series.map((s, si) => ({ name: s.name, type: 'bar', barWidth: '30%',
         itemStyle: { color: si === 0 ? _GOLD : '#9db8ec', borderRadius: [3, 3, 0, 0] },
@@ -898,12 +877,14 @@ function _exhibitOption(echarts, spec) {
     if (!cats.length || !series.length) return null;
     // MGI two-tone: hero series = deep navy, comparison = bright blue.
     const colorFor = (si) => (series.length <= 1 ? _GOLD : (si === 0 ? _GOLD : _NAVY));
-    const hasRatios = Array.isArray(spec.ratios) && spec.ratios.length;
     return {
       ...base, graphic: deltaGraphic,
       legend: series.length > 1 ? { data: series.map((s) => s.name), top: 0, right: 0, icon: 'rect', itemWidth: 11, itemHeight: 11, itemGap: 16, textStyle: { color: _INK2, fontSize: 12, fontFamily: _EXFONT } } : undefined,
-      // Extra top room when big ratio callouts sit above each group.
-      grid: { left: 4, right: 12, top: hasRatios ? 58 : (series.length > 1 ? 40 : 14), bottom: 24, containLabel: true },
+      // Top room is now only for the legend. The old `hasRatios ? 58` reserved a
+      // band for the ratio callouts that are no longer drawn, which left an empty
+      // strip above the bars. bottom 8 rather than 24 because `containLabel`
+      // already grows the grid to fit the wrapped category labels.
+      grid: { left: 4, right: 12, top: series.length > 1 ? 40 : 14, bottom: 8, containLabel: true },
       // Same reasoning as scenario_range: keep every category visible and let a
       // long one wrap rather than be silently dropped.
       xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
@@ -932,19 +913,21 @@ function _exhibitOption(echarts, spec) {
       // rotated labels below, and the old fixed 24 stacked on top of that
       // pushed the plot up until the bars lost half their height.
       grid: { left: 4, right: 12, top: 16, bottom: 8, containLabel: true },
-      // `interval: 0` forces every step label to draw, which is right for a
-      // waterfall — a hidden step is a missing part of the arithmetic. But the
-      // step labels are phrases ("Direct Construction Employment", "Indirect /
-      // Induced Multiplier Effect"), and with no rotation and no width cap they
-      // printed on top of each other into one illegible line. Rotate, cap the
-      // width so each wraps to two lines, and let echarts shorten with an
-      // ellipsis rather than collide.
+      // Every step label must show — a hidden step is a missing part of the
+      // arithmetic — so `interval: 0` stays. Two things were tried and dropped:
+      // no width cap at all (labels printed through each other into one
+      // illegible line) and rotate+truncate (produced unreadable stubs: "ine GDP
+      // Att…", "Less: Capex debt…", "Net Fiscal Benef…").
+      //
+      // Wrapping upright is the version that works. `break` keeps whole words,
+      // so a three-line label is still readable where a truncated one is not,
+      // and `containLabel` grows the grid to fit whatever height results.
       xAxis: {
         type: 'category', data: cats,
         axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
         axisLabel: {
-          ...axisLabel, interval: 0, rotate: 28, align: 'right',
-          margin: 10, width: 96, overflow: 'truncate', lineHeight: 13,
+          ...axisLabel, interval: 0, width: 88, overflow: 'break',
+          lineHeight: 13, margin: 10,
         },
       },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
@@ -963,7 +946,7 @@ function _exhibitOption(echarts, spec) {
     const cats = spec.categories && spec.categories.length ? spec.categories : (series[0].data || []).map((_, i) => 'T' + (i + 1));
     return {
       ...base, graphic: deltaGraphic, tooltip: { ...base.tooltip, trigger: 'axis' },
-      grid: { left: 6, right: 100, top: spec.delta ? 26 : 16, bottom: 22, containLabel: true },
+      grid: { left: 6, right: 100, top: 16, bottom: 22, containLabel: true },
       xAxis: { type: 'category', data: cats, boundaryGap: false, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel },
       yAxis: { type: 'value', scale: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
       series: series.map((s, i) => { const lead = s.lead || i === 0; return {
@@ -1065,24 +1048,23 @@ export function renderExhibit(host, spec) {
     try {
       const chart = echarts.init(div, null, { renderer: 'canvas' });
       chart.setOption(option);
-      // MGI "hero ratio" callouts: a big bold number above each group (e.g. 1.8×).
-      // Positioned after render via the category → pixel map, re-applied on resize.
-      const drawRatios = () => {
-        if (spec.type !== 'grouped_bars' || !Array.isArray(spec.ratios) || !spec.ratios.length) return;
-        const cats = spec.categories || [];
-        const g = spec.ratios.map((r, i) => {
-          if (r == null || r === '') return null;
-          let x;
-          try { x = chart.convertToPixel({ xAxisIndex: 0 }, cats[i]); } catch (e) { x = null; }
-          if (x == null) return null;
-          return { type: 'text', left: x, top: 20, style: { text: String(r), textAlign: 'center', fill: _INK2, font: '700 22px ' + _EXFONT }, z: 10 };
-        }).filter(Boolean);
-        chart.setOption({ graphic: g });
-      };
-      drawRatios();
-      const ro = ('ResizeObserver' in window) ? new ResizeObserver(() => { try { chart.resize(); drawRatios(); } catch (e) { /* noop */ } }) : null;
+      // `spec.ratios` is NOT DRAWN. It used to paint a 22px bold "hero ratio"
+      // above each group, positioned by converting a category to a pixel offset
+      // AFTER render and re-running that on every resize. Three things made it
+      // the wrong trade: the pixel map is only valid for the layout that existed
+      // when it was read, `top: 20` puts the text inside the plot where the bars
+      // and their own value labels already are, and it competed for the same
+      // corner the delta accent was competing for.
+      //
+      // Charts here now carry only what echarts lays out itself — axes, legend,
+      // bars, and each bar's own value label. Nothing is absolutely positioned
+      // over the plot any more, which is why nothing can collide with it.
+      // Removing this also drops a second setOption pass per chart.
+      const ro = ('ResizeObserver' in window)
+        ? new ResizeObserver(() => { try { chart.resize(); } catch (e) { /* noop */ } })
+        : null;
       if (ro) ro.observe(div);
-      window.addEventListener('resize', () => { try { chart.resize(); drawRatios(); } catch (e) { /* noop */ } }, { passive: true });
+      window.addEventListener('resize', () => { try { chart.resize(); } catch (e) { /* noop */ } }, { passive: true });
     } catch (e) {
       div.remove();
     }
