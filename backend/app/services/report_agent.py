@@ -3119,7 +3119,8 @@ class ReportAgent:
                 # 如果还有迭代次数，添加消息并重试
                 if iteration < max_iterations - 1:
                     messages.append({"role": "assistant", "content": "（响应为空）"})
-                    messages.append({"role": "user", "content": "请继续生成内容。"})
+                    messages.append({"role": "user",
+                                     "content": "请继续生成内容。" + ZH_CONTROL_EN_TAIL})
                     continue
                 # 最后一次迭代也返回 None，跳出循环进入强制收尾
                 break
@@ -3291,7 +3292,8 @@ class ReportAgent:
                             "2. 已获得的 web_search 真实来源\n"
                             "3. 前文章节的分析脉络\n"
                             "缺乏一手引语属于正常数据缺口，可在文中如实说明一句。"
-                            "现在请以 Final Answer: 直接输出本章完整 Markdown 正文。")})
+                            "现在请以 Final Answer: 直接输出本章完整 Markdown 正文."
+                            + ZH_CONTROL_EN_TAIL)})
                         continue
                     # Redirects exhausted — tool-free, data-only fallback so
                     # the chapter is thin-but-honest instead of a refusal.
@@ -3342,7 +3344,7 @@ class ReportAgent:
                         messages.append({"role": "user", "content": (
                             "你的 Final Answer 在句子中间被截断了。请从截断处直接继续，"
                             "补完剩余内容：不要重复已输出的文字，不要写 'Final Answer:' "
-                            "前缀，不要加任何说明。")})
+                            "前缀，不要加任何说明。" + ZH_CONTROL_EN_TAIL)})
                         _cont = (self.llm.chat(messages=messages,
                                                temperature=0.4,
                                                max_tokens=4096) or "").strip()

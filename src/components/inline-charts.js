@@ -787,9 +787,42 @@ function _exhibitOption(echarts, spec) {
   const axisLabel = { color: _INK, fontSize: 11, fontFamily: _EXFONT };
   const t = spec.type;
   // Optional delta annotation, pinned top-right (the MGI "+76%" touch).
-  const deltaGraphic = spec.delta
-    ? [{ type: 'text', right: 12, top: 4, style: { text: String(spec.delta), fill: _GOLD, font: '700 13px ' + _EXFONT } }]
-    : undefined;
+  //
+  // Constrained on purpose. The field is designed for a short accent — "+76%",
+  // "gap −$130M" — but the model writes whole sentences into it, and an
+  // unbounded non-wrapping text pinned to `right: 12` then runs leftward across
+  // the full canvas and prints straight through the legend. Seen in a shipped
+  // report: "driven by import content (0–60%), construction by sectoral
+  // composition and labor-income elasticity" overprinting a three-item legend.
+  //
+  // So: cap the width so it wraps instead of spanning, hard-truncate anything
+  // absurd, and drop it below the legend row when the chart has one.
+  const deltaTxt = String(spec.delta == null ? '' : spec.delta).trim();
+  const deltaShown = deltaTxt.length > 96 ? deltaTxt.slice(0, 95) + '…' : deltaTxt;
+  // A legend is drawn at the top for these types, so the accent has to start
+  // under it rather than in it.
+  const hasTopLegend = (t) => (
+    t === 'scenario_range'
+    || (t === 'grouped_bars' && (spec.series || []).length > 1)
+  );
+  const mkDelta = (type) => (deltaShown ? [{
+    type: 'text',
+    right: 12,
+    top: hasTopLegend(type) ? 24 : 4,
+    style: {
+      text: deltaShown,
+      fill: _GOLD,
+      font: '700 13px ' + _EXFONT,
+      align: 'right',
+      // Wrap rather than span. 300px keeps it clear of a left-aligned legend on
+      // the ~640px canvases these render at.
+      width: 300,
+      overflow: 'break',
+      lineHeight: 16,
+    },
+    z: 12,
+  }] : undefined);
+  const deltaGraphic = mkDelta(spec.type);
 
   if (t === 'comparison' || t === 'range_bars') {
     const rows = (spec.series || []).slice(0, 8);
@@ -841,7 +874,14 @@ function _exhibitOption(echarts, spec) {
       legend: { data: series.map((s) => s.name), top: 0, left: 0, icon: 'roundRect', itemWidth: 11, itemHeight: 11, itemGap: 18, textStyle: { color: _INK, fontSize: 12, fontFamily: _EXFONT } },
       grid: { left: 4, right: 12, top: 44, bottom: spec.notes ? 38 : 24, containLabel: true },
       xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        // interval 0 + a width cap, but deliberately NO rotation: this label
+        // carries a two-line rich formatter (category over its probability
+        // note), and rotating that reads as broken. Wrapping inside a fixed
+        // width keeps every category visible — without interval 0 echarts
+        // silently drops colliding labels, which on a scenario chart hides
+        // which scenario a bar belongs to.
         axisLabel: { color: '#1c2530', fontFamily: _EXFONT, fontSize: 13, fontWeight: 600, lineHeight: 15,
+          interval: 0, width: 110, overflow: 'break',
           formatter: spec.notes ? ((v, i) => `${v}\n{p|${spec.notes[i] || ''}}`) : undefined,
           rich: { p: { color: _INK, fontSize: 10.5, fontWeight: 400, padding: [3, 0, 0, 0] } } } },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
@@ -864,7 +904,11 @@ function _exhibitOption(echarts, spec) {
       legend: series.length > 1 ? { data: series.map((s) => s.name), top: 0, right: 0, icon: 'rect', itemWidth: 11, itemHeight: 11, itemGap: 16, textStyle: { color: _INK2, fontSize: 12, fontFamily: _EXFONT } } : undefined,
       // Extra top room when big ratio callouts sit above each group.
       grid: { left: 4, right: 12, top: hasRatios ? 58 : (series.length > 1 ? 40 : 14), bottom: 24, containLabel: true },
-      xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel: { color: _INK2, fontFamily: _EXFONT, fontSize: 12, fontWeight: 500 } },
+      // Same reasoning as scenario_range: keep every category visible and let a
+      // long one wrap rather than be silently dropped.
+      xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: { color: _INK2, fontFamily: _EXFONT, fontSize: 12, fontWeight: 500,
+          interval: 0, width: 100, overflow: 'break', lineHeight: 14 } },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
       series: series.map((s, si) => ({ name: s.name, type: 'bar', barWidth: series.length > 1 ? '30%' : '46%', barGap: '10%',
         itemStyle: { color: colorFor(si), borderRadius: [2, 2, 0, 0] },
@@ -884,8 +928,25 @@ function _exhibitOption(echarts, spec) {
     });
     return {
       ...base, graphic: deltaGraphic, tooltip: { ...base.tooltip, trigger: 'axis' },
-      grid: { left: 4, right: 12, top: 16, bottom: 24, containLabel: true },
-      xAxis: { type: 'category', data: cats, axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false }, axisLabel: { ...axisLabel, interval: 0 } },
+      // bottom 8 rather than 24: `containLabel` already reserves room for the
+      // rotated labels below, and the old fixed 24 stacked on top of that
+      // pushed the plot up until the bars lost half their height.
+      grid: { left: 4, right: 12, top: 16, bottom: 8, containLabel: true },
+      // `interval: 0` forces every step label to draw, which is right for a
+      // waterfall — a hidden step is a missing part of the arithmetic. But the
+      // step labels are phrases ("Direct Construction Employment", "Indirect /
+      // Induced Multiplier Effect"), and with no rotation and no width cap they
+      // printed on top of each other into one illegible line. Rotate, cap the
+      // width so each wraps to two lines, and let echarts shorten with an
+      // ellipsis rather than collide.
+      xAxis: {
+        type: 'category', data: cats,
+        axisLine: { lineStyle: { color: 'rgba(28,37,48,0.16)' } }, axisTick: { show: false },
+        axisLabel: {
+          ...axisLabel, interval: 0, rotate: 28, align: 'right',
+          margin: 10, width: 96, overflow: 'truncate', lineHeight: 13,
+        },
+      },
       yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
       series: [
         { name: 'base', type: 'bar', stack: 'w', silent: true, itemStyle: { color: 'transparent' }, data: bases, tooltip: { show: false } },
