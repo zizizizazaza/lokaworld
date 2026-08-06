@@ -342,7 +342,15 @@
    to two lines), so without this the chip lands at a different height per card. */
 .lw-uc-body { flex: 1; display: flex; flex-direction: column; }
 /* The curiosity-hook headline — the card's big title. */
-.lw-uc-title { font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.015em; color: var(--text-main); padding-bottom: 1rem; border-bottom: 1px solid var(--border-light); }
+/* flex:1 0 auto — the title absorbs whatever height the card has spare, so its
+   closing rule, the Output block and the chip row all land at the same y across
+   the row however many lines a headline runs to. Only the chip row was pinned
+   before (margin-top:auto on .lw-uc-meta), which left Output floating directly
+   under a title of variable height: a four-line headline and a five-line one
+   put their Output labels 26px apart.
+   `1 0 auto`, not `1`: a 0% basis lets a long headline be squashed under its own
+   content height in some engines. Grow, never shrink. */
+.lw-uc-title { flex: 1 0 auto; font-family: 'Familjen Grotesk', var(--font-sans); font-weight: 600; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.015em; color: var(--text-main); padding-bottom: 1rem; border-bottom: 1px solid var(--border-light); }
 /* Supporting block under the title: Scenario (setup + question) then Output. */
 .lw-uc-lead { display: flex; flex-direction: column; gap: 4px; margin-top: 1.1rem; }
 .lw-uc-lead-k { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-muted); }
