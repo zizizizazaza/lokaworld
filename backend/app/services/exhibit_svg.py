@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import html as _html
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,25 @@ def _rect(x: float, y: float, w: float, h: float, fill: str, r: float = 2) -> st
             f'rx="{r}" fill="{fill}"/>')
 
 
+def _nice_ticks(hi: float, target: int = 6) -> List[float]:
+    """Axis ticks on round numbers: 0, 2, 4 … rather than 0, 1.9, 3.8 …
+
+    Returns at least [0, step]; the caller scales bars to ticks[-1] so bar ends
+    and gridlines share one coordinate system.
+    """
+    if not (hi > 0) or not math.isfinite(hi):
+        return [0.0, 1.0]
+    raw = hi / max(target, 1)
+    mag = 10.0 ** math.floor(math.log10(raw)) if raw > 0 else 1.0
+    step = next((m * mag for m in (1, 2, 2.5, 5, 10) if raw <= m * mag), 10 * mag)
+    # Ceil to the next whole step — NOT "while v <= hi". Stopping at the last
+    # tick below `hi` leaves the axis shorter than the data (hi=11.4, step=2
+    # stops at 10), and the longest bar then runs past the scale it is supposed
+    # to be measured against, into the value-label gutter.
+    n = max(int(math.ceil(hi / step - 1e-9)), 1)
+    return [round(i * step, 10) for i in range(n + 1)]
+
+
 def _gridlines(x0: float, x1: float, y0: float, y1: float, n: int = 4) -> str:
     out = []
     for i in range(n + 1):
@@ -238,6 +258,13 @@ def _horizontal_bars(spec: dict) -> str:
     LABEL_W = 165.0
     plot_x0, plot_x1 = LABEL_W, W - VALUE_W
     hi_max = max((_num(r.get("hi") if is_range else r.get("value")) for r in rows), default=0) or 1.0
+    # Bars are scaled to the last tick, not to hi_max, so a bar end and the
+    # gridline beside it mean the same number.
+    ticks = _nice_ticks(hi_max)
+    axis_max = ticks[-1] or 1.0
+
+    def sx(v: float) -> float:
+        return plot_x0 + (plot_x1 - plot_x0) * (v / axis_max)
 
     # Row labels are model-written and long ("Estimated Leakage (Foreign
     # Operator Repatriation)"). Right-anchored at LABEL_W they used to run off
@@ -249,7 +276,17 @@ def _horizontal_bars(spec: dict) -> str:
     ROW_H = max(34.0,
                 max((len(w) for w in wrapped), default=1) * LBL_LINE + 12.0,
                 max((len(w) for w in vwrap), default=1) * LBL_LINE + 12.0)
+    rows_top, rows_bot = y + 6, y + 10 + len(rows) * ROW_H
     body = [head]
+    # Value axis. A floating bar gave the reader nothing to locate its left edge
+    # against; zero-based bars need it less, but the ticks are what make the
+    # pale range tips comparable from row to row.
+    for t in ticks:
+        body.append(f'<line x1="{sx(t):.1f}" y1="{rows_top:.1f}" '
+                    f'x2="{sx(t):.1f}" y2="{rows_bot:.1f}" '
+                    f'stroke="{GRID}" stroke-width="1"/>')
+        body.append(_text(sx(t), rows_bot + 14, _fmt(t), size=10, fill=INK,
+                          anchor="middle"))
     for i, r in enumerate(rows):
         cy = y + 10 + i * ROW_H + ROW_H / 2
         colour = GOLD if r.get("primary") else FILL_SOFT
@@ -259,19 +296,28 @@ def _horizontal_bars(spec: dict) -> str:
             body.append(_text(LABEL_W - 10, ly0 + li * LBL_LINE, ln,
                               size=LBL_SIZE, fill=INK2, anchor="end"))
         if is_range:
+            # Length runs 0 → hi, which is the reading people bring to a bar
+            # chart, and the solid/pale boundary sits at `lo` so the interval
+            # is still legible as the tip. This used to draw ONLY lo → hi, so
+            # each bar hung in mid-air and its visible length encoded the RANGE
+            # WIDTH rather than the value — a narrow-but-large quantity would be
+            # out-drawn by a wide-but-small one. The browser renderer dropped
+            # the floating form for exactly this reason; see the `comparison`
+            # branch of _exhibitOption in src/components/inline-charts.js.
             lo, hi = _num(r.get("lo")), _num(r.get("hi"))
-            bx = plot_x0 + (plot_x1 - plot_x0) * (lo / hi_max)
-            bw = (plot_x1 - plot_x0) * ((hi - lo) / hi_max)
-            body.append(_rect(bx, cy - 8, max(bw, 2), 16, colour, r=3))
+            pale = "rgba(42,91,215,0.30)" if r.get("primary") else "rgba(42,91,215,0.16)"
+            # Pale 0 → hi first, rounded; the solid overlay squares off the left
+            # end, leaving one bar with a rounded tip and a crisp step at `lo`.
+            body.append(_rect(plot_x0, cy - 8, max(sx(hi) - plot_x0, 2), 16, pale, r=3))
+            body.append(_rect(plot_x0, cy - 8, sx(lo) - plot_x0, 16, colour, r=0))
         else:
             v = _num(r.get("value"))
-            bw = (plot_x1 - plot_x0) * (v / hi_max)
-            body.append(_rect(plot_x0, cy - 8, max(bw, 2), 16, colour, r=3))
+            body.append(_rect(plot_x0, cy - 8, max(sx(v) - plot_x0, 2), 16, colour, r=3))
         vy0 = cy + 4 - (len(vwrap[i]) - 1) * LBL_LINE / 2
         for li, ln in enumerate(vwrap[i]):
             body.append(_text(plot_x1 + 8, vy0 + li * LBL_LINE, ln,
                               size=VAL_SIZE, fill=INK2, weight=600))
-    return _svg(y + 10 + len(rows) * ROW_H + 8, "".join(body))
+    return _svg(rows_bot + 22, "".join(body))
 
 
 # ── grouped_bars / scenario_range — vertical grouped bars ───────────────────
