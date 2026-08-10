@@ -386,6 +386,19 @@ const RENDERERS = {
 // MGI-style palette (was a dated gold). Blue primary + neutral grey, hairline
 // grids, sans labels, values printed on the marks. Names kept (_GOLD*) so the
 // references below don't all need renaming.
+// Number → label. `Math.round` was used everywhere and it silently destroyed
+// every small-valued series: a multiplier of 1.7 printed as "2", and on
+// scenario_range it set the BAR HEIGHT too, so six distinct ranges rendered as
+// two heights. Keep two decimals under 10, one under 100, none above — and strip
+// trailing zeros so 2.00 reads as 2.
+const _num = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  const a = Math.abs(n);
+  const s = a < 10 ? n.toFixed(2) : (a < 100 ? n.toFixed(1) : String(Math.round(n)));
+  return s.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
+};
+
 const _GOLD = '#2a5bd7';
 const _GOLD2 = '#5b83e3';
 const _INK = '#54585c';
@@ -429,7 +442,7 @@ function _echOption(echarts, chartId, a) {
           lineStyle: { color: lead ? _GOLD : _GREY, width: lead ? 3 : 1.8, type: lead ? 'solid' : 'dashed' },
           areaStyle: lead ? { color: 'rgba(42,91,215,0.08)' } : undefined,
           z: lead ? 3 : 1, emphasis: { disabled: true },
-          endLabel: { show: true, formatter: (p) => `${s.name} ${Math.round(p.value)}`, color: lead ? _GOLD : _GREY, fontFamily: _EXFONT, fontWeight: lead ? 700 : 600, fontSize: 12, offset: [8, 0] },
+          endLabel: { show: true, formatter: (p) => `${s.name} ${_num(p.value)}`, color: lead ? _GOLD : _GREY, fontFamily: _EXFONT, fontWeight: lead ? 700 : 600, fontSize: 12, offset: [8, 0] },
         };
       }),
     };
@@ -447,7 +460,7 @@ function _echOption(echarts, chartId, a) {
       xAxis: { type: 'value', show: false },
       yAxis: { type: 'category', data: sorted.map((d) => d.label), inverse: true, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#1c2530', fontSize: 12, fontFamily: _EXFONT, fontWeight: 600 } },
       series: [{ type: 'bar', data: sorted.map((d, i) => ({ value: d.value, itemStyle: { color: i === 0 ? _GOLD : 'rgba(42,91,215,0.38)', borderRadius: [0, 3, 3, 0] }, _growth: d.growth })), barWidth: '54%',
-        label: { show: true, position: 'right', formatter: (p) => (hasGrowth && p.data && p.data._growth && p.data._growth !== '—') ? `${Math.round(p.value)}   ${p.data._growth}` : `${Math.round(p.value)}`, fontFamily: _EXFONT, fontSize: 12, fontWeight: 600, color: '#1c2530' } }],
+        label: { show: true, position: 'right', formatter: (p) => (hasGrowth && p.data && p.data._growth && p.data._growth !== '—') ? `${_num(p.value)}   ${p.data._growth}` : `${_num(p.value)}`, fontFamily: _EXFONT, fontSize: 12, fontWeight: 600, color: '#1c2530' } }],
     };
   }
 
@@ -846,7 +859,19 @@ function _exhibitOption(echarts, spec) {
     const cats = spec.categories || [];
     const series = spec.series || [];
     if (!cats.length || !series.length) return null;
-    const mid = (pair) => Math.round(((pair[0] || 0) + (pair[1] || 0)) / 2);
+    // Bar height is the midpoint of the [lo, hi] pair. It must NOT be rounded to
+    // an integer, which is what this did until a shipped report exposed it: a
+    // chart of economic multipliers came through as
+    //   0.8–0.95 → 1   1.3–1.6 → 1   1.6–1.8 → 2   1.5–1.65 → 2   2–2.2 → 2
+    // so six distinct ranges rendered as two short bars and four identical tall
+    // ones, and "1.5–1.65" stood exactly as tall as "2–2.2". The labels were
+    // right and the bars were wrong, which is the worst failure mode available —
+    // the chart looks correct.
+    //
+    // Any series under ~10 was destroyed by this: multipliers, ratios,
+    // percentage points, interest rates. Keep the real midpoint and let the
+    // value axis scale itself.
+    const mid = (pair) => (((Number(pair[0]) || 0) + (Number(pair[1]) || 0)) / 2);
     const rangeLbl = (p) => { const d = (series[p.seriesIndex].data[p.dataIndex]) || []; return `${(d[0] || 0).toLocaleString()}–${(d[1] || 0).toLocaleString()}`; };
     return {
       ...base, graphic: deltaGraphic,
@@ -898,14 +923,35 @@ function _exhibitOption(echarts, spec) {
     };
   }
 
+  // `waterfall` no longer draws a waterfall. It draws plain columns from zero.
+  //
+  // The floating version was a real waterfall — each step stacked on a
+  // transparent base holding the running total — and it failed in a way that
+  // read as a rendering fault rather than a data one. A step carrying `value`
+  // but no `delta` and not flagged `isTotal` fell to `d = 0`, so its column had
+  // zero height and simply did not appear. In a shipped report that produced
+  // seven category labels under six visible bars, which makes EVERY label look
+  // shifted one position to the right.
+  //
+  // Two further problems came with the float, independent of that bug: a bar
+  // that starts partway up has no zero line to read against (this chart hides
+  // its value axis), and the running total means one bad step silently displaces
+  // every step after it.
+  //
+  // Columns from zero fix all three. Each bar is its own number, negatives drop
+  // below the axis on their own, a missing `delta` falls back to `value` instead
+  // of vanishing, and nothing downstream depends on the step before it. The
+  // arithmetic story is carried by the signed labels (+3.2, −3.5) and the
+  // distinct colour on the total, which is what a reader was using anyway.
   if (t === 'waterfall') {
     const steps = spec.series || [];
     if (!steps.length) return null;
-    let run = 0; const bases = []; const vis = []; const cats = [];
-    steps.forEach((s) => {
-      cats.push(s.label);
-      if (s.isTotal) { bases.push(0); vis.push(Math.abs(s.value != null ? s.value : run)); }
-      else { const d = s.delta || 0; if (d >= 0) { bases.push(run); vis.push(d); run += d; } else { run += d; bases.push(run); vis.push(-d); } }
+    const cats = steps.map((s) => s.label);
+    // One number per step, whichever field the model actually filled. The old
+    // code read `delta` only, which is why a value-only step disappeared.
+    const vals = steps.map((s) => {
+      const n = (s.delta != null) ? s.delta : s.value;
+      return Number.isFinite(n) ? n : 0;
     });
     return {
       ...base, graphic: deltaGraphic, tooltip: { ...base.tooltip, trigger: 'axis' },
@@ -930,12 +976,39 @@ function _exhibitOption(echarts, spec) {
           lineHeight: 13, margin: 10,
         },
       },
-      yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false }, splitLine: { lineStyle: { color: _GRID } } },
+      // The zero line is now the reference every bar is read against, so it is
+      // drawn — a column chart with negatives and no axis line is unreadable.
+      yAxis: {
+        type: 'value',
+        axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false },
+        splitLine: { lineStyle: { color: _GRID } },
+      },
       series: [
-        { name: 'base', type: 'bar', stack: 'w', silent: true, itemStyle: { color: 'transparent' }, data: bases, tooltip: { show: false } },
-        { name: 'v', type: 'bar', stack: 'w', barWidth: '50%',
-          data: steps.map((s, i) => ({ value: vis[i], itemStyle: { color: s.isTotal ? _GOLD : ((s.delta || 0) < 0 ? '#c96b6b' : 'rgba(42,91,215,0.5)'), borderRadius: 2 } })),
-          label: { show: true, position: 'top', formatter: (p) => { const s = steps[p.dataIndex]; if (s.isTotal) return `${s.value != null ? s.value : ''}`; return (s.delta >= 0 ? '+' : '') + (s.delta != null ? s.delta : ''); }, color: '#1c2530', fontFamily: _EXFONT, fontSize: 11, fontWeight: 600 } },
+        { name: 'v', type: 'bar', barWidth: '50%',
+          data: steps.map((s, i) => ({
+            value: vals[i],
+            itemStyle: {
+              // Total keeps its own colour so the summary bar still reads as a
+              // summary; negatives are red; everything else is the house blue.
+              color: s.isTotal ? _GOLD : (vals[i] < 0 ? '#c96b6b' : 'rgba(42,91,215,0.5)'),
+              borderRadius: 2,
+            },
+          })),
+          // `position: 'top'` puts a negative bar's label at the TOP of that bar
+          // — i.e. on the zero line, printed over the axis and the gridline.
+          // 'outside' is the position that means "away from zero" for both
+          // directions: above a positive column, below a negative one.
+          label: {
+            show: true, position: 'outside',
+            formatter: (p) => {
+              const v = vals[p.dataIndex];
+              const s = steps[p.dataIndex];
+              if (s.isTotal) return `${v}`;
+              return (v > 0 ? '+' : '') + v;
+            },
+            color: '#1c2530', fontFamily: _EXFONT, fontSize: 11, fontWeight: 600,
+          },
+        },
       ],
     };
   }
@@ -953,7 +1026,7 @@ function _exhibitOption(echarts, spec) {
         name: s.name, type: 'line', data: s.data, smooth: false, showSymbol: false,
         lineStyle: { color: lead ? _GOLD : _GREY, width: lead ? 3 : 1.8, type: lead ? 'solid' : 'dashed' },
         areaStyle: lead ? { color: 'rgba(42,91,215,0.08)' } : undefined, emphasis: { disabled: true },
-        endLabel: { show: true, formatter: (p) => `${s.name} ${Math.round(p.value)}`, color: lead ? _GOLD : _GREY, fontFamily: _EXFONT, fontWeight: lead ? 700 : 600, fontSize: 12, offset: [8, 0] } }; }),
+        endLabel: { show: true, formatter: (p) => `${s.name} ${_num(p.value)}`, color: lead ? _GOLD : _GREY, fontFamily: _EXFONT, fontWeight: lead ? 700 : 600, fontSize: 12, offset: [8, 0] } }; }),
     };
   }
 

@@ -59,3 +59,9 @@ Thumbs.db
 
 .kite-passport/
 .playwright-mcp/
+
+# ---------- Unrelated workspaces living inside this checkout ----------
+# Separate project that happens to sit in this directory. 141 files got staged
+# by a `git add .` and were unstaged with `git rm -r --cached` (never committed,
+# never deleted from disk).
+abel-invest-workspace/
