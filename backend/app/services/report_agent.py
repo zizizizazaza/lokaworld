@@ -1520,6 +1520,11 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 有了,只是没画出来。
 
 规则:
+0. **`label` / `name` / `categories` 里的每一项不超过 24 个字符。** 它们是坐标轴标签,
+   不是句子。假设、口径、乘数这些解释写进正文或 `title`,不要塞进标签。
+   ✅ `"Finance Ministry"` / `"Tourism Ministry"`
+   ❌ `"Finance Ministry conservative case (40–50% demand retention, 1.3x multiplier,
+      legacy costs embedded)"` —— 实测这一条换行后占 6 行,把相邻标签压住了。
 1. 每个数字必须是模拟真实产出(与正文口径一致);不确定给区间 `[lo,hi]`;绝不编造。
 2. 每个 exhibit 带 `title`(结论句)、`unit`、`source`;JSON 必须能被解析(用双引号、不加注释、不加 markdown fence)。
 3. `[[exhibit]]`(真实决策数字)与 `[[chart:xxx]]`(通用遥测)可并存;有量化结论就优先给 exhibit。
