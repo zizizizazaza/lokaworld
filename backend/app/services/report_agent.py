@@ -1492,7 +1492,10 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 - `comparison` / `range_bars`：`series:[{label,lo,hi,primary?}]`(区间对比;`delta` 可选,填缺口/增量文字)
 - `scenario_range`：`categories:["Bull","Base","Bear"]`,`series:[{name,data:[[lo,hi],...]}]`,`notes:["p 0.25",...]`(情景×指标区间)
 - `grouped_bars`：`categories:[...]`,`series:[{name,data:[num,...]}]`(多类别分组)
-- `waterfall`：`series:[{label,delta}或{label,value,isTotal:true}]`(毛→扣减→净)
+- `waterfall`：`series:[{label,delta}, ..., {label,value,isTotal:true}]`(毛→扣减→净)
+  ⚠️ 除了最后那个 `isTotal:true` 的合计项,**每一项都必须用 `delta`**(带正负号的增减量),
+     不要用 `value`。写成 `{label,value}` 而不带 `isTotal` 的项会被画成一根 0 高度的柱子
+     —— 实测出过一次:7 个类别只画出 6 根柱,横轴标签整体看起来错位一格。
 - `timeseries`：`categories:[...]`,`series:[{name,data:[num,...],lead?}]`(轨迹;`delta` 可选)
 - `dumbbell`：`series:[{label,lo,hi}]`,`loLabel`/`hiLabel`(每类别两点+连线:基线 vs 情景 / 前 vs 后)
 - `bubble_scatter`：`xLabel`,`yLabel`,`points:[{name,x,y,size,color?}]`(两指标关系,气泡大小=第三量)
