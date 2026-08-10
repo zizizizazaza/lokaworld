@@ -84,6 +84,64 @@ def _text(x: float, y: float, s: Any, *, size: float = 12, fill: str = INK2,
             f'style="{style}">{_esc(s)}</text>')
 
 
+# Mean glyph advance as a fraction of the font size, for Inter Tight at the
+# sizes used here. Same constant the legend packer already assumed inline
+# (6.2px at 11.5px ≈ 0.54); named here because the wrapper needs it too.
+_CHAR_W = 0.54
+
+
+def _wrap_lines(text: Any, width: float, size: float, max_lines: int) -> List[str]:
+    """Greedy word wrap against an estimated glyph advance.
+
+    SVG <text> does not wrap — it draws one run on one line, however wide. Every
+    axis label here is model-written prose ("Import Leakage Adjustment (~40–60%)"),
+    so without this each label overran its slot and printed through its
+    neighbours into a single illegible line. The browser renderer solves the same
+    problem with echarts' `overflow:'break'`; this is that, done by hand.
+
+    A single word wider than the line is kept whole rather than split
+    mid-token, matching `break` semantics. A label that needs more than
+    `max_lines` is cut with an ellipsis so a clipped label doesn't read as a
+    complete one.
+    """
+    words = str(text or "").split()
+    if not words:
+        return []
+    per = max(4, int(width / (size * _CHAR_W)))   # characters that fit on a line
+    lines: List[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if len(cand) <= per or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1][:max(1, per - 1)].rstrip() + "…"
+    return lines
+
+
+def _wrap_text(x: float, y: float, text: Any, *, width: float, size: float = 10.5,
+               line_h: float = 12.5, max_lines: int = 3, fill: str = INK,
+               weight: int = 400, anchor: str = "middle") -> tuple:
+    """Multi-line _text. Returns (svg, consumed_height).
+
+    One <text> per line with an explicit y, rather than <tspan dy=...> — both
+    render in WeasyPrint, but explicit y needs no baseline bookkeeping and
+    survives being reordered in the body list.
+    """
+    lines = _wrap_lines(text, width, size, max_lines)
+    if not lines:
+        return "", 0.0
+    out = [_text(x, y + i * line_h, ln, size=size, fill=fill,
+                 weight=weight, anchor=anchor) for i, ln in enumerate(lines)]
+    return "".join(out), len(lines) * line_h
+
+
 def _rect(x: float, y: float, w: float, h: float, fill: str, r: float = 2) -> str:
     if w <= 0 or h <= 0:
         return ""
@@ -162,29 +220,57 @@ def _horizontal_bars(spec: dict) -> str:
     is_range = any(r.get("lo") is not None or r.get("hi") is not None for r in rows)
     unit = f" {spec['unit']}" if spec.get("unit") else ""
 
-    LABEL_W, VALUE_W = 165.0, 96.0
+    # Value strings are built up front because the gutter that holds them has to
+    # be sized to fit. A fixed 96px gutter assumed a bare number, but `unit` is
+    # appended to every row and the model writes real units into it — "8–12 USD
+    # billion (6-month estimate)" needs 230px, so the text ran off the right
+    # edge of the canvas and the PDF clipped it mid-word.
+    VAL_SIZE = 12.0
+    if is_range:
+        vstr = [f"{_fmt(_num(r.get('lo')))}–{_fmt(_num(r.get('hi')))}{unit}" for r in rows]
+    else:
+        vstr = [f"{_fmt(_num(r.get('value')))}{unit}" for r in rows]
+    widest = max((len(s) for s in vstr), default=0) * VAL_SIZE * _CHAR_W
+    # Capped at 40% of the canvas: past that the bars lose the length that makes
+    # them comparable, and the label wraps to a second line instead.
+    VALUE_W = min(max(96.0, widest + 14.0), W * 0.40)
+
+    LABEL_W = 165.0
     plot_x0, plot_x1 = LABEL_W, W - VALUE_W
     hi_max = max((_num(r.get("hi") if is_range else r.get("value")) for r in rows), default=0) or 1.0
 
-    ROW_H = 34.0
+    # Row labels are model-written and long ("Estimated Leakage (Foreign
+    # Operator Repatriation)"). Right-anchored at LABEL_W they used to run off
+    # the left edge of the canvas, so they wrap — and the row height grows to
+    # hold the tallest label instead of letting neighbouring rows overlap.
+    LBL_SIZE, LBL_LINE = 12.0, 13.0
+    wrapped = [_wrap_lines(r.get("label"), LABEL_W - 12, LBL_SIZE, 3) for r in rows]
+    vwrap = [_wrap_lines(s, VALUE_W - 12, VAL_SIZE, 2) for s in vstr]
+    ROW_H = max(34.0,
+                max((len(w) for w in wrapped), default=1) * LBL_LINE + 12.0,
+                max((len(w) for w in vwrap), default=1) * LBL_LINE + 12.0)
     body = [head]
     for i, r in enumerate(rows):
         cy = y + 10 + i * ROW_H + ROW_H / 2
         colour = GOLD if r.get("primary") else FILL_SOFT
-        body.append(_text(LABEL_W - 10, cy + 4, r.get("label"), size=12, fill=INK2, anchor="end"))
+        # Vertically centre each wrapped block on the bar it labels.
+        ly0 = cy + 4 - (len(wrapped[i]) - 1) * LBL_LINE / 2
+        for li, ln in enumerate(wrapped[i]):
+            body.append(_text(LABEL_W - 10, ly0 + li * LBL_LINE, ln,
+                              size=LBL_SIZE, fill=INK2, anchor="end"))
         if is_range:
             lo, hi = _num(r.get("lo")), _num(r.get("hi"))
             bx = plot_x0 + (plot_x1 - plot_x0) * (lo / hi_max)
             bw = (plot_x1 - plot_x0) * ((hi - lo) / hi_max)
             body.append(_rect(bx, cy - 8, max(bw, 2), 16, colour, r=3))
-            body.append(_text(plot_x1 + 8, cy + 4, f"{_fmt(lo)}–{_fmt(hi)}{unit}",
-                              size=12, fill=INK2, weight=600))
         else:
             v = _num(r.get("value"))
             bw = (plot_x1 - plot_x0) * (v / hi_max)
             body.append(_rect(plot_x0, cy - 8, max(bw, 2), 16, colour, r=3))
-            body.append(_text(plot_x1 + 8, cy + 4, f"{_fmt(v)}{unit}",
-                              size=12, fill=INK2, weight=600))
+        vy0 = cy + 4 - (len(vwrap[i]) - 1) * LBL_LINE / 2
+        for li, ln in enumerate(vwrap[i]):
+            body.append(_text(plot_x1 + 8, vy0 + li * LBL_LINE, ln,
+                              size=VAL_SIZE, fill=INK2, weight=600))
     return _svg(y + 10 + len(rows) * ROW_H + 8, "".join(body))
 
 
@@ -239,6 +325,7 @@ def _vertical_groups(spec: dict, ranged: bool) -> str:
     body = [head, leg, _gridlines(0, W, top, bot)]
     group_w = W / max(len(cats), 1)
     bar_w = min(group_w / (len(series) + 1.4), 46.0)
+    cap_h = 0.0                       # tallest wrapped category caption
     for ci, cat in enumerate(cats):
         gx = ci * group_w
         span = bar_w * len(series) + 6 * (len(series) - 1)
@@ -255,51 +342,91 @@ def _vertical_groups(spec: dict, ranged: bool) -> str:
         if ci < len(ratios) and ratios[ci] not in (None, ""):
             body.append(_text(gx + group_w / 2, top - 8, ratios[ci],
                               size=20, fill=INK2, weight=700, anchor="middle"))
-        body.append(_text(gx + group_w / 2, bot + 15, cat,
-                          size=11.5, fill=INK2, weight=600, anchor="middle"))
+        cap, ch = _wrap_text(gx + group_w / 2, bot + 15, cat, width=group_w - 10,
+                             size=11.5, line_h=13.0, max_lines=3,
+                             fill=INK2, weight=600)
+        body.append(cap)
+        used = ch
         if ci < len(notes) and notes[ci]:
-            body.append(_text(gx + group_w / 2, bot + 28, notes[ci],
-                              size=10, fill=INK, anchor="middle"))
-    return _svg(bot + (34 if notes else 22), "".join(body))
+            nt, nh = _wrap_text(gx + group_w / 2, bot + 15 + ch + 3, notes[ci],
+                                width=group_w - 10, size=10, line_h=12.0,
+                                max_lines=2, fill=INK)
+            body.append(nt)
+            used += nh + 3
+        cap_h = max(cap_h, used)
+    return _svg(bot + 10 + cap_h, "".join(body))
 
 
 # ── waterfall ───────────────────────────────────────────────────────────────
 def _waterfall(spec: dict) -> str:
+    """Plain columns from zero — deliberately NOT a floating waterfall.
+
+    This mirrors the browser renderer, which abandoned the stacked version (see
+    the `t === 'waterfall'` branch in src/components/inline-charts.js). This
+    module was a straight port of the code that branch replaced, so it kept
+    reproducing all three of the faults that motivated the change:
+
+      * A step carrying `value` but no `delta`, and not flagged `isTotal`, fell
+        to d = 0. Its column had zero height and simply did not appear, leaving
+        N category labels under N-1 bars — which makes EVERY label look shifted
+        one slot to the right rather than reading as one missing bar.
+      * A bar that starts partway up has no zero line to read against, and this
+        chart hides its value axis.
+      * The running total means one bad step silently displaces every step
+        after it.
+
+    Columns from zero fix all three: each bar is its own number, negatives drop
+    below the axis on their own, `delta` falls back to `value` instead of
+    vanishing, and no bar depends on the one before it. The arithmetic story is
+    carried by the signed labels (+3.2, -3.5) and the distinct colour on the
+    total, which is what a reader was using anyway.
+    """
     steps = spec.get("series") or []
     if not steps:
         return ""
     head, y = _head(spec)
-    run, bars = 0.0, []
-    for s in steps:
-        if s.get("isTotal"):
-            v = _num(s.get("value"), run)
-            bars.append({"base": 0.0, "h": abs(v), "label": _fmt(v),
-                         "colour": GOLD, "cat": s.get("label")})
-        else:
-            d = _num(s.get("delta"))
-            if d >= 0:
-                bars.append({"base": run, "h": d, "label": f"+{_fmt(d)}",
-                             "colour": "rgba(42,91,215,0.5)", "cat": s.get("label")})
-                run += d
-            else:
-                run += d
-                bars.append({"base": run, "h": -d, "label": _fmt(d),
-                             "colour": NEG, "cat": s.get("label")})
-    peak = max((b["base"] + b["h"] for b in bars), default=1.0) or 1.0
+
+    def step_val(s: dict) -> float:
+        """One number per step, whichever field the model actually filled."""
+        v = s.get("delta")
+        return _num(s.get("value") if v is None else v)
+
+    vals = [step_val(s) for s in steps]
+    # Zero is always in range: the axis has to be on the canvas for the columns
+    # to be read against it, even when every step happens to be positive.
+    hi, lo = max(vals + [0.0]), min(vals + [0.0])
+    span = (hi - lo) or 1.0
+
     PLOT_H = 190.0
-    top, bot = y + 26, y + 26 + PLOT_H
+    top = y + 22                      # room for the label above the tallest column
+    bot = top + PLOT_H
+    zero = bot - PLOT_H * ((0.0 - lo) / span)
+
     body = [head, _gridlines(0, W, top, bot)]
-    slot = W / max(len(bars), 1)
+    body.append(f'<line x1="0" y1="{zero:.1f}" x2="{W}" y2="{zero:.1f}" '
+                f'stroke="rgba(28,37,48,0.28)" stroke-width="1"/>')
+
+    slot = W / max(len(steps), 1)
     bw = min(slot * 0.5, 48.0)
-    for i, b in enumerate(bars):
+    cap_h = 0.0
+    for i, s in enumerate(steps):
+        v = vals[i]
         cx = i * slot + slot / 2
-        h = PLOT_H * (b["h"] / peak)
-        yb = bot - PLOT_H * ((b["base"] + b["h"]) / peak)
-        body.append(_rect(cx - bw / 2, yb, bw, max(h, 1.5), b["colour"], r=2))
-        body.append(_text(cx, yb - 6, b["label"], size=10.5, fill=INK2,
-                          weight=600, anchor="middle"))
-        body.append(_text(cx, bot + 15, b["cat"], size=10.5, fill=INK, anchor="middle"))
-    return _svg(bot + 24, "".join(body))
+        h = PLOT_H * (abs(v) / span)
+        yb = (zero - h) if v >= 0 else zero
+        colour = GOLD if s.get("isTotal") else (NEG if v < 0 else "rgba(42,91,215,0.5)")
+        body.append(_rect(cx - bw / 2, yb, bw, max(h, 1.5), colour, r=2))
+        # "Outside" means away from zero in BOTH directions — above a positive
+        # column, below a negative one. Anchoring to the bar top instead would
+        # print a negative bar's label on the zero line, over the axis.
+        ly = (yb - 6) if v >= 0 else (yb + h + 12)
+        txt = _fmt(v) if s.get("isTotal") else (f"+{_fmt(v)}" if v > 0 else _fmt(v))
+        body.append(_text(cx, ly, txt, size=10.5, fill=INK2, weight=600, anchor="middle"))
+        cap, ch = _wrap_text(cx, bot + 15, s.get("label"), width=slot - 8,
+                             size=10.5, line_h=12.5, max_lines=3, fill=INK)
+        body.append(cap)
+        cap_h = max(cap_h, ch)
+    return _svg(bot + 10 + cap_h, "".join(body))
 
 
 # ── timeseries ──────────────────────────────────────────────────────────────
@@ -317,7 +444,17 @@ def _timeseries(spec: dict) -> str:
     lo, hi = min(vals), max(vals)
     if hi - lo < 1e-9:
         hi, lo = hi + 1, lo - 1
-    PLOT_H, RIGHT = 190.0, 118.0
+    # Each line is labelled at its right-hand end with "<name> <last value>".
+    # RIGHT was a fixed 118px, but series names are sentences ("Vietnam-
+    # Philippines combined inflows (monthly net)"), so the label overran the
+    # canvas and the PDF clipped it. Size the gutter to the widest label, capped
+    # so the plot keeps most of the width, and wrap what still doesn't fit.
+    NAME_SIZE = 11.5
+    endlab = [f"{s.get('name') or ''} {int(round(_num((s.get('data') or [0])[-1])))}"
+              for s in series if (s.get("data") or [])]
+    widest = max((len(s) for s in endlab), default=0) * NAME_SIZE * _CHAR_W
+    PLOT_H = 190.0
+    RIGHT = min(max(118.0, widest + 16.0), W * 0.34)
     top, bot = y + 16, y + 16 + PLOT_H
     x1 = W - RIGHT
     body = [head, _gridlines(0, x1, top, bot)]
@@ -341,13 +478,25 @@ def _timeseries(spec: dict) -> str:
             body.append(f'<path d="{area}" fill="rgba(42,91,215,0.08)"/>')
         body.append(f'<path d="{d}" fill="none" stroke="{colour}" '
                     f'stroke-width="{3 if lead else 1.8}"{dash}/>')
-        body.append(_text(pts[-1][0] + 8, pts[-1][1] + 4,
-                          f"{s.get('name') or ''} {int(round(_num(s.get('data', [0])[-1])))}",
-                          size=11.5, fill=colour, weight=700 if lead else 600))
+        lab = f"{s.get('name') or ''} {int(round(_num(s.get('data', [0])[-1])))}"
+        lines = _wrap_lines(lab, RIGHT - 12, NAME_SIZE, 3)
+        ly0 = pts[-1][1] + 4 - (len(lines) - 1) * 12.5 / 2
+        for li, ln in enumerate(lines):
+            body.append(_text(pts[-1][0] + 8, ly0 + li * 12.5, ln,
+                              size=NAME_SIZE, fill=colour, weight=700 if lead else 600))
+    cap_h = 0.0
+    slot = x1 / max(len(cats), 1)
     for i, c in enumerate(cats):
         if len(cats) <= 12 or i % max(1, len(cats) // 8) == 0:
-            body.append(_text(px(i), bot + 15, c, size=10.5, fill=INK, anchor="middle"))
-    return _svg(bot + 24, "".join(body))
+            # The first tick sits at x=0 and the last at the plot's right edge,
+            # so centring their labels hangs half of each off the canvas. Align
+            # the end ticks inward; everything between stays centred.
+            anchor = "start" if i == 0 else ("end" if i == len(cats) - 1 else "middle")
+            cap, ch = _wrap_text(px(i), bot + 15, c, width=slot - 6, anchor=anchor,
+                                 size=10.5, line_h=12.0, max_lines=2, fill=INK)
+            body.append(cap)
+            cap_h = max(cap_h, ch)
+    return _svg(bot + 10 + cap_h, "".join(body))
 
 
 _RENDERERS = {
