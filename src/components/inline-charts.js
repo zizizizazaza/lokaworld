@@ -824,7 +824,19 @@ function _exhibitOption(echarts, spec) {
     // ({label, lo, hi}) or single-VALUE bars ({label, value}). Detect which so
     // a value-only spec doesn't crash the range formatters (undefined.lo).
     const isRange = rows.some((r) => r.lo != null || r.hi != null);
-    const commonYAxis = { type: 'category', inverse: true, data: rows.map((r) => r.label), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: _INK, fontSize: 12.5, fontFamily: _EXFONT, width: 150, overflow: 'truncate' } };
+    // Wrap the row labels, never truncate them. `overflow: 'truncate'` turned
+    // real labels into unreadable stubs — "Gross International Vi…", "Estimated
+    // Leakage (For…", "Net Retained Domestic …" — where the truncated part is
+    // exactly what distinguishes one row from another. `break` keeps whole words
+    // and `containLabel` on the grid grows the left margin to fit.
+    const commonYAxis = {
+      type: 'category', inverse: true, data: rows.map((r) => r.label),
+      axisLine: { show: false }, axisTick: { show: false },
+      axisLabel: {
+        color: _INK, fontSize: 12.5, fontFamily: _EXFONT,
+        width: 150, overflow: 'break', lineHeight: 15, interval: 0,
+      },
+    };
     if (!isRange) {
       // Simple value bars (e.g. "2025 Actual 55" vs "2030 Target 65").
       return {
@@ -840,16 +852,56 @@ function _exhibitOption(echarts, spec) {
         ],
       };
     }
+    // Range bars now START AT ZERO, with the interval shown as a lighter tip.
+    //
+    // They used to float: a transparent spacer of width `lo` followed by a
+    // visible bar of width `hi − lo`, so each bar hung in mid-air between its
+    // bounds. That is a defensible way to draw an interval and a bad way to draw
+    // a comparison, because the length a reader actually sees encodes the RANGE
+    // WIDTH rather than the value. A shipped chart made the point:
+    //
+    //   Gross    6.8–11.4  → width 4.6 → the LONGEST bar
+    //   Leakage  1.8–2.9   → width 1.1 → the SHORTEST bar
+    //   Net      5–8.5     → width 3.5
+    //
+    // The ordering happened to survive there, but a wide-but-small quantity
+    // would have out-drawn a narrow-but-large one. Length now runs 0 → hi, which
+    // is the reading people bring to a bar chart, and the solid/light boundary
+    // sits at `lo` so the interval is still visible as the pale tip.
+    //
+    // The value axis is also drawn now. A floating bar with no scale gave a
+    // reader nothing to locate its left edge against; zero-based bars need the
+    // axis less, but the ticks make the tip widths comparable across rows.
+    const softFor = (r) => (r.primary ? 'rgba(42,91,215,0.30)' : 'rgba(42,91,215,0.16)');
     return {
       ...base, graphic: deltaGraphic,
-      tooltip: { ...base.tooltip, trigger: 'item', formatter: (p) => (p.data && p.data.lo != null) ? `${p.name}: ${fmt(p.data.lo)}–${fmt(p.data.hi)}` : p.name },
-      grid: { left: 4, right: 84, top: 6, bottom: 4, containLabel: true },
-      xAxis: { type: 'value', min: 0, show: false },
+      tooltip: {
+        ...base.tooltip, trigger: 'item',
+        formatter: (p) => ((p.data && p.data.lo != null)
+          ? `${p.name}: ${fmt(p.data.lo)}–${fmt(p.data.hi)}${spec.unit ? ' ' + spec.unit : ''}`
+          : p.name),
+      },
+      grid: { left: 4, right: 92, top: 6, bottom: 4, containLabel: true },
+      xAxis: {
+        type: 'value', min: 0,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: { color: _INK, fontFamily: _EXFONT, fontSize: 10 },
+        splitLine: { lineStyle: { color: _GRID } },
+      },
       yAxis: commonYAxis,
       series: [
-        { name: 'base', type: 'bar', stack: 'r', silent: true, itemStyle: { color: 'transparent' }, data: rows.map((r) => r.lo || 0), tooltip: { show: false } },
+        // 0 → lo, solid: the part of the estimate that is not in dispute.
+        { name: 'low', type: 'bar', stack: 'r', barWidth: '52%',
+          data: rows.map((r) => ({
+            value: r.lo || 0, lo: r.lo, hi: r.hi,
+            itemStyle: { color: r.primary ? _GOLD : 'rgba(42,91,215,0.42)' },
+          })) },
+        // lo → hi, pale: the width of the range itself.
         { name: 'range', type: 'bar', stack: 'r', barWidth: '52%',
-          data: rows.map((r) => ({ value: ((r.hi || 0) - (r.lo || 0)) || 0.001, lo: r.lo, hi: r.hi, itemStyle: { color: r.primary ? _GOLD : 'rgba(42,91,215,0.42)', borderRadius: 3 } })),
+          data: rows.map((r) => ({
+            value: Math.max((r.hi || 0) - (r.lo || 0), 0), lo: r.lo, hi: r.hi,
+            itemStyle: { color: softFor(r), borderRadius: [0, 3, 3, 0] },
+          })),
           label: { show: true, position: 'right', formatter: (p) => `${fmt(p.data.lo)}–${fmt(p.data.hi)}`, color: '#1c2530', fontFamily: _EXFONT, fontWeight: 600, fontSize: 12 } },
       ],
     };
