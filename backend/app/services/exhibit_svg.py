@@ -125,22 +125,32 @@ def _legend(series: List[dict], y: float, colour_for) -> str:
 
 
 def _head(spec: dict) -> tuple:
-    """Title / subtitle block. Returns (svg, consumed_height). The container
-    already prints spec.title as an HTML caption on screen, but the server PDF
-    replaces the whole div, so the SVG carries its own heading."""
-    y = 0.0
-    out = []
-    if spec.get("title"):
-        y += 14
-        out.append(_text(0, y, str(spec["title"]).upper(), size=11, fill=INK, weight=600))
-        y += 6
-    if spec.get("subtitle"):
-        y += 13
-        out.append(_text(0, y, spec["subtitle"], size=11, fill=GREY))
-        y += 4
-    if spec.get("delta"):
-        out.append(_text(W, 14, spec["delta"], size=13, fill=GOLD, weight=700, anchor="end"))
-    return "".join(out), y
+    """Top padding for the plot. Returns (svg, consumed_height) — and the svg is
+    deliberately always empty.
+
+    This used to draw the title, subtitle and `delta` inside the figure, on the
+    premise stated in its old docstring: that the PDF replaced the whole
+    placeholder div, so the SVG had to carry its own heading. That premise is
+    stale. `_exhibits_to_svg` (report_pdf.py) now wraps every figure in
+    <figure class="exhibit"> with a <figcaption> and an .exhibit-sub paragraph
+    built from the same two fields, so the SVG heading printed the title and
+    subtitle a SECOND time, directly under the HTML ones.
+
+    `delta` turned that redundancy into visible breakage. It was drawn
+    right-anchored on the SAME baseline as the SVG title (x=W, y=14), a layout
+    that only survives if delta is a short accent like "+76%". It isn't — the
+    model writes whole sentences into the field ("Range width driven by import
+    content (40-60% of construction) and labor-income elasticity"), so the text
+    ran leftward across the full 720px canvas and printed straight through the
+    title. The browser renderer hit the identical collision and resolved it by
+    dropping the field rather than tuning the geometry a fourth time (see
+    `deltaGraphic` in src/components/inline-charts.js). Same decision here, so
+    the two renderers draw the same figure again.
+
+    The small non-zero padding keeps a legend row's ascenders inside the
+    viewBox — the legend mounts at y + 12 and its text is ~11.5px.
+    """
+    return "", 4.0
 
 
 # ── comparison / range_bars — horizontal bars ───────────────────────────────
