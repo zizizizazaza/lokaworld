@@ -6311,6 +6311,13 @@ export function createStudio(onExit, onProfile) {
     // (The old "Real-world sources" section — the backend references array —
     // was dropped: it degraded to a lone "Project ID: …" line, and the
     // Evidence & Sources section below covers real sources properly.)
+
+    // The backend often sends one sentence as BOTH `subtitle` and `abstract`,
+    // which put the identical paragraph on screen twice in the first viewport
+    // — once as the quiet grey lens line, once as a badged quote block. When
+    // they agree, keep the lens line (right hierarchy for a report header)
+    // and drop the redundant abstract.
+    const abstractIsDup = _saysTheSame(_plainText(r.subtitle), _plainText(r.abstract));
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt ${NS}-rr">
         <div class="${NS}-rr-inner">
@@ -6326,7 +6333,7 @@ export function createStudio(onExit, onProfile) {
             <span>Share</span>
           </button>
         </div>
-        ${r.abstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
+        ${r.abstract && !abstractIsDup ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
         </div>
       </div>
@@ -6766,6 +6773,24 @@ export function createStudio(onExit, onProfile) {
 function _esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Visible text of an HTML fragment, whitespace-collapsed and lowercased.
+// Parsed into an inert <template> (same trick as _sanitizeHtml) so nothing
+// loads or executes on the way to the string.
+function _plainText(html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = String(html == null ? '' : html);
+  return (tpl.content.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// True when two strings say substantially the same thing. Plain containment
+// is too eager on its own — a two-word subtitle sits inside almost any
+// abstract — so the shorter string also has to dominate the longer one.
+function _saysTheSame(a, b) {
+  if (!a || !b) return false;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return long.includes(short) && short.length / long.length >= 0.6;
 }
 
 // Whitelist HTML sanitizer for backend/LLM-generated report bodies (s.body,
@@ -7880,39 +7905,59 @@ function _injectStyles() {
   @keyframes st-fade{from{opacity:0; transform:translateY(3px);}to{opacity:1;}}
 
   .st-rpt{max-width:none;}
-  .st-rr-inner{max-width:640px; margin:0 auto;}
+  /* Reading measure: the report body is 16px, so 620px lands at ~75 characters
+     per line — the comfortable ceiling. The old 640px/14.4px pairing ran to
+     ~90ch, wide enough that the eye loses its place on the return sweep. */
+  .st-rr-inner{max-width:620px; margin:0 auto;}
   .st-rpt-head{display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:1.1rem;}
   .st-rpt-head h2{font-family:'Source Serif 4',Georgia,serif; font-size:1.35rem; font-weight:500; margin:0 0 .2rem; line-height:1.2;}
   .st-rpt-lens{font-size:.82rem; color:var(--st-mut); margin:0;}
 
-  /* Real generated report (read-only) — structured sections. */
-  .st-rr-abstract{font-size:.92rem; line-height:1.65; color:var(--st-ink); margin-bottom:1.4rem;
+  /* Real generated report (read-only) — structured sections. The type scale
+     below is scoped to .st-rr: .st-rpt-head is shared with the demo report,
+     which keeps the tighter sizes above. */
+  .st-rr .st-rpt-head h2{font-size:1.75rem; line-height:1.15; letter-spacing:-.01em; margin-bottom:.3rem;}
+  .st-rr .st-rpt-lens{font-size:.92rem; line-height:1.5;}
+  .st-rr-abstract{font-size:1rem; line-height:1.7; color:var(--st-ink); margin-bottom:1.4rem;
     padding-bottom:1.2rem; border-bottom:1px solid var(--st-line);}
-  .st-rr-sec{margin-bottom:1.6rem;}
-  .st-rr-sec-hd{display:flex; align-items:baseline; gap:.6rem; margin-bottom:.6rem;}
-  .st-rr-num{font-family:'JetBrains Mono',monospace; font-size:.78rem; color:var(--st-accent); flex:none;}
-  .st-rr-sec-hd h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.12rem; font-weight:600; margin:0; flex:1; min-width:0;}
-  .st-rr-role{flex:none; font-size:.68rem; color:var(--st-mut); background:var(--st-paper); border:1px solid var(--st-line);
+  .st-rr-sec{margin-bottom:2.2rem;}
+  .st-rr-sec-hd{display:flex; align-items:baseline; gap:.6rem; margin-bottom:.7rem;}
+  .st-rr-num{font-family:'JetBrains Mono',monospace; font-size:.85rem; color:var(--st-accent); flex:none;}
+  .st-rr-sec-hd h3{font-family:'Source Serif 4',Georgia,serif; font-size:1.32rem; font-weight:600; line-height:1.3; margin:0; flex:1; min-width:0;}
+  .st-rr-role{flex:none; font-size:.7rem; color:var(--st-mut); background:var(--st-paper); border:1px solid var(--st-line);
     padding:.15rem .5rem; border-radius:10px; text-transform:capitalize;}
-  .st-rr-body{font-size:.9rem; line-height:1.7; color:var(--st-ink);}
-  .st-rr-body h1,.st-rr-body h2,.st-rr-body h3,.st-rr-body h4{font-family:'Source Serif 4',Georgia,serif; line-height:1.25; margin:1.1rem 0 .5rem;}
-  .st-rr-body h1{font-size:1.15rem;} .st-rr-body h2{font-size:1.05rem;} .st-rr-body h3{font-size:.98rem;}
+  .st-rr-body{font-size:1rem; line-height:1.75; color:var(--st-ink);}
+  .st-rr-body h1,.st-rr-body h2,.st-rr-body h3,.st-rr-body h4{font-family:'Source Serif 4',Georgia,serif; line-height:1.3; margin:1.3rem 0 .55rem;}
+  .st-rr-body h1{font-size:1.28rem;} .st-rr-body h2{font-size:1.16rem;} .st-rr-body h3{font-size:1.06rem;}
   .st-rr-body p{margin:0 0 .8rem;}
   .st-rr-body ul,.st-rr-body ol{margin:0 0 .8rem 1.2rem; padding:0;}
   .st-rr-body li{margin-bottom:.35rem;}
   .st-rr-body strong{font-weight:600;}
   .st-rr-body a{color:var(--st-accent); text-decoration:none; border-bottom:1px solid var(--st-accent-soft);}
-  .st-rr-body table{width:100%; border-collapse:collapse; font-size:.82rem; margin:0 0 .9rem;}
+  .st-rr-body table{width:100%; border-collapse:collapse; font-size:.88rem; margin:0 0 .9rem;}
   .st-rr-body th,.st-rr-body td{border:1px solid var(--st-line); padding:.4rem .55rem; text-align:left;}
   .st-rr-body th{background:var(--st-paper); font-weight:600;}
   /* ── Evidence layer (ported from the #report page, scoped to .st-rr) ──
-     [WEB]/[SIM] blockquote badges — the backend stamps data-source. */
+     [WEB]/[SIM] blockquote badges — the backend stamps data-source.
+     Colour carries meaning here: gold = grounded in a real-world source,
+     neutral = the model talking. Blue stays reserved for structure and
+     interaction (section numerals, links, buttons) so a citation pill can
+     never be mistaken for a hyperlink.
+     The !important below is for reports generated before the backend stopped
+     inlining an orange border-left — inline styles outrank us. (No backticks
+     in this block: the whole stylesheet is a JS template literal.) */
+  .st-rr blockquote{border-left:2px solid var(--st-line) !important; border-radius:0 !important;}
   .st-rr blockquote[data-source]{position:relative; padding-top:30px !important;}
+  .st-rr blockquote[data-source="web"]{border-left-color:rgba(169,133,63,.45) !important;}
+  .st-rr blockquote[data-source="sim"]{border-left-color:rgba(20,22,32,.14) !important;}
   .st-rr blockquote[data-source]::before{position:absolute; top:8px; left:16px; display:inline-flex; align-items:center;
     padding:3px 9px 3px 7px; border-radius:999px; font-family:'Inter Tight',system-ui,sans-serif;
     font-size:10.5px; font-weight:600; font-style:normal; letter-spacing:.04em; text-transform:uppercase; line-height:1;}
   .st-rr blockquote[data-source="web"]::before{content:'Real-world source'; background:rgba(169,133,63,.09); color:#8a6d2f; border:1px solid rgba(169,133,63,.32);}
-  .st-rr blockquote[data-source="sim"]::before{content:'Simulation'; background:rgba(124,149,189,.10); color:#4a5568; border:1px solid rgba(124,149,189,.34);}
+  /* Simulation is the common case — most quotes in a run are model output. A
+     loud badge on the majority stops carrying information, so keep it quiet
+     and let the rarer gold "real-world" badge be the one that reads. */
+  .st-rr blockquote[data-source="sim"]::before{content:'Simulation'; background:rgba(20,22,32,.04); color:var(--st-mut); border:1px solid var(--st-line);}
   /* Inline citation pills (evidence.js A) */
   .st-rr .ev-cite{display:inline-flex; align-items:center; gap:3px; margin:0 1px; padding:.5px 7px .5px 5px; border-radius:999px;
     background:rgba(169,133,63,.09); border:1px solid rgba(169,133,63,.28); border-bottom:1px solid rgba(169,133,63,.28);
@@ -7924,7 +7969,7 @@ function _injectStyles() {
   .st-rr .ev-cite__txt{max-width:240px; overflow:hidden; text-overflow:ellipsis;}
   /* Per-section evidence credit (evidence.js B) */
   .st-rr .ev-bar{margin:-2px 0 .9rem;}
-  .st-rr .ev-bar__text{font-family:'Source Serif 4',Georgia,serif; font-style:italic; font-size:.8rem; color:#475569;}
+  .st-rr .ev-bar__text{font-family:'Source Serif 4',Georgia,serif; font-style:italic; font-size:.86rem; color:#475569;}
   .st-rr .ev-bar__n{font-style:normal; font-weight:600; color:#a9853f; font-variant-numeric:tabular-nums; padding:0 .5px;}
   .st-rr .ev-bar__ico{display:none;}
   /* Evidence & Sources summary (evidence.js C) */
@@ -8194,7 +8239,9 @@ function _injectStyles() {
     /* Report typography: the 640px centered column becomes full-width, and
        wide content (tables) scrolls in its own track rather than the page. */
     .st-rr-inner{max-width:100%;}
-    .st-rr-sec-hd h3{font-size:1.02rem;}
+    .st-rr .st-rpt-head h2{font-size:1.4rem;}
+    .st-rr-sec-hd h3{font-size:1.15rem;}
+    .st-rr-body{font-size:.95rem;}
     .st-rr table{display:block; overflow-x:auto; -webkit-overflow-scrolling:touch;}
 
     /* Dropdowns with fixed min-widths can exceed a narrow pane — cap them. */

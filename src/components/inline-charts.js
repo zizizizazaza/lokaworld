@@ -399,6 +399,30 @@ const _num = (v) => {
   return s.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 };
 
+// Cap a wrapped axis label at `lines` lines, cutting on a word boundary.
+//
+// echarts has `overflow:'break'` (wrap, unbounded height) and
+// `overflow:'truncate'` (one line, hard cut) and nothing between them, which is
+// the gap that produced both of this chart's label failures — stubs when
+// truncating, overlapping neighbours when wrapping. Clipping the STRING before
+// it reaches echarts gives the missing middle: it wraps freely inside a known
+// ceiling.
+//
+// `width / 7.6` approximates characters-per-line at 12.5px in this face, and it
+// is deliberately PESSIMISTIC. A first pass used 6.6, which is closer to the
+// average ASCII advance, and a 100-character label clipped to 85 still wrapped
+// to four lines: real labels are full of en-dashes, parentheses and digits that
+// run wider than the average. Erring narrow costs a word; erring wide costs an
+// overlap, and an overlap is unreadable.
+const _clip = (text, width, lines) => {
+  const s = String(text == null ? '' : text).trim();
+  const max = Math.max(12, Math.floor((width / 7.6) * lines) - 1);
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s(,;:–-]+$/, '') + '…';
+};
+
 const _GOLD = '#2a5bd7';
 const _GOLD2 = '#5b83e3';
 const _INK = '#54585c';
@@ -824,17 +848,32 @@ function _exhibitOption(echarts, spec) {
     // ({label, lo, hi}) or single-VALUE bars ({label, value}). Detect which so
     // a value-only spec doesn't crash the range formatters (undefined.lo).
     const isRange = rows.some((r) => r.lo != null || r.hi != null);
-    // Wrap the row labels, never truncate them. `overflow: 'truncate'` turned
-    // real labels into unreadable stubs — "Gross International Vi…", "Estimated
-    // Leakage (For…", "Net Retained Domestic …" — where the truncated part is
-    // exactly what distinguishes one row from another. `break` keeps whole words
-    // and `containLabel` on the grid grows the left margin to fit.
+    // Row labels wrap, but only so far. Both extremes were tried and both
+    // failed, in opposite directions:
+    //
+    //   overflow:'truncate'  → "Gross International Vi…", "Estimated Leakage
+    //                          (For…" — the cut-off part is exactly what tells
+    //                          one row from another.
+    //   overflow:'break', no cap → a label like "Finance Ministry conservative
+    //                          case (40–50% demand retention, 1.3x multiplier,
+    //                          legacy costs embedded)" wraps to six lines. With
+    //                          two rows on a fixed-height chart each category
+    //                          band is only a few lines tall, so neighbouring
+    //                          labels printed through each other.
+    //
+    // So: wrap, and cap at three lines. `_clip` cuts on a word boundary at
+    // roughly the character count three lines hold, which keeps the
+    // distinguishing words that truncation was eating while bounding the height
+    // that free wrapping was not.
+    const LBL_W = 190;
+    const LBL_LINES = 3;
     const commonYAxis = {
-      type: 'category', inverse: true, data: rows.map((r) => r.label),
+      type: 'category', inverse: true,
+      data: rows.map((r) => _clip(r.label, LBL_W, LBL_LINES)),
       axisLine: { show: false }, axisTick: { show: false },
       axisLabel: {
         color: _INK, fontSize: 12.5, fontFamily: _EXFONT,
-        width: 150, overflow: 'break', lineHeight: 15, interval: 0,
+        width: LBL_W, overflow: 'break', lineHeight: 15, interval: 0,
       },
     };
     if (!isRange) {

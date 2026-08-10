@@ -652,8 +652,9 @@ def _get_md_renderer():
       - <ul>/<ol> get inline padding so we don't depend on global
         list resets, which the report doc inherits from app-wide CSS
         that strips list indents
-      - <blockquote> gets the orange-rule + italic-serif treatment
-        the report-section quote style uses
+      - <blockquote> gets the italic-serif treatment only; the left rule
+        is left to the consuming stylesheet so it can be coloured per
+        data-source (gold = real-world source, neutral = simulation)
     """
     global _md_renderer
     if _md_renderer is not None:
@@ -681,9 +682,12 @@ def _get_md_renderer():
         return '<ol style="padding-left: 24px; margin: 10px 0;">'
 
     def _blockquote_open(self, tokens, idx, options, env):
+        # No border here on purpose. The quote's left rule is an accent that
+        # means something (real-world source vs simulation), so it belongs to
+        # the stylesheet that knows the palette — and an inline border-left
+        # would outrank those rules and force every consumer into !important.
         return (
             '<blockquote style="margin:14px 0;padding:8px 16px;'
-            'border-left:3px solid rgba(251,124,77,0.5);'
             'color:#475569;font-style:italic;'
             "font-family:'Source Serif 4',Georgia,serif;"
             'line-height:1.6;">'
