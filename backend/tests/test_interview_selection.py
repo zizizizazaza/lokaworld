@@ -25,7 +25,10 @@ for _name in ("openai", "zep_cloud", "zep_cloud.client",
               "zep_cloud.core", "zep_cloud.core.api_error"):
     sys.modules.setdefault(_name, _AutoStub(_name))
 
-from app.services.report_agent import _strip_react_scaffolding  # noqa: E402
+from app.services.report_agent import (  # noqa: E402
+    _is_unfinished_preamble,
+    _strip_react_scaffolding,
+)
 from app.services.zep_tools import ZepToolsService as ZepTools  # noqa: E402
 
 
@@ -152,3 +155,52 @@ class TestStripReactScaffolding:
     def test_empty_input(self):
         assert _strip_react_scaffolding("") == ""
         assert _strip_react_scaffolding(None) is None
+
+
+class TestUnfinishedPreamble:
+    """A turn that ANNOUNCES the chapter is a plan, not the chapter.
+
+    Production leak: chapter 4 of a shipped report was the model's planning
+    turn verbatim — no <tool_call>, no "Final Answer" marker, ordinary prose
+    opening, so every existing guard passed it through.
+    """
+
+    LEAK = (
+        "I now have both rich simulation data from regulators and real-world "
+        "regulatory grounding. Let me synthesize the Core Findings section.\n\n"
+        "The key elements I have:\n\n"
+        "1. **Simulation data**: Interviews with FTC Chair, DOJ AAG\n"
+        "2. **Real-world data**: FTC/DOJ merger guidelines (HHI 2,500)\n\n"
+        "I need to structure this as:\n\n"
+        "- Core finding: pricing power rises\n"
+        "- Calibration section\n\n"
+        "Let me write the final answer now."
+    )
+
+    def test_the_production_leak_is_caught(self):
+        assert _is_unfinished_preamble(self.LEAK) is True
+
+    def test_real_chapter_saying_let_me_be_concrete_is_not_caught(self):
+        # The tail anchor is what keeps this precise: mid-body "let me …"
+        # phrasing is ordinary analyst prose.
+        raw = ("**Pricing power rises.** Post-merger HHI reaches 2,840. [SIM]\n\n"
+               "Let me be concrete about what that means for buyers: a 4-6% "
+               "price increase over eighteen months.\n\n"
+               "The regulatory response remains the swing factor.")
+        assert _is_unfinished_preamble(raw) is False
+
+    def test_here_is_the_chapter_signoff_is_caught(self):
+        assert _is_unfinished_preamble("Plan noted.\n\nBelow is the chapter:") is True
+
+    def test_chinese_announcement_is_caught(self):
+        assert _is_unfinished_preamble("资料已齐备。\n\n现在我开始撰写本章。") is True
+
+    def test_a_chapter_ending_on_a_conclusion_is_not_caught(self):
+        raw = ("The asymmetry is the opportunity, but the cap on the rally is "
+               "real and the simulation's clearest warning is against assuming "
+               "the cut translates into uniform regional strength.")
+        assert _is_unfinished_preamble(raw) is False
+
+    def test_empty_input(self):
+        assert _is_unfinished_preamble("") is False
+        assert _is_unfinished_preamble(None) is False

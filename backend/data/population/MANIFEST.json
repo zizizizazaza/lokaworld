@@ -41,6 +41,33 @@
       "countries": 260,
       "artifact": "_global/country_indicators.json",
       "role": "country context (urbanisation, income, life expectancy)"
+    },
+    {
+      "id": "us_pums_2023_1yr",
+      "url": "https://www2.census.gov/programs-surveys/acs/data/pums/2023/1-Year/csv_pus.zip",
+      "downloaded_at": "2026-08-11",
+      "license": "US Census Bureau / US federal government work — public domain; redistributable, including the records themselves",
+      "reference_year": 2023,
+      "scope": "persons aged 18+, all US states + DC + PR",
+      "rows_in_source": 3405809,
+      "rows_eligible": 2765524,
+      "pool_size": 20000,
+      "population_represented": 262331643,
+      "sampling": "A-Res weighted reservoir, probability proportional to PWGTP, seed=20260811; pool is self-weighting",
+      "dimensions": [
+        "age",
+        "sex",
+        "region",
+        "education",
+        "income",
+        "employment",
+        "ethnicity",
+        "marital_status",
+        "health_insurance"
+      ],
+      "artifact": "us/sample.json",
+      "audit": "us/audit.json",
+      "role": "US deep layer — a real record pool, so the joint distribution is preserved. This is what marginals alone cannot provide."
     }
   ]
 }
