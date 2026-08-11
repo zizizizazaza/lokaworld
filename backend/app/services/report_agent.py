@@ -98,6 +98,31 @@ _FINAL_ANSWER_LINE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE)
 
 
+# A turn that ENDS by announcing the chapter is a PLAN, not the chapter. A
+# finished section never signs off with "Let me write the final answer now."
+# Production leak: a chapter shipped as "I now have both rich simulation data
+# and real-world regulatory grounding… The key elements I have: … I need to
+# structure this as: … Let me write the final answer now." Nothing caught it —
+# it carries no <tool_call> (so _has_react_scaffolding is False), no standalone
+# "Final Answer" marker, and its opening line is ordinary prose the lead-line
+# patterns rightly ignore. Matched on the TAIL only: a real chapter may say
+# "let me be concrete" mid-body, so anchoring to the last lines keeps this
+# precise enough to act on.
+_PREAMBLE_TAIL_RE = re.compile(
+    r"(?:let me|i'?ll|i will|now i'?ll|allow me to)\s+(?:now\s+)?"
+    r"(?:write|draft|produce|compose|synthesi[sz]e|put together|deliver)\b"
+    r"|(?:here|below)\s+(?:is|are|comes)\s+(?:the|my)\s+"
+    r"(?:final answer|chapter|section|write-?up)\b"
+    r"|(?:现在|下面)?我?(?:来|就)?(?:开始)?(?:撰写|输出|生成)(?:最终答案|本章|章节|正文)",
+    re.IGNORECASE)
+
+
+def _is_unfinished_preamble(text: str) -> bool:
+    """True when a model turn ends by ANNOUNCING the chapter instead of being it."""
+    lines = [ln for ln in (text or "").strip().split("\n") if ln.strip()]
+    return bool(lines) and bool(_PREAMBLE_TAIL_RE.search("\n".join(lines[-3:])))
+
+
 def _has_react_scaffolding(text: str) -> bool:
     """True when `text` still carries a ReACT tool-call block — the
     unambiguous signal that a raw agent turn leaked instead of chapter prose.
@@ -2082,6 +2107,14 @@ REACT_TOOL_LIMIT_MSG = (
 
 REACT_UNUSED_TOOLS_HINT = "\n💡 你还没有使用过: {unused_list}，建议尝试不同工具获取多角度信息"
 
+WRITE_IT_NOW_MSG = (
+    "That was your PLAN, not the chapter. Do not describe what you are about "
+    "to write, do not list the elements you have, and do not restate the "
+    "structure you intend to use — write the chapter itself.\n"
+    "Reply with 'Final Answer:' followed immediately by the complete chapter "
+    "body in Markdown. No preamble, no headings, no closing remarks."
+)
+
 REACT_FORCE_FINAL_MSG = (
     "工具调用通道已关闭，本轮你只能输出章节正文。"
     "禁止再输出任何 <tool_call> 或工具调用；禁止说“让我再搜一次/再调用一次”这类话。"
@@ -3210,6 +3243,7 @@ class ReportAgent:
         # Cap min by max so the env value is the real ceiling.
         min_tool_calls = min(3, self.MAX_TOOL_CALLS_PER_SECTION)
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
+        preamble_retries = 0  # 模型输出"我准备开始写"而非正文的连续次数
         # Refusal-gate retries: a Final Answer that is ITSELF an LLM refusal
         # ("I need to be direct with you: I cannot complete this task...")
         # must never ship as chapter content — one such answer once became an
@@ -3368,6 +3402,24 @@ class ReportAgent:
                     has_final_answer=has_final_answer
                 )
 
+            # A turn carrying NEITHER a tool call NOR a "Final Answer:" marker
+            # is a protocol violation, not a chapter. 情况3 below used to adopt
+            # it verbatim ("直接将这段内容作为最终答案，不再空转") — and that
+            # shortcut bypassed EVERY acceptance gate the marked path runs. It
+            # is how a planning turn shipped as chapter 4 of a real report: no
+            # figure block, no [WEB] citation, ~900 chars, all three of which
+            # the gates below reject on sight.
+            #
+            # So judge it with the same gates instead of on its wording. What
+            # makes something a chapter here is structural — enough tool calls,
+            # a real-world citation, at least one figure, not a refusal, ends
+            # like a finished sentence — and a plan fails those no matter how
+            # it phrases itself.
+            adopted_without_marker = False
+            if not has_tool_calls and not has_final_answer and response.strip():
+                has_final_answer = True
+                adopted_without_marker = True
+
             # ── 情况1：LLM 输出了 Final Answer ──
             if has_final_answer:
                 # 工具调用次数不足，拒绝并要求继续调工具
@@ -3383,6 +3435,24 @@ class ReportAgent:
                             unused_hint=unused_hint,
                         ) + ZH_CONTROL_EN_TAIL,
                     })
+                    continue
+
+                # NOT an acceptance gate — the structural rules below already
+                # reject a plan (no figure, no [WEB] citation), whatever words
+                # it uses. This only makes the pushback ACCURATE in the case we
+                # can name: tell the model "you wrote a plan, write the chapter"
+                # instead of "add a chart", which is a much better nudge. If the
+                # phrasing check misses, the structural gates still catch it.
+                if (adopted_without_marker
+                        and _is_unfinished_preamble(response)
+                        and preamble_retries < 2):
+                    preamble_retries += 1
+                    logger.warning(
+                        f"section '{section.title[:40]}': model announced the "
+                        f"chapter instead of writing it — asking again "
+                        f"({preamble_retries}/2)")
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({"role": "user", "content": WRITE_IT_NOW_MSG})
                     continue
 
                 # Hard enforcement: every section must hit web_search at
@@ -3463,6 +3533,35 @@ class ReportAgent:
 
                 # 正常结束
                 final_answer = response.split("Final Answer:")[-1].strip()
+                if adopted_without_marker:
+                    # No marker to split on, so the whole turn is the candidate
+                    # — strip the ReACT chatter 情况3 used to strip.
+                    final_answer = _strip_react_scaffolding(final_answer)
+
+                    # The figure gate above gives up after _MAX_FIGURE_RETRIES
+                    # so a stubborn model can't lock the section — which means a
+                    # turn that is not a chapter at all would still be adopted
+                    # on the third pass. A turn that BOTH skipped the
+                    # "Final Answer:" protocol AND produced no figure across
+                    # every pushback is the shape of the plan leak, so spend one
+                    # tool-free rewrite rather than ship it. Structural test, no
+                    # phrase matching: a reworded or silent plan fails it too.
+                    if not _FIGURE_BLOCK_RE.search(final_answer):
+                        logger.warning(
+                            f"section '{section.title[:40]}': marker-less reply "
+                            f"still has no figure after {_figure_retries} "
+                            f"pushback(s) — one clean rewrite instead of "
+                            f"adopting it")
+                        final_answer = (
+                            self._clean_rewrite_section(
+                                section, system_prompt, previous_content)
+                            or final_answer
+                        )
+                    else:
+                        logger.info(
+                            f"section '{section.title[:40]}': reply had no "
+                            f"'Final Answer:' marker — accepted on structure "
+                            f"(passed the same gates as a marked answer)")
 
                 # ── Refusal gate ──
                 from .zep_tools import looks_like_llm_refusal
@@ -3625,7 +3724,11 @@ class ReportAgent:
                 })
                 continue
 
-            # ── 情况3：既没有工具调用，也没有 Final Answer ──
+            # ── 情况3：空响应（既没有工具调用，也没有任何正文）──
+            # A non-empty marker-less turn is now routed into 情况1 above and
+            # judged by the acceptance gates, so only a blank reply reaches
+            # here — the earlier empty-response handler covers every iteration
+            # but the last one.
             messages.append({"role": "assistant", "content": response})
 
             if tool_calls_count < min_tool_calls:
@@ -3643,10 +3746,9 @@ class ReportAgent:
                 })
                 continue
 
-            # 工具调用已足够，LLM 输出了内容但没带 "Final Answer:" 前缀
-            # 直接将这段内容作为最终答案，不再空转
             logger.info(t('report.sectionNoPrefix', title=section.title, count=tool_calls_count))
             final_answer = _strip_react_scaffolding(response)
+
             if len(final_answer) != len(response.strip()):
                 logger.info(f"section '{section.title[:40]}': stripped "
                             f"{len(response.strip()) - len(final_answer)} chars of "
@@ -3688,10 +3790,13 @@ class ReportAgent:
                 else response
             ).strip()
             sanitized = _strip_react_scaffolding(final_answer)
-            if _has_react_scaffolding(final_answer) or len(sanitized) < 200:
+            if (_has_react_scaffolding(final_answer)
+                    or _is_unfinished_preamble(sanitized)
+                    or len(sanitized) < 200):
                 logger.warning(
                     f"section '{section.title[:40]}': forced-final reply was "
-                    f"tool-call/ReACT scaffolding or too thin — doing one clean rewrite")
+                    f"tool-call/ReACT scaffolding, a plan announcement, or too "
+                    f"thin — doing one clean rewrite")
                 final_answer = (
                     self._clean_rewrite_section(section, system_prompt, previous_content)
                     or sanitized

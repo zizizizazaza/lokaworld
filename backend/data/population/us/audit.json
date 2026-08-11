@@ -1,0 +1,177 @@
+{
+  "source_id": "us_pums_2023_1yr",
+  "stats": {
+    "rows_read": 3405809,
+    "rows_eligible": 2765524,
+    "pool_size": 20000,
+    "population_represented": 262331643
+  },
+  "dimensions": {
+    "age": {
+      "total_variation_distance": 0.00525,
+      "missing_rate": 0.0,
+      "sample": {
+        "25-34": 0.17565,
+        "35-44": 0.17015,
+        "55-64": 0.15975,
+        "45-54": 0.15355,
+        "65-74": 0.1297,
+        "18-24": 0.1163,
+        "75-84": 0.0717,
+        "85+": 0.0232
+      },
+      "target": {
+        "25-34": 0.172671,
+        "35-44": 0.171242,
+        "55-64": 0.159423,
+        "45-54": 0.154397,
+        "65-74": 0.132847,
+        "18-24": 0.116105,
+        "75-84": 0.069949,
+        "85+": 0.023366
+      }
+    },
+    "sex": {
+      "total_variation_distance": 0.00041,
+      "missing_rate": 0.0,
+      "sample": {
+        "Female": 0.50975,
+        "Male": 0.49025
+      },
+      "target": {
+        "Female": 0.510156,
+        "Male": 0.489844
+      }
+    },
+    "region": {
+      "total_variation_distance": 0.00322,
+      "missing_rate": 0.0,
+      "sample": {
+        "South": 0.38675,
+        "West": 0.23325,
+        "Midwest": 0.2042,
+        "Northeast": 0.1758
+      },
+      "target": {
+        "South": 0.385741,
+        "West": 0.235684,
+        "Midwest": 0.204984,
+        "Northeast": 0.173591
+      }
+    },
+    "education": {
+      "total_variation_distance": 0.00917,
+      "missing_rate": 0.0,
+      "sample": {
+        "High school": 0.27625,
+        "Some college": 0.2077,
+        "Bachelor": 0.2032,
+        "Graduate": 0.129,
+        "Less than high school": 0.1041,
+        "Associate": 0.07975
+      },
+      "target": {
+        "High school": 0.271259,
+        "Bachelor": 0.20738,
+        "Some college": 0.20466,
+        "Graduate": 0.128562,
+        "Less than high school": 0.103401,
+        "Associate": 0.084738
+      }
+    },
+    "income": {
+      "total_variation_distance": 0.0064,
+      "missing_rate": 0.0,
+      "sample": {
+        "$15k-35k": 0.2127,
+        "<$15k": 0.17665,
+        "$50k-75k": 0.15245,
+        "$35k-50k": 0.1381,
+        "No income / loss": 0.0992,
+        "$75k-100k": 0.08315,
+        "$100k-150k": 0.07475,
+        "$150k+": 0.063
+      },
+      "target": {
+        "$15k-35k": 0.213687,
+        "<$15k": 0.177858,
+        "$50k-75k": 0.154586,
+        "$35k-50k": 0.13356,
+        "No income / loss": 0.097342,
+        "$75k-100k": 0.083767,
+        "$100k-150k": 0.074903,
+        "$150k+": 0.064297
+      }
+    },
+    "employment": {
+      "total_variation_distance": 0.00017,
+      "missing_rate": 0.0,
+      "sample": {
+        "Employed": 0.6185,
+        "Not in labor force": 0.3496,
+        "Unemployed": 0.0269,
+        "Armed forces": 0.005
+      },
+      "target": {
+        "Employed": 0.618652,
+        "Not in labor force": 0.349483,
+        "Unemployed": 0.026919,
+        "Armed forces": 0.004947
+      }
+    },
+    "ethnicity": {
+      "total_variation_distance": 0.00375,
+      "missing_rate": 0.0,
+      "sample": {
+        "White (non-Hispanic)": 0.59895,
+        "Hispanic": 0.1731,
+        "Black (non-Hispanic)": 0.1155,
+        "Asian (non-Hispanic)": 0.06325,
+        "Two or more races": 0.0371,
+        "American Indian / Alaska Native": 0.0052,
+        "Other race": 0.0048,
+        "Pacific Islander": 0.0021
+      },
+      "target": {
+        "White (non-Hispanic)": 0.599457,
+        "Hispanic": 0.175578,
+        "Black (non-Hispanic)": 0.115969,
+        "Asian (non-Hispanic)": 0.061451,
+        "Two or more races": 0.035768,
+        "Other race": 0.005094,
+        "American Indian / Alaska Native": 0.005006,
+        "Pacific Islander": 0.001677
+      }
+    },
+    "marital_status": {
+      "total_variation_distance": 0.00641,
+      "missing_rate": 0.0,
+      "sample": {
+        "Married": 0.5029,
+        "Never married": 0.31375,
+        "Divorced": 0.1056,
+        "Widowed": 0.0606,
+        "Separated": 0.01715
+      },
+      "target": {
+        "Married": 0.505237,
+        "Never married": 0.310688,
+        "Divorced": 0.109672,
+        "Widowed": 0.057395,
+        "Separated": 0.017008
+      }
+    },
+    "health_insurance": {
+      "total_variation_distance": 0.00232,
+      "missing_rate": 0.0,
+      "sample": {
+        "Insured": 0.9086,
+        "Uninsured": 0.0914
+      },
+      "target": {
+        "Insured": 0.910919,
+        "Uninsured": 0.089081
+      }
+    }
+  }
+}
