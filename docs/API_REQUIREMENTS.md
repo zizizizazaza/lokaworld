@@ -6,7 +6,7 @@ Loka demo 需要两个外部 API 跑一次快照采集,之后前端离线演示�
 
 | # | API | 必需性 | 费用 |
 |---|-----|--------|------|
-| 1 | LLM Provider(Qwen / DeepSeek / OpenAI 三选一) | 必需 | ¥5–¥30 / 次 |
+| 1 | LLM Provider(DeepSeek) | 必需 | ¥5–¥30 / 次 |
 | 2 | Zep Cloud | 必需 | 免费 |
 
 ---
@@ -17,11 +17,15 @@ Loka demo 需要两个外部 API 跑一次快照采集,之后前端离线演示�
 
 **技术要求**:OpenAI 兼容接口 + 支持 JSON mode + 支持 tool calling。
 
-**推荐**:阿里云百炼 DashScope(`qwen-plus`)
-- 申请: https://dashscope.console.aliyun.com/
-- 理由:国内免 VPN、MiroFish 官方实测 provider、单次 capture 约 ¥13、新用户有免费额度
+**当前使用**:DeepSeek 官方 API(`deepseek-v4-flash`)
+- 申请: https://platform.deepseek.com → API keys
+- `LLM_BASE_URL=https://api.deepseek.com`(不带 `/v1` 后缀)
+- 理由:国内免 VPN、1M 上下文、输入 1元/M(缓存命中 0.02元/M)、输出 2元/M
+- 注意:V4 默认开启思考模式,会让 `temperature` 失效并吃掉 `max_tokens` 预算。
+  后端对 `deepseek.com` 端点自动发送 `thinking={"type":"disabled"}`,
+  想开回思考模式设 `LLM_THINKING=enabled`。
 
-**备选**:DeepSeek(更便宜,~¥5/次)/ OpenAI(需境外支付)
+**备选**:`deepseek-v4-pro`(约 3 倍价格)/ OpenAI 兼容的中转网关
 
 **预算建议**:¥50(够跑 3–5 次完整 capture)
 

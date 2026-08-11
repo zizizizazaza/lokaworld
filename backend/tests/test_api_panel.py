@@ -67,6 +67,12 @@ def test_panel_rejects_population_angle():
     assert r.status_code == 400
 
 
-def test_panel_no_llm_503():
+def test_panel_no_llm_503(monkeypatch):
+    # Hermetic on purpose: any other test module that imports app.config runs
+    # load_dotenv(override=True), which injects the project .env's LLM_API_KEY
+    # into os.environ. Without clearing it here the assertion passes alone and
+    # fails in a full-suite run (panel finds a key and returns 200).
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_POOL_ENDPOINTS", raising=False)
     r = _client(with_llm=False).post("/api/panel/run", json={"topic": "x", "angle": "government"})
     assert r.status_code == 503

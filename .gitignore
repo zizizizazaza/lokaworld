@@ -65,3 +65,7 @@ Thumbs.db
 # by a `git add .` and were unstaged with `git rm -r --cached` (never committed,
 # never deleted from disk).
 abel-invest-workspace/
+# Population pack — raw downloads only. Compiled artifacts under
+# backend/data/population/ (MANIFEST.json + _global/*.json) ARE committed;
+# rebuild raw with scripts/build_population_pack.py.
+backend/data/population/_raw/

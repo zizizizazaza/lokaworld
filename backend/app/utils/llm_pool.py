@@ -8,16 +8,16 @@ don't hit a single provider's rate limit.
 Configuration via environment variables:
 
     # Pool endpoints (comma-separated list of names)
-    LLM_POOL_ENDPOINTS=deepseek,qwen,openai
+    LLM_POOL_ENDPOINTS=deepseek_a,deepseek_b
 
     # Per-endpoint config
-    LLM_POOL_DEEPSEEK_KEY=sk-xxx
-    LLM_POOL_DEEPSEEK_URL=https://api.deepseek.com/v1
-    LLM_POOL_DEEPSEEK_MODEL=deepseek-chat
+    LLM_POOL_DEEPSEEK_A_KEY=sk-xxx
+    LLM_POOL_DEEPSEEK_A_URL=https://api.deepseek.com
+    LLM_POOL_DEEPSEEK_A_MODEL=deepseek-v4-flash
 
-    LLM_POOL_QWEN_KEY=sk-yyy
-    LLM_POOL_QWEN_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-    LLM_POOL_QWEN_MODEL=qwen-plus
+    LLM_POOL_DEEPSEEK_B_KEY=sk-yyy
+    LLM_POOL_DEEPSEEK_B_URL=https://api.deepseek.com
+    LLM_POOL_DEEPSEEK_B_MODEL=deepseek-v4-flash
 
 If LLM_POOL_ENDPOINTS is not set, falls back to a single-endpoint pool
 using the default LLM_API_KEY / LLM_BASE_URL / LLM_MODEL_NAME.
@@ -33,7 +33,7 @@ from typing import List, Optional
 
 from openai import OpenAI
 
-from ..config import Config
+from ..config import Config, llm_extra_body
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.llm_pool')
@@ -46,6 +46,16 @@ class LLMEndpoint:
     api_key: str
     base_url: str
     model: str
+
+    @property
+    def extra_body(self) -> dict:
+        """Provider-specific request body for THIS endpoint (thinking flag).
+
+        Per-endpoint rather than global: a pool can mix providers, and the flag
+        is only valid on some of them. Spread it into every create() call —
+        it's {} when the endpoint doesn't need it.
+        """
+        return llm_extra_body(self.base_url)
 
     def create_client(self) -> OpenAI:
         # Same explicit timeout + retries as LLMClient — without them pooled
@@ -67,7 +77,7 @@ class LLMPool:
         pool = LLMPool.from_env()
         ep = pool.next()          # get next endpoint
         client = ep.create_client()
-        client.chat.completions.create(model=ep.model, ...)
+        client.chat.completions.create(model=ep.model, extra_body=ep.extra_body, ...)
     """
 
     def __init__(self, endpoints: List[LLMEndpoint]):
@@ -120,8 +130,8 @@ class LLMPool:
             return cls([LLMEndpoint(
                 name='default',
                 api_key=Config.LLM_API_KEY or '',
-                base_url=Config.LLM_BASE_URL or 'https://api.openai.com/v1',
-                model=Config.LLM_MODEL_NAME or 'gpt-4o-mini',
+                base_url=Config.LLM_BASE_URL or 'https://api.deepseek.com',
+                model=Config.LLM_MODEL_NAME or 'deepseek-v4-flash',
             )])
 
         names = [n.strip() for n in raw.split(',') if n.strip()]
@@ -135,9 +145,9 @@ class LLMPool:
                 logger.warning(f"Skipping pool endpoint '{name}': {prefix}_KEY not set")
                 continue
             if not url:
-                url = Config.LLM_BASE_URL or 'https://api.openai.com/v1'
+                url = Config.LLM_BASE_URL or 'https://api.deepseek.com'
             if not model:
-                model = Config.LLM_MODEL_NAME or 'gpt-4o-mini'
+                model = Config.LLM_MODEL_NAME or 'deepseek-v4-flash'
             endpoints.append(LLMEndpoint(name=name, api_key=key, base_url=url, model=model))
 
         if not endpoints:
@@ -145,8 +155,8 @@ class LLMPool:
             return cls([LLMEndpoint(
                 name='default',
                 api_key=Config.LLM_API_KEY or '',
-                base_url=Config.LLM_BASE_URL or 'https://api.openai.com/v1',
-                model=Config.LLM_MODEL_NAME or 'gpt-4o-mini',
+                base_url=Config.LLM_BASE_URL or 'https://api.deepseek.com',
+                model=Config.LLM_MODEL_NAME or 'deepseek-v4-flash',
             )])
 
         return cls(endpoints)

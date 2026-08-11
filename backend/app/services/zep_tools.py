@@ -43,14 +43,21 @@ class SearchResult:
         }
     
     def to_text(self) -> str:
-        """转换为文本格式，供LLM理解"""
-        text_parts = [f"搜索查询: {self.query}", f"找到 {self.total_count} 条相关信息"]
-        
+        """Tool observation handed to the report LLM.
+
+        ENGLISH-ONLY, like every to_text() in this module: this text is the
+        most recent user message before the model writes a chapter, and a model
+        answers in the language it was last addressed in. Chinese scaffolding
+        here shipped Chinese chapter bodies under English headings.
+        """
+        text_parts = [f"Search query: {self.query}",
+                      f"Found {self.total_count} relevant items"]
+
         if self.facts:
-            text_parts.append("\n### 相关事实:")
+            text_parts.append("\n### Relevant facts:")
             for i, fact in enumerate(self.facts, 1):
                 text_parts.append(f"{i}. {fact}")
-        
+
         return "\n".join(text_parts)
 
 
@@ -73,9 +80,9 @@ class NodeInfo:
         }
     
     def to_text(self) -> str:
-        """转换为文本格式"""
-        entity_type = next((l for l in self.labels if l not in ["Entity", "Node"]), "未知类型")
-        return f"实体: {self.name} (类型: {entity_type})\n摘要: {self.summary}"
+        """Tool observation handed to the report LLM — English only."""
+        entity_type = next((l for l in self.labels if l not in ["Entity", "Node"]), "unknown type")
+        return f"Entity: {self.name} (type: {entity_type})\nSummary: {self.summary}"
 
 
 @dataclass
@@ -110,18 +117,19 @@ class EdgeInfo:
         }
     
     def to_text(self, include_temporal: bool = False) -> str:
-        """转换为文本格式"""
+        """Tool observation handed to the report LLM — English only."""
         source = self.source_node_name or self.source_node_uuid[:8]
         target = self.target_node_name or self.target_node_uuid[:8]
-        base_text = f"关系: {source} --[{self.name}]--> {target}\n事实: {self.fact}"
-        
+        base_text = (f"Relationship: {source} --[{self.name}]--> {target}\n"
+                     f"Fact: {self.fact}")
+
         if include_temporal:
-            valid_at = self.valid_at or "未知"
-            invalid_at = self.invalid_at or "至今"
-            base_text += f"\n时效: {valid_at} - {invalid_at}"
+            valid_at = self.valid_at or "unknown"
+            invalid_at = self.invalid_at or "present"
+            base_text += f"\nValid: {valid_at} - {invalid_at}"
             if self.expired_at:
-                base_text += f" (已过期: {self.expired_at})"
-        
+                base_text += f" (expired: {self.expired_at})"
+
         return base_text
     
     @property
@@ -169,45 +177,48 @@ class InsightForgeResult:
         }
     
     def to_text(self) -> str:
-        """转换为详细的文本格式，供LLM理解"""
+        """Tool observation handed to the report LLM — English only."""
         text_parts = [
-            f"## 未来预测深度分析",
-            f"分析问题: {self.query}",
-            f"预测场景: {self.simulation_requirement}",
-            f"\n### 预测数据统计",
-            f"- 相关预测事实: {self.total_facts}条",
-            f"- 涉及实体: {self.total_entities}个",
-            f"- 关系链: {self.total_relationships}条"
+            f"## Forward-looking deep analysis",
+            f"Question analyzed: {self.query}",
+            f"Prediction scenario: {self.simulation_requirement}",
+            f"\n### Data coverage",
+            f"- Relevant predicted facts: {self.total_facts}",
+            f"- Entities involved: {self.total_entities}",
+            f"- Relationship chains: {self.total_relationships}"
         ]
-        
-        # 子问题
+
+        # Sub-questions
         if self.sub_queries:
-            text_parts.append(f"\n### 分析的子问题")
+            text_parts.append(f"\n### Sub-questions analyzed")
             for i, sq in enumerate(self.sub_queries, 1):
                 text_parts.append(f"{i}. {sq}")
-        
-        # 语义搜索结果
+
+        # Semantic search results
         if self.semantic_facts:
-            text_parts.append(f"\n### 【关键事实】(请在报告中引用这些原文)")
+            text_parts.append(f"\n### [KEY FACTS] (quote these verbatim in the report)")
             for i, fact in enumerate(self.semantic_facts, 1):
                 text_parts.append(f"{i}. \"{fact}\"")
-        
-        # 实体洞察
+
+        # Entity insights
         if self.entity_insights:
-            text_parts.append(f"\n### 【核心实体】")
+            text_parts.append(f"\n### [CORE ENTITIES]")
             for entity in self.entity_insights:
-                text_parts.append(f"- **{entity.get('name', '未知')}** ({entity.get('type', '实体')})")
+                text_parts.append(
+                    f"- **{entity.get('name', 'unknown')}** "
+                    f"({entity.get('type', 'entity')})")
                 if entity.get('summary'):
-                    text_parts.append(f"  摘要: \"{entity.get('summary')}\"")
+                    text_parts.append(f"  Summary: \"{entity.get('summary')}\"")
                 if entity.get('related_facts'):
-                    text_parts.append(f"  相关事实: {len(entity.get('related_facts', []))}条")
-        
-        # 关系链
+                    text_parts.append(
+                        f"  Related facts: {len(entity.get('related_facts', []))}")
+
+        # Relationship chains
         if self.relationship_chains:
-            text_parts.append(f"\n### 【关系链】")
+            text_parts.append(f"\n### [RELATIONSHIP CHAINS]")
             for chain in self.relationship_chains:
                 text_parts.append(f"- {chain}")
-        
+
         return "\n".join(text_parts)
 
 
@@ -248,36 +259,37 @@ class PanoramaResult:
         }
     
     def to_text(self) -> str:
-        """转换为文本格式（完整版本，不截断）"""
+        """Tool observation handed to the report LLM — English only, untruncated."""
         text_parts = [
-            f"## 广度搜索结果（未来全景视图）",
-            f"查询: {self.query}",
-            f"\n### 统计信息",
-            f"- 总节点数: {self.total_nodes}",
-            f"- 总边数: {self.total_edges}",
-            f"- 当前有效事实: {self.active_count}条",
-            f"- 历史/过期事实: {self.historical_count}条"
+            f"## Panorama search results (full forward-looking view)",
+            f"Query: {self.query}",
+            f"\n### Statistics",
+            f"- Total nodes: {self.total_nodes}",
+            f"- Total edges: {self.total_edges}",
+            f"- Currently valid facts: {self.active_count}",
+            f"- Historical / expired facts: {self.historical_count}"
         ]
-        
-        # 当前有效的事实（完整输出，不截断）
+
+        # Currently valid facts (full output, untruncated)
         if self.active_facts:
-            text_parts.append(f"\n### 【当前有效事实】(模拟结果原文)")
+            text_parts.append(f"\n### [CURRENTLY VALID FACTS] (verbatim simulation output)")
             for i, fact in enumerate(self.active_facts, 1):
                 text_parts.append(f"{i}. \"{fact}\"")
-        
-        # 历史/过期事实（完整输出，不截断）
+
+        # Historical / expired facts (full output, untruncated)
         if self.historical_facts:
-            text_parts.append(f"\n### 【历史/过期事实】(演变过程记录)")
+            text_parts.append(f"\n### [HISTORICAL / EXPIRED FACTS] (how the state evolved)")
             for i, fact in enumerate(self.historical_facts, 1):
                 text_parts.append(f"{i}. \"{fact}\"")
-        
-        # 关键实体（完整输出，不截断）
+
+        # Key entities (full output, untruncated)
         if self.all_nodes:
-            text_parts.append(f"\n### 【涉及实体】")
+            text_parts.append(f"\n### [ENTITIES INVOLVED]")
             for node in self.all_nodes:
-                entity_type = next((l for l in node.labels if l not in ["Entity", "Node"]), "实体")
+                entity_type = next(
+                    (l for l in node.labels if l not in ["Entity", "Node"]), "entity")
                 text_parts.append(f"- **{node.name}** ({entity_type})")
-        
+
         return "\n".join(text_parts)
 
 
@@ -441,12 +453,12 @@ class AgentInterview:
     
     def to_text(self) -> str:
         text = f"**{self.agent_name}** ({self.agent_role})\n"
-        # 显示完整的agent_bio，不截断
-        text += f"_简介: {self.agent_bio}_\n\n"
+        # Full agent_bio, untruncated
+        text += f"_Bio: {self.agent_bio}_\n\n"
         text += f"**Q:** {self.question}\n\n"
         text += f"**A:** {self.response}\n"
         if self.key_quotes:
-            text += "\n**关键引言:**\n"
+            text += "\n**Key quotes:**\n"
             for quote in self.key_quotes:
                 # 清理各种引号
                 clean_quote = quote.replace('\u201c', '').replace('\u201d', '').replace('"', '')
@@ -517,34 +529,43 @@ class InterviewResult:
         }
     
     def to_text(self) -> str:
-        """转换为详细的文本格式，供LLM理解和报告引用"""
+        """Tool observation handed to the report LLM — English only.
+
+        This is the single largest tool payload a chapter reads, and the
+        chapter's quotes are lifted straight out of it. When this block was
+        Chinese, DeepSeek wrote Chinese quotes; the downstream sanitizer
+        (data_adapter._strip_bilingual_quotes) then deleted the CJK quote
+        bodies and left bare attribution lines in the shipped report.
+        """
         text_parts = [
-            "## 深度采访报告",
-            f"**采访主题:** {self.interview_topic}",
-            f"**采访人数:** {self.interviewed_count} / {self.total_agents} 位模拟Agent",
-            "\n### 采访对象选择理由",
-            self.selection_reasoning or "（自动选择）",
+            "## In-depth interview report",
+            f"**Interview topic:** {self.interview_topic}",
+            f"**Interviewees:** {self.interviewed_count} / {self.total_agents} simulated agents",
+            "\n### Why these interviewees were selected",
+            self.selection_reasoning or "(selected automatically)",
             "\n---",
-            "\n### 采访实录",
+            "\n### Interview transcripts",
         ]
 
         if self.interviews:
             for i, interview in enumerate(self.interviews, 1):
-                text_parts.append(f"\n#### 采访 #{i}: {interview.agent_name}")
+                text_parts.append(f"\n#### Interview #{i}: {interview.agent_name}")
                 text_parts.append(interview.to_text())
                 text_parts.append("\n---")
         else:
-            text_parts.append("（无采访记录）\n\n---")
+            text_parts.append("(no interviews recorded)\n\n---")
 
         if self.unavailable_count:
             text_parts.append(
-                f"\n注：另有 {self.unavailable_count} 位受访者本轮未提供可用回复"
-                f"（已剔除）。请基于以上可用采访与其他数据来源写作；"
-                f"如可用采访不足，如实说明数据缺口即可，不要编造引语。"
+                f"\nNote: {self.unavailable_count} further interviewee(s) gave no "
+                f"usable answer this round and were dropped. Write from the "
+                f"interviews above plus the other data sources; if the available "
+                f"interviews are thin, state the data gap plainly — do NOT invent "
+                f"quotes."
             )
 
-        text_parts.append("\n### 采访摘要与核心观点")
-        text_parts.append(self.summary or "（无摘要）")
+        text_parts.append("\n### Interview summary and key takeaways")
+        text_parts.append(self.summary or "(no summary)")
 
         return "\n".join(text_parts)
 
@@ -1258,23 +1279,30 @@ class ZepToolsService:
         
         将复杂问题分解为多个可以独立检索的子问题
         """
-        system_prompt = """你是一个专业的问题分析专家。你的任务是将一个复杂问题分解为多个可以在模拟世界中独立观察的子问题。
+        # ENGLISH-ONLY: the sub-queries are echoed into the chapter through
+        # InsightForgeResult.to_text() ("Sub-questions analyzed").
+        system_prompt = """You are a question-analysis specialist. Break a complex \
+question into sub-questions that can each be observed independently inside a \
+simulated world.
 
-要求：
-1. 每个子问题应该足够具体，可以在模拟世界中找到相关的Agent行为或事件
-2. 子问题应该覆盖原问题的不同维度（如：谁、什么、为什么、怎么样、何时、何地）
-3. 子问题应该与模拟场景相关
-4. 返回JSON格式：{"sub_queries": ["子问题1", "子问题2", ...]}"""
+Requirements:
+1. Each sub-question must be concrete enough to match specific agent behavior
+   or events in the simulated world
+2. Together they should cover different dimensions of the original question
+   (who, what, why, how, when, where)
+3. Each must stay relevant to the simulation scenario
+4. LANGUAGE: write every sub-question in ENGLISH
+5. Return json: {"sub_queries": ["sub-question 1", "sub-question 2", ...]}"""
 
-        user_prompt = f"""模拟需求背景：
+        user_prompt = f"""Simulation background:
 {simulation_requirement}
 
-{f"报告上下文：{report_context[:500]}" if report_context else ""}
+{f"Report context: {report_context[:500]}" if report_context else ""}
 
-请将以下问题分解为{max_queries}个子问题：
+Break the following question into {max_queries} sub-questions:
 {query}
 
-返回JSON格式的子问题列表。"""
+Return the json list of sub-questions, in English."""
 
         try:
             response = self.llm.chat_json(
@@ -1291,12 +1319,13 @@ class ZepToolsService:
             
         except Exception as e:
             logger.warning(t("console.generateSubQueriesFailed", error=str(e)))
-            # 降级：返回基于原问题的变体
+            # Degraded fallback: variants of the original question. English,
+            # like everything else that reaches the report agent.
             return [
                 query,
-                f"{query} 的主要参与者",
-                f"{query} 的原因和影响",
-                f"{query} 的发展过程"
+                f"Key actors in: {query}",
+                f"Causes and effects of: {query}",
+                f"How {query} developed over time",
             ][:max_queries]
     
     def panorama_search(
@@ -1928,31 +1957,36 @@ class ZepToolsService:
         # both hit max_tokens (truncating mid-string) and failed JSON parsing,
         # so a perfectly good selection was thrown away and the run fell back
         # to the first N agents — who all belong to one organisation.
-        system_prompt = """你是一个专业的采访策划专家。你的任务是根据采访需求，从模拟Agent列表中选择最适合采访的对象。
+        # ENGLISH-ONLY: `reasoning` is rendered into the chapter through
+        # InterviewResult.to_text() ("Why these interviewees were selected"), so
+        # a Chinese prompt here put Chinese straight into the report body.
+        system_prompt = """You are an interview-planning specialist. Given an \
+interview brief, pick the best interviewees from a list of simulated agents.
 
-选择标准：
-1. Agent的身份/职业与采访主题相关
-2. Agent可能持有独特或有价值的观点
-3. 选择多样化的视角（如：支持方、反对方、中立方、专业人士等）
-4. 优先选择与事件直接相关的角色
-5. 覆盖多个不同机构/组织，不要把名额集中在同一家
+Selection criteria:
+1. The agent's identity/profession is relevant to the interview topic
+2. The agent likely holds a distinctive or valuable view
+3. Cover diverse perspectives (supporters, opponents, neutrals, experts)
+4. Prefer roles directly involved in the event
+5. Spread across different institutions — do not take every slot from one
 
-返回JSON格式（reasoning 必须是不含换行的单行，最多40字）：
+Return json in this shape (`reasoning` must be a SINGLE line with no newlines, \
+at most 25 words, written in ENGLISH):
 {
-    "selected_indices": [选中Agent的索引列表],
-    "reasoning": "一行简述"
+    "selected_indices": [indices of the chosen agents],
+    "reasoning": "one-line rationale"
 }"""
 
-        user_prompt = f"""采访需求：
+        user_prompt = f"""Interview brief:
 {interview_requirement}
 
-模拟背景：
-{simulation_requirement if simulation_requirement else "未提供"}
+Simulation background:
+{simulation_requirement if simulation_requirement else "not provided"}
 
-可选择的Agent列表（共{len(agent_summaries)}个）：
+Available agents ({len(agent_summaries)} total):
 {json.dumps(agent_summaries, ensure_ascii=False, indent=2)}
 
-请选择最多{max_agents}个最适合采访的Agent，并说明选择理由。"""
+Pick at most {max_agents} agents to interview and give your reasoning in English."""
 
         try:
             response = self.llm.chat_json(
@@ -1964,7 +1998,7 @@ class ZepToolsService:
             )
             
             selected_indices = response.get("selected_indices", [])[:max_agents]
-            reasoning = response.get("reasoning", "基于相关性自动选择")
+            reasoning = response.get("reasoning", "Selected automatically by relevance.")
             
             # 获取选中的Agent完整信息
             selected_agents = []
@@ -2005,26 +2039,29 @@ class ZepToolsService:
         
         agent_roles = [a.get("profession", "未知") for a in selected_agents]
         
-        system_prompt = """你是一个专业的记者/采访者。根据采访需求，生成3-5个深度采访问题。
+        # ENGLISH-ONLY: these questions surface in the chapter as the `Q:` lines
+        # of every interview transcript.
+        system_prompt = """You are a professional journalist. Given an interview \
+brief, write 3-5 in-depth interview questions.
 
-问题要求：
-1. 开放性问题，鼓励详细回答
-2. 针对不同角色可能有不同答案
-3. 涵盖事实、观点、感受等多个维度
-4. 语言自然，像真实采访一样
-5. 每个问题简洁明了（不超过25个英文单词）
-6. 直接提问，不要包含背景说明或前缀
-7. LANGUAGE: every question MUST be written in ENGLISH (the product's output language)
+Question requirements:
+1. Open-ended — invite a detailed answer
+2. Likely to draw different answers from different roles
+3. Span facts, opinions and feelings
+4. Natural phrasing, like a real interview
+5. Each question short and clear (no more than 25 words)
+6. Ask directly — no background preamble or prefix
+7. LANGUAGE: every question MUST be written in ENGLISH
 
-返回JSON格式：{"questions": ["question 1", "question 2", ...]}"""
+Return json: {"questions": ["question 1", "question 2", ...]}"""
 
-        user_prompt = f"""采访需求：{interview_requirement}
+        user_prompt = f"""Interview brief: {interview_requirement}
 
-模拟背景：{simulation_requirement if simulation_requirement else "未提供"}
+Simulation background: {simulation_requirement if simulation_requirement else "not provided"}
 
-采访对象角色：{', '.join(agent_roles)}
+Roles being interviewed: {', '.join(agent_roles)}
 
-请生成3-5个采访问题。"""
+Write 3-5 interview questions, in English."""
 
         try:
             response = self.llm.chat_json(
@@ -2050,41 +2087,51 @@ class ZepToolsService:
         interviews: List[AgentInterview],
         interview_requirement: str
     ) -> str:
-        """生成采访摘要"""
-        
+        """Summarize a batch of interviews for the report agent to quote.
+
+        Prompt is ENGLISH-ONLY. It used to be Chinese with a single English
+        "write the summary in ENGLISH" bullet buried in the requirements — an
+        English-native model obeyed the bullet, but DeepSeek follows the
+        surrounding language and returned a Chinese summary, which then flowed
+        verbatim through InterviewResult.to_text() into the shipped chapter.
+        """
+
         if not interviews:
-            return "未完成任何采访"
-        
-        # 收集所有采访内容
+            return "No interviews completed."
+
+        # Collect every interview response
         interview_texts = []
         for interview in interviews:
-            interview_texts.append(f"【{interview.agent_name}（{interview.agent_role}）】\n{interview.response[:500]}")
-        
-        # 产品决策（2026-07）：输出统一英文，引号也固定用英文直引号
-        quote_instruction = 'Use quotation marks "" when quoting interviewees'
-        system_prompt = f"""你是一个专业的新闻编辑。请根据多位受访者的回答，生成一份采访摘要。
+            interview_texts.append(
+                f"[{interview.agent_name} ({interview.agent_role})]\n"
+                f"{interview.response[:500]}")
 
-摘要要求：
-1. 提炼各方主要观点
-2. 指出观点的共识和分歧
-3. 突出有价值的引言
-4. 客观中立，不偏袒任何一方
-5. 控制在1000字内
-6. LANGUAGE: write the ENTIRE summary in ENGLISH (the product's output language)
+        system_prompt = """You are a professional news editor. Write one summary \
+of what several interviewees said.
 
-格式约束（必须遵守）：
-- 使用纯文本段落，用空行分隔不同部分
-- 不要使用Markdown标题（如#、##、###）
-- 不要使用分割线（如---、***）
-- {quote_instruction}
-- 可以使用**加粗**标记关键词，但不要使用其他Markdown语法"""
+Requirements:
+1. Distill each side's main position
+2. Name where they agree and where they disagree
+3. Surface the quotes worth reproducing
+4. Stay objective and neutral — favour no side
+5. Keep it under 700 words
+6. LANGUAGE: write the ENTIRE summary in ENGLISH. Translate any interviewee \
+answer that is not already English; do not leave Chinese characters anywhere \
+in the output.
 
-        user_prompt = f"""采访主题：{interview_requirement}
+Formatting constraints (must follow):
+- Plain-text paragraphs separated by blank lines
+- No Markdown headings (#, ##, ###)
+- No horizontal rules (---, ***)
+- Use straight double quotation marks "" when quoting interviewees
+- **Bold** is allowed for key terms; no other Markdown syntax"""
 
-采访内容：
+        user_prompt = f"""Interview topic: {interview_requirement}
+
+Interview responses:
 {"".join(interview_texts)}
 
-请生成采访摘要。"""
+Write the summary now, in English."""
 
         try:
             summary = self.llm.chat(
@@ -2099,5 +2146,7 @@ class ZepToolsService:
             
         except Exception as e:
             logger.warning(t("console.generateInterviewSummaryFailed", error=e))
-            # 降级：简单拼接
-            return f"共采访了{len(interviews)}位受访者，包括：" + "、".join([i.agent_name for i in interviews])
+            # Degraded fallback: plain join. English, like everything else the
+            # report agent reads.
+            return (f"Interviewed {len(interviews)} respondent(s): "
+                    + ", ".join(i.agent_name for i in interviews))

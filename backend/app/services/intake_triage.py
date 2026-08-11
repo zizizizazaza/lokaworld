@@ -248,6 +248,7 @@ def _iter_llm_deltas(system: str, user: str) -> Iterator[str]:
             temperature=0.2,
             max_tokens=600,
             stream=True,
+            extra_body=ep.extra_body,
         ),
         what="intake_triage.stream",
     )

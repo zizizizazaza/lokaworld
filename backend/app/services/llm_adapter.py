@@ -26,6 +26,17 @@ CompleteFn = Callable[[str, str], str]   # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
+def _extra_body(base_url: Optional[str] = None) -> Dict:
+    """Provider-specific request body (the DeepSeek thinking flag). {} when
+    running standalone without the app package, or when the endpoint doesn't
+    understand it."""
+    try:
+        from ..config import llm_extra_body
+    except ImportError:  # standalone (tests)
+        return {}
+    return llm_extra_body(base_url)
+
+
 def _with_transient_retry(fn, what: str):
     """Long-backoff retry on 429/5xx/timeouts (retry-after aware) — one
     gateway hiccup must not kill a whole panel/arena run. Passthrough when
@@ -52,6 +63,7 @@ def complete(system: str, user: str, *, temperature: float = 0.3,
             messages=[{"role": "system", "content": system},
                       {"role": "user", "content": user}],
             temperature=temperature, max_tokens=max_tokens,
+            extra_body=ep.extra_body,
         ),
         what="adapter.complete",
     )
@@ -75,10 +87,13 @@ def complete_for(model_id: str, *, client_factory=None,
                  temperature: float = 0.3, max_tokens: int = 800) -> CompleteFn:
     """
     Return a (system,user)->str completion fn bound to a SPECIFIC model, via the
-    same Praka key/base_url as the pool (only the model name changes). Used for
-    multi-model arena comparison — run the same simulation with gpt-5.4 /
-    claude-opus-4-6 / grok-4.3-fast and score each. `client_factory` is
-    injectable for tests.
+    same key/base_url as the pool (only the model name changes).
+
+    DEPRECATED: this backs the multi-model arena comparison, which assumed a
+    gateway serving many vendors' models. Now that everything runs on DeepSeek
+    directly, the only reachable models are deepseek-v4-flash/-pro, so there is
+    nothing meaningful to compare. Kept for the /panel model override.
+    `client_factory` is injectable for tests.
     """
     def _fn(system: str, user: str) -> str:
         client = client_factory() if client_factory else _pool_client()
@@ -88,6 +103,7 @@ def complete_for(model_id: str, *, client_factory=None,
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": user}],
                 temperature=temperature, max_tokens=max_tokens,
+                extra_body=_extra_body(),
             ),
             what=f"adapter.complete_for[{model_id}]",
         )

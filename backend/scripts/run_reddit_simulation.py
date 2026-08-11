@@ -136,6 +136,52 @@ except ImportError as e:
     sys.exit(1)
 
 
+def thinking_extra_body(base_url: str) -> Dict[str, Any]:
+    """`extra_body` that turns OFF the provider's default chain-of-thought pass.
+
+    Mirrors app.config.llm_extra_body, duplicated because this script runs as a
+    standalone subprocess and importing the `app` package here would drag in
+    Flask/Zep. DeepSeek V4 thinks by DEFAULT: left on, every action of every
+    agent pays reasoning latency + output tokens, and camel's temperature stops
+    having any effect. Honours LLM_THINKING (auto/enabled/disabled/off) the same
+    way the backend does.
+    """
+    mode = os.environ.get("LLM_THINKING", "auto").strip().lower()
+    if mode == "off":
+        return {}
+    if mode == "auto":
+        if "deepseek" not in (base_url or "").lower():
+            return {}
+        mode = "disabled"
+    if mode not in ("enabled", "disabled"):
+        return {}
+    return {"thinking": {"type": mode}}
+
+
+def create_camel_model(llm_model: str, llm_base_url: str):
+    """ModelFactory.create with the thinking flag threaded into the request body.
+
+    camel exposes the raw request body only through model_config_dict; versions
+    that validate config keys reject the unknown `extra_body`, so fall back to a
+    plain create() with a loud warning rather than killing the simulation.
+    """
+    extra_body = thinking_extra_body(llm_base_url)
+    if extra_body:
+        try:
+            return ModelFactory.create(
+                model_platform=ModelPlatformType.OPENAI,
+                model_type=llm_model,
+                model_config_dict={"extra_body": extra_body},
+            )
+        except Exception as e:
+            print(f"⚠️  camel 拒绝 extra_body ({type(e).__name__}: {str(e)[:120]}) "
+                  f"— 本次 agent 将带思考模式运行，速度和成本会上升")
+    return ModelFactory.create(
+        model_platform=ModelPlatformType.OPENAI,
+        model_type=llm_model,
+    )
+
+
 # ── camel 0.2.78 性能热修 ─────────────────────────────────────────────
 # ChatAgent._is_called_from_registered_toolkit 在每次 agent step 时执行
 # inspect.stack()：为调用栈每一帧读取源码、并线性扫描全部已加载模块
@@ -478,7 +524,7 @@ class RedditSimulationRunner:
         
         # 如果 .env 中没有，则使用 config 作为备用
         if not llm_model:
-            llm_model = self.config.get("llm_model", "gpt-4o-mini")
+            llm_model = self.config.get("llm_model", "deepseek-v4-flash")
         
         # 设置 camel-ai 所需的环境变量
         if llm_api_key:
@@ -491,11 +537,8 @@ class RedditSimulationRunner:
             os.environ["OPENAI_API_BASE_URL"] = llm_base_url
         
         print(f"LLM配置: model={llm_model}, base_url={llm_base_url[:40] if llm_base_url else '默认'}...")
-        
-        return ModelFactory.create(
-            model_platform=ModelPlatformType.OPENAI,
-            model_type=llm_model,
-        )
+
+        return create_camel_model(llm_model, llm_base_url)
     
     def _get_active_agents_for_round(
         self, 

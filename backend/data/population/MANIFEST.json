@@ -1,0 +1,46 @@
+{
+  "pack_version": "2026.08.1",
+  "generated_at": "2026-08-11",
+  "generator": "scripts/build_population_pack.py",
+  "principles": [
+    "Missing values stay missing — never imputed.",
+    "Marginals (WPP/WDI) cannot substitute for microdata: only a record pool preserves the joint distribution.",
+    "Anything not sampled from a source is tagged LLM_ESTIMATED downstream and must stay distinguishable in the report."
+  ],
+  "sources": [
+    {
+      "id": "un_wpp_2024",
+      "url": "https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20(Standard)/CSV_FILES/WPP2024_PopulationByAge5GroupSex_Medium.csv.gz",
+      "downloaded_at": "2026-08-11",
+      "license": "UN Population Division — open, attribution required (verify terms on the download page before commercial use)",
+      "reference_year": 2024,
+      "unit": "persons (source publishes thousands; scaled by 1000 here)",
+      "scope": "Country/Area rows only — regional aggregates excluded",
+      "countries": 237,
+      "artifact": "_global/age_sex_by_country.json",
+      "role": "shallow global layer + calibration targets. Marginals only — carries NO individual records, so it cannot supply a joint distribution."
+    },
+    {
+      "id": "worldbank_wdi",
+      "url": "https://api.worldbank.org/v2/country/all/indicator/<indicator>?format=json&mrnev=1",
+      "indicators": {
+        "population_total": "SP.POP.TOTL",
+        "urban_population_pct": "SP.URB.TOTL.IN.ZS",
+        "gdp_per_capita_usd": "NY.GDP.PCAP.CD",
+        "life_expectancy_years": "SP.DYN.LE00.IN"
+      },
+      "unavailable": [
+        {
+          "indicator": "labor_participation_pct",
+          "code": "SL.TLF.CACT.ZS",
+          "reason": "JSONDecodeError: source returned a non-JSON error response"
+        }
+      ],
+      "downloaded_at": "2026-08-11",
+      "license": "CC BY 4.0 (World Bank open data)",
+      "countries": 260,
+      "artifact": "_global/country_indicators.json",
+      "role": "country context (urbanisation, income, life expectancy)"
+    }
+  ]
+}
