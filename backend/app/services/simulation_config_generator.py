@@ -18,7 +18,7 @@ from datetime import datetime
 
 from openai import OpenAI
 
-from ..config import Config
+from ..config import Config, llm_extra_body
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
 from .zep_entity_reader import EntityNode, ZepEntityReader
@@ -455,7 +455,8 @@ class SimulationConfigGenerator:
                         {"role": "user", "content": prompt}
                     ],
                     response_format={"type": "json_object"},
-                    temperature=0.7 - (attempt * 0.1)  # 每次重试降低温度
+                    temperature=0.7 - (attempt * 0.1),  # 每次重试降低温度
+                    extra_body=llm_extra_body(self.base_url),
                     # 不设置max_tokens，让LLM自由发挥
                 )
                 

@@ -496,25 +496,110 @@ def _current_date_directive() -> str:
     current date keeps past/present/future framing correct: anything before
     today is historical, the current year is the present, later years are
     projections.
+
+    ENGLISH-ONLY, like _strict_language_directive: this string is injected
+    immediately BEFORE the language directive in the section system prompt, so
+    a Chinese version was the last thing the model read before being told to
+    write English. The old `locale.startswith('en')` switch fell back to zh
+    whenever get_locale() had no request context (always, for background
+    report threads) — harmless with an English-native model, but DeepSeek
+    follows the prompt's language and shipped Chinese chapter bodies under
+    English headings.
     """
     now = datetime.now()
-    locale = get_locale() or 'zh'
-    if locale.startswith('en'):
-        return (
-            f"CURRENT DATE: today is {now.strftime('%B %d, %Y')} "
-            f"(year {now.year}). Frame all temporal references from this "
-            f"vantage point: treat dates before today as historical "
-            f"context, the current year as the present, and later years as "
-            f"forward-looking projections. Do not present prior-year data as "
-            f"if it were the present, and do not write as though an earlier "
-            f"year is 'now'."
-        )
     return (
-        f"当前日期：今天是 {now.year}年{now.month}月{now.day}日。"
-        f"请以此为时间基准组织所有时间表述：早于今天的数据视为历史参照，"
-        f"当前年份视为现在，更晚的年份视为前瞻性预测。不要把往年的数据"
-        f"当作当下，也不要把更早的年份当成“现在”来写。"
+        f"CURRENT DATE: today is {now.strftime('%B %d, %Y')} "
+        f"(year {now.year}). Frame all temporal references from this "
+        f"vantage point: treat dates before today as historical "
+        f"context, the current year as the present, and later years as "
+        f"forward-looking projections. Do not present prior-year data as "
+        f"if it were the present, and do not write as though an earlier "
+        f"year is 'now'."
     )
+
+
+# ── English-only output guard ─────────────────────────────────────────
+# The product rule is "the report is English, unconditionally"
+# (_strict_language_directive). But prompt directives are probabilistic, and
+# much of this pipeline's control scaffolding is still Chinese — a model
+# answers in the language it was last addressed in, so a Chinese-native model
+# (DeepSeek) ships English headings over Chinese bodies. Everything below makes
+# the rule deterministic instead: measure the finished chapter, and if it still
+# carries Chinese prose, translate it before it reaches the report.
+
+_CJK_RE = re.compile(r'[぀-ヿ一-鿿]')
+
+# Machine-read blocks the translator must never touch. Their JSON is decoded
+# downstream (data_adapter._exhibit_to_sentinel) and a reflowed brace or a
+# renamed key silently drops the figure from the report.
+_PROTECTED_BLOCK_RE = re.compile(
+    r'\[\[exhibit\]\]\s*\{.*?\}\s*\[\[/exhibit\]\]|\[\[chart:[a-z_]+\]\]',
+    flags=re.DOTALL | re.IGNORECASE,
+)
+_EXHIBIT_JSON_RE = re.compile(
+    r'\[\[exhibit\]\]\s*(\{.*\})\s*\[\[/exhibit\]\]',
+    flags=re.DOTALL | re.IGNORECASE,
+)
+_PROTECT_TOKEN = "§§§LOKA_KEEP_{}§§§"
+
+# One stray CJK char can be a legitimately transliterated proper noun; a
+# Chinese sentence cannot. Repair above either bar.
+_CJK_REPAIR_MIN_CHARS = 12
+_CJK_REPAIR_MIN_RATIO = 0.02
+
+
+def _cjk_count(text: str) -> int:
+    return len(_CJK_RE.findall(text or ""))
+
+
+def _needs_english_repair(text: str) -> bool:
+    """True when `text` holds enough CJK to be Chinese prose, not a stray glyph."""
+    if not text:
+        return False
+    n = _cjk_count(text)
+    return n >= _CJK_REPAIR_MIN_CHARS or bool(n and n / len(text) >= _CJK_REPAIR_MIN_RATIO)
+
+
+def _protect_blocks(text: str):
+    """Swap machine-read blocks for opaque tokens. Returns (masked_text, blocks)."""
+    blocks: List[str] = []
+
+    def _sub(m):
+        blocks.append(m.group(0))
+        return _PROTECT_TOKEN.format(len(blocks) - 1)
+
+    return _PROTECTED_BLOCK_RE.sub(_sub, text), blocks
+
+
+def _restore_blocks(text: str, blocks: List[str]) -> str:
+    for i, block in enumerate(blocks):
+        text = text.replace(_PROTECT_TOKEN.format(i), block)
+    return text
+
+
+_ENGLISH_REPAIR_SYSTEM = (
+    "You are a translator for a professional English-language research report. "
+    "Rewrite the chapter the user sends so that every word of it is English.\n\n"
+    "HARD RULES:\n"
+    "1. Preserve the markdown structure exactly — headings, bold, bullet "
+    "lists, tables (same rows and same columns), blockquotes.\n"
+    "2. Preserve every number, unit, percentage, date and currency EXACTLY as "
+    "written. Do not recalculate, round, convert or reorder them.\n"
+    "3. Preserve citation markers ([SIM], [WEB]) and every URL verbatim.\n"
+    "4. Any token shaped like §§§LOKA_KEEP_<n>§§§ is a placeholder for a "
+    "figure. Copy each one through character-for-character in the same "
+    "position. Never delete, renumber, translate or duplicate one.\n"
+    "5. Output ONLY the rewritten chapter — no preamble, no trailing notes, "
+    "no explanation of what you changed."
+)
+
+_EXHIBIT_REPAIR_SYSTEM = (
+    "Translate the human-readable strings in this chart-definition json into "
+    "English. Return the SAME json object: identical keys, identical structure, "
+    "identical numbers. Translate only label/title/caption/category-style "
+    "string VALUES; leave every key name, type name and number untouched. "
+    "Output the json object and nothing else."
+)
 
 
 class ReportLogger:
@@ -2520,11 +2605,15 @@ class ReportAgent:
                 return json.dumps(result, ensure_ascii=False, indent=2)
             
             else:
-                return f"未知工具: {tool_name}。请使用以下工具之一: insight_forge, panorama_search, quick_search"
-                
+                # English, like every other observation: this string is fed back
+                # as the model's next user message, and it answers in the
+                # language it was last addressed in.
+                return (f"Unknown tool: {tool_name}. Use one of: "
+                        f"insight_forge, panorama_search, quick_search")
+
         except Exception as e:
             logger.error(t('report.toolExecFailed', toolName=tool_name, error=str(e)))
-            return f"工具执行失败: {str(e)}"
+            return f"Tool execution failed: {str(e)}"
     
     # 合法的工具名称集合，用于裸 JSON 兜底解析时校验
     VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
@@ -2829,7 +2918,8 @@ class ReportAgent:
                 f"约束：不调用任何工具；不要输出任何 <tool_call>；不要写“让我再搜/再调用”"
                 f"或“我已经调用了N次工具”这类话；不要任何前言、寒暄或解释，直接从正文开始。"
                 f"所有数字只准来自系统提示中的锁定事实表，基于事实表与前文脉络做定性+定量分析。\n\n"
-                f"前文脉络：\n{(previous_content or '')[:6000]}")
+                f"前文脉络：\n{(previous_content or '')[:6000]}"
+                + ZH_CONTROL_EN_TAIL)
             fb = (self.llm.chat(
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -2844,6 +2934,99 @@ class ReportAgent:
         except Exception as e:
             logger.warning(f"clean rewrite failed: {e}")
         return ""
+
+    def _translate_exhibit_block(self, block: str) -> str:
+        """Translate the reader-visible strings inside one [[exhibit]] json block.
+
+        Chart labels are rendered to the reader like any other text, but the
+        block is machine-decoded downstream — so the translation only replaces
+        the original when it still parses AND keeps its `type` discriminator.
+        Anything else keeps the original block: a Chinese axis label is a
+        blemish, a dropped figure is a hole in the report.
+        """
+        m = _EXHIBIT_JSON_RE.match(block)
+        if not m or not _cjk_count(block):
+            return block
+        try:
+            obj = self.llm.chat_json(
+                messages=[{"role": "system", "content": _EXHIBIT_REPAIR_SYSTEM},
+                          {"role": "user", "content": m.group(1)}],
+                temperature=0.0,
+                max_tokens=2048,
+            )
+        except Exception as e:
+            logger.warning(f"exhibit label translation failed ({type(e).__name__}: "
+                           f"{str(e)[:120]}) — keeping the original block")
+            return block
+        if not isinstance(obj, dict) or not obj.get("type"):
+            logger.warning("exhibit label translation returned an unusable object "
+                           "— keeping the original block")
+            return block
+        return f"[[exhibit]]{json.dumps(obj, ensure_ascii=False)}[[/exhibit]]"
+
+    def _enforce_english(self, text: str, section_title: str) -> str:
+        """Deterministic last line of defence for the English-only product rule.
+
+        Returns `text` untouched when it is already English. Otherwise runs ONE
+        translation pass and returns it only if it verifiably improved things —
+        every figure placeholder still present, not truncated, less CJK than
+        before. On any doubt the original ships: a Chinese chapter is a known,
+        visible defect, whereas a chapter with mangled tables or vanished
+        figures is a silent one.
+        """
+        if not _needs_english_repair(text):
+            return text
+
+        before = _cjk_count(text)
+        logger.warning(
+            f"section '{section_title[:40]}': {before} CJK chars survived the "
+            f"English-only directive — running the repair pass")
+
+        protected, blocks = _protect_blocks(text)
+        try:
+            repaired = self.llm.chat(
+                messages=[{"role": "system", "content": _ENGLISH_REPAIR_SYSTEM},
+                          {"role": "user", "content": protected}],
+                temperature=0.0,
+                max_tokens=8192,
+            )
+        except Exception as e:
+            logger.error(f"section '{section_title[:40]}': English repair call "
+                         f"failed ({type(e).__name__}: {str(e)[:120]}) — "
+                         f"shipping the original")
+            return text
+
+        repaired = (repaired or "").strip()
+        lost = [i for i in range(len(blocks))
+                if _PROTECT_TOKEN.format(i) not in repaired]
+        if not repaired:
+            logger.error(f"section '{section_title[:40]}': English repair returned "
+                         f"nothing — shipping the original")
+            return text
+        if lost:
+            logger.error(f"section '{section_title[:40]}': English repair dropped "
+                         f"{len(lost)}/{len(blocks)} figure placeholder(s) — "
+                         f"shipping the original")
+            return text
+        # A translation is roughly length-preserving; half the input means the
+        # model summarized or truncated instead of translating.
+        if len(repaired) < len(protected) * 0.5:
+            logger.error(f"section '{section_title[:40]}': English repair came back "
+                         f"{len(repaired)}/{len(protected)} chars — looks "
+                         f"truncated, shipping the original")
+            return text
+
+        restored = _restore_blocks(
+            repaired, [self._translate_exhibit_block(b) for b in blocks])
+        after = _cjk_count(restored)
+        if after >= before:
+            logger.error(f"section '{section_title[:40]}': English repair did not "
+                         f"reduce CJK ({before} → {after}) — shipping the original")
+            return text
+
+        logger.info(f"section '{section_title[:40]}': English repair applied "
+                    f"({before} → {after} CJK chars)")
+        return restored
 
     def _generate_section_react(
         self,
@@ -3006,7 +3189,7 @@ class ReportAgent:
             previous_content=previous_content,
             section_title=section.title,
             simulation_requirement=self.simulation_requirement,
-        )
+        ) + ZH_CONTROL_EN_TAIL
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -3315,7 +3498,8 @@ class ReportAgent:
                             f"可用采访数据，属正常数据缺口，可在文中说明一句）；所有"
                             f"数字只准来自系统提示中的锁定事实表；基于事实表与前文脉络"
                             f"做定性+定量分析。不要任何前言或解释，直接输出正文。\n\n"
-                            f"前文脉络：\n{previous_content[:6000]}")
+                            f"前文脉络：\n{previous_content[:6000]}"
+                            + ZH_CONTROL_EN_TAIL)
                         fb = (self.llm.chat(
                             messages=[
                                 {"role": "system", "content": system_prompt},
@@ -3479,7 +3663,8 @@ class ReportAgent:
         
         # 达到最大迭代次数，强制生成内容
         logger.warning(t('report.sectionMaxIter', title=section.title))
-        messages.append({"role": "user", "content": REACT_FORCE_FINAL_MSG})
+        messages.append({"role": "user",
+                         "content": REACT_FORCE_FINAL_MSG + ZH_CONTROL_EN_TAIL})
         
         response = self.llm.chat(
             messages=messages,
@@ -3768,6 +3953,12 @@ class ReportAgent:
                         ) if progress_callback else None,
                     section_index=section_num
                 )
+
+                # English-only guard. Applied at the single call site rather
+                # than at _generate_section_react's three return paths, so no
+                # future early return can bypass it.
+                section_content = self._enforce_english(
+                    section_content, section.title)
 
                 # Strip any leaked ReACT scaffolding (tool-call blocks / lead
                 # narration) before section_content feeds the digest, the saved

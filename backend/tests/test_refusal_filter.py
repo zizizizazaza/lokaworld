@@ -92,13 +92,15 @@ class TestInterviewResultUnavailableNote:
         )
 
     def test_note_present_when_unavailable(self):
+        # to_text() is ENGLISH-ONLY — it is the report LLM's last user message
+        # before it writes a chapter, and the model answers in that language.
         text = self._result(8).to_text()
-        assert "另有 8 位受访者本轮未提供可用回复" in text
-        assert "不要编造引语" in text
+        assert "8 further interviewee(s) gave no usable answer" in text
+        assert "do NOT invent" in text
 
     def test_no_note_when_all_available(self):
         text = self._result(0).to_text()
-        assert "未提供可用回复" not in text
+        assert "gave no usable answer" not in text
 
     def test_unavailable_count_in_dict(self):
         assert self._result(3).to_dict()["unavailable_count"] == 3

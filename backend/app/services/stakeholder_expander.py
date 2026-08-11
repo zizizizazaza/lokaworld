@@ -600,6 +600,7 @@ def expand_parallel(
                 ],
                 temperature=0.5,
                 max_tokens=max_tokens_per_axis,
+                extra_body=ep.extra_body,
             )
             content = response.choices[0].message.content or ""
             # Strip <think> blocks from reasoning models

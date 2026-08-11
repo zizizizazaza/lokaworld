@@ -17,8 +17,8 @@ time only captured a one-line summary. This script:
      (report.angles = sections, report.summary = executive summary).
 
 Run ON THE SERVER from the lokaworld repo root:
-    export LLM_API_KEY=sk-...          # praka key
-    export LLM_BASE_URL=https://praka.ai/v1
+    export LLM_API_KEY=sk-...          # DeepSeek platform key
+    export LLM_BASE_URL=https://api.deepseek.com
     python3 scripts/backfill_bench_reports.py
 Then rebuild the frontend and commit src/data/benchmark.js.
 """
@@ -37,8 +37,8 @@ BENCH = ROOT / "src" / "data" / "benchmark.js"
 PROJECTS = ROOT / "backend" / "uploads" / "projects"
 
 LLM_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_BASE = os.environ.get("LLM_BASE_URL", "https://praka.ai/v1").rstrip("/")
-LLM_MODEL = os.environ.get("LLM_MODEL_NAME", "claude-opus-4-6")
+LLM_BASE = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com").rstrip("/")
+LLM_MODEL = os.environ.get("LLM_MODEL_NAME", "deepseek-v4-flash")
 
 # case id -> a distinctive substring of its ANONYMIZED question
 CASE_MARKERS = {
@@ -63,7 +63,7 @@ def _translate(text: str) -> str:
     if not LLM_KEY:
         print("  !! LLM_API_KEY not set — keeping Chinese text")
         return text
-    body = json.dumps({
+    payload = {
         "model": LLM_MODEL, "temperature": 0.2,
         "messages": [
             {"role": "system", "content":
@@ -72,7 +72,12 @@ def _translate(text: str) -> str:
                 "commentary; output ONLY the translation."},
             {"role": "user", "content": text},
         ],
-    }).encode("utf-8")
+    }
+    # DeepSeek thinks by default: the CoT pass would void temperature=0.2 and
+    # slow a straight translation down for nothing.
+    if "deepseek" in LLM_BASE.lower():
+        payload["thinking"] = {"type": "disabled"}
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{LLM_BASE}/chat/completions", data=body,
         headers={"Authorization": f"Bearer {LLM_KEY}",

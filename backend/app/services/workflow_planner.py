@@ -8,7 +8,7 @@ Design:
   - refine_workflow: DAG + user instruction (free text) → modified DAG + diff
 
 The Manager Agent runs on whatever LLM is configured via .env
-(LLM_BASE_URL + LLM_MODEL_NAME — currently Praka qwen3-max). Output
+(LLM_BASE_URL + LLM_MODEL_NAME — currently DeepSeek deepseek-v4-flash). Output
 is strictly JSON; invalid JSON triggers up to MAX_RETRIES retries with a
 repair hint appended to the next prompt.
 

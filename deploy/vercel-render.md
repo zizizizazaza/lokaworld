@@ -16,7 +16,7 @@ GitHub (LAW1223/lokafish)
                               │
                               ├─ Flask + gunicorn
                               ├─ Persistent disk → /app/backend/uploads
-                              └─ 出站调用 Praka / Zep / Moltbook
+                              └─ 出站调用 DeepSeek / Zep / Moltbook
 ```
 
 数据流：浏览器 → Vercel CDN → Vercel 边缘代理 → Render → 外部 LLM。
@@ -39,7 +39,7 @@ GitHub (LAW1223/lokafish)
 2. 选 `LAW1223/lokafish` 仓库
 3. Render 读 `render.yaml`，自动创建 web service + persistent disk
 4. **手动设三个 secret**（render.yaml 里 `sync: false` 的）：
-   - `LLM_API_KEY` = `sk-Nh0Lmtq...` (Praka)
+   - `LLM_API_KEY` = `sk-...`（DeepSeek platform key）
    - `ZEP_API_KEY` = `z_1dW...`
    - `MOLTBOOK_API_KEY` = `moltbook_sk_...`
 5. 点 **Apply** → Render 开始 build（5-10 分钟）
@@ -174,7 +174,7 @@ curl https://loka-backend.onrender.com/health
 ### Plan 一直转圈
 - F12 → Network → `/api/workflow/plan` 看 status code
 - 如果 504：Render 在冷启动，等 30s 再点
-- 如果 500：Render Logs 看异常（多半是 LLM_API_KEY 没配 / Praka 限流）
+- 如果 500：Render Logs 看异常（多半是 LLM_API_KEY 没配 / DeepSeek 限流）
 
 ### Workflow 跑到 OOM
 - Render Logs 看到 `Killed`

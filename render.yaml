@@ -35,11 +35,11 @@ services:
     # Marked sync:false so they aren't overwritten by this file.
     envVars:
       - key: LLM_API_KEY
-        sync: false                   # set in dashboard: sk-Nh0Lmtq... (Praka)
+        sync: false                   # set in dashboard: DeepSeek platform key
       - key: LLM_BASE_URL
-        value: https://praka.ai/v1
+        value: https://api.deepseek.com   # no /v1 suffix — per the V4 docs
       - key: LLM_MODEL_NAME
-        value: qwen3-max
+        value: deepseek-v4-flash
       - key: ZEP_API_KEY
         sync: false                   # set in dashboard
       - key: MOLTBOOK_API_KEY

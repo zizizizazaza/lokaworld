@@ -49,7 +49,7 @@ cd lokafish
 # 2. Configure API keys
 cp .env.example .env
 # edit .env and fill in:
-#   LLM_API_KEY  (Aliyun DashScope, DeepSeek, or OpenAI)
+#   LLM_API_KEY  (DeepSeek — https://platform.deepseek.com)
 #   ZEP_API_KEY  (https://www.getzep.com — free Developer tier)
 
 # 3. Start everything
@@ -94,7 +94,7 @@ breakdown. Short version:
 
 | Key | Used for | Cost |
 |---|---|---|
-| `LLM_API_KEY` (DashScope / DeepSeek / OpenAI) | Drives all 5 pipeline stages | ~¥5–¥30 per real run |
+| `LLM_API_KEY` (DeepSeek — `deepseek-v4-flash`) | Drives all 5 pipeline stages | ~¥5–¥30 per real run |
 | `ZEP_API_KEY` | Knowledge graph storage in stage 2 | Free tier |
 
 ## Using it
@@ -192,8 +192,9 @@ lives in a sibling repo — don't look for it under this repo's `scripts/`:
 ## Common issues
 
 - **`camel-oasis` install fails on Python 3.13** — use Python 3.11 instead.
-- **Pipeline times out at stage 4** — DashScope rate-limited or slow. Try
-  `--max-rounds 20` (lowest the UI allows). Or switch to DeepSeek in `.env`.
+- **Pipeline times out at stage 4** — the LLM endpoint is rate-limited or slow.
+  Try `--max-rounds 20` (lowest the UI allows), or add a second pool endpoint
+  (`LLM_POOL_ENDPOINTS`) with a separate key to spread the load.
 - **404 from `/api/chat`** — make sure the backend is running. The Vite
   proxy in `vite.config.js` forwards `/api/*` to whatever `VITE_BACKEND_URL`
   points at (default `http://localhost:5001`).

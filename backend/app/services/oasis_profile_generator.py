@@ -18,7 +18,7 @@ from datetime import datetime
 from openai import OpenAI
 from zep_cloud.client import Zep
 
-from ..config import Config
+from ..config import Config, llm_extra_body
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, get_locale, set_locale, t
 from .zep_entity_reader import EntityNode, ZepEntityReader
@@ -559,7 +559,11 @@ class OasisProfileGenerator:
                         {"role": "user", "content": prompt}
                     ],
                     response_format={"type": "json_object"},
-                    temperature=0.7 - (attempt * 0.1)  # 每次重试降低温度
+                    temperature=0.7 - (attempt * 0.1),  # 每次重试降低温度
+                    # thinking=disabled on DeepSeek — its default CoT pass
+                    # ignores the temperature ladder above (which is the whole
+                    # retry strategy) and delays every one of 2000 profiles.
+                    extra_body=llm_extra_body(self.base_url),
                     # 不设置max_tokens，让LLM自由发挥
                 )
                 
@@ -1424,9 +1428,11 @@ class OasisProfileGenerator:
             if endpoint:
                 client = endpoint.create_client()
                 model = endpoint.model
+                extra_body = endpoint.extra_body
             else:
                 client = self.client
                 model = self.model_name
+                extra_body = llm_extra_body(self.base_url)
 
             response = client.chat.completions.create(
                 model=model,
@@ -1439,6 +1445,7 @@ class OasisProfileGenerator:
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.8,  # higher for diversity
+                extra_body=extra_body,
             )
             content = response.choices[0].message.content
             data = json.loads(content)

@@ -9,7 +9,7 @@ import time
 from typing import Optional, Dict, Any, List, Iterator
 from openai import OpenAI
 
-from ..config import Config
+from ..config import Config, llm_extra_body
 from .logger import get_logger
 
 logger = get_logger('mirofish.llm_client')
@@ -188,7 +188,14 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        
+
+        # Turns OFF DeepSeek's default chain-of-thought pass, which would
+        # otherwise void `temperature` and eat `max_tokens` before any answer
+        # text. No-op on providers that don't know the flag.
+        extra_body = llm_extra_body(self.base_url)
+        if extra_body:
+            kwargs["extra_body"] = extra_body
+
         if response_format:
             kwargs["response_format"] = response_format
 
@@ -224,6 +231,7 @@ class LLMClient:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 stream=True,
+                extra_body=llm_extra_body(self.base_url),
             ),
             what="chat_stream",
         )
@@ -293,6 +301,21 @@ class LLMClient:
         Returns:
             解析后的JSON对象
         """
+        # DeepSeek's JSON mode requires the literal word "json" somewhere in the
+        # prompt — without it the model is documented to sometimes return an
+        # EMPTY content string rather than an object, which surfaces here as a
+        # bare parse failure. Nearly every call site already spells out a JSON
+        # schema; this only backstops the ones that don't. Copies the dicts so a
+        # caller's message list is never mutated.
+        if messages and not any(
+            'json' in (m.get('content') or '').lower() for m in messages
+        ):
+            messages = [dict(m) for m in messages]
+            messages[-1]['content'] = (
+                (messages[-1].get('content') or '')
+                + "\n\nRespond with a single valid json object and nothing else."
+            )
+
         response = self.chat(
             messages=messages,
             temperature=temperature,

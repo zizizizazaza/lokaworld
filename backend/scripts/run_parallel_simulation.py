@@ -1013,10 +1013,56 @@ def _get_comment_info(
     return None
 
 
+def thinking_extra_body(base_url: str) -> Dict[str, Any]:
+    """`extra_body` that turns OFF the provider's default chain-of-thought pass.
+
+    Mirrors app.config.llm_extra_body, duplicated because this script runs as a
+    standalone subprocess and importing the `app` package here would drag in
+    Flask/Zep. DeepSeek V4 thinks by DEFAULT: left on, every action of every one
+    of ~2000 agents pays reasoning latency + output tokens, and camel's
+    temperature stops having any effect. Honours LLM_THINKING (auto/enabled/
+    disabled/off) the same way the backend does.
+    """
+    mode = os.environ.get("LLM_THINKING", "auto").strip().lower()
+    if mode == "off":
+        return {}
+    if mode == "auto":
+        if "deepseek" not in (base_url or "").lower():
+            return {}
+        mode = "disabled"
+    if mode not in ("enabled", "disabled"):
+        return {}
+    return {"thinking": {"type": mode}}
+
+
+def create_camel_model(llm_model: str, llm_base_url: str):
+    """ModelFactory.create with the thinking flag threaded into the request body.
+
+    camel exposes the raw request body only through model_config_dict; versions
+    that validate config keys reject the unknown `extra_body`, so fall back to a
+    plain create() with a loud warning rather than killing the simulation.
+    """
+    extra_body = thinking_extra_body(llm_base_url)
+    if extra_body:
+        try:
+            return ModelFactory.create(
+                model_platform=ModelPlatformType.OPENAI,
+                model_type=llm_model,
+                model_config_dict={"extra_body": extra_body},
+            )
+        except Exception as e:
+            print(f"⚠️  camel 拒绝 extra_body ({type(e).__name__}: {str(e)[:120]}) "
+                  f"— 本次 agent 将带思考模式运行，速度和成本会上升")
+    return ModelFactory.create(
+        model_platform=ModelPlatformType.OPENAI,
+        model_type=llm_model,
+    )
+
+
 def create_model(config: Dict[str, Any], use_boost: bool = False):
     """
     创建LLM模型
-    
+
     支持双 LLM 配置，用于并行模拟时提速：
     - 通用配置：LLM_API_KEY, LLM_BASE_URL, LLM_MODEL_NAME
     - 加速配置（可选）：LLM_BOOST_API_KEY, LLM_BOOST_BASE_URL, LLM_BOOST_MODEL_NAME
@@ -1049,7 +1095,7 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
     
     # 如果 .env 中没有模型名，则使用 config 作为备用
     if not llm_model:
-        llm_model = config.get("llm_model", "gpt-4o-mini")
+        llm_model = config.get("llm_model", "deepseek-v4-flash")
     
     # 设置 camel-ai 所需的环境变量
     if llm_api_key:
@@ -1062,11 +1108,8 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
         os.environ["OPENAI_API_BASE_URL"] = llm_base_url
     
     print(f"{config_label} model={llm_model}, base_url={llm_base_url[:40] if llm_base_url else '默认'}...")
-    
-    return ModelFactory.create(
-        model_platform=ModelPlatformType.OPENAI,
-        model_type=llm_model,
-    )
+
+    return create_camel_model(llm_model, llm_base_url)
 
 
 def get_active_agents_for_round(

@@ -34,12 +34,29 @@ the sim without touching OASIS internals.
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import logging
-from typing import Any, Dict, List, Optional
+import zlib
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+# Schema of record for how a persona was produced. Imported defensively so this
+# module still works when loaded outside the package (scripts / tests).
+try:
+    from .population_models import Provenance  # type: ignore
+except ImportError:  # pragma: no cover - standalone import path
+    try:
+        from population_models import Provenance  # type: ignore
+    except ImportError:
+        Provenance = None  # type: ignore
+
+# Marker used wherever a demographic came from LLM-designed marginals rather
+# than a real sampled record. It must survive all the way into the report so a
+# reader can tell an estimate from an observation.
+LLM_ESTIMATED = "LLM_ESTIMATED"
 
 # How many agents a node gets, relative to others of its kind. Institutions are
 # a handful of named decision-makers; the public is many. Channels get none.
@@ -72,7 +89,10 @@ _PUBLIC_AGE_BAND = (22, 64)
 
 
 def _age_for(seed_key: str, role: str, kind: str) -> int:
-    import zlib
+    """Fallback age from seniority alone — used ONLY when the agent has no
+    sampled age band (institutions/groups, or a population with no age
+    dimension). Note _PUBLIC_AGE_BAND caps at 64, so retirees can never appear
+    here; that is exactly why a sampled band must win over this."""
     lo, hi = _PUBLIC_AGE_BAND if kind == "public" else (32, 55)
     r = (role or "").lower()
     for keys, band in _AGE_BANDS:
@@ -81,6 +101,43 @@ def _age_for(seed_key: str, role: str, kind: str) -> int:
             break
     h = zlib.crc32(seed_key.encode("utf-8"))
     return lo + (h % (hi - lo + 1))
+
+
+# An age dimension can be named 'age', 'age_band', 'Age Group', 'age_bracket'…
+# Word-boundary match so 'wage'/'average' never count as age dimensions.
+_AGE_DIM_RE = re.compile(r"\bage\b")
+_BAND_RANGE_RE = re.compile(r"(\d+)\s*(?:-|–|—|to)\s*(\d+)")
+_BAND_OPEN_RE = re.compile(r"(\d+)\s*\+")
+_BAND_UNDER_RE = re.compile(r"under\s*(\d+)", re.IGNORECASE)
+
+
+def _segment_age_band(seg: Dict[str, str]) -> Optional[str]:
+    """The sampled age band in a segment, whatever the dimension is called."""
+    for k, v in (seg or {}).items():
+        if _AGE_DIM_RE.search(str(k).replace("_", " ").lower()):
+            return str(v)
+    return None
+
+
+def _age_from_band(band: str, seed_key: str) -> Optional[int]:
+    """Turn a sampled age band into a concrete age, deterministically and
+    WITHIN the band — so agent['age'] can never contradict the band shown in
+    the persona prompt. Handles '25-34', '85+', 'Under 5'."""
+    if not band:
+        return None
+    m = _BAND_RANGE_RE.search(band)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+    elif _BAND_OPEN_RE.search(band):
+        lo = int(_BAND_OPEN_RE.search(band).group(1))   # '85+' → 85..95
+        hi = lo + 10
+    elif _BAND_UNDER_RE.search(band):
+        lo, hi = 0, max(0, int(_BAND_UNDER_RE.search(band).group(1)) - 1)
+    else:
+        return None
+    if hi < lo:
+        lo, hi = hi, lo
+    return lo + (zlib.crc32(f"{seed_key}#age".encode("utf-8")) % (hi - lo + 1))
 
 
 # Nodes that clearly span borders keep an empty country (honest unknown)
@@ -231,16 +288,62 @@ def _refine_institution_roles(world: Dict[str, Any], agents: List[Dict[str, Any]
         logger.info(f"refined real job titles for {refined} decision-core institutions")
 
 
-def _sample_segment(marginals: Dict[str, Any], seed_key: str) -> Dict[str, str]:
-    """Deterministically draw ONE demographic descriptor from the topic's real
-    population marginals — an independent weighted pick per dimension
-    (region/income/age-bracket/party/…), seeded by seed_key so runs are
-    reproducible. This is what anchors a 'public' agent to the real population
-    (a microcosm) instead of a generic persona. Returns {} when there are no
-    usable marginals (→ old behaviour)."""
-    import zlib
+def _build_sampler(population: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Prepare a weighted record pool for O(log n) draws.
+
+    `population` is the vendored population pack for this topic:
+        {"source_id": "us_pums_2023",
+         "dims": ["age","sex","education","income","region"],
+         "records": [{"w": 142.7, "v": ["35-44","F","Bachelor","$50-75k","Midwest"]}, …]}
+
+    Each record is ONE real sampled person, so drawing a whole record preserves
+    the joint distribution (age×income×education correlations) that per-dimension
+    marginal draws destroy. Weights are the source's sampling weights, so a
+    weight-proportional draw is self-weighting for simple aggregates.
+    """
+    if not isinstance(population, dict):
+        return None
+    recs = population.get("records") or []
+    dims = [str(d) for d in (population.get("dims") or [])]
+    if not recs or not dims:
+        return None
+    cum: List[float] = []
+    total = 0.0
+    for r in recs:
+        try:
+            w = float(r.get("w", 1.0))
+        except (TypeError, ValueError):
+            w = 1.0
+        total += max(w, 0.0)
+        cum.append(total)
+    if total <= 0:
+        return None
+    return {"dims": dims, "records": recs, "cum": cum, "total": total,
+            "source_id": str(population.get("source_id") or "population")}
+
+
+def _draw_record(sampler: Dict[str, Any], seed_key: str) -> Tuple[Dict[str, str], str]:
+    """Draw ONE whole person from the record pool, weight-proportional and
+    deterministic in seed_key. Returns (segment, provenance)."""
+    x = (zlib.crc32(seed_key.encode("utf-8")) % 1000000) / 1000000.0 * sampler["total"]
+    i = min(bisect.bisect_right(sampler["cum"], x), len(sampler["records"]) - 1)
+    values = sampler["records"][i].get("v") or []
+    seg = {d: str(v) for d, v in zip(sampler["dims"], values) if v is not None}
+    return seg, f"{sampler['source_id']}#{i}"
+
+
+def _draw_from_marginals(marginals: Dict[str, Any], seed_key: str) -> Tuple[Dict[str, str], str]:
+    """DEGRADED fallback used when no population pack covers this topic: one
+    independent weighted pick per dimension from LLM-designed marginals.
+
+    Known limitation — this does NOT preserve the joint distribution. Drawing
+    age and income independently overstates rare combinations (a 22-year-old
+    earning $200k+ comes out ~10x too often) and flattens every real
+    correlation to zero. That is why the result is tagged LLM_ESTIMATED: the
+    estimate must stay distinguishable from a sampled record downstream.
+    """
     if not isinstance(marginals, dict) or not marginals:
-        return {}
+        return {}, ""
     seg: Dict[str, str] = {}
     for dim, buckets in marginals.items():
         if not isinstance(buckets, dict) or not buckets:
@@ -259,7 +362,31 @@ def _sample_segment(marginals: Dict[str, Any], seed_key: str) -> Dict[str, str]:
                 pick = label
                 break
         seg[str(dim)] = pick
-    return seg
+    return seg, (LLM_ESTIMATED if seg else "")
+
+
+def _sample_person(sampler: Optional[Dict[str, Any]],
+                   marginals: Dict[str, Any],
+                   seed_key: str) -> Tuple[Dict[str, str], str]:
+    """Anchor one 'public' agent to a person. Prefers a real sampled record
+    (joint distribution intact); falls back to marginals, tagged as estimated.
+    Returns ({}, "") when there is nothing to sample from → old behaviour."""
+    if sampler:
+        return _draw_record(sampler, seed_key)
+    return _draw_from_marginals(marginals, seed_key)
+
+
+def _provenance(sampled_from: str) -> Optional[Dict[str, Any]]:
+    """Auditable trail for one persona's demographics, shaped by the
+    Provenance model so it validates downstream. Either a real record id
+    ('us_pums_2023#8412') or the LLM_ESTIMATED marker — never absent when a
+    segment exists, so 'where did this number come from' is always answerable."""
+    if not sampled_from:
+        return None
+    if Provenance is not None:
+        return Provenance(sampled_from=sampled_from).model_dump()
+    return {"sampled_from": sampled_from, "gen_model": None,
+            "schema_version": "0.1"}
 
 
 def build_population(world: Dict[str, Any],
@@ -278,6 +405,19 @@ def build_population(world: Dict[str, Any],
     nodes_by_id = {n["id"]: n for n in nodes}
     alloc = _allocate(nodes, target_count)
 
+    # Population anchoring source, resolved ONCE (cumulative weights are built
+    # here, not per agent). A vendored population pack wins over LLM marginals.
+    sampler = _build_sampler(world.get("population") or {})
+    marg = world.get("marginals") or {}
+    if sampler:
+        logger.info(f"build_population: anchoring on {sampler['source_id']} "
+                    f"({len(sampler['records'])} weighted records, "
+                    f"dims={sampler['dims']})")
+    elif marg:
+        logger.warning("build_population: no population pack — falling back to "
+                       f"{LLM_ESTIMATED} marginals (joint distribution NOT "
+                       f"preserved); dims={list(marg.keys())}")
+
     agents: List[Dict[str, Any]] = []
     for n in nodes:
         if n.get("kind") == "channel":
@@ -295,13 +435,21 @@ def build_population(world: Dict[str, Any],
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
         ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
         country = _country_for(n, world)
-        # Real population marginals (carried on the world). 'public' agents draw
-        # a demographic segment from these so the sim runs on a microcosm of the
-        # actual population — the fuel behind credible per-segment findings.
-        marg = world.get("marginals") or {}
+        # 'public' agents are anchored to a real person so the sim runs on a
+        # microcosm of the actual population — the fuel behind credible
+        # per-segment findings. Institutions/groups are role-anchored instead:
+        # they are named decision-makers, not a demographic sample.
         for i in range(count):
             role = ladder[i % len(ladder)]
-            seg = _sample_segment(marg, f"{n['id']}#{i}") if n.get("kind") == "public" else {}
+            seed = f"{n['id']}#{i}"
+            is_public = n.get("kind") == "public"
+            seg, sampled_from = _sample_person(sampler, marg, seed) if is_public else ({}, "")
+            # Age has ONE source of truth: if a band was sampled, the concrete
+            # age is drawn inside that band, so agent['age'] can never
+            # contradict the band rendered into the persona prompt. Only when
+            # no band exists do we fall back to the seniority guess.
+            age = _age_from_band(_segment_age_band(seg) or "", seed) \
+                or _age_for(seed, role, n.get("kind"))
             agents.append({
                 "id": f"{n['id']}__{i+1}",
                 "name": f"{n['name']}·{role}" + (f" {i//len(ladder)+1}" if count > len(ladder) else ""),
@@ -309,9 +457,13 @@ def build_population(world: Dict[str, Any],
                 "institution": n["name"],
                 "kind": n.get("kind"),
                 "category": n.get("category"),
-                "age": _age_for(f"{n['id']}#{i}", role, n.get("kind")),
+                "age": age,
                 "country": country,
                 "segment": seg,
+                # Which layer this agent's demographics come from — report code
+                # must not describe role-anchored agents as "representative".
+                "anchor_layer": "population" if seg else "role",
+                "provenance": _provenance(sampled_from),
                 "role": role,
                 "objective": obj,
                 "constraint": con,
@@ -507,13 +659,18 @@ def persona_prompt(agent: Dict[str, Any]) -> str:
     to be prepended to the persona the profile generator produces."""
     stars = lambda k: "★" * int(agent.get(k, 1))
     listens = ", ".join(agent.get("listens_to") or []) or "(no explicit upstream)"
-    # Demographic profile (sampled from the real population marginals) — anchors
-    # a 'public' agent to a real person so its reactions reflect that segment,
-    # not a generic voice. Empty for institutions/groups → line omitted.
+    # Demographic profile — anchors a 'public' agent to a person so its
+    # reactions reflect that segment, not a generic voice. Empty for
+    # institutions/groups → line omitted. The wording tracks provenance: only
+    # a real sampled record may be described as drawn from the population; an
+    # LLM_ESTIMATED draw says so, so the prompt never overstates its grounding.
     seg = agent.get("segment") or {}
     seg_line = ""
     if isinstance(seg, dict) and seg:
-        seg_line = ("Your demographic profile (drawn from the real population): "
+        src = ((agent.get("provenance") or {}).get("sampled_from") or "")
+        origin = ("a representative profile for this population"
+                  if src == LLM_ESTIMATED else "drawn from the real population")
+        seg_line = (f"Your demographic profile ({origin}): "
                     + ", ".join(f"{k}={v}" for k, v in seg.items())
                     + " — reason and react as this specific person would.\n")
     return (

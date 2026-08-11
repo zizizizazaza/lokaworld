@@ -66,15 +66,20 @@ export LLM_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
 export LLM_MODEL_NAME="qwen-plus"
 ```
 
-#### Option B: DeepSeek (cheapest, also available in China)
+#### Option B: DeepSeek (the project default — cheapest, works in China)
 
 Sign up at <https://platform.deepseek.com>, then:
 
 ```bash
 export LLM_API_KEY="sk-xxxxx"
-export LLM_BASE_URL="https://api.deepseek.com/v1"
-export LLM_MODEL_NAME="deepseek-chat"
+export LLM_BASE_URL="https://api.deepseek.com"   # no /v1 suffix
+export LLM_MODEL_NAME="deepseek-v4-flash"        # or deepseek-v4-pro
 ```
+
+DeepSeek V4 runs its chain-of-thought pass by default, which voids `temperature`
+and eats the `max_tokens` budget before any answer text. The backend sends
+`thinking={"type":"disabled"}` automatically for `deepseek.com` endpoints — set
+`LLM_THINKING=enabled` if you actually want the reasoning pass.
 
 #### Option C: OpenAI (needs a VPN if you're in China)
 
