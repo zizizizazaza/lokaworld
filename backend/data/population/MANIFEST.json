@@ -1,6 +1,6 @@
 {
   "pack_version": "2026.08.1",
-  "generated_at": "2026-08-12",
+  "generated_at": "2026-08-13",
   "generator": "scripts/build_population_pack.py",
   "principles": [
     "Missing values stay missing — never imputed.",
@@ -45,15 +45,16 @@
     {
       "id": "us_pums_2023_1yr",
       "url": "https://www2.census.gov/programs-surveys/acs/data/pums/2023/1-Year/csv_pus.zip",
-      "downloaded_at": "2026-08-12",
+      "downloaded_at": "2026-08-13",
       "license": "US Census Bureau / US federal government work — public domain; redistributable, including the records themselves",
       "reference_year": 2023,
       "scope": "persons aged 18+, all US states + DC + PR",
       "rows_in_source": 3405809,
       "rows_eligible": 2765524,
-      "pool_size": 200000,
+      "pool_size": 1000000,
       "population_represented": 262331643,
-      "sampling": "A-Res weighted reservoir, probability proportional to PWGTP, seed=20260811; pool is self-weighting",
+      "sampling": "systematic PPS with replacement, probability proportional to PWGTP, seed=20260811; pool is self-weighting (no per-record weight is stored)",
+      "storage": "packed_v1 — one code character per cell plus a shared codebook",
       "dimensions": [
         "age",
         "sex",
@@ -63,7 +64,12 @@
         "employment",
         "ethnicity",
         "marital_status",
-        "health_insurance"
+        "health_insurance",
+        "income_group",
+        "education_group",
+        "ethnicity_group",
+        "employment_group",
+        "age_group"
       ],
       "artifact": "us/sample.json",
       "audit": "us/audit.json",

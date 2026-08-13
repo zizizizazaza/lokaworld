@@ -59,6 +59,10 @@ except ImportError:  # pragma: no cover - standalone import path
 # reader can tell an estimate from an observation.
 LLM_ESTIMATED = "LLM_ESTIMATED"
 
+# Must match scripts/build_pums_layer.py — the packed pool's cell encoding.
+_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_NULL_CHAR = "-"
+
 # How many agents a node gets, relative to others of its kind. Institutions are
 # a handful of named decision-makers; the public is many. Channels get none.
 _KIND_WEIGHT = {"institution": 1.0, "group": 2.0, "public": 4.0, "channel": 0.0}
@@ -304,9 +308,27 @@ def _build_sampler(population: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
     if not isinstance(population, dict):
         return None
-    recs = population.get("records") or []
     dims = [str(d) for d in (population.get("dims") or [])]
-    if not recs or not dims:
+    if not dims:
+        return None
+    base = {"dims": dims,
+            "tier": str(population.get("tier") or "deep"),
+            "source_id": str(population.get("source_id") or "population")}
+
+    if population.get("format") == "packed_v1":
+        # Codes packed one character per cell (see scripts/build_pums_layer.py).
+        # Rows are addressed by index and never materialised as Python objects,
+        # which is what lets a million-person pool cost ~14 MB instead of ~930.
+        n = int(population.get("n") or 0)
+        packed = population.get("packed") or ""
+        if n <= 0 or len(packed) < n * len(dims):
+            return None
+        base.update({"packed": packed, "codes": population.get("codes") or [],
+                     "rows": None, "n": n, "uniform": True, "total": float(n)})
+        return base
+
+    recs = population.get("records") or []
+    if not recs:
         return None
     cum: List[float] = []
     total = 0.0
@@ -319,19 +341,81 @@ def _build_sampler(population: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         cum.append(total)
     if total <= 0:
         return None
-    return {"dims": dims, "records": recs, "cum": cum, "total": total,
-            "tier": str(population.get("tier") or "deep"),
-            "source_id": str(population.get("source_id") or "population")}
+    base.update({"records": recs, "cum": cum, "total": total,
+                 "rows": None, "n": len(recs), "uniform": False})
+    return base
+
+
+def _row_count(sampler: Dict[str, Any]) -> int:
+    rows = sampler.get("rows")
+    return len(rows) if rows is not None else int(sampler.get("n") or 0)
+
+
+def _abs_row(sampler: Dict[str, Any], i: int) -> int:
+    """Position i within this (possibly filtered) sampler → absolute row."""
+    rows = sampler.get("rows")
+    return rows[i] if rows is not None else i
+
+
+def _cell(sampler: Dict[str, Any], row: int, col: int) -> Optional[str]:
+    """One decoded value, addressed by absolute row and column."""
+    if sampler.get("packed") is not None:
+        ch = sampler["packed"][row * len(sampler["dims"]) + col]
+        if ch == _NULL_CHAR:
+            return None
+        idx = _ALPHABET.find(ch)
+        column = sampler["codes"][col]
+        return column[idx] if 0 <= idx < len(column) else None
+    values = sampler["records"][row].get("v") or []
+    v = values[col] if col < len(values) else None
+    return None if v is None else str(v)
+
+
+def _row_weight(sampler: Dict[str, Any], row: int) -> float:
+    if sampler.get("uniform"):
+        return 1.0
+    try:
+        return max(float(sampler["records"][row].get("w", 1.0)), 0.0)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _distinct(sampler: Dict[str, Any], col: int) -> set:
+    """Every value a column can take. Free for a packed pool — that is exactly
+    what its codebook is — and capped for the verbose one, where it means a
+    scan."""
+    if sampler.get("codes"):
+        return {v for v in sampler["codes"][col] if v is not None}
+    out = set()
+    for row in range(min(_row_count(sampler), 2000)):
+        v = _cell(sampler, _abs_row(sampler, row), col)
+        if v is not None:
+            out.add(v)
+    return out
+
+
+def _segment_at(sampler: Dict[str, Any], row: int) -> Dict[str, str]:
+    seg: Dict[str, str] = {}
+    for col, dim in enumerate(sampler["dims"]):
+        v = _cell(sampler, row, col)
+        if v is not None:
+            seg[dim] = v
+    return seg
 
 
 def _draw_record(sampler: Dict[str, Any], seed_key: str) -> Tuple[Dict[str, str], str]:
     """Draw ONE whole person from the record pool, weight-proportional and
     deterministic in seed_key. Returns (segment, provenance)."""
-    x = (zlib.crc32(seed_key.encode("utf-8")) % 1000000) / 1000000.0 * sampler["total"]
-    i = min(bisect.bisect_right(sampler["cum"], x), len(sampler["records"]) - 1)
-    values = sampler["records"][i].get("v") or []
-    seg = {d: str(v) for d, v in zip(sampler["dims"], values) if v is not None}
-    return seg, f"{sampler['source_id']}#{i}"
+    n = _row_count(sampler)
+    if n <= 0:
+        return {}, ""
+    u = (zlib.crc32(seed_key.encode("utf-8")) % 1000000) / 1000000.0
+    if sampler.get("uniform"):
+        i = min(int(u * n), n - 1)          # equal weights → direct index
+    else:
+        i = min(bisect.bisect_right(sampler["cum"], u * sampler["total"]), n - 1)
+    row = _abs_row(sampler, i)
+    return _segment_at(sampler, row), f"{sampler['source_id']}#{row}"
 
 
 def _draw_from_marginals(marginals: Dict[str, Any], seed_key: str) -> Tuple[Dict[str, str], str]:
@@ -443,18 +527,15 @@ def _stratify(sampler: Optional[Dict[str, Any]],
     col = sampler["dims"].index(dim)
     buckets: Dict[str, Dict[str, Any]] = {}
     total = 0.0
-    for row, rec in enumerate(sampler["records"]):
-        values = rec.get("v") or []
-        val = values[col] if col < len(values) else None
+    for i in range(_row_count(sampler)):
+        row = _abs_row(sampler, i)
+        val = _cell(sampler, row, col)
         if val is None:
             continue
-        try:
-            w = max(float(rec.get("w", 1.0)), 0.0)
-        except (TypeError, ValueError):
-            w = 1.0
+        w = _row_weight(sampler, row)
         if w <= 0:
             continue
-        b = buckets.setdefault(str(val), {"rows": [], "cum": [], "weight": 0.0})
+        b = buckets.setdefault(val, {"rows": [], "cum": [], "weight": 0.0})
         b["rows"].append(row)
         b["weight"] += w
         b["cum"].append(b["weight"])
@@ -557,9 +638,7 @@ def _draw_in_stratum(sampler: Dict[str, Any], strat: Dict[str, Any],
     x = (zlib.crc32(seed_key.encode("utf-8")) % 1000000) / 1000000.0 * span
     i = min(bisect.bisect_right(b["cum"], x), len(b["rows"]) - 1)
     row = b["rows"][i]
-    values = sampler["records"][row].get("v") or []
-    seg = {d: str(v) for d, v in zip(sampler["dims"], values) if v is not None}
-    return seg, f"{sampler['source_id']}#{row}"
+    return _segment_at(sampler, row), f"{sampler['source_id']}#{row}"
 
 
 # Phrases a world model uses for a public node, mapped to the pack value they
@@ -633,11 +712,7 @@ def _bands_in_span(sampler: Dict[str, Any], dim: str,
     col = sampler["dims"].index(dim)
     lo, hi = span
     out = set()
-    for rec in sampler["records"]:
-        values = rec.get("v") or []
-        v = values[col] if col < len(values) else None
-        if v is None or v in out:
-            continue
+    for v in _distinct(sampler, col):
         b = _BAND_RANGE_RE.search(str(v))
         if b:
             blo, bhi = int(b.group(1)), int(b.group(2))
@@ -696,8 +771,7 @@ def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
         if dim in out:
             continue
         col = sampler["dims"].index(dim)
-        values = {str(r["v"][col]) for r in sampler["records"][:2000]
-                  if col < len(r.get("v") or []) and r["v"][col] is not None}
+        values = _distinct(sampler, col)
         best = ""
         for value in values:
             # The WHOLE value must appear, not just one of its words. Matching
@@ -725,17 +799,10 @@ def _span_share(sampler: Dict[str, Any], span: Tuple[int, int]) -> Optional[floa
         return None
     col = sampler["dims"].index("age")
     lo, hi = span
-    hit = total = 0.0
-    for r in sampler["records"]:
-        values = r.get("v") or []
-        v = values[col] if col < len(values) else None
-        if v is None:
-            continue
-        try:
-            w = max(float(r.get("w", 1.0)), 0.0)
-        except (TypeError, ValueError):
-            w = 1.0
-        total += w
+    # Each distinct band's fractional overlap, computed once, then applied by
+    # weight — a million-row pool has only a handful of bands.
+    frac: Dict[str, float] = {}
+    for v in _distinct(sampler, col):
         m = _BAND_RANGE_RE.search(str(v))
         if m:
             blo, bhi = int(m.group(1)), int(m.group(2))
@@ -746,7 +813,16 @@ def _span_share(sampler: Dict[str, Any], span: Tuple[int, int]) -> Optional[floa
             continue
         overlap = min(hi, bhi) - max(lo, blo) + 1
         if overlap > 0:
-            hit += w * min(1.0, overlap / float(bhi - blo + 1))
+            frac[v] = min(1.0, overlap / float(bhi - blo + 1))
+    hit = total = 0.0
+    for i in range(_row_count(sampler)):
+        row = _abs_row(sampler, i)
+        v = _cell(sampler, row, col)
+        if v is None:
+            continue
+        w = _row_weight(sampler, row)
+        total += w
+        hit += w * frac.get(v, 0.0)
     return round(hit / total, 6) if total > 0 else None
 
 
@@ -774,14 +850,11 @@ def _constraint_share(sampler: Dict[str, Any],
     cols = {sampler["dims"].index(d): ({v} if isinstance(v, str) else set(v))
             for d, v in constraints.items()}
     hit = total = 0.0
-    for r in sampler["records"]:
-        try:
-            w = max(float(r.get("w", 1.0)), 0.0)
-        except (TypeError, ValueError):
-            w = 1.0
+    for i in range(_row_count(sampler)):
+        row = _abs_row(sampler, i)
+        w = _row_weight(sampler, row)
         total += w
-        values = r.get("v") or []
-        if all(i < len(values) and values[i] in vs for i, vs in cols.items()):
+        if all(_cell(sampler, row, c) in vs for c, vs in cols.items()):
             hit += w
     return round(hit / total, 6) if total > 0 else None
 
@@ -802,26 +875,30 @@ def _filtered_sampler(sampler: Dict[str, Any],
     # misdescribe the group it is named after.
     cols = {sampler["dims"].index(d): ({v} if isinstance(v, str) else set(v))
             for d, v in constraints.items()}
-    rows = [r for r in sampler["records"]
-            if all((r.get("v") or [None] * 99)[i] in vs for i, vs in cols.items())]
-    # Threshold scales with the pool: a 200k-record microdata pool needs a
-    # decent subset to stay representative, but a structural pool is a small
-    # weighted cross-tab where a single cell IS the correct answer.
-    if len(rows) < (20 if len(sampler["records"]) > 1000 else 1):
+    # Keep row NUMBERS, never copies. A filtered view of a million-person pool
+    # then costs a list of ints instead of a second copy of the data.
+    rows: List[int] = []
+    for i in range(_row_count(sampler)):
+        row = _abs_row(sampler, i)
+        if all(_cell(sampler, row, c) in vs for c, vs in cols.items()):
+            rows.append(row)
+    # Threshold scales with the pool: a large microdata pool needs a decent
+    # subset to stay representative, but a structural pool is a small weighted
+    # cross-tab where a single cell IS the correct answer.
+    if len(rows) < (20 if _row_count(sampler) > 1000 else 1):
         return None
-    cum, total = [], 0.0
-    for r in rows:
-        try:
-            total += max(float(r.get("w", 1.0)), 0.0)
-        except (TypeError, ValueError):
-            total += 1.0
-        cum.append(total)
-    # Carry `tier` through: a filtered view of a partial pool is still partial,
-    # and dropping the flag silently disabled the estimated-dimension top-up
-    # for every node-constrained draw.
-    return {"dims": sampler["dims"], "records": rows, "cum": cum,
-            "total": total, "source_id": sampler["source_id"],
-            "tier": sampler.get("tier", "deep")}
+    out = dict(sampler)          # same data, different row selection
+    out["rows"] = rows
+    out["n"] = len(rows)
+    if not sampler.get("uniform"):
+        cum, total = [], 0.0
+        for row in rows:
+            total += _row_weight(sampler, row)
+            cum.append(total)
+        out["cum"], out["total"] = cum, total
+    else:
+        out["total"] = float(len(rows))
+    return out
 
 
 def _postratify(agents: List[Dict[str, Any]], sampler: Dict[str, Any],
@@ -838,14 +915,12 @@ def _postratify(agents: List[Dict[str, Any]], sampler: Dict[str, Any],
     col = sampler["dims"].index(dim)
     truth: Dict[str, float] = {}
     total = 0.0
-    for rec in sampler["records"]:
-        v = (rec.get("v") or [None] * 99)[col]
+    for i in range(_row_count(sampler)):
+        row = _abs_row(sampler, i)
+        v = _cell(sampler, row, col)
         if v is None:
             continue
-        try:
-            w = max(float(rec.get("w", 1.0)), 0.0)
-        except (TypeError, ValueError):
-            w = 1.0
+        w = _row_weight(sampler, row)
         truth[v] = truth.get(v, 0.0) + w
         total += w
     if total <= 0:
@@ -947,7 +1022,7 @@ def build_population(world: Dict[str, Any],
     marg = world.get("marginals") or {}
     if sampler:
         logger.info(f"build_population: anchoring on {sampler['source_id']} "
-                    f"({len(sampler['records'])} weighted records, "
+                    f"({_row_count(sampler):,} weighted records, "
                     f"dims={sampler['dims']})")
     elif marg:
         logger.warning("build_population: no population pack — falling back to "
@@ -1018,7 +1093,7 @@ def build_population(world: Dict[str, Any],
                     node_sampler = narrowed
                     logger.info(f"build_population: node '{n['name']}' "
                                 f"constrained to {cons} "
-                                f"({len(narrowed['records'])} matching records)")
+                                f"({_row_count(narrowed):,} matching records)")
                 else:
                     logger.warning(f"build_population: node '{n['name']}' implies "
                                    f"{cons} but too few matching records — "

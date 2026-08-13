@@ -119,7 +119,8 @@ def _load_pool(key: str) -> Optional[Dict[str, Any]]:
         pool: Optional[Dict[str, Any]] = None
         try:
             pool = json.loads(path.read_text(encoding="utf-8"))
-            n = len(pool.get("records") or [])
+            # `n` for a packed pool, record list for the verbose one.
+            n = int(pool.get("n") or len(pool.get("records") or []))
             if not n or not pool.get("dims"):
                 logger.warning(f"population pack: {path.name} has no usable records")
                 pool = None
@@ -199,6 +200,13 @@ def _add_coarse_dims(pool: Dict[str, Any]) -> None:
     to 'Other' rather than being dropped — an unmapped category must stay
     visible, not silently vanish from the denominator.
     """
+    # A packed pool ships its coarse groups already derived (see
+    # scripts/build_pums_layer.py) — rewriting a multi-megabyte code string at
+    # every start-up would be pure waste.
+    if pool.get("format") == "packed_v1":
+        pool["coarse_dims"] = [d for d in (pool.get("dims") or [])
+                               if any(d == nd for _s, (nd, _m) in _COARSE_MAPS.items())]
+        return
     dims: List[str] = pool.get("dims") or []
     added: List[str] = []
     for src, (new_dim, mapping) in _COARSE_MAPS.items():
@@ -432,7 +440,7 @@ def describe(pool: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "source_id": pool.get("source_id"),
         "reference_year": pool.get("reference_year"),
         "pack_version": pool.get("pack_version"),
-        "records": len(pool.get("records") or []),
+        "records": int(pool.get("n") or len(pool.get("records") or [])),
         # ONLY these are observed. Any other dimension on a persona came from
         # estimated marginals — stating it per-dimension stops a partially
         # anchored population from being presented as a fully sourced one.
