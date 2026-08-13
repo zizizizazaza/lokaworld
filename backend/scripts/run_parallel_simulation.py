@@ -1112,6 +1112,35 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
     return create_camel_model(llm_model, llm_base_url)
 
 
+# Share of the agent pool woken per round. Was an absolute 5–20 regardless of
+# pool size, which made the agent-count setting a dead knob: a 51-agent run had
+# 94% of its population speak over 10 rounds, while a 198-agent run had 6%. The
+# Discussion tab is a viewing surface — "200 agents" has to look like 200 agents
+# — so the count now scales with the pool.
+#
+# Deliberately NOT capped. A ceiling was considered and rejected: capping at 40
+# would put a 2,000-agent run back at 2% participation, which is the exact
+# defect this replaces. Cost is linear in pool × rate × rounds (~6s per agent
+# measured), and that is a product decision to make openly, not to hide behind
+# a silent cap.
+ACTIVATION_RATE = 0.25
+
+
+def _activation_target(pool_size: int, rate: float, base_min: int,
+                       multiplier: float) -> int:
+    """How many agents to wake this round.
+
+    `agents_per_hour_min` still applies as a floor, so a small pool is not
+    silenced — a 12-agent run at 25% would otherwise wake 3.
+
+    `agents_per_hour_max` is deliberately NOT read here. It used to be the cap
+    that made this whole number pool-independent; keeping it would reintroduce
+    the defect. Its config field is documented as retired.
+    """
+    proportional = int(pool_size * rate * multiplier)
+    return max(int(base_min or 0), proportional, 1)
+
+
 def get_active_agents_for_round(
     env,
     config: Dict[str, Any],
@@ -1128,7 +1157,7 @@ def get_active_agents_for_round(
     agent_configs = config.get("agent_configs", [])
 
     base_min = time_config.get("agents_per_hour_min", 5)
-    base_max = time_config.get("agents_per_hour_max", 20)
+    activation_rate = time_config.get("activation_rate", ACTIVATION_RATE)
 
     peak_hours = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
     off_peak_hours = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
@@ -1140,7 +1169,8 @@ def get_active_agents_for_round(
     else:
         multiplier = 1.0
 
-    target_count = int(random.uniform(base_min, base_max) * multiplier)
+    target_count = _activation_target(
+        len(agent_configs), activation_rate, base_min, multiplier)
 
     # Nodes directly downstream of whoever acted last round → boost their agents.
     downstream = set()

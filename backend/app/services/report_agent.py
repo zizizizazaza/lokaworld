@@ -123,6 +123,238 @@ def _is_unfinished_preamble(text: str) -> bool:
     return bool(lines) and bool(_PREAMBLE_TAIL_RE.search("\n".join(lines[-3:])))
 
 
+# Marks only real chapter content carries: a citation, a quoted source, or a
+# figure. Narration never has one, so their presence VETOES a cut. Without this
+# veto the title-seam rule destroyed 2,692 characters of a shipped Risk Register
+# whose body legitimately restated the chapter title as an internal divider —
+# the chapter then opened mid-way, on a bare table row.
+_CHAPTER_EVIDENCE_RE = re.compile(
+    r'\[SIM\]|\[WEB\]|^[ \t]*>|\[\[\s*exhibit|\[\[\s*chart\s*:',
+    re.MULTILINE | re.IGNORECASE)
+
+
+def _carries_chapter_evidence(text: str) -> bool:
+    """True when this span is chapter content, not narration about writing it.
+
+    Inline-code spans are dropped first: narration that explains the format
+    ("requires at least 2 `[SIM]` quoted references") is discussing the syntax,
+    not citing anything, and letting it veto a cut left whole refusal turns in
+    the report.
+    """
+    return bool(_CHAPTER_EVIDENCE_RE.search(
+        re.sub(r'`[^`]*`', '', text or "")))
+
+
+def _normalize_title(s: str) -> str:
+    """Title reduced to a comparable core: no markdown, no dash/space variance."""
+    s = re.sub(r'[*_`#]', '', s or '')
+    s = re.sub(r'[\s ]+', ' ', s)
+    s = re.sub(r'[—–−-]+', '-', s)
+    return s.strip().strip(':：-').strip().lower()
+
+
+# Minimum body kept after a preamble cut. If less than this survives, the match
+# was probably not the seam and shipping the messy version beats shipping a stub.
+_MIN_BODY_AFTER_CUT = 400
+
+
+def _cut_preamble_at_restated_title(text: str, section_title: str) -> str:
+    """Drop planning narration that precedes a restated section title.
+
+    A model that narrates its plan and then writes the chapter marks the seam by
+    restating the chapter title. A shipped Executive Summary looked exactly like:
+
+        I now have both real-world CBO data and simulation agent interviews.
+        **Core numbers I must use (from the locked fact table):**
+        - Total net income effect: $30.2 billion …
+        Let me write the Executive Summary now.
+        ---
+        **Executive Summary — The $12 minimum wage is a net win …**
+        The $12 federal minimum wage is a concentrated, progressive transfer …
+
+    Both halves are real, so every structural gate passed: the chapter part has
+    figures, citations and a clean ending. Only the seam is wrong.
+
+    The restatement is a dependable anchor precisely because the prompt forbids
+    it ("❌ 不要写"{section_title}"作为开头") — it shows up when the model
+    switches from planning to writing. It is unwanted on its own too: the
+    renderer already prints the title as `## {title}`, which is why the shipped
+    page showed the title twice. So the line goes with the preamble.
+
+    Matched on a WHOLE line only, so a mid-sentence mention — this very leak
+    contains `The chapter title says "costs 1.2 million jobs"` — is not a seam.
+    """
+    if not text or not section_title:
+        return text
+    want = _normalize_title(section_title)
+    if len(want) < 12:            # too generic to anchor on safely
+        return text
+
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        got = _normalize_title(line)
+        if not got:
+            continue
+        # Equal, or one is a solid prefix of the other (the model sometimes
+        # trims a very long title).
+        hit = got == want or (
+            min(len(got), len(want)) >= 20
+            and (got.startswith(want[:40]) or want.startswith(got[:40]))
+        )
+        if not hit:
+            continue
+        tail = "\n".join(lines[i + 1:]).strip()
+        # Veto: if what we'd drop already reads as chapter content, this is an
+        # internal divider, not the seam between narration and the chapter.
+        if _carries_chapter_evidence("\n".join(lines[:i])):
+            break
+        if len(tail) >= _MIN_BODY_AFTER_CUT:
+            return tail
+        break                     # first restatement is the seam; don't hunt on
+    return text
+
+
+# First-person SINGULAR. The report's register is third person throughout
+# ("our simulation", "the evidence"); singular "I" shows up only inside agent
+# quotes, which are blockquotes or double-quoted spans and are removed before
+# matching. "we"/"our" deliberately do NOT match — that voice IS the report.
+_FIRST_PERSON_RE = re.compile(
+    r"(?<![A-Za-z'’])(I|I'm|I'll|I've|I'd|me|my|myself)(?![A-Za-z'’])")
+_DOUBLE_QUOTED_RE = re.compile(r'["“][^"”]{0,600}["”]')
+_HR_ONLY_RE = re.compile(r'^\s*(?:-{3,}|\*{3,}|_{3,})\s*$')
+
+# Two texts concatenated with no space: a sentence-ending period followed
+# immediately by a capitalised word. Prose always puts a space after a period,
+# so this only happens where the model's last planning sentence was glued to the
+# chapter's first ("…Let me write this now.This chapter defines how…"). The
+# lookbehind rules out ellipses ("specialists...Technical") and initialisms
+# ("U.S.Department"), which are the only other ways the pattern arises.
+# Measured across 512 shipped sections: 1 match, 0 false positives.
+_FUSED_SEAM_RE = re.compile(r"(?<![A-Z.])\.(?=[A-Z][a-z])")
+
+# How far into a section to look for the end of a narration block. The block can
+# open with material that is not itself first-person — an inventory of what the
+# model has ("1. Real-world baselines: …"), a "Key points to cover:" list — so
+# the scan cannot stop at the first non-narrating paragraph. It is bounded so a
+# stray first-person line deep in a chapter can never take the body with it.
+_PREAMBLE_WINDOW_PARAS = 8
+
+# A list line, or a short lead-in that introduces one ("Key points to cover:").
+# These are the non-first-person shapes a narration block uses; ordinary chapter
+# prose is neither, which is what stops the scan from eating real content.
+_LIST_LINE_RE = re.compile(r'^\s*(?:\d+[.)]|[-*•])\s+\S')
+_LEAD_IN_RE = re.compile(r'^[^\n]{0,120}[:：]\s*$')
+
+
+def _is_preamble_shaped(paragraph: str) -> bool:
+    """Can the preamble scan pass THROUGH this paragraph?
+
+    Only narration shapes may be crossed: first-person text, a list, or a short
+    colon lead-in. An ordinary prose paragraph stops the scan — without that
+    stop, a chapter whose first citation comes late and which says "I" somewhere
+    in paragraph five had its opening analysis deleted (measured: three sections,
+    1.4k–2.4k characters each).
+    """
+    p = (paragraph or "").strip()
+    if not p:
+        return True
+    if _narrates_in_first_person(p):
+        return True
+    lines = [ln for ln in p.split("\n") if ln.strip()]
+    if any(_LIST_LINE_RE.match(ln) for ln in lines):
+        return True
+    return bool(_LEAD_IN_RE.match(p))
+
+
+def _narrates_in_first_person(paragraph: str) -> bool:
+    """True when a paragraph speaks as the model rather than as the report."""
+    text = " ".join(ln for ln in (paragraph or "").split("\n")
+                    if not ln.lstrip().startswith(">"))
+    return bool(_FIRST_PERSON_RE.search(_DOUBLE_QUOTED_RE.sub("", text)))
+
+
+def _cut_first_person_preamble(text: str) -> str:
+    """Drop leading paragraphs that narrate the writing task instead of reporting.
+
+    The seam cut above needs the model to restate the chapter title. Often it
+    doesn't, so there is no anchor — but there is still a tell. Measured across
+    all 471 sections of 78 shipped reports, 16 opening paragraphs used
+    first-person singular outside a quote, and every single one was leaked
+    narration:
+
+        "I need to add exhibits to this methodology chapter."
+        "I now have rich data from both real-world sources … Let me compose …"
+        "I've exhausted my tool allowance (3 calls)."
+        "I need to be direct with you: I cannot complete this task as requested."
+
+    Zero were chapter prose. So this is a REGISTER test rather than a phrase
+    list: it does not care which verbs the model narrates with, only that the
+    voice switched from the report's to the model's own.
+
+    The block does not have to OPEN in first person. A shipped Methodology
+    chapter began with a numbered inventory and only turned first-person three
+    paragraphs in:
+
+        1. Real-world baselines: IMF projected savings rate decline from 28% …
+        2. Rich agent interview data covering: generational divide in response …
+        3. The locked number table with all the key metrics.
+        Let me construct the methodology chapter with the Calibration section …
+        Key points to cover:
+        - Calibration section (mandatory)
+        Let me write this now.This chapter defines how "response" is measured …
+
+    So the scan runs to the LAST narrating paragraph inside a bounded window
+    rather than stopping at the first paragraph that is not itself narration —
+    and that last paragraph may be fused to the chapter's opening sentence with
+    no space, in which case the cut lands mid-paragraph.
+    """
+    if not text:
+        return text
+    paras = re.split(r"\n\s*\n", text)
+
+    # Index of the last narrating paragraph, scanning a bounded prefix. Stop at
+    # the first paragraph carrying chapter evidence: a citation or figure means
+    # the chapter proper has started, and nothing past it is preamble.
+    last = -1
+    for i, para in enumerate(paras[:_PREAMBLE_WINDOW_PARAS]):
+        # A citation or figure means the chapter proper has started; ordinary
+        # prose means it never was preamble. Either way, stop.
+        if _carries_chapter_evidence(para) or not _is_preamble_shaped(para):
+            break
+        if _narrates_in_first_person(para):
+            last = i
+    if last < 0:
+        return text
+
+    # The narration's final sentence may be glued to the chapter's first with no
+    # space. Cut at that seam so the body sentence survives; otherwise drop the
+    # whole paragraph.
+    head, seam = paras[last], _FUSED_SEAM_RE.search(paras[last])
+    rest = paras[last + 1:]
+    if seam:
+        remainder = head[seam.end():].strip()
+        cut_span = "\n\n".join(paras[:last] + [head[:seam.end()]])
+        parts = ([remainder] if remainder else []) + rest
+    else:
+        cut_span = "\n\n".join(paras[:last + 1])
+        parts = rest
+
+    # Same veto as the title-seam cut: never drop a span that already reads as
+    # chapter content.
+    if _carries_chapter_evidence(cut_span):
+        return text
+
+    # A separator the narration left behind ("…Let me compose the chapter.\n\n---")
+    # would otherwise open the chapter with a stray rule.
+    while parts and (not parts[0].strip() or _HR_ONLY_RE.match(parts[0].strip())):
+        parts = parts[1:]
+
+    tail = "\n\n".join(parts).strip()
+    # Never leave a stub: a section that narrates all the way down is a refusal,
+    # which the refusal gate owns — keep it whole rather than emptying it.
+    return tail if len(tail) >= _MIN_BODY_AFTER_CUT else text
+
+
 def _has_react_scaffolding(text: str) -> bool:
     """True when `text` still carries a ReACT tool-call block — the
     unambiguous signal that a raw agent turn leaked instead of chapter prose.
@@ -213,6 +445,50 @@ def _bare_outline_titles(sections) -> List[str]:
     return bad
 
 
+# A conclusion clause long enough to hold two findings is one that dropped the
+# qualifiers keeping each of them true. A shipped chapter was titled "Core
+# Findings — Labor supply rises but with a U-shaped age response; savings
+# increase most among 50-59 year-olds, while support is highest among urban,
+# educated, and higher-income households" — 30 words, three clauses, and the
+# middle one states the opposite of the finding (the savings rate FALLS; the
+# 50-59 rise is a compositional detail). At 15 words there is room for one
+# claim and its qualifier, which is exactly the trade we want the planner to
+# make: drop the second finding, not the condition that makes the first true.
+_MAX_TITLE_CLAUSE_WORDS = 15
+_TITLE_SECOND_CLAIM_RE = re.compile(
+    r";|\bwhile\b|\bwhereas\b|\bbut also\b|，而|；|、而", re.I)
+
+
+def _overlong_outline_titles(sections) -> List[str]:
+    """Titles whose conclusion clause runs long or carries a second claim.
+
+    Returns "<title> — <why>" strings, ready for a re-prompt. Only the clause
+    AFTER the type word is measured: "Core Findings — …" spends no budget on
+    the prefix the reader needs for navigation.
+    """
+    bad = []
+    for s in sections:
+        raw = (getattr(s, "title", "") or "").strip()
+        parts = re.split(r"[—–:]", raw, 1)
+        if len(parts) < 2:
+            continue                      # no clause to measure
+        clause = parts[1].strip()
+        if not clause:
+            continue
+        words = len(re.findall(r"[A-Za-z0-9][A-Za-z0-9'’\-]*", clause)) or len(clause) // 2
+        joins = len(_TITLE_SECOND_CLAIM_RE.findall(clause))
+        # A separator ALONE is not the defect. Measured over 512 shipped titles,
+        # ten carry one; three of those are short and good — "Reform gains fade
+        # for older workers, while younger households see net benefits" is a
+        # contrast that IS the finding. What fails is stuffing: an over-long
+        # clause, or three claims strung together.
+        if words > _MAX_TITLE_CLAUSE_WORDS:
+            bad.append(f"{raw} — 结论小句 {words} 词，超过 {_MAX_TITLE_CLAUSE_WORDS} 词上限")
+        elif joins >= 2:
+            bad.append(f"{raw} — 结论小句里串了 {joins + 1} 个结论")
+    return bad
+
+
 def _build_config_hints(section_title: str,
                          scenario_mode: str,
                          economic_models: List[str],
@@ -253,6 +529,21 @@ def _build_config_hints(section_title: str,
             "选 (a) 还是 (b) 取决于你是否真的取到了可对照的观测值。"
             "拿不到就诚实选 (b) —— 编造对照行比承认未校准严重得多。"
             "⚠️ 本章若搜不到 `### Calibration` 这个标题,即为不合格。"
+            "\n(共用规则第 6 条说的「只有一章负责」就是本章 —— 这里必须写全。)"
+        )
+    else:
+        # The other side of the same coin, and it must be scoped rather than
+        # live in the shared template: written there, the methodology chapter
+        # read "do not restate the calibration statement" alongside its own
+        # "you must output ### Calibration" and resolved the contradiction by
+        # dropping the section entirely — a shipped report ended up with no
+        # calibration disclosure at all, which is worse than six copies of it.
+        out.append(
+            "[本章不负责全报告共用的交代] 校准声明、模拟人口的来源/规模/抽样门槛,"
+            "由方法论章统一交代,本章**不要**复述 —— 不要写 "
+            "「This report has not been externally calibrated…」这段话,"
+            "也不要重复「样本抽自 X 条记录、生成 N 个模拟个体」。"
+            "本章需要谈及数据局限时,只写与**本章结论**直接相关的那一句。"
         )
 
     # ── First-mention plain language for the counterfactual baseline ──────
@@ -315,19 +606,40 @@ def _build_config_hints(section_title: str,
             "methodology", "method", "approach", "model",
             "situation assessment", "core findings",
         ))
+        # These are INTERPRETIVE LENSES the reader asked for, not engines this
+        # pipeline runs. Nothing here computes an input-output table, solves a
+        # CGE, or draws Monte Carlo samples — the run is an agent-based
+        # simulation plus synthesis. The old wording ("explain which aspect of
+        # the findings they underpin" / "you may attribute it to one of these
+        # methodologies") asked for exactly the claim the pipeline cannot
+        # support, and a shipped report duly wrote "each scenario is the central
+        # tendency of 1,000 stochastic draws". That sentence is the only
+        # falsifiable one in an otherwise careful report, and it undoes the
+        # report's own honesty about not being calibrated.
+        # Imperative, not prose. An earlier version explained the reasoning in
+        # flowing sentences ("These are ANALYTICAL LENSES the reader asked the
+        # analysis to be read through…") and the model reproduced the block as
+        # content, label and all — the first prompt-label leak in 87 reports.
+        # Instructions that read like paragraphs get copied like paragraphs.
+        _LENS_RULES = (
+            " Treat each as a lens, not an engine: this run executed none of "
+            "them. Say what the lens makes visible; never say what it computed."
+            " Do NOT write a draw or sample count. Do NOT write solver language."
+            " Do NOT cite a table or matrix. Do NOT attribute a number to a "
+            "methodology. Attribute every number to the simulation and the "
+            "locked fact sheet."
+        )
         if is_methodology:
             out.append(
-                f"[Methodology configuration] Cite and briefly explain how "
-                f"the following economic methodologies inform the analysis: "
-                f"{labels}. Reference them by name and explain in 1 sentence "
-                f"each which aspect of the findings they underpin."
+                f"[Methodology configuration] Name the lenses the reader "
+                f"selected and give 1 sentence each on what that lens brings "
+                f"to reading these results: {labels}.{_LENS_RULES}"
             )
         else:
             out.append(
-                f"[Methodology context] The underlying analysis applies: "
-                f"{labels}. When a quantitative claim is made, you may "
-                f"attribute it to one of these methodologies (e.g. "
-                f"'per the Input-Output estimate'). Do not over-cite."
+                f"[Methodology context] The reader selected these lenses: "
+                f"{labels}. Mention one only where it genuinely frames a point "
+                f"in this section, and do not over-cite.{_LENS_RULES}"
             )
 
     # Analysis focus: the emphasis dimensions the user selected on the
@@ -566,6 +878,320 @@ _EXHIBIT_JSON_RE = re.compile(
     flags=re.DOTALL | re.IGNORECASE,
 )
 _PROTECT_TOKEN = "§§§LOKA_KEEP_{}§§§"
+
+# Every exhibit block, one per match — the per-block form of _EXHIBIT_JSON_RE,
+# whose greedy `.*` deliberately spans a whole run of blocks.
+_EXHIBIT_BLOCK_RE = re.compile(
+    r'\[\[exhibit\]\]\s*(\{.*?\})\s*\[\[/exhibit\]\]',
+    flags=re.DOTALL | re.IGNORECASE,
+)
+
+# A waterfall's closing bar is by definition the sum of the bars before it, so
+# the figure is machine-checkable without asking a model anything. A shipped
+# Executive Summary printed 100 − 6.5 − 5 = 82.5 (it is 88.5) as its flagship
+# chart, and walked the reader through the same arithmetic in prose — the total
+# had been bent to land inside a "80–85%" range asserted elsewhere. The
+# consistency audit missed it because that audit compares report numbers with
+# the fact sheet and never checks the report against itself.
+_WATERFALL_ABS_TOL = 0.5      # absolute slack for rounded step labels
+_WATERFALL_REL_TOL = 0.02     # …or 2% of the implied total, whichever is larger
+
+
+def _step_value(step: dict):
+    """A waterfall step's number: `delta` when present, else `value`."""
+    for key in ("delta", "value"):
+        n = step.get(key)
+        if isinstance(n, (int, float)) and not isinstance(n, bool):
+            return float(n)
+    return None
+
+
+# A shape word in an exhibit title is a claim about that exhibit's own series,
+# so the two can be checked against each other with no prose parsing at all. A
+# shipped report titled a chart "LFPR response is U-shaped, peaking at 60–64"
+# over series 55–59 / 60–64 / 65–69 whose middle band was the HIGHEST — that is
+# an inverted U, and the same sentence says so ("peaking") without noticing.
+_SHAPE_CLAIMS = {
+    "u-shaped": "trough", "u-shape": "trough", "u shaped": "trough",
+    "inverted u": "peak", "inverted-u": "peak", "hump-shaped": "peak",
+    "hump shaped": "peak", "inverse u": "peak",
+}
+_SHAPE_WORD_RE = re.compile(
+    r"\b(u-shaped|u-shape|u shaped|inverted[- ]u|inverse u|hump[- ]shaped)\b",
+    re.I)
+
+
+def _series_midpoints(series: list) -> Optional[List[float]]:
+    """One comparable number per category, or None when the spec isn't ordered.
+
+    `comparison` / `dumbbell` carry lo+hi per category — the midpoint is the
+    only defensible single value. Anything else (multi-series scenario_range,
+    timeseries) has no single ordering to test a shape against.
+    """
+    mids: List[float] = []
+    for s in series:
+        if not isinstance(s, dict):
+            return None
+        lo, hi = s.get("lo"), s.get("hi")
+        if not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)):
+            return None
+        if isinstance(lo, bool) or isinstance(hi, bool):
+            return None
+        mids.append((float(lo) + float(hi)) / 2.0)
+    return mids if len(mids) >= 3 else None
+
+
+def _intervals_overlap(series: list) -> bool:
+    """True when neighbouring bands overlap, so no shape is really resolved."""
+    for a, b in zip(series, series[1:]):
+        if min(a.get("hi", 0), b.get("hi", 0)) > max(a.get("lo", 0), b.get("lo", 0)):
+            return True
+    return False
+
+
+def _shape_claim_errors(text: str) -> List[str]:
+    """Exhibit titles whose shape word contradicts — or over-claims — their data.
+
+    Two findings, both from one shipped report and both worth blocking:
+
+    1. The word is simply wrong: "U-shaped" over a series whose middle category
+       is the highest. Measured over 512 sections, shape words appear in only 6,
+       and both exhibits carrying one had an interior MAXIMUM.
+    2. The word is unresolvable: three overlapping intervals from a 39-person
+       sample do not establish any shape. Correcting "U" to "inverted U" would
+       just swap one over-claim for another, so an overlapping series may not
+       carry a shape word at all.
+    """
+    errors: List[str] = []
+    for m in _EXHIBIT_BLOCK_RE.finditer(text or ""):
+        try:
+            spec = json.loads(m.group(1))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        title = str(spec.get("title") or "")
+        word = _SHAPE_WORD_RE.search(title)
+        if not word:
+            continue
+        series = [s for s in (spec.get("series") or []) if isinstance(s, dict)]
+        mids = _series_midpoints(series)
+        if not mids:
+            continue
+
+        labels = [str(s.get("label") or "?") for s in series]
+        claimed = _SHAPE_CLAIMS.get(word.group(0).lower().replace("-", " "), "")
+        hi_i, lo_i = mids.index(max(mids)), mids.index(min(mids))
+        interior_peak = 0 < hi_i < len(mids) - 1
+        interior_trough = 0 < lo_i < len(mids) - 1
+
+        if _intervals_overlap(series):
+            bands = "、".join(
+                "{} [{},{}]".format(lab, s.get("lo"), s.get("hi"))
+                for lab, s in zip(labels, series)
+            )
+            errors.append(
+                f"《{title}》: 「{word.group(0)}」是这组数据无法确立的形状 —— "
+                f"相邻区间互相重叠（{bands}），任何形状断言都超出了数据能支撑的范围"
+            )
+        elif claimed == "trough" and not interior_trough:
+            errors.append(
+                f"《{title}》: 标题说「{word.group(0)}」（中间最低），"
+                f"但数据的中点是 {[round(v, 2) for v in mids]}，"
+                f"最高的是「{labels[hi_i]}」—— 中间最高是倒 U，不是 U"
+            )
+        elif claimed == "peak" and not interior_peak:
+            errors.append(
+                f"《{title}》: 标题说「{word.group(0)}」（中间最高），"
+                f"但数据的中点是 {[round(v, 2) for v in mids]}，"
+                f"最低的是「{labels[lo_i]}」"
+            )
+    return errors
+
+
+# Execution detail this pipeline cannot have produced. It runs an agent-based
+# simulation and synthesises the result — there is no sampler, no solver, no
+# input-output table. A draw count is the tell that appeared in a shipped
+# report ("the central tendency of 1,000 stochastic draws"), and it is the one
+# fabrication shape specific enough to catch without a phrase hunt.
+_FABRICATED_RUN_DETAIL_RE = re.compile(
+    r"\b\d[\d,]*\s+(?:stochastic\s+|random\s+|simulation\s+)?draws?\b"
+    r"|\b(?:monte[- ]carlo|bootstrap)\s+(?:run|iteration|replication)s?\s*[:=]?\s*\d"
+    r"|\bsolves?\s+for\s+equilibrium\b",
+    re.I)
+
+
+def _fabricated_method_claims(text: str, economic_models: List[str]) -> List[str]:
+    """Claims about methods this run did not execute.
+
+    Two shapes only, both decidable:
+      * a draw/iteration count or solver language — no run has these;
+      * a named methodology when the reader selected none, i.e. invented whole.
+    Everything softer is left to the prompt: this is a truthfulness problem, and
+    a regex cannot enumerate the ways a model can imply it computed something.
+    """
+    found: List[str] = []
+    hit = _FABRICATED_RUN_DETAIL_RE.search(text or "")
+    if hit:
+        found.append(
+            f"「{hit.group(0).strip()}」—— 本次运行没有采样器/求解器，"
+            f"任何抽样次数或求解语言都是虚构的执行细节"
+        )
+    if not economic_models:
+        for name in ("Computable General Equilibrium", "CGE", "Monte Carlo",
+                     "Input-Output", "DSGE", "Vector Autoregression"):
+            if re.search(rf"\b{re.escape(name)}\b", text or "", re.I):
+                found.append(
+                    f"「{name}」—— 读者没有勾选任何分析视角，本章不应出现方法学名称"
+                )
+                break
+    return found
+
+
+# A [SIM] blockquote's attribution, split into prefix / speaker / colon / quote.
+_SIM_ATTRIBUTION_RE = re.compile(
+    r'^(>\s*\[SIM\]\s*)(.{2,160}?)(\s*[:：]\s*)(["“].*)$')
+# Already says the speaker is simulated, in any of the spellings seen in the
+# corpus ("(interviewed in simulation)", "(simulation interview)", "in the
+# simulation", "（采访自模拟）").
+_SIM_MARKED_RE = re.compile(
+    r'\bsimulat(?:ed|ion)\b|\binterviewed in\b|模拟', re.I)
+# Attributions often end on the reporting verb ("The EDB Director stated"), and
+# the marker reads better before it than after.
+_REPORTING_VERB_RE = re.compile(
+    r'\s+(stated|noted|observed|said|explained|argued|countered|concluded'
+    r'|added|warned|flagged|framed|described|projected|emphasi[sz]ed'
+    r'|acknowledged|recalled|summari[sz]ed|elaborated|put it)\s*$', re.I)
+_SIM_MARKER = "(simulated)"
+
+
+# A bracketed label opening a line in the section prompt is a directive header
+# — "[Methodology configuration]", "[Calibration — …]", "[本章不负责…]". These
+# address the writer and must never reach the reader.
+#
+# Extracted from the ASSEMBLED prompt at generation time rather than kept as a
+# list here, and that is the whole point. Every earlier leak of prompt material
+# got its own bespoke detector — tool-call blocks, planning narration, restated
+# titles, first-person openings, fused seams — each added after a defect shipped,
+# each blind to the next shape. A check whose evidence is the prompt itself
+# covers directives that do not exist yet: add a new "[…]" header and it is
+# protected without touching this code.
+#
+# It does NOT replace those detectors. It catches material the prompt put there;
+# narration the model invents ("Let me write the final answer now") is not in the
+# prompt and needs the shape-based checks.
+_PROMPT_LABEL_RE = re.compile(r'^[ \t]*(\[[^\[\]\n]{2,60}\])', re.M)
+# Shapes that are legitimately bracketed in a report body.
+_LABEL_ALLOWED_RE = re.compile(
+    r'^\[(?:SIM|WEB|\s*\]|\s*x\s*\]|\d+\])', re.I)
+
+
+def _prompt_directive_labels(prompt: str) -> List[str]:
+    """Bracketed directive headers used by this prompt, longest first."""
+    seen = []
+    for m in _PROMPT_LABEL_RE.finditer(prompt or ""):
+        lab = m.group(1)
+        if _LABEL_ALLOWED_RE.match(lab) or lab.startswith("[["):
+            continue
+        if lab not in seen:
+            seen.append(lab)
+    return sorted(seen, key=len, reverse=True)
+
+
+def _prompt_label_echoes(text: str, labels: List[str]) -> List[str]:
+    """Directive headers that leaked from the prompt into the body."""
+    return [lab for lab in (labels or []) if lab and lab in (text or "")]
+
+
+def _strip_prompt_labels(text: str, labels: List[str]) -> str:
+    """Last-resort removal of a leaked directive header.
+
+    Only the header token goes; the paragraph after it is usually real content
+    (in the shipped case the lens descriptions were fine — the label was the
+    only defect). The gate upstream is what handles a wholesale instruction
+    echo, by making the model rewrite.
+    """
+    if not text or not labels:
+        return text
+    for lab in labels:
+        if lab in text:
+            text = text.replace(lab + " ", "").replace(lab, "")
+    return text
+
+
+def _mark_simulated_speakers(text: str) -> str:
+    """Make each [SIM] attribution say IN THE ATTRIBUTION that the speaker is simulated.
+
+    The `[SIM]` badge renders as a small chip and readers do not reliably read
+    it as "this person does not exist". Measured over the 710 quotes of 84
+    shipped reports, 84% of attributions carried no marker, and many name a real
+    organisation and post — "The Singapore Tourism Board's Director of Event
+    Marketing and Partnerships stated" reads exactly like a real interview. In a
+    report that gets forwarded, that is the defect with consequences outside the
+    document.
+
+    Repaired rather than rejected, because unlike a waterfall total there is no
+    judgement about which side is wrong: inserting the marker cannot change what
+    the quote means. Lines with no parseable `speaker: "quote"` shape are left
+    alone — a quarter of quotes carry no attribution at all, and inventing one
+    would be worse than the badge on its own.
+    """
+    if not text or "[SIM]" not in text:
+        return text
+    out = []
+    for line in text.split("\n"):
+        m = _SIM_ATTRIBUTION_RE.match(line)
+        if not m or _SIM_MARKED_RE.search(m.group(2)):
+            out.append(line)
+            continue
+        speaker = m.group(2).rstrip()
+        verb = _REPORTING_VERB_RE.search(speaker)
+        if verb:
+            speaker = (f"{speaker[:verb.start()]} {_SIM_MARKER}"
+                       f"{speaker[verb.start():]}")
+        else:
+            speaker = f"{speaker} {_SIM_MARKER}"
+        out.append(f"{m.group(1)}{speaker}{m.group(3)}{m.group(4)}")
+    return "\n".join(out)
+
+
+def _waterfall_arithmetic_errors(text: str) -> List[str]:
+    """Waterfall exhibits whose closing total does not equal the sum of its steps.
+
+    Returns one human-readable line per broken figure, ready to paste into a
+    rejection message; empty when every waterfall adds up (or when there is
+    nothing checkable). Deliberately conservative — a spec is skipped unless the
+    LAST step is the only one flagged `isTotal`, because any other shape
+    (opening balance, multiple subtotals) has no single unambiguous identity.
+    """
+    errors: List[str] = []
+    for m in _EXHIBIT_BLOCK_RE.finditer(text or ""):
+        try:
+            spec = json.loads(m.group(1))
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(spec, dict) or spec.get("type") != "waterfall":
+            continue
+        steps = [s for s in (spec.get("series") or []) if isinstance(s, dict)]
+        if len(steps) < 3 or not steps[-1].get("isTotal"):
+            continue
+        if any(s.get("isTotal") for s in steps[:-1]):
+            continue
+        parts = [_step_value(s) for s in steps[:-1]]
+        stated = _step_value(steps[-1])
+        if stated is None or any(p is None for p in parts):
+            continue
+        expected = sum(parts)
+        tol = max(_WATERFALL_ABS_TOL, _WATERFALL_REL_TOL * abs(expected))
+        if abs(expected - stated) <= tol:
+            continue
+        sums = " ".join(
+            f"{'+' if p >= 0 else '−'}{abs(p):g}" for p in parts).lstrip("+")
+        errors.append(
+            f"《{spec.get('title') or 'waterfall'}》: {sums} = {expected:g}，"
+            f"但收尾栏「{steps[-1].get('label') or 'total'}」写的是 {stated:g}"
+        )
+    return errors
 
 # One stray CJK char can be a legitimately transliterated proper noun; a
 # Chinese sentence cannot. Repair above either bar.
@@ -1333,6 +1959,21 @@ Core Findings(含 E、F)→ Scenario Analysis(G)→ Risk Register(H,可选)→ I
    ❌ 差:"Executive Summary" / "现状评估" / "Executive Summary: 世界杯经济影响"
    (可保留一个简短类型词做前缀,但冒号后必须是具体结论,例如
     "执行摘要 — 举办对活动是净赢家、对地方钱包是漏水生意")
+3b. **一个标题只说一个结论,破折号后 ≤15 词。**
+   本条与 3 同等硬性。原先只要求"是结论"而不限长度,结果模型把整章三个发现
+   全塞进标题,写出 30 词、两个分号的句子 —— 目录里没法扫读,页面上折成三行。
+   ❌ 禁止用分号并列第二个发现;禁止 "while …" / "but also …" 再挂一句结论。
+   想说三件事就拆成三章,或者留给正文。
+   ❌ 差:"Core Findings — 劳动供给上升但呈 U 形年龄反应;50-59 岁储蓄增加最多,
+        而支持度在城市、高学历、高收入家庭中最高"(30 词 / 三个分句)
+   ✅ 好:"Core Findings — 劳动供给的增量集中在 60-64 岁,而非新法定年龄边界"
+3c. **限定词必须留在标题里。** 结论若只在某个子群、某个情景下成立,限定词就是
+   它成立的条件,不能为了缩短标题而删掉 —— 删掉之后标题会说出与报告结论相反的话。
+   ❌ 差:"储蓄在 50-59 岁人群中增加最多"
+        (报告的结论是储蓄率**下降** 1-3 个点,50-59 岁上升只是内部结构差异;
+         只看目录的读者会得到完全相反的印象)
+   ✅ 好:"储蓄率整体下降,但临近退休的 50-59 岁人群反而增加"
+   若限定词加上之后超过 15 词,说明这个结论不适合做标题 —— 换一个更干净的结论。
 4. **主体锁定**:若预测需求点名了具体主体(城市 / 国家 / 机构),整份大纲必须围绕
    **这一个主体**展开,章节标题里出现的主语就是它的真名。严禁把大纲设计成对
    "一类主体"的通论(如"主办城市普遍面临…"),也严禁把多个主体的情况平均成一个
@@ -1645,8 +2286,12 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 - [ ] 上面「必须画图」表里本章命中的每一行，都真的画了图，而不是只用文字描述
 - [ ] 本章至少 1 个 markdown 表格（除非本章确是纯叙述类）
 - [ ] 本章至少 2 处 > 引用 Agent 原话
-- [ ] 本章至少 3 处 **粗体** 强调
+- [ ] **粗体不超过 5 处**，且只加粗数字与结论句 —— 下限式要求（"至少 3 处"）
+      乘以 7 章之后是满页加粗，强调到处都是就等于没有强调
 - [ ] 段落 / 表格 / 图表 / 引用四者**交错**排布，不要把所有图堆在结尾
+- [ ] **图表后面不复述图里的数值**。图已经把数字画出来了，紧跟一段
+      "This waterfall chart decomposes… 100 减 6.5 减 5，得到 82.5" 是纯重复。
+      图后最多一句，写它**意味着什么**，不写它**显示了什么**
 
 任何一条不满足，**重写**再 Final Answer。
 """
@@ -1704,16 +2349,10 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
    每个都配数据表或图。
 5. **命名情景贯穿**:凡涉及区间,尽量落到 Bull / Base / Bear 三个命名情景并说明
    触发条件;不确定性用概率区间表达(如"三分之二概率落在 X–Y")。
-6. **校准锚点(硬性)**:方法章节**必须**包含一个独立小节,标题逐字写作
-   **"Calibration"**(可加副标题)。该小节只能是下面两种写法之一,不得含糊带过、
-   也不得只在别处零散提"anchor"就算数:
-   (a) **已校准** — 至少 1 行对照:[模型值 | 真实观测值 | 偏差% | 来源URL],
-       真实观测值必须用 web_search 取到,URL 要完整;或
-   (b) **未校准** — 逐字写出这句:"This report has not been externally calibrated:
-       no model output has been checked against a realised observation. All figures
-       are model-derived scenario estimates and should be read accordingly."
-   ⚠️ 判定标准:审稿人应能在报告里搜到 "Calibration" 这个词并立刻看出是 (a) 还是 (b)。
-   搜不到 = 本章不合格。宁可诚实选 (b),也不许跳过。
+6. **全报告共用的交代只写一次**:校准声明、人口样本来源与规模这类交代,整份报告
+   里只有一章负责。**系统会在下面明确告诉你本章是否负责** —— 拿到指令的章节
+   必须写全,没拿到的章节一个字都不要复述。逐章重复同一段免责声明,会让读者把它
+   读成走流程而不是诚实。
 7. **数据表优先**:量化对比(部门产出/就业/价格三件套、情景区间、分布层赢家vs输家、
    二阶效应、冲击/公共成本表)优先用 markdown 数据表呈现,让读者能逐格核对。
 8. **主体锁定(硬性)**:场景中点名的具体主体(城市 / 国家 / 机构)必须贯穿全文,
@@ -1810,11 +2449,20 @@ SECTION_SYSTEM_PROMPT_TEMPLATE = """\
      正确（真实数据 —— 括号里放 web_search 给的完整 URL，不是光域名）：
      > [WEB] World Bank Q1 2024 ASEAN infrastructure assessment (https://worldbank.org/reports/asean-hsr-2024): "The Bangkok-KL corridor is projected to add 1.8-2.4% to regional GDP by 2030."
 
-     正确（模拟数据）：
-     > [SIM] 某地方政府代表（采访自模拟）："我们最担心的是建设期的就业稳定问题..."
+     正确（模拟数据 —— 署名里必须自己说明是模拟的）：
+     > [SIM] A local government representative (simulated): "Our biggest worry is
+       employment stability during construction..."
+     > [SIM] Ministry of Finance, Director of Social Security Finance (simulated):
+       "Automatic enrollment based on administrative data..."
 
      错误（没打标记，会被系统视为 [SIM]）：
      > "World Bank 报告显示..."
+
+   - **署名本身必须带 `(simulated)`**，不能只靠 `[SIM]` 徽章。徽章在页面上只是
+     一个小标签，读者不会把它读成"这个人不存在"。允许点名真实机构与职位（那是
+     有分析价值的信息），但那样写更需要标记 —— 「新加坡旅游局活动营销总监表示」
+     读起来和真实采访一模一样。实测 710 条引语里 84% 的署名没有任何标记。
+   - 一份会被转发出去的报告里，具名机构的虚构引语是有外部风险的，这条不是体例问题。
 
    - **不打标记或乱打标记的章节会被系统标记为低可信度章节**，影响整份报告评级。
 
@@ -2194,6 +2842,7 @@ class ReportAgent:
         user_doc: Optional[str] = None,
         key_variables: Optional[List[str]] = None,
         baseline_summary: Optional[str] = None,
+        population_md: Optional[str] = None,
         time_horizon: str = "4w",
         confidence_level: int = 80,
     ):
@@ -2289,6 +2938,12 @@ class ReportAgent:
         # sections behave exactly as before.
         self.fact_sheet: Optional[Dict[str, Any]] = None
         self.fact_sheet_md: Optional[str] = None
+        # Computed demographic composition of the simulated public, rendered
+        # from 00_population_stats.json by the caller. Carried into every
+        # section prompt so subgroup claims come from the computed table rather
+        # than from the model's reading of agent dialogue. None → sections
+        # behave exactly as before (org/gov topics with no anchored public).
+        self.population_md: Optional[str] = (population_md or "").strip() or None
 
         # Per-section + per-tool timing, captured in generate_section /
         # _execute_tool. Dumped to disk via _flush_timings() at end of
@@ -2832,10 +3487,30 @@ class ReportAgent:
                     # call: bare template names are the "too generic" defect
                     # the planner prompt is meant to prevent, and shipping
                     # them silently is worse than one more LLM round-trip.
-                    _bare = _bare_outline_titles([
+                    _stub_sections = [
                         type("_S", (), {"title": (s or {}).get("title", "")})
                         for s in (response.get("sections") or [])
-                    ])
+                    ]
+                    _bare = _bare_outline_titles(_stub_sections)
+                    # The opposite failure, same remedy: a title that packs
+                    # three findings in has dropped the qualifiers that made
+                    # each true, and one shipped chapter's title stated the
+                    # reverse of its own finding as a result.
+                    _long = _overlong_outline_titles(_stub_sections)
+                    if not _bare and _long and _attempt < 2:
+                        logger.warning(
+                            "outline attempt %d/3 returned overlong titles "
+                            "%s — re-prompting", _attempt + 1, _long)
+                        _nudge = (
+                            "\n\n⚠️ 上一次的章节标题违反了 3b/3c:\n"
+                            + "\n".join(f"  - {x}" for x in _long)
+                            + "\n一个标题只说一个结论,破折号后 ≤15 词,不要用分号或 "
+                            "while/而 再挂一句。若该结论只在某个子群或情景下成立,"
+                            "限定词必须留在标题里 —— 删掉限定词会让标题说出与报告"
+                            "结论相反的话。放不下就换一个更干净的结论。重新输出完整 JSON。"
+                        )
+                        response = None
+                        continue
                     if _bare and _attempt < 2:
                         logger.warning(
                             "outline attempt %d/3 returned bare template titles "
@@ -3137,15 +3812,38 @@ class ReportAgent:
             system_prompt = (
                 f"{system_prompt}\n\n"
                 "【本次运行的真实规模 — 硬性事实,不得改写】\n"
-                f"- agent 数量:{self.agent_count if self.agent_count is not None else '未知'}\n"
+                f"- agent 总数:{self.agent_count if self.agent_count is not None else '未知'}"
+                "(机构/角色 agent 与模拟公众相加的总量)\n"
                 f"- 模拟轮次:{self.max_rounds if self.max_rounds is not None else '未知'}\n"
                 "凡在正文、方法章节、表格或图表的 source 字段里提及模拟规模,"
                 "必须逐字使用上面这两个数字。**严禁**自行编造或沿用其他报告里的"
                 "agent 数 / 轮次(例如写成 '496 agents, 10 rounds' 而实际并非如此)——"
                 "模拟规模是可被读者核对的事实,写错等同于伪造方法学。"
                 "若上面标注为'未知',则完全不要提及具体数量,改写为 'the simulated "
-                "stakeholder agents' 这类不含数字的表述。"
+                "stakeholder agents' 这类不含数字的表述。\n"
+                # Two directives each mandate a count, and they are different
+                # numbers: this one is every agent, the population block below
+                # counts only the public sampled from microdata. A shipped
+                # report obeyed both and read as self-contradictory — "100
+                # simulated agents" in one paragraph, "39 simulated people" in
+                # the next, with nothing saying they measure different things.
+                "**这个总数与下文 POPULATION EVIDENCE 里的『simulated people』"
+                "不是同一个数,后者只统计从人口微观数据抽样出来的模拟公众,是本总数"
+                "的一个子集。**两个数字都要如实使用,但每次出现都必须让读者看出它"
+                "数的是哪一类:总数写成 'N simulated agents',公众子集写成 "
+                "'M of them are the simulated public drawn from ...'。"
+                "严禁把两者当成同一个量,也严禁只报其中一个却用另一个的措辞。"
             )
+
+        system_prompt = (
+            f"{system_prompt}\n\n"
+            "【方括号标签是写给你的,不是写给读者的】\n"
+            "本提示里所有以 `[...]` 开头的段落(例如 `[Methodology configuration]`、"
+            "`[Calibration — ...]`)都是**给你的指令标题**。执行它们,但**绝不要**"
+            "把任何方括号标签写进章节正文 —— 读者看到它就知道这段是机器提示词。"
+            "正文里唯一允许出现的方括号是引用标记 `[SIM]` / `[WEB]` "
+            "和图表占位符 `[[exhibit]]` / `[[chart:xxx]]`。"
+        )
 
         # Numeric discipline: every section quotes the SAME locked fact
         # sheet instead of inventing its own economics. This is the fix
@@ -3157,6 +3855,26 @@ class ReportAgent:
                 f"{system_prompt}\n\n"
                 f"{FACT_SHEET_SECTION_DIRECTIVE.format(fact_sheet_md=self.fact_sheet_md)}"
             )
+
+        # Same discipline for demographics. Without this the model writes
+        # subgroup claims from what agents SAID, with no idea that a group had
+        # three members, a +/-69pp interval, or no members at all.
+        if self.population_md:
+            from .population_stats import (
+                PROVENANCE_DIRECTIVE as _POP_PROVENANCE,
+                SECTION_DIRECTIVE as _POP_DIRECTIVE,
+            )
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                f"{_POP_DIRECTIVE.format(population_md=self.population_md)}"
+            )
+            # "Where the sample came from and how big it is" belongs in exactly
+            # one chapter. Scoped the same way the calibration requirement is —
+            # left in the shared block it was stamped MANDATORY, read by every
+            # section, and duly written into eight places in one report.
+            _t = (section.title or "").lower()
+            if any(k in _t for k in ("methodolog", "key metric", "limitation")):
+                system_prompt = f"{system_prompt}\n{_POP_PROVENANCE}"
 
         # web_search unavailable (Tavily key not set): the template marks
         # web_search MANDATORY ("HARD CHECK / 系统会自动拒收"), so with no key the
@@ -3224,11 +3942,17 @@ class ReportAgent:
             simulation_requirement=self.simulation_requirement,
         ) + ZH_CONTROL_EN_TAIL
 
+        # Extracted here, after the prompt is fully assembled, so the list
+        # covers every directive this section actually received — including any
+        # added later by someone who never reads this file.
+        _prompt_labels = _prompt_directive_labels(system_prompt + user_prompt)
+        self._section_prompt_labels = _prompt_labels
+
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt}
         ]
-        
+
         # ReACT循环
         tool_calls_count = 0
         # Iteration budget = max tool calls + 1 Final Answer + headroom
@@ -3275,6 +3999,17 @@ class ReportAgent:
         # spend the section's whole budget arguing with a model that will not.
         _figure_retries = 0
         _MAX_FIGURE_RETRIES = 2
+        # Same shape again, for the one figure whose arithmetic is machine-
+        # checkable. Measured over 512 shipped sections: 9 waterfalls, 3 of them
+        # not adding up — including a flagship Executive Summary chart.
+        _waterfall_retries = 0
+        _MAX_WATERFALL_RETRIES = 2
+        # Claims that do not hold up: a shape word its own exhibit contradicts,
+        # or execution detail this pipeline never produced. Both are pure
+        # wording fixes — no re-research — so they share one budget rather than
+        # each taking a slice of the section's iterations.
+        _claim_retries = 0
+        _MAX_CLAIM_RETRIES = 2
 
         # 报告上下文，用于InsightForge的子问题生成
         report_context = f"章节标题: {section.title}\n模拟需求: {self.simulation_requirement}"
@@ -3528,6 +4263,88 @@ class ReportAgent:
                     logger.info(
                         f"section '{section.title[:40]}': rejected Final Answer "
                         f"(no figure block, retry {_figure_retries}/{_MAX_FIGURE_RETRIES})"
+                    )
+                    continue
+
+                # Hard enforcement, third rule: a waterfall's closing bar must
+                # equal the sum of the bars before it. This is the only figure
+                # whose correctness is decidable without a model, and the model
+                # gets to choose WHICH number was wrong — bending the total to
+                # fit a range asserted elsewhere is exactly how the shipped
+                # 100 − 6.5 − 5 = 82.5 chart happened, so recomputing the total
+                # here would have silently endorsed the wrong side.
+                _wf_errors = _waterfall_arithmetic_errors(response)
+                if _wf_errors and _waterfall_retries < _MAX_WATERFALL_RETRIES:
+                    _waterfall_retries += 1
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "❌ 拒收 Final Answer：瀑布图的加减法不成立。\n\n"
+                            + "\n".join(f"- {e}" for e in _wf_errors)
+                            + "\n\n瀑布图的收尾栏在定义上就等于前面各栏之和。"
+                            "请判断是哪一边错了 —— 是某一步的数值，还是收尾的合计 ——"
+                            "然后**同时**改正 [[exhibit]] 里的数字和正文里复述这段"
+                            "算式的文字，让两者一致。不要为了让结果落进别处声称的"
+                            "区间而把合计写死：如果算出来的数落在区间外，那就改区间"
+                            "或改分项，不要留下一个对不上的加减法。\n"
+                            "改好后重新输出完整的 Final Answer。"
+                        ) + ZH_CONTROL_EN_TAIL,
+                    })
+                    logger.info(
+                        f"section '{section.title[:40]}': rejected Final Answer "
+                        f"(waterfall does not add up, retry "
+                        f"{_waterfall_retries}/{_MAX_WATERFALL_RETRIES}): "
+                        f"{_wf_errors[0][:110]}"
+                    )
+                    continue
+
+                # Hard enforcement, fourth rule: claims the report cannot back.
+                # A shape word contradicted by its own exhibit, and execution
+                # detail no run produced ("1,000 stochastic draws") — measured
+                # across 512 shipped sections, the latter appeared in 7 sections
+                # of 4 different reports, i.e. in every report that selected an
+                # analytical lens.
+                _claim_errors = (_shape_claim_errors(response)
+                                 + _fabricated_method_claims(
+                                     response, self.economic_models))
+                # Directive headers copied out of this very prompt. Folded in
+                # here rather than given its own budget: like the others, the
+                # fix is a wording change, not new research.
+                _echoes = _prompt_label_echoes(response, _prompt_labels)
+                if _echoes:
+                    _claim_errors.append(
+                        "正文里出现了 " + "、".join(f"「{e}」" for e in _echoes)
+                        + " —— 这些是 prompt 给你的指令标题,不是报告内容。"
+                        "任何方括号标签都不得出现在正文里"
+                    )
+                if _claim_errors and _claim_retries < _MAX_CLAIM_RETRIES:
+                    _claim_retries += 1
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "❌ 拒收 Final Answer：本章有站不住的断言。\n\n"
+                            + "\n".join(f"- {e}" for e in _claim_errors)
+                            + "\n\n处理方式：\n"
+                            "1. 形状断言（U 形 / 倒 U 形 / 驼峰形）—— 若相邻区间"
+                            "互相重叠，就**不要用任何形状词**，改成直述事实"
+                            "（例如 'the largest increase is in the 60–64 band'）。"
+                            "形状词一旦改了，本章标题、正文、图表标题里**每一处**"
+                            "都要一起改，不能只改图。\n"
+                            "2. 执行细节 —— 本次运行是 agent-based 模拟加综合，"
+                            "没有采样器、没有求解器、没有投入产出表。分析视角只能"
+                            "用来说明「这个视角让我们看见什么」，**绝不能**写抽样"
+                            "次数、求解过程，也不能把某个具体数字归因给某个方法。"
+                            "所有数字都来自模拟与锁定事实表。\n"
+                            "改好后重新输出完整的 Final Answer。"
+                        ) + ZH_CONTROL_EN_TAIL,
+                    })
+                    logger.info(
+                        f"section '{section.title[:40]}': rejected Final Answer "
+                        f"(unsupported claim, retry "
+                        f"{_claim_retries}/{_MAX_CLAIM_RETRIES}): "
+                        f"{_claim_errors[0][:110]}"
                     )
                     continue
 
@@ -3937,6 +4754,7 @@ class ReportAgent:
             )
             self.fact_sheet = None
             self.fact_sheet_md = None
+
             if _fs_env_on("REPORT_FACT_SHEET"):
                 ReportManager.update_progress(
                     report_id, "planning", 17,
@@ -4071,6 +4889,32 @@ class ReportAgent:
                 # return path of the generator.
                 section_content = _strip_react_scaffolding(section_content)
 
+                # Then cut any planning narration that runs ahead of a restated
+                # chapter title. Must happen HERE and not only at the .md save
+                # step: section.content is what feeds the digest, the project
+                # JSON payload and the PDF, and the studio page renders from the
+                # JSON — a shipped report carried the preamble in
+                # markdown_content AND outline.sections[i].content.
+                section_content = _cut_preamble_at_restated_title(
+                    section_content, section.title)
+                # …and the same narration when the model gave no title to anchor
+                # on. Two independent tells: a restated title, or the voice
+                # switching to first-person singular.
+                section_content = _cut_first_person_preamble(section_content)
+                # Every simulated speaker says so in its own attribution, not
+                # only via the [SIM] chip the renderer adds.
+                section_content = _mark_simulated_speakers(section_content)
+                # Belt to the gate's braces: if a directive header survived the
+                # retries, take the token out rather than print it to a reader.
+                _leaked = _prompt_label_echoes(
+                    section_content, getattr(self, "_section_prompt_labels", []))
+                if _leaked:
+                    logger.error(
+                        "section '%s': prompt directive header(s) %s reached the "
+                        "body — stripping", section.title[:40], _leaked)
+                    section_content = _strip_prompt_labels(
+                        section_content, _leaked)
+
                 # Finalise timing and push to the report-level summary.
                 _section_elapsed = _time.time() - _section_t0
                 self._current_section_timing["seconds"] = round(_section_elapsed, 2)
@@ -4176,6 +5020,41 @@ class ReportAgent:
                                 f"refusal_flag.json write failed: {_e}")
             except Exception as _e:
                 logger.warning(f"refusal exit-check skipped: {_e}")
+
+            # ── 交付前的全文自检：共用交代必须恰好出现一次 ──
+            # Per-chapter rules cannot see this. Scoping the calibration
+            # requirement to one chapter fixed six copies of it, and then a
+            # conflicting "do not restate" rule made the owning chapter drop it
+            # too — a whole report shipped with NO calibration disclosure, and
+            # nothing noticed. "Exactly once" is the invariant; both sides of it
+            # are defects, so check the assembled report for both.
+            try:
+                _md_all = report.markdown_content or ""
+                # `_clean_section_content` rewrites every heading as bold, so the
+                # `### Calibration` the prompt asks for reaches the reader as
+                # `**Calibration**`. Matching only the heading form reported
+                # "missing" on all 85 shipped reports, including ones that had
+                # a perfectly good calibration table.
+                _cal_heads = len(re.findall(
+                    r"^\s*(?:#{1,4}\s*|\*\*)\s*Calibration\b",
+                    _md_all, re.M | re.I))
+                if _cal_heads == 0:
+                    logger.error(
+                        "report %s ships with NO `### Calibration` section — "
+                        "the methodology chapter dropped it", report.report_id)
+                elif _cal_heads > 1:
+                    logger.warning(
+                        "report %s has %d Calibration sections — it belongs to "
+                        "the methodology chapter alone",
+                        report.report_id, _cal_heads)
+                _cal_boiler = _md_all.count(
+                    "has not been externally calibrated")
+                if _cal_boiler > 1:
+                    logger.warning(
+                        "report %s repeats the not-calibrated sentence %d times",
+                        report.report_id, _cal_boiler)
+            except Exception as _e:  # noqa: BLE001
+                logger.warning(f"calibration self-check skipped: {_e}")
 
             # ── 阶段3.5: 数字一致性审计（只落盘，不自动改文）──
             # 全文 + 事实表交给 LLM 审计：与事实表冲突 / 跨章矛盾 /
@@ -4775,6 +5654,15 @@ class ReportManager:
         content = _strip_react_scaffolding(content)
         if not content:
             return content
+
+        # Cut planning narration that runs ahead of a restated title. Sits at
+        # the save chokepoint so it covers every generation path (ReACT loop,
+        # forced finalisation, clean rewrite, fallbacks) rather than one of them.
+        # It also subsumes the leading-duplicate-title case the per-line loop
+        # below only catches as a `#`-heading inside the first 5 lines.
+        content = _cut_preamble_at_restated_title(content, section_title)
+        content = _cut_first_person_preamble(content)
+        content = _mark_simulated_speakers(content)
 
         content = content.strip()
         lines = content.split('\n')

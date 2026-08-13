@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 import re
 import logging
 import zlib
@@ -319,6 +320,7 @@ def _build_sampler(population: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if total <= 0:
         return None
     return {"dims": dims, "records": recs, "cum": cum, "total": total,
+            "tier": str(population.get("tier") or "deep"),
             "source_id": str(population.get("source_id") or "population")}
 
 
@@ -368,12 +370,538 @@ def _draw_from_marginals(marginals: Dict[str, Any], seed_key: str) -> Tuple[Dict
 def _sample_person(sampler: Optional[Dict[str, Any]],
                    marginals: Dict[str, Any],
                    seed_key: str) -> Tuple[Dict[str, str], str]:
-    """Anchor one 'public' agent to a person. Prefers a real sampled record
-    (joint distribution intact); falls back to marginals, tagged as estimated.
-    Returns ({}, "") when there is nothing to sample from → old behaviour."""
-    if sampler:
+    """Anchor one 'public' agent to a person.
+
+    Three outcomes, best first:
+      - full record pool → every dimension observed, joint intact;
+      - PARTIAL pool (e.g. UN age x sex for a non-US country) → those
+        dimensions observed, the rest topped up from estimated marginals;
+      - no pool → all dimensions estimated.
+    The provenance string always names which happened, so a partly anchored
+    persona is never mistaken for a fully sourced one.
+    """
+    if not sampler:
+        return _draw_from_marginals(marginals, seed_key)
+    seg, prov = _draw_record(sampler, seed_key)
+    return _topup(seg, prov, sampler, marginals, seed_key)
+
+
+def _topup(seg: Dict[str, str], prov: str, sampler: Dict[str, Any],
+           marginals: Dict[str, Any], seed_key: str) -> Tuple[Dict[str, str], str]:
+    """Fill the dimensions a PARTIAL pool does not observe, from estimated
+    marginals, and record that in the provenance.
+
+    Only partial pools qualify. A deep pool already covers every dimension it
+    claims, and merging estimates into it would contradict observed values:
+    marginals name the same concepts differently ('gender' vs 'sex'), so an
+    agent could end up sexed Male by the census and Female by the estimate.
+
+    Called from BOTH draw paths — a node-constrained draw needs the top-up just
+    as much as an unconstrained one, and omitting it there once silently
+    stripped every estimated dimension from a whole run.
+    """
+    if not seg or sampler.get("tier") != "structural":
+        return seg, prov
+    extra = {d: b for d, b in (marginals or {}).items()
+             if d not in seg and not _covers(d, seg)}
+    if not extra:
+        return seg, prov
+    more, _ = _draw_from_marginals(extra, seed_key)
+    if more:
+        seg = {**seg, **more}
+        prov = f"{prov}+{LLM_ESTIMATED}({','.join(sorted(more))})"
+    return seg, prov
+
+
+# Different names the model uses for a concept the pool may already own.
+_DIM_SYNONYMS = {
+    "sex": ("gender", "sex"),
+    "age": ("age", "age_band", "age_group", "age_bracket", "agegroup"),
+}
+
+
+def _covers(dim: str, seg: Dict[str, str]) -> bool:
+    """True when `seg` already carries this concept under another name."""
+    key = re.sub(r"[^a-z]+", "_", str(dim).lower()).strip("_")
+    for owned, names in _DIM_SYNONYMS.items():
+        if owned in seg and key in names:
+            return True
+    return False
+
+
+def _stratify(sampler: Optional[Dict[str, Any]],
+              dim: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Index the record pool by one dimension → per-stratum rows + true shares.
+
+    The dimension should be whatever the report breaks results down by
+    (income, region, …): that is the axis whose subgroups need a usable
+    denominator. Records missing the dimension are excluded from the strata
+    (never bucketed as 'unknown'), so shares stay defined over known values.
+    """
+    if not sampler or not dim or dim not in sampler["dims"]:
+        return None
+    col = sampler["dims"].index(dim)
+    buckets: Dict[str, Dict[str, Any]] = {}
+    total = 0.0
+    for row, rec in enumerate(sampler["records"]):
+        values = rec.get("v") or []
+        val = values[col] if col < len(values) else None
+        if val is None:
+            continue
+        try:
+            w = max(float(rec.get("w", 1.0)), 0.0)
+        except (TypeError, ValueError):
+            w = 1.0
+        if w <= 0:
+            continue
+        b = buckets.setdefault(str(val), {"rows": [], "cum": [], "weight": 0.0})
+        b["rows"].append(row)
+        b["weight"] += w
+        b["cum"].append(b["weight"])
+        total += w
+    if not buckets or total <= 0:
+        return None
+    for b in buckets.values():
+        b["share"] = b["weight"] / total
+    return {"dim": dim, "buckets": buckets}
+
+
+def _allocate_strata(shares: Dict[str, float], total: int,
+                     floor: int) -> Dict[str, int]:
+    """Minimum allocation with proportional remainder.
+
+    Pure proportional allocation starves thin strata — a group holding 13% of
+    the population gets ~17 agents out of 150, and a proportion measured on 17
+    people carries a +/-23pp confidence interval, which cannot support a
+    reported number. Each stratum therefore gets at least `floor` slots, and
+    the remainder is split in proportion to true population share. The
+    resulting over-sampling is corrected by the weights from _stratum_weights,
+    so aggregates stay unbiased.
+    """
+    keys = [k for k in shares if shares[k] > 0]
+    if total <= 0 or not keys:
+        return {}
+    floor = max(0, min(floor, total // len(keys)))
+    fixed: Dict[str, int] = {}
+    free = list(keys)
+    remaining = total
+    while free and floor > 0:
+        denom = sum(shares[k] for k in free) or 1.0
+        under = [k for k in free if remaining * shares[k] / denom < floor]
+        if not under:
+            break
+        for k in under:
+            fixed[k] = floor
+            free.remove(k)
+            remaining -= floor
+        if remaining <= 0:
+            break
+    # Largest-remainder rounding so the parts sum to exactly `total`.
+    out = dict(fixed)
+    if free and remaining > 0:
+        denom = sum(shares[k] for k in free) or 1.0
+        exact = {k: remaining * shares[k] / denom for k in free}
+        for k in free:
+            out[k] = int(exact[k])
+        left = remaining - sum(out[k] for k in free)
+        for k in sorted(free, key=lambda x: exact[x] - int(exact[x]),
+                        reverse=True)[:max(left, 0)]:
+            out[k] += 1
+    return {k: v for k, v in out.items() if v > 0}
+
+
+def _stratum_weights(shares: Dict[str, float], alloc: Dict[str, int],
+                     total: int) -> Dict[str, float]:
+    """Design weight per stratum: true share / sampled share.
+
+    Post-stratification, the textbook form. An over-sampled stratum gets a
+    weight below 1 and an under-sampled one above 1, so weighted aggregates
+    reproduce the real population regardless of how slots were allocated.
+    Mean weight is 1 by construction.
+    """
+    return {k: (shares[k] / (n / total)) if n and total else 1.0
+            for k, n in alloc.items()}
+
+
+def _stratum_plan(strat: Dict[str, Any], total: int,
+                  floor: int) -> List[Any]:
+    """A deterministic, interleaved sequence of stratum labels of length
+    `total`. Interleaved so strata do not clump into whichever node happens to
+    be filled first."""
+    shares = {k: b["share"] for k, b in strat["buckets"].items()}
+    alloc = _allocate_strata(shares, total, floor)
+    if not alloc:
+        return []
+    weights = _stratum_weights(shares, alloc, total)
+    # Deterministic interleave: walk strata by descending remaining count.
+    left = dict(alloc)
+    plan: List[Any] = []
+    while len(plan) < sum(alloc.values()):
+        for k in sorted(left, key=lambda x: (-left[x], x)):
+            if left[k] > 0:
+                plan.append((k, weights[k]))
+                left[k] -= 1
+    return plan
+
+
+def _draw_in_stratum(sampler: Dict[str, Any], strat: Dict[str, Any],
+                     label: str, seed_key: str) -> Tuple[Dict[str, str], str]:
+    """Draw one whole record from within a single stratum, weight-proportional
+    and deterministic. Keeps the joint distribution intact *within* the
+    stratum — stratification changes how many we take from each group, never
+    what a person in that group looks like."""
+    b = strat["buckets"].get(label)
+    if not b or not b["rows"]:
         return _draw_record(sampler, seed_key)
-    return _draw_from_marginals(marginals, seed_key)
+    span = b["weight"]
+    x = (zlib.crc32(seed_key.encode("utf-8")) % 1000000) / 1000000.0 * span
+    i = min(bisect.bisect_right(b["cum"], x), len(b["rows"]) - 1)
+    row = b["rows"][i]
+    values = sampler["records"][row].get("v") or []
+    seg = {d: str(v) for d, v in zip(sampler["dims"], values) if v is not None}
+    return seg, f"{sampler['source_id']}#{row}"
+
+
+# Phrases a world model uses for a public node, mapped to the pack value they
+# mean. Without this, a node called "High-Income Households" draws from the
+# whole population and ends up holding someone earning $15k — the persona then
+# contradicts the group it is supposed to represent, and the report quotes it
+# as that group's voice.
+_NODE_HINTS: Dict[str, Dict[str, str]] = {
+    "income_group": {
+        "low income": "Low", "low-income": "Low", "lower income": "Low",
+        "poor": "Low", "poorest": "Low", "lowest income": "Low",
+        "minimum wage": "Low", "minimum-wage": "Low", "working poor": "Low",
+        "low wage": "Low", "low-wage": "Low", "lower-wage": "Low",
+        "hourly workers": "Low", "entry-level": "Low", "tipped workers": "Low",
+        "lower-middle": "Lower-middle", "lower middle": "Lower-middle",
+        "middle income": "Middle", "middle-income": "Middle",
+        "middle class": "Middle", "middle-class": "Middle",
+        "upper income": "Upper", "high income": "Upper", "high-income": "Upper",
+        "affluent": "Upper", "wealthy": "Upper", "richest": "Upper",
+        "top earners": "Upper", "high earners": "Upper",
+    },
+    "age_group": {
+        "young": "18-34", "youth": "18-34", "young adults": "18-34",
+        "millennial": "18-34", "gen z": "18-34", "students": "18-34",
+        "middle-aged": "35-54", "middle aged": "35-54",
+        "older workers": "55-64", "pre-retirement": "55-64",
+        "senior": "65+", "seniors": "65+", "elderly": "65+",
+        "retiree": "65+", "retirees": "65+", "pensioner": "65+",
+    },
+    "employment_group": {
+        "unemployed": "Unemployed", "jobless": "Unemployed",
+        "job seekers": "Unemployed",
+        "workers": "Employed", "employees": "Employed", "employed": "Employed",
+        "wage earners": "Employed", "labor force": "Employed",
+        "not in labor force": "Not in labor force",
+    },
+    "region": {
+        "northeast": "Northeast", "midwest": "Midwest",
+        "south": "South", "southern": "South",
+        "west": "West", "western": "West",
+    },
+}
+
+
+_AGE_SPAN_RE = re.compile(r"(?<![\d.$])(\d{1,2})\s*(?:-|–|—|to)\s*(\d{1,3})(?![\d%])")
+_AGE_OPEN_SPAN_RE = re.compile(r"(?<![\d.$])(\d{2})\s*\+")
+
+
+def _age_span(name: str) -> Optional[Tuple[int, int]]:
+    """The age range a node name states outright, if any.
+
+    Only accepts plausible ages (0-120) so a node called 'Tier 1-3 suppliers'
+    or '$25-50 basket' is not read as an age band.
+    """
+    m = _AGE_SPAN_RE.search(name)
+    if m:
+        lo, hi = int(m.group(1)), int(m.group(2))
+        if 0 <= lo < hi <= 120:
+            return lo, hi
+    m = _AGE_OPEN_SPAN_RE.search(name)
+    if m:
+        lo = int(m.group(1))
+        if 15 <= lo <= 100:
+            return lo, 120
+    return None
+
+
+def _bands_in_span(sampler: Dict[str, Any], dim: str,
+                   span: Tuple[int, int]) -> set:
+    """Every value of `dim` whose own age band overlaps `span`."""
+    col = sampler["dims"].index(dim)
+    lo, hi = span
+    out = set()
+    for rec in sampler["records"]:
+        values = rec.get("v") or []
+        v = values[col] if col < len(values) else None
+        if v is None or v in out:
+            continue
+        b = _BAND_RANGE_RE.search(str(v))
+        if b:
+            blo, bhi = int(b.group(1)), int(b.group(2))
+        elif _BAND_OPEN_RE.search(str(v)):
+            blo, bhi = int(_BAND_OPEN_RE.search(str(v)).group(1)), 120
+        else:
+            continue
+        if blo <= hi and lo <= bhi:      # ranges overlap
+            out.add(str(v))
+    return out
+
+
+def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
+                      ) -> Dict[str, Any]:
+    """Demographic limits implied by a public node's own name.
+
+    Longest phrase wins per dimension ('lower-middle income' must not match the
+    'low income' rule), and a hint is only applied when the pack actually has
+    that dimension AND that value — an unmatched name simply draws from the
+    whole population, which is the safe default.
+    """
+    if not sampler or not node_name:
+        return {}
+    name = " " + re.sub(r"[^a-z0-9+-]+", " ", str(node_name).lower()).strip() + " "
+    dims = set(sampler["dims"])
+    out: Dict[str, str] = {}
+    for dim, hints in _NODE_HINTS.items():
+        if dim not in dims:
+            continue
+        best = ""
+        for phrase, value in hints.items():
+            if f" {phrase} " in name and len(phrase) > len(best):
+                best, out[dim] = phrase, value
+
+    # Explicit age range in the name ("Younger Workers (ages 20-40)", "60+").
+    # More reliable than any phrase list: the world model renames groups every
+    # run ('young' one time, 'younger' the next) but when it states a range it
+    # states it numerically. A range spanning several bands constrains to ALL
+    # of them — narrowing 20-40 to a single band would misrepresent the group.
+    # Read the span from the RAW name: normalisation strips '$', which is the
+    # very character that tells "$25-50 goods" apart from "ages 25-50".
+    span = _age_span(str(node_name))
+    if span:
+        for dim in ("age_group", "age"):
+            if dim in dims and dim not in out:
+                bands = _bands_in_span(sampler, dim, span)
+                if bands:
+                    out[dim] = bands if len(bands) > 1 else next(iter(bands))
+
+    # Fallback: match the dimension's OWN values as words. The world model
+    # invents node names freely ("Low-Wage Workers" one run, "Low-Income
+    # Households" the next), so a fixed phrase table will always miss some;
+    # this catches the cases where the value itself is in the name. Longest
+    # value wins so 'Lower-middle' beats 'Low' on "lower-middle earners".
+    for dim in dims:
+        if dim in out:
+            continue
+        col = sampler["dims"].index(dim)
+        values = {str(r["v"][col]) for r in sampler["records"][:2000]
+                  if col < len(r.get("v") or []) and r["v"][col] is not None}
+        best = ""
+        for value in values:
+            # The WHOLE value must appear, not just one of its words. Matching
+            # single tokens looked convenient and was wrong: 'High-Income
+            # Households' hit the 'high' in 'High school or less' and would
+            # have been restricted to people without a diploma. A trailing
+            # partial is still allowed so 'Southern …' matches 'South'.
+            norm = re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+            if len(norm) >= 4 and f" {norm}" in name and len(norm) > len(best):
+                best = value
+        if best:
+            out[dim] = best
+    return out
+
+
+def _span_share(sampler: Dict[str, Any], span: Tuple[int, int]) -> Optional[float]:
+    """Population share of an age range, apportioned within partly-covered bands.
+
+    The pool stores age as a band, so a group like 18-29 covers all of 18-24
+    and half of 25-34. Each band contributes in proportion to the years the
+    range actually covers, which keeps sibling groups from overlapping and
+    makes their shares sum to the whole population.
+    """
+    if "age" not in sampler["dims"]:
+        return None
+    col = sampler["dims"].index("age")
+    lo, hi = span
+    hit = total = 0.0
+    for r in sampler["records"]:
+        values = r.get("v") or []
+        v = values[col] if col < len(values) else None
+        if v is None:
+            continue
+        try:
+            w = max(float(r.get("w", 1.0)), 0.0)
+        except (TypeError, ValueError):
+            w = 1.0
+        total += w
+        m = _BAND_RANGE_RE.search(str(v))
+        if m:
+            blo, bhi = int(m.group(1)), int(m.group(2))
+        elif _BAND_OPEN_RE.search(str(v)):
+            blo = int(_BAND_OPEN_RE.search(str(v)).group(1))
+            bhi = blo + 10          # open-ended top band, treated as ~11 years
+        else:
+            continue
+        overlap = min(hi, bhi) - max(lo, blo) + 1
+        if overlap > 0:
+            hit += w * min(1.0, overlap / float(bhi - blo + 1))
+    return round(hit / total, 6) if total > 0 else None
+
+
+def _constraint_share(sampler: Dict[str, Any],
+                      constraints: Dict[str, Any],
+                      span: Optional[Tuple[int, int]] = None) -> Optional[float]:
+    """What share of the real population a node's constraint covers.
+
+    A world model splits the public into groups of its own choosing ("Young
+    Adults (18-29)", "Adults (50+)") and each gets a similar number of agents
+    regardless of how many real people it stands for. Agent counts therefore
+    carry no population weight, and combining per-group findings into an
+    overall figure needs THIS number rather than the headcount.
+    """
+    if not sampler:
+        return None
+    # An explicit age range is measured against the FINE age bands with
+    # year-weighted overlap. Matching whole coarse bands instead would
+    # double-count: "Adults (30-49)" and "Adults (50+)" both touch the 35-54
+    # band, and their shares summed to 132% of the population.
+    if span:
+        return _span_share(sampler, span)
+    if not constraints:
+        return None
+    cols = {sampler["dims"].index(d): ({v} if isinstance(v, str) else set(v))
+            for d, v in constraints.items()}
+    hit = total = 0.0
+    for r in sampler["records"]:
+        try:
+            w = max(float(r.get("w", 1.0)), 0.0)
+        except (TypeError, ValueError):
+            w = 1.0
+        total += w
+        values = r.get("v") or []
+        if all(i < len(values) and values[i] in vs for i, vs in cols.items()):
+            hit += w
+    return round(hit / total, 6) if total > 0 else None
+
+
+def _filtered_sampler(sampler: Dict[str, Any],
+                      constraints: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """A sampler restricted to records satisfying every constraint.
+
+    Filtering rows (rather than post-editing a drawn persona) keeps the joint
+    distribution intact inside the subgroup: a low-income record still carries
+    the education, age and employment that really co-occur with low income.
+    Returns None when the filter leaves too few records to sample from.
+    """
+    if not constraints:
+        return sampler
+    # A constraint is a single value OR a set of them: a node stating "ages
+    # 20-40" legitimately spans two bands, and forcing it into one would
+    # misdescribe the group it is named after.
+    cols = {sampler["dims"].index(d): ({v} if isinstance(v, str) else set(v))
+            for d, v in constraints.items()}
+    rows = [r for r in sampler["records"]
+            if all((r.get("v") or [None] * 99)[i] in vs for i, vs in cols.items())]
+    # Threshold scales with the pool: a 200k-record microdata pool needs a
+    # decent subset to stay representative, but a structural pool is a small
+    # weighted cross-tab where a single cell IS the correct answer.
+    if len(rows) < (20 if len(sampler["records"]) > 1000 else 1):
+        return None
+    cum, total = [], 0.0
+    for r in rows:
+        try:
+            total += max(float(r.get("w", 1.0)), 0.0)
+        except (TypeError, ValueError):
+            total += 1.0
+        cum.append(total)
+    # Carry `tier` through: a filtered view of a partial pool is still partial,
+    # and dropping the flag silently disabled the estimated-dimension top-up
+    # for every node-constrained draw.
+    return {"dims": sampler["dims"], "records": rows, "cum": cum,
+            "total": total, "source_id": sampler["source_id"],
+            "tier": sampler.get("tier", "deep")}
+
+
+def _postratify(agents: List[Dict[str, Any]], sampler: Dict[str, Any],
+                dim: str) -> None:
+    """Set each anchored agent's weight to true share / realised share, in place.
+
+    Done as a final pass rather than from the allocation plan, because node
+    name constraints also change who ends up where. Whatever the mix of
+    node-constrained and plan-allocated draws, weighting against what was
+    ACTUALLY drawn is what keeps aggregates unbiased.
+    """
+    if dim not in sampler["dims"]:
+        return
+    col = sampler["dims"].index(dim)
+    truth: Dict[str, float] = {}
+    total = 0.0
+    for rec in sampler["records"]:
+        v = (rec.get("v") or [None] * 99)[col]
+        if v is None:
+            continue
+        try:
+            w = max(float(rec.get("w", 1.0)), 0.0)
+        except (TypeError, ValueError):
+            w = 1.0
+        truth[v] = truth.get(v, 0.0) + w
+        total += w
+    if total <= 0:
+        return
+    pool = [a for a in agents if a.get("anchor_layer") == "population"]
+    got: Dict[str, int] = {}
+    for a in pool:
+        v = (a.get("segment") or {}).get(dim)
+        if v is not None:
+            got[v] = got.get(v, 0) + 1
+    n = sum(got.values())
+    if not n:
+        return
+    for a in pool:
+        v = (a.get("segment") or {}).get(dim)
+        share = (got.get(v, 0) / n) if v is not None else 0.0
+        a["weight"] = round((truth.get(v, 0.0) / total) / share, 6) if share else 1.0
+
+    # Weighting can rebalance the groups that ARE present; it cannot conjure one
+    # that drew nobody. When the world's public nodes miss a stratum entirely,
+    # the weighted distribution is only correct CONDITIONAL on the modelled
+    # groups — say so, or a 21%-of-population group vanishes silently.
+    missing = {v: truth[v] / total for v in truth if v not in got}
+    if missing:
+        share_lost = sum(missing.values())
+        logger.warning(
+            f"population coverage gap on '{dim}': no agent drawn for "
+            f"{sorted(missing)} — {share_lost:.1%} of the population is not "
+            f"represented. Weighted shares are conditional on the modelled "
+            f"groups; the world's public nodes do not span this dimension.")
+
+
+def weighted_share(agents: List[Dict[str, Any]], dim: str, value: Any = None):
+    """Weighted composition of the population-anchored agents.
+
+    ALWAYS use this instead of counting agents when reporting a subgroup
+    figure: with stratified allocation, a raw count over-represents the
+    over-sampled strata. Returns a {value: share} dict, or a single share when
+    `value` is given.
+    """
+    tot = 0.0
+    acc: Dict[str, float] = {}
+    for a in agents:
+        if a.get("anchor_layer") != "population":
+            continue
+        v = (a.get("segment") or {}).get(dim)
+        if v is None:
+            continue
+        w = float(a.get("weight") or 1.0)
+        acc[str(v)] = acc.get(str(v), 0.0) + w
+        tot += w
+    if tot <= 0:
+        return 0.0 if value is not None else {}
+    if value is not None:
+        return acc.get(str(value), 0.0) / tot
+    return {k: v / tot for k, v in acc.items()}
 
 
 def _provenance(sampled_from: str) -> Optional[Dict[str, Any]]:
@@ -392,13 +920,21 @@ def _provenance(sampled_from: str) -> Optional[Dict[str, Any]]:
 def build_population(world: Dict[str, Any],
                      target_count: int = 100,
                      complete_fn=None,
-                     refine: bool = False) -> List[Dict[str, Any]]:
+                     refine: bool = False,
+                     stratify_by: Optional[str] = None,
+                     min_per_stratum: int = 30) -> List[Dict[str, Any]]:
     """Turn a world model into a list of agent seeds (organization-first).
 
     Deterministic — no LLM needed; the existing profile generator can still add
     persona flavour on top. What this adds is the STRUCTURE: each agent bound to
     a node, with objective/constraint/knowledge/influence, an information
     boundary, and its upstream listeners from the influence graph.
+
+    `stratify_by` names the dimension the report will break results down by.
+    Public agents are then allocated with a floor per subgroup instead of
+    purely proportionally, and each carries a `weight` that corrects the
+    over-sampling — see _allocate_strata / _stratum_weights. Aggregate with
+    weighted_share(), never with raw counts.
     """
     nodes = world.get("nodes") or []
     edges = world.get("edges") or []
@@ -418,6 +954,38 @@ def build_population(world: Dict[str, Any],
                        f"{LLM_ESTIMATED} marginals (joint distribution NOT "
                        f"preserved); dims={list(marg.keys())}")
 
+    # Stratified allocation over the whole public population (not per node —
+    # otherwise each node would independently under-fill the thin strata).
+    strat = _stratify(sampler, stratify_by or world.get("stratify_by"))
+    plan: List[Any] = []
+    if strat:
+        public_slots = sum(alloc.get(n["id"], 0) for n in nodes
+                           if n.get("kind") == "public")
+        plan = _stratum_plan(strat, public_slots, min_per_stratum)
+        if plan:
+            counts: Dict[str, int] = {}
+            for label, _w in plan:
+                counts[label] = counts.get(label, 0) + 1
+            logger.info(
+                f"build_population: stratified on '{strat['dim']}' — "
+                f"{len(counts)} strata over {public_slots} public slots, "
+                f"floor={min_per_stratum}, allocation={counts}")
+            # Feasibility: strata count is bounded by the agent budget. Say so
+            # loudly — a run that silently produces subgroups too thin to quote
+            # looks successful and is not.
+            thinnest = min(counts.values())
+            if thinnest < min_per_stratum:
+                needed = int(math.ceil(len(counts) * min_per_stratum
+                                       / max(public_slots, 1) * target_count))
+                logger.warning(
+                    f"build_population: {len(counts)} strata x {min_per_stratum} "
+                    f"needs {len(counts)*min_per_stratum} public agents but only "
+                    f"{public_slots} are available (thinnest stratum = "
+                    f"{thinnest}). Subgroup point estimates will NOT be "
+                    f"reportable. Either raise agent_count to ~{needed}, or "
+                    f"stratify on a coarser dimension.")
+    plan_pos = 0
+
     agents: List[Dict[str, Any]] = []
     for n in nodes:
         if n.get("kind") == "channel":
@@ -435,6 +1003,26 @@ def build_population(world: Dict[str, Any],
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
         ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
         country = _country_for(n, world)
+        # A public node often names the segment it represents ("Low-Income
+        # Households"). Honour it: draw only from records that match, so the
+        # node's members actually belong to the group it is named after.
+        node_sampler = sampler
+        node_share: Optional[float] = None
+        if sampler and n.get("kind") == "public":
+            cons = _node_constraints(n.get("name", ""), sampler)
+            if cons:
+                node_share = _constraint_share(
+                    sampler, cons, _age_span(str(n.get("name", ""))))
+                narrowed = _filtered_sampler(sampler, cons)
+                if narrowed:
+                    node_sampler = narrowed
+                    logger.info(f"build_population: node '{n['name']}' "
+                                f"constrained to {cons} "
+                                f"({len(narrowed['records'])} matching records)")
+                else:
+                    logger.warning(f"build_population: node '{n['name']}' implies "
+                                   f"{cons} but too few matching records — "
+                                   f"drawing from the full population instead")
         # 'public' agents are anchored to a real person so the sim runs on a
         # microcosm of the actual population — the fuel behind credible
         # per-segment findings. Institutions/groups are role-anchored instead:
@@ -443,7 +1031,23 @@ def build_population(world: Dict[str, Any],
             role = ladder[i % len(ladder)]
             seed = f"{n['id']}#{i}"
             is_public = n.get("kind") == "public"
-            seg, sampled_from = _sample_person(sampler, marg, seed) if is_public else ({}, "")
+            weight = 1.0
+            if not is_public:
+                seg, sampled_from = {}, ""
+            elif node_sampler is not sampler:
+                # Node-constrained: its name already fixes the segment, so the
+                # global stratum plan does not apply here.
+                seg, sampled_from = _draw_record(node_sampler, seed)
+                seg, sampled_from = _topup(seg, sampled_from, node_sampler,
+                                           marg, seed)
+            elif plan and plan_pos < len(plan):
+                label, _w = plan[plan_pos]
+                plan_pos += 1
+                seg, sampled_from = _draw_in_stratum(sampler, strat, label, seed)
+                seg, sampled_from = _topup(seg, sampled_from, sampler,
+                                           marg, seed)
+            else:
+                seg, sampled_from = _sample_person(sampler, marg, seed)
             # Age has ONE source of truth: if a band was sampled, the concrete
             # age is drawn inside that band, so agent['age'] can never
             # contradict the band rendered into the persona prompt. Only when
@@ -463,6 +1067,18 @@ def build_population(world: Dict[str, Any],
                 # Which layer this agent's demographics come from — report code
                 # must not describe role-anchored agents as "representative".
                 "anchor_layer": "population" if seg else "role",
+                # The world model's own partition of the public. Report by THIS
+                # where it exists: it is the split the topic actually asks
+                # about ("Adults 50+"), whereas the preset demographic bands
+                # rarely line up with it and force the report to re-bucket.
+                # `group_population_share` is what the group is worth in the
+                # real population, since agent counts per node are arbitrary.
+                "group": n["name"] if seg else None,
+                "group_population_share": node_share if seg else None,
+                # Design weight for aggregation. 1.0 under proportional
+                # allocation; under stratification it undoes the over-sampling
+                # of thin strata. Report code MUST use weighted_share().
+                "weight": round(weight, 6),
                 "provenance": _provenance(sampled_from),
                 "role": role,
                 "objective": obj,
@@ -474,6 +1090,13 @@ def build_population(world: Dict[str, Any],
                 "information_boundary": info,
                 "listens_to": listens,
             })
+    # Final post-stratification: whatever mix of node-constrained and
+    # plan-allocated draws produced this population, weights are set from what
+    # was actually drawn, so weighted aggregates reproduce the real population.
+    strat_dim = stratify_by or world.get("stratify_by")
+    if sampler and strat_dim:
+        _postratify(agents, sampler, str(strat_dim))
+
     logger.info(f"build_population: {len(agents)} agents across "
                 f"{len([n for n in nodes if n.get('kind') != 'channel'])} nodes "
                 f"(target {target_count})")

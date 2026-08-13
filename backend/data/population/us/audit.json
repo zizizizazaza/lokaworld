@@ -3,22 +3,22 @@
   "stats": {
     "rows_read": 3405809,
     "rows_eligible": 2765524,
-    "pool_size": 20000,
+    "pool_size": 200000,
     "population_represented": 262331643
   },
   "dimensions": {
     "age": {
-      "total_variation_distance": 0.00525,
+      "total_variation_distance": 0.00625,
       "missing_rate": 0.0,
       "sample": {
-        "25-34": 0.17565,
-        "35-44": 0.17015,
-        "55-64": 0.15975,
-        "45-54": 0.15355,
-        "65-74": 0.1297,
-        "18-24": 0.1163,
-        "75-84": 0.0717,
-        "85+": 0.0232
+        "25-34": 0.17074,
+        "35-44": 0.16888,
+        "55-64": 0.162,
+        "45-54": 0.15389,
+        "65-74": 0.13402,
+        "18-24": 0.11466,
+        "75-84": 0.07226,
+        "85+": 0.02357
       },
       "target": {
         "25-34": 0.172671,
@@ -32,11 +32,11 @@
       }
     },
     "sex": {
-      "total_variation_distance": 0.00041,
+      "total_variation_distance": 0.00021,
       "missing_rate": 0.0,
       "sample": {
-        "Female": 0.50975,
-        "Male": 0.49025
+        "Female": 0.51036,
+        "Male": 0.48963
       },
       "target": {
         "Female": 0.510156,
@@ -44,13 +44,13 @@
       }
     },
     "region": {
-      "total_variation_distance": 0.00322,
+      "total_variation_distance": 0.00107,
       "missing_rate": 0.0,
       "sample": {
-        "South": 0.38675,
-        "West": 0.23325,
-        "Midwest": 0.2042,
-        "Northeast": 0.1758
+        "South": 0.38601,
+        "West": 0.23625,
+        "Midwest": 0.20391,
+        "Northeast": 0.17383
       },
       "target": {
         "South": 0.385741,
@@ -60,15 +60,15 @@
       }
     },
     "education": {
-      "total_variation_distance": 0.00917,
+      "total_variation_distance": 0.00165,
       "missing_rate": 0.0,
       "sample": {
-        "High school": 0.27625,
-        "Some college": 0.2077,
-        "Bachelor": 0.2032,
-        "Graduate": 0.129,
-        "Less than high school": 0.1041,
-        "Associate": 0.07975
+        "High school": 0.27106,
+        "Bachelor": 0.20787,
+        "Some college": 0.20463,
+        "Graduate": 0.12973,
+        "Less than high school": 0.10327,
+        "Associate": 0.08345
       },
       "target": {
         "High school": 0.271259,
@@ -80,17 +80,17 @@
       }
     },
     "income": {
-      "total_variation_distance": 0.0064,
+      "total_variation_distance": 0.00198,
       "missing_rate": 0.0,
       "sample": {
-        "$15k-35k": 0.2127,
-        "<$15k": 0.17665,
-        "$50k-75k": 0.15245,
-        "$35k-50k": 0.1381,
-        "No income / loss": 0.0992,
-        "$75k-100k": 0.08315,
-        "$100k-150k": 0.07475,
-        "$150k+": 0.063
+        "$15k-35k": 0.21346,
+        "<$15k": 0.17695,
+        "$50k-75k": 0.15468,
+        "$35k-50k": 0.13318,
+        "No income / loss": 0.09797,
+        "$75k-100k": 0.08331,
+        "$100k-150k": 0.07569,
+        "$150k+": 0.06477
       },
       "target": {
         "$15k-35k": 0.213687,
@@ -104,13 +104,13 @@
       }
     },
     "employment": {
-      "total_variation_distance": 0.00017,
+      "total_variation_distance": 0.00396,
       "missing_rate": 0.0,
       "sample": {
-        "Employed": 0.6185,
-        "Not in labor force": 0.3496,
-        "Unemployed": 0.0269,
-        "Armed forces": 0.005
+        "Employed": 0.61469,
+        "Not in labor force": 0.35281,
+        "Unemployed": 0.02746,
+        "Armed forces": 0.00503
       },
       "target": {
         "Employed": 0.618652,
@@ -120,17 +120,17 @@
       }
     },
     "ethnicity": {
-      "total_variation_distance": 0.00375,
+      "total_variation_distance": 0.00402,
       "missing_rate": 0.0,
       "sample": {
-        "White (non-Hispanic)": 0.59895,
-        "Hispanic": 0.1731,
-        "Black (non-Hispanic)": 0.1155,
-        "Asian (non-Hispanic)": 0.06325,
-        "Two or more races": 0.0371,
-        "American Indian / Alaska Native": 0.0052,
-        "Other race": 0.0048,
-        "Pacific Islander": 0.0021
+        "White (non-Hispanic)": 0.6033,
+        "Hispanic": 0.17452,
+        "Black (non-Hispanic)": 0.11329,
+        "Asian (non-Hispanic)": 0.06149,
+        "Two or more races": 0.03575,
+        "Other race": 0.00496,
+        "American Indian / Alaska Native": 0.00488,
+        "Pacific Islander": 0.00181
       },
       "target": {
         "White (non-Hispanic)": 0.599457,
@@ -144,14 +144,14 @@
       }
     },
     "marital_status": {
-      "total_variation_distance": 0.00641,
+      "total_variation_distance": 0.00352,
       "missing_rate": 0.0,
       "sample": {
-        "Married": 0.5029,
-        "Never married": 0.31375,
-        "Divorced": 0.1056,
-        "Widowed": 0.0606,
-        "Separated": 0.01715
+        "Married": 0.5081,
+        "Never married": 0.30739,
+        "Divorced": 0.10945,
+        "Widowed": 0.05805,
+        "Separated": 0.01701
       },
       "target": {
         "Married": 0.505237,
@@ -162,11 +162,11 @@
       }
     },
     "health_insurance": {
-      "total_variation_distance": 0.00232,
+      "total_variation_distance": 0.00054,
       "missing_rate": 0.0,
       "sample": {
-        "Insured": 0.9086,
-        "Uninsured": 0.0914
+        "Insured": 0.91146,
+        "Uninsured": 0.08855
       },
       "target": {
         "Insured": 0.910919,

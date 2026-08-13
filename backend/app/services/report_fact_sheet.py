@@ -31,6 +31,7 @@ report generation continues exactly as before.
 
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from ..utils.logger import get_logger
@@ -866,6 +867,28 @@ text — no quotes around it, no explanation, no preamble."""
 # right, so they stay findings-only.
 _AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict"}
 
+# The auditor routinely files a finding and then says, in the same breath, that
+# nothing is wrong — "…which is consistent", suggestion "No change needed." It
+# stamps those "high" all the same, so severity cannot filter them. Rewriting on
+# such a finding is pure downside: across four shipped reports it burned 17 LLM
+# calls and produced 14 byte-identical replacements. Believe the auditor and
+# skip before spending the call.
+_NO_CHANGE_SUGGESTION_RE = re.compile(
+    r"^\s*(?:no change (?:needed|required)|none|n/?a)\.?\s*$", re.I)
+
+# Numeric signature of a fragment: the numbers AND the magnitude/unit words that
+# give them meaning, so a pure unit correction ($30.2 million -> $30.2 billion)
+# still registers as a change.
+_NUM_SIGNATURE_RE = re.compile(
+    r"-?\d[\d,]*\.?\d*"
+    r"|\b(?:million|billion|trillion|thousand|percent|percentage\s+points?|pp|bps)\b"
+    r"|%", re.I)
+
+
+def _numeric_signature(text: str) -> list:
+    return sorted(m.replace(",", "").lower()
+                  for m in _NUM_SIGNATURE_RE.findall(text or ""))
+
 
 def apply_audit_autofix(
     llm,
@@ -884,6 +907,9 @@ def apply_audit_autofix(
             if issue.get("severity") != "high":
                 continue
             if issue.get("type") not in _AUTOFIXABLE_TYPES:
+                continue
+            if _NO_CHANGE_SUGGESTION_RE.match(issue.get("suggestion") or ""):
+                issue["autofix"] = "skipped_no_change_needed"
                 continue
             quote = issue.get("quote") or ""
             # Anchor safety: long enough to be meaningful, present exactly
@@ -911,6 +937,17 @@ def apply_audit_autofix(
                     or len(replacement) > max(4 * len(quote), 400)
                     or replacement.lower().startswith(("i ", "the fragment", "here is"))):
                 issue["autofix"] = "skipped_bad_rewrite"
+                continue
+            # This pass exists to fix NUMBERS. A rewrite that leaves the numeric
+            # signature untouched is not correcting a numeric defect — it is
+            # unmandated editorial drift, and drift here silently rewrites
+            # already-written prose. One shipped report had 18 "applied" fixes
+            # of which this blocks 17: fourteen were byte-identical to the
+            # original, and one quietly deleted information ("30 states and the
+            # District of Columbia" -> "30 states") on a finding whose own
+            # problem text said the original was consistent.
+            if _numeric_signature(replacement) == _numeric_signature(quote):
+                issue["autofix"] = "skipped_no_number_change"
                 continue
             full_markdown = full_markdown.replace(quote, replacement, 1)
             issue["autofix"] = "applied"

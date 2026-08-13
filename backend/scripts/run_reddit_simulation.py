@@ -136,6 +136,30 @@ except ImportError as e:
     sys.exit(1)
 
 
+# 每轮唤醒池子的固定比例。旧实现是与池子大小无关的绝对值 5–20，于是 agent 数量
+# 成了假旋钮：51 人的项目跑 10 轮有 94% 的人发过言，198 人的只有 6%。Discussion
+# 是产品的观赏面 —— "200 agents" 就该看起来像 200 个人在讨论。
+#
+# 刻意不设上限。曾考虑封顶 40，但那会让 2000 人的池子回到 2% 参与率，正是这次要
+# 消除的缺陷本身。成本与 池子 × 比例 × 轮数 成正比（实测约 6 秒/agent），这是应当
+# 摆在明处的产品取舍，而不是藏在一个静默的上限里。
+ACTIVATION_RATE = 0.25
+
+
+def _activation_target(pool_size: int, rate: float, base_min: int,
+                       multiplier: float) -> int:
+    """本轮唤醒多少个 agent。
+
+    `agents_per_hour_min` 仍作为下限，避免小池子被静音 —— 12 人的池子按 25%
+    只会唤醒 3 个。
+
+    `agents_per_hour_max` 在此**刻意不读取**：它正是让这个数字与池子大小脱钩的
+    那个上限，保留它等于把缺陷再放回来。其配置字段已标注为废弃。
+    """
+    proportional = int(pool_size * rate * multiplier)
+    return max(int(base_min or 0), proportional, 1)
+
+
 def thinking_extra_body(base_url: str) -> Dict[str, Any]:
     """`extra_body` that turns OFF the provider's default chain-of-thought pass.
 
@@ -552,9 +576,11 @@ class RedditSimulationRunner:
         time_config = self.config.get("time_config", {})
         agent_configs = self.config.get("agent_configs", [])
         
+        # 每轮唤醒池子的固定比例（见 ACTIVATION_RATE）。旧实现是与池子大小无关的
+        # 绝对值 5–20，于是 agent 数量成了假旋钮。
         base_min = time_config.get("agents_per_hour_min", 5)
-        base_max = time_config.get("agents_per_hour_max", 20)
-        
+        activation_rate = time_config.get("activation_rate", ACTIVATION_RATE)
+
         peak_hours = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
         off_peak_hours = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
         
@@ -565,8 +591,9 @@ class RedditSimulationRunner:
         else:
             multiplier = 1.0
         
-        target_count = int(random.uniform(base_min, base_max) * multiplier)
-        
+        target_count = _activation_target(
+            len(agent_configs), activation_rate, base_min, multiplier)
+
         candidates = []
         for cfg in agent_configs:
             agent_id = cfg.get("agent_id", 0)

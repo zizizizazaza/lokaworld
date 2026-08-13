@@ -1,6 +1,6 @@
 {
   "pack_version": "2026.08.1",
-  "generated_at": "2026-08-11",
+  "generated_at": "2026-08-12",
   "generator": "scripts/build_population_pack.py",
   "principles": [
     "Missing values stay missing — never imputed.",
@@ -45,13 +45,13 @@
     {
       "id": "us_pums_2023_1yr",
       "url": "https://www2.census.gov/programs-surveys/acs/data/pums/2023/1-Year/csv_pus.zip",
-      "downloaded_at": "2026-08-11",
+      "downloaded_at": "2026-08-12",
       "license": "US Census Bureau / US federal government work — public domain; redistributable, including the records themselves",
       "reference_year": 2023,
       "scope": "persons aged 18+, all US states + DC + PR",
       "rows_in_source": 3405809,
       "rows_eligible": 2765524,
-      "pool_size": 20000,
+      "pool_size": 200000,
       "population_represented": 262331643,
       "sampling": "A-Res weighted reservoir, probability proportional to PWGTP, seed=20260811; pool is self-weighting",
       "dimensions": [

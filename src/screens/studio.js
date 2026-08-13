@@ -6081,16 +6081,22 @@ export function createStudio(onExit, onProfile) {
   }
   function twBarHtml(t, msgsLen, compact) {
     const st = t.stats || {};
+    // A quote carries the quoter's own words and is rendered as a reply in the
+    // thread below, so it belongs on the reply counter — not on the repost one.
+    // Counting it as a repost double-counted it against the replies the reader
+    // can see, which is half of why "6 posts · 162 replies" reconciled with
+    // nothing. Repost stays what it is: amplification with no words added.
+    const written = (st.comment || 0) + (st.quote || 0);
     const c = {
-      reply: st.comment != null ? st.comment : (msgsLen || 0),
-      rt: (st.repost || 0) + (st.quote || 0),
+      reply: written || (msgsLen || 0),
+      rt: st.repost || 0,
       like: st.like || 0,
       dislike: st.dislike || 0,
     };
     const item = (icon, n, cls, tip) => `<span class="${NS}-tw-item${cls ? ` ${cls}` : ''}" title="${tip}">${TW_SVG[icon]}${n ? `<b>${n}</b>` : ''}</span>`;
     return `<div class="${NS}-tw${compact ? ` ${NS}-tw--sm` : ''}">`
-      + item('reply', c.reply, '', 'Written replies')
-      + item('rt', c.rt, '', 'Reposts & quotes')
+      + item('reply', c.reply, '', 'Replies (comments + quotes)')
+      + item('rt', c.rt, '', 'Reposts')
       + item('heart', c.like, c.like ? `${NS}-tw-liked` : '', 'Likes')
       + (c.dislike ? item('down', c.dislike, `${NS}-tw-dis`, 'Dislikes') : '')
       + '</div>';
@@ -6165,7 +6171,32 @@ export function createStudio(onExit, onProfile) {
     const feed = groups.flatMap((g) => g.topics || [])
       .slice()
       .sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
-    const replyCount = feed.reduce((s, t) => s + (t.replyCount || 0), 0);
+    // Break the engagement out by what it actually was. The header used to read
+    // "N posts · M replies", where M was replyCount — every like, repost and
+    // quote lumped together. A 200-agent run showed "6 posts · 162 replies"
+    // against 11 CREATE_POST / 75 QUOTE_POST / 78 LIKE_POST / 9 REPOST, so a
+    // reader counting replies in the thread could never reconcile the number.
+    // `t.stats` already tallies per kind (see actKind) — it just was not read.
+    const tally = feed.reduce((acc, t) => {
+      Object.entries(t.stats || {}).forEach(([k, n]) => {
+        acc[k] = (acc[k] || 0) + n;
+      });
+      return acc;
+    }, {});
+    // Order matters: the two that carry words first, then the one-click ones.
+    const LABELS = [
+      ['comment', 'comment', 'comments'],
+      ['quote', 'quote', 'quotes'],
+      ['repost', 'repost', 'reposts'],
+      ['like', 'like', 'likes'],
+      ['dislike', 'dislike', 'dislikes'],
+      ['follow', 'follow', 'follows'],
+    ];
+    const parts = [`${feed.length} ${feed.length === 1 ? 'post' : 'posts'}`];
+    LABELS.forEach(([key, one, many]) => {
+      const n = tally[key] || 0;
+      if (n) parts.push(`${n} ${n === 1 ? one : many}`);
+    });
     // Time-axis: drop a separator each time the post hour changes, so the feed
     // reads chronologically (posts within the same hour stay grouped).
     let lastHour = null;
@@ -6179,7 +6210,7 @@ export function createStudio(onExit, onProfile) {
     const body = `<div class="${NS}-dths">${items}</div>`;
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-pane">
-        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${feed.length} posts · ${replyCount} replies</p></div>
+        <div class="${NS}-pane-hd"><h2>Discussion</h2><p>What the agents debated · ${parts.join(' · ')}</p></div>
         ${body}
       </div>`;
     wireProgress();

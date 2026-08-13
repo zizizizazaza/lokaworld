@@ -1894,9 +1894,46 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
             }, ensure_ascii=False)[:1500]
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} baseline summary skipped: {e}")
+
+    # Demographic evidence for the report: the computed composition of the
+    # anchored public, with per-subgroup sample sizes, intervals and the groups
+    # that drew nobody. Without it the report writes subgroup claims from agent
+    # prose and cannot know a group had three members or none at all.
+    _population_md = ""
+    try:
+        _pop_path = ctx.run_dir / "00_population_stats.json"
+        if _pop_path.exists():
+            from . import population_stats as _ps
+            _population_md = _ps.render_markdown(
+                json.loads(_pop_path.read_text(encoding="utf-8")))
+            logger.info(f"{node.id} population evidence attached to report "
+                        f"({len(_population_md)} chars)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population evidence skipped: {e}")
+
+    # The report prints this as "the real scale of this run — a hard fact a
+    # reader can check". ctx.agent_count is the REQUESTED target, which a run
+    # routinely misses (a 100-agent request produced 96 profiles, and the report
+    # then told readers it had simulated 100). Send what was actually built.
+    _actual_agents = ctx.agent_count
+    try:
+        _prof_path = ctx.run_dir / "03d_profiles.json"
+        if _prof_path.exists():
+            _pd = json.loads(_prof_path.read_text(encoding="utf-8"))
+            _n = _pd.get("count") if isinstance(_pd, dict) else None
+            if not _n and isinstance(_pd, dict):
+                _n = len(_pd.get("profiles") or [])
+            if _n:
+                if _n != ctx.agent_count:
+                    logger.info(f"{node.id} report scale: requested "
+                                f"{ctx.agent_count}, actually built {_n}")
+                _actual_agents = int(_n)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} actual agent count unavailable: {e}")
+
     rep = ctx.post_json("/api/report/generate",
                         {"simulation_id": ctx.simulation_id,
-                         "agent_count": ctx.agent_count,
+                         "agent_count": _actual_agents,
                          "max_rounds": ctx.max_rounds,
                          "scenario_mode": ctx.scenario_mode,
                          "economic_models": list(ctx.economic_models or []),
@@ -1905,6 +1942,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "perspective": ctx.perspective or "",
                          "key_variables": _key_vars,
                          "baseline_summary": _baseline_summary,
+                         "population_md": _population_md,
                          "time_horizon": ctx.time_horizon,
                          "confidence_level": ctx.confidence_level,
                          # Baseline anchor (B): forward the user's uploaded
@@ -2250,10 +2288,40 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
         ctx.emit(node.id, 100, "World step skipped")
         return
 
-    # Carry the topic's real population marginals INTO the world so the
-    # population builder can anchor 'public' agents to a real demographic
-    # microcosm (region/income/age/party sampled from these). Purely additive —
-    # absent marginals → agents built exactly as before.
+    # A structural fallback means the LLM world build failed and everything
+    # downstream runs on a skeleton. That used to be visible only in the server
+    # log while the run reported success and still produced a full report —
+    # surface it on the timeline so a degraded run is recognisable as one.
+    if world.get("_fallback"):
+        logger.warning(f"{node.id} world build FELL BACK to the structural "
+                       f"skeleton — domains/countries and the influence graph "
+                       f"are not model-derived for this run")
+        ctx.emit_event("world_degraded", {
+            "reason": "The world model could not be built from the LLM reply; "
+                      "a structural skeleton was used instead.",
+            "impact": "Influence graph, domains and country scope are "
+                      "approximate; population anchoring may be unavailable.",
+        })
+
+    # Anchor 'public' agents to real people. Two tiers, best first:
+    #   1. A vendored record pool (US ACS PUMS …) — whole sampled persons, so
+    #      the joint distribution (age x income x education) survives.
+    #   2. LLM-designed marginals — independent per-dimension draws, which
+    #      overstate rare combinations ~16x. Tagged LLM_ESTIMATED downstream.
+    # Purely additive: with neither, agents are built exactly as before.
+    try:
+        from . import population_pack
+        _pool = population_pack.resolve(world.get("countries"))
+        if _pool:
+            world["population"] = _pool
+            world["population_provenance"] = population_pack.describe(_pool)
+            logger.info(
+                f"{node.id} population anchored to {_pool.get('source_id')} "
+                f"({len(_pool.get('records') or []):,} sampled records, "
+                f"vintage {_pool.get('reference_year')})")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population pack skipped: {e}")
+
     try:
         _marg = (ta or {}).get("marginals")
         if isinstance(_marg, dict) and _marg:
@@ -2268,7 +2336,10 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
             # impact reports need.
             _pub_labels = [n.get("name") for n in (world.get("nodes") or [])
                            if isinstance(n, dict) and n.get("kind") == "public" and n.get("name")]
-            if _pub_labels:
+            # Skip this LLM call entirely when a record pool already anchored
+            # the public — the pool supersedes marginals, so generating them
+            # would only cost a call and muddy the provenance.
+            if _pub_labels and not world.get("population"):
                 _pm = world_builder.public_marginals(
                     ctx.requirement, world.get("countries"), _pub_labels)
                 if _pm:
@@ -2277,6 +2348,18 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
                                 f"{list(_pm.keys())} for affected public (org/gov topic)")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} public marginals skipped: {e}")
+
+    # Whatever tier supplied the demographics, record it. The report's method
+    # box reads this, so an estimate can never be presented as an observation.
+    if "population_provenance" not in world and world.get("marginals"):
+        try:
+            from . import population_pack as _pp
+            world["population_provenance"] = _pp.describe(None)
+            logger.info(f"{node.id} population NOT anchored — marginals are "
+                        f"LLM_ESTIMATED (no pack covers "
+                        f"{world.get('countries')})")
+        except Exception:  # noqa: BLE001
+            pass
 
     ctx.save("00_world.json", world)
     ctx.world = world
@@ -2329,11 +2412,54 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
             logger.warning(f"{node.id} derived ontology failed: {e}")
 
     try:
-        population = population_from_world.build_population(world, ctx.agent_count or 100)
+        # Stratify on the axis the report breaks findings down by, so thin
+        # subgroups get a usable denominator instead of the ~17 agents pure
+        # proportional allocation leaves them with. Weights undo the
+        # over-sampling at aggregation time.
+        _strat = world.get("stratify_by") or (
+            "income_group" if world.get("population") else None)
+        population = population_from_world.build_population(
+            world, ctx.agent_count or 100, stratify_by=_strat)
         ctx.save("00_population.json", population)
         ctx.population = population
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} population build failed: {e}")
+
+    # Computed subgroup composition — the report must write demographic
+    # findings from THIS, not from reading agent prose, and must honour its
+    # `reportable` flags. Cheap, deterministic, no LLM.
+    try:
+        from . import population_stats
+        _frame = population_stats.build_frame(ctx.population or [])
+        if _frame:
+            # True population shares from the pack, so the summary can name the
+            # groups that drew NO agents — reweighting cannot recover those,
+            # and without this they disappear from the report unremarked.
+            _truth = {}
+            _pool = world.get("population") or {}
+            for _i, _d in enumerate(_pool.get("dims") or []):
+                _acc, _tot = {}, 0.0
+                for _r in _pool.get("records") or []:
+                    _v = (_r.get("v") or [None])[_i] if _i < len(_r.get("v") or []) else None
+                    if _v is None:
+                        continue
+                    _w = float(_r.get("w", 1.0) or 1.0)
+                    _acc[_v] = _acc.get(_v, 0.0) + _w
+                    _tot += _w
+                if _tot > 0:
+                    _truth[_d] = {k: v / _tot for k, v in _acc.items()}
+            _summary = population_stats.summarize(_frame, truth=_truth)
+            _summary["provenance"] = world.get("population_provenance")
+            # Named to pair with 00_population.json and follow the stage-00
+            # convention (no letter suffix); it also sorts right after it.
+            ctx.save("00_population_stats.json", _summary)
+            _thin = len(_summary.get("not_reportable") or [])
+            logger.info(
+                f"{node.id} population stats: {_summary['anchored_agents']} "
+                f"anchored agents, {len(_summary['dimensions'])} dimensions, "
+                f"{_thin} subgroup(s) below n={population_stats.MIN_REPORTABLE_N}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population stats skipped: {e}")
 
     core = world_builder.decision_core(world)
     ctx.emit_event("world_built", {

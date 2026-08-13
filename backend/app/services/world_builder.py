@@ -244,6 +244,17 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
             if gid:
                 group_ids.append(gid)
 
+    # A population-angle world without a public node cannot anchor anyone: only
+    # kind == 'public' agents draw a demographic record. The fallback used to
+    # emit institutions and groups only, so a failed world build silently
+    # disabled population anchoring for the whole run.
+    angle = str(analysis.get("suggested_angle") or analysis.get("angle") or "")
+    if angle == "population" or analysis.get("needs_population"):
+        pid = _add("General public / households", "public", "public", 1, 4,
+                   "The affected population whose reactions drive the outcome")
+        if pid:
+            group_ids.append(pid)
+
     edges = []
     for cid in core_ids:
         for gid in group_ids:
@@ -252,7 +263,9 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
     return {
         "summary": analysis.get("summary") or topic,
         "domains": analysis.get("domains") or [],
-        "countries": [],
+        # Carry the country through: population_pack.resolve() reads this, and
+        # a hardcoded [] meant the pack could never be selected on this path.
+        "countries": [str(c) for c in (analysis.get("countries") or []) if str(c).strip()],
         "key_variables": [],
         "time_horizons": ["immediate (~1mo)", "short (~6mo)", "long (~2yr)"],
         "nodes": nodes,
@@ -383,6 +396,56 @@ def _document_grounding(doc_text: Optional[str] = None,
     return "".join(parts)
 
 
+def _parse_world_json(raw: str) -> Optional[Dict[str, Any]]:
+    """Extract the world object from a model reply, surviving truncation.
+
+    A greedy r"\\{.*\\}" match spans from the first brace to the LAST one in the
+    string; when the reply is cut off mid-object that last brace belongs to an
+    inner node, so the slice is malformed and the whole world is lost. Here we
+    take the balanced object when there is one, and otherwise salvage the
+    complete prefix (every node that finished writing) rather than discarding
+    a nearly-complete world.
+    """
+    if not raw:
+        return None
+    start = raw.find("{")
+    if start < 0:
+        return None
+    body = raw[start:]
+    # Balanced scan — stop at the brace that closes the opening one.
+    depth, in_str, esc = 0, False, False
+    for i, ch in enumerate(body):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(body[:i + 1])
+                except json.JSONDecodeError:
+                    break
+    try:
+        from ..utils.llm_client import _salvage_truncated_json
+    except ImportError:  # pragma: no cover - standalone import path
+        return None
+    obj = _salvage_truncated_json(body)
+    if isinstance(obj, dict):
+        logger.warning(f"build_world: reply was truncated ({len(raw)} chars); "
+                       f"salvaged {len(obj.get('nodes') or [])} complete nodes")
+        return obj
+    return None
+
+
 def build_world(topic: str,
                 analysis: Optional[Dict[str, Any]] = None,
                 complete_fn: Optional[CompleteFn] = None,
@@ -413,7 +476,14 @@ def build_world(topic: str,
     analysis = analysis or {}
     if complete_fn is None:
         try:
-            from .llm_adapter import complete as complete_fn  # type: ignore
+            import functools
+            from .llm_adapter import complete as _complete  # type: ignore
+            # The world model is the LONGEST structured output in the pipeline
+            # (dozens of nodes + an edge list). llm_adapter.complete defaults to
+            # max_tokens=800, which was chosen for short persona/survey calls;
+            # inheriting it here truncated the JSON mid-object at ~2.8-3.0k chars
+            # and sent every complex topic down the structural fallback.
+            complete_fn = functools.partial(_complete, max_tokens=8000)
         except ImportError:
             complete_fn = None
 
@@ -435,14 +505,19 @@ def build_world(topic: str,
                 "Build the world now. Output ONLY the JSON object.")
         try:
             raw = complete_fn(_WORLD_SYS, user) or ""
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            world = _validate(json.loads(m.group(0))) if m else None
+            world = _validate(_parse_world_json(raw))
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"build_world LLM step failed: {e}")
+            logger.warning(f"build_world LLM step failed: {e} "
+                           f"(raw output {len(raw) if 'raw' in dir() else 0} chars)")
             world = None
         if world:
             world["topic"] = topic
             world["angle"] = angle
+            # Scoping already identified the country; don't lose the anchor just
+            # because the world JSON omitted it.
+            if not world.get("countries") and analysis.get("countries"):
+                world["countries"] = [str(c) for c in analysis["countries"]
+                                      if str(c).strip()]
             n_core = sum(1 for x in world["nodes"] if x["authority"] >= 4)
             logger.info(f"build_world: {len(world['nodes'])} nodes "
                         f"({n_core} decision-core), {len(world['edges'])} influence edges")

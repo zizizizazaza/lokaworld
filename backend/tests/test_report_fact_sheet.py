@@ -421,3 +421,78 @@ class TestApplyAuditAutofix:
         out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
         assert out == _DOC
         assert issues[0]["autofix"] == "skipped_error"
+
+
+class TestAutofixOnlyTouchesNumbers:
+    """This pass fixes NUMBERS; anything else is unmandated editorial drift.
+
+    One shipped report recorded 18 "applied" fixes of which 14 were byte-
+    identical to the original and one quietly deleted information — "30 states
+    and the District of Columbia" became "30 states" — on a finding whose own
+    problem text said the original was consistent. Replayed across four
+    reports, the two guards below take 35 applied rewrites down to 11, and
+    every one of the 11 is a real numeric correction.
+    """
+
+    def test_believes_the_auditor_when_it_says_no_change_needed(self):
+        # The auditor files these at severity "high" all the same, so severity
+        # cannot filter them — and the call is skipped, not just the rewrite.
+        llm = _StubLLM(chat_response="anything at all")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(suggestion="No change needed.")]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_change_needed"
+        assert not llm.chat_calls, "should not spend a call on a benign finding"
+
+    @pytest.mark.parametrize("suggestion", [
+        "No change needed", "no change required.", "None", "N/A",
+    ])
+    def test_no_change_phrasings(self, suggestion):
+        llm = _StubLLM(chat_response="rewrite")
+        _, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(suggestion=suggestion)]}, None)
+        assert issues[0]["autofix"] == "skipped_no_change_needed"
+
+    def test_identical_rewrite_is_not_applied(self):
+        llm = _StubLLM(chat_response=_QUOTE)
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_number_change"
+
+    def test_wording_only_rewrite_is_not_applied(self):
+        # The real regression: same numbers, words removed. Blocking this is
+        # the whole point — a "fix" that only deletes prose is not a fix.
+        llm = _StubLLM(chat_response="the GDP contribution equals SGD 65-75M")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_number_change"
+
+    def test_a_real_number_change_still_applies(self):
+        llm = _StubLLM(chat_response="the GDP contribution equals SGD 200-300M")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert "SGD 200-300M" in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_a_unit_only_correction_still_applies(self):
+        # Numbers alone would call this unchanged, which would block a genuine
+        # magnitude fix — hence the signature includes the unit word.
+        doc = "Intro.\n\nThe programme costs about SGD 30.2 million a year.\n"
+        llm = _StubLLM(chat_response="The programme costs about SGD 30.2 billion a year")
+        out, issues = apply_audit_autofix(
+            llm, doc,
+            {"issues": [_issue(quote="The programme costs about SGD 30.2 million a year",
+                               suggestion="fact sheet says billion")]},
+            None)
+        assert "30.2 billion" in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_percent_sign_counts_as_a_unit(self):
+        doc = "Intro.\n\nPass-through reaches 0.3 percent of the index.\n"
+        llm = _StubLLM(chat_response="Pass-through reaches 0.3% of the index")
+        out, issues = apply_audit_autofix(
+            llm, doc,
+            {"issues": [_issue(quote="Pass-through reaches 0.3 percent of the index")]},
+            None)
+        # "percent" -> "%" is a real signature change, so it is allowed through;
+        # the guard only blocks rewrites that touch no numeric token at all.
+        assert issues[0]["autofix"] == "applied" and "0.3%" in out

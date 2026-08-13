@@ -111,6 +111,11 @@ def generate_report():
         run_key_variables = [str(v).strip()[:60] for v in _raw_kv if str(v).strip()][:12]
         # C1: compact summary of the no-event baseline sim (deviation reference).
         run_baseline_summary = str(data.get('baseline_summary') or '').strip()[:2000] or None
+        # Computed demographic composition of the simulated public (rendered
+        # from 00_population_stats.json by the workflow). Carried into every
+        # section prompt so subgroup claims rest on the table rather than on
+        # the model's reading of agent dialogue.
+        run_population_md = str(data.get('population_md') or '').strip()[:12000] or None
         # Forecast horizon + confidence — POSTed by the workflow but previously
         # dropped here, so the fact sheet & framing always used the "4w" default.
         run_time_horizon = str(data.get('time_horizon') or '4w').strip()[:8] or '4w'
@@ -228,6 +233,7 @@ def generate_report():
                     user_doc=run_doc_text,
                     key_variables=run_key_variables,
                     baseline_summary=run_baseline_summary,
+                    population_md=run_population_md,
                     time_horizon=run_time_horizon,
                     confidence_level=run_confidence_level,
                 )
