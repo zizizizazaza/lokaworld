@@ -12,6 +12,7 @@
 
 import json
 import math
+import re
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime
@@ -869,17 +870,84 @@ class SimulationConfigGenerator:
         # 记录每种类型已使用的 agent 索引，避免重复使用同一个 agent。
         # `_FALLBACK_KEY` 让类型匹配失败的那条路径也参与轮换。
         used_indices: Dict[str, int] = {}
-        
+
+        # 种子帖决定第一轮冲击从图上的哪些节点出发，所以它落在哪个**节点**比落在
+        # 哪个 agent 上更重要。实测：5 条种子（MediaOutlet / PollingOrganization /
+        # Person / ResearchInstitute）全部落到 federal_reserve —— 类型匹配全部落空，
+        # 而兜底按 influence 排序轮换时，同一节点的 agent 因为继承同一个 influence
+        # 而彼此相邻，轮换 5 次都还在那 11 个联储的人里面。结果是图上三条平行的
+        # 入口链（燃油 / 食品 / 货币）只有一条被点亮，而报告的核心结论恰恰关于
+        # 另外两条。
+        by_node: Dict[str, List[AgentActivityConfig]] = {}
+        for a in agent_configs:
+            if a.node_id:
+                by_node.setdefault(a.node_id, []).append(a)
+        node_order = list(by_node.keys())
+
+        world = getattr(self, "world", None) or {}
+        world_nodes = world.get("nodes") or []
+
+        def _norm(s: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+        # poster_type → 世界节点。LLM 写的 poster_type 用的是真实机构名
+        # ("Bureau of Labor Statistics"、"Federal Reserve"、"Census Bureau")，
+        # 和节点名高度重合，比拿它去比 entity_type 靠谱得多。
+        node_by_key: Dict[str, str] = {}
+        for n in world_nodes:
+            nid = n.get("id")
+            if not nid or nid not in by_node:
+                continue
+            for key in (_norm(n.get("name")), _norm(nid)):
+                if key:
+                    node_by_key.setdefault(key, nid)
+
+        # 已经被种子帖用掉的节点。跨节点轮换会优先跳过它们 —— 种子帖的作用是
+        # 决定第一轮冲击从哪些节点起跳，落在 5 个不同节点比落在 5 个不同 agent
+        # 有用得多。
+        seeded_nodes: set = set()
+
+        def _pick_from_node(nid: str) -> Optional[int]:
+            pool = by_node.get(nid) or []
+            if not pool:
+                return None
+            k = f"node::{nid}"
+            i = used_indices.get(k, 0) % len(pool)
+            used_indices[k] = i + 1
+            return pool[i].agent_id
+
+        def _match_node(ptype_raw: str) -> Optional[str]:
+            key = _norm(ptype_raw)
+            if not key:
+                return None
+            if key in node_by_key:
+                return node_by_key[key]
+            # 一方包含另一方即可（"federalreserve" vs "federalreservesystem"）
+            for k, nid in node_by_key.items():
+                if len(k) >= 5 and (k in key or key in k):
+                    return nid
+            return None
+
         updated_posts = []
         for post in event_config.initial_posts:
-            poster_type = post.get("poster_type", "").lower()
+            poster_type_raw = post.get("poster_type", "")
+            poster_type = poster_type_raw.lower()
             content = post.get("content", "")
-            
+
             # 尝试找到匹配的 agent
             matched_agent_id = None
-            
+
+            # 0. 先按世界节点匹配 —— 这一步决定冲击从哪个节点起跳
+            _nid = _match_node(poster_type_raw)
+            if _nid:
+                matched_agent_id = _pick_from_node(_nid)
+                if matched_agent_id is not None:
+                    seeded_nodes.add(_nid)
+
             # 1. 直接匹配
-            if poster_type in agents_by_type:
+            if matched_agent_id is not None:
+                pass
+            elif poster_type in agents_by_type:
                 agents = agents_by_type[poster_type]
                 idx = used_indices.get(poster_type, 0) % len(agents)
                 matched_agent_id = agents[idx].agent_id
@@ -900,20 +968,34 @@ class SimulationConfigGenerator:
             
             # 3. 如果仍未找到，使用影响力最高的 agent
             if matched_agent_id is None:
-                # 兜底：按影响力排序后**轮换**，不是每次都取第一个。
-                # 原实现固定取 sorted_agents[0]，于是当所有帖子都匹配不上类型时
-                # （poster_type 与 entity_type 用词不同就会发生），10 条种子帖全部
-                # 派给同一个 agent —— 实测 {agent_id 13: 10 条}，Discussion 首屏
-                # 连着 6 条同一个人、同一秒的帖子，看起来像刷屏。
-                logger.warning(
-                    f"未找到类型 '{poster_type}' 的匹配 Agent，按影响力轮换分配")
-                if agent_configs:
+                # 兜底：跨**节点**轮换，不是在扁平的 influence 序里轮换。
+                # 上一版按 influence 排序后轮换，而 influence 是从节点继承的 ——
+                # 同一节点的 agent 值相同、排序后彼此相邻，于是 5 次轮换全落在
+                # 同一个节点的 11 个人里。轮换生效了，却退化成"节点内轮换"。
+                # 匹配不上任何世界节点（"Energy Information Administration"、
+                # "Truck Driver" —— LLM 编的角色不在图的 17 个节点里）。
+                # 一律走跨节点轮换，且**优先还没被种子占用的节点**：种子帖的价值
+                # 在于第一轮从多少个节点同时起跳。实测这张图有三条平行入口链
+                # （货币 / 燃油 / 食品），全部种子挤在一条上时，报告的核心结论
+                # ——"油价降了但菜价没降"——所依赖的另外两条从未被点亮。
+                logger.info(
+                    f"'{poster_type}' 不对应任何世界节点，按节点轮换分配起跳点")
+                if node_order:
+                    unseeded = [n for n in node_order if n not in seeded_nodes]
+                    ring = unseeded or node_order
+                    i = used_indices.get(self._FALLBACK_KEY, 0) % len(ring)
+                    used_indices[self._FALLBACK_KEY] = i + 1
+                    _pick = ring[i]
+                    matched_agent_id = _pick_from_node(_pick)
+                    if matched_agent_id is not None:
+                        seeded_nodes.add(_pick)
+                if matched_agent_id is None and agent_configs:
                     sorted_agents = sorted(
                         agent_configs, key=lambda a: a.influence_weight, reverse=True)
-                    idx = used_indices.get(self._FALLBACK_KEY, 0) % len(sorted_agents)
+                    idx = used_indices.get("__flat__", 0) % len(sorted_agents)
                     matched_agent_id = sorted_agents[idx].agent_id
-                    used_indices[self._FALLBACK_KEY] = idx + 1
-                else:
+                    used_indices["__flat__"] = idx + 1
+                elif matched_agent_id is None:
                     matched_agent_id = 0
             
             updated_posts.append({

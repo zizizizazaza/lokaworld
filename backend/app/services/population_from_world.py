@@ -205,14 +205,41 @@ def _objective_constraint(node: Dict[str, Any]) -> tuple:
 
 
 def _upstream_names(node_id: str, nodes_by_id: Dict[str, Dict], edges: List[Dict]) -> List[str]:
-    """Names of the nodes that feed INTO this node on the influence graph — who
-    this agent reacts to. Includes channels (the signals it watches)."""
-    ups = []
-    for e in edges:
-        if e.get("to") == node_id:
-            src = nodes_by_id.get(e.get("from"))
-            if src and src["name"] not in ups:
+    """Names of the nodes that feed INTO this node — who this agent reacts to.
+
+    Channel nodes are traversed THROUGH, not listed. A channel is a transmission
+    variable ("Inflation Expectations", "Fuel Price Channel") and carries no
+    agents, so naming it as an upstream gives the agent nobody to react to.
+    Measured on a shipped run: 84 of 296 listens_to entries (28%) pointed at a
+    node with zero agents, and the public node's upstreams resolved to 53 of 205
+    agents — the `Fed → Inflation Expectations → Households` path was dead
+    because the middle hop is unpopulated. Walking through the channel to the
+    actors behind it is what that edge was drawn to express.
+
+    Channels still shape the result: they decide WHICH actors end up upstream.
+    """
+    seen_nodes = {node_id}
+    ups: List[str] = []
+
+    def _walk(target: str, depth: int) -> None:
+        if depth > 4:                      # cycle/really long chain guard
+            return
+        for e in edges:
+            if e.get("to") != target:
+                continue
+            src_id = e.get("from")
+            if not src_id or src_id in seen_nodes:
+                continue
+            seen_nodes.add(src_id)
+            src = nodes_by_id.get(src_id)
+            if not src:
+                continue
+            if src.get("kind") == "channel":
+                _walk(src_id, depth + 1)   # transparent: keep going upstream
+            elif src["name"] not in ups:
                 ups.append(src["name"])
+
+    _walk(node_id, 0)
     return ups[:5]
 
 

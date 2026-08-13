@@ -46,13 +46,95 @@ def _cfg(i, etype, influence=1.0):
         entity_type=etype, influence_weight=influence)
 
 
-def _assign(posts, configs):
+def _assign(posts, configs, world=None):
     gen = SimulationConfigGenerator.__new__(SimulationConfigGenerator)
+    gen.world = world
     ev = EventConfig(initial_posts=[{"content": c, "poster_type": t}
                                     for c, t in posts],
                      scheduled_events=[], hot_topics=[], narrative_direction="")
     out = gen._assign_initial_post_agents(ev, configs)
     return [p["poster_agent_id"] for p in out.initial_posts]
+
+
+# A world with three parallel entry chains, like the shipped one: monetary,
+# fuel and grocery all reach households by different paths.
+WORLD = {"nodes": [
+    {"id": "federal_reserve", "name": "Federal Reserve System", "kind": "institution"},
+    {"id": "bls", "name": "Bureau of Labor Statistics", "kind": "institution"},
+    {"id": "usda", "name": "U.S. Department of Agriculture", "kind": "institution"},
+    {"id": "fuel_retailers", "name": "Fuel Retailers", "kind": "group"},
+    {"id": "households", "name": "U.S. Households", "kind": "public"},
+]}
+
+
+def _node_cfg(i, node_id, influence=1.0):
+    return AgentActivityConfig(
+        agent_id=i, entity_uuid=f"u{i}", entity_name=f"E{i}",
+        entity_type="institution", node_id=node_id, influence_weight=influence)
+
+
+# Five agents per node, and the federal_reserve ones carry the top influence —
+# the shape that made influence-ordered rotation stay inside one node.
+NODE_CONFIGS = (
+    [_node_cfg(i, "federal_reserve", 1.67) for i in range(0, 5)]
+    + [_node_cfg(i, "bls", 1.33) for i in range(5, 10)]
+    + [_node_cfg(i, "usda", 1.0) for i in range(10, 15)]
+    + [_node_cfg(i, "fuel_retailers", 1.0) for i in range(15, 20)]
+    + [_node_cfg(i, "households", 1.33) for i in range(20, 25)]
+)
+_NODE_OF = {c.agent_id: c.node_id for c in NODE_CONFIGS}
+
+
+class TestSeedsSpreadAcrossNodes:
+    """Seed posts decide which graph nodes the shock starts from, so landing on
+    five NODES matters far more than landing on five agents.
+
+    Shipped symptom: five seeds (MediaOutlet / PollingOrganization / Person /
+    ResearchInstitute) all landed on federal_reserve. Type matching missed
+    entirely, and the influence-ordered fallback rotation stayed inside one node
+    because influence is inherited per node — the eleven Fed agents sort
+    adjacently. One of the graph's three entry chains was lit; the report's
+    headline finding depended on the other two.
+    """
+
+    def test_institution_names_match_their_node(self):
+        ids = _assign([("a", "Federal Reserve"), ("b", "Bureau of Labor Statistics"),
+                       ("c", "U.S. Department of Agriculture")],
+                      NODE_CONFIGS, WORLD)
+        assert [_NODE_OF[i] for i in ids] == ["federal_reserve", "bls", "usda"]
+
+    def test_partial_name_still_matches(self):
+        ids = _assign([("a", "Federal Reserve System")], NODE_CONFIGS, WORLD)
+        assert _NODE_OF[ids[0]] == "federal_reserve"
+
+    def test_unmatched_types_spread_to_unseeded_nodes(self):
+        # "Truck Driver" / "Community Food Bank" are roles the LLM invented that
+        # the graph does not model — they must still light up a fresh chain.
+        ids = _assign([("a", "Truck Driver"), ("b", "Community Food Bank"),
+                       ("c", "Energy Information Administration")],
+                      NODE_CONFIGS, WORLD)
+        assert len({_NODE_OF[i] for i in ids}) == 3
+
+    def test_five_seeds_reach_five_nodes(self):
+        ids = _assign([(f"p{i}", "Unmatched Role") for i in range(5)],
+                      NODE_CONFIGS, WORLD)
+        assert len({_NODE_OF[i] for i in ids}) == 5
+
+    def test_rotation_prefers_nodes_no_seed_has_taken(self):
+        # A named match takes federal_reserve; the unmatched ones should go
+        # elsewhere rather than piling onto it again.
+        ids = _assign([("a", "Federal Reserve"), ("b", "Role X"), ("c", "Role Y")],
+                      NODE_CONFIGS, WORLD)
+        assert _NODE_OF[ids[0]] == "federal_reserve"
+        assert "federal_reserve" not in {_NODE_OF[i] for i in ids[1:]}
+
+    def test_more_seeds_than_nodes_wraps_without_crashing(self):
+        ids = _assign([(f"p{i}", "Role") for i in range(9)], NODE_CONFIGS, WORLD)
+        assert len(ids) == 9 and len({_NODE_OF[i] for i in ids}) == 5
+
+    def test_no_world_falls_back_to_the_old_rotation(self):
+        ids = _assign([(f"p{i}", "Role") for i in range(3)], NODE_CONFIGS, None)
+        assert len(set(ids)) > 1
 
 
 CONFIGS = [_cfg(0, "PollingFirm", 1.0), _cfg(1, "MediaOutlet", 3.0),

@@ -454,7 +454,16 @@ def _bare_outline_titles(sections) -> List[str]:
 # 50-59 rise is a compositional detail). At 15 words there is room for one
 # claim and its qualifier, which is exactly the trade we want the planner to
 # make: drop the second finding, not the condition that makes the first true.
-_MAX_TITLE_CLAUSE_WORDS = 15
+#
+# Recalibrated 15 → 20 against the 528 shipped titles that carry a clause.
+# 15 sat at p90, but the 16-18 band is mostly clean single-claim work — "Core
+# Findings — Job is the only milestone where the youngest and oldest diverge by
+# more than 10 points" is 16 words and exactly right. Flagging it cost a retry
+# and taught the planner nothing. The stuffing that actually hurts starts around
+# 20 (p96): three findings strung together, and the UI truncates them anyway.
+# The >=2-joins rule below is what catches stuffing at any length, so lifting the
+# word cap does not let the 30-word example above through.
+_MAX_TITLE_CLAUSE_WORDS = 20
 _TITLE_SECOND_CLAIM_RE = re.compile(
     r";|\bwhile\b|\bwhereas\b|\bbut also\b|，而|；|、而", re.I)
 
@@ -487,6 +496,64 @@ def _overlong_outline_titles(sections) -> List[str]:
         elif joins >= 2:
             bad.append(f"{raw} — 结论小句里串了 {joins + 1} 个结论")
     return bad
+
+
+def _shorten_title_prompt(offenders: List[str]) -> str:
+    """A repair prompt for overlong titles alone — no outline context.
+
+    Kept narrow on purpose. The previous design asked for the whole outline
+    again and scored 0/6 on shipped runs, partly because the instruction
+    contradicted itself: "fit in 15 words" AND "keep every qualifier or the
+    title states the reverse of its own finding". For a genuinely three-claim
+    finding both cannot hold, so the model changed nothing (two runs returned a
+    byte-identical title). Naming which claim to drop resolves it.
+    """
+    return (
+        "以下章节标题的结论小句太长或串了多个结论。请逐条改写,只返回 JSON:\n"
+        + "\n".join(f"  - {x}" for x in offenders)
+        + "\n\n规则:\n"
+        f"1. 保留破折号前的类型词(Executive Summary / Core Findings 等)不变。\n"
+        f"2. 破折号后只说**一个**结论,≤{_MAX_TITLE_CLAUSE_WORDS} 词。\n"
+        "3. 删掉次要结论,不要删限定词 —— 让结论成立的条件(某个子群、某个"
+        "情景、某个时间窗)必须留在标题里。删限定词会让标题说出与本章结论"
+        "相反的话,这比标题长更严重。\n"
+        "4. 不要用分号或 while/whereas/而 再挂一句。\n\n"
+        '返回格式:{"titles": [{"old": "原标题", "new": "改写后标题"}]}'
+    )
+
+
+def _apply_title_repairs(sections, repairs) -> int:
+    """Splice repaired titles back in. Returns how many actually landed.
+
+    A repair is refused unless it (a) matches a section, (b) keeps the type
+    word, and (c) genuinely passes the rule now — otherwise a model that
+    "repairs" a title into a different violation would be trusted blindly, and
+    the original at least came from the outline call that had full context.
+    """
+    by_title = {}
+    for s in sections:
+        t = (getattr(s, "title", "") or "").strip()
+        if t:
+            by_title.setdefault(t, []).append(s)
+    landed = 0
+    for r in repairs or []:
+        old = ((r or {}).get("old") or "").strip()
+        new = ((r or {}).get("new") or "").strip()
+        if not old or not new or old not in by_title:
+            continue
+        old_prefix = re.split(r"[—–:]", old, 1)[0].strip().lower()
+        new_prefix = re.split(r"[—–:]", new, 1)[0].strip().lower()
+        if old_prefix != new_prefix:
+            continue                       # type word must survive: it navigates
+        if _overlong_outline_titles([type("_S", (), {"title": new})]):
+            continue                       # still violating — keep the original
+        for s in by_title[old]:
+            try:
+                s.title = new
+                landed += 1
+            except Exception:
+                pass
+    return landed
 
 
 def _build_config_hints(section_title: str,
@@ -3492,25 +3559,17 @@ class ReportAgent:
                         for s in (response.get("sections") or [])
                     ]
                     _bare = _bare_outline_titles(_stub_sections)
-                    # The opposite failure, same remedy: a title that packs
-                    # three findings in has dropped the qualifiers that made
-                    # each true, and one shipped chapter's title stated the
-                    # reverse of its own finding as a result.
-                    _long = _overlong_outline_titles(_stub_sections)
-                    if not _bare and _long and _attempt < 2:
-                        logger.warning(
-                            "outline attempt %d/3 returned overlong titles "
-                            "%s — re-prompting", _attempt + 1, _long)
-                        _nudge = (
-                            "\n\n⚠️ 上一次的章节标题违反了 3b/3c:\n"
-                            + "\n".join(f"  - {x}" for x in _long)
-                            + "\n一个标题只说一个结论,破折号后 ≤15 词,不要用分号或 "
-                            "while/而 再挂一句。若该结论只在某个子群或情景下成立,"
-                            "限定词必须留在标题里 —— 删掉限定词会让标题说出与报告"
-                            "结论相反的话。放不下就换一个更干净的结论。重新输出完整 JSON。"
-                        )
-                        response = None
-                        continue
+                    # The opposite failure — a title packing three findings in,
+                    # having dropped the qualifiers that made each one true — is
+                    # repaired in place, not re-prompted for.
+                    #
+                    # Regenerating the whole outline to fix a subset of titles
+                    # Regenerating the whole outline to fix a subset of titles
+                    # measured 0/6 on shipped runs: it burned two extra calls per
+                    # report and shipped the violation anyway, because a rewrite
+                    # that fixes title A is free to break title B (one run went
+                    # 2 violations → 3). Shortening a clause needs no outline
+                    # context, so it gets its own narrow call below.
                     if _bare and _attempt < 2:
                         logger.warning(
                             "outline attempt %d/3 returned bare template titles "
@@ -3563,6 +3622,29 @@ class ReportAgent:
                     role=role,
                     expected_charts=charts,
                 ))
+
+            # One narrow repair call for overlong titles, instead of two whole-
+            # outline regenerations. Failing it is cosmetic — a long title still
+            # reads — so every error here is swallowed and the outline ships.
+            _long = _overlong_outline_titles(sections)
+            if _long:
+                logger.warning("outline returned %d overlong title(s) — "
+                               "repairing in place: %s", len(_long), _long)
+                try:
+                    _fix = self.llm.chat_json(
+                        messages=[{"role": "user",
+                                   "content": _shorten_title_prompt(_long)}],
+                        temperature=0.2,
+                        max_tokens=1024,
+                    )
+                    _landed = _apply_title_repairs(
+                        sections, (_fix or {}).get("titles"))
+                    _still = _overlong_outline_titles(sections)
+                    logger.info("title repair: %d/%d rewritten, %d still over",
+                                _landed, len(_long), len(_still))
+                except Exception as _te:
+                    logger.warning("title repair call failed, keeping the "
+                                   "planner's titles: %s", _te)
 
             outline = ReportOutline(
                 # A valid-JSON response that still omits the title → scenario-

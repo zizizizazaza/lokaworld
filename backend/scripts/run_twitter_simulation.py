@@ -557,20 +557,55 @@ class TwitterSimulationRunner:
 
         return create_camel_model(llm_model, llm_base_url)
     
+    def _shift_to_populated_hour(self, hour: int) -> int:
+        """把模拟时钟推进到确实有人在线的小时。
+
+        起点原本写死为 8（注释说"agent 的 active_hours 普遍是 8-23"），但作息是
+        LLM 按话题生成的：一次英国银行业的运行给出 9–18，于是 8 点 0/204 人，
+        两轮里的第一轮整轮空转 —— 付了两轮的钱只拿到一轮内容。低谷时段同理，
+        同一份配置里 12 点只有 5 人、13 点只有 1 人。
+
+        只挪时钟、不改任何倍率语义；找不到有人的小时就原样返回，由激活函数里
+        的兜底接手。
+        """
+        cfgs = self.config.get("agent_configs", []) or []
+        if not cfgs:
+            return hour
+        default = list(range(8, 23))
+        for step in range(24):
+            h = (hour + step) % 24
+            if any(h in (c.get("active_hours") or default) for c in cfgs):
+                if step:
+                    print(f"  ⏩ {hour} 点无人在线，时钟推进到 {h} 点")
+                return h
+        return hour
+
     def _get_active_agents_for_round(
-        self, 
-        env, 
+        self,
+        env,
         current_hour: int,
-        round_num: int
+        round_num: int,
+        acted_nodes: Optional[set] = None
     ) -> List:
         """
         根据时间和配置决定本轮激活哪些Agent
-        
+
+        边驱动传导：若上一轮行动过的节点 acted_nodes 非空，则影响力图上它们的
+        **下游节点**的 agent 本轮激活概率被放大 —— 冲击沿图向下游传导。
+
+        这段逻辑此前只存在于 run_parallel_simulation.py。twitter 版的签名里连
+        参数都没有，所以在单平台（SIM_PLATFORM=twitter，实际的默认跑法）下，
+        世界模型的 17–22 条边**一次都没参与过计算** —— 不是"第 1 轮没有上一轮"，
+        而是根本没实现。把轮数开到 100 也不会有任何传导。
+
+        无 world_edges / 无 acted_nodes 时完全退回原随机行为。
+
         Args:
             env: OASIS环境
             current_hour: 当前模拟小时（0-23）
             round_num: 当前轮数
-            
+            acted_nodes: 上一轮行动过的 agent 所属的节点 id 集合
+
         Returns:
             激活的Agent列表
         """
@@ -597,27 +632,48 @@ class TwitterSimulationRunner:
         target_count = _activation_target(
             len(agent_configs), activation_rate, base_min, multiplier)
 
-        # 根据每个Agent的配置计算激活概率
-        candidates = []
-        for cfg in agent_configs:
-            agent_id = cfg.get("agent_id", 0)
-            active_hours = cfg.get("active_hours", list(range(8, 23)))
-            activity_level = cfg.get("activity_level", 0.5)
-            
-            # 检查是否在活跃时间
-            if current_hour not in active_hours:
-                continue
-            
-            # 根据活跃度计算概率
-            if random.random() < activity_level:
-                candidates.append(agent_id)
-        
+        # 上一轮行动者在影响力图上的直接下游 → 这一轮更可能开口。
+        downstream = set()
+        if acted_nodes:
+            for e in (self.config.get("world_edges") or []):
+                if e.get("from") in acted_nodes and e.get("to"):
+                    downstream.add(e.get("to"))
+
+        def _boosted(cfg):
+            lv = cfg.get("activity_level", 0.5)
+            if downstream and cfg.get("node_id") in downstream:
+                lv = min(1.0, lv * 1.6)
+            return lv
+
+        # 在本时段作息内的 agent。
+        in_hours = [c for c in agent_configs
+                    if current_hour in (c.get("active_hours") or list(range(8, 23)))]
+
+        # 兜底 1：本时段一个人都不活跃 → **忽略作息**，而不是产出空轮。
+        # 一个空轮意味着用户付了一轮的钱、拿到零条内容；相比之下"某人在非工作
+        # 时间发了帖"是小得多的代价。实测踩过：SIM_START_HOUR 写死为 8，而这次
+        # 的作息是 LLM 按英国银行业生成的 9–18 点，8 点整整 0/204 人 —— 两轮的
+        # 运行只跑出一轮内容。写死的起点迟早会撞上某个话题的作息。
+        if not in_hours:
+            print(f"  ⚠ {current_hour} 点无人处于活跃时段 —— 本轮忽略作息限制")
+            in_hours = list(agent_configs)
+
+        # 根据活跃度抛硬币
+        candidates = [c.get("agent_id", 0) for c in in_hours
+                      if random.random() < _boosted(c)]
+
+        # 兜底 2：硬币全没过 → 取活跃度最高的几个。小池子 + 低 activity_level
+        # 时这是真会发生的（10 人 × 0.1 有 35% 概率一个都不中）。
+        if not candidates:
+            top = sorted(in_hours, key=_boosted, reverse=True)[:max(1, target_count)]
+            candidates = [c.get("agent_id", 0) for c in top]
+
         # 随机选择
         selected_ids = random.sample(
-            candidates, 
+            candidates,
             min(target_count, len(candidates))
         ) if candidates else []
-        
+
         # 转换为Agent对象
         active_agents = []
         for agent_id in selected_ids:
@@ -730,29 +786,53 @@ class TwitterSimulationRunner:
         # 主模拟循环
         print("\n开始模拟循环...")
         start_time = datetime.now()
-        
+
+        # agent_id → 影响力图节点。今天起 agent_configs 由 population 构建，
+        # 所以 node_id 覆盖率是 100%（此前只有 3/50，传导即使实现了也几乎匹配不上）。
+        _node_of = {c.get("agent_id"): c.get("node_id")
+                    for c in self.config.get("agent_configs", []) if c.get("node_id")}
+        # Round 1 has a previous round after all: the seed posts. Starting from
+        # an empty set meant a single-round run got no propagation at all, and
+        # even a multi-round one wasted its first round on pure randomness.
+        # Seeding from the seed posters makes round 1 answer the question the
+        # graph exists to answer — "who reacts to this shock first".
+        _acted_nodes = {
+            _node_of.get(p.get("poster_agent_id"))
+            for p in (event_config.get("initial_posts") or [])
+            if _node_of.get(p.get("poster_agent_id"))
+        }
+        if _acted_nodes:
+            print(f"传导起点（种子帖所在节点）: {sorted(_acted_nodes)}")
+
         for round_num in range(total_rounds):
             # 计算当前模拟时间
             simulated_minutes = round_num * minutes_per_round
             simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
             simulated_day = simulated_minutes // (60 * 24) + 1
-            
-            # 获取本轮激活的Agent
+            # 空轮是最贵的失败：一轮的成本、零条内容。先把钟拨到有人的时段。
+            simulated_hour = self._shift_to_populated_hour(simulated_hour)
+
+            # 获取本轮激活的Agent（带上一轮的行动节点 → 边驱动传导）
             active_agents = self._get_active_agents_for_round(
-                self.env, simulated_hour, round_num
+                self.env, simulated_hour, round_num, _acted_nodes
             )
-            
+
             if not active_agents:
                 continue
-            
+
             # 构建动作
             actions = {
                 agent: LLMAction()
                 for _, agent in active_agents
             }
-            
+
             # 执行动作
             await self.env.step(actions)
+
+            # 本轮的行动者成为下一轮的上游 → 其下游节点获得激活加成。
+            if _node_of:
+                _acted_nodes = {_node_of.get(aid) for aid, _ in active_agents
+                                if _node_of.get(aid)}
             
             # 打印进度
             if (round_num + 1) % 10 == 0 or round_num == 0:

@@ -66,9 +66,15 @@ class TestStuffedTitlesAreRejected:
         assert len(errs) == 1 and "3 个结论" in errs[0]
 
     def test_long_clause_without_any_separator(self):
+        # Length alone is enough — no semicolon or "while" needed. Rewritten
+        # when the cap moved 15 → 20: the original example was 17 words, which
+        # the recalibrated rule passes on purpose (16-18 is where the clean
+        # single-claim titles live). The defect it stands for is a noun-pile
+        # long enough that the UI truncates it.
         errs = _check(
             "Situation Assessment: The Policy Shock and the Households It Hits "
-            "and Who Earns Between Seven and Twelve Dollars Today")
+            "and Who Earns Between Seven and Twelve Dollars Today Across Every "
+            "Region the Survey Reached")
         assert len(errs) == 1 and "超过" in errs[0]
 
 

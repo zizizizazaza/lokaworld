@@ -437,3 +437,97 @@ interpreting these results. **Input-Output analysis** makes visible…
 prompt 里根本不存在的叙述，标签检查抓不到，仍需现有的形状检测器。
 
 **所以这不是根治**，是把七分之一的形态换成了一整类（所有带标签的指令，含未来新增的）。
+
+---
+
+## 10. 标题长度规则会开火，但从来修不好（已修）
+
+### 证据
+
+规则本身没坏 —— 它每次都正确识别出违规标题。坏的是**修复形状**。
+翻 docker 日志里 6 次真实运行：
+
+| 运行 | attempt 1 | attempt 2 | 落地结果 |
+|---|---|---|---|
+| 03:45 | 2 违规 | **3 违规** | 带违规发布 |
+| 04:06 | 4 违规 | 2 违规 | 带违规发布 |
+| 04:57 | 5 违规 | 5 违规 | 带违规发布 |
+| 07:38 | 1 违规 | 1 违规（**标题一字未改**） | 带违规发布 |
+| 11:36 | 6 违规 | 5 违规 | 带违规发布 |
+
+**6 次 0 成功**，每份报告白烧 2 次额外 LLM 调用。
+
+### 两个根因
+
+**1. 修复形状错了。** 它让模型**重新生成整个 outline**。修 A 可以弄坏 B ——
+03:45 那次从 2 个违规变成 3 个，重试让报告更糟。
+
+**2. 提示自相矛盾。** 旧 nudge 同时要求"破折号后 ≤15 词"和"限定词必须留在标题里"。
+对一个真有三个结论的发现，两条不可能同时满足，于是模型选择什么都不改
+（07:38 两次返回逐字节相同的标题）。
+
+### 校准也错了
+
+量 528 个已发布标题的结论小句词数：
+
+```
+≤15 词  90%      15 恰好是 p90
+16-18    5%      ← 这段绝大多数是干净的单结论标题
+20+      3%      ← 真正的堆叠：三个结论串一起，UI 还会截断
+```
+
+被 15 词误伤的真实例子：
+`Core Findings — Job is the only milestone where the youngest and oldest diverge by more than 10 points`
+—— 16 词、单一结论、"more than 10 points" 就是结论本身。拦它只换来一次无效重试。
+
+### 修复
+
+1. **上限 15 → 20**（p96）。`joins >= 2` 那条不动 —— 它才是拦"三结论堆叠"的，
+   所以放宽词数不会让 30 词那个反例过关。
+2. **改成定点修复**：`_shorten_title_prompt` + `_apply_title_repairs`，
+   只把违规标题送去改写，好标题物理上不可能被碰到。
+   修复结果**必须自己通过规则**才采纳，否则保留原标题
+   —— 原标题至少出自有完整上下文的那次 outline 调用。
+3. 修复失败只记 warning，不阻塞报告 —— 标题长只是观感问题。
+
+**重新量**：命中率 9% → 3.2%，剩下 18 个全是 21–29 词的真堆叠，
+22 个干净标题不再触发无效重试。
+
+---
+
+## 11. 把不重叠的区间说成"一致"（已确认，未修 —— 无可靠判据）
+
+### 证据
+
+`proj_73a9f266ea5c` 第四章：
+
+> The Central Bank Governor independently **corroborates** this, estimating that
+> for every 10% increase in energy prices, margins compress by **1.5–2.5 pp** …
+> which, scaled to the 30% shock, yields **4.5–7.5 pp**, **broadly consistent
+> with** the Ministry of Industry and Trade's estimate.
+
+MoIT 的数是 **150–250 bp = 1.5–2.5 pp**。和 4.5–7.5 pp **完全不重叠，差 3 倍**，
+报告却连说了两次"一致"。专业读者一眼能看出来。
+
+### 为什么没修
+
+试着做了检测器，量完精度不敢上线：
+
+- 粗版（同窗口内任意两个区间不重叠）：92 份里命中 23 处，**14 处误报**
+- 收窄到同量纲（pp/bp 可换算，% 排除）：命中 9 处，人工核对**只有 2 处是真错**
+
+**精度 2/9。** 上线等于每拦一个真错误杀四个好段落。
+
+根因是语言层面的：英文里 `consistent with` 绝大多数时候接的是**定性判断**
+—— "consistent with the sectoral concentration"、"consistent with a labor market
+that has not yet recovered"、"consistent with 'uneven across cohorts'"。
+区分"和这个**数**一致"与"和这个**意思**一致"超出正则能力。
+
+其中一处误报甚至是好文笔：`proj_fe6849e9` 写 "broadly consistent with this path
+—but our model is more conservative"，它自己就承认了差异。
+
+### 结论
+
+这个错是**读**出来的，不是规则查出来的。已确认存在、已量化不可检测，
+**留作已知问题**。要治需要换手段（针对性 LLM 校验调用），
+但目前没有证据表明那样做的精度会更好。

@@ -437,6 +437,7 @@ export function createLanding(onStart, onDemo) {
       <div class="lw-nav-links">
         <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
         <button class="lw-nav-link" data-scroll="research">Research</button>
+        <button class="lw-nav-link" data-act="population">Population</button>
         <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
         <button class="lw-btn" data-act="start">Start Simulation</button>
       </div>
@@ -775,6 +776,7 @@ export function createLanding(onStart, onDemo) {
               <span class="lw-foot-h">Explore</span>
               <button data-scroll="uc">Use Cases</button>
               <button data-scroll="research">Research</button>
+              <button data-act="population">Population</button>
               <button data-act="benchmark">Benchmark</button>
             </div>
             <div class="lw-foot-col">
@@ -796,6 +798,7 @@ export function createLanding(onStart, onDemo) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
   el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
+  el.querySelectorAll('[data-act="population"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-population'))));
 
   // partner/authority ticker — content doubled for a seamless loop
   const tickerTrack = el.querySelector('[data-ticker]');
