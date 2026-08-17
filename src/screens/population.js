@@ -116,7 +116,7 @@ const SECTIONS = [
     kicker: 'Observed, not estimated',
     title: 'Every country is a published count.',
     body: `<p>For all ${M.countries} countries the age&nbsp;×&nbsp;sex cross-tab is a real figure from the
-      UN's ${M.referenceYear} revision. When a simulation needs a 34-year-old woman in Uruguay, the share
+      UN's  revision. When a simulation needs a 34-year-old woman in Uruguay, the share
       she represents is read out of that table — not sampled from a model's impression of Uruguay.</p>
       <p>${TINY} of these countries have fewer than a million adults. The smallest,
       ${SMALLEST.n}, has ${num(SMALLEST.p)}. They are all in the pack. Dropping them would have been a
