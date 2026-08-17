@@ -99,6 +99,26 @@ def build_centroids() -> dict:
     return coords
 
 
+# Dimensions the pool holds and the PAGE does not draw. They stay in the pack
+# and stay available to every simulation; this list governs one marketing
+# screen and nothing else.
+#
+# citizenship: two reasons, neither of them concealment — the page states in
+# its colophon that the records are US, so what it chooses to feature is a free
+# editorial call. First, it is the flattest band on the screen (81/9/8/1/0.7 is
+# one block and four slivers, showing no distribution at all). Second,
+# immigration status is a sensitive attribute to isolate and label on a public
+# page, and "Not a US citizen — 7.7%" invites a reading of the product that a
+# demographic inventory does not need to invite.
+#
+# Note what this does NOT do: it does not make the screen less US-specific.
+# state, region, ethnicity (US Census race coding) and health insurance each
+# give that away just as plainly. Anyone hiding the pool's nationality would
+# have to remove all of them, and then the screen would have nothing left to
+# show — which is the argument for saying it in the colophon instead.
+PAGE_HIDDEN = {"citizenship"}
+
+
 def split_dims(dims):
     """Split the audit's dimension list into distinct VARIABLES and the ones
     that also carry a coarse recode.
@@ -118,7 +138,7 @@ def split_dims(dims):
 
     Returns (variables, variables_that_also_have_a_grouping).
     """
-    names = list(dims)
+    names = [d for d in dims if d not in PAGE_HIDDEN]
     base = [d for d in names if not d.endswith("_group")]
     grouped = sorted(d[:-len("_group")] for d in names
                      if d.endswith("_group") and d[:-len("_group")] in base)
@@ -247,10 +267,18 @@ def _draw_sample(pool_dir: str, ordered: dict, k: int, seed: int) -> dict:
 
 
 def _per_record(manifest: dict):
-    """Attributes carried by ONE record, per record pool. Derived dimensions
-    are excluded: a recode of an answer is not a second answer."""
+    """Attributes carried by ONE record, per record pool.
+
+    Derived dimensions are excluded: a recode of an answer is not a second
+    answer. PAGE_HIDDEN is excluded too, so the hero counts what the rest of
+    the page can be seen to contain — with citizenship held back from display,
+    the pool's own figure of 12 sat above a record card reading "the eleven
+    values", and 11 is not inside "12-18". Understating the holdings by one
+    costs nothing; a page arguing that its numbers survive checking cannot
+    contradict itself three screens apart.
+    """
     return [len([d for d in (x.get("dimensions") or [])
-                 if not str(d).endswith("_group")])
+                 if not str(d).endswith("_group") and d not in PAGE_HIDDEN])
             for x in (manifest.get("sources") or []) if x.get("pool_size")]
 
 
@@ -363,6 +391,12 @@ def main() -> None:
         "deepSource": us.get("source_id"),
         "countries": len(rows),
         "deepCount": sum(1 for r in rows if r["t"] == 2),
+        # Which countries the individual records are FROM. The page shows their
+        # states and regions, so it has to be able to say whose; and naming
+        # them from the pack means the sentence rewrites itself when a second
+        # country lands, rather than staying "the United States" because
+        # nobody remembered the copy was hardcoded.
+        "deepNames": [r["n"] for r in rows if r["t"] == 2],
         # Computed here, not summed in the page: every other figure on that
         # page is generated from the pack, and one hand-rolled total would
         # silently stop tracking a change in the pack's age scope.

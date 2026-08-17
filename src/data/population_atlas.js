@@ -14,18 +14,20 @@ export const ATLAS_META = {
   "deepSource": "us_pums_2023_5yr",
   "countries": 237,
   "deepCount": 1,
+  "deepNames": [
+    "United States of America"
+  ],
   "adultsRepresented": 5494031410,
   "recordsHeld": 10200000,
   "attributesUnion": 22,
   "attributesPerRecord": 18,
-  "attributesPerRecordMin": 12,
+  "attributesPerRecordMin": 11,
   "poolCount": 2,
   "coversAll": 5494031410,
   "coversDeep": 258753076,
   "sampleRecords": {
     "fields": [
       "age",
-      "citizenship",
       "education",
       "employment",
       "ethnicity",
@@ -40,7 +42,6 @@ export const ATLAS_META = {
     "rows": [
       [
         6,
-        1,
         0,
         2,
         1,
@@ -54,7 +55,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -68,7 +68,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         5,
         2,
         0,
@@ -82,7 +81,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         1,
@@ -96,7 +94,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         3,
         0,
         0,
@@ -110,7 +107,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         5,
         2,
         0,
@@ -124,7 +120,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -138,7 +133,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        1,
         4,
         0,
         0,
@@ -152,7 +146,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        2,
         0,
         0,
         1,
@@ -166,7 +159,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         0,
@@ -182,7 +174,6 @@ export const ATLAS_META = {
         3,
         0,
         0,
-        0,
         2,
         0,
         4,
@@ -194,7 +185,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -208,7 +198,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -222,7 +211,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        1,
         1,
         0,
         3,
@@ -236,7 +224,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         0,
@@ -250,7 +237,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -264,7 +250,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        1,
         2,
         2,
         3,
@@ -278,7 +263,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         2,
         0,
@@ -292,7 +276,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        2,
         4,
         0,
         1,
@@ -306,7 +289,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         2,
@@ -320,7 +302,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -334,7 +315,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         0,
         0,
@@ -348,7 +328,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -362,7 +341,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -376,7 +354,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         1,
         0,
         0,
@@ -389,7 +366,6 @@ export const ATLAS_META = {
         3
       ],
       [
-        0,
         0,
         1,
         0,
@@ -404,7 +380,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -418,7 +393,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         2,
         0,
         3,
@@ -432,7 +406,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         1,
@@ -445,7 +418,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         1,
@@ -460,7 +432,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -474,7 +445,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        2,
         5,
         0,
         0,
@@ -488,7 +458,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         2,
         0,
         1,
@@ -503,7 +472,6 @@ export const ATLAS_META = {
       [
         1,
         0,
-        0,
         2,
         2,
         1,
@@ -515,7 +483,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        2,
         2,
         0,
         2,
@@ -529,7 +496,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        1,
         1,
         3,
         0,
@@ -544,7 +510,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -558,7 +523,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         5,
         0,
         0,
@@ -571,7 +535,6 @@ export const ATLAS_META = {
         3
       ],
       [
-        0,
         0,
         1,
         0,
@@ -587,7 +550,6 @@ export const ATLAS_META = {
       [
         4,
         1,
-        1,
         0,
         3,
         0,
@@ -600,7 +562,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        2,
         0,
         2,
         3,
@@ -614,7 +575,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         1,
@@ -628,7 +588,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -642,7 +601,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         3,
         0,
         0,
@@ -657,7 +615,6 @@ export const ATLAS_META = {
       [
         2,
         0,
-        0,
         2,
         0,
         0,
@@ -670,7 +627,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         0,
@@ -684,7 +640,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -698,7 +653,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        2,
         5,
         0,
         1,
@@ -712,7 +666,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -726,7 +679,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         0,
         0,
@@ -740,7 +692,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -754,7 +705,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         4,
@@ -768,7 +718,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -782,7 +731,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         4,
         2,
         0,
@@ -796,7 +744,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         5,
         2,
         0,
@@ -810,7 +757,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         0,
         2,
         0,
@@ -824,7 +770,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        2,
         5,
         0,
         0,
@@ -837,7 +782,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        3,
         3,
         1,
         0,
@@ -852,7 +796,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         3,
         0,
         0,
@@ -866,7 +809,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         4,
         0,
         0,
@@ -880,7 +822,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         2,
         0,
@@ -894,7 +835,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         3,
         2,
         1,
@@ -908,7 +848,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         2,
@@ -921,7 +860,6 @@ export const ATLAS_META = {
         2
       ],
       [
-        0,
         0,
         2,
         0,
@@ -936,7 +874,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         2,
         0,
@@ -950,7 +887,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         5,
         0,
         0,
@@ -964,7 +900,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         2,
         0,
@@ -978,7 +913,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -992,7 +926,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         2,
@@ -1006,7 +939,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         2,
         4,
@@ -1020,7 +952,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -1034,7 +965,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        1,
         2,
         3,
         2,
@@ -1048,7 +978,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        1,
         0,
         0,
         3,
@@ -1062,7 +991,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         4,
@@ -1076,7 +1004,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         0,
         0,
@@ -1089,7 +1016,6 @@ export const ATLAS_META = {
         3
       ],
       [
-        2,
         2,
         1,
         2,
@@ -1104,7 +1030,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -1118,7 +1043,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         3,
         0,
         0,
@@ -1132,7 +1056,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        1,
         2,
         0,
         1,
@@ -1146,7 +1069,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         1,
@@ -1160,7 +1082,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -1174,7 +1095,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         2,
         0,
@@ -1188,7 +1108,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         0,
@@ -1202,7 +1121,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         1,
@@ -1216,7 +1134,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        2,
         5,
         2,
         0,
@@ -1230,7 +1147,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        2,
         1,
         0,
         1,
@@ -1244,7 +1160,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -1259,7 +1174,6 @@ export const ATLAS_META = {
       [
         6,
         0,
-        0,
         2,
         0,
         0,
@@ -1271,7 +1185,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        1,
         1,
         2,
         0,
@@ -1286,7 +1199,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -1300,7 +1212,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         3,
         0,
         0,
@@ -1314,7 +1225,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         2,
         0,
@@ -1328,7 +1238,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -1342,7 +1251,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         2,
         0,
@@ -1356,7 +1264,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         2,
         2,
         0,
@@ -1370,7 +1277,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         0,
         2,
         1,
@@ -1384,7 +1290,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -1398,7 +1303,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         0,
         0,
@@ -1412,7 +1316,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -1426,7 +1329,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         2,
@@ -1439,7 +1341,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        2,
         2,
         4,
         0,
@@ -1454,7 +1355,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -1472,7 +1372,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         3,
         4,
         2,
@@ -1482,7 +1381,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         0,
         0,
@@ -1496,7 +1394,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         4,
@@ -1511,7 +1408,6 @@ export const ATLAS_META = {
       [
         1,
         1,
-        1,
         0,
         1,
         0,
@@ -1524,7 +1420,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -1538,7 +1433,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -1552,7 +1446,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         2,
@@ -1566,7 +1459,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -1580,7 +1472,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         5,
         0,
         0,
@@ -1596,7 +1487,6 @@ export const ATLAS_META = {
         0,
         2,
         2,
-        2,
         3,
         0,
         0,
@@ -1607,7 +1497,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         3,
         0,
@@ -1622,7 +1511,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         0,
         4,
@@ -1636,7 +1524,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         2,
@@ -1650,7 +1537,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         3,
         0,
         0,
@@ -1664,7 +1550,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         0,
         2,
@@ -1678,7 +1563,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         2,
         0,
@@ -1692,7 +1576,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -1706,7 +1589,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        4,
         0,
         2,
         1,
@@ -1720,7 +1602,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -1734,7 +1615,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         2,
@@ -1748,7 +1628,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         3,
         0,
         0,
@@ -1762,7 +1641,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         0,
@@ -1777,7 +1655,6 @@ export const ATLAS_META = {
       [
         3,
         0,
-        0,
         2,
         2,
         1,
@@ -1789,7 +1666,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         4,
         2,
@@ -1804,7 +1680,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -1818,7 +1693,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         2,
         0,
@@ -1832,7 +1706,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         0,
         1,
         0,
@@ -1846,7 +1719,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         2,
         0,
@@ -1860,7 +1732,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         2,
@@ -1874,7 +1745,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         1,
@@ -1888,7 +1758,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -1902,7 +1771,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         4,
@@ -1916,7 +1784,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         5,
         2,
         0,
@@ -1930,7 +1797,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         2,
         2,
         0,
@@ -1944,7 +1810,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -1958,7 +1823,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -1972,7 +1836,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         5,
         2,
         0,
@@ -1986,7 +1849,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -2000,7 +1862,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         2,
         0,
@@ -2014,7 +1875,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -2028,7 +1888,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -2042,7 +1901,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         2,
         0,
@@ -2056,7 +1914,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         0,
         0,
@@ -2070,7 +1927,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         3,
         0,
         1,
@@ -2084,7 +1940,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         2,
         0,
@@ -2098,7 +1953,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         5,
         2,
         0,
@@ -2112,7 +1966,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         0,
         0,
         0,
@@ -2126,7 +1979,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         0,
@@ -2140,7 +1992,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -2155,7 +2006,6 @@ export const ATLAS_META = {
       [
         2,
         0,
-        0,
         2,
         1,
         1,
@@ -2168,7 +2018,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -2182,7 +2031,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         3,
         0,
         0,
@@ -2197,7 +2045,6 @@ export const ATLAS_META = {
       [
         2,
         0,
-        0,
         2,
         2,
         0,
@@ -2209,7 +2056,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        1,
         1,
         1,
         0,
@@ -2224,7 +2070,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         5,
         2,
         0,
@@ -2238,7 +2083,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -2253,7 +2097,6 @@ export const ATLAS_META = {
       [
         5,
         0,
-        0,
         2,
         1,
         0,
@@ -2267,7 +2110,6 @@ export const ATLAS_META = {
       [
         4,
         1,
-        1,
         0,
         1,
         0,
@@ -2280,7 +2122,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         0,
@@ -2294,7 +2135,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         4,
@@ -2308,7 +2148,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        1,
         0,
         2,
         3,
@@ -2322,7 +2161,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         2,
         0,
@@ -2336,7 +2174,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         2,
         2,
         1,
@@ -2350,7 +2187,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         2,
@@ -2364,7 +2200,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         1,
         0,
@@ -2378,7 +2213,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         0,
         0,
@@ -2392,7 +2226,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -2405,7 +2238,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         1,
@@ -2420,7 +2252,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         2,
         2,
         0,
@@ -2434,7 +2265,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -2448,7 +2278,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         0,
@@ -2462,7 +2291,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -2476,7 +2304,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         3,
         2,
         0,
@@ -2490,7 +2317,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        1,
         5,
         0,
         3,
@@ -2504,7 +2330,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -2518,7 +2343,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        1,
         2,
         0,
         1,
@@ -2532,7 +2356,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         2,
         0,
@@ -2546,7 +2369,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         0,
         2,
         2,
@@ -2560,7 +2382,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         2,
@@ -2573,7 +2394,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         0,
@@ -2588,7 +2408,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         1,
         2,
         0,
@@ -2602,7 +2421,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         5,
         0,
         0,
@@ -2617,7 +2435,6 @@ export const ATLAS_META = {
       [
         4,
         0,
-        0,
         2,
         0,
         0,
@@ -2629,7 +2446,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         4,
         0,
@@ -2644,7 +2460,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         1,
@@ -2658,7 +2473,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -2672,7 +2486,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         2,
         2,
         0,
@@ -2687,7 +2500,6 @@ export const ATLAS_META = {
       [
         2,
         2,
-        2,
         0,
         1,
         0,
@@ -2700,7 +2512,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         4,
@@ -2714,7 +2525,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        1,
         3,
         2,
         0,
@@ -2728,7 +2538,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         0,
         0,
@@ -2742,7 +2551,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -2756,7 +2564,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -2770,7 +2577,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -2784,7 +2590,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -2798,7 +2603,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -2812,7 +2616,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -2826,7 +2629,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         1,
@@ -2840,7 +2642,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -2854,7 +2655,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        1,
         4,
         0,
         4,
@@ -2868,7 +2668,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         3,
         0,
         0,
@@ -2882,7 +2681,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         5,
         0,
         3,
@@ -2897,7 +2695,6 @@ export const ATLAS_META = {
       [
         2,
         1,
-        1,
         0,
         0,
         0,
@@ -2910,7 +2707,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         2,
         0,
@@ -2924,7 +2720,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -2938,7 +2733,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        2,
         0,
         0,
         1,
@@ -2952,7 +2746,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -2966,7 +2759,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         3,
         0,
         1,
@@ -2979,7 +2771,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         4,
         0,
@@ -2994,7 +2785,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         5,
         0,
         3,
@@ -3008,7 +2798,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         5,
         0,
         0,
@@ -3021,7 +2810,6 @@ export const ATLAS_META = {
         2
       ],
       [
-        0,
         0,
         2,
         2,
@@ -3036,7 +2824,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         0,
@@ -3050,7 +2837,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         0,
         0,
@@ -3064,7 +2850,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -3078,7 +2863,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         0,
         2,
         0,
@@ -3093,7 +2877,6 @@ export const ATLAS_META = {
       [
         3,
         1,
-        1,
         0,
         1,
         0,
@@ -3106,7 +2889,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -3119,7 +2901,6 @@ export const ATLAS_META = {
         2
       ],
       [
-        0,
         0,
         1,
         0,
@@ -3134,7 +2915,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         2,
@@ -3148,7 +2928,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -3162,7 +2941,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         0,
@@ -3176,7 +2954,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         3,
         2,
         2,
@@ -3190,7 +2967,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         5,
         0,
         0,
@@ -3204,7 +2980,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -3218,7 +2993,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         2,
         0,
@@ -3232,7 +3006,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         0,
         0,
         1,
@@ -3246,7 +3019,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         1,
@@ -3260,7 +3032,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         5,
         0,
         0,
@@ -3273,7 +3044,6 @@ export const ATLAS_META = {
         2
       ],
       [
-        2,
         2,
         5,
         0,
@@ -3289,7 +3059,6 @@ export const ATLAS_META = {
       [
         5,
         1,
-        1,
         0,
         3,
         0,
@@ -3302,7 +3071,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         3,
@@ -3316,7 +3084,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         0,
         0,
@@ -3330,7 +3097,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         2,
         1,
@@ -3344,7 +3110,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -3358,7 +3123,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -3372,7 +3136,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         0,
@@ -3386,7 +3149,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        1,
         3,
         2,
         0,
@@ -3400,7 +3162,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         2,
@@ -3414,7 +3175,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -3428,7 +3188,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         2,
         1,
@@ -3446,7 +3205,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         6,
         1,
         2,
@@ -3456,7 +3214,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -3470,7 +3227,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -3483,7 +3239,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         4,
         2,
@@ -3498,7 +3253,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         1,
         1,
@@ -3512,7 +3266,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         4,
         2,
         3,
@@ -3530,7 +3283,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         3,
         0,
         2,
@@ -3540,7 +3292,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         5,
         0,
         0,
@@ -3554,7 +3305,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         2,
@@ -3568,7 +3318,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        2,
         5,
         0,
         1,
@@ -3581,7 +3330,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        1,
         1,
         2,
         0,
@@ -3596,7 +3344,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         2,
         2,
         1,
@@ -3609,7 +3356,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         1,
         1,
@@ -3624,7 +3370,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         0,
@@ -3638,7 +3383,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        2,
         4,
         0,
         4,
@@ -3652,7 +3396,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -3666,7 +3409,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         0,
@@ -3680,7 +3422,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -3694,7 +3435,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         2,
         0,
@@ -3708,7 +3448,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         1,
         0,
@@ -3721,7 +3460,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         2,
         1,
@@ -3736,7 +3474,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         1,
         0,
@@ -3751,7 +3488,6 @@ export const ATLAS_META = {
       [
         1,
         0,
-        0,
         2,
         1,
         1,
@@ -3764,7 +3500,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         2,
@@ -3778,7 +3513,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -3792,7 +3526,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -3805,7 +3538,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         2,
         0,
@@ -3820,7 +3552,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -3834,7 +3565,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         5,
         2,
         0,
@@ -3849,7 +3579,6 @@ export const ATLAS_META = {
       [
         2,
         1,
-        1,
         2,
         1,
         1,
@@ -3862,7 +3591,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         0,
         0,
@@ -3876,7 +3604,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         3,
         2,
         1,
@@ -3890,7 +3617,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         2,
         1,
@@ -3904,7 +3630,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         0,
         0,
@@ -3918,7 +3643,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         2,
         1,
@@ -3931,7 +3655,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         2,
@@ -3946,7 +3669,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         0,
@@ -3960,7 +3682,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         1,
         2,
         1,
@@ -3974,7 +3695,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         2,
@@ -3988,7 +3708,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         0,
         1,
@@ -4006,7 +3725,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         4,
         1,
         2,
@@ -4015,7 +3733,6 @@ export const ATLAS_META = {
         2
       ],
       [
-        0,
         0,
         1,
         0,
@@ -4030,7 +3747,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         5,
         0,
         1,
@@ -4044,7 +3760,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         0,
@@ -4059,7 +3774,6 @@ export const ATLAS_META = {
       [
         4,
         1,
-        1,
         0,
         3,
         0,
@@ -4072,7 +3786,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -4086,7 +3799,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         2,
         0,
@@ -4099,7 +3811,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        4,
         4,
         1,
         0,
@@ -4114,7 +3825,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         0,
         0,
@@ -4128,7 +3838,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         4,
         2,
         0,
@@ -4142,7 +3851,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         2,
@@ -4156,7 +3864,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         4,
         0,
         2,
@@ -4170,7 +3877,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         0,
@@ -4184,7 +3890,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -4198,7 +3903,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         2,
         5,
@@ -4212,7 +3916,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         4,
         0,
         3,
@@ -4226,7 +3929,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         0,
@@ -4240,7 +3942,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        2,
         4,
         0,
         3,
@@ -4254,7 +3955,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         3,
         2,
         0,
@@ -4267,7 +3967,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        1,
         1,
         4,
         0,
@@ -4282,7 +3981,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        2,
         0,
         2,
         1,
@@ -4296,7 +3994,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        2,
         0,
         2,
         1,
@@ -4310,7 +4007,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -4324,7 +4020,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         4,
         0,
         3,
@@ -4338,7 +4033,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -4352,7 +4046,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         2,
         0,
@@ -4366,7 +4059,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        1,
         5,
         2,
         3,
@@ -4380,7 +4072,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -4394,7 +4085,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -4408,7 +4098,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         1,
@@ -4422,7 +4111,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         5,
         0,
         0,
@@ -4436,7 +4124,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        3,
         2,
         2,
         0,
@@ -4450,7 +4137,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         4,
         2,
         1,
@@ -4464,7 +4150,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         2,
         0,
@@ -4478,7 +4163,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         4,
         0,
         0,
@@ -4492,7 +4176,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         5,
         0,
         3,
@@ -4506,7 +4189,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         2,
         4,
@@ -4520,7 +4202,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         2,
         0,
@@ -4534,7 +4215,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         5,
         2,
         2,
@@ -4552,7 +4232,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         7,
         1,
         2,
@@ -4566,7 +4245,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         5,
         0,
         3,
@@ -4576,7 +4254,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -4590,7 +4267,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         1,
@@ -4604,7 +4280,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        1,
         4,
         0,
         0,
@@ -4618,7 +4293,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -4632,7 +4306,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         0,
@@ -4645,7 +4318,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        2,
         2,
         4,
         0,
@@ -4660,7 +4332,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         4,
         0,
         0,
@@ -4673,7 +4344,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         0,
@@ -4688,7 +4358,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -4702,7 +4371,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         4,
@@ -4716,7 +4384,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         0,
         0,
@@ -4730,7 +4397,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         2,
         0,
@@ -4744,7 +4410,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         4,
         0,
         3,
@@ -4758,7 +4423,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         1,
         0,
@@ -4772,7 +4436,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        2,
         1,
         2,
         7,
@@ -4786,7 +4449,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         4,
@@ -4800,7 +4462,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         0,
         0,
@@ -4814,7 +4475,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         0,
         2,
@@ -4828,7 +4488,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         0,
@@ -4842,7 +4501,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         3,
         0,
         0,
@@ -4856,7 +4514,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         0,
         0,
@@ -4870,7 +4527,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        2,
         0,
         0,
         1,
@@ -4884,7 +4540,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         0,
         0,
         1,
@@ -4898,7 +4553,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         0,
@@ -4912,7 +4566,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -4926,7 +4579,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         0,
         0,
@@ -4940,7 +4592,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         5,
         0,
         0,
@@ -4954,7 +4605,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         4,
         0,
         0,
@@ -4968,7 +4618,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         0,
         1,
@@ -4982,7 +4631,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         0,
         0,
@@ -4996,7 +4644,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         0,
@@ -5011,7 +4658,6 @@ export const ATLAS_META = {
       [
         4,
         1,
-        1,
         2,
         3,
         1,
@@ -5024,7 +4670,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         1,
         2,
         2,
@@ -5038,7 +4683,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         2,
         0,
         0,
@@ -5052,7 +4696,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         5,
         0,
         0,
@@ -5066,7 +4709,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         4,
         0,
         0,
@@ -5080,7 +4722,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         2,
         0,
@@ -5094,7 +4735,6 @@ export const ATLAS_META = {
       ],
       [
         0,
-        0,
         2,
         0,
         0,
@@ -5108,7 +4748,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         1,
         2,
         2,
@@ -5126,7 +4765,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         1,
         1,
         1,
@@ -5136,7 +4774,6 @@ export const ATLAS_META = {
       ],
       [
         7,
-        0,
         0,
         2,
         0,
@@ -5150,7 +4787,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         1,
         0,
         0,
@@ -5164,7 +4800,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         2,
         2,
         0,
@@ -5177,7 +4812,6 @@ export const ATLAS_META = {
         1
       ],
       [
-        0,
         0,
         0,
         0,
@@ -5192,7 +4826,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         2,
         2,
         0,
@@ -5206,7 +4839,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        3,
         0,
         2,
         3,
@@ -5220,7 +4852,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         3,
         2,
         0,
@@ -5234,7 +4865,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         2,
         0,
         1,
@@ -5247,7 +4877,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         2,
         0,
@@ -5262,7 +4891,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         1,
         0,
@@ -5276,7 +4904,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         2,
         0,
@@ -5290,7 +4917,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         5,
         0,
         0,
@@ -5304,7 +4930,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         4,
         1,
         3,
@@ -5318,7 +4943,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         4,
         0,
         0,
@@ -5332,7 +4956,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         3,
         0,
         0,
@@ -5346,7 +4969,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        1,
         5,
         0,
         1,
@@ -5360,7 +4982,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        2,
         1,
         0,
         1,
@@ -5374,7 +4995,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         3,
         2,
         0,
@@ -5388,7 +5008,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -5402,7 +5021,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        2,
         5,
         2,
         2,
@@ -5417,7 +5035,6 @@ export const ATLAS_META = {
       [
         0,
         0,
-        0,
         2,
         0,
         0,
@@ -5430,7 +5047,6 @@ export const ATLAS_META = {
       ],
       [
         3,
-        0,
         1,
         0,
         0,
@@ -5444,7 +5060,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -5458,7 +5073,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         2,
         2,
         0,
@@ -5472,7 +5086,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         4,
@@ -5487,7 +5100,6 @@ export const ATLAS_META = {
       [
         3,
         0,
-        0,
         2,
         0,
         0,
@@ -5500,7 +5112,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         5,
         0,
         0,
@@ -5514,7 +5125,6 @@ export const ATLAS_META = {
       ],
       [
         6,
-        0,
         1,
         2,
         0,
@@ -5528,7 +5138,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        0,
         1,
         0,
         1,
@@ -5542,7 +5151,6 @@ export const ATLAS_META = {
       ],
       [
         4,
-        2,
         4,
         0,
         1,
@@ -5559,7 +5167,6 @@ export const ATLAS_META = {
         0,
         0,
         0,
-        0,
         1,
         3,
         1,
@@ -5569,7 +5176,6 @@ export const ATLAS_META = {
         3
       ],
       [
-        0,
         0,
         1,
         0,
@@ -5584,7 +5190,6 @@ export const ATLAS_META = {
       ],
       [
         2,
-        0,
         5,
         0,
         0,
@@ -5597,7 +5202,6 @@ export const ATLAS_META = {
         0
       ],
       [
-        0,
         0,
         1,
         1,
@@ -5612,7 +5216,6 @@ export const ATLAS_META = {
       ],
       [
         5,
-        0,
         1,
         2,
         0,
@@ -5626,7 +5229,6 @@ export const ATLAS_META = {
       ],
       [
         1,
-        0,
         0,
         2,
         5,
@@ -6144,28 +5746,6 @@ export const ATLAS_META = {
         "s": 0.02454
       }
     ],
-    "citizenship": [
-      {
-        "v": "Born in the US",
-        "s": 0.81442
-      },
-      {
-        "v": "Naturalized citizen",
-        "s": 0.09079
-      },
-      {
-        "v": "Not a US citizen",
-        "s": 0.07723
-      },
-      {
-        "v": "Born abroad to US parents",
-        "s": 0.01036
-      },
-      {
-        "v": "Born in a US territory",
-        "s": 0.0072
-      }
-    ],
     "education": [
       {
         "v": "Less than high school",
@@ -6565,7 +6145,6 @@ export const ATLAS_META = {
   },
   "deepVars": [
     "age",
-    "citizenship",
     "education",
     "employment",
     "ethnicity",
