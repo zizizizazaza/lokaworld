@@ -116,7 +116,7 @@ const SECTIONS = [
     kicker: 'Observed, not estimated',
     title: 'Every country is a published count.',
     body: `<p>For all ${M.countries} countries the age&nbsp;×&nbsp;sex cross-tab is a real figure from the
-      UN's  revision. When a simulation needs a 34-year-old woman in Uruguay, the share
+      UN's ${M.referenceYear} revision. When a simulation needs a 34-year-old woman in Uruguay, the share
       she represents is read out of that table — not sampled from a model's impression of Uruguay.</p>
       <p>${TINY} of these countries have fewer than a million adults. The smallest,
       ${SMALLEST.n}, has ${num(SMALLEST.p)}. They are all in the pack. Dropping them would have been a
@@ -334,6 +334,27 @@ function attrRow(key, cats, covers) {
   </div>`;
 }
 
+// Where the individual records are from, said in the colophon rather than as a
+// label on the screen.
+//
+// Not optional and not a matter of taste: the deep tier draws `state` and
+// `region` bands whose categories are California, Texas, the Midwest. A reader
+// is shown one country's internal geography and, without this, is never told
+// which country's — so the natural reading is that ten million records are
+// spread across the 237 the screen above just counted.
+//
+// Written from the pack, so the day a second pool lands the sentence stops
+// saying "the United States" by itself. Hardcoding it is how a page ends up
+// claiming last quarter's coverage.
+function deepWhere() {
+  const names = (M.deepNames || []).map((n) =>
+    n.replace(/^United States of America$/, 'the United States'));
+  if (!names.length) return '';
+  if (names.length === 1) return `today all of them from ${names[0]}`;
+  if (names.length === 2) return `from ${names[0]} and ${names[1]}`;
+  return `from ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 // One coverage tier: its heading, then its attributes.
 //
 // The heading carries NO population figure. It briefly carried two — 5.5bn
@@ -445,8 +466,8 @@ function splitHtml(s, i) {
         <p class="pop-readout">Point at any band for the category and its exact share</p>
         <p class="pop-split__colophon">Age and sex come from the UN and cover every adult;
           the other ${WORD(deepOnly)} from ${num(M.deepPoolSize)} individual records inside
-          that same population <span>·</span> ${(M.deepMaxTvd * 100).toFixed(3)}% divergence
-          from the published source</p>
+          that same population, ${deepWhere()} <span>·</span>
+          ${(M.deepMaxTvd * 100).toFixed(3)}% divergence from the published source</p>
         ${dealerHtml()}
       </div>
       <div class="pop-split__void" aria-hidden="true"></div>
@@ -509,7 +530,10 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
     ${siteNavHtml({ current: 'population', navClass: 'is-light' })}
     <div class="pop-progress"><div class="pop-progress__bar"></div></div>
     <div class="pop-globe" data-globe aria-hidden="true">
-      <div class="pop-globe__ball"></div>
+      <div class="pop-globe__ball">
+        <div class="pop-globe__spin pop-globe__spin--day"></div>
+        <div class="pop-globe__spin pop-globe__spin--clouds"></div>
+      </div>
     </div>
     <div class="pop-sections">${secHtml}${cardBlocksHtml()}</div>
   `;

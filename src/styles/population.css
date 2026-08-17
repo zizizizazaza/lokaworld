@@ -57,11 +57,6 @@
 .pop-globe__ball { position: relative; width: 250px; height: 250px; border-radius: 50%;
   overflow: hidden;
   isolation: isolate;
-  background-image: url('/earth-studio.jpg');
-  background-size: auto 100%;
-  background-repeat: repeat-x;
-  background-position: 0 0;
-  animation: pop-earth-rotate 36s linear infinite;
   box-shadow:
     inset -20px -12px 34px rgba(48, 42, 34, .22),
     inset 14px 10px 20px rgba(255, 252, 246, .28),
@@ -71,26 +66,61 @@
     0 0 28px 6px rgba(180, 168, 148, .16),
     0 22px 36px -12px rgba(40, 36, 28, .22);
 }
-/* Thin cloud veil — slower than the surface so the sphere reads as depth,
-   not a printed sticker. Screen blend drops the black of the cloud map. */
-.pop-globe__ball::before {
-  content: '';
-  position: absolute; inset: 0;
-  border-radius: inherit;
-  background-image: url('/earth-clouds.jpg');
+/* The two rotating layers.
+   ────────────────────────────────────────────────────────────────────────
+   Rotation animates TRANSFORM, not background-position. background-position
+   is a paint property: the compositor cannot own it, so every frame repainted
+   a 2048x1024 texture scaled into the ball, twice over (surface + clouds),
+   through a screen blend, a blur and a circular clip, plus seven box-shadows
+   on the same element. It held 60fps on a 1x display and visibly stuttered on
+   a 2x one, where the repainted area is four times larger. A colleague
+   reported the jank that never appeared locally.
+
+   transform is compositor-only, so the rotation now costs the main thread
+   nothing per frame and the blend/clip are composited once rather than
+   redrawn. The textures are unchanged — downscaling them would soften the
+   sphere, and they were never the bottleneck.
+
+   The geometry: the texture is equirectangular (2:1), so at the ball's height
+   one tile is twice the ball's width. A layer 400% wide therefore holds
+   exactly two tiles, and translating it by -50% of itself moves exactly one
+   tile — the loop is seamless with no magic pixel value. (The old keyframe
+   said -500px, which was that same tile width hardcoded for a 250px ball.) */
+.pop-globe__spin {
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 400%;
+  border-radius: 0;
   background-size: auto 100%;
   background-repeat: repeat-x;
+  background-position: 0 0;
+  will-change: transform;
+  animation: pop-earth-spin 36s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+.pop-globe__spin--day { background-image: url('/earth-studio.jpg'); }
+/* Thin cloud veil — slower than the surface so the sphere reads as depth,
+   not a printed sticker. Screen blend drops the black of the cloud map.
+   The 0.45px blur it used to carry is gone: at that radius it was invisible,
+   and it cost a full-layer blur pass on every repainted frame. */
+.pop-globe__spin--clouds {
+  background-image: url('/earth-clouds.jpg');
   mix-blend-mode: screen;
   opacity: .16;
-  filter: blur(.45px);
-  animation: pop-earth-rotate 52s linear infinite;
-  pointer-events: none;
+  animation-duration: 52s;
+  z-index: 1;
 }
 /* Spherical light: warm highlight, soft shade. Matches cream page, not space. */
 .pop-globe__ball::after {
   content: '';
   position: absolute; inset: 0;
   border-radius: inherit;
+  /* Above both rotating layers. Tree order alone no longer decides it: the
+     spin layers are promoted to their own composited layers by the transform
+     animation, which can lift them past a pseudo-element that has no z-index
+     of its own. The shading has to sit on top or the sphere goes flat. */
+  z-index: 2;
   background:
     radial-gradient(circle at 32% 28%,
       rgba(255,252,246,.32) 0%,
@@ -101,7 +131,19 @@
       rgba(42, 36, 28, .16) 100%);
   pointer-events: none;
 }
-@keyframes pop-earth-rotate { from { background-position: 0 0; } to { background-position: -500px 0; } }
+/* -50% of a 400%-wide layer is exactly one texture tile, so the loop closes
+   seamlessly at any ball size. translate3d keeps it on the compositor. */
+@keyframes pop-earth-spin {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+/* The rotation never honoured this, though four other animations on the page
+   do. It is the page's largest and most continuous motion, so it is the one a
+   reader who asked for less of it most wants stopped. will-change goes too:
+   holding a layer promoted for an animation that no longer runs is pure cost. */
+@media (prefers-reduced-motion: reduce) {
+  .pop-globe__spin { animation: none; will-change: auto; }
+}
 
 .pop-star { position: absolute; width: 4px; height: 4px; background: #fff; border-radius: 50%; }
 @keyframes pop-twinkle { 0%,100% { opacity: .1; } 50% { opacity: 1; } }
