@@ -128,8 +128,27 @@ def _is_unfinished_preamble(text: str) -> bool:
 # veto the title-seam rule destroyed 2,692 characters of a shipped Risk Register
 # whose body legitimately restated the chapter title as an internal divider —
 # the chapter then opened mid-way, on a bare table row.
+# An exhibit marker counts only when its PAYLOAD follows. A bare `[[exhibit]]`
+# is the model naming the requirement, not placing a figure — and because the
+# veto believed it, a shipped chapter 7 opened on the model's own to-do list:
+#
+#     Now I'll write the "Implications for Decision-Makers" chapter …
+#     5. Include at least one [[exhibit]], one markdown table, and 2+ agent quotes
+#     Let me structure this around the core tension: …
+#
+# The first paragraph was cut, then the numbered list vetoed the rest of the
+# scan, so the chapter began at "1. Aggregate positions per ministry".
+#
+# Measured across 105 shipped reports: 194 exhibit markers are followed by their
+# JSON payload and exactly 1 is not — and that one is itself leaked narration
+# ("I need to include: - At least 1 [[exhibit]] (HARD CHECK)"). So requiring the
+# payload has no false negatives on real content.
+#
+# [SIM]/[WEB] are deliberately NOT tightened the same way: 268 of them sit
+# inline in ordinary prose against 1630 in blockquotes, so demanding a
+# blockquote would throw away real citations.
 _CHAPTER_EVIDENCE_RE = re.compile(
-    r'\[SIM\]|\[WEB\]|^[ \t]*>|\[\[\s*exhibit|\[\[\s*chart\s*:',
+    r'\[SIM\]|\[WEB\]|^[ \t]*>|\[\[\s*exhibit[^\]]*\]\]\s*\{|\[\[\s*chart\s*:',
     re.MULTILINE | re.IGNORECASE)
 
 
@@ -139,7 +158,8 @@ def _carries_chapter_evidence(text: str) -> bool:
     Inline-code spans are dropped first: narration that explains the format
     ("requires at least 2 `[SIM]` quoted references") is discussing the syntax,
     not citing anything, and letting it veto a cut left whole refusal turns in
-    the report.
+    the report. That only ever covered BACKTICKED mentions, though — the model
+    is free to write the marker bare, and did.
     """
     return bool(_CHAPTER_EVIDENCE_RE.search(
         re.sub(r'`[^`]*`', '', text or "")))

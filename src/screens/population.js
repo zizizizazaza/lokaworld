@@ -398,17 +398,12 @@ function recordHtml(row, id) {
     </div>`;
   }).join('');
   // The row's real position in the pool. A record you can point at is
-  // checkable in a way a well-formed paragraph is not.
-  return `<div class="pop-rec__no">Record ${num(id)} of ${num(S.of || 0)}</div>
-    <div class="pop-rec__grid">${cells}</div>`;
-}
-
-function dealerHtml() {
-  const S = M.sampleRecords || {};
-  if (!(S.rows || []).length) return '';
-  return `<section class="pop-rec" data-deal>
-    <header class="pop-rec__head">
-      <span class="pop-rec__label">One record, dealt from the pool</span>
+  // checkable in a way a well-formed paragraph is not — and the control that
+  // changes it sits right beside it, because that number is the visible thing
+  // it changes. Parked at the far end of the heading rule it was a thousand
+  // pixels from its own effect and read as one more caption.
+  return `<div class="pop-rec__meta">
+      <span class="pop-rec__no">Record ${num(id)} of ${num(S.of || 0)}</span>
       <button class="pop-rec__btn" type="button" data-deal-btn>
         <span>Deal another</span>
         <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
@@ -416,11 +411,26 @@ function dealerHtml() {
             stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
+    </div>
+    <div class="pop-rec__grid">${cells}</div>`;
+}
+
+function dealerHtml() {
+  const S = M.sampleRecords || {};
+  if (!(S.rows || []).length) return '';
+  return `<section class="pop-rec pop-tier" data-deal>
+    <header class="pop-tier__head">
+      <span class="pop-tier__label">One record <span>·</span> dealt from the pool</span>
+      <span class="pop-tier__rule" aria-hidden="true"></span>
     </header>
-    <div class="pop-rec__body" data-deal-body>${recordHtml(S.rows[0], (S.ids || [])[0])}</div>
-    <p class="pop-rec__foot">One respondent from the Census Bureau's public-use
-      microdata. The ${WORD((S.fields || []).length)} values were recorded on the same
-      person — which is the part a model cannot invent.</p>
+    <div class="pop-rec__card">
+      <div class="pop-rec__sheet">
+        <div class="pop-rec__body" data-deal-body>${recordHtml(S.rows[0], (S.ids || [])[0])}</div>
+        <p class="pop-rec__foot">One respondent from the Census Bureau's public-use
+          microdata. The ${WORD((S.fields || []).length)} values were recorded on the same
+          person — which is the part a model cannot invent.</p>
+      </div>
+    </div>
   </section>`;
 }
 
@@ -531,8 +541,13 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
     <div class="pop-progress"><div class="pop-progress__bar"></div></div>
     <div class="pop-globe" data-globe aria-hidden="true">
       <div class="pop-globe__ball">
-        <div class="pop-globe__spin pop-globe__spin--day"></div>
-        <div class="pop-globe__spin pop-globe__spin--clouds"></div>
+        ${/* The spin layers live inside a dedicated clip element rather than
+              relying on the ball's own rounded overflow. See .pop-globe__clip
+              — the ball keeps the outer shadows, which a clip would eat. */''}
+        <div class="pop-globe__clip">
+          <div class="pop-globe__spin pop-globe__spin--day"></div>
+          <div class="pop-globe__spin pop-globe__spin--clouds"></div>
+        </div>
       </div>
     </div>
     <div class="pop-sections">${secHtml}${cardBlocksHtml()}</div>
@@ -594,9 +609,14 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
   // Deal a record. Walks the shipped sample in a shuffled order rather than
   // picking at random each press, so repeated clicks cannot hand out the same
   // person twice in a row — which reads as a broken button, not as chance.
-  const dealBtn = el.querySelector('[data-deal-btn]');
+  //
+  // Delegated from the section, not bound to the button. The button now sits
+  // beside the record number, which puts it INSIDE the element this handler
+  // replaces by innerHTML — a direct listener would have died with the first
+  // record it dealt, leaving a button that worked exactly once.
+  const dealArea = el.querySelector('[data-deal]');
   const dealBody = el.querySelector('[data-deal-body]');
-  if (dealBtn && dealBody) {
+  if (dealArea && dealBody) {
     const rows = (M.sampleRecords || {}).rows || [];
     const ids = (M.sampleRecords || {}).ids || [];
     const order = rows.map((_, i) => i);
@@ -605,7 +625,8 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
       [order[i], order[j]] = [order[j], order[i]];
     }
     let at = 0;
-    dealBtn.addEventListener('click', () => {
+    dealArea.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-deal-btn]')) return;
       at = (at + 1) % order.length;
       dealBody.innerHTML = recordHtml(rows[order[at]], ids[order[at]]);
       dealBody.classList.remove('is-dealt');
