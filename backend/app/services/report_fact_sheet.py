@@ -34,6 +34,7 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 
+from ..config import Config
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.report_fact_sheet')
@@ -143,6 +144,39 @@ def _midpoint(v: Any) -> Optional[float]:
 def _rel_err(a: float, b: float) -> float:
     denom = max(abs(a), abs(b), 1e-9)
     return abs(a - b) / denom
+
+
+def _monotonic(vals: Dict[str, float]) -> bool:
+    """Do bear → base → bull run in one direction, with base between the ends?
+
+    The old rule demanded bear < base < bull outright, which silently assumed
+    every scenario quantity is benefit-shaped. Half of them are not: a credit
+    contraction, a tariff's damage, a cost overrun all get LARGER in the bear
+    case, so the model produced bear > base > bull — correctly — and the sheet
+    was rejected. Measured on shipped runs, this rejection fired on seven
+    consecutive reports, and since two failures discard the sheet entirely,
+    every one of them generated with no numeric locking at all.
+
+    What must actually hold is that base lies between the two ends. That still
+    catches the real defect (`bear=20, base=35.45, bull=35` — a base outside
+    its own span, seen in production) without taking a position on which
+    direction is good news.
+    """
+    b, m, u = vals["bear"], vals["base"], vals["bull"]
+    return (b < m < u) or (b > m > u)
+
+
+# A metric is comparable to a scenario figure only when it denotes the EFFECT,
+# not the level the effect lands on. Substring matching on "gdp"/"total" alone
+# compared ASEAN-5's whole GDP (3,600bn) against that scenario's GDP
+# contribution (27.5bn) and called it a conflict; likewise a steel market's
+# total trade value against the tariff's impact. Both are the denominator, not
+# the numerator. Requiring an effect word is a positive test, so anything
+# ambiguous is skipped rather than wrongly rejected.
+_EFFECT_KEY_RE = re.compile(
+    r"impact|contribution|lift|uplift|effect|gain|boost|benefit|"
+    r"reduction|loss|shortfall|drain|cost_increase|change|delta|"
+    r"increase|decrease|swing|net_")
 
 
 def _bounds(v: Any) -> Optional[tuple]:
@@ -316,10 +350,12 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                     f"total({total:g}) — value-add can never exceed gross activity"
                 )
 
-    if len(totals) == 3 and not (totals["bear"] < totals["base"] < totals["bull"]):
+    if len(totals) == 3 and not _monotonic(totals):
         errors.append(
-            f"scenario totals must be ordered bear < base < bull "
-            f"(got bear={totals['bear']:g}, base={totals['base']:g}, bull={totals['bull']:g})"
+            f"scenario totals must run monotonically from bear through base to "
+            f"bull — base cannot sit outside the bear/bull span "
+            f"(got bear={totals['bear']:g}, base={totals['base']:g}, "
+            f"bull={totals['bull']:g})"
         )
 
     # Cross-check headline metrics against the BASE scenario. Chapters quote
@@ -343,6 +379,11 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
             if (m.get("unit") or "").strip().lower() != currency or not currency:
                 continue
             key = str(m.get("key") or "").lower()
+            # Skip anything that does not name an effect: a stock or a level
+            # shares no canon with a scenario figure, so a mismatch between
+            # them is not a contradiction to resolve.
+            if not _EFFECT_KEY_RE.search(key):
+                continue
             if "gdp" in key:
                 field = "gdp"
             elif "total" not in key:
@@ -364,9 +405,10 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                     f"({mid_base:g}) — chapters quote both, so they must agree "
                     f"within 10%; align one of them"
                 )
-    if len(gdps) == 3 and not (gdps["bear"] < gdps["base"] < gdps["bull"]):
+    if len(gdps) == 3 and not _monotonic(gdps):
         errors.append(
-            f"scenario gdp_contribution must be ordered bear < base < bull "
+            f"scenario gdp_contribution must run monotonically from bear "
+            f"through base to bull "
             f"(got bear={gdps['bear']:g}, base={gdps['base']:g}, bull={gdps['bull']:g})"
         )
     if has_probs and prob_sum > 0 and not (0.8 <= prob_sum <= 1.2):
@@ -635,7 +677,7 @@ def build_fact_sheet(
     requirement: str,
     *,
     time_horizon: str = "4w",
-    scenario_mode: str = "dual",
+    scenario_mode: str = Config.DEFAULT_SCENARIO_MODE,
     user_doc: Optional[str] = None,
     web_context: Optional[str] = None,
     key_variables: Optional[List[str]] = None,

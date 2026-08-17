@@ -81,10 +81,15 @@ from typing import Dict, Any, List, Optional, Tuple
 _shutdown_event = None
 _cleanup_done = False
 
-# 模拟时钟起点（0-23 时）。从早上 8 点起而不是半夜 0 点：agent 的
-# active_hours 普遍是 8-23 点，从 0 点起跑时被 max_rounds 截断的前 8-10
-# 轮恰好全落在凌晨 —— 观察到整场 10 轮模拟除种子帖外 0 条动作，报告
-# 没有任何讨论可写。
+# Fallback clock start, used ONLY when a config carries no usable active_hours.
+# The real start is derived per run by start_hour_for() below.
+#
+# This was a hardcoded 8, justified by "agent active_hours are generally 8-23".
+# They are not: active_hours are LLM-generated per topic, and a shipped
+# ASEAN-5 run produced 9-17, so hour 8 had 0 of 100 agents and the run's only
+# round activated nobody — the report shipped with seed posts and no discussion
+# at all. Guessing a start hour and patching the guess afterwards was the wrong
+# shape; the config already says when its people are awake.
 SIM_START_HOUR = 8
 
 # 添加 backend 目录到路径
@@ -1141,6 +1146,66 @@ def _activation_target(pool_size: int, rate: float, base_min: int,
     return max(int(base_min or 0), proportional, 1)
 
 
+def start_hour_for(config: Dict[str, Any]) -> int:
+    """The hour this run should begin at, read from the config itself.
+
+    Short runs are the common case — max_rounds is often 1 or 2 — so the start
+    hour decides almost everything about how much content a run produces.
+    Picking it by hand cannot work: active_hours come from the LLM per topic,
+    so any constant is a guess that some topic's schedule will contradict.
+
+    Ranked by how many agents are ONLINE, with a declared peak hour breaking
+    ties. Preferring peak_hours outright was tried first and was wrong:
+    peak_hours and active_hours are generated as separate LLM fields and
+    routinely disagree. One shipped config declared peaks of 19-22 while
+    active_hours put 104 of 104 agents at 09:00-16:00 and only 7 at 19:00 — the
+    run opened at 19:00 into a fifteenth of its own population.
+
+    Online count is the binding constraint because peak_activity_multiplier
+    scales target_count, which is only a CAP; the candidate pool is whoever is
+    awake. A 1.5x cap over 7 people still yields 7 people.
+    """
+    cfgs = config.get("agent_configs") or []
+    if not cfgs:
+        return SIM_START_HOUR
+    default = list(range(8, 23))
+    online = {h: sum(1 for c in cfgs
+                     if h in (c.get("active_hours") or default))
+              for h in range(24)}
+    if not any(online.values()):
+        return SIM_START_HOUR
+
+    peaks = {h for h in (config.get("time_config") or {}).get("peak_hours") or []
+             if isinstance(h, int) and 0 <= h <= 23}
+    return max(range(24), key=lambda h: (online[h], h in peaks))
+
+
+def shift_to_populated_hour(config: Dict[str, Any], hour: int) -> int:
+    """Advance the simulated clock to an hour that actually has agents online.
+
+    SIM_START_HOUR is hardcoded to 8 on the assumption that active_hours are
+    "generally 8-23", but those hours are LLM-generated per topic. A shipped
+    ASEAN-5 run produced 9-17: hour 8 had 0 of 100 agents, so the run's single
+    round activated nobody and the report shipped with seed posts only. Troughs
+    do the same on longer runs — that same config has 5 agents at 12:00.
+
+    Only the hour moves; no multiplier semantics change, so a trough stays a
+    trough. If no hour has anyone, the hour is returned unchanged and the
+    fallbacks inside get_active_agents_for_round take over.
+    """
+    cfgs = config.get("agent_configs") or []
+    if not cfgs:
+        return hour
+    default = list(range(8, 23))
+    for step in range(24):
+        h = (hour + step) % 24
+        if any(h in (c.get("active_hours") or default) for c in cfgs):
+            if step:
+                print(f"  ⏩ {hour} 点无人在线，时钟推进到 {h} 点")
+            return h
+    return hour
+
+
 def get_active_agents_for_round(
     env,
     config: Dict[str, Any],
@@ -1179,23 +1244,37 @@ def get_active_agents_for_round(
             if e.get("from") in acted_nodes and e.get("to"):
                 downstream.add(e.get("to"))
 
-    candidates = []
-    for cfg in agent_configs:
-        agent_id = cfg.get("agent_id", 0)
-        active_hours = cfg.get("active_hours", list(range(8, 23)))
-        activity_level = cfg.get("activity_level", 0.5)
-
-        if current_hour not in active_hours:
-            continue
-
+    def _boosted(cfg):
+        lv = cfg.get("activity_level", 0.5)
         if downstream and cfg.get("node_id") in downstream:
-            activity_level = min(1.0, activity_level * 1.6)
+            lv = min(1.0, lv * 1.6)
+        return lv
 
-        if random.random() < activity_level:
-            candidates.append(agent_id)
-    
+    in_hours = [c for c in agent_configs
+                if current_hour in (c.get("active_hours") or list(range(8, 23)))]
+
+    # Fallback 1: nobody is awake this hour → ignore the schedule rather than
+    # return an empty round. An empty round costs a full round's budget and
+    # returns zero content; "someone posted outside office hours" is a far
+    # smaller price. Measured: SIM_START_HOUR is hardcoded to 8, and this run's
+    # LLM-generated schedule started at 9 — 0 of 100 agents at hour 8, so the
+    # single round produced nothing at all and the report had only seed posts.
+    if not in_hours:
+        print(f"  ⚠ {current_hour} 点无人处于活跃时段 —— 本轮忽略作息限制")
+        in_hours = list(agent_configs)
+
+    candidates = [c.get("agent_id", 0) for c in in_hours
+                  if random.random() < _boosted(c)]
+
+    # Fallback 2: every coin flip missed → take the most active few. Real with
+    # a small pool (10 agents at activity_level 0.1 select nobody ~35% of the
+    # time), and it costs a whole round when it happens.
+    if not candidates:
+        top = sorted(in_hours, key=_boosted, reverse=True)[:max(1, target_count)]
+        candidates = [c.get("agent_id", 0) for c in top]
+
     selected_ids = random.sample(
-        candidates, 
+        candidates,
         min(target_count, len(candidates))
     ) if candidates else []
     
@@ -1348,6 +1427,10 @@ async def run_twitter_simulation(
     _node_of = {c.get("agent_id"): c.get("node_id")
                 for c in config.get("agent_configs", []) if c.get("node_id")}
     _acted_nodes = set()
+    # Derived from the config, not guessed: a short run's start hour
+    # decides most of how much content it produces.
+    _start_hour = start_hour_for(config)
+    print(f"模拟时钟起点: {_start_hour} 点（按配置作息推导）")
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1356,8 +1439,11 @@ async def run_twitter_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
+        simulated_hour = (_start_hour + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
+        # The start is derived, but later rounds still walk into the schedule's
+        # own troughs, so keep the shift for them.
+        simulated_hour = shift_to_populated_hour(config, simulated_hour)
         
         active_agents = get_active_agents_for_round(
             result.env, config, simulated_hour, round_num, _acted_nodes
@@ -1553,6 +1639,10 @@ async def run_reddit_simulation(
     _node_of = {c.get("agent_id"): c.get("node_id")
                 for c in config.get("agent_configs", []) if c.get("node_id")}
     _acted_nodes = set()
+    # Derived from the config, not guessed: a short run's start hour
+    # decides most of how much content it produces.
+    _start_hour = start_hour_for(config)
+    print(f"模拟时钟起点: {_start_hour} 点（按配置作息推导）")
     for round_num in range(total_rounds):
         # 检查是否收到退出信号
         if _shutdown_event and _shutdown_event.is_set():
@@ -1561,8 +1651,11 @@ async def run_reddit_simulation(
             break
         
         simulated_minutes = round_num * minutes_per_round
-        simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
+        simulated_hour = (_start_hour + simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
+        # The start is derived, but later rounds still walk into the schedule's
+        # own troughs, so keep the shift for them.
+        simulated_hour = shift_to_populated_hour(config, simulated_hour)
         
         active_agents = get_active_agents_for_round(
             result.env, config, simulated_hour, round_num, _acted_nodes

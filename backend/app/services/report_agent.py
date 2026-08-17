@@ -635,10 +635,13 @@ def _build_config_hints(section_title: str,
         )
 
     is_scenario = "scenario" in title_lower
-    if is_scenario or scenario_mode != "dual":
+    if is_scenario or scenario_mode != Config.DEFAULT_SCENARIO_MODE:
         # Always communicate scenario_mode for Scenario Analysis. For
         # other sections, only mention it if it's non-default — avoids
-        # the prompt getting noisy.
+        # the prompt getting noisy. Compared against the constant, not a
+        # literal: hardcoding "dual" here meant that flipping the default
+        # inverted this test, and every ordinary run would have started
+        # carrying a scenario directive in chapters that do not need one.
         if scenario_mode == "single":
             out.append(
                 "[Scenario configuration] The user requested SINGLE scenario "
@@ -655,13 +658,19 @@ def _build_config_hints(section_title: str,
                 "probability ranges)."
             )
         else:  # dual
-            if is_scenario:
-                out.append(
-                    "[Scenario configuration] Produce two clearly-labelled "
-                    "outcome paths in the Scenario Analysis section: an "
-                    "optimistic case and a pessimistic case, each with "
-                    "supporting figures."
-                )
+            # No inner is_scenario guard: the outer condition already decides
+            # who hears this. The guard was harmless while dual WAS the default
+            # — it only ever suppressed a message the outer test had already
+            # skipped — but with triple as the default it silently swallowed
+            # the announcement for every non-scenario chapter of an explicitly
+            # dual run, which is the one case that most needs telling.
+            out.append(
+                "[Scenario configuration] The user requested DUAL scenario "
+                "narration. In the Scenario Analysis section produce exactly "
+                "two clearly-labelled outcome paths — an optimistic case and "
+                "a pessimistic case, each with supporting figures. Do NOT add "
+                "a base/central case: the reader asked for two."
+            )
 
     if economic_models:
         labels = ", ".join(
@@ -1086,6 +1095,62 @@ _FABRICATED_RUN_DETAIL_RE = re.compile(
     r"|\b(?:monte[- ]carlo|bootstrap)\s+(?:run|iteration|replication)s?\s*[:=]?\s*\d"
     r"|\bsolves?\s+for\s+equilibrium\b",
     re.I)
+
+
+# Verbs that attach a population to an origin, and the origins that mean
+# "a statistics office produced this". Narrow on purpose: the failure is one
+# specific inversion, not vague sourcing language.
+_SOURCE_CLAIM_RE = re.compile(
+    r"(?i)\b(?:drawn|sampled|taken|derived|constructed|built)\s+from\s+"
+    r"(?!(?:a\s+)?(?:model[- ]estimated|estimated|synthetic|assumed|"
+    r"llm[- ]estimated)\b)"
+    r"[^.;]{0,80}?"
+    r"\b(statistical\s+microdata|microdata|census(?:\s+data)?|"
+    r"official\s+statistics|statistical\s+sources?|PUMS|ACS|"
+    r"UN\s+population\s+data|population\s+register)\b")
+
+
+_NO_SOURCE_BASIS_RE = re.compile(r"(?i)\*\*Basis\*\*:\s*NO statistical source")
+
+
+def _unsourced_population_claims(text: str,
+                                 population_md: Optional[str]) -> List[str]:
+    """A claim of statistical sourcing when the run had none.
+
+    The worst class of defect this pipeline can ship, because it manufactures
+    credibility rather than merely overstating: a reader who is told the public
+    came from microdata weighs every subgroup number accordingly.
+
+    The prompt already opens with `**Basis**: NO statistical source —
+    demographics were estimated by a model`, and the model still wrote "drawn
+    from statistical microdata" in 2 of 3 shipped runs, inverting the single
+    most important line in the block. An instruction that explicit failing that
+    often is not going to be fixed by a firmer instruction, so it becomes a
+    gate.
+
+    The unanchored test reads the SAME text the model was given, rather than a
+    provenance dict carried alongside it. The two cannot then disagree: if the
+    prompt says there is no source, the gate holds the chapter to that, and no
+    plumbing exists to drift out of sync.
+
+    An anchored run describing its real source is untouched. Prose that names
+    the estimate honestly ("drawn from a model-estimated composition, no
+    statistical source") is excluded by the negative lookahead rather than by
+    listing acceptable phrasings.
+    """
+    if not text or not population_md:
+        return []
+    if not _NO_SOURCE_BASIS_RE.search(population_md):
+        return []                      # anchored (or unknown) — not this gate
+    hit = _SOURCE_CLAIM_RE.search(text)
+    if not hit:
+        return []
+    return [
+        f"「{hit.group(0).strip()}」—— 本次运行 **没有任何统计数据源**，"
+        f"人口特征全部由模型估计（prompt 第一行写的就是 "
+        f"'NO statistical source'）。声称来自微观数据/普查/官方统计"
+        f"是凭空制造可信度"
+    ]
 
 
 def _fabricated_method_claims(text: str, economic_models: List[str]) -> List[str]:
@@ -2901,7 +2966,7 @@ class ReportAgent:
         zep_tools: Optional[ZepToolsService] = None,
         agent_count: Optional[int] = None,
         max_rounds: Optional[int] = None,
-        scenario_mode: str = "dual",
+        scenario_mode: str = Config.DEFAULT_SCENARIO_MODE,
         economic_models: Optional[List[str]] = None,
         analysis_focus: Optional[List[str]] = None,
         audience: Optional[str] = None,
@@ -2959,7 +3024,8 @@ class ReportAgent:
         # for. Stored as instance fields so the section system-prompt
         # builder can read them at generation time.
         self.scenario_mode = (
-            scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
+            scenario_mode if scenario_mode in Config.SCENARIO_MODES
+            else Config.DEFAULT_SCENARIO_MODE
         )
         self.economic_models = list(economic_models or [])
         # Analysis-focus dimensions the user emphasised. Passed into
@@ -3038,8 +3104,14 @@ class ReportAgent:
         # REPORT_AGENT_MAX_TOOL_CALLS=2 in .env actually shrinks the loop
         # — the class constants above are only fallbacks if Config import
         # fails for some reason.
+        # No local `from ..config import Config` here. Config is imported at
+        # module scope, and re-importing it inside __init__ made the name LOCAL
+        # for the whole function — so the moment anything above this line read
+        # Config, it raised "cannot access local variable 'Config' where it is
+        # not associated with a value" and every report failed. The try/except
+        # still covers a missing or unreadable attribute, which is what it was
+        # actually protecting against.
         try:
-            from ..config import Config
             self.MAX_TOOL_CALLS_PER_SECTION = int(Config.REPORT_AGENT_MAX_TOOL_CALLS)
             self.MAX_REFLECTION_ROUNDS = int(Config.REPORT_AGENT_MAX_REFLECTION_ROUNDS)
         except Exception as e:
@@ -3944,8 +4016,15 @@ class ReportAgent:
         if self.population_md:
             from .population_stats import (
                 PROVENANCE_DIRECTIVE as _POP_PROVENANCE,
+                PROVENANCE_DIRECTIVE_UNANCHORED as _POP_PROVENANCE_NONE,
                 SECTION_DIRECTIVE as _POP_DIRECTIVE,
             )
+            # With no source to name, the ordinary directive — which requires a
+            # dataset name and shows real ones as examples — gets obeyed by
+            # inventing one. A run on a generic "Host Country" wrote "drawn
+            # from US PUMS" having never touched US data.
+            if "NO statistical source" in (self.population_md or ""):
+                _POP_PROVENANCE = _POP_PROVENANCE_NONE
             system_prompt = (
                 f"{system_prompt}\n\n"
                 f"{_POP_DIRECTIVE.format(population_md=self.population_md)}"
@@ -4389,7 +4468,9 @@ class ReportAgent:
                 # analytical lens.
                 _claim_errors = (_shape_claim_errors(response)
                                  + _fabricated_method_claims(
-                                     response, self.economic_models))
+                                     response, self.economic_models)
+                                 + _unsourced_population_claims(
+                                     response, self.population_md))
                 # Directive headers copied out of this very prompt. Folded in
                 # here rather than given its own budget: like the others, the
                 # fix is a wording change, not new research.
@@ -4419,6 +4500,13 @@ class ReportAgent:
                             "用来说明「这个视角让我们看见什么」，**绝不能**写抽样"
                             "次数、求解过程，也不能把某个具体数字归因给某个方法。"
                             "所有数字都来自模拟与锁定事实表。\n"
+                            "3. 人口数据来源 —— 若上面指出本次运行没有统计源，"
+                            "就必须写成「drawn from a model-estimated "
+                            "demographic composition (no statistical source)」"
+                            "这类表述，**绝不能**写 microdata / census / "
+                            "official statistics / PUMS。维度名叫 "
+                            "income_quintile、settlement_type 并不代表它们来自"
+                            "调查数据 —— 那些名字同样是模型估的。\n"
                             "改好后重新输出完整的 Final Answer。"
                         ) + ZH_CONTROL_EN_TAIL,
                     })

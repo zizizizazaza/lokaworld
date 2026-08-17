@@ -16,6 +16,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional
 
+from ..config import Config
+
 
 # ---------------------------------------------------------------------------
 # Keyword dictionaries — same as aggregate_stage4.py
@@ -191,7 +193,7 @@ def _ci_multiplier(confidence_level: int) -> float:
 def aggregate_gdp(actions: List[Dict],
                    time_horizon: str = "4w",
                    confidence_level: int = 80,
-                   scenario_mode: str = "dual") -> Dict:
+                   scenario_mode: str = Config.DEFAULT_SCENARIO_MODE) -> Dict:
     if not actions:
         return {"labels": [], "baseline": [], "withConcert": []}
 
@@ -280,7 +282,8 @@ def aggregate_gdp(actions: List[Dict],
         optimistic.append(round(baseline[i] + delta_from_baseline * (1 + spread_pct), 1))
         pessimistic.append(round(baseline[i] + delta_from_baseline * max(0, 1 - spread_pct), 1))
 
-    mode = scenario_mode if scenario_mode in ("single", "dual", "triple") else "dual"
+    mode = (scenario_mode if scenario_mode in Config.SCENARIO_MODES
+            else Config.DEFAULT_SCENARIO_MODE)
 
     result = {
         "labels": labels,
@@ -650,7 +653,7 @@ def aggregate_all(
     *,
     time_horizon: str = "4w",
     confidence_level: int = 80,
-    scenario_mode: str = "dual",
+    scenario_mode: str = Config.DEFAULT_SCENARIO_MODE,
     profiles: Any = None,
     core_depts: Optional[List[str]] = None,
 ) -> Dict[str, Any]:

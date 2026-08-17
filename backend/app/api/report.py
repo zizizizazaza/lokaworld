@@ -68,9 +68,10 @@ def generate_report():
         # shape the Scenario Analysis section's structure and the
         # Methodology section's references — not load-bearing for the
         # core findings, but make the report feel tailored.
-        run_scenario_mode = (data.get('scenario_mode') or 'dual').lower()
-        if run_scenario_mode not in ('single', 'dual', 'triple'):
-            run_scenario_mode = 'dual'
+        run_scenario_mode = (data.get('scenario_mode')
+                             or Config.DEFAULT_SCENARIO_MODE).lower()
+        if run_scenario_mode not in Config.SCENARIO_MODES:
+            run_scenario_mode = Config.DEFAULT_SCENARIO_MODE
         _raw_models = data.get('economic_models') or []
         if not isinstance(_raw_models, list):
             _raw_models = []

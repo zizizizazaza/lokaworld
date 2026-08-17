@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
+from ..config import Config
 from ..models.workflow import WorkflowNode
 from ..utils.logger import get_logger
 from .multi_agent_discussion import DiscussionResult, run_discussion
@@ -109,7 +110,7 @@ class NodeContext:
     # ReportAgent (Scenario Analysis structure, methodology references).
     time_horizon: Optional[str] = None
     confidence_level: Optional[int] = None
-    scenario_mode: str = "dual"
+    scenario_mode: str = Config.DEFAULT_SCENARIO_MODE
     economic_models: List[str] = field(default_factory=list)
     # Analysis-focus dimensions (e.g. ['economic', 'risk']) the user
     # emphasised. Consumed two ways: profile_generation appends them to the
@@ -2279,10 +2280,47 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} entity grounding skipped: {e}")
 
+    # Resolve the pool BEFORE building the world, so the world model can be
+    # told which attributes actually exist to split the public on. step-0
+    # already names the countries, which is all resolve() needs — and a wrong
+    # guess here costs nothing, since the pool is resolved again afterwards
+    # from the world's own countries and that result is the one used.
+    _vocab = None
+    try:
+        # Imported here as well as at the anchoring step below: this call site
+        # runs earlier in the function, and the later `from . import
+        # population_pack` binds the name only from its own line onward — so
+        # touching it here read as an unassigned local and the vocabulary was
+        # silently skipped on every run.
+        from . import population_pack
+        _txt = " ".join(str(x) for x in
+                        (ctx.requirement, (ta or {}).get("summary")) if x)
+        # `countries` is declared in the scoping prompt but this path returns a
+        # structure payload that has never carried it, so reading it alone
+        # resolved nothing — and resolving nothing produces an empty
+        # vocabulary, no exception and no log line, which is how this stayed
+        # invisible for a whole run. Fall back to naming the country from the
+        # text itself.
+        _cty = (ta or {}).get("countries") or population_pack.countries_in_text(_txt)
+        _pre = population_pack.resolve(_cty, _txt)
+        _vocab = population_pack.splittable_vocabulary(_pre)
+        if _vocab:
+            logger.info(f"{node.id} offering the world builder the "
+                        f"{_pre.get('source_id')} vocabulary "
+                        f"({len(_vocab.splitlines()) - 1} splittable attributes)")
+        else:
+            logger.warning(
+                f"{node.id} no population vocabulary for the world builder "
+                f"(countries={_cty or 'none found'}) — the public split will "
+                f"not be constrained to attributes the data holds")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} population vocabulary skipped: {e}")
+
     try:
         world = world_builder.build_world(
             ctx.requirement, ta, ontology=onto_in,
-            doc_text=getattr(ctx, "doc_text", None), real_entities=real_entities)
+            doc_text=getattr(ctx, "doc_text", None), real_entities=real_entities,
+            population_vocabulary=_vocab)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} world build failed: {e}")
         ctx.emit(node.id, 100, "World step skipped")
@@ -2311,7 +2349,70 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     # Purely additive: with neither, agents are built exactly as before.
     try:
         from . import population_pack
-        _pool = population_pack.resolve(world.get("countries"))
+        # The public nodes name the population being simulated, so they are the
+        # first thing consulted — ahead of `countries`, which answers a
+        # different question ("which countries does this system involve").
+        # The two diverge whenever a foreign actor drives a domestic effect: a
+        # shipped run on "the Fed cuts 50bp — trace the impact on ASEAN-5"
+        # listed six countries, so resolve() saw a multi-country topic and gave
+        # up, while the world held exactly one public node — "ASEAN-5
+        # Households". The US was there because the Fed is the shock, not
+        # because Americans were being simulated.
+        _pub = [n.get("name") for n in (world.get("nodes") or [])
+                if isinstance(n, dict) and n.get("kind") == "public"
+                and n.get("name")]
+        # Everything that says what is being asked, for the demographic-vs-
+        # attitude pool choice. The poll wording matters most — "would you
+        # support" is the clearest signal that the outcome is an opinion — but
+        # it is often absent, so the requirement and summary back it up.
+        _poll = (ta or {}).get("poll") or {}
+        _topic_text = " ".join(str(x) for x in (
+            ctx.requirement, (ta or {}).get("summary"),
+            _poll.get("question"), " ".join(_poll.get("options") or []),
+            " ".join(str(d) for d in ((ta or {}).get("domains") or [])),
+        ) if x)
+
+        _pool = None
+        _scope = population_pack.scope_from_labels(_pub)
+        if _scope:
+            _pool = population_pack.resolve([_scope], _topic_text)
+            if _pool:
+                world["population_scope"] = _scope
+                world["population_scope_from"] = "public_nodes"
+                logger.info(f"{node.id} population scope {_scope} read from "
+                            f"the public node(s) {_pub} (countries said "
+                            f"{world.get('countries')})")
+        if not _pool:
+            _pool = population_pack.resolve(world.get("countries"), _topic_text)
+        # `countries` and `nodes` come out of one LLM call and can disagree: a
+        # run answering ["Regional (Generic)"] still built the world out of the
+        # FCA and the CMA, which are British. Read the country back off the
+        # institutions before giving up — otherwise the public is estimated
+        # from nothing while UN data for that country sits unused.
+        #
+        # Only when nothing usable was named. 2+ countries is a deliberate
+        # multi-country fallback (a US+China topic has no single population),
+        # and that decision must not be overturned by an inference.
+        if not _pool and population_pack.country_count(
+                world.get("countries")) <= 1:
+            _guess = world_builder.infer_country_from_institutions(
+                world.get("nodes"))
+            if _guess:
+                _pool = population_pack.resolve([_guess], _topic_text)
+                if _pool:
+                    # Record it as the resolved scope, keeping the original
+                    # label visible so the inference stays auditable.
+                    world["countries_stated"] = world.get("countries")
+                    world["countries"] = [_guess]
+                    world["country_inferred_from"] = "institutions"
+                    logger.info(
+                        f"{node.id} countries {world['countries_stated']} named "
+                        f"no usable country; institutions imply {_guess} — "
+                        f"population anchored via the inferred scope")
+                else:
+                    logger.info(
+                        f"{node.id} institutions imply {_guess}, but no pack "
+                        f"covers it — staying LLM_ESTIMATED")
         if _pool:
             world["population"] = _pool
             world["population_provenance"] = population_pack.describe(_pool)
@@ -2319,6 +2420,21 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
                 f"{node.id} population anchored to {_pool.get('source_id')} "
                 f"({len(_pool.get('records') or []):,} sampled records, "
                 f"vintage {_pool.get('reference_year')})")
+            # Backstop for the vocabulary hint above: a public node whose name
+            # matches nothing in the pool cannot narrow the draw, so its members
+            # are a random slice of the whole population wearing that label.
+            # Nothing downstream can tell — hence recording it, so the report
+            # can qualify the group instead of presenting it as a real segment.
+            _unmatched = population_pack.unconstrained_labels(
+                _pool, [n.get("name") for n in (world.get("nodes") or [])
+                        if isinstance(n, dict) and n.get("kind") == "public"])
+            if _unmatched:
+                world["population_unconstrained_groups"] = _unmatched
+                world["population_provenance"]["unconstrained_groups"] = _unmatched
+                logger.warning(
+                    f"{node.id} public node(s) {_unmatched} match no value in "
+                    f"{_pool.get('source_id')} — their members are drawn from "
+                    f"the whole population, so the split is nominal")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} population pack skipped: {e}")
 

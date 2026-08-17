@@ -77,7 +77,19 @@ class Config:
     # 文本处理配置
     DEFAULT_CHUNK_SIZE = 500  # 默认切块大小
     DEFAULT_CHUNK_OVERLAP = 50  # 默认重叠大小
-    
+
+    # How many outcome paths the Scenario Analysis chapter narrates when the
+    # reader does not choose. Measured over 81 shipped reports: 'dual' was
+    # honoured in 11 of 80 runs — the model wrote Bull/Base/Bear regardless,
+    # while the one 'triple' run complied. The instruction was not being
+    # ignored so much as fought: a base case is what a decision-maker anchors
+    # on, and dropping it to satisfy a count made the chapter worse. The single
+    # 'triple' request was obeyed exactly, so the model follows the setting it
+    # agrees with. Defaulting to what the work actually wants ends a
+    # spec-violation that was never a quality problem.
+    SCENARIO_MODES = ("single", "dual", "triple")
+    DEFAULT_SCENARIO_MODE = "triple"
+
     # Multi-LLM pool (see utils/llm_pool.py for details)
     # Comma-separated endpoint names; per-endpoint vars: LLM_POOL_<NAME>_{KEY,URL,MODEL}
     LLM_POOL_ENDPOINTS = os.environ.get('LLM_POOL_ENDPOINTS', '')

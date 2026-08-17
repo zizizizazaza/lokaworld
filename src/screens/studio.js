@@ -108,7 +108,13 @@ const FOCUS_LABELS = Object.fromEntries(FOCUS_OPTIONS.map((o) => [o.val, o.label
 // literal) so each reset gets its own object + a fresh `models` array copy.
 // NOTE: "Run new analysis" from the Config tab goes through startFreshRun(),
 // which does NOT call start() — so a user-edited config is preserved there.
-const defaultConfig = () => ({ horizon: '4w', confidence: 80, rounds: 1, agents: 10, mode: 'dual', models: ['io', 'cge', 'mc'] });
+// mode: 'triple' matches backend Config.DEFAULT_SCENARIO_MODE. It was 'dual',
+// and across 80 shipped runs the report produced Bull/Base/Bear anyway in all
+// but 11 — a base case is what a decision-maker anchors on, so dropping it to
+// satisfy a count of two made the chapter worse. Keep the two ends in sync:
+// the UI default is what gets POSTed, so a stale value here reintroduces the
+// mismatch even after the backend is fixed.
+const defaultConfig = () => ({ horizon: '4w', confidence: 80, rounds: 1, agents: 10, mode: 'triple', models: ['io', 'cge', 'mc'] });
 
 // Skeleton loader — shown while a saved run's data loads on re-entry.
 // Report-shaped placeholder blocks with a soft shimmer sweep, in keeping

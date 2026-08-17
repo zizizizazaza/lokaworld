@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Tuple
 
 from pydantic import ValidationError
 
+from ..config import Config
 from ..models.workflow import (
     AVAILABLE_TOOLS,
     DecisionPoint,
@@ -454,7 +455,7 @@ def plan_workflow(
     *,
     time_horizon: str = "4w",
     confidence_level: int = 80,
-    scenario_mode: str = "dual",
+    scenario_mode: str = Config.DEFAULT_SCENARIO_MODE,
     economic_models: list | None = None,
     analysis_focus: list | None = None,
     llm: LLMClient | None = None,
@@ -486,7 +487,11 @@ def plan_workflow(
     # Append the new hints as a short addendum so existing prompt text
     # stays unchanged. Keeps the planner's deterministic schema-output
     # behaviour while feeding the additional context.
-    if scenario_mode != "dual" or economic_models or analysis_focus:
+    # Against the constant, not a literal — a hardcoded "dual" here would
+    # invert when the default moved, appending a scenario addendum to every
+    # ordinary plan and omitting it from the one case that needs it.
+    if (scenario_mode != Config.DEFAULT_SCENARIO_MODE
+            or economic_models or analysis_focus):
         addendum = ["\n\nAdditional planning context:"]
         if scenario_mode == "single":
             addendum.append("  - Scenario mode: SINGLE — describe one most-likely outcome path only.")

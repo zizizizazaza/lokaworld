@@ -31,10 +31,16 @@ def _load():
     function is read out of the source rather than imported.
     """
     import re
+    import typing
     src = (_SCRIPTS / "run_parallel_simulation.py").read_text(encoding="utf-8")
     m = re.search(r"^ACTIVATION_RATE = .*?(?=\ndef get_active_agents_for_round)",
                   src, re.S | re.M)
-    ns = {}
+    # The span covers whatever sits between the constant and the activation
+    # function, so a neighbour added later comes along for the ride and its
+    # annotations must resolve. Seeding the namespace with typing beats
+    # re-tightening the regex every time the file grows a helper.
+    ns = {n: getattr(typing, n) for n in
+          ("Dict", "Any", "List", "Optional", "Tuple", "Set")}
     exec(compile(m.group(0), "activation", "exec"), ns)
     return ns["_activation_target"], ns["ACTIVATION_RATE"]
 

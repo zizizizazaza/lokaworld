@@ -34,7 +34,7 @@ import json
 import random
 import sys
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -55,6 +55,49 @@ ESR = {"1": "Employed", "2": "Employed", "3": "Unemployed",
 MAR = {"1": "Married", "2": "Widowed", "3": "Divorced", "4": "Separated",
        "5": "Never married"}
 HICOV = {"1": "Insured", "2": "Uninsured"}
+CIT = {"1": "Born in the US", "2": "Born in a US territory",
+       "3": "Born abroad to US parents", "4": "Naturalized citizen",
+       "5": "Not a US citizen"}
+
+# FIPS → state. The 5-Year file is split across four CSVs by state, so no one
+# member contains them all; the codebook is only complete after every member
+# has been streamed.
+STATE = {
+    "01": "Alabama", "02": "Alaska", "04": "Arizona", "05": "Arkansas",
+    "06": "California", "08": "Colorado", "09": "Connecticut",
+    "10": "Delaware", "11": "District of Columbia", "12": "Florida",
+    "13": "Georgia", "15": "Hawaii", "16": "Idaho", "17": "Illinois",
+    "18": "Indiana", "19": "Iowa", "20": "Kansas", "21": "Kentucky",
+    "22": "Louisiana", "23": "Maine", "24": "Maryland",
+    "25": "Massachusetts", "26": "Michigan", "27": "Minnesota",
+    "28": "Mississippi", "29": "Missouri", "30": "Montana",
+    "31": "Nebraska", "32": "Nevada", "33": "New Hampshire",
+    "34": "New Jersey", "35": "New Mexico", "36": "New York",
+    "37": "North Carolina", "38": "North Dakota", "39": "Ohio",
+    "40": "Oklahoma", "41": "Oregon", "42": "Pennsylvania",
+    "44": "Rhode Island", "45": "South Carolina", "46": "South Dakota",
+    "47": "Tennessee", "48": "Texas", "49": "Utah", "50": "Vermont",
+    "51": "Virginia", "53": "Washington", "54": "West Virginia",
+    "55": "Wisconsin", "56": "Wyoming", "72": "Puerto Rico",
+}
+
+
+def work_hours(code: str) -> Optional[str]:
+    """WKHP is usual hours worked per week; it is blank for anyone who did not
+    work in the last 12 months. Blank is a real answer here ("did not work"),
+    not a refusal, so it maps to a value rather than to None."""
+    raw = (code or "").strip()
+    if not raw:
+        return "Did not work"
+    try:
+        h = int(raw)
+    except ValueError:
+        return None
+    if h < 35:
+        return "Part time (<35h)"
+    if h <= 44:
+        return "Full time (35-44h)"
+    return "Long hours (45h+)"
 
 
 def edu(code: str) -> Optional[str]:
@@ -127,8 +170,18 @@ def income_band(pincp: str, adjinc: str) -> Optional[str]:
 
 
 # Order matters: it is the `dims` contract consumed by _build_sampler().
-DIMS = ["age", "sex", "region", "education", "income", "employment",
-        "ethnicity", "marital_status", "health_insurance"]
+#
+# `state`, `citizenship` and `work_hours` exist because record COUNT stopped
+# buying anything. The first nine dimensions span 983,040 possible
+# combinations, which a million records already fill at ~1 per cell; ten
+# million of the same nine columns would hold the identical joint
+# distribution, ten deep instead of one. State alone multiplies the cell space
+# 52-fold, so the extra records land in cells that had no occupant at all —
+# and "Texas vs California" becomes answerable, where before the finest
+# geography on offer was one of four census regions.
+DIMS = ["age", "sex", "region", "state", "education", "income", "employment",
+        "ethnicity", "marital_status", "health_insurance", "citizenship",
+        "work_hours"]
 
 # Packed encoding — one character per dimension per person.
 #
@@ -167,21 +220,33 @@ def _coarse_maps() -> Dict[str, Any]:
     return mod._COARSE_MAPS
 
 
-def _stream_records(zf: zipfile.ZipFile, members: List[str], min_age: int):
-    """Yield (encoded row, PWGTP) for every eligible person, streaming."""
+def _stream_records(zf: zipfile.ZipFile, members: List[str], min_age: int,
+                    max_rows: int = 0):
+    """Yield (encoded row, PWGTP) for every eligible person, streaming.
+
+    max_rows caps rows read PER MEMBER, for smoke-testing the pipeline without
+    two full passes over 10 GB. It is not a valid way to build a pool: the
+    5-Year file is ordered by state, so a cap reads the alphabetical first
+    slice of each member and the geography is not national.
+    """
     for member in members:
+        seen_here = 0
         with zf.open(member) as raw:
             stream = io.TextIOWrapper(raw, encoding="utf-8", errors="replace",
                                       newline="")
             reader = csv.reader(stream)
             header = next(reader)
             ix = {c: i for i, c in enumerate(header)}
-            need = ["AGEP", "SEX", "REGION", "SCHL", "PINCP", "ADJINC", "ESR",
-                    "RAC1P", "HISP", "MAR", "HICOV", "PWGTP"]
+            need = ["AGEP", "SEX", "REGION", "STATE", "SCHL", "PINCP",
+                    "ADJINC", "ESR", "RAC1P", "HISP", "MAR", "HICOV", "CIT",
+                    "WKHP", "PWGTP"]
             missing = [c for c in need if c not in ix]
             if missing:
                 raise SystemExit(f"{member}: missing columns {missing}")
             for row in reader:
+                seen_here += 1
+                if max_rows and seen_here > max_rows:
+                    break
                 try:
                     age = int(row[ix["AGEP"]])
                     w = float(row[ix["PWGTP"]] or 0)
@@ -195,16 +260,20 @@ def _stream_records(zf: zipfile.ZipFile, members: List[str], min_age: int):
                     age_band(age),
                     SEX.get(row[ix["SEX"]]),
                     REGION.get(row[ix["REGION"]]),
+                    STATE.get(row[ix["STATE"]]),
                     edu(row[ix["SCHL"]]),
                     income_band(row[ix["PINCP"]], row[ix["ADJINC"]]),
                     ESR.get(row[ix["ESR"]]),
                     ethnicity(row[ix["RAC1P"]], row[ix["HISP"]]),
                     MAR.get(row[ix["MAR"]]),
                     HICOV.get(row[ix["HICOV"]]),
+                    CIT.get(row[ix["CIT"]]),
+                    work_hours(row[ix["WKHP"]]),
                 ], w
 
 
-def compile_pums(zip_path: Path, k: int, min_age: int, seed: int) -> Dict[str, Any]:
+def compile_pums(zip_path: Path, k: int, min_age: int, seed: int,
+                 max_rows: int = 0) -> Dict[str, Any]:
     """Two passes: measure the population, then draw a PPS sample of size k.
 
     Systematic probability-proportional-to-size sampling WITH replacement,
@@ -215,6 +284,11 @@ def compile_pums(zip_path: Path, k: int, min_age: int, seed: int) -> Dict[str, A
     with replacement stays exactly weight-proportional at any k, and duplicates
     are harmless here because only 14 coarse attributes are retained: two
     "identical" rows were never distinguishable in the first place.
+
+    Pass 2 encodes into per-column byte buffers as it draws, never building a
+    list of records. At k=10M a list of 12-cell Python lists costs upwards of
+    2 GB resident; twelve bytearrays cost exactly k bytes each — 120 MB — and
+    are already in the on-disk layout, so nothing is re-encoded afterwards.
     """
     rng = random.Random(seed)
     read = kept = skipped_weight = 0
@@ -228,7 +302,7 @@ def compile_pums(zip_path: Path, k: int, min_age: int, seed: int) -> Dict[str, A
     print(f"  members: {members}", flush=True)
 
     print("  pass 1/2 — measuring the population", flush=True)
-    for rec, w in _stream_records(zf, members, min_age):
+    for rec, w in _stream_records(zf, members, min_age, max_rows):
         read += 1
         if read % 500_000 == 0:
             print(f"    …{read:,} rows read, {kept:,} eligible", flush=True)
@@ -244,29 +318,68 @@ def compile_pums(zip_path: Path, k: int, min_age: int, seed: int) -> Dict[str, A
     if total_weight <= 0 or kept == 0:
         raise SystemExit("no eligible records found")
 
+    # Codebook from the FULL file, not from the sample: pass 2 has to encode
+    # each draw the moment it is made, and a value first seen at row 9,000,000
+    # cannot be allowed to shift the codes assigned at row 1. Ordering by
+    # descending weight also makes the code assignment deterministic across
+    # rebuilds instead of dependent on the order rows happen to be drawn.
+    codes: List[List[str]] = []
+    index: List[Dict[Any, int]] = []
+    for dim in DIMS:
+        vals = sorted(totals.get(dim, {}).items(), key=lambda x: (-x[1], x[0]))
+        codes.append([str(v) for v, _w in vals])
+        index.append({v: i for i, (v, _w) in enumerate(vals)})
+        if len(vals) > len(_ALPHABET):
+            raise SystemExit(f"{dim}: {len(vals)} values exceeds the packed "
+                             f"alphabet ({len(_ALPHABET)})")
+
     print(f"  pass 2/2 — drawing {k:,} PPS samples from "
           f"{kept:,} records ({round(total_weight):,} people)", flush=True)
-    drawn: List[List[Any]] = []
+    # value → output byte, resolved once per column. The inner loop runs k *
+    # len(DIMS) times (120 million at k=10M), so it must not re-derive a code
+    # per cell; a dict hit and a bytearray append is all that is left.
+    null_b = NULL_CHAR.encode("ascii")[0]
+    bmaps: List[Dict[Any, int]] = [
+        {v: _ALPHABET[i].encode("ascii")[0] for v, i in idx.items()}
+        for idx in index]
+
+    cols: List[bytearray] = [bytearray() for _ in DIMS]
+    colrange = list(range(len(DIMS)))
     step = total_weight / float(k)
     target = rng.random() * step        # random start keeps the draw unbiased
     cum = 0.0
-    for rec, w in _stream_records(zf, members, min_age):
+    drawn = 0
+    cells: List[int] = []
+    for rec, w in _stream_records(zf, members, min_age, max_rows):
         if rec is None:
             continue
         cum += w
-        while cum >= target and len(drawn) < k:
-            drawn.append(list(rec))
+        if cum < target:                # not selected — never encode it
+            continue
+        cells = [bmaps[c].get(rec[c], null_b) for c in colrange]
+        # A row heavy enough to span several sampling intervals is drawn more
+        # than once; encode it once and append the same cells each time.
+        while cum >= target and drawn < k:
+            for c in colrange:
+                cols[c].append(cells[c])
+            drawn += 1
             target += step
-    while len(drawn) < k:               # rounding tail
-        drawn.append(list(drawn[-1]))
+        if drawn >= k:
+            break
+    while drawn < k and cells:          # rounding tail
+        for c in colrange:
+            cols[c].append(cells[c])
+        drawn += 1
 
-    return _assemble(drawn, totals, total_weight, read, kept, skipped_weight)
+    return _assemble(cols, codes, totals, total_weight, read, kept,
+                     skipped_weight)
 
 
-def _assemble(drawn: List[List[Any]], totals: Dict[str, Dict[str, float]],
+def _assemble(cols: List[bytearray], codes: List[List[str]],
+              totals: Dict[str, Dict[str, float]],
               total_weight: float, read: int, kept: int,
               skipped_weight: int) -> Dict[str, Any]:
-    """Codebook + packed string + the audit reference marginals."""
+    """Column strings + codebook + the audit reference marginals."""
     print(f"  read {read:,} rows → {kept:,} eligible; "
           f"{skipped_weight:,} zero-weight rows dropped", flush=True)
     # The draw was weight-proportional, so the pool is self-weighting: every
@@ -275,72 +388,51 @@ def _assemble(drawn: List[List[Any]], totals: Dict[str, Dict[str, float]],
                      for k2, v in sorted(vals.items(), key=lambda x: -x[1])}
                  for d, vals in totals.items()}
 
-    # Append the coarse reporting groups now, so the loader ships them without
-    # rewriting the packed string at start-up.
-    coarse = _coarse_maps()
-    dims = list(DIMS)
-    derived: List[tuple] = []
-    for src, (new_dim, mapping) in coarse.items():
-        if src in dims and new_dim not in dims:
-            derived.append((dims.index(src), new_dim, mapping))
-            dims.append(new_dim)
-            # Fold the source dimension's full-file marginals into the coarse
-            # groups too, so the audit has a reference to compare against.
-            # Without it every derived dimension scored a meaningless TVD of
-            # 0.5 — measured against an empty target.
-            folded: Dict[str, float] = {}
-            for value, share in (marginals.get(src) or {}).items():
-                folded[mapping.get(value, "Other")] = (
-                    folded.get(mapping.get(value, "Other"), 0.0) + share)
-            marginals[new_dim] = {k: round(v, 6) for k, v in
-                                  sorted(folded.items(), key=lambda x: -x[1])}
-    for rec in drawn:
-        for col, _nd, mapping in derived:
-            raw = rec[col]
-            rec.append(mapping.get(raw, "Other") if raw is not None else None)
+    # Coarse reporting groups are NOT stored. Under packed_v1 they were baked
+    # in because rewriting a row-major string at start-up was unaffordable;
+    # column-major makes each one a single str.translate() over its source
+    # column, so five columns' worth of disk (50 MB at k=10M) buys nothing.
+    # Their reference marginals are still folded here, for the audit.
+    for src, (new_dim, mapping) in _coarse_maps().items():
+        if src not in DIMS or new_dim in DIMS:
+            continue
+        folded: Dict[str, float] = {}
+        for value, share in (marginals.get(src) or {}).items():
+            key = mapping.get(value, "Other")
+            folded[key] = folded.get(key, 0.0) + share
+        marginals[new_dim] = {k: round(v, 6) for k, v in
+                              sorted(folded.items(), key=lambda x: -x[1])}
 
-    # Codebook per column, then one fixed-width row of codes per person.
-    codes: List[List[str]] = []
-    index: List[Dict[Any, int]] = []
-    for col in range(len(dims)):
-        seen: Dict[Any, int] = {}
-        vals_col: List[str] = []
-        for rec in drawn:
-            v = rec[col]
-            if v is not None and v not in seen:
-                seen[v] = len(vals_col)
-                vals_col.append(str(v))
-        codes.append(vals_col)
-        index.append(seen)
-    packed = "".join(_encode_cell(index[c].get(rec[c]))
-                     for rec in drawn for c in range(len(dims)))
-
-    return {"pool": {"source_id": "us_pums_2023_1yr", "format": "packed_v1",
-                     "dims": dims, "codes": codes, "n": len(drawn),
-                     "packed": packed},
+    n = len(cols[0]) if cols else 0
+    return {"pool": {"source_id": "us_pums_2023_5yr", "format": "packed_v2",
+                     "dims": list(DIMS), "codes": codes, "n": n,
+                     "columns": {d: f"col/{d}.col" for d in DIMS}},
+            "column_data": {d: cols[i].decode("ascii")
+                            for i, d in enumerate(DIMS)},
             "marginals": marginals,
             "stats": {"rows_read": read, "rows_eligible": kept,
-                      "pool_size": len(drawn),
+                      "pool_size": n,
                       "population_represented": round(total_weight)}}
 
 
-def audit(pool: Dict[str, Any], marginals: Dict[str, Dict[str, float]]) -> Dict[str, Any]:
+def audit(pool: Dict[str, Any], column_data: Dict[str, str],
+          marginals: Dict[str, Dict[str, float]]) -> Dict[str, Any]:
     """Compare the sampled pool against the full-file weighted marginals.
     Total variation distance per dimension is the acceptance metric."""
     n = pool["n"] or 1
-    d = len(pool["dims"])
-    packed = pool["packed"]
     out: Dict[str, Any] = {}
     for i, dim in enumerate(pool["dims"]):
-        got: Dict[str, float] = defaultdict(float)
-        missing = 0
         column = pool["codes"][i]
-        for row in range(n):
-            ch = packed[row * d + i]
-            if ch == NULL_CHAR:
-                missing += 1
-            else:
-                got[column[_ALPHABET.index(ch)]] += 1.0 / n
+        col = column_data[dim]
+        # Counter over a whole column at C speed. Per-row indexing cost 90
+        # seconds a dimension at k=10M; this is under one.
+        counts = Counter(col)
+        missing = counts.pop(NULL_CHAR, 0)
+        got: Dict[str, float] = {}
+        for ch, c in counts.items():
+            idx = _ALPHABET.index(ch)
+            if 0 <= idx < len(column):
+                got[column[idx]] = got.get(column[idx], 0.0) + c / n
         target = marginals.get(dim, {})
         keys = set(got) | set(target)
         tvd = 0.5 * sum(abs(got.get(k, 0.0) - target.get(k, 0.0)) for k in keys)
@@ -362,33 +454,59 @@ def main() -> int:
                     help="drop minors: every topic we simulate is about people "
                          "who vote, consume or work (default 18)")
     ap.add_argument("--seed", type=int, default=20260811)
+    ap.add_argument("--out", default=None,
+                    help="write the pool here instead of backend/data/"
+                         "population/us (keeps a smoke test off the real pack)")
+    ap.add_argument("--max-rows", type=int, default=0,
+                    help="smoke test only: cap rows read per CSV member. "
+                         "Produces a geographically invalid pool.")
     args = ap.parse_args()
 
     zip_path = Path(args.zip)
     if not zip_path.exists():
         raise SystemExit(f"not found: {zip_path}")
+    global US
+    if args.out:
+        US = Path(args.out)
     US.mkdir(parents=True, exist_ok=True)
 
     print(f"ACS PUMS → US deep layer  ({zip_path.name}, "
           f"{zip_path.stat().st_size/1048576:.0f} MB)", flush=True)
-    built = compile_pums(zip_path, args.size, args.min_age, args.seed)
+    built = compile_pums(zip_path, args.size, args.min_age, args.seed,
+                         args.max_rows)
     pool, stats = built["pool"], built["stats"]
 
+    # One file per column. Splitting is not only about GitHub's 100 MB limit:
+    # a column is the unit the loader and the sampler both work in, so adding
+    # a dimension later writes one new file instead of rewriting the pool, and
+    # start-up costs a read() per column with no JSON parse over 120 MB.
+    coldir = US / "col"
+    coldir.mkdir(parents=True, exist_ok=True)
+    for stale in coldir.glob("*.col"):
+        if stale.stem not in pool["dims"]:
+            stale.unlink()          # a dimension that was dropped, not kept
+    for dim, text in built["column_data"].items():
+        (coldir / f"{dim}.col").write_text(text, encoding="ascii")
     (US / "sample.json").write_text(
         json.dumps(pool, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8")
-    rep = audit(pool, built["marginals"])
+    rep = audit(pool, built["column_data"], built["marginals"])
     (US / "audit.json").write_text(
         json.dumps({"source_id": pool["source_id"], "stats": stats,
                     "dimensions": rep}, ensure_ascii=False, indent=2),
         encoding="utf-8")
 
-    print(f"  wrote us/sample.json "
-          f"({(US/'sample.json').stat().st_size/1048576:.1f} MB, "
-          f"{pool['n']:,} records)", flush=True)
+    total_mb = sum(p.stat().st_size for p in coldir.glob("*.col")) / 1048576
+    print(f"  wrote {len(pool['dims'])} columns "
+          f"({total_mb:.1f} MB total, {pool['n']:,} records)", flush=True)
     worst = max(rep.items(), key=lambda x: x[1]["total_variation_distance"])
     print(f"  worst-dimension TVD: {worst[0]} = "
           f"{worst[1]['total_variation_distance']}", flush=True)
+
+    if args.max_rows:
+        print("  --max-rows set: partial pool, MANIFEST left untouched",
+              flush=True)
+        return 0
 
     mpath = PACK / "MANIFEST.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() \
@@ -398,12 +516,19 @@ def main() -> int:
     manifest["sources"].append({
         "id": pool["source_id"],
         "url": "https://www2.census.gov/programs-surveys/acs/data/pums/2023/"
-               "1-Year/csv_pus.zip",
+               "5-Year/csv_pus.zip",
         "downloaded_at": date.today().isoformat(),
         "license": "US Census Bureau / US federal government work — public "
                    "domain; redistributable, including the records themselves",
         "reference_year": 2023,
-        "scope": f"persons aged {args.min_age}+, all US states + DC + PR",
+        "reference_period": "2019-2023 (ACS 5-year)",
+        # NOT "+ PR": the Census ships Puerto Rico person records in a separate
+        # archive (csv_pur.zip) that this build never reads, so the pool holds
+        # 50 states + DC. The REGION map below still carries code 9 for when
+        # that file is added; until then it never fires, and the manifest said
+        # PR was covered for two builds while no PR record existed.
+        "scope": f"persons aged {args.min_age}+, 50 US states + DC "
+                 f"(Puerto Rico is a separate Census file, not included)",
         "rows_in_source": stats["rows_read"],
         "rows_eligible": stats["rows_eligible"],
         "pool_size": stats["pool_size"],
@@ -412,7 +537,7 @@ def main() -> int:
                     f"proportional to PWGTP, seed={args.seed}; pool is "
                     f"self-weighting (no per-record weight is stored)",
         "storage": f"{pool['format']} — one code character per cell plus a "
-                   f"shared codebook",
+                   f"shared codebook, stored one file per column",
         "dimensions": pool["dims"],
         "artifact": "us/sample.json",
         "audit": "us/audit.json",

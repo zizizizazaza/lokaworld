@@ -44,7 +44,15 @@ Z95 = 1.959964
 # source categories — the fine ones stay in the persona but are too many to
 # split a fixed agent budget across.
 DEFAULT_REPORT_DIMS = ["income_group", "age_group", "education_group",
-                       "region", "employment_group", "ethnicity_group"]
+                       "region", "employment_group", "ethnicity_group",
+                       # Attitude axes, present only when the attitude pool was
+                       # chosen. Listed after the demographic ones so a
+                       # demographic run's table is unchanged, and filtered by
+                       # what the pool actually carries, so nothing appears for
+                       # a pool that has no such column.
+                       "party_id", "political_view", "religion", "happiness",
+                       "financial_satisfaction", "social_trust",
+                       "confidence_government", "redistribution_view"]
 
 
 SECTION_DIRECTIVE = """\
@@ -77,13 +85,35 @@ RULES — these override any impression formed from agent dialogue:
 # MANDATORY gets obeyed wherever it is read: the provenance sentence landed in 8
 # places across one 7-chapter report. Split out and injected only into the
 # chapter that owns it, the way the calibration requirement already is.
+# Used when NOTHING anchored the population. The directive below orders the
+# chapter to name a source and shows two real ones as examples — with no source
+# to name, a run on a generic "Host Country" obeyed by inventing one, writing
+# "drawn from US PUMS" into a report that never touched US data. An instruction
+# that cannot be satisfied truthfully gets satisfied untruthfully, so the
+# unanchored case needs its own wording rather than the same one minus a value.
+PROVENANCE_DIRECTIVE_UNANCHORED = """\
+7. THIS CHAPTER IS THE ONE RULE 6 MEANS. There is NO statistical source for
+   this run: no population dataset covered the topic, so every demographic
+   distribution was invented by the model. State that once, plainly, in this
+   chapter — that the simulated public is not drawn from any survey or census,
+   that its composition is an assumption rather than an observation, and that
+   no subgroup figure in this report should be read as a measurement.
+   Do NOT name a dataset. Not "US PUMS", not "UN WPP", not "census data", not
+   any source you have seen in other reports — naming one here would be a
+   fabrication, and this instruction exists because that has happened.
+"""
+
 PROVENANCE_DIRECTIVE = """\
 7. THIS CHAPTER IS THE ONE RULE 6 MEANS. State once, in one sentence,
-   where the simulated public came from (source and vintage above), how many
-   people were simulated, and that subgroup findings below the reporting
-   threshold are directional only. A reader must be able to judge the weight of
-   every demographic claim in this report from that sentence. No other chapter
-   restates it — say it once, here, properly.
+   where the simulated public came from, how many people were simulated, and
+   that subgroup findings below the reporting threshold are directional only.
+   A reader must be able to judge the weight of every demographic claim in this
+   report from that sentence. No other chapter restates it — say it once, here,
+   properly.
+   Name the source exactly as the Basis line names it ("UN WPP", "US PUMS").
+   Do NOT add a year, a vintage, an edition or a country code to it: asking for
+   the vintage here produced "UN WPP 2024 UAE data (2024 vintage, …)", with the
+   year printed twice and an internal identifier in reader-facing prose.
 """
 
 
@@ -99,11 +129,28 @@ def render_markdown(summary: Dict[str, Any]) -> str:
     prov = summary.get("provenance") or {}
     lines: List[str] = []
     if prov.get("anchored"):
+        # The survey's NAME, not its internal id, and no vintage. Handing the
+        # model "un_wpp_2024:ARE (2024)" produced "drawn from UN WPP 2024 UAE
+        # data (2024 vintage, …)" — the year printed twice and the country code
+        # smuggled into reader-facing prose. `reference_year` stays in the
+        # provenance record and the fact sheet for anyone who needs it.
+        # Derive rather than string-split when the key is absent: provenance
+        # records written before source_label existed are still on disk and
+        # still get re-rendered, and "un_wpp_2024" in prose is the very thing
+        # this change removes.
+        _src = prov.get("source_label")
+        if not _src:
+            try:
+                from .population_pack import source_label as _label
+                _src = _label(prov.get("source_id"))
+            except Exception:  # noqa: BLE001
+                _src = None
+        _src = _src or "the population pack"
         lines.append(
             f"**Basis**: {prov.get('records'):,} weighted records sampled from "
-            f"{prov.get('source_id')} ({prov.get('reference_year')}), "
-            f"{prov.get('scope')}. {summary['anchored_agents']} simulated "
-            f"people were drawn from it.")
+            f"{_src}, {prov.get('scope')}. {summary['anchored_agents']} "
+            f"simulated people were drawn from it. Name the source as "
+            f"\"{_src}\" — do NOT append a year or a country code to it.")
         if prov.get("tier") == "structural":
             lines.append(
                 f"**PARTIAL ANCHORING**: only "
@@ -116,6 +163,24 @@ def render_markdown(summary: Dict[str, Any]) -> str:
             "**Basis**: NO statistical source — demographics were estimated by "
             "a model. Treat every subgroup statement as unverified and say so.")
     lines.append("")
+    # Outside the group-table block on purpose. A group that constrains nothing
+    # has no population share, which is exactly what makes `partitions` false
+    # and skips that block — so a warning written inside it could never reach
+    # the one report that needs it. This must fire whenever the world model
+    # named a group the data cannot distinguish, table or no table.
+    nominal = prov.get("unconstrained_groups") or []
+    if nominal:
+        lines.append(
+            f"**GROUPS THE DATA CANNOT DISTINGUISH**: {', '.join(nominal)} name "
+            f"an attribute this population source does not hold. Their members "
+            f"were drawn from the whole population, so any difference between "
+            f"them is an artefact of the simulation, NOT an observed difference "
+            f"between real groups. Do not report a figure for these groups or "
+            f"contrast them with each other; where the topic turns on that "
+            f"split, say plainly that the available data could not distinguish "
+            f"them and name it as a limitation.")
+        lines.append("")
+
     groups = summary.get("groups") or []
     # Only usable when the world model's groups actually PARTITION the public
     # along a demographic axis. Some topics split it conceptually instead

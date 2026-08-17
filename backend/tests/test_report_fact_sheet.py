@@ -105,15 +105,31 @@ class TestValidateFactSheet:
         assert any("multiplier" in e for e in errs)
 
     def test_rejects_unordered_scenarios(self):
+        # bear=2100, base=750, bull=1000 — base sits BELOW both ends, which is
+        # disorder in any direction. The rule was "bear < base < bull" until
+        # that was found to reject loss-shaped topics (a credit contraction is
+        # largest in the bear case), so it now demands monotonicity rather than
+        # a direction; this case fails either way.
         fs = _good_sheet()
-        # Make bear the biggest, keeping bear internally consistent
         fs["scenarios"]["bear"] = {
             "direct": [900, 1100], "indirect": [1000, 1200],
             "total": [1900, 2300], "multiplier": [2.0, 2.2],
             "probability": 0.25,
         }
         errs = validate_fact_sheet(fs)
-        assert any("bear < base < bull" in e for e in errs)
+        assert any("monotonically" in e for e in errs), errs
+
+    def test_accepts_loss_shaped_scenarios(self):
+        # bear > base > bull is correct whenever the quantity measures damage.
+        # Seven consecutive shipped runs were rejected for exactly this and
+        # generated with no numeric locking at all.
+        fs = _good_sheet()
+        fs["scenarios"]["bear"], fs["scenarios"]["bull"] = (
+            fs["scenarios"]["bull"], fs["scenarios"]["bear"])
+        fs["scenarios"]["bear"]["probability"] = 0.25
+        fs["scenarios"]["bull"]["probability"] = 0.25
+        errs = [e for e in validate_fact_sheet(fs) if "monotonic" in e]
+        assert errs == []
 
     def test_rejects_bad_probability_sum(self):
         fs = _good_sheet()
@@ -143,7 +159,9 @@ class TestValidateFactSheet:
         fs = _good_sheet()
         fs["scenarios"]["bull"]["gdp_contribution"] = [200, 250]  # < bear's
         errs = validate_fact_sheet(fs)
-        assert any("gdp_contribution must be ordered" in e for e in errs)
+        # bear=275, base=450, bull=225 — base above both ends.
+        assert any("gdp_contribution must run monotonically" in e
+                   for e in errs), errs
 
     def test_non_economic_topic_allows_missing_scenarios(self):
         fs = _good_sheet()

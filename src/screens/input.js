@@ -175,10 +175,10 @@ export function createInput(onSubmit) {
                     <div class="sc-param__head"><span class="sc-param__label">Scenario mode</span></div>
                     <div class="sc-param__seg" id="seg-scenario-mode">
                       <button type="button" data-val="single">Single</button>
-                      <button type="button" data-val="dual" class="is-on">Dual</button>
-                      <button type="button" data-val="triple">Triple</button>
+                      <button type="button" data-val="dual">Dual</button>
+                      <button type="button" data-val="triple" class="is-on">Triple</button>
                     </div>
-                    <div class="sc-param__hint">Dual = optimistic + pessimistic. Triple adds a base case.</div>
+                    <div class="sc-param__hint">Triple = bull + base + bear. Dual drops the base case.</div>
                   </div>
                   <!-- Economic models hidden from the UI — chips stay in the
                        DOM so submit still collects the defaults (io/cge/mc). -->
@@ -279,7 +279,8 @@ export function createInput(onSubmit) {
   const focusSeg   = el.querySelector('#seg-analysis-focus');
   const checks     = el.querySelectorAll('.sc-check');
   const uploadArea = el.querySelector('#upload-area');
-  let scenarioMode = 'dual';
+  // Matches backend Config.DEFAULT_SCENARIO_MODE.
+  let scenarioMode = 'triple';
 
   function updateChar() {
     const n = ta.value.length;

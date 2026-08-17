@@ -24,6 +24,7 @@ from flask import g, jsonify, request
 from pydantic import ValidationError
 
 from . import workflow_bp
+from ..config import Config
 from ..models.workflow import WorkflowDAG
 from ..services.workflow_planner import plan_workflow, refine_workflow
 from ..services.workflow_executor import (
@@ -198,9 +199,10 @@ def workflow_plan():
             return jsonify({"success": False,
                             "error": f"invalid confidence_level: {confidence_level}"}), 400
 
-        scenario_mode = (body.get("scenario_mode") or "dual").lower()
-        if scenario_mode not in ("single", "dual", "triple"):
-            scenario_mode = "dual"
+        scenario_mode = (body.get("scenario_mode")
+                         or Config.DEFAULT_SCENARIO_MODE).lower()
+        if scenario_mode not in Config.SCENARIO_MODES:
+            scenario_mode = Config.DEFAULT_SCENARIO_MODE
 
         economic_models = body.get("economic_models") or []
         if not isinstance(economic_models, list):

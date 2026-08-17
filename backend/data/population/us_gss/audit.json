@@ -1,0 +1,178 @@
+{
+  "source_id": "us_gss_2018_2024",
+  "stats": {
+    "unique_respondents": 12482,
+    "pool_size": 200000,
+    "population_represented": 12519,
+    "years": "2018-2024"
+  },
+  "coverage": {
+    "age": 1.0,
+    "sex": 0.9976,
+    "region": 1.0,
+    "education": 0.9988,
+    "income": 0.885,
+    "employment": 0.9989,
+    "ethnicity": 0.9922,
+    "marital_status": 0.9979,
+    "party_id": 0.9884,
+    "political_view": 0.9684,
+    "happiness": 0.9945,
+    "financial_satisfaction": 0.9959,
+    "religion": 0.988,
+    "social_trust": 0.296,
+    "confidence_government": 0.6513,
+    "confidence_business": 0.6515,
+    "confidence_press": 0.6519,
+    "redistribution_view": 0.6552,
+    "income_group": 0.885,
+    "education_group": 0.9988,
+    "ethnicity_group": 0.9922,
+    "employment_group": 0.9989,
+    "age_group": 1.0
+  },
+  "marginals": {
+    "age": {
+      "25-34": 0.180617,
+      "35-44": 0.1734,
+      "55-64": 0.168599,
+      "45-54": 0.155265,
+      "65-74": 0.138582,
+      "18-24": 0.114627,
+      "75-84": 0.059617,
+      "85+": 0.009292
+    },
+    "sex": {
+      "Female": 0.511105,
+      "Male": 0.488895
+    },
+    "region": {
+      "South": 0.380161,
+      "West": 0.233793,
+      "Midwest": 0.21145,
+      "Northeast": 0.174596
+    },
+    "education": {
+      "High school": 0.484918,
+      "Bachelor": 0.187264,
+      "Graduate": 0.12101,
+      "Less than high school": 0.108612,
+      "Associate": 0.098196
+    },
+    "income": {
+      "$15k-35k": 0.315291,
+      "<$15k": 0.285423,
+      "$35k-50k": 0.159855,
+      "$100k-150k": 0.120205,
+      "$50k-75k": 0.119225
+    },
+    "employment": {
+      "Employed": 0.595987,
+      "Not in labor force": 0.343765,
+      "Unemployed": 0.060248
+    },
+    "ethnicity": {
+      "White (non-Hispanic)": 0.651244,
+      "Hispanic": 0.160665,
+      "Black (non-Hispanic)": 0.120653,
+      "Other race": 0.067438
+    },
+    "marital_status": {
+      "Married": 0.502803,
+      "Never married": 0.297841,
+      "Divorced": 0.125989,
+      "Widowed": 0.049361,
+      "Separated": 0.024005
+    },
+    "party_id": {
+      "Democrat": 0.287288,
+      "Republican": 0.243419,
+      "Independent": 0.225696,
+      "Lean Democrat": 0.112606,
+      "Lean Republican": 0.099733,
+      "Other": 0.031258
+    },
+    "political_view": {
+      "Moderate": 0.369461,
+      "Conservative": 0.212289,
+      "Liberal": 0.180004,
+      "Slightly conservative": 0.124957,
+      "Slightly liberal": 0.11329
+    },
+    "happiness": {
+      "Pretty happy": 0.556534,
+      "Very happy": 0.241451,
+      "Not too happy": 0.202015
+    },
+    "financial_satisfaction": {
+      "More or less": 0.453337,
+      "Not satisfied": 0.277532,
+      "Satisfied": 0.26913
+    },
+    "religion": {
+      "Protestant": 0.431806,
+      "None": 0.270635,
+      "Catholic": 0.222745,
+      "Other": 0.040365,
+      "Jewish": 0.016434,
+      "Muslim": 0.010535,
+      "Orthodox": 0.00748
+    },
+    "social_trust": {
+      "Cautious": 0.633197,
+      "Trusting": 0.293042,
+      "Depends": 0.073761
+    },
+    "confidence_government": {
+      "Low": 0.451875,
+      "Some": 0.426455,
+      "High": 0.12167
+    },
+    "confidence_business": {
+      "Some": 0.622383,
+      "Low": 0.210454,
+      "High": 0.167163
+    },
+    "confidence_press": {
+      "Low": 0.509035,
+      "Some": 0.396933,
+      "High": 0.094032
+    },
+    "redistribution_view": {
+      "Govt should reduce": 0.387709,
+      "No govt action": 0.198946,
+      "Middle": 0.157439,
+      "Lean reduce": 0.139722,
+      "Lean no action": 0.116184
+    },
+    "income_group": {
+      "Lower-middle": 0.315291,
+      "Low": 0.285423,
+      "Middle": 0.27908,
+      "Upper": 0.120205
+    },
+    "education_group": {
+      "High school or less": 0.59353,
+      "Bachelor": 0.187264,
+      "Graduate": 0.12101,
+      "Some college": 0.098196
+    },
+    "ethnicity_group": {
+      "White (non-Hispanic)": 0.651244,
+      "Hispanic": 0.160665,
+      "Black (non-Hispanic)": 0.120653,
+      "Other": 0.067438
+    },
+    "employment_group": {
+      "Employed": 0.595987,
+      "Not in labor force": 0.343765,
+      "Unemployed": 0.060248
+    },
+    "age_group": {
+      "35-54": 0.328665,
+      "18-34": 0.295244,
+      "65+": 0.207491,
+      "55-64": 0.168599
+    }
+  }
+}

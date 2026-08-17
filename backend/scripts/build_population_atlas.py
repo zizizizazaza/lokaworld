@@ -37,6 +37,8 @@ Usage:  python backend/scripts/build_population_atlas.py
 from __future__ import annotations
 
 import json
+import random
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -60,6 +62,21 @@ MANUAL_CENTROIDS = {
 # Directory name under the pack root -> ISO3, for the deep pools.
 DEEP_DIR_ISO3 = {"us": "USA"}
 
+# Must match scripts/build_pums_layer.py — the packed pool's cell encoding.
+_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# UN five-year bands -> the deep pool's band labels. Mirrors
+# population_pack._WPP_AGE_MAP, which is what the runtime samples with; the
+# page must fold the world the same way the simulation does or the two would
+# describe different populations.
+WPP_TO_BAND = {
+    "20-24": "18-24", "25-29": "25-34", "30-34": "25-34",
+    "35-39": "35-44", "40-44": "35-44", "45-49": "45-54", "50-54": "45-54",
+    "55-59": "55-64", "60-64": "55-64", "65-69": "65-74", "70-74": "65-74",
+    "75-79": "75-84", "80-84": "75-84", "85-89": "85+", "90-94": "85+",
+    "95-99": "85+", "100+": "85+",
+}
+
 
 def _load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -82,6 +99,161 @@ def build_centroids() -> dict:
     return coords
 
 
+def split_dims(dims):
+    """Split the audit's dimension list into distinct VARIABLES and the ones
+    that also carry a coarse recode.
+
+    ACS PUMS is banded twice for several variables — `age` has 8 bands and
+    `age_group` folds them into 4; likewise income (8 -> 4) and education
+    (6 -> 4). A `<name>_group` alongside its `<name>` is the SAME observation
+    re-banded, not a second thing we know about the person.
+
+    This matters more here than it would elsewhere. The page compares this pool
+    against the structural layer's two dimensions, and the structural layer has
+    no derived recodes — so counting the recodes on one side only would compare
+    14 against 2 when the like-for-like number is 9 against 2. Padding the
+    headline on a page whose argument is "we do not overstate what we have"
+    would be self-defeating, and the list is printed right there for anyone to
+    check.
+
+    Returns (variables, variables_that_also_have_a_grouping).
+    """
+    names = list(dims)
+    base = [d for d in names if not d.endswith("_group")]
+    grouped = sorted(d[:-len("_group")] for d in names
+                     if d.endswith("_group") and d[:-len("_group")] in base)
+    return sorted(base), grouped
+
+
+# Scales whose natural order is neither alphabetical nor numeric. Values absent
+# from a list keep their pool order at the end, so a pack that adds a category
+# degrades to "unsorted", never to "dropped".
+ORDINAL_RANK = {
+    "education": ["Less than high school", "High school", "Some college",
+                  "Associate", "Bachelor", "Graduate"],
+    "employment": ["Employed", "Unemployed", "Not in labor force",
+                   "Armed forces"],
+    "marital_status": ["Never married", "Married", "Separated", "Divorced",
+                       "Widowed"],
+    "health_insurance": ["Insured", "Uninsured"],
+    "region": ["Northeast", "Midwest", "South", "West"],
+}
+
+
+def _pool_values(pool_dir: str, wanted: list) -> dict:
+    """{dimension: [its category labels]} read from the pool's own codebook.
+
+    Order comes from the pool, which is first-seen order, so it is sorted here
+    only where the labels carry an obvious sequence (age, income): a reader
+    scanning "85+ / 18-24 / 45-54" reads noise, not a scale.
+    """
+    sample = PACK / pool_dir / "sample.json"
+    if not sample.exists():
+        return {}
+    data = _load(sample)
+    dims, codes = data.get("dims") or [], data.get("codes") or []
+    # Real population share per category, so the page can draw each attribute
+    # as a proportional band instead of a row of equal boxes. Same numbers the
+    # audit scores the pool against — the picture IS the data, not a sketch of
+    # it, which is the only kind of chart this page has any business showing.
+    audit = PACK / pool_dir / "audit.json"
+    shares = {}
+    if audit.exists():
+        for dim, rec in (_load(audit).get("dimensions") or {}).items():
+            tgt = rec.get("target") or rec.get("sample") or {}
+            if tgt:
+                shares[dim] = tgt
+    out = {}
+    for dim in wanted:
+        if dim not in dims:
+            continue
+        i = dims.index(dim)
+        vals = list(codes[i]) if i < len(codes) else []
+        # Ordinal scales are stored in first-seen order, which reads as noise
+        # when printed as a row of chips ("High school, Some college, Less than
+        # high school"). Rank them so the row is a scale the eye can follow.
+        if dim in ORDINAL_RANK:
+            rank = ORDINAL_RANK[dim]
+            vals.sort(key=lambda v: rank.index(v) if v in rank else len(rank))
+        elif dim in ("age", "income"):
+            def start(v: str) -> float:
+                m = re.search(r"(\d+)", str(v).replace(",", ""))
+                if not m:
+                    return -1.0        # "No income / loss" sorts first
+                n = float(m.group(1))
+                return n * 1000 if "k" in str(v).lower() else n
+            vals.sort(key=start)
+        pct = shares.get(dim) or {}
+        out[dim] = [{"v": v, "s": round(pct.get(v, 0.0), 5)} for v in vals]
+    return out
+
+
+def _draw_sample(pool_dir: str, ordered: dict, k: int, seed: int) -> dict:
+    """A few hundred whole records, for the page to deal one at a time.
+
+    The page claims individual records; a reader can take that on trust or be
+    shown one. Shipping a handful makes the claim checkable in a click, and
+    what arrives is a person the Census Bureau actually interviewed rather
+    than a persona generated to look like one — which is the entire difference
+    between this pack and the vendors it sits next to.
+
+    Records are stored as indices into the value lists already in the atlas, so
+    a few hundred cost a few KB rather than repeating every label.
+    """
+    sample = PACK / pool_dir / "sample.json"
+    if not sample.exists() or not ordered:
+        return {}
+    data = _load(sample)
+    dims, codes = data.get("dims") or [], data.get("codes") or []
+    n, width = int(data.get("n") or 0), len(dims)
+    packed = data.get("packed") or ""
+    # packed_v2 keeps one file per column; read only the columns this card
+    # shows rather than pulling ~120 MB in to sample a few hundred rows.
+    coldata: dict = {}
+    if data.get("format") == "packed_v2":
+        for dim in dims:
+            if dim not in ordered:
+                continue
+            rel = (data.get("columns") or {}).get(dim) or f"col/{dim}.col"
+            path = PACK / pool_dir / rel
+            if path.exists():
+                coldata[dim] = path.read_text(encoding="ascii").strip()
+        if coldata:
+            n = min(n, min(len(v) for v in coldata.values()))
+    if not (packed or coldata) or not n:
+        return {}
+    fields = [d for d in ordered if d in dims and (not coldata or d in coldata)]
+    # value -> its position in the atlas's (re-ordered) list for that field
+    lookup = {d: {c["v"]: i for i, c in enumerate(ordered[d])} for d in fields}
+    cols = {d: dims.index(d) for d in fields}
+    rng = random.Random(seed)
+    rows, ids = [], []
+    for _ in range(min(k, n)):
+        r = rng.randrange(n)
+        ids.append(r)          # the row's real position in the pool
+        row = []
+        for d in fields:
+            ch = coldata[d][r] if coldata else packed[r * width + cols[d]]
+            if ch == "-":
+                row.append(-1)
+                continue
+            idx = _ALPHABET.index(ch)
+            label = codes[cols[d]][idx] if idx < len(codes[cols[d]]) else None
+            row.append(lookup[d].get(label, -1))
+        rows.append(row)
+    # `ids` let the card name the row it dealt. A record with a position in a
+    # named pool is checkable; one without is just a tidy paragraph.
+    return {"fields": fields, "rows": rows, "ids": ids, "of": n}
+
+
+def _per_record(manifest: dict):
+    """Attributes carried by ONE record, per record pool. Derived dimensions
+    are excluded: a recode of an answer is not a second answer."""
+    return [len([d for d in (x.get("dimensions") or [])
+                 if not str(d).endswith("_group")])
+            for x in (manifest.get("sources") or []) if x.get("pool_size")]
+
+
 def deep_pools() -> dict:
     """ISO3 -> audit summary for every country with an individual-record pool."""
     out = {}
@@ -98,8 +270,17 @@ def deep_pools() -> dict:
             # the page states both rather than implying one shared scope.
             "scope": _scope_for(a.get("source_id")),
             "dimensions": sorted(dims),
+            "variables": split_dims(dims)[0],
+            "grouped": split_dims(dims)[1],
+            # The actual category labels, not just how many there are. The page
+            # used to print "Age … 8", which tells a reader nothing: 8 of what?
+            # Showing the eight bands makes the count self-explanatory and turns
+            # the depth/structure contrast into something visible rather than
+            # asserted.
+            "values": _pool_values(d, split_dims(dims)[0]),
             "pool_size": stats.get("pool_size"),
             "rows_read": stats.get("rows_read"),
+            "rows_eligible": stats.get("rows_eligible"),
             "population_represented": stats.get("population_represented"),
             # Worst per-dimension divergence from the source distribution — the
             # honest headline for pool fidelity.
@@ -126,12 +307,27 @@ def main() -> None:
 
     rows, missing = [], []
     adults_total = 0
+    # World age x sex, summed across every country, folded into the same bands
+    # the deep pool uses. Age and sex are the two attributes known for every
+    # adult on earth, so the page draws them at WORLD shares; drawing them at
+    # one country's shares while labelling them as global coverage would be
+    # the exact substitution this page exists to argue against.
+    world_age: dict = {}
+    world_sex = {"Male": 0, "Female": 0}
     for iso3, rec in sorted(countries.items(), key=lambda kv: -(kv[1].get("total") or 0)):
         ll = coords.get(iso3)
         if not ll:
             missing.append((iso3, rec.get("name")))
             continue
         lat, lon = ll
+        for band in rec.get("age_sex") or []:
+            label = WPP_TO_BAND.get(str(band.get("age") or ""))
+            if not label:
+                continue
+            m, f = int(band.get("m") or 0), int(band.get("f") or 0)
+            world_age[label] = world_age.get(label, 0) + m + f
+            world_sex["Male"] += m
+            world_sex["Female"] += f
         # Adults only. The structural layer starts at the 20-24 band (see
         # population_pack._WPP_AGE_MAP), so the ~2.7bn people under 20 in the
         # UN totals are counted by the source but can never be simulated —
@@ -171,12 +367,62 @@ def main() -> None:
         # page is generated from the pack, and one hand-rolled total would
         # silently stop tracking a change in the pack's age scope.
         "adultsRepresented": adults_total,
+        # The page presents one population at two depths rather than two
+        # datasets. These are the denominators for each: age and sex are known
+        # for every adult, the other seven for the subset that has an
+        # individual-record pool. They are NESTED — the deep figure is inside
+        # the global one — so nothing on the page may add them.
+        # What the pack actually HOLDS, across every pool, versus what those
+        # holdings describe. The page leads with the first: a coverage figure
+        # in the largest type on the page, above a records figure in the
+        # colophon, ranks the two the flattering way round. Records are the
+        # asset; coverage is what the asset is good for.
+        "recordsHeld": sum(int(x.get("pool_size") or 0)
+                           for x in (manifest.get("sources") or [])),
+        # The UNION across pools, and the most any single record carries.
+        # They differ — 19 vs 18 — and the difference matters: a page that
+        # prints the union next to the words "per record" claims a record that
+        # does not exist. No respondent answered both surveys.
+        "attributesUnion": len({d for x in (manifest.get("sources") or [])
+                                for d in (x.get("dimensions") or [])
+                                if not str(d).endswith("_group")}),
+        # A RANGE, because the pools differ and one number would misdescribe
+        # whichever pool it did not come from. The Census records carry 12 and
+        # the GSS records 18; printing the larger beside the total record count
+        # claims 18 answers from ten million people who gave twelve.
+        "attributesPerRecord": max(_per_record(manifest), default=0),
+        "attributesPerRecordMin": min(_per_record(manifest), default=0),
+        "poolCount": sum(1 for x in (manifest.get("sources") or [])
+                         if x.get("pool_size")),
+        "coversAll": adults_total,
+        "coversDeep": us.get("population_represented"),
+        # Age and sex at world shares, since those are the two the page claims
+        # everywhere. The remaining seven stay at the deep pool's shares.
+        # 400 whole records for the page's "deal a record" control. Seeded, so
+        # a rebuild of an unchanged pack produces an unchanged atlas.
+        "sampleRecords": _draw_sample("us", us.get("values") or {}, 400, 20260817),
+        "worldValues": {
+            "age": [{"v": v, "s": round(n / max(sum(world_age.values()), 1), 5)}
+                    for v, n in sorted(world_age.items(),
+                                       key=lambda kv: int(re.sub(r"\D", "", kv[0]) or 0))],
+            "sex": [{"v": v, "s": round(n / max(sum(world_sex.values()), 1), 5)}
+                    for v, n in world_sex.items()],
+        },
         "structuralScope": "persons aged 20+ (UN 5-year bands)",
         "deepScope": (us.get("scope") or "persons aged 18+"),
         "structuralDims": ["age", "sex"],
+        # deepDims is every FIELD in the pool; deepVars is the count of distinct
+        # variables behind them, which is the figure comparable to the
+        # structural layer's two. See split_dims for why they differ.
         "deepDims": us.get("dimensions") or [],
+        # Category labels per variable, so the page can show the eight age
+        # bands instead of the bare number 8.
+        "deepValues": us.get("values") or {},
+        "deepVars": us.get("variables") or [],
+        "deepGrouped": us.get("grouped") or [],
         "deepPoolSize": us.get("pool_size"),
         "deepRowsRead": us.get("rows_read"),
+        "deepRowsEligible": us.get("rows_eligible"),
         "deepPopulationRepresented": us.get("population_represented"),
         "deepMaxTvd": us.get("max_tvd"),
         "principles": manifest.get("principles") or [],

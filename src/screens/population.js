@@ -32,8 +32,27 @@
 import '../dark-landing.css';   // .lw tokens + .lw-nav/.lw-btn, reused verbatim
 import '../styles/population.css';
 import { COUNTRIES, ATLAS_META as M } from '../data/population_atlas.js';
+import { siteNavHtml, bindSiteNav } from '../components/site-nav.js';
 
 const num = (v) => Number(v || 0).toLocaleString('en-US');
+
+// Digit-column odometer for the display figures only (hero 237 / 100%,
+// third-screen 236). Body copy, the nine-row inventory, and the colophon
+// stay static — sliding those reads as a dashboard, not a page.
+function slideNum(str) {
+  let reduced = false;
+  try { reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  catch { /* keep false */ }
+  if (reduced) return String(str);
+  let i = 0;
+  return [...String(str)].map((ch) => {
+    if (!/\d/.test(ch)) return `<span class="pop-slide__ch">${ch}</span>`;
+    const d = Number(ch);
+    const delay = i++ * 75;
+    const stack = '0123456789'.split('').map((n) => `<span>${n}</span>`).join('');
+    return `<span class="pop-slide" style="--d:${d};--delay:${delay}ms" aria-hidden="true"><span class="pop-slide__track">${stack}</span></span>`;
+  }).join('');
+}
 
 // Every country figure on this page is ADULTS, because that is what the pack
 // can actually simulate: the structural layer starts at the UN's 20-24 band, so
@@ -46,33 +65,54 @@ const TINY = COUNTRIES.filter((c) => c.p < 1e6).length;
 const SMALLEST = COUNTRIES[COUNTRIES.length - 1];
 const BILLIONS = (ADULTS / 1e9).toFixed(1);
 
+// The hero leads with what the pack HOLDS, not with what it covers. Both are
+// true and both were already on the page, but 5.5bn set in the largest type
+// with the record count tucked into a colophon ranked them the flattering way
+// round — the coverage figure is a property of published UN tables, the
+// records are the thing we actually built. Leading with the smaller, harder
+// number is the same discipline the rest of the page argues for.
+const RECORDS = M.recordsHeld;
+const MILLIONS = (RECORDS / 1e6).toFixed(1).replace(/\.0$/, '');
+
 // Globe framings, in the reference's own units: xPct/yPct are read as vw/vh and
-// scale multiplies the 250px ball.
+// scale multiplies the 250px ball. One shared globe for every screen — the
+// hero leaves an empty slot in the center so the ball can sit there, then
+// re-frame to the next section on scroll.
 const SECTIONS = [
   {
     id: 'coverage',
-    badge: 'Coverage',
-    kicker: `UN WPP ${M.referenceYear} · pack ${M.packVersion}`,
-    title: `${BILLIONS} billion adults,<br>country by country.`,
-    body: `<p>Our population pack covers ${M.countries} countries — every state and territory the UN
-      publishes, from India's 1.0 billion adults down to the Holy See's ${num(SMALLEST.p)}.</p>
-      <p>Adults, not headcount: the pack starts at the UN's 20-24 band, so the under-20s in the
-      published totals are counted by the source but are never simulated. Each country is anchored to
-      a published count rather than a modelled guess. What that anchoring does and does not buy you
-      is the rest of this page.</p>`,
-    stats: [
-      ['Countries', num(M.countries)],
-      ['Adults represented', num(ADULTS)],
-      ['Source', 'UN World Population Prospects'],
-    ],
-    align: 'left',
-    // 74 clipped the last ~34px of the text column at 1280px wide; 79 clears it
-    // at every width the layout supports.
-    globe: { xPct: 79, yPct: 50, scale: 1.35 },
+    layout: 'hero',
+    title: `${MILLIONS} million people, on the record.`,
+    body: 'The population your simulated agents are drawn from — one row per real '
+      + 'survey respondent, not a persona a model invented.',
+    flanks: {
+      left: {
+        // Per RECORD, and a RANGE. Two traps sit here, both of which this page
+        // would be caught by first: the union across pools (M.attributesUnion)
+        // describes no record at all, because no respondent answered both the
+        // Census and the GSS questionnaire; and the larger of the two pools'
+        // figures, printed beside "10.2 million", claims eighteen answers from
+        // ten million people who gave twelve.
+        v: M.attributesPerRecordMin === M.attributesPerRecord
+          ? num(M.attributesPerRecord)
+          : `${M.attributesPerRecordMin}–${M.attributesPerRecord}`,
+        k: 'Attributes per record',
+        s: 'Observed, never imputed.',
+      },
+      right: {
+        // Coverage keeps its place, one rank below the holdings figure it used
+        // to outrank. Stated as adults reached rather than as "100%", which
+        // read as completeness and the next screen then contradicted.
+        k: 'Adults reached, in 237 countries',
+        v: `${BILLIONS}bn`,
+        s: 'Two attributes everywhere, more where the records go.',
+      },
+    },
+    align: 'center',
+    globe: { xPct: 50, yPct: 58, scale: 1.36 },
   },
   {
     id: 'anchored',
-    badge: 'Anchored',
     kicker: 'Observed, not estimated',
     title: 'Every country is a published count.',
     body: `<p>For all ${M.countries} countries the age&nbsp;×&nbsp;sex cross-tab is a real figure from the
@@ -86,57 +126,356 @@ const SECTIONS = [
   },
   {
     id: 'asymmetry',
-    badge: 'The asymmetry',
-    kicker: 'Where the honesty is',
-    title: 'One country has the people.<br>We don\'t pretend the other 236 do.',
-    body: `<p>Anchoring a distribution is not the same as holding it. A cross-tab gives you two
-      dimensions — age and sex. It cannot tell you whether that 34-year-old woman also finished
-      college, is uninsured, or works part-time, because a marginal table does not carry the joint
-      distribution. No amount of modelling recovers what the table never had.</p>
-      <p>Individual records that may lawfully be redistributed exist for essentially one country. The
-      US Census Bureau's ACS PUMS gives us <strong>${num(M.deepPoolSize)} records</strong>, filtered from
-      ${num(M.deepRowsRead)} rows, standing in for ${num(M.deepPopulationRepresented)} people across
-      <strong>${M.deepDims.length} observed dimensions</strong>. The pool's worst per-dimension
-      divergence from the published source is ${(M.deepMaxTvd * 100).toFixed(3)}%.</p>
-      <p>That is one country out of ${M.countries}. For the other ${M.countries - M.deepCount} we know two
-      things — and we say two.</p>
-      <p class="pop-note">Scope differs by tier because the sources do: the deep pool is
-      ${M.deepScope}; the structural layer is ${M.structuralScope}. Neither is rounded to make the
-      other look tidier.</p>`,
-    compare: true,
+    layout: 'split',
     align: 'left',
-    // Right of the text column, not left of it. At 1.95 the ball is ~487px
-    // wide, so at x=31 it sat squarely on top of a left-aligned column and the
-    // whole section became unreadable. Kept large and pushed past the right
-    // edge instead — the reference does the same thing on its third section
-    // (left: 90%, scale: 2), where bleeding off-screen is the intent.
-    globe: { xPct: 86, yPct: 50, scale: 1.95 },
-  },
-  {
-    id: 'principles',
-    badge: 'Constraints',
-    kicker: 'From the pack manifest, verbatim',
-    title: 'Missing values stay missing.',
-    body: `<p>These are not aspirations in a blog post. They are the rules the pack builder enforces,
-      copied out of its manifest:</p>`,
-    principles: M.principles,
-    align: 'center',
-    dimGlobe: true,
-    globe: { xPct: 50, yPct: 50, scale: 2.35 },
-  },
-  {
-    id: 'run',
-    badge: 'Next',
-    kicker: '',
-    title: 'Now run something on top of it.',
-    body: `<p>A population you can point at is the floor, not the product. The simulation puts agents on
-      these distributions and lets a policy play out against them — and every figure it reports stays
-      traceable back to whichever tier it came from.</p>`,
-    actions: true,
-    align: 'center',
-    globe: { xPct: 50, yPct: 62, scale: 1.15 },
+    // Right of the two copy columns. At 1.95 the ball is ~487px wide; bleeding
+    // off the right edge is the intent (the reference does the same at left:
+    // 90%, scale: 2). The split layout leaves an empty third track so 236
+    // does not sit under the sphere.
+    // Pushed past the right edge. The chip columns are wider than the old
+    // dotted list, and at x=86 the thin column's chips ran 109px into the
+    // sphere — unreadable against the terrain, on the one screen whose whole
+    // job is the side-by-side comparison. Bleeding off-screen is the intent
+    // here (the reference does the same at left: 90%).
+    globe: { xPct: 99, yPct: 50, scale: 1.95 },
   },
 ];
+
+// Card blocks closing the page — the layout from docs/card.md, which is a 2-up
+// grid of image tiles whose heading rolls letter-by-letter on hover.
+//
+// Ported without its dependencies. The reference needs framer-motion for the
+// letter roll and react-icons for the arrow; neither is in this project, and
+// neither is necessary: the roll is a fixed-height box holding two stacked
+// copies of the letter, moved by a CSS transform with a per-letter
+// transition-delay for the stagger, and the arrow is one inline SVG. The
+// desaturate-until-hover treatment is the landing's own (.lw-uc-thumb), so the
+// tiles read as part of the site rather than as an imported widget.
+//
+// This closes the page with the CTA that used to be a full scroll section
+// ("Now run something on top of it"). It reads better as four tiles than as one
+// more pinned-globe screen, which is why the section was dropped.
+//
+// Per card: `href` opens an external URL, `act` fires one of the screen's
+// callbacks.
+
+// Short headings on purpose — the roll animates per letter, and a long heading
+// turns a 175ms stagger into a wave that is still travelling after the pointer
+// has left.
+const CARD_BLOCKS = [
+  {
+    id: 'pop-next',
+    kicker: 'Next',
+    title: 'Run something on top of it.',
+    cards: [
+      {
+        heading: 'Simulate',
+        desc: 'Put agents on these distributions and let a policy play out against them.',
+        img: '/paper-bg/city.jpg',
+        act: 'start',
+      },
+      {
+        heading: 'Benchmark',
+        desc: 'The same task run against a competing engine, scored on one identical brief.',
+        img: '/paper-bg/office.jpg',
+        act: 'benchmark',
+      },
+      {
+        heading: 'Use cases',
+        desc: 'Finished studies — the question asked, the world built, the report it produced.',
+        img: '/paper-bg/arch-orange.jpg',
+        act: 'home',
+      },
+      {
+        heading: 'Research',
+        desc: 'The papers and methods the simulation engine is built on.',
+        img: '/paper-bg/grad-teal.jpg',
+        act: 'home',
+      },
+    ],
+  },
+];
+
+// Two stacked copies of each letter inside a clipped box; the hover transform
+// slides the second into place. The delay is what staggers it across the word
+// (the reference does the same with framer-motion's staggerChildren: 0.035).
+const rollLetters = (text) => [...text].map((ch, i) => {
+  const c = ch === ' ' ? '&nbsp;' : ch;
+  return `<span class="pop-ltr" style="transition-delay:${i * 35}ms"><span>${c}</span><span>${c}</span></span>`;
+}).join('');
+
+const ARROW = '<svg class="pop-card__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.5" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
+function cardHtml(c) {
+  // A card with nowhere to go is a <div>: making it a button would put a
+  // keyboard stop on something that does not respond, and the arrow would
+  // promise a destination that is not there.
+  const interactive = !!(c.href || c.act);
+  const tag = c.href ? 'a' : (interactive ? 'button' : 'div');
+  let attrs = '';
+  if (c.href) attrs = `href="${c.href}" target="_blank" rel="noopener"`;
+  else if (c.act) attrs = `type="button" data-act="${c.act}"`;
+  return `<${tag} class="pop-card${interactive ? '' : ' is-static'}" ${attrs}>
+      <span class="pop-card__img" style="background-image:url('${c.img}')"></span>
+      <span class="pop-card__body">
+        ${interactive ? ARROW : ''}
+        <span class="pop-card__txt">
+          <span class="pop-card__h">${rollLetters(c.heading)}</span>
+          <span class="pop-card__p">${c.desc}</span>
+        </span>
+      </span>
+    </${tag}>`;
+}
+
+function cardBlocksHtml() {
+  return CARD_BLOCKS.map((b) => `
+    <section class="pop-outro" id="${b.id}">
+      <div class="pop-outro__head">
+        <div class="pop-kicker">${b.kicker}</div>
+        <h2 class="pop-outro__h">${b.title}</h2>
+      </div>
+      <div class="pop-cards">${b.cards.map(cardHtml).join('')}</div>
+    </section>`).join('');
+}
+
+
+// Both columns speak the same visual language — a row per attribute, a chip per
+// category — because the argument IS the difference in mass. The old version
+// printed "Age … 8" against a lone "236", which asked the reader to take the
+// asymmetry on trust and left the 8 unexplained (8 what?). Spelling the
+// categories out answers that and makes the contrast something you see before
+// you read: nine rows of chips beside two.
+const TITLE_CASE = (k) => k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+
+// Spelled-out counts for the prose. These used to be typed into the copy —
+// "Nine attributes", "the other seven" — and both went stale the moment the
+// pool gained columns, on a page whose whole argument is that its numbers can
+// be checked. Anything the reader can count on screen is now counted here.
+const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+               'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen',
+               'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen',
+               'nineteen', 'twenty'];
+const WORD = (n) => WORDS[n] || num(n);
+const WORD_CAP = (n) => WORD(n).replace(/^\w/, (c) => c.toUpperCase());
+
+// Display-only abbreviations for labels too long to sit inside their segment.
+// The qualifier is kept wherever it changes the meaning — "White NH" not
+// "White", because non-Hispanic white is a different group from white — and
+// the untouched label is always on the segment's tooltip.
+const SHORT_LABEL = {
+  'Less than high school': 'No diploma',
+  'White (non-Hispanic)': 'White NH',
+  'Black (non-Hispanic)': 'Black NH',
+  'Asian (non-Hispanic)': 'Asian NH',
+  'American Indian / Alaska Native': 'Native',
+  'Pacific Islander': 'Pacific Is.',
+  'Two or more races': 'Two+ races',
+  'No income / loss': 'No income',
+  'Not in labor force': 'Not in labour force',
+};
+
+// One attribute = one band, divided into its categories at their REAL
+// population shares. Two earlier passes rendered this as a list — first boxed
+// chips (read as form inputs), then serif text with middots (read as a spec
+// sheet). Both asked the reader to count words to feel the difference. A band
+// is read before it is read: nine filled bands beside two is the argument,
+// and because the widths are the pack's own audited shares, the picture is
+// the data rather than an illustration of it.
+//
+// Segment labels are printed inside any segment wide enough to hold one and
+// carried in the title attribute otherwise — the detail stays reachable
+// without turning the band back into a list.
+function attrRow(key, cats, covers) {
+  if (!cats.length) {
+    return `<div class="pop-band is-empty">
+      <span class="pop-band__name">${TITLE_CASE(key)}</span>
+      <span class="pop-band__track"><span class="pop-band__none"></span></span>
+    </div>`;
+  }
+  // The ramp spans a fixed lightness range and divides it by the number of
+  // categories, rather than stepping a fixed amount per category. A fixed step
+  // was tuned for the eight-band attributes and broke the moment `state`
+  // arrived with 51: 76% − 50 × 4.4% clamps to black, so half the row rendered
+  // as one dark mass and the distribution inside it was invisible.
+  const step = 32 / Math.max(1, cats.length - 1);
+  const segs = cats.map((c, i) => {
+    const pct = (c.s * 100);
+    const short = SHORT_LABEL[c.v] || c.v;
+    // Print the label only where the segment can actually hold it. A flat
+    // percentage cut-off does not work — a 10% segment fits "18-24" and not
+    // "Less than high school" — so the test is against the label's own length,
+    // in monospace characters. The full text stays on the title attribute.
+    const fits = pct >= short.length * 0.78 + 1.4;
+    // data-* rather than title: the native tooltip waits about a second, cannot
+    // be styled, and never appears on a touch screen — and the segments that
+    // need it most are the narrow ones, which carry no label at all. The
+    // readout under the bands reads these attributes instead.
+    return `<span class="pop-seg" style="--w:${pct.toFixed(3)}%;--l:${(76 - i * step).toFixed(2)}%"
+      data-a="${TITLE_CASE(key)}" data-v="${c.v}" data-p="${pct.toFixed(pct < 1 ? 2 : 1)}">
+      <span class="pop-seg__t">${fits ? short : ''}</span>
+    </span>`;
+  }).join('');
+  // The coverage figure is stated once per GROUP, not once per row. Printing
+  // it on every line repeated 258,753,076 ten times down the page: an entire
+  // column that changed twice and read as noise, while the thing it was there
+  // to show — that these attributes split into two coverage tiers — had to be
+  // reconstructed by comparing twelve numbers. It is now the group's heading.
+  // The category count, stated on the row. Without it an unlabelled block is
+  // indistinguishable from a broken one: a reader looking at 49 blank segments
+  // in `state` has no way to know that 51 is the number they SHOULD see, so
+  // the row reads as unfinished rather than as fine-grained. It is also the
+  // thing the deep tier is selling — 51 states where the old pool had 4
+  // regions — and the page was not saying it anywhere.
+  const wide = covers >= M.coversAll;
+  return `<div class="pop-band${wide ? ' is-universal' : ''}">
+    <span class="pop-band__name">${TITLE_CASE(key)}<em>${cats.length}</em></span>
+    <span class="pop-band__track">${segs}</span>
+  </div>`;
+}
+
+// One coverage tier: its heading, then its attributes.
+//
+// The heading carries NO population figure. It briefly carried two — 5.5bn
+// against the universal tier, 258.7m against the deep one — and they were
+// removed because the page states a third number, 10.2 million, in type twice
+// this size on the first screen. All three are true and all three count
+// different things: records held, adults the published tables describe, adults
+// this pool's weights expand to. A reader does not perform that reconciliation
+// and should not be asked to; they see one page contradicting itself about its
+// own size, on a page whose only argument is that its numbers hold up. The
+// relationship is stated once, in prose, in the colophon below the bands —
+// which is the one place there is room to say which is which.
+function tierHtml(label, rows) {
+  if (!rows) return '';
+  return `<div class="pop-tier">
+    <div class="pop-tier__head">
+      <span class="pop-tier__label">${label}</span>
+      <span class="pop-tier__rule" aria-hidden="true"></span>
+    </div>
+    <div class="pop-bands">${rows}</div>
+  </div>`;
+}
+
+// "Deal a record" — the page's one interactive control.
+//
+// Every claim above it is a distribution, and a distribution is something a
+// reader has to take on faith. Dealing one record makes it checkable in a
+// click: this is a person the Census Bureau interviewed, with the answers they
+// gave, and nothing filled in where they did not answer. The competing
+// explorers sample a generated persona; the difference is the whole argument
+// of the page and it survives no amount of prose, so it is shown instead.
+function recordHtml(row, id) {
+  const S = M.sampleRecords || {};
+  const vals = M.deepValues || {};
+  const cells = (S.fields || []).map((f, i) => {
+    const idx = row[i];
+    const cat = idx >= 0 ? (vals[f] || [])[idx] : null;
+    return `<div class="pop-rec__cell${cat ? '' : ' is-blank'}">
+      <span class="pop-rec__k">${TITLE_CASE(f)}</span>
+      <span class="pop-rec__v">${cat ? cat.v : 'not answered'}</span>
+    </div>`;
+  }).join('');
+  // The row's real position in the pool. A record you can point at is
+  // checkable in a way a well-formed paragraph is not.
+  return `<div class="pop-rec__no">Record ${num(id)} of ${num(S.of || 0)}</div>
+    <div class="pop-rec__grid">${cells}</div>`;
+}
+
+function dealerHtml() {
+  const S = M.sampleRecords || {};
+  if (!(S.rows || []).length) return '';
+  return `<section class="pop-rec" data-deal>
+    <header class="pop-rec__head">
+      <span class="pop-rec__label">One record, dealt from the pool</span>
+      <button class="pop-rec__btn" type="button" data-deal-btn>
+        <span>Deal another</span>
+        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+          <path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor"
+            stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </header>
+    <div class="pop-rec__body" data-deal-body>${recordHtml(S.rows[0], (S.ids || [])[0])}</div>
+    <p class="pop-rec__foot">One respondent from the Census Bureau's public-use
+      microdata. The ${WORD((S.fields || []).length)} values were recorded on the same
+      person — which is the part a model cannot invent.</p>
+  </section>`;
+}
+
+function splitHtml(s, i) {
+  const others = M.countries - M.deepCount;
+  const vals = M.deepValues || {};
+  const shown = M.deepVars.filter((k) => (vals[k] || []).length);
+  const world = M.worldValues || {};
+  // Counted, not typed: how many bands are drawn, and how many of those the
+  // UN covers for every adult rather than the deep pool covering for one
+  // country. The heading is an assertion about what is on screen below it.
+  const universal = shown.filter((k) => world[k] && world[k].length).length;
+  const deepOnly = shown.length - universal;
+  // Age and sex are drawn at WORLD shares, because those are the two the page
+  // claims for every adult; the other seven at the deep pool's shares, which
+  // is the population they are actually observed in. Using one country's age
+  // curve under a global coverage figure would be the substitution this page
+  // exists to argue against — the world skews younger than the US does.
+  const isWorld = (k) => !!(world[k] && world[k].length);
+  // Universal first, then the deep tier. Alphabetical order interleaved them —
+  // age 1st, sex 10th — so the two tiers could not be seen as tiers at all.
+  const worldRows = shown.filter(isWorld)
+    .map((k) => attrRow(k, world[k], M.coversAll)).join('');
+  const deepRows = shown.filter((k) => !isWorld(k))
+    .map((k) => attrRow(k, vals[k], M.coversDeep)).join('');
+  // One column only. The structural side used to be drawn beside this one —
+  // the same nine rows with seven blank — and the contrast carried the
+  // heading. It was cut deliberately; the heading now has to carry it alone,
+  // so the bands get the full width instead of half of it.
+  return `<section class="pop-sec pop-sec--split" data-align="left" data-idx="${i}" id="pop-${s.id}">
+    <div class="pop-split">
+      <header class="pop-split__head">
+        <h2 class="pop-split__title">${WORD_CAP(shown.length)} attributes.<br>${WORD_CAP(universal)} of them, <em>everywhere</em>.</h2>
+        <p class="pop-split__sub">One population at two depths. Every band is a real
+          distribution — the widths are published shares, not an illustration of them.</p>
+      </header>
+      <div class="pop-split__us">
+        ${tierHtml(`${WORD_CAP(universal)} attributes <span>·</span> every adult on earth`,
+                   worldRows)}
+        ${tierHtml(`${WORD_CAP(deepOnly)} more <span>·</span> wherever individual records exist`,
+                   deepRows)}
+        <div class="pop-tip" data-tip aria-hidden="true"></div>
+        <p class="pop-readout">Point at any band for the category and its exact share</p>
+        <p class="pop-split__colophon">Age and sex come from the UN and cover every adult;
+          the other ${WORD(deepOnly)} from ${num(M.deepPoolSize)} individual records inside
+          that same population <span>·</span> ${(M.deepMaxTvd * 100).toFixed(3)}% divergence
+          from the published source</p>
+        ${dealerHtml()}
+      </div>
+      <div class="pop-split__void" aria-hidden="true"></div>
+    </div>
+  </section>`;
+}
+
+function heroFlank(side, f) {
+  return `<aside class="pop-hero__flank is-${side}">
+    <span class="pop-hero__fn pop-slide-wrap" aria-label="${f.v}">${slideNum(f.v)}</span>
+    <span class="pop-hero__fk">${f.k}</span>
+    <span class="pop-hero__fs">${f.s}</span>
+  </aside>`;
+}
+
+function heroHtml(s, i) {
+  const { left, right } = s.flanks;
+  return `<section class="pop-sec pop-sec--hero" data-align="center" data-idx="${i}" id="pop-${s.id}">
+    <div class="pop-hero">
+      <header class="pop-hero__copy">
+        <h2 class="pop-hero__title">${s.title}</h2>
+        <p class="pop-hero__lede">${s.body}</p>
+      </header>
+      ${heroFlank('left', left)}
+      <div class="pop-hero__slot" aria-hidden="true"></div>
+      ${heroFlank('right', right)}
+    </div>
+  </section>`;
+}
 
 export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
 
@@ -149,74 +488,33 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
   el.className = 'screen lw pop';
   el.id = 'screen-population';
 
-  const secHtml = SECTIONS.map((s, i) => `
+  const secHtml = SECTIONS.map((s, i) => {
+    if (s.layout === 'hero') return heroHtml(s, i);
+    if (s.layout === 'split') return splitHtml(s, i);
+    return `
     <section class="pop-sec" data-align="${s.align}" data-idx="${i}" id="pop-${s.id}">
       <div class="pop-inner">
         ${s.kicker ? `<div class="pop-kicker">${s.kicker}</div>` : ''}
         <h2 class="pop-title">${s.title}</h2>
         <div class="pop-body">${s.body}</div>
-        ${s.stats ? `<div class="pop-stats">${s.stats.map(([k, v]) => `
-          <div class="pop-stat"><span class="pop-stat__k">${k}</span><span class="pop-stat__v">${v}</span></div>
-        `).join('')}</div>` : ''}
-        ${s.compare ? `
-          <div class="pop-compare">
-            <div class="pop-col">
-              <div class="pop-col__t"><span class="pop-col__dot" style="background:#a9853f"></span>Individual records</div>
-              <div class="pop-col__n">${M.deepDims.length}</div>
-              <div class="pop-col__u">observed dimensions · ${M.deepCount} country</div>
-              <ul class="pop-col__l">${M.deepDims.map((d) => `<li>${d.replace(/_/g, ' ')}</li>`).join('')}</ul>
-            </div>
-            <div class="pop-col">
-              <div class="pop-col__t"><span class="pop-col__dot" style="background:#2f4f8f"></span>Cross-tab only</div>
-              <div class="pop-col__n">${M.structuralDims.length}</div>
-              <div class="pop-col__u">observed dimensions · ${M.countries - M.deepCount} countries</div>
-              <ul class="pop-col__l">${M.structuralDims.map((d) => `<li>${d}</li>`).join('')}
-                <li style="opacity:.45">everything else — estimated,<br>and tagged as such</li></ul>
-            </div>
-          </div>` : ''}
-        ${s.principles ? `<ol class="pop-principles">${s.principles.map((p) => `<li>${p}</li>`).join('')}</ol>` : ''}
-        ${s.actions ? `
-          <div class="pop-actions">
-            <button class="lw-btn" data-act="start">Start Simulation</button>
-            <button class="lw-btn" data-act="benchmark">See a benchmark</button>
-          </div>
-          <div class="pop-src">
-            ${M.sources.map((x) => `<div>${x.id} · <a href="${x.url}" target="_blank" rel="noopener">source</a></div>`).join('')}
-            <div>pack ${M.packVersion} · generated ${M.generatedAt}</div>
-          </div>` : ''}
       </div>
-    </section>`).join('');
+    </section>`;
+  }).join('');
 
   el.innerHTML = `
-    <!-- is-light is pinned rather than scroll-driven: unlike the landing, every
-         section of this page sits on the same cream ground, so there is no dark
-         band for the nav to flip back over. -->
-    <nav class="lw-nav is-light">
-      <button class="lw-logo" data-act="home">LokaWorld</button>
-      <div class="lw-nav-links">
-        <button class="lw-nav-link" data-act="home">Use Cases</button>
-        <button class="lw-nav-link" data-act="home">Research</button>
-        <button class="lw-nav-link is-on" aria-current="page">Population</button>
-        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-btn" data-act="start">Start Simulation</button>
-      </div>
-    </nav>
+    <!-- is-light is pinned, not scroll-driven. The landing flips its nav
+         because its sections carry their own grounds. The globe sits between
+         each section's ground and its copy, so screens can change tone without
+         painting over the ball. -->
+    ${siteNavHtml({ current: 'population', navClass: 'is-light' })}
     <div class="pop-progress"><div class="pop-progress__bar"></div></div>
     <div class="pop-globe" data-globe aria-hidden="true">
-      <div class="pop-globe__ball">
-        ${/* The reference's seven stars, at its offsets and timings. They sit
-              inside the clipped circle, so most are only visible as they drift
-              past its edge — which is what gives the rim its flicker. */''}
-        ${[[-20, 0, 3], [-40, 30, 2], [350, 90, 4], [200, 290, 3],
-           [50, 270, 1.5], [250, -50, 4], [290, 60, 2]].map(([l, t, d]) =>
-          `<span class="pop-star" style="left:${l}px;top:${t}px;animation:pop-twinkle ${d}s infinite"></span>`).join('')}
-      </div>
+      <div class="pop-globe__ball"></div>
     </div>
-    <div class="pop-rail">${SECTIONS.map((s, i) =>
-      `<button data-go="${i}" aria-label="${s.badge}"></button>`).join('')}</div>
-    <div class="pop-sections">${secHtml}</div>
+    <div class="pop-sections">${secHtml}${cardBlocksHtml()}</div>
   `;
 
+  bindSiteNav(el, { onStart, onHome });
   el.querySelectorAll('[data-act="start"]').forEach((b) =>
     b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="home"]').forEach((b) =>
@@ -224,16 +522,83 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
   el.querySelectorAll('[data-act="benchmark"]').forEach((b) =>
     b.addEventListener('click', () => onBenchmark && onBenchmark()));
 
+  // Band readout, anchored to the segment under the pointer.
+  //
+  // This began as a line of type below the bands, which was the wrong place:
+  // pointing at the eleventh row put the feedback some 400px from where the
+  // eye was, well outside the range peripheral vision reports a change in, so
+  // the interaction went unnoticed unless someone said it was there. Feedback
+  // has to appear where the attention already is.
+  const tip = el.querySelector('[data-tip]');
+  const bandArea = el.querySelector('.pop-split__us');
+  if (tip && bandArea) {
+    const place = (seg) => {
+      const box = bandArea.getBoundingClientRect();
+      const r = seg.getBoundingClientRect();
+      // Label over value, the same idiom the record card uses further down the
+      // screen — a tooltip in the page's own voice rather than a component
+      // library's. The attribute is named because in a 51-category band the
+      // row's own label is a long way left of where the pointer is.
+      tip.innerHTML = `<span class="pop-tip__a">${seg.dataset.a}</span>`
+        + `<span class="pop-tip__row"><span class="pop-tip__v">${seg.dataset.v}</span>`
+        + `<span class="pop-tip__p">${seg.dataset.p}%</span></span>`;
+      tip.classList.add('is-on');
+      // Centred on the segment, then clamped so a category at either end of a
+      // band does not push the card outside the column it belongs to.
+      // Fractional width, not offsetWidth: the integer rounding left the last
+      // category in a band a fraction of a pixel outside the column.
+      const half = tip.getBoundingClientRect().width / 2;
+      const x = (r.left - box.left) + r.width / 2;
+      const left = Math.max(half, Math.min(x, box.width - half));
+      tip.style.left = `${left}px`;
+      tip.style.top = `${r.top - box.top}px`;
+      // The card is clamped but the leader is not: it stays over the segment
+      // it describes. Without this the line drifts with the card at either end
+      // of a band and points at a neighbour — worst exactly where the segments
+      // are thinnest and the reader most needs to know which one is meant.
+      tip.style.setProperty('--stem', `${x - left}px`);
+    };
+    bandArea.addEventListener('pointerover', (e) => {
+      const seg = e.target.closest('.pop-seg');
+      if (seg) place(seg);
+    });
+    // Hidden from the section, not from each band: clearing per band fired
+    // between two adjacent rows and the card flickered on every row crossed.
+    bandArea.addEventListener('pointerleave', () => tip.classList.remove('is-on'));
+  }
+
+  // Deal a record. Walks the shipped sample in a shuffled order rather than
+  // picking at random each press, so repeated clicks cannot hand out the same
+  // person twice in a row — which reads as a broken button, not as chance.
+  const dealBtn = el.querySelector('[data-deal-btn]');
+  const dealBody = el.querySelector('[data-deal-body]');
+  if (dealBtn && dealBody) {
+    const rows = (M.sampleRecords || {}).rows || [];
+    const ids = (M.sampleRecords || {}).ids || [];
+    const order = rows.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    let at = 0;
+    dealBtn.addEventListener('click', () => {
+      at = (at + 1) % order.length;
+      dealBody.innerHTML = recordHtml(rows[order[at]], ids[order[at]]);
+      dealBody.classList.remove('is-dealt');
+      // Reflow between removing and adding, or the class never changes value
+      // and the animation does not replay on the second press.
+      void dealBody.offsetWidth;
+      dealBody.classList.add('is-dealt');
+    });
+  }
+
   const globeWrap = el.querySelector('[data-globe]');
   const bar = el.querySelector('.pop-progress__bar');
-  const dots = [...el.querySelectorAll('.pop-rail button')];
   const secs = [...el.querySelectorAll('.pop-sec')];
-
-  dots.forEach((d, i) => d.addEventListener('click', () =>
-    secs[i].scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })));
 
   let active = -1;
   let io = null;
+  let slideIo = null;
   let onScroll = null;
 
   // The reference's framing transform, verbatim: move to the section's point in
@@ -246,13 +611,13 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
       + ` scale3d(${g.scale}, ${g.scale}, 1)`;
   }
 
+  // Tracks which section is in view so the globe can re-frame to it. It used
+  // to drive a dot rail on the right as well; the dots were removed, the
+  // framing is the whole job now.
   function setActive(i) {
     if (i === active || i < 0) return;
     active = i;
-    dots.forEach((d, k) => d.classList.toggle('is-on', k === i));
-    const s = SECTIONS[i];
-    globeWrap.classList.toggle('is-dim', !!s.dimGlobe);
-    globeWrap.style.transform = frame(s.globe);
+    globeWrap.style.transform = frame(SECTIONS[i].globe);
   }
 
   el._onActivate = () => {
@@ -266,6 +631,19 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
       });
     }, { rootMargin: '-45% 0px -45% 0px', threshold: 0 });
     secs.forEach((s) => io.observe(s));
+
+    if (!reduced) {
+      slideIo = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (!e.isIntersecting) return;
+          requestAnimationFrame(() => {
+            e.target.querySelectorAll('.pop-slide').forEach((n) => n.classList.add('is-on'));
+          });
+          slideIo.unobserve(e.target);
+        });
+      }, { threshold: 0.4 });
+      el.querySelectorAll('.pop-slide-wrap').forEach((n) => slideIo.observe(n));
+    }
 
     let ticking = false;
     onScroll = () => {
@@ -285,6 +663,7 @@ export function createPopulation({ onHome, onStart, onBenchmark } = {}) {
 
   el._onDeactivate = () => {
     if (io) { io.disconnect(); io = null; }
+    if (slideIo) { slideIo.disconnect(); slideIo = null; }
     if (onScroll) window.removeEventListener('scroll', onScroll);
     onScroll = null;
     active = -1;

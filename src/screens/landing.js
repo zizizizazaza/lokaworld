@@ -12,6 +12,7 @@
 
 import '../dark-landing.css';
 import { openPilotForm } from '../components/pilot-form.js';
+import { siteNavHtml, bindSiteNav } from '../components/site-nav.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { isLoggedIn, getUser } from '../lib/auth.js';
 import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
@@ -432,16 +433,7 @@ export function createLanding(onStart, onDemo) {
   el.className = 'screen lw';
   el.id = 'screen-landing';
   el.innerHTML = `
-    <nav class="lw-nav">
-      <button class="lw-logo" data-go="top">LokaWorld</button>
-      <div class="lw-nav-links">
-        <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
-        <button class="lw-nav-link" data-scroll="research">Research</button>
-        <button class="lw-nav-link" data-act="population">Population</button>
-        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-btn" data-act="start">Start Simulation</button>
-      </div>
-    </nav>
+    ${siteNavHtml({ current: 'home' })}
 
     <section class="lw-hero">
       <div class="lw-hero-globe" aria-hidden="true">
@@ -807,7 +799,9 @@ export function createLanding(onStart, onDemo) {
   tickerTrack.innerHTML = tickerHtml + tickerHtml;
   el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
   el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
-  el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  bindSiteNav(el, { onStart });
+  // Footer "back to top" still uses data-go; the nav's copy moved to site-nav.
+  el.querySelector('[data-go="top"]')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   el.querySelectorAll('[data-scroll]').forEach(b => b.addEventListener('click', () => {
     const t = el.querySelector(`[data-sec="${b.dataset.scroll}"]`);
     if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });

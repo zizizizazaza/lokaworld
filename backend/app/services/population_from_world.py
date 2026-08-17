@@ -342,10 +342,23 @@ def _build_sampler(population: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "tier": str(population.get("tier") or "deep"),
             "source_id": str(population.get("source_id") or "population")}
 
+    # Codes packed one character per cell (see scripts/build_pums_layer.py).
+    # Rows are addressed by index and never materialised as Python objects,
+    # which is what lets a ten-million-person pool cost ~170 MB instead of the
+    # ~9 GB the same records would take as dicts.
+    if population.get("format") == "packed_v2":
+        # One string per column. Cell (row, col) is cols[col][row].
+        n = int(population.get("n") or 0)
+        data = population.get("column_data") or {}
+        cols = [data.get(d) or "" for d in dims]
+        if n <= 0 or any(len(c) < n for c in cols):
+            return None
+        base.update({"cols": cols, "codes": population.get("codes") or [],
+                     "rows": None, "n": n, "uniform": True, "total": float(n)})
+        return base
+
     if population.get("format") == "packed_v1":
-        # Codes packed one character per cell (see scripts/build_pums_layer.py).
-        # Rows are addressed by index and never materialised as Python objects,
-        # which is what lets a million-person pool cost ~14 MB instead of ~930.
+        # Row-major: cell (row, col) is packed[row * len(dims) + col].
         n = int(population.get("n") or 0)
         packed = population.get("packed") or ""
         if n <= 0 or len(packed) < n * len(dims):
@@ -386,8 +399,12 @@ def _abs_row(sampler: Dict[str, Any], i: int) -> int:
 
 def _cell(sampler: Dict[str, Any], row: int, col: int) -> Optional[str]:
     """One decoded value, addressed by absolute row and column."""
-    if sampler.get("packed") is not None:
+    ch: Optional[str] = None
+    if sampler.get("cols") is not None:
+        ch = sampler["cols"][col][row]
+    elif sampler.get("packed") is not None:
         ch = sampler["packed"][row * len(sampler["dims"]) + col]
+    if ch is not None:
         if ch == _NULL_CHAR:
             return None
         idx = _ALPHABET.find(ch)
@@ -752,6 +769,28 @@ def _bands_in_span(sampler: Dict[str, Any], dim: str,
     return out
 
 
+def _best_value_in(name: str, values: List[str]) -> Optional[str]:
+    """The longest of `values` that appears as a whole word in `name`."""
+    best = None
+    for value in values:
+        norm = re.sub(r"[^a-z0-9$%<>+-]+", " ", str(value).lower()).strip()
+        if norm and re.search(
+                rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])", name) \
+                and (best is None or len(norm) > len(best[1])):
+            best = (value, norm)
+    return best[0] if best else None
+
+
+# (dimension, value) -> phrases that must ALSO appear before the value is
+# allowed to constrain the draw. Keep this list short and evidence-driven: it
+# exists for values whose everyday meaning collides with the column, not as a
+# general-purpose confidence dial.
+_NEEDS_QUALIFIER: Dict[Tuple[str, str], Tuple[str, ...]] = {
+    ("state", "Washington"): ("washington state", "state of washington",
+                              "western washington", "eastern washington"),
+}
+
+
 def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
                       ) -> Dict[str, Any]:
     """Demographic limits implied by a public node's own name.
@@ -763,7 +802,11 @@ def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
     """
     if not sampler or not node_name:
         return {}
-    name = " " + re.sub(r"[^a-z0-9+-]+", " ", str(node_name).lower()).strip() + " "
+    # '$', '<' and '%' survive normalisation. Stripping them turned the pool's
+    # own label "$15k-35k" into "k k", so a node named exactly as the data
+    # spells it matched nothing and drew from the whole population — the worst
+    # case, because the name looks precise.
+    name = " " + re.sub(r"[^a-z0-9$%<>+-]+", " ", str(node_name).lower()).strip() + " "
     dims = set(sampler["dims"])
     out: Dict[str, str] = {}
     for dim, hints in _NODE_HINTS.items():
@@ -797,6 +840,46 @@ def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
     for dim in dims:
         if dim in out:
             continue
+        # Several dimensions share a value vocabulary — confidence_government,
+        # confidence_business and confidence_press all take High/Some/Low. A
+        # node named "…confidence in government" would otherwise pin all three,
+        # narrowing the draw to people who happen to trust business and the
+        # press equally. Only constrain a same-valued dimension when the name
+        # actually refers to it.
+        # Ambiguity is a property of the VALUE the name matched, not of the
+        # dimension as a whole. party_id and religion both offer "Other", but
+        # "Democrat households" is unambiguous and must not be made to prove
+        # itself; "…Low confidence…" is ambiguous only because income_group
+        # also offers "Low", and that is the case worth guarding.
+        col_now = sampler["dims"].index(dim)
+        matched = _best_value_in(name, _distinct(sampler, col_now))
+        # Some values mean something else more often than they mean the column
+        # they sit in. This product simulates policy, so a node called
+        # "Washington lawmakers" is the federal government essentially every
+        # time, not the 7.8 million people in Washington state — and pinning
+        # them to the Pacific Northwest would be a silent, plausible-looking
+        # wrong answer. The sibling check below cannot catch it: no other
+        # dimension offers "Washington", so it reads as unambiguous.
+        if matched and (dim, matched) in _NEEDS_QUALIFIER:
+            if not any(f" {q} " in name for q in _NEEDS_QUALIFIER[(dim, matched)]):
+                continue
+        siblings = [] if not matched else [
+            d for d in dims
+            if d != dim and matched in _distinct(sampler,
+                                                 sampler["dims"].index(d))]
+        if siblings:
+            # Score each candidate by how many of ITS OWN name-words the node
+            # mentions, and keep only the best. Requiring merely "some word
+            # matches" is not enough when the shared word is the dimension
+            # family itself: 'confidence' appears in all three confidence_*
+            # names, so "confidence in government" passed for business and
+            # press too and pinned a respondent's view of all three at once.
+            def score(d: str) -> int:
+                return sum(1 for w in re.split(r"[^a-z]+", d)
+                           if len(w) > 3 and f" {w}" in name)
+            mine = score(dim)
+            if mine == 0 or any(score(s) > mine for s in siblings):
+                continue
         col = sampler["dims"].index(dim)
         values = _distinct(sampler, col)
         best = ""
@@ -806,8 +889,15 @@ def _node_constraints(node_name: str, sampler: Optional[Dict[str, Any]]
             # Households' hit the 'high' in 'High school or less' and would
             # have been restricted to people without a diploma. A trailing
             # partial is still allowed so 'Southern …' matches 'South'.
-            norm = re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
-            if len(norm) >= 4 and f" {norm}" in name and len(norm) > len(best):
+            norm = re.sub(r"[^a-z0-9$%<>+-]+", " ", value.lower()).strip()
+            # Word-boundary match rather than a length floor. The floor of 4
+            # was there to stop short values matching inside longer words, but
+            # it also silently disqualified every 3-character value — 'Low' is
+            # one, so "…with Low confidence in government" constrained nothing
+            # while its High and Some siblings worked.
+            if norm and re.search(
+                    rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])", name) \
+                    and len(norm) > len(best):
                 best = value
         if best:
             out[dim] = best

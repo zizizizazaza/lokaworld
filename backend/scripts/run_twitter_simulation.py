@@ -557,6 +557,32 @@ class TwitterSimulationRunner:
 
         return create_camel_model(llm_model, llm_base_url)
     
+    def _start_hour(self) -> int:
+        """The hour this run should begin at, read from the config itself.
+
+        Short runs are the common case, so the start hour decides most of how
+        much content a run produces. Any constant is a guess some topic's
+        LLM-generated schedule will contradict: across six shipped configs,
+        hour 8 had between 2x and 10x fewer agents online than the derived
+        hour. Ranked by online count, with a declared peak hour breaking ties:
+        peak_hours is a separate LLM field that routinely contradicts
+        active_hours, and preferring it opened one run at 19:00 with 7 of 104
+        agents awake.
+        """
+        cfgs = self.config.get("agent_configs") or []
+        if not cfgs:
+            return SIM_START_HOUR
+        default = list(range(8, 23))
+        online = {h: sum(1 for c in cfgs
+                         if h in (c.get("active_hours") or default))
+                  for h in range(24)}
+        if not any(online.values()):
+            return SIM_START_HOUR
+        tc = self.config.get("time_config") or {}
+        peaks = {h for h in (tc.get("peak_hours") or [])
+                 if isinstance(h, int) and 0 <= h <= 23}
+        return max(range(24), key=lambda h: (online[h], h in peaks))
+
     def _shift_to_populated_hour(self, hour: int) -> int:
         """把模拟时钟推进到确实有人在线的小时。
 
@@ -804,10 +830,13 @@ class TwitterSimulationRunner:
         if _acted_nodes:
             print(f"传导起点（种子帖所在节点）: {sorted(_acted_nodes)}")
 
+        # Derived from the config, not guessed.
+        _start_hour = self._start_hour()
+        print(f"模拟时钟起点: {_start_hour} 点（按配置作息推导）")
         for round_num in range(total_rounds):
             # 计算当前模拟时间
             simulated_minutes = round_num * minutes_per_round
-            simulated_hour = (SIM_START_HOUR + simulated_minutes // 60) % 24
+            simulated_hour = (_start_hour + simulated_minutes // 60) % 24
             simulated_day = simulated_minutes // (60 * 24) + 1
             # 空轮是最贵的失败：一轮的成本、零条内容。先把钟拨到有人的时段。
             simulated_hour = self._shift_to_populated_hour(simulated_hour)
