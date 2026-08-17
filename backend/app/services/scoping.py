@@ -77,6 +77,7 @@ def _analyze_user(topic: str) -> str:
         '  "suggested_geo_level": "none|country|state|district",\n'
         '  "needs_population": true|false,\n'
         '  "horizon_weeks": <integer or null>,  // if the topic states/implies a time window, convert to weeks (a quarter≈12, a year≈52, an event window as actual); null if none is mentioned\n'
+        '  "countries": ["<country the topic is about, full English name e.g. \\"United States\\">"],  // the countries whose population/institutions the topic concerns; [] if genuinely global. This selects the real population microdata used to anchor agents, so name them exactly and list ONLY the ones actually in scope\n'
         '  "marginals": {"<dimension>": {"<bucket>": <share 0~1>}},  // fit this country\'s real population, incl. region/age/gender etc., add party lean for elections\n'
         '  "poll": {"question": "<a real question posed to respondents>", "options": ["<real options>"]}\n'
         "}"
@@ -91,7 +92,12 @@ def analyze_topic(topic: str, *, analyze_fn: Optional[AnalyzeFn] = None) -> Dict
     default = {"summary": topic, "scale": "medium", "domains": [],
                "suggested_angle": "population", "suggested_geo_level": "none",
                "needs_population": True, "marginals": {}, "poll": {},
-               "horizon_weeks": None}
+               "horizon_weeks": None,
+               # Carried all the way to population_pack.resolve(): it decides
+               # whether agents are anchored to real microdata or to
+               # LLM-estimated marginals. Kept here (not only on the world) so
+               # the anchor survives a failed world build.
+               "countries": []}
     if analyze_fn is None:
         try:
             from .llm_adapter import complete as analyze_fn  # type: ignore

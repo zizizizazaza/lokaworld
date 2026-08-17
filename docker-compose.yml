@@ -70,6 +70,12 @@ services:
       # which runs Flask's debug server with reload. For prod-like testing
       # of edits, just `docker compose restart backend` is enough.
       - ./backend/app:/app/backend/app
+      # The population pack (real microdata that anchors agents to real people).
+      # Mounted rather than relied on from the image: it is data, not code, so
+      # rebuilding a 4GB image to refresh it is wasteful — and an image built
+      # before the pack existed silently degrades every run to LLM-estimated
+      # demographics, which is hard to notice because the report still renders.
+      - ./backend/data:/app/backend/data
       - ./backend/scripts:/app/backend/scripts
       - ./backend/run.py:/app/backend/run.py
       - ./locales:/app/locales

@@ -16,6 +16,7 @@
 // createBenchmark({ onHome, onStart })
 
 import '../dark-landing.css';
+import { siteNavHtml, bindSiteNav } from '../components/site-nav.js';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { GridComponent, TooltipComponent } from 'echarts/components';
@@ -731,15 +732,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
   el.id = 'screen-benchmark';
 
   el.innerHTML = `
-    <nav class="lw-nav lw-nav--solid">
-      <button class="lw-logo" data-go="home">LokaWorld</button>
-      <div class="lw-nav-links">
-        <button class="lw-nav-link" data-section="uc">Use Cases</button>
-        <button class="lw-nav-link" data-section="research">Research</button>
-        <button class="lw-nav-link is-current" data-go="top">Benchmark</button>
-        <button class="lw-btn" data-act="start">Start Simulation</button>
-      </div>
-    </nav>
+    ${siteNavHtml({ current: 'benchmark', navClass: 'lw-nav--solid' })}
 
     <main class="lw-bm-page">
       <div class="lw-container bh-wrap">
@@ -761,6 +754,7 @@ export function createBenchmark({ onHome, onStart } = {}) {
     </main>
   `;
 
+  bindSiteNav(el, { onStart, onHome });
   el.querySelectorAll('[data-go="home"]').forEach(b => b.addEventListener('click', () => onHome && onHome()));
   el.querySelectorAll('[data-go="top"]').forEach(b => b.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' })));
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));

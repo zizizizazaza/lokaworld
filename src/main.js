@@ -10,6 +10,7 @@ import { createLogin } from './screens/login.js';
 import { createDashboard } from './screens/dashboard.js';
 import { createCaseDetail } from './screens/case_detail.js';
 import { createBenchmark } from './screens/benchmark.js';
+import { createPopulation } from './screens/population.js';
 import { createEngineBenchmark } from './screens/engine-benchmark.js';
 import { createRifBenchmark } from './screens/rif-benchmark.js';
 import { createLuxuryBenchmark } from './screens/luxury-benchmark.js';
@@ -273,7 +274,12 @@ if ('scrollRestoration' in history) {
   try { history.scrollRestoration = 'manual'; } catch { /* older Safari */ }
 }
 
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark'];
+// Order is IDENTITY here: a screen's index is its position in `screens`, and
+// PROJECT_SCREENS / NO_NAVBAR_SCREENS below address screens by that index. New
+// screens therefore APPEND — inserting one in the middle silently renumbers
+// every screen after it. Nav ordering is a separate concern (button order in
+// the landing markup), so a page can appear mid-nav while living last here.
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark', '#population'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -299,6 +305,7 @@ const NO_NAVBAR_SCREENS = new Set([
   16, // gold-benchmark     — own .aa-nav
   17, // wto2019-benchmark  — own .aa-nav
   18, // metals-benchmark   — own .aa-nav
+  19, // population         — own .lw-nav
 ]);
 
 // Build the full URL for a destination screen from an explicit param model,
@@ -918,7 +925,17 @@ function init() {
     onHome:  () => goToScreen(0),
     onStart: () => goToScreen(9),
   });
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark);
+  // Index 19: population — coverage page for the population pack. Appended,
+  // not inserted between the marketing screens, because the indices above are
+  // positional (see SCREEN_HASHES). It sits between Research and Benchmark in
+  // the NAV, which is independent of this order.
+  const population = createPopulation({
+    onHome: () => goToScreen(0),
+    onStart: () => goToScreen(9),
+    onBenchmark: () => goToScreen(8),
+  });
+
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark, population);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
@@ -941,6 +958,12 @@ function init() {
   // The landing nav "Benchmark" link opens the standalone benchmark screen.
   window.addEventListener('loka:open-benchmark', () => {
     goToScreen(8);
+    window.scrollTo(0, 0);
+  });
+  // Population coverage page — scroll-driven, so it must start at the top or
+  // the globe opens mid-choreography on a section the reader never scrolled to.
+  window.addEventListener('loka:open-population', () => {
+    goToScreen(19);
     window.scrollTo(0, 0);
   });
   // Engine comparison (LokaWorld vs MiroFish) — its own screen at #engine-benchmark.

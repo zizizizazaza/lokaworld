@@ -12,6 +12,7 @@
 
 import '../dark-landing.css';
 import { openPilotForm } from '../components/pilot-form.js';
+import { siteNavHtml, bindSiteNav } from '../components/site-nav.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { isLoggedIn, getUser } from '../lib/auth.js';
 import { getDemoForIndex, densifyKG } from '../data/use_case_demos.js';
@@ -432,15 +433,7 @@ export function createLanding(onStart, onDemo) {
   el.className = 'screen lw';
   el.id = 'screen-landing';
   el.innerHTML = `
-    <nav class="lw-nav">
-      <button class="lw-logo" data-go="top">LokaWorld</button>
-      <div class="lw-nav-links">
-        <button class="lw-nav-link" data-scroll="uc">Use Cases</button>
-        <button class="lw-nav-link" data-scroll="research">Research</button>
-        <button class="lw-nav-link" data-act="benchmark">Benchmark</button>
-        <button class="lw-btn" data-act="start">Start Simulation</button>
-      </div>
-    </nav>
+    ${siteNavHtml({ current: 'home' })}
 
     <section class="lw-hero">
       <div class="lw-hero-globe" aria-hidden="true">
@@ -775,6 +768,7 @@ export function createLanding(onStart, onDemo) {
               <span class="lw-foot-h">Explore</span>
               <button data-scroll="uc">Use Cases</button>
               <button data-scroll="research">Research</button>
+              <button data-act="population">Population</button>
               <button data-act="benchmark">Benchmark</button>
             </div>
             <div class="lw-foot-col">
@@ -796,6 +790,7 @@ export function createLanding(onStart, onDemo) {
   el.querySelectorAll('[data-act="start"]').forEach(b => b.addEventListener('click', () => onStart && onStart()));
   el.querySelectorAll('[data-act="pilot"]').forEach(b => b.addEventListener('click', openPilotForm));
   el.querySelectorAll('[data-act="benchmark"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-benchmark'))));
+  el.querySelectorAll('[data-act="population"]').forEach(b => b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('loka:open-population'))));
 
   // partner/authority ticker — content doubled for a seamless loop
   const tickerTrack = el.querySelector('[data-ticker]');
@@ -804,7 +799,9 @@ export function createLanding(onStart, onDemo) {
   tickerTrack.innerHTML = tickerHtml + tickerHtml;
   el.querySelector('[data-act="case"]').addEventListener('click', () => openCase(0));
   el.querySelectorAll('[data-case]').forEach(b => b.addEventListener('click', () => openCase(parseInt(b.dataset.case, 10))));
-  el.querySelector('[data-go="top"]').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  bindSiteNav(el, { onStart });
+  // Footer "back to top" still uses data-go; the nav's copy moved to site-nav.
+  el.querySelector('[data-go="top"]')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   el.querySelectorAll('[data-scroll]').forEach(b => b.addEventListener('click', () => {
     const t = el.querySelector(`[data-sec="${b.dataset.scroll}"]`);
     if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' });

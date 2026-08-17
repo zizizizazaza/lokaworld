@@ -293,8 +293,21 @@ class SimulationManager:
             candidates = [
                 uploads_root / state.project_id / "00_ontology.json",
             ]
-            # Scan _run_* dirs in case the workflow hasn't promoted yet
+            # Scan _run_* dirs in case the workflow hasn't promoted the
+            # ontology into the project dir yet. NEWEST FIRST: glob returns
+            # filesystem order, so taking the first hit used to inherit an
+            # arbitrary months-old run — a minimum-wage topic silently got a
+            # tourism ontology (Celebrity / TouristSegment / AirlineOperator),
+            # and every agent in the simulation was built from it. Sorting by
+            # mtime picks the run that is actually in flight. (_load_world_model
+            # already does this; this path was the one that didn't.)
+            _runs = []
             for d in uploads_root.glob("_run_*"):
+                try:
+                    _runs.append((d.stat().st_mtime, d))
+                except OSError:
+                    continue
+            for _mt, d in sorted(_runs, key=lambda x: x[0], reverse=True):
                 candidates.append(d / "00_ontology.json")
 
             onto = None
@@ -724,7 +737,13 @@ class SimulationManager:
                 document_text=document_text,
                 entities=filtered.entities,
                 enable_twitter=state.enable_twitter,
-                enable_reddit=state.enable_reddit
+                enable_reddit=state.enable_reddit,
+                # The world-model population the simulation actually runs, kept
+                # by the profile generator (profiles[i] is population[i]). The
+                # entity-derived configs describe a different, shorter list, so
+                # without this the activation loop drives agents with another
+                # population's parameters and never reaches index >= len(entities).
+                population=getattr(generator, "population_seeds", None),
             )
             
             if progress_callback:

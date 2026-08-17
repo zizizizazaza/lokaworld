@@ -966,8 +966,13 @@
 .lw-bm-screen .lw-btn::before { background: #101116; }
 .lw-bm-screen .lw-btn:hover { color: #f4f3ef; }
 .lw-bm-screen .lw-mono.lw-muted { color: #85858c; }
-.lw-bm-screen .lw-nav-link.is-current { color: #2547f4; }
-.lw-bm-screen .lw-nav-link.is-current::after { display: none; }
+/* Current page in the site nav, on every page that has one. This rule used to
+   be scoped to .lw-bm-screen, so only the Benchmark page showed where you were
+   — the Population page carried aria-current with nothing visible attached to
+   it. The ::after is the hover underline, which a page you are already on
+   should not offer. */
+.lw-nav-link.is-current { color: #2547f4; }
+.lw-nav-link.is-current::after { display: none; }
 .lw-bm-page { padding: 15vh 0 12vh; }
 .lw-bm-cta { text-align: center; margin-top: 5rem; padding-top: 4rem; border-top: 1px solid rgba(0,0,0,0.16); }
 .lw-bm-cta h2 { font-size: clamp(2rem, 4vw, 3.2rem); margin-bottom: 2rem; }

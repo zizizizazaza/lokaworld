@@ -68,4 +68,12 @@ abel-invest-workspace/
 # Population pack — raw downloads only. Compiled artifacts under
 # backend/data/population/ (MANIFEST.json + _global/*.json) ARE committed;
 # rebuild raw with scripts/build_population_pack.py.
-backend/data/population/_raw/
+#
+# Ignore the CONTENTS, not the directory: git cannot re-include a file whose
+# parent directory is excluded, and the geo_* reference tables below must be
+# committed or build_population_atlas.py cannot run from a fresh clone. They are
+# small static lookups (~86 KB total), not the multi-hundred-MB WPP/PUMS
+# downloads this rule exists to keep out.
+backend/data/population/_raw/*
+!backend/data/population/_raw/geo_country_centroids.geojson
+!backend/data/population/_raw/geo_iso3_latlon.json

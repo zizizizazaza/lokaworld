@@ -105,15 +105,31 @@ class TestValidateFactSheet:
         assert any("multiplier" in e for e in errs)
 
     def test_rejects_unordered_scenarios(self):
+        # bear=2100, base=750, bull=1000 — base sits BELOW both ends, which is
+        # disorder in any direction. The rule was "bear < base < bull" until
+        # that was found to reject loss-shaped topics (a credit contraction is
+        # largest in the bear case), so it now demands monotonicity rather than
+        # a direction; this case fails either way.
         fs = _good_sheet()
-        # Make bear the biggest, keeping bear internally consistent
         fs["scenarios"]["bear"] = {
             "direct": [900, 1100], "indirect": [1000, 1200],
             "total": [1900, 2300], "multiplier": [2.0, 2.2],
             "probability": 0.25,
         }
         errs = validate_fact_sheet(fs)
-        assert any("bear < base < bull" in e for e in errs)
+        assert any("monotonically" in e for e in errs), errs
+
+    def test_accepts_loss_shaped_scenarios(self):
+        # bear > base > bull is correct whenever the quantity measures damage.
+        # Seven consecutive shipped runs were rejected for exactly this and
+        # generated with no numeric locking at all.
+        fs = _good_sheet()
+        fs["scenarios"]["bear"], fs["scenarios"]["bull"] = (
+            fs["scenarios"]["bull"], fs["scenarios"]["bear"])
+        fs["scenarios"]["bear"]["probability"] = 0.25
+        fs["scenarios"]["bull"]["probability"] = 0.25
+        errs = [e for e in validate_fact_sheet(fs) if "monotonic" in e]
+        assert errs == []
 
     def test_rejects_bad_probability_sum(self):
         fs = _good_sheet()
@@ -143,7 +159,9 @@ class TestValidateFactSheet:
         fs = _good_sheet()
         fs["scenarios"]["bull"]["gdp_contribution"] = [200, 250]  # < bear's
         errs = validate_fact_sheet(fs)
-        assert any("gdp_contribution must be ordered" in e for e in errs)
+        # bear=275, base=450, bull=225 — base above both ends.
+        assert any("gdp_contribution must run monotonically" in e
+                   for e in errs), errs
 
     def test_non_economic_topic_allows_missing_scenarios(self):
         fs = _good_sheet()
@@ -421,3 +439,78 @@ class TestApplyAuditAutofix:
         out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
         assert out == _DOC
         assert issues[0]["autofix"] == "skipped_error"
+
+
+class TestAutofixOnlyTouchesNumbers:
+    """This pass fixes NUMBERS; anything else is unmandated editorial drift.
+
+    One shipped report recorded 18 "applied" fixes of which 14 were byte-
+    identical to the original and one quietly deleted information — "30 states
+    and the District of Columbia" became "30 states" — on a finding whose own
+    problem text said the original was consistent. Replayed across four
+    reports, the two guards below take 35 applied rewrites down to 11, and
+    every one of the 11 is a real numeric correction.
+    """
+
+    def test_believes_the_auditor_when_it_says_no_change_needed(self):
+        # The auditor files these at severity "high" all the same, so severity
+        # cannot filter them — and the call is skipped, not just the rewrite.
+        llm = _StubLLM(chat_response="anything at all")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(suggestion="No change needed.")]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_change_needed"
+        assert not llm.chat_calls, "should not spend a call on a benign finding"
+
+    @pytest.mark.parametrize("suggestion", [
+        "No change needed", "no change required.", "None", "N/A",
+    ])
+    def test_no_change_phrasings(self, suggestion):
+        llm = _StubLLM(chat_response="rewrite")
+        _, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(suggestion=suggestion)]}, None)
+        assert issues[0]["autofix"] == "skipped_no_change_needed"
+
+    def test_identical_rewrite_is_not_applied(self):
+        llm = _StubLLM(chat_response=_QUOTE)
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_number_change"
+
+    def test_wording_only_rewrite_is_not_applied(self):
+        # The real regression: same numbers, words removed. Blocking this is
+        # the whole point — a "fix" that only deletes prose is not a fix.
+        llm = _StubLLM(chat_response="the GDP contribution equals SGD 65-75M")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert out == _DOC
+        assert issues[0]["autofix"] == "skipped_no_number_change"
+
+    def test_a_real_number_change_still_applies(self):
+        llm = _StubLLM(chat_response="the GDP contribution equals SGD 200-300M")
+        out, issues = apply_audit_autofix(llm, _DOC, {"issues": [_issue()]}, None)
+        assert "SGD 200-300M" in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_a_unit_only_correction_still_applies(self):
+        # Numbers alone would call this unchanged, which would block a genuine
+        # magnitude fix — hence the signature includes the unit word.
+        doc = "Intro.\n\nThe programme costs about SGD 30.2 million a year.\n"
+        llm = _StubLLM(chat_response="The programme costs about SGD 30.2 billion a year")
+        out, issues = apply_audit_autofix(
+            llm, doc,
+            {"issues": [_issue(quote="The programme costs about SGD 30.2 million a year",
+                               suggestion="fact sheet says billion")]},
+            None)
+        assert "30.2 billion" in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_percent_sign_counts_as_a_unit(self):
+        doc = "Intro.\n\nPass-through reaches 0.3 percent of the index.\n"
+        llm = _StubLLM(chat_response="Pass-through reaches 0.3% of the index")
+        out, issues = apply_audit_autofix(
+            llm, doc,
+            {"issues": [_issue(quote="Pass-through reaches 0.3 percent of the index")]},
+            None)
+        # "percent" -> "%" is a real signature change, so it is allowed through;
+        # the guard only blocks rewrites that touch no numeric token at all.
+        assert issues[0]["autofix"] == "applied" and "0.3%" in out

@@ -436,7 +436,8 @@ export function createPlan({ onSubmit, onBack } = {}) {
   // Captured from Scenario page so /api/workflow/plan can hand them to
   // the Manager Agent (DAG framing) and downstream to ReportAgent
   // (Scenario Analysis section + Methodology references).
-  let currentScenarioMode     = 'dual';
+  // Matches backend Config.DEFAULT_SCENARIO_MODE and studio.js defaultConfig().
+  let currentScenarioMode     = 'triple';
   let currentEconomicModels   = [];
   // Analysis-focus dimensions the user toggled on the Scenario page
   // (e.g. ['economic','risk']). Forwarded to /api/workflow/plan as

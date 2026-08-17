@@ -12,8 +12,9 @@
 
 import json
 import math
+import re
 from typing import Dict, Any, List, Optional, Callable
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime
 
 from openai import OpenAI
@@ -92,8 +93,12 @@ class TimeSimulationConfig:
     # 每轮代表的时间（模拟分钟）- 默认60分钟（1小时），加快时间流速
     minutes_per_round: int = 60
     
-    # 每小时激活的Agent数量范围
+    # 每轮激活人数：现在按 agent 池的比例计算（见 run_*_simulation.py 的
+    # ACTIVATION_RATE，默认 25%），min 仍作为小池子的下限。
     agents_per_hour_min: int = 5
+    # 已废弃 —— 运行时不再读取。它曾是与池子大小无关的绝对上限，导致 agent 数量
+    # 成为假旋钮：198 人的池子和 51 人的池子每轮都只激活 5–20 个。保留字段只为
+    # 兼容已存盘的旧配置。
     agents_per_hour_max: int = 20
     
     # 高峰时段（晚间19-22点，中国人最活跃的时间）
@@ -258,6 +263,7 @@ class SimulationConfigGenerator:
         enable_twitter: bool = True,
         enable_reddit: bool = True,
         progress_callback: Optional[Callable[[int, int, str], None]] = None,
+        population: Optional[List[Dict[str, Any]]] = None,
     ) -> SimulationParameters:
         """
         智能生成完整的模拟配置（分步生成）
@@ -333,7 +339,21 @@ class SimulationConfigGenerator:
             all_agent_configs.extend(batch_configs)
         
         reasoning_parts.append(t('progress.agentConfigResult', count=len(all_agent_configs)))
-        
+
+        # The configs above describe DOCUMENT ENTITIES; the simulation runs the
+        # world-model population. Rebuild against the real agents before seed
+        # posts are assigned, so post assignment uses the same agent_id space
+        # the simulation will.
+        if population:
+            _entity_level = len(all_agent_configs)
+            all_agent_configs = self._configs_from_population(
+                all_agent_configs, population)
+            _with_node = sum(1 for c in all_agent_configs if c.node_id)
+            logger.info(
+                f"agent 行为配置改由 population 构建: {_entity_level} 条实体配置 → "
+                f"{len(all_agent_configs)} 个 agent（node_id 覆盖 "
+                f"{_with_node}/{len(all_agent_configs)}）")
+
         # ========== 为初始帖子分配发布者 Agent ==========
         logger.info("为初始帖子分配合适的发布者 Agent...")
         event_config = self._assign_initial_post_agents(event_config, all_agent_configs)
@@ -586,8 +606,8 @@ class SimulationConfigGenerator:
 字段说明：
 - total_simulation_hours (int): 模拟总时长，24-168小时，突发事件短、持续话题长
 - minutes_per_round (int): 每轮时长，30-120分钟，建议60分钟
-- agents_per_hour_min (int): 每小时最少激活Agent数（取值范围: 1-{max_agents_allowed}）
-- agents_per_hour_max (int): 每小时最多激活Agent数（取值范围: 1-{max_agents_allowed}）
+- agents_per_hour_min (int): 每轮最少激活Agent数，仅作小池子的下限（取值范围: 1-{max_agents_allowed}）
+- agents_per_hour_max (int): 已废弃，运行时不再读取；每轮激活人数现按 agent 池比例计算
 - peak_hours (int数组): 高峰时段，根据事件参与群体调整
 - off_peak_hours (int数组): 低谷时段，通常深夜凌晨
 - morning_hours (int数组): 早间时段
@@ -734,6 +754,86 @@ class SimulationConfigGenerator:
             narrative_direction=result.get("narrative_direction", "")
         )
     
+    # Bucket key for posts whose poster_type matched no entity type, so that
+    # path rotates like the matched ones instead of always taking rank 1.
+    _FALLBACK_KEY = "__unmatched__"
+
+    @staticmethod
+    def _configs_from_population(
+        entity_configs: List[AgentActivityConfig],
+        population: List[Dict[str, Any]],
+    ) -> List[AgentActivityConfig]:
+        """Behaviour configs for the agents the simulation ACTUALLY runs.
+
+        Two pipelines were building two different populations and only one of
+        them reached OASIS:
+
+          * `population` — built from the world model, one entry per simulated
+            agent, already carrying activity_level / influence / node_id. This
+            is what becomes the profile file OASIS loads.
+          * `entity_configs` — built from the DOCUMENT entity list by LLM, one
+            per extracted entity.
+
+        Measured on a shipped run: 205 agents against 50 entity configs, with a
+        3% name overlap ("Gallup Pollster" vs "U.S. Households"). They are not
+        the same people counted differently — they are different populations.
+        Two consequences, both live: the activation loop iterates the configs,
+        so agents at index >= 50 could never be woken at all; and the 50 it did
+        wake were driven by another population's parameters.
+
+        So the configs are rebuilt from the population itself. `agent_id` is the
+        list index because that is OASIS's agent id (verified: profile `user_id`
+        == index). Nothing here costs an LLM call — activity_level and influence
+        were computed when the population was built.
+
+        The LLM's per-entity judgements (stance, sentiment_bias, posting rates)
+        have no per-agent equivalent, so they are inherited from an entity config
+        on the same node when one exists, else from the entity config list in
+        rotation — a plausible rhythm beats a constant default, and neither is a
+        claim about that specific agent.
+        """
+        if not population:
+            return entity_configs
+
+        by_node: Dict[str, List[AgentActivityConfig]] = {}
+        for cfg in entity_configs or []:
+            if cfg.node_id:
+                by_node.setdefault(cfg.node_id, []).append(cfg)
+
+        out: List[AgentActivityConfig] = []
+        rr: Dict[str, int] = {}
+        for idx, member in enumerate(population):
+            member = member or {}
+            node_id = member.get("node_id")
+            donors = by_node.get(node_id) or entity_configs or []
+            if donors:
+                key = node_id or "__any__"
+                src = donors[rr.get(key, 0) % len(donors)]
+                rr[key] = rr.get(key, 0) + 1
+                cfg = replace(src)
+            else:
+                cfg = AgentActivityConfig(
+                    agent_id=idx, entity_uuid=str(member.get("id") or idx),
+                    entity_name=str(member.get("name") or f"agent{idx}"),
+                    entity_type=str(member.get("kind") or "person"),
+                )
+
+            cfg.agent_id = idx
+            cfg.entity_uuid = str(member.get("id") or cfg.entity_uuid)
+            cfg.entity_name = str(member.get("name") or cfg.entity_name)
+            cfg.entity_type = str(member.get("kind") or cfg.entity_type)
+            cfg.node_id = node_id or cfg.node_id
+            # The population's own numbers win: they describe THIS agent.
+            if isinstance(member.get("activity_level"), (int, float)):
+                cfg.activity_level = max(0.0, min(1.0,
+                                                  float(member["activity_level"])))
+            # `influence` is the world graph's 1–5 authority scale; the sim wants
+            # a multiplier around 1.0, so 3 (the median) maps to 1.0.
+            if isinstance(member.get("influence"), (int, float)):
+                cfg.influence_weight = max(0.1, float(member["influence"]) / 3.0)
+            out.append(cfg)
+        return out
+
     def _assign_initial_post_agents(
         self,
         event_config: EventConfig,
@@ -767,19 +867,87 @@ class SimulationConfigGenerator:
             "person": ["person", "student", "alumni"],
         }
         
-        # 记录每种类型已使用的 agent 索引，避免重复使用同一个 agent
+        # 记录每种类型已使用的 agent 索引，避免重复使用同一个 agent。
+        # `_FALLBACK_KEY` 让类型匹配失败的那条路径也参与轮换。
         used_indices: Dict[str, int] = {}
-        
+
+        # 种子帖决定第一轮冲击从图上的哪些节点出发，所以它落在哪个**节点**比落在
+        # 哪个 agent 上更重要。实测：5 条种子（MediaOutlet / PollingOrganization /
+        # Person / ResearchInstitute）全部落到 federal_reserve —— 类型匹配全部落空，
+        # 而兜底按 influence 排序轮换时，同一节点的 agent 因为继承同一个 influence
+        # 而彼此相邻，轮换 5 次都还在那 11 个联储的人里面。结果是图上三条平行的
+        # 入口链（燃油 / 食品 / 货币）只有一条被点亮，而报告的核心结论恰恰关于
+        # 另外两条。
+        by_node: Dict[str, List[AgentActivityConfig]] = {}
+        for a in agent_configs:
+            if a.node_id:
+                by_node.setdefault(a.node_id, []).append(a)
+        node_order = list(by_node.keys())
+
+        world = getattr(self, "world", None) or {}
+        world_nodes = world.get("nodes") or []
+
+        def _norm(s: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+        # poster_type → 世界节点。LLM 写的 poster_type 用的是真实机构名
+        # ("Bureau of Labor Statistics"、"Federal Reserve"、"Census Bureau")，
+        # 和节点名高度重合，比拿它去比 entity_type 靠谱得多。
+        node_by_key: Dict[str, str] = {}
+        for n in world_nodes:
+            nid = n.get("id")
+            if not nid or nid not in by_node:
+                continue
+            for key in (_norm(n.get("name")), _norm(nid)):
+                if key:
+                    node_by_key.setdefault(key, nid)
+
+        # 已经被种子帖用掉的节点。跨节点轮换会优先跳过它们 —— 种子帖的作用是
+        # 决定第一轮冲击从哪些节点起跳，落在 5 个不同节点比落在 5 个不同 agent
+        # 有用得多。
+        seeded_nodes: set = set()
+
+        def _pick_from_node(nid: str) -> Optional[int]:
+            pool = by_node.get(nid) or []
+            if not pool:
+                return None
+            k = f"node::{nid}"
+            i = used_indices.get(k, 0) % len(pool)
+            used_indices[k] = i + 1
+            return pool[i].agent_id
+
+        def _match_node(ptype_raw: str) -> Optional[str]:
+            key = _norm(ptype_raw)
+            if not key:
+                return None
+            if key in node_by_key:
+                return node_by_key[key]
+            # 一方包含另一方即可（"federalreserve" vs "federalreservesystem"）
+            for k, nid in node_by_key.items():
+                if len(k) >= 5 and (k in key or key in k):
+                    return nid
+            return None
+
         updated_posts = []
         for post in event_config.initial_posts:
-            poster_type = post.get("poster_type", "").lower()
+            poster_type_raw = post.get("poster_type", "")
+            poster_type = poster_type_raw.lower()
             content = post.get("content", "")
-            
+
             # 尝试找到匹配的 agent
             matched_agent_id = None
-            
+
+            # 0. 先按世界节点匹配 —— 这一步决定冲击从哪个节点起跳
+            _nid = _match_node(poster_type_raw)
+            if _nid:
+                matched_agent_id = _pick_from_node(_nid)
+                if matched_agent_id is not None:
+                    seeded_nodes.add(_nid)
+
             # 1. 直接匹配
-            if poster_type in agents_by_type:
+            if matched_agent_id is not None:
+                pass
+            elif poster_type in agents_by_type:
                 agents = agents_by_type[poster_type]
                 idx = used_indices.get(poster_type, 0) % len(agents)
                 matched_agent_id = agents[idx].agent_id
@@ -800,12 +968,34 @@ class SimulationConfigGenerator:
             
             # 3. 如果仍未找到，使用影响力最高的 agent
             if matched_agent_id is None:
-                logger.warning(f"未找到类型 '{poster_type}' 的匹配 Agent，使用影响力最高的 Agent")
-                if agent_configs:
-                    # 按影响力排序，选择影响力最高的
-                    sorted_agents = sorted(agent_configs, key=lambda a: a.influence_weight, reverse=True)
-                    matched_agent_id = sorted_agents[0].agent_id
-                else:
+                # 兜底：跨**节点**轮换，不是在扁平的 influence 序里轮换。
+                # 上一版按 influence 排序后轮换，而 influence 是从节点继承的 ——
+                # 同一节点的 agent 值相同、排序后彼此相邻，于是 5 次轮换全落在
+                # 同一个节点的 11 个人里。轮换生效了，却退化成"节点内轮换"。
+                # 匹配不上任何世界节点（"Energy Information Administration"、
+                # "Truck Driver" —— LLM 编的角色不在图的 17 个节点里）。
+                # 一律走跨节点轮换，且**优先还没被种子占用的节点**：种子帖的价值
+                # 在于第一轮从多少个节点同时起跳。实测这张图有三条平行入口链
+                # （货币 / 燃油 / 食品），全部种子挤在一条上时，报告的核心结论
+                # ——"油价降了但菜价没降"——所依赖的另外两条从未被点亮。
+                logger.info(
+                    f"'{poster_type}' 不对应任何世界节点，按节点轮换分配起跳点")
+                if node_order:
+                    unseeded = [n for n in node_order if n not in seeded_nodes]
+                    ring = unseeded or node_order
+                    i = used_indices.get(self._FALLBACK_KEY, 0) % len(ring)
+                    used_indices[self._FALLBACK_KEY] = i + 1
+                    _pick = ring[i]
+                    matched_agent_id = _pick_from_node(_pick)
+                    if matched_agent_id is not None:
+                        seeded_nodes.add(_pick)
+                if matched_agent_id is None and agent_configs:
+                    sorted_agents = sorted(
+                        agent_configs, key=lambda a: a.influence_weight, reverse=True)
+                    idx = used_indices.get("__flat__", 0) % len(sorted_agents)
+                    matched_agent_id = sorted_agents[idx].agent_id
+                    used_indices["__flat__"] = idx + 1
+                elif matched_agent_id is None:
                     matched_agent_id = 0
             
             updated_posts.append({

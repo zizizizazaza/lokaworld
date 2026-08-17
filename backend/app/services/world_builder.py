@@ -82,6 +82,15 @@ _WORLD_SYS = (
     "RULES:\n"
     "- Name REAL institutions/organizations where they exist ('People\\'s Bank of "
     "China', 'Federal Reserve'), not generic labels.\n"
+    "- 'countries' must AGREE with the institutions you just named. Naming a "
+    "body that belongs to one country (Financial Conduct Authority, Bundesbank, "
+    "Federal Reserve) commits the world to that country, so name it in "
+    "'countries' — even when the topic said only 'regional' or 'a country'. "
+    "Deciding the setting is part of building the world; leaving 'countries' "
+    "generic while the institutions are British is a contradiction, and it "
+    "silently discards that country's real population data. If you genuinely "
+    "keep the world generic, then the institutions must be generic too "
+    "('Central Bank', 'Ministry of Finance'), and 'countries' may stay [].\n"
     "- authority = formal power to DECIDE; influence = actual sway over THIS topic's "
     "outcome. Central bank: authority 5, influence 5. Households: authority 1, "
     "influence 2 (but many).\n"
@@ -103,6 +112,17 @@ _WORLD_SYS = (
     "- ~10-18 nodes total (institutions + groups + public + a few channels). Cover "
     "deciders, executors, market participants, affected public, plus media/academic "
     "observers where they matter.\n"
+    "- SPLIT THE PUBLIC. When ordinary people affect the outcome, give 2-4 public "
+    "nodes divided along the ONE attribute that decides who reacts differently — "
+    "and put that attribute in the node's name: 'Households earning under $35k' / "
+    "'Households earning $35-75k' / 'Households earning $75k+', or 'Renters' vs "
+    "'Homeowners', or 'Adults 18-29' / 'Adults 30-49' / 'Adults 50+'. A single "
+    "catch-all node ('Affected Households', 'Consumers') is the failure mode: the "
+    "simulation can then only report on the public as one undifferentiated block, "
+    "which is never the question anyone asked. Name real, checkable categories — "
+    "income bands, age bands, tenure, employment status, region — not attitudes you "
+    "are guessing at ('sceptical households'). Splitting is what lets the report "
+    "say which group gains and which loses.\n"
     "- LANGUAGE: write ALL string values (summary, domains, names, roles, mechanisms, "
     "key_variables) in ENGLISH, even if the topic is stated in another language. Use "
     "the official English names of institutions.\n"
@@ -244,6 +264,17 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
             if gid:
                 group_ids.append(gid)
 
+    # A population-angle world without a public node cannot anchor anyone: only
+    # kind == 'public' agents draw a demographic record. The fallback used to
+    # emit institutions and groups only, so a failed world build silently
+    # disabled population anchoring for the whole run.
+    angle = str(analysis.get("suggested_angle") or analysis.get("angle") or "")
+    if angle == "population" or analysis.get("needs_population"):
+        pid = _add("General public / households", "public", "public", 1, 4,
+                   "The affected population whose reactions drive the outcome")
+        if pid:
+            group_ids.append(pid)
+
     edges = []
     for cid in core_ids:
         for gid in group_ids:
@@ -252,7 +283,9 @@ def _fallback_world(topic: str, analysis: Optional[Dict[str, Any]]) -> Dict[str,
     return {
         "summary": analysis.get("summary") or topic,
         "domains": analysis.get("domains") or [],
-        "countries": [],
+        # Carry the country through: population_pack.resolve() reads this, and
+        # a hardcoded [] meant the pack could never be selected on this path.
+        "countries": [str(c) for c in (analysis.get("countries") or []) if str(c).strip()],
         "key_variables": [],
         "time_horizons": ["immediate (~1mo)", "short (~6mo)", "long (~2yr)"],
         "nodes": nodes,
@@ -314,14 +347,43 @@ def public_marginals(topic: str,
             return {}
     if complete_fn is None:
         return {}
-    cty = ", ".join(str(c) for c in (countries or []) if str(c).strip()) or "the relevant country"
+    # Does the topic name a real place, or only a placeholder? "Fit the
+    # country's REAL population" is a coherent instruction for Germany and an
+    # incoherent one for "Regional (Generic)" — and a model handed the second
+    # still has to produce something, so it reaches for the country it has seen
+    # most. A shipped country-less run came back with South / West / Midwest /
+    # Northeast: US Census divisions, on a topic with no country at all. The
+    # provenance tag said "estimated" and was believed, but the report still
+    # wore one specific country's administrative geography.
+    try:
+        from . import population_pack as _pp
+        located = _pp.locatable_country(countries)
+    except Exception:  # noqa: BLE001
+        located = None
+
+    if located:
+        cty = located
+        scope = ("Fit the REAL population of this country. 'region' means that "
+                 "country's own actual regions.")
+    else:
+        cty = "not identified — the topic names no specific country"
+        scope = (
+            "No country is known, so you MUST NOT use any country's "
+            "administrative geography. Naming real divisions of a specific "
+            "country (US Census regions such as South/Midwest/Northeast, "
+            "English regions, German Länder, Chinese provinces) would dress an "
+            "unanchored estimate as one country's real data. Use "
+            "country-neutral strata instead: settlement type (urban / suburban "
+            "/ rural), income quintile, age band, education level, employment "
+            "status. Prefer dimensions the topic itself makes relevant."
+        )
     who = "; ".join(str(p) for p in (public_labels or []) if str(p).strip()) or "the general public affected"
     sys = (
         "You design realistic demographic marginals for the PUBLIC affected by a "
         "topic. Output ONLY JSON of the form {\"dimension\": {\"bucket\": share}}, "
-        "with 2-4 dimensions (e.g. region / income band / age band), each bucket "
-        "share in 0~1 and each dimension's shares summing to ≈1. Fit the "
-        "country's REAL population. All dimension and bucket names in ENGLISH."
+        "with 2-4 dimensions (e.g. income band / age band / settlement type), "
+        "each bucket share in 0~1 and each dimension's shares summing to ≈1. "
+        f"{scope} All dimension and bucket names in ENGLISH."
     )
     user = (f"Topic: {topic}\nCountry/region: {cty}\nAffected public: {who}\n"
             "Design demographic marginals for THIS affected public. Output ONLY the JSON object.")
@@ -343,6 +405,83 @@ def public_marginals(topic: str,
     except Exception as e:  # noqa: BLE001
         logger.warning(f"public_marginals failed: {e}")
         return {}
+
+
+def infer_country_from_institutions(
+        nodes: Optional[List[Dict[str, Any]]] = None,
+        complete_fn: Optional[CompleteFn] = None) -> Optional[str]:
+    """Read the country back off the institutions the world actually contains.
+
+    The world model answers `countries` and builds `nodes` in one call, and the
+    two can disagree. A shipped run on "a 30% spike in REGIONAL energy prices …
+    across the region" answered `["Regional (Generic)"]` — an honest reading of
+    a country-less prompt — and then populated the world with the Financial
+    Conduct Authority, the Competition and Markets Authority and a National
+    Statistics Office. Those are specifically British bodies, not generic ones.
+    The label said nowhere; the world said Britain.
+
+    That cost the whole population layer. "Regional (Generic)" matches no alias
+    and yields no ISO3, so `resolve()` returned None and all 36 public agents
+    were built from LLM_ESTIMATED demographics — zero observed dimensions —
+    while UN WPP data for GBR sat in the pack unused.
+
+    Asking a model rather than matching a name list is deliberate. A lookup
+    table of institution → country only ever knows the bodies someone already
+    entered; the world model invents new ones every run, so the table would
+    miss exactly the cases it was added for. The answer is validated by
+    `population_pack.resolve()` downstream, so a wrong or invented country name
+    simply fails to resolve and the run stays estimated — the same place it
+    would have landed without this call.
+
+    Returns a country name, or None when the institutions are genuinely generic.
+    """
+    names = [str(n.get("name")).strip()
+             for n in (nodes or [])
+             if isinstance(n, dict) and n.get("kind") == "institution"
+             and str(n.get("name") or "").strip()]
+    if not names:
+        return None
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as complete_fn  # type: ignore
+        except ImportError:
+            return None
+    if complete_fn is None:
+        return None
+
+    sys_p = (
+        "You identify which single country a set of institutions belongs to. "
+        'Output ONLY JSON: {"country": "<English country name>"} or '
+        '{"country": null}.\n'
+        "Answer with a country ONLY when the names are specific to it — a real "
+        "national body (e.g. 'Financial Conduct Authority' is the UK's; "
+        "'Bundesbank' is Germany's). Generic titles that most countries have "
+        "(Ministry of Finance, Central Bank, National Statistics Office) are "
+        "NOT evidence on their own. If the set spans several countries, or is "
+        "generic, answer null. Answering null is correct and expected; a wrong "
+        "country is far worse than none."
+    )
+    user_p = ("Institutions in this world:\n"
+              + "\n".join(f"- {n}" for n in names[:25])
+              + "\n\nWhich single country are these specific to? Output ONLY "
+                "the JSON object.")
+    try:
+        raw = complete_fn(sys_p, user_p) or ""
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        obj = json.loads(m.group(0)) if m else {}
+        country = obj.get("country") if isinstance(obj, dict) else None
+        if not isinstance(country, str) or not country.strip():
+            return None
+        country = country.strip()
+        # A model that ignores the null instruction tends to reach for a word
+        # already in the prompt rather than a country.
+        if country.lower() in ("null", "none", "n/a", "unknown", "generic",
+                               "regional", "various", "multiple"):
+            return None
+        return country
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"infer_country_from_institutions failed: {e}")
+        return None
 
 
 def _document_grounding(doc_text: Optional[str] = None,
@@ -383,12 +522,63 @@ def _document_grounding(doc_text: Optional[str] = None,
     return "".join(parts)
 
 
+def _parse_world_json(raw: str) -> Optional[Dict[str, Any]]:
+    """Extract the world object from a model reply, surviving truncation.
+
+    A greedy r"\\{.*\\}" match spans from the first brace to the LAST one in the
+    string; when the reply is cut off mid-object that last brace belongs to an
+    inner node, so the slice is malformed and the whole world is lost. Here we
+    take the balanced object when there is one, and otherwise salvage the
+    complete prefix (every node that finished writing) rather than discarding
+    a nearly-complete world.
+    """
+    if not raw:
+        return None
+    start = raw.find("{")
+    if start < 0:
+        return None
+    body = raw[start:]
+    # Balanced scan — stop at the brace that closes the opening one.
+    depth, in_str, esc = 0, False, False
+    for i, ch in enumerate(body):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(body[:i + 1])
+                except json.JSONDecodeError:
+                    break
+    try:
+        from ..utils.llm_client import _salvage_truncated_json
+    except ImportError:  # pragma: no cover - standalone import path
+        return None
+    obj = _salvage_truncated_json(body)
+    if isinstance(obj, dict):
+        logger.warning(f"build_world: reply was truncated ({len(raw)} chars); "
+                       f"salvaged {len(obj.get('nodes') or [])} complete nodes")
+        return obj
+    return None
+
+
 def build_world(topic: str,
                 analysis: Optional[Dict[str, Any]] = None,
                 complete_fn: Optional[CompleteFn] = None,
                 ontology: Optional[Dict[str, Any]] = None,
                 doc_text: Optional[str] = None,
-                real_entities: Optional[List[str]] = None) -> Dict[str, Any]:
+                real_entities: Optional[List[str]] = None,
+                population_vocabulary: Optional[str] = None) -> Dict[str, Any]:
     """Reconstruct the social world behind `topic`.
 
     `analysis` is the step-0 scoping output (angle / structure / axes / summary);
@@ -413,7 +603,14 @@ def build_world(topic: str,
     analysis = analysis or {}
     if complete_fn is None:
         try:
-            from .llm_adapter import complete as complete_fn  # type: ignore
+            import functools
+            from .llm_adapter import complete as _complete  # type: ignore
+            # The world model is the LONGEST structured output in the pipeline
+            # (dozens of nodes + an edge list). llm_adapter.complete defaults to
+            # max_tokens=800, which was chosen for short persona/survey calls;
+            # inheriting it here truncated the JSON mid-object at ~2.8-3.0k chars
+            # and sent every complex topic down the structural fallback.
+            complete_fn = functools.partial(_complete, max_tokens=8000)
         except ImportError:
             complete_fn = None
 
@@ -431,18 +628,36 @@ def build_world(topic: str,
         _doc_ctx = _document_grounding(doc_text, real_entities)
         if _doc_ctx:
             ctx += _doc_ctx
+        # The real attribute vocabulary of the population pool this topic will
+        # be anchored to. Without it the model invents its own labels for the
+        # public split ("below 80% AMI", "sceptical households") — sound
+        # English that matches no column, so the node cannot narrow who is
+        # drawn into it and the split becomes decorative.
+        if population_vocabulary:
+            ctx += ("\n" + population_vocabulary +
+                    "\nName every public node after one of those values, using "
+                    "the label verbatim (e.g. 'Households earning $15k-35k', "
+                    "'Adults 65-74', 'Households with Low confidence in "
+                    "government'). Do not split the public on any attribute "
+                    "absent from that list, however relevant it seems — there "
+                    "is no data behind it, so the group would be a name only.\n")
         user = (f"Topic: {topic}\nAnalysis angle: {angle}\n{ctx}\n"
                 "Build the world now. Output ONLY the JSON object.")
         try:
             raw = complete_fn(_WORLD_SYS, user) or ""
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            world = _validate(json.loads(m.group(0))) if m else None
+            world = _validate(_parse_world_json(raw))
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"build_world LLM step failed: {e}")
+            logger.warning(f"build_world LLM step failed: {e} "
+                           f"(raw output {len(raw) if 'raw' in dir() else 0} chars)")
             world = None
         if world:
             world["topic"] = topic
             world["angle"] = angle
+            # Scoping already identified the country; don't lose the anchor just
+            # because the world JSON omitted it.
+            if not world.get("countries") and analysis.get("countries"):
+                world["countries"] = [str(c) for c in analysis["countries"]
+                                      if str(c).strip()]
             n_core = sum(1 for x in world["nodes"] if x["authority"] >= 4)
             logger.info(f"build_world: {len(world['nodes'])} nodes "
                         f"({n_core} decision-core), {len(world['edges'])} influence edges")

@@ -62,6 +62,16 @@ class OasisAgentProfile:
     # 来源实体信息
     source_entity_uuid: Optional[str] = None
     source_entity_type: Optional[str] = None
+
+    # Population anchoring (world-first path). Carried so an action can be
+    # joined back to the demographic subgroup that produced it — without these
+    # the sim runs on anchored people but the report cannot say which group
+    # said what. NOT emitted into the OASIS payload: to_reddit_format /
+    # to_twitter_format build their dicts from an explicit field list.
+    segment: Optional[Dict[str, str]] = None
+    weight: float = 1.0            # design weight; aggregate with it, never raw counts
+    anchor_layer: Optional[str] = None      # 'population' | 'role'
+    provenance: Optional[Dict[str, Any]] = None
     
     created_at: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d"))
     
@@ -1010,6 +1020,13 @@ class OasisProfileGenerator:
         # refine=True → decision-core institutions get real LLM-generated job
         # titles (one batched call) instead of the generic role ladder.
         seeds = build_population(world, target_count, refine=True)
+        # Keep the seeds: they carry each agent's computed activity_level,
+        # influence and node_id, and profiles[i] is seeds[i]. The simulation's
+        # behaviour configs were being generated from the DOCUMENT ENTITY list
+        # instead — a different, shorter population (50 entities vs 205 agents,
+        # 3% name overlap), so the activation loop woke agents using another
+        # population's parameters and could never reach index >= 50 at all.
+        self.population_seeds = seeds
         profiles = []
         for i, sd in enumerate(seeds):
             nm = sd.get("name") or f"agent{i}"
@@ -1033,6 +1050,10 @@ class OasisProfileGenerator:
                 profession=sd.get("role"),
                 interested_topics=(sd.get("listens_to") or [])[:5],
                 source_entity_type=sd.get("kind"),
+                segment=sd.get("segment") or None,
+                weight=float(sd.get("weight") or 1.0),
+                anchor_layer=sd.get("anchor_layer"),
+                provenance=sd.get("provenance"),
             ))
         if realtime_output_path:
             try:

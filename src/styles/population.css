@@ -1,0 +1,765 @@
+/* POPULATION page styles.
+ *
+ * Lives in a real stylesheet rather than a JS template literal on purpose: the
+ * CSS quotes a URL and several identifiers, and a stray backtick inside a
+ * template literal silently terminates the string. That bug shipped three times
+ * while this page was being built (once in a GLSL shader, twice here), each
+ * time as an inscrutable "Expected a semicolon" from the bundler. A .css file
+ * cannot fail that way, and it gets syntax highlighting besides.
+ */
+/* This page is LIGHT, in the same language as the landing's content modules.
+   dark-landing.css defines .lw as the dark hero shell and then flips the
+   tokens back for .lw-usecases / .lw-pipeline / .lw-compare-sec; .pop does
+   exactly that flip, so every inherited .lw-* rule turns light with it rather
+   than needing a parallel set of overrides. Values are copied from that rule
+   so the two cannot drift. */
+.pop {
+  --bg-base: #ffffff;
+  --bg-surface: #f4f3ef;
+  --text-main: #101116;
+  --text-muted: #6b6b72;
+  --border-light: rgba(0,0,0,0.09);
+  --border-med: rgba(0,0,0,0.16);
+  position: relative; min-height: 100vh;
+  background: #f4f3ef; color: var(--text-main);
+}
+
+/* The CTA buttons sit outside .lw-nav, so the nav's own is-light rules do not
+   reach them and they would render white-on-cream. */
+.pop .lw-btn { color: #101116; border-color: #101116; }
+.pop .lw-btn::before { background: #101116; }
+.pop .lw-btn:hover { color: #f4f3ef; }
+/* Above .lw-nav (z-index 100) — the nav's background is translucent, so a bar
+   underneath it reads as a smudge rather than as progress. */
+.pop-progress { position: fixed; top: 0; left: 0; width: 100%; height: 2px; z-index: 101;
+  background: rgba(0,0,0,0.07); }
+.pop-progress__bar { height: 100%; width: 100%; transform-origin: left center;
+  transform: scaleX(0); background: linear-gradient(90deg, #2f4f8f, #a9853f);
+  transition: transform .15s ease-out; }
+
+/* ── Globe, ported 1:1 from docs/worldpage.md ────────────────────────────
+   The reference's planet is not 3D: it is a circular div with an
+   equirectangular Earth as its background, scrolled horizontally to fake
+   rotation, and a stack of INSET shadows doing the sphere shading — a cyan
+   rim on the left for the atmosphere, heavy black on the right for the
+   terminator. Reproduced verbatim, with two deviations, both noted below.
+
+   Deviation 1: the texture is served from our own /public instead of the
+   reference's pub-940ccf...r2.dev bucket. Hotlinking a third party's
+   object store means the page breaks the day they clean it up. */
+.pop-globe { position: fixed; top: 0; left: 0; z-index: 2; pointer-events: none;
+  will-change: transform;
+  transition: transform 1400ms cubic-bezier(0.23, 1, 0.32, 1),
+              opacity 1400ms cubic-bezier(0.23, 1, 0.32, 1);
+  opacity: 1;
+  transform: translate3d(50vw, 58vh, 0) translate3d(-50%, -50%, 0) scale3d(1.36, 1.36, 1); }
+
+.pop-globe__ball { position: relative; width: 250px; height: 250px; border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  background-image: url('/earth-studio.jpg');
+  background-size: auto 100%;
+  background-repeat: repeat-x;
+  background-position: 0 0;
+  animation: pop-earth-rotate 36s linear infinite;
+  box-shadow:
+    inset -20px -12px 34px rgba(48, 42, 34, .22),
+    inset 14px 10px 20px rgba(255, 252, 246, .28),
+    inset -6px 0 16px rgba(232, 224, 210, .2),
+    0 0 0 1px rgba(90, 82, 70, .12),
+    0 0 0 10px rgba(232, 226, 214, .22),
+    0 0 28px 6px rgba(180, 168, 148, .16),
+    0 22px 36px -12px rgba(40, 36, 28, .22);
+}
+/* Thin cloud veil — slower than the surface so the sphere reads as depth,
+   not a printed sticker. Screen blend drops the black of the cloud map. */
+.pop-globe__ball::before {
+  content: '';
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  background-image: url('/earth-clouds.jpg');
+  background-size: auto 100%;
+  background-repeat: repeat-x;
+  mix-blend-mode: screen;
+  opacity: .16;
+  filter: blur(.45px);
+  animation: pop-earth-rotate 52s linear infinite;
+  pointer-events: none;
+}
+/* Spherical light: warm highlight, soft shade. Matches cream page, not space. */
+.pop-globe__ball::after {
+  content: '';
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(circle at 32% 28%,
+      rgba(255,252,246,.32) 0%,
+      rgba(244,243,239,.1) 24%,
+      transparent 52%),
+    radial-gradient(circle at 68% 72%,
+      transparent 42%,
+      rgba(42, 36, 28, .16) 100%);
+  pointer-events: none;
+}
+@keyframes pop-earth-rotate { from { background-position: 0 0; } to { background-position: -500px 0; } }
+
+.pop-star { position: absolute; width: 4px; height: 4px; background: #fff; border-radius: 50%; }
+@keyframes pop-twinkle { 0%,100% { opacity: .1; } 50% { opacity: 1; } }
+
+.pop-sections { position: relative; z-index: auto; }
+.pop-sec { position: relative; min-height: 100vh; display: flex; flex-direction: column; justify-content: center;
+  padding: 14vh 6vw; }
+.pop-sec::before {
+  content: '';
+  position: absolute; inset: 0;
+  background: var(--sec-bg, transparent);
+  z-index: 0;
+}
+.pop-sec > * { position: relative; z-index: 3; }
+#pop-coverage { --sec-bg: #f4f3ef; }
+#pop-anchored { --sec-bg: #e6e4de; }
+#pop-asymmetry { --sec-bg: #dce2dc; }
+.pop-sec[data-align="center"] { align-items: center; text-align: center; }
+.pop-sec[data-align="left"] { align-items: flex-start; text-align: left; }
+/* 52rem, up from 46. The landing's content sits in a 1400px container, so a
+   736px column read as a noticeably narrower page; 832px closes some of that
+   without letting the copy run under the globe, which is what the wide
+   container would do here. */
+.pop-inner { max-width: 52rem; }
+.pop-sec[data-align="center"] .pop-inner { margin: 0 auto; }
+
+/* ── Hero: title above, globe centered, a claim on each flank ─────────── */
+.pop-sec--hero {
+  min-height: 100dvh;
+  padding: 14vh 5vw 8vh;
+  justify-content: stretch;
+  align-items: stretch;
+}
+.pop-hero {
+  width: min(1280px, 100%);
+  margin: 0 auto;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) auto minmax(10rem, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 2.5vw;
+  row-gap: 4.5vh;
+  align-items: center;
+}
+.pop-hero__copy {
+  grid-column: 1 / -1;
+  text-align: center;
+  justify-self: center;
+  max-width: 46rem;
+}
+.pop-hero__title {
+  font-family: var(--font-display, serif);
+  font-weight: 400;
+  font-size: clamp(2.35rem, 4.2vw, 3.85rem);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  color: var(--text-main, #101116);
+  margin: 0 0 .85rem;
+  text-wrap: balance;
+}
+.pop-hero__lede {
+  margin: 0 auto;
+  max-width: 34rem;
+  font-family: var(--font-display, serif);
+  font-size: clamp(1.02rem, 1.5vw, 1.22rem);
+  font-weight: 400;
+  font-style: italic;
+  line-height: 1.45;
+  color: #5c534c;
+}
+
+.pop-hero__slot {
+  width: min(32vw, 340px);
+  height: min(32vw, 340px);
+}
+
+.pop-hero__flank {
+  display: flex;
+  flex-direction: column;
+  max-width: 15.5rem;
+  gap: .45rem;
+}
+.pop-hero__flank.is-left {
+  justify-self: start;
+  text-align: left;
+  padding-left: 1.15rem;
+  border-left: 1px solid #2c241c;
+}
+.pop-hero__flank.is-right {
+  justify-self: end;
+  text-align: right;
+  padding-right: 1.15rem;
+  border-right: 1px solid #2c241c;
+  align-items: flex-end;
+}
+.pop-hero__fn {
+  font-family: var(--font-display, serif);
+  font-weight: 400;
+  font-size: clamp(2.4rem, 3.6vw, 3.35rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--text-main, #101116);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.pop-hero__fk {
+  font-family: var(--font-sans, sans-serif);
+  font-size: .62rem;
+  font-weight: 500;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: #6a6158;
+  max-width: 12rem;
+  line-height: 1.45;
+}
+.pop-hero__flank.is-right .pop-hero__fk { order: -1; }
+.pop-hero__fs {
+  font-family: var(--font-display, serif);
+  font-size: .92rem;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.4;
+  color: #6a6158;
+}
+
+.pop-slide-wrap { display: inline-flex; align-items: baseline; }
+.pop-slide {
+  display: inline-block;
+  height: 1em;
+  width: 1ch;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+.pop-slide__track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+.pop-slide.is-on .pop-slide__track {
+  transform: translate3d(0, calc(var(--d) * -1em), 0);
+  transition: transform 1100ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition-delay: var(--delay, 0ms);
+}
+.pop-slide__track > span {
+  display: block;
+  height: 1em;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.pop-slide__ch { display: inline-block; }
+
+/* Small-type signatures below are .lw-mono and .lw-hero-desc verbatim, not
+   approximations of them. They had drifted (.68rem/.14em against the system's
+   .75rem/.05em, and a 1.02rem/400 body against 1.125rem/300), which is the kind
+   of gap that reads as "a different site" long before anyone can name why. */
+.pop-kicker { font-family: var(--font-mono, monospace); font-size: 0.75rem; letter-spacing: 0.05em;
+  text-transform: uppercase; color: var(--text-muted, #6b6b72); margin-bottom: 1.1rem; }
+.pop-title { font-family: var(--font-display, serif); font-weight: 400; line-height: 1.1;
+  letter-spacing: -0.02em; font-size: clamp(2.6rem, 5vw, 4.4rem); margin: 0 0 1.5rem; }
+.pop-body { color: var(--text-muted, #6b6b72); font-size: 1.125rem; font-weight: 300;
+  line-height: 1.72; }
+.pop-body p { margin: 0 0 1rem; }
+.pop-body strong { color: var(--text-main, #101116); font-weight: 500; }
+/* Scope caveats: present, readable, but visibly subordinate to the claim they
+   qualify — a footnote in the flow rather than another headline. */
+.pop-body .pop-note { font-size: .88rem; line-height: 1.6; opacity: .78;
+  border-left: 2px solid rgba(107, 107, 114, .28); padding-left: .85rem; }
+
+.pop-stats { display: flex; flex-wrap: wrap; gap: 2.2rem; margin-top: 2.2rem; }
+.pop-stat__k { font-family: var(--font-mono, monospace); font-size: .62rem; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--text-muted, #6b6b72); display: block; margin-bottom: .38rem; }
+.pop-stat__v { font-family: var(--font-display, serif); font-size: 1.5rem; line-height: 1;
+  color: var(--text-main, #101116); font-variant-numeric: tabular-nums; }
+
+
+/* The reference scales the globe down on small screens rather than
+   repositioning it (scale-75 / sm:scale-90 / lg:scale-100). */
+@media (max-width: 1024px) { .pop-globe__ball { transform: scale(.9); } }
+@media (max-width: 900px) {
+  .pop-sec { padding: 12vh 7vw; min-height: 92dvh; }
+  .pop-globe__ball { transform: scale(.75); }
+  .pop-globe { opacity: 1; }
+  .pop-sec--hero { padding: 14vh 7vw 8vh; }
+  .pop-hero {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto auto;
+    row-gap: 2rem;
+    justify-items: center;
+  }
+  .pop-hero__copy { grid-column: 1; }
+  .pop-hero__slot { order: 1; width: min(64vw, 280px); height: min(64vw, 280px); }
+  .pop-hero__flank.is-left { order: 2; }
+  .pop-hero__flank.is-right { order: 3; }
+  .pop-hero__flank {
+    max-width: 22rem;
+    width: 100%;
+  }
+  .pop-hero__flank.is-left,
+  .pop-hero__flank.is-right {
+    justify-self: stretch;
+    text-align: left;
+    align-items: flex-start;
+    border-right: 0;
+    border-left: 1px solid #2c241c;
+    padding-right: 0;
+    padding-left: 1.15rem;
+  }
+  .pop-hero__flank.is-right .pop-hero__fk { order: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop-globe, .pop-progress__bar { transition: none; }
+  .pop-globe__ball, .pop-globe__ball::before, .pop-star { animation: none; }
+  .pop-slide__track { transition: none; transform: translate3d(0, calc(var(--d) * -1em), 0); }
+}
+
+/* ── Provenance cards (layout from docs/card.md) ──────────────────────────
+   Sits after the pinned-globe choreography and closes the page, so it carries
+   an opaque ground: the globe is fixed and would otherwise keep showing
+   through behind the tiles after the story has finished. */
+.pop-outro { position: relative; z-index: 4; background: #f4f3ef;
+  padding: 12vh 6vw 14vh; }
+.pop-outro__head { max-width: 72rem; margin: 0 auto 3rem; }
+.pop-outro__h { font-family: var(--font-display, serif); font-weight: 400;
+  font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.1; letter-spacing: -0.02em; margin: 0; }
+
+.pop-cards { display: grid; grid-template-columns: 1fr; gap: 1rem;
+  max-width: 72rem; margin: 0 auto; }
+@media (min-width: 768px) { .pop-cards { grid-template-columns: 1fr 1fr; gap: 2rem; } }
+
+.pop-card { position: relative; display: block; height: 16rem; width: 100%; overflow: hidden;
+  cursor: pointer; background: #101116; border: none; padding: 0; text-align: left;
+  font: inherit; color: inherit; text-decoration: none; }
+/* Desaturated until hover, matching .lw-uc-thumb on the landing rather than the
+   reference's saturate() — same idea, and it keeps the two grids consistent. */
+.pop-card__img { position: absolute; inset: 0; background-size: cover; background-position: center;
+  filter: grayscale(100%) contrast(1.12); transform: scale(1);
+  transition: transform .5s var(--ease-out-expo, ease), filter .5s ease; }
+.pop-card:hover .pop-card__img { transform: scale(1.1); filter: grayscale(0%) contrast(1); }
+/* Legibility floor: these are photographs, and white text on an arbitrary one
+   is a coin toss without it. */
+.pop-card__body { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column;
+  justify-content: space-between; padding: 1.25rem;
+  background: linear-gradient(180deg, rgba(16,17,22,.30) 0%, rgba(16,17,22,.72) 100%);
+  color: rgba(255,255,255,.78); transition: color .5s ease; }
+.pop-card:hover .pop-card__body { color: #fff; }
+
+.pop-card__arrow { width: 1.75rem; height: 1.75rem; margin-left: auto; flex: none;
+  transition: transform .5s var(--ease-out-expo, ease); }
+.pop-card:hover .pop-card__arrow { transform: rotate(-45deg); }
+
+.pop-card__txt { display: block; }
+.pop-card__h { display: flex; font-family: var(--font-sans, sans-serif); font-weight: 600;
+  font-size: 1.75rem; line-height: 1.2; letter-spacing: -0.01em; color: #fff; margin-bottom: .5rem; }
+/* Each letter is a clipped box holding the glyph twice; hover slides the column
+   up by exactly one copy. transition-delay staggers it across the word. */
+.pop-ltr { display: block; height: 1.2em; overflow: hidden; min-width: 3px;
+  transition: transform .5s var(--ease-out-expo, ease); }
+.pop-ltr > span { display: block; height: 1.2em; transform: translateY(0);
+  transition: transform .5s var(--ease-out-expo, ease); transition-delay: inherit; }
+.pop-card:hover .pop-ltr > span { transform: translateY(-100%); }
+
+.pop-card__p { display: block; font-size: .9rem; font-weight: 300; line-height: 1.55;
+  max-width: 34rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-card__img, .pop-card__arrow, .pop-ltr > span { transition: none; }
+  .pop-card:hover .pop-card__img { transform: none; }
+  .pop-card:hover .pop-ltr > span { transform: none; }
+}
+
+
+/* ── Asymmetry split: dense US records vs empty 236, globe bleeds right ─
+   Two copy columns plus a void track the sphere sits in. No icons, no
+   comparison table: the imbalance is the layout. */
+.pop-sec--split {
+  min-height: 100dvh;
+  padding: 11vh 6vw 8vh;
+  justify-content: center;
+  align-items: stretch;
+}
+.pop-split {
+  width: 100%;
+  display: grid;
+  /* One content column now that the structural side is gone; the last track
+     only keeps the bands clear of the globe. */
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, .22fr);
+  column-gap: 3.6vw;
+  row-gap: 1.55rem;
+  align-items: stretch;
+}
+.pop-split__head {
+  grid-column: 1 / 2;
+  max-width: 42rem;
+  padding-bottom: 1.15rem;
+  border-bottom: 1.5px solid #2c241c;
+}
+.pop-split__title {
+  font-family: var(--font-display, serif);
+  font-weight: 400;
+  font-size: clamp(2.35rem, 4.2vw, 3.7rem);
+  line-height: 1.08;
+  letter-spacing: -0.028em;
+  color: var(--text-main, #101116);
+  margin: 0;
+  text-wrap: balance;
+}
+.pop-split__title em {
+  font-style: italic;
+  font-weight: 400;
+  color: inherit;
+}
+.pop-split__us {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Containing block for .pop-tip, which is placed in this column's coordinates
+   and clamped to its width. */
+.pop-split__us { grid-column: 1; position: relative; }
+.pop-split__void { grid-column: 2; }
+
+/* ── Coverage tier ──────────────────────────────────────────────────────
+   The heading states the figure once for the attributes beneath it. It used
+   to sit on every row, which printed one identical number ten times and made
+   a column out of something that only changes between the two groups. */
+.pop-tier + .pop-tier { margin-top: 1.6rem; }
+.pop-tier__head {
+  display: flex;
+  align-items: baseline;
+  gap: .9rem;
+  margin-bottom: .7rem;
+}
+.pop-tier__label {
+  font-family: var(--font-mono, monospace);
+  font-size: .66rem;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: #2c241c;
+  white-space: nowrap;
+}
+.pop-tier__label span { color: #a79e93; margin: 0 .2em; }
+.pop-tier__rule {
+  flex: 1;
+  height: 1px;
+  background: rgba(44, 36, 28, .16);
+}
+/* No figure sits at the end of the rule — see tierHtml. The rule runs to the
+   edge instead of stopping short of a number. */
+/* ── Attribute bands ────────────────────────────────────────────────────
+   Each row is one attribute; each segment one category, at its real share of
+   the population (build_population_atlas emits the audited target shares).
+   Two earlier passes listed the categories instead — boxed chips, then serif
+   text — and both made the screen look unstyled, because a list has no mass
+   and the whole point of the screen is a difference in mass.
+
+   The tint ramp is one hue stepped by segment index, so a band reads as a
+   divided whole rather than a legend of unrelated colours. */
+.pop-bands { display: flex; flex-direction: column; gap: .1rem; }
+.pop-band {
+  display: grid;
+  grid-template-columns: 8.5rem 1fr;
+  align-items: center;
+  column-gap: 1.15rem;
+  padding: .3rem 0;
+}
+/* ── Band readout ───────────────────────────────────────────────────────
+   Names the segment under the pointer. It exists because the label inside a
+   segment is only printed where it fits, and the attributes worth adding are
+   exactly the ones with categories too small to hold one: `state` prints two
+   of 51. Without this, 49 real categories were reachable only through the
+   native title tooltip — a second's delay, no styling, and nothing at all on
+   a touch screen. */
+/* A static instruction, never updated. It teaches that the bands respond;
+   the answer itself is delivered at the pointer, by .pop-tip. */
+.pop-readout {
+  margin: 1.1rem 0 0;
+  font-family: var(--font-display, serif);
+  font-style: italic;
+  font-size: .8rem;
+  color: #a79e93;
+}
+
+/* The card sits on the band the pointer is over, centred on the segment and
+   riding just above it. Positioned against .pop-split__us, which is the
+   column it must not escape. */
+.pop-tip {
+  --gap: 9px;                       /* card bottom to segment top */
+  position: absolute;
+  z-index: 5;
+  transform: translate(-50%, calc(-100% - var(--gap)));
+  pointer-events: none;             /* never steals the hover it describes */
+  opacity: 0;
+  transition: opacity .1s ease, left .1s ease-out, top .1s ease-out;
+  white-space: nowrap;
+  padding: .42rem .75rem .5rem;
+  background: #fdfcf9;
+  /* Square, like everything else on this screen. The rounded corners and wide
+     shadow it had first read as a component-library default dropped onto an
+     editorial page — the one visual register the rest of the page avoids. */
+  border-radius: 0;
+  box-shadow:
+    0 1px 0 rgba(44, 36, 28, .07),
+    0 10px 22px -12px rgba(44, 36, 28, .5);
+}
+.pop-tip.is-on { opacity: 1; }
+/* Leader down to the segment. With 51 categories in a row a card floating
+   near the pointer is not enough — the reader has to see WHICH sliver is
+   being named, and at 18px wide "near" is three states away. */
+.pop-tip::after {
+  content: '';
+  position: absolute;
+  left: calc(50% + var(--stem, 0px));
+  top: 100%;
+  width: 1px;
+  height: var(--gap);
+  background: rgba(44, 36, 28, .38);
+}
+.pop-tip__a {
+  display: block;
+  font-family: var(--font-mono, monospace);
+  font-size: .52rem;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: #a79e93;
+  margin-bottom: .12rem;
+}
+.pop-tip__row { display: flex; align-items: baseline; gap: .75rem; }
+.pop-tip__v {
+  font-family: var(--font-display, serif);
+  font-size: 1rem;
+  line-height: 1.2;
+  color: #2c241c;
+}
+.pop-tip__p {
+  margin-left: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: .74rem;
+  color: #8a8177;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop-tip { transition: opacity .1s ease; }
+}
+
+.pop-band__name {
+  font-family: var(--font-mono, monospace);
+  /* Was .58rem — 9.3px. Small enough that the field names read as grey
+     texture rather than words. */
+  font-size: .7rem;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: #6d6459;
+  white-space: nowrap;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6rem;
+}
+/* How many categories the band is divided into. Right-aligned against the
+   track so the counts form their own column: 51 beside 2 is the granularity
+   claim, readable down the page without reading a single label. */
+.pop-band__name em {
+  font-style: normal;
+  font-size: .66rem;
+  letter-spacing: .06em;
+  color: #b3aa9f;
+  font-variant-numeric: tabular-nums;
+}
+.pop-band__track {
+  display: flex;
+  /* Taller than the original 2.15rem, because the labels inside it grew —
+     but not so tall that nine bands plus a heading overrun the viewport,
+     which pushed the colophon off the bottom of the screen at 2.75rem. */
+  height: 2.45rem;
+  overflow: hidden;
+  background: rgba(44, 36, 28, .05);
+}
+/* Twelve bands now, not nine. Held to a height that keeps the group headings,
+   both tiers and the colophon on one screen. */
+.pop-band__track { height: 2.05rem; }
+.pop-seg {
+  width: var(--w);
+  min-width: 2px;
+  display: flex;
+  align-items: center;
+  padding: 0 .55rem;
+  overflow: hidden;
+  border-right: 1px solid rgba(255, 253, 249, .55);
+  /* Steps of one hue: light at the first category, deeper along the row. */
+  /* A real range, not a whisper. The previous ramp ran 88%->66% lightness,
+     which on a #dce2dc section left the last segments barely separable from
+     the background. 76%->44% gives every segment its own step and the band an
+     actual shape. */
+  /* Lightness is computed per row in population.js, which knows how many
+     categories share the ramp; a step fixed here cannot. */
+  background: hsl(28 20% var(--l, 60%));
+  transition: filter .18s ease;
+}
+.pop-seg:last-child { border-right: 0; }
+.pop-band__track:hover .pop-seg { filter: saturate(.4) opacity(.55); }
+.pop-band__track .pop-seg:hover { filter: none; }
+.pop-seg__t {
+  font-family: var(--font-mono, monospace);
+  /* Was .53rem — 8.5px, below the size at which any typeface is readable.
+     JetBrains Mono is kept rather than swapped for a proportional face: these
+     labels are mostly numeric ranges ($15k-35k, 18-24) and monospaced digits
+     keep them the same width down the column, which a proportional font would
+     not. The problem was never the typeface. */
+  font-size: .72rem;
+  letter-spacing: .01em;
+  line-height: 1;
+  white-space: nowrap;
+  /* Ellipsis, not a hard cut: "Less than" clipped mid-phrase reads as a
+     rendering fault, "Less than…" reads as an abbreviation. The full label is
+     on the segment's title attribute either way. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(24, 19, 14, .88);
+}
+/* Below ~55% lightness dark ink stops working, so the label flips. The switch
+   sits at the 6th segment, where the ramp crosses that line — an earlier
+   version flipped at the 5th and put near-white type on a mid-tone. */
+.pop-seg:nth-child(n+6) .pop-seg__t { color: rgba(255, 253, 249, .92); }
+
+/* An attribute the structural tier cannot fill. The row stays — nine against
+   nine, seven of them hollow, is the comparison; dropping them would leave a
+   short column that reads as a layout gap. */
+.pop-band.is-empty .pop-band__track { background: transparent; }
+.pop-band__none {
+  flex: 1;
+  border-top: 1px dashed rgba(44, 36, 28, .22);
+  align-self: center;
+}
+
+.pop-split__sub {
+  margin: .8rem 0 0;
+  font-family: var(--font-display, serif);
+  font-style: italic;
+  font-size: 1rem;
+  color: #5c534c;
+}
+.pop-split__colophon {
+  margin: auto 0 0;
+  padding-top: 1.05rem;
+  border-top: 1px solid rgba(44, 36, 28, .18);
+  font-family: var(--font-display, serif);
+  font-style: italic;
+  font-size: .82rem;
+  color: #6b6259;
+}
+.pop-split__colophon span { margin: 0 .4rem; opacity: .5; }
+
+@media (max-width: 900px) {
+  .pop-sec--split { padding: 12vh 7vw 10vh; }
+  .pop-split {
+    grid-template-columns: 1fr;
+    row-gap: 2.2rem;
+  }
+  .pop-split__head,
+  .pop-split__us { grid-column: 1; }
+  .pop-split__void { display: none; }
+  .pop-split__n { font-size: 4.2rem; }
+}
+
+/* ── Deal a record ───────────────────────────────────────────────────────
+   The page's only control. Everything above it is a distribution, which a
+   reader can only take on trust; this hands over one whole row so the claim
+   "individual records" can be checked rather than believed. Styled as a card
+   laid on the page — a dealt card, not a widget. */
+/* Sized as a card, not a banner. Full-bleed would make it read as another
+   section of the page; a bounded object that sits ON the page is what makes
+   "dealt" legible. */
+.pop-rec {
+  margin: 2.6rem 0 0;
+  max-width: 40rem;
+  padding: 1.5rem 1.75rem 1.6rem;
+  background: #fdfcf9;
+  border: 0;
+  border-radius: 2px;
+  /* Paper on cloth: contact shadow plus a wide soft drop. A 1px border would
+     have flattened it back into a UI panel, which is what it looked like. */
+  box-shadow:
+    0 1px 1px rgba(44, 36, 28, .05),
+    0 14px 34px -18px rgba(44, 36, 28, .38);
+}
+.pop-rec__head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: .85rem;
+  border-bottom: 1px solid rgba(44, 36, 28, .13);
+}
+.pop-rec__label {
+  font-family: var(--font-mono, monospace);
+  font-size: .58rem; letter-spacing: .15em; text-transform: uppercase;
+  color: #8a8177;
+}
+.pop-rec__btn {
+  display: inline-flex; align-items: center; gap: .45rem;
+  font-family: var(--font-mono, monospace);
+  font-size: .58rem; letter-spacing: .13em; text-transform: uppercase;
+  color: #5c5349; background: none; cursor: pointer;
+  border: 0; padding: .3rem 0;
+  border-bottom: 1px solid rgba(44, 36, 28, .28);
+  transition: color .16s ease, border-color .16s ease, gap .16s ease;
+}
+.pop-rec__btn:hover { color: #2c241c; border-color: #2c241c; gap: .7rem; }
+.pop-rec__btn svg { flex: none; }
+
+/* The row's address in the pool. Set apart from the fields so it reads as the
+   record's identity rather than a tenth attribute. */
+.pop-rec__no {
+  margin: 1.15rem 0 1.15rem;
+  font-family: var(--font-mono, monospace);
+  font-size: .58rem; letter-spacing: .1em;
+  color: #b0a79c;
+}
+/* Three by three. auto-fit gave six across then a half-empty second row —
+   nine fields only ever sit square. */
+.pop-rec__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.15rem 1.6rem;
+}
+.pop-rec__cell { display: flex; flex-direction: column; gap: .2rem; }
+.pop-rec__k {
+  font-family: var(--font-mono, monospace);
+  font-size: .53rem; letter-spacing: .13em; text-transform: uppercase;
+  color: #a79e93;
+}
+.pop-rec__v {
+  font-family: var(--font-display, serif);
+  font-size: 1.06rem; line-height: 1.25; color: #2c241c;
+}
+@media (max-width: 720px) {
+  .pop-rec { padding: 1.25rem 1.3rem 1.35rem; }
+  .pop-rec__grid { grid-template-columns: repeat(2, 1fr); gap: 1rem 1.2rem; }
+}
+/* A question this respondent did not answer. Shown, not hidden and not
+   filled — the pack's first principle is that missing stays missing, and the
+   one place a reader meets a single record is where that has to be visible.
+   Dormant while the card deals from PUMS, whose nine fields are never blank;
+   kept because a pool with real non-response (GSS) must not silently fill. */
+.pop-rec__cell.is-blank .pop-rec__v {
+  font-style: italic; color: #b3aa9f; font-size: .92rem;
+}
+.pop-rec__foot {
+  margin: 1.5rem 0 0;
+  padding-top: .95rem;
+  border-top: 1px solid rgba(44, 36, 28, .1);
+  font-family: var(--font-display, serif);
+  font-style: italic; font-size: .8rem; line-height: 1.5; color: #7a7166;
+}
+.pop-rec__body.is-dealt { animation: pop-deal .34s cubic-bezier(.23,1,.32,1); }
+@keyframes pop-deal {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop-rec__body.is-dealt { animation: none; }
+}

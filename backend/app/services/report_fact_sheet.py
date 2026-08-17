@@ -31,8 +31,10 @@ report generation continues exactly as before.
 
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional
 
+from ..config import Config
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.report_fact_sheet')
@@ -142,6 +144,39 @@ def _midpoint(v: Any) -> Optional[float]:
 def _rel_err(a: float, b: float) -> float:
     denom = max(abs(a), abs(b), 1e-9)
     return abs(a - b) / denom
+
+
+def _monotonic(vals: Dict[str, float]) -> bool:
+    """Do bear → base → bull run in one direction, with base between the ends?
+
+    The old rule demanded bear < base < bull outright, which silently assumed
+    every scenario quantity is benefit-shaped. Half of them are not: a credit
+    contraction, a tariff's damage, a cost overrun all get LARGER in the bear
+    case, so the model produced bear > base > bull — correctly — and the sheet
+    was rejected. Measured on shipped runs, this rejection fired on seven
+    consecutive reports, and since two failures discard the sheet entirely,
+    every one of them generated with no numeric locking at all.
+
+    What must actually hold is that base lies between the two ends. That still
+    catches the real defect (`bear=20, base=35.45, bull=35` — a base outside
+    its own span, seen in production) without taking a position on which
+    direction is good news.
+    """
+    b, m, u = vals["bear"], vals["base"], vals["bull"]
+    return (b < m < u) or (b > m > u)
+
+
+# A metric is comparable to a scenario figure only when it denotes the EFFECT,
+# not the level the effect lands on. Substring matching on "gdp"/"total" alone
+# compared ASEAN-5's whole GDP (3,600bn) against that scenario's GDP
+# contribution (27.5bn) and called it a conflict; likewise a steel market's
+# total trade value against the tariff's impact. Both are the denominator, not
+# the numerator. Requiring an effect word is a positive test, so anything
+# ambiguous is skipped rather than wrongly rejected.
+_EFFECT_KEY_RE = re.compile(
+    r"impact|contribution|lift|uplift|effect|gain|boost|benefit|"
+    r"reduction|loss|shortfall|drain|cost_increase|change|delta|"
+    r"increase|decrease|swing|net_")
 
 
 def _bounds(v: Any) -> Optional[tuple]:
@@ -315,10 +350,12 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                     f"total({total:g}) — value-add can never exceed gross activity"
                 )
 
-    if len(totals) == 3 and not (totals["bear"] < totals["base"] < totals["bull"]):
+    if len(totals) == 3 and not _monotonic(totals):
         errors.append(
-            f"scenario totals must be ordered bear < base < bull "
-            f"(got bear={totals['bear']:g}, base={totals['base']:g}, bull={totals['bull']:g})"
+            f"scenario totals must run monotonically from bear through base to "
+            f"bull — base cannot sit outside the bear/bull span "
+            f"(got bear={totals['bear']:g}, base={totals['base']:g}, "
+            f"bull={totals['bull']:g})"
         )
 
     # Cross-check headline metrics against the BASE scenario. Chapters quote
@@ -342,6 +379,11 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
             if (m.get("unit") or "").strip().lower() != currency or not currency:
                 continue
             key = str(m.get("key") or "").lower()
+            # Skip anything that does not name an effect: a stock or a level
+            # shares no canon with a scenario figure, so a mismatch between
+            # them is not a contradiction to resolve.
+            if not _EFFECT_KEY_RE.search(key):
+                continue
             if "gdp" in key:
                 field = "gdp"
             elif "total" not in key:
@@ -363,9 +405,10 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                     f"({mid_base:g}) — chapters quote both, so they must agree "
                     f"within 10%; align one of them"
                 )
-    if len(gdps) == 3 and not (gdps["bear"] < gdps["base"] < gdps["bull"]):
+    if len(gdps) == 3 and not _monotonic(gdps):
         errors.append(
-            f"scenario gdp_contribution must be ordered bear < base < bull "
+            f"scenario gdp_contribution must run monotonically from bear "
+            f"through base to bull "
             f"(got bear={gdps['bear']:g}, base={gdps['base']:g}, bull={gdps['bull']:g})"
         )
     if has_probs and prob_sum > 0 and not (0.8 <= prob_sum <= 1.2):
@@ -634,7 +677,7 @@ def build_fact_sheet(
     requirement: str,
     *,
     time_horizon: str = "4w",
-    scenario_mode: str = "dual",
+    scenario_mode: str = Config.DEFAULT_SCENARIO_MODE,
     user_doc: Optional[str] = None,
     web_context: Optional[str] = None,
     key_variables: Optional[List[str]] = None,
@@ -866,6 +909,28 @@ text — no quotes around it, no explanation, no preamble."""
 # right, so they stay findings-only.
 _AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict"}
 
+# The auditor routinely files a finding and then says, in the same breath, that
+# nothing is wrong — "…which is consistent", suggestion "No change needed." It
+# stamps those "high" all the same, so severity cannot filter them. Rewriting on
+# such a finding is pure downside: across four shipped reports it burned 17 LLM
+# calls and produced 14 byte-identical replacements. Believe the auditor and
+# skip before spending the call.
+_NO_CHANGE_SUGGESTION_RE = re.compile(
+    r"^\s*(?:no change (?:needed|required)|none|n/?a)\.?\s*$", re.I)
+
+# Numeric signature of a fragment: the numbers AND the magnitude/unit words that
+# give them meaning, so a pure unit correction ($30.2 million -> $30.2 billion)
+# still registers as a change.
+_NUM_SIGNATURE_RE = re.compile(
+    r"-?\d[\d,]*\.?\d*"
+    r"|\b(?:million|billion|trillion|thousand|percent|percentage\s+points?|pp|bps)\b"
+    r"|%", re.I)
+
+
+def _numeric_signature(text: str) -> list:
+    return sorted(m.replace(",", "").lower()
+                  for m in _NUM_SIGNATURE_RE.findall(text or ""))
+
 
 def apply_audit_autofix(
     llm,
@@ -884,6 +949,9 @@ def apply_audit_autofix(
             if issue.get("severity") != "high":
                 continue
             if issue.get("type") not in _AUTOFIXABLE_TYPES:
+                continue
+            if _NO_CHANGE_SUGGESTION_RE.match(issue.get("suggestion") or ""):
+                issue["autofix"] = "skipped_no_change_needed"
                 continue
             quote = issue.get("quote") or ""
             # Anchor safety: long enough to be meaningful, present exactly
@@ -911,6 +979,17 @@ def apply_audit_autofix(
                     or len(replacement) > max(4 * len(quote), 400)
                     or replacement.lower().startswith(("i ", "the fragment", "here is"))):
                 issue["autofix"] = "skipped_bad_rewrite"
+                continue
+            # This pass exists to fix NUMBERS. A rewrite that leaves the numeric
+            # signature untouched is not correcting a numeric defect — it is
+            # unmandated editorial drift, and drift here silently rewrites
+            # already-written prose. One shipped report had 18 "applied" fixes
+            # of which this blocks 17: fourteen were byte-identical to the
+            # original, and one quietly deleted information ("30 states and the
+            # District of Columbia" -> "30 states") on a finding whose own
+            # problem text said the original was consistent.
+            if _numeric_signature(replacement) == _numeric_signature(quote):
+                issue["autofix"] = "skipped_no_number_change"
                 continue
             full_markdown = full_markdown.replace(quote, replacement, 1)
             issue["autofix"] = "applied"

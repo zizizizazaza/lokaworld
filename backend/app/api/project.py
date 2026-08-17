@@ -22,6 +22,7 @@ from pathlib import Path
 from flask import g, jsonify, request, send_file
 
 from . import project_bp
+from ..config import Config
 from ..services.pipeline_runner import run_full_pipeline
 from ..services import chart_aggregator, data_adapter
 from ..utils.auth import login_required
@@ -767,7 +768,7 @@ def project_data(project_id: str):
     project_scenario_mode = (
         project_meta.get("scenario_mode")
         or workflow_dag.get("scenario_mode")
-        or "dual"
+        or Config.DEFAULT_SCENARIO_MODE
     )
     # Confirmed decision-core hierarchy (Step-0 classification) — flatten its
     # unit + sub-unit names so the department roll-up knows which departments

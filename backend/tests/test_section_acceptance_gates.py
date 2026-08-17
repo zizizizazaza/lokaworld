@@ -101,7 +101,14 @@ class _ScriptedLLM:
 
 
 def _agent(replies):
-    """ReportAgent shell carrying only what _generate_section_react touches."""
+    """ReportAgent shell carrying only what _generate_section_react touches.
+
+    Built with __new__ so the real __init__ (Zep, LLM pool, fact sheet) is not
+    required. That means this list mirrors the method's `self.*` surface and has
+    to grow with it — a new attribute shows up here as AttributeError, not as a
+    silent pass. Regenerate with:
+        grep -o 'self\\.[a-z_]*' <the method body> | sort -u
+    """
     a = ra.ReportAgent.__new__(ra.ReportAgent)
     a.llm = _ScriptedLLM(replies)
     # 0 tool calls required → min_tool_calls is 0, so the tool-count gate
@@ -110,6 +117,7 @@ def _agent(replies):
     a.tools = {}
     a.report_logger = None
     a.fact_sheet_md = ""
+    a.population_md = None
     a.simulation_requirement = "Will the merger raise consumer prices?"
     a.user_doc = ""
     a.audience = "investors"
@@ -165,6 +173,79 @@ class TestPlansAreRejectedOnStructure:
         # is no chapter to be had, so SOMETHING ships — but the loop must end
         # rather than spin, and it must not hang the report.
         agent = _agent([PLAN_SILENT] * 12)
+        out = _run(agent)
+        assert isinstance(out, str) and out
+        assert agent.llm.calls <= 8, "the loop kept retrying past its budget"
+
+
+BROKEN_WATERFALL = (
+    "**The fiscal gain is real but smaller than the gross effect.**\n\n"
+    "> [WEB] CBO (cbo.gov): the gross effect is the starting point.\n\n"
+    '[[exhibit]]{"type":"waterfall","title":"Net gain","series":['
+    '{"label":"Gross","delta":100},{"label":"Substitution","delta":-6.5},'
+    '{"label":"Elder care","delta":-5},'
+    '{"label":"Net (Base)","value":82.5,"isTotal":true}]}[[/exhibit]]\n\n'
+    "The chart decomposes the gain: 100 less 6.5 and 5, yielding 82.5."
+)
+
+FIXED_WATERFALL = BROKEN_WATERFALL.replace("82.5", "88.5")
+
+
+class TestWaterfallMustAddUp:
+    def test_broken_waterfall_is_rejected_and_the_fix_ships(self):
+        agent = _agent([BROKEN_WATERFALL, FIXED_WATERFALL])
+        out = _run(agent)
+        assert "88.5" in out and "82.5" not in out
+        assert agent.llm.calls >= 2, "the broken chart was accepted as-is"
+
+    def test_a_correct_waterfall_is_accepted_first_try(self):
+        agent = _agent([FIXED_WATERFALL])
+        out = _run(agent)
+        assert "88.5" in out
+        assert agent.llm.calls == 1, "a correct chart should not be re-requested"
+
+    def test_retries_are_capped_so_a_stubborn_model_cannot_hang_the_run(self):
+        agent = _agent([BROKEN_WATERFALL] * 10)
+        out = _run(agent)
+        assert isinstance(out, str) and out
+        assert agent.llm.calls <= 8, "the loop kept retrying past its budget"
+
+
+BAD_CLAIM_CHAPTER = (
+    "**The response is age-graded.**\n\n"
+    "> [WEB] ILO (ilostat.ilo.org): participation for ages 60-64 is ~30%.\n\n"
+    '[[exhibit]]{"type":"comparison","title":"Response is U-shaped, peaking at 60-64",'
+    '"series":[{"label":"55-59","lo":2,"hi":4},{"label":"60-64","lo":3,"hi":6},'
+    '{"label":"65-69","lo":1,"hi":2}]}[[/exhibit]]\n\n'
+    "Each scenario is the central tendency of 1,000 stochastic draws."
+)
+
+GOOD_CLAIM_CHAPTER = (
+    "**The response is age-graded.**\n\n"
+    "> [WEB] ILO (ilostat.ilo.org): participation for ages 60-64 is ~30%.\n\n"
+    '[[exhibit]]{"type":"comparison","title":"Largest increase is in the 60-64 band",'
+    '"series":[{"label":"55-59","lo":2,"hi":4},{"label":"60-64","lo":3,"hi":6},'
+    '{"label":"65-69","lo":1,"hi":2}]}[[/exhibit]]\n\n'
+    "Uncertainty is expressed as scenario ranges drawn from the simulation."
+)
+
+
+class TestUnsupportedClaimsAreRejected:
+    def test_shape_word_and_invented_draws_are_both_rejected(self):
+        agent = _agent([BAD_CLAIM_CHAPTER, GOOD_CLAIM_CHAPTER])
+        out = _run(agent)
+        assert "U-shaped" not in out and "stochastic draws" not in out
+        assert "Largest increase is in the 60-64 band" in out
+        assert agent.llm.calls >= 2, "the unsupported claims were accepted"
+
+    def test_a_clean_chapter_is_accepted_first_try(self):
+        agent = _agent([GOOD_CLAIM_CHAPTER])
+        out = _run(agent)
+        assert "Largest increase" in out
+        assert agent.llm.calls == 1
+
+    def test_retries_are_capped(self):
+        agent = _agent([BAD_CLAIM_CHAPTER] * 10)
         out = _run(agent)
         assert isinstance(out, str) and out
         assert agent.llm.calls <= 8, "the loop kept retrying past its budget"

@@ -1,176 +1,320 @@
 {
-  "source_id": "us_pums_2023_1yr",
+  "source_id": "us_pums_2023_5yr",
   "stats": {
-    "rows_read": 3405809,
-    "rows_eligible": 2765524,
-    "pool_size": 20000,
-    "population_represented": 262331643
+    "rows_read": 15912393,
+    "rows_eligible": 12853377,
+    "pool_size": 10000000,
+    "population_represented": 258753076
   },
   "dimensions": {
     "age": {
-      "total_variation_distance": 0.00525,
+      "total_variation_distance": 0.00018,
       "missing_rate": 0.0,
       "sample": {
-        "25-34": 0.17565,
-        "35-44": 0.17015,
-        "55-64": 0.15975,
-        "45-54": 0.15355,
-        "65-74": 0.1297,
-        "18-24": 0.1163,
-        "75-84": 0.0717,
-        "85+": 0.0232
+        "25-34": 0.17552,
+        "35-44": 0.16844,
+        "55-64": 0.16472,
+        "45-54": 0.15778,
+        "65-74": 0.12867,
+        "18-24": 0.11729,
+        "75-84": 0.06305,
+        "85+": 0.02454
       },
       "target": {
-        "25-34": 0.172671,
-        "35-44": 0.171242,
-        "55-64": 0.159423,
-        "45-54": 0.154397,
-        "65-74": 0.132847,
-        "18-24": 0.116105,
-        "75-84": 0.069949,
-        "85+": 0.023366
+        "25-34": 0.175589,
+        "35-44": 0.168315,
+        "55-64": 0.164736,
+        "45-54": 0.157834,
+        "65-74": 0.128708,
+        "18-24": 0.117265,
+        "75-84": 0.063015,
+        "85+": 0.024538
       }
     },
     "sex": {
-      "total_variation_distance": 0.00041,
+      "total_variation_distance": 7e-05,
       "missing_rate": 0.0,
       "sample": {
-        "Female": 0.50975,
-        "Male": 0.49025
+        "Female": 0.50971,
+        "Male": 0.49029
       },
       "target": {
-        "Female": 0.510156,
-        "Male": 0.489844
+        "Female": 0.509777,
+        "Male": 0.490223
       }
     },
     "region": {
-      "total_variation_distance": 0.00322,
+      "total_variation_distance": 0.0,
       "missing_rate": 0.0,
       "sample": {
-        "South": 0.38675,
-        "West": 0.23325,
-        "Midwest": 0.2042,
-        "Northeast": 0.1758
+        "South": 0.38155,
+        "West": 0.23629,
+        "Midwest": 0.20642,
+        "Northeast": 0.17574
       },
       "target": {
-        "South": 0.385741,
-        "West": 0.235684,
-        "Midwest": 0.204984,
-        "Northeast": 0.173591
+        "South": 0.381555,
+        "West": 0.236287,
+        "Midwest": 0.206416,
+        "Northeast": 0.175741
+      }
+    },
+    "state": {
+      "total_variation_distance": 1e-05,
+      "missing_rate": 0.0,
+      "sample": {
+        "California": 0.11794,
+        "Texas": 0.08564,
+        "Florida": 0.06811,
+        "New York": 0.06093,
+        "Pennsylvania": 0.03986,
+        "Illinois": 0.0382,
+        "Ohio": 0.03544,
+        "Georgia": 0.032,
+        "North Carolina": 0.03193,
+        "Michigan": 0.03052,
+        "New Jersey": 0.02796,
+        "Virginia": 0.02614,
+        "Washington": 0.02344,
+        "Arizona": 0.02193,
+        "Massachusetts": 0.02174,
+        "Tennessee": 0.02098,
+        "Indiana": 0.02016,
+        "Maryland": 0.01853,
+        "Missouri": 0.01848,
+        "Wisconsin": 0.01785,
+        "Colorado": 0.01766,
+        "Minnesota": 0.01699,
+        "South Carolina": 0.01579,
+        "Alabama": 0.01517,
+        "Louisiana": 0.01365,
+        "Kentucky": 0.01348,
+        "Oregon": 0.01307,
+        "Oklahoma": 0.01172,
+        "Connecticut": 0.01107,
+        "Iowa": 0.0095,
+        "Nevada": 0.00946,
+        "Utah": 0.00923,
+        "Arkansas": 0.00899,
+        "Mississippi": 0.00873,
+        "Kansas": 0.00863,
+        "New Mexico": 0.00637,
+        "Nebraska": 0.00572,
+        "Idaho": 0.00553,
+        "West Virginia": 0.00551,
+        "Hawaii": 0.00442,
+        "New Hampshire": 0.00437,
+        "Maine": 0.00435,
+        "Rhode Island": 0.00343,
+        "Montana": 0.00336,
+        "Delaware": 0.00307,
+        "South Dakota": 0.00262,
+        "North Dakota": 0.0023,
+        "Alaska": 0.00215,
+        "District of Columbia": 0.00211,
+        "Vermont": 0.00204,
+        "Wyoming": 0.00173
+      },
+      "target": {
+        "California": 0.117939,
+        "Texas": 0.085638,
+        "Florida": 0.068112,
+        "New York": 0.060926,
+        "Pennsylvania": 0.039859,
+        "Illinois": 0.038197,
+        "Ohio": 0.03544,
+        "Georgia": 0.032001,
+        "North Carolina": 0.031929,
+        "Michigan": 0.030522,
+        "New Jersey": 0.027959,
+        "Virginia": 0.026139,
+        "Washington": 0.023442,
+        "Arizona": 0.021926,
+        "Massachusetts": 0.021736,
+        "Tennessee": 0.020978,
+        "Indiana": 0.020158,
+        "Maryland": 0.018531,
+        "Missouri": 0.018478,
+        "Wisconsin": 0.017848,
+        "Colorado": 0.017662,
+        "Minnesota": 0.016992,
+        "South Carolina": 0.01579,
+        "Alabama": 0.015174,
+        "Louisiana": 0.01365,
+        "Kentucky": 0.013479,
+        "Oregon": 0.013072,
+        "Oklahoma": 0.011718,
+        "Connecticut": 0.011071,
+        "Iowa": 0.009505,
+        "Nevada": 0.009461,
+        "Utah": 0.009226,
+        "Arkansas": 0.008993,
+        "Mississippi": 0.008729,
+        "Kansas": 0.008629,
+        "New Mexico": 0.006369,
+        "Nebraska": 0.005724,
+        "Idaho": 0.005528,
+        "West Virginia": 0.005507,
+        "Hawaii": 0.004422,
+        "New Hampshire": 0.004371,
+        "Maine": 0.004351,
+        "Rhode Island": 0.003428,
+        "Montana": 0.003364,
+        "Delaware": 0.003073,
+        "South Dakota": 0.002625,
+        "North Dakota": 0.002298,
+        "Alaska": 0.002147,
+        "District of Columbia": 0.002112,
+        "Vermont": 0.002041,
+        "Wyoming": 0.001729
       }
     },
     "education": {
-      "total_variation_distance": 0.00917,
+      "total_variation_distance": 0.00013,
       "missing_rate": 0.0,
       "sample": {
-        "High school": 0.27625,
-        "Some college": 0.2077,
-        "Bachelor": 0.2032,
-        "Graduate": 0.129,
-        "Less than high school": 0.1041,
-        "Associate": 0.07975
+        "High school": 0.27251,
+        "Some college": 0.21257,
+        "Bachelor": 0.20158,
+        "Graduate": 0.12202,
+        "Less than high school": 0.10724,
+        "Associate": 0.08409
       },
       "target": {
-        "High school": 0.271259,
-        "Bachelor": 0.20738,
-        "Some college": 0.20466,
-        "Graduate": 0.128562,
-        "Less than high school": 0.103401,
-        "Associate": 0.084738
+        "High school": 0.272533,
+        "Some college": 0.212605,
+        "Bachelor": 0.201503,
+        "Graduate": 0.122073,
+        "Less than high school": 0.107258,
+        "Associate": 0.084028
       }
     },
     "income": {
-      "total_variation_distance": 0.0064,
+      "total_variation_distance": 0.00018,
       "missing_rate": 0.0,
       "sample": {
-        "$15k-35k": 0.2127,
-        "<$15k": 0.17665,
-        "$50k-75k": 0.15245,
-        "$35k-50k": 0.1381,
-        "No income / loss": 0.0992,
-        "$75k-100k": 0.08315,
-        "$100k-150k": 0.07475,
-        "$150k+": 0.063
+        "$15k-35k": 0.21692,
+        "<$15k": 0.17964,
+        "$50k-75k": 0.14597,
+        "$35k-50k": 0.13366,
+        "No income / loss": 0.09972,
+        "$75k-100k": 0.0854,
+        "$100k-150k": 0.07487,
+        "$150k+": 0.06381
       },
       "target": {
-        "$15k-35k": 0.213687,
-        "<$15k": 0.177858,
-        "$50k-75k": 0.154586,
-        "$35k-50k": 0.13356,
-        "No income / loss": 0.097342,
-        "$75k-100k": 0.083767,
-        "$100k-150k": 0.074903,
-        "$150k+": 0.064297
+        "$15k-35k": 0.21702,
+        "<$15k": 0.179566,
+        "$50k-75k": 0.145941,
+        "$35k-50k": 0.133649,
+        "No income / loss": 0.099766,
+        "$75k-100k": 0.085351,
+        "$100k-150k": 0.074864,
+        "$150k+": 0.063842
       }
     },
     "employment": {
-      "total_variation_distance": 0.00017,
+      "total_variation_distance": 6e-05,
       "missing_rate": 0.0,
       "sample": {
-        "Employed": 0.6185,
-        "Not in labor force": 0.3496,
-        "Unemployed": 0.0269,
-        "Armed forces": 0.005
+        "Employed": 0.6093,
+        "Not in labor force": 0.35299,
+        "Unemployed": 0.03265,
+        "Armed forces": 0.00506
       },
       "target": {
-        "Employed": 0.618652,
-        "Not in labor force": 0.349483,
-        "Unemployed": 0.026919,
-        "Armed forces": 0.004947
+        "Employed": 0.609245,
+        "Not in labor force": 0.353042,
+        "Unemployed": 0.032651,
+        "Armed forces": 0.005063
       }
     },
     "ethnicity": {
-      "total_variation_distance": 0.00375,
+      "total_variation_distance": 8e-05,
       "missing_rate": 0.0,
       "sample": {
-        "White (non-Hispanic)": 0.59895,
-        "Hispanic": 0.1731,
-        "Black (non-Hispanic)": 0.1155,
-        "Asian (non-Hispanic)": 0.06325,
-        "Two or more races": 0.0371,
-        "American Indian / Alaska Native": 0.0052,
-        "Other race": 0.0048,
-        "Pacific Islander": 0.0021
+        "White (non-Hispanic)": 0.61091,
+        "Hispanic": 0.17018,
+        "Black (non-Hispanic)": 0.11761,
+        "Asian (non-Hispanic)": 0.0596,
+        "Two or more races": 0.03056,
+        "American Indian / Alaska Native": 0.00509,
+        "Other race": 0.00438,
+        "Pacific Islander": 0.00166
       },
       "target": {
-        "White (non-Hispanic)": 0.599457,
-        "Hispanic": 0.175578,
-        "Black (non-Hispanic)": 0.115969,
-        "Asian (non-Hispanic)": 0.061451,
-        "Two or more races": 0.035768,
-        "Other race": 0.005094,
-        "American Indian / Alaska Native": 0.005006,
-        "Pacific Islander": 0.001677
+        "White (non-Hispanic)": 0.610855,
+        "Hispanic": 0.170211,
+        "Black (non-Hispanic)": 0.117599,
+        "Asian (non-Hispanic)": 0.059594,
+        "Two or more races": 0.030583,
+        "American Indian / Alaska Native": 0.005109,
+        "Other race": 0.004392,
+        "Pacific Islander": 0.001659
       }
     },
     "marital_status": {
-      "total_variation_distance": 0.00641,
+      "total_variation_distance": 8e-05,
       "missing_rate": 0.0,
       "sample": {
-        "Married": 0.5029,
-        "Never married": 0.31375,
-        "Divorced": 0.1056,
-        "Widowed": 0.0606,
-        "Separated": 0.01715
+        "Married": 0.50294,
+        "Never married": 0.30966,
+        "Divorced": 0.1118,
+        "Widowed": 0.05775,
+        "Separated": 0.01786
       },
       "target": {
-        "Married": 0.505237,
-        "Never married": 0.310688,
-        "Divorced": 0.109672,
-        "Widowed": 0.057395,
-        "Separated": 0.017008
+        "Married": 0.502918,
+        "Never married": 0.309616,
+        "Divorced": 0.111835,
+        "Widowed": 0.057731,
+        "Separated": 0.0179
       }
     },
     "health_insurance": {
-      "total_variation_distance": 0.00232,
+      "total_variation_distance": 5e-05,
       "missing_rate": 0.0,
       "sample": {
-        "Insured": 0.9086,
-        "Uninsured": 0.0914
+        "Insured": 0.90173,
+        "Uninsured": 0.09827
       },
       "target": {
-        "Insured": 0.910919,
-        "Uninsured": 0.089081
+        "Insured": 0.901784,
+        "Uninsured": 0.098216
+      }
+    },
+    "citizenship": {
+      "total_variation_distance": 5e-05,
+      "missing_rate": 0.0,
+      "sample": {
+        "Born in the US": 0.81438,
+        "Naturalized citizen": 0.09082,
+        "Not a US citizen": 0.07725,
+        "Born abroad to US parents": 0.01034,
+        "Born in a US territory": 0.00721
+      },
+      "target": {
+        "Born in the US": 0.814421,
+        "Naturalized citizen": 0.090792,
+        "Not a US citizen": 0.077229,
+        "Born abroad to US parents": 0.010356,
+        "Born in a US territory": 0.007203
+      }
+    },
+    "work_hours": {
+      "total_variation_distance": 0.00013,
+      "missing_rate": 0.0,
+      "sample": {
+        "Full time (35-44h)": 0.37435,
+        "Did not work": 0.32878,
+        "Long hours (45h+)": 0.14864,
+        "Part time (<35h)": 0.14823
+      },
+      "target": {
+        "Full time (35-44h)": 0.374227,
+        "Did not work": 0.328851,
+        "Long hours (45h+)": 0.148665,
+        "Part time (<35h)": 0.148257
       }
     }
   }

@@ -1045,7 +1045,24 @@ function _exhibitOption(echarts, spec) {
       return Number.isFinite(n) ? n : 0;
     });
     return {
-      ...base, graphic: deltaGraphic, tooltip: { ...base.tooltip, trigger: 'axis' },
+      ...base, graphic: deltaGraphic,
+      // Own formatter. The axis-trigger default prints "● <series name> <value>",
+      // and a column chart has exactly one series, so that line carries no
+      // information — a shipped report showed `● v  100` on hover, `v` being the
+      // series' internal name. Restating the bar's own label instead keeps hover
+      // and print identical (same sign, same total handling) and adds the unit,
+      // which the printed label has no room for.
+      tooltip: {
+        ...base.tooltip, trigger: 'axis',
+        formatter: (ps) => {
+          const p = Array.isArray(ps) ? ps[0] : ps;
+          if (!p) return '';
+          const v = vals[p.dataIndex];
+          const s = steps[p.dataIndex] || {};
+          const shown = s.isTotal ? `${v}` : (v > 0 ? '+' : '') + v;
+          return `${p.name}<br/><b>${shown}</b>${spec.unit ? ' ' + spec.unit : ''}`;
+        },
+      },
       // bottom 8 rather than 24: `containLabel` already reserves room for the
       // rotated labels below, and the old fixed 24 stacked on top of that
       // pushed the plot up until the bars lost half their height.
@@ -1075,7 +1092,9 @@ function _exhibitOption(echarts, spec) {
         splitLine: { lineStyle: { color: _GRID } },
       },
       series: [
-        { name: 'v', type: 'bar', barWidth: '50%',
+        // Named even though the tooltip above no longer prints it: `v` was a
+        // scratch name that leaked to the reader once already.
+        { name: 'Value', type: 'bar', barWidth: '50%',
           data: steps.map((s, i) => ({
             value: vals[i],
             itemStyle: {
