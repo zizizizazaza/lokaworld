@@ -783,50 +783,23 @@
    defect instead of the end of a list. */
 .pop-rec { margin: 2.1rem 0 0; }
 
-/* ── The record, as a punched card ──────────────────────────────────────
-   Two earlier passes both failed, in opposite directions: a raised white
-   panel with a soft shadow, which was the only box on a page that separates
-   everything else with hairlines and read as a component dropped onto an
-   editorial layout; then no container at all, which stopped reading as a
-   distinct object and sank into the bands above it.
+/* ── The record: no container at all ───────────────────────────────────
+   Five passes tried to style a box around a grid of labelled cells — white
+   panel, no panel, manila punched card, ink plate, light sheet — and each was
+   rejected for a different reason while the real problem went untouched: the
+   thing inside the box was a spreadsheet row, and no skin fixes that.
 
-   What separates it now is a SHAPE with a reason to exist. Herman Hollerith
-   built the punched card for the 1890 United States Census — IBM grew out of
-   the company he founded to sell it — and it stayed the medium of American
-   census records for most of a century. This card deals a row of Census
-   Bureau microdata, so the punched card is not decoration borrowed for
-   texture; it is the ancestor of the thing being shown. The clipped corner is
-   its silhouette, and it is recognisable at a glance in a way no amount of
-   shadow tuning would have been.
-
-   No agency branding, no letterhead, no seal: this is our page borrowing a
-   form, not imitating a government document. The caption attributes the
-   source in plain words directly underneath.
-
-   Border and diagonal in one: the outer element is the ink, padded by 1px,
-   and the sheet inside it carries the same clip. A plain `border` cannot do
-   this — the clip cuts the border off along the diagonal. */
-.pop-rec__card {
-  --cut: 26px;
-  margin-top: 1.1rem;
-  padding: 1px;
-  background: rgba(44, 36, 28, .3);
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%, 0 var(--cut));
-  filter: drop-shadow(0 10px 20px rgba(44, 36, 28, .13));
-}
-.pop-rec__sheet {
-  /* Manila, the colour the cards were actually cut from. It also sits inside
-     this page's warm family — the bands are hsl(28 20% …) — so it reads as a
-     member of the palette rather than an imported swatch, while being clearly
-     not the sage the section is painted in. */
-  background: #f0e9d8;
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%, 0 var(--cut));
-  padding: 1.5rem 1.75rem 1.4rem;
-}
-/* The record's identity and the control that changes it, on one line. */
+   So the box is gone and so is the grid. The person is one line of type, and
+   the eleven values are marked on the bands directly above, where the field
+   names and the category widths already live. A record shown beside the
+   distributions is a second object to reconcile; a record shown inside them
+   IS the argument — a person is one cell of a joint distribution. */
+/* The record's identity and the control that changes it, on one line — and
+   the card's one dark area. Full-bleed to the card's edges, so the sheet
+   below it reads as the page and this as its header. */
 .pop-rec__meta {
   display: flex; align-items: center; gap: 1.4rem;
-  margin: .85rem 0 1.15rem;
+  margin: .9rem 0 .55rem;
 }
 
 /* A bordered control, filling from the bottom on hover — the same idiom as
@@ -840,18 +813,19 @@
   display: inline-flex; align-items: center; gap: .5rem;
   font-family: var(--font-mono, monospace);
   font-size: .58rem; letter-spacing: .13em; text-transform: uppercase;
-  color: #2c241c; background: transparent; cursor: pointer;
+  color: #f2efe7; background: #2c241c; cursor: pointer;
   border: 1px solid #2c241c;
-  padding: .5rem .85rem;
+  padding: .8rem 1.4rem;
+  font-size: .68rem;
   transition: color .4s cubic-bezier(0.19, 1, 0.22, 1);
 }
 .pop-rec__btn::before {
   content: ''; position: absolute; inset: 0; z-index: -1;
-  background: #2c241c;
+  background: #f2efe7;
   transform: scaleY(0); transform-origin: bottom;
   transition: transform .4s cubic-bezier(0.19, 1, 0.22, 1);
 }
-.pop-rec__btn:hover { color: #f2f1ec; }
+.pop-rec__btn:hover { color: #2c241c; }
 .pop-rec__btn:hover::before { transform: scaleY(1); }
 .pop-rec__btn:focus-visible { outline: 2px solid #a9853f; outline-offset: 2px; }
 .pop-rec__btn svg { flex: none; transition: transform .4s cubic-bezier(0.19, 1, 0.22, 1); }
@@ -862,71 +836,47 @@
 
 /* The row's address in the pool. Set apart from the fields so it reads as the
    record's identity rather than a tenth attribute. */
+/* The person, at display size.
+   Set at body size this block had no weight — it read as a caption trailing
+   the bands, which is the job five earlier versions kept hiring a box to do.
+   Scale does it instead: the record is the end of the screen's argument, so
+   it is set like a statement rather than like a note. */
+.pop-rec__line {
+  margin: 1.1rem 0 0;
+  max-width: 58rem;
+  font-family: var(--font-display, serif);
+  font-size: clamp(1.35rem, 1.9vw, 1.85rem);
+  line-height: 1.42;
+  letter-spacing: -.012em;
+  color: #2c241c;
+}
+.pop-rec__sep { color: #c2b9ad; margin: 0 .42rem; }
+.pop-rec__v.is-blank { font-style: italic; color: #b3aa9f; }
+
+
 .pop-rec__no {
   font-family: var(--font-mono, monospace);
   font-size: .58rem; letter-spacing: .1em;
-  color: #b0a79c;
+  color: #9a9082;
 }
 /* Six across, on the band grid's own width. Three columns were chosen when the
    record sat in a 40rem card; at full width they left a third of the row empty
    and the fields drifted apart until they stopped reading as one person. Six
    also puts the whole record in two lines, which is what a dealt card should
    be — something taken in at a glance, not scanned. */
-.pop-rec__grid {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 1.15rem 0;
-}
-/* The column rules a punched card carried, drawn ON the cells rather than as
-   a background gradient across the sheet. The gradient version could not stay
-   aligned — the grid has gaps, so its column edges are not at even percentages
-   of the box — and it ran the full height of the card, striking through the
-   italic note at the foot like a set of deletion marks. A border on the cell
-   is aligned by the grid itself, at any column count, and stops where the
-   fields stop. */
-.pop-rec__cell {
-  display: flex; flex-direction: column; gap: .2rem;
-  padding: 0 1rem;
-  border-left: 1px solid rgba(44, 36, 28, .11);
-}
-.pop-rec__grid > .pop-rec__cell:nth-child(6n+1) { border-left: 0; padding-left: 0; }
-.pop-rec__k {
-  font-family: var(--font-mono, monospace);
-  font-size: .53rem; letter-spacing: .13em; text-transform: uppercase;
-  color: #a79e93;
-}
-.pop-rec__v {
-  font-family: var(--font-display, serif);
-  font-size: 1.06rem; line-height: 1.25; color: #2c241c;
-}
-/* The rule-suppressing selector has to move with the column count, or the
-   first cell of each row keeps a rule that now sits mid-card. */
-@media (max-width: 1180px) {
-  .pop-rec__grid { grid-template-columns: repeat(4, 1fr); }
-  .pop-rec__grid > .pop-rec__cell:nth-child(6n+1) {
-    border-left: 1px solid rgba(44, 36, 28, .11); padding-left: 1rem; }
-  .pop-rec__grid > .pop-rec__cell:nth-child(4n+1) { border-left: 0; padding-left: 0; }
-}
-@media (max-width: 720px) {
-  .pop-rec__grid { grid-template-columns: repeat(2, 1fr); gap: 1rem 0; }
-  .pop-rec__grid > .pop-rec__cell:nth-child(4n+1) {
-    border-left: 1px solid rgba(44, 36, 28, .11); padding-left: 1rem; }
-  .pop-rec__grid > .pop-rec__cell:nth-child(2n+1) { border-left: 0; padding-left: 0; }
-}
 /* A question this respondent did not answer. Shown, not hidden and not
    filled — the pack's first principle is that missing stays missing, and the
    one place a reader meets a single record is where that has to be visible.
-   Dormant while the card deals from PUMS, whose nine fields are never blank;
-   kept because a pool with real non-response (GSS) must not silently fill. */
-.pop-rec__cell.is-blank .pop-rec__v {
-  font-style: italic; color: #b3aa9f; font-size: .92rem;
-}
+   Dormant while the card deals from PUMS, whose fields are never blank; kept
+   because a pool with real non-response (GSS) must not silently fill.
+   Styled on .pop-rec__v.is-blank, above. */
 /* No rule above it. The colophon under the bands is set exactly this way, so
    the two closing notes on the screen match instead of one of them being
    fenced off. */
 .pop-rec__foot {
-  margin: 1.3rem 0 0;
-  max-width: 46rem;
+  margin: 0;
+  padding: 1.1rem 1.6rem 1.25rem;
+  border-top: 1px solid rgba(44, 36, 28, .12);
   font-family: var(--font-display, serif);
   font-style: italic; font-size: .8rem; line-height: 1.5; color: #7a7166;
 }

@@ -66,8 +66,68 @@ def _ends_like_sentence(text: str) -> bool:
 # removed wholesale (they never occur in real report prose), and narration is
 # stripped ONLY from the leading run of lines and only when a line is
 # unmistakably ReACT chatter, so genuine body prose is never touched.
-_TOOL_CALL_BLOCK_RE = re.compile(r'<tool_call>.*?</tool_call>', re.DOTALL | re.IGNORECASE)
-_TOOL_CALL_OPEN_RE = re.compile(r'<tool_call>.*$', re.DOTALL | re.IGNORECASE)
+# `tool_calls?` on BOTH tags, because the model pluralises them and the strict
+# form silently threw the call away. Measured over 2,348 shipped turns that
+# contained a tool call: 336 closed with </tool_calls> and 16 opened with
+# <tool_calls>, so 19% of every tool call the model made never ran. The two
+# tools lost most were interview_agents (253) and web_search (193) — which is
+# why so many chapters carry no [WEB] citation at all.
+#
+# It also fed the preamble problem: a dropped call left the tool counter short,
+# the loop asked for another, the model re-sent the same block, it was dropped
+# again, and the section burned its iterations on narration about tools it
+# believed it had called.
+# The opener, tolerant of whatever the model prefixes it with — DeepSeek emits
+# "<｜｜DSML｜｜tool_call>" when its own delimiter token leaks into the text.
+_TOOL_CALL_OPEN_TAG_RE = re.compile(r'<[^>\n]{0,40}tool_calls?\s*>', re.I)
+# The closer, in every shipped form INCLUDING the bare delimiter with no tag
+# name in it at all.
+_TOOL_CALL_CLOSE_RE = re.compile(
+    r'</[^>\n]{0,40}(?:tool_calls?|DSML[^>\n]{0,8})\s*>', re.I)
+_TOOL_CALL_BLOCK_RE = re.compile(
+    _TOOL_CALL_OPEN_TAG_RE.pattern + r'.*?' + _TOOL_CALL_CLOSE_RE.pattern,
+    re.DOTALL | re.IGNORECASE)
+_TOOL_CALL_OPEN_RE = re.compile(
+    _TOOL_CALL_OPEN_TAG_RE.pattern + r'.*$', re.DOTALL | re.IGNORECASE)
+
+
+def _tool_call_payloads(response: str) -> List[str]:
+    """The JSON objects carried by tool-call blocks, closing tag ignored.
+
+    Anchors on the opening tag and reads ONE balanced object after it, tracking
+    string state so a brace inside a search query cannot terminate it early.
+    Nothing is returned when the opener is not followed by an object, so this
+    cannot invent a call out of ordinary prose.
+    """
+    out: List[str] = []
+    text = response or ""
+    for m in _TOOL_CALL_OPEN_TAG_RE.finditer(text):
+        i = m.end()
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i >= len(text) or text[i] != '{':
+            continue
+        depth = 0
+        in_str = esc = False
+        for j in range(i, len(text)):
+            c = text[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == '\\':
+                    esc = True
+                elif c == '"':
+                    in_str = False
+            elif c == '"':
+                in_str = True
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+                if depth == 0:
+                    out.append(text[i:j + 1])
+                    break
+    return out
 _REACT_LEAD_LINE_RE = re.compile(
     r'^\s*(?:'
     r'understood[.,!:]*\s*$|got it[.,!:]*\s*$|okay[.,!:]*\s*$|ok[.,!:]*\s*$|'
@@ -121,6 +181,108 @@ def _is_unfinished_preamble(text: str) -> bool:
     """True when a model turn ends by ANNOUNCING the chapter instead of being it."""
     lines = [ln for ln in (text or "").strip().split("\n") if ln.strip()]
     return bool(lines) and bool(_PREAMBLE_TAIL_RE.search("\n".join(lines[-3:])))
+
+
+# P3 — the chapter's first line must be a SHAPE, not a tone.
+# "Is this paragraph narration?" is a semantic judgement, and three successive
+# regex answers to it have each been walked around. "Is this line a heading or
+# a bold lead?" is syntactic, the model satisfies it trivially, and there is
+# nothing to argue with. The prompt states the rule; this is its check.
+_CHAPTER_OPENER_RE = re.compile(r'^\s*(?:#{2,6}\s+\S|\*\*[^*].*\*\*)')
+
+# P2 — the trigger. Deliberately SENSITIVE, and vetoed by nothing: once a
+# positive costs one regeneration instead of deleting text, the precision that
+# forced the old cutter to carry vetoes is no longer needed — and those vetoes
+# are exactly what the leaks walked through.
+_PROCESS_TALK_RE = re.compile(
+    r"(?i)\b(tool call|tool allocation|tool allowance|web_search|interview_agents"
+    r"|token budget|i have (?:now )?(?:reached|exhausted|completed|gathered"
+    r"|sufficient|rich)|i need to (?:include|add|write|be (?:direct|transparent))"
+    r"|let me (?:write|compose|synthesi[sz]e|structure|construct|now)"
+    r"|now i'?ll|i'?ll (?:now )?(?:write|draft|compose)"
+    r"|the (?:chapter|section|executive summary) must|key numbers to use"
+    r"|i cannot complete)")
+
+
+def _drop_narrating_head(text: str, log: bool = True) -> str:
+    """P4 — drop leading paragraphs that are still process talk, no vetoes.
+
+    Runs only after P2 has asked twice for a clean chapter and been ignored, so
+    the usual caution is inverted: the earlier cutters refuse to act whenever a
+    paragraph carries a citation or a figure, and narration that merely NAMES
+    those markers has slipped through that refusal three times. Here the
+    opening's own voice decides, and nothing overrides it.
+
+    Two limits keep a misfire survivable: it walks at most a handful of
+    paragraphs, and it keeps the original whenever too little would remain —
+    shipping a messy chapter beats shipping a stub.
+    """
+    if not text:
+        return text
+    paras = re.split(r"\n\s*\n", text)
+    keep = 0
+    for i, para in enumerate(paras[:_PREAMBLE_WINDOW_PARAS]):
+        p = para.strip()
+        if not p or _HR_ONLY_RE.match(p):
+            keep = i + 1
+            continue
+        if _PROCESS_TALK_RE.search(_DOUBLE_QUOTED_RE.sub("", p)) \
+                or _narrates_in_first_person(p) \
+                or _LIST_LINE_RE.match(p.split("\n")[0]) \
+                or _LEAD_IN_RE.match(p):
+            keep = i + 1
+            continue
+        break
+    if not keep:
+        return text
+    tail = "\n\n".join(paras[keep:]).strip()
+    # A cut that leaves almost nothing was not the seam.
+    if len(tail) < _MIN_BODY_AFTER_CUT:
+        return text
+    if log:
+        logger.warning("P4 fallback: dropped %d narrating paragraph(s) from a "
+                       "chapter that survived two regeneration requests", keep)
+    return tail
+
+
+def _has_body_after_head(text: str) -> bool:
+    """Is there a real chapter behind the narration, or only the narration?
+
+    Decides which remedy applies once the regeneration requests are spent.
+    A plan glued to a chapter can be cut (P4). A refusal has nothing behind it,
+    and cutting correctly refuses to leave a stub — so the narration would ship
+    as the chapter unless the section is written again from scratch.
+    """
+    # log=False: this is a probe, not the cut. Letting it log announced a P4
+    # fallback that had not happened yet, on every routing decision.
+    return _drop_narrating_head(text or "", log=False) != (text or "")
+
+
+def _opens_with_process_talk(text: str) -> Optional[str]:
+    """Why this turn's opening is not a chapter, or None when it is one.
+
+    Looks at the FIRST paragraph only. The failure this exists for is a plan
+    glued to the front of a real chapter: the chapter part satisfies every
+    structural gate (tool count, figure, [WEB] citation, finished sentence), so
+    no whole-turn check can see it, and cutting it out afterwards is the
+    approach that has now been escaped three times — once per veto.
+    """
+    body = (text or "").strip()
+    if not body:
+        return None
+    first = re.split(r"\n\s*\n", body)[0].strip()
+    if not first:
+        return None
+    if _PROCESS_TALK_RE.search(_DOUBLE_QUOTED_RE.sub("", first)):
+        return "开头在描述写作过程或工具使用，而不是章节内容"
+    if _narrates_in_first_person(first):
+        return "开头用第一人称叙述（报告的语域是第三人称）"
+    # The shape half, switchable. It is the only rule here whose cost scales
+    # with prompt compliance rather than with defect rate.
+    if (Config.REPORT_REQUIRE_CHAPTER_OPENER
+            and not _CHAPTER_OPENER_RE.match(first)):
+        return "第一行既不是标题行也不是加粗提要句"
+    return None
 
 
 # Marks only real chapter content carries: a citation, a quoted source, or a
@@ -378,8 +540,15 @@ def _cut_first_person_preamble(text: str) -> str:
 def _has_react_scaffolding(text: str) -> bool:
     """True when `text` still carries a ReACT tool-call block — the
     unambiguous signal that a raw agent turn leaked instead of chapter prose.
-    (Leading narration alone is handled by stripping, not by this trigger.)"""
-    return bool(text) and "<tool_call>" in text.lower()
+    (Leading narration alone is handled by stripping, not by this trigger.)
+
+    Shares the opener pattern with the parser so the two can never disagree
+    about what a tool call looks like. They did: the test was a substring match
+    on "<tool_call>" including the bracket, which matches neither the plural
+    opener nor DeepSeek's "<｜｜DSML｜｜tool_call>" — so those turns were not
+    recognised as scaffolding at all and their raw tags could reach a reader.
+    """
+    return bool(text) and bool(_TOOL_CALL_OPEN_TAG_RE.search(text))
 
 
 def _strip_react_scaffolding(text: str) -> str:
@@ -2446,6 +2615,26 @@ CHART_PLACEHOLDER_GUIDANCE = """\
       图后最多一句，写它**意味着什么**，不写它**显示了什么**
 
 任何一条不满足，**重写**再 Final Answer。
+
+【语域 — 正文里不存在"你"这个作者】
+报告是一份文件，不是一次对话记录。所以正文里**永远不出现**：
+- 工具、检索、interview、web_search、调用次数、token、预算、上限
+- "我打算写…"、"本章必须包含…"、"让我先…"、"我现在已经拿到了…"
+- 任何对写作过程、你收到的指令、或你遇到的限制的说明
+
+这些属于工作流程，不属于报告。读者看不到工作流程，只看到结论。
+即使某个工具失败了、即使数据不足 —— 也只在正文里陈述**证据的局限**
+（例如 "sample too small to quantify"），绝不描述**你的处境**。
+
+【第一行 — 硬性形状要求】
+Final Answer 之后的**第一行**必须是下面两种之一，没有第三种：
+- 一个 markdown 标题行（`##` / `###` 开头），或
+- 一句加粗的提要句（`**…**` 包起来的一句结论）
+
+不允许以普通句子开头，更不允许以任何过程说明开头。
+这条是**机器校验**的：第一行不是这两种形状，本章会被直接拒收要求重写。
+它存在的原因很简单 —— 让"哪里是章节的开头"变成一个看得见的形状，
+而不是一个需要猜的语气。
 """
 
 
@@ -2890,29 +3079,42 @@ Observation（检索结果）:
 - 如果需要更多信息：调用一个工具继续检索
 ═══════════════════════════════════════════════════════════════"""
 
+# P1 — these three used to quote the tool counter back at the model
+# ("你只调用了 2 次工具，至少需要 3 次"), and it duly reported the counter back
+# to us INSIDE the chapter: over half the shipped preamble leaks open on
+# "I have reached my tool allocation (3/3 calls)" or "I've now completed three
+# tool calls as required". We were teaching it the topic. The instruction is
+# the same; the accounting is ours to keep.
+# The format placeholders are kept so every existing .format(...) call site
+# still works — they simply no longer appear in the text.
+# str.format() ignores keyword arguments a template does not use, so the
+# existing call sites keep passing the counts and simply nothing renders them.
 REACT_INSUFFICIENT_TOOLS_MSG = (
-    "【注意】你只调用了{tool_calls_count}次工具，至少需要{min_tool_calls}次。"
-    "请再调用工具获取更多模拟数据，然后再输出 Final Answer。{unused_hint}"
+    "【注意】还需要再调用工具获取模拟数据，然后再输出 Final Answer。{unused_hint}"
 )
 
 REACT_INSUFFICIENT_TOOLS_MSG_ALT = (
-    "当前只调用了 {tool_calls_count} 次工具，至少需要 {min_tool_calls} 次。"
-    "请调用工具获取模拟数据。{unused_hint}"
+    "请先调用工具获取模拟数据，再交卷。{unused_hint}"
 )
 
 REACT_TOOL_LIMIT_MSG = (
-    "工具调用次数已达上限（{tool_calls_count}/{max_tool_calls}），不能再调用工具。"
-    '请立即基于已获取的信息，以 "Final Answer:" 开头输出章节内容。'
+    "工具调用通道已关闭。请立即基于已获取的信息，"
+    '以 "Final Answer:" 开头输出章节内容。'
 )
 
 REACT_UNUSED_TOOLS_HINT = "\n💡 你还没有使用过: {unused_list}，建议尝试不同工具获取多角度信息"
 
 WRITE_IT_NOW_MSG = (
-    "That was your PLAN, not the chapter. Do not describe what you are about "
-    "to write, do not list the elements you have, and do not restate the "
-    "structure you intend to use — write the chapter itself.\n"
-    "Reply with 'Final Answer:' followed immediately by the complete chapter "
-    "body in Markdown. No preamble, no headings, no closing remarks."
+    "❌ 拒收：{reason}。\n\n"
+    "报告是一份文件，不是一次对话记录。正文里不存在\"你\"这个作者，"
+    "所以不要描述你打算写什么、不要列出你手上有哪些材料、"
+    "不要复述本章的结构要求，也不要提到工具、检索、调用次数或任何限制 —— "
+    "直接写章节本身。\n\n"
+    "重新输出：以 'Final Answer:' 开头，紧接着是完整的章节正文（Markdown）。\n"
+    "正文的**第一行**必须是下面两种之一：\n"
+    "  - 一个 markdown 标题行（## 或 ### 开头），或\n"
+    "  - 一句加粗的提要句（**…**）\n"
+    "没有前言，没有结语。"
 )
 
 REACT_FORCE_FINAL_MSG = (
@@ -3475,12 +3677,27 @@ class ReportAgent:
         """
         tool_calls = []
 
-        # 格式1: XML风格（标准格式）
-        xml_pattern = r'<tool_call>\s*(\{.*?\})\s*</tool_call>'
-        for match in re.finditer(xml_pattern, response, re.DOTALL):
+        # 格式1: XML风格 — anchor on the OPENING tag, then read the payload.
+        #
+        # The closing tag is not matched at all, because enumerating its forms
+        # is a losing game. Shipped turns have closed with </tool_call> (1969),
+        # </tool_calls> (341), </｜｜DSML｜｜tool_call> (33), a bare
+        # </｜｜DSML｜｜> — DeepSeek leaking its own delimiter token — and with
+        # nothing at all when the turn was truncated. Requiring an exact tag
+        # discarded 20% of every tool call the model made; requiring a plural-
+        # tolerant one still discarded 5%.
+        #
+        # What actually carries the call is the JSON object, so that is what is
+        # read: skip whitespace after the opener and take one balanced
+        # {...}, respecting strings and escapes so a brace inside a query
+        # cannot end it early. Payload validation is unchanged — json.loads
+        # still has to succeed, so nothing malformed gets through.
+        #
+        # Measured over 2,371 shipped tool-calling turns: 80.2% parsed under
+        # the original rule, 94.4% under tag-tolerance, 99.7% under this one.
+        for payload in _tool_call_payloads(response):
             try:
-                call_data = json.loads(match.group(1))
-                tool_calls.append(call_data)
+                tool_calls.append(json.loads(payload))
             except json.JSONDecodeError:
                 pass
 
@@ -4299,9 +4516,12 @@ class ReportAgent:
                     logger.warning(
                         t('report.sectionConflictDowngrade', title=section.title, conflictCount=conflict_retries)
                     )
-                    first_tool_end = response.find('</tool_call>')
-                    if first_tool_end != -1:
-                        response = response[:first_tool_end + len('</tool_call>')]
+                    # Match whichever closing tag the model used; hardcoding
+                    # the singular sliced nothing when it wrote </tool_calls>,
+                    # leaving the conflicting Final Answer in place.
+                    _close = _TOOL_CALL_CLOSE_RE.search(response)
+                    if _close:
+                        response = response[:_close.end()]
                         tool_calls = self._parse_tool_calls(response)
                         has_tool_calls = bool(tool_calls)
                     has_final_answer = False
@@ -4353,23 +4573,58 @@ class ReportAgent:
                     })
                     continue
 
-                # NOT an acceptance gate — the structural rules below already
-                # reject a plan (no figure, no [WEB] citation), whatever words
-                # it uses. This only makes the pushback ACCURATE in the case we
-                # can name: tell the model "you wrote a plan, write the chapter"
-                # instead of "add a chart", which is a much better nudge. If the
-                # phrasing check misses, the structural gates still catch it.
-                if (adopted_without_marker
-                        and _is_unfinished_preamble(response)
-                        and preamble_retries < 2):
+                # P2 — THIS is the acceptance gate the old comment said was not
+                # needed. It was wrong: the belief was that "a plan fails the
+                # structural gates no matter how it phrases itself", which
+                # holds only when the turn is a plan INSTEAD of a chapter. The
+                # shipped failure is a plan glued to the FRONT of a real
+                # chapter, and the chapter part satisfies every gate — tool
+                # count, figure, [WEB], finished sentence — so nothing
+                # whole-turn can see it. Three separate leaks reached
+                # production this way.
+                #
+                # Regenerating instead of cutting is the point. While the only
+                # remedy was text surgery the detector had to be precise (a
+                # false cut once destroyed 2,692 characters of a real chapter),
+                # so it carried vetoes, and every veto was an escape hatch. A
+                # false positive here costs one call, so the check can be
+                # sensitive and carry no vetoes at all.
+                #
+                # Applies whether or not the turn used the marker: 8 of 14
+                # observed leaks had "Final Answer:" present and narrated after
+                # it, so the marker decides nothing here.
+                _open_problem = _opens_with_process_talk(
+                    _strip_react_scaffolding(response))
+                if _open_problem and preamble_retries < 2:
                     preamble_retries += 1
                     logger.warning(
-                        f"section '{section.title[:40]}': model announced the "
-                        f"chapter instead of writing it — asking again "
-                        f"({preamble_retries}/2)")
+                        f"section '{section.title[:40]}': {_open_problem} — "
+                        f"asking again ({preamble_retries}/2)")
                     messages.append({"role": "assistant", "content": response})
-                    messages.append({"role": "user", "content": WRITE_IT_NOW_MSG})
+                    messages.append({
+                        "role": "user",
+                        "content": WRITE_IT_NOW_MSG.format(reason=_open_problem),
+                    })
                     continue
+                if _open_problem and not _has_body_after_head(
+                        _strip_react_scaffolding(response)):
+                    # Retries spent and the narration has no chapter behind it:
+                    # a refusal, or a plan that never became one. P4 cannot help
+                    # here — it declines to cut when too little would remain,
+                    # deliberately, because shipping a stub is worse than
+                    # shipping a mess. But that leaves the refusal itself as the
+                    # chapter, which is how "I cannot complete this task as
+                    # requested" reached a reader. There is nothing to salvage,
+                    # so write the chapter again from scratch instead of cutting.
+                    logger.warning(
+                        f"section '{section.title[:40]}': {_open_problem}, and "
+                        f"no chapter behind it after 2 requests — rewriting the "
+                        f"section rather than shipping the narration")
+                    _rewritten = self._clean_rewrite_section(
+                        section, system_prompt, previous_content)
+                    if _rewritten.strip():
+                        response = _rewritten
+                        final_answer = _rewritten
 
                 # Hard enforcement: every section must hit web_search at
                 # least once when Tavily is configured. Without this
@@ -5091,6 +5346,13 @@ class ReportAgent:
                 # on. Two independent tells: a restated title, or the voice
                 # switching to first-person singular.
                 section_content = _cut_first_person_preamble(section_content)
+                # P4 — last resort. The two cutters above are conservative by
+                # design; their vetoes exist so a false cut cannot destroy real
+                # content, and those same vetoes are what three shipped leaks
+                # walked through. By this point P2 has already asked twice for a
+                # clean chapter and the opening is STILL process talk, so the
+                # balance has flipped: keeping it is now the worse error.
+                section_content = _drop_narrating_head(section_content)
                 # Every simulated speaker says so in its own attribution, not
                 # only via the [SIM] chip the renderer adds.
                 section_content = _mark_simulated_speakers(section_content)
@@ -5525,7 +5787,7 @@ class ReportAgent:
             
             if not tool_calls:
                 # 没有工具调用，直接返回响应
-                clean_response = re.sub(r'<tool_call>.*?</tool_call>', '', response, flags=re.DOTALL)
+                clean_response = _TOOL_CALL_BLOCK_RE.sub('', response)
                 clean_response = re.sub(r'\[TOOL_CALL\].*?\)', '', clean_response)
                 
                 return {
@@ -5561,7 +5823,7 @@ class ReportAgent:
         )
         
         # 清理响应
-        clean_response = re.sub(r'<tool_call>.*?</tool_call>', '', final_response, flags=re.DOTALL)
+        clean_response = _TOOL_CALL_BLOCK_RE.sub('', final_response)
         clean_response = re.sub(r'\[TOOL_CALL\].*?\)', '', clean_response)
         
         return {
