@@ -389,31 +389,40 @@ function tierHtml(label, rows) {
 function recordHtml(row, id) {
   const S = M.sampleRecords || {};
   const vals = M.deepValues || {};
+  // One line, not a grid of labelled cells. Five earlier passes all kept that
+  // grid and only restyled the box around it — white panel, no panel, manila
+  // punched card, ink plate, light sheet — and every one of them read as a
+  // spreadsheet row given a new skin, because that is what it was. The field
+  // names are already down the left of the bands above; repeating them beside
+  // each value was the clutter, and dropping them leaves a person described
+  // rather than a record tabulated.
   const cells = (S.fields || []).map((f, i) => {
     const idx = row[i];
     const cat = idx >= 0 ? (vals[f] || [])[idx] : null;
-    return `<div class="pop-rec__cell${cat ? '' : ' is-blank'}">
-      <span class="pop-rec__k">${TITLE_CASE(f)}</span>
-      <span class="pop-rec__v">${cat ? cat.v : 'not answered'}</span>
-    </div>`;
-  }).join('');
-  // The row's real position in the pool. A record you can point at is
-  // checkable in a way a well-formed paragraph is not — and the control that
-  // changes it sits right beside it, because that number is the visible thing
-  // it changes. Parked at the far end of the heading rule it was a thousand
-  // pixels from its own effect and read as one more caption.
-  return `<div class="pop-rec__meta">
-      <span class="pop-rec__no">Record ${num(id)} of ${num(S.of || 0)}</span>
+    return `<span class="pop-rec__v${cat ? '' : ' is-blank'}" data-k="${f}"
+      title="${TITLE_CASE(f)}">${cat ? cat.v : 'not answered'}</span>`;
+  }).join('<span class="pop-rec__sep" aria-hidden="true">·</span>');
+  // The person leads, at display size. Set at body size it read as a caption
+  // under the bands — the block had no weight at all, which is what a box was
+  // being asked to supply in five earlier versions. Scale supplies it without
+  // drawing one.
+  //
+  // The identity and the control follow, because the sentence is the subject
+  // and the number is its footnote. A record you can point at is checkable in
+  // a way a well-formed paragraph is not.
+  return `<p class="pop-rec__line">${cells}</p>
+    <div class="pop-rec__meta">
       <button class="pop-rec__btn" type="button" data-deal-btn>
         <span>Deal another</span>
-        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
           <path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor"
-            stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
-    </div>
-    <div class="pop-rec__grid">${cells}</div>`;
+      <span class="pop-rec__no">Record ${num(id)} of ${num(S.of || 0)}</span>
+    </div>`;
 }
+
 
 function dealerHtml() {
   const S = M.sampleRecords || {};
@@ -423,14 +432,10 @@ function dealerHtml() {
       <span class="pop-tier__label">One record <span>·</span> dealt from the pool</span>
       <span class="pop-tier__rule" aria-hidden="true"></span>
     </header>
-    <div class="pop-rec__card">
-      <div class="pop-rec__sheet">
-        <div class="pop-rec__body" data-deal-body>${recordHtml(S.rows[0], (S.ids || [])[0])}</div>
-        <p class="pop-rec__foot">One respondent from the Census Bureau's public-use
-          microdata. The ${WORD((S.fields || []).length)} values were recorded on the same
-          person — which is the part a model cannot invent.</p>
-      </div>
-    </div>
+    <div class="pop-rec__body" data-deal-body>${recordHtml(S.rows[0], (S.ids || [])[0])}</div>
+    <p class="pop-rec__foot">One respondent from the Census Bureau's public-use
+      microdata. The ${WORD((S.fields || []).length)} values were recorded on the same
+      person — which is the part a model cannot invent.</p>
   </section>`;
 }
 

@@ -90,6 +90,22 @@ class Config:
     SCENARIO_MODES = ("single", "dual", "triple")
     DEFAULT_SCENARIO_MODE = "triple"
 
+    # P3 — reject a chapter whose first line is neither a heading nor a bold
+    # lead sentence. It turns "is this opening narration?" from a semantic
+    # judgement (three regex answers to it were each walked around) into a
+    # syntactic one the model satisfies trivially.
+    #
+    # Behind a switch because it is the one part of the plan whose cost depends
+    # on prompt compliance: measured on 695 pre-change responses, 34.7% opened
+    # with ordinary prose and would each cost a regeneration. The prompt now
+    # asks for the shape, so compliance should be high — but this session has
+    # watched prompt compliance fail often enough that the escape hatch is
+    # worth the two lines. Turning it off leaves P1/P2/P4 fully in force; only
+    # the shape half of the trigger stops firing.
+    REPORT_REQUIRE_CHAPTER_OPENER = (
+        os.environ.get('REPORT_REQUIRE_CHAPTER_OPENER', 'true')
+        .strip().lower() not in ('0', 'false', 'no', 'off'))
+
     # Multi-LLM pool (see utils/llm_pool.py for details)
     # Comma-separated endpoint names; per-endpoint vars: LLM_POOL_<NAME>_{KEY,URL,MODEL}
     LLM_POOL_ENDPOINTS = os.environ.get('LLM_POOL_ENDPOINTS', '')
