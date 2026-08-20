@@ -4456,6 +4456,7 @@ export function createStudio(onExit, onProfile) {
     { k: 'graph', label: 'Causal Graph' },
     { k: 'population', label: 'Population' },
     { k: 'record', label: 'Discussion' },
+    { k: 'observatory', label: 'Observatory' },
     { k: 'config', label: 'Config' },
   ];
   function tabList() {
@@ -4571,6 +4572,7 @@ export function createStudio(onExit, onProfile) {
     const dark = setupGraph || (!state.simStarted && state.analyzing) || (state.simStarted && state.tab === 'graph');
     work.classList.toggle(`${NS}-work--dark`, dark);
     work.classList.toggle(`${NS}-work--bare`, !state.simStarted && !state.ready && !state.analyzing);
+    work.classList.toggle(`${NS}-work--ob`, state.simStarted && state.tab === 'observatory');
     // The sparkles ambience only lives in specific scenario-phase panels;
     // renderScenarioWork re-mounts it where wanted, every other panel must
     // not leak a detached tsparticles loop.
@@ -4580,6 +4582,7 @@ export function createStudio(onExit, onProfile) {
     if (state.tab === 'report') return renderReportWork();
     if (state.tab === 'population') return renderPopulationWork();
     if (state.tab === 'record') return renderRecordWork();
+    if (state.tab === 'observatory') return renderObservatoryWork();
     return renderKGWork();   // default output view during a run = the causal graph
   }
 
@@ -5990,6 +5993,40 @@ export function createStudio(onExit, onProfile) {
   }
 
   // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
+  // Observatory — see docs/OBSERVATORY_PLAN.md. Today it renders a trace
+  // rebuilt from a finished project's own artifacts; when the instrumentation
+  // lands the source swaps for the live one and the component is untouched.
+  //
+  // Both the trace (229KB) and the component load on demand. This tab is not on
+  // the path to a run, so bundling either would tax every visitor who never
+  // opens it.
+  let _obTrace = null;
+  function renderObservatoryWork() {
+    teardownKG();
+    if (_obTrace) return paintObservatory(_obTrace);
+    work.innerHTML = workHeaderHtml()
+      + `<div class="${NS}-ob-load">Loading run trace…</div>`;
+    Promise.all([
+      import('../components/observatory.js'),
+      import('../data/demo_trace.js'),
+    ]).then(([mod, data]) => {
+      _obTrace = { mod, trace: { meta: data.TRACE_META, events: data.TRACE_EVENTS } };
+      // Guard: an async import that resolves after the user has moved on must
+      // not paint over whatever tab they actually landed on.
+      if (state.tab === 'observatory') paintObservatory(_obTrace);
+    }).catch((e) => {
+      console.warn('[studio] observatory load failed:', e);
+      work.innerHTML = workHeaderHtml()
+        + `<div class="${NS}-ob-load">Run trace unavailable.</div>`;
+    });
+  }
+  function paintObservatory(bundle) {
+    work.innerHTML = workHeaderHtml() + bundle.mod.observatoryHtml(bundle.trace);
+    bundle.mod.bindObservatory(work, bundle.trace);
+    wireTabs();
+    wireProgress();
+  }
+
   function renderPopulationWork() {
     teardownKG();
     // Kick the real-profile merge; when it lands, re-render so the cards
@@ -7626,6 +7663,14 @@ function _injectStyles() {
     box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
     overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
+  .st-work--ob{padding:0; background:#eef0f4; overflow:hidden;}
+  .st-work--ob .st-work-head{padding:0 1.25rem; margin-bottom:0; background:#fff;
+    border-bottom:0;}
+  .st-work--ob .st-prog{display:none;}
+  .st-ob-load{padding:2rem 1.4rem;color:var(--st-mut);font-size:.8rem;}
+  .st-work--ob .ob{flex:1 1 auto; min-height:0; height:auto;}
+  .st-work--ob .st-tab{color:#3a4150; font-weight:500;}
+  .st-work--ob .st-tab.is-on{color:#2547f4; font-weight:700;}
   /* One compact header row: tabs (left) + Task Progress (right) share it, with
      a full-width divider under the whole row. No separate title row. */
   .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
@@ -8266,6 +8311,8 @@ function _injectStyles() {
     .st-tabs::-webkit-scrollbar{display:none;}
     .st-tab{flex:none;}
     .st-head-spacer{display:none;}
+    .st-work--ob{padding:0;}
+    .st-work--ob .st-work-head{padding:46px .9rem 0; background:#fff;}
 
     /* Multi-column grids → single column so they don't cram/overflow. */
     .st-review-grid{grid-template-columns:1fr;}
