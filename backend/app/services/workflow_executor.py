@@ -51,6 +51,7 @@ from .moltbook_resolver import resolve_community_decision
 from .multi_agent_discussion import DiscussionResult
 from .run_signals import signals
 from .workflow_nodes import NodeContext, dispatch_node
+from ..utils import trace as _trace
 
 logger = get_logger("mirofish.workflow_executor")
 
@@ -1311,6 +1312,19 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     state.node_timings = []  # list of { node_id, name, seconds }
     _run_t0 = time.time()
 
+    # Point the trace writer at this run's folder. An env var rather than a
+    # threaded-through argument: the LLM client that emits most events is
+    # imported by sixteen modules and also runs inside the simulation
+    # subprocess, which inherits the environment for free. Set before the first
+    # node so nothing that a node does goes unrecorded.
+    try:
+        os.environ["LOKA_RUN_DIR"] = str(tmp_dir)
+        _trace.emit("run_start", dag.question or "run",
+                    data={"nodes": len(ordered), "agents": dag.agent_count,
+                          "rounds": dag.max_rounds, "mode": dag.mode})
+    except Exception:                                   # noqa: BLE001
+        pass
+
     for node in ordered:
         # Between-node cancel checkpoint. Catching here keeps the loop's
         # try/except boundary intact for normal node-failure handling.
@@ -1326,6 +1340,13 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
                 "tool": getattr(node, "tool", None) or getattr(node, "kind", ""),
                 "description": getattr(node, "description", "") or "",
             }, node_id=node.id)
+            _trace.emit("stage_start", node.name, data={
+                "node_id": node.id,
+                "tool": getattr(node, "tool", None) or getattr(node, "kind", ""),
+                "inputs": list(getattr(node, "inputs", None) or []),
+                "produces": list(getattr(node, "produces", None) or []),
+                "desc": (getattr(node, "description", "") or "")[:200],
+            })
             dispatch_node(ctx, node)
             # Surface the project id as soon as world_building mints it (it
             # used to appear in the status payload only at completion) — the
@@ -1335,6 +1356,23 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             state.nodes_done.append(node.id)
             state.current_node_pct = 100
             _node_elapsed = round(time.time() - _node_t0, 2)
+            # The artefact is at its most reachable right here: the node just
+            # wrote it and tmp_dir has not been renamed onto the project dir
+            # yet. Reading it from a poll instead would mean a second request
+            # per stage against a directory that moves when the run ends.
+            try:
+                from ..utils.trace_summary import summarize as _summarize
+                # node.id as well as the tool: a single-agent / multi-agent node
+                # has no tool, and its artefact is named after the node, so the
+                # id is the only handle on what it wrote.
+                _content = _summarize(getattr(node, "tool", None), tmp_dir,
+                                      node_id=node.id)
+            except Exception:                           # noqa: BLE001
+                _content = []
+            _trace.emit("stage_end", node.name, ms=_node_elapsed * 1000.0,
+                        data={"node_id": node.id,
+                              "produces": list(getattr(node, "produces", None) or []),
+                              "content": _content})
             state.node_timings.append({
                 "node_id": node.id,
                 "name": node.name,
@@ -1352,6 +1390,9 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             # Handler observed the cancel flag and bailed via the
             # NodeContext.is_cancelled callback. Treat as clean cancel
             # rather than node failure.
+            _trace.emit("stage_end", node.name, ok=False,
+                        ms=(time.time() - _node_t0) * 1000.0,
+                        data={"node_id": node.id, "cancelled": True})
             _on_cancel_unwind()
             return
         except Exception as e:
@@ -1359,6 +1400,12 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
             state.nodes_failed.append(node.id)
             state.error = f"node {node.id} failed: {e}"
             state.finished_at = time.time()
+            # Close the stage on the failure path too. Without this the
+            # observatory leaves a dead step showing "running" forever, which
+            # is the one thing this screen must never do.
+            _trace.emit("stage_end", node.name, ok=False,
+                        ms=(time.time() - _node_t0) * 1000.0,
+                        data={"node_id": node.id, "error": str(e)[:300]})
             emit_run_event(run_id, "node_failed", {
                 "name": node.name,
                 "error": str(e),

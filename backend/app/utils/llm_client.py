@@ -4,13 +4,19 @@ LLM客户端封装
 """
 
 import json
+import os
 import re
+import sys
 import time
 from typing import Optional, Dict, Any, List, Iterator
 from openai import OpenAI
 
 from ..config import Config, llm_extra_body
 from .logger import get_logger
+from . import trace as _trace   # utils, not services: services/__init__ pulls in
+                                #   modules that import THIS file, so importing
+                                #   trace from there is a cycle. trace has no
+                                #   dependencies of its own by design.
 
 logger = get_logger('mirofish.llm_client')
 
@@ -135,6 +141,70 @@ def call_with_transient_retry(fn, what: str = "llm call"):
             _sleep(wait)
 
 
+
+# ── Observability ──────────────────────────────────────────────────────────
+# Every LLM call in the system funnels through this class — sixteen modules
+# import it — so instrumenting here is the whole of the reasoning layer for one
+# file's worth of change. See docs/OBSERVATORY_PLAN.md.
+#
+# _traced() wraps a completion call: it times it, records the request the way
+# the observatory renders it (a structured object, not a prose blob), and pulls
+# real token counts off the response rather than estimating them.
+#
+# It must never be able to fail a run. trace.emit already swallows its own
+# errors; the try/except here covers the usage-extraction, because provider
+# response shapes vary and a missing attribute must not take down a call that
+# actually succeeded.
+def _usage(resp):
+    try:
+        u = getattr(resp, "usage", None)
+        if not u:
+            return {}
+        return {"tin": getattr(u, "prompt_tokens", None),
+                "tout": getattr(u, "completion_tokens", None)}
+    except Exception:                                   # noqa: BLE001
+        return {}
+
+
+def _caller():
+    """Which service asked, and from which line.
+
+    Without this the observatory showed 83 rows in one stage that all read the
+    same thing, because the only name a call had was "chat". The boss's actual
+    question about this screen was "调用了哪些方法" — which methods got called —
+    so the method is what gets recorded. Walking the stack rather than adding a
+    label at each of the ~16 call sites keeps the callers untouched, and it
+    cannot drift out of date the way a hand-written label can.
+    """
+    try:
+        here = os.path.abspath(__file__)
+        f = sys._getframe(1)
+        while f is not None and os.path.abspath(f.f_code.co_filename) == here:
+            f = f.f_back
+        if f is None:
+            return {}
+        mod = os.path.splitext(os.path.basename(f.f_code.co_filename))[0]
+        return {"by": f"{mod}.{f.f_code.co_name}", "at": f.f_lineno}
+    except Exception:                                   # noqa: BLE001
+        return {}
+
+
+def _req_shape(kwargs, messages):
+    """The request as the observatory shows it: system prompt, the last user
+    turn, and the knobs. Full message history goes to the blob via trace."""
+    sys_msg = next((m.get("content") for m in messages if m.get("role") == "system"), "")
+    last = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+    return {
+        "system": sys_msg,
+        "prompt": last,
+        "turns": len(messages),
+        "temperature": kwargs.get("temperature"),
+        "max_tokens": kwargs.get("max_tokens"),
+        "model": kwargs.get("model"),
+        "json_mode": bool(kwargs.get("response_format")),
+    }
+
+
 class LLMClient:
     """LLM客户端"""
     
@@ -199,6 +269,7 @@ class LLMClient:
         if response_format:
             kwargs["response_format"] = response_format
 
+        _t0 = time.time()
         response = call_with_transient_retry(
             lambda: self.client.chat.completions.create(**kwargs),
             what="chat",
@@ -206,6 +277,11 @@ class LLMClient:
         content = response.choices[0].message.content
         # 部分模型（如MiniMax M2.5）会在content中包含<think>思考内容，需要移除
         content = re.sub(r'<think>[\s\S]*?</think>', '', content).strip()
+        _trace.emit("llm", "chat", ms=(time.time() - _t0) * 1000.0,
+                    data={**_caller(),
+                          "input": _req_shape(kwargs, messages),
+                          "output": {"content": content},
+                          "model": self.model, **_usage(response)})
         return content
 
     def chat_stream(

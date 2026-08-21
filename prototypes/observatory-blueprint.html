@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Observatory · 蓝图画布 (mock)</title>
+<style>
+/* ══════════════════════════════════════════════════════════════════════════
+   Observatory — 蓝图节点画布 (mock)
+
+   节点 = 这次运行真实的 10 个 DAG 节点。端口 = 节点真实的 inputs / produces。
+   卡上的每个数字（耗时 / 调用次数 / token / 温度 / max_tokens）都来自
+   proj_b349db6884fe 的真实 trace，没有一个是摆好看的。
+
+   两套主题共存：浅色是默认（跟 studio 的 paper + 发丝线一致，能直接嵌进
+   studio 的工作区），深色留着做投屏演示。全部颜色收在下面的 token 里，
+   两版共用同一套结构 —— 不维护两个文件。
+   ══════════════════════════════════════════════════════════════════════════ */
+:root{
+  --sans:'Inter Tight',Inter,system-ui,-apple-system,'Segoe UI','Noto Sans SC','Microsoft YaHei',sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
+
+  /* ── 浅色（默认） ── */
+  --bg:#eeeeef;
+  --wash1:rgba(37,71,244,.055); --wash2:rgba(124,92,214,.05);
+  --grid:rgba(20,22,32,.07);
+  --node:#ffffff; --node2:#fcfcfd;
+  --edge:#e2e3e8; --edge2:#cdd0d8; --hair:rgba(20,22,32,.07);
+  --tx:#16171d; --tx2:#63697a; --tx3:#9299a6;
+  --acc:#2547f4; --acc-tx:#1f3ac9;
+  --acc-soft:rgba(37,71,244,.08); --acc-line:rgba(37,71,244,.26);
+  --acc-ring:rgba(37,71,244,.18); --acc-glow:rgba(37,71,244,.30);
+  --ok:#16a34a; --ok-tx:#15803d; --est:#c2790b; --vio:#7c5cd6;
+  --sel:#d08b12; --sel-ring:rgba(208,139,18,.28);
+  /* 浅底上 1.6px 的线要压得更深才看得见 —— 深色版可以靠发光，浅色版只能靠对比 */
+  --wire:#b0b5c1; --wire-done:#767d8c;
+  --inset:#f7f8fa; --inset2:#f2f3f6; --code:#f5f6f8;
+  --code-ok-bg:#f2f8f4; --code-ok-line:#cfe6d8;
+  --chip:#f1f2f5;
+  --sh:0 6px 20px rgba(16,17,22,.09), 0 1px 3px rgba(16,17,22,.06);
+  --sh-run:0 0 0 1px var(--acc-ring), 0 10px 28px rgba(37,71,244,.16);
+  --sh-sel:0 0 0 2px var(--sel-ring), 0 10px 28px rgba(16,17,22,.14);
+  --sh-float:0 10px 30px rgba(16,17,22,.14);
+  --sh-dr:-18px 0 44px rgba(16,17,22,.13);
+  --glass:rgba(255,255,255,.9);
+  --btn-hover:#f4f5f7;
+  --inv-bg:#16171d; --inv-tx:#ffffff;
+  --port-q:#d98a1a; --port-json:#7c5cd6; --port-pop:#16a34a;
+  --port-log:#2563eb; --port-rep:#c026d3; --port-chart:#0891b2;
+  --dot-idle:#d6d9df;
+  --est-row:rgba(194,121,11,.06);
+  --src-g-bg:rgba(37,99,235,.10); --src-g-tx:#1d4ed8;
+  --src-r-bg:rgba(22,163,74,.10); --src-r-tx:#15803d;
+  --src-e-bg:rgba(194,121,11,.12); --src-e-tx:#95600c;
+}
+:root[data-theme="dark"]{
+  --bg:#0c0d10;
+  --wash1:rgba(52,68,120,.28); --wash2:rgba(88,60,120,.16);
+  --grid:rgba(255,255,255,.075);
+  --node:#191b21; --node2:#15171c;
+  --edge:#2b2e37; --edge2:#3d424f; --hair:rgba(255,255,255,.05);
+  --tx:#e8eaf0; --tx2:#9aa0ae; --tx3:#6b7180;
+  --acc:#5b8cff; --acc-tx:#8ea2d8;
+  --acc-soft:rgba(91,140,255,.09); --acc-line:rgba(91,140,255,.20);
+  --acc-ring:rgba(91,140,255,.35); --acc-glow:rgba(91,140,255,.55);
+  --ok:#4ade80; --ok-tx:#5d8f6d; --est:#f0b45e; --vio:#a78bfa;
+  --sel:#f5c14b; --sel-ring:rgba(245,193,75,.35);
+  --wire:#3a3f4b; --wire-done:#525a6b;
+  --inset:#101318; --inset2:#0e1015; --code:#0e1015;
+  --code-ok-bg:#0d130f; --code-ok-line:#263a2e;
+  --chip:#20232a;
+  --sh:0 10px 34px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.035) inset;
+  --sh-run:0 0 0 1px var(--acc-ring), 0 12px 40px rgba(30,52,120,.5);
+  --sh-sel:0 0 0 2px var(--sel-ring), 0 14px 42px rgba(0,0,0,.6);
+  --sh-float:0 14px 40px rgba(0,0,0,.55);
+  --sh-dr:-20px 0 50px rgba(0,0,0,.5);
+  --glass:rgba(18,20,25,.9);
+  --btn-hover:#24272f;
+  --inv-bg:#f4f5f7; --inv-tx:#14151a;
+  --port-q:#f5a524; --port-json:#a78bfa; --port-pop:#4ade80;
+  --port-log:#60a5fa; --port-rep:#f0abfc; --port-chart:#22d3ee;
+  --dot-idle:#2f3a43;
+  --est-row:rgba(240,180,94,.05);
+  --src-g-bg:rgba(96,165,250,.14); --src-g-tx:#8fbaf8;
+  --src-r-bg:rgba(74,222,128,.12); --src-r-tx:#7fdca0;
+  --src-e-bg:rgba(240,180,94,.15); --src-e-tx:#e0b473;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);
+  -webkit-font-smoothing:antialiased;user-select:none}
+button{font:inherit;cursor:pointer;color:inherit}
+
+/* ── 画布底 ─────────────────────────────────────────────────────────────── */
+#stage{position:fixed;inset:0;overflow:hidden;cursor:grab;
+  background:
+    radial-gradient(1100px 700px at 42% 34%, var(--wash1), transparent 70%),
+    radial-gradient(800px 600px at 82% 78%, var(--wash2), transparent 70%),
+    var(--bg);}
+#stage.drag{cursor:grabbing}
+#dots{position:absolute;inset:-2000px;pointer-events:none;
+  background-image:radial-gradient(var(--grid) 1px, transparent 1px);
+  background-size:26px 26px}
+#world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+#wires{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+
+/* ── 连线 ───────────────────────────────────────────────────────────────── */
+.w{fill:none;stroke:var(--wire);stroke-width:1.6}
+.w.hi{stroke:var(--wire-done)}
+.w.on{stroke:var(--acc);stroke-width:2.2;filter:drop-shadow(0 0 5px var(--acc-glow))}
+.w.flow{stroke-dasharray:5 9;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-14}}
+
+/* ── 节点 ───────────────────────────────────────────────────────────────── */
+.n{position:absolute;width:212px;border-radius:14px;
+  background:linear-gradient(180deg,var(--node) 0%,var(--node2) 100%);
+  border:1px solid var(--edge);box-shadow:var(--sh);
+  transition:border-color .14s, box-shadow .14s, transform .14s, opacity .2s}
+.n:hover{border-color:var(--edge2);transform:translateY(-1px)}
+.n.run{border-color:var(--acc);box-shadow:var(--sh-run)}
+.n.sel{border-color:var(--sel);box-shadow:var(--sh-sel)}
+/* queued 用降透明度表达"还没到"。浅底上压到 .55 会把小字压成一团灰雾，
+   深底上反而正好 —— 所以两版给不同的值。 */
+.n.idle{opacity:.72;box-shadow:none}
+:root[data-theme="dark"] .n.idle{opacity:.5}
+.n__h{display:flex;align-items:center;gap:.42rem;padding:.5rem .6rem .45rem;
+  cursor:grab;border-bottom:1px solid var(--hair)}
+.n__h:active{cursor:grabbing}
+.n__dot{width:7px;height:7px;border-radius:50%;background:var(--dot-idle);flex:none}
+.n.done .n__dot{background:var(--ok)}
+.n.run .n__dot{background:var(--acc);box-shadow:0 0 0 3px var(--acc-ring);
+  animation:bp 1.1s ease-in-out infinite}
+@keyframes bp{50%{box-shadow:0 0 0 6px var(--acc-soft)}}
+.n__t{font-size:.72rem;font-weight:650;letter-spacing:-.01em;flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.n__s{font-family:var(--mono);font-size:.5rem;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--tx3);flex:none}
+.n.run .n__s{color:var(--acc)}
+.n.done .n__s{color:var(--ok-tx)}
+.n__tool{margin:.42rem .6rem 0;font-family:var(--mono);font-size:.56rem;color:var(--acc-tx);
+  background:var(--acc-soft);border:1px solid var(--acc-line);
+  border-radius:6px;padding:.16rem .34rem;display:inline-block}
+.n__b{padding:.1rem .6rem .55rem}
+
+/* 端口行：色点贴在卡片边缘，标签在里面 */
+.p{position:relative;display:flex;align-items:center;gap:.4rem;
+  font-family:var(--mono);font-size:.55rem;color:var(--tx2);padding:.2rem 0;min-height:1.05rem}
+.p.out{justify-content:flex-end}
+.p b{width:7px;height:7px;border-radius:50%;position:absolute;top:50%;margin-top:-3.5px;
+  box-shadow:0 0 0 2.5px var(--node)}
+.p.in b{left:-10.5px}
+.p.out b{right:-10.5px}
+.p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-q{background:var(--port-q)}.k-json{background:var(--port-json)}
+.k-pop{background:var(--port-pop)}.k-log{background:var(--port-log)}
+.k-rep{background:var(--port-rep)}.k-chart{background:var(--port-chart)}
+
+/* 参数胶囊 */
+.par{margin-top:.4rem;display:grid;gap:.22rem}
+.par div{display:flex;align-items:center;justify-content:space-between;gap:.4rem;
+  background:var(--chip);border:1px solid var(--edge);border-radius:8px;padding:.22rem .4rem}
+.par i{font-style:normal;font-family:var(--mono);font-size:.5rem;color:var(--tx3);
+  letter-spacing:.04em;text-transform:uppercase}
+.par em{font-style:normal;font-family:var(--mono);font-size:.56rem;color:var(--tx);font-weight:600}
+.par em::after{content:'▾';color:var(--tx3);margin-left:.28rem;font-size:.5rem}
+
+.n__f{display:flex;justify-content:space-between;gap:.4rem;margin-top:.45rem;
+  padding-top:.4rem;border-top:1px solid var(--hair);
+  font-family:var(--mono);font-size:.52rem;color:var(--tx3)}
+.n__f b{color:var(--tx2);font-weight:650}
+.n__bar{height:2px;background:var(--inset2);border-radius:2px;overflow:hidden;
+  margin-top:.4rem;display:none}
+.n.run .n__bar{display:block}
+.n__bar i{display:block;height:100%;width:38%;background:var(--acc);
+  animation:sw 1.35s ease-in-out infinite}
+@keyframes sw{0%{margin-left:-38%}100%{margin-left:100%}}
+.n__note{margin-top:.35rem;font-size:.55rem;line-height:1.45;color:var(--tx3)}
+
+/* ── 大的 preview 节点 ──────────────────────────────────────────────────── */
+.n--wide{width:268px}
+.pv{margin:.45rem .6rem .1rem;border:1px solid var(--edge);border-radius:10px;
+  overflow:hidden;background:var(--inset)}
+.pv__t{font-family:var(--mono);font-size:.5rem;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--tx3);padding:.35rem .45rem .2rem}
+.orgs{display:flex;flex-wrap:wrap;gap:.2rem;padding:0 .45rem .3rem}
+.orgs span{font-family:var(--mono);font-size:.48rem;color:var(--acc-tx);
+  background:var(--acc-soft);border:1px solid var(--acc-line);
+  border-radius:4px;padding:.08rem .24rem}
+.dots98{display:grid;grid-template-columns:repeat(14,1fr);gap:2px;padding:0 .45rem .35rem}
+.dots98 i{width:100%;aspect-ratio:1;border-radius:50%;background:var(--dot-idle)}
+.dots98 i.on{background:var(--ok)}
+.dots98 i.e{background:var(--est)}
+.pbar{display:flex;height:5px;margin:0 .45rem .3rem;border-radius:3px;overflow:hidden}
+.pbar i{display:block;height:100%}
+.pbar i.b-r{background:var(--ok)}
+.pbar i.b-g{background:var(--port-log)}
+.pbar i.b-e{background:var(--est)}
+.pvl{font-family:var(--mono);font-size:.47rem;color:var(--tx3);padding:0 .45rem .4rem;
+  line-height:1.7}
+.pvl em{font-style:normal;color:var(--tx2)}
+.doc{padding:.35rem .5rem .45rem;display:grid;gap:.22rem}
+.doc div{font-size:.5rem;line-height:1.35;color:var(--tx2);display:flex;gap:.28rem}
+.doc div i{font-style:normal;font-family:var(--mono);color:var(--tx3);flex:none}
+.doc div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc div:first-child span{color:var(--tx);font-weight:650}
+
+/* ── 顶部悬浮条 ─────────────────────────────────────────────────────────── */
+.top{position:fixed;top:0;left:0;right:0;display:flex;align-items:flex-start;
+  gap:.5rem;padding:.7rem .9rem;pointer-events:none;z-index:6}
+.top > *{pointer-events:auto}
+.mark{width:30px;height:30px;border-radius:9px;background:var(--node);
+  border:1px solid var(--edge);box-shadow:var(--sh);
+  display:grid;place-items:center;font-weight:800;font-size:.72rem;color:var(--tx)}
+.tabs{display:flex;gap:.16rem;background:var(--node);border:1px solid var(--edge);
+  border-radius:10px;padding:3px;box-shadow:var(--sh)}
+.tabs button{border:0;background:none;font-size:.68rem;font-weight:550;color:var(--tx3);
+  padding:.28rem .6rem;border-radius:7px}
+.tabs button.on{background:var(--chip);color:var(--tx);font-weight:650}
+.tabs button:hover{color:var(--tx)}
+.spacer{flex:1}
+.runpill{display:flex;align-items:center;gap:.3rem}
+.runpill button{width:26px;height:26px;border-radius:8px;background:var(--node);
+  border:1px solid var(--edge);color:var(--tx2);font-size:.66rem;box-shadow:var(--sh)}
+.runpill button:hover{color:var(--tx)}
+.runpill .nm{background:var(--node);border:1px solid var(--edge);border-radius:9px;
+  padding:.3rem .6rem;font-size:.68rem;font-weight:650;max-width:26rem;box-shadow:var(--sh);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gh{font-family:var(--mono);font-size:.52rem;color:var(--tx3);background:var(--node);
+  border:1px solid var(--edge);border-radius:8px;padding:.3rem .45rem;box-shadow:var(--sh)}
+.ic{width:30px;height:30px;border-radius:9px;background:var(--node);border:1px solid var(--edge);
+  color:var(--tx2);box-shadow:var(--sh);font-size:.8rem;display:grid;place-items:center}
+.ic:hover{color:var(--tx)}
+.share{background:var(--inv-bg);color:var(--inv-tx);border:0;border-radius:9px;
+  padding:.4rem .7rem;font-size:.68rem;font-weight:650;box-shadow:var(--sh)}
+.share:hover{opacity:.88}
+.state{display:flex;align-items:center;gap:.34rem;background:var(--node);
+  border:1px solid var(--edge);box-shadow:var(--sh);
+  border-radius:9px;padding:.32rem .55rem;font-size:.66rem;font-weight:650}
+.state s{text-decoration:none;width:7px;height:7px;border-radius:50%;background:var(--acc);
+  box-shadow:0 0 0 3px var(--acc-ring)}
+.state.fin s{background:var(--ok);box-shadow:0 0 0 3px var(--acc-soft)}
+
+/* 左上角"现在到了哪一步"：老板第一问，零阅读成本 */
+.nowbox{position:fixed;left:.9rem;top:3.4rem;z-index:6;background:var(--glass);
+  border:1px solid var(--edge);border-radius:12px;padding:.6rem .75rem .65rem;
+  backdrop-filter:blur(8px);max-width:16.5rem;box-shadow:var(--sh-float)}
+.nowbox b{display:block;font-family:var(--mono);font-size:.5rem;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--tx3)}
+.nowbox .h{font-size:1.02rem;font-weight:800;letter-spacing:-.025em;margin-top:.24rem;
+  line-height:1.2;display:flex;align-items:center;gap:.4rem}
+.nowbox .h s{text-decoration:none;width:8px;height:8px;border-radius:50%;background:var(--acc);
+  box-shadow:0 0 0 3px var(--acc-ring);flex:none;animation:bp 1.1s ease-in-out infinite}
+.nowbox .sub{font-size:.63rem;color:var(--tx2);margin-top:.28rem;line-height:1.5}
+.nowbox .sub .tl{font-family:var(--mono);font-size:.58rem;color:var(--acc-tx)}
+.nowbox .ln{display:flex;gap:2px;margin-top:.5rem}
+.nowbox .ln i{flex:1;height:3px;border-radius:2px;background:var(--dot-idle)}
+.nowbox .ln i.d{background:var(--ok)}
+.nowbox .ln i.r{background:var(--acc)}
+.nowbox .mt{font-family:var(--mono);font-size:.52rem;color:var(--tx3);margin-top:.4rem}
+
+/* ── 底部悬浮工具条 ─────────────────────────────────────────────────────── */
+.bar{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:6;
+  display:flex;align-items:center;gap:.28rem;background:var(--glass);
+  border:1px solid var(--edge);border-radius:13px;padding:.34rem .4rem;
+  box-shadow:var(--sh-float);backdrop-filter:blur(10px)}
+.bar button{height:28px;min-width:28px;border-radius:8px;background:transparent;
+  border:1px solid transparent;color:var(--tx2);font-size:.7rem;display:grid;place-items:center;
+  padding:0 .34rem}
+.bar button:hover{background:var(--btn-hover);color:var(--tx)}
+.bar button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.bar .sep{width:1px;height:18px;background:var(--edge);margin:0 .18rem}
+.bar .z{font-family:var(--mono);font-size:.56rem;color:var(--tx2);min-width:2.6rem;text-align:center}
+.bar input[type=range]{width:11rem;accent-color:var(--acc);height:4px}
+.bar .tm{font-family:var(--mono);font-size:.54rem;color:var(--tx3);min-width:6.4rem;text-align:right}
+
+/* ── 右侧证据抽屉 ───────────────────────────────────────────────────────── */
+.dr{position:fixed;top:0;right:0;bottom:0;width:24rem;z-index:7;
+  background:var(--node);border-left:1px solid var(--edge);overflow-y:auto;
+  transform:translateX(100%);transition:transform .22s cubic-bezier(.4,0,.2,1);
+  box-shadow:var(--sh-dr)}
+.dr.on{transform:none}
+.dr__h{position:sticky;top:0;background:var(--node);border-bottom:1px solid var(--edge);
+  padding:.7rem .85rem .6rem;display:flex;align-items:flex-start;gap:.6rem;z-index:2}
+.dr__h b{font-size:.82rem;font-weight:750;flex:1;line-height:1.3}
+.dr__h code{font-family:var(--mono);font-size:.52rem;color:var(--tx3);display:block;
+  margin-top:.16rem;font-weight:400}
+.dr__x{border:1px solid var(--edge);background:var(--node);border-radius:7px;
+  width:24px;height:24px;color:var(--tx2);font-size:.7rem;flex:none;display:grid;place-items:center}
+.dr__x:hover{color:var(--tx);border-color:var(--edge2)}
+.k{font-family:var(--mono);font-size:.5rem;letter-spacing:.11em;text-transform:uppercase;
+  color:var(--tx3);font-weight:650;margin:.9rem .85rem .25rem}
+.v{font-size:.72rem;line-height:1.55;color:var(--tx2);margin:0 .85rem}
+.v.big{font-size:.86rem;color:var(--tx);font-weight:650}
+.dr pre{margin:.2rem .85rem 0;font-family:var(--mono);font-size:.58rem;line-height:1.55;
+  white-space:pre-wrap;word-break:break-word;background:var(--code);border:1px solid var(--edge);
+  border-radius:9px;padding:.5rem .55rem;color:var(--tx);max-height:16rem;overflow:auto}
+.dr pre.out{border-color:var(--code-ok-line);background:var(--code-ok-bg)}
+.cells{display:flex;gap:.35rem;margin:.65rem .85rem 0}
+.cells div{flex:1;min-width:0;background:var(--inset);border:1px solid var(--edge);
+  border-radius:9px;padding:.4rem .45rem;font-family:var(--mono);font-size:.62rem;
+  font-weight:650;overflow:hidden;text-overflow:ellipsis}
+.cells i{display:block;font-style:normal;font-size:.45rem;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--tx3);font-weight:650;margin-bottom:.18rem}
+table.at{width:100%;border-collapse:collapse;font-size:.6rem;margin-top:.25rem}
+table.at th{text-align:left;font-family:var(--mono);font-size:.45rem;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--tx3);font-weight:400;
+  border-bottom:1px solid var(--edge2);padding:0 .85rem .22rem}
+table.at td{border-bottom:1px solid var(--hair);padding:.3rem .85rem;vertical-align:top;
+  line-height:1.42;color:var(--tx2)}
+table.at td:first-child{font-family:var(--mono);width:36%;color:var(--tx)}
+tr.est td{background:var(--est-row)}
+.src{font-family:var(--mono);font-size:.5rem;padding:.09rem .28rem;border-radius:4px;
+  white-space:nowrap}
+.src.g{background:var(--src-g-bg);color:var(--src-g-tx)}
+.src.r{background:var(--src-r-bg);color:var(--src-r-tx)}
+.src.e{background:var(--src-e-bg);color:var(--src-e-tx)}
+.li{margin:.3rem .85rem 0;padding:0;list-style:none}
+.li li{font-size:.64rem;line-height:1.5;padding:.26rem 0;border-bottom:1px solid var(--hair);
+  display:flex;gap:.5rem;color:var(--tx2)}
+.li li i{font-style:normal;font-family:var(--mono);font-size:.52rem;color:var(--tx3);
+  flex:none;min-width:1.7rem}
+.li li s{text-decoration:none;display:block;font-size:.58rem;color:var(--tx3);margin-top:.1rem}
+.art{margin:.3rem .85rem 0;padding:.35rem 0;border-bottom:1px solid var(--hair)}
+.art b{font-family:var(--mono);font-size:.61rem;display:block;color:var(--tx)}
+.art span{font-size:.6rem;color:var(--tx3);line-height:1.42}
+.hint{margin:.9rem .85rem 1.4rem;font-size:.63rem;line-height:1.6;color:var(--tx3)}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="dots"></div>
+  <div id="world">
+    <svg id="wires"></svg>
+  </div>
+</div>
+
+<div class="top">
+  <div class="mark">L</div>
+  <div class="tabs" id="tabs">
+    <button class="on">Blueprint</button><button>Timeline</button><button>Help</button>
+  </div>
+  <span class="gh" id="gh">engine 287db6b</span>
+  <div class="spacer"></div>
+  <div class="runpill">
+    <button title="上一次运行">‹</button>
+    <span class="nm" id="runnm">—</span>
+    <button title="下一次运行">›</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="state" id="state"><s></s><span>Running</span></div>
+  <button class="ic" id="theme" title="切换深浅色">◐</button>
+  <button class="share">Export trace</button>
+</div>
+
+<div class="nowbox">
+  <b>现在到了哪一步</b>
+  <div class="h" id="nowh"><s></s><span>—</span></div>
+  <div class="sub" id="nowsub">—</div>
+  <div class="ln" id="nowln"></div>
+  <div class="mt" id="nowmt">—</div>
+</div>
+
+<div class="bar">
+  <button id="play" class="on" title="播放 / 暂停 (空格)">❚❚</button>
+  <button id="rew" title="重播">↺</button>
+  <input type="range" id="scrub" min="0" max="1000" value="0">
+  <span class="tm" id="tm">—</span>
+  <span class="sep"></span>
+  <button id="zo" title="缩小">−</button>
+  <span class="z" id="zl">100%</span>
+  <button id="zi" title="放大">+</button>
+  <button id="fit" title="适应画布">⤢</button>
+</div>
+
+<aside class="dr" id="dr"></aside>
+
+<script>
+/* ══════════════════════════════════════════════════════════════════════════
+   真实数据 —— proj_b349db6884fe（Taylor Swift Eras Tour 经济影响）
+   ══════════════════════════════════════════════════════════════════════════ */
+const RUN = {
+  q: "Predict the economic impact of Taylor Swift's Eras Tour concert",
+  project: 'proj_b349db6884fe',
+  agents: 98, actions: 290, gaps: 142, llmCalls: 326,
+  tokensIn: 828316, tokensOut: 85485, durationMs: 1933935,
+  prov: { observed: 0, from_graph: 214, rule: 516, llm: 650 },
+  orgs: ['EDB','MTI','STB','CAAS','MCCY','BCA'],
+  sections: ["Economic Impact Assessment: Taylor Swift's Eras Tour in Singapore (2026–2027)",
+    'Executive Summary: GDP and Tourism Revenue',
+    'Situation Assessment: Stakeholder Landscape, Venue Capacity',
+    'Core Findings: Direct Revenue, Multiplier Effects',
+    'Scenario Analysis: Bull, Base and Bear Cases',
+    'Risk Register: Operational, Market, Organizational',
+    'Recommendations: Phased Implementation'],
+  fallbackAttrs: ['time_horizon','political_capital','risk_appetite','public_pressure','budget_ceiling'],
+  tools: ['memory.recall','population.sample','graph.neighbors'],
+  attrs: [
+    { k:'objective', v:'Sets economic policy framework and coordinates with tourism and aviation authorities…', src:'llm' },
+    { k:'constraint', v:'Achieve policy objectives while avoiding systemic risks and side effects.', src:'llm' },
+    { k:'information_boundary', v:'Sees the macro and policy picture plus internal departmental data…', src:'llm' },
+    { k:'authority', v:'5', src:'rule' },
+    { k:'listens_to', v:'Ministry of Trade and Industry · Monetary Authority of Singapore', src:'from_graph' },
+  ],
+  post: 'Terminal capacity coordination note on regional route expansion: The 12 additional weekly flights and charter VIP operations require slot reallocation across peak windows.',
+};
+
+/* 端口类型 → 颜色（参考图里每个端口一个色点） */
+const PK = { q:'k-q', json:'k-json', pop:'k-pop', log:'k-log', rep:'k-rep', chart:'k-chart' };
+
+/* 10 个真实节点。ms / llm / tin / tout / temp / max 全部来自 trace。
+   x,y 只是画布上的摆位。 */
+const N = [
+  { id:'input', zh:'用户写下的那句话，整条流水线唯一的输入', t:'Scenario as written', tool:null, x:0, y:330, ms:0, llm:0,
+    ins:[], outs:[['question','q']], kind:'input',
+    desc:'用户写下的那句话。整条流水线的唯一输入。' },
+
+  { id:'stakeholder_expansion', zh:'把问题展开成利益相关方，收敛出有因果控制力的核心机构', t:'Identify Economic Stakeholders', tool:'stakeholder_expansion',
+    x:250, y:300, ms:25422, llm:3, tin:9875, tout:3576,
+    ins:[['question','q']], outs:[['01_stakeholders','json']],
+    brief:'Expand the Eras Tour question into stakeholder groups: tourists, hospitality operators, airlines, venues, local retailer…',
+    out:{ '核心机构':6, '运营部门':10 } },
+
+  { id:'ontology_gen', zh:'定义实体类型与关系类型，装进一张 116 实体 / 118 关系的因果图', t:'Build Economic Ontology', tool:'ontology_generation',
+    x:520, y:300, ms:14086, llm:5, tin:34578, tout:5119,
+    ins:[['01_stakeholders','json']], outs:[['02_ontology','json'],['01_graph','json']],
+    brief:'Construct a domain ontology capturing entity types (venue, airline, hotel, retail, tourist segment), economic relations…',
+    out:{ '实体类型':10, '关系类型':9, '图内实体':116, '图内关系':118 } },
+
+  { id:'build_world', zh:'重建话题背后的社会系统：机构、群体、传导通道、影响力图', t:'Build the World', tool:'world_building',
+    x:790, y:118, ms:18270, llm:3, tin:12830, tout:5150,
+    ins:[['02_ontology','json']], outs:[['world','pop']],
+    brief:'Reconstruct the social system behind the topic — institutions, groups, transmission channels, and the influence graph…',
+    out:{ '建模领域':7, '追踪变量':10 } },
+
+  { id:'scenario_framing', zh:'定义乐观与悲观两条经济路径，以及它们变化的 8 个轴', t:'Frame Optimistic & Pessimistic Scenarios', tool:'scenario_framing',
+    x:790, y:500, ms:30075, llm:4, tin:23046, tout:4962,
+    ins:[['02_ontology','json']], outs:[['scenarios','json']],
+    brief:'Define dual-path economic scenarios: optimistic (high attendance, strong multiplier uptake, extended stay) vs. pessimist…',
+    out:{ '情景路径':2, '变化轴':8 } },
+
+  { id:'profile_generation', zh:'把利益相关方变成 98 个有目标、有约束、有信息边界的机构人格', t:'Generate Agent Profiles', tool:'profile_generation',
+    x:1060, y:300, ms:7364, llm:6, tin:31277, tout:9836,
+    ins:[['world','pop']], outs:[['00_population','pop']],
+    brief:'Create 100 OASIS agent personas: international tourists, domestic visitors, hotel managers, airline operators, F&B entre…',
+    out:{ '机构人格':98 } },
+
+  { id:'world_preview', zh:'这次运行真的造出来的世界', t:'World preview', tool:null, x:1060, y:560, kind:'preview-world',
+    ins:[['00_population','pop']], outs:[], ms:0, llm:0,
+    desc:'这次运行真的造出来的世界：6 个核心机构、98 个机构人格，以及它们属性的真实来源配比。' },
+
+  { id:'simulation_optimistic', zh:'乐观路径下跑 10 轮：机构互相发言、回应、影响', t:'Simulate Optimistic Impact', tool:'simulation_run',
+    x:1330, y:112, ms:8947, llm:0, steps:290, gaps:142, toolCalls:91,
+    ins:[['00_population','pop'],['scenarios','json']], outs:[['04e_actions','log']],
+    brief:'Run 10-round OASIS simulation under optimistic scenario: high concert attendance, extended tourist stays, strong cross-i…',
+    out:{ '决策':290, '补齐缺口':142 } },
+
+  { id:'simulation_pessimistic', zh:'悲观路径下跑同样 10 轮', t:'Simulate Pessimistic Impact', tool:'simulation_run',
+    x:1330, y:330, ms:10368, llm:0, steps:null,
+    ins:[['00_population','pop'],['scenarios','json']], outs:[['04e_actions','log']],
+    brief:'Run 10-round OASIS simulation under pessimistic scenario: constrained attendance, shorter visits, reduced discretionary…',
+    note:'重建的 trace 没有把两条路径的决策拆开 —— 290 条都记在乐观路径下。这里不替它编一个数。' },
+
+  { id:'chart_aggregation', zh:'把两条路径聚合成图表：行业热力、客流、入住率', t:'Aggregate Dual-Scenario Charts', tool:'chart_aggregation',
+    x:1600, y:112, ms:28165, llm:2, tin:14031, tout:3028,
+    ins:[['04e_actions','log']], outs:[['charts','chart']],
+    brief:'Produce analytical charts for both paths: spending heatmaps by industry, tourist flow volumes, hospitality occupancy, F&…' },
+
+  { id:'economic_modeling', zh:'叠加 IO / CGE / 蒙特卡洛模型量化直接支出与乘数', t:'Apply IO / CGE / Monte Carlo', tool:'economic_modeling',
+    x:1600, y:330, ms:8001, llm:4, tin:24008, tout:6418,
+    ins:[['charts','chart']], outs:[['models','json']],
+    brief:'Layer Input-Output, Computable General Equilibrium, and Monte Carlo economic models to quantify direct spending (tickets…' },
+
+  { id:'report_generation', zh:'把两条路径、模型输出、风险分析合成一份决策报告', t:'Generate Final Impact Report', tool:'report_generation',
+    x:1870, y:230, ms:37455, llm:9, tin:63151, tout:13973,
+    ins:[['models','json'],['04e_actions','log']], outs:[['05_report','rep']],
+    brief:'Synthesize optimistic and pessimistic pathways, economic model outputs, and risk/resilience analysis into a comprehensiv…',
+    out:{ '章节':7, '体积KB':81 } },
+
+  { id:'report_preview', zh:'最终交付物', t:'05_report.md', tool:null, x:2150, y:200, kind:'preview-report',
+    ins:[['05_report','rep']], outs:[], ms:0, llm:0,
+    desc:'最终交付物。7 个章节，81KB，全部从 04e_actions.jsonl 里的 290 条决策聚合而来。' },
+];
+
+const E = [
+  ['input','question','stakeholder_expansion','question'],
+  ['stakeholder_expansion','01_stakeholders','ontology_gen','01_stakeholders'],
+  ['ontology_gen','02_ontology','build_world','02_ontology'],
+  ['ontology_gen','01_graph','scenario_framing','02_ontology'],
+  ['build_world','world','profile_generation','world'],
+  ['profile_generation','00_population','world_preview','00_population'],
+  ['profile_generation','00_population','simulation_optimistic','00_population'],
+  ['profile_generation','00_population','simulation_pessimistic','00_population'],
+  ['scenario_framing','scenarios','simulation_optimistic','scenarios'],
+  ['scenario_framing','scenarios','simulation_pessimistic','scenarios'],
+  ['simulation_optimistic','04e_actions','chart_aggregation','04e_actions'],
+  ['simulation_pessimistic','04e_actions','chart_aggregation','04e_actions'],
+  ['chart_aggregation','charts','economic_modeling','charts'],
+  ['economic_modeling','models','report_generation','models'],
+  ['simulation_optimistic','04e_actions','report_generation','04e_actions'],
+  ['report_generation','05_report','report_preview','05_report'],
+];
+
+/* 执行顺序（拓扑序，preview 节点跟着它的上游一起点亮） */
+const ORDER = ['input','stakeholder_expansion','ontology_gen','build_world','scenario_framing',
+  'profile_generation','world_preview','simulation_optimistic','simulation_pessimistic',
+  'chart_aggregation','economic_modeling','report_generation','report_preview'];
+
+/* ── helpers ────────────────────────────────────────────────────────────── */
+const byId = new Map(N.map((n) => [n.id, n]));
+const num = (n) => Number(n || 0).toLocaleString('en-US');
+const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const clamp = (v,a,b) => v<a?a:(v>b?b:v);
+const dur = (ms) => ms<1000 ? Math.round(ms)+'ms'
+  : ms<60000 ? (ms/1000).toFixed(1)+'s'
+  : Math.floor(ms/60000)+'m '+String(Math.round(ms%60000/1000)).padStart(2,'0')+'s';
+const kTok = (n) => n>=1000 ? (n/1000).toFixed(1)+'k' : String(n||0);
+const SRC_CLS = { from_graph:'g', rule:'r', llm:'e', observed:'r' };
+const SRC_LAB = { from_graph:'本体图', rule:'规则推导', llm:'模型估计', observed:'人口池观测' };
+
+/* ── 时间轴：按真实 ms 比例把 13 个节点铺进 46 秒 ───────────────────────── */
+const REAL = ORDER.map((id) => Math.max(byId.get(id).ms || 0, 1200));
+const SUMR = REAL.reduce((a,b)=>a+b,0);
+const T = 46;
+const SPAN = [];
+{ let acc = 0;
+  ORDER.forEach((id,i) => { const d = REAL[i]/SUMR*T; SPAN.push([acc, acc+d]); acc += d; }); }
+const stateOf = (id, t) => {
+  const i = ORDER.indexOf(id); if (i < 0) return 'done';
+  const [a,b] = SPAN[i];
+  return t >= b ? 'done' : (t >= a ? 'run' : 'idle');
+};
+const runProgress = (id, t) => {
+  const i = ORDER.indexOf(id); const [a,b] = SPAN[i];
+  return clamp((t-a)/(b-a), 0, 1);
+};
+
+/* ══════════════════════════════════════════════════════════════════════════
+   建 DOM
+   ══════════════════════════════════════════════════════════════════════════ */
+const stage = document.getElementById('stage');
+const worldEl = document.getElementById('world');
+const svg = document.getElementById('wires');
+const els = new Map();
+
+function portsHtml(n) {
+  const ins = n.ins.map(([nm,k]) =>
+    '<div class="p in" data-port="' + nm + '"><b class="' + PK[k] + '"></b><span>' + esc(nm) + '</span></div>').join('');
+  const outs = n.outs.map(([nm,k]) =>
+    '<div class="p out" data-port="' + nm + '"><span>' + esc(nm) + '</span><b class="' + PK[k] + '"></b></div>').join('');
+  return ins + outs;
+}
+function paramsHtml(n) {
+  if (!n.tool) return '';
+  const rows = [['model','deepseek-v4-flash']];
+  if (n.tin != null) rows.push(['temp','0.2'], ['max_tok','4000']);
+  if (n.steps) rows.push(['rounds','10']);
+  return '<div class="par">' + rows.map(([a,b]) =>
+    '<div><i>' + a + '</i><em>' + esc(b) + '</em></div>').join('') + '</div>';
+}
+function previewWorld() {
+  const P = RUN.prov, tot = P.observed+P.from_graph+P.rule+P.llm, tr = tot - P.llm;
+  // 98 个点，按真实配比着色：可溯源 vs 模型估计
+  const est = Math.round(98 * P.llm / tot);
+  // 散开而不是前 est 个连成一片：连成一片读起来像两个色块，
+  // 散开才读得出"这是一个分布"。固定序列，每次刷新一样。
+  const mark = new Set();
+  for (let i = 0, k = 0; i < 98 && mark.size < est; i++) {
+    k = (k + 37) % 98; mark.add(k);
+  }
+  const dots = Array.from({length:98}, (_,i) =>
+    '<i class="' + (mark.has(i) ? 'e' : 'on') + '"></i>').join('');
+  return '<div class="pv">'
+    + '<div class="pv__t">world · 00_population</div>'
+    + '<div class="orgs">' + RUN.orgs.map((o)=>'<span>'+o+'</span>').join('') + '</div>'
+    + '<div class="dots98">' + dots + '</div>'
+    + '<div class="pbar">'
+      + '<i class="b-r" style="width:' + (P.rule/tot*100) + '%"></i>'
+      + '<i class="b-g" style="width:' + (P.from_graph/tot*100) + '%"></i>'
+      + '<i class="b-e" style="width:' + (P.llm/tot*100) + '%"></i></div>'
+    + '<div class="pvl">98 机构人格 · 可溯源 <em>' + Math.round(tr/tot*100) + '%</em>'
+    + ' · 模型估计 <em>' + Math.round(P.llm/tot*100) + '%</em><br>人口池观测 <em>0</em>'
+    + ' —— 机构不从人口池采样</div></div>';
+}
+function previewReport() {
+  return '<div class="pv"><div class="pv__t">05_report.md · 7 sections · 81KB</div>'
+    + '<div class="doc">' + RUN.sections.map((s,i) =>
+      '<div><i>' + (i ? '§'+i : '#') + '</i><span>' + esc(s) + '</span></div>').join('')
+    + '</div></div>';
+}
+function nodeHtml(n) {
+  const wide = n.kind && n.kind.indexOf('preview') === 0;
+  const foot = n.tool
+    ? '<div class="n__f"><span><b>' + (n.llm || n.steps || 0) + '</b> '
+      + (n.steps ? '决策' : 'calls') + '</span>'
+      + '<span><b>' + dur(n.ms) + '</b></span>'
+      + '<span>' + (n.tin != null ? '<b>' + kTok(n.tin + n.tout) + '</b> tok'
+        : (n.gaps ? '<b>' + n.gaps + '</b> gaps' : '')) + '</span></div>'
+    : '';
+  return '<div class="n' + (wide ? ' n--wide' : '') + '" id="n_' + n.id + '" data-id="' + n.id + '"'
+    + ' style="left:' + n.x + 'px;top:' + n.y + 'px">'
+    + '<div class="n__h"><span class="n__dot"></span><span class="n__t">' + esc(n.t) + '</span>'
+    + '<span class="n__s">queued</span></div>'
+    + '<div class="n__b">'
+    + (n.tool ? '<span class="n__tool">' + esc(n.tool) + '()</span>' : '')
+    + portsHtml(n)
+    + (n.kind === 'preview-world' ? previewWorld() : '')
+    + (n.kind === 'preview-report' ? previewReport() : '')
+    + paramsHtml(n)
+    + (n.note ? '<div class="n__note">' + esc(n.note) + '</div>' : '')
+    + foot
+    + '<div class="n__bar"><i></i></div>'
+    + '</div></div>';
+}
+worldEl.insertAdjacentHTML('beforeend', N.map(nodeHtml).join(''));
+N.forEach((n) => els.set(n.id, document.getElementById('n_' + n.id)));
+
+/* ── 端口坐标（世界坐标系）→ 画连线 ─────────────────────────────────────── */
+function portPos(id, name, dir) {
+  const n = byId.get(id), el = els.get(id);
+  if (!el) return { x: n.x, y: n.y };
+  const p = el.querySelector('.p.' + dir + '[data-port="' + name + '"]');
+  if (!p) return { x: n.x + (dir === 'out' ? el.offsetWidth : 0), y: n.y + 30 };
+  return { x: n.x + (dir === 'out' ? el.offsetWidth : 0),
+    y: n.y + p.offsetTop + p.offsetHeight / 2 };
+}
+function paintWires(t) {
+  let d = '';
+  E.forEach(([a, ao, b, bi], i) => {
+    const p1 = portPos(a, ao, 'out'), p2 = portPos(b, bi, 'in');
+    const dx = Math.max(46, Math.abs(p2.x - p1.x) * .5);
+    const sa = stateOf(a, t), sb = stateOf(b, t);
+    // 上游做完、下游正在跑 → 这条线上真的有数据在流
+    const cls = (sa === 'done' && sb === 'run') ? 'w on flow'
+      : (sa === 'done' ? 'w hi' : 'w');
+    d += '<path class="' + cls + '" d="M' + p1.x + ',' + p1.y
+      + ' C' + (p1.x + dx) + ',' + p1.y + ' ' + (p2.x - dx) + ',' + p2.y
+      + ' ' + p2.x + ',' + p2.y + '"/>';
+  });
+  svg.innerHTML = d;
+  // svg 要覆盖整个世界，否则右边的线会被裁掉
+  let mx = 0, my = 0;
+  N.forEach((n) => { const el = els.get(n.id);
+    mx = Math.max(mx, n.x + (el ? el.offsetWidth : 220));
+    my = Math.max(my, n.y + (el ? el.offsetHeight : 200)); });
+  svg.setAttribute('width', mx + 80); svg.setAttribute('height', my + 80);
+}
+
+/* ── 节点状态刷新 ───────────────────────────────────────────────────────── */
+function paintNodes(t) {
+  N.forEach((n) => {
+    const el = els.get(n.id), s = stateOf(n.id, t);
+    el.classList.toggle('run', s === 'run');
+    el.classList.toggle('done', s === 'done');
+    el.classList.toggle('idle', s === 'idle');
+    const lab = el.querySelector('.n__s');
+    if (s === 'run') {
+      const el2 = n.ms ? ' ' + dur(n.ms * runProgress(n.id, t)) : '';
+      lab.textContent = 'running' + el2;
+    } else lab.textContent = s === 'done' ? 'done' : 'queued';
+  });
+}
+
+/* ── 左上"现在到了哪一步" + 顶部状态 ────────────────────────────────────── */
+const nowh = document.getElementById('nowh');
+const nowsub = document.getElementById('nowsub');
+const nowln = document.getElementById('nowln');
+const nowmt = document.getElementById('nowmt');
+const stateEl = document.getElementById('state');
+function paintNow(t) {
+  const i = ORDER.findIndex((id) => stateOf(id, t) === 'run');
+  const cur = i < 0 ? byId.get(ORDER[ORDER.length-1]) : byId.get(ORDER[i]);
+  const done = ORDER.filter((id) => stateOf(id, t) === 'done').length;
+  const fin = i < 0;
+  nowh.innerHTML = (fin ? '' : '<s></s>') + '<span>' + esc(cur.t) + '</span>';
+  nowsub.innerHTML = (cur.tool ? '<code class="tl">' + esc(cur.tool) + '()</code><br>' : '')
+    + esc(cur.zh || cur.desc || '');
+  nowln.innerHTML = ORDER.map((id) => {
+    const s = stateOf(id, t);
+    return '<i class="' + (s === 'done' ? 'd' : s === 'run' ? 'r' : '') + '"></i>';
+  }).join('');
+  nowmt.textContent = '节点 ' + done + ' / ' + ORDER.length
+    + '  ·  ' + num(RUN.llmCalls) + ' 次推理  ·  ' + num(RUN.actions) + ' 次决策  ·  '
+    + num(RUN.gaps) + ' 个缺口';
+  stateEl.className = 'state' + (fin ? ' fin' : '');
+  stateEl.innerHTML = '<s></s><span>' + (fin ? 'Complete' : 'Running') + '</span>';
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   证据抽屉
+   ══════════════════════════════════════════════════════════════════════════ */
+const dr = document.getElementById('dr');
+let selId = null;
+function attrTable(extra) {
+  return '<table class="at"><thead><tr><th>属性</th><th>值</th><th>来源</th></tr></thead><tbody>'
+    + RUN.attrs.map((a) => '<tr' + (a.src === 'llm' ? ' class="est"' : '') + '><td>' + esc(a.k)
+      + '</td><td>' + esc(a.v) + '</td><td><span class="src ' + SRC_CLS[a.src] + '">'
+      + SRC_LAB[a.src] + '</span></td></tr>').join('')
+    + (extra || []).map((k) => '<tr class="est"><td>' + esc(k)
+      + '</td><td>缺失 → 模型估计</td><td><span class="src e">LLM_ESTIMATED</span></td></tr>').join('')
+    + '</tbody></table>';
+}
+function openDrawer(id) {
+  const n = byId.get(id); if (!n) return;
+  selId = id;
+  N.forEach((x) => els.get(x.id).classList.toggle('sel', x.id === id));
+  const body = n.tool ? {
+    step: n.t, node_id: n.id, tool: n.tool,
+    brief: n.brief, temperature: 0.2, max_tokens: 4000, model: 'deepseek-v4-flash',
+  } : null;
+  const P = RUN.prov, tot = P.observed+P.from_graph+P.rule+P.llm;
+  dr.innerHTML =
+    '<div class="dr__h"><b>' + esc(n.t)
+      + '<code>' + esc(n.tool ? n.tool + '() · ' + n.id : n.id) + '</code></b>'
+      + '<button class="dr__x" id="drx">✕</button></div>'
+    + (n.desc ? '<div class="k">这是什么</div><div class="v">' + esc(n.desc) + '</div>' : '')
+    + (n.ins.length ? '<div class="k">吃进（in）</div><ul class="li">'
+      + n.ins.map(([a]) => '<li><i>in</i><span>' + esc(a) + '</span></li>').join('') + '</ul>' : '')
+    + (n.outs.length ? '<div class="k">吐出（out）</div><ul class="li">'
+      + n.outs.map(([a]) => '<li><i>out</i><span>' + esc(a) + '</span></li>').join('') + '</ul>' : '')
+    + (body ? '<div class="k">请求体（真实字段 · prompt 全文走 blob 引用）</div>'
+      + '<pre>' + esc(JSON.stringify(body, null, 1)) + '</pre>' : '')
+    + (n.out ? '<div class="k">这一步产出了什么</div>'
+      + Object.entries(n.out).map(([k,v]) =>
+        '<div class="art"><b>' + num(v) + '</b><span>' + esc(k) + '</span></div>').join('') : '')
+    + (n.tool ? '<div class="cells">'
+      + '<div><i>耗时</i>' + dur(n.ms) + '</div>'
+      + '<div><i>' + (n.steps ? '决策' : '推理调用') + '</i>' + (n.steps || n.llm || 0) + '</div>'
+      + '<div><i>token</i>' + (n.tin != null ? kTok(n.tin + n.tout) : '—') + '</div></div>' : '')
+    + (n.note ? '<div class="k">诚实说明</div><div class="v">' + esc(n.note) + '</div>' : '')
+    + (n.toolCalls ? '<div class="k">它调用了哪些方法</div><ul class="li">'
+      + RUN.tools.map((x) => '<li><i>tool</i><span>' + esc(x) + '()</span></li>').join('')
+      + '</ul>' : '')
+    + (n.steps ? '<div class="k">一次决策读了哪些属性</div>' + attrTable(RUN.fallbackAttrs.slice(0,2))
+      + '<div class="k">属性缺失时它返回什么</div>'
+      + '<div class="v">这 5 个属性运行时不在观测集里。系统没有假装持有它们：模型估计一个值，'
+      + '打上 LLM_ESTIMATED，报告里可区分。全程 ' + num(RUN.gaps) + ' 次。</div>'
+      + '<ul class="li">' + RUN.fallbackAttrs.map((x) =>
+        '<li><i>gap</i><span>' + esc(x) + '<s>model_estimate → LLM_ESTIMATED</s></span></li>').join('')
+      + '</ul>'
+      + '<div class="k">它在仿真里说了什么</div><pre class="out">' + esc(RUN.post) + '</pre>' : '')
+    + (n.kind === 'preview-world' ? '<div class="k">属性来源 · 真实配比</div>'
+      + '<div class="v">规则推导 ' + num(P.rule) + ' · 本体图 ' + num(P.from_graph)
+      + ' · 模型估计 ' + num(P.llm) + ' · 人口池观测 0。可溯源 '
+      + num(tot - P.llm) + ' / ' + num(tot) + ' = ' + Math.round((tot-P.llm)/tot*100)
+      + '%。这个数字没有为了好看动过 —— 机构不从人口池采样，所以观测就是 0。</div>' : '')
+    + (n.kind === 'preview-report' ? '<div class="k">7 个章节</div><ul class="li">'
+      + RUN.sections.map((s,i) => '<li><i>' + (i ? '§'+i : '#') + '</i><span>'
+      + esc(s) + '</span></li>').join('') + '</ul>' : '')
+    + '<div class="hint">节点位置可以拖，画布可以拖动和缩放。点任意节点看它的证据。</div>';
+  dr.classList.add('on');
+  document.getElementById('drx').addEventListener('click', closeDrawer);
+}
+function closeDrawer() {
+  dr.classList.remove('on'); selId = null;
+  N.forEach((x) => els.get(x.id).classList.remove('sel'));
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   平移 / 缩放 / 拖节点
+   ══════════════════════════════════════════════════════════════════════════ */
+let ox = 60, oy = 40, sc = .92;
+// 用户一动画布，镜头就不再自动跟 —— 没有比正在读的时候被拽走更烦的事。
+let userMoved = false;
+const dotsEl = document.getElementById('dots');
+function applyView() {
+  worldEl.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + sc + ')';
+  dotsEl.style.backgroundPosition = ox + 'px ' + oy + 'px';
+  dotsEl.style.backgroundSize = (26 * sc) + 'px ' + (26 * sc) + 'px';
+  document.getElementById('zl').textContent = Math.round(sc * 100) + '%';
+}
+function fit() {
+  userMoved = true;
+  let mx = 0, my = 0;
+  N.forEach((n) => { const el = els.get(n.id);
+    mx = Math.max(mx, n.x + el.offsetWidth); my = Math.max(my, n.y + el.offsetHeight); });
+  const pad = 90, w = window.innerWidth - (dr.classList.contains('on') ? 384 : 0);
+  sc = clamp(Math.min((w - pad*2) / mx, (window.innerHeight - 210) / my), .28, 1.4);
+  ox = (w - mx * sc) / 2; oy = 106;
+  applyView();
+}
+let panning = false, px = 0, py = 0;
+stage.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.n')) return;
+  panning = true; userMoved = true;
+  px = e.clientX - ox; py = e.clientY - oy; stage.classList.add('drag');
+});
+
+// 镜头跟随：把正在跑的节点带到视口偏左的位置，留出右边给下游节点，
+// 这样"下一步是什么"始终在画面里。
+function follow(immediate) {
+  if (userMoved) return;
+  const id = ORDER.find((x) => stateOf(x, t) === 'run') || ORDER[ORDER.length - 1];
+  const n = byId.get(id), el = els.get(id);
+  if (!el) return;
+  const w = window.innerWidth - (dr.classList.contains('on') ? 384 : 0);
+  const tx = w * 0.34 - (n.x + el.offsetWidth / 2) * sc;
+  // 横向跟着正在跑的节点走，纵向锁在整张图的中线上。跟着节点的 y 走会让
+  // 画面上半屏一直空着 —— 摄影机在追一个点，而观众要看的是一张图。
+  let y0 = 1e9, y1 = -1e9;
+  N.forEach((m) => { const e2 = els.get(m.id); if (!e2) return;
+    y0 = Math.min(y0, m.y); y1 = Math.max(y1, m.y + e2.offsetHeight); });
+  const ty = (window.innerHeight + 66) / 2 - (y0 + y1) / 2 * sc;
+  const k = immediate ? 1 : 0.075;
+  ox += (tx - ox) * k; oy += (ty - oy) * k;
+  applyView();
+}
+window.addEventListener('mousemove', (e) => {
+  if (panning) { ox = e.clientX - px; oy = e.clientY - py; applyView(); }
+  if (ndrag) {
+    const n = byId.get(ndrag.id);
+    n.x = Math.round(ndrag.nx + (e.clientX - ndrag.mx) / sc);
+    n.y = Math.round(ndrag.ny + (e.clientY - ndrag.my) / sc);
+    const el = els.get(n.id); el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+    paintWires(t);
+  }
+});
+window.addEventListener('mouseup', () => {
+  panning = false; ndrag = null; stage.classList.remove('drag');
+});
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  userMoved = true;
+  const k = Math.exp(-e.deltaY * 0.0014);
+  const ns = clamp(sc * k, .24, 2.2);
+  // 以指针为锚点缩放，否则内容会从指针下面跑掉
+  ox = e.clientX - (e.clientX - ox) * (ns / sc);
+  oy = e.clientY - (e.clientY - oy) * (ns / sc);
+  sc = ns; applyView();
+}, { passive: false });
+
+let ndrag = null;
+N.forEach((n) => {
+  const el = els.get(n.id);
+  el.querySelector('.n__h').addEventListener('mousedown', (e) => {
+    e.stopPropagation();
+    ndrag = { id: n.id, nx: n.x, ny: n.y, mx: e.clientX, my: e.clientY };
+  });
+  el.addEventListener('click', (e) => {
+    if (ndrag) return;
+    e.stopPropagation();
+    if (selId === n.id) closeDrawer(); else openDrawer(n.id);
+  });
+});
+stage.addEventListener('click', (e) => { if (!e.target.closest('.n')) closeDrawer(); });
+
+/* ══════════════════════════════════════════════════════════════════════════
+   时钟
+   ══════════════════════════════════════════════════════════════════════════ */
+let t = 0, playing = true, last = performance.now();
+const playBtn = document.getElementById('play');
+const scrub = document.getElementById('scrub');
+const tmEl = document.getElementById('tm');
+function syncPlay() {
+  playBtn.textContent = playing ? '❚❚' : '▶';
+  playBtn.classList.toggle('on', playing);
+}
+function paintAll() {
+  paintNodes(t); paintWires(t); paintNow(t);
+  scrub.value = String(Math.round(t / T * 1000));
+  tmEl.textContent = t.toFixed(1) + 's / ' + T + 's · 真实 ' + dur(RUN.durationMs);
+}
+function tick(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (playing) {
+    t += dt;
+    if (t >= T) { t = T; playing = false; syncPlay(); }
+    paintAll();
+  }
+  follow(false);
+  requestAnimationFrame(tick);
+}
+playBtn.addEventListener('click', () => {
+  if (t >= T) t = 0;
+  playing = !playing; syncPlay();
+});
+document.getElementById('rew').addEventListener('click', () => {
+  t = 0; playing = true; userMoved = false; syncPlay(); paintAll(); follow(true);
+});
+scrub.addEventListener('input', () => {
+  playing = false; syncPlay(); t = +scrub.value / 1000 * T; paintAll(); follow(true);
+});
+document.getElementById('zi').addEventListener('click', () => { sc = clamp(sc * 1.2, .24, 2.2); applyView(); });
+document.getElementById('zo').addEventListener('click', () => { sc = clamp(sc / 1.2, .24, 2.2); applyView(); });
+document.getElementById('fit').addEventListener('click', fit);
+document.getElementById('tabs').querySelectorAll('button').forEach((b) =>
+  b.addEventListener('click', () => {
+    document.getElementById('tabs').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+  if (e.code === 'Escape') closeDrawer();
+  if (e.key === 'f') fit();
+});
+window.addEventListener('resize', () => { applyView(); });
+
+// 主题。默认浅色（studio 是浅的，这页要能嵌进去）；深色留给投屏演示。
+// localStorage 读写包在 try 里 —— 隐身窗口里访问它会直接抛。
+const themeBtn = document.getElementById('theme');
+function setTheme(m) {
+  if (m === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+  else document.documentElement.removeAttribute('data-theme');
+  themeBtn.textContent = m === 'dark' ? '☀' : '◐';
+  try { localStorage.setItem('ob-theme', m); } catch (e) { /* noop */ }
+}
+let theme = 'light';
+try { theme = localStorage.getItem('ob-theme') || 'light'; } catch (e) { /* noop */ }
+setTheme(theme);
+themeBtn.addEventListener('click', () => {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  setTheme(theme);
+});
+
+/* ── boot ───────────────────────────────────────────────────────────────── */
+document.getElementById('runnm').textContent = RUN.q;
+document.getElementById('gh').textContent = 'engine 287db6b · ' + RUN.project;
+requestAnimationFrame(() => {
+  applyView(); paintAll(); follow(true); syncPlay(); requestAnimationFrame(tick);
+});
+</script>
+</body>
+</html>
