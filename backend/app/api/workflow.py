@@ -28,6 +28,7 @@ from ..config import Config
 from ..models.workflow import WorkflowDAG
 from ..services.workflow_planner import plan_workflow, refine_workflow
 from ..services.workflow_executor import (
+    _LIVE_STATUSES,
     start_run,
     reserve_run,
     discard_reserved_run,
@@ -660,6 +661,93 @@ def _read_run_artifact(run_id: str, filename: str):
                 return None
 
     return None
+
+
+def _run_dir(run_id: str):
+    """The directory a run is writing into RIGHT NOW, or wrote into.
+
+    Same two-place lookup as _read_run_artifact, hoisted out because the trace
+    needs the directory rather than one parsed file. Order matters: the
+    in-progress dir first, because the executor only renames `_run_<id>` onto
+    `<project_id>` when the last node closes.
+    """
+    uploads = _Path(__file__).resolve().parents[2] / "uploads" / "projects"
+    tmp = uploads / f"_run_{run_id}"
+    if tmp.exists():
+        return tmp
+    status = read_run_status(run_id)
+    pid = (status or {}).get("project_id")
+    if pid:
+        d = uploads / pid
+        if d.exists():
+            return d
+    return None
+
+
+@workflow_bp.route("/run/<run_id>/trace", methods=["GET"])
+@login_required
+def workflow_run_trace(run_id: str):
+    """Tail a run's observability trace while the run is happening.
+
+    Keyed on run_id and NOT on project_id, which is the whole point: a project
+    id is minted part-way through, by world_building, so for the first two
+    stages of every run there is no project to key on. The project-scoped
+    endpoint in api/project.py serves the same file after the fact, for a run
+    opened from history.
+
+    Deliberately NOT server-sent events: gunicorn runs `--workers 1
+    --threads 8` (backend/Dockerfile), so every open stream would hold one of
+    the eight threads the whole backend has for as long as somebody watched.
+
+    Auth is login-only. The trace carries prompts, which quote the customer's
+    uploaded material, so it is not exposed to share-token readers the way the
+    report and /data are.
+    """
+    from ..utils import trace as _trace
+    d = _run_dir(run_id)
+    if d is None or not (d / _trace.TRACE_NAME).exists():
+        # Normal for a run that has not written its first event yet, and for
+        # every run made before the instrumentation landed. 200 with an empty
+        # page rather than 404 — the client renders a state, not an error.
+        return jsonify({"success": True, "events": [], "next": 0,
+                        "done": False, "instrumented": False})
+    try:
+        after = max(0, int(request.args.get("after", 0)))
+    except (TypeError, ValueError):
+        after = 0
+    events, nxt, _eof = _trace.read_after(d, after)
+    status = read_run_status(run_id) or {}
+    return jsonify({
+        "success": True,
+        "events": events,
+        "next": nxt,
+        # Inverse of the live set rather than a list of terminal names: a new
+        # terminal state added later would silently keep the client polling
+        # forever, whereas a new LIVE state is already handled here.
+        "done": bool(status) and status.get("status") not in _LIVE_STATUSES,
+        "instrumented": True,
+    })
+
+
+@workflow_bp.route("/run/<run_id>/trace/blob", methods=["GET"])
+@login_required
+def workflow_run_trace_blob(run_id: str):
+    """One prompt or response that was too long to inline in its event.
+
+    Events keep a 220-character preview plus an (off, len) reference; the full
+    text is fetched only when somebody opens that event, which is what keeps
+    the once-a-second poll cheap.
+    """
+    from ..utils import trace as _trace
+    d = _run_dir(run_id)
+    if d is None:
+        return jsonify({"success": False, "error": "run not found"}), 404
+    try:
+        off = max(0, int(request.args.get("off", 0)))
+        ln = max(0, int(request.args.get("len", 0)))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "bad range"}), 400
+    return jsonify({"success": True, "text": _trace.read_blob(d, off, ln)})
 
 
 @workflow_bp.route("/run/<run_id>/graph", methods=["GET"])

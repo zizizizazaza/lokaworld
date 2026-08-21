@@ -515,6 +515,11 @@ export function createStudio(onExit, onProfile) {
     agentQueue: [],      // spawned-but-not-yet-admitted events (drip pacing)
     agents: [],          // mapped into the SIM sample_agents shape
     world: null,         // world_built → {nodes, edges} for buildWorldGraph()
+    // The PLANNED workflow, straight off /workflow/plan. The observatory needs
+    // it to draw the nodes that have not started yet: the trace only reports a
+    // node once it opens, so without the plan the canvas can only ever show
+    // the past and the reader cannot see what the run is about to do.
+    dag: null,
     totalRounds: 0,
     roundsMap: new Map(),// round → {round, topics:[...]} accumulated from round_action
     appendedRound: 0,    // last round whose block was appended to the chat card
@@ -706,7 +711,7 @@ export function createStudio(onExit, onProfile) {
     LIVE.statusAbort = null;
     LIVE.pending = false; LIVE.active = false; LIVE.runId = null; LIVE.cursor = 0;
     LIVE.agentTotal = 0; LIVE.agentIds = new Set(); LIVE.agentQueue = []; LIVE.agents = [];
-    LIVE.world = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
+    LIVE.world = null; LIVE.dag = null; LIVE.totalRounds = 0; LIVE.roundsMap = new Map();
     LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.axesUserSeeded = false; LIVE.allTopics = []; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
@@ -1587,6 +1592,10 @@ export function createStudio(onExit, onProfile) {
       // validates the DAG (keep the run_id out of the WorkflowDAG schema).
       reservedRunId = dag.run_id || null;
       if (dag.run_id) delete dag.run_id;
+      // Hand the plan to the observatory before the run starts, so its canvas
+      // opens with all N nodes (the ones ahead drawn as pending) instead of
+      // growing one card at a time with no sense of what is coming.
+      LIVE.dag = dag;
       // Adopt the reserved id NOW so a reattach/resume during the brief window
       // before runWorkflow returns already points at the real backend run.
       if (reservedRunId) LIVE.runId = reservedRunId;
@@ -5621,6 +5630,8 @@ export function createStudio(onExit, onProfile) {
     // under B's id. Clear a slot the new bundle doesn't fill.
     const switchingProject = state.realProjectId !== pid;
     state.realProjectId = pid;
+    // The observatory trace is per-run, so it belongs in this reset too.
+    if (switchingProject) resetObservatory();
     if (graph) state.realGraph = graph;
     else if (switchingProject) state.realGraph = null;
     if (hasReport) state.realReport = report;
@@ -5992,41 +6003,195 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-orgs">${trees}</div>`;
   }
 
-  // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
-  // Observatory — see docs/OBSERVATORY_PLAN.md. Today it renders a trace
-  // rebuilt from a finished project's own artifacts; when the instrumentation
-  // lands the source swaps for the live one and the component is untouched.
+  // Observatory — live while the run is happening, replayable once it is done.
   //
-  // Both the trace (229KB) and the component load on demand. This tab is not on
-  // the path to a run, so bundling either would tax every visitor who never
-  // opens it.
+  // ONE source: the run's own trace file, tailed by polling (see
+  // src/lib/trace_client.js for why polling and not SSE).
+  //
+  // There used to be a second source — a trace reconstructed offline from one
+  // finished project's artefacts — that filled the tab whenever a real one was
+  // missing. It has been removed. It was indistinguishable from a real run at
+  // a glance while showing another project's id, another question and another
+  // run's cost, so the honest states below are worth more than a full-looking
+  // screen: this tab's entire pitch is that you can trust what it shows.
   let _obTrace = null;
+  let _obFollow = null;      // AbortController for the live poll
+  let _obRetry = null;       // re-check timer while there is nothing to follow
+  // Declared with the rest of the observatory state, not down beside
+  // paintObservatory: resetObservatory and stopObservatoryFollow are hoisted
+  // function declarations that read it, and a `let` further down the closure
+  // would leave them one early call away from a TDZ ReferenceError.
+  let _obInst = null;        // the bound component, or null if not mounted
   function renderObservatoryWork() {
     teardownKG();
-    if (_obTrace) return paintObservatory(_obTrace);
+    if (_obRetry) { clearTimeout(_obRetry); _obRetry = null; }
+    // runId first. The project id does not exist until world_building mints it
+    // part-way through, so keying on it left the first two stages of every run
+    // with nothing to ask about — which is what surfaced as "this run has no
+    // recorded trace" over a run that was actively going.
+    const pid = LIVE.projectId ? (state.realProjectId || LIVE.projectId) : '';
+    const target = LIVE.runId ? { runId: LIVE.runId, projectId: pid } : { projectId: pid };
+    const keyed = !!(LIVE.runId || pid);
+
+    // The cache is keyed. It used to be a bare `if (_obTrace)`, so opening a
+    // different project from Recents repainted the PREVIOUS project's trace —
+    // its question, its id, its stages — under the new project's name. Same
+    // class of bug as the realReport/realGraph reset a few hundred lines up.
+    const obKey = LIVE.runId || pid || '';
+    if (_obTrace && _obTrace.key !== obKey) resetObservatory();
+
+    if (_obTrace) {
+      // Paint the cached trace first so there is no flash, then — if the run
+      // was still going when the tab was left — resume the poll. Leaving this
+      // out froze the view at whatever the last visit saw, which on a live run
+      // is a stale screen that looks current.
+      _obInst = null;                 // torn down on deactivate; remount fresh
+      paintObservatory(_obTrace);
+      if (keyed && _obTrace.trace.meta.live && !_obFollow) {
+        tryLiveTrace(_obTrace.mod, target)
+          .then((why) => { if (why) paintObNotice(why, why === 'error'); });
+      }
+      return;
+    }
+
+    // Same pixel-grid loader the running node uses, so the tab's first paint
+    // and its steady state speak with one voice.
     work.innerHTML = workHeaderHtml()
-      + `<div class="${NS}-ob-load">Loading run trace…</div>`;
-    Promise.all([
-      import('../components/observatory.js'),
-      import('../data/demo_trace.js'),
-    ]).then(([mod, data]) => {
-      _obTrace = { mod, trace: { meta: data.TRACE_META, events: data.TRACE_EVENTS } };
-      // Guard: an async import that resolves after the user has moved on must
-      // not paint over whatever tab they actually landed on.
-      if (state.tab === 'observatory') paintObservatory(_obTrace);
+      + `<div class="${NS}-ob-load"><span class="${NS}-ob-load-g" aria-hidden="true">`
+      + [90, 180, 270, 0, 90, 180, 90, 180, 270]
+        .map((d) => `<i style="animation-delay:${d}ms"></i>`).join('')
+      + `</span><span class="${NS}-ob-load-l">Reading the run trace</span></div>`;
+    // Nothing to ask about yet — this is the one case that needs a re-check.
+    if (!keyed) return paintObNotice('waiting', true);
+
+    import('../components/blueprint.js').then(async (mod) => {
+      const why = await tryLiveTrace(mod, target);
+      // 'error' means the poll itself died, so nothing is left to recover it.
+      // 'waiting' / 'starting' mean the poll is alive and will paint when the
+      // first event lands.
+      if (why) paintObNotice(why, why === 'error');
     }).catch((e) => {
       console.warn('[studio] observatory load failed:', e);
-      work.innerHTML = workHeaderHtml()
-        + `<div class="${NS}-ob-load">Run trace unavailable.</div>`;
+      paintObNotice('error', true);
     });
   }
+
+  // Why the tab is empty, said plainly. Each of these used to be papered over
+  // with the demo trace.
+  function paintObNotice(why, retry) {
+    if (state.tab !== 'observatory') return;
+    // These notices used to be dead ends: painted once, never re-checked. Open
+    // the tab a moment before the run begins and it stayed on "no run to
+    // observe" until the page was reloaded.
+    //
+    // `retry` is only set when nothing else is going to fix it. Once a poll is
+    // running against the right key it loops until the run ends, so IT is the
+    // retry — re-entering here would abort a working poll and restart it from
+    // offset 0 every couple of seconds.
+    if (retry) {
+      if (_obRetry) clearTimeout(_obRetry);
+      _obRetry = setTimeout(() => {
+        _obRetry = null;
+        if (state.tab === 'observatory') renderObservatoryWork();
+      }, why === 'error' ? 5000 : 2000);
+    }
+    const M = {
+      waiting: ['No run to observe yet',
+        'Watching for one. Start a run and this fills in as it happens — '
+        + 'stage by stage, call by call.'],
+      // A run that has started but has not written its first event yet. The
+      // poll is still going, so this is replaced the moment one arrives.
+      starting: ['Waiting for the first event',
+        'The run has started. Its trace appears here within a few seconds.'],
+      legacy: ['This run has no recorded trace',
+        'It finished before the observatory shipped. Runs started from now on are recorded.'],
+      error: ['Run trace unavailable',
+        'The trace could not be read. The run itself is unaffected.'],
+    };
+    if (why === 'waiting' && LIVE.runId) why = 'starting';
+    const [h, p] = M[why] || M.error;
+    work.innerHTML = workHeaderHtml()
+      + `<div class="${NS}-ob-empty"><b>${h}</b><span>${p}</span></div>`;
+  }
+
+  // Returns '' once a real trace is driving the tab, or the reason it is not.
+  // Repaints on every batch, which is what makes the view live and not a
+  // snapshot taken when the tab opened.
+  async function tryLiveTrace(mod, target) {
+    const { followTrace } = await import('../lib/trace_client.js');
+    const events = [];
+    let started = false;
+    stopObservatoryFollow();
+    _obFollow = new AbortController();
+    let resolveFirst;
+    const first = new Promise((r) => { resolveFirst = r; });
+
+    followTrace(target, (batch, info) => {
+      if (!info.instrumented) { resolveFirst('legacy'); return; }
+      events.push(...batch);
+      if (!events.length) return;
+      // runId goes through too: the drawer fetches a full prompt out of
+      // 06_trace.blob, and mid-run the only key that resolves is the runId —
+      // the project dir does not exist until the last node closes.
+      _obTrace = { mod, key: target.runId || target.projectId || '',
+                   trace: mod.blueprintFromEvents(events, {
+                     ...info, project: target.projectId, runId: target.runId,
+                     // The plan, when this session is the one that made it.
+                     // Gives the canvas the nodes that have not started and the
+                     // DAG's real edges (so forks are drawn as forks instead of
+                     // as a straight chain). Absent when replaying somebody
+                     // else's finished project — the canvas falls back.
+                     plan: (LIVE.dag && LIVE.dag.nodes) || null,
+                     dagEdges: (LIVE.dag && LIVE.dag.edges) || null }) };
+      if (!started) { started = true; resolveFirst(''); }
+      // Only repaint the tab the user is actually on.
+      if (state.tab === 'observatory') paintObservatory(_obTrace);
+    }, { signal: _obFollow.signal }).catch(() => resolveFirst(started ? '' : 'error'));
+
+    // A run that has started but not yet written its first event is normal —
+    // keep the notice up and let the poll fill it in when events arrive.
+    return await Promise.race([
+      first,
+      new Promise((r) => setTimeout(() => r(started ? '' : 'waiting'), 2500)),
+    ]);
+  }
+
+  // Everything the observatory holds for one run. Called on a project switch
+  // and whenever the cached key stops matching.
+  function resetObservatory() {
+    stopObservatoryFollow();
+    _obTrace = null;
+    _obInst = null;
+  }
+
+  function stopObservatoryFollow() {
+    if (_obFollow) { try { _obFollow.abort(); } catch (e) { /* noop */ } }
+    _obFollow = null;
+    if (_obRetry) { clearTimeout(_obRetry); _obRetry = null; }
+    // The ticking clock is an interval; leaving it running off-screen would
+    // keep firing against a detached tree.
+    if (_obInst) { try { _obInst.destroy(); } catch (e) { /* noop */ } }
+  }
+
+  // Mount once. Every later batch goes through the instance's update(), which
+  // repaints the regions in place. Rebuilding work.innerHTML on each poll is
+  // what threw the reader back to the top of the page every second — a new
+  // subtree has no scroll position to keep.
   function paintObservatory(bundle) {
-    work.innerHTML = workHeaderHtml() + bundle.mod.observatoryHtml(bundle.trace);
-    bundle.mod.bindObservatory(work, bundle.trace);
+    if (_obInst && work.querySelector('[data-bp]')) {
+      _obInst.update(bundle.trace);
+      return;
+    }
+    if (_obInst) { try { _obInst.destroy(); } catch (e) { /* noop */ } }
+    work.innerHTML = workHeaderHtml() + bundle.mod.blueprintHtml(bundle.trace);
+    // The blueprint's Population link hands off rather than rebuilding the
+    // persona browser inside a 24rem drawer.
+    _obInst = bundle.mod.bindBlueprint(work, bundle.trace, { onNavigate: setTab });
     wireTabs();
     wireProgress();
   }
 
+  // ── Population tab — the world's inhabitants (orgs + persona profiles) ──
   function renderPopulationWork() {
     teardownKG();
     // Kick the real-profile merge; when it lands, re-render so the cards
@@ -6832,6 +6997,7 @@ export function createStudio(onExit, onProfile) {
     document.body.classList.remove('st-studio-active');
     window.removeEventListener('loka:auth-changed', _onAuthChanged);
     stopLiveRun();  // screen deactivated — halt the live pollers (backend keeps running; re-entry reattaches)
+    stopObservatoryFollow();   // never leave a trace poll running off-screen
     clearInterval(simTimer);
     clearInterval(popTimer);
     if (agentDripTimer) { clearInterval(agentDripTimer); agentDripTimer = null; }
@@ -7663,12 +7829,32 @@ function _injectStyles() {
     box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
     overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
-  .st-work--ob{padding:0; background:#eef0f4; overflow:hidden;}
+  .st-work--ob{padding:0; background:var(--st-paper); overflow:hidden;}
   .st-work--ob .st-work-head{padding:0 1.25rem; margin-bottom:0; background:#fff;
     border-bottom:0;}
   .st-work--ob .st-prog{display:none;}
-  .st-ob-load{padding:2rem 1.4rem;color:var(--st-mut);font-size:.8rem;}
-  .st-work--ob .ob{flex:1 1 auto; min-height:0; height:auto;}
+  .st-ob-load{padding:2rem 1.4rem;display:flex;align-items:center;gap:.6rem;}
+  .st-ob-load-g{display:grid;grid-template-columns:repeat(3,4px);gap:1.5px;flex:none;}
+  .st-ob-load-g i{width:4px;height:4px;border-radius:1px;background:var(--st-accent);
+    opacity:.15;animation:st-pixel 650ms ease-in-out infinite;}
+  @keyframes st-pixel{0%,100%{opacity:.12;}50%{opacity:1;}}
+  .st-ob-load-l{font-size:.82rem;font-weight:600;color:transparent;
+    -webkit-background-clip:text;background-clip:text;
+    background-image:linear-gradient(90deg,var(--st-mut) 35%,var(--st-ink) 50%,var(--st-mut) 65%);
+    background-size:200% 100%;animation:st-shimmer 1.4s linear infinite;}
+  @keyframes st-shimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}
+  @media (prefers-reduced-motion:reduce){
+    .st-ob-load-g i{animation:none;opacity:.35;}
+    .st-ob-load-l{animation:none;color:var(--st-mut);background-image:none;
+      -webkit-background-clip:border-box;background-clip:border-box;}
+  }
+  .st-ob-empty{display:flex;flex-direction:column;gap:.45rem;align-items:flex-start;
+    padding:4rem 1.6rem;}
+  .st-ob-empty b{font-size:1.05rem;font-weight:750;color:var(--st-ink);}
+  .st-ob-empty span{font-size:.82rem;line-height:1.6;color:var(--st-mut);max-width:46ch;}
+  /* The blueprint canvas owns its own pan/zoom, so the pane must NOT scroll —
+     a scrollbar here fights the wheel-zoom for the same gesture. */
+  .st-work--ob .bp{flex:1 1 auto; min-height:0; overflow:hidden;}
   .st-work--ob .st-tab{color:#3a4150; font-weight:500;}
   .st-work--ob .st-tab.is-on{color:#2547f4; font-weight:700;}
   /* One compact header row: tabs (left) + Task Progress (right) share it, with

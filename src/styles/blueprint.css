@@ -1,0 +1,770 @@
+/* Observatory · blueprint canvas
+   ==============================================================================
+   The run as the node graph it actually is: one card per DAG node, ports for the
+   artefacts it takes and produces, wires for the dependencies, and a state that
+   comes off the trace rather than off a constant.
+
+   TWO THINGS THIS FILE IS CAREFUL ABOUT
+   -------------------------------------
+   1. EVERY class is prefixed `bp-`. studio.js injects one large global
+      stylesheet into the same document; bare names like `.k` / `.v` / `.li` /
+      `.art` / `.doc` would collide with it, and the collision would show up as
+      a mystery style on a screen nobody was editing.
+
+   2. NOTHING is `position: fixed`. The prototype this came from was a full-page
+      canvas, so its chrome was fixed to the viewport. In studio this lives in
+      the right-hand work pane, and fixed chrome would float over the chat
+      column beside it. Every overlay is absolute against `.bp`.
+
+   READABILITY PASS
+   ----------------
+   The first version was grey-on-white and genuinely tiring to read. Four things
+   caused it and all four are fixed here:
+
+     · TYPE WAS TOO SMALL. Port labels sat at .55rem (8.8px) and param labels at
+       .5rem (8px) — and the canvas is usually viewed at 85-92% zoom, so those
+       landed near 7px on screen. Everything moved up a notch.
+     · TEXT CONTRAST WAS TOO LOW. Secondary text was #63697a and tertiary
+       #9299a6; at those sizes that is below comfortable. Both darkened.
+     · THE GROUND WAS TOO CLOSE TO THE CARD. #eeeeef behind #ffffff is a
+       17-point delta, so cards did not read as objects — the screen was one
+       undifferentiated field of near-white. The ground is deeper now and the
+       cards keep pure white, which is what gives them an edge.
+     · IT WAS ENTIRELY NEUTRAL. Eight near-identical greys and no colour
+       anchors. Status is now a tinted pill, insets carry a real tint instead of
+       being white-on-white, and the grey ramp is down to three steps.
+   ============================================================================== */
+
+.bp {
+  --bp-sans: 'Inter Tight', Inter, system-ui, -apple-system, 'Segoe UI',
+             'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --bp-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* ── light (default) ── */
+  --bp-bg: #e7e9f0;                       /* ground: deep enough that white reads as raised */
+  --bp-wash1: rgba(37, 71, 244, .07);
+  --bp-wash2: rgba(124, 92, 214, .055);
+  --bp-grid: rgba(28, 32, 48, .10);
+  --bp-node: #fff;
+  --bp-edge: #d7dae4;
+  --bp-edge2: #b6bccb;
+  --bp-hair: rgba(24, 28, 42, .08);
+  --bp-tx: #14161d;
+  --bp-tx2: #4d5462;
+  --bp-tx3: #7a8190;
+  --bp-acc: #2547f4;
+  --bp-acc-tx: #1c34b8;
+  --bp-acc-soft: rgba(37, 71, 244, .09);
+  --bp-acc-line: rgba(37, 71, 244, .28);
+  --bp-acc-ring: rgba(37, 71, 244, .20);
+  --bp-acc-glow: rgba(37, 71, 244, .32);
+  --bp-ok: #15803d;
+  --bp-ok-bg: rgba(21, 128, 61, .10);
+  --bp-est: #b06a08;
+  --bp-est-bg: rgba(176, 106, 8, .11);
+  --bp-bad: #b52d1c;
+  --bp-bad-bg: rgba(181, 45, 28, .10);
+  --bp-sel: #c07d0a;
+  --bp-sel-ring: rgba(192, 125, 10, .30);
+  /* A 1.6px wire on paper has only contrast to work with — the dark theme can
+     lean on a glow, this one cannot. */
+  --bp-wire: #a7adbb;
+  --bp-wire-done: #6d7484;
+  --bp-inset: #f1f3f9;                    /* preview panel — a real tint, not near-white */
+  --bp-chip: #edeff6;                     /* param pill */
+  --bp-code: #f3f5fa;
+  --bp-code-ok-bg: #eef6f1;
+  --bp-code-ok-line: #c6ddcd;
+  --bp-sh: 0 1px 2px rgba(20, 24, 40, .07), 0 6px 16px rgba(20, 24, 40, .08);
+  --bp-sh-run: 0 0 0 1px var(--bp-acc-ring), 0 8px 24px rgba(37, 71, 244, .18);
+  --bp-sh-sel: 0 0 0 2px var(--bp-sel-ring), 0 8px 24px rgba(20, 24, 40, .16);
+  --bp-sh-float: 0 2px 6px rgba(20, 24, 40, .08), 0 12px 28px rgba(20, 24, 40, .14);
+  --bp-sh-dr: -14px 0 40px rgba(20, 24, 40, .14);
+  --bp-glass: rgba(255, 255, 255, .94);
+  --bp-btn-hover: #edeff6;
+  --bp-port-q: #c47a0d;
+  --bp-port-json: #6d4fd0;
+  --bp-port-pop: #15803d;
+  --bp-port-log: #1d4ed8;
+  --bp-port-rep: #a821b8;
+  --bp-port-chart: #0e7490;
+  --bp-dot-idle: #c3c8d4;
+  --bp-idle-op: .78;
+}
+
+.bp[data-theme="dark"] {
+  --bp-bg: #0b0c11;
+  --bp-wash1: rgba(52, 68, 120, .30);
+  --bp-wash2: rgba(88, 60, 120, .18);
+  --bp-grid: rgba(255, 255, 255, .08);
+  --bp-node: #1a1c23;
+  --bp-edge: #2f323c;
+  --bp-edge2: #454a58;
+  --bp-hair: rgba(255, 255, 255, .06);
+  --bp-tx: #eef0f6;
+  --bp-tx2: #a9afbc;
+  --bp-tx3: #7d8495;
+  --bp-acc: #6d99ff;
+  --bp-acc-tx: #9db4e8;
+  --bp-acc-soft: rgba(109, 153, 255, .12);
+  --bp-acc-line: rgba(109, 153, 255, .26);
+  --bp-acc-ring: rgba(109, 153, 255, .38);
+  --bp-acc-glow: rgba(109, 153, 255, .55);
+  --bp-ok: #5fd88c;
+  --bp-ok-bg: rgba(95, 216, 140, .12);
+  --bp-est: #f2ba6a;
+  --bp-est-bg: rgba(242, 186, 106, .13);
+  --bp-bad: #f98d8d;
+  --bp-bad-bg: rgba(249, 141, 141, .12);
+  --bp-sel: #f5c14b;
+  --bp-sel-ring: rgba(245, 193, 75, .38);
+  --bp-wire: #424855;
+  --bp-wire-done: #626b7c;
+  --bp-inset: #14171e;
+  --bp-chip: #23262f;
+  --bp-code: #11141a;
+  --bp-code-ok-bg: #0e1512;
+  --bp-code-ok-line: #2a4033;
+  --bp-sh: 0 1px 2px rgba(0, 0, 0, .5), 0 10px 30px rgba(0, 0, 0, .5);
+  --bp-sh-run: 0 0 0 1px var(--bp-acc-ring), 0 10px 34px rgba(30, 52, 120, .5);
+  --bp-sh-sel: 0 0 0 2px var(--bp-sel-ring), 0 12px 36px rgba(0, 0, 0, .6);
+  --bp-sh-float: 0 12px 36px rgba(0, 0, 0, .55);
+  --bp-sh-dr: -18px 0 46px rgba(0, 0, 0, .5);
+  --bp-glass: rgba(19, 21, 27, .94);
+  --bp-btn-hover: #262a33;
+  --bp-port-q: #f5a524;
+  --bp-port-json: #a78bfa;
+  --bp-port-pop: #4ade80;
+  --bp-port-log: #60a5fa;
+  --bp-port-rep: #f0abfc;
+  --bp-port-chart: #22d3ee;
+  --bp-dot-idle: #363c48;
+  /* Queued at .78 is right on paper and washed out on ink; at .5 it is the
+     other way round. The one value that genuinely differs per theme. */
+  --bp-idle-op: .52;
+}
+
+.bp {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bp-bg);
+  color: var(--bp-tx);
+  font-family: var(--bp-sans);
+  user-select: none;
+}
+.bp *, .bp *::before, .bp *::after { box-sizing: border-box; }
+.bp button { font: inherit; cursor: pointer; color: inherit; }
+
+/* ── pan/zoom surface ─────────────────────────────────────────────────────── */
+.bp-stage {
+  position: absolute; inset: 0; overflow: hidden; cursor: grab;
+  background:
+    radial-gradient(1200px 760px at 38% 30%, var(--bp-wash1), transparent 72%),
+    radial-gradient(860px 640px at 84% 80%, var(--bp-wash2), transparent 72%),
+    var(--bp-bg);
+}
+.bp-stage.is-drag { cursor: grabbing; }
+.bp-dots {
+  position: absolute; inset: -2000px; pointer-events: none;
+  background-image: radial-gradient(var(--bp-grid) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+/* NO permanent `will-change: transform` here.
+   It promotes this subtree to its own compositing layer, and a promoted layer
+   is rasterised ONCE and then resampled by the GPU for every later transform —
+   so `scale(1.22)` upscaled a bitmap rendered at 1.0 instead of re-laying out
+   the text at 1.22. That is what made every label on the canvas look soft, and
+   why zooming IN made it worse rather than better.
+   The hint is added only for the duration of a pan/zoom/drag gesture (see
+   `.is-moving`), which is where it actually buys smoothness, and removed
+   afterwards so the browser re-rasterises the text crisply at the final scale. */
+.bp-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.bp-world.is-moving { will-change: transform; }
+.bp-wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+
+/* ── wires ────────────────────────────────────────────────────────────────── */
+.bp-w { fill: none; stroke: var(--bp-wire); stroke-width: 1.7; }
+.bp-w.is-done { stroke: var(--bp-wire-done); }
+.bp-w.is-on {
+  stroke: var(--bp-acc); stroke-width: 2.3;
+  filter: drop-shadow(0 0 6px var(--bp-acc-glow));
+}
+.bp-w.is-flow { stroke-dasharray: 5 9; animation: bp-flow 1s linear infinite; }
+@keyframes bp-flow { to { stroke-dashoffset: -14; } }
+
+/* ── node ─────────────────────────────────────────────────────────────────── */
+.bp-n {
+  position: absolute; width: 224px; border-radius: 14px;
+  background: var(--bp-node);
+  border: 1px solid var(--bp-edge); box-shadow: var(--bp-sh);
+  /* left/top are in the transition because the layout RE-RUNS as the run grows:
+     a node's column can change once later nodes shift the graph's depths, and a
+     card that teleports to its new slot is unreadable. Slower than the state
+     transitions so a re-flow reads as movement rather than a glitch. */
+  transition: border-color .14s, box-shadow .14s, transform .14s, opacity .2s,
+              left .34s cubic-bezier(.22, .61, .36, 1),
+              top .34s cubic-bezier(.22, .61, .36, 1);
+}
+.bp-n:hover { border-color: var(--bp-edge2); transform: translateY(-1px); }
+.bp-n.is-run { border-color: var(--bp-acc); box-shadow: var(--bp-sh-run); }
+.bp-n.is-failed { border-color: var(--bp-bad); }
+.bp-n.is-sel { border-color: var(--bp-sel); box-shadow: var(--bp-sh-sel); }
+/* Not started: dashed, flat, dimmed. It reads as a slot the run has not
+   reached rather than as a card that failed to load. */
+.bp-n.is-queued {
+  opacity: var(--bp-idle-op); box-shadow: none;
+  border-style: dashed; background: transparent;
+}
+.bp-n.is-queued:hover { transform: none; }
+
+.bp-n__h {
+  display: flex; align-items: center; gap: .45rem; padding: .55rem .65rem .5rem;
+  cursor: grab; border-bottom: 1px solid var(--bp-hair);
+}
+.bp-n__h:active { cursor: grabbing; }
+.bp-n__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bp-dot-idle); flex: none; }
+.bp-n.is-done .bp-n__dot { background: var(--bp-ok); }
+.bp-n.is-failed .bp-n__dot { background: var(--bp-bad); }
+.bp-n.is-run .bp-n__dot {
+  background: var(--bp-acc); box-shadow: 0 0 0 3px var(--bp-acc-ring);
+  animation: bp-pulse 1.1s ease-in-out infinite;
+}
+@keyframes bp-pulse { 50% { box-shadow: 0 0 0 6px var(--bp-acc-soft); } }
+.bp-n__t {
+  font-size: .78rem; font-weight: 650; letter-spacing: -.012em; flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bp-tx);
+}
+/* Status as a tinted pill, not bare coloured text. It is the only colour a card
+   carries at rest, so it has to be the thing the eye lands on. */
+.bp-n__s {
+  font-family: var(--bp-mono); font-size: .53rem; letter-spacing: .07em;
+  text-transform: uppercase; font-weight: 650; flex: none;
+  padding: .14rem .34rem; border-radius: 5px;
+  color: var(--bp-tx3); background: var(--bp-chip);
+}
+.bp-n.is-run .bp-n__s { color: var(--bp-acc); background: var(--bp-acc-soft); }
+.bp-n.is-done .bp-n__s { color: var(--bp-ok); background: var(--bp-ok-bg); }
+.bp-n.is-failed .bp-n__s { color: var(--bp-bad); background: var(--bp-bad-bg); }
+.bp-n__tool {
+  margin: .48rem .65rem 0; font-family: var(--bp-mono); font-size: .6rem;
+  color: var(--bp-acc-tx); background: var(--bp-acc-soft);
+  border: 1px solid var(--bp-acc-line); border-radius: 6px;
+  padding: .18rem .38rem; display: inline-block; max-width: calc(100% - 1.3rem);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bp-n__b { padding: .1rem .65rem .6rem; }
+
+/* Ports: the coloured dot sits ON the card edge, its label inside. */
+.bp-p {
+  position: relative; display: flex; align-items: center; gap: .42rem;
+  font-family: var(--bp-mono); font-size: .58rem; color: var(--bp-tx2);
+  padding: .22rem 0; min-height: 1.1rem;
+}
+.bp-p.is-out { justify-content: flex-end; }
+.bp-p b {
+  width: 8px; height: 8px; border-radius: 50%; position: absolute; top: 50%;
+  margin-top: -4px; box-shadow: 0 0 0 2.5px var(--bp-node);
+}
+.bp-p.is-in b { left: -11px; }
+.bp-p.is-out b { right: -11px; }
+.bp-p span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-pk--q { background: var(--bp-port-q); }
+.bp-pk--json { background: var(--bp-port-json); }
+.bp-pk--pop { background: var(--bp-port-pop); }
+.bp-pk--log { background: var(--bp-port-log); }
+.bp-pk--rep { background: var(--bp-port-rep); }
+.bp-pk--chart { background: var(--bp-port-chart); }
+
+.bp-n__f {
+  display: flex; justify-content: space-between; gap: .4rem; margin-top: .5rem;
+  padding-top: .45rem; border-top: 1px solid var(--bp-hair);
+  font-family: var(--bp-mono); font-size: .56rem; color: var(--bp-tx3);
+}
+.bp-n__f b { color: var(--bp-tx2); font-weight: 650; }
+.bp-n__note { margin-top: .4rem; font-size: .6rem; line-height: 1.45; color: var(--bp-tx3); }
+
+/* ── in-card preview: what the step actually wrote ────────────────────────── */
+.bp-pv {
+  margin: .5rem .65rem .1rem; border: 1px solid var(--bp-hair);
+  border-radius: 10px; overflow: hidden; background: var(--bp-inset);
+}
+.bp-pv__t {
+  font-family: var(--bp-mono); font-size: .54rem; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--bp-tx3); padding: .4rem .5rem .22rem;
+  font-weight: 650;
+}
+.bp-pv__l { padding: .1rem .5rem .5rem; display: grid; gap: .24rem; }
+.bp-pv__l > div { font-size: .58rem; line-height: 1.35; color: var(--bp-tx2); display: flex; gap: .34rem; }
+.bp-pv__l i { font-style: normal; font-family: var(--bp-mono); color: var(--bp-tx3); flex: none; }
+.bp-pv__l span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-pv__more { color: var(--bp-tx3); font-family: var(--bp-mono); font-size: .53rem; }
+
+/* IN PROGRESS. A running node used to render an empty body — the timer ticked,
+   the bar swept, and nothing said what was being worked on or what would come
+   out of it. Now it names the artefact being written, with the pixel-grid
+   loader from docs/loading.md as the "this is working" signal, so the content
+   that lands at stage_end arrives where the placeholder was rather than
+   appearing from nowhere. */
+.bp-pv.is-wip { border-color: var(--bp-acc-line); background: var(--bp-acc-soft); }
+.bp-pv.is-wip .bp-pv__t { color: var(--bp-acc-tx); }
+
+/* Ported from docs/loading.md. Three columns of 4px cells; each cell pulses on
+   its own delay so the lit band travels rightward. The per-cell delay is set
+   inline from CHEVRON in blueprint.js — keeping the formula in one place. */
+.bp-load {
+  display: flex; align-items: center; gap: .5rem;
+  padding: .5rem .55rem .55rem;
+}
+.bp-load__g {
+  display: grid; grid-template-columns: repeat(3, 4px); gap: 1.5px; flex: none;
+}
+.bp-load__g i {
+  width: 4px; height: 4px; border-radius: 1px; background: var(--bp-acc);
+  opacity: .15; animation: bp-pixel 650ms ease-in-out infinite;
+}
+@keyframes bp-pixel { 0%, 100% { opacity: .12; } 50% { opacity: 1; } }
+/* The label is the gradient, clipped to the glyphs, swept right to left —
+   which reads as the text itself being worked on. */
+.bp-load__l {
+  font-size: .68rem; font-weight: 600; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg,
+    var(--bp-tx3) 35%, var(--bp-acc-tx) 50%, var(--bp-tx3) 65%);
+  background-size: 200% 100%;
+  animation: bp-shimmer-text 1.4s linear infinite;
+}
+@keyframes bp-shimmer-text {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+/* Reduced motion freezes the grid to its dim state, as the source component
+   does; the elapsed time in the footer still ticks. */
+@media (prefers-reduced-motion: reduce) {
+  .bp-load__g i { animation: none; opacity: .35; }
+  .bp-load__l {
+    animation: none; color: var(--bp-acc-tx); background-image: none;
+    -webkit-background-clip: border-box; background-clip: border-box;
+  }
+}
+
+/* NOT STARTED. Says what it will take and write — the ports already carry the
+   names, this puts the output where the result will later appear. */
+.bp-pv.is-todo { background: transparent; border-style: dashed; }
+.bp-pv.is-todo .bp-pv__l > div { color: var(--bp-tx3); }
+
+/* ── the reveal ────────────────────────────────────────────────────────────
+   The result lands the moment stage_end arrives — in one frame the panel goes
+   from a loader to a block of text. That reads as a flash, and a flash is the
+   one thing that makes a real result look fake.
+
+   So the panel cross-fades up into place and its rows unroll behind it, each
+   one 45ms after the last. The animations run on INSERTION — patch() replaces
+   the panel's innerHTML, so the nodes are new DOM and CSS animations start on
+   their own. No class juggling, no forced reflow to restart anything. */
+.bp-pv.is-new {
+  animation: bp-panel .34s cubic-bezier(.22, .61, .36, 1) both;
+  transform-origin: 50% 0;
+}
+@keyframes bp-panel {
+  from { opacity: 0; transform: translateY(-4px) scaleY(.94); }
+  to   { opacity: 1; transform: none; }
+}
+.bp-pv.is-new .bp-pv__l > div {
+  animation: bp-row .3s ease-out both;
+  /* --i is set inline per row, so the stagger costs no extra selectors. */
+  animation-delay: calc(120ms + var(--i, 0) * 45ms);
+}
+@keyframes bp-row {
+  from { opacity: 0; transform: translateY(5px); }
+  to   { opacity: 1; transform: none; }
+}
+/* The heading arrives first — it is what tells you what the rows are about. */
+.bp-pv.is-new .bp-pv__t { animation: bp-row .26s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-pv.is-new,
+  .bp-pv.is-new .bp-pv__t,
+  .bp-pv.is-new .bp-pv__l > div { animation: none; }
+  .bp-n { transition: none; }
+}
+
+/* Compact: the whole pipeline at a glance. The detail is not lost — it is one
+   click away in the drawer, which already carries more than the card did. */
+.bp.is-compact .bp-pv,
+.bp.is-compact .bp-p span { display: none; }
+.bp.is-compact .bp-p { padding: .1rem 0; min-height: .55rem; }
+.bp.is-compact .bp-n { width: 182px; }
+/* Without this the card keeps the vertical room the preview used to occupy,
+   and every chip carries a band of empty white in its middle. */
+.bp.is-compact .bp-n__b { padding: .1rem .65rem .5rem; }
+.bp.is-compact .bp-n__tool { margin-top: .34rem; }
+.bp.is-compact .bp-n__f { margin-top: .34rem; padding-top: .34rem; }
+
+/* ── "where the run is now" ───────────────────────────────────────────────── */
+.bp-now {
+  position: absolute; left: .85rem; top: .85rem; z-index: 4; max-width: 18rem;
+  background: var(--bp-glass); border: 1px solid var(--bp-edge);
+  border-radius: 13px; padding: .65rem .8rem .7rem;
+  backdrop-filter: blur(10px); box-shadow: var(--bp-sh-float);
+  cursor: pointer;
+}
+.bp-now__k {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  font-family: var(--bp-mono); font-size: .54rem;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--bp-tx3);
+  font-weight: 650;
+}
+.bp-now__x { font-style: normal; font-size: .7rem; line-height: 1; color: var(--bp-tx3); }
+.bp-now.is-min { padding-bottom: .55rem; }
+.bp-now.is-min .bp-now__sub,
+.bp-now.is-min .bp-now__next,
+.bp-now.is-min .bp-now__mt { display: none; }
+.bp-now.is-min .bp-now__h { font-size: .84rem; margin-top: .2rem; }
+.bp-now.is-min .bp-now__ln { margin-top: .4rem; }
+.bp-now__h {
+  font-size: 1.04rem; font-weight: 800; letter-spacing: -.024em; margin-top: .26rem;
+  line-height: 1.2; display: flex; align-items: center; gap: .42rem;
+}
+.bp-now__h s {
+  text-decoration: none; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--bp-acc); box-shadow: 0 0 0 3px var(--bp-acc-ring);
+  flex: none; animation: bp-pulse 1.1s ease-in-out infinite;
+}
+.bp-now__h.is-done s { background: var(--bp-ok); animation: none; box-shadow: 0 0 0 3px var(--bp-ok-bg); }
+.bp-now__h.is-failed s { background: var(--bp-bad); animation: none; box-shadow: 0 0 0 3px var(--bp-bad-bg); }
+.bp-now__h span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-now__sub { font-size: .68rem; color: var(--bp-tx2); margin-top: .32rem; line-height: 1.5; }
+.bp-now__sub code { font-family: var(--bp-mono); font-size: .62rem; color: var(--bp-acc-tx); }
+.bp-now__next {
+  margin-top: .5rem; padding-top: .45rem; border-top: 1px solid var(--bp-hair);
+  font-family: var(--bp-mono); font-size: .55rem; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--bp-tx3); font-weight: 650;
+}
+.bp-now__next b {
+  display: block; font-family: var(--bp-sans); font-size: .74rem; font-weight: 650;
+  letter-spacing: 0; text-transform: none; color: var(--bp-tx2); margin-top: .16rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bp-now__next span {
+  font-family: var(--bp-mono); font-size: .58rem; text-transform: none;
+  letter-spacing: 0; color: var(--bp-tx3); font-weight: 400;
+}
+.bp-now__ln { display: flex; gap: 3px; margin-top: .55rem; }
+.bp-now__ln i { flex: 1; height: 4px; border-radius: 2px; background: var(--bp-dot-idle); }
+.bp-now__ln i.is-done { background: var(--bp-ok); }
+.bp-now__ln i.is-run { background: var(--bp-acc); }
+.bp-now__ln i.is-failed { background: var(--bp-bad); }
+.bp-now__mt {
+  font-family: var(--bp-mono); font-size: .56rem; color: var(--bp-tx3); margin-top: .45rem;
+}
+
+/* ── floating toolbar ─────────────────────────────────────────────────────── */
+.bp-bar {
+  position: absolute; left: 50%; bottom: .95rem; transform: translateX(-50%);
+  z-index: 4; display: flex; align-items: center; gap: .28rem;
+  background: var(--bp-glass); border: 1px solid var(--bp-edge);
+  border-radius: 13px; padding: .36rem .42rem; box-shadow: var(--bp-sh-float);
+  backdrop-filter: blur(10px); max-width: calc(100% - 2rem);
+}
+.bp-bar button {
+  height: 29px; min-width: 29px; border-radius: 8px; background: transparent;
+  border: 1px solid transparent; color: var(--bp-tx2); font-size: .74rem;
+  display: grid; place-items: center; padding: 0 .36rem;
+}
+.bp-bar button:hover { background: var(--bp-btn-hover); color: var(--bp-tx); }
+.bp-bar button.is-on { background: var(--bp-acc); border-color: var(--bp-acc); color: #fff; }
+.bp-bar__sep { width: 1px; height: 18px; background: var(--bp-edge); margin: 0 .2rem; }
+.bp-bar__z {
+  font-family: var(--bp-mono); font-size: .6rem; color: var(--bp-tx2);
+  min-width: 2.7rem; text-align: center; font-weight: 650;
+}
+.bp-bar input[type=range] { width: 10rem; accent-color: var(--bp-acc); height: 4px; }
+.bp-bar__t {
+  font-family: var(--bp-mono); font-size: .58rem; color: var(--bp-tx3);
+  white-space: nowrap; padding: 0 .34rem;
+}
+.bp-bar__t b { color: var(--bp-tx); font-weight: 650; }
+
+/* ── evidence drawer ──────────────────────────────────────────────────────── */
+.bp-dr {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(24rem, 64%);
+  z-index: 5; background: var(--bp-node); border-left: 1px solid var(--bp-edge);
+  overflow-y: auto; transform: translateX(101%);
+  transition: transform .22s cubic-bezier(.4, 0, .2, 1); box-shadow: var(--bp-sh-dr);
+}
+.bp-dr.is-on { transform: none; }
+.bp-dr__h {
+  position: sticky; top: 0; z-index: 2; background: var(--bp-node);
+  border-bottom: 1px solid var(--bp-edge); padding: .75rem .9rem .65rem;
+  display: flex; align-items: flex-start; gap: .6rem;
+}
+.bp-dr__h b { font-size: .88rem; font-weight: 750; flex: 1; line-height: 1.3; min-width: 0; }
+.bp-dr__h code {
+  font-family: var(--bp-mono); font-size: .58rem; color: var(--bp-tx3);
+  display: block; margin-top: .2rem; font-weight: 400; word-break: break-all;
+}
+.bp-dr__x {
+  border: 1px solid var(--bp-edge); background: var(--bp-node); border-radius: 7px;
+  width: 25px; height: 25px; color: var(--bp-tx2); font-size: .74rem; flex: none;
+  display: grid; place-items: center;
+}
+.bp-dr__x:hover { color: var(--bp-tx); border-color: var(--bp-edge2); }
+
+/* Output / Call / About. Sticky under the header so switching panes does not
+   require scrolling back up to find the control that switched them. */
+.bp-dr__tabs {
+  position: sticky; top: 3.4rem; z-index: 2; display: flex; gap: .2rem;
+  padding: .5rem .9rem .55rem; background: var(--bp-node);
+  border-bottom: 1px solid var(--bp-edge);
+}
+.bp-dr__tabs button {
+  border: 1px solid transparent; background: transparent; border-radius: 8px;
+  padding: .3rem .62rem; font-size: .7rem; font-weight: 600; color: var(--bp-tx3);
+}
+.bp-dr__tabs button:hover { color: var(--bp-tx); background: var(--bp-btn-hover); }
+.bp-dr__tabs button.is-on {
+  background: var(--bp-acc-soft); border-color: var(--bp-acc-line);
+  color: var(--bp-acc-tx); font-weight: 650;
+}
+.bp-dr__body { padding-bottom: 1.4rem; }
+
+/* A distribution. The bar is relative to the largest row, not to a total —
+   these answer "where does the weight sit", and a 3% slice of a total is
+   invisible at this width. */
+.bp-dist { margin: .3rem .9rem 0; display: grid; gap: .3rem; }
+.bp-dist__r {
+  display: grid; grid-template-columns: minmax(0, 7.5rem) 1fr auto;
+  align-items: center; gap: .5rem;
+}
+.bp-dist__l {
+  font-size: .66rem; color: var(--bp-tx2); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.bp-dist__b {
+  display: block; height: 7px; background: var(--bp-chip);
+  border-radius: 4px; overflow: hidden;
+}
+.bp-dist__b i { display: block; height: 100%; background: var(--bp-acc); border-radius: inherit; }
+.bp-dist__q {
+  font-family: var(--bp-mono); font-size: .62rem; font-weight: 650;
+  color: var(--bp-tx); min-width: 1.6rem; text-align: right;
+}
+.bp-note {
+  margin: 0 .9rem .35rem; font-size: .64rem; line-height: 1.5; color: var(--bp-tx3);
+}
+
+/* ── plots ─────────────────────────────────────────────────────────────────
+   House mark rules, applied: 2px lines with round caps, hairline SOLID axes
+   one step off the surface (never dashed — dashing reads as "projection"), a
+   2px surface ring on dots so overlapping marks stay countable, and selective
+   direct labels rather than a number on every point. Every mark is the single
+   accent hue: one series, so there is no categorical palette here to validate
+   and nothing that could collide under colour-vision deficiency. */
+.bp-chart { margin: .35rem .9rem 0; }
+.bp-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.bp-chart__ax {
+  display: flex; justify-content: space-between; gap: .5rem; margin-top: .3rem;
+  font-family: var(--bp-mono); font-size: .55rem; color: var(--bp-tx3);
+}
+.bp-chart__ax span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-ax { stroke: var(--bp-edge2); stroke-width: 1; }
+.bp-grid { stroke: var(--bp-hair); stroke-width: 1; }
+.bp-tick { font-family: var(--bp-mono); font-size: 8px; fill: var(--bp-tx3); }
+
+.bp-area { height: 64px; }
+.bp-area__f { fill: var(--bp-acc); opacity: .12; }
+.bp-area__l {
+  fill: none; stroke: var(--bp-acc); stroke-width: 2;
+  stroke-linejoin: round; stroke-linecap: round;
+  /* Non-scaling so the 2px stroke stays 2px under preserveAspectRatio="none",
+     which would otherwise stretch it horizontally with the viewBox. */
+  vector-effect: non-scaling-stroke;
+}
+.bp-area__d { fill: var(--bp-acc); opacity: 0; }
+.bp-area__d.is-on {
+  opacity: 1; stroke: var(--bp-node); stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.bp-area:hover .bp-area__d { opacity: .55; }
+
+.bp-xy__d {
+  fill: var(--bp-acc); fill-opacity: .55;
+  stroke: var(--bp-node); stroke-width: 2;
+}
+.bp-xy__d.is-on { fill-opacity: 1; }
+.bp-xy__d:hover { fill-opacity: 1; }
+
+/* Hand-off to Population rather than a second persona browser in a 24rem pane. */
+.bp-jump {
+  display: block; width: calc(100% - 1.8rem); margin: 1rem .9rem 0;
+  border: 1px solid var(--bp-acc-line); background: var(--bp-acc-soft);
+  color: var(--bp-acc-tx); border-radius: 9px; padding: .5rem .6rem;
+  font-size: .72rem; font-weight: 650; text-align: left;
+}
+.bp-jump:hover { border-color: var(--bp-acc); }
+.bp-dk {
+  font-family: var(--bp-mono); font-size: .55rem; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--bp-tx3); font-weight: 650;
+  margin: .95rem .9rem .3rem;
+}
+.bp-dv { font-size: .76rem; line-height: 1.6; color: var(--bp-tx2); margin: 0 .9rem; }
+.bp-dv code { font-family: var(--bp-mono); font-size: .68rem; color: var(--bp-acc-tx); }
+.bp-dr pre {
+  margin: .22rem .9rem 0; font-family: var(--bp-mono); font-size: .63rem;
+  line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+  background: var(--bp-code); border: 1px solid var(--bp-hair); border-radius: 9px;
+  padding: .55rem .6rem; color: var(--bp-tx); max-height: 15rem; overflow: auto;
+}
+.bp-dr pre.bp-out { border-color: var(--bp-code-ok-line); background: var(--bp-code-ok-bg); }
+.bp-full {
+  margin: .32rem .9rem 0; border: 1px solid var(--bp-edge); background: var(--bp-node);
+  border-radius: 7px; font-family: var(--bp-mono); font-size: .58rem;
+  color: var(--bp-tx2); padding: .26rem .5rem;
+}
+.bp-full:hover { color: var(--bp-tx); border-color: var(--bp-edge2); }
+.bp-cells { display: flex; gap: .38rem; margin: .7rem .9rem 0; }
+.bp-cells > div {
+  flex: 1; min-width: 0; background: var(--bp-inset); border: 1px solid var(--bp-hair);
+  border-radius: 9px; padding: .45rem .5rem; font-family: var(--bp-mono);
+  font-size: .68rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis;
+}
+.bp-cells i {
+  display: block; font-style: normal; font-size: .5rem; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--bp-tx3); font-weight: 650; margin-bottom: .22rem;
+}
+.bp-at { width: 100%; border-collapse: collapse; font-size: .65rem; margin-top: .3rem; }
+.bp-at th {
+  text-align: left; font-family: var(--bp-mono); font-size: .5rem; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--bp-tx3); font-weight: 650;
+  border-bottom: 1px solid var(--bp-edge2); padding: 0 .9rem .26rem;
+}
+.bp-at td {
+  border-bottom: 1px solid var(--bp-hair); padding: .34rem .9rem;
+  vertical-align: top; line-height: 1.45; color: var(--bp-tx2);
+}
+.bp-at td:first-child { font-family: var(--bp-mono); width: 36%; color: var(--bp-tx); }
+.bp-at tr.is-est td { background: var(--bp-est-bg); }
+.bp-src {
+  font-family: var(--bp-mono); font-size: .55rem; padding: .12rem .32rem;
+  border-radius: 4px; white-space: nowrap; font-weight: 650;
+}
+.bp-src--g { background: var(--bp-acc-soft); color: var(--bp-acc-tx); }
+.bp-src--r { background: var(--bp-ok-bg); color: var(--bp-ok); }
+.bp-src--e { background: var(--bp-est-bg); color: var(--bp-est); }
+.bp-li { margin: .32rem .9rem 0; padding: 0; list-style: none; }
+.bp-li li {
+  font-size: .69rem; line-height: 1.5; padding: .3rem 0;
+  border-bottom: 1px solid var(--bp-hair); display: flex; gap: .55rem; color: var(--bp-tx2);
+}
+.bp-li li i {
+  font-style: normal; font-family: var(--bp-mono); font-size: .58rem;
+  color: var(--bp-tx3); flex: none; min-width: 1.8rem;
+}
+.bp-li li span { min-width: 0; }
+.bp-li li s { text-decoration: none; display: block; font-size: .62rem; color: var(--bp-tx3); margin-top: .12rem; }
+
+/* A fully specified row: the thing, a qualifier, the substance, then chips.
+   The extractors have been producing all four for a while; only the first was
+   being rendered, which is how a persona carrying an objective, a constraint
+   and an authority score showed up as a bare name. */
+.bp-li--rich li { display: block; padding: .45rem 0; }
+.bp-li--rich li > span { display: block; }
+.bp-li--rich b { font-size: .72rem; font-weight: 650; color: var(--bp-tx); line-height: 1.35; }
+.bp-li--rich .bp-q {
+  font-style: normal; font-family: var(--bp-mono); font-size: .58rem;
+  color: var(--bp-acc-tx); display: block; margin-top: .1rem;
+}
+.bp-li--rich s { font-size: .66rem; line-height: 1.5; color: var(--bp-tx2); margin-top: .2rem; }
+.bp-li--rich em {
+  display: flex; flex-wrap: wrap; gap: .28rem; margin-top: .26rem; font-style: normal;
+}
+.bp-li--rich em code {
+  font-family: var(--bp-mono); font-size: .56rem; font-weight: 650;
+  color: var(--bp-tx2); background: var(--bp-chip); border-radius: 4px;
+  padding: .1rem .3rem;
+}
+.bp-more { font-family: var(--bp-mono); font-size: .6rem; color: var(--bp-tx3); }
+
+/* ── a SET of short labels ─────────────────────────────────────────────────
+   Six one-word domains as six full-width rows with hairlines between them read
+   as a stack of headings and cost 200px of drawer. As chips they are one glance
+   and two lines — and the wrapping row is what says "these are a set" rather
+   than "these are records". */
+.bp-chips {
+  display: flex; flex-wrap: wrap; gap: .3rem; margin: .35rem .9rem 0;
+}
+.bp-chips > span {
+  font-size: .68rem; font-weight: 550; line-height: 1.35; color: var(--bp-tx);
+  background: var(--bp-inset); border: 1px solid var(--bp-hair);
+  border-radius: 7px; padding: .24rem .48rem;
+  animation: bp-row .28s ease-out both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+.bp-chips > em {
+  font-style: normal; font-family: var(--bp-mono); font-size: .6rem;
+  color: var(--bp-tx3); align-self: center; padding-left: .1rem;
+}
+
+/* ── ONE value ─────────────────────────────────────────────────────────────
+   A block with a single short label is a fact, not a list. Heading and value
+   share a line; the count in the heading ("— 1") is what a list would have
+   been telling you anyway. */
+.bp-kv {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: .8rem; margin: .8rem .9rem 0; padding-bottom: .45rem;
+  border-bottom: 1px solid var(--bp-hair);
+}
+.bp-kv i {
+  font-style: normal; font-family: var(--bp-mono); font-size: .55rem;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--bp-tx3);
+  font-weight: 650; flex: none;
+}
+.bp-kv b {
+  font-size: .78rem; font-weight: 650; color: var(--bp-tx); text-align: right;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* A single LONG value is prose — a report title, a summary, an opening
+   paragraph — and gets the leading prose wants. */
+.bp-dv--lead {
+  font-size: .78rem; line-height: 1.6; color: var(--bp-tx);
+  margin-top: .1rem;
+}
+
+/* Rich rows animate in on the same stagger as everything else. */
+.bp-li--rich li { animation: bp-row .28s ease-out both;
+  animation-delay: calc(var(--i, 0) * 28ms); }
+@media (prefers-reduced-motion: reduce) {
+  .bp-chips > span, .bp-li--rich li { animation: none; }
+}
+/* The card can only fit the first block, so it says how many it is not showing
+   rather than letting the reader assume that was all of it. */
+.bp-pv__rest {
+  margin: .3rem .65rem 0; font-family: var(--bp-mono); font-size: .54rem;
+  color: var(--bp-tx3);
+}
+.bp-art {
+  margin: .32rem .9rem 0; padding: .4rem 0; border-bottom: 1px solid var(--bp-hair);
+  display: flex; align-items: baseline; gap: .5rem;
+}
+.bp-art b { font-family: var(--bp-mono); font-size: .8rem; color: var(--bp-tx); flex: none; }
+.bp-art span { font-size: .65rem; color: var(--bp-tx3); line-height: 1.45; }
+.bp-hint { margin: .95rem .9rem 1.5rem; font-size: .66rem; line-height: 1.6; color: var(--bp-tx3); }
+/* Said where the number would have been, rather than printing a zero. A zero
+   here reads as "this run did none", which is a different claim from "we do
+   not record this yet". */
+.bp-todo {
+  margin: .32rem .9rem 0; font-size: .66rem; line-height: 1.6; color: var(--bp-tx3);
+  border-left: 2px solid var(--bp-edge2); padding-left: .55rem;
+}
+.bp-todo code { font-family: var(--bp-mono); font-size: .6rem; color: var(--bp-tx2); }
+.bp-todo b { color: var(--bp-tx2); font-weight: 650; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-n, .bp-dr { transition: none; }
+  .bp-n:hover { transform: none; }
+  .bp-w.is-flow { animation: none; }
+  .bp-n__dot, .bp-now__h s { animation: none; }
+}

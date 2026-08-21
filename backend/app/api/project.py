@@ -872,6 +872,85 @@ def project_report_md(project_id: str):
     return send_file(md_path, mimetype='text/markdown', as_attachment=False)
 
 
+@project_bp.route('/<project_id>/trace', methods=['GET'])
+def project_trace(project_id: str):
+    """Tail the run's observability trace from a byte offset.
+
+    The observatory polls this about once a second while a run is happening.
+    Byte offsets rather than page numbers: the reader seeks straight to where
+    it left off, so the cost of a poll stays flat as the file grows for half an
+    hour. `next` is what the caller sends back as `after`; `done` says the run
+    has finished writing, at which point the client can stop polling and the
+    same file replays as a finished trace.
+
+    Deliberately NOT server-sent events: this app runs gunicorn with
+    `--workers 1 --threads 8`, so every open SSE stream would hold one of the
+    eight threads the whole backend has for as long as somebody watched.
+
+    Auth is login-only. The trace carries prompts, which quote the customer's
+    uploaded material, so it is not exposed to share-token readers the way the
+    report and /data are.
+    """
+    from ..utils.auth import _verify_or_401
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+
+    d = _project_dir(project_id)
+    from ..utils import trace as _trace
+    if not (d / _trace.TRACE_NAME).exists():
+        # No trace is the normal state for every run made before the
+        # instrumentation landed. 200 with an empty page, not 404: the client
+        # should render "not recorded for this run", not an error.
+        return jsonify({"success": True, "events": [], "next": 0,
+                        "done": True, "instrumented": False})
+
+    try:
+        after = max(0, int(request.args.get('after', 0)))
+    except (TypeError, ValueError):
+        after = 0
+    events, nxt, _ = _trace.read_after(d, after)
+    # "Has the run stopped writing?" — the client needs this to stop polling.
+    status = {}
+    try:
+        sp = d / "04d_run_status_detail.json"
+        if sp.exists():
+            status = json.loads(sp.read_text(encoding="utf-8-sig", errors="replace"))
+    except (OSError, ValueError):
+        status = {}
+    return jsonify({
+        "success": True,
+        "events": events,
+        "next": nxt,
+        # A finished run stops the poll loop. `completed_at` is what the run
+        # writes when the last node closes.
+        "done": bool(status.get("completed_at")) or (d / "05c_report.md").exists(),
+        "instrumented": True,
+    })
+
+
+@project_bp.route('/<project_id>/trace/blob', methods=['GET'])
+def project_trace_blob(project_id: str):
+    """Fetch one string that was too long to inline in an event.
+
+    Events keep a 220-character preview and a (off, len) reference; the full
+    prompt or response is fetched only when someone opens that event. That is
+    what keeps the once-a-second poll cheap.
+    """
+    from ..utils.auth import _verify_or_401
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+    try:
+        off = max(0, int(request.args.get('off', 0)))
+        ln = max(0, int(request.args.get('len', 0)))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "bad range"}), 400
+    from ..utils import trace as _trace
+    return jsonify({"success": True,
+                    "text": _trace.read_blob(_project_dir(project_id), off, ln)})
+
+
 @project_bp.route('/<project_id>/report.pdf', methods=['GET'])
 def project_report_pdf(project_id: str):
     """Pre-generated (or lazily generated once) vector PDF of the report.

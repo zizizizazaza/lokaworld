@@ -63,38 +63,107 @@
 
 ---
 
-## 三、核心设计：事件模型
+## 三、核心设计：事件模型（v2 · 界面验证后修订）
 
-一条 trace = 一次运行。所有事件是同构的扁平记录，用 `parent` 串成树。
-扁平化是为了能**追加写、能断点续读、能在子进程里产生**（见第五节）。
+> **v1 → v2 变更说明**：v1 的模型是纸上推的一棵扁平 span 树。观测台界面先用
+> 重建的 demo trace 做了出来，暴露出三处 v1 采不到、但界面必须消费的数据。
+> **如果照 v1 埋点，采出来的数据这个界面用不了。** 以下是修订后的版本。
+
+### 3.1 事件流（保留 v1，微调）
+
+一条 trace = 一次运行。事件同构、扁平、用 `p` 串成树——这样才能**追加写、
+断点续读、在子进程里产生**（见第五节）。
 
 ```jsonc
 {
-  "t":     1723800000.123,   // 时间戳
-  "id":    "ev_7f3a",        // 事件 id
-  "p":     "ev_7f39",        // 父事件（构成 span 树）
-  "k":     "llm",            // 种类，见下表
-  "n":     "chat_json",      // 名称
-  "ag":    9,                // agent_id，可空
-  "r":     0,                // 轮次，可空
-  "ms":    1234,             // 耗时
-  "ok":    true,
-  "d":     { }               // 种类相关载荷
+  "t": 1723800000.123,   // 时间戳
+  "id": "ev_7f3a",
+  "p":  "ev_7f39",       // 父事件
+  "k":  "llm",           // 种类
+  "n":  "chat_json",
+  "ag": 9,               // agent_id，可空
+  "r":  0,               // 轮次，可空
+  "ms": 1234,
+  "ok": true,
+  "d":  { }              // 种类相关载荷
 }
 ```
 
-### 事件种类
+| `k` | `d` 关键字段 |
+|---|---|
+| `node` | node_id, 输入输出摘要 |
+| `agent_step` | **`attrs_read`**（本次读了哪些属性及其来源） |
+| `llm` | model, tin/tout, cost, **`input`/`output` 必须是对象不是字符串** |
+| `tool` | tool, args, result 摘要 |
+| `sample` | country, tier(deep/structural), observed[], estimated[] |
+| `fallback` | want, strategy, tag=`LLM_ESTIMATED` |
 
-| `k` | 含义 | `d` 关键字段 | 回答老板的哪一问 |
-|---|---|---|---|
-| `node` | 工作流节点 | node_id, 输入输出摘要 | 整体结构 |
-| `agent_step` | 一个 agent 的一次决策 | **`attrs_read`**（本次读了哪些属性） | 走的哪个属性 |
-| `llm` | 一次模型调用 | model, tokens, cost, prompt_ref, resp_ref | 推理过程 |
-| `tool` | 工具 / 方法调用 | tool, args, result 摘要 | 调用了哪些方法 |
-| `sample` | 人口池采样 | country, tier(deep/structural), observed[], estimated[] | 差异化基础 |
-| `fallback` | **属性缺失时的回退** | want, missing, strategy, tag=`LLM_ESTIMATED` | **没有这个属性会返回什么** |
+**v2 修订**：`llm` 的 `input`/`output` 原计划存字符串。界面把它们渲染成结构化
+JSON（`prompt / context / temperature / max_tokens / model`），对技术买家来说
+看到真实请求体比看一段散文更有说服力。埋点时直接存对象。
 
-`fallback` 和 `sample` 是这套东西真正的护城河，第四节展开。
+### 3.2 【新增】阶段聚合 `stages[]`
+
+v1 完全没有这一层，而它是界面的主干——观测台是围绕产品自己的 5 个阶段
+（studio 顶部 `Task Progress N/5`）组织的，不是围绕 span 树。
+
+```jsonc
+{
+  "i": 4, "slug": "simulate", "name": "Run the Simulation",
+  "nodes": [{ "n": "Simulate Optimistic…", "ms": 8950 }],
+  "calls": { "llm": 290, "tool": 88, "decisions": 290, "gaps": 142 },
+  "inputs":  ["Personas + the world"],
+  "outputs": [{ "f": "04e_actions.jsonl", "d": "每个机构每轮的每个决策", "kb": 238 }],
+  "workstream": [ /* 见 3.3 */ ],
+  "content":    [ /* 见 3.4 */ ]
+}
+```
+
+`STAGES` 的定义必须和 `src/screens/studio.js` 里的那份**逐字一致**，否则两个
+界面会在描述两条不同的流水线。
+
+### 3.3 【新增】workstream —— 这一步按顺序做了什么
+
+**界面最有价值的一栏，也是当前数据最少的一栏。** 它不是"产出了什么"（结果），
+而是"做了什么"（过程）：
+
+```jsonc
+{ "t": 8.662, "kind": "selected",
+  "title": "Governance Agent ranked organizations by causal control",
+  "detail": "Reduced 116 candidates to 6 core institutions" }
+```
+
+事件分类法（**v1 完全没有**，界面已在用，含图例）：
+
+| kind | 含义 |
+|---|---|
+| `reason` | 模型被要求做判断 |
+| `tool` | 某个方法/查询执行了 |
+| `selected` | 候选被收敛（n 个 → 保留 m 个） |
+| `recovered` | 发现缺口、补上、并打标 |
+| `state` | 产物落盘到运行目录 |
+
+**这是 P1 的核心产出。** 现在 demo 里每站只有 3–4 条，全是从产物反推的；真埋点
+之后才会有 `find_institutions() · 31 candidates returned` 这种粒度。
+
+### 3.4 【新增】阶段产出内容 `content[]`
+
+不是文件名和字节数（那是包装），是**里面的东西**：
+
+```jsonc
+{ "k": "Core organizations identified",
+  "v": [{ "n": "Economic Development Board",
+          "d": "Formulate and implement strategies to attract investments…" }] }
+```
+
+`n`/`d` 必须分成两个字段。早期版本用 `"名称 — 描述"` 一根字符串，界面无法分层
+排版，六条并排就是一坨没有入口的灰字。
+
+### 3.5 【新增】轮次聚合 `rounds[]`
+
+`[{ "r": 9, "acts": 85, "gaps": 38, "calls": 85, "agents": 24 }]`
+
+仿真站往下钻的第一层。
 
 ---
 
@@ -194,12 +263,41 @@ tab 加在 `studio.js:4455` 的 `TABS` 数组里（加一项 + 一个 render 分
 
 | 期 | 内容 | 产出 |
 |---|---|---|
-| **P1** | 事件模型 + `LLMClient` 埋点 + trace 接口 + tab 骨架（事件流 + 计数条） | 能看见推理过程；一个文件的埋点撬动 16 个调用方 |
+| **P1** ✅ 已完成 | 事件模型 + `LLMClient` 埋点 + trace 接口 + tab 骨架（事件流 + 计数条） | 能看见推理过程；一个文件的埋点撬动 16 个调用方 |
 | **P2** | `sample` / `fallback` + 属性来源戳 + 观测/估计配比 | **差异化成立**，销售可用 |
 | **P3** | `agent_step.attrs_read` + `tool` | 老板四问全部覆盖 |
 | **P4** | 报告结论 ↔ trace 双向跳转 | 从一句结论追到产出它的调用 |
 
 P1+P2 是"能拿出去讲"的最小集合。P3 工作量最大（要改 agent 循环），P4 依赖前三期。
+
+### P1 落地记录（2026-08-21）
+
+| 件 | 文件 |
+|---|---|
+| trace 写入器（JSONL + blob 溢出 + 并发安全） | `backend/app/utils/trace.py` |
+| `LLMClient.chat` 埋点 | `backend/app/utils/llm_client.py` |
+| 阶段生命周期 + `LOKA_RUN_DIR` | `backend/app/services/workflow_executor.py` |
+| 尾读接口 `GET /<pid>/trace?after=` + `/trace/blob` | `backend/app/api/project.py` |
+| 轮询客户端（1s 活跃 / 4s 空闲退避） | `src/lib/trace_client.js` |
+| 事件流 → 界面结构的折叠 `traceFromEvents()` | `src/components/observatory.js` |
+| 实时/回放双数据源切换 | `src/screens/studio.js` |
+
+**为什么按 `tool` 而不是 `node_id` 归站。** `WorkflowNode.id` 由 Manager Agent
+每次运行现编（模型里只约束了 `^[a-z0-9_]+$`），同一个问题跑两次 id 就不一样；
+`tool` 受 `AVAILABLE_TOOLS` 校验，是唯一稳定的把手。`LIVE_STAGES` 覆盖了全部 9
+个工具，漏一个的后果是那一站整场停在 `queued` 且没有任何报错。
+
+**四态取代了写死的 `complete`。** 站卡状态、进度条、聚焦徽章、Run health、
+Pipeline N/5 原先全是常量。只要观测台指向一次进行中的运行，这些就全是假的。
+现在一律由 `stage_start` / `stage_end.ok` 推出 `queued / running / complete /
+failed`，其中 `failed` 这一态界面此前完全不存在。
+
+同期删掉的三处"零值当事实"：实时流没有价格 → 不再打印 `$0.0000`；报告还没写出来
+→ 不再说"0 sections"；进度条不再恒为 `width:100%`（running 用不定长扫动，因为
+executor 只在节点结束时才报时长，中途没有诚实的百分比可填）。
+
+**尚未接上：** 阶段产物内容 `content[]`（3.4 节）实时下为空——产物文件要等该阶段
+写完才存在。回放态仍走 demo trace 的重建内容。
 
 ---
 
