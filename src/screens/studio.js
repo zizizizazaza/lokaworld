@@ -6061,6 +6061,12 @@ export function createStudio(onExit, onProfile) {
       + [90, 180, 270, 0, 90, 180, 90, 180, 270]
         .map((d) => `<i style="animation-delay:${d}ms"></i>`).join('')
       + `</span><span class="${NS}-ob-load-l">Reading the run trace</span></div>`;
+    // workHeaderHtml() rebuilds the tab strip, so its listeners are gone with
+    // the old DOM. Without this the tabs go dead the moment this branch paints
+    // — which is every visit to the Observatory, so the whole workbench looked
+    // stuck on this tab.
+    wireTabs();
+    wireProgress();
     // Nothing to ask about yet — this is the one case that needs a re-check.
     if (!keyed) return paintObNotice('waiting', true);
 
@@ -6112,6 +6118,12 @@ export function createStudio(onExit, onProfile) {
     const [h, p] = M[why] || M.error;
     work.innerHTML = workHeaderHtml()
       + `<div class="${NS}-ob-empty"><b>${h}</b><span>${p}</span></div>`;
+    // Same reason as the loader branch: this replaces the header, so the tab
+    // listeners have to be re-attached or the reader is stranded here. A notice
+    // is the MOST likely place to be stranded — every historical run lands on
+    // one, and the only thing to do from a notice is leave.
+    wireTabs();
+    wireProgress();
   }
 
   // Returns '' once a real trace is driving the tab, or the reason it is not.
