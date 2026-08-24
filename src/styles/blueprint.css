@@ -403,6 +403,126 @@
 .bp.is-compact .bp-n__tool { margin-top: .34rem; }
 .bp.is-compact .bp-n__f { margin-top: .34rem; padding-top: .34rem; }
 
+/* ── one line of plain language on every card ──────────────────────────────
+   A card carried its name and `ontology_generation()`. Both are engine
+   vocabulary, and the person this screen was built for has to be able to read
+   it without asking what a method name means. */
+.bp-n__plain {
+  margin: .42rem 0 .1rem; font-size: .63rem; line-height: 1.5;
+  color: var(--bp-tx2);
+}
+.bp.is-compact .bp-n__plain { display: none; }
+
+/* ── THE RUN, AS ONE PARAGRAPH ─────────────────────────────────────────────
+   The canvas answers "show me the details"; it never answered "what happened".
+   This is the first thing on screen and the way into the graph — every line
+   opens and centres its node. It is a panel rather than a separate tab because
+   the two are meant to be read together. */
+.bp-story {
+  position: absolute; left: 0; top: 0; bottom: 0; width: min(23rem, 46%);
+  z-index: 4; overflow-y: auto; padding-bottom: 4.5rem;
+  background: var(--bp-glass); border-right: 1px solid var(--bp-edge);
+  backdrop-filter: blur(12px); box-shadow: 14px 0 40px rgba(20, 24, 40, .10);
+  transform: translateX(-101%);
+  transition: transform .24s cubic-bezier(.4, 0, .2, 1);
+}
+.bp-story.is-on { transform: none; }
+.bp-story__h {
+  position: sticky; top: 0; z-index: 2; background: var(--bp-glass);
+  border-bottom: 1px solid var(--bp-edge); padding: .8rem .9rem .65rem;
+  display: flex; align-items: baseline; justify-content: space-between; gap: .6rem;
+}
+.bp-story__h b { font-size: .92rem; font-weight: 800; letter-spacing: -.02em; }
+.bp-story__x {
+  border: 1px solid var(--bp-edge); background: transparent; border-radius: 7px;
+  width: 23px; height: 23px; color: var(--bp-tx3); font-size: .68rem; flex: none;
+}
+.bp-story__x:hover { color: var(--bp-tx); border-color: var(--bp-edge2); }
+/* The question, set as the thing the whole run is an answer to. */
+.bp-story__q {
+  margin: .8rem .9rem 0; font-size: .84rem; font-weight: 650; line-height: 1.45;
+  color: var(--bp-tx);
+}
+.bp-story__m {
+  margin: .45rem .9rem .2rem; font-family: var(--bp-mono); font-size: .58rem;
+  color: var(--bp-tx3); line-height: 1.6;
+}
+.bp-story__ls { margin-top: .5rem; }
+.bp-story__l {
+  display: flex; gap: .6rem; width: 100%; text-align: left; background: none;
+  border: 0; border-top: 1px solid var(--bp-hair); padding: .6rem .9rem;
+  align-items: flex-start;
+}
+.bp-story__l:hover { background: var(--bp-inset); }
+.bp-story__i {
+  font-family: var(--bp-mono); font-size: .56rem; font-weight: 650;
+  width: 1.35rem; height: 1.35rem; border-radius: 50%; flex: none;
+  display: grid; place-items: center; margin-top: .1rem;
+  background: var(--bp-chip); color: var(--bp-tx3);
+}
+.bp-story__l.is-done .bp-story__i { background: var(--bp-ok-bg); color: var(--bp-ok); }
+.bp-story__l.is-run .bp-story__i {
+  background: var(--bp-acc-soft); color: var(--bp-acc);
+  box-shadow: 0 0 0 3px var(--bp-acc-ring);
+}
+.bp-story__l.is-failed .bp-story__i { background: var(--bp-bad-bg); color: var(--bp-bad); }
+.bp-story__b { min-width: 0; flex: 1; }
+.bp-story__b b {
+  display: block; font-size: .76rem; font-weight: 650; color: var(--bp-tx);
+  line-height: 1.35;
+}
+.bp-story__b s {
+  text-decoration: none; display: block; font-size: .66rem; line-height: 1.5;
+  color: var(--bp-tx3); margin-top: .12rem;
+}
+/* The figure the step produced. The number is the loud part — it is the reason
+   the line is worth reading. */
+.bp-story__b em {
+  font-style: normal; display: block; margin-top: .3rem; font-size: .66rem;
+  color: var(--bp-tx2);
+}
+.bp-story__b em i {
+  font-style: normal; font-family: var(--bp-mono); font-size: .88rem;
+  font-weight: 700; color: var(--bp-tx); margin-right: .28rem;
+}
+/* The running line carries the same loader as the card, so "this is working"
+   looks the same wherever it appears, plus its own elapsed. */
+.bp-story__b em.is-run {
+  color: var(--bp-acc); font-weight: 650;
+  display: flex; align-items: center; gap: .45rem;
+}
+.bp-story__b em.is-run .bp-load__g { flex: none; }
+.bp-story__b em.is-run .bp-load__l { font-size: .66rem; }
+.bp-story__b em.is-run b {
+  display: inline; font-family: var(--bp-mono); font-size: .66rem;
+  font-weight: 650; color: var(--bp-tx2); margin-left: auto;
+}
+.bp-story__b em.is-wait { color: var(--bp-tx3); }
+.bp-story__b em.is-bad { color: var(--bp-bad); font-weight: 650; }
+/* What it ended on. */
+.bp-story__r {
+  margin: .9rem .9rem 0; padding: .7rem .75rem; border-radius: 10px;
+  background: var(--bp-inset); border: 1px solid var(--bp-hair);
+}
+.bp-story__r span {
+  font-family: var(--bp-mono); font-size: .55rem; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--bp-tx3); font-weight: 650;
+}
+.bp-story__r b {
+  display: block; margin-top: .28rem; font-size: .8rem; font-weight: 700;
+  line-height: 1.4; color: var(--bp-tx);
+}
+.bp-story__r s {
+  text-decoration: none; display: block; margin-top: .35rem; font-size: .63rem;
+  line-height: 1.5; color: var(--bp-tx3);
+}
+
+/* The summary says everything the HUD says and more, so while it is open the
+   HUD would be a second copy of the same sentence sitting underneath it. */
+.bp-story.is-on ~ .bp-now { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .bp-story { transition: none; } }
+
 /* ── "where the run is now" ───────────────────────────────────────────────── */
 .bp-now {
   position: absolute; left: .85rem; top: .85rem; z-index: 4; max-width: 18rem;
@@ -625,6 +745,13 @@
   color: var(--bp-tx2); padding: .26rem .5rem;
 }
 .bp-full:hover { color: var(--bp-tx); border-color: var(--bp-edge2); }
+/* Inside a row the button sits with the text, not indented to the drawer's
+   gutter like the ones under a <pre>. */
+.bp-li--rich .bp-full, .bp-dv--lead + .bp-full { margin-left: 0; margin-right: 0; }
+.bp-dv--lead + .bp-full { margin-left: .9rem; }
+/* A blob-backed value wraps instead of ellipsing — the point of showing it is
+   that it is long. */
+.bp-li--rich b[data-blobtext] { white-space: normal; }
 .bp-cells { display: flex; gap: .38rem; margin: .7rem .9rem 0; }
 .bp-cells > div {
   flex: 1; min-width: 0; background: var(--bp-inset); border: 1px solid var(--bp-hair);

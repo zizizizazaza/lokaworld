@@ -42,11 +42,59 @@ from pathlib import Path
 # the whole point is that they stay small.
 _ITEMS = 10
 _DESC = 110
+# Hard ceiling for anything that must stay a plain string. trace._shrink turns
+# any string longer than its own _INLINE_MAX (220) into {_: preview, ref: {…}}
+# and pushes the full text to the blob — correct for a prompt, wrong for a
+# summary line, which then reached the UI as an object and rendered as
+# "[object Object]". Stay under it.
+_LEAD = 200
+
+
+# Inline markdown, stripped. Every extractor funnels its text through _clip,
+# so this is the one place that has to know: the model writes prose with
+# `**bold**`, `[links](…)` and backticks in it, and a heading it decided to
+# embolden arrives as `### **1. Bull Scenario …**`. Rendered raw, those markers
+# read as a formatting bug in our screen rather than as the model's own syntax.
+#
+# Order matters. Pairs are resolved BEFORE truncation, so a clip that lands
+# mid-emphasis cannot leave an orphan marker behind; the last rule sweeps any
+# run that was unpaired in the source to begin with.
+_MD = (
+    (re.compile(r"`{3,}[^\n]*"), " "),                       # fences
+    (re.compile(r"!\[([^\]]*)\]\([^)]*\)"), r"\1"),          # image -> alt text
+    (re.compile(r"\[([^\]]+)\]\([^)]*\)"), r"\1"),           # link  -> link text
+    (re.compile(r"(\*\*|__)(.+?)\1", re.S), r"\2"),          # bold
+    (re.compile(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", re.S), r"\1"),
+    (re.compile(r"`([^`]*)`"), r"\1"),                       # inline code
+    (re.compile(r"^\s{0,3}#{1,6}\s*"), ""),                  # leading hashes
+    (re.compile(r"^\s{0,3}>\s*"), ""),                       # blockquote marker
+    (re.compile(r"[*_]{2,}"), ""),                           # orphan runs
+)
+
+
+def _demark(s):
+    out = str(s or "")
+    for rx, rep in _MD:
+        out = rx.sub(rep, out)
+    return out
 
 
 def _clip(s, n=_DESC):
-    s = " ".join(str(s or "").split())
+    s = " ".join(_demark(s).split())
     return s if len(s) <= n else s[:n - 1].rstrip() + "…"
+
+
+def _full(s):
+    """Cleaned but NOT shortened.
+
+    For a section body, where cutting at 150 characters loses the substance the
+    reader opened the node for. Left long on purpose: trace._shrink moves any
+    string past its inline cap to 06_trace.blob and leaves {_: preview, ref}
+    behind, which the observatory renders as a preview plus a "show the full
+    text" button. So the event stays small AND the whole thing stays reachable —
+    the alternative was choosing between a truncated summary and a fat event.
+    """
+    return " ".join(_demark(s).split())
 
 
 def _j(d: Path, name: str, dflt=None):
@@ -199,6 +247,63 @@ def _labelled(rows):
     return sorted(pairs, key=lambda kv: -kv[1])
 
 
+# A line that is prose rather than structure. Bullets, numbered items, tables,
+# quotes and headings are all structure — the old check missed numbered items,
+# so "How it opens" happily quoted list item 1 of a policy-lever list.
+_NOT_PROSE = re.compile(r"^\s*(?:[#>|*+-]|\d+[.)]\s|\[|!\[|```|---|===)")
+
+
+def _lead_para(text):
+    for ln in (text or "").splitlines():
+        t = ln.strip()
+        if t and not _NOT_PROSE.match(ln):
+            return t
+    return ""
+
+
+def _md_sections(text):
+    """[(heading, the whole body under it)] for a markdown document.
+
+    Was "the first real line under it", which is why a 4KB document with five
+    sections showed about 150 characters per section: everything after the
+    opening line was dropped before it ever reached the trace. The body is now
+    accumulated to the next heading and handed over whole — see _full for why
+    that does not bloat the event.
+    """
+    out, head, prose, other = [], None, [], []
+
+    def flush():
+        if head is None:
+            return
+        # Prose wins. But a section that is ONLY a table or only a rule would
+        # otherwise flush empty and show as a bare heading, so the skipped lines
+        # come back as the fallback — a table row IS that section's substance
+        # when there is nothing else in it.
+        out.append((head, " ".join(prose or other).strip()))
+
+    for ln in (text or "").splitlines():
+        m = re.match(r"^#{1,3}\s+(.+?)\s*$", ln)
+        if m:
+            flush()
+            head, prose[:], other[:] = m.group(1), [], []
+            continue
+        if head is None:
+            continue
+        t = ln.strip()
+        if not t:
+            continue
+        if re.match(r"^\s*(?:```|---|===|\|)", ln):
+            other.append(t)          # table row, fence or rule
+            continue
+        # A list marker only counts as one when whitespace follows it. Without
+        # that, `**Chip Demand**: …` had its first asterisk eaten as a bullet,
+        # which left `*Chip Demand**` — an unpaired emphasis _demark could no
+        # longer resolve, so a stray `*` reached the screen.
+        prose.append(re.sub(r"^\s*(?:[*+-]|\d+[.)])\s+", "", t))
+    flush()
+    return out
+
+
 def _agent_node(d, node_id):
     """A single-agent / multi-agent node — the ones with no tool at all.
 
@@ -215,17 +320,23 @@ def _agent_node(d, node_id):
             text = md.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return []
-        heads = re.findall(r"^#{1,3}\s+(.+)$", text, re.M)
         out = []
-        if heads:
-            out.append(_block(f"Sections — {len(heads)}, {len(text) // 1024}KB written",
-                              [{"n": _clip(h, 110)} for h in heads[:10]]))
-        # The opening paragraph, so a reader sees the voice and not just an
-        # outline. Skips headings and blank lines to find real prose.
-        para = next((ln.strip() for ln in text.splitlines()
-                     if ln.strip() and not ln.lstrip().startswith(("#", ">", "-", "|", "*"))), "")
-        if para:
-            out.append(_block("How it opens", [{"n": _clip(para, 280)}]))
+        # Heading PLUS the first real line under it. Titles alone told a reader
+        # that five scenarios exist and nothing about what any of them says —
+        # the same shortfall _report already avoids by pairing each section with
+        # a preview of its body.
+        secs = _md_sections(text)
+        if secs:
+            out.append(_block(f"Sections — {len(secs)}, {len(text) // 1024}KB written",
+                              [{"n": _clip(h, 110), "d": _full(body)}
+                               for h, body in secs[:10]]))
+            lead = _lead_para(text.split(secs[0][0])[0]) if secs else ""
+        else:
+            lead = _lead_para(text)
+        # Only when there is prose BEFORE the first heading. Once every section
+        # carries its own opening, repeating one of them up here is noise.
+        if lead:
+            out.append(_block("How it opens", [{"n": _clip(lead, _LEAD)}]))
         if not out:
             out.append(_block("Written", [
                 {"n": f"node_{node_id}.md",
@@ -236,16 +347,91 @@ def _agent_node(d, node_id):
     if js.exists():
         art = _j(d, f"node_{node_id}.json")
         if isinstance(art, dict):
-            # Top-level keys with their sizes: enough to see the shape of an
-            # artefact this module has no specific extractor for.
+            # A multi-agent node's artefact is a DECISION WITH A VOTE, and
+            # listing its top-level keys ("options — 5 entries") threw away the
+            # single most persuasive thing in the run: a panel of agents that
+            # generated candidates, voted, and picked one for a stated reason.
+            if art.get("options") and art.get("agent_votes") is not None:
+                return _vote(art)
             rows = []
             for k, v in list(art.items())[:12]:
                 if isinstance(v, (list, dict)):
                     rows.append({"n": k, "d": f"{len(v)} entries"})
                 elif v not in (None, ""):
-                    rows.append({"n": k, "d": _clip(v, 150)})
+                    rows.append({"n": k, "d": _clip(v, _LEAD)})
             return [_block(f"Written — node_{node_id}.json", rows)]
     return []
+
+
+def _opt_label(o, fallback=None):
+    if isinstance(o, dict):
+        return str(o.get("name") or o.get("title") or o.get("id") or fallback or "")
+    return str(o if o is not None else (fallback or ""))
+
+
+def _vote(art):
+    """A multi-agent node: candidates, a vote, and what it settled on."""
+    out = []
+
+    # The decision first — it is the answer, and everything below is how it was
+    # reached.
+    ch = art.get("chosen") if isinstance(art.get("chosen"), dict) else {}
+    if ch:
+        row = {"n": _clip(ch.get("name"), 110)}
+        if ch.get("rationale"):
+            row["d"] = _clip(ch.get("rationale"), _LEAD)
+        if ch.get("source"):
+            row["s"] = f'decided by {ch["source"]}'
+        out.append(_block("What it settled on", [row]))
+
+    # The question IN FULL. Deliberately not clipped: trace._shrink moves
+    # anything over its inline cap to the blob and leaves a {_, ref} behind, and
+    # the observatory renders that as a preview with a "show full text" button.
+    # A decision's question is exactly the thing worth reading whole.
+    q = art.get("question")
+    if q:
+        out.append(_block("The question it was asked", [{"n": str(q)}]))
+
+    # Candidates, each with why it was on the table.
+    opts = [o for o in (art.get("options") or []) if o is not None]
+    if opts:
+        out.append(_block(f"Candidates — {len(opts)}", [
+            {"n": _opt_label(o, f"Option {i + 1}"),
+             "s": (o.get("id") if isinstance(o, dict) else None),
+             "d": _clip(o.get("rationale") or o.get("description"), 150)
+                  if isinstance(o, dict) else ""}
+            for i, o in enumerate(opts[:8])]))
+
+    # The tally, as a bar. This is the one number that says the panel actually
+    # disagreed — or did not.
+    by_id = {}
+    for o in opts:
+        if isinstance(o, dict) and o.get("id"):
+            by_id[str(o["id"])] = _opt_label(o)
+    counts = art.get("vote_counts")
+    if isinstance(counts, dict) and counts:
+        out.append(_dist("How the panel voted",
+                         [(by_id.get(str(k), str(k)), v) for k, v in counts.items()],
+                         note=(f'Majority: {by_id.get(str(art.get("agent_majority_choice")), art.get("agent_majority_choice"))}'
+                               if art.get("agent_majority_choice") else None)))
+
+    # Who voted for what, and why they said so.
+    votes = [v for v in (art.get("agent_votes") or []) if isinstance(v, dict)]
+    if votes:
+        out.append(_block(f"Votes cast — {len(votes)}", [
+            {"n": str(v.get("agent_name") or v.get("agent") or v.get("voter") or "Agent"),
+             "s": by_id.get(str(v.get("option_id")), v.get("option_id")),
+             "d": _clip(v.get("rationale") or v.get("reason") or v.get("comment"), 150)}
+            for v in votes[:8]]))
+
+    # Community resolution, when the run went out to Moltbook rather than
+    # settling on the agent majority.
+    com = art.get("community")
+    if isinstance(com, dict) and com:
+        out.append(_block("Community resolution", [
+            {"n": str(k), "d": _clip(v, 150)}
+            for k, v in list(com.items())[:6] if v not in (None, "", [], {})]))
+    return out
 
 
 def _stakeholders(d):
@@ -263,7 +449,8 @@ def _stakeholders(d):
     out.append(_block(f"Analysis axes — {len(ax)}",
                       [{"n": _clip(str(x), 130)} for x in ax[:6]]))
     if t.get("summary"):
-        out.append(_block("How the question was read", [{"n": _clip(t["summary"], 280)}]))
+        out.append(_block("How the question was read",
+                          [{"n": _clip(t["summary"], _LEAD)}]))
     if t.get("angle"):
         out.append(_block("Analysis lens", [{"n": str(t["angle"])}]))
     # The keyword pass decomposes the question into industries (and sometimes
@@ -460,11 +647,11 @@ def _report(d):
     if o.get("title"):
         out.append(_block("Report title", [{"n": _clip(o["title"], 200)}]))
     if o.get("summary"):
-        out.append(_block("Summary it settled on", [{"n": _clip(o["summary"], 280)}]))
+        out.append(_block("Summary it settled on", [{"n": _clip(o["summary"], _LEAD)}]))
     if secs:
         out.append(_block(f"Sections — {len(secs)}, {len(md) // 1024}KB written", [
             {"n": _clip(x.get("title") or x.get("heading") or f"Section {i + 1}", 110),
-             "d": _clip(re.sub(r"[*#`]+", " ", str(x.get("content") or "")), 170)}
+             "d": _full(x.get("content"))}
             for i, x in enumerate(secs[:8])]))
     elif md:
         out.append(_block(f"Sections — {len(md) // 1024}KB written",

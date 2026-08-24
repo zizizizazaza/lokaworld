@@ -1678,6 +1678,44 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} node identity map skipped: {e}")
 
+    # ── Attribute provenance, for agent_step / fallback ────────────────────
+    #
+    # The two questions this screen was built for and could not answer:
+    # which attributes a decision consulted, and what happens when one is
+    # missing. The action log names its actor but carries no attributes, so the
+    # join is by name against the profiles this run wrote.
+    #
+    # Built ONCE here rather than per poll: the profile set does not change
+    # while the simulation runs.
+    _prov_idx, _obs_dims, _trace_mod = {}, (), None
+    try:
+        from ..utils import trace_prov as _tp
+        from ..utils import trace as _trace_mod
+        from ..utils.trace_summary import _as_list as _aslist
+        import json as _json
+        _pf = ctx.run_dir / "03d_profiles.json"
+        _rows = _aslist(_json.loads(_pf.read_text(encoding="utf-8"))) if _pf.exists() else []
+        if not _rows:
+            _pp = ctx.run_dir / "00_population.json"
+            _rows = _aslist(_json.loads(_pp.read_text(encoding="utf-8"))) if _pp.exists() else []
+        _prov_idx = _tp.index_by_name(_rows)
+        # _obs_dims stays empty. It is the list of dimensions the population
+        # pack anchored to a published source, and these runs build INSTITUTION
+        # agents, which are not drawn from a person pool — so nothing here is
+        # `observed`, and saying so is the point rather than a shortcoming.
+        # A person-level run would pass the pack's `dims` in here.
+        logger.info(f"{node.id} attribute provenance: {len(_prov_idx)} personas indexed")
+    except Exception as e:                                  # noqa: BLE001
+        logger.warning(f"{node.id} attribute provenance unavailable: {e}")
+
+    # Volume guard. The plan allows 2000 agents x 10 rounds; at ~200B an event
+    # that is megabytes of trace. Real runs land in the low hundreds, so this
+    # never fires in practice — it is a backstop, and it logs when it trips so
+    # the gap is never silent.
+    _STEP_CAP = 3000
+    _steps_traced = 0
+    _gaps_seen = set()
+
     last_round_emitted = -1
     last_action_offset = 0
     while True:
@@ -1746,6 +1784,48 @@ def handle_simulation_run(ctx: NodeContext, node: WorkflowNode) -> None:
                             "round": a.get("round_num", cur),
                             "timestamp": a.get("timestamp", ""),
                         })
+                    # ── trace: this decision, and what it had in front of it ──
+                    if _trace_mod is not None and _steps_traced < _STEP_CAP:
+                        try:
+                            _who = a.get("agent_name") or ""
+                            _prof = _prov_idx.get(str(_who).strip().lower()) or {}
+                            _attrs = _tp.attrs_of(_prof, _obs_dims) if _prof else []
+                            _rnd = a.get("round_num", a.get("round", cur))
+                            _sid = _trace_mod.emit(
+                                "agent_step", a.get("action_type") or "ACTION",
+                                agent=_who, rnd=_rnd,
+                                data={"attrs_read": _attrs,
+                                      "institution": _prof.get("institution"),
+                                      "verb": (a.get("action_type") or "acted")
+                                              .replace("_", " ").lower(),
+                                      "excerpt": (args.get("content")
+                                                  or args.get("quote_content") or "")[:120]})
+                            _steps_traced += 1
+                            # A fallback is per (persona, attribute), not per
+                            # action: the model supplied the value once. Emitting
+                            # it per decision would multiply one estimate into
+                            # hundreds and inflate the very number this screen
+                            # exists to report honestly.
+                            for _miss in _tp.missing_of(_prof):
+                                _key = (_who, _miss)
+                                if _key in _gaps_seen:
+                                    continue
+                                _gaps_seen.add(_key)
+                                _trace_mod.emit("fallback", _miss, parent=_sid,
+                                            agent=_who, rnd=_rnd,
+                                            data={"want": _miss,
+                                                  "strategy": "model_estimate",
+                                                  "tag": "LLM_ESTIMATED",
+                                                  "note": "Not held for this agent. "
+                                                          "Produced by the model and tagged so "
+                                                          "the report can tell them apart."})
+                        except Exception:                   # noqa: BLE001
+                            pass
+                    elif _steps_traced == _STEP_CAP:
+                        _steps_traced += 1
+                        logger.warning(f"{node.id} trace: agent_step capped at "
+                                       f"{_STEP_CAP}; later decisions are not traced")
+
                     # Edges: every targeted interaction in the batch.
                     src = a.get("agent_name")
                     if src and target_name and src != target_name:
