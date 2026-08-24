@@ -29,13 +29,17 @@
 //   prompt / response llm.d.input.system + .prompt, llm.d.output.content
 //   method            llm.d.by + d.at, from _caller() walking the stack
 //
-// WHAT IS NOT INSTRUMENTED YET
-// ---------------------------
-// `agent_step` / `fallback` do not exist yet (P2/P3 of the observatory plan),
-// so per-decision counts, the observed/estimated split and the attribute
-// provenance table have no data. Those places say so. They do NOT print 0 —
-// "0 decisions" is a claim about the run, and the true statement is a claim
-// about our instrumentation.
+// ATTRIBUTE PROVENANCE
+// --------------------
+// `agent_step` carries `attrs_read` — every attribute the decision had in front
+// of it, each stamped with where it came from — and `fallback` records an
+// attribute the pipeline never held, which the model supplied and tagged
+// LLM_ESTIMATED. Both are emitted by the simulation node (workflow_nodes.py)
+// against the map in utils/trace_prov.py.
+//
+// A run made before that landed has neither, and the drawer says so rather than
+// printing a zero: "0 decisions" is a claim about the run, and the true
+// statement is a claim about our instrumentation.
 
 import '../styles/blueprint.css';
 import { fetchTraceBlob } from '../lib/trace_client.js';
@@ -45,11 +49,20 @@ const esc = (s) => String(s == null ? '' : s)
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 const clamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
 
+// Whole seconds. A tenth of a second is below the resolution anyone reads a
+// stage duration at, and on a running card the decimal made the live counter
+// flicker through ten values a second for no information.
+//
+// Rounding is done ONCE, up front, and the branch reads the rounded value —
+// which also fixes "1m 60s": the old version floored the minutes off the raw
+// milliseconds and rounded the remainder separately, so 119,600ms printed as
+// 1m 60s instead of 2m 00s.
 function dur(ms) {
   if (ms == null) return '—';
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60000)}m ${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}s`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 }
 const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0));
 
@@ -63,8 +76,75 @@ const CHEVRON = Array.from({ length: 9 }, (_, i) =>
 // A long string in an event is stored as { _: preview, ref: {off,len} } — the
 // trace writer moves anything over 220 chars to the blob so the tail stays
 // cheap to poll. Both shapes have to render.
-const textOf = (v) => (v == null ? '' : (typeof v === 'string' ? v : (v._ || '')));
+// '' for anything that is neither a string nor the writer's {_: preview} shape,
+// so a stray object can never reach the DOM as "[object Object]".
+const textOf = (v) => {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'object' && typeof v._ === 'string') return v._;
+  return typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+};
 const refOf = (v) => (v && typeof v === 'object' ? v.ref : null);
+
+// Mirrors trace_prov.LABEL on the backend. Kept short enough for a table cell.
+const PROV_LABEL = {
+  observed: 'population pack',
+  from_graph: 'ontology graph',
+  rule: 'rule-derived',
+  llm: 'LLM_ESTIMATED',
+};
+
+// What each step DOES, in one sentence a non-engineer can read.
+//
+// A card showed its name and `ontology_generation()` and nothing else. Both of
+// those are engine vocabulary; the person who asked for this screen has to be
+// able to read it, and "定义这个世界里有哪几类角色、哪几种关系" is what the
+// method actually means.
+//
+// Keyed on tool. An agent node has no tool, and the Manager Agent already
+// writes prose for it (`description`), so that is used verbatim instead.
+const PLAIN = {
+  stakeholder_expansion: 'Works out who actually has a say in the outcome, and narrows it to the ones with causal control.',
+  ontology_generation: 'Defines what kinds of actors and relationships exist in this world, so the rest of the run has a schema to fill.',
+  graph_construction: 'Wires the actors into a causal graph — who affects whom, and through what.',
+  entity_extraction: 'Pulls the concrete entities out of the source material and places them on the graph.',
+  world_building: 'Reconstructs the social system behind the question: institutions, groups, and the influence between them.',
+  profile_generation: 'Turns each stakeholder into an agent with an objective, a constraint and an information boundary.',
+  simulation_run: 'Runs the agents against each other over several rounds — they post, react and change position.',
+  chart_aggregation: 'Rolls the decisions up into the series the charts and the report are drawn from.',
+  report_generation: 'Reads the whole action log and writes one decision report out of it.',
+};
+const plainOf = (n) => PLAIN[n.tool] || String(n.desc || '');
+
+// Inline markdown, stripped at RENDER time as well as at write time.
+//
+// trace_summary._clip strips it before the summary is written, but the summary
+// is baked into the trace when a stage closes — so every run that finished
+// before that landed still carries `**Chip Demand**: **+$12B**` in its events,
+// and a replay of one is exactly when this screen gets shown. Cleaning it here
+// as well means any trace renders correctly regardless of its vintage.
+//
+// Deliberately NOT folded into textOf(): the Call tab shows the model's literal
+// response, where the markdown IS the content and stripping it would
+// misrepresent what came back.
+const MD_RULES = [
+  [/`{3,}[^\n]*/g, ' '],
+  [/!\[([^\]]*)\]\([^)]*\)/g, '$1'],
+  [/\[([^\]]+)\]\([^)]*\)/g, '$1'],
+  [/(\*\*|__)([\s\S]+?)\1/g, '$2'],
+  [/(?<![\w*])\*(?!\s)([\s\S]+?)(?<!\s)\*(?![\w*])/g, '$1'],
+  [/`([^`]*)`/g, '$1'],
+  [/^\s{0,3}#{1,6}\s*/, ''],
+  [/^\s{0,3}>\s*/, ''],
+  [/[*_]{2,}/g, ''],
+];
+function demark(v) {
+  let out = String(v == null ? '' : v);
+  for (const [rx, rep] of MD_RULES) out = out.replace(rx, rep);
+  return out;
+}
+// Content-block text: unwrap the writer's {_: preview} shape, then strip.
+const plain = (v) => demark(textOf(v));
 
 // Artefact name -> port colour. The names are written by the Manager Agent, so
 // this is a guess by shape; an unrecognised artefact gets the neutral json dot
@@ -106,6 +186,11 @@ export function blueprintFromEvents(events = [], info = {}) {
         t0: e.t, t1: null, ms: null, ok: null,
         llm: 0, tin: 0, tout: 0, steps: 0, gaps: 0, toolCalls: 0,
         call: null, content: [], toolNames: [],
+        // Provenance, accumulated across this node's decisions. Counting is all
+        // that scales — 300 decisions x 12 attributes is 3600 rows nobody
+        // reads — so the node keeps the TALLY plus one worked example.
+        prov: { observed: 0, from_graph: 0, rule: 0, llm: 0 },
+        attrsSample: null, gapKinds: [],
       };
       byId.set(id, n);
       order.push(n);
@@ -143,8 +228,21 @@ export function blueprintFromEvents(events = [], info = {}) {
       open.call = { ...d, ms: e.ms, t: e.t, n: e.n };
     } else if (e.k === 'agent_step') {
       open.steps += 1;
+      const read = ((e.d || {}).attrs_read) || [];
+      read.forEach((a) => {
+        if (a && a.src != null) open.prov[a.src] = (open.prov[a.src] || 0) + 1;
+      });
+      // One decision, in full. A reader who doubts the split wants to see every
+      // attribute of one real decision, not a longer table.
+      if (!open.attrsSample && read.length) {
+        open.attrsSample = { agent: e.ag, round: e.r, verb: (e.d || {}).verb,
+                             institution: (e.d || {}).institution,
+                             excerpt: (e.d || {}).excerpt, attrs: read };
+      }
     } else if (e.k === 'fallback') {
       open.gaps += 1;
+      const want = ((e.d || {}).want) || e.n;
+      if (want && open.gapKinds.indexOf(want) < 0) open.gapKinds.push(want);
     } else if (e.k === 'tool') {
       open.toolCalls += 1;
       if (e.n && open.toolNames.indexOf(e.n) < 0) open.toolNames.push(e.n);
@@ -174,6 +272,8 @@ export function blueprintFromEvents(events = [], info = {}) {
         estMinutes: p.est_minutes || null,
         llm: 0, tin: 0, tout: 0, steps: 0, gaps: 0, toolCalls: 0,
         call: null, content: [], toolNames: [],
+        prov: { observed: 0, from_graph: 0, rule: 0, llm: 0 },
+        attrsSample: null, gapKinds: [],
       };
       byId.set(n.id, n);
       merged.push(n);
@@ -259,18 +359,31 @@ const TOP_Y = 40;
 // which is the truth for a serial executor; with real deps the forks spread.
 function columns(nodes, edges) {
   const depth = new Map(nodes.map((n) => [n.id, 0]));
-  const incoming = new Map(nodes.map((n) => [n.id, []]));
-  edges.forEach((e) => {
-    const list = incoming.get(e.to);
-    if (list) list.push(e.from);
-  });
-  // Nodes are already in execution order, so one forward pass settles depths.
-  nodes.forEach((n) => {
-    const ins = incoming.get(n.id) || [];
-    let d = 0;
-    ins.forEach((from) => { d = Math.max(d, (depth.get(from) || 0) + 1); });
-    depth.set(n.id, d);
-  });
+  const has = new Set(nodes.map((n) => n.id));
+  const use = edges.filter((e) => has.has(e.from) && has.has(e.to));
+
+  // RELAX UNTIL STABLE, rather than one pass in array order.
+  //
+  // The old version assumed the node array was already topologically sorted and
+  // settled every depth in a single forward sweep. That assumption does not
+  // hold: the plan lists nodes in the order the Manager Agent wrote them, which
+  // is not always the order the edges imply. A node whose predecessor appeared
+  // LATER in the array kept depth 0, landed in an early column, and its wire
+  // then had to travel backwards across the canvas — which is exactly the mess
+  // this produced on a real 8-node run.
+  //
+  // Longest-path relaxation is order-independent and, at ten nodes, free. The
+  // pass cap doubles as a cycle guard: the DAG is meant to be acyclic, and if a
+  // bad plan ever contains a cycle this stops instead of spinning.
+  for (let pass = 0; pass < nodes.length + 1; pass++) {
+    let moved = false;
+    use.forEach((e) => {
+      const d = (depth.get(e.from) || 0) + 1;
+      if (d > (depth.get(e.to) || 0)) { depth.set(e.to, d); moved = true; }
+    });
+    if (!moved) break;
+  }
+
   const cols = new Map();
   nodes.forEach((n) => {
     const d = depth.get(n.id) || 0;
@@ -286,6 +399,7 @@ function columns(nodes, edges) {
 export function blueprintHtml() {
   return `
     <div class="bp" data-bp>
+      <aside class="bp-story is-on" data-story></aside>
       <div class="bp-stage" data-stage>
         <div class="bp-dots" data-dots></div>
         <div class="bp-world" data-world><svg class="bp-wires" data-wires></svg></div>
@@ -315,6 +429,7 @@ export function bindBlueprint(root, data, opts = {}) {
   const nowEl = bp.querySelector('[data-now]');
   const barEl = bp.querySelector('[data-bar]');
   const drEl = bp.querySelector('[data-dr]');
+  const storyEl = bp.querySelector('[data-story]');
 
   let meta = (data && data.meta) || {};
   let nodes = (data && data.nodes) || [];
@@ -388,10 +503,10 @@ export function bindBlueprint(root, data, opts = {}) {
       // arrives, which without this reads as a flash — a block of text that was
       // not there in the previous frame and is fully there in this one.
       return `<div class="bp-pv is-new">
-        <div class="bp-pv__t">${esc(b.k)}</div>
+        <div class="bp-pv__t">${esc(demark(b.k))}</div>
         <div class="bp-pv__l">${items.map((x, i) =>
           `<div style="--i:${i}"><i>${i + 1}</i><span>${
-            esc(typeof x === 'string' ? x : (x.n || ''))}</span></div>`).join('')}
+            esc(typeof x === 'string' ? demark(x) : plain(x.n))}</span></div>`).join('')}
           ${/* --i past the last row, so the tail lands after the list and not
                 with the first item. */''}
           ${(b.v || []).length > 5
@@ -445,6 +560,9 @@ export function bindBlueprint(root, data, opts = {}) {
       </div>
       <div class="bp-n__b">
         ${n.tool ? `<span class="bp-n__tool">${esc(n.tool)}()</span>` : ''}
+        ${/* One line of plain language, always. It is the difference between a
+              card a stranger can read and a card only its author can. */''}
+        ${plainOf(n) ? `<div class="bp-n__plain">${esc(plainOf(n))}</div>` : ''}
         ${portsHtml(n)}
         <span data-pv>${previewHtml(n, st)}</span>
         ${n.ok === false && n.error
@@ -645,9 +763,23 @@ export function bindBlueprint(root, data, opts = {}) {
         : (sa === 'done' ? 'bp-w is-done' : 'bp-w');
       const ba = band.get(a.id) || 0;
       const bb = band.get(b.id) || 0;
-      d += `<path class="${cls}" d="${
-        bb > ba ? wrapPath(p1, p2, bandTop.get(bb) - BAND_GAP / 2) : hopPath(p1, p2)
-      }"/>`;
+      // Three cases, and only the first is a plain curve.
+      //
+      //   forward within a row  -> bezier, the ordinary hop
+      //   forward across rows   -> carriage return through the row gutter
+      //   ANYTHING ELSE         -> a local detour below both endpoints
+      //
+      // That last case is what was missing: a wire running right-to-left, or
+      // back up to an earlier row, fell through to the bezier and swept across
+      // the whole canvas underneath other cards. The relaxation above removes
+      // most of them, but a genuine fan-in (report_generation reading both the
+      // models and the action log) still produces one, and it should look
+      // deliberate rather than like a stray.
+      let path;
+      if (bb > ba) path = wrapPath(p1, p2, bandTop.get(bb) - BAND_GAP / 2);
+      else if (p2.x < p1.x + 46) path = wrapPath(p1, p2, Math.max(p1.y, p2.y) + 44);
+      else path = hopPath(p1, p2);
+      d += `<path class="${cls}" d="${path}"/>`;
     });
     svg.innerHTML = d;
     svg.setAttribute('width', String(mx + 80));
@@ -678,9 +810,129 @@ export function bindBlueprint(root, data, opts = {}) {
     paintWires();
     paintNow();
     paintBar();
+    paintStory();
   }
 
   /* ── "where are we now" ───────────────────────────────────────────────── */
+  /* ══════════════════════════════════════════════════════════════════════
+     THE RUN, AS ONE PARAGRAPH
+
+     The canvas answers "show me the details". It does not answer "what
+     happened" — for that a reader had to open eight nodes and assemble the
+     story themselves. Every number in that story is already in the trace, so
+     this composes it: the question, one line per step with the figure that step
+     produced, and the report it ended on. Each line opens its node.
+
+     Nothing here is invented. A step whose figure we do not have contributes
+     its name and no number, rather than a zero.
+     ══════════════════════════════════════════════════════════════════════ */
+
+  // The headline number a step produced, pulled from what its own summary
+  // block already counted. The heading carries the true total (the item list is
+  // truncated for display), so the count is parsed from the heading — that is
+  // where the extractor put it.
+  function headline(n) {
+    const cur = cursorAt();
+    if (stateAt(n, cur) !== 'done') return null;
+    const pick = (re) => {
+      const b = (n.content || []).find((x) => re.test(x.k || ''));
+      if (!b) return null;
+      const m = String(b.k).match(/(\d[\d,]*)/);
+      return m ? { q: m[1], of: demark(String(b.k)).replace(/\s*[—-]\s*\d[\d,]*.*$/, '') } : null;
+    };
+    if (n.tool === 'stakeholder_expansion') return pick(/core organizations/i);
+    if (n.tool === 'ontology_generation') {
+      const e = pick(/entity types/i); const r = pick(/relation types/i);
+      return e && r ? { q: `${e.q} + ${r.q}`, of: 'entity and relation types' } : (e || r);
+    }
+    if (n.tool === 'entity_extraction' || n.tool === 'graph_construction') return pick(/entities extracted/i);
+    if (n.tool === 'world_building') return pick(/institutions placed/i);
+    if (n.tool === 'profile_generation') return pick(/personas built/i);
+    if (n.tool === 'simulation_run') return pick(/institutions said|actions/i);
+    if (n.tool === 'chart_aggregation') return pick(/series built/i);
+    if (n.tool === 'report_generation') return pick(/sections/i);
+    return pick(/sections|candidates|entries/i);
+  }
+
+  function paintStory() {
+    if (!storyEl) return;
+    const cur = cursorAt();
+    const done = nodes.filter((n) => stateAt(n, cur) === 'done').length;
+    const total = Math.max(nodes.length, meta.nodesPlanned || 0);
+    const running = nodes.find((n) => stateAt(n, cur) === 'run');
+    const rep = nodes.find((n) => n.tool === 'report_generation');
+    const repTitle = ((((rep || {}).content || [])
+      .find((b) => /report title/i.test(b.k || '')) || {}).v || [])[0];
+    const ev = (((rep || {}).content || [])
+      .find((b) => /evidence/i.test(b.k || '')) || {}).v || [];
+
+    const line = (n, i) => {
+      const st = stateAt(n, cur);
+      const h = headline(n);
+      return `<button class="bp-story__l is-${st}" data-story-node="${esc(n.id)}">
+        <span class="bp-story__i">${i + 1}</span>
+        <span class="bp-story__b">
+          <b>${esc(n.name)}</b>
+          <s>${esc(plainOf(n))}</s>
+          ${/* The summary repaints on every poll, so the running line can carry
+                the same pixel-grid loader the card does — one vocabulary for
+                "this is working", wherever it appears — plus its own elapsed,
+                which is the number that tells you it has not stalled. */''}
+          ${h ? `<em><i>${esc(h.q)}</i> ${esc(String(h.of).toLowerCase())}</em>`
+            : st === 'run' ? `<em class="is-run">
+                <span class="bp-load__g" aria-hidden="true">${CHEVRON.map((dl) =>
+                  `<i style="animation-delay:${dl}ms"></i>`).join('')}</span>
+                <span class="bp-load__l">Working</span>
+                <b>${dur(n.t0 != null ? (cur - n.t0) * 1000 : null)}</b></em>`
+            : st === 'queued' ? `<em class="is-wait">not started${
+                n.estMinutes ? ` · ~${n.estMinutes}m est` : ''}</em>`
+            : st === 'failed' ? '<em class="is-bad">failed</em>' : ''}
+        </span>
+      </button>`;
+    };
+
+    storyEl.innerHTML = `
+      <div class="bp-story__h">
+        <b>What this run did</b>
+        <button class="bp-story__x" data-story-close aria-label="Hide">✕</button>
+      </div>
+      ${meta.question ? `<div class="bp-story__q">${esc(meta.question)}</div>` : ''}
+      <div class="bp-story__m">${done} of ${total} steps done${
+        meta.live && meta.t0 ? ` · ${dur((nowSec() - meta.t0) * 1000)} elapsed` : ''}${
+        running ? ` · now on ${esc(running.name)}` : ''}${
+        meta.instrumentedDecisions ? ` · ${num(meta.decisions)} agent decisions` : ''}${
+        meta.gaps ? ` · ${num(meta.gaps)} gaps filled and tagged` : ''}</div>
+      <div class="bp-story__ls">${nodes.map(line).join('')}</div>
+      ${repTitle ? `<div class="bp-story__r">
+        <span>It ended on</span><b>${esc(textOf(repTitle.n))}</b>
+        ${ev.length ? `<s>${ev.map((x) => esc(plain(x.n))).join(' · ')}</s>` : ''}
+      </div>` : ''}`;
+
+    storyEl.querySelectorAll('[data-story-node]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const id = b.dataset.storyNode;
+        // Centre the canvas on it as well as opening it — the summary is a way
+        // INTO the graph, not a separate screen.
+        userMoved = false;
+        openDrawer(id);
+        const n = nodes.find((x) => x.id === id);
+        const el = cards.get(id);
+        const pp = pos.get(id);
+        if (n && el && pp) {
+          const lw = storyEl.classList.contains('is-on') ? storyEl.offsetWidth : 0;
+          const w = bp.clientWidth - lw - drEl.offsetWidth;
+          ox = lw + w * .5 - (pp.x + el.offsetWidth / 2) * sc;
+          oy = bp.clientHeight * .45 - (pp.y + el.offsetHeight / 2) * sc;
+          userMoved = true;
+          applyView();
+        }
+      }));
+    storyEl.querySelector('[data-story-close]')?.addEventListener('click', () => {
+      storyEl.classList.remove('is-on');
+      paintBar();
+    });
+  }
+
   function paintNow() {
     const cur = cursorAt();
     const states = nodes.map((n) => stateAt(n, cur));
@@ -714,7 +966,7 @@ export function bindBlueprint(root, data, opts = {}) {
       <div class="bp-now__h is-${st}">${st === 'run' || st === 'done' || st === 'failed'
         ? '<s></s>' : ''}<span title="${esc(focus.name)}">${esc(focus.name)}</span></div>
       <div class="bp-now__sub">${focus.tool ? `<code>${esc(focus.tool)}()</code><br>` : ''}
-        ${esc(String(focus.desc || '').slice(0, 96))}</div>
+        ${esc(plainOf(focus))}</div>
       ${next ? `<div class="bp-now__next">Next
         <b>${esc(next.name)}</b>${next.produces[0]
           ? ` <span>→ ${esc(next.produces[0])}</span>` : ''}</div>` : ''}
@@ -737,6 +989,8 @@ export function bindBlueprint(root, data, opts = {}) {
       <span class="bp-bar__z">${Math.round(sc * 100)}%</span>
       <button data-zi title="Zoom in">+</button>
       <button data-fit title="Fit to view">⤢</button>
+      <button class="${storyEl && storyEl.classList.contains('is-on') ? 'is-on' : ''}"
+        data-story-toggle title="What this run did">≡</button>
       <button class="${compact ? 'is-on' : ''}" data-compact
         title="${compact ? 'Expand nodes' : 'Collapse to overview'}">${compact ? '⊞' : '⊟'}</button>
       <button data-theme-btn title="Toggle light / dark">${bp.getAttribute('data-theme') === 'dark' ? '☀' : '◐'}</button>`;
@@ -765,6 +1019,11 @@ export function bindBlueprint(root, data, opts = {}) {
     q('[data-zi]')?.addEventListener('click', () => { setScale(sc * 1.2); });
     q('[data-zo]')?.addEventListener('click', () => { setScale(sc / 1.2); });
     q('[data-fit]')?.addEventListener('click', fit);
+    q('[data-story-toggle]')?.addEventListener('click', () => {
+      storyEl?.classList.toggle('is-on');
+      paintBar();
+      follow(true);
+    });
     q('[data-compact]')?.addEventListener('click', () => {
       bp.classList.toggle('is-compact');
       // Card widths and heights both changed, so hand-dragged positions no
@@ -822,7 +1081,7 @@ export function bindBlueprint(root, data, opts = {}) {
     const rows = (b.v || []).slice(0, 12);
     if (!rows.length) return '';
     const max = Math.max(1, ...rows.map((r) => r.q || 0));
-    return `<div class="bp-dk">${esc(b.k)}</div>
+    return `<div class="bp-dk">${esc(demark(b.k))}</div>
       ${b.note ? `<div class="bp-note">${esc(b.note)}</div>` : ''}
       <div class="bp-dist">${rows.map((r) => `
         <div class="bp-dist__r" title="${esc(r.n)} — ${num(r.q)}">
@@ -860,7 +1119,7 @@ export function bindBlueprint(root, data, opts = {}) {
     const area = `${line} L${x(rows.length - 1).toFixed(1)},${H - 6} L${x(0).toFixed(1)},${H - 6} Z`;
     const peak = rows.reduce((a, r, i) => (r.q > rows[a].q ? i : a), 0);
     const marks = [peak, rows.length - 1].filter((v, i, arr) => arr.indexOf(v) === i);
-    return `<div class="bp-dk">${esc(b.k)}</div>
+    return `<div class="bp-dk">${esc(demark(b.k))}</div>
       ${b.note ? `<div class="bp-note">${esc(b.note)}</div>` : ''}
       <div class="bp-chart">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="bp-area" role="img"
@@ -904,7 +1163,7 @@ export function bindBlueprint(root, data, opts = {}) {
     // is listened to. Direct-labelled; everything else lives in the tooltip.
     const lead = rows.reduce((a, r) => ((r.x * r.x + r.y * r.y) > (a.x * a.x + a.y * a.y) ? r : a), rows[0]);
     const ticks = [0, xm / 2, xm];
-    return `<div class="bp-dk">${esc(b.k)}</div>
+    return `<div class="bp-dk">${esc(demark(b.k))}</div>
       ${b.note ? `<div class="bp-note">${esc(b.note)}</div>` : ''}
       <div class="bp-chart">
         <svg viewBox="0 0 ${W} ${H}" class="bp-xy" role="img" aria-label="${esc(b.k)}">
@@ -955,20 +1214,28 @@ export function bindBlueprint(root, data, opts = {}) {
     const rows = (b.v || []);
     if (!rows.length) return '';
 
-    const label = (x) => String(typeof x === 'string' ? x : ((x && x.n) || ''));
+    // textOf, not String(): the trace writer replaces any string over 220 chars
+    // with { _: preview, ref: {…} } and pushes the full text to the blob. That
+    // is right for a prompt and surprising here — a summary line that tipped
+    // past the cap arrived as an object and rendered as "[object Object]".
+    const label = (x) => (typeof x === 'string' ? demark(x) : plain((x && x.n) || ''));
     const bare = rows.every((x) => typeof x === 'string'
       || (x && !x.s && !x.d && !(x.c && x.c.length)));
     const longest = rows.reduce((m, x) => Math.max(m, label(x).length), 0);
-    const head = `<div class="bp-dk">${esc(b.k)}</div>`;
+    const head = `<div class="bp-dk">${esc(demark(b.k))}</div>`;
     const note = b.note ? `<div class="bp-note">${esc(b.note)}</div>` : '';
 
     if (bare && rows.length === 1) {
       const v = label(rows[0]);
       // A count of one is not a list. Short values sit on the heading's line;
       // long ones are prose and get the room prose needs.
-      return longest <= CHIP_MAX
+      const ref = refOf(rows[0] && rows[0].n);
+      const full = ref
+        ? `<button class="bp-full" data-blob="${ref.off}:${ref.len}"
+            data-into="prev">Show the full text · ${num(ref.len)}B</button>` : '';
+      return longest <= CHIP_MAX && !ref
         ? `<div class="bp-kv"><i>${esc(b.k)}</i><b>${esc(v)}</b></div>${note}`
-        : `${head}${note}<div class="bp-dv bp-dv--lead">${esc(v)}</div>`;
+        : `${head}${note}<div class="bp-dv bp-dv--lead" data-blobtext>${esc(v)}</div>${full}`;
     }
 
     if (bare && longest <= CHIP_MAX) {
@@ -985,10 +1252,17 @@ export function bindBlueprint(root, data, opts = {}) {
       <ul class="bp-li bp-li--rich">${rows.slice(0, MAX_ROWS).map((x, i) => {
         if (typeof x === 'string') return `<li style="--i:${i}"><span>${esc(x)}</span></li>`;
         const chips = (x.c || []).filter(Boolean);
+        const xn = plain(x.n); const xs = plain(x.s); const xd = plain(x.d);
+        // A value the trace writer moved to the blob keeps a {off,len} ref. The
+        // preview is what fits inline; the button fetches the rest. Used by the
+        // decision question, which is worth reading whole however long it is.
+        const more = (v, what) => (refOf(v)
+          ? `<button class="bp-full" data-blob="${refOf(v).off}:${refOf(v).len}"
+              data-into="prev">Show the full ${what} · ${num(refOf(v).len)}B</button>` : '');
         return `<li style="--i:${i}"><span>
-          <b>${esc(x.n || '')}</b>
-          ${x.s ? `<i class="bp-q">${esc(x.s)}</i>` : ''}
-          ${x.d ? `<s>${esc(x.d)}</s>` : ''}
+          <b data-blobtext>${esc(xn)}</b>${more(x.n, 'text')}
+          ${xs ? `<i class="bp-q">${esc(xs)}</i>` : ''}
+          ${xd ? `<s data-blobtext>${esc(xd)}</s>${more(x.d, 'detail')}` : ''}
           ${chips.length ? `<em>${chips.map((c) =>
             `<code>${esc(c)}</code>`).join('')}</em>` : ''}
         </span></li>`;
@@ -1048,6 +1322,57 @@ export function bindBlueprint(root, data, opts = {}) {
 
       ${hasPersonas && onNavigate ? `<button class="bp-jump" data-goto="population">
         Browse every persona in Population →</button>` : ''}
+
+      ${/* THE ANSWER TO THE TWO QUESTIONS THIS SCREEN WAS BUILT FOR.
+            Which attributes a decision consulted, and what happened to the ones
+            we do not hold. The split is deliberately unflattering — an
+            institution is not drawn from a person pool, so `observed` is near
+            zero on these runs and saying so IS the differentiator. */''}
+      ${n.steps && n.attrsSample ? `
+        <div class="bp-dk">Where its attributes came from</div>
+        <div class="bp-note">Across ${num(n.steps)} decisions, counted per attribute read.
+          An institution is not sampled from a person pool, so almost nothing here is
+          observed — that is the true number, not a shortfall of this screen.</div>
+        ${(() => {
+          const P = n.prov || {};
+          const rows = [['rule', 'Rule-derived'], ['from_graph', 'Ontology graph'],
+            ['llm', 'Model-estimated · LLM_ESTIMATED'], ['observed', 'Observed · population pack']]
+            .filter(([k]) => P[k]).map(([k, lab]) => [lab, P[k]]);
+          const tot = rows.reduce((a, r) => a + r[1], 0) || 1;
+          const traceable = tot - (P.llm || 0);
+          return `${distHtml({ k: 'Attribute reads by origin', t: 'dist',
+            v: rows.map(([nn, q]) => ({ n: nn, q })) })}
+            <div class="bp-cells">
+              <div><i>Traceable</i>${Math.round(traceable / tot * 100)}%</div>
+              <div><i>Model-estimated</i>${Math.round((P.llm || 0) / tot * 100)}%</div>
+              <div><i>Attribute reads</i>${num(tot)}</div>
+            </div>`;
+        })()}
+
+        <div class="bp-dk">One decision, in full</div>
+        <div class="bp-note">${esc(n.attrsSample.agent || 'An agent')}${
+          n.attrsSample.round != null ? `, round ${n.attrsSample.round}` : ''}${
+          n.attrsSample.verb ? ` — ${esc(n.attrsSample.verb)}` : ''}.</div>
+        ${n.attrsSample.excerpt ? `<pre class="bp-out">${esc(textOf(n.attrsSample.excerpt))}</pre>` : ''}
+        <table class="bp-at"><thead><tr><th>Attribute</th><th>Value</th><th>Origin</th></tr></thead>
+          <tbody>${n.attrsSample.attrs.map((a) => `
+            <tr${a.src === 'llm' ? ' class="is-est"' : ''}>
+              <td>${esc(a.k)}</td><td>${esc(textOf(a.v))}</td>
+              <td><span class="bp-src bp-src--${
+                a.src === 'llm' ? 'e' : (a.src === 'rule' ? 'r' : 'g')}">${
+                esc(PROV_LABEL[a.src] || a.src)}</span></td></tr>`).join('')}
+          </tbody></table>
+
+        ${n.gapKinds.length ? `
+          <div class="bp-dk">What it did NOT hold — and what happened</div>
+          <div class="bp-note">These are attributes a decision needs and the pipeline never
+            gave it. The model supplies a value inside its reasoning and the output carries
+            <code>LLM_ESTIMATED</code>, so the report can still tell them apart.
+            ${num(n.gaps)} such gaps were filled across this step.</div>
+          <ul class="bp-li">${n.gapKinds.map((g) =>
+            `<li><i>gap</i><span>${esc(g)}<s>model_estimate → LLM_ESTIMATED</s></span></li>`).join('')}
+          </ul>` : ''}
+      ` : ''}
 
       ${isSim && !meta.instrumentedDecisions ? `
         <div class="bp-dk">Attributes read · what happens when one is missing</div>
@@ -1130,8 +1455,14 @@ export function bindBlueprint(root, data, opts = {}) {
         b.textContent = 'Loading…';
         const text = await fetchTraceBlob(
           { runId: meta.runId, projectId: meta.project }, { off, len });
-        const pre = b.previousElementSibling;
-        if (pre && pre.tagName === 'PRE') pre.textContent = text || '(empty)';
+        // The Call pane puts the button after a <pre>; content blocks mark
+        // their target with data-blobtext. Look for the marked one first so a
+        // row's own value is replaced and not some neighbouring element.
+        const prev = b.previousElementSibling;
+        const target = (prev && prev.matches && prev.matches('[data-blobtext], pre'))
+          ? prev
+          : (b.parentElement && b.parentElement.querySelector('[data-blobtext]'));
+        if (target) target.textContent = text || '(empty)';
         b.remove();
       }));
   }
@@ -1194,11 +1525,12 @@ export function bindBlueprint(root, data, opts = {}) {
   function fit() {
     userMoved = true;
     const b = bounds();
-    const w = bp.clientWidth - (drEl.classList.contains('is-on') ? drEl.offsetWidth : 0);
+    const left = storyEl && storyEl.classList.contains('is-on') ? storyEl.offsetWidth : 0;
+    const w = bp.clientWidth - left - (drEl.classList.contains('is-on') ? drEl.offsetWidth : 0);
     const h = bp.clientHeight;
     sc = Math.round(clamp(Math.min((w - 120) / Math.max(1, b.x1),
       (h - 150) / Math.max(1, b.y1 - b.y0)), .24, 1.4) * 100) / 100;
-    ox = (w - b.x1 * sc) / 2;
+    ox = left + (w - b.x1 * sc) / 2;
     oy = (h - (b.y1 - b.y0) * sc) / 2 - b.y0 * sc;
     applyView();
   }
@@ -1217,7 +1549,12 @@ export function bindBlueprint(root, data, opts = {}) {
     const el = cards.get(n.id);
     const p = pos.get(n.id);
     if (!el || !p) return;
-    const w = bp.clientWidth - (drEl.classList.contains('is-on') ? drEl.offsetWidth : 0);
+    // Both overlays eat into the visible canvas: the drawer on the right, the
+    // summary on the left. Centring on the raw pane width parks the running
+    // node under one of them.
+    const left = storyEl && storyEl.classList.contains('is-on') ? storyEl.offsetWidth : 0;
+    const right = drEl.classList.contains('is-on') ? drEl.offsetWidth : 0;
+    const w = bp.clientWidth - left - right;
     const h = bp.clientHeight;
     const b = bounds();
     // Now that the graph wraps, it is roughly pane-width and grows DOWNWARD.
@@ -1226,8 +1563,9 @@ export function bindBlueprint(root, data, opts = {}) {
     const fitsX = b.x1 * sc <= w - 40;
     const fitsY = (b.y1 - b.y0) * sc <= h - 120;
     const tx = fitsX
-      ? (w - b.x1 * sc) / 2
-      : clamp(w * .5 - (p.x + el.offsetWidth / 2) * sc, w - b.x1 * sc - 40, 40);
+      ? left + (w - b.x1 * sc) / 2
+      : clamp(left + w * .5 - (p.x + el.offsetWidth / 2) * sc,
+        left + w - b.x1 * sc - 40, left + 40);
     // Clamped to the content, so following the last row scrolls the rows above
     // into view instead of parking one card in the middle of an empty pane.
     const ty = fitsY
@@ -1369,6 +1707,7 @@ export function bindBlueprint(root, data, opts = {}) {
   build();
   lastPerRow = perRow;
   paintNow();
+  paintStory();
   paintBar();
   follow(true);
   startTick();

@@ -2499,9 +2499,9 @@ export function createStudio(onExit, onProfile) {
       // composer hidden even though .st-running is now off.
       state.demoReplaying = false;
       renderDemoBar();
-      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+      bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
       recordReport();
-      state.tab = 'record';
+      state.tab = 'report';     // same landing as a real run's completion
       renderWork();
       updateProgressHeader();
     } catch (e) {
@@ -4088,7 +4088,11 @@ export function createStudio(onExit, onProfile) {
     state.simProgress = 0;
     state.agentCards = 0; state.agentGen = 0; state.agentFilter = 'all'; state.feedStep = 0; state.simRound = 0;
     procCard2El = null; procCard3El = null; procCard4El = null;
-    state.tab = 'graph';          // right panel shows the causal graph forming
+    // The Observatory, not the graph. A run that has just started has no graph
+    // yet — world_built lands several nodes in — whereas the Observatory has
+    // something true to show from its first event, and it is the screen that
+    // answers "what is it doing right now".
+    state.tab = 'observatory';
     state.phase = 'simulating';
     // Intake is done — on mobile, drop the conversation sheet so the live
     // workbench (graph forming, progress) is what the user sees. No-op on
@@ -4126,10 +4130,13 @@ export function createStudio(onExit, onProfile) {
     state.stageIdx = STAGES.length; // Step 5 (Distill) complete → report ready
     state.phase = 'report';
     state.reportOpened = true;   // Report tab appears with the finished run
-    state.tab = 'record';         // land on Discussion; Report tab is one click away
+    // Land on the REPORT. It is the deliverable — the thing the whole run was
+    // for — and landing next to it instead meant every finished run needed one
+    // more click before it showed its answer.
+    state.tab = 'report';
     el.classList.remove(`${NS}-running`); // run done → restore the composer
     renderWork();
-    bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. Read their debates in the <strong>Discussion</strong> tab, or open the report from the card below.`);
+    bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
     recordReport();             // drop the report card into the conversation, right after the summary
   }
 
@@ -4461,11 +4468,14 @@ export function createStudio(onExit, onProfile) {
   // Default tabs: the causal graph, the world's Population (orgs + personas),
   // the Record of their interactions, and the editable Config. Report appears
   // once a report is ready (revealReportTab) — not only after clicking the card.
+  // Observatory FIRST: it is the only tab that says what the engine is doing
+  // right now, so it is where a run should land and where a reader returns to.
+  // The rest keep their order — outputs, then the editable record.
   const TABS = [
+    { k: 'observatory', label: 'Observatory' },
     { k: 'graph', label: 'Causal Graph' },
     { k: 'population', label: 'Population' },
     { k: 'record', label: 'Discussion' },
-    { k: 'observatory', label: 'Observatory' },
     { k: 'config', label: 'Config' },
   ];
   function tabList() {
@@ -5823,7 +5833,7 @@ export function createStudio(onExit, onProfile) {
       state.ready = true;
       state.simStarted = true;
       state.phase = 'simulating';
-      state.tab = 'graph';
+      state.tab = 'observatory';   // same reason as the fresh-run path above
       state.stageIdx = 0;
       thread.innerHTML = '';
       askSlot.innerHTML = '';
@@ -7841,10 +7851,16 @@ function _injectStyles() {
     box-shadow:0 10px 34px rgba(16,17,22,.10), 0 2px 8px rgba(16,17,22,.05);
     overflow-x:hidden; padding:.85rem 2rem 1.9rem; min-height:0; position:relative;
     display:flex; flex-direction:column;}
-  .st-work--ob{padding:0; background:var(--st-paper); overflow:hidden;}
-  .st-work--ob .st-work-head{padding:0 1.25rem; margin-bottom:0; background:#fff;
-    border-bottom:0;}
-  .st-work--ob .st-prog{display:none;}
+  /* Only the INNER padding goes, so the canvas can run edge to edge. The card
+     itself — its inset, radius, elevation and paper — is inherited from
+     .st-work unchanged, and overflow:hidden makes the radius clip the canvas.
+     Overriding those was what made this one tab look like a different screen:
+     the rounded elevated card flattened out and the header turned white, which
+     reads as a rendering glitch rather than as a deliberate choice. */
+  .st-work--ob{padding:0; overflow:hidden;}
+  /* The header keeps the same insets every other tab gives it, so the tab strip
+     and the Task Progress readout sit exactly where they do elsewhere. */
+  .st-work--ob .st-work-head{padding:.85rem 2rem 0; margin-bottom:.55rem;}
   .st-ob-load{padding:2rem 1.4rem;display:flex;align-items:center;gap:.6rem;}
   .st-ob-load-g{display:grid;grid-template-columns:repeat(3,4px);gap:1.5px;flex:none;}
   .st-ob-load-g i{width:4px;height:4px;border-radius:1px;background:var(--st-accent);
@@ -7867,8 +7883,8 @@ function _injectStyles() {
   /* The blueprint canvas owns its own pan/zoom, so the pane must NOT scroll —
      a scrollbar here fights the wheel-zoom for the same gesture. */
   .st-work--ob .bp{flex:1 1 auto; min-height:0; overflow:hidden;}
-  .st-work--ob .st-tab{color:#3a4150; font-weight:500;}
-  .st-work--ob .st-tab.is-on{color:#2547f4; font-weight:700;}
+  /* No tab-colour override any more either — the strip is on the same paper as
+     on every other tab, so it should look identical. */
   /* One compact header row: tabs (left) + Task Progress (right) share it, with
      a full-width divider under the whole row. No separate title row. */
   .st-work-head{flex:none; display:flex; flex-direction:row; align-items:flex-end; justify-content:space-between;
@@ -8510,7 +8526,7 @@ function _injectStyles() {
     .st-tab{flex:none;}
     .st-head-spacer{display:none;}
     .st-work--ob{padding:0;}
-    .st-work--ob .st-work-head{padding:46px .9rem 0; background:#fff;}
+    .st-work--ob .st-work-head{padding:46px .9rem 0;}
 
     /* Multi-column grids → single column so they don't cram/overflow. */
     .st-review-grid{grid-template-columns:1fr;}
