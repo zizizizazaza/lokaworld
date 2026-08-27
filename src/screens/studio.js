@@ -7134,6 +7134,18 @@ function _injectStyles() {
     position:absolute; inset:0; background:var(--st-paper);
     font-family:'Inter Tight',Inter,system-ui,sans-serif; color:var(--st-ink);
     display:flex; flex-direction:column;
+    /* Height from the VISIBLE viewport, not from #app.
+       #app is min-height:100vh, and on a phone 100vh is the height with the
+       address bar HIDDEN -- a constant that ignores whether the bar is
+       actually on screen. Studio stretches to #app via inset:0, so with the
+       bar showing the shell ran taller than the visible area and anything
+       pinned to its bottom went under the fold: the nav drawer's "Sign in"
+       footer could only be reached by scrolling the bar away first.
+       dvh tracks the browser chrome, so the drawer always ends where the
+       screen does. The vh line stays as the fallback for anything that does
+       not know dvh; the second declaration simply wins where it does. */
+    height:100vh;
+    height:100dvh;
   }
   /* The global .screen.active{display:block!important} rule (style.css) beats
      the flex column above on specificity+!important, collapsing .st-body to
