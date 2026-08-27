@@ -7144,8 +7144,13 @@ function _injectStyles() {
        dvh tracks the browser chrome, so the drawer always ends where the
        screen does. The vh line stays as the fallback for anything that does
        not know dvh; the second declaration simply wins where it does. */
-    height:100vh;
-    height:100dvh;
+    /* min-height MUST come with it. .screen sets min-height:100vh at the
+       same specificity, and used height is max(min-height, height) -- so
+       with the address bar showing, 100vh > 100dvh and the min-height floor
+       silently put the screen straight back to 100vh. Setting height alone
+       changed nothing at all, which is exactly how it behaved. */
+    height:100vh;     min-height:100vh;
+    height:100dvh;    min-height:100dvh;
   }
   /* The global .screen.active{display:block!important} rule (style.css) beats
      the flex column above on specificity+!important, collapsing .st-body to
