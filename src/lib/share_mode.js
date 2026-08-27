@@ -25,6 +25,27 @@ export function getShareToken() {
   return _token;
 }
 
+/** Enter share mode with a token that was NOT in the URL.
+ *
+ *  Used for one case only: a completion email sent before the email carried
+ *  a share token. Those links are `/#studio?project=<id>` and demand a
+ *  sign-in that cannot finish inside a mail client's in-app browser, so the
+ *  app asks the backend whether that project is `legacy_public` and, if it
+ *  is, adopts the token it hands back.
+ *
+ *  Must run BEFORE anything calls getShareToken(), which caches on first
+ *  read. Returns false if the decision was already made, so a late call
+ *  cannot silently do nothing while looking like it worked.
+ */
+export function adoptShareToken(token) {
+  if (_resolved) return false;
+  const t = String(token || '').trim();
+  if (!(t.length >= 12 && t.length <= 80)) return false;
+  _token = t;
+  _resolved = true;
+  return true;
+}
+
 /** True if the page is being viewed via a share link. Caches the
  *  initial decision — calling this after stripping the URL still
  *  returns true.

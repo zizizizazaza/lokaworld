@@ -89,6 +89,10 @@ def init_db() -> None:
                 "ALTER TABLE projects ADD COLUMN IF NOT EXISTS "
                 "notified_at TIMESTAMP NULL"
             ))
+            conn.execute(text(
+                "ALTER TABLE projects ADD COLUMN IF NOT EXISTS "
+                "legacy_public BOOLEAN NOT NULL DEFAULT FALSE"
+            ))
     except Exception as e:
         logger.warning(f"additive-column migration skipped: {e}")
 

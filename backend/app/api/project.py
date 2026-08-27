@@ -568,6 +568,51 @@ def project_share_revoke(project_id: str):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@project_bp.route('/<project_id>/legacy-token', methods=['GET'])
+def project_legacy_token(project_id: str):
+    """Hand out a project's share token to an UNAUTHENTICATED caller — but
+    only for the closed set of projects flagged `legacy_public`.
+
+    Why this exists
+    ---------------
+    Completion emails sent before the share-token change link to
+    `/#studio?project=<id>`, which requires a Privy sign-in. That sign-in
+    cannot finish inside a mail client's in-app browser: the PKCE verifier
+    is held in sessionStorage and does not survive the hand-off to the
+    system browser, so the callback throws and the app re-opens the login
+    modal. Those messages are already delivered and cannot be edited, so
+    the only way their links open at all is to let the project id alone
+    authorise the read.
+
+    What it deliberately does NOT do
+    --------------------------------
+    * It does not work for any project without `legacy_public` — new runs
+      carry a real token in the email and must never fall back to this.
+    * It does not work for a project that is not `completed`.
+    * It mints nothing. If a flagged project somehow has no token, the
+      answer is "no", not "here is a fresh one" — this endpoint is not an
+      unauthenticated token factory.
+
+    Turning the flag off (per project, or `UPDATE projects SET
+    legacy_public = false`) makes those links stop opening again.
+    """
+    from ..db import session_scope
+    from ..models_db import Project
+    try:
+        with session_scope() as s:
+            p = s.get(Project, project_id)
+            # One shape of "no" for every rejection: a caller probing ids
+            # should not be able to tell "exists but not public" from
+            # "does not exist".
+            if (p is None or not p.legacy_public
+                    or p.status != "completed" or not p.share_token):
+                return jsonify({"success": False, "error": "not available"}), 404
+            return jsonify({"success": True, "data": {"token": p.share_token}})
+    except Exception as e:
+        logger.error(f"legacy token lookup failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": "not available"}), 404
+
+
 @project_bp.route('/<project_id>/share', methods=['GET'])
 @login_required
 def project_share_get(project_id: str):

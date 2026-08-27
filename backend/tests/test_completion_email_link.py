@@ -81,10 +81,13 @@ class TestTheButtonOpensWithoutLogin:
         # localhost links. Pin that the configured base is what ships.
         assert href.startswith("https://world.loka.inc/"), href
 
-    def test_the_token_is_in_the_query_not_the_fragment(self, sent):
-        # An OAuth provider drops everything after '#', and share_mode.js
-        # reads location.search. A token behind the '#' would be invisible
-        # to both — the failure this whole change exists to remove.
+    def test_everything_rides_in_the_query(self, sent):
+        # Two reasons, both observed in the wild:
+        #  - an OAuth provider drops everything after '#', and
+        #    share_mode.js reads location.search;
+        #  - a '?' nested inside a '#' defeats mail-client link rewriters.
+        #    QQ Mail's xmsafejump rejects such a URL as "Invalid url" and
+        #    never forwards the reader at all.
         en.send_run_completed_email(
             user_email="x@example.com", project_title="T",
             project_id=PROJECT, started_at=None, finished_at=None,
@@ -93,18 +96,9 @@ class TestTheButtonOpensWithoutLogin:
         href = _button_href(sent["html"])
         query, _, fragment = href.partition("#")
         assert f"share={TOKEN}" in query, f"token not in query: {href}"
-        assert "share=" not in fragment, f"token behind the hash: {href}"
-
-    def test_the_project_still_rides_in_the_hash(self, sent):
-        # Studio resolves the project from the hash; losing it is the other
-        # half of the same bug report (logged in, but an empty Studio).
-        en.send_run_completed_email(
-            user_email="x@example.com", project_title="T",
-            project_id=PROJECT, started_at=None, finished_at=None,
-            share_token=TOKEN,
-        )
-        _, _, fragment = _button_href(sent["html"]).partition("#")
-        assert f"project={PROJECT}" in fragment
+        assert f"project={PROJECT}" in query, f"project not in query: {href}"
+        assert "?" not in fragment, f"'?' nested in the fragment: {href}"
+        assert fragment == "studio", f"unexpected fragment: {href}"
 
 
 class TestWithoutAToken:
@@ -117,7 +111,9 @@ class TestWithoutAToken:
         )
         href = _button_href(sent["html"])
         assert "share=" not in href, href
-        assert f"#studio?project={PROJECT}" in href, href
+        assert f"project={PROJECT}" in href, href
+        _, _, fragment = href.partition("#")
+        assert "?" not in fragment, f"'?' nested in the fragment: {href}"
 
     def test_no_email_without_an_address(self, sent):
         assert en.send_run_completed_email(

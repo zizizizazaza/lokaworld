@@ -27,7 +27,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import (
-    JSON, Column, DateTime, ForeignKey, Index, String, Text,
+    JSON, Boolean, Column, DateTime, ForeignKey, Index, String, Text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -78,6 +78,22 @@ class Project(Base):
     # When we sent the completion email (UTC). Null = never sent. Guards
     # against duplicate sends if the worker retries the post-run hook.
     notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # Readable by anyone holding the project id, with no account.
+    #
+    # Set ONLY on projects whose completion email went out before the email
+    # carried a share token — those messages link to /#studio?project=<id>,
+    # which demands a sign-in that cannot complete inside a mail client's
+    # in-app browser (the PKCE verifier lives in sessionStorage and does not
+    # survive the hand-off to the system browser). Those emails are already
+    # delivered and cannot be edited, so the only way their links open is to
+    # let the id alone authorise the read.
+    #
+    # Deliberately NOT the default for new projects: they get a real
+    # 256-bit share token in the email instead. This flag exists to close
+    # out one fixed, historical set, and it is a switch — flip it off per
+    # project or across the table and the old links stop working again.
+    legacy_public: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false")
 
     owner = relationship("User", back_populates="projects")
 

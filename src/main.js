@@ -373,6 +373,23 @@ function _buildScreenUrl(index, opts = {}) {
   return window.location.pathname + search + hash;
 }
 
+// The project id, from wherever the link put it.
+//
+// Historically it rode in the fragment ('#studio?project=<id>'), which is
+// legal but unusual: a '?' inside a '#' defeats most mail clients' link
+// rewriters. QQ Mail's safe-jump rejects such a URL outright with
+// "Invalid url" and never forwards the reader at all. Links now put it in
+// the query instead ('?project=<id>#studio'), so both shapes have to be
+// readable — every email already delivered uses the old one.
+function _urlProjectId() {
+  try {
+    const m = (window.location.hash || '').match(/project=([^&]+)/);
+    if (m && m[1]) return decodeURIComponent(m[1]);
+    const q = new URL(window.location.href).searchParams.get('project');
+    return q ? q.trim() : null;
+  } catch { return null; }
+}
+
 function _indexForHash(hash) {
   if (!hash) return null;
   for (let i = 0; i < SCREEN_HASHES.length; i++) {
@@ -1216,9 +1233,7 @@ function init() {
         });
       document.body.appendChild(banner);
     }
-    const hash = window.location.hash || '';
-    const m = hash.match(/project=([^&]+)/);
-    const pid = m && m[1] ? decodeURIComponent(m[1]) : null;
+    const pid = _urlProjectId();
     if (pid) {
       // Route shared links into the STUDIO workbench (screen 9), not the
       // legacy #report page — regardless of the hash (older links carry
@@ -1236,8 +1251,7 @@ function init() {
   if (window.location.hash) {
     const hash = window.location.hash;
     const targetScreen = _indexForHash(hash);
-    const m = hash.match(/project=([^&]+)/);
-    const pid = m && m[1] ? decodeURIComponent(m[1]) : null;
+    const pid = _urlProjectId();
 
     if (pid && !shareActive) {
       setTimeout(() => {
@@ -1462,7 +1476,57 @@ function init() {
   }
 }
 
-init();
+// Legacy completion-email links.
+//
+// Emails sent before the share token went into them link to
+// '#studio?project=<id>', which requires a sign-in that cannot complete
+// inside a mail client's in-app browser: the PKCE verifier lives in
+// sessionStorage and does not survive the hand-off to the system browser.
+// Those messages are already delivered and cannot be edited.
+//
+// So when such a link opens with no session and no share token, ask the
+// backend whether that project is flagged `legacy_public`. If it is, reload
+// through the ORDINARY share entry (?share=<token>) rather than adopting the
+// token in place — legacy links then get exactly the path shared links
+// already take in production, instead of a second, less-travelled one.
+//
+// No loop is possible: the reload lands with ?share= in the URL, and this
+// probe only runs when that is absent.
+function _legacyLinkProject() {
+  try {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#studio')) return null;
+    if ((window.location.search || '').includes('share=')) return null;
+    if (isLoggedIn()) return null;
+    return _urlProjectId();
+  } catch { return null; }
+}
+
+const _legacyPid = _legacyLinkProject();
+if (!_legacyPid) {
+  init();
+} else {
+  // init() is deferred only until this resolves, and a timeout guarantees it
+  // runs regardless — a slow or dead backend must not leave a blank page.
+  let _booted = false;
+  const _boot = () => { if (!_booted) { _booted = true; init(); } };
+  setTimeout(_boot, 2500);
+  // Same base resolution api.js uses: VITE_API_URL points at the backend
+  // when it is not same-origin, and a bare relative path would 404 there.
+  const _apiBase = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+  fetch(`${_apiBase}/api/project/${encodeURIComponent(_legacyPid)}/legacy-token`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      const tok = j && j.success && j.data && j.data.token;
+      if (tok && !_booted) {
+        window.location.replace(
+          `${window.location.pathname}?share=${encodeURIComponent(tok)}${window.location.hash}`);
+        return;
+      }
+      _boot();
+    })
+    .catch(_boot);
+}
 
 // If we returned from a Google / X OAuth redirect, finish the handshake.
 // No-op on a normal boot (returns null when the URL has no oauth code).
