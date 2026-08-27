@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -1510,6 +1511,28 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
                 pass
             else:
                 user = s.get(User, proj.owner_id) if proj.owner_id else None
+                # Mint the share token here if the project has none.
+                #
+                # The completion email's own link used to require a Privy
+                # login, and that login cannot complete inside an email
+                # client's in-app browser: the PKCE verifier lives in
+                # sessionStorage, which does not survive the hand-off to the
+                # system browser, so the sign-in throws "session expired" and
+                # the app just re-opens the login modal. Reported from a phone
+                # as "I log in and there is no report".
+                #
+                # A share link skips auth entirely (see lib/share_mode.js), so
+                # it works in any browser or webview. Until now the token was
+                # only ever minted by the admin endpoint, so a normal run had
+                # share_token = None and the email fell back to the link that
+                # cannot be opened.
+                #
+                # NOTE: this token is a bearer credential — whoever holds the
+                # URL can read the report, with no account. That is the trade
+                # being made deliberately so an emailed link opens on a phone.
+                if not proj.share_token:
+                    proj.share_token = secrets.token_urlsafe(32)
+                    s.flush()
                 ok = send_run_completed_email(
                     user_email=(user.email if user else None),
                     project_title=(proj.title or proj.scenario or ""),

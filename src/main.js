@@ -1478,8 +1478,26 @@ completeOAuthRedirect()
     try { origin = sessionStorage.getItem('loka:login-origin') || ''; } catch (_) {}
     notifyLoggedIn(user);   // fires loka:auth-changed (which consumes login-origin)
     if (origin.startsWith('#studio')) {
-      try { history.replaceState({ screen: 9 }, '', '#studio'); } catch (_) {}
-      goToScreen(9, { skipHistory: true });
+      // Restore the WHOLE stashed hash, not a bare '#studio'.
+      //
+      // The emailed deep link is '#studio?project=<id>'. Writing back only the
+      // base dropped the project id, so Studio opened with nothing loaded —
+      // which is what "logged in on my phone but there is no report" was. It
+      // never reproduced on desktop because a desktop session was already
+      // signed in: no OAuth round-trip, so the hash was never lost at all. An
+      // incognito window on the same machine reproduces it.
+      //
+      // studioProjectId() re-reads the hash live, so replaceState is enough
+      // while skipHistory keeps goToScreen from rewriting the URL. `project`
+      // is passed anyway: _buildScreenUrl rebuilds the URL from opts and does
+      // NOT inherit the hash, so the day skipHistory goes away this would
+      // silently start dropping the id again.
+      const pid = (origin.match(/project=([^&]+)/) || [])[1];
+      try { history.replaceState({ screen: 9 }, '', origin); } catch (_) {}
+      goToScreen(9, {
+        skipHistory: true,
+        project: pid ? decodeURIComponent(pid) : undefined,
+      });
     }
   })
   .catch((err) => {
