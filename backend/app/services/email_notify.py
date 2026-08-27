@@ -145,18 +145,31 @@ def send_run_completed_email(*, user_email: str,
     # whenever a token exists; workflow_executor now mints one before sending,
     # so in practice it always does. The login link stays as the fallback for
     # any caller that passes no token.
-    report_url = (
-        f"{base}/?share={share_token}#studio?project={project_id}"
-        if share_token else
-        f"{base}/#studio?project={project_id}"
-    )
+    # SHAPE MATTERS AS MUCH AS THE TOKEN.
+    #
+    # The old link put the project inside the fragment —
+    # '/#studio?project=<id>' — a '?' nested in a '#'. That is legal per
+    # RFC 3986 and defeats most mail clients' link rewriters anyway: QQ Mail
+    # wraps outbound links through xmsafejump, fails to parse this one, and
+    # answers "Invalid url" without ever forwarding the reader. So the
+    # parameters move to the query, where every rewriter, scanner and
+    # chat-app unfurler already knows how to handle them:
+    #
+    #     /?project=<id>&share=<token>#studio
+    #
+    # main.js reads the project from either place (_urlProjectId), so links
+    # already sitting in inboxes keep working.
+    params = f"project={project_id}"
+    if share_token:
+        params += f"&share={share_token}"
+    report_url = f"{base}/?{params}#studio"
     duration = _format_dur(started_at, finished_at)
     safe_title = (project_title or "Your analysis").strip()
     # Keep the share row out of the email entirely when no token exists
     # so the recipient never sees a half-built "share link: " line.
     share_block = ""
     if share_token:
-        share_url = f"{base}/?share={share_token}#studio?project={project_id}"
+        share_url = report_url
         share_block = (
             f'<tr><td style="padding-top:16px;font-size:13px;'
             f'color:#6b7280;line-height:1.55;">'
