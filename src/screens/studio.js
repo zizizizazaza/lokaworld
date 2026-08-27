@@ -6818,7 +6818,15 @@ export function createStudio(onExit, onProfile) {
   // column so this is a no-op. Guard on the same breakpoint the layout uses.
   const isMobileView = () => typeof window.matchMedia === 'function'
     && window.matchMedia('(max-width:768px)').matches;
-  function openChatSheetIfMobile() { if (isMobileView()) openChatSheet(); }
+  // Never in share mode: a shared report hides the chat pane and its FAB
+  // outright, so there is no sheet to open — but the class still went on the
+  // shell, and the mobile scrim keys off it. The result was a finished report
+  // sitting under a 42%-black veil with nothing on top of it, and no way to
+  // dismiss it because the thing it was dimming for did not exist.
+  function openChatSheetIfMobile() {
+    if (isShareMode()) return;
+    if (isMobileView()) openChatSheet();
+  }
   el.querySelector(`#${NS}-chatfab`).addEventListener('click', (e) => {
     e.stopPropagation();   // don't let the scrim handler swallow the open
     openChatSheet();
@@ -8437,6 +8445,11 @@ function _injectStyles() {
     .st-shell::before{content:''; position:absolute; inset:0; z-index:55; background:rgba(15,17,24,.42);
       opacity:1; transition:opacity .2s ease;}
     .st-shell.st-collapsed:not(.st-chat-open)::before{opacity:0; pointer-events:none;}
+    /* In share mode the only overlay that can exist is the nav drawer, which
+       announces itself by dropping .st-collapsed. The chat sheet is display:none
+       there, so its open-flag must not be allowed to hold the scrim up on its
+       own -- whatever route set it. Belt to the braces above. */
+    #screen-studio.st-share .st-shell.st-collapsed::before{opacity:0; pointer-events:none;}
     /* The floating re-open button is always available on mobile. */
     .st-navexpand{display:grid;}
     .st-shell.st-collapsed .st-navexpand{display:grid;}
