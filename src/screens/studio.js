@@ -8450,11 +8450,30 @@ function _injectStyles() {
     .st-body:not(.st-body--home){display:block; position:relative;}
     .st-work{margin:0; border-radius:0; box-shadow:none; padding:.6rem .9rem 1.4rem;
       height:100%; min-height:0;}
+    /* Share mode has to be re-stated at its own specificity, not inherited
+       from the rule above. The share rule up top is written as
+       #screen-studio.st-share .st-work {margin:16px} -- specificity (1,2,0),
+       and a media query adds nothing to specificity, so the bare
+       .st-work {margin:0} at (0,1,0) never won. A shared report on a phone
+       kept a 16px frame on all four sides and lost that much width to it.
+       The desktop inset stays; only the phone goes full-bleed.
+       (No backticks in here: this whole block is a JS template literal.) */
+    #screen-studio.st-share .st-work{margin:0; border-radius:0; box-shadow:none;}
 
     /* Chat → bottom sheet. Off-screen by default; slides up when the shell
        gets .st-chat-open. Rounded top, its own scroll, capped height so the
        workbench stays visible behind the scrim. */
-    .st-chat{position:absolute; left:0; right:0; bottom:0; z-index:58;
+    /* fixed, not absolute. An absolutely positioned child still counts
+       toward its ancestor's scrollable overflow, so the CLOSED sheet --
+       pushed 102% down, about 653px on a 844px screen -- handed .st-body
+       exactly that much extra scroll. Scrolling the workbench then dragged
+       the conversation into view from underneath, with no one having
+       touched the chat button. Clipping the container does not fix it
+       (the overflow is still there, measured); taking the sheet out of
+       flow entirely does, and viewport-fixed is what a bottom sheet is
+       anyway. Verified: no ancestor sets transform/filter/will-change, so
+       fixed resolves against the viewport and not against some element. */
+    .st-chat{position:fixed; left:0; right:0; bottom:0; z-index:58;
       height:min(82vh,640px); background:var(--st-paper); border-radius:18px 18px 0 0;
       box-shadow:0 -10px 34px rgba(16,17,22,.22); transform:translateY(102%);
       transition:transform .26s cubic-bezier(.22,.61,.36,1); will-change:transform;}
