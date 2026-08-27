@@ -130,7 +130,26 @@ def send_run_completed_email(*, user_email: str,
         return False
 
     base = _app_base_url()
-    report_url = f"{base}/#studio?project={project_id}"
+    # The button's destination.
+    #
+    # `/#studio?project=<id>` requires a Privy session, and that sign-in cannot
+    # complete inside a mail client's in-app browser: the PKCE verifier is kept
+    # in sessionStorage, which does not survive the hand-off to the system
+    # browser, so the callback throws "Sign-in session expired" and the app
+    # re-opens the login modal. On a phone that reads as "I clicked the link,
+    # logged in, and there is still no report" — which is exactly how it was
+    # reported.
+    #
+    # `?share=<token>` bypasses auth entirely (src/lib/share_mode.js reads it at
+    # boot and routes straight into Studio), so it opens anywhere. Prefer it
+    # whenever a token exists; workflow_executor now mints one before sending,
+    # so in practice it always does. The login link stays as the fallback for
+    # any caller that passes no token.
+    report_url = (
+        f"{base}/?share={share_token}#studio?project={project_id}"
+        if share_token else
+        f"{base}/#studio?project={project_id}"
+    )
     duration = _format_dur(started_at, finished_at)
     safe_title = (project_title or "Your analysis").strip()
     # Keep the share row out of the email entirely when no token exists
@@ -141,8 +160,9 @@ def send_run_completed_email(*, user_email: str,
         share_block = (
             f'<tr><td style="padding-top:16px;font-size:13px;'
             f'color:#6b7280;line-height:1.55;">'
-            f'You also have a public read-only link for sharing this '
-            f'report with collaborators:</td></tr>'
+            f'This is the same read-only link the button above opens — '
+            f'anyone you forward it to can read the report without an '
+            f'account:</td></tr>'
             f'<tr><td style="padding-top:6px;font-size:13px;'
             f'font-family:Menlo,Consolas,monospace;color:#0f172a;'
             f'word-break:break-all;">'
