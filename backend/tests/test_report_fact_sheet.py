@@ -304,10 +304,26 @@ class TestBuildFactSheet:
         retry_user = llm.json_calls[1][-1]["content"]
         assert "must match within 10%" in retry_user
 
-    def test_gives_up_after_max_attempts(self):
+    def test_locks_a_flawed_sheet_rather_than_none(self):
+        # Returning None costs the whole locking mechanism: no locked numbers,
+        # no cross-section digests, no autofix baseline, every chapter free to
+        # invent its own figures. It happened on 26 of 158 shipped reports. A
+        # sheet the validator still objects to gives all six chapters ONE set
+        # of numbers to quote, which is the entire point of having one.
         bad = _good_sheet()
         del bad["scenarios"]
         llm = _StubLLM(json_responses=[bad, bad])
+        fs = build_fact_sheet(llm, "predict X", max_attempts=2)
+        assert fs is not None
+        assert fs["metrics"] == bad["metrics"]
+
+    def test_a_sheet_with_no_usable_metrics_is_still_refused(self):
+        # The bar is only that it can be rendered and quoted. Below that there
+        # is nothing to lock and downstream code would read an empty sheet as
+        # if it were authoritative.
+        empty = _good_sheet()
+        empty["metrics"] = []
+        llm = _StubLLM(json_responses=[empty, empty])
         assert build_fact_sheet(llm, "predict X", max_attempts=2) is None
 
     def test_never_raises_on_llm_error(self):

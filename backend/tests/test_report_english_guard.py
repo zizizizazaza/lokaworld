@@ -136,11 +136,16 @@ class TestEnforceEnglish:
         assert EXHIBIT in out and "[[chart:trend_line]]" in out
         assert ra._cjk_count(out) == 0
 
-    def test_dropped_figure_placeholder_keeps_the_original(self):
+    def test_dropped_figure_placeholder_never_costs_the_figure(self):
+        # The invariant is the FIGURE, not byte-equality: a chapter with a
+        # vanished exhibit is a silent defect, worse than visible Chinese.
+        # The chunk pass rejects this reply and keeps its own text; the
+        # fragment salvage may then clear the prose CJK, but it masks blocks
+        # first, so the exhibit comes back byte-for-byte either way.
         chapter = f"{ZH}\n\n{EXHIBIT}"
         # Translator "helpfully" removed the placeholder it didn't understand.
         out = _agent(_FakeLLM(reply=EN))._enforce_english(chapter, "Ch 4")
-        assert out == chapter
+        assert EXHIBIT in out
 
     def test_truncated_translation_keeps_the_original(self):
         out = _agent(_FakeLLM(reply="The"))._enforce_english(ZH * 4, "Ch 5")

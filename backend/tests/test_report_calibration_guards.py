@@ -37,6 +37,10 @@ for _name in ("openai", "zep_cloud", "zep_cloud.client",
 
 from app.services import report_agent as ra  # noqa: E402
 from app.services.report_fact_sheet import (  # noqa: E402
+    _autofix_alters_operands,
+    bridge_sum_errors,
+    exhibit_contradictions,
+    exhibit_sign_conflicts,
     name_note_conflicts,
     sheet_currency_conflicts,
     validate_fact_sheet,
@@ -491,3 +495,390 @@ class TestSheetCurrencyConflicts:
             "key": "exchange_rate", "value": 48.5, "unit": "EGP per USD",
             "note": "2025 average."}]}
         assert sheet_currency_conflicts(fs) == []
+
+
+# ---------------------------------------------------------------------------
+# The bridge behind a net headline number.
+#
+# A Japanese childcare report locked municipal_fiscal_balance = -50 and left
+# the components to the chapters. Five of six rebuilt the bridge themselves and
+# picked the opposite sign for one JPY 100bn term, so their arithmetic came to
+# -250 while every one of them still printed the locked -50 beside it.
+# ---------------------------------------------------------------------------
+class TestBridgeSum:
+    SHEET = {
+        "metrics": [{"key": "municipal_fiscal_balance",
+                     "label": "Municipal fiscal balance",
+                     "value": -50, "unit": "JPY billion"}],
+    }
+
+    def _with(self, components):
+        fs = dict(self.SHEET)
+        fs["bridges"] = [{"total_key": "municipal_fiscal_balance",
+                          "components": components}]
+        return fs
+
+    def test_a_signed_bridge_that_sums_to_the_metric_is_fine(self):
+        fs = self._with([
+            {"label": "Municipal allowance share", "delta": -300},
+            {"label": "Recovered tax (new supply)", "delta": 400},
+            {"label": "Tax recovered from substitution", "delta": 100},
+            {"label": "Municipal capacity cost", "delta": -250}])
+        assert bridge_sum_errors(fs) == []
+
+    def test_the_shipped_sign_error_is_flagged(self):
+        # The four chapters that read substitution as a debit reached -250.
+        fs = self._with([
+            {"label": "Municipal allowance share", "delta": -300},
+            {"label": "Recovered tax (new supply)", "delta": 400},
+            {"label": "Substitution leakage", "delta": -100},
+            {"label": "Municipal capacity cost", "delta": -250}])
+        errs = bridge_sum_errors(fs)
+        assert errs and "-250" in errs[0]
+
+    def test_an_unsigned_bridge_is_flagged(self):
+        fs = self._with([
+            {"label": "Municipal allowance share", "delta": 300},
+            {"label": "Recovered tax", "delta": 400},
+            {"label": "Capacity cost", "delta": 250}])
+        assert bridge_sum_errors(fs)
+
+    def test_a_bridge_naming_no_metric_is_flagged(self):
+        fs = dict(self.SHEET)
+        fs["bridges"] = [{"total_key": "not_a_key", "components": [
+            {"label": "a", "delta": 1}, {"label": "b", "delta": -1}]}]
+        assert bridge_sum_errors(fs)
+
+    def test_no_bridges_is_not_an_error(self):
+        assert bridge_sum_errors(self.SHEET) == []
+
+
+class TestWaterfallsAreVisibleToTheContradictionCheck:
+    """Waterfall steps carry delta/value, not lo/hi, and were being skipped."""
+
+    THREE = (
+        '[[exhibit]]\n'
+        '{"type":"waterfall","title":"A","unit":"JPY billion","series":['
+        '{"label":"Municipal allowance share","delta":-300},'
+        '{"label":"Recovered tax","delta":400},'
+        '{"label":"Tax recovered from substitution","delta":100},'
+        '{"label":"Municipal capacity cost","delta":-250},'
+        '{"label":"Net municipal balance","value":-50,"isTotal":true}]}\n'
+        '[[/exhibit]]\n\n'
+        '[[exhibit]]\n'
+        '{"type":"waterfall","title":"B","unit":"JPY billion","series":['
+        '{"label":"Recovered tax","delta":400},'
+        '{"label":"Substitution leakage","delta":-100},'
+        '{"label":"Municipal allowance share","delta":-300},'
+        '{"label":"Municipal capacity cost","delta":-250},'
+        '{"label":"Net municipal balance","value":-250,"isTotal":true}]}\n'
+        '[[/exhibit]]\n')
+
+    def test_two_charts_disagreeing_on_the_headline_is_reported(self):
+        issues = exhibit_contradictions(self.THREE)
+        assert any("net municipal balance" in i["problem"].lower()
+                   for i in issues), issues
+
+    def test_a_cost_drawn_negative_in_one_chart_and_positive_in_another_is_fine(self):
+        # Measured on the corpus this was most of the new noise: labor cost
+        # -6720 in a waterfall against labor cost +6720 in a bar chart.
+        md = (
+            '[[exhibit]]\n'
+            '{"type":"waterfall","title":"A","unit":"usd per case","series":['
+            '{"label":"Gross","delta":20000},'
+            '{"label":"Labor cost","delta":-6720},'
+            '{"label":"Net","value":13280,"isTotal":true}]}\n'
+            '[[/exhibit]]\n\n'
+            '[[exhibit]]\n'
+            '{"type":"comparison","title":"B","unit":"usd per case","series":['
+            '{"label":"Labor cost","lo":6720,"hi":6720}]}\n'
+            '[[/exhibit]]\n')
+        assert not [i for i in exhibit_contradictions(md)
+                    if "labor cost" in i["problem"].lower()]
+
+    def test_magnitudes_that_actually_disagree_still_report(self):
+        md = self.THREE.replace('"value":-250', '"value":-900')
+        assert exhibit_contradictions(md)
+
+
+class TestForcedFinalWaterfallSalvage:
+    """The forced-final path bypasses the ReACT gates, so it repairs in code."""
+
+    BROKEN = ('[[exhibit]]\n{"type":"waterfall","title":"Municipal fiscal '
+              'balance","unit":"JPY billion","series":['
+              '{"label":"Municipal allowance share","delta":-300},'
+              '{"label":"Recovered tax","delta":400},'
+              '{"label":"Substitution leakage","delta":-100},'
+              '{"label":"Capacity expansion cost","delta":-250},'
+              '{"label":"Net municipal balance","value":-50,"isTotal":true}]}'
+              '\n[[/exhibit]]')
+    SHEET = {"metrics": [{"key": "municipal_fiscal_balance",
+                          "label": "Municipal fiscal balance", "value": -50}],
+             "bridges": [{"total_key": "municipal_fiscal_balance",
+                          "components": [
+                              {"label": "Municipal allowance share", "delta": -300},
+                              {"label": "Recovered tax (new supply)", "delta": 400},
+                              {"label": "Tax recovered from substitution", "delta": 100},
+                              {"label": "Municipal capacity cost", "delta": -250}]}]}
+
+    def test_a_locked_bridge_rebuilds_the_chart(self):
+        out, notes = ra._repair_waterfalls_from_bridges(self.BROKEN, self.SHEET)
+        assert ra._waterfall_arithmetic_errors(out) == []
+        assert notes and "rebuilt" in notes[0]
+
+    def test_without_a_bridge_the_chart_is_dropped_not_shipped(self):
+        out, notes = ra._repair_waterfalls_from_bridges(self.BROKEN, {"metrics": []})
+        assert ra._waterfall_arithmetic_errors(out) == []
+        assert "[[exhibit]]" not in out
+        assert notes and "dropped" in notes[0]
+
+    def test_a_chart_that_closes_is_left_alone(self):
+        good = self.BROKEN.replace('"value":-50', '"value":-250')
+        out, notes = ra._repair_waterfalls_from_bridges(good, self.SHEET)
+        assert out == good and notes == []
+
+
+class TestAutofixMayNotInventOperands:
+    """The autofix pass wrote this defect; it did not merely fail to catch it."""
+
+    def test_the_shipped_rewrite_is_refused(self):
+        # Correct arithmetic that disagreed with the sheet. The audit said
+        # "correct the total OR adjust the components"; the rewrite falsified
+        # the JPY 250bn capacity cost named one sentence earlier.
+        assert _autofix_alters_operands(
+            "Net municipal balance: 400bn - 100bn - 300bn - 250bn = -250bn",
+            "Net municipal balance: 400bn - 100bn - 300bn - 50bn = -50bn")
+
+    def test_correcting_the_result_is_allowed(self):
+        assert not _autofix_alters_operands(
+            "400 - 100 - 300 - 250 = -50", "400 - 100 - 300 - 250 = -250")
+
+    def test_a_fragment_with_no_equation_is_not_this_guards_business(self):
+        assert not _autofix_alters_operands(
+            "capacity costs 250 billion", "capacity costs 300 billion")
+
+    def test_a_rewrite_that_adds_a_term_is_left_to_other_guards(self):
+        assert not _autofix_alters_operands("400 - 100 = 300",
+                                            "400 - 100 - 50 = 250")
+
+
+class TestCjkFragmentRepair:
+    """The last resort when a whole-chapter retranslation changes nothing.
+
+    A Japanese chapter shipped reading "the tax回流 covers the outlay". The
+    chapter-level pass had run and logged
+    `English repair did not reduce CJK (2 -> 2)`: the model returned a faithful
+    copy, which passes every length and placeholder guard while leaving the two
+    characters exactly where they were.
+    """
+
+    SHIPPED = ('> [SIM] A Ministry of Finance budget examiner (simulated): "If '
+               'the slots land where the wages are, the tax\u56de\u6d41 covers '
+               'the outlay. If they land where the waiting lists are longest '
+               'on paper, we are subsidising a queue."')
+
+    class _LLM:
+        def __init__(self, mode):
+            self.mode, self.calls = mode, []
+
+        def chat(self, messages, **kw):
+            frag = messages[-1]["content"]
+            self.calls.append(frag)
+            if self.mode == "ok":
+                return frag.replace("\u56de\u6d41", " reflow")
+            if self.mode == "still_cjk":
+                return frag
+            if self.mode == "runaway":
+                return (frag.replace("\u56de\u6d41", " reflow")
+                        + " and a great deal more invented text " * 12)
+            raise RuntimeError("boom")
+
+    def _run(self, mode):
+        agent = ra.ReportAgent.__new__(ra.ReportAgent)
+        agent.llm = self._LLM(mode)
+        out = ra.ReportAgent._repair_cjk_fragments(agent, self.SHIPPED, "Scenario")
+        return out, agent.llm
+
+    def test_the_shipped_leak_is_cleared(self):
+        out, llm = self._run("ok")
+        assert ra._cjk_count(out) == 0
+        assert "covers the outlay" in out
+        assert len(llm.calls) == 1          # one clause, not the chapter
+
+    def test_it_asks_about_one_clause_not_the_whole_section(self):
+        _, llm = self._run("ok")
+        assert len(llm.calls[0]) < len(self.SHIPPED)
+
+    def test_a_reply_that_is_still_chinese_is_refused(self):
+        out, _ = self._run("still_cjk")
+        assert out == self.SHIPPED
+
+    def test_a_reply_that_rewrites_the_surroundings_is_refused(self):
+        # Guarding length is what stops a "translation" from becoming an edit.
+        out, _ = self._run("runaway")
+        assert out == self.SHIPPED
+
+    def test_an_llm_error_leaves_the_text_alone(self):
+        out, _ = self._run("boom")
+        assert out == self.SHIPPED
+
+    def test_text_with_no_cjk_costs_no_call(self):
+        agent = ra.ReportAgent.__new__(ra.ReportAgent)
+        agent.llm = self._LLM("ok")
+        clean = "The tax reflow covers the outlay."
+        assert ra.ReportAgent._repair_cjk_fragments(agent, clean, "S") == clean
+        assert agent.llm.calls == []
+
+
+class TestScenarioDirectionMatchesFlow:
+    """Monotonic is not enough — it must run the right way for the flow.
+
+    A Japanese childcare sheet declared flow "outflow" and then built the
+    scenarios out of gross tax contribution, so Bull carried the largest
+    number. The chapter beneath wrote "Only the Bull path clears the JPY 500bn
+    cost line" over a chart whose Base bar (550-700) cleared it too.
+    """
+
+    def _sheet(self, flow, bull, base, bear):
+        return {
+            "topic_kind": "economic", "flow": flow, "currency_unit": "JPY billion",
+            "scenarios": {
+                "bull": {"direct": bull * 0.8, "indirect": bull * 0.2,
+                         "total": bull, "probability": 0.25},
+                "base": {"direct": base * 0.8, "indirect": base * 0.2,
+                         "total": base, "probability": 0.5},
+                "bear": {"direct": bear * 0.8, "indirect": bear * 0.2,
+                         "total": bear, "probability": 0.25},
+            },
+        }
+
+    def _dir_errors(self, fs):
+        return [e for e in validate_fact_sheet(fs) if "flow" in e]
+
+    def test_the_shipped_mismatch_is_flagged(self):
+        fs = self._sheet("outflow", 825, 625, 425)
+        assert self._dir_errors(fs)
+
+    def test_an_outflow_running_bear_highest_is_fine(self):
+        fs = self._sheet("outflow", 1150, 1400, 1650)
+        assert self._dir_errors(fs) == []
+
+    def test_an_inflow_running_bull_highest_is_fine(self):
+        fs = self._sheet("inflow", 1650, 1400, 1150)
+        fs["scenarios"]["bull"]["gdp_contribution"] = 1200
+        fs["scenarios"]["base"]["gdp_contribution"] = 1000
+        fs["scenarios"]["bear"]["gdp_contribution"] = 800
+        assert self._dir_errors(fs) == []
+
+    def test_an_inflow_running_bear_highest_is_flagged(self):
+        fs = self._sheet("inflow", 725, 1075, 1450)
+        assert self._dir_errors(fs)
+
+    def test_flat_scenarios_are_not_a_direction_error(self):
+        fs = self._sheet("outflow", 500, 500, 500)
+        assert self._dir_errors(fs) == []
+
+    def test_a_sheet_that_declares_no_flow_is_left_alone(self):
+        # Pre-`flow` sheets are cost-shaped often enough (a credit-supply
+        # reduction, a tariff bill) that assuming inflow and then raising a
+        # hard error on that assumption would reject valid sheets.
+        fs = self._sheet("inflow", 725, 1075, 1450)
+        fs.pop("flow")
+        assert self._dir_errors(fs) == []
+
+
+class TestCjkInsideAnExhibit:
+    """Masking protects figures from the prose rewrite — and hides their CJK.
+
+    Three of four leaks in one shipped Japanese report were a counter word in
+    a chart caption: `"delta":"Net fiscal gap -Y28万–-Y46万"`. The prose passes
+    mask exhibit blocks, so no amount of prose repair could ever reach it.
+    """
+
+    BLOCK = ('[[exhibit]]{"type":"comparison","title":"Fiscal gap",'
+             '"unit":"JPY 10,000 per mother-year",'
+             '"delta":"Net fiscal gap \u221228\u4e07",'
+             '"series":[{"label":"Local fiscal gain","lo":38,"hi":52}]}[[/exhibit]]')
+
+    def _agent(self, block_reply):
+        agent = ra.ReportAgent.__new__(ra.ReportAgent)
+
+        class _LLM:
+            calls = 0
+
+            def chat(self, messages, **kw):
+                return messages[-1]["content"]      # prose: nothing to do
+
+            def chat_json(self, messages, **kw):
+                _LLM.calls += 1
+                return block_reply
+
+        agent.llm = _LLM()
+        return agent
+
+    def test_the_exhibit_is_retried_and_cleared(self):
+        agent = self._agent({"type": "comparison", "title": "Fiscal gap",
+                             "unit": "JPY 10,000 per mother-year",
+                             "delta": "Net fiscal gap -28",
+                             "series": [{"label": "Local fiscal gain",
+                                         "lo": 38, "hi": 52}]})
+        out = ra.ReportAgent._repair_cjk_fragments(agent, self.BLOCK, "Ch")
+        assert ra._cjk_count(out) == 0
+        assert '"type"' in out and "Local fiscal gain" in out
+
+    def test_an_unusable_reply_keeps_the_chart(self):
+        # A dropped figure is a hole in the report; a Chinese caption is a
+        # blemish. The block translator's own guard picks the blemish.
+        agent = self._agent({"not": "an exhibit"})
+        out = ra.ReportAgent._repair_cjk_fragments(agent, self.BLOCK, "Ch")
+        assert out == self.BLOCK
+
+
+class TestExhibitSignConflicts:
+    """A chart drawn on the wrong side of zero from its locked metric.
+
+    Shipped: net_fiscal_return_per_municipality locked [0, 50] with the note
+    "positive when participation gains exceed costs", while three charts drew a
+    "Rural low-wage" bar at -30 to -5 and the prose in two other sections still
+    said "zero to 50 million".
+    """
+
+    SHEET = {"metrics": [
+        {"key": "net_fiscal_return_per_municipality", "value": [0, 50],
+         "unit": "JPY million per municipality per year", "source": "MODELED",
+         "note": "positive when participation gains exceed costs"}]}
+
+    def _md(self, lo, hi, label="Rural low-wage"):
+        return ('[[exhibit]]{"type":"comparison","title":"Net fiscal return",'
+                '"unit":"JPY million per municipality per year","series":['
+                '{"label":"Urban high-wage","lo":10,"hi":50},'
+                '{"label":"%s","lo":%s,"hi":%s}]}[[/exhibit]]' % (label, lo, hi))
+
+    def test_the_shipped_sign_flip_is_reported(self):
+        issues = exhibit_sign_conflicts(self._md(-30, -5), self.SHEET)
+        assert len(issues) == 1
+        assert "net_fiscal_return_per_municipality" in issues[0]["problem"]
+        assert issues[0]["severity"] == "high"
+
+    def test_a_series_inside_the_locked_range_is_fine(self):
+        assert exhibit_sign_conflicts(self._md(5, 40), self.SHEET) == []
+
+    def test_a_bigger_number_of_the_same_sign_is_not_this_checks_business(self):
+        # Measured at 19% precision when magnitude counted: a component
+        # ("adults 18-29" = 70-78 under a locked 12-point gap) shares the unit
+        # and the band of the aggregate above it. Only sign is decisive.
+        assert exhibit_sign_conflicts(self._md(70, 78), self.SHEET) == []
+
+    def test_an_ambiguous_unit_is_skipped(self):
+        fs = {"metrics": [
+            dict(self.SHEET["metrics"][0]),
+            {"key": "other_thing", "value": [-90, -60],
+             "unit": "JPY million per municipality per year"}]}
+        assert exhibit_sign_conflicts(self._md(-30, -5), fs) == []
+
+    def test_no_fact_sheet_means_no_findings(self):
+        assert exhibit_sign_conflicts(self._md(-30, -5), None) == []
+
+    def test_the_same_series_in_three_charts_is_reported_once(self):
+        md = "\n\n".join(self._md(-30, -5) for _ in range(3))
+        assert len(exhibit_sign_conflicts(md, self.SHEET)) == 1

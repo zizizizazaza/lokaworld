@@ -142,6 +142,13 @@ def main(project_id: str) -> int:
         # to maintain.
         _fs_early = load(os.path.join(
             REPORTS, report_json.get("report_id") or "", "fact_sheet.json")) or {}
+        # No sheet means no locked numbers, no cross-section digests and no
+        # autofix baseline — every chapter free to invent its own figures.
+        # It happened on 26 of 158 shipped reports and the only trace was one
+        # WARNING line, so say it here where it cannot be missed.
+        say(PASS if _fs_early else FAIL, "the run locked a fact sheet",
+            f"{len(_fs_early.get('metrics') or [])} metrics" if _fs_early
+            else "NO fact_sheet.json — this report has no numeric locking at all")
         markers = {c.split()[-1] for c in local}
         markers |= {re.sub(r"\s*\(.*?\)", "", str(n.get("name") or "")).strip()
                     for n in (world.get("nodes") or [])
@@ -150,9 +157,11 @@ def main(project_id: str) -> int:
         for n in (world.get("nodes") or []):
             markers |= set(re.findall(r"\(([A-Z][A-Za-z-]{1,12})\)",
                                       str(n.get("name") or "")))
-        cur = str(_fs_early.get("currency_unit") or "").split()[0]
-        if cur:
-            markers.add(cur)
+        # A run whose fact sheet never built has no currency at all — and that
+        # is itself worth saying rather than crashing on an empty split().
+        _cur_parts = str(_fs_early.get("currency_unit") or "").split()
+        if _cur_parts:
+            markers.add(_cur_parts[0])
         markers = {m for m in markers if len(m) > 2}
         hits = {m: len(re.findall(re.escape(m), md, re.I)) for m in markers}
         found = {m: n for m, n in hits.items() if n}

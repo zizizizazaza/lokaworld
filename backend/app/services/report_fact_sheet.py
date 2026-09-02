@@ -71,6 +71,12 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
      "is_proxy": <true when that jurisdiction is not the run's country>,
      "note": "<which provided search result confirms it>"}
   ],
+  "bridges": [
+    {"total_key": "<the metrics key this bridge adds up to>",
+     "components": [
+       {"label": "<short human label>", "delta": <SIGNED number>}
+     ]}
+  ],
   "scenarios": {
     "bull": {"direct": [low, high], "indirect": [low, high],
               "total": [low, high], "multiplier": [low, high],
@@ -219,6 +225,26 @@ Rules — violations get the sheet rejected by a machine validator:
    allowed, but its note must carry the conversion basis (the rate and
    its date), because later sections multiply these numbers together
    and a missing rate is a silent factor-of-fifty error.
+
+13. LOCK THE BRIDGE, NOT JUST THE ANSWER. Any headline metric that is a
+   NET of several pieces — a fiscal balance, a net benefit, a margin —
+   gets an entry in "bridges": the signed components, and the metrics
+   key they add up to. Every component carries its own sign: money in
+   is positive, money out is negative. The components must sum EXACTLY
+   to the value of that metric; a machine checks the sum.
+   This exists because locking only the answer does not work. A shipped
+   Japanese sheet locked municipal_fiscal_balance = -50 and left the
+   pieces to the chapters. Five of six chapters rebuilt the bridge on
+   their own and picked the opposite sign for one ¥100bn term, so their
+   arithmetic came to -250 while every one of them still wrote the
+   locked -50 beside it. One chapter's chart displayed -250 and its own
+   prose said -50 three times; another wrote
+   "capacity cost ¥250bn ... 400 - 100 - 300 - 50 = -50", substituting
+   the answer for a component to make the line close.
+   Ambiguous terms are the ones that break: decide ONCE here whether a
+   leakage is a debit against gross or an item that never entered, and
+   name it so the sign is obvious from the label ("substitution leakage
+   (already excluded above)" vs "tax recovered from substitution").
 """
 
 _FACT_SHEET_USER = """\
@@ -288,6 +314,11 @@ _EFFECT_KEY_RE = re.compile(
     r"impact|contribution|lift|uplift|effect|gain|boost|benefit|"
     r"reduction|loss|shortfall|drain|cost_increase|change|delta|"
     r"increase|decrease|swing|net_")
+
+
+def _norm_unit(u: Any) -> str:
+    """Unit string reduced to a comparable form: collapsed spaces, lowercase."""
+    return re.sub(r"\s+", " ", str(u or "").strip().lower())
 
 
 def _bounds(v: Any) -> Optional[tuple]:
@@ -677,6 +708,78 @@ _EFFECTIVE_KEY_RE = re.compile(
     r"|payment_per", re.I)
 # Case mix lifts a real average above the arithmetic midpoint, so leave room —
 # but not 2.5x of room.
+# -- The bridge that produces a net headline number ---------------------
+#
+# Locking the ANSWER is not enough. A shipped Japanese sheet locked
+# municipal_fiscal_balance = -50 and left the pieces to the chapters. Five of
+# the six chapters rebuilt the bridge themselves and chose the opposite sign
+# for one 100bn term:
+#
+#   Methodology   -300 +400 +100 -250 = -50   (the only one that reached -50)
+#   Exec Summary   400 -300 -250 -100 = -250  ... prose still said -50
+#   Policy Shock   400 -100 -250 -300 = -250  ... chart totalled -50, so the
+#                                                  chart did not even close
+#   Core Findings  400 -300 -100 -250 = -250  ... prose still said -50
+#   Implications   400 -100 -300  -50 = -50   ... the 250 capacity cost named
+#                                                  one sentence earlier was
+#                                                  replaced by the answer
+#
+# The reader saw one chart showing -250 in a section whose prose said -50
+# three times. So the components get locked too, with their signs, and the
+# chapters quote them instead of re-deriving them.
+_BRIDGE_SUM_TOL = 0.005          # 0.5% -- these are stated figures, not models
+
+
+def bridge_sum_errors(fs: Dict[str, Any]) -> List[str]:
+    """Bridges whose signed components do not add up to the metric they name."""
+    metrics = {str(m.get("key")): m for m in (fs.get("metrics") or [])
+               if isinstance(m, dict)}
+    errors: List[str] = []
+    for b in (fs.get("bridges") or []):
+        if not isinstance(b, dict):
+            continue
+        tk = str(b.get("total_key") or "")
+        comps = b.get("components") or []
+        if not tk:
+            errors.append("bridges: total_key missing -- a bridge must name the "
+                          "metrics key it adds up to")
+            continue
+        if tk not in metrics:
+            errors.append(f"bridges.{tk}: no metric with this key. total_key "
+                          f"must be one of: {', '.join(sorted(metrics)[:8])}")
+            continue
+        target = _midpoint(metrics[tk].get("value"))
+        if target is None:
+            errors.append(f"bridges.{tk}: metrics.{tk} has no numeric value")
+            continue
+        if len(comps) < 2:
+            errors.append(f"bridges.{tk}: a bridge needs at least two components")
+            continue
+        acc = 0.0
+        for c in comps:
+            d = _midpoint(c.get("delta")) if isinstance(c, dict) else None
+            if d is None:
+                errors.append(f"bridges.{tk}: component "
+                              f"'{(c or {}).get('label', '?')}' has no numeric delta")
+                acc = None
+                break
+            acc += d
+        if acc is None:
+            continue
+        # An unsigned bridge is the defect this check exists for: every
+        # component positive cannot net out to a negative headline.
+        if abs(acc - target) > max(abs(target) * _BRIDGE_SUM_TOL, 0.01):
+            parts = " ".join(
+                f"{_midpoint(c.get('delta')):+g}" for c in comps)
+            errors.append(
+                f"bridges.{tk}: components {parts} = {acc:g},"
+                f"但 metrics.{tk} 锁的是 {target:g}。"
+                f"差 {acc - target:+g}。每一项的符号必须写对"
+                f"（钱进为正、钱出为负），并且加起来就是"
+                f"那个数 —— 章节会直接拿这些分项画瀑布图。")
+    return errors
+
+
 _BRIDGE_TOL = 1.75
 
 
@@ -906,6 +1009,7 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     errors.extend(dimensional_errors(fs))
     errors.extend(margin_identity_errors(fs))
     errors.extend(rate_bridge_errors(fs))
+    errors.extend(bridge_sum_errors(fs))
     errors.extend(name_note_conflicts(fs))
     errors.extend(sheet_currency_conflicts(fs))
 
@@ -1005,6 +1109,37 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
             f"(got bear={totals['bear']:g}, base={totals['base']:g}, "
             f"bull={totals['bull']:g})"
         )
+
+    # Monotonic is not enough: it must run the RIGHT WAY for the declared flow.
+    # A Japanese childcare sheet declared flow "outflow" and then built the
+    # scenarios out of gross tax contribution, so Bull carried the largest
+    # number. The label and the data described opposite quantities, and the
+    # chapter beneath them wrote "Only the Bull path clears the JPY 500bn cost
+    # line" over a chart whose Base bar (550-700) also cleared it.
+    #
+    # Only when the sheet DECLARES a flow. Absent the field we assume inflow so
+    # the gdp/multiplier rules keep their old behaviour, but that assumption is
+    # ours, not the sheet's, and a hard error may not rest on it: plenty of
+    # pre-`flow` sheets are cost-shaped (a credit-supply reduction, a tariff
+    # bill) and correctly run bear-largest while saying nothing about flow.
+    _declared_flow = (str(fs.get("flow") or "").strip().lower()
+                      in ("inflow", "outflow"))
+    if (_declared_flow and len(totals) == 3 and _monotonic(totals)
+            and totals["bull"] != totals["bear"]):
+        bear_is_larger = totals["bear"] > totals["bull"]
+        if is_outflow and not bear_is_larger:
+            errors.append(
+                f"flow 声明的是 outflow（钱流出）,但 scenarios 是 bull 最大"
+                f"（bull={totals['bull']:g} > bear={totals['bear']:g}）。花钱的"
+                f"场景里 bear 才该最大。二选一:要么这些 total 量的其实是流入"
+                f"（收入/贡献/税收）,把 flow 改成 inflow;要么它们真是支出,"
+                f"把三档的方向倒过来。标签和数据必须描述同一个量。")
+        elif not is_outflow and bear_is_larger:
+            errors.append(
+                f"flow 是 inflow（钱流入）,但 scenarios 是 bear 最大"
+                f"（bear={totals['bear']:g} > bull={totals['bull']:g}）。收入类的"
+                f"量,最坏的情况应该最小。如果这张表量的其实是成本/负担,"
+                f"把 flow 改成 outflow。")
 
     # Cross-check headline metrics against the BASE scenario. Chapters quote
     # both interchangeably, so a sheet that locks total_economic_impact =
@@ -1353,6 +1488,28 @@ def _check_note_arithmetic(llm, fs: Dict[str, Any]) -> List[str]:
         return []
 
 
+def _is_structurally_usable(fs: Optional[Dict[str, Any]]) -> bool:
+    """Whether a sheet can be rendered and quoted, whatever the validator says.
+
+    The bar is deliberately low: everything downstream — render_fact_sheet_md,
+    the per-section digests, the autofix baseline — needs a dict with some
+    metrics in it and nothing more. Arithmetic the validator rejects still
+    gives every chapter one set of numbers to quote, which is the point.
+    """
+    if not isinstance(fs, dict):
+        return False
+    metrics = fs.get("metrics")
+    if not isinstance(metrics, list) or not metrics:
+        return False
+    if not any(isinstance(m, dict) and m.get("key") for m in metrics):
+        return False
+    try:
+        render_fact_sheet_md(fs)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def build_fact_sheet(
     llm,
     requirement: str,
@@ -1443,6 +1600,12 @@ def build_fact_sheet(
             web_block=web_block,
         ) + kpi_block},
     ]
+    # The best structurally-usable candidate seen, and why it was rejected.
+    # Returning None costs the whole locking mechanism, which is a bigger
+    # defect than anything the validator objects to — see the tail of this
+    # function.
+    last_fs: Optional[Dict[str, Any]] = None
+    last_errors: List[str] = ["no attempt completed"]
     try:
         for attempt in range(1, max_attempts + 1):
             fs = llm.chat_json(messages=messages, temperature=0.2)
@@ -1450,6 +1613,8 @@ def build_fact_sheet(
                 errors = ["response was not a JSON object"]
             else:
                 errors = validate_fact_sheet(fs)
+                if _is_structurally_usable(fs):
+                    last_fs, last_errors = fs, errors
             if not errors:
                 # Shape and arithmetic are sound. The remaining two checks are
                 # soft: they drive a retry but are ACCEPTED on the last attempt,
@@ -1471,7 +1636,28 @@ def build_fact_sheet(
             messages.append({"role": "user", "content": _RETRY_TEMPLATE.format(
                 errors="\n".join(f"- {e}" for e in errors))})
     except Exception as e:
-        logger.warning(f"fact sheet generation failed, continuing without one: {e}")
+        logger.warning(f"fact sheet generation failed: {e}")
+        last_errors = [f"{type(e).__name__}: {e}"]
+
+    # Every attempt was rejected. Lock the last usable candidate anyway.
+    #
+    # Returning None here used to be the end of it, and it cost more than it
+    # saved: 26 of 158 shipped reports (16%) went out with no fact sheet, which
+    # means no locked numbers, no cross-section digests, no autofix baseline —
+    # every chapter free to invent its own figures, exactly the condition this
+    # whole mechanism exists to prevent. A sheet the validator dislikes still
+    # gives all six chapters ONE set of numbers to quote.
+    #
+    # This is the same trade the soft checks above already make on their final
+    # attempt; it was simply never extended to the hard ones.
+    if _is_structurally_usable(last_fs):
+        logger.error(
+            f"fact sheet LOCKED WITH UNRESOLVED ERRORS after {max_attempts} "
+            f"attempts — a flawed sheet still beats none, because without one "
+            f"every section invents its own numbers. Unresolved: {last_errors}")
+        return last_fs
+    logger.error(f"fact sheet unusable after {max_attempts} attempts, report "
+                 f"will have NO numeric locking — last errors: {last_errors}")
     return None
 
 
@@ -1609,6 +1795,17 @@ def _exhibit_specs(markdown: str) -> List[Dict[str, Any]]:
             lo, hi = s.get("lo"), s.get("hi")
             if not label:
                 continue
+            if lo is None and hi is None:
+                # A waterfall step carries `delta`, and its closing bar carries
+                # `value`. Reading only lo/hi made every waterfall invisible
+                # here: a Japanese report shipped three of them whose closing
+                # bar was labelled "Net municipal balance" and valued -50, -50
+                # and -250, and nothing said a word. Treat a step as a point
+                # range so the same-label rule below sees it.
+                pt = s.get("value") if s.get("isTotal") else s.get("delta")
+                if isinstance(pt, (int, float)) and not isinstance(pt, bool):
+                    series.append((label, float(pt), float(pt)))
+                continue
             if not isinstance(lo, (int, float)) or isinstance(lo, bool):
                 continue
             if not isinstance(hi, (int, float)) or isinstance(hi, bool):
@@ -1652,6 +1849,21 @@ def _ranges_conflict(lo1: float, hi1: float, lo2: float, hi2: float) -> bool:
         # At least one is a point value: it must land inside the other.
         return overlap < 0
     return (overlap / narrowest) < _OVERLAP_FRAC_TOL
+
+
+def _sign_convention_only(a: tuple, b: tuple) -> bool:
+    """Whether two ranges differ only by which way the chart draws a cost.
+
+    A waterfall draws a cost as a negative step; a bar chart beside it draws
+    the same cost as a positive bar. Measured on the corpus, that is what most
+    waterfall-vs-bar disagreements are — labor cost -6720 against labor cost
+    +6720 — and it is a presentation convention, not a defect. Only flag when
+    the MAGNITUDES actually disagree.
+    """
+    (lo1, hi1), (lo2, hi2) = a, b
+    if (lo1 >= 0) == (lo2 >= 0) and (hi1 >= 0) == (hi2 >= 0):
+        return False          # same side of zero — a genuine disagreement
+    return not _ranges_conflict(lo1, hi1, -hi2, -lo2)
 
 
 def _same_row(l1: str, l2: str) -> bool:
@@ -1700,6 +1912,8 @@ def exhibit_contradictions(full_markdown: str) -> List[Dict[str, Any]]:
                 key = tuple(sorted([(lo1, hi1), (lo2, hi2)]))
                 if key in reported_pairs:
                     continue
+                if _sign_convention_only((lo1, hi1), (lo2, hi2)):
+                    continue              # waterfall draws costs negative
                 factor = _is_scale_error((lo1, hi1), (lo2, hi2))
                 if factor is None and not _ranges_conflict(lo1, hi1, lo2, hi2):
                     continue              # ranges are compatible — not a defect
@@ -1904,10 +2118,72 @@ def _mark_anchorable(issues: List[Any], full_markdown: str) -> None:
         it["anchored"] = bool(pat and len(pat.findall(full_markdown)) == 1)
 
 
+def exhibit_sign_conflicts(full_markdown: str,
+                           fs: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Chart series drawn on the wrong side of zero from their locked metric.
+
+    A Japanese sheet locked net_fiscal_return_per_municipality as [0, 50] with
+    the note "positive when participation gains exceed costs", and three charts
+    then drew a "Rural low-wage" bar at -30 to -5. The prose in two other
+    sections still said "zero to 50 million", so the reader met the same
+    quantity with and without a minus sign.
+
+    Joined on the unit string, and ONLY when that unit names exactly one locked
+    metric. Even so, matching on magnitude is hopeless — measured on the corpus
+    it ran at 19%, because a component ("adults 18-29") and a sub-gap ("housing
+    gap") share both the unit and the magnitude band of the aggregate they sit
+    under. What they do not do is flip sign. Restricted to sign contradictions
+    the same corpus gives 3 findings in 73 sheets, all three real.
+    """
+    if not isinstance(fs, dict):
+        return []
+    by_unit: Dict[str, List[tuple]] = {}
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        b = _bounds(m.get("value"))
+        if b is None:
+            continue
+        by_unit.setdefault(_norm_unit(m.get("unit")), []).append(
+            (str(m.get("key") or ""), b))
+    uniq = {u: v[0] for u, v in by_unit.items() if len(v) == 1 and u}
+
+    issues: List[Dict[str, Any]] = []
+    seen: set = set()
+    for sp in _exhibit_specs(full_markdown):
+        tgt = uniq.get(_norm_unit(sp.get("unit")))
+        if not tgt:
+            continue
+        key, (lo, hi) = tgt
+        for label, slo, shi in sp["series"]:
+            if not ((lo >= 0 and shi < 0) or (hi <= 0 and slo > 0)):
+                continue
+            dedup = (key, label, slo, shi)
+            if dedup in seen:
+                continue
+            seen.add(dedup)
+            issues.append({
+                "severity": "high",
+                "type": "fact_sheet_conflict",
+                "quote": "",
+                "problem": (
+                    f"chart series '{label}' is [{slo:g}, {shi:g}] but the "
+                    f"locked metric {key} is [{lo:g}, {hi:g}] in the same unit "
+                    f"({sp.get('unit') or 'unstated'}) — opposite sides of "
+                    f"zero, so the chart and the sheet cannot both be right"),
+                "suggestion": (
+                    f"either widen {key} on the fact sheet so it admits the "
+                    f"negative case, or redraw the series inside the locked "
+                    f"range — the sign is the reader's whole takeaway"),
+            })
+    return issues
+
+
 def audit_report_consistency(
     llm,
     full_markdown: str,
     fact_sheet_md: Optional[str],
+    fact_sheet: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """One-pass numeric audit of the assembled report. Returns
     {"issues": [...]} or None on failure. Never raises.
@@ -1918,7 +2194,8 @@ def audit_report_consistency(
     the list and survive an LLM audit that fails outright.
     """
     try:
-        deterministic = exhibit_contradictions(full_markdown)
+        deterministic = (exhibit_contradictions(full_markdown)
+                         + exhibit_sign_conflicts(full_markdown, fact_sheet))
         if deterministic:
             logger.info(f"consistency audit: {len(deterministic)} deterministic "
                         f"exhibit contradiction(s) before the LLM pass")
@@ -2106,6 +2383,35 @@ def _numeric_signature(text: str) -> list:
                   for m in _NUM_SIGNATURE_RE.findall(text or ""))
 
 
+# A fragment that states a sum: "400 - 100 - 300 - 250 = -250". The last number
+# is the result; everything before it is an input quoted from elsewhere.
+_STATED_SUM_NUM_RE = re.compile(r"-?[\d][\d,]*(?:\.\d+)?")
+
+
+def _autofix_alters_operands(before: str, after: str) -> bool:
+    """Whether a rewrite changed the inputs of a stated sum instead of its result.
+
+    Conservative by construction: it only speaks when both sides contain an
+    "=" and the same count of numbers, so a rewrite that adds or removes a
+    figure is left to the other guards. Measured over 182 applied autofixes in
+    the corpus it fires once - on the rewrite that invented a component.
+    """
+    if "=" not in (before or "") or "=" not in (after or ""):
+        return False
+    def nums(t):
+        out = []
+        for x in _STATED_SUM_NUM_RE.findall(t or ""):
+            try:
+                out.append(float(x.replace(",", "")))
+            except ValueError:
+                pass
+        return out
+    b, a = nums(before), nums(after)
+    if len(b) < 3 or len(b) != len(a):
+        return False
+    return sorted(b[:-1]) != sorted(a[:-1])
+
+
 def apply_audit_autofix(
     llm,
     full_markdown: str,
@@ -2172,6 +2478,29 @@ def apply_audit_autofix(
             # problem text said the original was consistent.
             if _numeric_signature(replacement) == _numeric_signature(anchored):
                 issue["autofix"] = "skipped_no_number_change"
+                continue
+            # A stated sum may be corrected by changing the RESULT. It may not
+            # be corrected by changing an INPUT, because the inputs are quoted
+            # from elsewhere in the report and the sheet.
+            #
+            # This shipped. A Japanese chapter wrote
+            #   "... capacity expansion costs ¥250 billion. Net municipal
+            #    balance: ¥400bn - ¥100bn - ¥300bn - ¥250bn = -¥250bn"
+            # which is correct arithmetic that disagreed with the locked -50.
+            # The audit said "correct the total to -50 OR adjust the components
+            # to sum to -50", and this pass took the second branch: it rewrote
+            # the ¥250bn capacity cost — named in the sentence immediately
+            # before — as ¥50bn, so the line read
+            #   "¥400bn - ¥100bn - ¥300bn - ¥50bn = -¥50bn".
+            # Balanced, agreeing with the sheet, and a fabricated input. The
+            # real defect was the component signs, which belong in the sheet's
+            # locked bridge, not in a 400-token rewrite of one sentence.
+            if _autofix_alters_operands(anchored, replacement):
+                issue["autofix"] = "skipped_operands_altered"
+                logger.warning(
+                    f"autofix refused: rewrite changed the inputs of a stated "
+                    f"sum rather than its result — {anchored[:70]!r} -> "
+                    f"{replacement[:70]!r}")
                 continue
             # Splice by SPAN, not by str.replace(quote, ...): the quote may not
             # be byte-identical to the report (whitespace), and replace() would
