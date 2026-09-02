@@ -1131,6 +1131,10 @@ def _current_date_directive() -> str:
 
 _CJK_RE = re.compile(r'[぀-ヿ一-鿿]')
 
+# A contiguous stretch of CJK, so the fragment repair can target one clause per
+# leak rather than re-translating the chapter around it.
+_CJK_RUN_RE = re.compile(r'[぀-ヿ一-鿿]+')
+
 # Machine-read blocks the translator must never touch. Their JSON is decoded
 # downstream (data_adapter._exhibit_to_sentinel) and a reflowed brace or a
 # renamed key silently drops the figure from the report.
@@ -1768,6 +1772,83 @@ def _waterfall_arithmetic_errors(text: str) -> List[str]:
         )
     return errors
 
+
+def _repair_waterfalls_from_bridges(text: str,
+                                    fact_sheet: Optional[Dict[str, Any]]
+                                    ) -> tuple:
+    """Fix or remove waterfalls that do not add up. Returns (text, [notes]).
+
+    Runs on the forced-finalization path, where the ReACT acceptance gates
+    never get a chance to reject anything. A section that exhausts its
+    iterations used to ship whatever it had last written, and a Japanese
+    childcare report duly shipped a chart whose four steps summed to -250
+    under a closing bar labelled -50.
+
+    Two remedies, in order:
+      1. If the locked sheet carries a bridge whose total matches the chart's
+         closing bar, rebuild the steps from that bridge. The sheet is the
+         source of truth; the chart's own steps are the thing in doubt.
+      2. Otherwise drop the exhibit. A missing figure is a smaller defect
+         than a figure whose arithmetic contradicts the prose around it, and
+         the section keeps its text either way.
+    """
+    if not _waterfall_arithmetic_errors(text):
+        return text, []
+
+    bridges = []
+    if isinstance(fact_sheet, dict):
+        metrics = {str(m.get("key")): m
+                   for m in (fact_sheet.get("metrics") or [])
+                   if isinstance(m, dict)}
+        for b in (fact_sheet.get("bridges") or []):
+            if not isinstance(b, dict):
+                continue
+            tgt = metrics.get(str(b.get("total_key") or ""))
+            if not tgt:
+                continue
+            val = tgt.get("value")
+            val = (sum(val) / len(val)
+                   if isinstance(val, (list, tuple)) and val else val)
+            comps = [c for c in (b.get("components") or [])
+                     if isinstance(c, dict)
+                     and isinstance(c.get("delta"), (int, float))]
+            if isinstance(val, (int, float)) and len(comps) >= 2:
+                bridges.append((float(val), str(tgt.get("label") or ""), comps))
+
+    notes: List[str] = []
+
+    def _fix(m):
+        raw = m.group(1)
+        try:
+            spec = json.loads(raw)
+        except (ValueError, TypeError):
+            return m.group(0)
+        if not isinstance(spec, dict) or spec.get("type") != "waterfall":
+            return m.group(0)
+        if not _waterfall_arithmetic_errors(m.group(0)):
+            return m.group(0)
+        steps = [x for x in (spec.get("series") or []) if isinstance(x, dict)]
+        stated = _step_value(steps[-1]) if steps else None
+        title = str(spec.get("title") or "waterfall")[:48]
+        for val, label, comps in bridges:
+            if stated is not None and abs(val - stated) <= max(
+                    _WATERFALL_ABS_TOL, _WATERFALL_REL_TOL * abs(val or 1)):
+                spec["series"] = [
+                    {"label": str(c.get("label") or "")[:48],
+                     "delta": float(c["delta"])} for c in comps
+                ] + [{"label": steps[-1].get("label") or label or "Total",
+                      "value": val, "isTotal": True}]
+                notes.append(f"《{title}》rebuilt from locked bridge")
+                return ("[[exhibit]]\n"
+                        + json.dumps(spec, ensure_ascii=False)
+                        + "\n[[/exhibit]]")
+        notes.append(f"《{title}》dropped — does not add up and no locked "
+                     f"bridge matches its total")
+        return ""
+
+    return _EXHIBIT_BLOCK_RE.sub(_fix, text), notes
+
+
 # One stray CJK char can be a legitimately transliterated proper noun; a
 # Chinese sentence cannot. Repair above either bar.
 # ANY Chinese triggers the repair. The product rule is "English only,
@@ -2202,6 +2283,11 @@ class ReportConsoleLogger:
         loggers_to_attach = [
             'mirofish.report_agent',
             'mirofish.zep_tools',
+            # Every line about building and validating the fact sheet used to
+            # go only to the daily log, so a report folder recorded that the
+            # sheet was "unavailable" and never why. 26 of 158 shipped reports
+            # had no sheet and not one of them carried a diagnosable reason.
+            'mirofish.report_fact_sheet',
         ]
         
         for logger_name in loggers_to_attach:
@@ -2218,6 +2304,7 @@ class ReportConsoleLogger:
             loggers_to_detach = [
                 'mirofish.report_agent',
                 'mirofish.zep_tools',
+                'mirofish.report_fact_sheet',
             ]
             
             for logger_name in loggers_to_detach:
@@ -4602,12 +4689,107 @@ class ReportAgent:
         after = _cjk_count(restored)
         if after >= before:
             logger.error(f"section '{section_title[:40]}': English repair did not "
-                         f"reduce CJK ({before} → {after}) — shipping the original")
+                         f"reduce CJK ({before} → {after}) — trying fragments")
+            salvaged = self._repair_cjk_fragments(text, section_title)
+            if _cjk_count(salvaged) < before:
+                return salvaged
+            logger.error(f"section '{section_title[:40]}': fragment repair did "
+                         f"not help either — shipping the original")
             return text
+        if after:
+            # The chapter pass helped but did not finish the job.
+            restored = self._repair_cjk_fragments(restored, section_title)
+            after = _cjk_count(restored)
 
         logger.info(f"section '{section_title[:40]}': English repair applied "
                     f"({before} → {after} CJK chars)")
         return restored
+
+    # How much text around a surviving CJK run to hand the model. One clause is
+    # enough to translate accurately and short enough that the model cannot
+    # wander off and rewrite the chapter.
+    _CJK_FRAGMENT_PAD = 90
+
+    def _repair_cjk_fragments(self, text: str, section_title: str) -> str:
+        """Translate the few characters the chapter-level pass left behind.
+
+        The chunk pass asks for a whole passage back and judges the answer by
+        length and placeholders — so a reply that is a faithful copy except for
+        two untranslated characters passes every guard and changes nothing. A
+        shipped Japanese chapter went out reading "the tax回流 covers the
+        outlay" after exactly that: `English repair did not reduce CJK (2 → 2)`.
+
+        This asks a much smaller question — one clause, rendered in English —
+        which the model answers reliably, and it splices the clause back rather
+        than trusting a whole-section rewrite. Any run that still comes back
+        with CJK is left alone and the caller ships what it had.
+        """
+        # Work on the masked text so a figure can never end up inside a window
+        # the model is asked to rewrite, and restore the ORIGINAL blocks
+        # afterwards — this path is a salvage, not a licence to edit exhibits.
+        protected, blocks = _protect_blocks(text or "")
+        runs = list(_CJK_RUN_RE.finditer(protected))
+        # Masking can leave `protected` clean while the CJK sits inside a chart,
+        # so the block pass at the tail has to be reachable with no prose runs
+        # at all — an early `if not runs: return` skipped it entirely.
+        if not runs and not any(_cjk_count(b) for b in blocks):
+            return text
+        out = protected
+        fixed = 0
+        # Right to left, so each splice leaves earlier offsets valid.
+        for m in reversed(runs):
+            lo = max(0, m.start() - self._CJK_FRAGMENT_PAD)
+            hi = min(len(out), m.end() + self._CJK_FRAGMENT_PAD)
+            fragment = out[lo:hi]
+            try:
+                got = self.llm.chat(
+                    messages=[
+                        {"role": "system", "content": (
+                            "Render the fragment entirely in English. It is an "
+                            "excerpt, so it may begin and end mid-sentence — "
+                            "keep it that way. Change ONLY what is not already "
+                            "English; leave every number, name, quotation mark "
+                            "and space exactly as it is. Quoted speech is NOT "
+                            "exempt: a quotation inside the fragment must come "
+                            "back in English too. No CJK characters may remain "
+                            "— not one, including counter words like 万 or 億, "
+                            "which become the number they mean. Reply with the "
+                            "fragment and nothing else.")},
+                        {"role": "user", "content": fragment},
+                    ],
+                    temperature=0.0,
+                    max_tokens=400,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.error(f"section '{section_title[:40]}': CJK fragment "
+                             f"repair failed ({type(e).__name__}: {str(e)[:90]})")
+                continue
+            got = (got or "").strip()
+            tokens = [i for i in range(len(blocks))
+                      if _PROTECT_TOKEN.format(i) in fragment]
+            if (not got or _cjk_count(got)
+                    or not (len(fragment) * 0.4 <= len(got) <= len(fragment) * 3)
+                    or any(_PROTECT_TOKEN.format(i) not in got for i in tokens)):
+                logger.error(
+                    f"section '{section_title[:40]}': CJK fragment "
+                    f"{m.group(0)!r} not repaired — leaving it")
+                continue
+            out = out[:lo] + got + out[hi:]
+            fixed += 1
+        if fixed:
+            logger.info(f"section '{section_title[:40]}': CJK fragment repair "
+                        f"cleared {fixed}/{len(runs)} run(s)")
+
+        # Masking protects figures from the prose rewrite above, but it also
+        # hides CJK that lives INSIDE a chart. Three of four leaks in one
+        # shipped Japanese report were a counter word in an exhibit's caption —
+        # `"delta":"Net fiscal gap −¥28万–−¥46万"` — which the prose pass can
+        # never see. The block translator already guards itself (the reply must
+        # parse and keep its `type`, else the original block stands), so giving
+        # it a second attempt here costs one call and risks nothing.
+        blocks = [self._translate_exhibit_block(b) if _cjk_count(b) else b
+                  for b in blocks]
+        return _restore_blocks(out, blocks)
 
     def _generate_section_react(
         self,
@@ -5696,6 +5878,23 @@ class ReportAgent:
         # _react_force_final_msg() and the rewrite-style length rejection in the
         # loop above. Re-adding a condense pass here would spend one LLM call
         # per over-long section to change nothing.
+        # A waterfall that does not add up is the one defect a reader spots
+        # without reading: the chart's own bars contradict the number printed
+        # beside them. Unlike the length and prose gates, it is decidable in
+        # code, so the forced-final path fixes or removes it rather than
+        # shipping it.
+        try:
+            _wf_before = _waterfall_arithmetic_errors(final_answer)
+            if _wf_before:
+                final_answer, _wf_notes = _repair_waterfalls_from_bridges(
+                    final_answer, getattr(self, "fact_sheet", None))
+                for _n in _wf_notes:
+                    logger.warning(f"section '{section.title[:40]}': "
+                                   f"forced-final waterfall — {_n}")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning(f"section '{section.title[:40]}': waterfall salvage "
+                           f"skipped ({type(_e).__name__}: {str(_e)[:100]})")
+
         try:
             _ccy = _cross_currency_calibration_errors(final_answer)
             if _ccy:
@@ -6214,7 +6413,8 @@ class ReportAgent:
                     progress_callback("generating", 96,
                                       "Auditing numeric consistency...")
                 _audit = _audit_report(
-                    self.llm, report.markdown_content, self.fact_sheet_md)
+                    self.llm, report.markdown_content, self.fact_sheet_md,
+                    fact_sheet=self.fact_sheet)
                 if _audit is not None:
                     # Auto-fix v1: only high-severity arithmetic_error /
                     # fact_sheet_conflict findings whose quote anchors
