@@ -110,6 +110,15 @@ def generate_report():
         if not isinstance(_raw_kv, list):
             _raw_kv = []
         run_key_variables = [str(v).strip()[:60] for v in _raw_kv if str(v).strip()][:12]
+        # Geography anchor from the world model — which jurisdiction's
+        # institutions and population this run is about. Constrains the
+        # fact sheet's baseline web searches and forbids presenting a foreign
+        # figure as an in-country observation. Empty → old (unanchored)
+        # behaviour, which is how an Abu Dhabi run got calibrated to US CMS.
+        _raw_ctry = data.get('countries') or []
+        if not isinstance(_raw_ctry, list):
+            _raw_ctry = []
+        run_countries = [str(c).strip()[:60] for c in _raw_ctry if str(c).strip()][:5]
         # C1: compact summary of the no-event baseline sim (deviation reference).
         run_baseline_summary = str(data.get('baseline_summary') or '').strip()[:2000] or None
         # Computed demographic composition of the simulated public (rendered
@@ -233,6 +242,7 @@ def generate_report():
                     perspective=run_perspective,
                     user_doc=run_doc_text,
                     key_variables=run_key_variables,
+                    countries=run_countries,
                     baseline_summary=run_baseline_summary,
                     population_md=run_population_md,
                     time_horizon=run_time_horizon,

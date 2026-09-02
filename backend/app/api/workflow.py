@@ -481,6 +481,38 @@ def workflow_analyze_topic():
         if hw and hw > 0:
             options = [(1, "1w"), (2, "2w"), (4, "4w"), (12, "12w"), (52, "52w")]
             time_horizon = min(options, key=lambda o: abs(o[0] - hw))[1]
+        # ── Geography anchor ──────────────────────────────────────────────
+        # analyze_topic() ALWAYS returns a `countries` key (it is in scoping's
+        # default dict, kept there deliberately so the anchor survives a failed
+        # world build). This endpoint used to drop it from the response — so it
+        # never reached the frontend, never rode the DAG, and the report layer
+        # had no idea which country the run was about. Measured: 60/60 shipped
+        # runs had NO `countries` in 00_topic_analysis.json.
+        #
+        # The cost of that gap: a shipped Abu Dhabi DRG run (proj_a19a9b1c1e4f)
+        # calibrated itself against CMS / Medicare / AHA and printed
+        # "AED 10,000 vs USD 10,000 — 0% deviation (currency-adjusted)".
+        countries = [str(c).strip() for c in (analysis.get("countries") or [])
+                     if str(c).strip()]
+        # The question text often names no country while the structure the user
+        # is about to CONFIRM does ("Abu Dhabi Department of Health"). Read the
+        # country back off those institutions — the strongest signal available,
+        # because the user sees and edits this exact list. infer_* filters on
+        # kind == "institution", so stamp that on; it answers null for generic
+        # names (Ministry of Finance), which is the correct, expected outcome.
+        if not countries and structure:
+            try:
+                from ..services.world_builder import infer_country_from_institutions
+                guess = infer_country_from_institutions(
+                    [{"name": s.get("name"), "kind": "institution"}
+                     for s in structure
+                     if isinstance(s, dict) and str(s.get("name") or "").strip()])
+                if guess:
+                    countries = [guess]
+                    logger.info(f"analyze-topic: question named no country; "
+                                f"confirmed structure implies {guess}")
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"analyze-topic country inference skipped: {e}")
         return jsonify({"success": True, "data": {
             "angle": angle,
             "summary": analysis.get("summary", ""),
@@ -489,6 +521,7 @@ def workflow_analyze_topic():
             "axes": axes,
             "axis_owners": axis_owners,
             "time_horizon": time_horizon,
+            "countries": countries,
         }})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-topic failed: {e}", exc_info=True)

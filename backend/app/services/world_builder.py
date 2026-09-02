@@ -72,7 +72,8 @@ _WORLD_SYS = (
     '    {"id":"snake_case_id","name":"real institution / group / or transmission variable",'
     '"kind":"institution|group|public|channel",'
     '"category":"government|financial|market|international|media|academic|public",'
-    '"role":"what it does re: this topic","authority":0-5,"influence":1-5}\n'
+    '"role":"what it does re: this topic","authority":0-5,"influence":1-5,'
+    '"seats":["3-5 job titles / person descriptions this node is simulated as"]}\n'
     "  ],\n"
     '  "edges": [\n'
     '    {"from":"node_id","to":"node_id","mechanism":"how the source shapes the target",'
@@ -82,6 +83,17 @@ _WORLD_SYS = (
     "RULES:\n"
     "- Name REAL institutions/organizations where they exist ('People\\'s Bank of "
     "China', 'Federal Reserve'), not generic labels.\n"
+    "- USE THE NAME AND THE NOMENCLATURE THAT COUNTRY ACTUALLY USES. Countries "
+    "do not all organise government the same way, and a translated-sounding "
+    "title is immediately recognisable to a local reader as wrong. The United "
+    "States has no 'Ministry' of anything — it is the Department of the "
+    "Treasury, the Department of Energy, CMS. The Philippines uses Departments "
+    "too (Department of Finance, DOF), not Ministries. The UK has HM Treasury "
+    "and the FCA; Japan has the MOF and the BOJ; the UAE has the Ministry of "
+    "Health and Prevention and, in Abu Dhabi, the Department of Health (DoH). "
+    "Write the body's real name, plus the acronym locals use. If you cannot "
+    "recall the real name of a body in THIS country, choose a different "
+    "institution you do know rather than inventing a plausible-sounding one.\n"
     "- 'countries' must AGREE with the institutions you just named. Naming a "
     "body that belongs to one country (Financial Conduct Authority, Bundesbank, "
     "Federal Reserve) commits the world to that country, so name it in "
@@ -90,7 +102,24 @@ _WORLD_SYS = (
     "generic while the institutions are British is a contradiction, and it "
     "silently discards that country's real population data. If you genuinely "
     "keep the world generic, then the institutions must be generic too "
-    "('Central Bank', 'Ministry of Finance'), and 'countries' may stay [].\n"
+    "('the central bank', 'the finance ministry'), and 'countries' may stay [] "
+    "— but this escape hatch applies ONLY when no country is known. The moment "
+    "'countries' names a country, EVERY institution must carry that country's "
+    "real name. A world that says 'United States' and then lists 'Ministry of "
+    "Finance' is the defect this rule exists to stop.\n"
+    "- 'seats' are WHO gets simulated inside this node, and they must belong to "
+    "THIS institution, THIS country and THIS topic. Give the job titles that "
+    "body actually uses, and only ones that touch the question: for an "
+    "Indonesian health insurer on a tariff question, 'Head of INA-CBG Tariff "
+    "Unit', 'Actuarial Analyst - Provider Payment', 'Director of Benefits'; "
+    "for a hospital, 'Chief Financial Officer', 'Revenue Cycle Manager', "
+    "'Head of Nursing'. Generic org-chart filler is the failure mode to avoid "
+    "— 'Executive / Lead', 'Frontline Operations', 'Marketing & Sales' say "
+    "nothing about who is deciding, and a marketing seat in a hospital "
+    "reimbursement simulation is simply wrong. For a 'public' node the seats "
+    "are how those people relate to the topic ('BPJS-insured inpatient', "
+    "'Out-of-pocket patient', 'Family caregiver'), NOT job titles. Never invent "
+    "a person's name — a seat is a role, not a human.\n"
     "- authority = formal power to DECIDE; influence = actual sway over THIS topic's "
     "outcome. Central bank: authority 5, influence 5. Households: authority 1, "
     "influence 2 (but many).\n"
@@ -171,6 +200,18 @@ def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             kind = "institution"
         # channels carry the shock, they don't decide → authority floor is 0
         authority = _coerce_int(n.get("authority"), lo=0, default=(0 if kind == "channel" else 3))
+        # Seats: who gets simulated inside this node. Optional — an older world
+        # (or a model that omits it) leaves this empty and population_from_world
+        # falls back to its generic ladder, which is exactly the behaviour this
+        # field exists to replace. Deduplicated case-insensitively so a node
+        # does not end up with "Deputy Director" three times.
+        seats: List[str] = []
+        _seen_seat = set()
+        for s in (n.get("seats") or []):
+            s = re.sub(r"\s+", " ", str(s or "")).strip()[:80]
+            if s and s.lower() not in _seen_seat:
+                _seen_seat.add(s.lower())
+                seats.append(s)
         nodes.append({
             "id": nid,
             "name": name[:80],
@@ -179,6 +220,7 @@ def _validate(obj: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "role": str(n.get("role") or "")[:160],
             "authority": authority,
             "influence": _coerce_int(n.get("influence")),
+            "seats": seats[:6],
         })
     if len(nodes) < 4:
         return None
@@ -405,6 +447,87 @@ def public_marginals(topic: str,
     except Exception as e:  # noqa: BLE001
         logger.warning(f"public_marginals failed: {e}")
         return {}
+
+
+# ── Institution nomenclature check ────────────────────────────────────
+#
+# The complaint this exists for: a report about a foreign country naming its
+# institutions the way a translator would, not the way that country does. The
+# reader recognises it instantly and stops trusting the rest.
+#
+# Two rules, both chosen for PRECISION over recall — a false positive costs an
+# extra world-build call, so the checks only fire where the name is definitely
+# wrong rather than merely suspicious.
+
+# Bare templates that are NEVER a real body's name in any country: every
+# central bank, statistics agency and revenue service has a proper name
+# (People's Bank of China, IRS, ONS, Bangko Sentral ng Pilipinas). Deliberately
+# excludes "Ministry of X" — that IS the correct English name in Brazil, China,
+# Vietnam, the UAE and most of the world, so it is handled only by the
+# _NO_MINISTRY_COUNTRIES rule below, where it is definitely wrong.
+_BARE_INSTITUTION_TEMPLATES = frozenset({
+    "central bank", "the central bank", "national bank", "reserve bank",
+    "the reserve bank", "national statistics office", "national statistical office",
+    "statistics office", "statistics bureau", "national audit office",
+    "competition authority", "financial regulator", "tax authority",
+    "revenue authority", "customs authority", "securities regulator",
+    "energy regulator", "telecom regulator", "banking regulator",
+})
+
+# Countries whose executive departments are NOT called ministries. Naming a
+# "Ministry of X" in any of these is wrong regardless of the X. Kept short and
+# certain; a country absent from this list is simply not checked by this rule.
+_NO_MINISTRY_COUNTRIES = frozenset({
+    "united states", "united states of america", "usa", "us",
+    "united kingdom", "uk", "great britain", "britain",
+    "philippines", "the philippines",
+    "canada", "australia", "new zealand", "ireland", "hong kong",
+})
+
+_MINISTRY_RE = re.compile(r"\bministr(?:y|ies)\b", re.I)
+
+
+def generic_institution_names(world: Optional[Dict[str, Any]]) -> List[str]:
+    """Institution names that do not match how this country names its bodies.
+
+    Returns [] when the world names no country — the generic escape hatch is
+    legitimate there, and there is nothing to be inconsistent with.
+    """
+    if not isinstance(world, dict):
+        return []
+    raw_countries = [str(c).strip() for c in (world.get("countries") or [])
+                     if str(c).strip()]
+    if not raw_countries:
+        return []
+    # Placeholder settings ("Country A", "Host Country", "Steeland",
+    # "Regional (Generic)") are not places, and generic institutions are the
+    # CORRECT answer for them. population_pack already knows how to tell a real
+    # country from a label, so reuse that rather than keeping a second list.
+    try:
+        from . import population_pack as _pp
+        if _pp.locatable_country(raw_countries) is None:
+            return []
+    except Exception:  # noqa: BLE001
+        pass
+    countries = [c.lower() for c in raw_countries]
+    # The ministry rule needs ONE country. A multi-country topic legitimately
+    # says things like "ASEAN-5 Finance Ministries", and there is no single
+    # nomenclature to hold it to.
+    no_ministry = (len(countries) == 1
+                   and countries[0] in _NO_MINISTRY_COUNTRIES)
+    bad: List[str] = []
+    for n in (world.get("nodes") or []):
+        if not isinstance(n, dict) or n.get("kind") != "institution":
+            continue
+        name = str(n.get("name") or "").strip()
+        if not name:
+            continue
+        low = re.sub(r"\s+", " ", name).lower().strip(" .")
+        if low in _BARE_INSTITUTION_TEMPLATES:
+            bad.append(name)
+        elif no_ministry and _MINISTRY_RE.search(name):
+            bad.append(name)
+    return bad
 
 
 def infer_country_from_institutions(
@@ -646,6 +769,45 @@ def build_world(topic: str,
         try:
             raw = complete_fn(_WORLD_SYS, user) or ""
             world = _validate(_parse_world_json(raw))
+            # Generic-nomenclature retry. A world that names a country and then
+            # fills itself with template ministries is wrong in a way a local
+            # reader spots instantly — shipped examples: the UNITED STATES with
+            # a "Ministry of Finance" and a "Ministry of Energy" (it is the
+            # Department of the Treasury and the Department of Energy), and the
+            # PHILIPPINES with a "Ministry of Finance" and a "Ministry of
+            # Foreign Affairs" (both are Departments there). Measured over 14
+            # shipped worlds, 6 of 10 Vietnamese institutions and 7 of 10
+            # Philippine ones came out of the same generic template.
+            #
+            # One retry, naming the offenders. Best-effort: if the second world
+            # is unusable the first still ships, because a world with awkward
+            # institution names beats no world at all.
+            if world:
+                _bad = generic_institution_names(world)
+                if _bad:
+                    logger.warning(
+                        f"build_world: {len(_bad)} institution(s) use generic "
+                        f"nomenclature for {world.get('countries')}: "
+                        f"{', '.join(_bad[:4])} — retrying once")
+                    _retry_user = (
+                        user + "\n\nYour previous world named the country "
+                        f"{world.get('countries')} but used generic template "
+                        "titles for these bodies:\n"
+                        + "\n".join(f"- {n}" for n in _bad)
+                        + "\nReplace each with the body that ACTUALLY holds that "
+                        "remit in that country, under the name and acronym that "
+                        "country uses. Keep everything else about the world the "
+                        "same. Output ONLY the JSON object.")
+                    try:
+                        _w2 = _validate(_parse_world_json(
+                            complete_fn(_WORLD_SYS, _retry_user) or ""))
+                        if _w2 and len(generic_institution_names(_w2)) < len(_bad):
+                            logger.info(
+                                f"build_world: retry cut generic names "
+                                f"{len(_bad)} -> {len(generic_institution_names(_w2))}")
+                            world = _w2
+                    except Exception as _e:  # noqa: BLE001
+                        logger.warning(f"build_world nomenclature retry failed: {_e}")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"build_world LLM step failed: {e} "
                            f"(raw output {len(raw) if 'raw' in dir() else 0} chars)")

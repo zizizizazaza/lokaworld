@@ -54,11 +54,21 @@ class TestDetection:
         assert ra._needs_english_repair("") is False
         assert ra._needs_english_repair(None) is False
 
-    def test_stray_glyph_in_a_long_chapter_is_tolerated(self):
-        # A transliterated proper noun shouldn't trigger a full rewrite.
-        assert ra._needs_english_repair(EN * 20 + "（渝）") is False
+    def test_a_stray_glyph_in_a_long_chapter_is_flagged(self):
+        # This used to be tolerated on the theory that a lone CJK character
+        # might be a transliterated proper noun. It shipped, mid-sentence, in
+        # an Abu Dhabi report: "the organisational roll-up线索." — two
+        # characters fused to an English word, 0.005% of the chapter, under
+        # both of the old bars, so the guard never ran.
+        #
+        # The proper-noun worry does not survive the rule: even a real Chinese
+        # institution name is meant to be rendered in English here, so
+        # translating that paragraph is right either way. And it is cheap now
+        # — the repair chunks by paragraph and skips the ones already English.
+        assert ra._needs_english_repair(EN * 20 + "（渝）") is True
+        assert ra._needs_english_repair("the organisational roll-up线索.") is True
 
-    def test_short_chinese_run_still_trips_the_ratio_bar(self):
+    def test_short_chinese_run_is_flagged(self):
         assert ra._needs_english_repair("Summary: 本章分析降息影响") is True
 
 

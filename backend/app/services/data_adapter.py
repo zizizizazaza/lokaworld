@@ -892,16 +892,23 @@ def build_report_payload(*, report_md: str, requirement: str = "",
             s.setdefault("role", "analyst")
             s.setdefault("charts", [])
 
+    # `outline` is PRESENT-BUT-NULL whenever a report was built without one
+    # (Report.to_dict emits "outline": None), and `.get("outline", {})` does not
+    # fall back for a key that exists with a None value — so the old
+    # `.get("outline", {}).get("title")` raised AttributeError and took the whole
+    # bundle down. Same trap the references block below already documents.
+    _outline = (report_json or {}).get("outline") or {}
+
     # Title: prefer explicit outline title, then first section, then default
     title = "Loka Analysis Report"
-    if report_json and report_json.get("outline", {}).get("title"):
-        title = report_json["outline"]["title"]
+    if _outline.get("title"):
+        title = _outline["title"]
     elif sections:
         title = sections[0]["title"]
 
     summary = ""
-    if report_json and report_json.get("outline", {}).get("summary"):
-        summary = report_json["outline"]["summary"]
+    if _outline.get("summary"):
+        summary = _outline["summary"]
 
     abstract = extract_abstract(report_md)
     # Build references but skip any entry where the underlying meta value
@@ -921,7 +928,16 @@ def build_report_payload(*, report_md: str, requirement: str = "",
     if proj_id_val:
         references.append(f"Project ID: {proj_id_val}")
 
-    return {
+    # Numeric consistency audit result — counts only (see Report.quality_audit).
+    # Surfaced so the run can say what its own audit found instead of leaving it
+    # in consistency_audit.json where nothing downstream reads it. Absent for
+    # runs generated before this existed, or when the audit is switched off.
+    quality_audit = (report_json or {}).get("quality_audit")
+    # Source breakdown of the locked numbers (see report_fact_sheet.
+    # provenance_summary). Absent on runs generated before this existed.
+    provenance = (report_json or {}).get("provenance")
+
+    out = {
         "classification": "CONFIDENTIAL",
         "date": datetime.now().strftime("%B %d, %Y"),
         "model": "Multi-Agent Consulting Analysis × Loka World Model",
@@ -932,3 +948,8 @@ def build_report_payload(*, report_md: str, requirement: str = "",
         "references": references,
         "risks": extract_risks(report_md),
     }
+    if isinstance(quality_audit, dict) and quality_audit:
+        out["quality_audit"] = quality_audit
+    if isinstance(provenance, dict) and provenance:
+        out["provenance"] = provenance
+    return out

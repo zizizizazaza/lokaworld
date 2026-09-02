@@ -1219,6 +1219,12 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     # User-confirmed step-0 analysis (angle + edited hierarchy): the
     # stakeholder node trusts it instead of re-classifying.
     ctx.topic_analysis = getattr(dag, 'topic_analysis', None)
+    # Seed the geography anchor from step 0 so it is available even when the
+    # DAG has no build_world node. build_world overwrites this with the world's
+    # own (authoritative) value when it runs — see handle_world_building.
+    ctx.countries = [str(c).strip()
+                     for c in ((ctx.topic_analysis or {}).get('countries') or [])
+                     if str(c).strip()]
 
     # Apply per-node decision-owner overrides. We mutate the node specs
     # in-place because this DAG instance is scoped to this run — not the

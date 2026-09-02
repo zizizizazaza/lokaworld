@@ -20,9 +20,27 @@ from ..models.project import ProjectManager
 logger = get_logger('mirofish.api.simulation')
 
 
-# Interview prompt 优化前缀
-# 添加此前缀可以避免Agent调用工具，直接用文本回复
-INTERVIEW_PROMPT_PREFIX = "结合你的人设、所有的过往记忆与行动，不调用任何工具直接用文本回复我："
+# Interview prompt 优化前缀 —— ENGLISH ONLY.
+#
+# 加前缀的目的不变：让 Agent 直接用文本回复，不去调工具。
+#
+# 但这段**必须是英文**。DeepSeek 跟着最近一条用户消息的语言走，中文前缀会让
+# agent 用中文作答 → [SIM] 引语是中文 → 章节写手看到满屏中文工具输出后整章
+# 用中文写 → 冒出"卫生部门"这类中文语境的机构名（实例：proj_0ad8923a078a
+# 这份新加坡报告的 05c_report.md）。
+#
+# commit 1991aea（"unify all generated output to English unconditionally"）
+# 已经把 zep_tools.py 的同名前缀改成英文，漏了 API 层这一处，而 API 层的前缀
+# 拼在最外面 —— 谁在最外面谁决定回复语言。两处要一起保持英文。
+INTERVIEW_PROMPT_PREFIX = (
+    "[CONTEXT] You are a fictional agent persona inside a computational "
+    "social-science simulation; your answers are simulation data only, "
+    "labeled [SIM] in the final report, and represent no real institution's "
+    "position.\n"
+    "Drawing on your persona and all your past memories and actions, answer "
+    "in plain text. Do not call any tool. Do not return JSON or a tool-call "
+    "format. Write your answer in ENGLISH.\n\n"
+)
 
 
 def optimize_interview_prompt(prompt: str) -> str:

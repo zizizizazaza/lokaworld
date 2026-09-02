@@ -170,6 +170,20 @@ class NodeContext:
     report_markdown: Optional[str] = None
     population_id: Optional[str] = None
     survey_id: Optional[str] = None
+    # Geography anchor for THIS run — the country/countries whose institutions
+    # and population the topic concerns. Set by build_world from the finished
+    # world model (the authoritative value: the world may refine or overrule
+    # step-0's guess), with topic_analysis['countries'] as the fallback when
+    # build_world did not run.
+    #
+    # Read it from HERE, never by re-parsing 00_world.json: that file exists for
+    # the OASIS subprocess and the post-run Observatory, both of which are
+    # outside this thread. Every in-process consumer should use ctx.
+    #
+    # Why it exists at all: without it the report layer never learned the run's
+    # country, and a shipped Abu Dhabi hospital run calibrated itself against US
+    # Medicare / CMS / AHA end to end.
+    countries: List[str] = field(default_factory=list)
 
     # Optional specs for the population/survey tools, set by the DAG/executor.
     # A tool node is a graceful no-op when its spec is absent.
@@ -1263,13 +1277,20 @@ def _synthesize_graph_from_world(world: dict, profiles_data,
         hid = "w:" + str(n.get("id"))
         hub_ids.add(hid)
         auth = n.get("authority") or 0
+        infl = n.get("influence") or 0
         kind = n.get("kind")
         labels = ["Channel"] if kind == "channel" else [_cap(n.get("category")), _cap(kind)]
         if auth >= 4:
             core_ids.add(hid)
         nodes.append({
             "id": hid, "name": n.get("name"), "labels": labels, "core": auth >= 4,
-            "summary": f"{n.get('role') or ''} · 权威{auth} 影响力{n.get('influence')}",
+            # ENGLISH ONLY — this string is rendered verbatim in the Causal
+            # Graph tab. It used to carry a hardcoded `· 权威N 影响力N` suffix,
+            # which is the ONLY Chinese that reached a shipped English report's
+            # UI (90/90 CJK chars in a shipped bundle came from here). With Zep
+            # off this synthesized path builds EVERY run's graph, so the leak
+            # was 100% of runs, not a fraction.
+            "summary": f"{n.get('role') or ''} · Authority {auth} · Influence {infl}",
         })
     # name → hub, for a robust fallback when an agent has no node_id
     name_to_hub = {str(n.get("name", "")).strip().lower(): "w:" + str(n.get("id"))
@@ -1948,14 +1969,41 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
     # topic, 掉粉率/情绪 for a public-opinion one). The report locks its KPI
     # panel to these so it reports the RIGHT metrics per domain instead of the
     # LLM guessing. Guarded: no world file → empty list → old behaviour.
+    # Read the world from ctx, not from disk. build_world already published it
+    # (ctx.world / ctx.countries) and we are on the same thread; 00_world.json
+    # exists for the OASIS subprocess and the post-run Observatory, which are
+    # not. Kept as a fallback for a resumed run whose ctx was rebuilt.
     _key_vars = []
     try:
-        _wp = ctx.run_dir / "00_world.json"
-        if _wp.exists():
-            _w = json.loads(_wp.read_text(encoding="utf-8"))
+        _w = getattr(ctx, "world", None)
+        if not _w:
+            _wp = ctx.run_dir / "00_world.json"
+            if _wp.exists():
+                _w = json.loads(_wp.read_text(encoding="utf-8"))
+        if _w:
             _key_vars = [str(v) for v in (_w.get("key_variables") or []) if str(v).strip()][:12]
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{node.id} key_variables load skipped: {e}")
+
+    # Geography anchor. Without this the report has no idea which jurisdiction
+    # it is writing about: its baseline web searches return whatever dominates
+    # the literature (for DRG that is US Medicare), and the calibration table
+    # ends up pinning an Abu Dhabi hospital to CMS FY2026 — the exact defect in
+    # proj_a19a9b1c1e4f. Same fallback order as _key_vars above.
+    _countries = list(getattr(ctx, "countries", None) or [])
+    if not _countries:
+        try:
+            _w2 = getattr(ctx, "world", None)
+            if _w2:
+                _countries = [str(c).strip() for c in (_w2.get("countries") or [])
+                              if str(c).strip()]
+        except Exception:  # noqa: BLE001
+            pass
+    if _countries:
+        logger.info(f"{node.id} report geography anchor: {_countries}")
+    else:
+        logger.warning(f"{node.id} NO geography anchor for the report — "
+                       f"baseline facts will not be constrained to a country")
 
     # C1: if a no-event baseline was run, hand the report a compact summary so it
     # reports results as deviations from a REAL simulated baseline (not an
@@ -2022,6 +2070,7 @@ def handle_report_generation(ctx: NodeContext, node: WorkflowNode) -> None:
                          "audience": ctx.audience or "",
                          "perspective": ctx.perspective or "",
                          "key_variables": _key_vars,
+                         "countries": _countries,
                          "baseline_summary": _baseline_summary,
                          "population_md": _population_md,
                          "time_horizon": ctx.time_horizon,
@@ -2559,6 +2608,18 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
 
     ctx.save("00_world.json", world)
     ctx.world = world
+    # Publish the geography anchor to every downstream node IN MEMORY. The world
+    # value wins over step-0's guess: the population block above may have
+    # replaced `countries` outright (country_inferred_from == "institutions"),
+    # and the world model itself is told to name the country whenever it puts a
+    # nation-specific body in the graph.
+    _ctry = [str(c).strip() for c in (world.get("countries") or []) if str(c).strip()]
+    if _ctry:
+        ctx.countries = _ctry
+        logger.info(f"{node.id} geography anchor for this run: {_ctry}")
+    else:
+        logger.warning(f"{node.id} world named NO country — downstream "
+                       f"calibration cannot be constrained to a jurisdiction")
 
     from ..models.project import ProjectManager
     # Project identity. ontology_generation normally mints project_id already;

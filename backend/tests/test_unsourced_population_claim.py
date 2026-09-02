@@ -139,9 +139,15 @@ class TestTheGateIsWired:
            / "app" / "services" / "report_agent.py")
 
     def test_it_joins_the_claim_gate(self):
-        src = self.SRC.read_text(encoding="utf-8")
-        assert "_unsourced_population_claims(\n" in src.replace("\r\n", "\n")
-        assert "self.population_md))" in src
+        src = self.SRC.read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert "_unsourced_population_claims(\n" in src
+        # Asserted on the ARGUMENT, not on the closing parens: the gate is a
+        # growing sum of checks (the cross-currency calibration guard joined it
+        # in 2026-09), so the punctuation after this call moves whenever another
+        # term is appended. `self.population_md` is what actually matters — it is
+        # what makes this check know whether a statistical source exists.
+        assert "self.population_md)" in src
+        assert "_claim_errors = (" in src
 
     def test_the_retry_says_what_to_write_instead(self):
         src = self.SRC.read_text(encoding="utf-8")

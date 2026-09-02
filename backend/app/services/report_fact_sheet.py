@@ -56,6 +56,7 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
 
 {
   "topic_kind": "economic" | "other",
+  "flow": "inflow" | "outflow",
   "currency_unit": "<e.g. SGD million>",
   "metrics": [
     {"key": "<snake_case id>", "label": "<short human label>",
@@ -66,6 +67,8 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
   "baseline_facts": [
     {"key": "<snake_case id>", "label": "<real-world reference fact>",
      "value": <number or [low, high]>, "unit": "<unit>",
+     "jurisdiction": "<country this figure is actually FROM, or 'global'>",
+     "is_proxy": <true when that jurisdiction is not the run's country>,
      "note": "<which provided search result confirms it>"}
   ],
   "scenarios": {
@@ -81,6 +84,23 @@ Rules — violations get the sheet rejected by a machine validator:
 1. topic_kind: "economic" when the question asks for a quantitative
    economic/market forecast; "other" for non-economic questions (policy
    adoption, public opinion, election-style outcomes).
+1a. flow: which way the headline quantity moves for the actor the report
+   is written for.
+   * "inflow" — revenue, savings, economic impact, benefit. The default,
+     and what the scenario fields below are shaped for.
+   * "outflow" — a fiscal cost, a subsidy bill, an expenditure programme.
+     Money LEAVING. When flow is "outflow": omit gdp_contribution and
+     multiplier entirely — a subsidy is a transfer, not output, and a
+     "multiplier on expenditure" is a different claim from the one those
+     fields make — and remember that the BEAR case is the one with the
+     LARGEST number, because a worse world costs more.
+   Getting this wrong inverts the report. A shipped Egyptian bread-subsidy
+   sheet filled gdp_contribution anyway, so the Bear case — the fiscal
+   blow-out — came out with the HIGHEST "GDP contribution", telling the
+   reader that overspending is the best outcome. A Japanese childcare sheet
+   named its subsidy bill `direct_revenue_childcare_subsidy` while its own
+   note said "annual fiscal cost", and the chapters then wrote about
+   "direct revenue from the subsidy expansion".
 2. 8-15 metrics covering everything chapters will need: headline total
    impact, per-sector split, attendance/participants, jobs. The sector
    direct-revenue metrics must sum (midpoints) to roughly the base-case
@@ -108,6 +128,97 @@ Rules — violations get the sheet rejected by a machine validator:
    names into English, never keep or transliterate the original.
 7. Be conservative: plausible ranges beat impressive point values. Sanity-
    check magnitudes (e.g. tickets = attendance x realistic average price).
+8. UNITS MUST CARRY THEIR DENOMINATOR, AND THE ARITHMETIC MUST CLOSE.
+   * A per-unit figure is written "<CCY> per <thing>" — "AED per case",
+     "VND per kWh", "PHP per admission". Never a bare "AED" for something
+     that is really a price per case: the unit is what tells a reader, and
+     a machine, that it has to be multiplied before it becomes a total.
+   * Whenever the sheet carries a per-unit price, it must ALSO carry the
+     volume it applies to, as a count ("cases", "admissions", "kWh"). Price
+     without volume cannot be checked against any total.
+   * price x volume must land in the same magnitude as the revenue totals
+     you state. If it does not, one of them is wrong — resolve it BEFORE
+     you output, do not leave both on the sheet.
+   * If the published headline figure is a BASE rate that gets multiplied
+     by a weight, severity index or case-mix factor before anyone is
+     actually paid, put BOTH on the sheet: the base rate (cite it), and the
+     average amount actually paid per unit, with the factor stated in the
+     note. A report that quotes a DRG base rate of AED 8,500 in one
+     sentence and a DRG payment of AED 82,000 in the next, with nothing
+     bridging them, has already lost the reader — this happened, twice.
+9. LOCK THE QUANTITIES THE ARGUMENT ACTUALLY RUNS ON. The metrics above
+   are inputs and outputs; a decision report argues with the quantities
+   BETWEEN them — the threshold at which behaviour changes, the elasticity
+   linking one driver to an outcome, the trigger a decision-maker watches.
+   Those belong on this sheet too. If chapters will say "hospitals refuse
+   above X" or "each 1% of wage growth costs Y", lock X and Y HERE.
+   Anything not on the sheet is invented separately by every chapter, and
+   they will not agree: one shipped report put the same refusal threshold
+   at "negative contribution of AED 35,000" in the prose and at
+   "AED 65,000-75,000" in its own chart, both correct in different frames,
+   with the conversion stated nowhere.
+   State each such quantity in ONE frame and name it: a threshold is
+   either a ratio, or a currency amount, or a percentage — pick one, say
+   which, and give the conversion in `note` if chapters will need another.
+
+   BOTH SIDES OF EVERY SUBTRACTION GO ON THE SHEET. Viability reports run
+   on "margin = revenue − cost", and locking only the revenue side is how
+   this fails. One shipped sheet locked the payment side in four
+   interlocking metrics — base rate, gap, marginal factor, average paid —
+   and locked NOT ONE cost figure. The report then invented three that
+   disagreed: an average payment of AED 27,000/case, a "fully loaded cost"
+   of AED 26,700-33,000/case, and a marginal contribution of AED
+   3,000-4,500/case. 27,000 − 29,850 is −2,850, not +3,750.
+   So: if any chapter will state a margin or contribution per unit, this
+   sheet carries the revenue per unit, the COST per unit, and the
+   resulting margin — and the cost metric's key says WHICH cost it is
+   (`variable_cost_per_case` vs `fully_loaded_cost_per_case`). A marginal
+   contribution nets off VARIABLE cost; subtracting a fully loaded figure
+   changes the sign and the conclusion. If the report needs both concepts,
+   lock both, named separately, and say in `note` which one the margin
+   uses.
+
+   A PUBLISHED BASE RATE MUST REACH THE RATE YOU ACTUALLY USE. When the
+   headline figure is a base plus a factor on the increment above it —
+   base + factor x gap — that arithmetic has to land on the effective
+   rate you lock, because the base is the CITED number and the effective
+   rate is what every later ratio divides by. One shipped sheet locked
+   base 8,500, gap 25,000 and factor 0.6, implying 23,500, beside an
+   average payment of 52,000-65,000. The report then set three refusal
+   thresholds — 18-25k, 35-45k, 45-55k — against that 52-65k band, so two
+   of the three could never be reached, while the chapter argued refusal
+   was imminent. If a case weight, severity index or add-on is what
+   bridges the gap, that multiplier is itself a locked metric — put it on
+   the sheet and say so in `note`.
+10. JURISDICTION HONESTY. Every baseline_fact carries the country it is
+   actually FROM, and is_proxy is true whenever that is not the country
+   this run is about. A foreign figure may be used as a proxy — that is
+   normal research practice when no in-country benchmark is published —
+   but it must SAY it is one. Two things are forbidden outright:
+   * presenting a foreign figure as if it were an in-country observation;
+   * claiming a small or zero deviation between two figures denominated
+     in DIFFERENT currencies. "AED 10,000 vs USD 10,000, 0% deviation
+     (currency-adjusted)" is not a calibration, it is a 3.7x error with
+     a reassuring label. Convert honestly or declare the deviation
+     unquantifiable.
+   If the searches produced NO in-country benchmark, that is a finding:
+   emit the proxy with is_proxy true, or omit the fact. Never invent an
+   in-country number to fill the gap.
+
+11. THE KEY MUST SAY WHAT THE NOTE SAYS. Chapters are written from the
+   metric key, not from your note. So a key that calls money coming in
+   what the note calls money going out will be read the wrong way round
+   for the whole report: `direct_revenue_childcare_subsidy` with the
+   note "annual fiscal cost of the expanded allowance" produced a
+   chapter about the revenue a subsidy generates. Money the subject
+   pays out is a cost / expenditure / outlay in the key too.
+
+12. ONE SHEET, ONE CURRENCY. Every money metric is denominated in the
+   sheet's currency_unit. A metric that has to stay in another currency
+   — a globally priced commodity, a figure only published in USD — is
+   allowed, but its note must carry the conversion basis (the rate and
+   its date), because later sections multiply these numbers together
+   and a missing rate is a silent factor-of-fifty error.
 """
 
 _FACT_SHEET_USER = """\
@@ -115,7 +226,7 @@ Question the report must answer:
 >>> {requirement} <<<
 
 Time horizon: {time_horizon} | Scenario narration mode: {scenario_mode}
-{user_doc_block}{web_block}
+{geo_block}{user_doc_block}{web_block}
 
 Output the fact sheet JSON now.
 """
@@ -267,6 +378,506 @@ def check_unit_coverage(fs: Dict[str, Any],
     return errors
 
 
+# ── Dimensional consistency ───────────────────────────────────────────
+#
+# The unit strings already state the arithmetic: "AED per case" x "cases" is
+# "AED". Nothing checked it, so a sheet could lock a per-case tariff, a case
+# count and a revenue total that are off by an order of magnitude from each
+# other and pass every existing test — they are all internally consistent
+# WITHIN their own block.
+#
+# Shipped example (proj_adf1661603cc, Abu Dhabi):
+#     drg_tariff_rate               8500        AED per case   (WEB, from DOH)
+#     total_annual_high_cost_cases  5000        cases
+#     direct_revenue_high_cost      [250, 350]  AED million
+# 8,500 x 5,000 = AED 42.5M against a stated 250-350M — 6-8x apart. The report
+# then built its whole threshold scale (cost-to-tariff 0.85-1.15) on the 8,500
+# denominator while quoting revenue from the other magnitude, and its one
+# worked example used a third figure again (AED 52,000/case). A CFO checking
+# 5,000 x 8,500 stops reading there.
+_SCALE_WORDS = {
+    "": 1.0, "thousand": 1e3, "k": 1e3, "million": 1e6, "mn": 1e6, "m": 1e6,
+    "billion": 1e9, "bn": 1e9, "b": 1e9, "trillion": 1e12, "tn": 1e12,
+}
+# Leading currency code of a unit string: "AED per case", "BRL million", "USD".
+_CCY_HEAD_RE = re.compile(
+    r"^(USD|EUR|GBP|JPY|CNY|RMB|HKD|SGD|AED|SAR|QAR|KWD|BHD|OMR|INR|IDR|MYR|"
+    r"THB|PHP|VND|KRW|TWD|AUD|NZD|CAD|CHF|SEK|NOK|DKK|PLN|TRY|RUB|BRL|MXN|"
+    r"ZAR|ILS|EGP|NGN|KES)\b", re.I)
+
+_CURRENCY_CODES = frozenset({
+    "USD", "EUR", "GBP", "JPY", "CNY", "RMB", "HKD", "SGD", "AED", "SAR",
+    "QAR", "KWD", "BHD", "OMR", "INR", "IDR", "MYR", "THB", "PHP", "VND",
+    "KRW", "TWD", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK", "DKK", "BRL",
+    "MXN", "ZAR", "TRY", "NGN", "EGP", "PLN", "RUB",
+})
+# Only flag a gap this large. A legitimate model puts ancillary revenue, case
+# weights, multipliers and second-order effects between a unit rate and a
+# total. Measured on 64 shipped sheets: at 3x this reported two sheets whose
+# gap was ~3.3x and legitimate; the real defect was 10x. Raised to 5x, which
+# keeps the true positive and drops both.
+_DIMENSION_TOL = 5.0
+
+# A per-unit figure that is NOT the revenue-side price, and so is not expected
+# to reconcile with a revenue total. Both false positives at the old tolerance
+# were of this shape: "hospital_cost_per_case" x volume is not revenue, and
+# "bpjs_refusal_tariff_threshold" is a trigger level rather than a price at
+# all (its own range spanned 22x, i.e. the sheet did not know it either).
+_NON_PRICE_KEY_RE = re.compile(
+    r"threshold|_cost|cost_|wage|salary|expense|margin|billing|"
+    r"subsid|penalt|deduct|copay|co_pay|out_of_pocket", re.I)
+
+# price x volume is REVENUE, so only a revenue-shaped total is a fair
+# comparison. An "impact" or "GDP contribution" figure legitimately sits a
+# multiplier away from revenue — comparing against it reported a 6.7x gap on a
+# sheet that was merely stating an economy-wide impact, which is not the same
+# claim as "these cannot both hold".
+_REVENUE_KEY_RE = re.compile(r"revenue|turnover|sales|billings?_total|receipts",
+                             re.I)
+
+
+# A key/label that names a per-unit price even when the unit string forgot to.
+# The dimensional check reads units, and a sheet that writes "AED" instead of
+# "AED per case" walks straight past it — which is exactly what happened on the
+# rerun of the very sheet the check was built for: the tariff came back as a
+# bare "AED", no count metric was emitted at all, and the check passed
+# vacuously while the report still put AED 8,500 and AED 82,000-88,000 in the
+# same sentence as the price of one case.
+_RATE_KEY_RE = re.compile(
+    r"(?:^|_)(?:tariff|base_?rate|unit_?price|price_?per|rate_?per|"
+    r"per_?case|per_?unit|per_?patient|case_?rate|payment_?rate)(?:_|$)"
+    r"|tariff|base rate|per case|per unit|per patient", re.I)
+
+
+def _parse_unit(unit: Any) -> Optional[Dict[str, Any]]:
+    """Structure a unit string: a currency rate, a currency amount, or a count.
+
+    "AED per case"  -> rate,   ccy AED, scale 1,   per "case"
+    "AED million"   -> amount, ccy AED, scale 1e6
+    "cases"         -> count,  of "case"
+    Anything else (index, ratio, days, percent, score) -> None, deliberately:
+    those carry no arithmetic relationship this check can test.
+    """
+    u = re.sub(r"\s+", " ", str(unit or "")).strip()
+    if not u:
+        return None
+    m = re.match(r"^([A-Za-z]{3})\s*(?:/|\bper\b)\s*(.+)$", u, re.I)
+    if m and m.group(1).upper() in _CURRENCY_CODES:
+        denom = re.sub(r"s$", "", m.group(2).strip().lower())
+        return {"kind": "rate", "ccy": m.group(1).upper(), "scale": 1.0,
+                "per": denom}
+    m = re.match(r"^([A-Za-z]{3})(?:\s+(\w+))?$", u, re.I)
+    if m and m.group(1).upper() in _CURRENCY_CODES:
+        scale = _SCALE_WORDS.get((m.group(2) or "").lower())
+        if scale is not None:
+            return {"kind": "amount", "ccy": m.group(1).upper(), "scale": scale}
+        return None
+    # A volume, with or without a period qualifier. "cases per year" is the
+    # natural way to write an annual count and the first version of this
+    # parser did not recognise it — so a sheet that stated its volume that way
+    # slipped past the check entirely, twice. The period is discarded on
+    # purpose: the price it multiplies is per case, not per case-year, and the
+    # revenue total is for the same period as the count.
+    m = re.match(r"^(cases?|patients?|units?|admissions?|procedures?|visits?|"
+                 r"households?|people|persons?|kWh|MWh|GWh|tonnes?|tons?)"
+                 r"(?:\s*(?:/|\bper\b)\s*(?:year|month|quarter|annum|week|day))?$",
+                 u, re.I)
+    if m:
+        return {"kind": "count", "of": re.sub(r"s$", "", m.group(1).lower())}
+    return None
+
+
+def dimensional_errors(fs: Dict[str, Any]) -> List[str]:
+    """Per-unit rate x count that cannot reconcile with a stated total."""
+    metrics = [m for m in (fs.get("metrics") or []) if isinstance(m, dict)]
+    rates, counts, amounts = [], [], []
+    # The single count on the sheet, if there is exactly one — used to give a
+    # denominator to a rate whose unit string omitted it.
+    _count_units = {_parse_unit(m.get("unit"))["of"] for m in metrics
+                    if (_parse_unit(m.get("unit")) or {}).get("kind") == "count"}
+    _sole_count = next(iter(_count_units)) if len(_count_units) == 1 else None
+    for m in metrics:
+        parsed = _parse_unit(m.get("unit"))
+        mid = _midpoint(m.get("value"))
+        if mid is None or mid <= 0:
+            continue
+        # Rescue a bare-currency metric whose NAME says it is a unit price.
+        # Restricted to scale 1.0: "AED million" is a total however it is
+        # named, and reading it as a per-case price would invent an error.
+        if (parsed and parsed["kind"] == "amount" and parsed["scale"] == 1.0
+                and _sole_count
+                and _RATE_KEY_RE.search(f"{m.get('key') or ''} {m.get('label') or ''}")):
+            parsed = {"kind": "rate", "ccy": parsed["ccy"], "scale": 1.0,
+                      "per": _sole_count}
+        if not parsed:
+            continue
+        row = (str(m.get("key") or ""), mid, parsed)
+        {"rate": rates, "count": counts, "amount": amounts}[parsed["kind"]].append(row)
+    if not (rates and counts and amounts):
+        return []
+
+    # Only the LARGEST rate per (currency, denominator) is tested. A sheet
+    # legitimately carries secondary per-unit layers — an out-of-pocket
+    # balance-billing band of AED 2,000-5,000/case sits beside a tariff of
+    # AED 8,500/case — and those are not supposed to reconcile with total
+    # revenue. Checking them all reported that add-on as a 24x error on the
+    # very sheet whose real defect this exists to catch.
+    primary: Dict[tuple, tuple] = {}
+    for row in rates:
+        if _NON_PRICE_KEY_RE.search(row[0]):
+            continue                    # a cost / threshold, not the price
+        key = (row[2]["ccy"], row[2]["per"])
+        if key not in primary or row[1] > primary[key][1]:
+            primary[key] = row
+
+    errors: List[str] = []
+    for r_key, r_val, r_u in primary.values():
+        for c_key, c_val, c_u in counts:
+            if c_u["of"] != r_u["per"]:
+                continue
+            implied = r_val * c_val          # in base currency units
+            # Compare against the LARGEST same-currency total on the sheet:
+            # if even that cannot be reached from the rate, the two magnitudes
+            # are irreconcilable. Using the largest avoids flagging a small
+            # sub-total that was never meant to equal rate x count.
+            same_ccy = [(k, v * u["scale"]) for k, v, u in amounts
+                        if u["ccy"] == r_u["ccy"] and _REVENUE_KEY_RE.search(k)]
+            if not same_ccy:
+                continue
+            a_key, a_val = max(same_ccy, key=lambda kv: kv[1])
+            if implied <= 0 or a_val <= 0:
+                continue
+            ratio = max(implied, a_val) / min(implied, a_val)
+            if ratio > _DIMENSION_TOL:
+                errors.append(
+                    f"metrics.{r_key} ({r_val:,.0f} {r_u['ccy']}/{r_u['per']}) x "
+                    f"metrics.{c_key} ({c_val:,.0f}) = {implied:,.0f} "
+                    f"{r_u['ccy']}, but metrics.{a_key} states "
+                    f"{a_val:,.0f} {r_u['ccy']} — {ratio:.0f}x apart. These "
+                    f"describe the same system and cannot both hold. Either "
+                    f"the per-{r_u['per']} figure is a BASE rate that must be "
+                    f"multiplied by a weight/severity factor before it becomes "
+                    f"the amount actually paid (say so, and state the average "
+                    f"paid per {r_u['per']}), or the total is wrong. Fix one."
+                )
+                break                        # one report per rate is enough
+    return errors
+
+
+# ── Margin identity: payment - cost = contribution ────────────────────
+#
+# The identity every viability report runs on, and the one nothing checked.
+# A shipped Abu Dhabi report put, in a single paragraph: payment AED
+# 24,000-30,000/case, "fully loaded cost" AED 26,700-33,000/case, and a
+# marginal contribution of AED 3,000-4,500/case. 27,000 - 29,850 = -2,850,
+# not +3,750. For the contribution to be positive the cost basis has to be
+# ~22,500-24,000 — a variable cost the report never states. Two different
+# cost concepts, one subtraction, no announcement of the switch.
+#
+# None of it was on the fact sheet: the revenue side was locked in four
+# interlocking metrics, the cost side in none. So each chapter invented its
+# own and nothing could compare them.
+_PAY_KEY_RE = re.compile(r"payment|tariff|reimbursement|revenue_per|price_per"
+                         r"|rate_per|per_case_revenue", re.I)
+_COST_KEY_RE = re.compile(r"cost", re.I)
+_CONTRIB_KEY_RE = re.compile(r"contribution|net_margin_per|margin_per", re.I)
+# Cost concepts that are NOT the one a marginal contribution subtracts.
+_FULLY_LOADED_RE = re.compile(r"fully_?loaded|total_cost|full_cost|allocated",
+                              re.I)
+_MARGIN_IDENTITY_TOL = 0.20      # 20% of the payment — generous, catches sign
+
+
+def margin_identity_errors(fs: Dict[str, Any]) -> List[str]:
+    """payment - cost and the stated contribution must agree, per unit."""
+    per_unit: Dict[tuple, Dict[str, List[tuple]]] = {}
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        parsed = _parse_unit(m.get("unit"))
+        mid = _midpoint(m.get("value"))
+        if not parsed or parsed.get("kind") != "rate" or mid is None:
+            continue
+        key = str(m.get("key") or "")
+        text = f"{key} {m.get('label') or ''}"
+        if _CONTRIB_KEY_RE.search(text):
+            role = "contribution"
+        elif _COST_KEY_RE.search(text):
+            # A fully-loaded figure is a different concept from the variable
+            # cost a marginal contribution nets off — do not put them in the
+            # same subtraction.
+            role = "fully_loaded" if _FULLY_LOADED_RE.search(text) else "cost"
+        elif _PAY_KEY_RE.search(text):
+            role = "payment"
+        else:
+            continue
+        slot = per_unit.setdefault((parsed["ccy"], parsed["per"]), {})
+        slot.setdefault(role, []).append((key, mid))
+
+    errors: List[str] = []
+    for (ccy, per), roles in per_unit.items():
+        pays, costs, contribs = (roles.get("payment") or [],
+                                 roles.get("cost") or [],
+                                 roles.get("contribution") or [])
+        if not (pays and contribs):
+            continue
+        p_key, p_val = pays[0]
+        c_key, c_val = contribs[0]
+        if not costs:
+            errors.append(
+                f"metrics.{c_key} 是每{per}的贡献额（{c_val:,.0f} {ccy}），"
+                f"metrics.{p_key} 是每{per}的收入（{p_val:,.0f} {ccy}），"
+                f"但减法的另一边 —— 每{per}的成本 —— 不在表上。锁定它，"
+                f"并在 key 或 label 里点明是可变成本还是完全成本：报告会"
+                f"自己编一个，然后各章编的不一样。"
+            )
+            continue
+        cost_key, cost_val = costs[0]
+        implied = p_val - cost_val
+        if abs(implied - c_val) > max(abs(p_val) * _MARGIN_IDENTITY_TOL, 1.0):
+            errors.append(
+                f"metrics.{p_key} ({p_val:,.0f}) − metrics.{cost_key} "
+                f"({cost_val:,.0f}) = {implied:,.0f} {ccy}/{per}，但 "
+                f"metrics.{c_key} 写的是 {c_val:,.0f}。"
+                + (" 符号都相反 —— " if (implied < 0) != (c_val < 0) else " ")
+                + f"要么成本口径不对（贡献额减的是**可变**成本，不是完全"
+                  f"成本），要么其中一个数错了。若两种成本口径都要用，就"
+                  f"把两个都锁进来并分别命名。"
+            )
+    return errors
+
+
+# ── base + factor x increment = effective ─────────────────────────────
+#
+# The shape of every headline-rate-plus-modifier scheme: a published base, a
+# factor that applies to the increment above it, and the amount actually paid.
+# DRG is one instance (base rate + marginal factor x gap); tariff schedules
+# with surcharges and tax rates with exemptions are the same algebra.
+#
+# It matters because the base is the CITED, verifiable number and the effective
+# rate is the one every downstream figure divides by. When they drift apart
+# nothing else can be right: one shipped sheet locked base 8,500, gap 25,000
+# and factor 0.6 — implying 23,500 — beside an average payment of 52,000-65,000
+# (2.5x), and the report then set three refusal thresholds (18-25k, 35-45k,
+# 45-55k) against a payment band of 52-65k, so two of the three could never be
+# reached. The chapter arguing that hospitals were about to refuse cases was
+# built on a bridge that did not connect.
+#
+# Measured over the two shipped sheets that carry all four terms: the sound one
+# lands at 1.15x (case mix legitimately lifts the average above the arithmetic
+# midpoint), the broken one at 2.49x.
+_BASE_RATE_KEY_RE = re.compile(r"base_?(?:rate|tariff|price|payment)", re.I)
+_FACTOR_KEY_RE = re.compile(
+    r"marginal|multiplier|_factor|coinsur|reimbursement_share", re.I)
+_INCREMENT_KEY_RE = re.compile(r"_gap|increment|excess|above_base|uplift", re.I)
+# The multiplier in the multiplicative form: base x weight = effective.
+_WEIGHT_KEY_RE = re.compile(r"relative_weight|case_weight|drg_weight|_weight$"
+                            r"|case_?mix", re.I)
+_EFFECTIVE_KEY_RE = re.compile(
+    r"average_.*payment|effective_.*(?:rate|payment|tariff)|actual_.*paid"
+    r"|payment_per", re.I)
+# Case mix lifts a real average above the arithmetic midpoint, so leave room —
+# but not 2.5x of room.
+_BRIDGE_TOL = 1.75
+
+
+def rate_bridge_errors(fs: Dict[str, Any]) -> List[str]:
+    """A published base rate that cannot reach the effective rate beside it."""
+    base = factor = increment = effective = weight = None
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        key = str(m.get("key") or "")
+        val = _midpoint(m.get("value"))
+        unit = str(m.get("unit") or "")
+        if val is None:
+            continue
+        parsed = _parse_unit(unit)
+        is_rate = bool(parsed and parsed.get("kind") == "rate")
+        is_money = bool(parsed and parsed.get("kind") in ("rate", "amount"))
+        if base is None and is_rate and _BASE_RATE_KEY_RE.search(key):
+            base = (key, val)
+        elif factor is None and _FACTOR_KEY_RE.search(key) and 0 < val <= 1:
+            factor = (key, val)
+        elif increment is None and is_money and _INCREMENT_KEY_RE.search(key):
+            increment = (key, val)
+        elif weight is None and _WEIGHT_KEY_RE.search(key) and val > 1:
+            # A weight scales the base UP; a value <= 1 is a share, which the
+            # additive branch already handles as `factor`.
+            weight = (key, val)
+        elif effective is None and is_rate and _EFFECTIVE_KEY_RE.search(key):
+            effective = (key, val)
+    # Multiplicative form: base x weight = effective. This is the standard DRG
+    # formula (base rate x relative weight) and the one a sound sheet reaches
+    # for once it is asked to show its bridge — 8,500 x 6.0 = 51,000, exactly.
+    # Checking only the additive form left this shape unexamined.
+    if base and weight and effective and not increment:
+        implied = base[1] * weight[1]
+        if implied > 0 and effective[1] > 0:
+            ratio = max(implied, effective[1]) / min(implied, effective[1])
+            if ratio > _BRIDGE_TOL:
+                return [
+                    f"metrics.{base[0]} ({base[1]:,.0f}) × metrics.{weight[0]} "
+                    f"({weight[1]:g}) = {implied:,.0f}，但 "
+                    f"metrics.{effective[0]} 写的是 {effective[1]:,.0f} —— "
+                    f"差 {ratio:.1f} 倍。基准值是可核查的引用数字，实际值是"
+                    f"后面每个比率的分母，两者之间必须走得通。"
+                ]
+        return []
+    if not (base and factor and increment and effective):
+        return []
+    implied = base[1] + factor[1] * increment[1]
+    if implied <= 0 or effective[1] <= 0:
+        return []
+    ratio = max(implied, effective[1]) / min(implied, effective[1])
+    if ratio <= _BRIDGE_TOL:
+        return []
+    return [
+        f"metrics.{base[0]} ({base[1]:,.0f}) + metrics.{factor[0]} "
+        f"({factor[1]:g}) × metrics.{increment[0]} ({increment[1]:,.0f}) = "
+        f"{implied:,.0f}，但 metrics.{effective[0]} 写的是 "
+        f"{effective[1]:,.0f} —— 差 {ratio:.1f} 倍。基准值是可核查的引用数字，"
+        f"实际值是后面每个比率的分母，两者之间必须走得通。要么修正实际值，"
+        f"要么补上让它成立的那个量（病例权重、严重度系数、附加项），并把该量"
+        f"也锁进表里。"
+    ]
+
+
+# ── A metric whose name contradicts its own note ─────────────────
+#
+# The model knows the right answer and writes it in `note`; the mistake is in
+# the key beside it. Shipped in a Japanese childcare sheet:
+#
+#   key   direct_revenue_childcare_subsidy
+#   note  "Annual fiscal COST of expanded allowance and nursery capacity"
+#
+# The chapters read the key, not the note, and duly wrote "direct revenue from
+# the subsidy expansion" — a spending programme booked as income.
+#
+# Scope note: an earlier draft of this check also compared a metric's SIGN
+# against its note ("value is -0.2 but the note says raises"). Measured on the
+# corpus it was 1 true positive in 8 — notes describe a causal chain, and the
+# cause carries its own direction ("reduction in elderly poverty due to HIGHER
+# pensions"), which no regex can attach to the right clause. It is not here.
+# Only the money-direction test below survived, because it reads two fields
+# that must agree and nothing else.
+# Deliberately narrow. Measured on the corpus, the obvious vocabulary is
+# unusable in an economic report:
+#   "spending"   one party's spending IS another's revenue — that is what a
+#                multiplier is. "visitor spending on accommodation" sits under
+#                tourism_revenue and is entirely correct.
+#   bare "cost"  matches the adjective in "high-cost inpatient procedure",
+#                which says nothing about which way the money moves.
+#   "reimbursement", "payment", "cost recovery"
+#                a transfer, revenue to whoever is receiving it.
+# What is left are phrases that can only describe money leaving the subject.
+_OUTFLOW_WORD_RE = re.compile(
+    r"(?:fiscal cost|cost increase|annual cost of|total cost of|cost borne|"
+    r"expenditure|outlay|subsidy bill|disburse\w*)", re.I)
+_INFLOW_WORD_RE = re.compile(
+    r"\b(?:revenue|receipts?|income|earnings|proceeds|takings)\b", re.I)
+
+
+def name_note_conflicts(fs: Dict[str, Any]) -> List[str]:
+    """Metrics whose key calls money income while their note calls it spending."""
+    errors: List[str] = []
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        key = str(m.get("key") or "")
+        note = str(m.get("note") or "")
+        if not note.strip():
+            continue
+        # Keys are snake_case and "_" is a word character, so \b never fires
+        # inside direct_revenue_childcare_subsidy. Give the words edges first.
+        key_words = key.replace("_", " ")
+        key_in = bool(_INFLOW_WORD_RE.search(key_words))
+        key_out = bool(_OUTFLOW_WORD_RE.search(key_words))
+        note_in = bool(_INFLOW_WORD_RE.search(note))
+        note_out = bool(_OUTFLOW_WORD_RE.search(note))
+        # Only fire when the note is unambiguous — it names one direction and
+        # not the other. A note that mentions both is describing a net figure
+        # or a mechanism, and the key is not necessarily wrong.
+        if key_in and not key_out and note_out and not note_in:
+            errors.append(
+                f"metrics.{key} 的名字说这是收入,但它自己的 note 说这是支出:"
+                f"「{note[:90]}」。钱流出就叫 cost / expenditure / outlay,"
+                f"叫 revenue 会让章节写出\"补贴带来的直接收入\"这种句子。")
+        elif key_out and not key_in and note_in and not note_out:
+            errors.append(
+                f"metrics.{key} 的名字说这是成本,但它自己的 note 说这是收入:"
+                f"「{note[:90]}」。改名字,不要改 note。")
+    return errors
+
+
+# ── One sheet, one currency ───────────────────────────────────────────
+#
+# `currency_unit` is the sheet's money. A metric priced in a different currency
+# with nothing saying so is the same defect that started this whole exercise —
+# a figure lifted from a foreign source and never converted — only hidden on
+# the sheet rather than in a report table. A shipped Brazilian sheet declared
+# `currency_unit: BRL million` and locked
+# `average_chargeback_value: 94 USD`, straight out of a US study.
+_FOREIGN_OK_RE = re.compile(r"convert|exchange rate|per USD|fx|proxy", re.I)
+
+
+def sheet_currency_conflicts(fs: Dict[str, Any]) -> List[str]:
+    """Metrics priced in a currency the sheet did not declare."""
+    declared = _CCY_HEAD_RE.match(str(fs.get("currency_unit") or "").strip())
+    if not declared:
+        return []
+    home = declared.group(1).upper()
+    errors: List[str] = []
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        unit = str(m.get("unit") or "").strip()
+        hit = _CCY_HEAD_RE.match(unit)
+        if not hit or hit.group(1).upper() == home:
+            continue
+        key = str(m.get("key") or "")
+        note = str(m.get("note") or "")
+        # An FX rate is *supposed* to name two currencies, and a figure whose
+        # note explains the conversion is doing the right thing.
+        if re.search(r"per\s+[A-Z]{3}\b", unit, re.I) or "rate" in key.lower():
+            continue
+        if _FOREIGN_OK_RE.search(note):
+            continue
+        errors.append(
+            f"metrics.{key} 用的是 {hit.group(1).upper()},但本表的货币是 {home}"
+            f"（currency_unit）。在 note 里写明换算依据（例如「48.5 {home}/"
+            f"{hit.group(1).upper()}, 2025 年均价」）;确实不该换算的（全球定价的"
+            f"大宗商品等）也要写明为什么保留原币种。一张表两种货币而不说明,"
+            f"后面每一个乘到它头上的数都会差一个汇率。")
+    return errors
+
+
+def _range_errors(entry: Dict[str, Any], where: str) -> List[str]:
+    """Sanity checks that apply to any [low, high] value, on any topic kind.
+
+    Nothing checked a locked range's own bounds before this: `_midpoint` averages
+    the pair and never looks at their order, so `[550, 400]` passed validation and
+    went into every section prompt as the authority chapters must quote. Reversed
+    bounds then surface as prose that reads backwards ("between 550 and 400").
+
+    Lives outside the scenarios branch on purpose — these are the only code-side
+    numeric checks a non-economic sheet gets, and it used to get none.
+    """
+    out: List[str] = []
+    v = entry.get("value")
+    # Read the RAW pair. _bounds() normalises with min/max, so it can never
+    # report a reversed range — checking through it would be a no-op.
+    if not (isinstance(v, (list, tuple)) and len(v) == 2):
+        return out
+    try:
+        lo, hi = float(v[0]), float(v[1])
+    except (TypeError, ValueError):
+        return out
+    if lo > hi:
+        out.append(f"{where} ('{entry.get('key')}') has value [{lo:g}, {hi:g}] — "
+                   f"low bound exceeds high bound; write it as [low, high]")
+    return out
+
+
 def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     """Code-side arithmetic/shape checks. Returns [] when the sheet is sound."""
     errors: List[str] = []
@@ -280,16 +891,44 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
         for i, m in enumerate(metrics):
             if not isinstance(m, dict) or not m.get("key") or _midpoint(m.get("value")) is None:
                 errors.append(f"metrics[{i}] needs 'key' and a numeric 'value' (number or [low, high])")
+            else:
+                errors.extend(_range_errors(m, f"metrics[{i}]"))
 
     for i, b in enumerate(fs.get("baseline_facts") or []):
         if not isinstance(b, dict) or not b.get("key") or _midpoint(b.get("value")) is None:
             errors.append(f"baseline_facts[{i}] needs 'key' and a numeric 'value'")
+        else:
+            errors.extend(_range_errors(b, f"baseline_facts[{i}]"))
+
+    # Cross-unit arithmetic. Runs for EVERY topic kind, before the scenario
+    # branch returns — the units state a relationship whether or not the sheet
+    # has bull/base/bear.
+    errors.extend(dimensional_errors(fs))
+    errors.extend(margin_identity_errors(fs))
+    errors.extend(rate_bridge_errors(fs))
+    errors.extend(name_note_conflicts(fs))
+    errors.extend(sheet_currency_conflicts(fs))
 
     topic_kind = fs.get("topic_kind") or "economic"
+    # Which way the headline quantity moves. An "outflow" sheet describes money
+    # LEAVING (a subsidy bill, an expenditure programme), and two of the fields
+    # below stop making sense: a transfer has no gdp_contribution and no
+    # output multiplier. Filling them anyway is what made a shipped Egyptian
+    # bread-subsidy report state its highest "GDP contribution" in the Bear
+    # case — the fiscal blow-out reading as the best outcome.
+    is_outflow = str(fs.get("flow") or "inflow").strip().lower() == "outflow"
     scen = fs.get("scenarios")
     if not isinstance(scen, dict):
         # Non-economic topics may legitimately have no scenario economics;
         # the metric locking + injection still applies.
+        #
+        # This early return used to skip EVERY code-side arithmetic check, so a
+        # healthcare / policy / opinion topic (topic_kind "other", no scenarios)
+        # had the weakest numeric locking in the product — strictly less than an
+        # economic topic — which is exactly the class the DRG hospital run fell
+        # into. The scenario-specific checks genuinely do not apply here, but
+        # the metric-level ones above do, and they now run for every topic
+        # before we return.
         if topic_kind == "economic":
             errors.append("scenarios missing — required for economic topics "
                           "(bull/base/bear objects)")
@@ -334,12 +973,21 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
                 f"scenarios.{name}: direct({direct:g}) + indirect({indirect:g}) "
                 f"= {direct + indirect:g} but total is {total:g} — must match within 10%"
             )
+        if is_outflow and mult is not None:
+            errors.append(
+                f"scenarios.{name}: flow 是 outflow,不要填 multiplier —— "
+                f"支出的\"乘数\"和这个字段表达的产出乘数不是一回事。")
         if mult is not None and direct > 0 and _rel_err(mult, total / direct) > 0.10:
             errors.append(
                 f"scenarios.{name}: multiplier says {mult:g} but total/direct "
                 f"= {total / direct:.2f} — must match within 10%"
             )
-        if topic_kind == "economic" and gdp is None:
+        if is_outflow and gdp is not None:
+            errors.append(
+                f"scenarios.{name}: flow 是 outflow（钱是流出的）,却填了 "
+                f"gdp_contribution。支出本身不是 GDP 贡献 —— 而且 bear 花得"
+                f"最多,这样填等于告诉读者\"多花钱是最好的结果\"。删掉这个字段。")
+        elif topic_kind == "economic" and not is_outflow and gdp is None:
             errors.append(f"scenarios.{name}: gdp_contribution missing — chapters "
                           f"WILL quote per-scenario GDP, so it must be locked here")
         if gdp is not None:
@@ -438,12 +1086,20 @@ def render_fact_sheet_md(fs: Dict[str, Any]) -> str:
         lines.append("")
         lines.append("REAL-WORLD BASELINE FACTS (web-verified — the ONLY real-world "
                      "numbers the report may cite):")
-        lines.append("| key | fact | value | unit | note |")
-        lines.append("|---|---|---|---|---|")
+        # `jurisdiction` rides into every section prompt so the chapter writer
+        # can see, per row, whether a figure is this country's or a stand-in.
+        # A row marked PROXY must be introduced as one in the prose and must
+        # never be printed in an "Observed value" column as though it were the
+        # run's own jurisdiction.
+        lines.append("| key | fact | value | unit | jurisdiction | note |")
+        lines.append("|---|---|---|---|---|---|")
         for b in baseline:
+            _j = str(b.get("jurisdiction") or "").strip() or "unstated"
+            if b.get("is_proxy"):
+                _j = f"{_j} — PROXY, not this country's own"
             lines.append(
                 f"| {b.get('key', '')} | {b.get('label', '')} | {_fmt_value(b.get('value'))} "
-                f"| {b.get('unit', '')} | {b.get('note', '')} |"
+                f"| {b.get('unit', '')} | {_j} | {b.get('note', '')} |"
             )
     scen = fs.get("scenarios") or {}
     if scen:
@@ -479,25 +1135,50 @@ reference facts its chapters will inevitably cite as numbers (venue/airport
 capacity, tax rates, host GDP size, market size, baseline statistics...).
 Output STRICT JSON only: {"queries": ["<web search query>", ...]} —
 1 to 3 queries, each targeting one verifiable baseline fact, phrased like a
-Google search in the question's main language."""
+Google search in the question's main language.
+
+JURISDICTION: when the user message names the country this report is about,
+every query MUST target that country by name. Searching the bare topic is
+how a report about one country ends up calibrated against another's data —
+"DRG base rate" returns US Medicare no matter who is asking, so ask for
+"UAE DRG base rate" / "Abu Dhabi DoH DRG tariff" instead. Spend at most one
+of your queries on the topic without a country, and only when a global or
+cross-country benchmark is genuinely what a chapter will cite."""
 
 
-def collect_web_context(requirement: str, llm=None) -> Optional[str]:
+def collect_web_context(requirement: str, llm=None,
+                        countries: Optional[List[str]] = None) -> Optional[str]:
     """Grounding web searches for the fact-sheet pass. With an llm, one cheap
     call plans up to 3 baseline-fact queries (so baseline_facts can be
     web-verified); always includes a search on the question itself.
+
+    `countries` is the run's jurisdiction, straight off the world model. It is
+    prepended to the raw question search and handed to the query planner, so
+    the baseline facts come from the right country. Without it the searches
+    return whatever dominates the literature — which is how an Abu Dhabi
+    hospital run got its five calibration anchors from CMS, AHA and the US
+    Federal Register.
+
     Best-effort: any failure degrades to fewer/no results."""
     try:
         from .web_search import is_configured, search, format_results_for_llm
         if not is_configured():
             return None
-        queries = [(requirement or "")[:300]]
+        geo = " / ".join(str(c).strip() for c in (countries or []) if str(c).strip())
+        base_q = (requirement or "")[:300]
+        # Country first: search engines weight leading terms, and the whole
+        # point is to outrank the literature's default jurisdiction.
+        queries = [f"{geo} {base_q}"[:300] if geo else base_q]
         if llm is not None:
             try:
+                _user = (requirement or "")[:1500]
+                if geo:
+                    _user = (f"Country this report is about: {geo}\n"
+                             f"Every query must name it.\n\n{_user}")
                 plan = llm.chat_json(
                     messages=[
                         {"role": "system", "content": _QUERY_PLAN_SYSTEM},
-                        {"role": "user", "content": (requirement or "")[:1500]},
+                        {"role": "user", "content": _user},
                     ],
                     temperature=0.1,
                 )
@@ -681,6 +1362,7 @@ def build_fact_sheet(
     user_doc: Optional[str] = None,
     web_context: Optional[str] = None,
     key_variables: Optional[List[str]] = None,
+    countries: Optional[List[str]] = None,
     baseline_summary: Optional[str] = None,
     unit_estimates: Optional[List[Dict[str, Any]]] = None,
     max_attempts: int = 2,
@@ -727,12 +1409,36 @@ def build_fact_sheet(
              if env_on("REPORT_UNIT_COVERAGE") else {})
     kpi_block += render_unit_spans_block(spans)
 
+    # Jurisdiction. The question text frequently names no country while the
+    # world model does ("Abu Dhabi Department of Health" among the institutions
+    # but "Under a DRG-based hospital reimbursement system…" as the question),
+    # so this is the ONLY place the sheet learns where it is.
+    _geo = [str(c).strip() for c in (countries or []) if str(c).strip()][:5]
+    if _geo:
+        geo_block = (
+            f"\nCOUNTRY THIS REPORT IS ABOUT: {' / '.join(_geo)}\n"
+            f"Every metric, currency and institution belongs to it. A real-world "
+            f"figure from anywhere else is a PROXY: set jurisdiction to where it "
+            f"actually comes from and is_proxy to true (see rule 10). Do not "
+            f"silently substitute another country's regulator, tariff schedule "
+            f"or statistical agency for this one's.\n"
+        )
+    else:
+        geo_block = (
+            "\nCOUNTRY THIS REPORT IS ABOUT: not identified.\n"
+            "Because no country is known you MUST NOT anchor to any single "
+            "country's institutions or published rates as if they were this "
+            "topic's own. Prefer global/cross-country benchmarks, and mark "
+            "every baseline_fact with the jurisdiction it really comes from.\n"
+        )
+
     messages = [
         {"role": "system", "content": _FACT_SHEET_SYSTEM},
         {"role": "user", "content": _FACT_SHEET_USER.format(
             requirement=(requirement or "").strip(),
             time_horizon=time_horizon,
             scenario_mode=scenario_mode,
+            geo_block=geo_block,
             user_doc_block=user_doc_block,
             web_block=web_block,
         ) + kpi_block},
@@ -848,7 +1554,354 @@ Output STRICT JSON only:
 ]}
 
 Only report defects you can demonstrate from the text; no style feedback.
-An empty issues list is a valid answer."""
+An empty issues list is a valid answer.
+
+QUOTE FIDELITY — this decides whether your finding can be acted on. `quote`
+must be copied byte-for-byte out of the report, INCLUDING any markdown
+emphasis markers around it. If the report reads `**SGD 756-1,232 million**`,
+the quote is `**SGD 756-1,232 million**`, not `SGD 756-1,232 million`. Do not
+tidy, re-wrap, shorten with "...", or splice two places together: a quote that
+stitches passages from two chapters cannot be located and the finding is
+discarded. If one span cannot show the defect, pick the single worst span and
+explain the rest in `problem`."""
+
+
+_EXHIBIT_SPEC_RE = re.compile(
+    r"\[\[exhibit\]\]\s*(\{.*?\})\s*\[\[/exhibit\]\]", re.DOTALL | re.IGNORECASE)
+
+# Two series carrying the SAME label in the SAME unit describe the same
+# quantity. When their ranges cannot both be true, one figure is wrong — and
+# unlike everything else in this module that is decidable without a model,
+# because exhibits are structured JSON rather than prose.
+#
+# Two failure shapes are worth separating, because they read differently to
+# whoever fixes them:
+#   * scale — [12, 18] against [0.12, 0.18] for "share of eligible households".
+#     A 100x error; one chart renders as percent, the other as a fraction.
+#     Found in a shipped report, and the LLM audit did not flag it.
+#   * sign / disjoint — a range wholly below zero against one wholly above,
+#     e.g. cardiology contribution margin quoted as [-18000, -5000] in one
+#     exhibit and [-5000, 18000] in another (bounds mirrored).
+_SCALE_FACTORS = (100.0, 1000.0, 1e6)
+_SCALE_TOL = 0.02
+
+
+def _exhibit_specs(markdown: str) -> List[Dict[str, Any]]:
+    """Every parseable exhibit spec, in document order.
+
+    Returns each as {"unit", "title", "series": [(label, lo, hi)]}. A block
+    that will not parse is skipped — that is the figure gate's problem, not
+    this one's.
+    """
+    specs: List[Dict[str, Any]] = []
+    for raw in _EXHIBIT_SPEC_RE.findall(markdown or ""):
+        try:
+            spec = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        series = []
+        for s in (spec.get("series") or []):
+            if not isinstance(s, dict):
+                continue
+            label = str(s.get("label") or "").strip().lower()
+            lo, hi = s.get("lo"), s.get("hi")
+            if not label:
+                continue
+            if not isinstance(lo, (int, float)) or isinstance(lo, bool):
+                continue
+            if not isinstance(hi, (int, float)) or isinstance(hi, bool):
+                continue
+            series.append((label, float(lo), float(hi)))
+        if series:
+            specs.append({
+                "unit": str(spec.get("unit") or "").strip().lower(),
+                "title": str(spec.get("title") or ""),
+                "series": series,
+            })
+    return specs
+
+
+def _series_ranges(markdown: str):
+    """[(label, unit, lo, hi, chart_title)] over every parseable exhibit."""
+    return [(lab, sp["unit"], lo, hi, sp["title"])
+            for sp in _exhibit_specs(markdown)
+            for lab, lo, hi in sp["series"]]
+
+
+# How much longer one label may be than the other and still name the same row.
+# "cardiology" vs "cardiology headroom" is 9 characters.
+_LABEL_SUFFIX_SLACK = 24
+
+
+# Two ranges that share only a sliver are contradictory in practice, not
+# compatible. The shipped case: cardiology quoted as [-18000, -5000] against
+# [-5000, 18000] — mirrored bounds that TOUCH at -5000, so a plain
+# "do they overlap at all" test called them compatible and said nothing.
+_OVERLAP_FRAC_TOL = 0.05
+
+
+def _ranges_conflict(lo1: float, hi1: float, lo2: float, hi2: float) -> bool:
+    """Whether two ranges are too disjoint to describe the same quantity."""
+    overlap = min(hi1, hi2) - max(lo1, lo2)
+    if overlap < 0:
+        return True
+    narrowest = min(hi1 - lo1, hi2 - lo2)
+    if narrowest <= 0:
+        # At least one is a point value: it must land inside the other.
+        return overlap < 0
+    return (overlap / narrowest) < _OVERLAP_FRAC_TOL
+
+
+def _same_row(l1: str, l2: str) -> bool:
+    """Whether two series labels name the same row of the same table."""
+    a, b = l1.strip(), l2.strip()
+    if a == b:
+        return True
+    return ((a.startswith(b) or b.startswith(a))
+            and abs(len(a) - len(b)) <= _LABEL_SUFFIX_SLACK)
+
+
+def _is_scale_error(a: tuple, b: tuple) -> Optional[float]:
+    """The power-of-ten factor between two ranges, when that is what differs."""
+    for f in _SCALE_FACTORS:
+        for lo1, hi1, lo2, hi2 in ((a[0], a[1], b[0], b[1]), (b[0], b[1], a[0], a[1])):
+            if lo2 == 0 and hi2 == 0:
+                continue
+            if (abs(lo1 - lo2 * f) <= abs(lo2 * f) * _SCALE_TOL
+                    and abs(hi1 - hi2 * f) <= abs(hi2 * f) * _SCALE_TOL):
+                return f
+    return None
+
+
+def exhibit_contradictions(full_markdown: str) -> List[Dict[str, Any]]:
+    """Same-label, same-unit exhibit series that cannot both be true.
+
+    Emitted in the audit's own issue shape so they flow through the existing
+    autofix + persistence path untouched. Typed `cross_section_conflict`
+    because that is what they are, and that type is now autofixable.
+    """
+    rows = _series_ranges(full_markdown)
+    grouped: Dict[tuple, List[tuple]] = {}
+    for label, unit, lo, hi, title in rows:
+        grouped.setdefault((label, unit), []).append((lo, hi, title))
+
+    issues: List[Dict[str, Any]] = []
+    # Shared across BOTH rules below, so a contradiction the two would each
+    # find is reported once.
+    reported_pairs: set = set()
+    for (label, unit), vals in grouped.items():
+        for i in range(len(vals)):
+            for j in range(i + 1, len(vals)):
+                (lo1, hi1, t1), (lo2, hi2, t2) = vals[i], vals[j]
+                if (lo1, hi1) == (lo2, hi2):
+                    continue
+                key = tuple(sorted([(lo1, hi1), (lo2, hi2)]))
+                if key in reported_pairs:
+                    continue
+                factor = _is_scale_error((lo1, hi1), (lo2, hi2))
+                if factor is None and not _ranges_conflict(lo1, hi1, lo2, hi2):
+                    continue              # ranges are compatible — not a defect
+                reported_pairs.add(key)
+                if factor is not None:
+                    problem = (f"'{label}' is [{lo1:g}, {hi1:g}] in one exhibit and "
+                               f"[{lo2:g}, {hi2:g}] in another — a {factor:g}x scale "
+                               f"difference for the same unit ({unit or 'unstated'}); "
+                               f"one of them is percent-vs-fraction")
+                    suggestion = ("state both exhibits in the same scale as the unit "
+                                  "says, and check which chart renders correctly")
+                else:
+                    problem = (f"'{label}' is [{lo1:g}, {hi1:g}] in one exhibit and "
+                               f"[{lo2:g}, {hi2:g}] in another ({unit or 'unstated'}) "
+                               f"— the ranges barely overlap, so they cannot both "
+                               f"describe the same quantity")
+                    suggestion = ("reconcile the two exhibits to one range, or "
+                                  "rename one series so it is clear they measure "
+                                  "different things")
+                issues.append({
+                    "severity": "high",
+                    "type": "cross_section_conflict",
+                    # No verbatim span exists for a defect that lives ACROSS two
+                    # JSON blocks, so this deliberately carries no anchor: the
+                    # autofix pass will skip it with `skipped_no_anchor` and it
+                    # is reported for a human instead. Better a reported defect
+                    # than a rewrite aimed at the wrong exhibit.
+                    "quote": "",
+                    "problem": problem,
+                    "suggestion": suggestion,
+                    "source": "deterministic:exhibit_contradiction",
+                    "exhibits": [t1[:80], t2[:80]],
+                })
+
+    # ── Second rule: paired exhibits whose labels differ by a qualifier ──
+    #
+    # The rule above needs identical labels, and a report routinely re-plots
+    # the same table under a qualified name: "Cardiology" in one exhibit,
+    # "Cardiology headroom" in another. Matching labels loosely on its own
+    # would be a guess (headroom really can be a different quantity), so the
+    # proof comes from the OTHER rows instead: when two exhibits share a unit
+    # and at least two of their aligned rows are byte-identical, they are the
+    # same table, and a row that disagrees is an error rather than a different
+    # measure.
+    #
+    # This is the shipped Abu Dhabi case: two "AED per case" exhibits whose
+    # Orthopedics [8000, 22000], Oncology [-42000, -30000] and Neurosurgery
+    # [-55000, -40000] rows match exactly, while Cardiology is [-18000, -5000]
+    # in one and [-5000, 18000] in the other — the bounds were mirrored.
+    specs = _exhibit_specs(full_markdown)
+    for i in range(len(specs)):
+        for j in range(i + 1, len(specs)):
+            a, b = specs[i], specs[j]
+            if not a["unit"] or a["unit"] != b["unit"]:
+                continue
+            identical, disagreeing = 0, []
+            for la, lo1, hi1 in a["series"]:
+                for lb, lo2, hi2 in b["series"]:
+                    if not _same_row(la, lb):
+                        continue
+                    if (lo1, hi1) == (lo2, hi2):
+                        identical += 1
+                    elif _ranges_conflict(lo1, hi1, lo2, hi2):
+                        disagreeing.append((la, lb, lo1, hi1, lo2, hi2))
+                    break
+            if identical < 2 or not disagreeing:
+                continue
+            for la, lb, lo1, hi1, lo2, hi2 in disagreeing:
+                key = tuple(sorted([(lo1, hi1), (lo2, hi2)]))
+                if key in reported_pairs:
+                    continue
+                reported_pairs.add(key)
+                issues.append({
+                    "severity": "high",
+                    "type": "cross_section_conflict",
+                    "quote": "",
+                    "problem": (
+                        f"'{la}' is [{lo1:g}, {hi1:g}] and '{lb}' is "
+                        f"[{lo2:g}, {hi2:g}] ({a['unit']}) — these two exhibits "
+                        f"agree exactly on {identical} other rows, so they plot "
+                        f"the same table; these two ranges barely overlap and "
+                        f"cannot both be right"
+                    ),
+                    "suggestion": ("decide which range is correct and make both "
+                                   "exhibits agree; check for mirrored bounds "
+                                   "(a sign flip on one end)"),
+                    "source": "deterministic:paired_exhibit_row",
+                    "exhibits": [a["title"][:80], b["title"][:80]],
+                })
+    return issues
+
+
+def provenance_summary(fs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Where every locked number came from, in a shape a reader can check.
+
+    The sheet has carried a `source` tag per metric (WEB / MODELED / ASSUMED)
+    since it was built, but that tag only ever reached the section PROMPT.
+    Measured across 58 shipped sheets and 813 metrics: 79.5% MODELED, 15.4%
+    WEB, 5.2% ASSUMED — and the words "MODELED" and "ASSUMED" appear ZERO
+    times in the reports themselves. A reader had no way to tell an estimate
+    from an observation.
+
+    That is the honesty gap, not the estimate itself: a forward-looking
+    simulation is mostly estimates, and PIIE and CBO reports say so plainly.
+    What is not defensible is presenting both kinds identically.
+
+    Returns None when there is no sheet, so callers stay optional.
+    """
+    if not isinstance(fs, dict):
+        return None
+    metrics = [m for m in (fs.get("metrics") or []) if isinstance(m, dict)]
+    if not metrics:
+        return None
+
+    def _clean(v: Any, limit: int) -> str:
+        return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
+
+    counts = {"WEB": 0, "MODELED": 0, "ASSUMED": 0, "UNSTATED": 0}
+    items: List[Dict[str, Any]] = []
+    for m in metrics:
+        src = str(m.get("source") or "").strip().upper()
+        if src not in counts:
+            src = "UNSTATED"
+        counts[src] += 1
+        items.append({
+            "label": _clean(m.get("label") or m.get("key"), 90),
+            "value": _fmt_value(m.get("value")),
+            "unit": _clean(m.get("unit"), 30),
+            "source": src,
+            "note": _clean(m.get("note"), 220),
+        })
+
+    facts = [b for b in (fs.get("baseline_facts") or []) if isinstance(b, dict)]
+    return {
+        "metrics_total": len(metrics),
+        "counts": counts,
+        # The headline a reader needs: how much of this report is estimate.
+        "external_share": round(counts["WEB"] / len(metrics), 3),
+        "items": items,
+        "baseline_facts": [{
+            "label": _clean(b.get("label") or b.get("key"), 90),
+            "value": _fmt_value(b.get("value")),
+            "unit": _clean(b.get("unit"), 30),
+            "jurisdiction": _clean(b.get("jurisdiction"), 60) or "unstated",
+            "is_proxy": bool(b.get("is_proxy")),
+            "note": _clean(b.get("note"), 220),
+        } for b in facts],
+        "currency_unit": _clean(fs.get("currency_unit"), 40),
+    }
+
+
+def _dedupe_issues(issues: List[Any]) -> List[Any]:
+    """Collapse an audit's repeated findings, keeping the first of each.
+
+    The audit model loops: measured across all 69 shipped audits, 2,873
+    recorded issues carry only 601 distinct (quote, problem) pairs — **79%
+    are duplicates**, and 40 of 69 audits are more than 30% duplicate. One
+    run recorded 64 issues that were 5 distinct problems restated.
+
+    Three things this fixes at once:
+      * the counts stop being inflated (a real median of 9 defects per
+        report, not 44);
+      * the autofix pass stops spending an LLM call per duplicate — on that
+        64-issue run it would have made 63 pointless calls;
+      * whatever we show a reader is a defect count rather than a repetition
+        count.
+    """
+    out, seen = [], set()
+    for it in issues:
+        if not isinstance(it, dict):
+            continue
+        key = (re.sub(r"\s+", " ", str(it.get("quote") or "")).strip()[:200],
+               re.sub(r"\s+", " ", str(it.get("problem") or "")).strip()[:200])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(it)
+    return out
+
+
+def _mark_anchorable(issues: List[Any], full_markdown: str) -> None:
+    """Stamp each issue with whether its quote can actually be located.
+
+    An audit finding whose quote is a PARAPHRASE cannot be acted on by
+    anything — no matcher recovers a sentence that was never written. Seen in
+    production: an audit quoted "the FY2026 IPPS final rule ... USD 40,397"
+    where the report contains no "40,397" at all; the model had synthesised a
+    sentence out of facts from several places.
+
+    Recording it makes the difference visible in the artifact, so
+    `skipped_no_anchor` stops conflating "we could not match the text" with
+    "this text was never in the report".
+    """
+    for it in issues:
+        if not isinstance(it, dict):
+            continue
+        q = str(it.get("quote") or "")
+        if not q.strip():
+            it["anchored"] = None          # deterministic findings carry no quote
+            continue
+        pat = _anchor_pattern(q)
+        it["anchored"] = bool(pat and len(pat.findall(full_markdown)) == 1)
 
 
 def audit_report_consistency(
@@ -857,7 +1910,21 @@ def audit_report_consistency(
     fact_sheet_md: Optional[str],
 ) -> Optional[Dict[str, Any]]:
     """One-pass numeric audit of the assembled report. Returns
-    {"issues": [...]} or None on failure. Never raises."""
+    {"issues": [...]} or None on failure. Never raises.
+
+    Findings come from two sources, merged: a deterministic pass over the
+    exhibits (structured JSON, so it cannot be wrong and does not depend on
+    the audit model noticing) and the LLM audit. The deterministic ones lead
+    the list and survive an LLM audit that fails outright.
+    """
+    try:
+        deterministic = exhibit_contradictions(full_markdown)
+        if deterministic:
+            logger.info(f"consistency audit: {len(deterministic)} deterministic "
+                        f"exhibit contradiction(s) before the LLM pass")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"exhibit contradiction scan skipped: {e}")
+        deterministic = []
     fact_block = (
         f"FACT SHEET (locked source of truth):\n{fact_sheet_md}\n\n"
         if fact_sheet_md else
@@ -880,6 +1947,27 @@ def audit_report_consistency(
                 max_tokens=8192,
             )
             if isinstance(result, dict) and isinstance(result.get("issues"), list):
+                _raw_n = len(result["issues"])
+                # Drop the self-declared non-findings BEFORE anything counts or
+                # tries to fix them — the audit routinely files "this matches
+                # the fact sheet, no conflict" as a high-severity issue.
+                _kept = [i for i in result["issues"] if not _is_non_finding(i)]
+                _dropped = _raw_n - len(_kept)
+                _llm_issues = _dedupe_issues(_kept)
+                if _raw_n != len(_llm_issues):
+                    logger.info(
+                        f"consistency audit: {_raw_n} raw finding(s) -> "
+                        f"{len(_llm_issues)} real ({_dropped} said 'no change "
+                        f"needed', {len(_kept) - len(_llm_issues)} duplicates)")
+                result["issues"] = deterministic + _llm_issues
+                _mark_anchorable(result["issues"], full_markdown)
+                _unanchored = sum(1 for i in result["issues"]
+                                  if i.get("anchored") is False)
+                if _unanchored:
+                    logger.warning(
+                        f"consistency audit: {_unanchored}/{len(result['issues'])} "
+                        f"finding(s) quote text that is not in the report — those "
+                        f"cannot be auto-fixed")
                 return result
             logger.warning("consistency audit returned unexpected shape; "
                            f"attempt {attempt}/2")
@@ -891,6 +1979,12 @@ def audit_report_consistency(
             "AT MOST the 10 most severe issues, keep every quote under 150 "
             "characters, and emit strict JSON only."
         )
+    # Both LLM attempts failed. The deterministic findings are still real and
+    # cost nothing, so ship them rather than reporting a clean audit.
+    if deterministic:
+        logger.warning(f"consistency audit: LLM pass failed; returning "
+                       f"{len(deterministic)} deterministic finding(s) only")
+        return {"issues": deterministic, "llm_audit": "failed"}
     return None
 
 
@@ -907,7 +2001,57 @@ text — no quotes around it, no explanation, no preamble."""
 # violations of a machine-checkable source of truth. cross_section_conflict
 # and implausible_value need editorial judgement about WHICH statement is
 # right, so they stay findings-only.
-_AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict"}
+# Issue types the autofix pass may rewrite.
+#
+# `cross_section_conflict` was excluded and is now included. Measured over 68
+# shipped audits: 2,809 issues, of which 721 were cross-section conflicts — the
+# second-largest class, and the one a reader trips over most easily ("10–30 bp"
+# in the Executive Summary against "10–20 bp" everywhere else). Excluding it
+# meant 721 issues could never be fixed no matter how good the anchor was.
+#
+# Safe to include because of the anchor rule below: we only rewrite a quote that
+# occurs EXACTLY ONCE, and the audit's `suggestion` names which value is the
+# correct one. That is the same contract the other two types already rely on.
+_AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict",
+                      "cross_section_conflict"}
+
+
+def _anchor_pattern(quote: str) -> Optional["re.Pattern"]:
+    """Regex matching `quote` in the report, tolerant of markdown emphasis.
+
+    Exact string matching was the single biggest reason autofix did nothing:
+    1,206 of 2,809 shipped findings skipped with `no_anchor`.
+
+    Measured against all 68 shipped audits (2,464 high-severity autofixable
+    findings with a usable quote), the cause is markdown emphasis, not
+    paraphrase — the audit LLM quotes what it READ, so `**SGD 756–1,232
+    million**` comes back as `SGD 756–1,232 million` and str.count() returns 0:
+
+        exact match                       750  (30.4%)
+        + whitespace normalisation        750  (30.4%)   <- no help at all
+        + emphasis markers ignored      1,040  (42.2%)   <- the real cause
+        + case-insensitive              1,181  (47.9%)
+
+    So `*` is allowed to appear between any two characters and matching is
+    case-insensitive. Whitespace runs are still normalised (free, and correct in
+    principle even though it recovered nothing here). Everything else must match
+    exactly, so a genuinely paraphrased quote still fails to anchor — which is
+    what keeps a rewrite from landing on the wrong sentence.
+
+    Returns a pattern over the ORIGINAL text, so match spans can be spliced
+    directly; normalising the document instead would shift every offset.
+    """
+    q = re.sub(r"\s+", " ", (quote or "").strip()).replace("*", "")
+    if not q:
+        return None
+    parts: List[str] = []
+    for ch in q:
+        parts.append(r"\*{0,3}")           # emphasis may open/close anywhere
+        parts.append(r"\s+" if ch == " " else re.escape(ch))
+    try:
+        return re.compile("".join(parts), re.IGNORECASE)
+    except re.error:
+        return None
 
 # The auditor routinely files a finding and then says, in the same breath, that
 # nothing is wrong — "…which is consistent", suggestion "No change needed." It
@@ -915,8 +2059,38 @@ _AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict"}
 # such a finding is pure downside: across four shipped reports it burned 17 LLM
 # calls and produced 14 byte-identical replacements. Believe the auditor and
 # skip before spending the call.
+# A "finding" whose own suggestion says nothing needs doing is not a finding.
+#
+# The audit reports these as high severity anyway: on a shipped run, 8 of 19
+# issues carried `suggestion: "No issue."` with problem text like "This matches
+# the fact sheet. No conflict." The old pattern only recognised "no change
+# needed" / "none" / "n/a", so those 8 counted as defects, burned an autofix
+# LLM call each, and — now that the count is shown to readers — would have told
+# them the report had 19 numeric defects when it had 11.
 _NO_CHANGE_SUGGESTION_RE = re.compile(
-    r"^\s*(?:no change (?:needed|required)|none|n/?a)\.?\s*$", re.I)
+    r"^\s*(?:"
+    r"no\s+(?:change|issue|conflict|discrepanc\w*|error|action|correction)s?"
+    r"(?:\s+(?:needed|required|found|identified|necessary))?"
+    r"|none|n/?a|ok|consistent|correct"
+    r")\s*[.!]?\s*$", re.I)
+
+
+def _is_non_finding(issue: Any) -> bool:
+    """True when this entry cannot be acted on or says nothing needs doing."""
+    if not isinstance(issue, dict):
+        return True
+    # An entry with neither a defect description nor a quote is an empty shell.
+    # The audit emits these: one shipped run recorded a single issue whose
+    # quote, problem AND suggestion were all null, and it was still counted as
+    # "1 high-severity defect, 1 unresolved" on the report page — telling the
+    # reader about a numeric defect that did not exist. A finding has to say
+    # SOMETHING; `deterministic:` findings are exempt because they carry a
+    # problem and deliberately no quote.
+    has_problem = bool(str(issue.get("problem") or "").strip())
+    has_quote = bool(str(issue.get("quote") or "").strip())
+    if not has_problem and not has_quote:
+        return True
+    return bool(_NO_CHANGE_SUGGESTION_RE.match(str(issue.get("suggestion") or "")))
 
 # Numeric signature of a fragment: the numbers AND the magnitude/unit words that
 # give them meaning, so a pure unit correction ($30.2 million -> $30.2 billion)
@@ -956,9 +2130,17 @@ def apply_audit_autofix(
             quote = issue.get("quote") or ""
             # Anchor safety: long enough to be meaningful, present exactly
             # once so the replacement can't land on the wrong occurrence.
-            if len(quote) < 20 or full_markdown.count(quote) != 1:
+            # Matched whitespace-insensitively — see _anchor_pattern.
+            _pat = _anchor_pattern(quote)
+            _hits = list(_pat.finditer(full_markdown)) if _pat else []
+            if len(quote.strip()) < 20 or len(_hits) != 1:
                 issue["autofix"] = "skipped_no_anchor"
                 continue
+            # The report's own wording at that spot, which may differ from the
+            # audit's quote by whitespace. Everything downstream compares and
+            # replaces against THIS, never against the quote.
+            _hit = _hits[0]
+            anchored = full_markdown[_hit.start():_hit.end()]
             replacement = llm.chat(
                 messages=[
                     {"role": "system", "content": _AUTOFIX_SYSTEM},
@@ -976,7 +2158,7 @@ def apply_audit_autofix(
             # Reject rewrites that look degenerate: empty, exploded in size,
             # or carrying meta-text instead of prose.
             if (not replacement
-                    or len(replacement) > max(4 * len(quote), 400)
+                    or len(replacement) > max(4 * len(anchored), 400)
                     or replacement.lower().startswith(("i ", "the fragment", "here is"))):
                 issue["autofix"] = "skipped_bad_rewrite"
                 continue
@@ -988,10 +2170,14 @@ def apply_audit_autofix(
             # original, and one quietly deleted information ("30 states and the
             # District of Columbia" -> "30 states") on a finding whose own
             # problem text said the original was consistent.
-            if _numeric_signature(replacement) == _numeric_signature(quote):
+            if _numeric_signature(replacement) == _numeric_signature(anchored):
                 issue["autofix"] = "skipped_no_number_change"
                 continue
-            full_markdown = full_markdown.replace(quote, replacement, 1)
+            # Splice by SPAN, not by str.replace(quote, ...): the quote may not
+            # be byte-identical to the report (whitespace), and replace() would
+            # then silently no-op while the issue was stamped "applied".
+            full_markdown = (full_markdown[:_hit.start()] + replacement
+                             + full_markdown[_hit.end():])
             issue["autofix"] = "applied"
             issue["replacement"] = replacement
         except Exception as e:

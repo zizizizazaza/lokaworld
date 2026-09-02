@@ -68,9 +68,22 @@ _NULL_CHAR = "-"
 _KIND_WEIGHT = {"institution": 1.0, "group": 2.0, "public": 4.0, "channel": 0.0}
 _KIND_MIN = {"institution": 2, "group": 2, "public": 3}
 
-# Representative role ladders per node kind, cycled to fill a node's slots so a
-# single institution reads as an org (decider + researcher + executor + voice),
-# not four clones.
+# FALLBACK role ladders, used only when the world model gave a node no `seats`.
+#
+# These are cycled to fill a node's slots so an institution reads as an org
+# (decider + researcher + executor + voice) rather than four clones. They are
+# also, unavoidably, a generic Western org chart — and measured across 10
+# shipped runs they covered 826 of 938 agents (88%), which is how an Indonesian
+# hospital-reimbursement simulation ended up staffed with "Marketing & Sales"
+# and "Retail Participant" seats. A marketing seat decides nothing about an
+# INA-CBG tariff.
+#
+# The real seats now come from the world model, which knows the institution,
+# the country and the topic (see world_builder's `seats` field). This table is
+# what remains when that is missing — keep it, but every agent drawn from it is
+# counted and logged, because a high fallback rate means the world build is the
+# thing to fix.
+#
 # English labels — the product's output language is English-only; the old
 # Chinese ladder surfaced verbatim on every non-refined persona card
 # (决策层(副职) under "Singapore Changi Airport").
@@ -79,6 +92,25 @@ _ROLE_LADDER = {
     "group": ["Executive / Lead", "Frontline Operations", "Finance & Risk", "Marketing & Sales"],
     "public": ["Individual", "Affected Household", "Retail Participant", "Industry Worker"],
 }
+
+# Flattened, for counting how much of a population came from the fallback.
+_GENERIC_ROLES = frozenset(r for rs in _ROLE_LADDER.values() for r in rs)
+
+
+def generic_role_share(agents: List[Dict[str, Any]]) -> float:
+    """Fraction of agents whose job title is generic org-chart filler.
+
+    The number to watch after a run: measured across 10 shipped runs before the
+    world model supplied seats, it was 826/938 = 88%.
+    """
+    rows = [a for a in (agents or []) if isinstance(a, dict)]
+    if not rows:
+        return 0.0
+    # `role` on a population record, `profession` on a generated profile —
+    # the same value under two names at two layers.
+    n = sum(1 for a in rows
+            if str(a.get("role") or a.get("profession") or "") in _GENERIC_ROLES)
+    return n / len(rows)
 
 # Deterministic demographic texture (2026-07): world-derived members also get
 # a plausible age (seniority-banded, stable per agent — same seed → same age
@@ -1179,6 +1211,10 @@ def build_population(world: Dict[str, Any],
     plan_pos = 0
 
     agents: List[Dict[str, Any]] = []
+    # Nodes the world model gave no seats for, so their agents are staffed from
+    # the generic org-chart ladder. Reported after the loop: this number is the
+    # honest measure of how much of the population is template filler.
+    _ladder_fallbacks: List[str] = []
     for n in nodes:
         if n.get("kind") == "channel":
             continue
@@ -1193,7 +1229,14 @@ def build_population(world: Dict[str, Any],
         authority = _clamp(n.get("authority", 3), lo=0)
         # influence → how often this agent acts: deciders dominate discourse.
         activity = round(0.2 + (influence / 5.0) * 0.6, 3)
-        ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
+        # Seats the world model wrote for THIS node, in THIS country, on THIS
+        # topic. Only fall back to the generic ladder when it gave none.
+        _seats = [str(s).strip() for s in (n.get("seats") or []) if str(s).strip()]
+        if _seats:
+            ladder = _seats
+        else:
+            ladder = _ROLE_LADDER.get(n.get("kind"), ["Member"])
+            _ladder_fallbacks.append(str(n.get("name") or n.get("id")))
         country = _country_for(n, world)
         # A public node often names the segment it represents ("Low-Income
         # Households"). Honour it: draw only from records that match, so the
@@ -1292,6 +1335,15 @@ def build_population(world: Dict[str, Any],
     logger.info(f"build_population: {len(agents)} agents across "
                 f"{len([n for n in nodes if n.get('kind') != 'channel'])} nodes "
                 f"(target {target_count})")
+    if _ladder_fallbacks:
+        _tpl = sum(1 for a in agents
+                   if str(a.get("role") or "") in _GENERIC_ROLES)
+        logger.warning(
+            f"build_population: {len(_ladder_fallbacks)} node(s) had no seats "
+            f"from the world model, so {_tpl}/{len(agents)} agent(s) are staffed "
+            f"from the generic org-chart ladder — "
+            f"{', '.join(_ladder_fallbacks[:5])}"
+            + (" …" if len(_ladder_fallbacks) > 5 else ""))
     if refine:
         _refine_institution_roles(world, agents, complete_fn)
     return agents
