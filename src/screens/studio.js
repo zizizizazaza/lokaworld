@@ -1555,6 +1555,12 @@ export function createStudio(onExit, onProfile) {
         suggested_angle: (a && a.angle) || 'market',
         summary: (a && a.summary) || '',
         marginals: (a && a.marginals) || {},
+        // Geography anchor. This object is REBUILT field by field (not spread
+        // from `a`), so any field not named here is dropped before it can ride
+        // the DAG — which is exactly how `countries` went missing in 60/60
+        // shipped runs and left the report layer calibrating an Abu Dhabi
+        // hospital against US Medicare. Add new analysis fields HERE too.
+        countries: (a && a.countries) || [],
         structure: state.decisionCore
           .filter((c) => (c.name || '').trim())
           .map((c) => ({ name: c.name, mandate: c.role || '', children: (c.units || []).filter(Boolean) })),
@@ -2091,6 +2097,12 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-rep-para"><i></i><i class="${NS}-sh"></i></div>
     </div>`;
   let homePill = null;
+  // Watches the composer's WIDTH. Rewrapping is the one thing that changes the
+  // required height without an input event — narrow the window and the text
+  // reflows onto more lines while the inline height stays where it was. Held
+  // here and disconnected before each re-observe, because renderHome() runs
+  // again on every pill toggle and a listener per render would pile up.
+  let homeGrowRO = null;
   function renderHome() {
     const pills = HOME_PILLS.map((p) => `
       <button type="button" class="${NS}-pill${homePill === p.id ? ' is-on' : ''}" data-pill="${p.id}">
@@ -2137,13 +2149,28 @@ export function createStudio(onExit, onProfile) {
       if (!await requireNoActiveRun()) return;
       beginFromScenario(t);
     };
-    hi.addEventListener('input', () => { hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px'; syncSend(); });
+    // Measure only. The ceiling is max-height in CSS, so there is no second
+    // number here to drift out of step with the line box.
+    const grow = () => { hi.style.height = 'auto'; hi.style.height = hi.scrollHeight + 'px'; };
+    hi.addEventListener('input', () => { grow(); syncSend(); });
+    if (homeGrowRO) homeGrowRO.disconnect();
+    // Width only. The box's HEIGHT changes as a result of grow(), so reacting
+    // to every resize would feed back into itself; the wrap can only change
+    // when the box gets wider or narrower.
+    let lastW = 0;
+    homeGrowRO = new ResizeObserver(([entry]) => {
+      const w = Math.round(entry.contentRect.width);
+      if (w === lastW) return;
+      lastW = w;
+      grow();
+    });
+    homeGrowRO.observe(homeEl.querySelector(`.${NS}-home-box`));
     hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     sendBtn.addEventListener('click', submit);
     homeEl.querySelectorAll(`.${NS}-pill`).forEach((b) => b.addEventListener('click', () => { homePill = homePill === b.dataset.pill ? null : b.dataset.pill; renderHome(); }));
     homeEl.querySelectorAll(`.${NS}-eg`).forEach((b) => b.addEventListener('click', () => {
       hi.value = b.dataset.eg;
-      hi.style.height = 'auto'; hi.style.height = Math.min(hi.scrollHeight, 160) + 'px';
+      grow();
       hi.focus(); syncSend();
     }));
     syncSend();
@@ -6630,6 +6657,16 @@ export function createStudio(onExit, onProfile) {
         const inner = doc.querySelector(`.${NS}-rr-inner`) || doc;
         inner.appendChild(evSec);
       }
+      // NOTE: two reader-facing sections used to render here — "Where these
+      // numbers come from" (the fact sheet's WEB/MODELED/ASSUMED breakdown)
+      // and "Numeric consistency audit" (the run's own defect counts). Both
+      // were removed on request: they are internal quality signals, not
+      // something a client should read.
+      //
+      // The DATA is still produced and still travels — report.provenance and
+      // report.quality_audit are on the payload, in 05b_report.json, and in
+      // the backend logs, and scripts/check_report_run.py reads them. Only the
+      // rendering is gone, so nothing has to be recomputed to bring it back.
     } catch (e) { console.debug('[studio] evidence layer skipped:', e && e.message); }
     // Hydrate [[chart:*]] placeholders (backend emits
     // `<div class="inline-chart" data-chart="x">`) exactly like the #report
@@ -7292,10 +7329,23 @@ function _injectStyles() {
   .st-home-box{width:100%; margin:32px 0 0; background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
     padding:16px 16px 12px; box-shadow:0 8px 30px rgba(16,17,22,.05); transition:border-color .15s, box-shadow .15s;}
   .st-home-box:focus-within{border-color:#c9cdd6; box-shadow:0 12px 34px rgba(16,17,22,.09);}
+  /* The line box is pinned to a whole pixel and both bounds are multiples of
+     it, so the last visible line is never sliced through the middle. It used
+     to be line-height:1.55 (= 24.8px at the 16px root) against a 160px cap
+     written in JS: 6.45 lines, which cut the 7th line at 45% of its height on
+     every prompt long enough to scroll. 3 lines resting, 7 before it scrolls.
+     max-height lives here and nowhere else — the JS only measures. */
   .st-home-box textarea{width:100%; resize:none; border:0; background:transparent; outline:none; font:inherit; font-size:1rem;
-    color:var(--st-ink); min-height:76px; line-height:1.55;}
+    color:var(--st-ink); line-height:25px; min-height:75px; max-height:175px;
+    /* Room between the last glyph and the scrollbar, reserved whether or not
+       one is showing, so the text does not shift sideways as it appears. */
+    padding-right:10px; scrollbar-width:thin; scrollbar-color:#c9cdd6 transparent;}
+  .st-home-box textarea::-webkit-scrollbar{width:8px;}
+  .st-home-box textarea::-webkit-scrollbar-track{background:transparent;}
+  .st-home-box textarea::-webkit-scrollbar-thumb{background:#d6d8de; border-radius:99px; border:2px solid transparent; background-clip:content-box;}
+  .st-home-box textarea:hover::-webkit-scrollbar-thumb{background:#c2c5ce; background-clip:content-box;}
   .st-home-box textarea::placeholder{color:var(--st-mut);}
-  .st-home-bar{display:flex; align-items:center; justify-content:flex-end; margin-top:8px;}
+  .st-home-bar{display:flex; align-items:center; justify-content:flex-end; margin-top:10px;}
   .st-home-send{width:36px; height:36px; border:0; border-radius:10px; background:#d6d8de; color:#fff; cursor:default;
     display:grid; place-items:center; font-size:1.05rem; transition:background .16s ease, filter .12s ease;}
   .st-home-send.is-ready{background:var(--st-accent); cursor:pointer;}

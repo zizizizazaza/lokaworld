@@ -176,6 +176,14 @@ export function adaptReportForFrontend(backendData) {
       })),
       references: backendReport.references || [],
       risks: backendReport.risks || [],
+      // Counts from the run's own numeric consistency audit. Absent on runs
+      // generated before 2026-09 and when the audit is switched off, so every
+      // consumer must treat it as optional.
+      qualityAudit: backendReport.quality_audit || null,
+      // Where each locked number came from (WEB / MODELED / ASSUMED). Absent
+      // on runs generated before 2026-09; every consumer must treat it as
+      // optional.
+      provenance: backendReport.provenance || null,
     };
   }
 

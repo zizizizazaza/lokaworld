@@ -1214,6 +1214,260 @@ def _intervals_overlap(series: list) -> bool:
     return False
 
 
+# ── Cross-currency calibration guard ──────────────────────────────────
+# A calibration row pairs a model value with an observed one and states the
+# deviation. When the two are denominated in DIFFERENT currencies but carry
+# the SAME number, no conversion happened — and a deviation of ~0% on that
+# pair is not a calibration, it is an FX error wearing a reassuring label.
+#
+# Shipped example (proj_a19a9b1c1e4f, an Abu Dhabi hospital):
+#   | DRG base rate AED 10,000/case | Medicare IPPS base rate USD 10,000/case
+#     (FY2024) | 0% (proxy, currency-adjusted) | https://cms.gov/... |
+# AED 10,000 is about USD 2,723. The entire report's monetary baseline was a
+# US dollar figure relabelled as dirhams, and every AED number downstream
+# (payment 30,000, cost 72,000, CM −42,000) was built on it.
+#
+# This is decidable without a model, which is the whole point: the geography
+# plumbing and the fact-sheet rules are probabilistic, this is not.
+_ISO_CCY = (
+    "USD", "EUR", "GBP", "JPY", "CNY", "RMB", "HKD", "SGD", "AED", "SAR",
+    "QAR", "KWD", "BHD", "OMR", "INR", "IDR", "MYR", "THB", "PHP", "VND",
+    "KRW", "TWD", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK", "DKK", "PLN",
+    "TRY", "RUB", "BRL", "MXN", "ZAR", "ILS", "EGP", "NGN", "KES",
+)
+# "AED 10,000" / "AED10,000/case" — code then amount, the shape a calibration
+# row uses. A bare symbol ($, €) is deliberately NOT matched: "$" alone is
+# ambiguous across USD/SGD/HKD/AUD and would manufacture false pairs.
+_CCY_AMOUNT_RE = re.compile(
+    r"\b(" + "|".join(_ISO_CCY) + r")\s*([\d][\d,]*(?:\.\d+)?)", re.I)
+# A deviation cell: "0%", "−9%", "0.0 %", "+2%". Captured to test the size.
+_DEVIATION_RE = re.compile(r"[-−+]?\d+(?:\.\d+)?\s*%")
+# Two amounts this close in different currencies mean no conversion was done.
+# Deliberately tight: real near-parity pairs (USD/CHF ~0.88, EUR/USD ~1.08)
+# convert to a 8-14% gap and must not trip this.
+_NO_CONVERSION_TOL = 0.03
+# A deviation at or under this is the "these agree" claim being challenged.
+_SMALL_DEVIATION = 5.0
+
+
+def _cross_currency_calibration_errors(text: str) -> List[str]:
+    """Table rows claiming near-zero deviation between unconverted currencies."""
+    errors: List[str] = []
+    for line in (text or "").split("\n"):
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or set("".join(cells)) <= set("-: "):
+            continue                      # separator row, or too few columns
+        pairs = []
+        for code, amount in _CCY_AMOUNT_RE.findall(line):
+            try:
+                pairs.append((code.upper(), float(amount.replace(",", ""))))
+            except ValueError:
+                continue
+        if len({c for c, _ in pairs}) < 2:
+            continue
+        devs = [abs(float(d.replace("−", "-").rstrip(" %")))
+                for d in _DEVIATION_RE.findall(line)]
+        if not devs or min(devs) > _SMALL_DEVIATION:
+            continue
+        for i, (c1, v1) in enumerate(pairs):
+            for c2, v2 in pairs[i + 1:]:
+                if c1 == c2 or max(v1, v2) == 0:
+                    continue
+                if abs(v1 - v2) / max(abs(v1), abs(v2)) <= _NO_CONVERSION_TOL:
+                    errors.append(
+                        f"表格行把 {c1} {v1:,.0f} 与 {c2} {v2:,.0f} 当作同一个量"
+                        f"（偏差写成 {min(devs):g}%）—— 两者币种不同、数字却几乎"
+                        f"相同，说明根本没做汇率换算。跨币种不能声称零偏差"
+                    )
+                    break
+            if errors and errors[-1].startswith("表格行把"):
+                break
+    return errors
+
+
+# ── Section length budget ─────────────────────────────────────────────
+# Measured over the 25 most recent shipped runs: median 71,686 chars /
+# ~9,800 English words / 7 sections. proj_a19a9b1c1e4f (the run this budget
+# was calibrated on) shipped 10,410 words across 6 sections — 42 minutes of
+# reading at 250 wpm, for a report whose declared reader is "CFO / finance
+# leadership".
+#
+# The cause was structural, not stylistic: the section checklist is ALL
+# floors ("至少 1 个 exhibit", "至少 1 个表格", "至少 2 处引用", "至少 2 类
+# 视觉元素") and carries no ceiling anywhere. The only upper bounds in the
+# whole prompt are on title length, axis labels and bold count — all local
+# formatting, none of which binds篇幅.
+#
+# Budget below is the NARRATIVE layer only (appendix excluded, per product
+# decision 2026-09): 4,500–5,500 words for a 6-section report. Per-section
+# caps are the hard stop the gate enforces, ~20% above the drafting target
+# so a good chapter is not rewritten for being slightly generous.
+#
+# RECALIBRATED 2026-09 after five verification runs. Sections land close to
+# whatever cap they are given — measured against the previous caps: Situation
+# −9%, Core Findings −3%, Implications +1%, Scenario +6%, Methodology +15%,
+# Executive Summary +27%. So the way to a shorter report is a lower cap, not
+# more pressure on a written chapter (post-hoc condensing was tried four ways
+# and removed — see the note above _SUMMARY_TITLE_RE).
+#
+# Caps now sum to 5,150 over six sections; at the measured overshoot that lands
+# around 5,400, inside the 4,500-5,500 target.
+_SECTION_WORD_CAP_DEFAULT = 900
+# The executive summary is the worst offender relative to its job: 1,357
+# words in the calibration run, 4–5 screens. It exists to be the one section
+# a decision-maker can read alone, which means one screen.
+# The executive summary overshoots its cap harder than any other chapter
+# (+27% at 550) and is also the one where length hurts most — it exists to be
+# the section a decision-maker can read alone, which means one screen. Tightened
+# to 450 so the overshoot lands near 550.
+_SECTION_WORD_CAP_SUMMARY = 450
+# Scenario analysis legitimately carries the most structure (bull/base/bear
+# x several dimensions) — 2,343 words and 35 table rows in the calibration
+# run, the single largest chapter. It gets the most room, not a free pass.
+_SECTION_WORD_CAP_SCENARIO = 1000
+# Methodology is the credibility spine: it carries the calibration table, the
+# provenance statement and the metric definitions, and the outline prompt
+# forbids omitting it. It is NOT squeezed with the rest — cutting here trades
+# the thing that makes the numbers believable for a shorter document, which is
+# the one trade this budget must never make.
+_SECTION_WORD_CAP_METHODOLOGY = 1000
+_METHODOLOGY_TITLE_RE = re.compile(r"methodolog|key metric construction", re.I)
+
+# NOTE: a condense/salvage prompt used to live here, together with a
+# `_protect_for_condense()` helper that masked figures, tables and quotes
+# so the model only saw prose. Both are gone. Four designs across four
+# verification runs removed 0-5% of the words, and the last run condensed
+# 1129->1129, 1156->1156 and 682->682 — three no-ops out of three. This
+# model does not delete text it has already written. The word budget is
+# enforced where it demonstrably works instead: in the section prompt, in
+# the rewrite-style length rejection in the ReACT loop, and in
+# _react_force_final_msg(). Do not reintroduce a post-hoc condense without
+# new evidence that a model will actually cut.
+
+_SUMMARY_TITLE_RE = re.compile(r"executive\s+summary", re.I)
+_SCENARIO_TITLE_RE = re.compile(r"scenario\s+analysis", re.I)
+
+
+def _section_word_cap(section_title: str, section_index: int = 0) -> int:
+    """Word ceiling for this chapter. Title-driven, with index 0 as the
+    fallback for the executive summary because the outline prompt pins it to
+    the first slot but does not guarantee the exact English wording."""
+    title = section_title or ""
+    if _SUMMARY_TITLE_RE.search(title) or section_index == 0:
+        return _SECTION_WORD_CAP_SUMMARY
+    if _METHODOLOGY_TITLE_RE.search(title):
+        return _SECTION_WORD_CAP_METHODOLOGY
+    if _SCENARIO_TITLE_RE.search(title):
+        return _SECTION_WORD_CAP_SCENARIO
+    return _SECTION_WORD_CAP_DEFAULT
+
+
+_PROSE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+
+
+def _prose_word_count(text: str) -> int:
+    """Words a human actually reads.
+
+    Exhibit blocks are excluded: they are machine-read figure definitions
+    that render as a chart, so their JSON is not reading load. Tables ARE
+    counted — a 35-row table is very much something the reader wades through,
+    and excluding them would let the budget be satisfied by moving prose into
+    table cells.
+    """
+    return len(_PROSE_WORD_RE.findall(_PROTECTED_BLOCK_RE.sub(" ", text or "")))
+
+
+# ── Exhibit axis vs its own caption ───────────────────────────────────
+#
+# An exhibit's `unit` is what the axis means; its `title` and `delta` are free
+# text the model writes beside it, and nothing has ever compared the two. A
+# shipped chart plotted AED 30,000 / 33,000 / 65,000 on an axis labelled
+# "AED per case" and captioned it "Behavioral trigger points diverge by 8-20
+# pp across the system", delta "Spread: 8-20 pp". The gap between AED 34,000
+# and AED 65,000 is not eight to twenty percentage points of anything.
+#
+# Narrow on purpose: a caption may legitimately mention a percentage while the
+# axis is money ("Revenue falls 12% under Bear"). Only a claim about the
+# DISTANCE BETWEEN the plotted series is checked, because that distance is in
+# the axis's own unit and cannot be a percentage point.
+_AXIS_GAP_CLAIM_RE = re.compile(
+    r"(?:diverge|spread|gap|differ|apart|range)\w*[^.\n]{0,40}?"
+    r"\d[\d.,–\-]*\s*(?:pp\b|percentage[- ]points?)", re.I)
+_CURRENCY_UNIT_RE = re.compile(
+    r"^(?:AED|USD|EUR|GBP|JPY|CNY|RMB|HKD|SGD|SAR|QAR|KWD|BHD|OMR|INR|IDR|"
+    r"MYR|THB|PHP|VND|KRW|TWD|AUD|NZD|CAD|CHF|SEK|NOK|DKK|BRL|MXN|ZAR|TRY|"
+    r"NGN|EGP|PLN|RUB)\b", re.I)
+
+
+def _exhibit_axis_claim_errors(text: str) -> List[str]:
+    """Captions that describe a money axis's spread in percentage points."""
+    errors: List[str] = []
+    for raw in _EXHIBIT_BLOCK_RE.findall(text or ""):
+        try:
+            spec = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        unit = str(spec.get("unit") or "").strip()
+        if not _CURRENCY_UNIT_RE.match(unit):
+            continue
+        for field in ("title", "delta"):
+            claim = str(spec.get(field) or "")
+            m = _AXIS_GAP_CLAIM_RE.search(claim)
+            if m:
+                errors.append(
+                    f"图表《{str(spec.get('title') or '')[:50]}》的 unit 是 "
+                    f"「{unit}」，但 {field} 把各条之间的差距说成百分点："
+                    f"「{m.group(0).strip()}」。同一根轴上的差额只能用该轴的"
+                    f"单位表述 —— 要么把差距改写成 {unit}，要么这几条本来就"
+                    f"不是同一个量、不该画在一张图里"
+                )
+                break
+    return errors
+
+
+def _table_markup_errors(text: str) -> List[str]:
+    """Bold markers that open in one table cell and close in another.
+
+    Markdown emphasis cannot span a `|`, so the renderer gives up and prints
+    the asterisks. It reached a client-facing PDF looking like this:
+
+        **Balance-billing
+        trigger AED 55,000 Modeled
+        threshold**
+
+    from a source row that opened `**` in cell 1 and closed it in cell 3:
+
+        | **Balance-billing trigger | AED 55,000 | Modeled threshold** | … |
+
+    Decidable with no model and no ambiguity: count `**` per cell, an odd
+    count is a marker with nowhere to close. Measured over 137 shipped
+    reports it fires on 2, both genuinely broken.
+    """
+    errors: List[str] = []
+    for line in (text or "").split("\n"):
+        row = line.strip()
+        if not row.startswith("|"):
+            continue
+        if set(row) <= set("|-: "):          # separator row
+            continue
+        cells = row.strip("|").split("|")
+        if not any(c.count("**") % 2 for c in cells):
+            continue
+        errors.append(
+            f"表格行的加粗标记跨了单元格：`{row[:90]}`。markdown 的 `**` "
+            f"不能跨越 `|`，渲染器会放弃、把星号原样打印给读者（已在交付的 "
+            f"PDF 里发生过）。要加粗就在**同一个单元格内**开合，或者整行都"
+            f"不用加粗。"
+        )
+        if len(errors) >= 3:                 # one example per kind is enough
+            break
+    return errors
+
+
 def _shape_claim_errors(text: str) -> List[str]:
     """Exhibit titles whose shape word contradicts — or over-claims — their data.
 
@@ -1516,8 +1770,28 @@ def _waterfall_arithmetic_errors(text: str) -> List[str]:
 
 # One stray CJK char can be a legitimately transliterated proper noun; a
 # Chinese sentence cannot. Repair above either bar.
-_CJK_REPAIR_MIN_CHARS = 12
-_CJK_REPAIR_MIN_RATIO = 0.02
+# ANY Chinese triggers the repair. The product rule is "English only,
+# unconditionally", so there is no amount of Chinese that is acceptable in a
+# shipped report.
+#
+# This used to require 12 characters, or 2% of the chapter, on the theory that
+# a lone CJK character might be a legitimately transliterated proper noun.
+# It shipped this, mid-sentence in an Abu Dhabi report:
+#
+#     **The actor groups anchor viability to different cost bases —
+#       the organisational roll-up线索.**
+#
+# Two characters, fused to an English word, 0.005% of the chapter — under both
+# bars, so the guard never ran. And the proper-noun worry does not survive
+# contact with the rule: even a real Chinese institution name is supposed to be
+# rendered in English here, so translating that paragraph is the right outcome
+# either way.
+#
+# Cheap now in a way it was not when the threshold was written: the repair
+# chunks by paragraph and skips every chunk that is already English, so two
+# stray characters cost one small translation call, not a whole chapter.
+_CJK_REPAIR_MIN_CHARS = 1
+_CJK_REPAIR_MIN_RATIO = 0.0
 
 
 def _cjk_count(text: str) -> int:
@@ -1525,11 +1799,43 @@ def _cjk_count(text: str) -> int:
 
 
 def _needs_english_repair(text: str) -> bool:
-    """True when `text` holds enough CJK to be Chinese prose, not a stray glyph."""
+    """True when `text` carries ANY Chinese — see the constants above."""
     if not text:
         return False
-    n = _cjk_count(text)
-    return n >= _CJK_REPAIR_MIN_CHARS or bool(n and n / len(text) >= _CJK_REPAIR_MIN_RATIO)
+    return _cjk_count(text) >= _CJK_REPAIR_MIN_CHARS
+
+
+# Chunk size for the English repair pass. ~6k chars of Chinese is roughly
+# 3-4k output tokens once translated, comfortably inside an 8192 ceiling with
+# room for the markdown scaffolding the translator must reproduce.
+_REPAIR_CHUNK_CHARS = 6000
+
+
+def _split_for_english_repair(text: str) -> List[str]:
+    """Split a protected chapter into translation-sized pieces.
+
+    Splits ONLY on blank lines, so a markdown table, a list, a blockquote or a
+    §§§LOKA_KEEP_n§§§ placeholder is never cut in half — the translator has to
+    reproduce each structure intact, and half a table cannot be.
+
+    A single paragraph longer than the budget is returned whole rather than
+    chopped mid-sentence: an over-long chunk may hit the truncation guard and
+    keep its original text, which is a paragraph of Chinese; a chopped one
+    corrupts the markdown for the whole chapter.
+    """
+    paras = re.split(r"\n\s*\n", text or "")
+    chunks: List[str] = []
+    cur: List[str] = []
+    size = 0
+    for p in paras:
+        if cur and size + len(p) > _REPAIR_CHUNK_CHARS:
+            chunks.append("\n\n".join(cur))
+            cur, size = [], 0
+        cur.append(p)
+        size += len(p) + 2
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return [c for c in chunks if c.strip()] or [text or ""]
 
 
 def _protect_blocks(text: str):
@@ -2017,7 +2323,21 @@ class Report:
     created_at: str = ""
     completed_at: str = ""
     error: Optional[str] = None
-    
+    # Compact result of the numeric consistency audit — counts only, no quotes.
+    # Rides the report object so it reaches 05b_report.json and from there the
+    # frontend bundle. The full findings stay in the report folder's
+    # consistency_audit.json; this exists so "we found and fixed N numeric
+    # defects" is visible somewhere other than a log line. Before this, 68/68
+    # shipped reports carried a median of 44 known contradictions that nobody
+    # downstream could see.
+    quality_audit: Optional[Dict[str, Any]] = None
+    # Where every locked number came from (see report_fact_sheet.provenance_
+    # summary). Same journey as quality_audit: onto 05b_report.json and from
+    # there into the frontend bundle, so the reader can tell an estimate from
+    # an observation. Costs nothing from the chapter word budget because it is
+    # rendered outside the narrative.
+    provenance: Optional[Dict[str, Any]] = None
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "report_id": self.report_id,
@@ -2029,7 +2349,9 @@ class Report:
             "markdown_content": self.markdown_content,
             "created_at": self.created_at,
             "completed_at": self.completed_at,
-            "error": self.error
+            "error": self.error,
+            "quality_audit": self.quality_audit,
+            "provenance": self.provenance,
         }
 
 
@@ -2158,7 +2480,15 @@ PLAN_SYSTEM_PROMPT = """\
 不要套用千篇一律的固定章节名。请**为当前这个具体场景量身设计**章节结构
 (专业论文如 PIIE / 美联储的章节都是贴着自己的论证走的,不是通用模板)。
 
-- 总共 **4–7 个章节**;每个 `title` 用 **action title(一句结论/洞察)**,不是主题词。
+- 总共 **5–6 个章节**;每个 `title` 用 **action title(一句结论/洞察)**,不是主题词。
+- **全文篇幅预算:4,500–5,500 词(叙述层,不含附录),硬上限 6,000 词。**
+  每章都有独立的词数上限并由系统强制执行 —— 执行摘要 450 词,
+  方法论 1,000 词,情景分析 1,000 词,其余每章 900 词。
+  **这就是章节数被限制在 5–6 的原因**:6 章的上限之和是 5,150 词,刚好装得下;
+  7 章要多出 900 词,**从算术上就装不下全文预算**。多切一章不会让你多说一件事,
+  只会让每一章都被压缩,或者整份报告超标。
+  与其写 7 个浅章节,不如写 5 个说得完整的。
+  （实测:此前平均每份报告 9,800 词,按 250 wpm 要读 40 分钟 —— 决策者不会读完。）
 - **只有两个锚是固定的**:
   · 第一章必须是 **Executive Summary**(执行摘要,结论先行)。
   · 必须有一章 **Methodology & Key Metric Construction**(方法与关键指标构建,建议放靠前)
@@ -2326,10 +2656,11 @@ PLAN_USER_PROMPT_TEMPLATE = """\
 >>> {simulation_requirement} <<< 的 action title(一句结论/洞察),不是泛的模板名。
 
 严格要求:
-1. **4–7 个章节,按本场景量身设计**(不是固定模板):第一章必须是 Executive Summary,
+1. **5–6 个章节,按本场景量身设计**(不是固定模板):第一章必须是 Executive Summary,
    必须有一章 Methodology & Key Metric Construction(建议第 2 位);其余章节自行设计、
    命名、排序,并整体覆盖 system 里列的 A–I 要件(适用者)。风险不突出就并入发现、
-   情景少就并进核心发现,别硬凑七章。
+   情景少就并进核心发现,**别硬凑第七章 —— 6 章的分章上限之和已是 5,150 词,
+   再加一章就顶到全文 6,000 的硬上限,从算术上装不下**。
 2. 每个章节带 role 和 expected_charts 字段
 3. JSON 格式,不要 markdown fence
 4. 图表 ID 只能从 [gdp, industry, flow, sentiment, actionmix, topvoices] 里选"""
@@ -2403,8 +2734,9 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 排布。如果你写出的章节只是几段连续文字，无图无表无引用 → 读者会
 直接跳过 → 你失败。
 
-每个章节至少包含 2 类视觉元素（除非 expected_charts 是空的、且
-本章主题确实不适合表格——这种情况极少）。
+每个章节包含 **2–3 类**视觉元素（除非 expected_charts 是空的、且
+本章主题确实不适合表格——这种情况极少）。**2 类通常就够**：多堆一类
+不会让章节更有说服力，只会让它更长，而篇幅是有上限的（见下方预算）。
 
 ═══════════════════════════════════════════════════════════════
 【元素 1：图表占位符 [[chart:xxx]]】
@@ -2486,7 +2818,46 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 【元素 3：Agent 原话引用 — 用 markdown blockquote】
 ═══════════════════════════════════════════════════════════════
 
-每个章节至少 2 处 Agent 原话引用（之前的"工具调用规则"已写过）：
+每个章节 **2–3 处** Agent 原话引用（之前的"工具调用规则"已写过）。
+这是配额不是下限：第 4 处引语几乎总是在重复前 3 处的意思,而它占的词数
+要从本章预算里扣。宁可少引一处、多留一句解读。
+
+**引语里的数字必须和你自己算的对得上。** agent 说的是它的看法,不是本报告
+的结论 —— 但读者会把它当成证据。实测出过这样的段落:正文写"每 1% 工资
+上涨侵蚀 0.4–0.5 个百分点利润率",紧接着引一句 agent 说"涨 8% 每例减少
+AED 4,000–6,000" —— 按正文的弹性算是 1,120–1,400,**差 3–4 倍**,而两句话
+挨在一起。
+处理方式（按优先级）：
+1. 引一句**不含冲突数字**的话 —— 引语的价值在于立场和机制,不在于它报的数;
+2. 若必须引这个数,就在引语后**明说差异**（"该单位自报的口径高于本报告的
+   模型估计,原因是…"）—— 承认分歧比假装一致可信;
+3. **绝不要**把冲突的两个数并排放着不作解释。
+
+**成本口径不能中途切换。** "利润/贡献 = 收入 − 成本"这个减法,减的是哪一种
+成本必须说清楚,而且全章一致。实测出过这样一段(就在执行摘要里):
+
+> fully loaded cost AED 26,700–33,000 per case against an average DRG payment
+> of AED 24,000–30,000 … marginal contribution AED 3,000–4,500
+
+按它给的数:27,000 − 29,850 = **−2,850**,而不是 +3,750。要让贡献额为正,
+减的必须是**可变成本**(约 22,500–24,000)—— 但那个数报告从头到尾没写。
+两种成本口径在同一段里混用,读者拿计算器一按就发现推不出来。
+
+写作时:
+- 每例的**收入、成本、贡献额**三个数要能对得上,读者会验证这个减法;
+- 成本出现时**点明是可变还是完全**("variable cost of…","fully loaded…");
+- 若两种都要提,就把两个数都给出来,并说明贡献额减的是哪一个。
+
+**阈值要能被自己的数触发。** 若你写"成本超过 X 时医院拒收",那 X 必须落在
+你自己给出的成本区间**之内**。实测出过:成本区间 26,700–33,000,拒收线却写
+32,400–33,750 —— 成本的最高点还够不到拒收线的最高点,等于按这份报告的数
+永远不会发生拒收,而整章都在讲拒收。阈值和它要触发的量必须对得上。
+
+**同一个阈值只用一套坐标系。** 一个"拒收线"可以写成比率、可以写成货币额、
+也可以写成百分比 —— 但**全章只能用一种**,换算关系必须写出来。实测出过:
+正文说"负贡献超过 AED 35,000 时拒收",同一章的图却把它画成
+"AED 65,000–75,000"（那是**成本**水平,= tariff 35,000 + 负贡献 35,000）。
+两个都对,但读者看到的是两个数,中间没有桥。
 
 ```
 <铺垫段落结尾>
@@ -2601,12 +2972,29 @@ CHART_PLACEHOLDER_GUIDANCE = """\
 2. 每个 exhibit 带 `title`(结论句)、`unit`、`source`;JSON 必须能被解析(用双引号、不加注释、不加 markdown fence)。
 3. `[[exhibit]]`(真实决策数字)与 `[[chart:xxx]]`(通用遥测)可并存;有量化结论就优先给 exhibit。
 
+【篇幅 —— 这是配额，不是建议】
+本章有**词数上限**（具体数字见 system prompt 末尾的「本章篇幅预算」）。
+统计口径：不含 `[[exhibit]]` 块内的 JSON，**表格里的字算**。
+超过会被系统自动拒收并要求压缩 —— **HARD CHECK，与图表规则同级**。
+
+写作时把它当**预算**：先想清楚本章要说的那一个结论，再决定哪些证据值得占用词数。
+实测同类报告平均每章 1,700 词，读者（决策者）用不完 —— 一份 10,000 词的报告
+按 250 wpm 要读 42 分钟，没有 CFO 会给屏幕上一份报告 42 分钟。
+**信息密度靠删，不靠加。**
+
+下面的数量要求全部是**配额（上下都封死）**，不是下限。以前写成"至少"，
+结果是一章 35 行表格、2,300 词 —— "至少"被当成了"越多越好"。
+
 写完之后逐条确认：
-- [ ] **本章至少 1 个 `[[exhibit]]`（系统强制执行 — HARD CHECK）**
+- [ ] **本章恰好 1–2 个 `[[exhibit]]`（至少 1 个是系统强制执行 — HARD CHECK）**
       没有图表的 Final Answer 会被自动拒收并要求重写，不要浪费 token 交一份没有图的章节。
+      但也不要为凑数而画图 —— 3 个以上说明你在用图替代取舍。
 - [ ] 上面「必须画图」表里本章命中的每一行，都真的画了图，而不是只用文字描述
-- [ ] 本章至少 1 个 markdown 表格（除非本章确是纯叙述类）
-- [ ] 本章至少 2 处 > 引用 Agent 原话
+- [ ] 本章 **1–2 个** markdown 表格（除非本章确是纯叙述类），**每张表最多 6 行数据**。
+      超过 6 行就说明这张表在替你做本该由你做的取舍：挑出最能支撑本章结论的 6 行，
+      其余的要么并入正文一句话，要么根本不需要。
+- [ ] 本章 **2–3 处** > 引用 Agent 原话（不是越多越好；每处引语必须带来新信息，
+      不能是前一处的同义复述）
 - [ ] **粗体不超过 5 处**，且只加粗数字与结论句 —— 下限式要求（"至少 3 处"）
       乘以 7 章之后是满页加粗，强调到处都是就等于没有强调
 - [ ] 段落 / 表格 / 图表 / 引用四者**交错**排布，不要把所有图堆在结尾
@@ -3123,6 +3511,36 @@ REACT_FORCE_FINAL_MSG = (
     "请立刻以 'Final Answer:' 开头，直接输出本章完整 Markdown 正文。"
 )
 
+
+def _react_force_final_msg(word_cap: int) -> str:
+    """The force-final instruction, carrying this chapter's word budget.
+
+    It used to carry none, and that turned out to be where the length budget
+    was actually being lost. Across four verification runs the budget binds at
+    WRITE time and not at edit time:
+
+      * the executive summary, which is written under a budget, came down
+        1,357 -> 775 -> 670 -> 664 words as the budget prompt was tightened;
+      * three different post-hoc condense designs (in-conversation retry, a
+        dedicated condense prompt, and a prose-only masked condense with an
+        explicit numeric target) all removed 0-5%. The last one told the model
+        "you are at 1,089 words, cut 453" and it deleted 11 — twice.
+
+    Four of six sections in that run reached this path, so they were written in
+    one shot with no length constraint in the most recent message. Putting the
+    number here puts it where the model demonstrably responds to it.
+    """
+    return (
+        REACT_FORCE_FINAL_MSG
+        + f"\n\n【篇幅 — 硬性】本章上限 **{word_cap} 词**，"
+        f"目标 {int(word_cap * 0.7)}–{int(word_cap * 0.85)} 词。"
+        "现在就按这个长度写，不要写完再指望压缩。\n"
+        "达标的写法：**先定本章唯一的那个结论，再只留支撑它的证据**。"
+        "不要复述图表里已有的数值，不要把同一个结论换个说法再说一遍，"
+        "不要写\"值得注意的是\"这类没有信息量的引导语。"
+        "宁可少写一段解读，也不要超长。"
+    )
+
 # ── Chat prompt ──
 
 CHAT_SYSTEM_PROMPT_TEMPLATE = """\
@@ -3195,6 +3613,7 @@ class ReportAgent:
         perspective: Optional[str] = None,
         user_doc: Optional[str] = None,
         key_variables: Optional[List[str]] = None,
+        countries: Optional[List[str]] = None,
         baseline_summary: Optional[str] = None,
         population_md: Optional[str] = None,
         time_horizon: str = "4w",
@@ -3273,6 +3692,25 @@ class ReportAgent:
         # the fact-sheet builder so the KPI panel reports THESE specific metrics
         # per domain instead of the LLM guessing. Empty → old behaviour.
         self.key_variables = [str(v).strip() for v in (key_variables or []) if str(v).strip()][:12]
+
+        # ── Geography anchor ──────────────────────────────────────────────
+        # Which jurisdiction this run is about, straight off the world model.
+        # Everything real-world the report cites has to be judged against THIS,
+        # not against whatever dominates the literature.
+        #
+        # Was missing entirely until 2026-09. A shipped run whose world was
+        # built out of the Abu Dhabi Department of Health, Reem Hospital and UAE
+        # insurers produced a Calibration table with five rows, ALL of them US
+        # (CMS FY2026 wage index, AHA Costs of Caring, MS-DRG 253 in the Federal
+        # Register) — and claimed "AED 10,000 vs USD 10,000 — 0% deviation
+        # (currency-adjusted)", an exchange rate off by ~3.7x. The report layer
+        # simply never learned the country existed.
+        self.countries = [str(c).strip() for c in (countries or []) if str(c).strip()][:5]
+
+        # Source breakdown of the locked numbers, filled in when the fact sheet
+        # is built. Stays None when the sheet pass is off or fails, and the
+        # report then simply carries no source table.
+        self._provenance: Optional[Dict[str, Any]] = None
 
         # C1: compact summary of the no-event baseline simulation (if one ran).
         # Injected into the fact-sheet builder so the report expresses results as
@@ -4082,38 +4520,82 @@ class ReportAgent:
             f"English-only directive — running the repair pass")
 
         protected, blocks = _protect_blocks(text)
-        try:
-            repaired = self.llm.chat(
-                messages=[{"role": "system", "content": _ENGLISH_REPAIR_SYSTEM},
-                          {"role": "user", "content": protected}],
-                temperature=0.0,
-                max_tokens=8192,
-            )
-        except Exception as e:
-            logger.error(f"section '{section_title[:40]}': English repair call "
-                         f"failed ({type(e).__name__}: {str(e)[:120]}) — "
-                         f"shipping the original")
-            return text
 
-        repaired = (repaired or "").strip()
-        lost = [i for i in range(len(blocks))
-                if _PROTECT_TOKEN.format(i) not in repaired]
+        # Translate in CHUNKS, not in one shot.
+        #
+        # This pass used to send the whole chapter with max_tokens=8192 and
+        # reject anything under half the input length as truncated. max_tokens
+        # is a model-side ceiling — raising it does nothing — so a chapter of
+        # 10k+ chars could not physically come back whole, tripped the
+        # truncation guard, and shipped in Chinese. The guard was right; the
+        # request was impossible. Exactly the worst chapters failed: the two
+        # biggest offenders in shipped reports carried 4,776 and 4,326 CJK
+        # chars, i.e. entire chapters, which is precisely what cannot fit.
+        #
+        # Chunking makes each request satisfiable, and the guards move
+        # per-chunk: a chunk that comes back empty / truncated / short keeps
+        # its ORIGINAL text instead of failing the whole chapter. Splitting is
+        # on blank lines only, so a table, list or protected token is never cut
+        # in half.
+        chunks = _split_for_english_repair(protected)
+        out_chunks: List[str] = []
+        kept = 0
+        for idx, chunk in enumerate(chunks):
+            if not _needs_english_repair(chunk):
+                out_chunks.append(chunk)      # already English — don't spend a call
+                continue
+            try:
+                got = self.llm.chat(
+                    messages=[{"role": "system", "content": _ENGLISH_REPAIR_SYSTEM},
+                              {"role": "user", "content": chunk}],
+                    temperature=0.0,
+                    max_tokens=8192,
+                )
+            except Exception as e:
+                logger.error(f"section '{section_title[:40]}': English repair "
+                             f"chunk {idx + 1}/{len(chunks)} failed "
+                             f"({type(e).__name__}: {str(e)[:120]}) — keeping it")
+                out_chunks.append(chunk)
+                kept += 1
+                continue
+            got = (got or "").strip()
+            # Same three guards as before, now scoped to one chunk so a single
+            # bad response costs one paragraph rather than the whole chapter.
+            chunk_tokens = [i for i in range(len(blocks))
+                            if _PROTECT_TOKEN.format(i) in chunk]
+            if not got:
+                reason = "returned nothing"
+            elif any(_PROTECT_TOKEN.format(i) not in got for i in chunk_tokens):
+                reason = "dropped a figure placeholder"
+            elif len(got) < len(chunk) * 0.5:
+                reason = f"came back {len(got)}/{len(chunk)} chars (truncated)"
+            else:
+                reason = ""
+            if reason:
+                logger.error(f"section '{section_title[:40]}': English repair "
+                             f"chunk {idx + 1}/{len(chunks)} {reason} — keeping it")
+                out_chunks.append(chunk)
+                kept += 1
+            else:
+                out_chunks.append(got)
+
+        repaired = "\n\n".join(out_chunks).strip()
         if not repaired:
-            logger.error(f"section '{section_title[:40]}': English repair returned "
+            logger.error(f"section '{section_title[:40]}': English repair produced "
                          f"nothing — shipping the original")
             return text
+        # Whole-chapter backstop: a placeholder lost across the rejoin (or by a
+        # chunk that reported success) still means figures would vanish.
+        lost = [i for i in range(len(blocks))
+                if _PROTECT_TOKEN.format(i) not in repaired]
         if lost:
             logger.error(f"section '{section_title[:40]}': English repair dropped "
                          f"{len(lost)}/{len(blocks)} figure placeholder(s) — "
                          f"shipping the original")
             return text
-        # A translation is roughly length-preserving; half the input means the
-        # model summarized or truncated instead of translating.
-        if len(repaired) < len(protected) * 0.5:
-            logger.error(f"section '{section_title[:40]}': English repair came back "
-                         f"{len(repaired)}/{len(protected)} chars — looks "
-                         f"truncated, shipping the original")
-            return text
+        if kept:
+            logger.warning(f"section '{section_title[:40]}': English repair kept "
+                           f"{kept}/{len(chunks)} chunk(s) untranslated")
 
         restored = _restore_blocks(
             repaired, [self._translate_exhibit_block(b) for b in blocks])
@@ -4193,6 +4675,23 @@ class ReportAgent:
         )
         if config_hints:
             system_prompt = f"{system_prompt}\n\n{config_hints}"
+
+        # Length budget. Appended here rather than inlined in
+        # CHART_PLACEHOLDER_GUIDANCE because that constant is passed as a VALUE
+        # into SECTION_SYSTEM_PROMPT_TEMPLATE.format() — a `{word_cap}` slot in
+        # it would never be substituted, and the constant is full of literal
+        # JSON braces so it cannot be .format()ed itself.
+        _word_cap = _section_word_cap(section.title, section_index)
+        system_prompt = (
+            f"{system_prompt}\n\n"
+            "【本章篇幅预算 — HARD CHECK】\n"
+            f"- 上限:**{_word_cap} 词**;目标落在 "
+            f"{int(_word_cap * 0.7)}–{int(_word_cap * 0.85)} 词。\n"
+            "- 口径:不含 `[[exhibit]]` 块里的 JSON;**表格里的字计入**。\n"
+            "- 超限的 Final Answer 会被自动拒收,并要求你压缩后重交。\n"
+            "- 压缩时保留全部数字/图表/引用与结论,删的是重复表述、图后复述、"
+            "铺垫句和形容词。**不要用删数字或删图来达标。**\n"
+        )
 
         # Run telemetry: the model never saw the real simulation scale, so
         # when a section (or an exhibit's `source` field) wanted to cite it,
@@ -4408,6 +4907,15 @@ class ReportAgent:
         # each taking a slice of the section's iterations.
         _claim_retries = 0
         _MAX_CLAIM_RETRIES = 2
+        # Length budget. ONE retry, not two: an over-long chapter is a quality
+        # defect, not a wrong one, so it must never consume the iterations the
+        # correctness gates above may still need. A single condense pass is
+        # also what the failure actually calls for — the content is there, it
+        # is the word count that is wrong.
+        _length_retries = 0
+        _MAX_LENGTH_RETRIES = 1
+        # _word_cap was computed above, where it is also written into the
+        # system prompt — the model is told the same number the gate enforces.
 
         # 报告上下文，用于InsightForge的子问题生成
         report_context = f"章节标题: {section.title}\n模拟需求: {self.simulation_requirement}"
@@ -4745,7 +5253,22 @@ class ReportAgent:
                                  + _fabricated_method_claims(
                                      response, self.economic_models)
                                  + _unsourced_population_claims(
-                                     response, self.population_md))
+                                     response, self.population_md)
+                                 # Calibration rows that never converted the
+                                 # currency. Folded in here because the fix is
+                                 # the same shape as the others — correct the
+                                 # number or drop the deviation claim — and it
+                                 # needs no new research.
+                                 + _cross_currency_calibration_errors(response)
+                                 # An exhibit caption that measures a money
+                                 # axis in percentage points. Same shape of fix
+                                 # as the rest of this gate: reword, no new
+                                 # research.
+                                 + _exhibit_axis_claim_errors(response)
+                                 # Bold that opens in one table cell and
+                                 # closes in another — the renderer prints the
+                                 # asterisks. Pure wording fix, same gate.
+                                 + _table_markup_errors(response))
                 # Directive headers copied out of this very prompt. Folded in
                 # here rather than given its own budget: like the others, the
                 # fix is a wording change, not new research.
@@ -4775,6 +5298,13 @@ class ReportAgent:
                             "用来说明「这个视角让我们看见什么」，**绝不能**写抽样"
                             "次数、求解过程，也不能把某个具体数字归因给某个方法。"
                             "所有数字都来自模拟与锁定事实表。\n"
+                            "2b. 跨币种校准 —— 若上面指出某行把两种货币的相同数字"
+                            "当成同一个量：要么按真实汇率把观测值换算成本报告的"
+                            "货币再算偏差，要么**明说这是代理指标**并把偏差写成"
+                            "「not quantifiable (different currency, no official "
+                            "conversion)」。**绝不允许**写成 0% / \"currency-"
+                            "adjusted\" 而实际没换算 —— 那不是校准，是把汇率误差"
+                            "包装成一致性。\n"
                             "3. 人口数据来源 —— 若上面指出本次运行没有统计源，"
                             "就必须写成「drawn from a model-estimated "
                             "demographic composition (no statistical source)」"
@@ -4792,6 +5322,78 @@ class ReportAgent:
                         f"{_claim_errors[0][:110]}"
                     )
                     continue
+
+                # Hard enforcement, fifth rule: the chapter has a word ceiling.
+                # Placed LAST on purpose — every gate above is about the chapter
+                # being wrong, this one is about it being long, and a condense
+                # pass must never pre-empt a correctness fix. Running it last
+                # also means we only ever condense text that already passed.
+                _words = _prose_word_count(response)
+                # Leave room for the rewrite itself, and no more.
+                #
+                # This reserved TWO iterations when the forced-final salvage
+                # still handled length — the idea being that the salvage would
+                # catch what this skipped. That salvage is now cross-currency
+                # only (post-hoc condensing never worked and was removed), so
+                # the reservation protects nothing and costs the check itself.
+                #
+                # What it cost, measured on proj_e1035605470d with
+                # REPORT_AGENT_MAX_TOOL_CALLS=3: max_iterations is 6 and
+                # min_tool_calls is 3, so the first Final Answer lands at
+                # iteration 3 and `iteration < 4` gave the length gate exactly
+                # one shot. Any correctness gate firing first consumed it, and
+                # three sections shipped at 1,579 / 1,415 / 1,303 words having
+                # NEVER been length-checked. Length is last in the gate chain,
+                # so correctness still gets first claim on the iterations.
+                _room_for_length_retry = iteration < max_iterations - 1
+                if (_words > _word_cap and _room_for_length_retry
+                        and _length_retries < _MAX_LENGTH_RETRIES):
+                    _length_retries += 1
+                    _target = int(_word_cap * 0.85)
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            # REWRITE, not condense. Measured across four runs:
+                            # asking this model to shorten existing text moves
+                            # 0-5% (three separate designs, one of them told it
+                            # "you are at 1,089 words, cut 453" and it deleted
+                            # 11). Asking it to WRITE to a length works — the
+                            # executive summary fell 1,357 -> 664 under a write-
+                            # time budget, and the one section that got the
+                            # budget in its force-final instruction came in at
+                            # 963 against a 1,100 cap. So this message no longer
+                            # says "compress"; it says "write it again, this
+                            # long".
+                            f"❌ 拒收 Final Answer：本章 {_words} 词，超过 "
+                            f"{_word_cap} 词上限。\n\n"
+                            f"**请重写本章，直接按 {_target} 词的篇幅写。**"
+                            "不要拿上一版来删改 —— 从头写一版更短的。\n\n"
+                            "怎么写才能自然地落在这个长度：\n"
+                            "1. **先定本章唯一的那个结论**，然后只留支撑它的证据；\n"
+                            "2. 每个论点只说一次，说完就走；\n"
+                            "3. 图表后面最多一句，写它**意味着什么**，不写它显示了什么；\n"
+                            "4. 不写铺垫句、过渡句、\"值得注意的是\"这类无信息量的引导语。\n\n"
+                            "**必须带上**：每一个 `[[exhibit]]` / `[[chart:xxx]]` 块、"
+                            "本章的关键数字与单位、[SIM] / [WEB] 引用与 URL、本章结论。\n"
+                            "**不要**靠删数字、删图、删引用来达标 —— 那是把可信度"
+                            "换篇幅，比超长更糟。也不要把正文搬进表格里充数。"
+                        ) + ZH_CONTROL_EN_TAIL,
+                    })
+                    logger.info(
+                        f"section '{section.title[:40]}': rejected Final Answer "
+                        f"({_words} words > cap {_word_cap}, retry "
+                        f"{_length_retries}/{_MAX_LENGTH_RETRIES})"
+                    )
+                    continue
+                if _words > _word_cap:
+                    # Budget exceeded and the condense pass is spent. Ship it —
+                    # a long chapter beats no chapter — but say so, because this
+                    # is the number to watch when checking whether the budget
+                    # actually took.
+                    logger.warning(
+                        f"section '{section.title[:40]}': shipping at {_words} "
+                        f"words, over the {_word_cap} cap (condense pass spent)")
 
                 # 正常结束
                 final_answer = response.split("Final Answer:")[-1].strip()
@@ -5028,7 +5630,9 @@ class ReportAgent:
         # 达到最大迭代次数，强制生成内容
         logger.warning(t('report.sectionMaxIter', title=section.title))
         messages.append({"role": "user",
-                         "content": REACT_FORCE_FINAL_MSG + ZH_CONTROL_EN_TAIL})
+                         "content": _react_force_final_msg(
+                             _section_word_cap(section.title, section_index))
+                         + ZH_CONTROL_EN_TAIL})
         
         response = self.llm.chat(
             messages=messages,
@@ -5066,6 +5670,72 @@ class ReportAgent:
                 )
             else:
                 final_answer = sanitized
+
+        # ── Forced-final salvage pass ────────────────────────────────────
+        #
+        # A section that runs out of ReACT iterations never reaches any of the
+        # acceptance gates above (web_search, figure, waterfall arithmetic,
+        # unsupported claims, cross-currency calibration, word budget) — they
+        # all work by rejecting a Final Answer and asking again, and there is
+        # no "again" left. Measured on proj_1f6a97f4da7a, 6 of 7 sections ended
+        # here, so the gates applied to exactly one.
+        #
+        # Only the cross-currency check runs here, and only because it is a
+        # CREDIBILITY defect the forced path would otherwise ship silently —
+        # the AED-10,000-equals-USD-10,000 row from proj_a19a9b1c1e4f is the
+        # case this exists for.
+        #
+        # LENGTH IS DELIBERATELY NOT SALVAGED HERE. Four designs were tried and
+        # measured over four verification runs — an in-conversation condense
+        # retry, a dedicated condense prompt, a prose-only masked condense with
+        # an explicit numeric target, and a second pass on top of any of them.
+        # Best result 5%, typical result 0%; the final run condensed 1129->1129,
+        # 1156->1156 and 682->682 words, three no-ops out of three. This model
+        # does not delete text it has already written, at any prompt. What DOES
+        # work is giving it the budget before it writes — see
+        # _react_force_final_msg() and the rewrite-style length rejection in the
+        # loop above. Re-adding a condense pass here would spend one LLM call
+        # per over-long section to change nothing.
+        try:
+            _ccy = _cross_currency_calibration_errors(final_answer)
+            if _ccy:
+                logger.warning(
+                    f"section '{section.title[:40]}': forced-final has a "
+                    f"cross-currency calibration defect — {_ccy[0][:100]}")
+                _figs_before = len(_FIGURE_BLOCK_RE.findall(final_answer))
+                _fixed = self.llm.chat(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": (
+                            "下面是本章已完成的正文。**只修下面这一个问题，"
+                            "其余一字不动**：\n"
+                            + "\n".join(f"- {e}" for e in _ccy)
+                            + "\n\n处理方式：要么按真实汇率把观测值换算成本报告的"
+                            "货币再算偏差，要么明说这是代理指标并把偏差写成 "
+                            "「not quantifiable (different currency, no official "
+                            "conversion)」。**绝不允许**写成 0% / "
+                            "\"currency-adjusted\" 而实际没换算。\n"
+                            "直接输出修订后的完整章节正文，不要任何前言。\n\n"
+                            "---\n" + final_answer)},
+                    ],
+                    temperature=0.1,
+                    max_tokens=8192,
+                ) or ""
+                _fixed = _fixed.strip()
+                if (_fixed
+                        and len(_FIGURE_BLOCK_RE.findall(_fixed)) >= _figs_before
+                        and _prose_word_count(_fixed) >= _prose_word_count(final_answer) * 0.7
+                        and not _cross_currency_calibration_errors(_fixed)):
+                    logger.info(f"section '{section.title[:40]}': forced-final "
+                                f"cross-currency defect repaired")
+                    final_answer = _fixed
+                else:
+                    logger.warning(
+                        f"section '{section.title[:40]}': cross-currency repair "
+                        f"rejected — shipping the original, defect stands")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning(f"section '{section.title[:40]}': forced-final salvage "
+                           f"skipped ({type(_e).__name__}: {str(_e)[:100]})")
 
         # 记录章节内容生成完成日志
         if self.report_logger:
@@ -5235,16 +5905,37 @@ class ReportAgent:
                     # Domain-adaptive KPI anchor: lock the panel's metrics to
                     # this topic's real key variables from the world model.
                     key_variables=self.key_variables,
+                    # Jurisdiction the run is about — baseline_facts must be
+                    # judged against THIS country, and a foreign figure has to
+                    # be labelled a proxy rather than passed off as observed.
+                    countries=self.countries,
                     # C1: real simulated no-event baseline → report deviations.
                     baseline_summary=self.baseline_summary,
                     # llm enables baseline-fact query planning: up to 3 web
                     # searches so real-world numbers (airport throughput, tax
                     # rate, venue capacity) land in baseline_facts verified.
+                    # countries steers the queries at the right jurisdiction —
+                    # without it "DRG base rate" returns US Medicare every time.
                     web_context=_fs_web_context(self.simulation_requirement,
-                                                llm=self.llm),
+                                                llm=self.llm,
+                                                countries=self.countries),
                 )
                 if self.fact_sheet:
                     self.fact_sheet_md = _render_fact_sheet_md(self.fact_sheet)
+                    # Provenance is a property of the SHEET, so it is computed
+                    # the moment the sheet exists — not inside the consistency
+                    # audit block, which is separately gated and would take the
+                    # reader's source table down with it when switched off.
+                    try:
+                        from .report_fact_sheet import provenance_summary as _prov
+                        self._provenance = _prov(self.fact_sheet)
+                        if self._provenance:
+                            logger.info(
+                                f"provenance: {self._provenance['counts']} "
+                                f"({self._provenance['external_share']:.0%} "
+                                f"externally sourced)")
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning(f"provenance summary skipped: {e}")
                     try:
                         _fs_path = os.path.join(
                             ReportManager._get_report_folder(report_id),
@@ -5561,6 +6252,36 @@ class ReportAgent:
                             f"consistency audit: {len(_issues)} issue(s) "
                             f"({_high} high, {_fixed_n} auto-fixed) "
                             f"-> {_audit_path}")
+                        # Publish a COUNTS-ONLY summary onto the report so it
+                        # reaches 05b_report.json and the frontend bundle. No
+                        # quotes: those are the auditor's working notes and a
+                        # reader seeing them out of context would take a fixed
+                        # defect for a live one.
+                        _by_type: Dict[str, int] = {}
+                        for _x in _issues:
+                            _t = str(_x.get("type") or "unknown")
+                            _by_type[_t] = _by_type.get(_t, 0) + 1
+                        report.quality_audit = {
+                            "checked": True,
+                            "issues_total": len(_issues),
+                            "high": _high,
+                            "auto_fixed": _fixed_n,
+                            # What a reader actually needs: how many severe
+                            # numeric defects the audit found and could NOT fix.
+                            "unresolved_high": max(_high - _fixed_n, 0),
+                            "by_type": _by_type,
+                            "deterministic": sum(
+                                1 for _x in _issues
+                                if str(_x.get("source") or "").startswith(
+                                    "deterministic:")),
+                            # Findings whose quote is a paraphrase — nothing can
+                            # act on them, so they are reported, not counted as
+                            # fixable. Kept visible so "unresolved" is not read
+                            # as "we know exactly where 27 defects are".
+                            "unanchorable": sum(1 for _x in _issues
+                                                if _x.get("anchored") is False),
+                            "llm_audit_failed": _audit.get("llm_audit") == "failed",
+                        }
                     except Exception as e:
                         logger.warning(f"consistency audit save failed: {e}")
 
@@ -5670,6 +6391,12 @@ class ReportAgent:
                     total_time_seconds=total_time_seconds
                 )
             
+            # Source table for the reader. Attached here rather than at
+            # fact-sheet time because `report` is built later in this function;
+            # save_report() runs right after, so it lands on disk.
+            if getattr(self, "_provenance", None):
+                report.provenance = self._provenance
+
             # 保存最终报告
             ReportManager.save_report(report)
             ReportManager.update_progress(
@@ -6461,7 +7188,16 @@ class ReportManager:
             markdown_content=markdown_content,
             created_at=data.get('created_at', ''),
             completed_at=data.get('completed_at', ''),
-            error=data.get('error')
+            error=data.get('error'),
+            # NOTE: this reconstructor names every field by hand, so anything
+            # added to Report and NOT listed here is silently dropped on the
+            # way back out — meta.json keeps it, `GET /api/report/<id>` does
+            # not. That is exactly how quality_audit reached disk correctly on
+            # the first run after it was added and still arrived at the
+            # frontend as null. Add new Report fields HERE as well as to
+            # to_dict().
+            quality_audit=data.get('quality_audit'),
+            provenance=data.get('provenance'),
         )
     
     @classmethod

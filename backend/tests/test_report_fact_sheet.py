@@ -405,12 +405,46 @@ class TestApplyAuditAutofix:
         assert out == _DOC
         assert issues[0]["autofix"] == "skipped"
 
-    def test_skips_editorial_issue_types(self):
-        llm = _StubLLM(chat_response="rewrite")
+    def test_fixes_cross_section_conflict(self):
+        # 2026-09: cross_section_conflict became autofixable. It is the second-
+        # largest class in shipped audits (721 of 2,809) and the one a reader
+        # notices first — "10-30 bp" in the summary against "10-20 bp" in the
+        # body. The unique-anchor rule is what makes it safe to rewrite.
+        llm = _StubLLM(chat_response="the GDP contribution is SGD 200-300M (locked)")
         out, issues = apply_audit_autofix(
             llm, _DOC, {"issues": [_issue(type="cross_section_conflict")]}, None)
+        assert _QUOTE not in out
+        assert issues[0]["autofix"] == "applied"
+
+    def test_skips_non_numeric_issue_types(self):
+        llm = _StubLLM(chat_response="rewrite")
+        out, issues = apply_audit_autofix(
+            llm, _DOC, {"issues": [_issue(type="implausible_value")]}, None)
         assert out == _DOC
         assert issues[0]["autofix"] == "skipped"
+
+    def test_anchors_through_markdown_emphasis(self):
+        # THE dominant anchor failure in shipped audits. The audit LLM quotes
+        # what it read, so bold markers are absent from its quote while the
+        # report still carries them. Measured over 68 audits / 2,464 findings:
+        # ignoring emphasis takes unique anchors from 30.4% to 42.2%.
+        bolded = _DOC.replace("SGD 65-75M", "**SGD 65-75M**")
+        llm = _StubLLM(chat_response="the GDP contribution is SGD 200-300M (locked)")
+        out, issues = apply_audit_autofix(llm, bolded, {"issues": [_issue()]}, None)
+        assert issues[0]["autofix"] == "applied"
+        assert "SGD 200-300M (locked)" in out
+        # The splice replaces the real span, markers included — no orphan `**`.
+        assert "****" not in out
+
+    def test_anchors_across_a_line_wrap(self):
+        # The audit LLM re-emits a quote it read across a line wrap, so its
+        # copy differs from the report by a newline-vs-space. Exact matching
+        # skipped 1,206 of 2,809 shipped findings on exactly this.
+        wrapped = _DOC.replace("GDP contribution equals", "GDP contribution\nequals")
+        llm = _StubLLM(chat_response="the GDP contribution is SGD 200-300M (locked)")
+        out, issues = apply_audit_autofix(llm, wrapped, {"issues": [_issue()]}, None)
+        assert issues[0]["autofix"] == "applied"
+        assert "SGD 200-300M (locked)" in out
 
     def test_skips_ambiguous_anchor(self):
         doc = _DOC + f"\nRepeated: {_QUOTE}.\n"
@@ -514,3 +548,81 @@ class TestAutofixOnlyTouchesNumbers:
         # "percent" -> "%" is a real signature change, so it is allowed through;
         # the guard only blocks rewrites that touch no numeric token at all.
         assert issues[0]["autofix"] == "applied" and "0.3%" in out
+
+
+class TestAuditNoiseFilters:
+    """The audit's raw output is mostly noise (2026-09 measurements).
+
+    Across all 69 shipped audits: 2,892 recorded issues collapse to 513 real
+    ones — 533 are findings whose own suggestion says nothing needs doing, and
+    the rest are the model restating the same finding. Both inflated the count
+    we now show readers, and both burned an autofix LLM call each.
+    """
+
+    # A finding needs a `problem` to be a finding at all — see
+    # test_drops_empty_shells below — so these carry one.
+    @staticmethod
+    def _issue(suggestion):
+        return {"quote": "the total is SGD 65-75M",
+                "problem": "conflicts with the fact sheet",
+                "suggestion": suggestion}
+
+    def test_drops_self_declared_non_findings(self):
+        from app.services.report_fact_sheet import _is_non_finding
+        for s in ("No issue.", "No conflict.", "No change needed", "none",
+                  "N/A", "no discrepancy found", "OK", "consistent"):
+            assert _is_non_finding(self._issue(s)), s
+
+    def test_keeps_actionable_suggestions(self):
+        from app.services.report_fact_sheet import _is_non_finding
+        for s in ("Change to '10-20 basis points' to match the rest of the report.",
+                  "Revise to 220,000-385,000 international visitors",
+                  "No issue with the total, but the components must sum to it"):
+            assert not _is_non_finding(self._issue(s)), s
+
+    def test_drops_empty_shells(self):
+        # A shipped run recorded ONE issue whose quote, problem and suggestion
+        # were all null, and the report page told the reader it had 1 unresolved
+        # high-severity numeric defect. 17 such shells exist across the corpus.
+        from app.services.report_fact_sheet import _is_non_finding
+        assert _is_non_finding({"quote": None, "problem": None,
+                                "suggestion": None})
+        assert _is_non_finding({"severity": "high", "type": "fact_sheet_conflict"})
+
+    def test_keeps_deterministic_findings_that_have_no_quote(self):
+        # exhibit_contradictions() emits no quote ON PURPOSE — the defect spans
+        # two JSON blocks — but it always carries a problem.
+        from app.services.report_fact_sheet import _is_non_finding
+        assert not _is_non_finding({
+            "quote": "", "problem": "'a' is [1, 2] in one exhibit and [9, 9] "
+                                    "in another", "suggestion": "reconcile them",
+            "source": "deterministic:exhibit_contradiction"})
+
+    def test_dedupe_keeps_first_of_each(self):
+        from app.services.report_fact_sheet import _dedupe_issues
+        a = {"quote": "q1", "problem": "p1", "suggestion": "s1"}
+        b = {"quote": "q1", "problem": "p1", "suggestion": "DIFFERENT"}
+        c = {"quote": "q2", "problem": "p1", "suggestion": "s"}
+        out = _dedupe_issues([a, b, c])
+        assert len(out) == 2
+        assert out[0]["suggestion"] == "s1"      # first wins
+
+    def test_dedupe_ignores_whitespace_differences(self):
+        from app.services.report_fact_sheet import _dedupe_issues
+        assert len(_dedupe_issues([
+            {"quote": "a  b", "problem": "x"},
+            {"quote": "a\nb", "problem": "x"},
+        ])) == 1
+
+    def test_mark_anchorable_separates_missing_from_unmatched(self):
+        from app.services.report_fact_sheet import _mark_anchorable
+        doc = "The margin is **SGD 65-75M** in the base case, as computed above."
+        issues = [
+            {"quote": "The margin is SGD 65-75M in the base case"},   # present
+            {"quote": "a sentence the report never contained at all"},  # invented
+            {"quote": ""},                                             # deterministic
+        ]
+        _mark_anchorable(issues, doc)
+        assert issues[0]["anchored"] is True
+        assert issues[1]["anchored"] is False
+        assert issues[2]["anchored"] is None

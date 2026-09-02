@@ -15,6 +15,16 @@ import json
 import re
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+# This module is deliberately importable standalone — tests/test_intake_triage.py
+# does `import intake_triage`, with no package around it — so the project logger
+# has to be optional. Falling back to the stdlib one keeps that contract.
+try:
+    from ..utils.logger import get_logger
+    logger = get_logger("mirofish.intake_triage")
+except ImportError:  # pragma: no cover - standalone import path
+    import logging
+    logger = logging.getLogger("mirofish.intake_triage")
+
 AnalyzeFn = Callable[[str, str], str]  # (system, user) -> text
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -55,6 +65,24 @@ _ROUTER_CORE = (
     "real ask, use ready_scenario with that ask (combine if they built "
     "it across turns).\n"
     "4) LANGUAGE: reply in ENGLISH only.\n"
+    "5) PRESERVE THE SPECIFICS. `scenario` is not a summary and not a tidy-up. "
+    "Every concrete thing the user named must survive into it, word for word:\n"
+    "   - places: country, region, city, market ('the Middle East', "
+    "'Abu Dhabi', 'Jakarta and West Java')\n"
+    "   - organisations, schemes and products ('BPJS Kesehatan', 'INA-CBG', "
+    "'PhilHealth case rates', 'EVN')\n"
+    "   - currencies and amounts ('AED', 'IDR 8.5 million per case')\n"
+    "   - time windows, dates and horizons ('over five years', 'FY2026')\n"
+    "   - named quantities, thresholds and percentages\n"
+    "   Dropping any of these is the single worst thing you can do here, and "
+    "it is silent: the pipeline downstream has only this text, so a detail "
+    "you smooth away is gone for the whole run. A user who wrote 'a Middle "
+    "East hospital under DRG' and got back a scenario about 'a hospital "
+    "under DRG' will receive a report about the wrong part of the world and "
+    "will not know why. This happened in production.\n"
+    "   You MAY join multi-turn asks into one paragraph and fix grammar. You "
+    "may NOT generalise a specific into a category, and you may NOT drop a "
+    "qualifier because it looks like background.\n"
 )
 
 _SYSTEM = (
@@ -136,6 +164,64 @@ def _looks_like_real_ask(latest: str, reply: str) -> bool:
     return any(m in low for m in _REFUSAL_MARKERS)
 
 
+# Concrete things a rewrite must not smooth away. Deliberately narrow: each
+# pattern matches something a user typed ON PURPOSE, so a hit that vanished
+# from `scenario` is information loss, not stylistic tidying.
+_SPECIFIC_PATTERNS = (
+    # Multi-word proper nouns: "Abu Dhabi", "BPJS Kesehatan", "West Java".
+    re.compile(r"\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,3}\b"),
+    # ALL-CAPS acronyms and scheme names: AED, IDR, BPJS, INA-CBG, DRG, EVN.
+    re.compile(r"\b[A-Z]{2,}(?:-[A-Z]{2,})?\b"),
+    # Region names that are lowercase-joined and easy to drop.
+    re.compile(r"\b(?:the\s+)?(?:Middle East|Gulf|Southeast Asia|Latin America|"
+               r"Sub-Saharan Africa|MENA|ASEAN|EU|GCC)\b", re.I),
+)
+# Words that match the proper-noun shape but carry no scenario information.
+_SPECIFIC_STOPWORDS = frozenset({
+    "i", "we", "the", "please", "compare", "under", "where", "how", "what",
+    "and", "or", "for", "with", "this", "that", "ok", "hi", "hello", "thanks",
+})
+
+
+def dropped_specifics(latest: str, scenario: str) -> List[str]:
+    """Concrete details present in the user's text but missing from `scenario`.
+
+    The rewrite step is an LLM, so "keep every specific" is a request, not a
+    guarantee. This is the check.
+
+    The production failure it exists for: a user asked about a Middle East
+    hospital under DRG, and the scenario that reached the pipeline read
+    "Under a DRG-based hospital reimbursement system, how does the economic
+    viability of high-cost inpatient procedures change…" — no geography at
+    all. The world model still found Abu Dhabi from the structure the user
+    confirmed, but the report was written from this text and came out
+    American. The loss was silent: nothing downstream has the original.
+    """
+    if not latest or not scenario:
+        return []
+    low_scen = scenario.lower()
+    found: List[str] = []
+    seen = set()
+    for pat in _SPECIFIC_PATTERNS:
+        for m in pat.findall(latest):
+            term = (m if isinstance(m, str) else m[0]).strip()
+            key = term.lower()
+            if (not term or key in seen or key in _SPECIFIC_STOPWORDS
+                    or len(term) < 3):
+                continue
+            seen.add(key)
+            if key not in low_scen:
+                found.append(term)
+    # The patterns overlap by design ("Middle East" and "the Middle East" both
+    # match), so keep only the longest form of each — reporting both reads as
+    # two losses when it is one.
+    out: List[str] = []
+    for t in sorted(found, key=len, reverse=True):
+        if not any(t.lower() in k.lower() for k in out):
+            out.append(t)
+    return [t for t in found if t in out]
+
+
 def _normalize(obj: Dict[str, Any], latest: str, reply_override: Optional[str] = None) -> Dict[str, str]:
     intent = str(obj.get("intent") or "").strip().lower()
     if intent not in INTENTS:
@@ -150,6 +236,17 @@ def _normalize(obj: Dict[str, Any], latest: str, reply_override: Optional[str] =
     if intent == "ready_scenario":
         if not scenario:
             scenario = latest.strip()
+        # Restore anything the rewrite dropped. Appended as an explicit line
+        # rather than spliced into the sentence: the goal is that the pipeline
+        # SEES the detail, and a clumsy extra clause beats losing the country.
+        _lost = dropped_specifics(latest, scenario)
+        if _lost:
+            logger.warning(
+                "intake triage dropped %d specific(s) from the user's text: %s "
+                "— restoring them", len(_lost), ", ".join(_lost[:6]))
+            scenario = (scenario.rstrip()
+                        + "\n\nContext the user specified: "
+                        + ", ".join(_lost) + ".")
         # Ready path should not lecture — clear accidental clarify copy.
         if reply and any(k in reply.lower() for k in (
             "narrow", "more specific", "could you clarify", "need more detail",
