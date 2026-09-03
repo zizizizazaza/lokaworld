@@ -44,6 +44,7 @@ from app.services.report_fact_sheet import (  # noqa: E402
     exhibit_contradictions,
     exhibit_sign_conflicts,
     name_note_conflicts,
+    repair_derived_metrics,
     sheet_currency_conflicts,
     undeclared_modeled_money_errors,
     validate_fact_sheet,
@@ -1301,3 +1302,133 @@ class TestLockedMoneyIsRounded:
             {"key": "roy", "value": 100.035, "unit": "CLP billion", "source": "MODELED",
              "derived_from": "(sqm + alb) * 0.03"}]}
         assert derived_metric_errors(self._lock(fs)) == []
+
+
+class TestDerivedMetricsAreRepairedInCode:
+    """Inputs are facts; a derived figure that disagrees with them is redone.
+
+    Brazil: "PIX cost savings vs cards = 60–80 bps" with formula
+    (credit MDR − PIX cost) × 100 and inputs giving 225. Rejected twice, then
+    locked as written by the fallback, then the report's title 27 times over.
+    Egypt: a formula missing ×1000 (kg→tonne) beside a correct 46.7 — a clean
+    power-of-ten gap, so the VALUE is the side to keep.
+    """
+
+    def _brazil(self):
+        return {"metrics": [
+            {"key": "mdr_credit", "value": [2.5, 3.0], "unit": "percent"},
+            {"key": "pix_cost", "value": 0.5, "unit": "percent"},
+            {"key": "savings_bps", "value": [60, 80], "unit": "basis points",
+             "source": "MODELED", "note": "headline",
+             "derived_from": "(mdr_credit - pix_cost) * 100"}]}
+
+    def test_the_brazilian_headline_is_recomputed(self):
+        fs, notes = repair_derived_metrics(self._brazil())
+        v = fs["metrics"][2]["value"]
+        assert isinstance(v, list) and abs(sum(v) / 2 - 225) < 1
+        assert v[0] < v[1]                          # range width preserved
+        assert "model wrote [60, 80]" in fs["metrics"][2]["note"]
+        assert notes and "savings_bps" in notes[0]
+        assert derived_metric_errors(fs) == []      # sheet now self-consistent
+
+    def test_the_egyptian_unit_slip_keeps_the_value(self):
+        fs = {"metrics": [
+            {"key": "vol", "value": 3500000, "unit": "tonnes"},
+            {"key": "cost", "value": 46.7, "unit": "EGP billion", "source": "MODELED",
+             "derived_from": "vol * 2000 / 150 / 1e9"}]}
+        fs, notes = repair_derived_metrics(fs)
+        assert fs["metrics"][1]["value"] == 46.7
+        assert "formula suspect" in fs["metrics"][1]["note"]
+        assert notes and "kept" in notes[0]
+
+    def test_a_formula_that_holds_changes_nothing(self):
+        fs = {"metrics": [
+            {"key": "a", "value": 2, "unit": "x"},
+            {"key": "b", "value": 6, "unit": "x", "derived_from": "a * 3", "note": "n"}]}
+        fs, notes = repair_derived_metrics(fs)
+        assert fs["metrics"][1]["value"] == 6 and fs["metrics"][1]["note"] == "n"
+        assert notes == []
+
+    def test_an_unevaluable_formula_is_left_to_the_validator(self):
+        fs = {"metrics": [{"key": "b", "value": 6, "unit": "x",
+                           "derived_from": "no_such_key * 3"}]}
+        fs2, notes = repair_derived_metrics(fs)
+        assert fs2["metrics"][0]["value"] == 6 and notes == []
+
+
+class TestBuildFactSheetRepairsBeforeRetrying:
+    """A sheet the validator rejects only for a decidable formula gap is
+    repaired in code and locked on the same attempt — no LLM retry, no
+    fallback, no flawed headline."""
+
+    def test_brazil_shape_locks_on_attempt_one(self):
+        from app.services.report_fact_sheet import build_fact_sheet
+        sheet = {"topic_kind": "other", "currency_unit": "BRL million", "metrics": [
+            {"key": "mdr_credit", "value": [2.5, 3.0], "unit": "percent", "source": "WEB"},
+            {"key": "pix_cost", "value": 0.5, "unit": "percent", "source": "WEB"},
+            {"key": "savings_bps", "value": [60, 80], "unit": "basis points",
+             "source": "MODELED", "derived_from": "(mdr_credit - pix_cost) * 100"},
+            {"key": "vol", "value": [5, 20], "unit": "BRL million", "source": "MODELED",
+             "primary_input": True},
+            {"key": "days", "value": [30, 45], "unit": "days", "source": "MODELED"}],
+            "baseline_facts": []}
+
+        class _LLM:
+            calls = 0
+
+            def chat_json(self, messages, **kw):
+                _LLM.calls += 1
+                import copy
+                return copy.deepcopy(sheet)
+
+            def chat(self, messages, **kw):
+                return "OK"
+
+        fs = build_fact_sheet(_LLM(), "PIX Automático")
+        assert fs is not None
+        got = [m for m in fs["metrics"] if m["key"] == "savings_bps"][0]["value"]
+        assert abs(sum(got) / 2 - 225) < 1
+        assert _LLM.calls <= 2        # one sheet call (+ optional note audit), no retry
+
+
+class TestForcedFinalMarkupAndKeyRepair:
+    """What the gates catch on the normal path, this path repairs in code."""
+
+    def test_the_brazilian_quadruple_star_is_folded(self):
+        text = ("**The stacked advantage is 190–250 bps gross, not the headline "
+                "60–80 bps.**** Three components compound.\n\nNext paragraph.")
+        out, n = ra._repair_bold_markup(text)
+        assert n == 1 and "****" not in out and ra._bold_markup_errors(out) == []
+
+    def test_a_trailing_lone_marker_is_dropped(self):
+        text = "**The 200–250 bps gap is real**, and every group knows it.**"
+        out, n = ra._repair_bold_markup(text)
+        assert n == 1 and out.endswith("knows it.") and out.count("**") == 2
+
+    def test_balanced_text_and_exhibits_are_untouched(self):
+        text = ('**Fine.** Body.\n\n[[exhibit]]{"type":"x","title":"**odd"}[[/exhibit]]')
+        out, n = ra._repair_bold_markup(text)
+        assert n == 0 and out == text
+
+    FS = {"metrics": [
+        {"key": "annual_fiscal_revenue_lithium_clp", "label": "Annual fiscal revenue from lithium"},
+        {"key": "regional_compensation_transfers_clp", "label": "Regional compensation transfers"}]}
+
+    def test_the_chilean_citation_becomes_labels(self):
+        text = ("yields a net position of CLP 1,383.8 billion (fact sheet, "
+                "annual_fiscal_revenue_lithium_clp and regional_compensation_transfers_clp) "
+                "for the year.")
+        out, n = ra._replace_leaked_keys(text, self.FS)
+        assert n == 2 and "_clp" not in out and "(fact sheet" not in out
+        assert out.startswith("yields a net position of CLP 1,383.8 billion for the year.")
+
+    def test_code_and_tables_keep_their_keys(self):
+        text = ("See `annual_fiscal_revenue_lithium_clp`.\n\n"
+                "| annual_fiscal_revenue_lithium_clp | 1433.8 |\n|---|---|")
+        out, n = ra._replace_leaked_keys(text, self.FS)
+        assert n == 0 and out == text
+
+    def test_a_citation_carrying_a_figure_is_kept(self):
+        text = "royalty of 3% (fact sheet, 3% ad valorem) applies to annual_fiscal_revenue_lithium_clp."
+        out, n = ra._replace_leaked_keys(text, self.FS)
+        assert n == 1 and "(fact sheet, 3% ad valorem)" in out

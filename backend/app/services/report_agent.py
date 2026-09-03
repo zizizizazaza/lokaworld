@@ -1867,6 +1867,75 @@ def _waterfall_arithmetic_errors(text: str) -> List[str]:
     return errors
 
 
+def _repair_bold_markup(text: str) -> tuple:
+    """Pair up stray `**` in paragraphs the gates never saw. Returns (text, n).
+
+    The forced-final path bypasses the acceptance gates, so `_bold_markup_errors`
+    never rejects what it writes; a Brazilian report shipped "…60–80 bps.****
+    Three components…" and a paragraph ending in a lone `**`. Two mechanical
+    moves, in order, touching nothing but asterisks: fold `****` to `**`, and
+    if the count is still odd drop the paragraph's last `**`.
+    """
+    protected, blocks = _protect_blocks(text or "")
+    fixed = 0
+    out = []
+    for para in re.split(r"(\n\s*\n)", protected):
+        p = para
+        if (p.strip() and not p.lstrip().startswith(("|", "#"))
+                and p.count("**") % 2 == 1):
+            if "****" in p:
+                p = p.replace("****", "**", 1)
+            if p.count("**") % 2 == 1:
+                i = p.rfind("**")
+                p = p[:i] + p[i + 2:]
+            fixed += 1
+        out.append(p)
+    return _restore_blocks("".join(out), blocks), fixed
+
+
+def _replace_leaked_keys(text: str, fact_sheet) -> tuple:
+    """Swap fact-sheet KEYS quoted in prose for their labels. Returns (text, n).
+
+    An exact, one-to-one mapping the sheet itself supplies, so this needs no
+    model: `annual_fiscal_revenue_lithium_clp` becomes "Annual fiscal revenue
+    from lithium". The "(fact sheet, …)" citation wrapper the model likes to
+    put around keys is dropped when every key inside it has been replaced.
+    Exhibit JSON, tables and inline code are left alone — keys belong there.
+    """
+    if not isinstance(fact_sheet, dict):
+        return text, 0
+    labels = {str(m.get("key")): str(m.get("label") or m.get("key"))
+              for m in (fact_sheet.get("metrics") or [])
+              if isinstance(m, dict) and m.get("key")}
+    if not labels:
+        return text, 0
+    protected, blocks = _protect_blocks(text or "")
+    n = 0
+    lines = []
+    for line in protected.split("\n"):
+        if line.lstrip().startswith("|"):
+            lines.append(line)
+            continue
+        parts = re.split(r"(`[^`\n]*`)", line)      # keep inline code verbatim
+        for i in range(0, len(parts), 2):
+            def _sub(m):
+                nonlocal n
+                if m.group(0) in labels:
+                    n += 1
+                    return labels[m.group(0)]
+                return m.group(0)
+            parts[i] = _SNAKE_TOKEN_RE.sub(_sub, parts[i])
+        lines.append("".join(parts))
+    out = "\n".join(lines)
+    if n:
+        # "(fact sheet, Label and Label)" reads like a footnote to a database;
+        # once the keys are labels the wrapper says nothing. Only when the
+        # parenthetical carries no digits — a "(fact sheet, 3% royalty)" is a
+        # real citation and stays.
+        out = re.sub(r"\s*\((?:per the |from the |see )?fact sheet,?[^()\d]*\)", "", out)
+    return _restore_blocks(out, blocks), n
+
+
 def _repair_waterfalls_from_bridges(text: str,
                                     fact_sheet: Optional[Dict[str, Any]]
                                     ) -> tuple:
@@ -6090,6 +6159,23 @@ class ReportAgent:
                                    f"forced-final waterfall — {_n}")
         except Exception as _e:  # noqa: BLE001
             logger.warning(f"section '{section.title[:40]}': waterfall salvage "
+                           f"skipped ({type(_e).__name__}: {str(_e)[:100]})")
+
+        # Two more defects the gates catch on the normal path and this path
+        # used to ship: unpaired bold (a Brazilian "bps.**** Three components")
+        # and fact-sheet keys quoted as prose (a Chilean "(fact sheet,
+        # annual_fiscal_revenue_lithium_clp and …)"). Both have exact,
+        # model-free repairs, so they run here rather than being logged.
+        try:
+            final_answer, _nb = _repair_bold_markup(final_answer)
+            final_answer, _nk = _replace_leaked_keys(
+                final_answer, getattr(self, "fact_sheet", None))
+            if _nb or _nk:
+                logger.warning(f"section '{section.title[:40]}': forced-final "
+                               f"repaired {_nb} bold paragraph(s), replaced "
+                               f"{_nk} leaked key(s) with labels")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning(f"section '{section.title[:40]}': markup/key salvage "
                            f"skipped ({type(_e).__name__}: {str(_e)[:100]})")
 
         try:
