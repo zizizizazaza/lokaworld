@@ -42,11 +42,14 @@ def _good_sheet():
             {"key": "attendance", "label": "Attendance", "value": [300, 360],
              "unit": "thousand", "source": "WEB", "note": "6 shows x 55k"},
             {"key": "ticket_revenue", "label": "Tickets", "value": [120, 150],
-             "unit": "SGD million", "source": "MODELED", "note": ""},
+             "unit": "SGD million", "source": "MODELED",
+             "primary_input": True, "note": ""},
             {"key": "hotel_revenue", "label": "Hotels", "value": [85, 110],
-             "unit": "SGD million", "source": "MODELED", "note": ""},
+             "unit": "SGD million", "source": "MODELED",
+             "primary_input": True, "note": ""},
             {"key": "fnb_revenue", "label": "F&B", "value": [45, 65],
-             "unit": "SGD million", "source": "MODELED", "note": ""},
+             "unit": "SGD million", "source": "MODELED",
+             "primary_input": True, "note": ""},
             {"key": "gst_rate", "label": "GST", "value": 9, "unit": "%",
              "source": "WEB", "note": "IRAS 2024"},
         ],
@@ -210,7 +213,7 @@ class TestValidateFactSheet:
         fs["metrics"].append({
             "key": "total_economic_impact", "label": "Total impact",
             "value": [650, 850], "unit": "SGD million",
-            "source": "MODELED", "note": ""})
+            "source": "MODELED", "primary_input": True, "note": ""})
         assert validate_fact_sheet(fs) == []
 
     def test_headline_direct_checked_against_base_direct(self):
