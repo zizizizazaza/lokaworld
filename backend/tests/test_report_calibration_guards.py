@@ -1584,3 +1584,92 @@ class TestClaimLevelAudit:
         monkeypatch.setenv("REPORT_CLAIM_AUDIT", "1")
         out = audit_report_consistency(_Boom(), self.REPORT, self.SHEET, fact_sheet={"metrics": []})
         assert out is not None and out.get("llm_audit") != "claims"
+
+
+class TestClaimCrossSectionPass:
+    """Claims that each pass the sheet can still contradict each other.
+
+    A Brazilian report gave one CFO's steering threshold as 150–200, 210–230,
+    80–120 and 50–180 bps (sheet range 50–180: only 210–230 was convicted),
+    dated the same launch June 2025 and June 2026, and put a share at 56%
+    three times and 52% once while the three shares summed to 105%.
+    """
+
+    REPORT = (
+        "# T\n\n## Core Findings — a\n\n"
+        "The retail CFO steers at 150–200 bps.\n\n"
+        "Chargebacks are 56% of the gross benefit; MDR savings are 35%; working capital is 14%.\n\n"
+        "## Implications — b\n\n"
+        "The retail CFO steers at 80–120 bps.\n\n"
+        "The retail CFO steers at 210–230 bps.\n"
+    )
+    SHEET = "| card steering threshold | 50–180 | basis points |"
+
+    class _LLM:
+        def __init__(self):
+            self.cross_listing = ""
+
+        def chat_json(self, messages, **kw):
+            sys_p = messages[0]["content"]; user = messages[1]["content"]
+            import re as _re
+            if sys_p.startswith("You extract verifiable claims"):
+                body = user.split("CHAPTER:\n", 1)[1]
+                sents = [s.strip() for s in body.split("\n") if s.strip() and any(ch.isdigit() for ch in s)]
+                return {"claims": [{"sentence": s, "claim": s} for s in sents]}
+            if sys_p.startswith("You check claims"):
+                idx = [int(m) for m in _re.findall(r"^\[(\d+)\]", user, _re.M)]
+                # global index 3 is the 210–230 claim -> CONTRADICTED by the sheet
+                return {"results": [{"i": i, "verdict": "CONTRADICTED" if i == 3 else
+                                     ("NOT_IN_SHEET" if i == 1 else "SUPPORTED"),
+                                     "type": "fact_sheet_conflict", "sheet_value": "50–180",
+                                     "reason": "x"} for i in idx]}
+            if sys_p.startswith("You check a consulting report's claims against EACH OTHER"):
+                self.cross_listing = user
+                return {"conflicts": [
+                    {"kind": "conflict", "indices": [0, 2], "quantity": "retail CFO steering threshold",
+                     "values": ["150–200 bps", "80–120 bps"], "preferred": "",
+                     "reason": "non-overlapping ranges for the same agent"},
+                    {"kind": "shares", "indices": [1], "quantity": "shares of gross benefit",
+                     "values": ["56% / 35% / 14%"], "preferred": "52% / 35% / 13%",
+                     "reason": "sum to 105%"}]}
+            return {"issues": []}
+
+    def _run(self):
+        from app.services.report_fact_sheet import claim_audit
+        llm = self._LLM()
+        return claim_audit(llm, self.REPORT, self.SHEET, workers=1), llm
+
+    def test_each_conflicting_sentence_becomes_its_own_finding(self):
+        out, _ = self._run()
+        cross = [i for i in out["issues"] if i["source"] == "claims:cross"
+                 and i["type"] == "cross_section_conflict"]
+        assert {i["quote"] for i in cross} == {"The retail CFO steers at 150–200 bps.",
+                                                "The retail CFO steers at 80–120 bps."}
+        # No defensible resolution -> reported, not auto-fixed.
+        assert all(i["severity"] == "medium" for i in cross)
+
+    def test_shares_over_100_are_an_arithmetic_error_with_a_fix(self):
+        out, _ = self._run()
+        sh = [i for i in out["issues"] if i["type"] == "arithmetic_error"]
+        assert len(sh) == 1 and sh[0]["severity"] == "high"
+        assert "52% / 35% / 13%" in sh[0]["suggestion"]
+        assert sh[0]["quote"].startswith("Chargebacks are 56%")
+
+    def test_sheet_convicted_claims_are_not_re_listed(self):
+        out, llm = self._run()
+        assert "210–230" not in llm.cross_listing          # already CONTRADICTED
+        assert "[0]" in llm.cross_listing and "[2]" in llm.cross_listing
+        assert out["coverage"]["cross_conflicts"] == 3
+
+    def test_cross_pass_failure_keeps_the_sheet_findings(self):
+        from app.services.report_fact_sheet import claim_audit
+
+        class _Boom(self._LLM):
+            def chat_json(self, messages, **kw):
+                if messages[0]["content"].startswith("You check a consulting report's claims against EACH OTHER"):
+                    raise RuntimeError("boom")
+                return super().chat_json(messages, **kw)
+
+        out = claim_audit(_Boom(), self.REPORT, self.SHEET, workers=1)
+        assert [i for i in out["issues"] if i["source"] == "claims:verify"]
+        assert out["coverage"]["cross_conflicts"] == 0

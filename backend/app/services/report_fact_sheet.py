@@ -2665,6 +2665,38 @@ _CLAIM_STRIP_RE = re.compile(
     r"\[\[exhibit\]\].*?\[\[/exhibit\]\]|\[\[chart:[^\]]*\]\]", re.S)
 _CLAIM_BATCH = 25
 _CLAIM_SECTION_CHARS = 14000
+_CLAIM_CROSS_MAX = 250
+
+_CLAIM_CROSS_SYSTEM = """\
+You check a consulting report's claims against EACH OTHER. Every claim below
+was already checked against the fact sheet and not convicted; this pass finds
+places where the chapters disagree among themselves.
+
+Two kinds of finding:
+
+1. "conflict" — two or more claims describe the SAME quantity for the SAME
+   subject and give values that cannot all be true: different numbers,
+   ranges that do not overlap, different dates for the same event, the same
+   agent's threshold quoted at different levels. Group ALL the claims that
+   state that quantity (including the ones that agree) so every occurrence
+   can be fixed.
+   - The SAME unit is not the same quantity; a range that CONTAINS the other
+     value is not a conflict; different scenarios (Bull/Base/Bear) or
+     different agents are different subjects.
+   - Set "preferred" ONLY when one value is defensible from the fact sheet or
+     from arithmetic the claims themselves state (e.g. 41,760 / 79,716 =
+     52%, so 52% is preferred over 56%). If nothing settles it — two launch
+     dates with no sheet entry — leave "preferred" empty.
+
+2. "shares" — shares of one whole stated together that do not sum to ~100%
+   (tolerance 2 points). One claim is enough. "preferred" is the corrected
+   set when the components are stated, e.g. "52% / 35% / 13%".
+
+Return JSON: {"conflicts": [{"kind": "conflict" | "shares",
+"indices": [<claim indices>], "quantity": "<what is being stated>",
+"values": ["<value as stated>", ...], "preferred": "<value or ''>",
+"reason": "<one line>"}]}
+An empty list is a valid answer."""
 
 _CLAIM_EXTRACT_SYSTEM = """\
 You extract verifiable claims from one chapter of a consulting report,
@@ -2682,6 +2714,15 @@ Rules:
   date.
 - One sentence may yield several claims; a sentence with none yields nothing.
 - Skip quoted speech from simulated agents (lines starting with ">").
+- Table rows are sentences too: a row is one "sentence" (copied verbatim,
+  pipes included). A row that shows a derivation beside a value — e.g.
+  "| Working-capital benefit | 10,356 | 1.2M × 3.0% × (30/365) × 10.5% |" —
+  yields the claim "10,356 equals 1.2M × 3.0% × (30/365) × 10.5%", so the
+  arithmetic can be checked. A shipped table stated a formula that evaluates
+  to 311 beside a value of 10,356 and nobody caught it.
+- Shares of one whole stated together ("A is 56%, B 35%, C 14% of the gross
+  benefit") yield one extra claim: "the shares 56%, 35% and 14% of the gross
+  benefit sum to 100%".
 - "sentence" MUST be a verbatim substring of the chapter. This matters more
   than completeness."""
 
@@ -2804,9 +2845,60 @@ def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
             "section": title[:80],
             "source": "claims:verify",
         })
+    # Cross-section self-consistency over everything the sheet did not already
+    # convict. Verifying against the sheet alone has a blind spot the older
+    # single pass did not: two chapters can each sit inside a locked RANGE and
+    # still contradict each other. A Brazilian report gave one retailer CFO's
+    # steering threshold as 150–200, 210–230, 80–120 and 50–180 bps in four
+    # places (sheet: 50–180), dated the same launch June 2025 and June 2026,
+    # and put a chargeback share at 56% three times and 52% once. Only the
+    # 210–230 fell outside the sheet, so only that one was flagged.
+    cross_n = 0
+    others = [(i, t, c) for i, (t, c) in enumerate(claims)
+              if str((verdicts.get(i) or {}).get("verdict") or "").upper() != "CONTRADICTED"]
+    if len(others) >= 2:
+        listing = "\n".join(f"[{i}] ({t[:30]}) {c['claim']}" for i, t, c in others[:_CLAIM_CROSS_MAX])
+        try:
+            obj = llm.chat_json(
+                messages=[{"role": "system", "content": _CLAIM_CROSS_SYSTEM},
+                          {"role": "user", "content": f"FACT SHEET:\n{fact_sheet_md}\n\nCLAIMS:\n{listing}"}],
+                temperature=0.0, max_tokens=8192)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"claim audit: cross-section pass failed: {e}")
+            obj = {}
+        by_index = {i: (t, c) for i, t, c in others}
+        for conf in ((obj.get("conflicts") or []) if isinstance(obj, dict) else []):
+            if not isinstance(conf, dict):
+                continue
+            idxs = [int(x) for x in (conf.get("indices") or []) if str(x).lstrip("-").isdigit()]
+            idxs = [i for i in idxs if i in by_index]
+            if len(idxs) < (1 if conf.get("kind") == "shares" else 2):
+                continue
+            quantity = str(conf.get("quantity") or "the same quantity")[:120]
+            values = [str(v) for v in (conf.get("values") or [])][:6]
+            preferred = str(conf.get("preferred") or "").strip()
+            for i in idxs:
+                t, c = by_index[i]
+                cross_n += 1
+                issues.append({
+                    # Only a conflict with a defensible resolution is worth an
+                    # automatic rewrite; the rest are reported, not fixed.
+                    "severity": "high" if preferred else "medium",
+                    "type": "arithmetic_error" if conf.get("kind") == "shares"
+                            else "cross_section_conflict",
+                    "quote": str(c["sentence"]).strip()[:400],
+                    "problem": (f"{quantity}: stated as {' / '.join(values)} in different "
+                                f"places — {conf.get('reason') or 'they cannot all be true'}"),
+                    "suggestion": (f"State it consistently as {preferred}" if preferred
+                                   else "Reconcile to one value across chapters; the fact "
+                                        "sheet does not settle which"),
+                    "section": t[:80],
+                    "source": "claims:cross",
+                })
     total = len(claims)
     coverage = {
         "claims": total,
+        "cross_conflicts": cross_n,
         "supported": counts["SUPPORTED"],
         "contradicted": counts["CONTRADICTED"],
         "not_in_sheet": counts["NOT_IN_SHEET"],
