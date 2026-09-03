@@ -1464,6 +1464,43 @@ def _exhibit_axis_claim_errors(text: str) -> List[str]:
     return errors
 
 
+_SNAKE_TOKEN_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+
+
+def _fact_sheet_key_leaks(text: str, fact_sheet) -> List[str]:
+    """Fact-sheet metric KEYS quoted in prose instead of their labels.
+
+    Once the sheet carried `derived_from` formulas written in keys, chapters
+    began citing the keys themselves: a Chilean report told its reader the net
+    position was "CLP 1,383.8 billion (fact sheet,
+    annual_fiscal_revenue_lithium_clp and regional_compensation_transfers_clp)"
+    — five variable names in the body, eight "(fact sheet, …)" citations. The
+    key is an identifier for the machine; the reader gets the label.
+
+    Joined on an EXACT match against the sheet's own keys, so an ordinary
+    snake_case source tag like `un_wpp_2024` is not a hit. Exhibit blocks,
+    tables and inline code are skipped — keys belong in the JSON.
+    """
+    if not isinstance(fact_sheet, dict):
+        return []
+    keys = {str(m.get("key")) for m in (fact_sheet.get("metrics") or [])
+            if isinstance(m, dict) and m.get("key")}
+    if not keys:
+        return []
+    body = _PROTECTED_BLOCK_RE.sub(" ", text or "")
+    body = re.sub(r"`[^`\n]*`", " ", body)
+    body = "\n".join(l for l in body.split("\n") if not l.lstrip().startswith("|"))
+    leaked = sorted({t for t in _SNAKE_TOKEN_RE.findall(body) if t in keys})
+    if not leaked:
+        return []
+    return [
+        f"正文里直接引用了事实表的 key：{', '.join(leaked[:5])}"
+        f"{'…' if len(leaked) > 5 else ''}。这些是给机器用的标识符，读者要看的是"
+        f"它们的 label（表里那一栏的英文名称）。把 key 换成 label，去掉"
+        f"「(fact sheet, …)」这种引用格式。"
+    ]
+
+
 def _bold_markup_errors(text: str) -> List[str]:
     """Paragraphs whose `**` markers do not pair up.
 
@@ -5606,7 +5643,11 @@ class ReportAgent:
                                  + _table_markup_errors(response)
                                  # Bold that never closes inside a paragraph
                                  # — same failure, same fix, outside tables.
-                                 + _bold_markup_errors(response))
+                                 + _bold_markup_errors(response)
+                                 # Metric keys quoted where the label belongs.
+                                 # Wording fix, same gate.
+                                 + _fact_sheet_key_leaks(
+                                     response, getattr(self, "fact_sheet", None)))
                 # Directive headers copied out of this very prompt. Folded in
                 # here rather than given its own budget: like the others, the
                 # fix is a wording change, not new research.

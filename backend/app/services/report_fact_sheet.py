@@ -1739,6 +1739,39 @@ def _check_note_arithmetic(llm, fs: Dict[str, Any]) -> List[str]:
         return []
 
 
+
+# Units in which a third decimal is noise, not information.
+_BIG_MONEY_UNIT_RE = re.compile(r"(?:billion|million|\bbn\b|\bmn\b|trillion)", re.I)
+
+
+def _round_locked_money(fs):
+    """Round modelled money figures in billion/million units to one decimal.
+
+    `derived_from` made the model honest about its arithmetic, and honest
+    arithmetic gives (2,308.5 + 1,026) x 3% = 100.035. The sheet locked it
+    that way and the chapters copied it: "CLP 1,433.835 bn", "CLP 100.035
+    billion" — six significant figures on a modelled estimate, five times in
+    one Chilean report. No shipped sheet had a three-decimal billion before
+    the formulas arrived. The formula check runs at 2%, so rounding to one
+    decimal never breaks a derivation that held.
+    """
+    if not isinstance(fs, dict):
+        return fs
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("source") or "").strip().upper() not in ("MODELED", "ASSUMED"):
+            continue
+        if not _BIG_MONEY_UNIT_RE.search(str(m.get("unit") or "")):
+            continue
+        v = m.get("value")
+        if isinstance(v, float):
+            m["value"] = round(v, 1)
+        elif isinstance(v, list) and len(v) == 2:
+            m["value"] = [round(x, 1) if isinstance(x, float) else x for x in v]
+    return fs
+
+
 def _is_structurally_usable(fs: Optional[Dict[str, Any]]) -> bool:
     """Whether a sheet can be rendered and quoted, whatever the validator says.
 
@@ -1880,7 +1913,7 @@ def build_fact_sheet(
                     logger.info(f"fact sheet locked on attempt {attempt} "
                                 f"({len(fs.get('metrics', []))} metrics, "
                                 f"{len(spans)} unit-covered)")
-                    return fs
+                    return _round_locked_money(fs)
                 errors = soft
             logger.warning(f"fact sheet attempt {attempt} failed validation: {errors}")
             messages.append({"role": "assistant", "content": json.dumps(fs, ensure_ascii=False)})
@@ -1906,7 +1939,7 @@ def build_fact_sheet(
             f"fact sheet LOCKED WITH UNRESOLVED ERRORS after {max_attempts} "
             f"attempts — a flawed sheet still beats none, because without one "
             f"every section invents its own numbers. Unresolved: {last_errors}")
-        return last_fs
+        return _round_locked_money(last_fs)
     logger.error(f"fact sheet unusable after {max_attempts} attempts, report "
                  f"will have NO numeric locking — last errors: {last_errors}")
     return None

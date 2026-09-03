@@ -1234,3 +1234,70 @@ class TestBareBoldHeadingLineIsStripped:
         out = ra.ReportManager._clean_section_content(
             body, "Core Findings — Fiscal revenue rises")
         assert out.startswith("**Key caveat**")
+
+
+class TestFactSheetKeysStayOutOfProse:
+    """Once formulas were written in keys, chapters started citing the keys.
+
+    A Chilean report: "net position of CLP 1,383.8 billion (fact sheet,
+    annual_fiscal_revenue_lithium_clp and regional_compensation_transfers_clp)"
+    — five identifiers in the body, eight "(fact sheet, …)" citations.
+    """
+
+    FS = {"metrics": [{"key": "annual_fiscal_revenue_lithium_clp"},
+                      {"key": "regional_compensation_transfers_clp"},
+                      {"key": "royalty_rate_percent"}]}
+
+    def test_the_shipped_citation_is_flagged(self):
+        text = ("minus the CLP 50 billion transfer yields CLP 1,383.8 billion "
+                "(fact sheet, annual_fiscal_revenue_lithium_clp and "
+                "regional_compensation_transfers_clp).")
+        errs = ra._fact_sheet_key_leaks(text, self.FS)
+        assert errs and "annual_fiscal_revenue_lithium_clp" in errs[0]
+
+    def test_an_unrelated_snake_case_tag_is_not_a_hit(self):
+        # Source tags like un_wpp_2024 are not sheet keys.
+        assert ra._fact_sheet_key_leaks(
+            "Drawn from un_wpp_2024 microdata.", self.FS) == []
+
+    def test_keys_inside_exhibits_tables_and_code_are_fine(self):
+        text = ('[[exhibit]]{"type":"x","series":[{"label":"royalty_rate_percent"}]}'
+                "[[/exhibit]]\n\n| royalty_rate_percent | 3 |\n|---|---|\n\n"
+                "See `royalty_rate_percent`.")
+        assert ra._fact_sheet_key_leaks(text, self.FS) == []
+
+    def test_no_sheet_means_no_findings(self):
+        assert ra._fact_sheet_key_leaks("annual_fiscal_revenue_lithium_clp", None) == []
+
+
+class TestLockedMoneyIsRounded:
+    """Honest arithmetic gives 100.035; the reader should not see it."""
+
+    def _lock(self, sheet):
+        from app.services.report_fact_sheet import _round_locked_money
+        return _round_locked_money(sheet)
+
+    def test_the_shipped_six_figure_values_are_rounded(self):
+        fs = self._lock({"metrics": [
+            {"key": "a", "value": 1433.835, "unit": "CLP billion", "source": "MODELED"},
+            {"key": "b", "value": [100.035, 120.0375], "unit": "CLP billion",
+             "source": "MODELED"}]})
+        assert fs["metrics"][0]["value"] == 1433.8
+        assert fs["metrics"][1]["value"] == [100.0, 120.0]
+
+    def test_web_figures_and_small_units_are_left_alone(self):
+        fs = self._lock({"metrics": [
+            {"key": "fx", "value": 50.834, "unit": "EGP per USD", "source": "WEB"},
+            {"key": "loaf", "value": 0.205, "unit": "EGP per loaf", "source": "MODELED"}]})
+        assert fs["metrics"][0]["value"] == 50.834
+        assert fs["metrics"][1]["value"] == 0.205
+
+    def test_rounding_does_not_break_a_derivation_that_held(self):
+        fs = {"metrics": [
+            {"key": "sqm", "value": 2308.5, "unit": "CLP billion", "source": "MODELED",
+             "primary_input": True},
+            {"key": "alb", "value": 1026.0, "unit": "CLP billion", "source": "MODELED",
+             "primary_input": True},
+            {"key": "roy", "value": 100.035, "unit": "CLP billion", "source": "MODELED",
+             "derived_from": "(sqm + alb) * 0.03"}]}
+        assert derived_metric_errors(self._lock(fs)) == []
