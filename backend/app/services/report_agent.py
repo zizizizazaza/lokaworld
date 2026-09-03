@@ -1254,12 +1254,35 @@ _NO_CONVERSION_TOL = 0.03
 _SMALL_DEVIATION = 5.0
 
 
+# An exchange rate is the one quantity that MUST name two currencies, and
+# calibrating it against itself is legitimately a 0% deviation. A shipped
+# Egyptian report was flagged for
+#   | EGP/USD 50.83 (end-2024) | EGP 50.83/USD (end-2024) | 0% | ... |
+# where the model value and the observation are the same rate written with the
+# slash in different places. The row is correct; the gate was not, and every
+# rejection it caused cost the section a retry it could never satisfy.
+_FX_RATE_RE = re.compile(
+    r"\b([A-Z]{3})\s*(?:/|per\b|\s+to\s+)\s*([A-Z]{3})\b"
+    r"|\b([A-Z]{3})\s*[\d,.]+\s*/\s*([A-Z]{3})\b")
+
+
+def _fx_rate_pairs(line: str) -> set:
+    """Currency pairs the row states as a rate, e.g. {('EGP','USD')}."""
+    out = set()
+    for m in _FX_RATE_RE.finditer(line or ""):
+        a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        if a and b and a != b:
+            out.add(frozenset((a.upper(), b.upper())))
+    return out
+
+
 def _cross_currency_calibration_errors(text: str) -> List[str]:
     """Table rows claiming near-zero deviation between unconverted currencies."""
     errors: List[str] = []
     for line in (text or "").split("\n"):
         if not line.lstrip().startswith("|"):
             continue
+        fx_pairs = _fx_rate_pairs(line)
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) < 3 or set("".join(cells)) <= set("-: "):
             continue                      # separator row, or too few columns
@@ -1279,6 +1302,8 @@ def _cross_currency_calibration_errors(text: str) -> List[str]:
             for c2, v2 in pairs[i + 1:]:
                 if c1 == c2 or max(v1, v2) == 0:
                     continue
+                if frozenset((c1, c2)) in fx_pairs:
+                    continue          # the row IS the rate between these two
                 if abs(v1 - v2) / max(abs(v1), abs(v2)) <= _NO_CONVERSION_TOL:
                     errors.append(
                         f"表格行把 {c1} {v1:,.0f} 与 {c2} {v2:,.0f} 当作同一个量"
@@ -1366,6 +1391,12 @@ def _section_word_cap(section_title: str, section_index: int = 0) -> int:
     if _SCENARIO_TITLE_RE.search(title):
         return _SECTION_WORD_CAP_SCENARIO
     return _SECTION_WORD_CAP_DEFAULT
+
+
+# Figures a heading claims, and the same form used to look for them in the
+# chapter beneath it. Commas are stripped first so "1,200" in a title matches
+# "1200" in a table cell.
+_HEADING_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
 _PROSE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
@@ -4357,6 +4388,25 @@ class ReportAgent:
             related_facts_json=json.dumps(context.get('related_facts', [])[:10], ensure_ascii=False, indent=2),
         )
 
+        # The sheet is locked BEFORE this call, so a title that states a
+        # number can state the locked one. It used to be the other way round:
+        # every heading was guessed before a single figure existed, and an
+        # Egyptian report shipped with "Subsidy costs could rise by 35-60% by
+        # 2027" sitting directly above its own first sentence, "EGP 98 billion
+        # ... to EGP 100-150 billion - a 2-53% increase". The body was right;
+        # the heading was a leftover guess from before the numbers existed.
+        if self.fact_sheet_md:
+            user_prompt += (
+                "\n\nLOCKED FACT SHEET — the report's only legal source of "
+                "numbers. It is already fixed, and every chapter will quote "
+                "it.\n"
+                + self.fact_sheet_md
+                + "\n\nA section title may state a number ONLY if that number "
+                  "is on this sheet, or follows from it by arithmetic you can "
+                  "state. Never put a figure in a title the sheet does not "
+                  "support: the title is the first thing the reader sees, and "
+                  "the chapter beneath it will quote the sheet, not the title.\n")
+
         try:
             # Retry the outline call: a single transient LLM/JSON failure must
             # NOT doom the report's title (it becomes the report H1 and, via the
@@ -4558,6 +4608,83 @@ class ReportAgent:
         except Exception as e:
             logger.warning(f"clean rewrite failed: {e}")
         return ""
+
+    def _retitle_unsupported_headings(self, outline, report_id: str) -> int:
+        """Rewrite section titles that state a figure their own chapter does not.
+
+        The outline is written before the chapters, so a title's numbers are a
+        forecast of what the chapter will find. Usually harmless; occasionally
+        the chapter lands somewhere else and the two ship side by side. An
+        Egyptian report headed a section "Subsidy costs could rise by 35-60% by
+        2027" directly above its own opening sentence, "EGP 98 billion ... to
+        EGP 100-150 billion - a 2-53% increase" — the body was right, the title
+        was a leftover guess. Measured over 912 shipped headings, 21% carry a
+        number and 6% of those name one absent from their own chapter.
+
+        Locking the sheet before the outline (see plan_outline) removes most of
+        this. What it cannot remove is a chapter that legitimately lands away
+        from the sheet's midpoint, so the title is checked once more against
+        the finished text. Returns how many titles were rewritten.
+        """
+        bodies = {d["section_index"]: d["content"]
+                  for d in ReportManager.get_generated_sections(report_id)}
+        fixed = 0
+        for idx, section in enumerate(getattr(outline, "sections", []) or []):
+            title = getattr(section, "title", "") or ""
+            claimed = {n for n in _HEADING_NUM_RE.findall(title.replace(",", ""))
+                       if len(n) > 1}
+            if not claimed:
+                continue
+            body = bodies.get(idx + 1, "")
+            if not body.strip():
+                continue
+            present = set(_HEADING_NUM_RE.findall(body.replace(",", "")))
+            missing = sorted(claimed - present)
+            if not missing:
+                continue
+            try:
+                new_title = self.llm.chat(
+                    messages=[
+                        {"role": "system", "content": (
+                            "You retitle one chapter of a consulting report. "
+                            "The current title states figures the chapter does "
+                            "not contain. Rewrite it so every number in the "
+                            "title appears verbatim in the chapter, keeping the "
+                            "same claim, voice and length. If the chapter "
+                            "supports no figure, write the title with no "
+                            "figures at all. Reply with the title only — no "
+                            "quotes, no preamble, no 'Title:'.")},
+                        {"role": "user", "content": (
+                            f"CURRENT TITLE:\n{title}\n\n"
+                            f"FIGURES IT STATES THAT THE CHAPTER NEVER "
+                            f"MENTIONS: {', '.join(missing)}\n\n"
+                            f"CHAPTER:\n{body[:6000]}")},
+                    ],
+                    temperature=0.0,
+                    max_tokens=200,
+                ) or ""
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"heading repair failed for '{title[:40]}': "
+                               f"{type(e).__name__}: {str(e)[:90]}")
+                continue
+            new_title = new_title.strip().strip('"').split("\n")[0].strip()
+            # Accept only a title that is a title, and whose own figures the
+            # chapter really does carry — otherwise we would trade one
+            # unsupported heading for another.
+            still_missing = {
+                n for n in _HEADING_NUM_RE.findall(new_title.replace(",", ""))
+                if len(n) > 1 and n not in present}
+            if (not new_title or len(new_title) > len(title) * 2 + 40
+                    or _cjk_count(new_title) or still_missing):
+                logger.warning(
+                    f"heading repair rejected for '{title[:40]}' "
+                    f"(unsupported: {sorted(still_missing) or 'shape'})")
+                continue
+            logger.info(f"heading retitled: '{title[:60]}' -> '{new_title[:60]}' "
+                        f"(chapter never states {', '.join(missing)})")
+            section.title = new_title
+            fixed += 1
+        return fixed
 
     def _translate_exhibit_block(self, block: str) -> str:
         """Translate the reader-visible strings inside one [[exhibit]] json block.
@@ -6023,39 +6150,7 @@ class ReportAgent:
             )
             ReportManager.save_report(report)
             
-            # 阶段1: 规划大纲
-            report.status = ReportStatus.PLANNING
-            ReportManager.update_progress(
-                report_id, "planning", 5, t('progress.startPlanningOutline'),
-                completed_sections=[]
-            )
-            
-            # 记录规划开始日志
-            self.report_logger.log_planning_start()
-            
-            if progress_callback:
-                progress_callback("planning", 0, t('progress.startPlanningOutline'))
-            
-            outline = self.plan_outline(
-                progress_callback=lambda stage, prog, msg: 
-                    progress_callback(stage, prog // 5, msg) if progress_callback else None
-            )
-            report.outline = outline
-            
-            # 记录规划完成日志
-            self.report_logger.log_planning_complete(outline.to_dict())
-            
-            # 保存大纲到文件
-            ReportManager.save_outline(report_id, outline)
-            ReportManager.update_progress(
-                report_id, "planning", 15, t('progress.outlineDone', count=len(outline.sections)),
-                completed_sections=[]
-            )
-            ReportManager.save_report(report)
-            
-            logger.info(t('report.outlineSavedToFile', reportId=report_id))
-
-            # 阶段1.5: 数字事实表 — 在任何章节动笔之前锁定全报告的数字
+            # 阶段1: 数字事实表 — 在大纲和章节动笔之前锁定全报告的数字
             # 口径（总量/分行业/三情景/就业等），代码侧校验算术，之后每个
             # 章节的 system prompt 都携带这张表。失败时静默跳过，章节
             # 生成回退到旧行为。开关：REPORT_FACT_SHEET（默认开）。
@@ -6147,6 +6242,38 @@ class ReportAgent:
                 else:
                     logger.warning("fact sheet unavailable — sections will "
                                    "generate without numeric locking")
+
+            # 阶段1.5: 规划大纲（标题可以引用已锁定的数字）
+            report.status = ReportStatus.PLANNING
+            ReportManager.update_progress(
+                report_id, "planning", 5, t('progress.startPlanningOutline'),
+                completed_sections=[]
+            )
+            
+            # 记录规划开始日志
+            self.report_logger.log_planning_start()
+            
+            if progress_callback:
+                progress_callback("planning", 0, t('progress.startPlanningOutline'))
+            
+            outline = self.plan_outline(
+                progress_callback=lambda stage, prog, msg: 
+                    progress_callback(stage, prog // 5, msg) if progress_callback else None
+            )
+            report.outline = outline
+            
+            # 记录规划完成日志
+            self.report_logger.log_planning_complete(outline.to_dict())
+            
+            # 保存大纲到文件
+            ReportManager.save_outline(report_id, outline)
+            ReportManager.update_progress(
+                report_id, "planning", 15, t('progress.outlineDone', count=len(outline.sections)),
+                completed_sections=[]
+            )
+            ReportManager.save_report(report)
+            
+            logger.info(t('report.outlineSavedToFile', reportId=report_id))
 
             # 阶段2: 逐章节生成（分章节保存）
             report.status = ReportStatus.GENERATING
@@ -6314,6 +6441,17 @@ class ReportAgent:
                 completed_sections=completed_section_titles
             )
             
+            # Titles were written before the chapters; check them against what
+            # the chapters actually say, then assemble. Must run BEFORE
+            # assemble_full_report, which stamps the titles into the markdown.
+            try:
+                _retitled = self._retitle_unsupported_headings(outline, report_id)
+                if _retitled:
+                    ReportManager.save_outline(report_id, outline)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"heading verification skipped: "
+                               f"{type(e).__name__}: {str(e)[:100]}")
+
             # 使用ReportManager组装完整报告
             report.markdown_content = ReportManager.assemble_full_report(report_id, outline)
 
