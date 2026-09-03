@@ -29,6 +29,7 @@ Every entry point is best-effort: any failure returns None/fallback and the
 report generation continues exactly as before.
 """
 
+import ast
 import json
 import os
 import re
@@ -62,6 +63,7 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
     {"key": "<snake_case id>", "label": "<short human label>",
      "value": <number or [low, high]>, "unit": "<unit>",
      "source": "WEB" | "MODELED" | "ASSUMED",
+     "derived_from": "<optional: formula over OTHER metric keys>",
      "note": "<one line: where it comes from / what it assumes>"}
   ],
   "baseline_facts": [
@@ -245,6 +247,25 @@ Rules — violations get the sheet rejected by a machine validator:
    leakage is a debit against gross or an item that never entered, and
    name it so the sign is obvious from the label ("substitution leakage
    (already excluded above)" vs "tax recovered from substitution").
+
+14. IF YOU COMPUTED IT, SAY HOW. Any metric whose value you obtained by
+   arithmetic on OTHER metrics on this sheet carries `derived_from`: the
+   formula, written with those metrics' keys and + - * / ( ). A machine
+   evaluates it against the values you locked, so it has to come out.
+     "key": "annual_wheat_import_cost", "value": 190.6,
+     "unit": "EGP billion",
+     "derived_from": "annual_wheat_import_volume * global_wheat_price
+                      * egp_usd_exchange_rate / 1e9"
+   Leave it out only for a figure that is observed or assumed outright,
+   never for one you worked out.
+   This matters because a computed number and its inputs drift apart the
+   moment nothing recomputes them. A shipped Egyptian sheet locked a
+   baseline (98), a scenario span (100-150) and a "subsidy cost increase"
+   of 0.3-25 percent — but (150-98)/98 is 53 percent, so the chapters
+   quoted three different answers to the same question and the section
+   heading a fourth. Percentage changes, totals, per-unit rates, net
+   balances and shares are the usual carriers: if you divided, multiplied
+   or netted anything to get a value, that value needs its formula.
 """
 
 _FACT_SHEET_USER = """\
@@ -708,6 +729,119 @@ _EFFECTIVE_KEY_RE = re.compile(
     r"|payment_per", re.I)
 # Case mix lifts a real average above the arithmetic midpoint, so leave room —
 # but not 2.5x of room.
+# -- Metrics computed from other metrics -------------------------------
+#
+# Most numeric defects in this report family are one shape: a value that is a
+# FUNCTION of other locked values, with nothing performing the function. Each
+# one was closed by hand -- direct+indirect=total, multiplier=total/direct,
+# payment-cost=contribution, rate bridges, rate x count = amount, signed
+# bridges -- and every new subject invented a new one. An Egyptian sheet locked
+# a baseline (98), a scenario span (100-150) and a "subsidy cost increase"
+# (0.3-25 percent) that is simply (150-98)/98 = 53 percent, and no code did
+# that division; the report went out with three different answers.
+#
+# Detection cannot close this. Measured on 74 sheets: keying off names
+# (net/total/balance) fires on 72% and is mostly wrong -- "out_of_pocket
+# balance billing" is a medical term, "attendance_total" a headcount. Keying
+# off arithmetic (does this value equal a sum of others in the same unit?)
+# fires on 78% and is mostly coincidence -- with three significant figures and
+# a handful of metrics per unit, "bed_occupancy_rate = cardiac_cost_shortfall +
+# stroke_cost_shortfall" lands inside 1% by chance.
+#
+# So the sheet declares and the code verifies. `derived_from` is an expression
+# over other metric keys; this evaluates it and compares. One check, and every
+# future identity arrives as data instead of another function here.
+_DERIVED_TOL = 0.02          # 2% -- these are stated figures, not estimates
+_DERIVED_MAX_NODES = 60
+
+_ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
+
+
+def _eval_derived(node, values: Dict[str, float], budget: List[int]) -> float:
+    """Evaluate one arithmetic node over locked metric values.
+
+    Deliberately tiny: names, numbers, + - * / **, parentheses and unary minus.
+    No calls, no attributes, no subscripts, no comprehensions -- the expression
+    comes from a language model, so the grammar is the sandbox.
+    """
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise ValueError("expression too large")
+    if isinstance(node, ast.Expression):
+        return _eval_derived(node.body, values, budget)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError(f"not a number: {node.value!r}")
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id not in values:
+            raise ValueError(f"unknown metric key '{node.id}'")
+        return values[node.id]
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        v = _eval_derived(node.operand, values, budget)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp) and isinstance(node.op, _ALLOWED_BINOPS):
+        a = _eval_derived(node.left, values, budget)
+        b = _eval_derived(node.right, values, budget)
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        if isinstance(node.op, ast.Mult):
+            return a * b
+        if isinstance(node.op, ast.Div):
+            if b == 0:
+                raise ValueError("division by zero")
+            return a / b
+        if abs(b) > 8:
+            raise ValueError("exponent too large")
+        return a ** b
+    raise ValueError(f"{type(node).__name__} is not allowed in a formula")
+
+
+def derived_metric_errors(fs: Dict[str, Any]) -> List[str]:
+    """Metrics whose declared formula does not produce their own value."""
+    metrics = [m for m in (fs.get("metrics") or []) if isinstance(m, dict)]
+    values: Dict[str, float] = {}
+    for m in metrics:
+        v = _midpoint(m.get("value"))
+        if v is not None and m.get("key"):
+            values[str(m.get("key"))] = v
+
+    errors: List[str] = []
+    for m in metrics:
+        expr = str(m.get("derived_from") or "").strip()
+        if not expr:
+            continue
+        key = str(m.get("key") or "?")
+        own = _midpoint(m.get("value"))
+        if own is None:
+            errors.append(f"metrics.{key}: derived_from 写了,但自己没有数值")
+            continue
+        if key in expr.split():
+            pass                       # a self-reference is caught below anyway
+        try:
+            tree = ast.parse(expr, mode="eval")
+            got = _eval_derived(tree, {k: v for k, v in values.items() if k != key},
+                                [_DERIVED_MAX_NODES])
+        except SyntaxError:
+            errors.append(f"metrics.{key}: derived_from 不是一个可解析的"
+                          f"算式：「{expr[:70]}」")
+            continue
+        except ValueError as e:
+            errors.append(f"metrics.{key}: derived_from 算不了 —— {e}。"
+                          f"只能用本表其它 metric 的 key 和 + - * / 。"
+                          f"「{expr[:70]}」")
+            continue
+        if abs(got - own) > max(abs(own) * _DERIVED_TOL, 1e-9):
+            errors.append(
+                f"metrics.{key}: derived_from 「{expr[:60]}」 算出 {got:g},"
+                f"但这个指标自己写的是 {own:g}。"
+                f"差 {abs(got - own) / max(abs(own), 1e-9):.0%}。"
+                f"要么改值、要么改式子 —— 章节会同时引用这两个。")
+    return errors
+
+
 # -- The bridge that produces a net headline number ---------------------
 #
 # Locking the ANSWER is not enough. A shipped Japanese sheet locked
@@ -1009,6 +1143,7 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     errors.extend(dimensional_errors(fs))
     errors.extend(margin_identity_errors(fs))
     errors.extend(rate_bridge_errors(fs))
+    errors.extend(derived_metric_errors(fs))
     errors.extend(bridge_sum_errors(fs))
     errors.extend(name_note_conflicts(fs))
     errors.extend(sheet_currency_conflicts(fs))

@@ -39,6 +39,7 @@ from app.services import report_agent as ra  # noqa: E402
 from app.services.report_fact_sheet import (  # noqa: E402
     _autofix_alters_operands,
     bridge_sum_errors,
+    derived_metric_errors,
     exhibit_contradictions,
     exhibit_sign_conflicts,
     name_note_conflicts,
@@ -882,3 +883,201 @@ class TestExhibitSignConflicts:
     def test_the_same_series_in_three_charts_is_reported_once(self):
         md = "\n\n".join(self._md(-30, -5) for _ in range(3))
         assert len(exhibit_sign_conflicts(md, self.SHEET)) == 1
+
+
+class TestFxRateRowsAreNotACrossCurrencyDefect:
+    """An exchange rate is the one quantity that must name two currencies.
+
+    A shipped Egyptian report was rejected over
+        | EGP/USD 50.83 (end-2024) | EGP 50.83/USD (end-2024) | 0% | ... |
+    where the model value and the observation are the same rate written with
+    the slash in different places. The row is correct, so every rejection it
+    caused spent a retry the section could never satisfy.
+    """
+
+    FX = ("| EGP/USD 50.83 (end-2024) | EGP 50.83/USD (end-2024) | 0% "
+          "| Focus Economics |")
+
+    def test_the_shipped_fx_row_is_allowed(self):
+        assert ra._cross_currency_calibration_errors(self.FX) == []
+
+    def test_per_spelled_out_is_allowed(self):
+        row = ("| EGP 50.83 per USD (end-2024) | 50.83 EGP per USD | 0% "
+               "| Focus Economics |")
+        assert ra._cross_currency_calibration_errors(row) == []
+
+    def test_the_real_defect_still_reports(self):
+        # Two different quantities in two currencies, called equal. AED 10,000
+        # is about USD 2,723 — a 3.7x error wearing a reassuring label.
+        assert ra._cross_currency_calibration_errors(
+            TestCrossCurrencyCalibration.SHIPPED)
+
+    def test_an_fx_pair_does_not_excuse_a_third_currency(self):
+        row = ("| EGP/USD 50.83 | GBP 50.83 vs EGP 50.83 | 0% | src |")
+        assert ra._cross_currency_calibration_errors(row)
+
+
+class TestHeadingsAreCheckedAgainstTheirChapter:
+    """Titles are written before the chapters, so their figures are forecasts.
+
+    An Egyptian report headed a section "Subsidy costs could rise by 35-60% by
+    2027" directly above its own first sentence, "EGP 98 billion ... to EGP
+    100-150 billion - a 2-53% increase". 98 -> 100 is +2%, 98 -> 150 is +53%,
+    so the body was right and the title was a leftover guess from before any
+    number was locked.
+    """
+
+    BODY = ("## x\n\nOur simulation shows the bread subsidy rising from EGP 98 "
+            "billion (FY2024/25 baseline) to EGP 100-150 billion by 2027 — a "
+            "2-53% increase across scenarios.\n")
+
+    class _Sec:
+        def __init__(self, title): self.title = title
+
+    class _Outline:
+        def __init__(self, titles):
+            self.sections = [TestHeadingsAreCheckedAgainstTheirChapter._Sec(t)
+                             for t in titles]
+
+    def _agent(self, reply, bodies):
+        agent = ra.ReportAgent.__new__(ra.ReportAgent)
+
+        class _LLM:
+            calls = 0
+
+            def chat(self, messages, **kw):
+                _LLM.calls += 1
+                return reply
+
+        agent.llm = _LLM()
+        ra.ReportManager.get_generated_sections = staticmethod(
+            lambda rid: [{"section_index": i + 1, "content": b}
+                         for i, b in enumerate(bodies)])
+        return agent
+
+    def test_the_shipped_heading_is_rewritten(self):
+        out = self._Outline(["Executive Summary — Subsidy costs could rise by "
+                             "35-60% by 2027"])
+        agent = self._agent("Executive Summary — Subsidy costs could rise by "
+                            "2-53% by 2027", [self.BODY])
+        assert agent._retitle_unsupported_headings(out, "r1") == 1
+        assert "2-53%" in out.sections[0].title
+
+    def test_a_supported_heading_costs_no_call(self):
+        out = self._Outline(["Executive Summary — costs rise 2-53% by 2027"])
+        agent = self._agent("should not be used", [self.BODY])
+        assert agent._retitle_unsupported_headings(out, "r1") == 0
+        assert agent.llm.calls == 0
+
+    def test_a_heading_with_no_figures_is_skipped(self):
+        out = self._Outline(["Core Findings — capacity binds before cash"])
+        agent = self._agent("should not be used", [self.BODY])
+        assert agent._retitle_unsupported_headings(out, "r1") == 0
+        assert agent.llm.calls == 0
+
+    def test_a_rewrite_that_is_still_unsupported_is_refused(self):
+        out = self._Outline(["Exec — costs rise 35-60% by 2027"])
+        original = out.sections[0].title
+        agent = self._agent("Exec — costs rise 40-70% by 2027", [self.BODY])
+        assert agent._retitle_unsupported_headings(out, "r1") == 0
+        assert out.sections[0].title == original
+
+    def test_thousands_separators_do_not_count_as_missing(self):
+        out = self._Outline(["Core Findings — threshold at EGP 25,000/tonne"])
+        agent = self._agent("should not be used",
+                            ["## x\n\nThe threshold sits at EGP 25000 per tonne.\n"])
+        assert agent._retitle_unsupported_headings(out, "r1") == 0
+        assert agent.llm.calls == 0
+
+    def test_an_llm_failure_leaves_the_title_alone(self):
+        out = self._Outline(["Exec — costs rise 35-60% by 2027"])
+        agent = ra.ReportAgent.__new__(ra.ReportAgent)
+
+        class _Boom:
+            def chat(self, *a, **k): raise RuntimeError("boom")
+
+        agent.llm = _Boom()
+        ra.ReportManager.get_generated_sections = staticmethod(
+            lambda rid: [{"section_index": 1, "content": self.BODY}])
+        assert agent._retitle_unsupported_headings(out, "r1") == 0
+        assert "35-60%" in out.sections[0].title
+
+
+class TestDerivedMetrics:
+    """A metric computed from others must carry the formula, and it must hold.
+
+    The Egyptian sheet that prompted this locked a baseline (98), a scenario
+    span (100-150) and a "subsidy cost increase" of 0.3-25 percent. (150-98)/98
+    is 53 percent. Nothing performed that division, so the report shipped four
+    different answers: the heading said 35-60%, the body 2-53%, the sheet
+    0.3-25%.
+    """
+
+    def _fs(self, extra):
+        base = [
+            {"key": "wheat_volume", "value": 12500000, "unit": "tonnes"},
+            {"key": "wheat_price", "value": 300, "unit": "USD per tonne"},
+            {"key": "fx", "value": 50.83, "unit": "EGP per USD"},
+        ]
+        return {"metrics": base + extra}
+
+    def test_the_egyptian_import_cost_chain_verifies(self):
+        fs = self._fs([{"key": "import_cost", "value": 190.6,
+                        "unit": "EGP billion",
+                        "derived_from": "wheat_volume * wheat_price * fx / 1e9"}])
+        assert derived_metric_errors(fs) == []
+
+    def test_a_formula_that_does_not_produce_its_own_value_is_flagged(self):
+        fs = self._fs([{"key": "import_cost", "value": 250.6,
+                        "unit": "EGP billion",
+                        "derived_from": "wheat_volume * wheat_price * fx / 1e9"}])
+        errs = derived_metric_errors(fs)
+        assert errs and "import_cost" in errs[0]
+
+    def test_the_shipped_percentage_defect_is_flagged(self):
+        fs = {"metrics": [
+            {"key": "baseline", "value": 98, "unit": "EGP billion"},
+            {"key": "scenario_high", "value": 150, "unit": "EGP billion"},
+            {"key": "cost_increase_pct", "value": [0.3, 25], "unit": "percent",
+             "derived_from": "(scenario_high - baseline) / baseline * 100"}]}
+        errs = derived_metric_errors(fs)
+        assert errs and "53" in errs[0]
+
+    def test_a_metric_with_no_formula_is_not_checked(self):
+        assert derived_metric_errors(self._fs(
+            [{"key": "import_cost", "value": 999, "unit": "EGP billion"}])) == []
+
+    def test_an_unknown_key_is_reported_not_swallowed(self):
+        fs = self._fs([{"key": "x", "value": 1, "unit": "EGP billion",
+                        "derived_from": "wheat_volume * not_a_metric"}])
+        errs = derived_metric_errors(fs)
+        assert errs and "not_a_metric" in errs[0]
+
+    def test_a_formula_may_not_call_anything(self):
+        # The expression comes from a language model, so the grammar is the
+        # sandbox: names, numbers and + - * / ** only.
+        for expr in ("__import__('os').system('x')", "open('f').read()",
+                     "wheat_volume.__class__", "[x for x in (1,2)]"):
+            fs = self._fs([{"key": "x", "value": 1, "unit": "u",
+                            "derived_from": expr}])
+            assert derived_metric_errors(fs), expr
+
+    def test_a_self_reference_cannot_satisfy_itself(self):
+        fs = self._fs([{"key": "x", "value": 5, "unit": "u",
+                        "derived_from": "x"}])
+        errs = derived_metric_errors(fs)
+        assert errs and "x" in errs[0]
+
+    def test_division_by_zero_is_an_error_not_a_crash(self):
+        fs = {"metrics": [
+            {"key": "a", "value": 0, "unit": "u"},
+            {"key": "b", "value": 5, "unit": "u", "derived_from": "b_num / a"},
+            {"key": "b_num", "value": 10, "unit": "u"}]}
+        assert derived_metric_errors(fs)
+
+    def test_a_range_is_compared_on_its_midpoint(self):
+        fs = {"metrics": [
+            {"key": "lo_hi", "value": [90, 110], "unit": "u"},
+            {"key": "double", "value": 200, "unit": "u",
+             "derived_from": "lo_hi * 2"}]}
+        assert derived_metric_errors(fs) == []
