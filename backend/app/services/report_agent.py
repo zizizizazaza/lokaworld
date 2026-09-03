@@ -1464,6 +1464,32 @@ def _exhibit_axis_claim_errors(text: str) -> List[str]:
     return errors
 
 
+def _bold_markup_errors(text: str) -> List[str]:
+    """Paragraphs whose `**` markers do not pair up.
+
+    An odd count means a bold run with nowhere to close, or a stray `**`
+    standing alone — either way the renderer prints asterisks to the reader.
+    A Chilean Executive Summary opened with a bare `**Executive Summary**`
+    line and then carried "…CLP 2,700–4,000 billion** — and it is
+    price-elastic…" in its first paragraph. Measured over 951 shipped
+    chapters: 74 (7.8%) contain at least one such paragraph. Table rows are
+    left to _table_markup_errors, which knows about cells.
+    """
+    errors: List[str] = []
+    body = _PROTECTED_BLOCK_RE.sub(" ", text or "")
+    for para in re.split(r"\n\s*\n", body):
+        p = para.strip()
+        if not p or p.startswith("|") or p.startswith("#"):
+            continue
+        if p.count("**") % 2 == 0:
+            continue
+        errors.append(
+            f"这一段的加粗标记没有配对（`**` 出现奇数次）：「{p[:80]}…」。"
+            f"渲染器会把多出来的星号原样打印给读者。要么补上闭合的 `**`，"
+            f"要么删掉多余的那个。")
+    return errors
+
+
 def _table_markup_errors(text: str) -> List[str]:
     """Bold markers that open in one table cell and close in another.
 
@@ -5577,7 +5603,10 @@ class ReportAgent:
                                  # Bold that opens in one table cell and
                                  # closes in another — the renderer prints the
                                  # asterisks. Pure wording fix, same gate.
-                                 + _table_markup_errors(response))
+                                 + _table_markup_errors(response)
+                                 # Bold that never closes inside a paragraph
+                                 # — same failure, same fix, outside tables.
+                                 + _bold_markup_errors(response))
                 # Directive headers copied out of this very prompt. Folded in
                 # here rather than given its own budget: like the others, the
                 # fix is a wording change, not new research.
@@ -7180,6 +7209,26 @@ class ReportManager:
         content = _cut_preamble_at_restated_title(content, section_title)
         content = _cut_first_person_preamble(content)
         content = _mark_simulated_speakers(content)
+
+        # A bare bold line restating the chapter kind at the top of the body —
+        # `**Executive Summary**` sitting directly under the real "## Executive
+        # Summary — …" heading. The `#`-heading case is handled below; the
+        # bold variant slipped through and showed on 147 of 951 shipped
+        # chapters. Only a line that is nothing but bold text, and only when
+        # it is the first thing in the body.
+        _lead = content.lstrip().split("\n", 1)
+        _first = _lead[0].strip()
+        _m = re.fullmatch(r"\*\*([^*]{3,80})\*\*[:：]?", _first)
+        if _m and len(_lead) > 1:
+            _label = _m.group(1).strip().lower()
+            _title = (section_title or "").lower()
+            if _label and (_title.startswith(_label) or _label in _title
+                           or re.fullmatch(r"(executive summary|methodology|"
+                                           r"core findings|scenario analysis|"
+                                           r"implications|situation assessment|"
+                                           r"conclusion|recommendations)"
+                                           r"[^a-z]*[a-z ]*", _label)):
+                content = _lead[1]
 
         content = content.strip()
         lines = content.split('\n')

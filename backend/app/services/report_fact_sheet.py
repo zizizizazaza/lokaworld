@@ -63,7 +63,9 @@ Produce STRICT JSON only (no prose, no markdown fences) with this shape:
     {"key": "<snake_case id>", "label": "<short human label>",
      "value": <number or [low, high]>, "unit": "<unit>",
      "source": "WEB" | "MODELED" | "ASSUMED",
-     "derived_from": "<optional: formula over OTHER metric keys>",
+     "derived_from": "<formula over OTHER metric keys, when computed>",
+     "primary_input": <true when a MODELED money figure is an input you
+                       chose, NOT computed from other metrics>,
      "note": "<one line: where it comes from / what it assumes>"}
   ],
   "baseline_facts": [
@@ -280,6 +282,18 @@ Rules — violations get the sheet rejected by a machine validator:
    heading a fourth. Percentage changes, totals, per-unit rates, net
    balances and shares are the usual carriers: if you divided, multiplied
    or netted anything to get a value, that value needs its formula.
+
+15. EVERY MODELED MONEY FIGURE DECLARES WHAT IT IS. A metric with source
+   MODELED and a currency unit carries exactly one of:
+     "derived_from": "<formula>"      — you computed it from other metrics
+     "primary_input": true            — you chose it as an input; nothing
+                                        on the sheet produces it
+   Neither is a rejection. This exists because "fiscal revenue" on a
+   Chilean sheet was locked at CLP 3,350 bn with no formula; the sheet's
+   own inputs (260,000 t × USD 13,000 × 950) give 3,211 bn — the
+   producers' GROSS SALES — and the state's royalty share is 30–40% of
+   that. One formula would have shown the three-fold slip before a word
+   was written. Also: a value is a point or a range, never [x, x].
 """
 
 _FACT_SHEET_USER = """\
@@ -469,13 +483,20 @@ _SCALE_WORDS = {
 _CCY_HEAD_RE = re.compile(
     r"^(USD|EUR|GBP|JPY|CNY|RMB|HKD|SGD|AED|SAR|QAR|KWD|BHD|OMR|INR|IDR|MYR|"
     r"THB|PHP|VND|KRW|TWD|AUD|NZD|CAD|CHF|SEK|NOK|DKK|PLN|TRY|RUB|BRL|MXN|"
-    r"ZAR|ILS|EGP|NGN|KES)\b", re.I)
+    r"ZAR|ILS|EGP|NGN|KES|"
+    # Added after a Chilean sheet slipped every currency check because CLP was
+    # not on this list — a list that has to name the world, not the runs so far.
+    r"CLP|ARS|COP|PEN|UYU|BOB|PYG|GTQ|DOP|MAD|TND|DZD|PKR|BDT|LKR|NPR|MMK|"
+    r"KHR|LAK|MNT|UZS|KZT|UAH|GEL|AMD|AZN|GHS|TZS|UGX|ETB|RWF|XOF|XAF|MUR|"
+    r"JOD|LBP|IQD|IRR)\b", re.I)
 
 _CURRENCY_CODES = frozenset({
     "USD", "EUR", "GBP", "JPY", "CNY", "RMB", "HKD", "SGD", "AED", "SAR",
     "QAR", "KWD", "BHD", "OMR", "INR", "IDR", "MYR", "THB", "PHP", "VND",
     "KRW", "TWD", "AUD", "NZD", "CAD", "CHF", "SEK", "NOK", "DKK", "BRL",
     "MXN", "ZAR", "TRY", "NGN", "EGP", "PLN", "RUB",
+    # Same additions as _CCY_HEAD_RE: CLP was absent when a Chilean sheet ran.
+    "CLP", "ARS", "COP", "PEN", "UYU", "BOB", "PYG", "GTQ", "DOP", "MAD", "TND", "DZD", "PKR", "BDT", "LKR", "NPR", "MMK", "KHR", "LAK", "MNT", "UZS", "KZT", "UAH", "GEL", "AMD", "AZN", "GHS", "TZS", "UGX", "ETB", "RWF", "XOF", "XAF", "MUR", "JOD", "LBP", "IQD", "IRR",
 })
 # Only flag a gap this large. A legitimate model puts ancillary revenue, case
 # weights, multipliers and second-order effects between a unit rate and a
@@ -768,6 +789,27 @@ _EFFECTIVE_KEY_RE = re.compile(
 _DERIVED_TOL = 0.02          # 2% -- these are stated figures, not estimates
 _DERIVED_MAX_NODES = 60
 
+
+def _describe_gap(got: float, own: float) -> str:
+    """How far a formula's result is from the value it claims to produce.
+
+    A percentage hides the commonest mistake. A shipped Egyptian sheet wrote
+    `volume_tonnes * 2000 / 150 / 1e9` for a cost it locked at 46.7 EGP
+    billion: 2000 EGP per ardeb over 150 kg per ardeb is right, but nothing
+    turns kilograms into tonnes, so the formula gives 0.0467 — and "差 100%"
+    reads like a wrong figure, not a missing x1000. When the two differ by a
+    clean power of ten, say so, and name the usual suspects.
+    """
+    if own == 0 or got == 0:
+        return f"差 {abs(got - own):g}"
+    ratio = abs(own / got)
+    import math
+    k = round(math.log10(ratio))
+    if abs(k) >= 1 and abs(ratio / (10 ** k) - 1) <= 0.05:
+        return (f"差 {10 ** abs(k):,} 倍 —— 像是单位换算漏了一步"
+                f"（kg↔吨、million↔billion、%↔小数）")
+    return f"差 {abs(got - own) / abs(own):.0%}"
+
 _ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
 
 
@@ -851,7 +893,7 @@ def derived_metric_errors(fs: Dict[str, Any]) -> List[str]:
             errors.append(
                 f"metrics.{key}: derived_from 「{expr[:60]}」 算出 {got:g},"
                 f"但这个指标自己写的是 {own:g}。"
-                f"差 {abs(got - own) / max(abs(own), 1e-9):.0%}。"
+                f"{_describe_gap(got, own)}。"
                 f"要么改值、要么改式子 —— 章节会同时引用这两个。")
     return errors
 
@@ -1102,6 +1144,64 @@ def sheet_currency_conflicts(fs: Dict[str, Any]) -> List[str]:
     return errors
 
 
+def degenerate_range_errors(fs: Dict[str, Any]) -> List[str]:
+    """Ranges whose two ends are the same number.
+
+    `[3350, 3350]` is a point wearing range syntax, and it does not stay on the
+    sheet: a Chilean report printed "CLP 3,350 billion/year (range: CLP
+    3,350–3,350 billion)" in its Executive Summary. Nine such values sat on
+    five of 74 shipped sheets. Never intended, so never a false positive.
+    """
+    errors: List[str] = []
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        v = m.get("value")
+        if isinstance(v, (list, tuple)) and len(v) == 2 and v[0] == v[1]:
+            errors.append(
+                f"metrics.{m.get('key')}: value 写成了区间 [{v[0]}, {v[0]}]，"
+                f"两端相同。这是一个点值，直接写 {v[0]} —— 区间语法会原样漏进"
+                f"正文（已发生：「range: CLP 3,350–3,350 billion」）。")
+    return errors
+
+
+def undeclared_modeled_money_errors(fs: Dict[str, Any]) -> List[str]:
+    """MODELED money figures that say neither how they were computed nor that
+    they were not.
+
+    The Chilean sheet that motivated this locked "Annual fiscal revenue from
+    lithium = CLP 3,350 bn" as MODELED with no formula. The sheet's own
+    inputs give 260,000 t × USD 13,000 × 950 = CLP 3,211 bn — the producers'
+    GROSS SALES — while the royalty the state actually receives is 30–40% of
+    that, ~CLP 1,000–1,300 bn. A `derived_from` would have exposed the
+    three-fold definitional slip on the spot; the model simply did not write
+    one (1 formula on 16 metrics). Rule 14 asks; this makes it a condition.
+
+    A modelled money figure is either computed from other locked values — then
+    it carries `derived_from` — or it is a genuine input the model chose — then
+    it says so with `primary_input: true`. Refusing to pick is the defect.
+    """
+    errors: List[str] = []
+    for m in (fs.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("source") or "").strip().upper() != "MODELED":
+            continue
+        if not _CCY_HEAD_RE.match(str(m.get("unit") or "").strip()):
+            continue
+        if str(m.get("derived_from") or "").strip():
+            continue
+        if m.get("primary_input") is True:
+            continue
+        errors.append(
+            f"metrics.{m.get('key')}: 这是一个 MODELED 的货币金额，但既没有 "
+            f"derived_from 也没有 primary_input。二选一：它是从表内其它值算出来的"
+            f"（写算式），还是你直接给定的输入（写 \"primary_input\": true）。"
+            f"不选就是缺陷 —— 一张智利表把矿企毛销售额锁成了'财政收入'，差 3 倍，"
+            f"带上算式当场就会暴露。")
+    return errors
+
+
 def _range_errors(entry: Dict[str, Any], where: str) -> List[str]:
     """Sanity checks that apply to any [low, high] value, on any topic kind.
 
@@ -1161,6 +1261,8 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     errors.extend(bridge_sum_errors(fs))
     errors.extend(name_note_conflicts(fs))
     errors.extend(sheet_currency_conflicts(fs))
+    errors.extend(degenerate_range_errors(fs))
+    errors.extend(undeclared_modeled_money_errors(fs))
 
     topic_kind = fs.get("topic_kind") or "economic"
     # Which way the headline quantity moves. An "outflow" sheet describes money

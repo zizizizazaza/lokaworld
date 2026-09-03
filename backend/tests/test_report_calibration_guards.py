@@ -39,11 +39,13 @@ from app.services import report_agent as ra  # noqa: E402
 from app.services.report_fact_sheet import (  # noqa: E402
     _autofix_alters_operands,
     bridge_sum_errors,
+    degenerate_range_errors,
     derived_metric_errors,
     exhibit_contradictions,
     exhibit_sign_conflicts,
     name_note_conflicts,
     sheet_currency_conflicts,
+    undeclared_modeled_money_errors,
     validate_fact_sheet,
 )
 
@@ -1102,3 +1104,133 @@ class TestProvenanceCarriesTheFormula:
         items = {i["label"]: i for i in provenance_summary(fs)["items"]}
         assert items["cost_per_tonne"]["derived_from"] == "fx * price"
         assert items["fx"]["derived_from"] == ""
+
+
+class TestDerivedGapNamesUnitSlips:
+    """A percentage hides the commonest formula mistake.
+
+    The first Egyptian sheet to carry `derived_from` wrote
+    `volume_tonnes * 2000 / 150 / 1e9` for a cost locked at 46.7 EGP billion.
+    2000 EGP/ardeb over 150 kg/ardeb is right; nothing turns kg into tonnes,
+    so the formula gives 0.0467. Reported as "差 100%" that reads like a wrong
+    figure rather than a missing x1000.
+    """
+
+    def _errs(self, formula, own):
+        return derived_metric_errors({"metrics": [
+            {"key": "vol", "value": 3500000, "unit": "tonnes"},
+            {"key": "cost", "value": own, "unit": "EGP billion",
+             "derived_from": formula}]})
+
+    def test_the_shipped_kg_tonne_slip_is_named_as_a_scale_error(self):
+        errs = self._errs("vol * 2000 / 150 / 1e9", 46.7)
+        assert errs and "1,000 倍" in errs[0] and "单位换算" in errs[0]
+
+    def test_a_plain_mismatch_is_still_a_percentage(self):
+        errs = self._errs("vol * 2000 / 150 * 1000 / 1e9", 60.0)
+        assert errs and "%" in errs[0] and "倍" not in errs[0]
+
+    def test_a_correct_formula_passes(self):
+        assert self._errs("vol * 2000 / 150 * 1000 / 1e9", 46.7) == []
+
+
+class TestDegenerateRanges:
+    """[x, x] is a point wearing range syntax, and it leaks into prose."""
+
+    def test_the_shipped_case_is_flagged(self):
+        fs = {"metrics": [{"key": "fiscal_revenue", "value": [3350, 3350],
+                           "unit": "CLP billion", "source": "MODELED"}]}
+        errs = degenerate_range_errors(fs)
+        assert errs and "3350" in errs[0]
+
+    def test_a_real_range_and_a_point_are_fine(self):
+        fs = {"metrics": [{"key": "a", "value": [3000, 4500]},
+                          {"key": "b", "value": 3350}]}
+        assert degenerate_range_errors(fs) == []
+
+
+class TestModeledMoneyMustDeclareItself:
+    """A MODELED money figure carries derived_from or primary_input: true.
+
+    The Chilean sheet locked "fiscal revenue = CLP 3,350 bn" with neither.
+    Its own inputs give 3,211 bn — gross sales, not the state's 30–40%
+    royalty share. One formula would have exposed the three-fold slip.
+    """
+
+    def _m(self, **over):
+        m = {"key": "fiscal_revenue", "value": 3350, "unit": "CLP billion",
+             "source": "MODELED"}
+        m.update(over)
+        return {"metrics": [m]}
+
+    def test_the_shipped_undeclared_figure_is_flagged(self):
+        errs = undeclared_modeled_money_errors(self._m())
+        assert errs and "fiscal_revenue" in errs[0]
+
+    def test_a_formula_satisfies_it(self):
+        assert undeclared_modeled_money_errors(
+            self._m(derived_from="volume * price * royalty * fx / 1e9")) == []
+
+    def test_declaring_a_primary_input_satisfies_it(self):
+        assert undeclared_modeled_money_errors(self._m(primary_input=True)) == []
+
+    def test_a_web_sourced_figure_is_not_asked(self):
+        assert undeclared_modeled_money_errors(self._m(source="WEB")) == []
+
+    def test_a_non_money_modeled_figure_is_not_asked(self):
+        assert undeclared_modeled_money_errors(
+            self._m(unit="percent")) == []
+
+    def test_primary_input_must_be_the_boolean_true(self):
+        # "true" as a string, 1, or "yes" is not a declaration.
+        assert undeclared_modeled_money_errors(self._m(primary_input="true"))
+
+
+class TestBoldMarkupOutsideTables:
+    """A paragraph with an odd number of ** prints asterisks to the reader."""
+
+    def test_the_shipped_stray_marker_is_flagged(self):
+        text = ("**The royalty hike lifts gross revenue to CLP 3,350 billion, "
+                "but the binding constraint is the net position — CLP "
+                "2,700–4,000 billion** — and it is price-elastic, not "
+                "royalty-protected.** Measured against the counterfactual…")
+        assert ra._bold_markup_errors(text)
+
+    def test_balanced_bold_is_fine(self):
+        assert ra._bold_markup_errors(
+            "**Headline.** Body with **two** bold runs.\n\nNext paragraph.") == []
+
+    def test_a_lone_marker_line_is_flagged(self):
+        assert ra._bold_markup_errors("Some text.\n\n**\n\nMore text.")
+
+    def test_tables_and_headings_are_left_to_their_own_checks(self):
+        text = "## **Odd heading\n\n| **a | b | c** |\n|---|---|---|"
+        assert ra._bold_markup_errors(text) == []
+
+    def test_exhibit_json_is_not_inspected(self):
+        text = ('[[exhibit]]{"type":"comparison","title":"**x"}[[/exhibit]]\n\n'
+                "Clean paragraph.")
+        assert ra._bold_markup_errors(text) == []
+
+
+class TestBareBoldHeadingLineIsStripped:
+    """`**Executive Summary**` directly under the real heading — 147/951."""
+
+    def test_the_shipped_duplicate_is_removed(self):
+        body = "**Executive Summary**\n\n\n**The royalty hike lifts revenue.** More."
+        out = ra.ReportManager._clean_section_content(
+            body, "Executive Summary — Higher royalties lift net revenue")
+        assert not out.lstrip().startswith("**Executive Summary**")
+        assert "royalty hike" in out
+
+    def test_a_bold_first_sentence_that_is_content_stays(self):
+        body = "**The royalty hike lifts revenue.** More text follows here."
+        out = ra.ReportManager._clean_section_content(
+            body, "Executive Summary — Higher royalties lift net revenue")
+        assert out.startswith("**The royalty hike lifts revenue.**")
+
+    def test_a_label_unrelated_to_the_chapter_stays(self):
+        body = "**Key caveat**\n\nThe model assumes constant volumes."
+        out = ra.ReportManager._clean_section_content(
+            body, "Core Findings — Fiscal revenue rises")
+        assert out.startswith("**Key caveat**")

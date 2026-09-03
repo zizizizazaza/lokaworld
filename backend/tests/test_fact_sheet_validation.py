@@ -191,7 +191,8 @@ class TestTheSevenShippedFailures:
                           gdp={"bear": 225, "base": 175, "bull": 125}),
                     metrics=[{"key": "total_credit_supply_reduction",
                               "label": "x", "value": 325,
-                              "unit": "USD billion", "source": "MODELED"}])
+                              "unit": "USD billion", "source": "MODELED",
+                              "primary_input": True}])
         assert validate_fact_sheet(fs) == []
 
     def test_asean5_run(self):
