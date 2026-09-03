@@ -1673,3 +1673,340 @@ class TestClaimCrossSectionPass:
         out = claim_audit(_Boom(), self.REPORT, self.SHEET, workers=1)
         assert [i for i in out["issues"] if i["source"] == "claims:verify"]
         assert out["coverage"]["cross_conflicts"] == 0
+
+
+class TestCrossPassDiscipline:
+    """The first production run turned 284 claims into 267 cross findings by
+    listing every mention of a quantity as a conflict. Three rules fix that."""
+
+    REPORT = ("# T\n\n## A — a\n\nThe CFO steers at 150 bps.\n\nThe CFO steers at 150 bps again.\n\n"
+              "## B — b\n\nThe CFO steers at 80 bps.\n\nThe launch was in June 2025.\n")
+    SHEET = "| steering | 50–180 | bps |"
+
+    def _llm(self, conflicts):
+        class _LLM:
+            def chat_json(self, messages, **kw):
+                sys_p = messages[0]["content"]; user = messages[1]["content"]
+                import re as _re
+                if sys_p.startswith("You extract verifiable claims"):
+                    body = user.split("CHAPTER:\n", 1)[1]
+                    sents = [s.strip() for s in body.split("\n") if s.strip() and any(ch.isdigit() for ch in s)]
+                    return {"claims": [{"sentence": s, "claim": s} for s in sents]}
+                if sys_p.startswith("You check claims"):
+                    idx = [int(m) for m in _re.findall(r"^\[(\d+)\]", user, _re.M)]
+                    return {"results": [{"i": i, "verdict": "NOT_IN_SHEET"} for i in idx]}
+                if "against EACH OTHER" in sys_p:
+                    return {"conflicts": conflicts}
+                return {"issues": []}
+        return _LLM()
+
+    def _cross(self, conflicts):
+        from app.services.report_fact_sheet import claim_audit
+        out = claim_audit(self._llm(conflicts), self.REPORT, self.SHEET, workers=1)
+        return [i for i in out["issues"] if i["source"] == "claims:cross"], out
+
+    def test_a_group_with_one_value_is_not_a_conflict(self):
+        cross, _ = self._cross([{"kind": "conflict", "indices": [0, 1],
+                                 "quantity": "CFO threshold", "values": ["150 bps", "150 bps"],
+                                 "preferred": "", "reason": "listed"}])
+        assert cross == []
+
+    def test_with_a_preferred_value_only_the_dissenting_sentences_are_flagged(self):
+        cross, _ = self._cross([{"kind": "conflict", "indices": [0, 1, 2],
+                                 "quantity": "CFO threshold", "values": ["150 bps", "80 bps"],
+                                 "preferred": "150 bps", "reason": "sheet midpoint"}])
+        assert [i["quote"] for i in cross] == ["The CFO steers at 80 bps."]
+        assert cross[0]["severity"] == "high"
+
+    def test_without_a_preferred_value_all_sides_are_reported_as_medium(self):
+        cross, _ = self._cross([{"kind": "conflict", "indices": [0, 2],
+                                 "quantity": "CFO threshold", "values": ["150 bps", "80 bps"],
+                                 "preferred": "", "reason": "no basis"}])
+        assert len(cross) == 2 and all(i["severity"] == "medium" for i in cross)
+
+    def test_a_flood_is_discarded_whole(self):
+        # 4 claims -> cap is max(30, 0) = 30; simulate a model that returns
+        # 40 groups over the same two sentences.
+        flood = [{"kind": "conflict", "indices": [0, 2], "quantity": f"q{k}",
+                  "values": ["150 bps", "80 bps"], "preferred": "", "reason": "x"} for k in range(40)]
+        cross, out = self._cross(flood)
+        assert cross == [] and out["coverage"]["cross_conflicts"] == 0
+
+
+class TestRepairNeverWidens:
+    def test_wide_inputs_do_not_widen_a_narrow_threshold(self):
+        # Egypt: threshold = price × fx with fx 32–60 and price 250–350 would
+        # propagate to 8,000–21,000. The model asserted ±10%; keep that width
+        # around the recomputed centre.
+        fs = {"metrics": [
+            {"key": "fx", "value": [32, 60], "unit": "EGP per USD"},
+            {"key": "price", "value": [250, 350], "unit": "USD per tonne"},
+            # Model wrote 16,000 ±10% — 16% off the 13,800 the inputs give, so
+            # the repair runs; it must recentre without inheriting the ±47%
+            # the input ranges would propagate.
+            {"key": "threshold", "value": [14400, 17600], "unit": "EGP per tonne",
+             "source": "MODELED", "derived_from": "price * fx"}]}
+        fs, _ = repair_derived_metrics(fs)
+        lo, hi = fs["metrics"][2]["value"]
+        centre = 300 * 46            # 13,800 at the midpoints
+        assert abs((lo + hi) / 2 - centre) < 20
+        assert (hi - lo) / 2 <= centre * 0.10 + 20      # not the propagated ±47%
+
+
+class TestIdentityFormulas:
+    def test_a_formula_that_hands_back_an_input_is_flagged(self):
+        fs = {"metrics": [
+            {"key": "fx", "value": [32, 60], "unit": "EGP per USD"},
+            {"key": "price", "value": 300, "unit": "USD per tonne"},
+            {"key": "threshold", "value": 13800, "unit": "EGP per tonne", "derived_from": "price * fx"},
+            {"key": "fx_trigger", "value": [32, 60], "unit": "EGP per USD",
+             "derived_from": "threshold / price"}]}
+        errs = derived_metric_errors(fs)
+        assert any("fx_trigger" in e and "原样递回来" in e for e in errs)
+
+    def test_a_genuine_derivation_is_not_an_identity(self):
+        fs = {"metrics": [
+            {"key": "a", "value": 2, "unit": "u"}, {"key": "b", "value": 3, "unit": "u"},
+            {"key": "c", "value": 6, "unit": "u", "derived_from": "a * b"}]}
+        assert derived_metric_errors(fs) == []
+
+
+class TestCrossPassGroupsBecomeFewFindings:
+    """Reproduced from the run that produced 267 findings: a 36-mention group
+    over four values, a group of identical values, and '250' beside
+    '250–350'. The fix is per-value, not per-mention."""
+
+    def test_contained_ranges_are_agreement(self):
+        from app.services.report_fact_sheet import _values_disagree
+        assert not _values_disagree(["250", "250–350", "250–280"])
+        assert not _values_disagree(["30.9", "30.9", "30.9"])
+        assert _values_disagree(["12,000", "55,000", "8,000–21,000"])
+        assert _values_disagree(["96–120", "125–140"])
+
+    def test_a_large_group_yields_at_most_a_few_findings(self):
+        from app.services.report_fact_sheet import claim_audit
+        sents = [f"Agency {k} assumes an exchange rate of {v} EGP/USD in its model."
+                 for k, v in enumerate(["30"] * 12 + ["60"] * 12 + ["32"] * 12)]
+        report = "# T\n\n## A — a\n\n" + "\n\n".join(sents) + "\n"
+
+        class _LLM:
+            def chat_json(self, messages, **kw):
+                sys_p = messages[0]["content"]; user = messages[1]["content"]
+                import re as _re
+                if sys_p.startswith("You extract verifiable claims"):
+                    body = user.split("CHAPTER:\n", 1)[1]
+                    ss = [s.strip() for s in body.split("\n") if s.strip()]
+                    return {"claims": [{"sentence": s, "claim": s} for s in ss]}
+                if sys_p.startswith("You check claims"):
+                    idx = [int(m) for m in _re.findall(r"^\[(\d+)\]", user, _re.M)]
+                    return {"results": [{"i": i, "verdict": "NOT_IN_SHEET"} for i in idx]}
+                if "against EACH OTHER" in sys_p:
+                    return {"conflicts": [{"kind": "conflict", "indices": list(range(36)),
+                                           "quantity": "landed wheat cost per tonne",
+                                           "values": ["30", "60", "32"], "preferred": "",
+                                           "reason": "three values for the same quantity"}]}
+                return {"issues": []}
+
+        out = claim_audit(_LLM(), report, "| fx | 50 | EGP per USD |", workers=1)
+        cross = [i for i in out["issues"] if i["source"] == "claims:cross"]
+        assert 1 <= len(cross) <= 8
+        assert out["coverage"]["cross_conflicts"] == len(cross)
+
+
+class TestCrossPassBelievesTheModelAboutSubjects:
+    """When the model's own reason says the values belong to different agents
+    or are assumptions, the group is topic-grouping, not a conflict."""
+
+    REPORT = ("# T\n\n## A — a\n\nThe Finance Ministry assumes 60 EGP/USD.\n\n"
+              "The Central Bank assumes 32 EGP/USD.\n\n"
+              "The deficit trigger is 12,000 EGP per tonne.\n\n"
+              "The deficit trigger is 55,000 EGP per tonne.\n")
+
+    def _llm(self):
+        class _LLM:
+            def chat_json(self, messages, **kw):
+                sys_p = messages[0]["content"]; user = messages[1]["content"]
+                import re as _re
+                if sys_p.startswith("You extract verifiable claims"):
+                    body = user.split("CHAPTER:\n", 1)[1]
+                    ss = [s.strip() for s in body.split("\n") if s.strip()]
+                    return {"claims": [{"sentence": s, "claim": s} for s in ss]}
+                if sys_p.startswith("You check claims"):
+                    idx = [int(m) for m in _re.findall(r"^\[(\d+)\]", user, _re.M)]
+                    return {"results": [{"i": i, "verdict": "NOT_IN_SHEET"} for i in idx]}
+                if "against EACH OTHER" in sys_p:
+                    return {"conflicts": [
+                        {"kind": "conflict", "indices": [0, 1], "quantity": "EGP/USD exchange rate",
+                         "values": ["60", "32"], "subjects": ["Finance Ministry", "Central Bank"],
+                         "preferred": "", "reason": "two agencies' working rates"},
+                        {"kind": "conflict", "indices": [2, 3], "quantity": "deficit-widening trigger",
+                         "values": ["12,000", "55,000"], "subjects": ["report", "report"],
+                         "preferred": "", "reason": "Multiple conflicting values for the same trigger."}]}
+                return {"issues": []}
+        return _LLM()
+
+    def test_agent_assumption_groups_are_dropped_and_real_conflicts_kept(self):
+        from app.services.report_fact_sheet import claim_audit
+        out = claim_audit(self._llm(), self.REPORT, "| x | 1 | u |", workers=1)
+        cross = [i for i in out["issues"] if i["source"] == "claims:cross"]
+        assert {i["quote"] for i in cross} == {"The deficit trigger is 12,000 EGP per tonne.",
+                                                "The deficit trigger is 55,000 EGP per tonne."}
+
+
+class TestCrossPassBelievesAnAdmissionOfAgreement:
+    """Reproduced: the model returned Bull/Base/Bear groups whose own reason
+    read "consistent with 106–115", and a 134-vs-98 group it called "different
+    quantities, not a conflict". Those are not findings."""
+
+    def test_groups_the_model_calls_consistent_are_dropped(self):
+        from app.services.report_fact_sheet import claim_audit
+        report = ("# T\n\n## A — a\n\nBull cost is EGP 106–115 billion.\n\n"
+                  "Bull cost is 10–20% over the EGP 96 billion baseline.\n\n"
+                  "The trigger is 12,000 EGP per tonne.\n\nThe trigger is 55,000 EGP per tonne.\n")
+
+        class _LLM:
+            def chat_json(self, messages, **kw):
+                sys_p = messages[0]["content"]; user = messages[1]["content"]
+                import re as _re
+                if sys_p.startswith("You extract verifiable claims"):
+                    body = user.split("CHAPTER:\n", 1)[1]
+                    ss = [s.strip() for s in body.split("\n") if s.strip()]
+                    return {"claims": [{"sentence": s, "claim": s} for s in ss]}
+                if sys_p.startswith("You check claims"):
+                    idx = [int(m) for m in _re.findall(r"^\[(\d+)\]", user, _re.M)]
+                    return {"results": [{"i": i, "verdict": "NOT_IN_SHEET"} for i in idx]}
+                if "against EACH OTHER" in sys_p:
+                    return {"conflicts": [
+                        {"kind": "conflict", "indices": [0, 1], "quantity": "Bull scenario cost",
+                         "values": ["106–115", "10–20% over baseline (i.e. 105.6–115.2)"],
+                         "subjects": ["report", "report"], "preferred": "",
+                         "reason": "Claim 1's percentage implies 105.6–115.2, consistent with 106–115."},
+                        {"kind": "conflict", "indices": [2, 3], "quantity": "deficit trigger",
+                         "values": ["12,000", "55,000"], "subjects": ["report", "report"],
+                         "preferred": "", "reason": "two values for the same trigger"}]}
+                return {"issues": []}
+
+        out = claim_audit(_LLM(), report, "| x | 1 | u |", workers=1)
+        cross = [i for i in out["issues"] if i["source"] == "claims:cross"]
+        assert {i["quote"] for i in cross} == {"The trigger is 12,000 EGP per tonne.",
+                                                "The trigger is 55,000 EGP per tonne."}
+
+
+class TestValuesInDifferentUnitsAreNotAConflict:
+    def test_a_total_beside_a_per_unit_rate_is_dropped(self):
+        from app.services.report_fact_sheet import _values_disagree
+        assert not _values_disagree(["10–12", "−8.67 to +4.33 per million tonnes"])
+        assert not _values_disagree(["27,600 per year", "2,300 per month"])
+        assert _values_disagree(["10–12", "30–35"])
+
+
+class TestIdentityCheckIsNotFooledByCoincidence:
+    def test_allocation_of_98_times_change_is_a_real_formula(self):
+        # 98 × 22.5 / 100 = 22.05, within 2% of the 22.5 input. Equal by value,
+        # not by construction — perturbing the allocation moves the result.
+        # This false positive burned all three attempts of a local run.
+        fs = {"metrics": [
+            {"key": "allocation", "value": 98, "unit": "EGP billion"},
+            {"key": "change_pct", "value": [18, 27], "unit": "percent"},
+            {"key": "increase", "value": [17.6, 26.5], "unit": "EGP billion",
+             "derived_from": "allocation * change_pct / 100"}]}
+        assert not any("原样递回来" in e for e in derived_metric_errors(fs))
+
+    def test_a_true_pass_through_is_still_caught(self):
+        fs = {"metrics": [
+            {"key": "fx", "value": 50, "unit": "EGP per USD"},
+            {"key": "price", "value": 300, "unit": "USD per tonne"},
+            {"key": "threshold", "value": 15000, "unit": "EGP per tonne", "derived_from": "price * fx"},
+            {"key": "fx_trigger", "value": 50, "unit": "EGP per USD", "derived_from": "threshold / price"}]}
+        assert any("fx_trigger" in e and "原样递回来" in e for e in derived_metric_errors(fs))
+
+
+class TestRepairKeepsAPointAPoint:
+    def test_a_stated_point_is_recentred_not_widened(self):
+        # threshold [5000, 13000] / price 300 propagates to [16.7, 43.3]; the
+        # model stated a point (60), so the repair gives the point 30.
+        fs = {"metrics": [
+            {"key": "threshold", "value": [5000, 13000], "unit": "EGP per tonne"},
+            {"key": "price", "value": 300, "unit": "USD per tonne"},
+            {"key": "fx_trigger", "value": 60, "unit": "EGP per USD", "source": "MODELED",
+             "derived_from": "threshold / price"}]}
+        fs, _ = repair_derived_metrics(fs)
+        assert fs["metrics"][2]["value"] == 30.0
+
+
+class TestFindingsOnOneSentenceAreFoldedTogether:
+    """Two claims from one sentence -> two findings on one quote. Fixing the
+    first rewrites the sentence; the second used to be skipped as no-anchor."""
+
+    def test_second_finding_on_the_same_quote_is_merged_not_orphaned(self):
+        from app.services.report_fact_sheet import apply_audit_autofix
+        q = "Our base case puts the bread line at EGP 98 billion within a total envelope of 130 billion."
+        md = f"# T\n\n## A\n\n{q}\n\nOther text with 5 numbers.\n"
+        audit = {"issues": [
+            {"severity": "high", "type": "fact_sheet_conflict", "quote": q,
+             "problem": "sheet says bread line is EGP 96 billion", "suggestion": "state EGP 96 billion"},
+            {"severity": "high", "type": "fact_sheet_conflict", "quote": q,
+             "problem": "sheet says total envelope is EGP 134 billion", "suggestion": "state 134 billion"}]}
+
+        class _LLM:
+            def chat(self, messages, **kw):
+                return ("Our base case puts the bread line at EGP 96 billion within a total "
+                        "envelope of 134 billion.")
+
+        out_md, results = apply_audit_autofix(_LLM(), md, audit, "sheet")
+        assert results[0]["autofix"] == "applied"
+        assert results[1]["autofix"] == "merged_into_previous"
+        assert "ALSO:" in results[0]["problem"]
+        assert "EGP 96 billion" in out_md and "134 billion" in out_md
+
+
+class TestRepairDoesNotZeroAStatedValue:
+    def test_cancelling_inputs_are_left_to_the_validator(self):
+        fs = {"metrics": [
+            {"key": "spend", "value": 125, "unit": "EGP billion"},
+            {"key": "baseline", "value": 125, "unit": "EGP billion"},
+            {"key": "increase_pct", "value": [0.3, 25], "unit": "percent", "source": "MODELED",
+             "derived_from": "(spend - baseline) / baseline * 100"}]}
+        fs, notes = repair_derived_metrics(fs)
+        assert fs["metrics"][2]["value"] == [0.3, 25]          # untouched
+        assert notes and "inputs cancel" in notes[0]
+        assert derived_metric_errors(fs)                       # still an error for the model to fix
+
+
+class TestAutofixLeavesCitedFiguresAlone:
+    """A fact_sheet_conflict against a cited real-world number is not a licence
+    to change the citation. One run rewrote the OECD's USD 2.2 billion to the
+    sheet's 2.05, FAO's 4.7 million tonnes to the sheet's 4, and dropped the
+    documented 'from 5 piasters' — bending cited facts to fit the model."""
+
+    class _LLM:
+        def chat(self, messages, **kw):
+            return "The OECD confirms the scale: the subsidy cost about USD 2.05 billion in 2024."
+
+    def test_a_sentence_with_a_url_is_not_rewritten(self):
+        from app.services.report_fact_sheet import apply_audit_autofix
+        q = "The OECD confirms the scale: the baladi bread subsidy cost about USD 2.2 billion in 2024"
+        md = f"# T\n\n## A\n\n{q} (OECD, https://www.oecd.org/x).\n\nMore text 1 2 3 4 5.\n"
+        audit = {"issues": [{"severity": "high", "type": "fact_sheet_conflict", "quote": q,
+                             "problem": "sheet says 2.05", "suggestion": "use 2.05"}]}
+        out_md, results = apply_audit_autofix(self._LLM(), md, audit, "sheet")
+        assert results[0]["autofix"] == "skipped_cited_source"
+        assert "USD 2.2 billion" in out_md
+
+    def test_a_named_source_without_a_url_is_also_kept(self):
+        from app.services.report_fact_sheet import apply_audit_autofix
+        q = "The real-world procurement data (4.7 million tonnes at EGP 2,500/ardeb) suggests the offset is costly"
+        md = f"# T\n\n## A\n\n{q}, according to FAO.\n\nMore text 1 2 3 4 5.\n"
+        audit = {"issues": [{"severity": "high", "type": "fact_sheet_conflict", "quote": q,
+                             "problem": "sheet says 4 million", "suggestion": "use 4 million"}]}
+        _, results = apply_audit_autofix(self._LLM(), md, audit, "sheet")
+        assert results[0]["autofix"] == "skipped_cited_source"
+
+    def test_an_uncited_modelled_sentence_is_still_fixed(self):
+        from app.services.report_fact_sheet import apply_audit_autofix
+        q = "The subsidy cost about USD 2.2 billion in the base case of our simulation"
+        md = f"# T\n\n## A\n\n{q}.\n\nMore text 1 2 3 4 5.\n"
+        audit = {"issues": [{"severity": "high", "type": "fact_sheet_conflict", "quote": q,
+                             "problem": "sheet says 2.05", "suggestion": "use 2.05"}]}
+        _, results = apply_audit_autofix(self._LLM(), md, audit, "sheet")
+        assert results[0]["autofix"] == "applied"
