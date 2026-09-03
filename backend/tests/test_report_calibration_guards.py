@@ -1081,3 +1081,24 @@ class TestDerivedMetrics:
             {"key": "double", "value": 200, "unit": "u",
              "derived_from": "lo_hi * 2"}]}
         assert derived_metric_errors(fs) == []
+
+
+class TestProvenanceCarriesTheFormula:
+    """A reviewer working from the API payload never sees fact_sheet.json.
+
+    Without the formula in provenance there is no way to tell, from outside
+    the server, which locked figures were computed and whether the model
+    declared how — which is exactly the check that could not be done on the
+    first Egyptian run after `derived_from` shipped.
+    """
+
+    def test_derived_from_reaches_provenance(self):
+        from app.services.report_fact_sheet import provenance_summary
+        fs = {"currency_unit": "EGP billion", "metrics": [
+            {"key": "fx", "value": 48.5, "unit": "EGP per USD", "source": "WEB"},
+            {"key": "price", "value": 250, "unit": "USD per tonne", "source": "WEB"},
+            {"key": "cost_per_tonne", "value": 12125, "unit": "EGP per tonne",
+             "source": "MODELED", "derived_from": "fx * price"}]}
+        items = {i["label"]: i for i in provenance_summary(fs)["items"]}
+        assert items["cost_per_tonne"]["derived_from"] == "fx * price"
+        assert items["fx"]["derived_from"] == ""

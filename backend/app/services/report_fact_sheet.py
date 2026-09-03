@@ -169,6 +169,20 @@ Rules — violations get the sheet rejected by a machine validator:
    either a ratio, or a currency amount, or a percentage — pick one, say
    which, and give the conversion in `note` if chapters will need another.
 
+   LOCK EACH TRIGGER IN THE UNIT THE READER WILL WATCH. If the question
+   asks "at what exchange rate / price / volume does X happen", the
+   answer to THAT question is a metric on this sheet, with `derived_from`
+   showing how it follows from the threshold — not something a chapter
+   works out from the threshold in prose. A shipped Egyptian sheet locked
+   the deficit-widening threshold as 15,000 EGP/tonne and stopped. The
+   Executive Summary then derived the exchange-rate trigger itself and got
+   "~EGP 52/USD"; the sheet's own numbers (baseline 250 x 48.5 = 12,125,
+   sensitivity 250 EGP/tonne per 1 EGP/USD) put it at 60, and "52" went
+   out seven times including a chapter title. Lock
+     "fx_trigger_deficit_widening": 60, "unit": "EGP per USD",
+     "derived_from": "deficit_threshold_egp_per_tonne / global_wheat_price"
+   and the chapters can only quote it.
+
    BOTH SIDES OF EVERY SUBTRACTION GO ON THE SHEET. Viability reports run
    on "margin = revenue − cost", and locking only the revenue side is how
    this fails. One shipped sheet locked the payment side in four
@@ -2179,6 +2193,11 @@ def provenance_summary(fs: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]
             "unit": _clean(m.get("unit"), 30),
             "source": src,
             "note": _clean(m.get("note"), 220),
+            # The formula a computed figure was locked with, so a reviewer
+            # working from the API payload alone can see WHICH figures were
+            # derived and check them — the raw fact_sheet.json never leaves
+            # the server. Empty for observed / assumed figures.
+            "derived_from": _clean(m.get("derived_from"), 160),
         })
 
     facts = [b for b in (fs.get("baseline_facts") or []) if isinstance(b, dict)]
