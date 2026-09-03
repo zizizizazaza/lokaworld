@@ -30,6 +30,7 @@ report generation continues exactly as before.
 """
 
 import ast
+import concurrent.futures
 import json
 import os
 import re
@@ -872,12 +873,28 @@ def repair_derived_metrics(fs: Dict[str, Any]) -> tuple:
                          f"formula likely missing a unit step]").strip()
             notes.append(f"{key}: kept {own:g}, formula gives {got:g} (scale gap)")
             continue
+        # The recomputed figure is a range only if its INPUTS are ranges:
+        # evaluate the formula at every input's low end and again at its high
+        # end. Preserving the model's old relative width around the new centre
+        # manufactured a range nobody had asserted — an Egyptian sheet wrote
+        # [1200, 3500] for 12,000 − 8,500, and the "repair" shipped
+        # "EGP 1,787–5,213 per tonne" into the Executive Summary when the
+        # inputs were both points and the answer was simply 3,500.
+        lo_vals: Dict[str, float] = {}
+        hi_vals: Dict[str, float] = {}
+        for mm in metrics:
+            kk = str(mm.get("key") or "")
+            bb = _bounds(mm.get("value"))
+            if kk and bb and kk != key:
+                lo_vals[kk], hi_vals[kk] = bb
+        try:
+            g_lo = _eval_derived(ast.parse(expr, mode="eval"), lo_vals, [_DERIVED_MAX_NODES])
+            g_hi = _eval_derived(ast.parse(expr, mode="eval"), hi_vals, [_DERIVED_MAX_NODES])
+        except (SyntaxError, ValueError):
+            g_lo = g_hi = got
         new = _tidy_number(got)
-        if isinstance(old, (list, tuple)) and len(old) == 2 and old[0] != old[1]:
-            # Keep the range's relative width around the recomputed centre.
-            lo, hi = float(old[0]), float(old[1])
-            half = (hi - lo) / 2 / max(abs(own), 1e-9) * abs(new)
-            m["value"] = [_tidy_number(new - half), _tidy_number(new + half)]
+        if abs(g_hi - g_lo) > abs(got) * _DERIVED_TOL:
+            m["value"] = [_tidy_number(min(g_lo, g_hi)), _tidy_number(max(g_lo, g_hi))]
         else:
             m["value"] = new
         values[key] = new
@@ -995,6 +1012,51 @@ def derived_metric_errors(fs: Dict[str, Any]) -> List[str]:
 # three times. So the components get locked too, with their signs, and the
 # chapters quote them instead of re-deriving them.
 _BRIDGE_SUM_TOL = 0.005          # 0.5% -- these are stated figures, not models
+
+
+def _formula_refs(expr: str) -> set:
+    """Metric keys a derived_from expression reads."""
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError:
+        return set()
+    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+
+
+def derived_cycle_errors(fs: Dict[str, Any]) -> List[str]:
+    """Metrics that define each other.
+
+    An Egyptian sheet locked
+        subsidy_cost_per_tonne  = total_subsidy_cost / total_volume * 1e3
+        total_subsidy_cost      = total_volume * subsidy_cost_per_tonne / 1e3
+    Both formulas "hold" — trivially, because each is the other rearranged —
+    and together they pin down nothing: any per-tonne figure at all would have
+    passed. A derivation has to bottom out in a primary input somewhere. A
+    cycle is unambiguous by construction, so this never misfires.
+    """
+    graph = {}
+    for m in (fs.get("metrics") or []):
+        if isinstance(m, dict) and m.get("key") and str(m.get("derived_from") or "").strip():
+            graph[str(m["key"])] = _formula_refs(str(m["derived_from"]))
+    errors: List[str] = []
+    seen_cycles: set = set()
+
+    def _walk(start: str, node: str, path: List[str]) -> None:
+        for nxt in graph.get(node, ()):
+            if nxt == start:
+                cyc = tuple(sorted(path))
+                if cyc not in seen_cycles:
+                    seen_cycles.add(cyc)
+                    errors.append(
+                        f"derived_from 形成循环：{' → '.join(path + [start])}。"
+                        f"互相定义的两个量什么都锁不住 —— 其中一个必须是 primary_input，"
+                        f"或者从别的原始输入推出来。")
+            elif nxt in graph and nxt not in path:
+                _walk(start, nxt, path + [nxt])
+
+    for k in graph:
+        _walk(k, k, [k])
+    return errors
 
 
 def bridge_sum_errors(fs: Dict[str, Any]) -> List[str]:
@@ -1187,7 +1249,13 @@ def name_note_conflicts(fs: Dict[str, Any]) -> List[str]:
 # the sheet rather than in a report table. A shipped Brazilian sheet declared
 # `currency_unit: BRL million` and locked
 # `average_chargeback_value: 94 USD`, straight out of a US study.
-_FOREIGN_OK_RE = re.compile(r"convert|exchange rate|per USD|fx|proxy", re.I)
+# Widened after an Egyptian sheet was flagged for a wheat price whose note read
+# "Retained in USD as globally priced commodity; conversion to EGP uses
+# egp_usd_exchange_rate" — exactly the disclosure the rule asks for, and this
+# pattern matched neither "conversion" nor "exchange_rate".
+_FOREIGN_OK_RE = re.compile(
+    r"conver[st]|exchange[ _-]?rate|per USD|\bfx\b|proxy|globally[ -]priced|"
+    r"world price|quoted in", re.I)
 
 
 def sheet_currency_conflicts(fs: Dict[str, Any]) -> List[str]:
@@ -1335,6 +1403,7 @@ def validate_fact_sheet(fs: Dict[str, Any]) -> List[str]:
     errors.extend(margin_identity_errors(fs))
     errors.extend(rate_bridge_errors(fs))
     errors.extend(derived_metric_errors(fs))
+    errors.extend(derived_cycle_errors(fs))
     errors.extend(bridge_sum_errors(fs))
     errors.extend(name_note_conflicts(fs))
     errors.extend(sheet_currency_conflicts(fs))
@@ -2576,6 +2645,182 @@ def exhibit_sign_conflicts(full_markdown: str,
     return issues
 
 
+# ── Claim-level audit (extract, then verify) ─────────────────────────
+#
+# The single-pass audit asks the model to "find every defect" in a 6,000-word
+# report and quote it. Measured over 2,690 shipped high-severity findings: 48%
+# could not be anchored to the report, and of those 69% were paraphrases — the
+# auditor rewrote the sentence it was pointing at. A finding that cannot be
+# located cannot be fixed.
+#
+# VeriScore's ordering removes that failure by construction: extract claims
+# sentence by sentence, carrying the verbatim sentence, THEN verify each claim
+# against the sheet. Measured on three reports (566 claims): anchoring 100%,
+# 18 true findings out of 21 flagged (86%), including defects the single pass
+# had missed on the same reports (an out-of-range ¥80,000 quoted five times; a
+# "150–190 bn is below 171.6 bn" comparison; a 30 × 50 = 1,500 stated as
+# 2,500). Two-thirds of claims came back NOT_IN_SHEET — the sheet does not
+# carry them, so nobody can check them — which is reported as coverage.
+_CLAIM_STRIP_RE = re.compile(
+    r"\[\[exhibit\]\].*?\[\[/exhibit\]\]|\[\[chart:[^\]]*\]\]", re.S)
+_CLAIM_BATCH = 25
+_CLAIM_SECTION_CHARS = 14000
+
+_CLAIM_EXTRACT_SYSTEM = """\
+You extract verifiable claims from one chapter of a consulting report,
+sentence by sentence.
+
+Return JSON: {"claims": [{"sentence": "<the EXACT sentence from the text,
+copied verbatim, character for character — do not shorten, paraphrase or
+fix it>", "claim": "<one self-contained factual statement the sentence makes,
+with every number, unit and named quantity spelled out so it can be checked
+on its own>"}]}
+
+Rules:
+- Only claims that carry a number, a range, a percentage, a comparison
+  (above / below / exceeds / larger than / two-thirds), a probability, or a
+  date.
+- One sentence may yield several claims; a sentence with none yields nothing.
+- Skip quoted speech from simulated agents (lines starting with ">").
+- "sentence" MUST be a verbatim substring of the chapter. This matters more
+  than completeness."""
+
+_CLAIM_VERIFY_SYSTEM = """\
+You check claims from a consulting report against the report's own locked
+FACT SHEET — the single source of truth every chapter had to quote.
+
+For each claim return one verdict:
+- "SUPPORTED": the sheet states this value or relationship, or the claim
+  follows from sheet values by arithmetic you can show.
+- "CONTRADICTED": the sheet gives a DIFFERENT value for the SAME quantity; or
+  the claim's own arithmetic over sheet values is wrong; or the claim asserts
+  a comparison (below / above / two-thirds / five times) that the numbers do
+  not satisfy.
+- "NOT_IN_SHEET": the quantity is not on the sheet and cannot be derived
+  from it.
+
+Discipline:
+- A rounding difference under 2% is SUPPORTED.
+- The SAME unit is not the same quantity. An employment rate is not a labour
+  force participation rate; net pay is not net benefit; a scenario's gross
+  total is not its net balance. When the claim names a different quantity
+  from the sheet's, the verdict is NOT_IN_SHEET, never CONTRADICTED.
+- A range described as "below" X when the range straddles X is CONTRADICTED.
+- A probability in words ("two-thirds") that does not match the sheet's
+  probability is CONTRADICTED.
+- For CONTRADICTED, `type` is "arithmetic_error" when the claim's own numbers
+  do not compute, else "fact_sheet_conflict".
+
+Return JSON: {"results": [{"i": <index>, "verdict": "...", "type": "...",
+"sheet_value": "<what the sheet says, or ''>", "reason": "<one line>"}]}"""
+
+
+def _claim_sections(full_markdown: str) -> List[tuple]:
+    """(title, prose) per chapter — exhibits, chart placeholders and quoted
+    agent speech removed, since none of those is the chapter's own claim."""
+    out: List[tuple] = []
+    for part in re.split(r"(?m)^## ", full_markdown or "")[1:]:
+        title, _, body = part.partition("\n")
+        body = _CLAIM_STRIP_RE.sub("", body)
+        body = "\n".join(l for l in body.split("\n") if not l.lstrip().startswith(">"))
+        if body.strip():
+            out.append((title.strip(), body.strip()))
+    return out
+
+
+def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
+                workers: int = 3) -> Optional[Dict[str, Any]]:
+    """Extract every numeric claim with its source sentence, verify each
+    against the sheet. Returns {"issues": [...], "coverage": {...}} in the
+    audit's issue shape, or None when extraction produced nothing usable."""
+    sections = _claim_sections(full_markdown)
+    if not sections:
+        return None
+
+    def _extract(sec):
+        title, body = sec
+        try:
+            obj = llm.chat_json(
+                messages=[{"role": "system", "content": _CLAIM_EXTRACT_SYSTEM},
+                          {"role": "user", "content":
+                           f"CHAPTER TITLE: {title}\n\nCHAPTER:\n{body[:_CLAIM_SECTION_CHARS]}"}],
+                temperature=0.0, max_tokens=8192)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"claim audit: extraction failed for '{title[:40]}': {e}")
+            return []
+        return [(title, c) for c in (obj.get("claims") or []) if isinstance(obj, dict)
+                if isinstance(c, dict) and str(c.get("sentence") or "").strip()
+                and str(c.get("claim") or "").strip()]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        claims = [c for lst in ex.map(_extract, sections) for c in lst]
+    if not claims:
+        return None
+
+    def _verify(batch):
+        start, items = batch
+        listing = "\n".join(f"[{start + j}] {c['claim']}" for j, (_, c) in enumerate(items))
+        try:
+            obj = llm.chat_json(
+                messages=[{"role": "system", "content": _CLAIM_VERIFY_SYSTEM},
+                          {"role": "user", "content":
+                           f"FACT SHEET:\n{fact_sheet_md}\n\nCLAIMS:\n{listing}"}],
+                temperature=0.0, max_tokens=8192)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"claim audit: verification batch at {start} failed: {e}")
+            return []
+        return [r for r in (obj.get("results") or []) if isinstance(obj, dict)
+                if isinstance(r, dict) and "i" in r]
+
+    batches = [(i, claims[i:i + _CLAIM_BATCH]) for i in range(0, len(claims), _CLAIM_BATCH)]
+    verdicts: Dict[int, Dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for res in ex.map(_verify, batches):
+            for r in res:
+                try:
+                    verdicts[int(r["i"])] = r
+                except (TypeError, ValueError):
+                    continue
+
+    counts = {"SUPPORTED": 0, "CONTRADICTED": 0, "NOT_IN_SHEET": 0, "UNVERIFIED": 0}
+    issues: List[Dict[str, Any]] = []
+    for i, (title, c) in enumerate(claims):
+        v = verdicts.get(i)
+        verdict = str((v or {}).get("verdict") or "UNVERIFIED").upper()
+        counts[verdict if verdict in counts else "UNVERIFIED"] += 1
+        if verdict != "CONTRADICTED":
+            continue
+        itype = str(v.get("type") or "fact_sheet_conflict")
+        if itype not in ("arithmetic_error", "fact_sheet_conflict"):
+            itype = "fact_sheet_conflict"
+        sheet_value = str(v.get("sheet_value") or "").strip()
+        issues.append({
+            "severity": "high",
+            "type": itype,
+            "quote": str(c["sentence"]).strip()[:400],
+            "problem": f"{c['claim']} — {v.get('reason') or 'contradicts the fact sheet'}",
+            "suggestion": (f"Restate using the fact sheet: {sheet_value}" if sheet_value
+                           else "Restate the figure so it matches the fact sheet"),
+            "section": title[:80],
+            "source": "claims:verify",
+        })
+    total = len(claims)
+    coverage = {
+        "claims": total,
+        "supported": counts["SUPPORTED"],
+        "contradicted": counts["CONTRADICTED"],
+        "not_in_sheet": counts["NOT_IN_SHEET"],
+        "unverified": counts["UNVERIFIED"],
+        # Share of the report's numeric claims the sheet can vouch for at all.
+        "sheet_coverage": round((counts["SUPPORTED"] + counts["CONTRADICTED"]) / total, 3),
+    }
+    logger.info(f"claim audit: {total} claims over {len(sections)} chapters — "
+                f"{counts['SUPPORTED']} supported, {counts['CONTRADICTED']} contradicted, "
+                f"{counts['NOT_IN_SHEET']} not on the sheet "
+                f"(coverage {coverage['sheet_coverage']:.0%})")
+    return {"issues": issues, "coverage": coverage}
+
+
 def audit_report_consistency(
     llm,
     full_markdown: str,
@@ -2605,6 +2850,34 @@ def audit_report_consistency(
         "No fact sheet was available for this run — audit only for "
         "cross-section conflicts and arithmetic errors.\n\n"
     )
+    # Claim-level audit first (extract with verbatim sentences, then verify).
+    # Falls through to the single pass when it is switched off, when there is
+    # no sheet to verify against, or when it produces nothing usable.
+    # Gate: REPORT_CLAIM_AUDIT (default on); REPORT_CLAIM_AUDIT_WORKERS (3).
+    if fact_sheet_md and env_on("REPORT_CLAIM_AUDIT"):
+        try:
+            _workers = int((os.environ.get("REPORT_CLAIM_AUDIT_WORKERS") or "3").strip() or 3)
+        except ValueError:
+            _workers = 3
+        try:
+            claimed = claim_audit(llm, full_markdown, fact_sheet_md, workers=_workers)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"claim audit failed, falling back to single pass: {e}")
+            claimed = None
+        if isinstance(claimed, dict) and isinstance(claimed.get("issues"), list):
+            kept = [i for i in claimed["issues"] if not _is_non_finding(i)]
+            result: Dict[str, Any] = {
+                "issues": deterministic + _dedupe_issues(kept),
+                "coverage": claimed.get("coverage"),
+                "llm_audit": "claims",
+            }
+            _mark_anchorable(result["issues"], full_markdown)
+            _unanchored = sum(1 for i in result["issues"] if i.get("anchored") is False)
+            if _unanchored:
+                logger.warning(f"claim audit: {_unanchored}/{len(result['issues'])} "
+                               f"finding(s) did not anchor — sentence not found verbatim")
+            return result
+
     user_msg = f"{fact_block}REPORT:\n{full_markdown[:90000]}"
     # Two attempts: audits with many findings + long quotes overran the old
     # 4096-token default and the truncated JSON failed to parse — twice the

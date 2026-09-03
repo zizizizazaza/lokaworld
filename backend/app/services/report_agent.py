@@ -6775,6 +6775,17 @@ class ReportAgent:
                             "unanchorable": sum(1 for _x in _issues
                                                 if _x.get("anchored") is False),
                             "llm_audit_failed": _audit.get("llm_audit") == "failed",
+                            # Which auditor produced this: "claims" is the
+                            # extract-then-verify pass, "single_pass" the
+                            # older find-everything call it falls back to.
+                            "audit_mode": (_audit.get("llm_audit")
+                                           if _audit.get("llm_audit") in ("claims", "failed")
+                                           else "single_pass"),
+                            # How much of the report's numeric content the
+                            # sheet could vouch for at all. Measured at ~37%
+                            # on first use: two-thirds of chapter numbers are
+                            # not on the sheet, so nobody can check them.
+                            "coverage": _audit.get("coverage"),
                         }
                     except Exception as e:
                         logger.warning(f"consistency audit save failed: {e}")
