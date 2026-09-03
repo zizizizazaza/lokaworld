@@ -40,6 +40,7 @@ from app.services.report_fact_sheet import (  # noqa: E402
     _autofix_alters_operands,
     bridge_sum_errors,
     degenerate_range_errors,
+    derived_cycle_errors,
     derived_metric_errors,
     exhibit_contradictions,
     exhibit_sign_conflicts,
@@ -1432,3 +1433,154 @@ class TestForcedFinalMarkupAndKeyRepair:
         text = "royalty of 3% (fact sheet, 3% ad valorem) applies to annual_fiscal_revenue_lithium_clp."
         out, n = ra._replace_leaked_keys(text, self.FS)
         assert n == 1 and "(fact sheet, 3% ad valorem)" in out
+
+
+class TestDerivedCycles:
+    """Two metrics that define each other lock nothing."""
+
+    def test_the_egyptian_pair_is_flagged(self):
+        fs = {"metrics": [
+            {"key": "total_volume", "value": 14.3, "unit": "million tonnes"},
+            {"key": "per_tonne", "value": 12000, "unit": "EGP per tonne",
+             "derived_from": "total_cost / total_volume * 1e3"},
+            {"key": "total_cost", "value": 171.6, "unit": "EGP billion",
+             "derived_from": "total_volume * per_tonne / 1e3"}]}
+        errs = derived_cycle_errors(fs)
+        assert len(errs) == 1 and "per_tonne" in errs[0] and "total_cost" in errs[0]
+
+    def test_a_chain_that_bottoms_out_is_fine(self):
+        fs = {"metrics": [
+            {"key": "a", "value": 2, "unit": "u"},
+            {"key": "b", "value": 4, "unit": "u", "derived_from": "a * 2"},
+            {"key": "c", "value": 8, "unit": "u", "derived_from": "b * 2"}]}
+        assert derived_cycle_errors(fs) == []
+
+    def test_reported_once_regardless_of_entry_point(self):
+        fs = {"metrics": [
+            {"key": "x", "value": 1, "unit": "u", "derived_from": "y"},
+            {"key": "y", "value": 1, "unit": "u", "derived_from": "z"},
+            {"key": "z", "value": 1, "unit": "u", "derived_from": "x"}]}
+        assert len(derived_cycle_errors(fs)) == 1
+
+
+class TestRecomputedRangesComeFromTheInputs:
+    """A repaired figure is a range only if its inputs are."""
+
+    def test_point_inputs_give_a_point(self):
+        # Egypt: model wrote [1200, 3500] for 12,000 − 8,500. The answer is
+        # 3,500, not a manufactured [1787, 5213].
+        fs = {"metrics": [
+            {"key": "per_tonne", "value": 12000, "unit": "EGP per tonne"},
+            {"key": "increase", "value": [1200, 3500], "unit": "EGP per tonne",
+             "source": "MODELED", "derived_from": "per_tonne - 8500"}]}
+        fs, _ = repair_derived_metrics(fs)
+        assert fs["metrics"][1]["value"] == 3500
+
+    def test_range_inputs_propagate(self):
+        fs = {"metrics": [
+            {"key": "mdr", "value": [2.5, 3.0], "unit": "percent"},
+            {"key": "pix", "value": 0.5, "unit": "percent"},
+            {"key": "bps", "value": [60, 80], "unit": "basis points",
+             "source": "MODELED", "derived_from": "(mdr - pix) * 100"}]}
+        fs, _ = repair_derived_metrics(fs)
+        assert fs["metrics"][2]["value"] == [200.0, 250.0]
+
+
+class TestCurrencyDisclosureWording:
+    def test_the_egyptian_wheat_note_is_accepted(self):
+        fs = {"currency_unit": "EGP billion", "metrics": [{
+            "key": "global_wheat_price", "value": 250, "unit": "USD per tonne",
+            "note": "Retained in USD as globally priced commodity; conversion to "
+                    "EGP uses egp_usd_exchange_rate (50 EGP/USD)."}]}
+        assert sheet_currency_conflicts(fs) == []
+
+
+class TestClaimLevelAudit:
+    """Extract claims with their verbatim sentence, then verify — so every
+    finding anchors by construction. Measured on 566 claims: 100% anchored,
+    18 of 21 flagged were real; the single pass anchored ~50% on the same
+    class of report and had missed several of the 18."""
+
+    REPORT = (
+        "# T\n\n## Executive Summary — x\n\n"
+        "The Bull path lands at EGP 150–190 billion, below the EGP 171.6 billion baseline.\n\n"
+        "The programme covers 14.3 million tonnes of wheat.\n\n"
+        "> [SIM] A minister (simulated): \"Above 70 we widen the deficit.\"\n\n"
+        "## Core Findings — y\n\n"
+        "Imports are 60–70% of supply.\n"
+    )
+    SHEET = "| total wheat volume | 14.3 | million tonnes |\n| imports | 10.8 | million tonnes |"
+
+    class _LLM:
+        def __init__(self):
+            self.calls = []
+
+        def chat_json(self, messages, **kw):
+            sys_p = messages[0]["content"]
+            user = messages[1]["content"]
+            self.calls.append(sys_p[:30])
+            if sys_p.startswith("You extract verifiable claims"):
+                body = user.split("CHAPTER:\n", 1)[1]
+                sents = [s.strip() for s in body.replace("\n\n", "\n").split("\n")
+                         if s.strip() and any(ch.isdigit() for ch in s)]
+                return {"claims": [{"sentence": s, "claim": "CLAIM: " + s} for s in sents]}
+            if sys_p.startswith("You check claims"):
+                idx = [int(m) for m in __import__("re").findall(r"\[(\d+)\]", user)]
+                verdicts = ["CONTRADICTED", "SUPPORTED", "CONTRADICTED"]
+                out = []
+                for k, i in enumerate(idx):
+                    v = verdicts[i % 3] if i < 3 else "NOT_IN_SHEET"
+                    out.append({"i": i, "verdict": v, "type": "fact_sheet_conflict",
+                                "sheet_value": "14.3 Mt" if v == "CONTRADICTED" else "",
+                                "reason": "range straddles baseline" if i == 0 else "share is 75%"})
+                return {"results": out}
+            return {"issues": []}          # the old single-pass prompt
+
+    def test_findings_quote_the_source_sentence_and_anchor(self, monkeypatch):
+        from app.services.report_fact_sheet import audit_report_consistency
+        monkeypatch.setenv("REPORT_CLAIM_AUDIT", "1")
+        llm = self._LLM()
+        out = audit_report_consistency(llm, self.REPORT, self.SHEET, fact_sheet={"metrics": []})
+        assert out["llm_audit"] == "claims"
+        assert out["coverage"]["claims"] == 3
+        assert out["coverage"]["contradicted"] == 2 and out["coverage"]["supported"] == 1
+        assert all(i["anchored"] is True for i in out["issues"])
+        quotes = {i["quote"] for i in out["issues"]}
+        assert "The Bull path lands at EGP 150–190 billion, below the EGP 171.6 billion baseline." in quotes
+        assert "Imports are 60–70% of supply." in quotes
+        assert all(i["severity"] == "high" and i["type"] == "fact_sheet_conflict" for i in out["issues"])
+
+    def test_agent_quotes_are_not_extracted(self, monkeypatch):
+        from app.services.report_fact_sheet import claim_audit
+        monkeypatch.setenv("REPORT_CLAIM_AUDIT", "1")
+        out = claim_audit(self._LLM(), self.REPORT, self.SHEET, workers=1)
+        assert not any("Above 70" in i["quote"] for i in out["issues"])
+
+    def test_switched_off_falls_back_to_single_pass(self, monkeypatch):
+        from app.services.report_fact_sheet import audit_report_consistency
+        monkeypatch.setenv("REPORT_CLAIM_AUDIT", "0")
+        llm = self._LLM()
+        out = audit_report_consistency(llm, self.REPORT, self.SHEET, fact_sheet={"metrics": []})
+        assert out.get("llm_audit") != "claims"
+        assert not any(c.startswith("You extract") for c in llm.calls)
+
+    def test_no_sheet_means_single_pass(self, monkeypatch):
+        from app.services.report_fact_sheet import audit_report_consistency
+        monkeypatch.setenv("REPORT_CLAIM_AUDIT", "1")
+        llm = self._LLM()
+        out = audit_report_consistency(llm, self.REPORT, None, fact_sheet=None)
+        assert not any(c.startswith("You extract") for c in llm.calls)
+        assert out is not None
+
+    def test_extraction_failure_falls_back_not_crashes(self, monkeypatch):
+        from app.services.report_fact_sheet import audit_report_consistency
+
+        class _Boom(self._LLM):
+            def chat_json(self, messages, **kw):
+                if messages[0]["content"].startswith("You extract"):
+                    raise RuntimeError("boom")
+                return super().chat_json(messages, **kw)
+
+        monkeypatch.setenv("REPORT_CLAIM_AUDIT", "1")
+        out = audit_report_consistency(_Boom(), self.REPORT, self.SHEET, fact_sheet={"metrics": []})
+        assert out is not None and out.get("llm_audit") != "claims"
