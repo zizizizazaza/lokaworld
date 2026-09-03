@@ -800,15 +800,92 @@ def _describe_gap(got: float, own: float) -> str:
     reads like a wrong figure, not a missing x1000. When the two differ by a
     clean power of ten, say so, and name the usual suspects.
     """
+    k = _scale_gap_power(got, own)
+    if k:
+        return (f"差 {10 ** k:,} 倍 —— 像是单位换算漏了一步"
+                f"（kg↔吨、million↔billion、%↔小数）")
     if own == 0 or got == 0:
         return f"差 {abs(got - own):g}"
-    ratio = abs(own / got)
+    return f"差 {abs(got - own) / abs(own):.0%}"
+
+
+def _scale_gap_power(got: float, own: float) -> int:
+    """10^k by which a formula's result and its value differ — 0 if not a
+    clean power of ten (within 5%). A clean power almost always means a unit
+    step is missing from the FORMULA (kg→tonne, million→billion), so the value
+    is the side to trust; any other ratio means the value was written by hand
+    and the formula is the model's actual reasoning."""
+    if own == 0 or got == 0:
+        return 0
     import math
+    ratio = abs(own / got)
     k = round(math.log10(ratio))
     if abs(k) >= 1 and abs(ratio / (10 ** k) - 1) <= 0.05:
-        return (f"差 {10 ** abs(k):,} 倍 —— 像是单位换算漏了一步"
-                f"（kg↔吨、million↔billion、%↔小数）")
-    return f"差 {abs(got - own) / abs(own):.0%}"
+        return abs(k)
+    return 0
+
+
+def repair_derived_metrics(fs: Dict[str, Any]) -> tuple:
+    """Make every declared formula and its value agree, in code, before a
+    single LLM retry is spent. Returns (fs, notes).
+
+    A Brazilian sheet locked "PIX cost savings vs cards = 60–80 bps" with the
+    formula (credit MDR − PIX cost) × 100; its own inputs give 225. The
+    validator rejected it twice, the fallback then locked it as written, and
+    "60–80 bps" became the report's title, repeated 27 times, while the body
+    said "190–250 bps gross, not the headline 60–80 bps" and blamed the sheet.
+    Four of that sheet's five formulas failed; every one was decidable here.
+
+    Rule: inputs are facts, the derived figure is a conclusion — when they
+    disagree, recompute the conclusion. The one exception is a clean power-of-
+    ten gap, which is a missing unit step in the FORMULA (an Egyptian sheet
+    wrote volume × 2000 / 150 / 1e9 for a value of 46.7 and got 0.0467): keep
+    the value, flag the formula. Every change is written into the metric's
+    `note`, so provenance shows what the model wrote and what replaced it.
+    """
+    metrics = [m for m in (fs.get("metrics") or []) if isinstance(m, dict)]
+    values: Dict[str, float] = {}
+    for m in metrics:
+        v = _midpoint(m.get("value"))
+        if v is not None and m.get("key"):
+            values[str(m.get("key"))] = v
+    notes: List[str] = []
+    for m in metrics:
+        expr = str(m.get("derived_from") or "").strip()
+        own = _midpoint(m.get("value"))
+        if not expr or own is None:
+            continue
+        key = str(m.get("key") or "?")
+        try:
+            got = _eval_derived(ast.parse(expr, mode="eval"),
+                                {k: v for k, v in values.items() if k != key},
+                                [_DERIVED_MAX_NODES])
+        except (SyntaxError, ValueError):
+            continue                     # validator reports these; nothing to recompute
+        if abs(got - own) <= max(abs(own) * _DERIVED_TOL, 1e-9):
+            continue
+        old = m.get("value")
+        if _scale_gap_power(got, own):
+            m["note"] = (str(m.get("note") or "").rstrip() +
+                         f" [formula suspect: derived_from evaluates to {got:g}, "
+                         f"a clean power of ten from the stated {own:g} — value kept, "
+                         f"formula likely missing a unit step]").strip()
+            notes.append(f"{key}: kept {own:g}, formula gives {got:g} (scale gap)")
+            continue
+        new = _tidy_number(got)
+        if isinstance(old, (list, tuple)) and len(old) == 2 and old[0] != old[1]:
+            # Keep the range's relative width around the recomputed centre.
+            lo, hi = float(old[0]), float(old[1])
+            half = (hi - lo) / 2 / max(abs(own), 1e-9) * abs(new)
+            m["value"] = [_tidy_number(new - half), _tidy_number(new + half)]
+        else:
+            m["value"] = new
+        values[key] = new
+        m["note"] = (str(m.get("note") or "").rstrip() +
+                     f" [recomputed from derived_from: model wrote {old}, "
+                     f"formula gives {got:g}]").strip()
+        notes.append(f"{key}: {old} -> {m['value']} (formula {got:g})")
+    return fs, notes
 
 _ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)
 
@@ -1744,6 +1821,23 @@ def _check_note_arithmetic(llm, fs: Dict[str, Any]) -> List[str]:
 _BIG_MONEY_UNIT_RE = re.compile(r"(?:billion|million|\bbn\b|\bmn\b|trillion)", re.I)
 
 
+def _tidy_number(x):
+    """A locked figure at the precision a reader would write it: one decimal
+    from 10 upward, three significant figures below. Absolute one-decimal
+    rounding turned a recomputed 0.056 BRL million into 0.1 (a 78% change)
+    and a repaired range into [0.0, 0.2], which then failed the very formula
+    check that had produced it."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return x
+    if isinstance(x, int):
+        return x
+    if x == 0:
+        return 0.0
+    if abs(x) >= 10:
+        return round(x, 1)
+    return float(f"{x:.3g}")
+
+
 def _round_locked_money(fs):
     """Round modelled money figures in billion/million units to one decimal.
 
@@ -1766,9 +1860,9 @@ def _round_locked_money(fs):
             continue
         v = m.get("value")
         if isinstance(v, float):
-            m["value"] = round(v, 1)
+            m["value"] = _tidy_number(v)
         elif isinstance(v, list) and len(v) == 2:
-            m["value"] = [round(x, 1) if isinstance(x, float) else x for x in v]
+            m["value"] = [_tidy_number(x) for x in v]
     return fs
 
 
@@ -1806,7 +1900,11 @@ def build_fact_sheet(
     countries: Optional[List[str]] = None,
     baseline_summary: Optional[str] = None,
     unit_estimates: Optional[List[Dict[str, Any]]] = None,
-    max_attempts: int = 2,
+    # Three, not two: with repair_derived_metrics settling the decidable
+    # errors in code after each attempt, the third try is rarely reached —
+    # and when it is, one more model pass is cheap next to locking a sheet
+    # the fallback still had to flag.
+    max_attempts: int = 3,
 ) -> Optional[Dict[str, Any]]:
     """Generate + machine-validate the fact sheet. None on failure (report
     generation then proceeds without one, exactly the old behaviour).
@@ -1897,6 +1995,16 @@ def build_fact_sheet(
                 errors = ["response was not a JSON object"]
             else:
                 errors = validate_fact_sheet(fs)
+                if errors:
+                    # Code first, model second. Anything a declared formula
+                    # can settle is settled here, so the LLM retry — and the
+                    # fallback after it — only ever see what code could not.
+                    fs, _fixes = repair_derived_metrics(fs)
+                    if _fixes:
+                        logger.warning(f"fact sheet attempt {attempt}: repaired "
+                                       f"{len(_fixes)} derived metric(s) in code "
+                                       f"— {_fixes}")
+                        errors = validate_fact_sheet(fs)
                 if _is_structurally_usable(fs):
                     last_fs, last_errors = fs, errors
             if not errors:
