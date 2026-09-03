@@ -6742,6 +6742,17 @@ class ReportAgent:
                                     if x.get("severity") == "high")
                         _fixed_n = sum(1 for x in _issues
                                        if x.get("autofix") == "applied")
+                        # Findings folded into another finding on the same
+                        # sentence were addressed by that sentence's rewrite.
+                        _merged_n = sum(1 for x in _issues
+                                        if x.get("autofix") == "merged_into_previous"
+                                        and x.get("severity") == "high")
+                        # A cited real-world figure the sheet disagrees with is
+                        # left as cited on purpose; that is the right outcome,
+                        # not an unresolved defect — but it is worth seeing.
+                        _cited_n = sum(1 for x in _issues
+                                       if x.get("autofix") == "skipped_cited_source"
+                                       and x.get("severity") == "high")
                         logger.info(
                             f"consistency audit: {len(_issues)} issue(s) "
                             f"({_high} high, {_fixed_n} auto-fixed) "
@@ -6762,7 +6773,8 @@ class ReportAgent:
                             "auto_fixed": _fixed_n,
                             # What a reader actually needs: how many severe
                             # numeric defects the audit found and could NOT fix.
-                            "unresolved_high": max(_high - _fixed_n, 0),
+                            "unresolved_high": max(_high - _fixed_n - _merged_n - _cited_n, 0),
+                            "cited_source_kept": _cited_n,
                             "by_type": _by_type,
                             "deterministic": sum(
                                 1 for _x in _issues

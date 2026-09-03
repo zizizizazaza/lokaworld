@@ -866,6 +866,17 @@ def repair_derived_metrics(fs: Dict[str, Any]) -> tuple:
         if abs(got - own) <= max(abs(own) * _DERIVED_TOL, 1e-9):
             continue
         old = m.get("value")
+        # A formula that comes out at ZERO for a value the model stated as
+        # clearly non-zero is not a wrong value to recompute — it is inputs
+        # that cancel. One sheet locked subsidy_expenditure = 125 and
+        # baseline_subsidy_expenditure = 125, so "(expenditure − baseline) /
+        # baseline" made the report's headline cost increase 0.0% under a
+        # devaluation shock. Leave the value; the validator's mismatch error
+        # sends the model back to the inputs, which is where the defect is.
+        if abs(got) <= 1e-9 and abs(own) > 1e-9:
+            notes.append(f"{key}: formula gives 0 for a stated {own:g} — inputs cancel; "
+                         f"not repaired, left for the validator")
+            continue
         if _scale_gap_power(got, own):
             m["note"] = (str(m.get("note") or "").rstrip() +
                          f" [formula suspect: derived_from evaluates to {got:g}, "
@@ -893,8 +904,23 @@ def repair_derived_metrics(fs: Dict[str, Any]) -> tuple:
         except (SyntaxError, ValueError):
             g_lo = g_hi = got
         new = _tidy_number(got)
-        if abs(g_hi - g_lo) > abs(got) * _DERIVED_TOL:
-            m["value"] = [_tidy_number(min(g_lo, g_hi)), _tidy_number(max(g_lo, g_hi))]
+        prop_half = abs(g_hi - g_lo) / 2
+        # Never let a repair WIDEN what the model asserted. Propagating wide
+        # input ranges (fx 32–60 × wheat 250–350) turned one sheet's "deficit
+        # threshold" into 8,000–21,000 EGP/tonne — a threshold spanning 2.6x is
+        # not a threshold, and the chapters duly reported it as one. The
+        # tighter of the two defensible widths wins: the propagated one, or
+        # the model's own relative width recentred on the recomputed value.
+        if isinstance(old, (list, tuple)) and len(old) == 2 and own:
+            own_half = abs(float(old[1]) - float(old[0])) / 2 / abs(own) * abs(got)
+            half = min(prop_half, own_half)
+        else:
+            # The model stated a POINT. A repair recentres it; it does not
+            # hand back the inputs' spread as a new range — one run turned a
+            # stated 60 EGP/USD into "[16.7, 43.3]" that way.
+            half = 0.0
+        if half > abs(got) * _DERIVED_TOL:
+            m["value"] = [_tidy_number(got - half), _tidy_number(got + half)]
         else:
             m["value"] = new
         values[key] = new
@@ -957,6 +983,8 @@ def derived_metric_errors(fs: Dict[str, Any]) -> List[str]:
         v = _midpoint(m.get("value"))
         if v is not None and m.get("key"):
             values[str(m.get("key"))] = v
+    formulas = {str(m.get("key")): str(m.get("derived_from") or "")
+                for m in metrics if m.get("key") and m.get("derived_from")}
 
     errors: List[str] = []
     for m in metrics:
@@ -983,6 +1011,45 @@ def derived_metric_errors(fs: Dict[str, Any]) -> List[str]:
                           f"只能用本表其它 metric 的 key 和 + - * / 。"
                           f"「{expr[:70]}」")
             continue
+        # A formula that reduces to one of its own inputs locks nothing. An
+        # Egyptian sheet defined threshold = price × fx and then
+        # fx_trigger = threshold / price — so the "trigger" was the input fx
+        # range (32–60) handed back, and the report announced a deficit
+        # trigger "at EGP/USD 32–60", i.e. anywhere at all.
+        # Inputs are followed one hop through the sheet's own formulas: the
+        # Egyptian trigger was threshold / price where threshold = price × fx,
+        # so the identity is with fx, which the trigger's formula never names.
+        _direct = _formula_refs(expr)
+        _inputs = set(_direct)
+        for _r in _direct:
+            _inputs |= _formula_refs(formulas.get(_r, ""))
+        _inputs.discard(key)
+        for ref in sorted(_inputs):
+            rv = values.get(ref)
+            if not (rv is not None and rv != 0
+                    and abs(got - rv) <= abs(rv) * _DERIVED_TOL
+                    and len(_direct) > 1):
+                continue
+            # Equal by value is not the same as equal by construction:
+            # allocation × change% / 100 came out equal to change% because the
+            # allocation happened to be 100, and this flagged a real formula
+            # as a pass-through. So perturb every OTHER input and re-evaluate;
+            # a genuine identity does not move, a genuine formula does.
+            try:
+                perturbed = {k: (v * 1.37 if k != ref else v)
+                             for k, v in values.items() if k != key}
+                got2 = _eval_derived(ast.parse(expr, mode="eval"), perturbed,
+                                     [_DERIVED_MAX_NODES])
+            except (SyntaxError, ValueError):
+                continue
+            if abs(got2 - rv) > abs(rv) * _DERIVED_TOL:
+                continue                      # depends on the other inputs — fine
+            if True:
+                errors.append(
+                    f"metrics.{key}: derived_from 「{expr[:60]}」 算出来就等于它的输入 "
+                    f"{ref}（{rv:g}）—— 这个式子只是把一个输入原样递回来，什么都没锁。"
+                    f"要么它本来就是 {ref}（删掉这条），要么式子写错了。")
+                break
         if abs(got - own) > max(abs(own) * _DERIVED_TOL, 1e-9):
             errors.append(
                 f"metrics.{key}: derived_from 「{expr[:60]}」 算出 {got:g},"
@@ -2663,7 +2730,7 @@ def exhibit_sign_conflicts(full_markdown: str,
 # carry them, so nobody can check them — which is reported as coverage.
 _CLAIM_STRIP_RE = re.compile(
     r"\[\[exhibit\]\].*?\[\[/exhibit\]\]|\[\[chart:[^\]]*\]\]", re.S)
-_CLAIM_BATCH = 25
+_CLAIM_BATCH = 15          # was 25: one rambling `reason` per batch is enough to truncate 25
 _CLAIM_SECTION_CHARS = 14000
 _CLAIM_CROSS_MAX = 250
 
@@ -2694,8 +2761,15 @@ Two kinds of finding:
 
 Return JSON: {"conflicts": [{"kind": "conflict" | "shares",
 "indices": [<claim indices>], "quantity": "<what is being stated>",
-"values": ["<value as stated>", ...], "preferred": "<value or ''>",
-"reason": "<one line>"}]}
+"values": ["<value as stated>", ...],
+"subjects": ["<who or what each value belongs to: 'report' for the report's
+own figure, else the scenario (Bull/Base/Bear), agency, agent or year it is
+attributed to>", ...],
+"preferred": "<value or ''>", "reason": "<one line>"}]}
+`values` and `subjects` are parallel lists. Values attributed to different
+subjects are NOT a conflict — the Finance Ministry's assumption against the
+Central Bank's, or Bull against Bear — and will be discarded, so group by
+subject, not by topic.
 An empty list is a valid answer."""
 
 _CLAIM_EXTRACT_SYSTEM = """\
@@ -2742,6 +2816,15 @@ For each claim return one verdict:
 
 Discipline:
 - A rounding difference under 2% is SUPPORTED.
+- The same amount in another currency is the same amount: EGP 98 billion
+  against a sheet value of USD 2.05 billion at the sheet's exchange rate
+  (~48) is SUPPORTED, not a conflict. Convert before you compare.
+- A figure the report attributes to an external source ("USDA reports",
+  "the OECD estimates", "FAO data show") is the source's number, not the
+  report's. It is CONTRADICTED only when the sheet carries a WEB value for
+  the same quantity that disagrees; against a MODELED sheet value it is
+  NOT_IN_SHEET. Rewriting a cited statistic to match a model estimate would
+  make the report misquote its source.
 - The SAME unit is not the same quantity. An employment rate is not a labour
   force participation rate; net pay is not net benefit; a scenario's gross
   total is not its net balance. When the claim names a different quantity
@@ -2753,7 +2836,75 @@ Discipline:
   do not compute, else "fact_sheet_conflict".
 
 Return JSON: {"results": [{"i": <index>, "verdict": "...", "type": "...",
-"sheet_value": "<what the sheet says, or ''>", "reason": "<one line>"}]}"""
+"sheet_value": "<what the sheet says, or ''>", "reason": "<one line>"}]}
+
+`reason` is ONE sentence, at most 200 characters, stating the verdict's basis.
+Do not deliberate inside it — no "but wait", no weighing of alternatives, no
+restating the claim. One production batch wrote a 6,000-character reason,
+overran the output limit, and every verdict in the batch was lost."""
+
+
+_ADMITS_AGREEMENT_RE = re.compile(
+    r"\b(?:is |are |values? )?consistent\b|not a conflict|no conflict|"
+    r"different quantit(?:y|ies)|\bagree\b|\bagrees\b|equivalent", re.I)
+
+_DIFFERENT_SUBJECTS_RE = re.compile(
+    r"different (?:agents?|agenc(?:y|ies)|institutions?|ministr(?:y|ies)|units?|"
+    r"organi[sz]ations?|actors?|stakeholders?)|"
+    r"(?:across|among|between) (?:the )?(?:agents?|agenc(?:y|ies)|institutions?|"
+    r"ministries|units)|"
+    r"\bassumptions?\b", re.I)
+
+_STATED_RANGE_RE = re.compile(
+    r"(-?\d[\d,]*(?:\.\d+)?)\s*(?:[–\-]|to)\s*(-?\d[\d,]*(?:\.\d+)?)|(-?\d[\d,]*(?:\.\d+)?)")
+
+
+def _stated_bounds(value: str) -> Optional[tuple]:
+    """(lo, hi) of a value as the audit model stated it: '12,000',
+    '8,000–21,000', '50 to 55', '0–25%'. None when no number is present."""
+    m = _STATED_RANGE_RE.search(str(value or ""))
+    if not m:
+        return None
+    try:
+        if m.group(1) is not None:
+            a, b = float(m.group(1).replace(",", "")), float(m.group(2).replace(",", ""))
+            return (min(a, b), max(a, b))
+        x = float(m.group(3).replace(",", ""))
+        return (x, x)
+    except ValueError:
+        return None
+
+
+def _values_disagree(values: List[str]) -> bool:
+    """Whether a group of stated values holds a genuine disagreement.
+
+    Two values disagree when their ranges do not overlap (a point inside a
+    range, or '250' beside '250–350', is agreement). Values with no number
+    fall back to plain string distinctness.
+    """
+    # "10–12 EGP bn" beside "−8.67 to +4.33 per million tonnes" is a total
+    # beside a rate: the same topic in two units, not a disagreement. When
+    # some values carry a per-unit qualifier and others do not, they are not
+    # comparable and the group is dropped.
+    # Likewise "27,600 per year" beside "2,300 per month": both are rates,
+    # over different denominators. Compare the denominators, not just their
+    # presence.
+    denoms = []
+    for v in values:
+        m = re.search(r"(?:\bper\b|/)\s*(?:million\s+|thousand\s+)?"
+                      r"(tonne|tonnes|t|mt|year|yr|annum|month|loaf|kg|capita|"
+                      r"transaction|case|retailer|household|day|week)\b", str(v), re.I)
+        denoms.append(m.group(1).lower().rstrip("s") if m else "")
+    if len(set(denoms)) > 1:
+        return False
+    bounds = [b for b in (_stated_bounds(v) for v in values) if b]
+    if len(bounds) >= 2:
+        for i in range(len(bounds)):
+            for j in range(i + 1, len(bounds)):
+                if _ranges_conflict(*bounds[i], *bounds[j]):
+                    return True
+        return False
+    return len({_norm_unit(v) for v in values}) >= 2
 
 
 def _claim_sections(full_markdown: str) -> List[tuple]:
@@ -2798,7 +2949,7 @@ def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
     if not claims:
         return None
 
-    def _verify(batch):
+    def _verify(batch, _depth=0):
         start, items = batch
         listing = "\n".join(f"[{start + j}] {c['claim']}" for j, (_, c) in enumerate(items))
         try:
@@ -2808,6 +2959,15 @@ def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
                            f"FACT SHEET:\n{fact_sheet_md}\n\nCLAIMS:\n{listing}"}],
                 temperature=0.0, max_tokens=8192)
         except Exception as e:  # noqa: BLE001
+            # A batch that dies (truncated JSON, transport) costs every verdict
+            # in it — 25 claims went UNVERIFIED in one run. Halve and retry
+            # once; the failure is almost always output length.
+            if len(items) > 4 and _depth < 1:
+                logger.warning(f"claim audit: verification batch at {start} failed "
+                               f"({str(e)[:80]}) — retrying as two halves")
+                mid_ = len(items) // 2
+                return (_verify((start, items[:mid_]), _depth + 1)
+                        + _verify((start + mid_, items[mid_:]), _depth + 1))
             logger.warning(f"claim audit: verification batch at {start} failed: {e}")
             return []
         return [r for r in (obj.get("results") or []) if isinstance(obj, dict)
@@ -2867,20 +3027,77 @@ def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
             logger.warning(f"claim audit: cross-section pass failed: {e}")
             obj = {}
         by_index = {i: (t, c) for i, t, c in others}
+        cross_issues: List[Dict[str, Any]] = []
         for conf in ((obj.get("conflicts") or []) if isinstance(obj, dict) else []):
             if not isinstance(conf, dict):
                 continue
             idxs = [int(x) for x in (conf.get("indices") or []) if str(x).lstrip("-").isdigit()]
             idxs = [i for i in idxs if i in by_index]
-            if len(idxs) < (1 if conf.get("kind") == "shares" else 2):
-                continue
+            kind = conf.get("kind")
+            values = [str(v).strip() for v in (conf.get("values") or []) if str(v).strip()][:8]
             quantity = str(conf.get("quantity") or "the same quantity")[:120]
-            values = [str(v) for v in (conf.get("values") or [])][:6]
             preferred = str(conf.get("preferred") or "").strip()
+            if kind != "shares":
+                # A conflict needs two stated values whose ranges do not
+                # overlap. Reproduced on the run that produced 267 findings:
+                # the model returned 17 groups over 185 indices — a 36-mention
+                # "exchange-rate assumption" group, 10 groups whose values were
+                # all identical ("30.9" four times), and "250" listed against
+                # "250–350". Only 7 groups held a real disagreement, and even
+                # those must not become one finding per mention.
+                if len(idxs) < 2:
+                    continue
+                # The model sometimes returns a group and then concludes, in
+                # its own reason, that it is fine: "consistent with 106–115",
+                # "these are different quantities, not a conflict". Believe it.
+                if _ADMITS_AGREEMENT_RE.search(str(conf.get("reason") or "")):
+                    continue
+                # The model groups by TOPIC: one reproduced group held the
+                # Finance Ministry's 60 EGP/USD beside the Central Bank's 32,
+                # another Bull's 250 beside Bear's 350. Those are different
+                # subjects, not disagreements. The prompt now returns a
+                # subject per value; a conflict must be between values that
+                # share one. Without subjects, fall back to the model's own
+                # wording ("for different agents", "assumption").
+                subjects = [str(s or "").strip().lower()
+                            for s in (conf.get("subjects") or [])]
+                if subjects and len(subjects) == len(values):
+                    by_subj: Dict[str, List[str]] = {}
+                    for v, s in zip(values, subjects):
+                        s = "report" if s in ("", "report", "baseline", "headline",
+                                              "model", "the report", "overall") else s
+                        by_subj.setdefault(s, []).append(v)
+                    conflicting = [vs for vs in by_subj.values()
+                                   if len(vs) >= 2 and _values_disagree(vs)]
+                    if not conflicting:
+                        continue
+                    values = [v for vs in conflicting for v in vs]
+                elif not _values_disagree(values) or _DIFFERENT_SUBJECTS_RE.search(
+                        f"{conf.get('reason') or ''} {quantity}"):
+                    continue
+                # One finding per DISSENTING value, quoting up to three of the
+                # sentences that state it — enough for autofix to land on the
+                # occurrences, not enough to drown everything else.
+                pn = _norm_unit(preferred) if preferred else ""
+                chosen: List[int] = []
+                for v in values:
+                    vn = _norm_unit(v)
+                    if pn and vn == pn:
+                        continue
+                    hits = [i for i in idxs if i not in chosen
+                            and (vn in _norm_unit(by_index[i][1]["claim"])
+                                 or vn in _norm_unit(by_index[i][1]["sentence"]))]
+                    chosen.extend(hits[:2])
+                # Four per group: a report whose theme is institutional
+                # divergence legitimately carries a dozen "X's threshold"
+                # groups, and 12 × 6 tripped the cap on a run where every
+                # group was real.
+                idxs = chosen[:4] or idxs[:2]
+            elif not idxs:
+                continue
             for i in idxs:
                 t, c = by_index[i]
-                cross_n += 1
-                issues.append({
+                cross_issues.append({
                     # Only a conflict with a defensible resolution is worth an
                     # automatic rewrite; the rest are reported, not fixed.
                     "severity": "high" if preferred else "medium",
@@ -2895,6 +3112,23 @@ def claim_audit(llm, full_markdown: str, fact_sheet_md: str,
                     "section": t[:80],
                     "source": "claims:cross",
                 })
+        # A pass that convicts most of the report is not finding conflicts,
+        # it is grouping. The single-pass audit's median was ~10 findings per
+        # report; anything past this cap is treated as an unreliable pass and
+        # dropped whole rather than flooding autofix with 200 medium issues.
+        # With output bounded per group (≤6 sentences, ≤2 per dissenting
+        # value), a legitimate report can carry 7–8 real conflict groups, i.e.
+        # 40–50 findings; the cap only has to catch a pass that convicts the
+        # whole report. Reproduced: 7 real groups on 268 claims = 56 findings.
+        _cap = max(50, int(0.30 * len(claims)))
+        if len(cross_issues) > _cap:
+            _digest = sorted({(i["problem"].split(":")[0][:40]) for i in cross_issues})
+            logger.warning(f"claim audit: cross-section pass returned "
+                           f"{len(cross_issues)} findings on {len(claims)} claims "
+                           f"(cap {_cap}) — discarded as unreliable; groups: {_digest[:12]}")
+            cross_issues = []
+        issues.extend(cross_issues)
+        cross_n = len(cross_issues)
     total = len(claims)
     coverage = {
         "claims": total,
@@ -3054,6 +3288,17 @@ text — no quotes around it, no explanation, no preamble."""
 _AUTOFIXABLE_TYPES = {"arithmetic_error", "fact_sheet_conflict",
                       "cross_section_conflict"}
 
+# A sentence carrying a URL or naming a data source is quoting the world, not
+# the model. Kept deliberately narrow: named institutions and explicit
+# attribution verbs, so an ordinary modelled sentence never matches.
+_CITED_SOURCE_RE = re.compile(
+    r"https?://|\b(?:USDA|OECD|FAO|IMF|World Bank|Reuters|Bloomberg|Al Jazeera|"
+    r"Xinhua|Ahram|Daily News Egypt|CaixaBank|Trading Economics|GAIN|ISPI|"
+    r"Eurostat|IEA|BIS|ECB|Fed|Statista|CEIC|census|ministry data|official data)\b|"
+    r"\b(?:according to|as reported by|reports? that|data show|estimates? that|"
+    r"confirms? (?:that|the)|per (?:the )?[A-Z][\w-]+ (?:data|figures|report))",
+    re.I)
+
 
 def _anchor_pattern(quote: str) -> Optional["re.Pattern"]:
     """Regex matching `quote` in the report, tolerant of markdown emphasis.
@@ -3185,7 +3430,29 @@ def apply_audit_autofix(
     (new_markdown, results) where results is the audit's issues list with an
     'autofix' outcome stamped on each. Never raises."""
     issues = list((audit or {}).get("issues") or [])
+    # One sentence, several findings: the claim audit extracts more than one
+    # claim from a sentence, so two verdicts can point at the same quote. Fixing
+    # the first rewrites the sentence; the second then cannot find it and is
+    # skipped as "no anchor" — 3 of 5 unresolved findings on one run were this.
+    # Fold later findings into the first so a single rewrite addresses all of
+    # them, and mark the folded ones so they are not counted as unresolved.
+    _seen_quote: Dict[str, Dict[str, Any]] = {}
     for issue in issues:
+        if not isinstance(issue, dict) or issue.get("severity") != "high":
+            continue
+        q = re.sub(r"\s+", " ", str(issue.get("quote") or "")).strip().lower()
+        if len(q) < 20:
+            continue
+        first = _seen_quote.get(q)
+        if first is None:
+            _seen_quote[q] = issue
+            continue
+        first["problem"] = f"{first.get('problem') or ''} | ALSO: {issue.get('problem') or ''}"
+        first["suggestion"] = f"{first.get('suggestion') or ''} | ALSO: {issue.get('suggestion') or ''}"
+        issue["autofix"] = "merged_into_previous"
+    for issue in issues:
+        if issue.get("autofix") == "merged_into_previous":
+            continue
         issue["autofix"] = "skipped"
         try:
             if issue.get("severity") != "high":
@@ -3209,6 +3476,22 @@ def apply_audit_autofix(
             # replaces against THIS, never against the quote.
             _hit = _hits[0]
             anchored = full_markdown[_hit.start():_hit.end()]
+            # A sentence that cites an external source is that source's
+            # number, and a fact_sheet_conflict against a MODELED estimate is
+            # not a licence to change it. One run rewrote "the OECD estimates
+            # USD 2.2 billion" to USD 2.05 billion, "4.7 million tonnes (FAO)"
+            # to 4 million, and dropped the "from 5 piasters" of a documented
+            # price hike — each time bending a cited fact to fit the model.
+            # The finding stays visible; the sentence stays as cited. Judged
+            # on the whole sentence around the anchor, since the citation
+            # often sits in a parenthesis after the quoted span.
+            _s0 = full_markdown.rfind("\n", 0, _hit.start()) + 1
+            _s1 = full_markdown.find("\n", _hit.end())
+            _sentence = full_markdown[_s0:(_s1 if _s1 != -1 else len(full_markdown))]
+            if (issue.get("type") == "fact_sheet_conflict"
+                    and _CITED_SOURCE_RE.search(_sentence)):
+                issue["autofix"] = "skipped_cited_source"
+                continue
             replacement = llm.chat(
                 messages=[
                     {"role": "system", "content": _AUTOFIX_SYSTEM},
