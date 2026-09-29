@@ -21,6 +21,7 @@ import { createWto2019Benchmark } from './screens/wto2019-benchmark.js';
 import { createMetalsBenchmark } from './screens/metals-benchmark.js';
 import { createStudio } from './screens/studio.js';
 import { createAdminDashboard } from './screens/admin.js';
+import { createArena } from './screens/arena.js';
 import { isLoggedIn, isLoginConfigured, syncProfileToBackend, completeOAuthRedirect, notifyLoggedIn } from './lib/auth.js';
 import { openLoginModal } from './components/login_modal.js';
 import { setDemoCase } from './lib/participation_state.js';
@@ -279,7 +280,7 @@ if ('scrollRestoration' in history) {
 // screens therefore APPEND — inserting one in the middle silently renumbers
 // every screen after it. Nav ordering is a separate concern (button order in
 // the landing markup), so a page can appear mid-nav while living last here.
-const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark', '#population'];
+const SCREEN_HASHES = ['', '#scenario', '', '#agents', '#report', '#login', '#dashboard', '#case', '#benchmark', '#studio', '#admin', '#engine-benchmark', '#rif-benchmark', '#luxury-benchmark', '#trade-benchmark', '#sep-benchmark', '#gold-benchmark', '#wto2019-benchmark', '#metals-benchmark', '#population', '#arena'];
 
 // Only these screens are allowed to carry a ?project= in their hash. Any
 // other destination gets a bare hash — this is what stops a stale
@@ -306,6 +307,7 @@ const NO_NAVBAR_SCREENS = new Set([
   17, // wto2019-benchmark  — own .aa-nav
   18, // metals-benchmark   — own .aa-nav
   19, // population         — own .lw-nav
+  20, // arena (商学院)       — own .ar-top
 ]);
 
 // Build the full URL for a destination screen from an explicit param model,
@@ -952,7 +954,11 @@ function init() {
     onBenchmark: () => goToScreen(8),
   });
 
-  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark, population);
+  // Index 20: arena — 商学院 front-end prototype (mock world, no backend).
+  // Reachable only by the #arena hash for now; not linked from any nav.
+  const arena = createArena({ onHome: () => goToScreen(0) });
+
+  screens.push(landing, input, plan, agents, report, login, dashboard, caseDetail, benchmark, studio, admin, engineBenchmark, rifBenchmark, luxuryBenchmark, tradeBenchmark, sepBenchmark, goldBenchmark, wto2019Benchmark, metalsBenchmark, population, arena);
 
   // ── Case detail page ──────────────────────────────────────────────────
   // A use-case card opens its case-study detail page (intro + how the
