@@ -180,8 +180,8 @@ export function createWorld(seed = 1) {
 
   // ── markets ───────────────────────────────────────────────────────────────
 
-  function openMarket(expiryOverride) {
-    const tpl = MARKET_TEMPLATES[w._tpl++ % MARKET_TEMPLATES.length];
+  function openMarket(expiryOverride, custom = null) {
+    const tpl = custom || MARKET_TEMPLATES[w._tpl++ % MARKET_TEMPLATES.length];
     const weights = [0.2, 0.3, 0.3, 0.2];
     let r = rand();
     let truth = 0;
@@ -198,10 +198,10 @@ export function createWorld(seed = 1) {
       human: softmax(target.map((x) => 0.45 * x + 0.5 * gauss())),
       openTick: w.tick, expiry: w.tick + dur,
       hist: [{ t: w.tick, p: start.slice() }],
-      seals: [], scored: null, lastNews: null, newsCount: 0,
+      seals: [], scored: null, lastNews: null, newsCount: 0, asked: !!custom,
     };
     w.markets.push(m);
-    addEvent('OPEN', `开盘 ${m.id} · ${m.short}`, `${m.title}。${dur} 天后揭晓，四档初始价各 25%。`, { market: m.id });
+    addEvent('OPEN', `开盘 ${m.id} · ${m.short}`, `${custom ? '出题方提交的新题。' : ''}${m.title}。${dur} 天后揭晓，四档初始价各 25%。`, { market: m.id });
     return m;
   }
 
@@ -538,6 +538,11 @@ export function createWorld(seed = 1) {
 
   w.step = step;
   w.reseed = (s) => { rand = mulberry32(s); };
+  // A question submitted by an outside asker (原方案 1.2 模拟盘: 别人丢题目进来).
+  // `spec` has the template fields (key, title, short, bins, source, rule,
+  // up, down) plus `days` until it settles. Callers replaying the world for a
+  // what-if must re-open it on the same day to stay identical.
+  w.openCustom = (spec) => openMarket(spec.days, spec);
   w.injectShock = injectShock;
   w.nav = nav;
   w.belief = belief;
