@@ -157,8 +157,8 @@ export function createArena({ onHome } = {}) {
     active: false,
     forecasts: {},           // marketId → { p, t, aiAtSubmit, you? }  (kept in memory only)
     draft: null,             // { market, raw[4] } while the reader drags the sliders
-    sim: { shock: SHOCKS[0].key, horizon: 15, paths: 12, running: false, done: 0, total: 0, result: null },
-    ask: { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false },
+    sim: { shock: SHOCKS[0].key, horizon: 15, paths: 12, running: false, done: 0, total: 0, result: null, results: [] },
+    ask: { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false, bench: { items: [], active: null } },
     verify: null,
   };
   let lastEv = world.events[0]?.id ?? 0;
@@ -819,7 +819,10 @@ export function createArena({ onHome } = {}) {
     }).sort((a, b) => b.diff - a.diff);
     ui.sim.result = { shock, T, H, N, perMarket, best, fan, perOrg, ms: performance.now() - t0 };
     ui.sim.running = false;
-    ui.ask.msgs.push({ role: 'ai', kind: 'simresult', result: ui.sim.result, text: `推演完成：${simConclusion(ui.sim.result).h}。` });
+    ui.sim.results.push(ui.sim.result);
+    const rk = `r:${ui.sim.results.length - 1}`;
+    benchOpen(rk, `推演：${shock.title}`);
+    ui.ask.msgs.push({ role: 'ai', bench: rk, text: `推演完成：${simConclusion(ui.sim.result).h}。完整结果在右侧工作台。` });
     if (ui.view === 'sim') renderSim();
   }
 
@@ -917,14 +920,33 @@ export function createArena({ onHome } = {}) {
     };
   }
 
-  function askReply(text, extra = {}) {
+  // `onShow` runs when the reply appears (after the typing beat), so the
+  // workbench opens together with the message that announces it.
+  function askReply(text, extra = {}, onShow = null) {
     ui.ask.typing = true;
     renderSim();
     setTimeout(() => {
       ui.ask.typing = false;
       ui.ask.msgs.push({ role: 'ai', text, ...extra });
+      if (onShow) onShow();
       if (ui.view === 'sim') renderSim();
     }, 650);
+  }
+
+  // ── workbench: the right-hand panel, Studio-style ─────────────────────────
+  // Every task the chat starts (a 立项 draft, a confirmed market, the what-if
+  // settings, each what-if result) becomes a tab here; the chat only links to
+  // it. Empty until the first task, so a fresh page stays a centred prompt.
+  function benchOpen(key, label) {
+    const b = ui.ask.bench;
+    const hit = b.items.find((x) => x.key === key);
+    if (hit) hit.label = label; else b.items.push({ key, label });
+    b.active = key;
+  }
+  function benchDrop(key) {
+    const b = ui.ask.bench;
+    b.items = b.items.filter((x) => x.key !== key);
+    if (b.active === key) b.active = b.items.at(-1)?.key || null;
   }
 
   function handleAsk(raw) {
@@ -941,9 +963,9 @@ export function createArena({ onHome } = {}) {
       const sh = key && SHOCKS.find((s) => s.key === key);
       if (sh) ui.sim.shock = sh.key;
       askReply(sh
-        ? `这是一个“如果……会怎样”的问题。它没有发生，没法到期结算，但可以推演：复制一份现在的世界，注入「${sh.title}」，快进跑很多条路径。下面已经选好了，确认天数和路径数后点“开始推演”。`
-        : '这是一个“如果……会怎样”的问题，适合推演。原型里的推演目前支持下面这几种假想事件，选一个再点“开始推演”。',
-      { kind: 'simpanel' });
+        ? `这是一个“如果……会怎样”的问题。它没有发生，没法到期结算，但可以推演：复制一份现在的世界，注入「${sh.title}」，快进跑很多条路径。右侧工作台已经选好了，确认天数和路径数后点“开始推演”。`
+        : '这是一个“如果……会怎样”的问题，适合推演。原型里的推演目前支持右侧这几种假想事件，选一个再点“开始推演”。',
+      { bench: 'sim' }, () => benchOpen('sim', '推演设置'));
       return;
     }
     const topic = ASK_TOPICS.find((t) => t.re.test(text));
@@ -962,7 +984,7 @@ export function createArena({ onHome } = {}) {
     a.msgs.push({ role: 'user', text: h.label });
     a.spec = draftSpec(a.pending.text, a.pending.topic, h);
     a.stage = 'card';
-    askReply('好，立项卡如下，六项都已填好。你可以修改；确认之后就会锁定，不能再改。', { kind: 'card' });
+    askReply('好，立项卡已经在右侧工作台打开，六项都已填好。你可以修改；确认之后就会锁定，不能再改。', { bench: 'draft' }, () => benchOpen('draft', '立项卡（草稿）'));
   }
 
   function confirmAsk() {
@@ -979,86 +1001,72 @@ export function createArena({ onHome } = {}) {
     };
     const m = world.openCustom(spec);
     customLog.push({ tick: world.tick, spec });
-    const cardMsg = ui.ask.msgs[lastIndex((x) => x.kind === 'card')];
-    if (cardMsg) cardMsg.marketId = m.id;
     Object.assign(ui.ask, { stage: 'done', marketId: m.id, spec: null, pending: null });
-    ui.ask.msgs.push({ role: 'ai', text: `已立项：${m.id}。AI 组织从下一天开始读题、交易，每 5 天封存一次，第 ${m.expiry} 天揭晓。上面的立项卡会实时显示它的概率。`, market: m.id });
+    benchDrop('draft');
+    benchOpen(`m:${m.id}`, `${m.id} · ${m.short}`);
+    ui.ask.msgs.push({ role: 'ai', text: `已立项：${m.id}。AI 组织从下一天开始读题、交易，每 5 天封存一次，第 ${m.expiry} 天揭晓。工作台里可以实时看它的概率走势。`, bench: `m:${m.id}` });
     renderSim();
   }
-
-  // The conversation is one centred column. The 立项 card, the what-if
-  // settings and the what-if result live inside the AI's replies (the way
-  // most AI chats show tool output), so there is no side panel.
-  const lastIndex = (pred) => { for (let i = ui.ask.msgs.length - 1; i >= 0; i--) if (pred(ui.ask.msgs[i])) return i; return -1; };
 
   function msgHtml(msg, i) {
     if (msg.role === 'user') return `<div class="ar-msg ar-msg--user"><p>${esc(msg.text)}</p></div>`;
     const last = i === ui.ask.msgs.length - 1;
     const chips = [];
     if (msg.horizons) chips.push(...HORIZON_CHOICES.map((h, k) => `<button type="button" class="ar-chip" data-act="ask-horizon" data-k="${k}" ${last && ui.ask.stage === 'horizon' ? '' : 'disabled'}>${h.label}</button>`));
-    if (msg.market) chips.push(`<button type="button" class="ar-chip" data-act="market" data-id="${msg.market}">去盘口页看 ${msg.market} →</button>`);
-    let tool = '';
-    if (msg.kind === 'card') tool = cardHtml(msg, i === lastIndex((m) => m.kind === 'card'));
-    if (msg.kind === 'simpanel') tool = i === lastIndex((m) => m.kind === 'simpanel') ? `<div class="ar-tool">${simPanelHtml()}</div>` : '';
-    if (msg.kind === 'simresult') tool = `<div class="ar-tool ar-tool--wide">${simResultHtml(msg.result)}</div>`;
-    return `<div class="ar-msg ar-msg--ai"><em>商学院</em><p>${esc(msg.text)}</p>${chips.length ? `<div class="ar-chips">${chips.join('')}</div>` : ''}${tool}</div>`;
+    const item = msg.bench && ui.ask.bench.items.find((x) => x.key === msg.bench);
+    if (item) chips.push(`<button type="button" class="ar-benchref${ui.ask.bench.active === item.key ? ' is-on' : ''}" data-act="bench" data-k="${item.key}"><i></i>工作台 · ${esc(item.label)}</button>`);
+    return `<div class="ar-msg ar-msg--ai"><em>商学院</em><p>${esc(msg.text)}</p>${chips.length ? `<div class="ar-chips">${chips.join('')}</div>` : ''}</div>`;
   }
 
-  function cardHtml(msg, current) {
-    const a = ui.ask;
-    if (msg.marketId) {
-      const f = findMarket(msg.marketId);
-      const m = f && (f.kind === 'open' ? f.m : f.a);
-      if (!m) return '';
-      return `
-        <div class="ar-tool ar-card is-locked">
-          <div class="ar-tool__h"><b>立项卡</b><span>${m.id} · 已锁定</span></div>
-          <dl class="ar-lock">
-            <div><dt>名称</dt><dd>${esc(m.title)}</dd></div>
-            <div><dt>数据源</dt><dd>${esc(m.source)}</dd></div>
-            <div><dt>取数规则</dt><dd>${esc(m.rule)}</dd></div>
-            <div><dt>分档</dt><dd>${m.bins.map(esc).join(' · ')}</dd></div>
-          </dl>
-          <div data-live="${m.id}"></div>
-        </div>`;
-    }
-    if (!current || a.stage !== 'card' || !a.spec) return '';
-    const d = a.spec;
+  function draftCardHtml() {
+    const d = ui.ask.spec;
+    if (!d) return '<p class="ar-muted">草稿已提交。</p>';
     return `
-      <div class="ar-tool ar-card">
-        <div class="ar-tool__h"><b>立项卡</b><span>原方案 3.1：六要素缺一不可，立项后不得修改</span></div>
+      <div class="ar-bench__h"><b>立项卡</b><span>原方案 3.1：六要素缺一不可，立项后不得修改</span></div>
+      <div class="ar-card">
         <label class="ar-field"><span>名称</span><input data-askf="title" value="${esc(d.title)}"></label>
-        <div class="ar-card__two">
-          <label class="ar-field"><span>数据源</span><input data-askf="source" value="${esc(d.source)}" placeholder="到期用哪个公开数据来判断"></label>
-          <div class="ar-field"><span>揭晓</span><div class="ar-simopt">${HORIZON_CHOICES.map((h) => `<button type="button" class="${d.days === h.days ? 'is-on' : ''}" data-act="ask-days" data-k="${h.days}">${h.label}</button>`).join('')}<em>第 ${world.tick + d.days} 天</em></div></div>
-        </div>
+        <label class="ar-field"><span>数据源</span><input data-askf="source" value="${esc(d.source)}" placeholder="到期用哪个公开数据来判断"></label>
         <label class="ar-field"><span>取数规则</span><textarea data-askf="rule" rows="2" placeholder="从数据源到结算值怎么算">${esc(d.rule)}</textarea></label>
-        <div class="ar-field"><span>分档</span><div class="ar-simopt">${THRESH[d.unit].map((t) => `<button type="button" class="${d.th === t ? 'is-on' : ''}" data-act="ask-th" data-k="${t}">${t}${d.unit === 'bp' ? 'bp' : '%'}</button>`).join('')}<em>${binsFor(d.unit, d.th).join(' · ')}</em></div></div>
+        <div class="ar-field"><span>揭晓</span><div class="ar-simopt">${HORIZON_CHOICES.map((h) => `<button type="button" class="${d.days === h.days ? 'is-on' : ''}" data-act="ask-days" data-k="${h.days}">${h.label}</button>`).join('')}<em>第 ${world.tick + d.days} 天</em></div></div>
+        <div class="ar-field"><span>分档</span><div class="ar-simopt">${THRESH[d.unit].map((t) => `<button type="button" class="${d.th === t ? 'is-on' : ''}" data-act="ask-th" data-k="${t}">${t}${d.unit === 'bp' ? 'bp' : '%'}</button>`).join('')}</div><small>${binsFor(d.unit, d.th).join(' · ')}</small></div>
         <label class="ar-field"><span>理由</span><textarea data-askf="reason" rows="2">${esc(d.reason)}</textarea></label>
         <div class="ar-card__foot"><span class="ar-muted">确认后锁定，交给 AI 社会预测</span><button type="button" class="ar-btn" data-act="ask-confirm">确认立项</button></div>
       </div>`;
   }
 
-  function updateAskLive() {
-    el.querySelectorAll('[data-live]').forEach((node) => {
-      const f = findMarket(node.dataset.live);
-      if (!f) return;
-      if (f.kind === 'settled') {
-        node.innerHTML = `<p class="ar-fc__done">第 ${f.a.settleTick} 天揭晓：落在「${esc(f.a.bins[f.a.outcome])}」，AI 社会${f.a.hit ? '判断命中' : '未命中'}，Brier ${f.a.brier.toFixed(3)}。</p>`;
-        return;
-      }
-      const m = f.m;
-      node.innerHTML = `
-        <p class="ar-fc__done">${m.expiry - world.tick} 天后揭晓 · 已封存 ${m.seals.length} 次${m.seals.length ? ` · #${m.seals.at(-1).hash.slice(0, 12)}` : ''}</p>
-        <div class="ar-bins">${binRows(m)}</div>`;
-    });
+  function marketBenchHtml(id) {
+    const f = findMarket(id);
+    if (!f) return '';
+    const m = f.kind === 'open' ? f.m : f.a;
+    const head = `
+      <div class="ar-bench__h"><b>${esc(m.title)}</b><span>${m.id} · ${f.kind === 'open' ? `交易中 · ${m.expiry - world.tick} 天后揭晓` : `第 ${f.a.settleTick} 天已揭晓`}</span></div>`;
+    const lock = `
+      <dl class="ar-lock ar-lock--grid">
+        <div><dt>数据源</dt><dd>${esc(m.source)}</dd></div>
+        <div><dt>分档</dt><dd>${m.bins.map(esc).join(' · ')}</dd></div>
+        <div class="is-wide"><dt>取数规则</dt><dd>${esc(m.rule)}</dd></div>
+      </dl>`;
+    if (f.kind === 'settled') {
+      const a = f.a;
+      return `${head}
+        <p class="ar-stand ar-stand--sm">落在「${esc(a.bins[a.outcome])}」，AI 社会${a.hit ? '判断命中' : '判断未命中'}，Brier ${a.brier.toFixed(3)}（天真 ${a.naive.toFixed(2)} · 共识 ${a.consensus.toFixed(3)}）。</p>
+        ${settledChart(a)}${lock}
+        <button type="button" class="ar-link" data-act="market" data-id="${m.id}">去盘口页看完整结算 →</button>`;
+    }
+    return `${head}
+      <p class="ar-stand ar-stand--sm">${esc(sayMarket(m))}</p>
+      <div class="ar-bins">${binRows(m)}</div>
+      ${marketChart(m, { H: 260, notes: 1 })}
+      <p class="ar-fc__done">已封存 ${m.seals.length} 次${m.seals.length ? ` · 最近一次 #${m.seals.at(-1).hash.slice(0, 16)}` : ' · 首次封存在开盘 5 天后'}</p>
+      ${lock}
+      <button type="button" class="ar-link" data-act="market" data-id="${m.id}">去盘口页看持仓与封存记录 →</button>`;
   }
 
   function simPanelHtml() {
     const s = ui.sim;
     const shock = SHOCKS.find((x) => x.key === s.shock);
     return `
-      <div class="ar-tool__h"><b>推演设置</b><span>分支世界 · 不影响主世界，不计分</span></div>
+      <div class="ar-bench__h"><b>推演设置</b><span>分支世界 · 不影响主世界，不计分</span></div>
       <div class="ar-shocks ar-shocks--grid">${SHOCKS.map((x) => `
         <button type="button" class="ar-shock${x.key === s.shock ? ' is-on' : ''}" data-act="sim-shock" data-k="${x.key}" ${s.running ? 'disabled' : ''}>
           <b>${esc(x.title)}</b><span>${esc(x.desc)}</span></button>`).join('')}</div>
@@ -1066,15 +1074,16 @@ export function createArena({ onHome } = {}) {
         <div class="ar-simopt"><span>推演天数</span>${HORIZONS.map((h) => `<button type="button" class="${s.horizon === h ? 'is-on' : ''}" data-act="sim-h" data-k="${h}" ${s.running ? 'disabled' : ''}>${h} 天</button>`).join('')}</div>
         <div class="ar-simopt"><span>每组路径</span>${PATHS.map((n) => `<button type="button" class="${s.paths === n ? 'is-on' : ''}" data-act="sim-n" data-k="${n}" ${s.running ? 'disabled' : ''}>${n} 条</button>`).join('')}</div>
       </div>
+      <p class="ar-muted">对照组和冲击组各跑这么多条，两组用同样的随机种子，差别只来自冲击。路径越多越稳，也越慢。</p>
       ${s.running
         ? `<div class="ar-simbar" data-slot="simbar">正在推演：第 ${s.done} / ${s.total} 条路径<i style="width:${(s.done / s.total) * 100}%"></i></div>`
-        : `<div class="ar-card__foot"><span class="ar-muted">对照组和冲击组各跑这么多条，路径越多越稳</span><button type="button" class="ar-btn" data-act="sim-run">${s.result ? '重新推演' : '开始推演'}：${esc(shock.title)}</button></div>`}`;
+        : `<button type="button" class="ar-btn ar-btn--wide" data-act="sim-run">开始推演：${esc(shock.title)}</button>`}`;
   }
 
   function simResultHtml(r) {
     const c = simConclusion(r);
     return `
-      <div class="ar-tool__h"><b>推演结果</b><span>第 ${r.T} 天的世界 · ${r.N * 2} 条路径 × ${r.H} 天 · ${(r.ms / 1000).toFixed(1)} 秒</span></div>
+      <div class="ar-bench__h"><b>推演结果</b><span>第 ${r.T} 天的世界 · ${r.N * 2} 条路径 × ${r.H} 天 · ${(r.ms / 1000).toFixed(1)} 秒</span></div>
       <h2 class="ar-h2">${esc(c.h)}</h2>
       <p class="ar-stand ar-stand--sm">${esc(c.d)}</p>
       ${r.best ? `<figure class="ar-fig">
@@ -1089,7 +1098,7 @@ export function createArena({ onHome } = {}) {
           <div class="ar-simgrid__t">${esc(m.title)}</div>
           ${dumbbell(m, r.best)}
         </div>`).join('')}</div>
-      <div class="ar-sec">组织受到的影响<small>受益最多与受损最重的各 3 家 · ${r.H} 天后的平均净值 · U 为虚拟资本</small></div>
+      <div class="ar-sec">组织受到的影响<small>受益最多与受损最重的各 3 家 · U 为虚拟资本</small></div>
       <div class="ar-table-wrap"><table class="ar-table">
         <thead><tr><th>组织</th><th class="n">对照组</th><th class="n">冲击组</th><th class="n">差异</th><th class="n">清盘概率</th></tr></thead>
         <tbody>${(r.perOrg.length > 6 ? [...r.perOrg.slice(0, 3), ...r.perOrg.slice(-3)] : r.perOrg).map((o) => `<tr class="is-link" data-act="org" data-id="${o.id}">
@@ -1097,7 +1106,28 @@ export function createArena({ onHome } = {}) {
           <td class="n">${int(o.ctrl)}</td><td class="n">${int(o.hit)}</td>
           <td class="n" style="color:${Math.abs(o.diff) < 0.005 ? '' : tone(o.diff)}">${signed(o.diff)}</td>
           <td class="n" style="color:${o.deadS > o.deadC ? DOWN : ''}">${pct(o.deadS)}${o.deadC ? `（对照 ${pct(o.deadC)}）` : ''}</td></tr>`).join('')}</tbody>
-      </table></div>`;
+      </table></div>
+      <button type="button" class="ar-link" data-act="bench" data-k="sim">换一个假想事件再推演 →</button>`;
+  }
+
+  function benchContent() {
+    const k = ui.ask.bench.active;
+    if (!k) return '';
+    if (k === 'draft') return draftCardHtml();
+    if (k === 'sim') return simPanelHtml();
+    if (k.startsWith('m:')) return marketBenchHtml(k.slice(2));
+    if (k.startsWith('r:')) { const r = ui.sim.results[Number(k.slice(2))]; return r ? simResultHtml(r) : ''; }
+    return '';
+  }
+  function renderBench() {
+    const b = ui.ask.bench;
+    fill('benchtabs', b.items.map((x) => `<button type="button" class="${x.key === b.active ? 'is-on' : ''}" data-act="bench" data-k="${x.key}">${esc(x.label)}</button>`).join(''));
+    fill('bench', benchContent());
+  }
+  // a tick refreshes only what moves: a confirmed market's live view
+  function updateAskLive() {
+    const k = ui.ask.bench.active;
+    if (ui.view === 'sim' && k && k.startsWith('m:')) fill('bench', benchContent());
   }
 
   function renderSim() {
@@ -1106,6 +1136,7 @@ export function createArena({ onHome } = {}) {
     const draft = box?.value || '';
     const hadFocus = !!box && document.activeElement === box;
     const empty = !a.msgs.length && !a.typing;
+    const split = a.bench.items.length > 0;
     const composer = `
       <form class="ar-composer" data-slot="composer">
         <textarea name="q" rows="1" aria-label="输入你的问题" placeholder="问一个关于未来的问题，比如：下个季度 H100 租价会不会跌？">${esc(draft)}</textarea>
@@ -1115,8 +1146,15 @@ export function createArena({ onHome } = {}) {
         </div>
       </form>`;
     const examples = `<div class="ar-examples">${EXAMPLES.map((q) => `<button type="button" class="ar-chip" data-act="ask-example" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
-    body.innerHTML = empty
-      ? `<div class="ar-askpage ar-askpage--empty">
+    const chat = `
+      <div class="ar-askpage__top"><span class="ar-kicker">提问与推演</span><button type="button" class="ar-link" data-act="ask-clear">新对话</button></div>
+      <div class="ar-chat" data-slot="chat">
+        ${a.msgs.map((msg, i) => msgHtml(msg, i)).join('')}
+        ${a.typing ? '<div class="ar-msg ar-msg--ai"><em>商学院</em><p class="ar-typing"><i></i><i></i><i></i></p></div>' : ''}
+      </div>
+      <div class="ar-dock">${composer}<p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p></div>`;
+    if (empty) {
+      body.innerHTML = `<div class="ar-askpage ar-askpage--empty">
           <div class="ar-kicker">提问与推演</div>
           <h1 class="ar-h1 ar-h1--md">问商学院一个关于未来的问题</h1>
           <p class="ar-askpage__sub">能到期验证的问题会变成一道新题，交给 AI 社会预测、封存、打分；“如果……会怎样”的问题会转去推演。</p>
@@ -1128,28 +1166,27 @@ export function createArena({ onHome } = {}) {
               <button type="button" class="ar-link" data-act="ask-mode-sim">直接选一个假想事件推演 →</button></div>
           </div>
           <p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p>
-        </div>`
-      : `<div class="ar-askpage">
-          <div class="ar-askpage__top"><span class="ar-kicker">提问与推演</span><button type="button" class="ar-link" data-act="ask-clear">新对话</button></div>
-          <div class="ar-chat" data-slot="chat">
-            ${a.msgs.map((msg, i) => msgHtml(msg, i)).join('')}
-            ${a.typing ? '<div class="ar-msg ar-msg--ai"><em>商学院</em><p class="ar-typing"><i></i><i></i><i></i></p></div>' : ''}
-          </div>
-          <div class="ar-dock">${composer}<p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p></div>
         </div>`;
+    } else if (split) {
+      body.innerHTML = `<div class="ar-askwrap">
+          <section class="ar-askcol">${chat}</section>
+          <aside class="ar-bench">
+            <div class="ar-bench__tabs" data-slot="benchtabs"></div>
+            <div class="ar-bench__body" data-slot="bench"></div>
+          </aside>
+        </div>`;
+      renderBench();
+    } else {
+      body.innerHTML = `<div class="ar-askpage ar-askpage--chat">${chat}</div>`;
+    }
     const ta = el.querySelector('[data-slot="composer"] textarea');
     if (ta) {
       autosize(ta);
       if (hadFocus || !empty) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
     }
-    if (!empty) {
-      // a long tool reply (card, what-if result) is read from its top; anything else, follow the bottom
-      const lastMsg = a.msgs.at(-1);
-      const node = slot('chat')?.lastElementChild;
-      if (!a.typing && node && lastMsg && (lastMsg.kind === 'simresult' || lastMsg.kind === 'card')) node.scrollIntoView({ block: 'start' });
-      else window.scrollTo({ top: document.documentElement.scrollHeight });
-    }
-    updateAskLive();
+    // the conversation scrolls inside its own pane (the page itself stays put)
+    const c = slot('chat');
+    if (c) c.scrollTop = c.scrollHeight;
   }
 
   // What the intake will do with the text so far — shown live under the box.
@@ -1269,9 +1306,10 @@ export function createArena({ onHome } = {}) {
         update();
         break;
       }
-      case 'sim-shock': if (!ui.sim.running) { ui.sim.shock = k; ui.sim.result = null; renderSim(); } break;
-      case 'ask-mode-sim': ui.ask.msgs.push({ role: 'ai', kind: 'simpanel', text: '选一个假想事件，确认天数和路径数，然后点“开始推演”。' }); renderSim(); break;
-      case 'ask-clear': if (!ui.sim.running) { Object.assign(ui.ask, { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false }); ui.sim.result = null; renderSim(); } break;
+      case 'sim-shock': if (!ui.sim.running) { ui.sim.shock = k; renderSim(); } break;
+      case 'ask-mode-sim': benchOpen('sim', '推演设置'); ui.ask.msgs.push({ role: 'ai', bench: 'sim', text: '推演设置已经在右侧工作台打开。选一个假想事件，确认天数和路径数，然后点“开始推演”。' }); renderSim(); break;
+      case 'ask-clear': if (!ui.sim.running) { Object.assign(ui.ask, { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false, bench: { items: [], active: null } }); ui.sim.result = null; renderSim(); } break;
+      case 'bench': if (ui.ask.bench.items.some((x) => x.key === k)) { ui.ask.bench.active = k; renderSim(); } break;
       case 'ask-example': handleAsk(t.dataset.q); break;
       case 'ask-horizon': pickHorizon(Number(k)); break;
       case 'ask-days': if (ui.ask.spec) { ui.ask.spec.days = Number(k); renderSim(); } break;
