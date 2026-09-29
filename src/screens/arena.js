@@ -10,8 +10,9 @@
 //             a settled one shows its scorecard
 //   组织      one organisation — NAV, the three roles, decision log, positions
 //   结算档案  every settlement, append-only
-//   推演      what-if branch worlds — pick a hypothetical event, run shock
-//             and control paths from a copy of "now", compare the outcomes
+//   提问与推演 one entry for outside questions: a settleable one becomes a
+//             new market (立项, locked on confirm); a "what if…" one runs
+//             shock and control paths from a copy of "now" and compares them
 //
 // Everything runs on the in-browser mock world (lib/arena_engine.js) and is
 // labelled as simulated. Product decisions behind it: docs/商学院方案修订.md.
@@ -21,7 +22,7 @@
 import '../styles/arena.css';
 import { createWorld, argmax, brier, fmtK, pct, sha256Hex } from '../lib/arena_engine.js';
 import { TYPE_TINT, BIN_COLOR, BLUE, UP, DOWN, INK } from '../lib/arena_theme.js';
-import { SHOCKS } from '../data/arena_seed.js';
+import { SHOCKS, MARKET_TEMPLATES } from '../data/arena_seed.js';
 
 // The newspaper faces are only needed here; load them when the screen is built.
 const FONT_HREF = 'https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400..700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=swap';
@@ -45,7 +46,7 @@ const VIEWS = [
   { key: 'market', label: '盘口' },
   { key: 'org', label: '组织' },
   { key: 'archive', label: '结算档案' },
-  { key: 'sim', label: '推演' },
+  { key: 'sim', label: '提问与推演' },
 ];
 const SPEEDS = [
   { k: 0, label: '暂停' },
@@ -59,6 +60,7 @@ const TAG = {
 const KICKER = { SETTLE: '揭晓', LIQUIDATE: '清盘', SPAWN: '新组织', DELEVER: '风控', NEWS: '市场消息', KOL: '舆论', REPORT: '研报', OPEN: '新盘口' };
 const PRI = { SETTLE: 9, LIQUIDATE: 8, SPAWN: 7, DELEVER: 6, NEWS: 5, KOL: 5, OPEN: 4, REPORT: 4, SEAL: 3, BLOCK: 3, TRADE: 2 };
 const PREFILL_DAYS = 141;
+const SEND_ICON = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5"/></svg>';
 const WORLD_SEED = 20260929;
 
 function change(hist, days) {
@@ -156,9 +158,21 @@ export function createArena({ onHome } = {}) {
     forecasts: {},           // marketId → { p, t, aiAtSubmit, you? }  (kept in memory only)
     draft: null,             // { market, raw[4] } while the reader drags the sliders
     sim: { shock: SHOCKS[0].key, horizon: 15, paths: 12, running: false, done: 0, total: 0, result: null },
+    ask: { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false },
     verify: null,
   };
   let lastEv = world.events[0]?.id ?? 0;
+  // Askers' markets, by the day they were opened — replayed into what-if
+  // copies so a branch starts from exactly the world on screen.
+  const customLog = [];
+  function replayWorld(T) {
+    const w = createWorld(WORLD_SEED);
+    for (let i = 0; i < T; i++) {
+      w.step();
+      for (const c of customLog) if (c.tick === w.tick) w.openCustom(c.spec);
+    }
+    return w;
+  }
 
   const alive = () => world.orgs.filter((o) => o.status === 'active').sort((a, b) => world.nav(b) - world.nav(a));
   const deadRecent = (n) => world.orgs.filter((o) => o.status !== 'active').sort((a, b) => b.diedTick - a.diedTick).slice(0, n);
@@ -437,7 +451,7 @@ export function createArena({ onHome } = {}) {
     fill('markets', world.markets.map((m) => {
       const top = argmax(m.prices);
       return `<div class="ar-mk">
-        <div class="ar-mk__meta">${m.id} · ${m.expiry - world.tick} 天后揭晓</div>
+        <div class="ar-mk__meta">${m.id} · ${m.expiry - world.tick} 天后揭晓${m.asked ? ' · 出题方提交' : ''}</div>
         <button type="button" class="ar-mk__q" data-act="market" data-id="${m.id}">${esc(m.title)}</button>
         <div class="ar-mk__say">${esc(sayMarket(m))}</div>
         <div class="ar-mk__big">${Math.round(m.prices[top] * 100)}%<small>${esc(m.bins[top])}</small></div>
@@ -538,7 +552,7 @@ export function createArena({ onHome } = {}) {
   }
 
   function updateOpenMarket(m) {
-    fill('mkicker', `${m.id} · 交易中 · ${m.expiry - world.tick} 天后揭晓`);
+    fill('mkicker', `${m.id} · 交易中 · ${m.expiry - world.tick} 天后揭晓${m.asked ? ' · 出题方提交' : ''}`);
     const stand = slot('mstand');
     if (stand) stand.textContent = sayMarket(m);
     fill('mscored', m.scored ? `第 ${m.scored.n} 号封存（第 ${m.scored.tick} 天）` : '开盘后第 2 次封存');
@@ -748,8 +762,7 @@ export function createArena({ onHome } = {}) {
     const runs = { ctrl: [], shock: [] };
     for (let k = 0; k < N; k++) {
       for (const arm of ['ctrl', 'shock']) {
-        const w = createWorld(WORLD_SEED);
-        w.prefill(T);
+        const w = replayWorld(T);
         w.reseed(7000 + k);
         if (arm === 'shock') w.injectShock(shock);
         const traj = {};
@@ -806,7 +819,8 @@ export function createArena({ onHome } = {}) {
     }).sort((a, b) => b.diff - a.diff);
     ui.sim.result = { shock, T, H, N, perMarket, best, fan, perOrg, ms: performance.now() - t0 };
     ui.sim.running = false;
-    renderSim();
+    ui.ask.msgs.push({ role: 'ai', kind: 'simresult', result: ui.sim.result, text: `推演完成：${simConclusion(ui.sim.result).h}。` });
+    if (ui.view === 'sim') renderSim();
   }
 
   function dumbbell(m, best) {
@@ -866,64 +880,293 @@ export function createArena({ onHome } = {}) {
     };
   }
 
-  function renderSim() {
-    const s = ui.sim;
-    const r = s.result;
-    const shock = SHOCKS.find((x) => x.key === s.shock);
-    body.innerHTML = `
-      <div class="ar-lead ar-lead--page">
-        <div class="ar-kicker">推演 · 分支世界</div>
-        <h1 class="ar-h1 ar-h1--md">${r ? esc(simConclusion(r).h) : '向世界投放一个假想冲击，看 AI 社会怎么反应'}</h1>
-        <p class="ar-stand">${r
-          ? `${esc(simConclusion(r).d)}`
-          : '从此刻复制一份世界，注入一个假想事件，快进跑很多条路径，看各个盘口的概率会怎样变、哪些组织会受益或受损。主世界和已封存的判断都不受影响。'}</p>
-      </div>
-      <div class="ar-detail">
-        <article>
-          ${r ? `
-            <p class="ar-simmeta">对照组和冲击组各 ${r.N} 条路径、每条 ${r.H} 天，从第 ${r.T} 天的世界复制出来；两组用同样的随机种子，差别只来自冲击。共 ${r.N * 2 * r.H} 个模拟日，用时 ${(r.ms / 1000).toFixed(1)} 秒。主世界和已封存的判断不受影响，推演结果不计分。</p>
-            ${r.best ? `<figure class="ar-fig">
-              <div class="ar-fig__t">${esc(r.best.m.title)}：「${esc(r.best.m.bins[r.best.i])}」的概率区间</div>
-              <div class="ar-fig__s">实线为中位数，色带为 80% 的路径落在的范围。灰色为对照组，蓝色为冲击组。单位：%</div>
-              ${fanChart(r)}
-              <div class="ar-fig__src">来源：商学院分支世界推演（模拟）。</div>
-            </figure>` : ''}
-            <div class="ar-sec">各盘口的变化<small>空心 = 对照组平均，实心 = 冲击组平均，浅蓝 = 冲击组各路径的范围</small></div>
-            <div class="ar-simgrid">${r.perMarket.map((m) => `
-              <div class="ar-simgrid__m">
-                <div class="ar-mk__meta">${m.id} · ${m.settlesIn <= 1 ? '推演开始时即揭晓，冲击来不及影响' : m.settlesIn < r.H ? `推演第 ${m.settlesIn} 天揭晓` : `${m.settlesIn} 天后揭晓`}</div>
-                <div class="ar-simgrid__t">${esc(m.title)}</div>
-                ${dumbbell(m, r.best)}
-              </div>`).join('')}</div>
-            <div class="ar-sec ar-sec--gap">组织受到的影响<small>${r.H} 天后的平均净值 · U 为虚拟资本</small></div>
-            <div class="ar-table-wrap"><table class="ar-table">
-              <thead><tr><th>组织</th><th class="n">对照组</th><th class="n">冲击组</th><th class="n">差异</th><th class="n">冲击下清盘概率</th></tr></thead>
-              <tbody>${r.perOrg.map((o) => `<tr class="is-link" data-act="org" data-id="${o.id}">
-                <td><div class="ar-org">${emblem(o.o, 28)}<div><b>${esc(o.name)}</b><small>${esc(o.typeLabel)}</small></div></div></td>
-                <td class="n">${int(o.ctrl)}</td><td class="n">${int(o.hit)}</td>
-                <td class="n" style="color:${Math.abs(o.diff) < 0.005 ? '' : tone(o.diff)}">${signed(o.diff)}</td>
-                <td class="n" style="color:${o.deadS > o.deadC ? DOWN : ''}">${pct(o.deadS)}${o.deadC ? `（对照 ${pct(o.deadC)}）` : ''}</td></tr>`).join('')}</tbody>
-            </table></div>`
-          : `<div class="ar-simempty">
-              <p>右边选一个假想事件，设定推演多少天、跑多少条路径，然后点“开始推演”。</p>
-              <p>结果会告诉你：哪个盘口变化最大、概率的可能范围有多宽、哪些 AI 组织因此赚钱或爆仓。</p>
-              <p class="ar-muted">这对应原方案里“研究几分钟、一天跑几百遍”的部分：主世界和真实时间同步，推演负责快进探索各种可能的未来。</p>
-            </div>`}
-        </article>
-        <aside>
-          <div class="ar-sec">假想事件</div>
-          <div class="ar-shocks">${SHOCKS.map((x) => `
-            <button type="button" class="ar-shock${x.key === s.shock ? ' is-on' : ''}" data-act="sim-shock" data-k="${x.key}" ${s.running ? 'disabled' : ''}>
-              <b>${esc(x.title)}</b><span>${esc(x.desc)}</span></button>`).join('')}</div>
-          <div class="ar-sec ar-sec--gap">推演设置</div>
-          <div class="ar-simopt"><span>推演天数</span>${HORIZONS.map((h) => `<button type="button" class="${s.horizon === h ? 'is-on' : ''}" data-act="sim-h" data-k="${h}" ${s.running ? 'disabled' : ''}>${h} 天</button>`).join('')}</div>
-          <div class="ar-simopt"><span>每组路径</span>${PATHS.map((n) => `<button type="button" class="${s.paths === n ? 'is-on' : ''}" data-act="sim-n" data-k="${n}" ${s.running ? 'disabled' : ''}>${n} 条</button>`).join('')}</div>
-          <p class="ar-muted">对照组和冲击组各跑这么多条，路径越多，结果越稳，耗时也越长。</p>
-          ${s.running
-            ? `<div class="ar-simbar" data-slot="simbar">正在推演：第 ${s.done} / ${s.total} 条路径<i style="width:${(s.done / s.total) * 100}%"></i></div>`
-            : `<button type="button" class="ar-btn ar-btn--wide" data-act="sim-run">${r ? `重新推演：${esc(shock.title)}` : `开始推演：${esc(shock.title)}`}</button>`}
-        </aside>
+  // ── 提问: questions from outside, one entry for both kinds ──────────────
+  //
+  // Studio's pattern (a chat, then a confirm card), but routed by the kind of
+  // question: one that can be settled against public data becomes a market
+  // (the six elements of 立项, 原方案 3.1, locked on confirm); a "what if…"
+  // question becomes a what-if run below. Prototype only — the "AI" is a
+  // keyword matcher over templates; no model is called.
+
+  const ASK_TOPICS = [
+    { key: 'NVDA', re: /英伟达|NVDA|nvidia|财报/i, short: '英伟达', subject: '英伟达股价', source: '纳斯达克收盘价', unit: 'pct' },
+    { key: 'UST', re: /美债|收益率|利率|FOMC|议息|国债/i, short: '美债收益率', subject: '10 年期美债收益率', source: '美国财政部每日收益率', unit: 'bp' },
+    { key: 'H100', re: /H100|算力|租价|GPU|显卡/i, short: 'H100 租价', subject: 'H100 整机月均租价', source: '公开租赁报价指数（示意）', unit: 'pct' },
+    { key: 'BTC', re: /比特币|BTC|bitcoin/i, short: '比特币', subject: '比特币价格', source: '主流交易所加权收盘价', unit: 'pct' },
+    { key: 'GOLD', re: /黄金|金价|gold/i, short: '黄金', subject: '黄金现货价格', source: '伦敦金现货收盘价', unit: 'pct' },
+    { key: 'OIL', re: /原油|石油|油价|布伦特/i, short: '原油', subject: '布伦特原油价格', source: 'ICE 布伦特结算价', unit: 'pct' },
+  ];
+  const SHOCK_RE = { export: /出口|管制|禁运/, hike: /加息|降息|美联储/, chip: /自研|芯片/, halt: /交易所|提币/ };
+  const HORIZON_CHOICES = [{ label: '2 周', days: 14 }, { label: '1 个月', days: 30 }, { label: '1 个季度', days: 60 }];
+  const THRESH = { pct: [2, 4, 8], bp: [5, 10, 20] };
+  const EXAMPLES = ['下个季度 H100 租价会不会跌？', '英伟达下次财报后一个月会涨吗？', '如果美联储意外加息 50bp 会怎样？', '如果出口管制明天升级呢？'];
+  const GENERIC_NEWS = { up: ['相关利好消息出现', '行业数据好于预期', '主要参与者上调预期'], down: ['相关利空消息出现', '行业数据弱于预期', '主要参与者下调预期'] };
+  const binsFor = (unit, th) => (unit === 'bp'
+    ? [`降超 ${th}bp`, `降 0–${th}bp`, `升 0–${th}bp`, `升超 ${th}bp`]
+    : [`跌超 ${th}%`, `跌 0–${th}%`, `涨 0–${th}%`, `涨超 ${th}%`]);
+  const trimQ = (t) => t.replace(/[？?。！!\s]+$/, '');
+
+  function draftSpec(text, topic, h) {
+    const unit = topic ? topic.unit : 'pct';
+    return {
+      topicKey: topic ? topic.key : null, unit, th: unit === 'bp' ? 10 : 4, days: h.days,
+      title: topic ? `${topic.subject}：${h.label}后相对立项日的${unit === 'bp' ? '变动' : '涨跌'}` : trimQ(text),
+      source: topic ? topic.source : '',
+      rule: topic ? `以${topic.source}为准，比较揭晓日与立项日（第 ${world.tick} 天）的数值` : '',
+      reason: `出题方想知道：${trimQ(text)}。`,
+    };
+  }
+
+  function askReply(text, extra = {}) {
+    ui.ask.typing = true;
+    renderSim();
+    setTimeout(() => {
+      ui.ask.typing = false;
+      ui.ask.msgs.push({ role: 'ai', text, ...extra });
+      if (ui.view === 'sim') renderSim();
+    }, 650);
+  }
+
+  function handleAsk(raw) {
+    const text = String(raw || '').trim();
+    if (!text || ui.ask.typing) return;
+    const a = ui.ask;
+    a.msgs.push({ role: 'user', text });
+    if (/^(你好|您好|hi|hello|嗨)|你是谁|能做什么|怎么用/i.test(text)) {
+      askReply('你可以问两种问题。一种是到期能用公开数据判断对错的，比如“下个季度 H100 租价会不会跌”，我会整理成一道题交给 AI 社会去预测、封存、到期打分；另一种是“如果……会怎样”，我会复制一份现在的世界去推演。');
+      return;
+    }
+    if (/^(如果|假如|要是|万一|假设)/.test(text) || /会怎样|会怎么样/.test(text)) {
+      const key = Object.keys(SHOCK_RE).find((k) => SHOCK_RE[k].test(text));
+      const sh = key && SHOCKS.find((s) => s.key === key);
+      if (sh) ui.sim.shock = sh.key;
+      askReply(sh
+        ? `这是一个“如果……会怎样”的问题。它没有发生，没法到期结算，但可以推演：复制一份现在的世界，注入「${sh.title}」，快进跑很多条路径。下面已经选好了，确认天数和路径数后点“开始推演”。`
+        : '这是一个“如果……会怎样”的问题，适合推演。原型里的推演目前支持下面这几种假想事件，选一个再点“开始推演”。',
+      { kind: 'simpanel' });
+      return;
+    }
+    const topic = ASK_TOPICS.find((t) => t.re.test(text));
+    a.pending = { text, topic };
+    a.stage = 'horizon';
+    askReply(topic
+      ? `这道题可以用「${topic.source}」来结算。还需要确认一件事：多久之后揭晓？`
+      : '这道题我没找到现成的公开数据来结算，立项卡里需要你补上数据源和取数规则：没有明确的结算规则，到期就没法打分。先确认一下，多久之后揭晓？',
+    { horizons: true });
+  }
+
+  function pickHorizon(i) {
+    const a = ui.ask;
+    if (a.stage !== 'horizon' || !a.pending) return;
+    const h = HORIZON_CHOICES[i];
+    a.msgs.push({ role: 'user', text: h.label });
+    a.spec = draftSpec(a.pending.text, a.pending.topic, h);
+    a.stage = 'card';
+    askReply('好，立项卡如下，六项都已填好。你可以修改；确认之后就会锁定，不能再改。', { kind: 'card' });
+  }
+
+  function confirmAsk() {
+    const d = ui.ask.spec;
+    if (!d) return;
+    const missing = [[d.title, '名称'], [d.source, '数据源'], [d.rule, '取数规则'], [d.reason, '理由']].filter(([v]) => !String(v || '').trim()).map(([, n]) => n);
+    if (missing.length) { toast(`立项还缺：${missing.join('、')}`); return; }
+    const topic = ASK_TOPICS.find((t) => t.key === d.topicKey);
+    const tpl = MARKET_TEMPLATES.find((t) => t.key === d.topicKey);
+    const spec = {
+      key: d.topicKey || 'ASK', title: d.title.trim(), short: topic ? topic.short : d.title.trim().slice(0, 8),
+      bins: binsFor(d.unit, d.th), source: d.source.trim(), rule: d.rule.trim(),
+      up: tpl ? tpl.up : GENERIC_NEWS.up, down: tpl ? tpl.down : GENERIC_NEWS.down, days: d.days,
+    };
+    const m = world.openCustom(spec);
+    customLog.push({ tick: world.tick, spec });
+    const cardMsg = ui.ask.msgs[lastIndex((x) => x.kind === 'card')];
+    if (cardMsg) cardMsg.marketId = m.id;
+    Object.assign(ui.ask, { stage: 'done', marketId: m.id, spec: null, pending: null });
+    ui.ask.msgs.push({ role: 'ai', text: `已立项：${m.id}。AI 组织从下一天开始读题、交易，每 5 天封存一次，第 ${m.expiry} 天揭晓。上面的立项卡会实时显示它的概率。`, market: m.id });
+    renderSim();
+  }
+
+  // The conversation is one centred column. The 立项 card, the what-if
+  // settings and the what-if result live inside the AI's replies (the way
+  // most AI chats show tool output), so there is no side panel.
+  const lastIndex = (pred) => { for (let i = ui.ask.msgs.length - 1; i >= 0; i--) if (pred(ui.ask.msgs[i])) return i; return -1; };
+
+  function msgHtml(msg, i) {
+    if (msg.role === 'user') return `<div class="ar-msg ar-msg--user"><p>${esc(msg.text)}</p></div>`;
+    const last = i === ui.ask.msgs.length - 1;
+    const chips = [];
+    if (msg.horizons) chips.push(...HORIZON_CHOICES.map((h, k) => `<button type="button" class="ar-chip" data-act="ask-horizon" data-k="${k}" ${last && ui.ask.stage === 'horizon' ? '' : 'disabled'}>${h.label}</button>`));
+    if (msg.market) chips.push(`<button type="button" class="ar-chip" data-act="market" data-id="${msg.market}">去盘口页看 ${msg.market} →</button>`);
+    let tool = '';
+    if (msg.kind === 'card') tool = cardHtml(msg, i === lastIndex((m) => m.kind === 'card'));
+    if (msg.kind === 'simpanel') tool = i === lastIndex((m) => m.kind === 'simpanel') ? `<div class="ar-tool">${simPanelHtml()}</div>` : '';
+    if (msg.kind === 'simresult') tool = `<div class="ar-tool ar-tool--wide">${simResultHtml(msg.result)}</div>`;
+    return `<div class="ar-msg ar-msg--ai"><em>商学院</em><p>${esc(msg.text)}</p>${chips.length ? `<div class="ar-chips">${chips.join('')}</div>` : ''}${tool}</div>`;
+  }
+
+  function cardHtml(msg, current) {
+    const a = ui.ask;
+    if (msg.marketId) {
+      const f = findMarket(msg.marketId);
+      const m = f && (f.kind === 'open' ? f.m : f.a);
+      if (!m) return '';
+      return `
+        <div class="ar-tool ar-card is-locked">
+          <div class="ar-tool__h"><b>立项卡</b><span>${m.id} · 已锁定</span></div>
+          <dl class="ar-lock">
+            <div><dt>名称</dt><dd>${esc(m.title)}</dd></div>
+            <div><dt>数据源</dt><dd>${esc(m.source)}</dd></div>
+            <div><dt>取数规则</dt><dd>${esc(m.rule)}</dd></div>
+            <div><dt>分档</dt><dd>${m.bins.map(esc).join(' · ')}</dd></div>
+          </dl>
+          <div data-live="${m.id}"></div>
+        </div>`;
+    }
+    if (!current || a.stage !== 'card' || !a.spec) return '';
+    const d = a.spec;
+    return `
+      <div class="ar-tool ar-card">
+        <div class="ar-tool__h"><b>立项卡</b><span>原方案 3.1：六要素缺一不可，立项后不得修改</span></div>
+        <label class="ar-field"><span>名称</span><input data-askf="title" value="${esc(d.title)}"></label>
+        <div class="ar-card__two">
+          <label class="ar-field"><span>数据源</span><input data-askf="source" value="${esc(d.source)}" placeholder="到期用哪个公开数据来判断"></label>
+          <div class="ar-field"><span>揭晓</span><div class="ar-simopt">${HORIZON_CHOICES.map((h) => `<button type="button" class="${d.days === h.days ? 'is-on' : ''}" data-act="ask-days" data-k="${h.days}">${h.label}</button>`).join('')}<em>第 ${world.tick + d.days} 天</em></div></div>
+        </div>
+        <label class="ar-field"><span>取数规则</span><textarea data-askf="rule" rows="2" placeholder="从数据源到结算值怎么算">${esc(d.rule)}</textarea></label>
+        <div class="ar-field"><span>分档</span><div class="ar-simopt">${THRESH[d.unit].map((t) => `<button type="button" class="${d.th === t ? 'is-on' : ''}" data-act="ask-th" data-k="${t}">${t}${d.unit === 'bp' ? 'bp' : '%'}</button>`).join('')}<em>${binsFor(d.unit, d.th).join(' · ')}</em></div></div>
+        <label class="ar-field"><span>理由</span><textarea data-askf="reason" rows="2">${esc(d.reason)}</textarea></label>
+        <div class="ar-card__foot"><span class="ar-muted">确认后锁定，交给 AI 社会预测</span><button type="button" class="ar-btn" data-act="ask-confirm">确认立项</button></div>
       </div>`;
+  }
+
+  function updateAskLive() {
+    el.querySelectorAll('[data-live]').forEach((node) => {
+      const f = findMarket(node.dataset.live);
+      if (!f) return;
+      if (f.kind === 'settled') {
+        node.innerHTML = `<p class="ar-fc__done">第 ${f.a.settleTick} 天揭晓：落在「${esc(f.a.bins[f.a.outcome])}」，AI 社会${f.a.hit ? '判断命中' : '未命中'}，Brier ${f.a.brier.toFixed(3)}。</p>`;
+        return;
+      }
+      const m = f.m;
+      node.innerHTML = `
+        <p class="ar-fc__done">${m.expiry - world.tick} 天后揭晓 · 已封存 ${m.seals.length} 次${m.seals.length ? ` · #${m.seals.at(-1).hash.slice(0, 12)}` : ''}</p>
+        <div class="ar-bins">${binRows(m)}</div>`;
+    });
+  }
+
+  function simPanelHtml() {
+    const s = ui.sim;
+    const shock = SHOCKS.find((x) => x.key === s.shock);
+    return `
+      <div class="ar-tool__h"><b>推演设置</b><span>分支世界 · 不影响主世界，不计分</span></div>
+      <div class="ar-shocks ar-shocks--grid">${SHOCKS.map((x) => `
+        <button type="button" class="ar-shock${x.key === s.shock ? ' is-on' : ''}" data-act="sim-shock" data-k="${x.key}" ${s.running ? 'disabled' : ''}>
+          <b>${esc(x.title)}</b><span>${esc(x.desc)}</span></button>`).join('')}</div>
+      <div class="ar-simopts">
+        <div class="ar-simopt"><span>推演天数</span>${HORIZONS.map((h) => `<button type="button" class="${s.horizon === h ? 'is-on' : ''}" data-act="sim-h" data-k="${h}" ${s.running ? 'disabled' : ''}>${h} 天</button>`).join('')}</div>
+        <div class="ar-simopt"><span>每组路径</span>${PATHS.map((n) => `<button type="button" class="${s.paths === n ? 'is-on' : ''}" data-act="sim-n" data-k="${n}" ${s.running ? 'disabled' : ''}>${n} 条</button>`).join('')}</div>
+      </div>
+      ${s.running
+        ? `<div class="ar-simbar" data-slot="simbar">正在推演：第 ${s.done} / ${s.total} 条路径<i style="width:${(s.done / s.total) * 100}%"></i></div>`
+        : `<div class="ar-card__foot"><span class="ar-muted">对照组和冲击组各跑这么多条，路径越多越稳</span><button type="button" class="ar-btn" data-act="sim-run">${s.result ? '重新推演' : '开始推演'}：${esc(shock.title)}</button></div>`}`;
+  }
+
+  function simResultHtml(r) {
+    const c = simConclusion(r);
+    return `
+      <div class="ar-tool__h"><b>推演结果</b><span>第 ${r.T} 天的世界 · ${r.N * 2} 条路径 × ${r.H} 天 · ${(r.ms / 1000).toFixed(1)} 秒</span></div>
+      <h2 class="ar-h2">${esc(c.h)}</h2>
+      <p class="ar-stand ar-stand--sm">${esc(c.d)}</p>
+      ${r.best ? `<figure class="ar-fig">
+        <div class="ar-fig__t">${esc(r.best.m.title)}：「${esc(r.best.m.bins[r.best.i])}」的概率区间</div>
+        <div class="ar-fig__s">实线为中位数，色带为 80% 的路径落在的范围。灰色为对照组，蓝色为冲击组。单位：%</div>
+        ${fanChart(r)}
+      </figure>` : ''}
+      <div class="ar-sec">各盘口的变化<small>空心 = 对照组，实心 = 冲击组，浅蓝 = 冲击组范围</small></div>
+      <div class="ar-simgrid">${r.perMarket.map((m) => `
+        <div class="ar-simgrid__m">
+          <div class="ar-mk__meta">${m.id} · ${m.settlesIn <= 1 ? '推演开始时即揭晓，冲击来不及影响' : m.settlesIn < r.H ? `推演第 ${m.settlesIn} 天揭晓` : `${m.settlesIn} 天后揭晓`}</div>
+          <div class="ar-simgrid__t">${esc(m.title)}</div>
+          ${dumbbell(m, r.best)}
+        </div>`).join('')}</div>
+      <div class="ar-sec">组织受到的影响<small>受益最多与受损最重的各 3 家 · ${r.H} 天后的平均净值 · U 为虚拟资本</small></div>
+      <div class="ar-table-wrap"><table class="ar-table">
+        <thead><tr><th>组织</th><th class="n">对照组</th><th class="n">冲击组</th><th class="n">差异</th><th class="n">清盘概率</th></tr></thead>
+        <tbody>${(r.perOrg.length > 6 ? [...r.perOrg.slice(0, 3), ...r.perOrg.slice(-3)] : r.perOrg).map((o) => `<tr class="is-link" data-act="org" data-id="${o.id}">
+          <td><div class="ar-org">${emblem(o.o, 28)}<div><b>${esc(o.name)}</b><small>${esc(o.typeLabel)}</small></div></div></td>
+          <td class="n">${int(o.ctrl)}</td><td class="n">${int(o.hit)}</td>
+          <td class="n" style="color:${Math.abs(o.diff) < 0.005 ? '' : tone(o.diff)}">${signed(o.diff)}</td>
+          <td class="n" style="color:${o.deadS > o.deadC ? DOWN : ''}">${pct(o.deadS)}${o.deadC ? `（对照 ${pct(o.deadC)}）` : ''}</td></tr>`).join('')}</tbody>
+      </table></div>`;
+  }
+
+  function renderSim() {
+    const a = ui.ask;
+    const box = el.querySelector('[data-slot="composer"] textarea');
+    const draft = box?.value || '';
+    const hadFocus = !!box && document.activeElement === box;
+    const empty = !a.msgs.length && !a.typing;
+    const composer = `
+      <form class="ar-composer" data-slot="composer">
+        <textarea name="q" rows="1" aria-label="输入你的问题" placeholder="问一个关于未来的问题，比如：下个季度 H100 租价会不会跌？">${esc(draft)}</textarea>
+        <div class="ar-composer__bar">
+          <span class="ar-composer__hint" data-slot="askhint">${askHint(draft)}</span>
+          <button type="submit" class="ar-send" aria-label="发送" ${draft.trim() && !a.typing ? '' : 'disabled'}>${SEND_ICON}</button>
+        </div>
+      </form>`;
+    const examples = `<div class="ar-examples">${EXAMPLES.map((q) => `<button type="button" class="ar-chip" data-act="ask-example" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+    body.innerHTML = empty
+      ? `<div class="ar-askpage ar-askpage--empty">
+          <div class="ar-kicker">提问与推演</div>
+          <h1 class="ar-h1 ar-h1--md">问商学院一个关于未来的问题</h1>
+          <p class="ar-askpage__sub">能到期验证的问题会变成一道新题，交给 AI 社会预测、封存、打分；“如果……会怎样”的问题会转去推演。</p>
+          ${composer}
+          ${examples}
+          <div class="ar-kinds">
+            <div><b>能到期验证的问题</b><p>比如“下个季度 H100 租价会不会跌”。整理成一道题（立项），交给 AI 社会预测，定期封存，到期按真实数据打分。</p></div>
+            <div><b>“如果……会怎样”</b><p>比如“如果美联储意外加息 50bp”。复制一份现在的世界，注入这个假想事件，快进跑很多条路径看结果。不计分。</p>
+              <button type="button" class="ar-link" data-act="ask-mode-sim">直接选一个假想事件推演 →</button></div>
+          </div>
+          <p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p>
+        </div>`
+      : `<div class="ar-askpage">
+          <div class="ar-askpage__top"><span class="ar-kicker">提问与推演</span><button type="button" class="ar-link" data-act="ask-clear">新对话</button></div>
+          <div class="ar-chat" data-slot="chat">
+            ${a.msgs.map((msg, i) => msgHtml(msg, i)).join('')}
+            ${a.typing ? '<div class="ar-msg ar-msg--ai"><em>商学院</em><p class="ar-typing"><i></i><i></i><i></i></p></div>' : ''}
+          </div>
+          <div class="ar-dock">${composer}<p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p></div>
+        </div>`;
+    const ta = el.querySelector('[data-slot="composer"] textarea');
+    if (ta) {
+      autosize(ta);
+      if (hadFocus || !empty) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }
+    if (!empty) {
+      // a long tool reply (card, what-if result) is read from its top; anything else, follow the bottom
+      const lastMsg = a.msgs.at(-1);
+      const node = slot('chat')?.lastElementChild;
+      if (!a.typing && node && lastMsg && (lastMsg.kind === 'simresult' || lastMsg.kind === 'card')) node.scrollIntoView({ block: 'start' });
+      else window.scrollTo({ top: document.documentElement.scrollHeight });
+    }
+    updateAskLive();
+  }
+
+  // What the intake will do with the text so far — shown live under the box.
+  function askHint(text) {
+    const t = String(text || '').trim();
+    if (!t) return 'Enter 发送 · Shift + Enter 换行';
+    if (/^(如果|假如|要是|万一|假设)/.test(t) || /会怎样|会怎么样/.test(t)) {
+      const key = Object.keys(SHOCK_RE).find((k) => SHOCK_RE[k].test(t));
+      const sh = key && SHOCKS.find((x) => x.key === key);
+      return `将转为推演${sh ? `：<b>${esc(sh.title)}</b>` : ''}`;
+    }
+    const topic = ASK_TOPICS.find((x) => x.re.test(t));
+    return topic ? `将整理成一道可验证的题：<b>${esc(topic.short)}</b>` : '将整理成一道新题（需要补全数据源和规则）';
+  }
+  function autosize(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
   }
 
   // ── render & lifecycle ───────────────────────────────────────────────────
@@ -947,6 +1190,7 @@ export function createArena({ onHome } = {}) {
     else if (ui.view === 'market') renderMarket();
     else if (ui.view === 'org') renderOrg();
     else if (ui.view === 'archive') renderArchive();
+    else if (ui.view === 'sim') updateAskLive();
   }
 
   function scoreForecasts() {
@@ -1026,11 +1270,53 @@ export function createArena({ onHome } = {}) {
         break;
       }
       case 'sim-shock': if (!ui.sim.running) { ui.sim.shock = k; ui.sim.result = null; renderSim(); } break;
+      case 'ask-mode-sim': ui.ask.msgs.push({ role: 'ai', kind: 'simpanel', text: '选一个假想事件，确认天数和路径数，然后点“开始推演”。' }); renderSim(); break;
+      case 'ask-clear': if (!ui.sim.running) { Object.assign(ui.ask, { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false }); ui.sim.result = null; renderSim(); } break;
+      case 'ask-example': handleAsk(t.dataset.q); break;
+      case 'ask-horizon': pickHorizon(Number(k)); break;
+      case 'ask-days': if (ui.ask.spec) { ui.ask.spec.days = Number(k); renderSim(); } break;
+      case 'ask-th': if (ui.ask.spec) { ui.ask.spec.th = Number(k); renderSim(); } break;
+      case 'ask-confirm': confirmAsk(); break;
       case 'sim-h': if (!ui.sim.running) { ui.sim.horizon = Number(k); renderSim(); } break;
       case 'sim-n': if (!ui.sim.running) { ui.sim.paths = Number(k); renderSim(); } break;
       case 'sim-run': runSim(); break;
       default: break;
     }
+  });
+
+  // the chat composer and the front-page ask bar both feed the same intake
+  el.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (form.matches('[data-slot="composer"]')) {
+      e.preventDefault();
+      const input = form.querySelector('textarea');
+      const q = input.value;
+      input.value = '';
+      handleAsk(q);
+    }
+  });
+  // edits to the 立项 card are kept as the asker types (no re-render);
+  // the composers update their hint, send button and height as you type
+  el.addEventListener('input', (e) => {
+    const f = e.target.closest('[data-askf]');
+    if (f && ui.ask.spec) ui.ask.spec[f.dataset.askf] = f.value;
+    const form = e.target.closest('[data-slot="composer"]');
+    if (!form) return;
+    const v = e.target.value || '';
+    const send = form.querySelector('.ar-send');
+    if (send) send.disabled = !v.trim() || ui.ask.typing;
+    if (e.target.tagName === 'TEXTAREA') {
+      autosize(e.target);
+      const hint = form.querySelector('[data-slot="askhint"]');
+      if (hint) hint.innerHTML = askHint(v);
+    }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    const ta = e.target.closest('[data-slot="composer"] textarea');
+    if (!ta) return;
+    e.preventDefault();
+    if (ta.value.trim() && !ui.ask.typing) ta.form.requestSubmit();
   });
 
   // slider drags update the shown percentages in place, without a re-render
