@@ -10,6 +10,8 @@
 //             a settled one shows its scorecard
 //   组织      one organisation — NAV, the three roles, decision log, positions
 //   结算档案  every settlement, append-only
+//   方法与验证 the five layers, a page version of `pramana verify`, the
+//             sealed envelope, scoring and calibration, the fingerprint
 //   提问与推演 one entry for outside questions: a settleable one becomes a
 //             new market (立项, locked on confirm); a "what if…" one runs
 //             shock and control paths from a copy of "now" and compares them
@@ -20,9 +22,9 @@
 // createArena({ onHome }) → HTMLElement. `#arena?view=market` opens a section.
 
 import '../styles/arena.css';
-import { createWorld, argmax, brier, fmtK, pct, sha256Hex } from '../lib/arena_engine.js';
+import { createWorld, argmax, brier, fmtK, pct, sha256Hex, ontologyFingerprint } from '../lib/arena_engine.js';
 import { TYPE_TINT, BIN_COLOR, BLUE, UP, DOWN, INK } from '../lib/arena_theme.js';
-import { SHOCKS, MARKET_TEMPLATES } from '../data/arena_seed.js';
+import { SHOCKS, MARKET_TEMPLATES, ONTOLOGY } from '../data/arena_seed.js';
 
 // The newspaper faces are only needed here; load them when the screen is built.
 const FONT_HREF = 'https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400..700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@600;700&display=swap';
@@ -46,6 +48,7 @@ const VIEWS = [
   { key: 'market', label: '盘口' },
   { key: 'org', label: '组织' },
   { key: 'archive', label: '结算档案' },
+  { key: 'method', label: '如何验证' },
   { key: 'sim', label: '提问与推演' },
 ];
 const SPEEDS = [
@@ -149,7 +152,7 @@ export function createArena({ onHome } = {}) {
 
   const initialView = ((window.location.hash || '').match(/^#arena\?view=(\w+)/) || [])[1];
   const ui = {
-    view: VIEWS.some((v) => v.key === initialView) ? initialView : 'world',
+    view: VIEWS.some((v) => v.key === initialView) || initialView === 'internal' ? initialView : 'world',
     marketId: null,
     orgId: null,
     speed: 1,
@@ -157,11 +160,13 @@ export function createArena({ onHome } = {}) {
     active: false,
     forecasts: {},           // marketId → { p, t, aiAtSubmit, you? }  (kept in memory only)
     draft: null,             // { market, raw[4] } while the reader drags the sliders
-    sim: { shock: SHOCKS[0].key, horizon: 15, paths: 12, running: false, done: 0, total: 0, result: null, results: [] },
+    sim: { mode: 'shock', shock: SHOCKS[0].key, rules: null, horizon: 15, paths: 12, running: false, done: 0, total: 0, result: null, results: [] },
+    method: { sealN: null, tamper: false, run: null, shown: 0 },
     ask: { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false, bench: { items: [], active: null } },
     verify: null,
   };
   let lastEv = world.events[0]?.id ?? 0;
+  ui.sim.rules = { maxMarketExposure: world.rules.maxMarketExposure, maxDrawdown: world.rules.maxDrawdown, liquidationLine: world.rules.liquidationLine };
   // Askers' markets, by the day they were opened — replayed into what-if
   // copies so a branch starts from exactly the world on screen.
   const customLog = [];
@@ -386,7 +391,7 @@ export function createArena({ onHome } = {}) {
       fill('smeta', `<button type="button" class="ar-link" data-act="market" data-id="${d.market}">${d.market} · ${esc(d.short)}</button><span>第 ${d.t} 天</span>`);
       fill('who', `${emblem(o, 40, true)}<div><button type="button" class="ar-link ar-link--name" data-act="org" data-id="${o.id}">${esc(o.name)}</button><small>${esc(o.typeLabel)} · ${esc(o.persona)}</small></div>`);
       lines = [
-        ['分析员', `「${d.bin}」的概率我给 ${pct(d.analystP)}，市场只给 ${pct(d.price)}。`],
+        ['分析员', `${d.reason || ''}「${d.bin}」的概率我给 ${pct(d.analystP)}，市场只给 ${pct(d.price)}。`],
         ['Trader', `按凯利公式投入净值的 ${pct(d.f, 1)}，也就是 ${int(d.stake)} U 虚拟资本。`],
         ['编排员', d.verdict === 'pass' ? `仓位在规则之内，放行。价格随之从 ${pct(d.price)} 升到 ${pct(d.priceAfter)}。` : `不行：${d.rule}。`],
       ];
@@ -534,7 +539,9 @@ export function createArena({ onHome } = {}) {
             <div data-slot="mfig"></div>
             <div class="ar-fig__src">来源：商学院内部市场（模拟）。“人类市场”一栏为示意数据。</div>
           </figure>
-          <div class="ar-sec">谁持有什么<small>各组织的持仓市值 · U 为虚拟资本</small></div>
+          <div class="ar-sec">从仓位到概率<small>一群 AI 的持仓，怎样变成四档概率</small></div>
+          <div data-slot="mflow"></div>
+          <div class="ar-sec ar-sec--gap">谁持有什么<small>各组织的持仓市值 · U 为虚拟资本</small></div>
           <div class="ar-table-wrap"><table class="ar-table">
             <thead><tr><th>组织</th>${m.bins.map((b) => `<th class="n">${esc(b)}</th>`).join('')}<th class="n">合计</th></tr></thead>
             <tbody data-slot="mholders"></tbody>
@@ -551,12 +558,69 @@ export function createArena({ onHome } = {}) {
       </div>`;
   }
 
+  // 原方案 5.3 "把一群 AI 的仓位，变成一棵可封存的概率树", made visible:
+  // net holdings → LMSR → four probabilities, and a waterfall of who moved the
+  // leading bin (every price change comes from a trade, so it adds up exactly).
+  function flowHtml(m) {
+    const b = world.b;
+    const ex = m.q.map((q) => Math.exp(q / b));
+    const sum = ex.reduce((s, x) => s + x, 0);
+    const top = argmax(m.prices);
+    const rows = m.bins.map((bin, i) => `<tr class="${i === top ? 'is-lead' : ''}"><td>${esc(bin)}</td><td class="n">${int(m.q[i])}</td><td class="n">${(m.q[i] / b).toFixed(3)}</td><td class="n">${ex[i].toFixed(3)}</td><td class="n"><b>${pct(ex[i] / sum, 1)}</b></td></tr>`).join('');
+    const contrib = Object.entries(m.impact)
+      .map(([id, v]) => ({ o: orgById(id), d: v[top] }))
+      .filter((x) => x.o && Math.abs(x.d) > 0.0005)
+      .sort((a, c) => Math.abs(c.d) - Math.abs(a.d));
+    const shown = contrib.slice(0, 6);
+    const rest = contrib.slice(6).reduce((s, x) => s + x.d, 0);
+    const steps = [...shown.map((x) => ({ label: x.o.name, d: x.d })), ...(Math.abs(rest) > 0.0005 ? [{ label: `其他 ${contrib.length - 6} 家`, d: rest }] : [])];
+    return `
+      <div class="ar-flow">
+        <div>
+          <p class="ar-flow__f">p<sub>i</sub> = e<sup>q<sub>i</sub>/b</sup> ÷ Σ e<sup>q<sub>j</sub>/b</sup>　·　b = ${int(b)}</p>
+          <p class="ar-muted">q 是每一档被买走的净份数（所有组织加总，买入为正、卖出为负），b 是做市商的流动性参数：b 越大，同样的买单推动价格越少。</p>
+          <table class="ar-table ar-table--tight">
+            <thead><tr><th>分档</th><th class="n">净持仓 q</th><th class="n">q ÷ b</th><th class="n">e^(q÷b)</th><th class="n">概率</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <div>
+          <div class="ar-fig__t">「${esc(m.bins[top])}」从 25% 到 ${pct(m.prices[top], 1)}：是谁推动的</div>
+          <div class="ar-fig__s">每家组织所有交易对这一档价格的累计影响，单位：百分点。加起来正好等于当前价格。</div>
+          ${waterfall(steps, m.prices[top])}
+        </div>
+      </div>`;
+  }
+
+  function waterfall(steps, end) {
+    const W = 460; const rowH = 26; const L = 118; const R = 70;
+    const rows = [{ label: '开盘', a: 0, z: 0.25, kind: 'base' }];
+    let run = 0.25;
+    for (const s of steps) { rows.push({ label: s.label, a: run, z: run + s.d, d: s.d, kind: s.d >= 0 ? 'up' : 'down' }); run += s.d; }
+    rows.push({ label: '现在', a: 0, z: end, kind: 'base' });
+    const hi = Math.max(...rows.map((r) => Math.max(r.a, r.z)), 0.3);
+    const X = (v) => L + (v / hi) * (W - L - R);
+    const H = rows.length * rowH + 20;
+    const body2 = rows.map((r, i) => {
+      const y = 8 + i * rowH;
+      const x0 = X(Math.min(r.a, r.z)); const x1 = X(Math.max(r.a, r.z));
+      const fillC = r.kind === 'base' ? INK : r.kind === 'up' ? BLUE : '#C9C7C0';
+      const val = r.kind === 'base' ? pct(r.z, 1) : `${r.d >= 0 ? '+' : ''}${(r.d * 100).toFixed(1)} 点`;
+      return `<text x="${L - 8}" y="${y + 13}" text-anchor="end" font-size="12" fill="${INK}" font-family="IBM Plex Sans, PingFang SC, sans-serif">${esc(r.label)}</text>
+        <rect x="${x0}" y="${y + 3}" width="${Math.max(1.5, x1 - x0)}" height="${rowH - 10}" fill="${fillC}"/>
+        ${i < rows.length - 1 ? `<line x1="${X(r.z)}" x2="${X(r.z)}" y1="${y + rowH - 7}" y2="${y + rowH + 3}" stroke="#B5B2AA" stroke-width="0.8"/>` : ''}
+        <text x="${x1 + 6}" y="${y + 13}" font-size="11.5" font-family="IBM Plex Mono, monospace" fill="${r.kind === 'down' ? '#6B6B72' : INK}">${val}</text>`;
+    }).join('');
+    return `<svg class="ar-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="价格来源的瀑布图">${body2}</svg>`;
+  }
+
   function updateOpenMarket(m) {
     fill('mkicker', `${m.id} · 交易中 · ${m.expiry - world.tick} 天后揭晓${m.asked ? ' · 出题方提交' : ''}`);
     const stand = slot('mstand');
     if (stand) stand.textContent = sayMarket(m);
     fill('mscored', m.scored ? `第 ${m.scored.n} 号封存（第 ${m.scored.tick} 天）` : '开盘后第 2 次封存');
     fill('mfig', marketChart(m, { H: 320, notes: 3 }));
+    fill('mflow', flowHtml(m));
     const holders = world.orgs
       .map((o) => ({ o, P: o.positions[m.id] }))
       .filter((x) => x.P && x.P.some((s) => s > 1))
@@ -571,7 +635,7 @@ export function createArena({ onHome } = {}) {
       <li><div><b>第 ${s.n} 号</b><span>第 ${s.tick} 天${m.scored && m.scored.n === s.n ? ' · 计分快照' : ''}</span></div>
         <div class="ar-seals__p">${m.bins.map((b, i) => `<span><i style="background:${BIN_COLOR[i]}"></i>${pct(s.p[i])}</span>`).join('')}</div>
         <code>#${s.hash}</code>
-        <button type="button" class="ar-link" data-act="verify" data-k="${s.n}">复算哈希</button>
+        <div class="ar-seals__acts"><button type="button" class="ar-link" data-act="verify" data-k="${s.n}">复算哈希</button><button type="button" class="ar-link" data-act="seal-open" data-k="${s.n}">查看信封与六步验证 →</button></div>
         ${ui.verify && ui.verify.n === s.n ? `<span class="ar-verify" style="color:${ui.verify.ok ? UP : DOWN}">${ui.verify.ok ? '一致：内容未被改动' : '不一致'}</span>` : ''}
       </li>`).join('') || '<li class="ar-muted">首次封存还没到。</li>');
     if (ui.forecasts[m.id]) renderForecast(m);
@@ -647,6 +711,32 @@ export function createArena({ onHome } = {}) {
       </div>`;
   }
 
+  // The orchestrator's hard checks for one organisation: trigger, action,
+  // whether it is active this period, and how often it fired.
+  function checkRows(o) {
+    const r = world.rules;
+    const dead = o.status !== 'active';
+    const trig = {
+      exposure_cap: `单个盘口敞口将超过净值的 ${pct(r.maxMarketExposure)}`,
+      risk_forced_deleverage: `已实现波动率超过风险线（本期以回撤超过 ${pct(r.maxDrawdown)} 衡量）`,
+      liquidation_line: `净值跌破本金的 ${pct(r.liquidationLine)}`,
+    };
+    const fired = {
+      exposure_cap: `${o.blocks} 次`,
+      risk_forced_deleverage: `${o.delevers} 次`,
+      liquidation_line: dead ? `第 ${o.diedTick} 天` : '0 次',
+      fingerprint_present: `${world.seals.length} 次封存，全部通过`,
+      two_baselines: `${world.archive.length} 次结算，全部通过`,
+      assumption_changed: '0 次',
+    };
+    return ONTOLOGY.checks.map((c) => `<tr class="${c.enabled ? '' : 'is-off'}">
+      <td><b>${esc(c.name)}</b><small><code>${c.id}</code></small></td>
+      <td>${esc(trig[c.id] || c.trigger)}</td>
+      <td>${esc(c.action)}</td>
+      <td>${c.enabled ? '<span class="ar-on">生效中</span>' : `<span class="ar-off">本期未启用</span><small>${esc(c.why || '')}</small>`}</td>
+      <td class="n">${c.enabled ? esc(fired[c.id] || '—') : '—'}</td></tr>`);
+  }
+
   // ── 组织 ─────────────────────────────────────────────────────────────────
 
   function renderOrg() {
@@ -688,11 +778,16 @@ export function createArena({ onHome } = {}) {
           </figure>
           <div class="ar-sec">三个岗位</div>
           <div class="ar-roles">
-            <div><b>分析员</b><span>出判断 · 模型（接入后显示供应商与版本）</span><p>${d0 ? `最近：${esc(d0.short)}「${esc(d0.bin)}」给出 ${pct(d0.analystP)}，市价 ${pct(d0.price)}。` : '暂无判断。'}</p></div>
-            <div><b>Trader</b><span>定仓位 · 凯利公式 × ${o.params.kfrac}，可复算</span><p>${d0 ? `f = (${pct(d0.analystP)} − ${pct(d0.price)}) ÷ (1 − ${pct(d0.price)}) × ${o.params.kfrac} = ${pct(d0.f, 1)}` : '—'}</p></div>
+            <div><b>分析员</b><span>出判断 · 由模型扮演</span><p>${d0 ? `最近：${esc(d0.short)}「${esc(d0.bin)}」给出 ${pct(d0.analystP)}，市价 ${pct(d0.price)}。` : '暂无判断。'}</p></div>
+            <div><b>Trader</b><span>定仓位 · 凯利公式 × ${o.params.kfrac}，任何人可复算</span><p>${d0 ? `f = (${pct(d0.analystP)} − ${pct(d0.price)}) ÷ (1 − ${pct(d0.price)}) × ${o.params.kfrac} = ${pct(d0.f, 1)}` : '—'}</p></div>
             <div><b>编排员</b><span>执行 ontology 硬规则，不用模型</span><p>单盘口 ≤ ${pct(world.rules.maxMarketExposure)} 净值；回撤 > ${pct(world.rules.maxDrawdown)} 仓位减半；净值 < ${pct(world.rules.liquidationLine)} 本金清盘。</p></div>
           </div>
-          <div class="ar-sec">当前持仓<small>现金 ${int(o.cash)} U</small></div>
+          <div class="ar-sec">编排员的硬检查<small>这些“必须”“不得”不是纪律，是机器执行的检查</small></div>
+          <div class="ar-table-wrap"><table class="ar-table ar-checks-t">
+            <thead><tr><th>检查</th><th>触发条件</th><th>处置</th><th>状态</th><th class="n">触发</th></tr></thead>
+            <tbody>${checkRows(o).join('')}</tbody>
+          </table></div>
+          <div class="ar-sec ar-sec--gap">当前持仓<small>现金 ${int(o.cash)} U</small></div>
           <div class="ar-table-wrap"><table class="ar-table">
             <thead><tr><th>盘口</th><th>分档</th><th class="n">份数</th><th class="n">市价</th><th class="n">市值 U</th></tr></thead>
             <tbody>${rows.map((r) => `<tr class="is-link" data-act="market" data-id="${r.m.id}"><td>${esc(r.m.short)}</td><td><i class="ar-dot" style="background:${BIN_COLOR[r.i]}"></i>${esc(r.m.bins[r.i])}</td><td class="n">${fmtK(r.s)}</td><td class="n">${pct(r.m.prices[r.i])}</td><td class="n"><b>${int(r.value)}</b></td></tr>`).join('') || `<tr><td colspan="5" class="ar-muted">${dead ? '已清盘，无持仓' : '空仓'}</td></tr>`}</tbody>
@@ -703,6 +798,7 @@ export function createArena({ onHome } = {}) {
           <ol class="ar-log">${o.decisions.slice(0, 20).map((x) => `
             <li>
               <div class="ar-log__h"><button type="button" class="ar-link" data-act="market" data-id="${x.market}">${esc(x.short)}「${esc(x.bin)}」</button><time>第 ${x.t} 天</time></div>
+              ${x.reason ? `<p><em>理由</em>${esc(x.reason)}</p>` : ''}
               <p><em>分析员</em>概率 ${pct(x.analystP)}，市价 ${pct(x.price)}</p>
               <p><em>Trader</em>f = ${pct(x.f, 1)}，建仓 ${int(x.stake)} U</p>
               <p><em>编排员</em><span style="color:${x.verdict === 'pass' ? UP : DOWN}">${x.verdict === 'pass' ? `放行，价格 ${pct(x.price)} → ${pct(x.priceAfter)}` : `拦截：${esc(x.rule)}`}</span></p>
@@ -723,14 +819,15 @@ export function createArena({ onHome } = {}) {
       <div class="ar-lead ar-lead--page">
         <div class="ar-kicker">结算档案 · 只增不删</div>
         <h1 class="ar-h1 ar-h1--md">${n} 次揭晓，命中 ${hits} 次</h1>
-        <p class="ar-stand">平均 Brier 分：AI 社会 ${avg('brier').toFixed(3)}，市场共识 ${avg('consensus').toFixed(3)}（示意），天真基线 ${avg('naive').toFixed(3)}。分数越低越好；命中要同时满足三项标准。</p>
+        <p class="ar-stand">平均 Brier 分：AI 社会 ${avg('brier').toFixed(3)}，市场共识 ${avg('consensus').toFixed(3)}（示意），天真基线 ${avg('naive').toFixed(3)}；对数分 ${avg('log').toFixed(3)}。分数越低越好；命中要同时满足三项标准。</p>
+        <button type="button" class="ar-link ar-link--blue" data-act="view" data-view="method">计分方法、校准图与验证 →</button>
         ${mine.length ? `<p class="ar-stand">你参与了 ${mine.length} 题，平均 Brier ${mineAvg((a) => ui.forecasts[a.id].you).toFixed(3)}；同样这些题，AI 社会是 ${mineAvg((a) => a.brier).toFixed(3)}。</p>` : ''}
       </div>
       <div class="ar-table-wrap"><table class="ar-table ar-table--arc">
-        <thead><tr><th>盘口</th><th>揭晓</th><th>落档</th><th class="n">计分概率</th><th class="n">Brier</th><th class="n">共识</th><th class="n">你</th><th>结果</th></tr></thead>
+        <thead><tr><th>盘口</th><th>揭晓</th><th>落档</th><th class="n">计分概率</th><th class="n">Brier</th><th class="n">对数分</th><th class="n">共识 Brier</th><th class="n">你</th><th>结果</th></tr></thead>
         <tbody>${world.archive.map((a) => `<tr class="is-link" data-act="market" data-id="${a.id}">
           <td><b>${esc(a.title)}</b><small>${a.id}</small></td><td>第 ${a.settleTick} 天</td><td>${esc(a.bins[a.outcome])}</td>
-          <td class="n">${pct(a.judged[a.outcome])}</td><td class="n">${a.brier.toFixed(3)}</td><td class="n">${a.consensus.toFixed(3)}</td><td class="n">${ui.forecasts[a.id]?.you != null ? ui.forecasts[a.id].you.toFixed(3) : '—'}</td>
+          <td class="n">${pct(a.judged[a.outcome])}</td><td class="n">${a.brier.toFixed(3)}</td><td class="n">${a.log.toFixed(3)}</td><td class="n">${a.consensus.toFixed(3)}</td><td class="n">${ui.forecasts[a.id]?.you != null ? ui.forecasts[a.id].you.toFixed(3) : '—'}</td>
           <td style="color:${a.hit ? UP : DOWN}">${a.hit ? '命中' : `未中 · ${a.attribution.layer}层`}</td></tr>`).join('')}</tbody>
       </table></div>`;
   }
@@ -744,18 +841,31 @@ export function createArena({ onHome } = {}) {
   // scores are untouched. This is the original plan's "run it hundreds of
   // times a day" (1.1 / 3.2), placed where it belongs: exploring futures.
 
-  const HORIZONS = [10, 15, 20];
+  const HORIZONS = [10, 15, 20, 30];
   const PATHS = [8, 12, 24];
   const quant = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))]; };
 
+  // Rule options for the "change the rules" mode (组织压力测试 / 私有分叉).
+  const RULE_OPTS = [
+    { key: 'maxMarketExposure', label: '单盘口上限', opts: [0.15, 0.3, 0.6], fmt: (v) => `净值的 ${pct(v)}` },
+    { key: 'maxDrawdown', label: '回撤减仓线', opts: [0.15, 0.25, 0.4], fmt: (v) => `回撤 ${pct(v)}` },
+    { key: 'liquidationLine', label: '清盘线', opts: [0.3, 0.5, 0.7], fmt: (v) => `本金的 ${pct(v)}` },
+  ];
+  const rulePatch = () => Object.fromEntries(RULE_OPTS.map((r) => [r.key, ui.sim.rules[r.key]]).filter(([k, v]) => v !== world.rules[k]));
+  const describePatch = (patch) => RULE_OPTS.filter((r) => r.key in patch).map((r) => `${r.label}从 ${pct(world.rules[r.key])} 改成 ${pct(patch[r.key])}`).join('，');
+
   async function runSim() {
     if (ui.sim.running) return;
-    const shock = SHOCKS.find((s) => s.key === ui.sim.shock);
+    const rulesMode = ui.sim.mode === 'rules';
+    const patch = rulesMode ? rulePatch() : null;
+    if (rulesMode && !Object.keys(patch).length) { toast('先改动至少一条规则'); return; }
+    const shock = rulesMode ? { key: 'rules', title: `改规则：${describePatch(patch)}` } : SHOCKS.find((s) => s.key === ui.sim.shock);
     const T = world.tick;
     const H = ui.sim.horizon;
     const N = ui.sim.paths;
     const markets = world.markets.map((m) => ({ id: m.id, short: m.short, title: m.title, bins: m.bins, expiry: m.expiry, now: m.prices.slice() }));
     const orgs = alive().map((o) => ({ id: o.id, name: o.name, type: o.type, typeLabel: o.typeLabel, now: world.nav(o), o }));
+    const blocksAtT = Object.fromEntries(world.orgs.map((o) => [o.id, o.blocks]));
     Object.assign(ui.sim, { running: true, done: 0, total: N * 2, result: null });
     renderSim();
     const t0 = performance.now();
@@ -764,7 +874,7 @@ export function createArena({ onHome } = {}) {
       for (const arm of ['ctrl', 'shock']) {
         const w = replayWorld(T);
         w.reseed(7000 + k);
-        if (arm === 'shock') w.injectShock(shock);
+        if (arm === 'shock') { if (rulesMode) w.setRules(patch); else w.injectShock(shock); }
         const traj = {};
         for (let d = 0; d < H; d++) {
           w.step();
@@ -779,7 +889,22 @@ export function createArena({ onHome } = {}) {
           const o = w.orgs.find((x) => x.id === so.id);
           navs[so.id] = { nav: o.status === 'active' ? w.nav(o) : o.navHist.at(-1).v, dead: o.status !== 'active' };
         }
-        runs[arm].push({ traj, navs });
+        // system-level outcomes for the rules mode
+        const after = (type) => w.events.filter((e) => e.tick > T && e.type === type).length;
+        const settled = w.archive.filter((a) => a.settleTick > T);
+        let tv = 0; let tvN = 0;
+        for (const sm of markets) {
+          let prev = sm.now;
+          for (const p of traj[sm.id]) { tv += p.reduce((acc, x, i) => acc + Math.abs(x - prev[i]), 0) / 2; tvN++; prev = p; }
+        }
+        const sys = {
+          liq: after('LIQUIDATE'), delever: after('DELEVER'),
+          blocks: w.orgs.reduce((acc, o) => acc + o.blocks - (blocksAtT[o.id] || 0), 0),
+          vol: tvN ? tv / tvN : 0,
+          brier: settled.length ? settled.reduce((acc, a) => acc + a.brier, 0) / settled.length : null,
+          fp: w.fingerprint,
+        };
+        runs[arm].push({ traj, navs, sys });
         ui.sim.done++;
         const bar = slot('simbar');
         if (bar) bar.innerHTML = `正在推演：第 ${ui.sim.done} / ${ui.sim.total} 条路径<i style="width:${(ui.sim.done / ui.sim.total) * 100}%"></i>`;
@@ -817,11 +942,17 @@ export function createArena({ onHome } = {}) {
       const deadC = runs.ctrl.filter((r) => r.navs[so.id].dead).length / N;
       return { ...so, ctrl: c, hit: s, diff: s / c - 1, deadS, deadC };
     }).sort((a, b) => b.diff - a.diff);
-    ui.sim.result = { shock, T, H, N, perMarket, best, fan, perOrg, ms: performance.now() - t0 };
+    const sysMean = (arm, k) => { const xs = runs[arm].map((r) => r.sys[k]).filter((x) => x != null); return xs.length ? mean(xs) : null; };
+    const sys = rulesMode ? ['liq', 'delever', 'blocks', 'vol', 'brier'].reduce((acc, k) => ({ ...acc, [k]: { ctrl: sysMean('ctrl', k), hit: sysMean('shock', k) } }), {}) : null;
+    ui.sim.result = {
+      kind: rulesMode ? 'rules' : 'shock', shock, patch, sys,
+      fpCtrl: runs.ctrl[0].sys.fp, fpNew: runs.shock[0].sys.fp,
+      T, H, N, perMarket, best, fan, perOrg, ms: performance.now() - t0,
+    };
     ui.sim.running = false;
     ui.sim.results.push(ui.sim.result);
     const rk = `r:${ui.sim.results.length - 1}`;
-    benchOpen(rk, `推演：${shock.title}`);
+    benchOpen(rk, rulesMode ? '改规则推演' : `推演：${shock.title}`);
     ui.ask.msgs.push({ role: 'ai', bench: rk, text: `推演完成：${simConclusion(ui.sim.result).h}。完整结果在右侧工作台。` });
     if (ui.view === 'sim') renderSim();
   }
@@ -869,6 +1000,26 @@ export function createArena({ onHome } = {}) {
   }
 
   function simConclusion(r) {
+    if (r.kind === 'rules') {
+      const s = r.sys;
+      const n1 = (x) => (x == null ? '—' : x.toFixed(1));
+      // A rule only bites when some organisation's state falls between the old
+      // and the new line. When none did, say so plainly instead of a row of zeros.
+      const same = ['liq', 'delever', 'blocks', 'vol'].every((k) => Math.abs((s[k].hit ?? 0) - (s[k].ctrl ?? 0)) < 1e-9)
+        && r.perOrg.every((o) => Math.abs(o.diff) < 1e-6);
+      if (same) {
+        return {
+          h: `${describePatch(r.patch)}：这 ${r.H} 天里新规则没有被触发`,
+          d: `现在各组织的状况都没有落在新旧两条线之间：该被强平的回撤早已超过新的线，该清盘的也没有出现，所以两套规则下的走势完全一样。规则的指纹仍然变了（${r.fpCtrl.slice(0, 12)} → ${r.fpNew.slice(0, 12)}），但经济体的行为没变。可以试试收紧规则，或者把推演天数拉长。`,
+          same: true,
+        };
+      }
+      const vol = s.vol.ctrl ? (s.vol.hit / s.vol.ctrl - 1) : 0;
+      return {
+        h: `${describePatch(r.patch)}：清盘 ${n1(s.liq.ctrl)} → ${n1(s.liq.hit)} 家，强平 ${n1(s.delever.ctrl)} → ${n1(s.delever.hit)} 次`,
+        d: `这是另一个平行经济体：规则一变，组织指纹就从 ${r.fpCtrl.slice(0, 12)} 变成了 ${r.fpNew.slice(0, 12)}。${r.H} 天里，编排员拦截 ${n1(s.blocks.ctrl)} → ${n1(s.blocks.hit)} 次，盘口每日波动${vol >= 0 ? '变大' : '变小'} ${Math.abs(Math.round(vol * 100))}%${s.brier.ctrl != null ? `，期内揭晓盘口的平均 Brier ${s.brier.ctrl.toFixed(3)} → ${s.brier.hit.toFixed(3)}` : ''}。`,
+      };
+    }
     const { shock, H, best, perOrg } = r;
     if (!best) return { h: `${shock.title}：${H} 天内各盘口没有明显变化`, d: '' };
     const m = best.m; const i = best.i;
@@ -899,10 +1050,11 @@ export function createArena({ onHome } = {}) {
     { key: 'GOLD', re: /黄金|金价|gold/i, short: '黄金', subject: '黄金现货价格', source: '伦敦金现货收盘价', unit: 'pct' },
     { key: 'OIL', re: /原油|石油|油价|布伦特/i, short: '原油', subject: '布伦特原油价格', source: 'ICE 布伦特结算价', unit: 'pct' },
   ];
+  const RULES_RE = /规则|风控|回撤|清盘线|上限|放宽|收紧|压力测试/;
   const SHOCK_RE = { export: /出口|管制|禁运/, hike: /加息|降息|美联储/, chip: /自研|芯片/, halt: /交易所|提币/ };
   const HORIZON_CHOICES = [{ label: '2 周', days: 14 }, { label: '1 个月', days: 30 }, { label: '1 个季度', days: 60 }];
   const THRESH = { pct: [2, 4, 8], bp: [5, 10, 20] };
-  const EXAMPLES = ['下个季度 H100 租价会不会跌？', '英伟达下次财报后一个月会涨吗？', '如果美联储意外加息 50bp 会怎样？', '如果出口管制明天升级呢？'];
+  const EXAMPLES = ['下个季度 H100 租价会不会跌？', '英伟达下次财报后一个月会涨吗？', '如果美联储意外加息 50bp 会怎样？', '如果出口管制明天升级呢？', '如果把风控放宽，会有更多组织爆仓吗？'];
   const GENERIC_NEWS = { up: ['相关利好消息出现', '行业数据好于预期', '主要参与者上调预期'], down: ['相关利空消息出现', '行业数据弱于预期', '主要参与者下调预期'] };
   const binsFor = (unit, th) => (unit === 'bp'
     ? [`降超 ${th}bp`, `降 0–${th}bp`, `升 0–${th}bp`, `升超 ${th}bp`]
@@ -958,13 +1110,20 @@ export function createArena({ onHome } = {}) {
       askReply('你可以问两种问题。一种是到期能用公开数据判断对错的，比如“下个季度 H100 租价会不会跌”，我会整理成一道题交给 AI 社会去预测、封存、到期打分；另一种是“如果……会怎样”，我会复制一份现在的世界去推演。');
       return;
     }
+    if (RULES_RE.test(text)) {
+      ui.sim.mode = 'rules';
+      askReply('这是一个“改规则”的推演，也就是组织压力测试：复制一份现在的世界，换一套规则，和现行规则对比。右侧工作台已经切到“改规则”，选好要改的规则后点“开始推演”。',
+        { bench: 'sim' }, () => benchOpen('sim', '推演设置'));
+      return;
+    }
     if (/^(如果|假如|要是|万一|假设)/.test(text) || /会怎样|会怎么样/.test(text)) {
+      ui.sim.mode = 'shock';
       const key = Object.keys(SHOCK_RE).find((k) => SHOCK_RE[k].test(text));
       const sh = key && SHOCKS.find((s) => s.key === key);
       if (sh) ui.sim.shock = sh.key;
       askReply(sh
         ? `这是一个“如果……会怎样”的问题。它没有发生，没法到期结算，但可以推演：复制一份现在的世界，注入「${sh.title}」，快进跑很多条路径。右侧工作台已经选好了，确认天数和路径数后点“开始推演”。`
-        : '这是一个“如果……会怎样”的问题，适合推演。原型里的推演目前支持右侧这几种假想事件，选一个再点“开始推演”。',
+        : '这是一个“如果……会怎样”的问题，适合推演。目前支持右侧这几种假想事件，选一个再点“开始推演”。',
       { bench: 'sim' }, () => benchOpen('sim', '推演设置'));
       return;
     }
@@ -1022,7 +1181,7 @@ export function createArena({ onHome } = {}) {
     const d = ui.ask.spec;
     if (!d) return '<p class="ar-muted">草稿已提交。</p>';
     return `
-      <div class="ar-bench__h"><b>立项卡</b><span>原方案 3.1：六要素缺一不可，立项后不得修改</span></div>
+      <div class="ar-bench__h"><b>立项卡</b><span>六项缺一不可，立项后不得修改</span></div>
       <div class="ar-card">
         <label class="ar-field"><span>名称</span><input data-askf="title" value="${esc(d.title)}"></label>
         <label class="ar-field"><span>数据源</span><input data-askf="source" value="${esc(d.source)}" placeholder="到期用哪个公开数据来判断"></label>
@@ -1065,22 +1224,75 @@ export function createArena({ onHome } = {}) {
   function simPanelHtml() {
     const s = ui.sim;
     const shock = SHOCKS.find((x) => x.key === s.shock);
+    const rulesMode = s.mode === 'rules';
+    const patch = rulePatch();
+    const newFp = ontologyFingerprint({ ...ONTOLOGY, params: { ...world.rules, ...patch } });
+    const modes = `<div class="ar-modes">
+        <button type="button" class="${rulesMode ? '' : 'is-on'}" data-act="sim-mode" data-k="shock" ${s.running ? 'disabled' : ''}><b>假想事件</b><span>如果发生某件事，会怎样</span></button>
+        <button type="button" class="${rulesMode ? 'is-on' : ''}" data-act="sim-mode" data-k="rules" ${s.running ? 'disabled' : ''}><b>改规则</b><span>如果规则不一样，这个经济体会怎样</span></button>
+      </div>`;
+    const body2 = rulesMode
+      ? `<div class="ar-rules">${RULE_OPTS.map((r) => `
+          <div class="ar-simopt"><span>${r.label}</span>${r.opts.map((v) => `<button type="button" class="${s.rules[r.key] === v ? 'is-on' : ''}" data-act="sim-rule" data-k="${r.key}" data-v="${v}" ${s.running ? 'disabled' : ''}>${r.fmt(v)}${world.rules[r.key] === v ? '（现行）' : ''}</button>`).join('')}</div>`).join('')}</div>
+        <p class="ar-muted">${Object.keys(patch).length ? `${esc(describePatch(patch))}。新规则的组织指纹会是 <code>${newFp.slice(0, 16)}</code>（现行 <code>${world.fingerprint.slice(0, 16)}</code>）：改规则就是换一个平行经济体。` : '选一条规则改一下，对照组保持现行规则。'}</p>`
+      : `<div class="ar-shocks ar-shocks--grid">${SHOCKS.map((x) => `
+        <button type="button" class="ar-shock${x.key === s.shock ? ' is-on' : ''}" data-act="sim-shock" data-k="${x.key}" ${s.running ? 'disabled' : ''}>
+          <b>${esc(x.title)}</b><span>${esc(x.desc)}</span></button>`).join('')}</div>`;
     return `
       <div class="ar-bench__h"><b>推演设置</b><span>分支世界 · 不影响主世界，不计分</span></div>
-      <div class="ar-shocks ar-shocks--grid">${SHOCKS.map((x) => `
-        <button type="button" class="ar-shock${x.key === s.shock ? ' is-on' : ''}" data-act="sim-shock" data-k="${x.key}" ${s.running ? 'disabled' : ''}>
-          <b>${esc(x.title)}</b><span>${esc(x.desc)}</span></button>`).join('')}</div>
+      ${modes}
+      ${body2}
       <div class="ar-simopts">
         <div class="ar-simopt"><span>推演天数</span>${HORIZONS.map((h) => `<button type="button" class="${s.horizon === h ? 'is-on' : ''}" data-act="sim-h" data-k="${h}" ${s.running ? 'disabled' : ''}>${h} 天</button>`).join('')}</div>
         <div class="ar-simopt"><span>每组路径</span>${PATHS.map((n) => `<button type="button" class="${s.paths === n ? 'is-on' : ''}" data-act="sim-n" data-k="${n}" ${s.running ? 'disabled' : ''}>${n} 条</button>`).join('')}</div>
       </div>
-      <p class="ar-muted">对照组和冲击组各跑这么多条，两组用同样的随机种子，差别只来自冲击。路径越多越稳，也越慢。</p>
+      <p class="ar-muted">对照组和${rulesMode ? '新规则组' : '冲击组'}各跑这么多条，两组用同样的随机种子，差别只来自${rulesMode ? '规则' : '冲击'}。路径越多越稳，也越慢。</p>
       ${s.running
         ? `<div class="ar-simbar" data-slot="simbar">正在推演：第 ${s.done} / ${s.total} 条路径<i style="width:${(s.done / s.total) * 100}%"></i></div>`
-        : `<button type="button" class="ar-btn ar-btn--wide" data-act="sim-run">开始推演：${esc(shock.title)}</button>`}`;
+        : `<button type="button" class="ar-btn ar-btn--wide" data-act="sim-run" ${rulesMode && !Object.keys(patch).length ? 'disabled' : ''}>${rulesMode ? '开始推演：新规则' : `开始推演：${esc(shock.title)}`}</button>`}`;
+  }
+
+  function rulesResultHtml(r) {
+    const c = simConclusion(r);
+    const s = r.sys;
+    const row = (label, k, fmt, better) => {
+      const a = s[k].ctrl; const b = s[k].hit;
+      if (a == null || b == null) return `<tr><td>${label}</td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>`;
+      const d = b - a;
+      const good = better === 'low' ? d < 0 : d > 0;
+      return `<tr><td>${label}</td><td class="n">${fmt(a)}</td><td class="n"><b>${fmt(b)}</b></td><td class="n" style="color:${Math.abs(d) < 1e-9 ? '' : good ? UP : DOWN}">${d >= 0 ? '+' : ''}${fmt(d)}</td></tr>`;
+    };
+    return `
+      <div class="ar-bench__h"><b>改规则推演</b><span>第 ${r.T} 天的世界 · ${r.N * 2} 条路径 × ${r.H} 天 · ${(r.ms / 1000).toFixed(1)} 秒</span></div>
+      <h2 class="ar-h2">${esc(c.h)}</h2>
+      <p class="ar-stand ar-stand--sm">${esc(c.d)}</p>
+      <div class="ar-fps"><div><span>现行规则的指纹</span><code>${r.fpCtrl.slice(0, 16)}</code></div><div><span>新规则的指纹</span><code>${r.fpNew.slice(0, 16)}</code></div></div>
+      <div class="ar-sec">整个经济体的变化<small>${r.N} 对路径的平均 · 对照组 = 现行规则</small></div>
+      <table class="ar-table">
+        <thead><tr><th></th><th class="n">现行规则</th><th class="n">新规则</th><th class="n">变化</th></tr></thead>
+        <tbody>
+          ${row('被清盘的组织（家）', 'liq', (x) => x.toFixed(1), 'low')}
+          ${row('风控强平（次）', 'delever', (x) => x.toFixed(1), 'low')}
+          ${row('编排员拦截（次）', 'blocks', (x) => x.toFixed(1), 'low')}
+          ${row('盘口每日波动（百分点）', 'vol', (x) => (x * 100).toFixed(2), 'low')}
+          ${row('期内揭晓盘口的 Brier', 'brier', (x) => x.toFixed(3), 'low')}
+        </tbody>
+      </table>
+      <p class="ar-muted">${c.same ? '两组完全相同：新规则在这段时间里没有被触发。' : '绿色表示风险更低或判断更准，红色相反。'}</p>
+      <div class="ar-sec">组织受到的影响<small>受益最多与受损最重的各 3 家 · U 为虚拟资本</small></div>
+      <div class="ar-table-wrap"><table class="ar-table">
+        <thead><tr><th>组织</th><th class="n">现行规则</th><th class="n">新规则</th><th class="n">差异</th><th class="n">清盘概率</th></tr></thead>
+        <tbody>${(r.perOrg.length > 6 ? [...r.perOrg.slice(0, 3), ...r.perOrg.slice(-3)] : r.perOrg).map((o) => `<tr class="is-link" data-act="org" data-id="${o.id}">
+          <td><div class="ar-org">${emblem(o.o, 28)}<div><b>${esc(o.name)}</b><small>${esc(o.typeLabel)}</small></div></div></td>
+          <td class="n">${int(o.ctrl)}</td><td class="n">${int(o.hit)}</td>
+          <td class="n" style="color:${Math.abs(o.diff) < 0.005 ? '' : tone(o.diff)}">${signed(o.diff)}</td>
+          <td class="n" style="color:${o.deadS > o.deadC ? DOWN : ''}">${pct(o.deadS)}（现行 ${pct(o.deadC)}）</td></tr>`).join('')}</tbody>
+      </table></div>
+      <button type="button" class="ar-link" data-act="bench" data-k="sim">换一组规则再推演 →</button>`;
   }
 
   function simResultHtml(r) {
+    if (r.kind === 'rules') return rulesResultHtml(r);
     const c = simConclusion(r);
     return `
       <div class="ar-bench__h"><b>推演结果</b><span>第 ${r.T} 天的世界 · ${r.N * 2} 条路径 × ${r.H} 天 · ${(r.ms / 1000).toFixed(1)} 秒</span></div>
@@ -1152,7 +1364,7 @@ export function createArena({ onHome } = {}) {
         ${a.msgs.map((msg, i) => msgHtml(msg, i)).join('')}
         ${a.typing ? '<div class="ar-msg ar-msg--ai"><em>商学院</em><p class="ar-typing"><i></i><i></i><i></i></p></div>' : ''}
       </div>
-      <div class="ar-dock">${composer}<p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p></div>`;
+      <div class="ar-dock">${composer}<p class="ar-muted ar-askpage__note">演示版：回复由规则生成，尚未接入模型。</p></div>`;
     if (empty) {
       body.innerHTML = `<div class="ar-askpage ar-askpage--empty">
           <div class="ar-kicker">提问与推演</div>
@@ -1165,7 +1377,7 @@ export function createArena({ onHome } = {}) {
             <div><b>“如果……会怎样”</b><p>比如“如果美联储意外加息 50bp”。复制一份现在的世界，注入这个假想事件，快进跑很多条路径看结果。不计分。</p>
               <button type="button" class="ar-link" data-act="ask-mode-sim">直接选一个假想事件推演 →</button></div>
           </div>
-          <p class="ar-muted ar-askpage__note">原型：回复由规则和模板生成，不调用模型。</p>
+          <p class="ar-muted ar-askpage__note">演示版：回复由规则生成，尚未接入模型。</p>
         </div>`;
     } else if (split) {
       body.innerHTML = `<div class="ar-askwrap">
@@ -1193,6 +1405,7 @@ export function createArena({ onHome } = {}) {
   function askHint(text) {
     const t = String(text || '').trim();
     if (!t) return 'Enter 发送 · Shift + Enter 换行';
+    if (RULES_RE.test(t)) return '将转为推演：<b>改规则</b>';
     if (/^(如果|假如|要是|万一|假设)/.test(t) || /会怎样|会怎么样/.test(t)) {
       const key = Object.keys(SHOCK_RE).find((k) => SHOCK_RE[k].test(t));
       const sh = key && SHOCKS.find((x) => x.key === key);
@@ -1206,6 +1419,282 @@ export function createArena({ onHome } = {}) {
     ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
   }
 
+  // ── 如何验证 (external) and the internal comparison page ──────────────────
+  //
+  // External: a page version of the plan's `pramana verify` that really
+  // recomputes the hash, the fingerprint and the scores (and fails if one digit
+  // of the envelope is tampered with), the sealed envelope, scoring and
+  // calibration, the rule fingerprint, what is and is not open.
+  // Internal (#arena?view=internal, not in the nav): the plan's five layers
+  // and how far the prototype goes, its trade-offs, what is missing, and the
+  // ontology itself — which the plan keeps unpublished.
+
+  const LAYERS = [
+    { name: '接口层', does: '与出题方、外部参与者、结算网络对接', status: 'part', note: '出题方已演示（提问与推演）；外部参与者注册、结算网络未做' },
+    { name: '封存结算层', does: '上链、算分、任何人可复算', status: 'part', note: '真实 SHA-256、完整封存信封、Brier / 对数分 / 两条基线 / 三项命中 / 校准、页面版验证；未上链、未加密存储' },
+    { name: '市场层', does: '把一群 AI 的仓位变成可封存的概率', status: 'sim', note: 'LMSR 做市、逐日调度、记账、清盘与变异；纯直播单路径，推演里跑多路径' },
+    { name: '模拟层', does: '每个 AI 的判断与偏差', status: 'sim', note: '按组织类型的公式代替大模型，理由链按类型模板生成；接入后由模型给出概率、仓位意向和理由链' },
+    { name: '规矩层', does: '组织结构与硬性规则、组织指纹', status: 'part', note: '三岗位 ontology、原方案 7 条硬检查加 2 条补充（3 条本期未启用）、可复算的组织指纹、改规则推演；E001–E007 发布前校验未做' },
+  ];
+  const STATUS = { sim: ['原型已模拟', BLUE], part: ['部分完成', '#9C8436'], none: ['未做', '#8A8A90'] };
+
+  function verifySteps(rec, tamper) {
+    let json = rec.json;
+    if (tamper) json = json.replace(/("bin_1":0\.)(\d)/, (all, head, d) => head + ((Number(d) + 1) % 10));
+    const steps = [
+      { s: 'sim', t: '取回公开的承诺和时间戳', d: `演示版：承诺保存在本站（正式版写入以太坊，并锚定到比特币）。承诺 #${rec.hash.slice(0, 16)}…，第 ${rec.tick} 天` },
+      { s: 'sim', t: '取回信封原文', d: '演示版：原文直接公开（正式版加密存放，揭晓日公布密钥）' },
+    ];
+    const h = sha256Hex(json);
+    if (h !== rec.hash) {
+      steps.push({ s: 'fail', t: '用原文重新计算哈希，和承诺比对', d: `算出来是 #${h.slice(0, 16)}…，承诺是 #${rec.hash.slice(0, 16)}…：信封内容被改动过` });
+      return { steps, ok: false, at: 3 };
+    }
+    steps.push({ s: 'pass', t: '用原文重新计算哈希，和承诺比对', d: `算出来是 #${h.slice(0, 16)}…，和承诺一致：内容没有被改过` });
+    const payload = JSON.parse(json);
+    const fp = ontologyFingerprint();
+    if (payload.envelopes.some((e) => e.ontology_fingerprint !== fp)) {
+      steps.push({ s: 'fail', t: '重新计算规则指纹，和信封里的比对', d: '指纹不一致：封存期间规则被修改过' });
+      return { steps, ok: false, at: 4 };
+    }
+    steps.push({ s: 'pass', t: '重新计算规则指纹，和信封里的比对', d: `${fp.slice(0, 16)}，和 ${payload.envelopes.length} 个信封里的一致：封存期间规则没有被修改` });
+    const settled = payload.envelopes.map((e) => world.archive.find((a) => a.id === e.topic_ref.id)).filter(Boolean);
+    steps.push(settled.length
+      ? { s: 'pass', t: '按立题时锁定的数据源和规则，确认真实结果', d: `${settled.map((a) => `${a.id} 落在「${a.bins[a.outcome]}」`).join('；')}（演示版：结算数据为模拟）` }
+      : { s: 'skip', t: '按立题时锁定的数据源和规则，确认真实结果', d: '这次封存里的盘口都还没到揭晓日' });
+    const scored = settled.filter((a) => a.scoredSeal && a.scoredSeal.n === payload.n);
+    if (!scored.length) {
+      steps.push({ s: 'skip', t: '重新计算分数和两条基线', d: '已揭晓的盘口都不是用这次封存打分的' });
+      return { steps, ok: true };
+    }
+    const lines = [];
+    for (const a of scored) {
+      const env = payload.envelopes.find((e) => e.topic_ref.id === a.id);
+      const p = [1, 2, 3, 4].map((k) => env.probability_tree[`bin_${k}`]);
+      const b = brier(p, a.outcome);
+      if (Math.abs(b - a.brier) > 0.001) {
+        steps.push({ s: 'fail', t: '重新计算分数和两条基线', d: `${a.id}：算出来 ${b.toFixed(3)}，公布的是 ${a.brier.toFixed(3)}` });
+        return { steps, ok: false, at: 6 };
+      }
+      lines.push(`${a.id}：Brier ${b.toFixed(3)}（公布 ${a.brier.toFixed(3)}），天真 ${a.naive.toFixed(3)}，共识 ${a.consensus.toFixed(3)}`);
+    }
+    steps.push({ s: 'pass', t: '重新计算分数和两条基线', d: lines.join('；') });
+    return { steps, ok: true };
+  }
+
+  function runVerify() {
+    const m = ui.method;
+    const rec = world.seals.find((x) => x.n === m.sealN) || world.seals[0];
+    if (!rec) return;
+    m.sealN = rec.n;
+    m.run = verifySteps(rec, m.tamper);
+    m.shown = 0;
+    renderMethod();
+    const tickIn = () => {
+      if (ui.view !== 'method' || !m.run) return;
+      m.shown++;
+      fill('verifyout', verifyOut());
+      if (m.shown <= m.run.steps.length) setTimeout(tickIn, 320);
+    };
+    setTimeout(tickIn, 200);
+  }
+
+  function verifyOut() {
+    const m = ui.method;
+    if (!m.run) return '<p class="ar-muted">选一次封存，点“开始验证”。</p>';
+    const tag = { pass: 'PASS', fail: 'FAIL', sim: '模拟', skip: '跳过' };
+    const rows = m.run.steps.slice(0, m.shown).map((x, i) => `
+      <li class="is-${x.s}"><span class="ar-verify__n">${'①②③④⑤⑥'[i]}</span><div><b>${esc(x.t)}</b><p>${esc(x.d)}</p></div><em>${tag[x.s]}</em></li>`).join('');
+    const done = m.shown > m.run.steps.length;
+    return `
+      <div class="ar-cli"><code>$ pramana verify --seal ${m.sealN}${m.tamper ? '   # 信封里的一个数字被改过' : ''}</code></div>
+      <ol class="ar-verify-steps">${rows}</ol>
+      ${done ? `<div class="ar-verdict2 ${m.run.ok ? 'is-ok' : 'is-bad'}">${m.run.ok ? '通过：从承诺到打分，每一步都对得上' : `未通过：第 ${m.run.at} 步对不上，说明内容被改动过`}</div>` : ''}`;
+  }
+
+  // calibration: every bin of every settled market is one (stated probability, happened?) pair
+  function calibration(entries, key) {
+    const buckets = Array.from({ length: 10 }, () => ({ n: 0, p: 0, y: 0 }));
+    let N = 0;
+    for (const a of entries) {
+      a[key].forEach((p, i) => {
+        const bk = buckets[Math.min(9, Math.floor(p * 10))];
+        bk.n++; bk.p += p; bk.y += i === a.outcome ? 1 : 0; N++;
+      });
+    }
+    const ece = N ? buckets.reduce((s, bk) => s + (bk.n ? (bk.n / N) * Math.abs(bk.p / bk.n - bk.y / bk.n) : 0), 0) : 0;
+    return { buckets, ece, N };
+  }
+
+  function reliabilityChart(ai, hum) {
+    const S = 300; const L = 40; const T = 14; const pad = 26;
+    const X = (v) => L + v * S; const Y = (v) => T + (1 - v) * S;
+    const ticks = [0, 0.25, 0.5, 0.75, 1];
+    const grid = ticks.map((g) => `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(g)}" y2="${Y(g)}" stroke="#E6E4DE"/><line x1="${X(g)}" x2="${X(g)}" y1="${Y(0)}" y2="${Y(1)}" stroke="#E6E4DE"/>
+      <text x="${L - 6}" y="${Y(g) + 4}" text-anchor="end" font-size="11" fill="#6B6B72" font-family="IBM Plex Mono, monospace">${Math.round(g * 100)}</text>
+      <text x="${X(g)}" y="${Y(0) + 16}" text-anchor="middle" font-size="11" fill="#6B6B72" font-family="IBM Plex Mono, monospace">${Math.round(g * 100)}</text>`).join('');
+    const dots = (c, color, hollow) => c.buckets.map((bk) => (bk.n ? `<circle cx="${X(bk.p / bk.n)}" cy="${Y(bk.y / bk.n)}" r="${Math.max(3, Math.min(11, 2 + Math.sqrt(bk.n) * 1.4))}" fill="${hollow ? '#FFFFFF' : color}" fill-opacity="${hollow ? 1 : 0.85}" stroke="${color}" stroke-width="1.3"/>` : '')).join('');
+    return `<svg class="ar-chart" viewBox="0 0 ${L + S + 150} ${T + S + pad + 14}" role="img" aria-label="校准图：说的概率与实际发生的频率">
+      ${grid}
+      <line x1="${X(0)}" y1="${Y(0)}" x2="${X(1)}" y2="${Y(1)}" stroke="${INK}" stroke-width="1" stroke-dasharray="4 3"/>
+      <text x="${X(0.62)}" y="${Y(0.7)}" font-size="11" fill="${INK}" transform="rotate(-45 ${X(0.62)} ${Y(0.7)})" font-family="IBM Plex Sans, PingFang SC, sans-serif">完美校准</text>
+      ${dots(hum, '#8A8A90', true)}${dots(ai, BLUE, false)}
+      <text x="${L}" y="${T + S + pad + 12}" font-size="11" fill="#6B6B72" font-family="IBM Plex Sans, PingFang SC, sans-serif">横轴：说的概率（%）  纵轴：实际发生的比例（%）</text>
+      <circle cx="${L + S + 24}" cy="${T + 20}" r="6" fill="${BLUE}"/><text x="${L + S + 36}" y="${T + 24}" font-size="12" fill="${INK}" font-family="IBM Plex Sans, PingFang SC, sans-serif">AI 社会 ECE ${ai.ece.toFixed(3)}</text>
+      <circle cx="${L + S + 24}" cy="${T + 44}" r="6" fill="#FFFFFF" stroke="#8A8A90" stroke-width="1.3"/><text x="${L + S + 36}" y="${T + 48}" font-size="12" fill="#6B6B72" font-family="IBM Plex Sans, PingFang SC, sans-serif">共识（示意）ECE ${hum.ece.toFixed(3)}</text>
+      <text x="${L + S + 24}" y="${T + 76}" font-size="11" fill="#6B6B72" font-family="IBM Plex Sans, PingFang SC, sans-serif">圆越大，这个区间的样本越多</text>
+    </svg>`;
+  }
+
+  // External page: written for someone who has never heard of the plan.
+  function renderMethod() {
+    const m = ui.method;
+    const seals = world.seals.slice(0, 6);
+    if (m.sealN == null && seals.length) m.sealN = seals[0].n;
+    const rec = world.seals.find((x) => x.n === m.sealN) || seals[0];
+    const payload = rec ? JSON.parse(rec.json) : null;
+    const arc = world.archive;
+    const n = arc.length;
+    const avg = (k) => (n ? arc.reduce((s, a) => s + a[k], 0) / n : 0);
+    const calAI = calibration(arc, 'judged');
+    const calH = calibration(arc, 'human');
+    body.innerHTML = `
+      <div class="ar-lead ar-lead--page">
+        <div class="ar-kicker">如何验证</div>
+        <h1 class="ar-h1 ar-h1--md">不用相信我们，你可以自己验证</h1>
+        <p class="ar-stand">每个判断在揭晓前就被锁定：我们只公开它的“指纹”（哈希值），到期再公开原文。任何人都可以拿原文重新计算，确认判断没有被事后改过，分数也没有算错。</p>
+      </div>
+
+      <section>
+        <div class="ar-sec">三步看懂</div>
+        <ol class="ar-howto">
+          <li><b>锁定</b><p>AI 社会每 5 天把各盘口当时的概率打包成一个“信封”，算出它的哈希值并公开。改动信封里任何一个字，哈希值都会完全不同。</p></li>
+          <li><b>揭晓</b><p>到了揭晓日，按立题时就锁定的数据源和规则取真实结果，同时公开信封原文。</p></li>
+          <li><b>打分</b><p>用公开的公式给当时的判断打分，并和“不做预测”“跟着大多数人”两条基线比较。错了，公开写明错在哪里。</p></li>
+        </ol>
+      </section>
+
+      <section class="ar-row ar-two">
+        <div>
+          <div class="ar-sec">亲手验证一次封存<small>一步一步复算，看每一步是否对得上</small></div>
+          <div class="ar-verify-ctl">
+            <div class="ar-simopt"><span>选择封存</span>${seals.map((x) => `<button type="button" class="${x.n === m.sealN ? 'is-on' : ''}" data-act="method-seal" data-k="${x.n}">第 ${x.n} 号</button>`).join('')}</div>
+            <label class="ar-check"><input type="checkbox" data-act="method-tamper" ${m.tamper ? 'checked' : ''}> 篡改测试：偷偷改掉信封里的一个数字，看验证能不能发现</label>
+            <button type="button" class="ar-btn" data-act="method-run">开始验证</button>
+          </div>
+          <div data-slot="verifyout">${verifyOut()}</div>
+        </div>
+        <div>
+          <div class="ar-sec">信封里装了什么<small>第 ${rec ? rec.n : '—'} 号封存 · 第 ${rec ? rec.tick : '—'} 天</small></div>
+          ${rec ? `<p class="ar-muted">揭晓前只公开下面这串哈希值；揭晓后公开原文。</p>
+            <code class="ar-code">#${rec.hash}</code>
+            <pre class="ar-json">${esc(JSON.stringify(payload.envelopes[0], null, 2))}</pre>
+            <dl class="ar-defs ar-defs--sm">
+              <div><dt>probability_tree</dt><dd>当时四档的概率。</dd></div>
+              <div><dt>reasoning_chain</dt><dd>谁在押哪一档、最近是哪条消息推动了价格。</dd></div>
+              <div><dt>falsification_condition</dt><dd>什么情况下这个判断作废。</dd></div>
+              <div><dt>ontology_fingerprint</dt><dd>AI 组织当时所用规则的指纹，见下方“规则指纹”。</dd></div>
+              <div><dt>sampling_error</dt><dd>为空：主世界只有一条和真实时间同步的时间线，没有多路径抽样。</dd></div>
+            </dl>
+            <p class="ar-muted">这次封存共 ${payload.envelopes.length} 个信封，上面是 ${esc(payload.envelopes[0].topic_ref.id)} 的那一个。</p>` : '<p class="ar-muted">还没有封存。</p>'}
+        </div>
+      </section>
+
+      <section class="ar-row ar-two">
+        <div>
+          <div class="ar-sec">怎么打分<small>${n} 次揭晓的平均分 · 越低越好</small></div>
+          <table class="ar-table">
+            <thead><tr><th></th><th class="n">Brier 分</th><th class="n">对数分</th><th class="n">校准误差</th></tr></thead>
+            <tbody>
+              <tr><td><b>AI 社会</b></td><td class="n" style="color:${BLUE}"><b>${avg('brier').toFixed(3)}</b></td><td class="n" style="color:${BLUE}"><b>${avg('log').toFixed(3)}</b></td><td class="n" style="color:${BLUE}"><b>${calAI.ece.toFixed(3)}</b></td></tr>
+              <tr><td>跟着大多数人（示意）</td><td class="n">${avg('consensus').toFixed(3)}</td><td class="n">${avg('consensusLog').toFixed(3)}</td><td class="n">${calH.ece.toFixed(3)}</td></tr>
+              <tr><td>不做预测（四档各 25%）</td><td class="n">${avg('naive').toFixed(3)}</td><td class="n">${avg('naiveLog').toFixed(3)}</td><td class="n">—</td></tr>
+            </tbody>
+          </table>
+          <dl class="ar-defs">
+            <div><dt>Brier 分</dt><dd>四档概率与实际结果（落中的那档为 1，其余为 0）之差的平方和。0 最好，2 最差；什么都不预测、四档各给 25%，得 0.75。</dd></div>
+            <div><dt>对数分</dt><dd>−ln（给实际结果的概率）。越是自信地押错，罚得越重；四档各 25% 得 1.386。</dd></div>
+            <div><dt>命中</dt><dd>三条同时满足才算：实际结果是四档里概率最高的；AI 组织押得最重的正是这一档；Brier 分好过“跟着大多数人”。</dd></div>
+            <div><dt>校准误差</dt><dd>把说过的所有概率分成 10 个区间，比较“说的”和“真实发生的”。说 70% 的事如果真有七成发生，就是校准得好；这个数越小越好。</dd></div>
+          </dl>
+        </div>
+        <div>
+          <div class="ar-sec">说的概率，准不准<small>累计 ${calAI.N} 个概率（每题四档）</small></div>
+          ${n ? reliabilityChart(calAI, calH) : '<p class="ar-muted">还没有揭晓的盘口。</p>'}
+          <p class="ar-muted">点越靠近对角虚线，说的概率越可信。揭晓次数越多，这张图越稳定。</p>
+        </div>
+      </section>
+
+      <section class="ar-row ar-two">
+        <div>
+          <div class="ar-sec">规则指纹<small>证明规则在封存期间没被改过</small></div>
+          <p class="ar-stand ar-stand--sm">当前指纹 <code class="ar-code ar-code--inline">${world.fingerprint.slice(0, 16)}</code>，每个信封都带着它的完整版本。</p>
+          <ul class="ar-bullets">
+            <li>AI 组织的岗位、权限和风控规则会一起算出一个指纹。改动任何一条规则，指纹就会变。</li>
+            <li>揭晓时重新计算指纹，和信封里的对比，就能证明封存期间规则没有被偷偷修改。</li>
+            <li>某个岗位换成另一家公司的模型，指纹不变：换人不换规矩。</li>
+          </ul>
+          <code class="ar-code">${world.fingerprint}</code>
+        </div>
+        <div>
+          <div class="ar-sec">哪些公开，哪些不公开</div>
+          <div class="ar-oss">
+            <div><b>公开：为了让你能验证</b><p>信封格式、打分代码、上链脚本和验证工具都会开源（Apache-2.0），任何人都能自己跑一遍验证。</p></div>
+            <div><b>不公开：为了不被照搬</b><p>模型权重、决策参数、组织结构的具体内容。你能验证我们没作弊，但不能直接复制我们的组织。</p></div>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  // Internal page (#arena?view=internal): not in the nav. Progress against
+  // the original plan, the open questions, and the ontology itself — which
+  // the plan says is not published.
+  const GAPS = [
+    { title: '前端还能补（模拟数据即可）', items: ['组织页展示岗位声明（axis、reward_type）', '每个交易日六步流程的展示', '推演结果显示抽样误差', '市场规则本身的展示（谁能开题、封存、发布结算）', 'E001–E007 发布前校验', '组织内部按岗位业绩调整决策权重（三轨再分配的第三轨）', '外部参与者注册（第三阶段，占位）'] },
+    { title: '需要后端和真实模型', items: ['AI 组织真正调用大模型做判断', '真正的理由链与记忆摘要', '提问时用 LLM 把问题翻译成立项卡（可复用 Studio 的 intake_triage）', '推演中“冲击影响哪些盘口、多大”由模型判断', '接入真实新闻和结算数据源', '真正的归因分析（现在随机挑一层）', '持久化：刷新后世界、提问、预测、推演都会丢失', '多用户与观众预测排行', '单题成本与性能测试', '回测：AI 社会是否比单个大模型更准（AegeanBench）'] },
+    { title: '需要外部设施或业务决策', items: ['以太坊主网写入、OpenTimestamps 锚定比特币', 'Arweave 加密存储与到期公布密钥', '四层审签与模型供应商多样性（MVP 暂缓）', '第三阶段交易所、AIUSD 清算与兑付（合规）', '真实的市场共识基线数据来源'] },
+    { title: '待和 dongqi 确认', items: ['“概率树”是平的四档分布，还是有分支的条件概率树', '纯直播下计分用哪一次封存快照（现在是开盘后第 2 次）', '天真基线的具体定义（原方案：以上月观测值为中心的随机游走）', '风控规则用原方案的写法还是原型现在的写法', '做市商、研究机构、KOL 是否作为交易组织', '机构级参与者用效用函数，还是也走三岗位'] },
+  ];
+
+  function renderInternal() {
+    body.innerHTML = `
+      <div class="ar-lead ar-lead--page">
+        <div class="ar-kicker">内部 · 不对外展示 · 仅可通过链接进入</div>
+        <h1 class="ar-h1 ar-h1--md">原型与原方案第五节的对照</h1>
+        <p class="ar-stand">五层架构各做到了哪一步、原型里为了先跑通做了哪些取舍、还缺什么。完整讨论见 docs/商学院方案修订.md。</p>
+      </div>
+      <section>
+        <div class="ar-sec">五层架构的完成情况<small>自上而下；规矩层是地基</small></div>
+        <ol class="ar-layers">${LAYERS.map((l, i) => `
+          <li class="${i === LAYERS.length - 1 ? 'is-base' : ''}">
+            <div><b>${l.name}</b><span>${l.does}</span></div>
+            <p>${l.note}</p>
+            <em style="color:${STATUS[l.status][1]};border-color:${STATUS[l.status][1]}">${STATUS[l.status][0]}</em>
+          </li>`).join('')}</ol>
+        <p class="ar-muted ar-layers__note">依赖关系（原方案）：市场层运行时读规矩层决定谁能做什么；封存层把它的指纹封进信封；结算层按它的检查决定结果能否发布。</p>
+      </section>
+      <section class="ar-row">
+        <div class="ar-sec">原型里的取舍<small>为了先跑通，和原方案不一致的地方</small></div>
+        <ul class="ar-bullets">
+          <li><b>纯直播：</b>主世界单路径、与真实时间同步，所以封存信封里 <code>sampling_error</code> 为空；原方案的 200 条路径放进了推演。</li>
+          <li><b>取消四层审签（MVP）：</b>信封里 <code>signatures</code> 为空，改为 <code>role_models</code> 记录各岗位用的模型。</li>
+          <li><b>三岗位替代四岗位：</b>分析员、Trader、编排员；风控和募资并入编排员。</li>
+          <li><b>LMSR 流动性：</b>b 取原方案公式的 5 倍（b = 0.02 × 5K ÷ ln4 = ${int(world.b)}），否则单笔交易推动价格过大。</li>
+          <li><b>计分快照：</b>暂定开盘后第 2 次封存。</li>
+          <li><b>上链与加密存储：</b>未做；验证页第 ①② 步标为演示版。</li>
+        </ul>
+      </section>
+      <section class="ar-row">
+        <div class="ar-sec">还缺什么</div>
+        <div class="ar-gaps">${GAPS.map((g) => `<div><b>${g.title}</b><ul>${g.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}</div>
+      </section>
+      <section class="ar-row">
+        <div class="ar-sec">ontology 原文与指纹<small>原方案规定组织结构内容不开源，所以只放在内部页</small></div>
+        <code class="ar-code">${world.fingerprint}</code>
+        <pre class="ar-json">${esc(JSON.stringify(ONTOLOGY, null, 2))}</pre>
+      </section>`;
+  }
+
   // ── render & lifecycle ───────────────────────────────────────────────────
 
   function renderView() {
@@ -1216,6 +1705,10 @@ export function createArena({ onHome } = {}) {
       showMoment(stageMo || latestDecision());
     } else if (ui.view === 'sim') {
       renderSim();
+    } else if (ui.view === 'method') {
+      renderMethod();
+    } else if (ui.view === 'internal') {
+      renderInternal();
     } else {
       update();
     }
@@ -1307,8 +1800,13 @@ export function createArena({ onHome } = {}) {
         break;
       }
       case 'sim-shock': if (!ui.sim.running) { ui.sim.shock = k; renderSim(); } break;
+      case 'sim-mode': if (!ui.sim.running) { ui.sim.mode = k; renderSim(); } break;
+      case 'sim-rule': if (!ui.sim.running) { ui.sim.rules[k] = Number(t.dataset.v); renderSim(); } break;
       case 'ask-mode-sim': benchOpen('sim', '推演设置'); ui.ask.msgs.push({ role: 'ai', bench: 'sim', text: '推演设置已经在右侧工作台打开。选一个假想事件，确认天数和路径数，然后点“开始推演”。' }); renderSim(); break;
       case 'ask-clear': if (!ui.sim.running) { Object.assign(ui.ask, { msgs: [], stage: 'idle', pending: null, spec: null, marketId: null, typing: false, bench: { items: [], active: null } }); ui.sim.result = null; renderSim(); } break;
+      case 'method-seal': ui.method.sealN = Number(k); ui.method.run = null; renderMethod(); break;
+      case 'method-run': runVerify(); break;
+      case 'seal-open': go('method', { method: { ...ui.method, sealN: Number(k), run: null } }); break;
       case 'bench': if (ui.ask.bench.items.some((x) => x.key === k)) { ui.ask.bench.active = k; renderSim(); } break;
       case 'ask-example': handleAsk(t.dataset.q); break;
       case 'ask-horizon': pickHorizon(Number(k)); break;
@@ -1355,6 +1853,10 @@ export function createArena({ onHome } = {}) {
     if (!ta) return;
     e.preventDefault();
     if (ta.value.trim() && !ui.ask.typing) ta.form.requestSubmit();
+  });
+
+  el.addEventListener('change', (e) => {
+    if (e.target.matches('[data-act="method-tamper"]')) { ui.method.tamper = e.target.checked; ui.method.run = null; fill('verifyout', verifyOut()); }
   });
 
   // slider drags update the shown percentages in place, without a re-render

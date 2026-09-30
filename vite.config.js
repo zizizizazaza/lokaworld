@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 // Forward /api/* to the Flask backend so the frontend can call it
@@ -16,6 +17,16 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: ['three', '3d-force-graph', 'three-spritetext'],
+  },
+  build: {
+    rollupOptions: {
+      // Multi-page build: prototypes/*.html are served by the dev server
+      // automatically, but `vite build` only emits pages listed here.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        arenaWorldMap: fileURLToPath(new URL('./prototypes/arena-world-map.html', import.meta.url)),
+      },
+    },
   },
   server: {
     // Fixed to 5173 to match the Docker port mapping (docker-compose.yml maps

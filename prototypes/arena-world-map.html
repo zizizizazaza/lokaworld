@@ -1,0 +1,1954 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>商学院世界图</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<!--
+  商学院 — "world" view, prototype v2: the mock world of #arena
+  (src/lib/arena_engine.js) drawn on a real dark globe (MapLibre GL +
+  OpenFreeMap tiles, no key).
+    market   → a site where the event happens (NVDA at Santa Clara, …)
+    org      → a headquarters in a financial city, sized by capital
+    position → a great-circle flow from HQ to site, coloured by the bin it leans on
+    ruin     → a liquidated org's dark HQ     dashed → lineage (mutated offspring)
+    seal     → a blue pulse from each open site      timeline → every past day
+  Organisations and their locations are fictional. Dev only:
+  http://localhost:5173/prototypes/arena-world-map.html
+-->
+<style>
+  :root {
+    --bg: #0A1224; --panel: rgba(14,22,42,.82); --line: rgba(140,160,210,.18); --line2: rgba(140,160,210,.3);
+    --ink: #E8ECF4; --mute: #97A2BA; --dim: #66728E;
+    --halo: #0B1428; --label: #F1F3F8; --topfade: rgba(10,18,36,.9); --bar: rgba(10,18,36,.94); --pop: rgba(14,22,42,.96);
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #121C3C 0%, #070B1A 55%, #03050C 100%); --atmo: rgba(120,160,255,.55);
+    --hub: #DDE4FF; --hubglow: rgba(124,149,255,.8); --soft: rgba(124,149,255,.10);
+    --blue: #2547F4; --blue-l: #7C95FF; --up: #3FB872; --down: #E5654C; --gold: #E3C173;
+    --mono: 'IBM Plex Mono', Menlo, monospace; --sans: 'IBM Plex Sans', 'PingFang SC', sans-serif; --serif: 'Noto Serif SC', 'Songti SC', serif;
+  }
+  :root[data-theme="day"] {
+    --bg: #F7F6F2; --panel: rgba(255,255,255,.88); --line: rgba(16,17,22,.10); --line2: rgba(16,17,22,.2);
+    --ink: #101116; --mute: #5E6270; --dim: #9A9DA6;
+    --blue-l: #2547F4; --up: #157A41; --down: #B3402A; --gold: #9A7518;
+    --halo: #F7F6F2; --label: #101116; --topfade: rgba(247,246,242,.94); --bar: rgba(247,246,242,.97); --pop: #fff;
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #1C2334 0%, #0B0E16 60%, #05060A 100%); --atmo: rgba(190,210,255,.6);
+    --hub: #2547F4; --hubglow: rgba(37,71,244,.35); --soft: rgba(37,71,244,.07);
+  }
+  :root[data-theme="blueprint"] {
+    --bg: #1A33B0; --panel: rgba(22,42,170,.82); --line: rgba(255,255,255,.2); --line2: rgba(255,255,255,.34);
+    --ink: #FFFFFF; --mute: rgba(255,255,255,.78); --dim: rgba(255,255,255,.52);
+    --blue-l: #FFFFFF; --up: #7CF0A8; --down: #FFB09C; --gold: #FFE08A;
+    --halo: #1F3CC4; --label: #FFFFFF; --topfade: rgba(26,51,176,.9); --bar: rgba(22,42,160,.95); --pop: #1F3CC4;
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #2440C8 0%, #14268A 60%, #0C1860 100%); --atmo: rgba(255,255,255,.5);
+    --hub: #FFFFFF; --hubglow: rgba(255,255,255,.55); --soft: rgba(255,255,255,.1);
+  }
+  :root[data-theme="blueprint"] .askbtn { background: #fff; color: #1A33B0; box-shadow: none; }
+  :root[data-theme="blueprint"] .ask__row button { background: #fff; color: #1A33B0; }
+  :root[data-theme="ember"] {
+    --bg: #15120F; --panel: rgba(34,28,22,.85); --line: rgba(230,200,150,.16); --line2: rgba(230,200,150,.28);
+    --ink: #F2EADC; --mute: #B5A690; --dim: #7D715F;
+    --blue-l: #E3B062; --gold: #E3B062;
+    --halo: #1C1814; --label: #F6EEDF; --topfade: rgba(21,18,15,.9); --bar: rgba(21,18,15,.95); --pop: #221C16;
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #2A2017 0%, #120E0A 60%, #070504 100%); --atmo: rgba(227,176,98,.5);
+    --hub: #F3D9A4; --hubglow: rgba(227,176,98,.7); --soft: rgba(227,176,98,.1);
+  }
+  :root[data-theme="ember"] .askbtn { background: #C98F3A; box-shadow: 0 0 20px rgba(201,143,58,.4); }
+  :root[data-theme="ember"] .ask__row button { background: #C98F3A; }
+  :root[data-theme="mist"] {
+    --bg: #F2F4F7; --panel: rgba(255,255,255,.9); --line: rgba(20,30,50,.1); --line2: rgba(20,30,50,.2);
+    --ink: #141A26; --mute: #5B6475; --dim: #98A0AE;
+    --blue-l: #2547F4; --up: #157A41; --down: #B3402A; --gold: #9A7518;
+    --halo: #F2F4F7; --label: #141A26; --topfade: rgba(242,244,247,.94); --bar: rgba(242,244,247,.97); --pop: #fff;
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #1A2130 0%, #0A0D14 60%, #05070B 100%); --atmo: rgba(190,210,255,.6);
+    --hub: #2547F4; --hubglow: rgba(37,71,244,.3); --soft: rgba(37,71,244,.06);
+  }
+  :root[data-theme="atlas"] {
+    --bg: #D6C8A8; --panel: rgba(245,238,222,.9); --line: rgba(58,46,30,.16); --line2: rgba(58,46,30,.3);
+    --ink: #221D16; --mute: #675C4B; --dim: #9A8E78;
+    --blue-l: #2547F4; --up: #1F6E3C; --down: #A63A24; --gold: #8A6A12;
+    --halo: #EDE3CC; --label: #221D16; --topfade: rgba(222,211,184,.92); --bar: rgba(232,222,198,.96); --pop: #F5EEDE;
+    --space: radial-gradient(ellipse 70% 80% at 50% 45%, #2A2216 0%, #120E08 60%, #070503 100%); --atmo: rgba(240,205,140,.6);
+    --hub: #2547F4; --hubglow: rgba(37,71,244,.35); --soft: rgba(58,46,30,.06);
+  }
+  /* Atlas: labels sit on small paper tags, readable over land and sea alike. */
+  :root[data-theme="atlas"] .mk__lbl { background: rgba(246,240,226,.9); border: 1px solid rgba(58,46,30,.18); border-radius: 6px; padding: 4px 8px 5px; text-shadow: none; box-shadow: 0 2px 8px rgba(58,46,30,.12); }
+  :root[data-theme="atlas"] .mk.ruin .mk__lbl { background: rgba(246,240,226,.7); }
+  .sw { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.4); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
+  #map { position: fixed; inset: 0; background: var(--stars, none), var(--space); background-size: 900px 900px, cover; }
+  /* Scene: atmosphere rim (space view only), paper grain and a vignette over everything. */
+  body:not(.space) #map { background: var(--sea, #6F8796); }
+  .atmo { position: fixed; left: 0; top: 0; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; transition: opacity .6s;
+    background: radial-gradient(circle closest-side, transparent 0 87%, var(--atmo) 90%, color-mix(in srgb, var(--atmo) 35%, transparent) 94%, transparent 100%); }
+  .atmo.on { opacity: 1; }
+  .grain { position: fixed; inset: 0; pointer-events: none; z-index: 1; opacity: var(--grain, .07); mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .2  0 0 0 0 .15  0 0 0 0 .1  0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  .vignette { position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, var(--vig, rgba(10,8,4,.42)) 100%); }
+  :root[data-theme="atlas"] { --grain: .11; --vig: rgba(60,40,15,.45); }
+  :root[data-theme="night"], :root[data-theme="blueprint"] { --grain: .05; }
+  .maplibregl-ctrl-attrib { background: var(--bar) !important; font-size: 10px; }
+  .maplibregl-ctrl-attrib a { color: var(--dim) !important; }
+  .maplibregl-ctrl-bottom-right { bottom: 34px; }
+  .glass { background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+
+  /* top bar */
+  .top { position: fixed; top: 0; left: 0; right: 0; height: 58px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px; padding: 0 20px 0 22px; background: var(--bar); border-bottom: 1px solid var(--line2); box-shadow: 0 1px 0 var(--line), 0 6px 18px rgba(0,0,0,.12); pointer-events: none; z-index: 3; }
+  .top::after { content: ''; position: absolute; left: 0; right: 0; bottom: -4px; height: 1px; background: var(--line); }
+  .top > * { pointer-events: auto; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand svg { width: 30px; height: 30px; }
+  .brand b { display: block; font-family: var(--serif); font-size: 17px; font-weight: 700; letter-spacing: .3em; }
+  .brand span { display: block; margin-top: 2px; font-family: var(--mono); font-size: 9.5px; letter-spacing: .28em; color: var(--mute); }
+  .status { display: flex; justify-content: center; gap: 22px; font-family: var(--mono); font-size: 11px; letter-spacing: .08em; color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .status em { font-style: normal; color: var(--blue-l); }
+  .status .live { color: var(--up); display: inline-flex; align-items: center; gap: 6px; }
+  .status .live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: blink 1.6s infinite; }
+  .status .live.off { color: var(--mute); } .status .live.off i { animation: none; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .topr { display: flex; align-items: center; gap: 10px; }
+  .askbtn { font-size: 12.5px; padding: 8px 14px; border-radius: 999px; background: var(--blue); color: #fff; font-weight: 500; box-shadow: 0 0 20px rgba(37,71,244,.45); }
+  .askbtn:hover { background: #3A5BFF; }
+  .ask { position: fixed; top: 64px; right: 20px; width: 420px; padding: 14px; border-radius: 14px; display: none; z-index: 5; }
+  .ask.show { display: block; animation: in .2s ease; }
+  .ask__h { font-family: var(--serif); font-size: 15px; font-weight: 600; letter-spacing: .06em; margin-bottom: 10px; }
+  .ask__h span { display: block; margin-top: 3px; font-family: var(--sans); font-size: 11.5px; font-weight: 400; color: var(--mute); letter-spacing: 0; }
+  .ask__row { display: flex; gap: 8px; }
+  .ask__row input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--ink); background: var(--soft); border: 1px solid var(--line2); border-radius: 9px; padding: 9px 11px; outline: none; }
+  .ask__row input:focus { border-color: var(--blue-l); }
+  .ask__row button { padding: 0 14px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 13px; }
+  .ask__ex { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ask__ex button { font-size: 11.5px; color: var(--mute); padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); }
+  .ask__ex button:hover { color: var(--ink); border-color: var(--line2); }
+  .toast { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px; background: var(--pop); border: 1px solid rgba(124,149,255,.4); font-size: 13px; display: none; z-index: 6; box-shadow: 0 0 24px rgba(37,71,244,.3); }
+  .toast.show { display: block; animation: in .25s ease; }
+  .toast b { color: var(--blue-l); font-weight: 500; }
+
+  .hub__core { position: absolute; left: 0; top: 0; width: 12px; height: 12px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--hub); box-shadow: 0 0 calc(10px + 22px * var(--open, 0)) calc(2px + 6px * var(--open, 0)) var(--hubglow); }
+  .hub__ring { position: absolute; left: 0; top: 0; width: 34px; height: 34px; border-radius: 50%; transform: translate(-50%, -50%); border: 1px solid var(--blue-l); box-shadow: 0 0 12px var(--hubglow); transition: border-width .8s; }
+  .hub__halo { position: absolute; left: 0; top: 0; width: 56px; height: 56px; border-radius: 50%; transform: translate(-50%, -50%); border: 1px dashed var(--line2); animation: spin 30s linear infinite; }
+  @keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+  .mk.hub[data-side="l"] .mk__lbl { right: 36px; } .mk.hub[data-side="r"] .mk__lbl { left: 36px; }
+  .mk.hub[data-side="b"] .mk__lbl { top: 34px; } .mk.hub[data-side="t"] .mk__lbl { bottom: 34px; }
+  .hub__place { font-family: var(--mono); font-size: 9.5px; letter-spacing: .2em; color: var(--mute); }
+  .hub__nm { font-family: var(--serif); font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--label); margin-top: 1px; }
+  .hub__cnt { font-family: var(--mono); font-size: 10.5px; color: var(--blue-l); margin-top: 3px; }
+  .hub__cnt b { font-size: 12px; font-weight: 600; color: var(--label); }
+  .jd { display: grid; grid-template-columns: auto 44px auto; gap: 6px; align-items: center; margin-top: 3px; white-space: nowrap; }
+  .jd__q { font-family: var(--sans); font-size: 11px; color: var(--ink); text-align: left; }
+  .jd__bar { display: flex; gap: 1px; height: 4px; border-radius: 2px; overflow: hidden; }
+  .jd__bar s { display: block; text-decoration: none; }
+  .jd__a { font-size: 10.5px; color: var(--mute); text-align: left; }
+  .jd__a b { color: var(--blue-l); }
+  .jd__more { font-size: 10px; color: var(--dim); margin-top: 2px; }
+  .hub__meta { font-family: var(--mono); font-size: 9.5px; color: var(--gold); margin-top: 1px; }
+  .mk.hub.sleep .hub__core { background: #4A5578; box-shadow: none; } .mk.hub.sleep .hub__cnt { color: var(--dim); }
+  .qs { display: grid; gap: 6px; margin-top: 14px; }
+  .q { display: block; width: 100%; text-align: left; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); }
+  .q:hover { border-color: var(--line2); background: rgba(255,255,255,.04); }
+  .q--new { border-color: rgba(124,149,255,.6); box-shadow: 0 0 0 1px rgba(124,149,255,.25), 0 0 18px rgba(37,71,244,.25); }
+  .q__t { font-size: 12.5px; line-height: 1.4; }
+  .q__t i { font-style: normal; font-size: 10px; color: var(--gold); border: 1px solid rgba(227,193,115,.45); border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+  .q__bar { display: flex; gap: 1px; height: 4px; margin-top: 7px; border-radius: 2px; overflow: hidden; }
+  .q__bar s { display: block; text-decoration: none; }
+  .q__m { font-family: var(--mono); font-size: 10px; color: var(--mute); margin-top: 6px; }
+  .q__empty { font-size: 12px; color: var(--dim); padding: 6px 0; }
+  .badge { font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; color: var(--mute); padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line2); white-space: nowrap; }
+  .badge i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); margin-right: 7px; vertical-align: 1px; }
+
+  /* left rail */
+  .rail { position: fixed; left: 0; top: 58px; bottom: 96px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px; border-radius: 0; border-width: 0 1px 0 0 !important; z-index: 3; }
+  .rail button { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: var(--dim); }
+  .rail button svg { width: 18px; height: 18px; }
+  .rail button.on { color: var(--ink); background: var(--soft); }
+  .rail button.on::before { content: ''; position: absolute; left: -6px; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--blue-l); }
+  .rail button:hover { color: var(--ink); }
+  .rail button span { position: absolute; left: 48px; white-space: nowrap; font-size: 11.5px; padding: 5px 9px; border-radius: 7px; background: var(--pop); border: 1px solid var(--line); opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .rail button:hover span { opacity: 1; }
+  .rail hr { border: 0; height: 1px; background: var(--line); margin: 4px 6px; }
+
+  /* map controls */
+  .ctrl { position: fixed; left: 64px; bottom: 108px; display: flex; gap: 6px; z-index: 3; }
+  .seg { display: flex; padding: 3px; border-radius: 11px; }
+  .seg button { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; padding: 7px 12px; border-radius: 8px; color: var(--mute); display: flex; align-items: center; gap: 7px; }
+  .seg button.on { color: var(--ink); background: var(--soft); box-shadow: inset 0 0 0 1px rgba(124,149,255,.35); }
+  .seg button svg { width: 14px; height: 14px; }
+
+  /* timeline */
+  .time { position: fixed; left: 0; right: 0; bottom: 32px; height: 64px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 0 20px 0 64px; border-radius: 0; border-width: 1px 0 0 0 !important; z-index: 3; }
+  .time__btn { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line2); white-space: nowrap; }
+  .time__btn:hover { border-color: var(--mute); }
+  .time__track { position: relative; height: 38px; }
+  .time__marks { position: absolute; inset: 0; pointer-events: none; }
+  .time__marks i { position: absolute; width: 2px; border-radius: 1px; transform: translateX(-1px); }
+  .time__marks i.LIQUIDATE { background: var(--down); top: 3px; height: 11px; }
+  .time__marks i.SPAWN { background: var(--blue-l); top: 5px; height: 8px; }
+  .time__marks i.SETTLE { background: var(--gold); top: 24px; height: 6px; opacity: .8; }
+  .time__eras { position: absolute; left: 0; right: 0; bottom: -2px; height: 10px; pointer-events: none; font-family: var(--mono); font-size: 9px; color: var(--dim); }
+  .time__eras span { position: absolute; border-left: 1px solid var(--dim); padding-left: 3px; line-height: 9px; }
+  .time input { position: absolute; left: 0; right: 0; top: 13px; width: 100%; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; height: 12px; }
+  .time input::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, rgba(124,149,255,.5), rgba(124,149,255,.15)); }
+  .time input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -5px; border-radius: 50%; background: var(--label); box-shadow: 0 0 0 4px rgba(124,149,255,.25), 0 0 12px var(--hubglow); }
+  .time__day { font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; text-align: right; min-width: 118px; }
+  .time__day b { display: block; font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .12em; margin-bottom: 2px; }
+
+  /* chronicle feed */
+  .feed { position: fixed; right: 0; bottom: 96px; width: 340px; max-height: 300px; border-radius: 0; border-width: 1px 0 0 1px !important; padding: 12px 14px 8px; overflow: hidden; z-index: 3; }
+  .feed__h { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .22em; color: var(--mute); margin-bottom: 8px; }
+  .feed ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+  .feed li { display: grid; grid-template-columns: 8px 1fr; gap: 8px; align-items: baseline; font-size: 12px; line-height: 1.45; padding: 4px 0; border-top: 1px solid rgba(120,140,190,.07); }
+  .feed li.new { animation: in .5s ease; }
+  .feed li:first-child { border-top: 0; }
+  .feed li i { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); transform: translateY(-1px); }
+  .feed li em { font-style: normal; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .feed li.LIQUIDATE i { background: var(--down); } .feed li.SPAWN i, .feed li.SEAL i { background: var(--blue-l); }
+  .feed li.SETTLE i { background: var(--gold); } .feed li.OPEN i { background: var(--ink); } .feed li.DELEVER i { background: #C98B5A; }
+  @keyframes in { from { opacity: 0; transform: translateY(-4px); } }
+
+  /* ticker */
+  .ticker { z-index: 3; position: fixed; left: 0; right: 0; bottom: 0; height: 32px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; background: var(--bar); border-top: 1px solid var(--line); font-family: var(--mono); font-size: 11px; }
+  .ticker__l { padding: 0 14px; height: 100%; display: flex; align-items: center; gap: 8px; color: var(--ink); letter-spacing: .2em; border-right: 1px solid var(--line); }
+  .ticker__run { overflow: hidden; white-space: nowrap; mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+  .ticker__run div { display: inline-block; padding-left: 100%; animation: run var(--dur, 90s) linear infinite; }
+  .ticker__run span { margin-right: 36px; color: var(--mute); }
+  .ticker__run span b { font-weight: 500; margin-right: 6px; }
+  .ticker__run span.LIQUIDATE b { color: var(--down); } .ticker__run span.SPAWN b, .ticker__run span.SEAL b { color: var(--blue-l); }
+  .ticker__run span.SETTLE b { color: var(--gold); } .ticker__run span.OPEN b { color: var(--ink); }
+  @keyframes run { to { transform: translateX(-100%); } }
+  .ticker__r { padding: 0 14px; color: var(--dim); letter-spacing: .06em; border-left: 1px solid var(--line); height: 100%; display: flex; align-items: center; }
+
+  /* detail panel */
+  .panel { position: fixed; top: 58px; right: 0; width: 360px; max-height: calc(100vh - 160px); min-height: 200px; overflow: auto; border-radius: 0; border-width: 0 0 1px 1px !important; padding: 16px 16px 14px; display: none; z-index: 3; }
+  .panel.show { display: block; animation: in .25s ease; }
+  .panel__x { position: absolute; top: 10px; right: 12px; color: var(--dim); font-size: 18px; }
+  .panel__k { font-family: var(--mono); font-size: 10px; color: var(--mute); letter-spacing: .14em; }
+  .panel__t { font-family: var(--serif); font-size: 20px; font-weight: 600; margin: 6px 0 4px; letter-spacing: .06em; }
+  .panel__p { font-size: 12.5px; color: var(--mute); line-height: 1.55; }
+  .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 14px 0 0; font-size: 12.5px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .panel dt { color: var(--dim); } .panel dd { margin: 0; text-align: right; font-family: var(--mono); font-size: 11.5px; }
+  .panel .bins { display: grid; gap: 6px; margin-top: 14px; }
+  .panel .bin { display: grid; grid-template-columns: 70px 1fr 36px; gap: 8px; align-items: center; font-size: 12px; }
+  .panel .bin s { display: block; height: 5px; border-radius: 3px; text-decoration: none; }
+  .panel .bin span:last-child { font-family: var(--mono); text-align: right; }
+  .panel__go { margin-top: 16px; width: 100%; padding: 9px; border: 1px solid var(--line2); border-radius: 9px; font-size: 12.5px; }
+  .panel__go:hover { border-color: var(--mute); }
+  .up { color: var(--up); } .down { color: var(--down); }
+  .offices { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+  .offices__h { font-size: 11px; color: var(--mute); letter-spacing: .06em; }
+  .offices__h span { color: var(--ink); }
+  .off { display: grid; grid-template-columns: 58px 1fr; gap: 8px; font-size: 12px; line-height: 1.5; }
+  .off b { font-family: var(--serif); font-size: 13px; }
+  .off b small { display: block; font-family: var(--mono); font-size: 9.5px; font-weight: 400; color: var(--dim); letter-spacing: .04em; }
+  .off p { margin: 0; color: var(--mute); }
+  .off p em { font-style: normal; color: var(--ink); font-weight: 600; }
+  .off--no p { color: var(--down); }
+  .trail { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--dim); flex-wrap: wrap; }
+  .trail i { width: 8px; height: 8px; border-radius: 2px; } .trail i.ok { background: var(--up); } .trail i.no { background: var(--down); }
+  .trail span { margin-left: auto; }
+  .shbar { display: flex; gap: 1px; height: 8px; border-radius: 4px; overflow: hidden; }
+  .shbar s { display: block; text-decoration: none; }
+  .shrow { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; font-size: 12.5px; cursor: pointer; }
+  .shrow i { width: 10px; height: 10px; border-radius: 3px; }
+  .shrow b { font-family: var(--mono); font-weight: 500; }
+  .env { margin-top: 12px; padding: 10px; border-radius: 9px; background: var(--soft); border: 1px solid var(--line); }
+  .env__t { font-size: 12px; line-height: 1.4; }
+  .env__p { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--mute); }
+  .env__p i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
+  .hash { font-family: var(--mono); font-size: 11px; word-break: break-all; }
+  .vbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .panel__go.ghost { color: var(--mute); }
+  .v { margin-top: 12px; padding: 10px 12px; border-radius: 9px; font-size: 12px; line-height: 1.6; display: grid; gap: 2px; }
+  .v b { margin-top: 4px; font-size: 13px; }
+  .v--ok { background: color-mix(in srgb, var(--up) 12%, transparent); border: 1px solid color-mix(in srgb, var(--up) 40%, transparent); } .v--ok b { color: var(--up); }
+  .v--no { background: color-mix(in srgb, var(--down) 12%, transparent); border: 1px solid color-mix(in srgb, var(--down) 40%, transparent); } .v--no b { color: var(--down); }
+
+  /* map markers */
+  .mk { position: relative; width: 0; height: 0; cursor: pointer; }
+  .mk__lbl { position: absolute; white-space: nowrap; pointer-events: none; text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo), 0 0 10px var(--halo); }
+  .mk[data-side="t"] .mk__lbl { left: 0; bottom: 12px; transform: translateX(-50%); text-align: center; }
+  .mk[data-side="b"] .mk__lbl { left: 0; top: 12px; transform: translateX(-50%); text-align: center; }
+  .mk[data-side="r"] .mk__lbl { left: 14px; top: 0; transform: translateY(-50%); }
+  .mk[data-side="l"] .mk__lbl { right: 14px; top: 0; transform: translateY(-50%); text-align: right; }
+
+  .org__dot { position: absolute; left: 0; top: 0; width: var(--r); height: var(--r); transform: translate(-50%, -50%); border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--halo), 0 0 0 3px var(--c), 0 0 16px 2px var(--c); transition: width .6s, height .6s; }
+  .org__nm { font-family: var(--serif); font-size: 12.5px; font-weight: 600; letter-spacing: .06em; color: var(--label); }
+  .org__nv { font-family: var(--mono); font-size: 10px; margin-top: 1px; }
+  .org__city { font-family: var(--mono); font-size: 9.5px; color: var(--dim); letter-spacing: .1em; }
+  .mk.hot .org__dot { box-shadow: 0 0 0 2px var(--halo), 0 0 0 3px var(--label), 0 0 24px 5px var(--c); }
+  .mk.dim { opacity: .3; }
+  .mk.ruin .org__dot { --c: #6A4A44; background: transparent; box-shadow: none; width: 12px; height: 12px; border: 1.5px dashed #9B5E52; }
+  .mk.ruin .org__dot::after { content: '×'; position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; color: #C0705F; line-height: 1; }
+  .mk.ruin .org__nm { color: #9A8C88; font-weight: 500; text-decoration: line-through; text-decoration-color: rgba(229,101,76,.5); }
+  .mk.ruin .org__nv { color: #9B5E52; }
+  .mk.hidden { display: none; }
+  .mk.lblhide .mk__lbl { visibility: hidden; }
+  .far .org__nv, .far .org__city, .far .site__meta, .far .ruin .mk__lbl { display: none; }
+
+  .site__gem { position: absolute; left: 0; top: 0; width: 14px; height: 14px; transform: translate(-50%, -50%) rotate(45deg); border: 1.5px solid var(--sc, #7C95FF); background: rgba(5,8,15,.8); box-shadow: 0 0 14px var(--sc, #7C95FF); }
+  .site__gem::after { content: ''; position: absolute; inset: 3px; background: var(--sc, #7C95FF); }
+  .mk.sleep .site__gem { --sc: #3A4460; box-shadow: none; }
+  .mk.sleep .site__gem::after { background: transparent; }
+  .site__nm { font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: .14em; color: var(--blue-l); }
+  .site__t { font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--label); margin-top: 1px; }
+  .site__bar { display: flex; width: 96px; height: 4px; margin-top: 5px; border-radius: 2px; overflow: hidden; gap: 1px; }
+  .mk[data-side="t"] .site__bar, .mk[data-side="b"] .site__bar { margin-left: auto; margin-right: auto; }
+  .mk[data-side="l"] .site__bar { margin-left: auto; }
+  .site__bar s { display: block; height: 100%; transition: flex-grow .8s; }
+  .site__meta { font-family: var(--mono); font-size: 9.5px; color: var(--mute); margin-top: 4px; }
+  .site__meta b { color: var(--gold); font-weight: 500; }
+  .mk.sleep .site__nm { color: var(--dim); } .mk.sleep .site__t { color: #7B849A; }
+
+  .ring { position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); border: 2px solid var(--rc); animation: ring 1.8s ease-out forwards; pointer-events: none; }
+  @keyframes ring { to { width: 150px; height: 150px; opacity: 0; border-width: 1px; } }
+
+  /* ── game layer: city badges, wonders, event cards, era banner ─────────── */
+  :root { --iconink: #DDE3F0; --bantext: #0B1020; --hubink: #DDE4FF; --hubfill: rgba(124,149,255,.38); }
+  :root[data-theme="atlas"], :root[data-theme="day"], :root[data-theme="mist"] { --iconink: #3B3124; --bantext: #fff; --hubink: #1C2B8F; --hubfill: #B9C7FF; }
+  :root[data-theme="day"], :root[data-theme="mist"] { --iconink: #1E2230; }
+  :root[data-theme="ember"] { --iconink: #F2EADC; --bantext: #1A140E; --hubink: #F3D9A4; --hubfill: rgba(227,176,98,.35); }
+  :root[data-theme="blueprint"] { --iconink: #FFFFFF; --bantext: #1A33B0; --hubink: #FFFFFF; --hubfill: rgba(255,255,255,.25); }
+  .org__icon { position: absolute; left: 0; top: 0; width: var(--sz, 26px); height: var(--sz, 26px); transform: translate(-50%, -88%); color: var(--iconink); filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.28)); transition: width .5s, height .5s, filter .2s; }
+  .org__icon svg, .hub__icon svg, .card__ic svg { width: 100%; height: 100%; overflow: visible; }
+  .mk.org .mk__lbl { left: 0; right: auto; top: auto; bottom: calc(var(--sz, 26px) * .9 + 3px); transform: translateX(-50%); text-align: center; }
+  :root[data-theme="atlas"] .mk.org .mk__lbl { background: none; border: 0; box-shadow: none; padding: 0; }
+  .ban { display: inline-flex; align-items: center; gap: 6px; background: var(--c); color: var(--bantext); padding: 2px 8px 2px 3px; border-radius: 3px; font-family: var(--serif); font-size: 12px; font-weight: 600; letter-spacing: .04em; white-space: nowrap; text-shadow: none; box-shadow: 0 1px 0 rgba(0,0,0,.22), 0 3px 8px rgba(0,0,0,.18); }
+  .ban__lv { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: rgba(0,0,0,.22); font-family: var(--mono); font-size: 10px; font-weight: 600; }
+  .ban__nv { font-family: var(--mono); font-size: 10px; font-weight: 500; opacity: .9; }
+  .org__sub { font-family: var(--mono); font-size: 10px; margin-top: 3px; text-shadow: 0 0 3px var(--halo), 0 0 6px var(--halo); }
+  .far .org__sub { display: none; }
+  .mk.hot .org__icon { filter: drop-shadow(0 0 5px var(--c)) drop-shadow(0 0 2px var(--c)); }
+  .mk.ruin { --c: #8C8378; }
+  .mk.ruin .ban { background: #8C8378; color: #fff; opacity: .85; }
+  .mk.ruin .ban__nm { text-decoration: line-through; text-decoration-color: rgba(255,255,255,.6); }
+  .mk.ruin .org__icon { opacity: .75; }
+  .stele__icon { position: absolute; left: 0; top: 0; width: 22px; height: 22px; transform: translate(-50%, -85%); color: var(--hubink); --hf: var(--hubfill); filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.25)); }
+  .mk.stele .mk__lbl { left: 12px; top: -12px; transform: translateY(-50%); padding: 2px 6px !important; }
+  .stele__n { font-family: var(--mono); font-size: 10px; color: var(--mute); }
+  .stele__n b { color: var(--blue-l); }
+  .smoke { position: absolute; left: 0; top: -14px; width: 16px; height: 16px; border-radius: 50%; background: rgba(90,80,70,.5); transform: translate(-50%, -50%); animation: smoke 2.6s ease-out forwards; pointer-events: none; }
+  @keyframes smoke { to { transform: translate(-30%, -260%) scale(3.2); opacity: 0; } }
+  .hub__icon { position: absolute; left: 0; top: 0; width: 42px; height: 42px; transform: translate(-50%, -86%); color: var(--hubink); --hf: var(--hubfill); filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
+  .mk.hub .hub__ring { width: 50px; height: 16px; border-radius: 50%; border-style: solid; box-shadow: none; }
+  .mk.hub .hub__halo, .mk.hub .hub__core, .hub__meta { display: none; }
+  /* one icon language: ink line-work, filled with paper (city-states) or the power's colour (organisations) */
+  .hub__icon, .stele__icon { color: var(--iconink) !important; --hf: var(--pop) !important; }
+  .mk.hub .hub__ring { border-color: color-mix(in srgb, var(--iconink) 45%, transparent) !important; border-style: dashed !important; }
+  .hub__cnt { color: var(--mute) !important; }
+  .mk.hub.sleep .hub__icon { opacity: .5; filter: grayscale(1); }
+  .mk.hub[data-side="b"] .mk__lbl { top: 14px; }
+  .mk.hub[data-side="l"] .mk__lbl { right: 32px; top: -14px; } .mk.hub[data-side="r"] .mk__lbl { left: 32px; top: -14px; }
+  .cards { position: fixed; top: 72px; left: 66px; width: 360px; display: grid; gap: 8px; z-index: 4; pointer-events: none; }
+  .card { pointer-events: auto; display: grid; grid-template-columns: 46px 1fr; gap: 12px; padding: 12px 14px 12px 12px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line2); box-shadow: 0 10px 30px rgba(0,0,0,.18); animation: cardIn .45s cubic-bezier(.2,.8,.2,1); position: relative; overflow: hidden; }
+  .card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--cc, var(--blue-l)); }
+  .card.out { animation: cardOut .4s ease forwards; }
+  @keyframes cardIn { from { opacity: 0; transform: translateX(-18px); } }
+  @keyframes cardOut { to { opacity: 0; transform: translateX(-18px); } }
+  .card__ic { width: 46px; height: 46px; border-radius: 10px; background: var(--soft); display: grid; place-items: center; padding: 6px; color: var(--iconink); }
+  .card__k { font-family: var(--mono); font-size: 10px; letter-spacing: .16em; color: var(--cc, var(--mute)); }
+  .card__t { font-family: var(--serif); font-size: 15px; font-weight: 700; margin: 3px 0 4px; letter-spacing: .03em; }
+  .card__b { font-size: 12px; line-height: 1.5; color: var(--mute); }
+  .card__go { margin-top: 8px; font-size: 11.5px; color: var(--blue-l); }
+  .era { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 7; background: radial-gradient(ellipse 55% 45% at center, color-mix(in srgb, var(--bg) 92%, transparent) 0%, color-mix(in srgb, var(--bg) 60%, transparent) 55%, transparent 80%); animation: eraIn 4.2s ease forwards; }
+  .era__box { text-align: center; }
+  .era__k { font-family: var(--mono); font-size: 12px; letter-spacing: .3em; color: var(--mute); }
+  .era__k { color: var(--tone, var(--mute)) !important; }
+  .era__t { font-family: var(--serif); font-size: 56px; font-weight: 700; letter-spacing: .3em; margin: 10px 0 6px .3em; text-shadow: 0 0 20px var(--halo), 0 0 40px var(--halo); }
+  .era__o { color: var(--gold); letter-spacing: .6em; font-size: 12px; }
+  .era__s { margin-top: 14px; font-size: 13.5px; color: var(--ink); text-shadow: 0 0 8px var(--halo), 0 0 16px var(--halo); }
+  @keyframes eraIn { 0% { opacity: 0; } 15% { opacity: 1; } 78% { opacity: 1; } 100% { opacity: 0; } }
+  .era .era__t { animation: eraT 4.2s ease forwards; }
+  @keyframes eraT { 0% { letter-spacing: .7em; } 25% { letter-spacing: .3em; } }
+  .status .res { display: inline-flex; align-items: center; gap: 6px; }
+  .status .res svg { width: 14px; height: 14px; color: var(--mute); }
+  .status .res em { font-size: 12.5px; font-weight: 600; }
+
+  /* ── chat + world ──────────────────────────────────────────────────────── */
+  .ctrl { left: auto !important; right: 16px; }
+  .dock { position: fixed; left: 50%; bottom: 108px; transform: translateX(-50%); width: min(620px, calc(100vw - 140px)); z-index: 5; }
+  body.chatting .dock { left: calc(50% + 200px); width: min(560px, calc(100vw - 940px)); }
+  .ctrl { bottom: 176px !important; }
+  .composer { display: flex; align-items: center; gap: 8px; padding: 7px 7px 7px 8px; border-radius: 16px; box-shadow: 0 10px 34px rgba(0,0,0,.18); border-color: var(--line2) !important; }
+  .composer input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--ink); background: transparent; border: 0; outline: none; padding: 8px 4px; }
+  .composer input::placeholder { color: var(--dim); }
+  .composer__log { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: var(--mute); }
+  .composer__log svg { width: 18px; height: 18px; }
+  .composer__log:hover, body.chatting .composer__log { color: var(--ink); background: var(--soft); }
+  .composer__send { padding: 9px 16px; border-radius: 11px; background: var(--blue); color: #fff; font-size: 13.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 8px; }
+  .chips button { font-size: 12px; padding: 5px 11px; border-radius: 999px; background: var(--pop); border: 1px solid var(--line2); color: var(--mute); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  .chips button:hover { color: var(--ink); }
+  body.chatting .chips { display: none; }
+  .chatlog { position: fixed; left: 52px; top: 58px; bottom: 96px; width: 400px; z-index: 4; display: none; flex-direction: column; border-radius: 0; border-width: 0 1px 0 0 !important; }
+  body.chatting .chatlog { display: flex; }
+  body.chatting .cards { left: 466px; }
+  .chatlog__h { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px 10px; font-family: var(--serif); font-size: 15px; font-weight: 700; letter-spacing: .08em; border-bottom: 1px solid var(--line); }
+  .chatlog__h button { color: var(--dim); font-size: 18px; }
+  .chatlog__body { flex: 1; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 92%; font-size: 13px; line-height: 1.65; }
+  .msg--u { align-self: flex-end; background: var(--blue); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; }
+  .msg--a { align-self: flex-start; display: grid; grid-template-columns: 26px 1fr; gap: 8px; }
+  .msg--a > i { width: 26px; height: 26px; border-radius: 50%; background: var(--soft); border: 1px solid var(--line2); display: grid; place-items: center; font-style: normal; font-size: 12px; color: var(--blue-l); }
+  .msg--a > div { background: var(--pop); border: 1px solid var(--line); padding: 9px 12px; border-radius: 4px 14px 14px 14px; }
+  .msg b { font-weight: 600; } .msg em { font-style: normal; color: var(--blue-l); font-weight: 600; }
+  .msg .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .msg .acts button { font-size: 12px; padding: 5px 11px; border-radius: 8px; border: 1px solid var(--line2); color: var(--ink); background: var(--bar); }
+  .msg .acts button.pri { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .msg .acts button.on { border-color: var(--blue-l); color: var(--blue-l); }
+  .msg .acts button:disabled { opacity: .45; cursor: default; }
+  .spec { display: grid; grid-template-columns: 64px 1fr; gap: 4px 10px; margin-top: 8px; font-size: 12px; }
+  .spec dt { color: var(--dim); } .spec dd { margin: 0; }
+  .typing span { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); margin-right: 3px; animation: blink 1s infinite; }
+  .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
+  .prog__bar { display: flex; gap: 1px; height: 6px; border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
+  .prog__bar s { display: block; text-decoration: none; transition: flex-grow .5s; }
+  .prog__lines { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--mute); }
+  .prog__lines li { padding: 2px 0; }
+  .prog__lines li.no { color: var(--down); }
+  .ff { display: inline-block; font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--blue); color: #fff; margin-right: 6px; }
+  .bubble { position: absolute; left: 0; bottom: calc(var(--sz, 26px) * .9 + 30px); transform: translateX(-50%); white-space: nowrap; font-size: 11.5px; padding: 5px 9px; border-radius: 9px; background: var(--pop); color: var(--ink); border: 1px solid var(--line2); box-shadow: 0 4px 14px rgba(0,0,0,.18); pointer-events: none; animation: bub 3.2s ease forwards; z-index: 2; }
+  .bubble::after { content: ''; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; background: inherit; border: inherit; border-width: 0 1px 1px 0; transform: translateX(-50%) rotate(45deg); }
+  .bubble.no { color: var(--down); }
+  @keyframes bub { 0% { opacity: 0; transform: translate(-50%, 6px); } 10% { opacity: 1; transform: translate(-50%, 0); } 85% { opacity: 1; } 100% { opacity: 0; } }
+  .branchbar { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 5; display: none; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; border-radius: 999px; background: #5B2C83; color: #fff; font-size: 13px; box-shadow: 0 8px 26px rgba(91,44,131,.35); }
+  .branchbar button { padding: 5px 12px; border-radius: 999px; background: #fff; color: #5B2C83; font-size: 12.5px; }
+  body.branch .branchbar { display: flex; }
+  body.branch #map { filter: saturate(.8) hue-rotate(-14deg) sepia(.12); }
+  body.branch .vignette { box-shadow: inset 0 0 0 3px rgba(122,62,170,.6), inset 0 0 120px rgba(91,44,131,.35); }
+
+  /* ── sub-pages ─────────────────────────────────────────────────────────── */
+  .nav { display: flex; gap: 2px; margin-left: 26px; padding: 3px; border-radius: 10px; background: var(--soft); }
+  .nav button { font-family: var(--serif); font-size: 14px; font-weight: 600; letter-spacing: .12em; padding: 6px 14px; border-radius: 8px; color: var(--mute); }
+  .nav button.on { color: var(--ink); background: var(--pop); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .page { position: fixed; top: 58px; bottom: 32px; left: 0; right: 0; overflow: auto; z-index: 4; display: none; background: var(--pop); padding: 30px max(24px, calc((100vw - 1120px) / 2)) 60px; }
+  body.paged .page { display: block; }
+  body.paged .dock, body.paged .chatlog, body.paged .rail, body.paged .ctrl, body.paged .time, body.paged .panel, body.paged .cards, body.paged #eraSlot { display: none !important; }
+  .pg__h { font-family: var(--serif); font-size: 30px; font-weight: 700; letter-spacing: .12em; }
+  .pg__sub { color: var(--mute); font-size: 13.5px; margin: 6px 0 20px; line-height: 1.6; }
+  .pg__tabs { display: flex; gap: 6px; margin-bottom: 18px; }
+  .pg__tabs button { font-size: 13px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); }
+  .pg__tabs button.on { color: var(--ink); border-color: var(--ink); }
+  .pg__sec { margin: 26px 0 10px; display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 17px; font-weight: 700; letter-spacing: .08em; }
+  .pg__sec i { width: 26px; height: 26px; color: var(--hubink); --hf: var(--hubfill); }
+  .pg__sec i svg { width: 100%; height: 100%; }
+  .pg__sec small { font-family: var(--sans); font-weight: 400; font-size: 12px; color: var(--dim); letter-spacing: 0; }
+  .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .qc { padding: 14px 16px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line); scroll-margin-top: 80px; }
+  .qc.hl { border-color: var(--blue-l); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue-l) 20%, transparent); }
+  .qc__t { font-size: 14px; font-weight: 600; line-height: 1.45; }
+  .qc__t i { font-style: normal; font-size: 10px; color: var(--gold); border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+  .qc__m { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
+  .qc__body { display: grid; grid-template-columns: 1fr 120px; gap: 14px; align-items: center; margin-top: 12px; }
+  .qc__bins { display: grid; gap: 5px; }
+  .qb { display: grid; grid-template-columns: 70px 1fr 36px; gap: 8px; align-items: center; font-size: 12px; color: var(--mute); }
+  .qb s { display: block; height: 6px; border-radius: 3px; text-decoration: none; }
+  .qb span:last-child { font-family: var(--mono); text-align: right; color: var(--ink); }
+  .qb.win { color: var(--ink); font-weight: 600; } .qb.win span:first-child::after { content: ' ✓'; color: var(--up); }
+  .qc__chart svg { width: 120px; height: 56px; display: block; }
+  .qc__v { margin-top: 10px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; }
+  .qc__v.ok { background: color-mix(in srgb, var(--up) 12%, transparent); color: var(--up); }
+  .qc__v.no { background: color-mix(in srgb, var(--down) 10%, transparent); color: var(--down); }
+  .ot { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ot th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--dim); padding: 8px 10px; border-bottom: 1px solid var(--line2); }
+  .ot td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .ot tr.row { cursor: pointer; } .ot tr.row:hover td { background: var(--soft); }
+  .ot .ic { width: 30px; height: 30px; color: var(--iconink); } .ot .ic svg { width: 100%; height: 100%; }
+  .ot .nm b { font-family: var(--serif); font-size: 14.5px; } .ot .nm small { display: block; color: var(--dim); font-size: 11.5px; }
+  .ot .num { font-family: var(--mono); text-align: right; }
+  .ot tr.det td { background: var(--soft); padding: 4px 18px 16px; }
+  .ot .rk { font-family: var(--mono); color: var(--dim); width: 28px; }
+  .tree { list-style: none; margin: 0; padding-left: 0; font-size: 13px; }
+  .tree ul { list-style: none; margin: 0; padding-left: 22px; border-left: 1px dashed var(--line2); }
+  .tree li { padding: 4px 0; }
+  .tree b { font-family: var(--serif); } .tree .dead { color: var(--dim); text-decoration: line-through; }
+  .tree small { color: var(--dim); margin-left: 6px; }
+  .stats { }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .kpi { padding: 16px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line); }
+  .kpi b { display: block; font-family: var(--serif); font-size: 30px; font-weight: 700; }
+  .kpi span { font-size: 12.5px; color: var(--mute); line-height: 1.5; }
+  .seal { display: grid; grid-template-columns: 60px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 10px; background: var(--pop); border: 1px solid var(--line); margin-bottom: 8px; font-size: 12.5px; }
+  .seal b { font-family: var(--serif); font-size: 14px; }
+  .seal button { font-size: 12px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line2); color: var(--blue-l); }
+  .seal .v { grid-column: 1 / -1; margin-top: 0; }
+  .annal { list-style: none; margin: 0; padding: 0; }
+  .annal li { display: grid; grid-template-columns: 10px 1fr; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .annal li i { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; background: var(--dim); }
+  .annal li.LIQUIDATE i { background: var(--down); } .annal li.SPAWN i { background: var(--blue-l); } .annal li.SETTLE i { background: var(--gold); } .annal li.OPEN i { background: var(--ink); }
+  .annal li small { display: block; color: var(--mute); font-size: 12px; margin-top: 2px; line-height: 1.5; }
+  .more { margin-top: 12px; font-size: 12.5px; color: var(--blue-l); }
+  .qc { cursor: pointer; } .qc:hover { border-color: var(--line2); }
+  .qd { display: grid; grid-template-columns: 1fr 300px; gap: 22px; margin-top: 6px; align-items: start; }
+  .qd__chart { padding: 14px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line); }
+  .pchart { width: 100%; height: auto; display: block; font-family: var(--mono); font-size: 11px; fill: var(--dim); }
+  .qd__legend { font-size: 12px; color: var(--mute); margin-top: 8px; line-height: 1.6; }
+  .mv { display: grid; gap: 1px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .mv b { font-family: var(--serif); font-size: 13.5px; } .mv span { color: var(--mute); }
+  .nchart { width: 100%; height: 110px; display: block; margin: 6px 0 4px; }
+  @media (max-width: 900px) { .qd { grid-template-columns: 1fr; } }
+
+  @media (max-width: 900px) {
+    .nav { margin-left: 8px; } .nav button { padding: 6px 8px; font-size: 13px; letter-spacing: .04em; }
+    .brand > div > span { display: none; }
+    .cards { left: 12px; right: 12px; width: auto; }
+    .dock { width: calc(100vw - 24px); bottom: 104px; } .chips { display: none; }
+    .chatlog { left: 0; width: 100vw; } body.chatting .cards { left: 12px; }
+    .era__t { font-size: 44px; }
+    .status, .feed, .badge { display: none; }
+    .ask { left: 12px; right: 12px; width: auto; }
+    .top { grid-template-columns: 1fr auto; }
+    .rail, .time__eras { display: none; }
+    .time { padding-left: 14px; } .ctrl { left: 12px; }
+    .panel { left: 12px; right: 12px; width: auto; top: 66px; max-height: calc(100vh - 250px); }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="atmo" id="atmo"></div>
+<div class="grain"></div>
+<div class="vignette"></div>
+
+<div class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" fill="none" stroke="#7C95FF" stroke-width="1.3"><circle cx="16" cy="16" r="13"/><ellipse cx="16" cy="16" rx="6" ry="13"/><path d="M3 16h26M5.5 9h21M5.5 23h21"/><circle cx="16" cy="16" r="2.2" fill="#7C95FF" stroke="none"/></svg>
+    <div><b>商学院</b><span>AI ECONOMY · WORLD VIEW</span></div>
+    <nav class="nav" id="nav"><button data-page="world" class="on">世界</button><button data-page="questions">题目</button><button data-page="orgs">势力</button><button data-page="annals">史册</button></nav>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="topr">
+    <div class="badge"><i></i>模拟世界 · 组织与数据均为虚构</div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<aside class="chatlog glass" id="chatlog"><div class="chatlog__h">和 AI 文明对话<button id="chatClose" title="收起">×</button></div><div class="chatlog__body" id="chatBody"></div></aside>
+<div class="dock" id="dock">
+  <div class="chips" id="chips"></div>
+  <form class="composer glass" id="composer" autocomplete="off">
+    <button type="button" class="composer__log" id="chatTg" title="对话记录"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+    <input id="chatIn" placeholder="问一个问题：台积电下季度营收会超预期吗？或者：如果美联储意外加息会怎样？" maxlength="80">
+    <button type="submit" class="composer__send">发送</button>
+  </form>
+</div>
+<div class="branchbar" id="branchbar"></div>
+<div class="cards" id="cards"></div>
+<div id="eraSlot"></div>
+
+<div class="rail glass" id="rail"></div>
+
+<div class="ctrl">
+  <div class="seg glass" id="theme">
+    <button data-theme="atlas"><i class="sw" style="background:#D6C8A8"></i>地图集</button>
+    <button data-theme="ember"><i class="sw" style="background:#3A2E20"></i>暖夜</button>
+    <button data-theme="mist"><i class="sw" style="background:#E4E8EF"></i>雾</button>
+  </div>
+  <div class="seg glass" id="cam">
+    <button data-cam="spin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg>自转</button>
+    <button data-cam="reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span id="camLbl">全局</span></button>
+  </div>
+</div>
+
+<div class="time glass">
+  <button class="time__btn" id="play">❚❚ 暂停</button>
+  <div class="time__track">
+    <div class="time__marks" id="marks"></div>
+    <input type="range" id="scrub" min="0" max="0" value="0" aria-label="时间轴">
+    <div class="time__eras" id="eras"></div>
+  </div>
+  <div class="time__day" id="day"></div>
+</div>
+
+
+<div class="ticker">
+  <div class="ticker__l">◆ 编年史</div>
+  <div class="ticker__run"><div id="tick"></div></div>
+  <div class="ticker__r" id="fp"></div>
+</div>
+
+<div class="panel glass" id="panel"></div>
+<section class="page" id="page"></section>
+
+<script type="module">
+import { createWorld, sha256Hex } from '/src/lib/arena_engine.js';
+import { BIN_COLOR } from '/src/lib/arena_theme.js';
+import { MARKET_TEMPLATES, SHOCKS } from '/src/data/arena_seed.js';
+
+// ── land mask: territories are drawn on land only ──────────────────────────
+// Natural Earth 110m land, rasterised once into a Web-Mercator grid that the
+// territory layer shares. If it fails to load, everything is treated as land.
+const TG = 800;                                   // territory grid (and image) size
+const MERC_MAX = 85.051129;
+const mercY = (lat) => { const l = Math.max(-MERC_MAX, Math.min(MERC_MAX, lat)) * Math.PI / 180; return (1 - Math.log(Math.tan(Math.PI / 4 + l / 2)) / Math.PI) / 2; };
+const LAND = new Uint8Array(TG * TG);
+let landOk = false;
+try {
+  const [topo, tj] = await Promise.all([
+    fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json').then((x) => x.json()),
+    import('https://cdn.jsdelivr.net/npm/topojson-client@3/+esm'),
+  ]);
+  const geo = tj.feature(topo, topo.objects.land);
+  const c = document.createElement('canvas'); c.width = c.height = TG;
+  const g = c.getContext('2d'); g.fillStyle = '#000';
+  for (const f of geo.features) {
+    const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+    for (const poly of polys) {
+      g.beginPath();
+      for (const ring of poly) ring.forEach(([lng, lat], i) => { const x = ((lng + 180) / 360) * TG, y = mercY(lat) * TG; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.fill('evenodd');
+    }
+  }
+  const px = g.getImageData(0, 0, TG, TG).data;
+  for (let i = 0; i < TG * TG; i++) LAND[i] = px[i * 4 + 3] > 100 ? 1 : 0;
+  landOk = true;
+} catch { LAND.fill(1); }
+const cellOf = (lng, lat) => Math.min(TG - 1, Math.max(0, Math.floor(mercY(lat) * TG))) * TG + Math.min(TG - 1, Math.max(0, Math.floor(((lng + 180) / 360) * TG)));
+const isLandAt = (lng, lat) => LAND[cellOf(lng, lat)] === 1;
+
+// ── world simulation + per-day history (same engine as #arena) ──────────────
+const SEED = 7;
+let world = createWorld(SEED);          // `let`: a what-if swaps in a parallel world
+let history = [];
+let allEvents = [];
+let lastEv = 0;
+// The city-states: one fixed land per domain. Questions are filed under a
+// city-state (6 questions or 1000 leave the map as is); organisations are
+// powers that spread across these lands. Positions are symbolic.
+const HUBS = [
+  { id: 'tech', name: '科技 · 算力', place: '硅谷', at: [-119.5, 38.2], side: 'l', keys: ['NVDA', 'H100'], re: /英伟达|NVDA|H100|算力|GPU|显卡|芯片|半导体|台积电|AI|人工智能|OpenAI|GPT|大模型|苹果|微软|谷歌|Meta|特斯拉|机器人/i },
+  { id: 'macro', name: '宏观 · 利率', place: '华盛顿', at: [-80.5, 38.5], side: 'r', keys: ['UST'], re: /美债|收益率|利率|降息|加息|美联储|FOMC|央行|通胀|CPI|GDP|非农|就业|汇率|美元|国债|衰退/i },
+  { id: 'crypto', name: '加密', place: '迪拜', at: [51.5, 24.8], side: 'r', keys: ['BTC'], re: /比特币|BTC|以太坊|ETH|加密|稳定币|USDT|链上|Solana|币/i },
+  { id: 'commod', name: '大宗', place: '伦敦', at: [2.0, 49.5], side: 'l', keys: ['GOLD', 'OIL'], re: /黄金|金价|原油|石油|油价|布伦特|白银|铜|天然气|大宗|OPEC/i },
+  { id: 'misc', name: '综合', place: '开罗', at: [27.5, 27.5], side: 'l', keys: [], re: null },
+];
+const HUB = Object.fromEntries(HUBS.map((h) => [h.id, h]));
+const classify = (key, text) => (HUBS.find((h) => h.keys.includes(key)) || HUBS.find((h) => h.re && h.re.test(text)) || HUB.misc).id;
+const hubOfId = new Map();   // market id → hub id (kept after settlement, for the archive)
+
+// An organisation's standing in a city-state = what it holds there now (at
+// market value) + what it won there when questions settled (the shares it held
+// on the true outcome, fading ~1.5% a day). Betting right grows it; betting
+// wrong earns nothing and it fades. This decides how much land it holds.
+const domState = (w) => (w.__dom ||= { prev: new Map(), wins: {} });
+function trackStanding() {
+  const D = domState(world);
+  for (const [mid, held] of D.prev) {
+    const a = world.archive.find((x) => x.id === mid); if (!a) continue;
+    const h = hubOfId.get(mid);
+    for (const [oid, sh] of Object.entries(held)) { const x = (D.wins[oid] ||= {}); x[h] = (x[h] || 0) + Math.max(0, sh[a.outcome]); }
+  }
+  for (const x of Object.values(D.wins)) for (const k of Object.keys(x)) x[k] *= 0.985;
+  D.prev = new Map(world.markets.map((m) => [m.id, Object.fromEntries(world.orgs.filter((o) => o.positions[m.id]).map((o) => [o.id, o.positions[m.id].slice()]))]));
+}
+function snapshot() {
+  for (const e of [...world.events].reverse()) if (e.id > lastEv) { allEvents.push(e); lastEv = e.id; }
+  for (const m of world.markets) if (!hubOfId.has(m.id)) hubOfId.set(m.id, classify(m.tpl.key, `${m.title} ${m.short}`));
+  trackStanding();
+  const wins = domState(world).wins;
+  const archiveBy = {};
+  for (const a of world.archive) {
+    const h = hubOfId.get(a.id); if (!h) continue;
+    const x = (archiveBy[h] ||= { n: 0, hit: 0 });
+    x.n++; if (a.hit) x.hit++;
+  }
+  history.push({
+    tick: world.tick, seals: world.seals.length, settled: world.archive.length,
+    hits: world.archive.filter((a) => a.hit).length, archiveBy, fingerprint: world.fingerprint,
+    markets: world.markets.map((m) => ({ hub: hubOfId.get(m.id), asked: m.asked, id: m.id, short: m.short, title: m.title, bins: m.bins, prices: m.prices.slice(), expiry: m.expiry, openTick: m.openTick, seals: m.seals.length })),
+    orgs: world.orgs.map((o) => ({
+      id: o.id, name: o.name, type: o.type, typeLabel: o.typeLabel, persona: o.persona, status: o.status,
+      nav: o.status === 'active' ? world.nav(o) : o.cash, initial: o.initial,
+      bornTick: o.bornTick, diedTick: o.diedTick, lineage: o.lineage, blocks: o.blocks, delevers: o.delevers,
+      decisions: o.decisions.slice(0, 8).map((d) => ({ ...d })),
+      pos: Object.entries(o.positions).map(([mid, sh]) => {
+        const m = world.marketById(mid);
+        return m ? { mid, hub: hubOfId.get(mid), vals: sh.map((s, i) => Math.max(0, s) * m.prices[i]) } : null;
+      }).filter(Boolean),
+    })).map((o) => {
+      const dom = {};
+      if (o.status === 'active') {
+        for (const p of o.pos) dom[p.hub] = (dom[p.hub] || 0) + p.vals.reduce((a, b) => a + b, 0);
+        for (const [h, v] of Object.entries(wins[o.id] || {})) dom[h] = (dom[h] || 0) + v;
+      }
+      return { ...o, dom };
+    }),
+  });
+}
+snapshot();
+for (let i = 0; i < 150; i++) { world.step(); snapshot(); }
+
+// ── geography ───────────────────────────────────────────────────────────────
+const KM = 6371;
+function kmBetween(a, b) {
+  const R = Math.PI / 180, dl = (b[0] - a[0]) * R, p1 = a[1] * R, p2 = b[1] * R;
+  return KM * 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2));
+}
+// An organisation has no fixed capital: its seat is the heart of its largest
+// holding, and moves when that changes. Set by buildTerritories().
+const seatOf = new Map(), homeOf = new Map();
+function hqAt(id) {
+  if (seatOf.has(id)) return seatOf.get(id);
+  const o = history.at(-1).orgs.find((q) => q.id === id);
+  const best = o && Object.entries(o.dom || {}).sort((a, b) => b[1] - a[1])[0];
+  const h = HUB[best ? best[0] : 'misc'];
+  return [h.at[0] + ((id.charCodeAt(id.length - 1) % 5) - 2) * 2.2, h.at[1] + ((id.charCodeAt(id.length - 2) % 3) - 1) * 1.8];
+}
+
+// Great-circle path, unwrapped across the antimeridian so lines stay continuous.
+function greatCircle(a, b, n = 72) {
+  const R = Math.PI / 180, toV = ([lng, lat]) => [Math.cos(lat * R) * Math.cos(lng * R), Math.cos(lat * R) * Math.sin(lng * R), Math.sin(lat * R)];
+  const va = toV(a), vb = toV(b);
+  const d = Math.acos(Math.min(1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2]));
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, s = Math.sin(d) || 1, k1 = Math.sin((1 - t) * d) / s, k2 = Math.sin(t * d) / s;
+    const v = [k1 * va[0] + k2 * vb[0], k1 * va[1] + k2 * vb[1], k1 * va[2] + k2 * vb[2]];
+    let lng = Math.atan2(v[1], v[0]) / R;
+    const lat = Math.atan2(v[2], Math.hypot(v[0], v[1])) / R;
+    if (out.length) { const p = out.at(-1)[0]; while (lng - p > 180) lng -= 360; while (lng - p < -180) lng += 360; }
+    out.push([lng, lat]);
+  }
+  return out;
+}
+const gcCache = new Map();
+const arcPath = (a, b, key) => { if (!gcCache.has(key)) gcCache.set(key, greatCircle(a, b)); return gcCache.get(key); };
+
+// Night tints per organisation type (same families as the newspaper view).
+const TINT = { trend: '#F0A060', arb: '#4FD1B8', macro: '#A898F5', event: '#F07AAE', vc: '#F2CC5B', short: '#9FB2D6', retail_hot: '#E8B4A0', retail_contra: '#B5D4A0', retail_dca: '#C7C0E0' };
+const lift = (h, t) => '#' + [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).map((v) => Math.round(v + (255 - v) * t).toString(16).padStart(2, '0')).join('');
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const BIN_NIGHT = BIN_COLOR.map((c) => lift(c, 0.22));
+// Day tints: the same type families, deepened so they read on paper.
+const DAY_TINT = { trend: '#B8632A', arb: '#1F8A76', macro: '#5B4FC4', event: '#B8487A', vc: '#A07C12', short: '#4E5D7A', retail_hot: '#A2705C', retail_contra: '#5E8A4E', retail_dca: '#7A6FA0' };
+const THEMES = {
+  atlas: { fog: 'rgba(60,48,30,0.42)', ink: '#2A2217', land: '#E4D6B2', water: '#6F8796', coast: '#3B3124', road: '#D8C9A4', label: '#5A4E3C', halo: '#E4D6B2', tint: DAY_TINT, bins: BIN_COLOR, glow: 0.08, op: 0.78, lineage: '#2547F4', spark: 0.9, relief: 0.6, grat: 'rgba(59,49,36,0.16)' },
+  night: { land: '#1A2645', water: '#0C1530', coast: '#3D5388', road: '#22304F', label: '#7584A6', halo: '#0C1530', tint: TINT, bins: BIN_NIGHT, glow: 0.25, op: 0.5, lineage: '#7C95FF', spark: 0.95 },
+  blueprint: { land: '#2C4BD6', water: '#1F3CC4', coast: 'rgba(255,255,255,0.6)', road: '#3354DD', label: 'rgba(255,255,255,0.7)', halo: '#1F3CC4', tint: { trend: '#FFB27A', arb: '#7EF0D8', macro: '#E2DBFF', event: '#FFA3CB', vc: '#FFE27A', short: '#D6E0FF', retail_hot: '#FFD2C2', retail_contra: '#D4F5C2', retail_dca: '#EDE8FF' }, bins: BIN_NIGHT.map((c) => lift(c, 0.3)), glow: 0.18, op: 0.7, lineage: '#FFFFFF', spark: 1 },
+  ember: { fog: 'rgba(5,4,3,0.6)', ink: '#E3B062', land: '#2E2820', water: '#17130F', coast: '#7A6448', road: '#3A3228', label: '#9C8C72', halo: '#17130F', tint: { trend: '#F0A060', arb: '#6FC7B0', macro: '#C2A8E8', event: '#E88AA8', vc: '#F2CC5B', short: '#B8B4AA', retail_hot: '#E8B4A0', retail_contra: '#B5D4A0', retail_dca: '#D4C7B0' }, bins: BIN_NIGHT, glow: 0.22, op: 0.55, lineage: '#E3B062', spark: 0.95 },
+  mist: { fog: 'rgba(120,132,152,0.34)', ink: '#2A3448', land: '#FFFFFF', water: '#D3DCE8', coast: '#A9B7CD', road: '#EDF0F4', label: '#7E8796', halo: '#FFFFFF', tint: DAY_TINT, bins: BIN_COLOR, glow: 0.06, op: 0.8, lineage: '#2547F4', spark: 0.9 },
+  day: { land: '#F4F2EC', water: '#DCE3EE', coast: '#A6B2C8', road: '#E4E1D8', label: '#7A7F8C', halo: '#F4F2EC', tint: DAY_TINT, bins: BIN_COLOR, glow: 0.08, op: 0.8, lineage: '#2547F4', spark: 0.9 },
+};
+let theme = (() => { try { const t = localStorage.getItem('arena-world-theme'); return ['atlas', 'ember', 'mist'].includes(t) ? t : 'atlas'; } catch { return 'atlas'; } })();
+let TH = THEMES[theme], BINS = TH.bins;
+const tintOf = (type) => TH.tint[type] || '#8A8A90';
+// Every city gets its own banner colour, like the civs in a strategy game.
+const CIV = ['#C0392B', '#2E6FD8', '#2E9E5B', '#C9971A', '#8E44AD', '#E0701F', '#139C9C', '#CF4F86', '#6B8E23', '#9A5B34', '#3F51B5', '#B0395F', '#2F8F6F', '#7A5CC4', '#B7791F', '#4A7FA8'];
+const civIdx = new Map();
+const orgColor = (o) => {
+  if (!civIdx.has(o.id)) civIdx.set(o.id, civIdx.size % CIV.length);
+  const c = CIV[civIdx.get(o.id)];
+  return ['night', 'ember', 'blueprint'].includes(theme) ? lift(c, 0.22) : c;
+};
+document.documentElement.dataset.theme = theme;
+document.documentElement.style.setProperty('--sea', TH.water);
+
+// ── map ─────────────────────────────────────────────────────────────────────
+// Two camera framings: a tilted tabletop that fills the screen (default), and
+// the whole planet hanging in space (the 全局 button, or zooming far out).
+const TABLE = { center: [-30, 38], zoom: innerWidth < 900 ? 1.3 : 2.1, pitch: 18, bearing: 0 };   // flat map, tilted: the sand table
+const SPACE = { center: [-40, 30], zoom: innerWidth < 900 ? 1.1 : 1.75, pitch: 0, bearing: 0 };
+const HOME = TABLE;
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/dark',
+  center: HOME.center, zoom: HOME.zoom, pitch: HOME.pitch, bearing: HOME.bearing, maxPitch: 65, minZoom: 0.8, maxZoom: 9,
+  attributionControl: { compact: true },
+  localIdeographFontFamily: '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif',
+});
+window.__map = map;
+
+function tuneBasemap() {
+  const L = (id) => map.getLayer(id);
+  const setP = (id, k, v) => { try { if (L(id)) map.setPaintProperty(id, k, v); } catch {} };
+  const setL = (id, k, v) => { try { if (L(id)) map.setLayoutProperty(id, k, v); } catch {} };
+  // name:zh is "简体;繁體" — keep the part before the semicolon.
+  const zhFirst = ['let', 'z', ['to-string', ['get', 'name:zh']], ['let', 'i', ['index-of', ';', ['var', 'z']],
+    ['case', ['>', ['var', 'i'], 0], ['slice', ['var', 'z'], 0, ['var', 'i']], ['var', 'z']]]];
+  const zh = ['case', ['has', 'name:zh-Hans'], ['get', 'name:zh-Hans'], ['has', 'name:zh'], zhFirst, ['coalesce', ['get', 'name:latin'], ['get', 'name']]];
+  for (const l of map.getStyle().layers) {
+    const id = l.id;
+    if (l.type === 'background') setP(id, 'background-color', TH.land);
+    else if (id === 'water') setP(id, 'fill-color', TH.water);
+    else if (/^(landcover|landuse|building|aeroway|road_area)/.test(id)) setL(id, 'visibility', 'none');
+    else if (/^(highway|railway|road_)/.test(id)) { if (l.type === 'line') setP(id, 'line-color', TH.road); else setL(id, 'visibility', 'none'); }
+    else if (id === 'waterway') setP(id, 'line-color', TH.water);
+    else if (id.startsWith('boundary')) { setP(id, 'line-color', '#243050'); setL(id, 'visibility', 'none'); }
+    else if (l.type === 'symbol') {
+      setL(id, 'text-field', zh);
+      const country = id.startsWith('place_country');
+      setP(id, 'text-color', TH.label);
+      setP(id, 'text-halo-color', TH.halo); setP(id, 'text-halo-width', 1.2);
+      if (country) setL(id, 'text-letter-spacing', 0.25);
+      if (/place_(village|suburb|other|town|state)/.test(id)) setL(id, 'visibility', 'none');
+      if (id === 'place_city') map.setLayerZoomRange(id, 4.5, 24);
+      if (id === 'place_city_large') map.setLayerZoomRange(id, 3.2, 24);
+      if (id === 'water_name') map.setLayerZoomRange(id, 3, 24);
+      setL(id, 'visibility', 'none');   // the map is a stage: no place names unless asked for
+    }
+  }
+}
+
+const layerOn = { terr: true, orgs: true, flows: false, sites: true, ruins: true, lineage: true, labels: false };
+const empty = { type: 'FeatureCollection', features: [] };
+
+map.once('style.load', () => {   // not 'load': that waits for every first tile, showing the raw style meanwhile
+  tuneBasemap();
+  // Coastline: the only geography the stage needs.
+  map.addLayer({ id: 'coast', type: 'line', source: 'openmaptiles', 'source-layer': 'water', filter: ['!=', ['get', 'class'], 'river'], paint: { 'line-color': TH.coast, 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.5, 6, 1.1], 'line-opacity': 0.9 } }, 'waterway');
+  map.addLayer({ id: 'relief', type: 'raster', source: 'ne2_shaded', paint: { 'raster-opacity': TH.relief || 0, 'raster-saturation': -0.55, 'raster-contrast': 0.1, 'raster-brightness-min': 0.12 } }, 'water');
+  const grat = [];
+  for (let lng = -180; lng < 180; lng += 20) grat.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: Array.from({ length: 33 }, (_, i) => [lng, -80 + i * 5]) } });
+  for (let lat = -60; lat <= 60; lat += 20) grat.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: Array.from({ length: 73 }, (_, i) => [-180 + i * 5, lat]) } });
+  map.addSource('grat', { type: 'geojson', data: { type: 'FeatureCollection', features: grat } });
+  map.addLayer({ id: 'grat', type: 'line', source: 'grat', paint: { 'line-color': TH.grat || 'rgba(0,0,0,0)', 'line-width': 0.6 } }, 'coast');
+  // Shaded relief (Natural Earth, bundled with the basemap) under the sea fill,
+  // and a faint graticule: the atlas look. Both are off unless the theme asks.
+  try { map.setProjection({ type: 'mercator' }); } catch {}
+  map.addSource('flows', { type: 'geojson', data: empty });
+  map.addSource('lineage', { type: 'geojson', data: empty });
+  map.addSource('pulse', { type: 'geojson', data: empty });
+  // Fog over everything that is not a city-state, the lands' outlines, the
+  // hex grid inside them, and the powers' territories on top.
+  map.addSource('fog', { type: 'image', url: paintFog(), coordinates: [[-180, MERC_MAX], [180, MERC_MAX], [180, -MERC_MAX], [-180, -MERC_MAX]] });
+  map.addLayer({ id: 'fog', type: 'raster', source: 'fog', paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+  map.addSource('landedge', { type: 'geojson', data: landEdge });
+  map.addSource('hexgrid', { type: 'geojson', data: hexGrid });
+  map.addLayer({ id: 'hexgrid', type: 'line', source: 'hexgrid', paint: { 'line-color': TH.coast, 'line-width': 0.5, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 1.5, 0.1, 2.2, 0.2, 4, 0.28] } });
+  for (const id of ['terr-fill', 'terr-band', 'terr-edge']) map.addSource(id, { type: 'geojson', data: empty });
+  // camera: frame the five lands
+  const cam = map.cameraForBounds([[-134, 12], [70, 62]], { padding: { top: 80, bottom: 190, left: 70, right: 40 } });
+  if (cam) { Object.assign(TABLE, { center: cam.center, zoom: cam.zoom }); map.jumpTo(TABLE); }
+  map.addLayer({ id: 'terr-fill', type: 'fill', source: 'terr-fill', paint: { 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'op'], 'fill-antialias': false } });
+  map.addLayer({ id: 'terr-band', type: 'line', source: 'terr-band', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-opacity': ['get', 'op'], 'line-width': ['interpolate', ['linear'], ['zoom'], 1.5, 2, 3, 4, 5, 6], 'line-offset': ['interpolate', ['linear'], ['zoom'], 1.5, 1, 3, 2, 5, 3] } });
+  map.addLayer({ id: 'terr-edge', type: 'line', source: 'terr-edge', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#241C12', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 1.5, 0.6, 4, 1.2] } });
+  map.addLayer({ id: 'landedge', type: 'line', source: 'landedge', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': TH.ink || '#2A2217', 'line-width': ['interpolate', ['linear'], ['zoom'], 1.5, 1.4, 4, 2.6], 'line-opacity': 0.75 } });
+  map.addSource('terr-lbl', { type: 'geojson', data: empty });
+  const fontOf = map.getStyle().layers.find((l) => l.layout?.['text-font'])?.layout['text-font'] || ['Noto Sans Regular'];
+  map.addLayer({ id: 'terr-lbl', type: 'symbol', source: 'terr-lbl', layout: { 'text-field': ['get', 'name'], 'text-font': fontOf, 'text-size': ['interpolate', ['linear'], ['zoom'], 2, 10, 5, 14], 'text-letter-spacing': 0.1, 'text-allow-overlap': false }, paint: { 'text-color': ['get', 'c'], 'text-halo-color': TH.halo, 'text-halo-width': 1.6 } });
+  // Trade roads: a pale casing under a dashed road in the owner's colour.
+  map.addLayer({ id: 'flows-glow', type: 'line', source: 'flows', layout: { 'line-cap': 'round' }, paint: { 'line-color': TH.halo, 'line-width': ['+', ['get', 'w'], 2.4], 'line-opacity': ['*', ['get', 'op'], 0.75] } });
+  map.addLayer({ id: 'flows', type: 'line', source: 'flows', layout: { 'line-cap': 'butt' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'w'], 'line-opacity': ['get', 'op'], 'line-dasharray': [2.2, 1.2] } });
+  map.addLayer({ id: 'lineage', type: 'line', source: 'lineage', paint: { 'line-color': TH.lineage, 'line-width': 1.2, 'line-dasharray': [2, 3], 'line-opacity': 0.7 } });
+  // Caravans: an arrowhead token per convoy, pointing along the road.
+  const cv = document.createElement('canvas'); cv.width = cv.height = 40;
+  const g = cv.getContext('2d'); g.fillStyle = '#000';
+  g.beginPath(); g.moveTo(20, 4); g.lineTo(33, 34); g.lineTo(20, 26); g.lineTo(7, 34); g.closePath(); g.fill();
+  map.addImage('convoy', g.getImageData(0, 0, 40, 40), { sdf: true, pixelRatio: 2 });
+  map.addLayer({ id: 'pulse', type: 'symbol', source: 'pulse', layout: { 'icon-image': 'convoy', 'icon-size': ['get', 'sz'], 'icon-rotate': ['get', 'brg'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true }, paint: { 'icon-color': ['get', 'color'], 'icon-halo-color': TH.halo, 'icon-halo-width': 1.6, 'icon-opacity': ['get', 'op'] } });
+  ready = true;
+  render();
+});
+
+// ── scene: stars behind the planet, an atmosphere rim, the real night side ──
+{
+  const c = document.createElement('canvas'); c.width = c.height = 900;
+  const g = c.getContext('2d'), rnd = mulberryLite(11);
+  for (let i = 0; i < 520; i++) {
+    const x = rnd() * 900, y = rnd() * 900, big = rnd() < 0.06, a = 0.25 + rnd() * 0.6;
+    g.fillStyle = `rgba(255,${240 + Math.floor(rnd() * 15)},${220 + Math.floor(rnd() * 35)},${a})`;
+    g.beginPath(); g.arc(x, y, big ? 1.3 : 0.55 + rnd() * 0.4, 0, Math.PI * 2); g.fill();
+    if (big) { g.fillStyle = `rgba(255,250,235,${a * 0.18})`; g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fill(); }
+  }
+  document.documentElement.style.setProperty('--stars', `url(${c.toDataURL()})`);
+}
+function mulberryLite(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const inSpace = () => map.getProjection?.()?.type === 'globe';
+function placeAtmo() {
+  const sp = inSpace();
+  if (document.body.classList.contains('space') !== sp) {
+    document.body.classList.toggle('space', sp);
+  }
+  const el = $('atmo'), on = sp && map.getZoom() < 2.6 && map.getPitch() < 12;
+  el.classList.toggle('on', on);
+  const lbl = inSpace() ? '沙盘' : '全局';
+  if ($('camLbl').textContent !== lbl) $('camLbl').textContent = lbl;
+  if (!on) return;
+  // On-screen globe radius: world size / 2π, less a little for the camera's perspective.
+  const p = map.project(map.getCenter());
+  const R = (512 * 2 ** map.getZoom()) / (2 * Math.PI) * 0.97;
+  const d = R * 2 * 1.12;   // the rim sits at 90% of the half-size
+  Object.assign(el.style, { width: `${d}px`, height: `${d}px`, left: `${p.x}px`, top: `${p.y}px` });
+}
+
+// ── lands & powers ───────────────────────────────────────────────────────────
+// Each city-state is a fixed land: the land hexes within LAND_KM of its seat
+// (nearest city-state wins). Inside each land, the organisations split the
+// hexes in proportion to their standing there, each growing outward from its
+// own seed, so borders shift a little every day instead of jumping. Everything
+// outside the lands is fogged: the world is its city-states.
+const HS = 1 / 300, SQ3 = Math.sqrt(3), LAND_KM = 1750, FILL = 0.88;
+const toLngLat = (x, y) => [x * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI];
+const HEX = [], hexAt = new Map();
+{
+  const y0 = mercY(66), y1 = mercY(5), R = Math.PI / 180;
+  for (let row = Math.floor(y0 / (1.5 * HS)); row * 1.5 * HS < y1; row++) {
+    const y = row * 1.5 * HS;
+    for (let col = 0; col * SQ3 * HS < 1; col++) {
+      const x = (col + (row & 1) * 0.5) * SQ3 * HS;
+      if (x >= 1 || !LAND[Math.min(TG - 1, Math.floor(y * TG)) * TG + Math.min(TG - 1, Math.floor(x * TG))]) continue;
+      const [lng, lat] = toLngLat(x, y);
+      let reg = -1, bd = LAND_KM;
+      HUBS.forEach((h, k) => { const d = kmBetween(h.at, [lng, lat]); if (d < bd) { bd = d; reg = k; } });
+      if (reg < 0) continue;
+      const v = [0, 1, 2, 3, 4, 5].map((k) => { const a = (30 + 60 * k) * R; return toLngLat(x + HS * Math.cos(a), y + HS * Math.sin(a)); });
+      hexAt.set(`${col},${row}`, HEX.length);
+      HEX.push({ col, row, x, y, lng, lat, v, reg });
+    }
+  }
+}
+const NB = [[[0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, 0]], [[1, 1], [0, 1], [-1, 0], [0, -1], [1, -1], [1, 0]]];
+const HEX_NB = HEX.map((h) => [0, 1, 2, 3, 4, 5].map((k) => { const [dc, dr] = NB[h.row & 1][k]; return hexAt.get(`${h.col + dc},${h.row + dr}`) ?? -1; }));
+const REGIONS = HUBS.map((h, k) => ({ h, hexes: HEX.map((x, i) => (x.reg === k ? i : -1)).filter((i) => i >= 0) }));
+const hexRing = (h) => [...h.v, h.v[0]];
+const hexGrid = { type: 'FeatureCollection', features: HEX.map((h) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: hexRing(h) } })) };
+// Outline of each land: hex edges whose neighbour is sea or another land.
+const landEdge = { type: 'FeatureCollection', features: HEX.flatMap((h, i) => [0, 1, 2, 3, 4, 5].filter((k) => { const n = HEX_NB[i][k]; return n < 0 || HEX[n].reg !== h.reg; }).map((k) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [h.v[k], h.v[(k + 1) % 6]] } }))) };
+// Fog: everything that is not a land, as an image (Web-Mercator).
+const fogCanvas = Object.assign(document.createElement('canvas'), { width: TG, height: TG });
+function paintFog() {
+  const g = fogCanvas.getContext('2d');
+  g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, TG, TG);
+  g.fillStyle = TH.fog || 'rgba(0,0,0,.4)'; g.fillRect(0, 0, TG, TG);
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000';
+  for (const h of HEX) { g.beginPath(); h.v.forEach(([lng, lat], k) => { const X = ((lng + 180) / 360) * TG, Y = mercY(lat) * TG; k ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.closePath(); g.fill(); g.stroke(); }
+  return fogCanvas.toDataURL();
+}
+
+// Seeds: one per (land, organisation), fixed once placed; offspring start
+// next to their parent's seed.
+const seeds = new Map();
+function seedFor(ri, o, s) {
+  const key = `${ri}|${o.id}`; if (seeds.has(key)) return seeds.get(key);
+  const hexes = REGIONS[ri].hexes, taken = [...seeds.entries()].filter(([k]) => k.startsWith(`${ri}|`)).map(([, v]) => v);
+  const rnd = mulberryLite([...key].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 11));
+  const parent = o.lineage && s.orgs.find((q) => q.name === o.lineage);
+  const ps = parent && seeds.get(`${ri}|${parent.id}`);
+  let pick = -1;
+  if (ps != null) {
+    let f = [ps];
+    for (let d = 0; d < 3; d++) f = [...new Set(f.flatMap((i) => HEX_NB[i].filter((n) => n >= 0 && HEX[n].reg === ri)))];
+    pick = f.filter((i) => !taken.includes(i))[Math.floor(rnd() * f.length)] ?? -1;
+  }
+  for (let t = 0; t < 80 && pick < 0; t++) {
+    const c = hexes[Math.floor(rnd() * hexes.length)];
+    if (taken.every((q) => kmBetween([HEX[q].lng, HEX[q].lat], [HEX[c].lng, HEX[c].lat]) > (t < 60 ? 520 : 260))) pick = c;
+  }
+  if (pick < 0) pick = hexes[Math.floor(rnd() * hexes.length)];
+  seeds.set(key, pick);
+  return pick;
+}
+
+const owner = new Array(HEX.length).fill(null), changedAt = new Int32Array(HEX.length).fill(-99);
+let lastBuilt = -1;
+const standing = [];   // per land: [{ o, n, share }] sorted by n
+function buildTerritories(s, focus) {
+  const next = new Array(HEX.length).fill(null);
+  REGIONS.forEach((R, ri) => {
+    const N = R.hexes.length;
+    const cand = s.orgs.filter((o) => o.status === 'active' && (o.dom[R.h.id] || 0) > 0).map((o) => ({ o, sc: o.dom[R.h.id] }));
+    const tot = cand.reduce((t, c) => t + c.sc, 0);
+    const act = cand.filter((c) => c.sc / tot >= 0.07).map((c) => ({ ...c, quota: Math.max(2, Math.round((c.sc / tot) * N * FILL)), got: 0, q: [] }));
+    for (const a of act) { const sd = seedFor(ri, a.o, s); if (next[sd] == null) { next[sd] = a.o.id; a.got = 1; a.q.push(sd); } }
+    for (;;) {
+      let best = null;
+      for (const a of act) if (a.got < a.quota && a.q.length && (!best || a.got / a.quota < best.got / best.quota)) best = a;
+      if (!best) break;
+      const cur = best.q.shift();
+      for (const n of HEX_NB[cur]) if (n >= 0 && HEX[n].reg === ri && next[n] == null && best.got < best.quota) { next[n] = best.o.id; best.got++; best.q.push(n); }
+    }
+    standing[ri] = act.map((a) => ({ o: a.o, n: a.got, share: a.got / N })).sort((a, b) => b.n - a.n);
+  });
+  // time traces: hexes that just changed hands
+  const tick = s.tick;
+  for (let i = 0; i < HEX.length; i++) if (next[i] !== owner[i] && next[i] != null && lastBuilt >= 0 && tick === lastBuilt + 1) changedAt[i] = tick;
+  for (let i = 0; i < HEX.length; i++) owner[i] = next[i];
+  lastBuilt = tick;
+  // seats: the owned hex nearest the centroid of each organisation's largest holding
+  const blobs = new Map();
+  for (let i = 0; i < HEX.length; i++) if (owner[i]) { const k = `${owner[i]}|${HEX[i].reg}`; (blobs.get(k) || blobs.set(k, []).get(k)).push(i); }
+  const best = new Map();
+  for (const [k, list] of blobs) { const [oid] = k.split('|'); if (!best.has(oid) || best.get(oid).list.length < list.length) best.set(oid, { list, reg: +k.split('|')[1] }); }
+  for (const [oid, b] of best) {
+    const cx = b.list.reduce((t, i) => t + HEX[i].x, 0) / b.list.length, cy = b.list.reduce((t, i) => t + HEX[i].y, 0) / b.list.length;
+    const i = b.list.reduce((m, i) => (Math.hypot(HEX[i].x - cx, HEX[i].y - cy) < Math.hypot(HEX[m].x - cx, HEX[m].y - cy) ? i : m), b.list[0]);
+    seatOf.set(oid, [HEX[i].lng, HEX[i].lat]); homeOf.set(oid, HUBS[b.reg].id);
+  }
+  if (!map.getSource('terr-fill')) return;
+  const col = new Map(s.orgs.map((o) => [o.id, orgColor(o)]));
+  const fills = [], bands = [], edges = [], lbls = [];
+  for (let i = 0; i < HEX.length; i++) {
+    const id = owner[i]; if (!id) continue;
+    const h = HEX[i], dim = focus && id !== focus, fresh = tick - changedAt[i] < 4;
+    fills.push({ type: 'Feature', properties: { c: col.get(id), op: dim ? 0.06 : fresh ? 0.5 : 0.24 }, geometry: { type: 'Polygon', coordinates: [hexRing(h)] } });
+    for (let k = 0; k < 6; k++) {
+      const n = HEX_NB[i][k];
+      if (n >= 0 && owner[n] === id) continue;
+      const seg = [h.v[k], h.v[(k + 1) % 6]];
+      bands.push({ type: 'Feature', properties: { c: col.get(id), op: dim ? 0.2 : 0.95 }, geometry: { type: 'LineString', coordinates: seg } });
+      if (n < 0 || !owner[n] || n > i) edges.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: seg } });
+    }
+  }
+  // secondary holdings get a plain label (the seat carries the banner)
+  for (const [k, list] of blobs) {
+    const [oid, reg] = k.split('|');
+    if (homeOf.get(oid) === HUBS[+reg].id || list.length < 10) continue;
+    const o = s.orgs.find((q) => q.id === oid);
+    const cx = list.reduce((t, i) => t + HEX[i].x, 0) / list.length, cy = list.reduce((t, i) => t + HEX[i].y, 0) / list.length;
+    lbls.push({ type: 'Feature', properties: { name: o.name, c: col.get(oid) }, geometry: { type: 'Point', coordinates: toLngLat(cx, cy) } });
+  }
+  map.getSource('terr-fill').setData({ type: 'FeatureCollection', features: fills });
+  map.getSource('terr-band').setData({ type: 'FeatureCollection', features: bands });
+  map.getSource('terr-edge').setData({ type: 'FeatureCollection', features: edges });
+  map.getSource('terr-lbl').setData({ type: 'FeatureCollection', features: lbls });
+  for (const [id, r] of orgMk) { const at = hqAt(id), cur = r.m.getLngLat(); if (Math.abs(cur.lng - at[0]) + Math.abs(cur.lat - at[1]) > 0.01) r.m.setLngLat(at); }
+}
+
+// ── game icons (line-engraved, fill = the owner's colour) ──────────────────
+const svg = (b) => `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">${b}</svg>`;
+const CITY_ICON = {
+  1: svg('<path d="M3 28h26"/><path d="M6 28 16 8l10 20z" fill="var(--c)"/><path d="M16 28l-3-8h6z" fill="var(--halo)"/><path d="M16 8V3.5l4 1.5-4 1.5"/>'),
+  2: svg('<path d="M2 28h28"/><path d="M4 28V17l6-5 6 5v11z" fill="var(--c)"/><path d="M16 28V14l6-5 6 5v14z" fill="var(--c)" fill-opacity=".7"/><path d="M8.5 28v-5h3v5M20.5 28v-5h3v5"/>'),
+  3: svg('<path d="M2 29h28"/><rect x="4" y="15" width="7" height="14" fill="var(--c)"/><rect x="12.5" y="7" width="7" height="22" fill="var(--c)"/><rect x="21" y="12" width="7" height="17" fill="var(--c)" fill-opacity=".7"/><path d="M16 7V3M14.5 11h3M14.5 15h3M14.5 19h3M6 19h3M6 23h3M23 16h3M23 20h3"/>'),
+  4: svg('<path d="M2 29h28"/><path d="M4 29V13h3v2h3v-2h3v16z" fill="var(--c)" fill-opacity=".75"/><path d="M19 29V13h3v2h3v-2h3v16z" fill="var(--c)" fill-opacity=".75"/><path d="M10.5 29V8h2V6h2v2h3V6h2v2h2v21z" fill="var(--c)"/><path d="M16 6V1.5l4 1.5-4 1.5M14 29v-5a2 2 0 0 1 4 0v5"/>'),
+  ruin: svg('<path d="M2 29h28"/><path d="M5 29V16l3-2v4l3-3v14z" fill="var(--c)" fill-opacity=".45"/><path d="M15 29v-9l2 1 2-3v11z" fill="var(--c)" fill-opacity=".45"/><path d="M22 29l2-3 3 1 1 2M24 23.5l1.5.5"/>'),
+};
+const TIER_NAME = { 1: '新兴', 2: '成长', 3: '强盛', 4: '鼎盛' };
+const TIER_SZ = { 1: 22, 2: 26, 3: 31, 4: 36, ruin: 24 };
+const tierOf = (nav) => (nav < 90000 ? 1 : nav < 160000 ? 2 : nav < 320000 ? 3 : 4);
+const HUB_ICON = {
+  tech: svg('<path d="M3 30h26"/><path d="M11 30l3-20h4l3 20z" fill="var(--hf)"/><path d="M14 10l2-6 2 6M16 4V1.5M12.5 20h7M13.5 15h5M12 25h8"/>'),
+  macro: svg('<path d="M3 30h26M5 27h22"/><path d="M4 12 16 5l12 7z" fill="var(--hf)"/><path d="M5 12h22v2H5z" fill="var(--hf)"/><path d="M8 14v13M13 14v13M19 14v13M24 14v13"/>'),
+  crypto: svg('<path d="M5 30h22"/><path d="M16 3l7 8-7 17-7-17z" fill="var(--hf)"/><path d="M9 11h14M12 11l4 17 4-17M16 3v8"/>'),
+  commod: svg('<path d="M2 30h28"/><path d="M4 30V14l12-7 12 7v16z" fill="var(--hf)"/><path d="M10 30v-9h12v9M10 24h12M10 27h12M16 21v9"/>'),
+  misc: svg('<path d="M4 30h24"/><path d="M12 30l1.5-18h5L20 30z" fill="var(--hf)"/><path d="M12.5 12h7V9h-7zM14 9V6h4v3M13 18h6M12.6 24h6.8"/><path d="M19 7.5l9-4M19 7.5l9 3M13 7.5l-9-4M13 7.5l-9 3" stroke-opacity=".45"/>'),
+};
+
+// ── markers ─────────────────────────────────────────────────────────────────
+const orgMk = new Map(), siteMk = new Map();
+function orgMarker(o) {
+  if (orgMk.has(o.id)) return orgMk.get(o.id);
+  const el = document.createElement('div');
+  el.className = 'mk org'; el.dataset.side = 't'; el.dataset.org = o.id;
+  el.style.setProperty('--c', orgColor(o));
+  el.innerHTML = `<div class="org__icon"></div><div class="mk__lbl"><div class="ban"><span class="ban__lv"></span><span class="ban__nm">${o.name}</span><span class="ban__nv"></span></div><div class="org__sub"></div></div>`;
+  const m = new maplibregl.Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(hqAt(o.id)).addTo(map);
+  const rec = { m, el, icon: el.querySelector('.org__icon'), lv: el.querySelector('.ban__lv'), nv: el.querySelector('.ban__nv'), sub: el.querySelector('.org__sub'), tier: null };
+  orgMk.set(o.id, rec);
+  el.addEventListener('mouseenter', () => { hover = o.id; render(); });
+  el.addEventListener('mouseleave', () => { hover = null; render(); });
+  el.addEventListener('click', (e) => { e.stopPropagation(); select({ kind: 'org', id: o.id }, true); });
+  return rec;
+}
+for (const h of HUBS) {
+  const el = document.createElement('div');
+  el.className = 'mk hub'; el.dataset.side = h.side;
+  el.innerHTML = `<div class="hub__halo"></div><div class="hub__ring"></div><div class="hub__core"></div><div class="hub__icon">${HUB_ICON[h.id]}</div>
+    <div class="mk__lbl"><div class="hub__place">${h.place}</div><div class="hub__nm">${h.name}</div><div class="hub__cnt"></div><div class="hub__meta"></div></div>`;
+  const m = new maplibregl.Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(h.at).addTo(map);
+  el.addEventListener('click', (e) => { e.stopPropagation(); select({ kind: 'hub', id: h.id }, true); });
+  siteMk.set(h.id, { m, el, ring: el.querySelector('.hub__ring'), cnt: el.querySelector('.hub__cnt'), meta: el.querySelector('.hub__meta') });
+}
+// Seal steles: every seal that covered a hub's questions is "carved" here.
+const STELE_ICON = svg('<path d="M9 29V8.5a7 7 0 0 1 14 0V29z" fill="var(--hf)"/><path d="M6 29h20M12 12h8M12 16h8M12 20h8M12 24h5"/>');
+const steleMk = new Map();
+for (const h of HUBS) {
+  const el = document.createElement('div');
+  el.className = 'mk stele'; el.dataset.side = 'r';
+  el.innerHTML = `<div class="stele__icon">${STELE_ICON}</div><div class="mk__lbl"><div class="stele__n"></div></div>`;
+  const at = [h.at[0] + (h.side === 'l' ? 5 : -5), h.at[1] - 3.2];
+  const m = new maplibregl.Marker({ element: el, anchor: 'center', opacityWhenCovered: '0' }).setLngLat(at).addTo(map);
+  el.addEventListener('click', (e) => { e.stopPropagation(); select({ kind: 'stele', id: h.id }, true); });
+  steleMk.set(h.id, { m, el, n: el.querySelector('.stele__n') });
+}
+const sealsFor = (hid, tick) => world.seals.filter((z) => z.tick <= tick && z.markets.some((id) => hubOfId.get(id) === hid));
+map.on('click', () => select(null));
+map.on('zoom', () => document.body.classList.toggle('far', map.getZoom() < 3));
+document.body.classList.add('far');
+
+// ── state + rendering ───────────────────────────────────────────────────────
+let ready = false, view = history.length - 1, live = true, playing = true, hover = null, selected = null;
+const fmtK = (v) => (v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : `${Math.round(v)}`);
+// Money in 万 (U is the simulation's virtual unit).
+const fmtW = (v) => (v >= 1e4 ? `${(v / 1e4).toFixed(v >= 1e6 ? 0 : 1).replace(/\.0$/, '')} 万` : `${Math.round(v)}`);
+const pct0 = (x) => `${Math.round(x * 100)}%`;
+const marketOf = (id) => world.markets.find((m) => m.id === id) || world.archive.find((a) => a.id === id);
+const qTitle = (m) => (m ? (m.asked ? m.title : m.short) : '');
+const orgOf = (id) => world.orgs.find((o) => o.id === id);
+// One plain-language line per event, for people who don't speak finance.
+function plain(e) {
+  const o = e.org && orgOf(e.org);
+  if (e.type === 'OPEN') return `新题：${qTitle(marketOf(e.market)) || e.title.split(' · ').slice(1).join(' · ')}`;
+  if (e.type === 'SETTLE') { const a = world.archive.find((x) => x.id === e.market); return a ? `「${a.short}」揭晓：${a.hit ? 'AI 文明猜中了' : 'AI 文明没猜中'}` : e.title; }
+  if (e.type === 'LIQUIDATE' && o) return `${o.name} 亏掉一半本金，被淘汰`;
+  if (e.type === 'SPAWN' && o) return `${o.name} 诞生（${o.lineage} 的后代）`;
+  if (e.type === 'SEAL') return `所有判断已存证，不可篡改（第 ${e.title.match(/\d+/)?.[0]} 次）`;
+  if (e.type === 'DELEVER' && o) return `${o.name} 亏得太多，被强制砍掉一半仓位`;
+  return e.title;
+}
+function plainBody(e) {
+  const o = e.org && orgOf(e.org);
+  if (e.type === 'SETTLE') {
+    const a = world.archive.find((x) => x.id === e.market);
+    if (!a) return e.body;
+    const p = a.judged[a.outcome], top = a.judged.indexOf(Math.max(...a.judged));
+    const why = a.hit ? '它押得最多的那一档就是真实结果，而且比人类市场的共识更准。'
+      : !a.checks.topBin ? `它最看好的是「${a.bins[top]}」（${pct0(a.judged[top])}），押错了方向。`
+      : !a.checks.heaviestBet ? '方向判断对了，但组织们的钱大多押在别的档位上。'
+      : '方向对了，但没有比人类市场的共识更准。';
+    return `结果是「${a.bins[a.outcome]}」，AI 文明事先给它 ${pct0(p)}。${why}`;
+  }
+  if (e.type === 'LIQUIDATE' && o) return `存活 ${o.diedTick - o.bornTick} 天，最高时有 ${fmtW(o.peak)}。它的策略已经存档，留给后来者研究。`;
+  if (e.type === 'SPAWN' && o) return `继承了 ${o.lineage} 的策略并做了小幅调整，带着 10 万起步。`;
+  if (e.type === 'OPEN') return `归入「${HUB[hubOfId.get(e.market)]?.name || '综合'}」领域，AI 组织明天开始判断。`;
+  return e.body;
+}
+const pctS = (r) => `${r >= 0 ? '+' : ''}${(r * 100).toFixed(1)}%`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const CN = '零一二三四五六七八九十';
+const cnNum = (n) => (n <= 10 ? CN[n] : n < 20 ? `十${CN[n - 10]}` : n < 100 ? `${CN[Math.floor(n / 10)]}十${n % 10 ? CN[n % 10] : ''}` : `${n}`);
+let flowFeatures = [];
+
+let terrKey = '';
+function render() {
+  const s = history[view];
+  const focus = hover || (selected?.kind === 'org' ? selected.id : null);
+  const born = new Set(s.orgs.map((o) => o.id));
+
+  // organisations
+  for (const o of s.orgs) {
+    const r = orgMarker(o);
+    const alive = o.status === 'active';
+    r.el.classList.toggle('ruin', !alive);
+    r.el.classList.toggle('hidden', alive ? !layerOn.orgs : !layerOn.ruins);
+    r.el.classList.toggle('hot', focus === o.id);
+    r.el.classList.toggle('dim', !!focus && focus !== o.id);
+    const tier = alive ? tierOf(o.nav) : 'ruin';
+    if (r.tier !== tier) { r.tier = tier; r.icon.innerHTML = CITY_ICON[tier]; r.el.style.setProperty('--sz', `${TIER_SZ[tier]}px`); }
+    const ret = o.nav / o.initial - 1;
+    r.lv.textContent = alive ? tier : '†';
+    r.nv.textContent = alive ? fmtW(o.nav) : '废墟';
+    r.sub.innerHTML = alive ? `${TIER_NAME[tier]} · <span class="${ret >= 0 ? 'up' : 'down'}">${pctS(ret)}</span>` : '已清盘 · 废墟';
+  }
+  for (const [id, r] of orgMk) if (!born.has(id)) r.el.classList.add('hidden');
+
+  // hubs: open questions, and history as a thickening ring
+  const focusOrg = focus && s.orgs.find((o) => o.id === focus);
+  for (const [hid, r] of siteMk) {
+    const open = s.markets.filter((m) => m.hub === hid), arc = s.archiveBy[hid];
+    r.el.classList.toggle('sleep', !open.length);
+    r.el.classList.toggle('hidden', !layerOn.sites);
+    r.el.classList.toggle('dim', !!focusOrg && !focusOrg.pos.some((p) => p.hub === hid));
+    r.el.style.setProperty('--open', Math.min(1, open.length / 4));
+    r.ring.style.borderWidth = `${1 + Math.min(5, (arc?.n || 0) / 3)}px`;
+    // The civilisation's collective judgment, right on the map: each open
+    // question's leading bin and its price (price = judgment).
+    const shown = [...open].sort((a, b) => b.openTick - a.openTick).slice(0, 1);
+    r.cnt.innerHTML = open.length ? shown.map((m) => {
+      const lead = m.prices.indexOf(Math.max(...m.prices));
+      return `<div class="jd"><span class="jd__q">${esc(m.asked ? m.title.slice(0, 12) : m.short)}</span><span class="jd__bar">${m.prices.map((p, i) => `<s style="flex-grow:${Math.max(0.02, p)};background:${BINS[i]}"></s>`).join('')}</span><span class="jd__a">${esc(m.bins[lead])} <b>${Math.round(m.prices[lead] * 100)}%</b></span></div>`;
+    }).join('') + (open.length > 1 ? `<div class="jd__more">共 ${open.length} 题在开 ›</div>` : '') : '暂无在开的题';
+    r.meta.innerHTML = arc ? `揭晓 ${arc.n} · 命中 ${arc.hit}` : '尚无揭晓';
+  }
+
+  for (const [hid, r] of steleMk) {
+    const n = sealsFor(hid, s.tick).length;
+    r.el.classList.toggle('hidden', !n || !layerOn.sites);
+    r.n.innerHTML = `<b>${n}</b>`;
+  }
+
+  if (!ready) return;
+  const tk = `${view}|${focus}|${theme}`;
+  if (layerOn.terr && tk !== terrKey) { terrKey = tk; buildTerritories(s, focus); }
+  for (const id of ['terr-fill', 'terr-band', 'terr-edge', 'terr-lbl']) map.setLayoutProperty(id, 'visibility', layerOn.terr ? 'visible' : 'none');
+  // flows: HQ → hub, one per organisation per domain (not per question)
+  flowFeatures = [];
+  if (watch) {
+    for (const o of s.orgs) {
+      if (o.status !== 'active') continue;
+      const p = o.pos.find((x) => x.mid === watch); if (!p) continue;
+      const total = p.vals.reduce((a, b) => a + b, 0), hid = hubOfId.get(watch);
+      if (total < 300 || !HUB[hid]) continue;
+      flowFeatures.push({ type: 'Feature', properties: { org: o.id, color: orgColor(o), w: 0.9 + Math.min(2.8, total / 9000), op: 0.95, glow: TH.glow, speed: 1.2 }, geometry: { type: 'LineString', coordinates: arcPath(hqAt(o.id), HUB[hid].at, `${o.id}>${hid}`) } });
+    }
+  } else if (layerOn.flows || focus) for (const o of s.orgs) {
+    if (o.status !== 'active') continue;
+    const byHub = {};
+    for (const p of o.pos) byHub[p.hub] = (byHub[p.hub] || 0) + p.vals.reduce((a, b) => a + b, 0);
+    for (const [hid, total] of Object.entries(byHub)) {
+      if (total < 4000 || !HUB[hid]) continue;
+      const on = !focus || focus === o.id;
+      if (focus && !on) continue;
+      flowFeatures.push({
+        type: 'Feature',
+        properties: { org: o.id, color: orgColor(o), w: 0.6 + Math.min(2.8, total / 16000), op: on ? (focus ? 0.95 : TH.op) : 0.05, glow: on ? TH.glow : 0, speed: 0.6 + (o.id.charCodeAt(4) % 5) / 10 },
+        geometry: { type: 'LineString', coordinates: arcPath(hqAt(o.id), HUB[hid].at, `${o.id}>${hid}`) },
+      });
+    }
+  }
+  if (!focus && !watch) {
+    const byHub = {};
+    for (const f of flowFeatures) (byHub[f.geometry.coordinates.at(-1).join()] ||= []).push(f);
+    flowFeatures = Object.values(byHub).flatMap((l) => l.sort((a, b) => b.properties.w - a.properties.w).slice(0, 2));
+  }
+  map.getSource('flows').setData({ type: 'FeatureCollection', features: flowFeatures });
+
+  const lin = [];
+  if (layerOn.lineage) for (const o of s.orgs) {
+    const parent = o.lineage && s.orgs.find((q) => q.name === o.lineage);
+    if (parent) lin.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: arcPath(hqAt(parent.id), hqAt(o.id), `L${parent.id}>${o.id}`) } });
+  }
+  map.getSource('lineage').setData({ type: 'FeatureCollection', features: lin });
+}
+
+// Moving sparks along every flow (capital in transit).
+const sparkSrc = { type: 'FeatureCollection', features: [] };
+function sparks(now) {
+  if (!ready) return;
+  const feats = [];
+  for (const f of flowFeatures) {
+    if (f.properties.op < 0.2) continue;
+    const c = f.geometry.coordinates, n = c.length - 1;
+    const k0 = f.properties.w > 2 ? 3 : 2;
+    for (let k = 0; k < k0; k++) {
+      const t = ((now / 1000) * 0.07 * f.properties.speed + k / k0) % 1;
+      const x = t * n, i = Math.floor(x), fr = x - i;
+      const a = c[i], b = c[Math.min(n, i + 1)];
+      const brg = Math.atan2((b[0] - a[0]) * Math.cos(a[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI;
+      feats.push({ type: 'Feature', properties: { color: f.properties.color, sz: 0.75 + f.properties.w * 0.16, brg, op: TH.spark }, geometry: { type: 'Point', coordinates: [a[0] + (b[0] - a[0]) * fr, a[1] + (b[1] - a[1]) * fr] } });
+    }
+  }
+  sparkSrc.features = feats;
+  map.getSource('pulse').setData(sparkSrc);
+}
+
+// ── HUD ─────────────────────────────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const rs = (b) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${b}</svg>`;
+const RES = {
+  day: rs('<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>'),
+  city: rs('<path d="M3 21h18M5 21V10l4-3 4 3v11M13 21V6l3-2 3 2v15"/>'),
+  ruin: rs('<path d="M3 21h18M6 21v-8l3-2v3l2-2v9M15 21v-5l2 1 2-2v6"/>'),
+  q: rs('<path d="M12 3l7 9-7 9-7-9z"/>'),
+  seal: rs('<circle cx="12" cy="12" r="8"/><path d="M8.5 12l2.5 2.5 4.5-5"/>'),
+  hit: rs('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/>'),
+};
+const FEED_TYPES = new Set(['LIQUIDATE', 'SPAWN', 'SETTLE', 'OPEN']);
+let tickerSig = '', feedTop = 0;
+function hud() {
+  const s = history[view];
+  const alive = s.orgs.filter((o) => o.status === 'active').length;
+  $('status').innerHTML = `
+    <span class="live ${live && playing ? '' : 'off'}"><i></i>${live ? (playing ? 'LIVE' : 'PAUSED') : 'REPLAY'}</span>
+    <span class="res">${RES.city}<em>${alive}</em>势力</span>
+    <span class="res">${RES.ruin}<em>${s.orgs.length - alive}</em>废墟</span>
+    <span class="res">${RES.q}<em>${s.markets.length}</em>在开</span>
+    <span class="res">${RES.seal}<em>${s.seals}</em>封存</span>
+    <span class="res">${RES.hit}<em>${s.settled ? Math.round((s.hits / s.settled) * 100) : 0}%</em>命中率</span>`;
+  $('day').innerHTML = `<b>${live ? '直播中' : '回看中'}</b>${live ? 'LIVE' : '拖到最右回到直播'}`;
+  const past = allEvents.filter((e) => e.tick <= s.tick && FEED_TYPES.has(e.type));
+  const recent = past.slice(-14);
+  const sig = recent.map((e) => e.id).join(',');
+  if (sig !== tickerSig) {
+    tickerSig = sig;
+    $('tick').innerHTML = recent.reverse().map((e) => `<span class="${e.type}"><b>● ${esc(plain(e))}</b></span>`).join('');
+    $('tick').style.setProperty('--dur', `${Math.max(40, recent.length * 7)}s`);
+  }
+  $('fp').textContent = `组织指纹 ${s.fingerprint.slice(0, 12)}…`;
+  $('scrub').max = history.length - 1; $('scrub').value = view;
+  marks();
+  if (selected) panel();
+  if (pg.name !== 'world' && !document.getSelection()?.toString()) renderPage();
+}
+let marksLen = 0;
+function marks() {
+  if (marksLen === history.length) return;
+  marksLen = history.length;
+  const max = history.at(-1).tick || 1;
+  $('marks').innerHTML = allEvents.filter((e) => ['LIQUIDATE', 'SPAWN', 'SETTLE'].includes(e.type))
+    .map((e) => `<i class="${e.type}" style="left:${(e.tick / max) * 100}%" title="${esc(e.title)}"></i>`).join('');
+
+}
+
+function ring(el, color) {
+  const d = document.createElement('div');
+  d.className = 'ring'; d.style.setProperty('--rc', color);
+  el.appendChild(d); setTimeout(() => d.remove(), 1900);
+}
+function effects(tick) {
+  const s = history[view];
+  for (const e of allEvents) {
+    if (e.tick !== tick) continue;
+    const r = e.org && orgMk.get(e.org);
+    if (e.type === 'LIQUIDATE' && r) { ring(r.el, '#E5654C'); const sm = document.createElement('div'); sm.className = 'smoke'; r.el.appendChild(sm); setTimeout(() => sm.remove(), 2700); }
+    eventCard(e, s);
+    if (e.type === 'SPAWN') { const o = s.orgs.find((q) => q.id === e.org); if (o) { render(); ring(orgMarker(o).el, '#7C95FF'); } }
+    if ((e.type === 'BLOCK' || e.type === 'DELEVER') && r) ring(r.el, 'rgba(229,101,76,.6)');
+    if (e.type === 'SEAL') for (const hid of new Set(s.markets.map((m) => m.hub))) { const x = steleMk.get(hid); if (x) setTimeout(() => ring(x.el, '#4F6CFF'), Math.random() * 400); }
+    if (e.type === 'SETTLE') { const x = siteMk.get(hubOfId.get(e.market)); if (x) ring(x.el, '#E3C173'); }
+    if (e.type === 'OPEN') { const x = siteMk.get(hubOfId.get(e.market)); if (x) ring(x.el, '#E6E9F0'); }
+  }
+}
+
+// Event cards: only for what changes the civilisation, all text from the engine.
+function eventCard(e, s) {
+  const o = e.org && s.orgs.find((q) => q.id === e.org);
+  let k, t, icon, cc, go = null;
+  if (e.type === 'LIQUIDATE' && o) { k = '淘汰'; t = plain(e); icon = CITY_ICON.ruin; cc = 'var(--down)'; go = { kind: 'org', id: o.id }; }
+  else if (e.type === 'SPAWN' && o) { k = '诞生'; t = `${o.name} 登场`; icon = CITY_ICON[1]; cc = 'var(--blue-l)'; go = { kind: 'org', id: o.id }; }
+  else if (e.type === 'SETTLE') { const hit = /命中。/.test(e.body) && !/未命中/.test(e.body); const hid = hubOfId.get(e.market); k = hit ? '揭晓 · AI 文明猜中了' : '揭晓 · AI 文明没猜中'; t = qTitle(marketOf(e.market)) || e.title; icon = HUB_ICON[hid] || HUB_ICON.misc; cc = hit ? 'var(--up)' : 'var(--gold)'; go = hid ? { kind: 'hub', id: hid } : null; }
+  else if (e.type === 'OPEN' && /出题方/.test(e.body)) { const hid = hubOfId.get(e.market); k = '新题'; t = qTitle(marketOf(e.market)) || e.title; icon = HUB_ICON[hid] || HUB_ICON.misc; cc = 'var(--blue-l)'; go = hid ? { kind: 'hub', id: hid } : null; }
+  else return;
+  const el = document.createElement('div');
+  el.className = 'card'; el.style.setProperty('--cc', cc);
+  if (o) el.style.setProperty('--c', orgColor(o)); else el.style.setProperty('--hf', 'var(--hubfill)');
+  el.innerHTML = `<div class="card__ic">${icon}</div><div><div class="card__k">${k}</div><div class="card__t">${esc(t)}</div><div class="card__b">${esc(plainBody(e))}</div>${go ? '<button class="card__go">前往 →</button>' : ''}</div>`;
+  if (go) el.querySelector('.card__go').addEventListener('click', () => select(go, true));
+  const box = $('cards');
+  box.prepend(el);
+  while (box.children.length > 3) box.lastChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 420); }, 7000);
+}
+
+
+// Milestone banner: only for real turning points — a city becoming a
+// metropolis, or an organisation being liquidated. Never on a timer.
+const metroSeen = new Set();
+function banner(kicker, title, line, tone) {
+  const el = document.createElement('div');
+  el.className = 'era'; el.style.setProperty('--tone', tone);
+  el.innerHTML = `<div class="era__box"><div class="era__k">${esc(kicker)}</div><div class="era__t">${esc(title)}</div><div class="era__o">── ◆ ──</div><div class="era__s">${esc(line)}</div></div>`;
+  $('eraSlot').replaceChildren(el);
+  setTimeout(() => el.remove(), 4300);
+}
+function milestones(tick) {
+  const s = history[view];
+  for (const e of allEvents) if (e.tick === tick && e.type === 'LIQUIDATE') {
+    const o = s.orgs.find((q) => q.id === e.org);
+    if (o) banner('被淘汰', o.name, plainBody(e), 'var(--down)');
+  }
+  for (const o of s.orgs) if (o.status === 'active' && tierOf(o.nav) === 4 && !metroSeen.has(o.id)) {
+    metroSeen.add(o.id);
+    if (ready) banner('进入鼎盛', o.name, `资金突破 32 万，从 10 万起步涨了 ${pctS(o.nav / o.initial - 1)}`, 'var(--gold)');
+  }
+}
+for (const o of history.at(-1).orgs) if (o.status === 'active' && tierOf(o.nav) === 4) metroSeen.add(o.id);
+
+// ── detail panel ────────────────────────────────────────────────────────────
+function select(sel, fly) {
+  selected = sel;
+  if (sel && fly) {
+    stopSpin();
+    const at = sel.kind === 'org' ? hqAt(sel.id) : HUB[sel.id].at;
+    map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 2.6), speed: 0.8 });
+  }
+  panel(); render();
+}
+function panel() {
+  const s = history[view], el = $('panel');
+  if (!selected) { el.classList.remove('show'); return; }
+  let html = '';
+  if (selected.kind === 'org') {
+    const o = s.orgs.find((q) => q.id === selected.id);
+    if (!o) { el.classList.remove('show'); return; }
+    const ret = o.nav / o.initial - 1, age = (o.diedTick ?? s.tick) - o.bornTick;
+    const pos = o.pos.map((p) => ({ ...p, total: p.vals.reduce((a, b) => a + b, 0) })).filter((p) => p.total > 500).sort((a, b) => b.total - a.total);
+    html = `<div class="panel__k">${esc(o.id)} · ${esc(o.typeLabel)} · ${o.status === 'active' ? `${TIER_NAME[tierOf(o.nav)]} Lv${tierOf(o.nav)}` : '废墟'} · 主要地盘：${esc(HUB[homeOf.get(o.id)]?.name || '暂无')}</div>
+      <div class="panel__t">${esc(o.name)}</div>
+      <div class="panel__p">${esc(o.persona)}</div>
+      <dl>
+        <dt>资金</dt><dd>${fmtW(o.nav)}</dd>
+        <dt>收益</dt><dd class="${ret >= 0 ? 'up' : 'down'}">${pctS(ret)}</dd>
+        <dt>${o.status === 'active' ? '已存活' : '存活了'}</dt><dd>${age} 天</dd>
+        <dt>被风控拦下 / 被强制减仓</dt><dd>${o.blocks} / ${o.delevers}</dd>
+        ${o.lineage ? `<dt>血缘</dt><dd>源自 ${esc(o.lineage)}</dd>` : ''}
+      </dl>
+      ${holdingsHtml(o)}
+      ${officesHtml(o)}
+      ${pos.length ? `<dl>${pos.map((p) => { const lean = p.vals.indexOf(Math.max(...p.vals)); const mk = s.markets.find((m) => m.id === p.mid); return `<dt>${esc(HUB[p.hub]?.name || '')} · ${esc(mk ? mk.short : p.mid)}</dt><dd>${fmtW(p.total)} · <span style="color:${BINS[lean]}">${esc(mk ? mk.bins[lean] : '')}</span></dd>`; }).join('')}</dl>` : ''}
+      <button class="panel__go" data-page="orgs" data-id="${o.id}">在「势力」页看全部 →</button>`;
+  } else if (selected.kind === 'stele') {
+    html = steleHtml(selected.id, s);
+  } else {
+    const h = HUB[selected.id], arc = s.archiveBy[h.id];
+    const open = s.markets.filter((m) => m.hub === h.id).sort((a, b) => b.openTick - a.openTick);
+    const holders = s.orgs.filter((o) => o.status === 'active' && o.pos.some((p) => p.hub === h.id && p.vals.some((v) => v > 500)));
+    html = `<div class="panel__k">城邦 · ${esc(h.place)}</div>
+      <div class="panel__t">${esc(h.name)}</div>
+      <div class="panel__p">${h.id === 'misc' ? '分不进其他领域的题都归到这里。' : '这个领域的所有预测题都归到这里。各个组织在这里押得越准、赢得越多，占的地盘就越大。'}</div>
+      ${standingHtml(HUBS.indexOf(h))}
+      <dl><dt>在开的题</dt><dd>${open.length} 道</dd><dt>有仓位的组织</dt><dd>${holders.length} 个</dd><dt>历史揭晓</dt><dd>${arc ? `${arc.n} 次 · 命中 ${arc.hit}` : '暂无'}</dd></dl>
+      <div class="qs">${open.length ? open.map((m) => {
+        const lean = m.prices.indexOf(Math.max(...m.prices));
+        return `<button class="q${m.id === justAsked ? ' q--new' : ''}" data-page="questions" data-id="${m.id}">
+          <div class="q__t">${esc(m.asked ? m.title : m.short)}${m.asked ? '<i>出题方</i>' : ''}</div>
+          <div class="q__bar">${m.prices.map((p, i) => `<s style="flex-grow:${Math.max(0.02, p)};background:${BINS[i]}"></s>`).join('')}</div>
+          <div class="q__m">${m.id} · ${m.expiry - s.tick} 天后揭晓 · 领先「${esc(m.bins[lean])}」${(m.prices[lean] * 100).toFixed(0)}%</div></button>`;
+      }).join('') : '<div class="q__empty">当前没有在开的题</div>'}</div>`;
+  }
+  el.innerHTML = `<button class="panel__x" data-close>×</button>${html}`;
+  el.classList.add('show');
+}
+// Who holds how much of a city-state, and where an organisation holds land.
+function standingHtml(ri) {
+  const st = standing[ri] || [];
+  if (!st.length) return '';
+  const free = Math.max(0, 1 - st.reduce((t, x) => t + x.share, 0));
+  return `<div class="offices"><div class="offices__h">势力分布 · 按在这里押对赢回的钱和现有仓位划分地盘</div>
+    <div class="shbar">${st.map((x) => `<s style="flex-grow:${x.share};background:${orgColor(x.o)}" title="${esc(x.o.name)}"></s>`).join('')}<s style="flex-grow:${free};background:var(--line)"></s></div>
+    ${st.slice(0, 6).map((x) => `<div class="shrow" data-page="orgs" data-id="${x.o.id}"><i style="background:${orgColor(x.o)}"></i><span>${esc(x.o.name)}</span><b>${pct0(x.share)}</b></div>`).join('')}</div>`;
+}
+function holdingsHtml(o) {
+  const rows = REGIONS.map((R, ri) => ({ h: R.h, x: (standing[ri] || []).find((q) => q.o.id === o.id) })).filter((r) => r.x).sort((a, b) => b.x.n - a.x.n);
+  if (!rows.length) return o.status === 'active' ? '<div class="offices"><div class="offices__h">地盘</div><div class="panel__p">还没有在任何城邦站稳脚跟。</div></div>' : '';
+  return `<div class="offices"><div class="offices__h">地盘 · 在 ${rows.length} 个城邦</div>${rows.map((r) => `<div class="shrow"><i style="background:${orgColor(o)}"></i><span>${esc(r.h.name)}</span><b>${pct0(r.x.share)}</b></div>`).join('')}</div>`;
+}
+
+// The three offices inside each city: 分析员 judges, Trader stakes, 编排员
+// checks the hard rules. Shown from the organisation's latest real decision.
+function officesHtml(o) {
+  const d = o.decisions[0];
+  if (!d) return '';
+  const pass = d.verdict === 'pass';
+  const trail = o.decisions.slice(0, 8).map((x) => `<i class="${x.verdict === 'pass' ? 'ok' : 'no'}" title="${esc(x.short)}「${esc(x.bin)}」${x.verdict === 'pass' ? '放行' : '拦截'}"></i>`).join('');
+  return `<div class="offices">
+    <div class="offices__h">组织三职 · 最近一次决策 <span>${esc(d.short)}「${esc(d.bin)}」</span></div>
+    <div class="off"><b>谋士<small>分析员</small></b><p>判断这一档的概率是 <em>${(d.analystP * 100).toFixed(0)}%</em>，市价只有 ${(d.price * 100).toFixed(0)}%。${esc(d.reason)}</p></div>
+    <div class="off"><b>将军<small>Trader</small></b><p>${pass ? `按把握大小下注 <em>${fmtW(d.cost ?? d.stake)}</em>（凯利公式），价格 ${(d.price * 100).toFixed(0)}% → ${((d.priceAfter ?? d.price) * 100).toFixed(0)}%。` : `准备下注 ${fmtW(d.stake)}。`}</p></div>
+    <div class="off ${pass ? '' : 'off--no'}"><b>御史<small>编排员</small></b><p>${pass ? '检查风控规则：没有越线，放行。' : `拦下了：${esc(d.rule)}。`}</p></div>
+    <div class="trail">近 ${o.decisions.slice(0, 8).length} 次：${trail}<span>累计拦截 ${o.blocks} · 减仓 ${o.delevers}</span></div>
+  </div>`;
+}
+
+// A stele: the latest seal covering this hub. Its canonical JSON is here in
+// the page; recomputing SHA-256 in the browser must give the carved hash.
+function steleHtml(hid, s) {
+  const h = HUB[hid], list = sealsFor(hid, s.tick);
+  if (!list.length) return `<div class="panel__t">${esc(h.name)} · 史碑</div><div class="panel__p">还没有封存。</div>`;
+  const z = list[0], payload = JSON.parse(z.json);
+  const envs = payload.envelopes.filter((e) => hubOfId.get(e.topic_ref.id) === hid);
+  return `<div class="panel__k">史碑 · ${esc(h.name)} · 共 ${list.length} 块</div>
+    <div class="panel__t">第 ${z.n} 号封存</div>
+    <div class="panel__p">封存时，这个文明对下面的题给出了这些判断，原文连同哈希一起刻下，之后任何人改动一个数字都会被发现。</div>
+    ${envs.map((e) => `<div class="env"><div class="env__t">${esc(e.topic_ref.title)}</div><div class="env__p">${Object.entries(e.probability_tree).map(([k, v], i) => `<span><i style="background:${BINS[i]}"></i>${esc(e.topic_ref.bins[i])} ${(v * 100).toFixed(1)}%</span>`).join('')}</div></div>`).join('')}
+    <dl><dt>刻下的哈希</dt><dd class="hash">${z.hash.slice(0, 20)}…</dd><dt>组织指纹</dt><dd class="hash">${esc(payload.envelopes[0]?.ontology_fingerprint?.slice(0, 20) || '')}…</dd></dl>
+    <div class="verify" id="verifyOut">${verified && verified.n === z.n ? verified.html : ''}</div>
+    <div class="vbtns"><button class="panel__go" data-verify="${z.n}">现场验证 →</button><button class="panel__go ghost" data-tamper="${z.n}">改一个数字试试</button></div>`;
+}
+let verified = null;   // last check, kept across the panel's daily re-render
+function verifySeal(n, tamper) {
+  const z = world.seals.find((x) => x.n === n), out = $('verifyOut');
+  if (!z || !out) return;
+  let json = z.json, note = '用碑上的原文重新计算 SHA-256';
+  if (tamper) {
+    json = json.replace(/("bin_1":)(\d?\.?\d)/, (_, a, b) => a + (b === '0.1' ? '0.2' : '0.1'));
+    note = '把原文里第一个概率悄悄改掉一位，再算一次';
+  }
+  const got = sha256Hex(json), ok = got === z.hash;
+  verified = { n, html: '' };
+  out.innerHTML = verified.html = `<div class="v ${ok ? 'v--ok' : 'v--no'}"><div>${note}</div><div class="hash">算出 ${got.slice(0, 20)}…</div><div class="hash">碑上 ${z.hash.slice(0, 20)}…</div><b>${ok ? '✓ 一致：这段历史没有被改过' : '✗ 不一致：改动被发现了'}</b></div>`;
+}
+
+$('panel').addEventListener('click', (e) => {
+  const v = e.target.closest('[data-verify],[data-tamper]');
+  if (v) { verifySeal(+(v.dataset.verify || v.dataset.tamper), !!v.dataset.tamper); return; }
+  if (e.target.closest('[data-close]')) { select(null); return; }
+
+});
+
+// ── sub-pages ───────────────────────────────────────────────────────────────
+const pg = { name: 'world', tab: 'open', focus: null, detail: null, open: new Set(), annals: 60 };
+function spark(hist) {
+  if (!hist || hist.length < 2) return '';
+  const h = hist.slice(-60), W = 120, H = 56;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${[0, 1, 2, 3].map((i) => `<polyline fill="none" stroke="${BINS[i]}" stroke-width="1.6" points="${h.map((x, k) => `${(k / (h.length - 1)) * W},${H - 2 - x.p[i] * (H - 4)}`).join(' ')}"/>`).join('')}</svg>`;
+}
+function qCard(m, s, settled) {
+  const probs = settled ? m.judged : m.prices;
+  const holders = settled ? 0 : s.orgs.filter((o) => o.status === 'active' && o.pos.some((p) => p.mid === m.id && p.vals.some((v) => v > 500))).length;
+  const meta = settled ? `${m.id} · 已揭晓` : `${m.id} · ${m.expiry - s.tick} 天后揭晓 · ${holders} 个组织参与`;
+  return `<div class="qc${pg.focus === m.id ? ' hl' : ''}" id="q-${m.id}" data-q="${m.id}">
+    <div class="qc__t">${esc(m.asked ? m.title : m.title)}${m.asked ? '<i>用户提问</i>' : ''}</div>
+    <div class="qc__m">${esc(meta)}</div>
+    <div class="qc__body"><div class="qc__bins">${m.bins.map((b, i) => `<div class="qb${settled && i === m.outcome ? ' win' : ''}"><span>${esc(b)}</span><span><s style="width:${(probs[i] * 100).toFixed(1)}%;background:${BINS[i]}"></s></span><span>${pct0(probs[i])}</span></div>`).join('')}</div>
+    <div class="qc__chart">${spark(m.hist)}</div></div>
+    ${settled ? `<div class="qc__v ${m.hit ? 'ok' : 'no'}">${m.hit ? 'AI 文明猜中了' : 'AI 文明没猜中'}：结果是「${esc(m.bins[m.outcome])}」，AI 事先给它 ${pct0(m.judged[m.outcome])}</div>` : ''}
+  </div>`;
+}
+// Probability chart: four lines (one per bin) from opening to settlement,
+// annotated with the news that moved it and each seal. Price = judgment.
+function probChart(m, settled) {
+  const W = 940, H = 300, L = 44, Rt = 150, T = 16, B = 34;
+  const h = m.hist, t0 = m.openTick, t1 = settled ? h.at(-1).t : m.expiry;
+  const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - Rt), Y = (p) => T + (1 - p) * (H - T - B);
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((v) => `<line x1="${L}" x2="${W - Rt}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v * 100}%</text>`).join('');
+  const lines = [0, 1, 2, 3].map((i) => `<polyline fill="none" stroke="${BINS[i]}" stroke-width="${settled && i === m.outcome ? 3.2 : 2}" stroke-linejoin="round" points="${h.map((x) => `${X(x.t).toFixed(1)},${Y(x.p[i]).toFixed(1)}`).join(' ')}"/>`).join('');
+  // end labels, nudged apart
+  const last = h.at(-1).p.map((p, i) => ({ i, y: Y(p) })).sort((a, b) => a.y - b.y);
+  for (let k = 1; k < last.length; k++) if (last[k].y - last[k - 1].y < 15) last[k].y = last[k - 1].y + 15;
+  const ends = last.map(({ i, y }) => `<text x="${X(h.at(-1).t) + 8}" y="${y + 4}" fill="${BINS[i]}" font-weight="600">${esc(m.bins[i])} ${pct0(h.at(-1).p[i])}${settled && i === m.outcome ? ' ✓' : ''}</text>`).join('');
+  const seals = (m.seals || []).map((z) => `<line x1="${X(z.tick)}" x2="${X(z.tick)}" y1="${T}" y2="${H - B}" stroke="var(--blue-l)" stroke-dasharray="2 3" opacity=".5"><title>第 ${z.n} 次存证</title></line>`).join('');
+  const news = (m.newsLog || []).map((n) => `<g transform="translate(${X(n.tick)},${H - B + 12})"><path d="${n.dir > 0 ? 'M-5 4 0-4 5 4z' : 'M-5-4 0 4 5-4z'}" fill="${n.dir > 0 ? 'var(--up)' : 'var(--down)'}"/><title>${esc(n.text)}</title></g>`).join('');
+  const future = settled ? '' : `<rect x="${X(h.at(-1).t)}" y="${T}" width="${Math.max(0, X(t1) - X(h.at(-1).t))}" height="${H - T - B}" fill="var(--soft)"/><text x="${X(t1)}" y="${T + 12}" text-anchor="end">揭晓</text>`;
+  return `<svg class="pchart" viewBox="0 0 ${W} ${H}">${grid}${future}${seals}${lines}${ends}${news}
+    <text x="${L}" y="${H - 6}">开盘</text><text x="${X(h.at(-1).t)}" y="${H - 6}" text-anchor="middle">${settled ? '揭晓' : '现在'}</text></svg>`;
+}
+function questionDetail(id, s) {
+  const open = world.markets.find((m) => m.id === id), done = world.archive.find((a) => a.id === id);
+  const m = open || done; if (!m) { pg.detail = null; return pageQuestions(s); }
+  const settled = !open, hub = HUB[hubOfId.get(id)];
+  const holders = open ? s.orgs.filter((o) => o.status === 'active').map((o) => { const p = o.pos.find((x) => x.mid === id); if (!p) return null; const tot = p.vals.reduce((a, b) => a + b, 0); return tot > 300 ? { o, tot, lean: p.vals.indexOf(Math.max(...p.vals)) } : null; }).filter(Boolean).sort((a, b) => b.tot - a.tot) : [];
+  const movers = Object.entries(m.impact || {}).map(([oid, v]) => ({ o: orgOf(oid), v })).filter((x) => x.o).map((x) => { const k = x.v.map(Math.abs).indexOf(Math.max(...x.v.map(Math.abs))); return { ...x, k, amt: x.v[k] }; }).sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt)).slice(0, 5);
+  const probs = settled ? m.judged : m.prices;
+  return `<button class="more" data-back>← 返回题目</button>
+    <div class="pg__h" style="margin-top:10px">${esc(m.title)}</div>
+    <div class="pg__sub">${esc(hub?.name || '')} · ${m.id} · ${settled ? `已揭晓：结果是「${esc(m.bins[m.outcome])}」，${m.hit ? 'AI 文明猜中了' : 'AI 文明没猜中'}` : `${m.expiry - s.tick} 天后揭晓`} · 结算依据：${esc(m.source || '')}</div>
+    <div class="qd">
+      <div class="qd__chart">${probChart(m, settled)}<div class="qd__legend">四条线是 AI 文明对四种结果的概率判断，随交易此消彼长；虚线是存证时刻，底部三角是推动价格的新闻（绿色利好、红色利空）。</div></div>
+      <div class="qd__side">
+        <div class="pg__sec" style="margin-top:0">${settled ? '计分时的判断' : '此刻的判断'}</div>
+        <div class="qc__bins">${m.bins.map((b, i) => `<div class="qb${settled && i === m.outcome ? ' win' : ''}"><span>${esc(b)}</span><span><s style="width:${(probs[i] * 100).toFixed(1)}%;background:${BINS[i]}"></s></span><span>${pct0(probs[i])}</span></div>`).join('')}</div>
+        ${movers.length ? `<div class="pg__sec">谁推动了判断</div>${movers.map((x) => `<div class="mv"><b>${esc(x.o.name)}</b><span>把「${esc(m.bins[x.k])}」${x.amt >= 0 ? '推高' : '压低'}了 ${Math.abs(x.amt * 100).toFixed(1)} 个百分点</span></div>`).join('')}` : ''}
+        ${holders.length ? `<div class="pg__sec">现在谁押了什么</div>${holders.map((x) => `<div class="mv"><b>${esc(x.o.name)}</b><span>${fmtW(x.tot)} · 押「<i style="color:${BINS[x.lean]};font-style:normal">${esc(m.bins[x.lean])}</i>」</span></div>`).join('')}` : ''}
+      </div>
+    </div>
+    ${(m.newsLog || []).length ? `<div class="pg__sec">影响过它的新闻</div><ul class="annal">${m.newsLog.slice().reverse().slice(0, 12).map((n) => `<li class="${n.dir > 0 ? 'SPAWN' : 'LIQUIDATE'}"><i></i><div>${esc(n.text)}<small>${n.dir > 0 ? '利好' : '利空'} · 开盘后第 ${n.tick - m.openTick} 天</small></div></li>`).join('')}</ul>` : ''}`;
+}
+function navChart(id) {
+  const o = orgOf(id); if (!o || o.navHist.length < 2) return '';
+  const h = o.navHist, W = 640, H = 110, mx = Math.max(...h.map((x) => x.v), o.initial) * 1.05;
+  const X = (k) => (k / (h.length - 1)) * W, Y = (v) => H - (v / mx) * H;
+  return `<div class="offices__h" style="margin-top:12px">资金曲线（虚线是 10 万起点）</div><svg class="nchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${Y(o.initial)}" y2="${Y(o.initial)}" stroke="var(--dim)" stroke-dasharray="3 4"/><polyline fill="none" stroke="${orgColor(o)}" stroke-width="2" points="${h.map((x, k) => `${X(k).toFixed(1)},${Y(x.v).toFixed(1)}`).join(' ')}"/></svg>`;
+}
+function pageQuestions(s) {
+  if (pg.detail) return questionDetail(pg.detail, s);
+  const open = world.markets.filter((m) => m.openTick <= s.tick);
+  const done = world.archive.filter((a) => a.settleTick <= s.tick);
+  const list = pg.tab === 'open' ? open : done;
+  const groups = HUBS.map((h) => ({ h, items: list.filter((m) => hubOfId.get(m.id) === h.id) })).filter((g) => g.items.length);
+  return `<div class="pg__h">题目</div>
+    <div class="pg__sub">AI 文明正在判断的每一道题。四个档位的百分比，就是整个文明此刻认为每种结果发生的可能性；右边的小图是这些判断随时间的变化。</div>
+    <div class="pg__tabs"><button data-tab="open" class="${pg.tab === 'open' ? 'on' : ''}">在开 ${open.length}</button><button data-tab="done" class="${pg.tab === 'done' ? 'on' : ''}">已揭晓 ${done.length}</button></div>
+    ${groups.map((g) => `<div class="pg__sec"><i>${HUB_ICON[g.h.id]}</i>${esc(g.h.name)}<small>${g.items.length} 题</small></div>
+      <div class="qgrid">${g.items.map((m) => qCard(m, s, pg.tab === 'done')).join('')}</div>`).join('') || '<div class="pg__sub">暂无</div>'}`;
+}
+function pageOrgs(s) {
+  const alive = s.orgs.filter((o) => o.status === 'active').sort((a, b) => b.nav - a.nav);
+  const dead = s.orgs.filter((o) => o.status !== 'active');
+  const row = (o, i) => {
+    const tier = o.status === 'active' ? tierOf(o.nav) : 'ruin', ret = o.nav / o.initial - 1;
+    const age = (o.diedTick ?? s.tick) - o.bornTick;
+    return `<tr class="row" data-row="${o.id}"><td class="rk">${o.status === 'active' ? i + 1 : '†'}</td>
+      <td><div class="ic" style="--c:${orgColor(o)}">${CITY_ICON[tier]}</div></td>
+      <td class="nm"><b>${esc(o.name)}</b><small>${esc(o.typeLabel)}${homeOf.get(o.id) ? ` · 主要地盘在${esc(HUB[homeOf.get(o.id)].name)}` : ''}${o.lineage ? ` · ${esc(o.lineage)} 的后代` : ''}</small></td>
+      <td>${o.status === 'active' ? TIER_NAME[tier] : '已淘汰'}</td>
+      <td class="num">${o.status === 'active' ? fmtW(o.nav) : '—'}</td>
+      <td class="num ${ret >= 0 ? 'up' : 'down'}">${pctS(ret)}</td>
+      <td class="num">${age} 天</td></tr>
+      ${pg.open.has(o.id) ? `<tr class="det"><td colspan="7">${navChart(o.id)}${o.status === 'active' ? officesHtml(o) : `<div class="offices"><div class="offices__h">淘汰原因</div><div class="panel__p">${esc(plainBody({ type: 'LIQUIDATE', org: o.id }))}</div></div>`}</td></tr>` : ''}`;
+  };
+  // family tree from lineage
+  const kids = {};
+  for (const o of s.orgs) if (o.lineage) (kids[o.lineage] ||= []).push(o);
+  const node = (o) => `<li><b class="${o.status === 'active' ? '' : 'dead'}">${esc(o.name)}</b><small>${esc(o.typeLabel)}${o.status === 'active' ? ` · ${fmtW(o.nav)}` : ' · 已淘汰'}</small>${kids[o.name] ? `<ul>${kids[o.name].map(node).join('')}</ul>` : ''}</li>`;
+  const roots = s.orgs.filter((o) => !o.lineage && kids[o.name]);
+  return `<div class="pg__h">势力</div>
+    <div class="pg__sub">每股势力是一个 AI 组织。它们跨城邦押题，在哪个城邦押得准、赢得多，在那里的地盘就大。组织内部有三种角色：谋士（分析员）负责判断，将军（Trader）负责下注，御史（编排员）负责按风控规则把关。点开任意一行，看它最近一次决策是怎么做出来的。资金为模拟世界的虚拟单位。</div>
+    <div class="pg__sec">在世 <small>${alive.length} 个，按资金排名</small></div>
+    <table class="ot"><thead><tr><th></th><th></th><th>势力</th><th>等级</th><th style="text-align:right">资金</th><th style="text-align:right">收益</th><th style="text-align:right">存活</th></tr></thead><tbody>${alive.map(row).join('')}</tbody></table>
+    ${dead.length ? `<div class="pg__sec">废墟 <small>${dead.length} 个已被淘汰，策略已存档</small></div><table class="ot"><tbody>${dead.map(row).join('')}</tbody></table>` : ''}
+    ${roots.length ? `<div class="pg__sec">家族树 <small>表现最好的组织会繁衍出策略相近的后代</small></div><ul class="tree">${roots.map(node).join('')}</ul>` : ''}`;
+}
+function pageAnnals(s) {
+  const done = world.archive.filter((a) => a.settleTick <= s.tick);
+  const hits = done.filter((a) => a.hit).length;
+  const avg = done.length ? done.reduce((t, a) => t + a.brier, 0) / done.length : 0;
+  const seals = world.seals.filter((z) => z.tick <= s.tick);
+  const evs = allEvents.filter((e) => e.tick <= s.tick && FEED_TYPES.has(e.type)).slice().reverse();
+  return `<div class="pg__h">史册</div>
+    <div class="pg__sub">这个文明做过的每一次判断、每一次揭晓和每一次兴衰，都记录在这里。所有判断定期封存成史碑，任何人都能现场验证它没有被改过。</div>
+    <div class="kpis">
+      <div class="kpi"><b>${done.length}</b><span>道题已揭晓</span></div>
+      <div class="kpi"><b>${done.length ? pct0(hits / done.length) : '—'}</b><span>AI 文明猜中的比例（${hits} 道）</span></div>
+      <div class="kpi"><b>${done.length ? avg.toFixed(2) : '—'}</b><span>平均误差分（Brier）。0 是完美，闭眼瞎猜是 0.75，越低越准</span></div>
+      <div class="kpi"><b>${seals.length}</b><span>块史碑，每 5 天封存一次全部判断</span></div>
+    </div>
+    <div class="pg__sec">史碑 <small>点「验证」，在浏览器里重新计算哈希</small></div>
+    ${seals.slice(0, 12).map((z) => `<div class="seal" id="seal-${z.n}"><b>第 ${z.n} 块</b><span>封存了 ${z.markets.length} 道题的判断 · 哈希 <span class="hash">${z.hash.slice(0, 16)}…</span></span><button data-sealv="${z.n}">验证</button>${pg.sealOut && pg.sealOut.n === z.n ? pg.sealOut.html : ''}</div>`).join('')}
+    <div class="pg__sec">编年史 <small>最近的事在最上面</small></div>
+    <ul class="annal">${evs.slice(0, pg.annals).map((e) => `<li class="${e.type}"><i></i><div>${esc(plain(e))}<small>${esc(plainBody(e))}</small></div></li>`).join('')}</ul>
+    ${evs.length > pg.annals ? `<button class="more" data-more>再看 60 条 ↓</button>` : ''}`;
+}
+function renderPage() {
+  document.body.classList.toggle('paged', pg.name !== 'world');
+  $('nav').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.page === pg.name));
+  if (pg.name === 'world') return;
+  const el = $('page'), top = el.scrollTop, s = history[view];
+  el.innerHTML = pg.name === 'questions' ? pageQuestions(s) : pg.name === 'orgs' ? pageOrgs(s) : pageAnnals(s);
+  el.scrollTop = top;
+}
+function goPage(name, id) {
+  pg.name = name; pg.focus = id || null;
+  if (name === 'questions') { pg.detail = id || null; if (id) pg.tab = world.archive.some((a) => a.id === id) ? 'done' : 'open'; }
+  if (name === 'orgs' && id) pg.open.add(id);
+  $('page').scrollTop = 0;
+  renderPage();
+  if (id) requestAnimationFrame(() => document.getElementById(name === 'questions' ? `q-${id}` : '')?.scrollIntoView({ block: 'center' }));
+  if (id && name === 'orgs') requestAnimationFrame(() => document.querySelector(`[data-row="${id}"]`)?.scrollIntoView({ block: 'center' }));
+}
+document.addEventListener('click', (e) => {
+  const p = e.target.closest('[data-page]');
+  if (p) { goPage(p.dataset.page, p.dataset.id); return; }
+  if (!e.target.closest('#page')) return;
+  const t = e.target.closest('[data-tab]'); if (t) { pg.tab = t.dataset.tab; pg.focus = null; renderPage(); return; }
+  if (e.target.closest('[data-back]')) { pg.detail = null; renderPage(); return; }
+  const qc = e.target.closest('[data-q]'); if (qc) { pg.detail = qc.dataset.q; $('page').scrollTop = 0; renderPage(); return; }
+  const rw = e.target.closest('[data-row]'); if (rw) { const id = rw.dataset.row; pg.open.has(id) ? pg.open.delete(id) : pg.open.add(id); renderPage(); return; }
+  if (e.target.closest('[data-more]')) { pg.annals += 60; renderPage(); return; }
+  const sv = e.target.closest('[data-sealv]');
+  if (sv) {
+    const z = world.seals.find((x) => x.n === +sv.dataset.sealv), got = sha256Hex(z.json), ok = got === z.hash;
+    pg.sealOut = { n: z.n, html: `<div class="v ${ok ? 'v--ok' : 'v--no'}"><div class="hash">重新计算 ${got.slice(0, 24)}…</div><div class="hash">碑上刻的 ${z.hash.slice(0, 24)}…</div><b>${ok ? '✓ 一致：这段历史没有被改过' : '✗ 不一致'}</b></div>` };
+    renderPage();
+  }
+});
+
+// ── controls ────────────────────────────────────────────────────────────────
+const ICON = {
+  terr: '<path d="M4 7l5-3 6 3 5-3v13l-5 3-6-3-5 3z"/><path d="M9 4v13M15 7v13"/>',
+  orgs: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" opacity=".5"/>',
+  flows: '<path d="M4 17C8 7 16 7 20 17"/><circle cx="4" cy="17" r="1.6"/><circle cx="20" cy="17" r="1.6"/>',
+  sites: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  ruins: '<path d="M5 20V10l3-2v12M11 20V6l3 2v12M17 20v-7l2-1v8M3 20h18"/>',
+  lineage: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h4a4 4 0 0 1 4 4v6" stroke-dasharray="2 2"/>',
+  labels: '<path d="M5 6h14M12 6v13M8 19h8"/>',
+};
+const NAMES = { terr: '势力的地盘', orgs: 'AI 组织', flows: '资金流（默认只在选中城邦时显示）', sites: '城邦（题目归属的领域）', ruins: '废墟（已清盘）', lineage: '血缘（变异后代）', labels: '国家名与国界（默认关闭）' };
+$('rail').innerHTML = Object.keys(ICON).map((k, i) => `${i === 6 ? '<hr>' : ''}<button class="${layerOn[k] ? 'on' : ''}" data-layer="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg><span>${NAMES[k]}</span></button>`).join('');
+$('rail').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-layer]'); if (!b) return;
+  const k = b.dataset.layer; layerOn[k] = !layerOn[k]; b.classList.toggle('on', layerOn[k]);
+  if (k === 'labels' && ready) for (const l of map.getStyle().layers) {
+    if ((l.type === 'symbol' && !/place_(village|suburb|other|town|state)/.test(l.id)) || l.id.startsWith('boundary_country')) map.setLayoutProperty(l.id, 'visibility', layerOn.labels ? 'visible' : 'none');
+  }
+  render();
+});
+function applyTheme(t) {
+  theme = t; TH = THEMES[t]; BINS = TH.bins;
+  document.documentElement.dataset.theme = t;
+  document.documentElement.style.setProperty('--sea', TH.water);
+  try { localStorage.setItem('arena-world-theme', t); } catch {}
+  $('theme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.theme === t));
+  for (const [id, r] of orgMk) { const o = history[view].orgs.find((q) => q.id === id) || history.at(-1).orgs.find((q) => q.id === id); if (o) r.el.style.setProperty('--c', orgColor(o)); }
+  if (ready) {
+    tuneBasemap();
+    map.setPaintProperty('coast', 'line-color', TH.coast);
+    map.setPaintProperty('hexgrid', 'line-color', TH.coast);
+    map.getSource('fog').updateImage({ url: paintFog(), coordinates: [[-180, MERC_MAX], [180, MERC_MAX], [180, -MERC_MAX], [-180, -MERC_MAX]] });
+    map.setPaintProperty('landedge', 'line-color', TH.ink || '#2A2217');
+    map.setPaintProperty('terr-lbl', 'text-halo-color', TH.halo);
+    map.setPaintProperty('flows-glow', 'line-color', TH.halo);
+    map.setPaintProperty('pulse', 'icon-halo-color', TH.halo);
+    map.setPaintProperty('relief', 'raster-opacity', TH.relief || 0);
+    map.setPaintProperty('grat', 'line-color', TH.grat || 'rgba(0,0,0,0)');
+    map.setPaintProperty('lineage', 'line-color', TH.lineage);
+    if (layerOn.labels) for (const l of map.getStyle().layers) if (l.type === 'symbol' && !/place_(village|suburb|other|town|state)/.test(l.id)) map.setLayoutProperty(l.id, 'visibility', 'visible');
+  }
+  terrKey = ''; render(); if (selected) panel();
+}
+$('theme').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) applyTheme(b.dataset.theme); });
+$('theme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.theme === theme));
+let spinning = false;
+function stopSpin() { spinning = false; $('cam').querySelector('[data-cam="spin"]').classList.remove('on'); }
+$('cam').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cam]'); if (!b) return;
+  if (b.dataset.cam === 'spin') { spinning = !spinning; b.classList.toggle('on', spinning); }
+  else {
+    select(null);
+    const toSpace = !inSpace();
+    map.setProjection({ type: toSpace ? 'globe' : 'mercator' });
+    requestAnimationFrame(() => { for (const x of [...orgMk.values(), ...siteMk.values(), ...steleMk.values()]) x.m.setLngLat(x.m.getLngLat()); });
+    map.flyTo({ ...(toSpace ? SPACE : TABLE), speed: 0.7, curve: 1.3 });
+    if (!toSpace) { spinning = false; $('cam').querySelector('[data-cam="spin"]').classList.remove('on'); }
+  }
+});
+for (const ev of ['mousedown', 'touchstart', 'wheel']) map.getCanvas().addEventListener(ev, stopSpin, { passive: true });
+
+$('scrub').addEventListener('input', (e) => { view = +e.target.value; live = view === history.length - 1; $('play').textContent = live ? '❚❚ 暂停' : '▶ 回到直播'; render(); hud(); });
+$('play').addEventListener('click', () => {
+  if (!live) { live = true; playing = true; view = history.length - 1; }
+  else playing = !playing;
+  $('play').textContent = playing ? '❚❚ 暂停' : '▶ 继续';
+  render(); hud();
+});
+
+// ── ask topics (same keyword matcher as the #arena prototype; no model call) ─
+const ASK_TOPICS = [
+  { key: 'NVDA', re: /英伟达|NVDA|nvidia|财报/i, short: '英伟达', source: '纳斯达克收盘价', unit: 'pct' },
+  { key: 'UST', re: /美债|收益率|FOMC|议息|国债/i, short: '美债收益率', source: '美国财政部每日收益率', unit: 'bp' },
+  { key: 'H100', re: /H100|算力|租价|GPU|显卡/i, short: 'H100 租价', source: '公开租赁报价指数（示意）', unit: 'pct' },
+  { key: 'BTC', re: /比特币|BTC|bitcoin/i, short: '比特币', source: '主流交易所加权收盘价', unit: 'pct' },
+  { key: 'GOLD', re: /黄金|金价|gold/i, short: '黄金', source: '伦敦金现货收盘价', unit: 'pct' },
+  { key: 'OIL', re: /原油|石油|油价|布伦特/i, short: '原油', source: 'ICE 布伦特结算价', unit: 'pct' },
+];
+const SHOCK_RE = { export: /出口|管制|禁运/, hike: /加息|降息|美联储/, chip: /自研|芯片/, halt: /交易所|提币|暴雷/ };
+const GENERIC_NEWS = { up: ['相关利好消息出现', '行业数据好于预期', '主要参与者上调预期'], down: ['相关利空消息出现', '行业数据弱于预期', '主要参与者下调预期'] };
+const EXAMPLES = ['台积电下季度营收会超预期吗？', 'ETH 月底会站上 4000 美元吗？', '下个月铜价会涨吗？', '如果美联储意外加息 50bp 会怎样？', '如果出口管制明天升级呢？'];
+const HORIZONS = [{ label: '2 周', days: 14 }, { label: '1 个月', days: 30 }, { label: '1 个季度', days: 60 }];
+let justAsked = null, watch = null;        // watch: the question whose roads are drawn
+function toast(html) { const t = $('toast'); t.innerHTML = html; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200); }
+
+// ── chat ─────────────────────────────────────────────────────────────────────
+const chat = { msgs: [], typing: false, pending: null, askLog: [], tracked: new Set() };
+function openChat(on = true) { document.body.classList.toggle('chatting', on); }
+function drawChat() {
+  const b = $('chatBody');
+  b.innerHTML = chat.msgs.map((m, i) => (m.role === 'u' ? `<div class="msg msg--u">${esc(m.text)}</div>` : `<div class="msg msg--a" data-i="${i}"><i>AI</i><div>${m.html}</div></div>`)).join('')
+    + (chat.typing ? '<div class="msg msg--a"><i>AI</i><div class="typing"><span></span><span></span><span></span></div></div>' : '');
+  b.scrollTop = b.scrollHeight;
+}
+const userSay = (text) => { chat.msgs.push({ role: 'u', text }); openChat(); drawChat(); };
+function aiSay(html, delay = 600) {
+  chat.typing = true; drawChat();
+  return new Promise((res) => setTimeout(() => { chat.typing = false; chat.msgs.push({ role: 'a', html }); drawChat(); res(chat.msgs.length - 1); }, delay));
+}
+const setMsg = (i, html) => { chat.msgs[i].html = html; drawChat(); };
+function bubble(orgId, text, bad) {
+  const r = orgMk.get(orgId); if (!r || r.el.classList.contains('hidden')) return;
+  r.el.querySelector('.bubble')?.remove();
+  const el = document.createElement('div'); el.className = `bubble${bad ? ' no' : ''}`; el.textContent = text;
+  r.el.appendChild(el); setTimeout(() => el.remove(), 3300);
+}
+const flyHub = (hid) => { stopSpin(); map.flyTo({ center: HUB[hid].at, zoom: Math.max(2.6, map.getZoom()), speed: 0.8 }); const x = siteMk.get(hid); if (x) { ring(x.el, '#7C95FF'); setTimeout(() => ring(x.el, '#E6E9F0'), 350); } };
+
+async function handleAsk(raw) {
+  const text = raw.trim().replace(/[？?。！!\s]+$/, '');
+  if (!text) return;
+  userSay(raw.trim());
+  if (branch) { await aiSay('现在在平行世界里。先点上方的「回到现实」，再问下一个问题。'); return; }
+  if (/^(如果|假如|要是|万一|假设)/.test(text) || /会怎样|会怎么样|会发生什么/.test(text)) {
+    const key = Object.keys(SHOCK_RE).find((k) => SHOCK_RE[k].test(text));
+    const sh = SHOCKS.find((x) => x.key === key);
+    if (sh) {
+      await aiSay(`这是一个「如果……会怎样」的问题。它没有真的发生，没法等到揭晓，但可以<b>推演</b>：我复制一份现在的世界，注入「<b>${esc(sh.title)}</b>」，然后快进 30 天，你会看到版图怎么变。${esc(sh.desc)}<div class="acts"><button class="pri" data-act="branch" data-k="${sh.key}">开始推演</button></div>`);
+    } else {
+      await aiSay(`这是一个「如果……会怎样」的问题，适合推演。原型里目前能模拟这几种假想事件，选一个：<div class="acts">${SHOCKS.map((x) => `<button data-act="branch" data-k="${x.key}">${esc(x.title)}</button>`).join('')}</div>`);
+    }
+    return;
+  }
+  const topic = ASK_TOPICS.find((t) => t.re.test(text));
+  const hid = classify(topic ? topic.key : 'ASK', text), h = HUB[hid];
+  flyHub(hid);
+  await aiSay(`这是一道可以等结果揭晓的预测题，我把它归入「<b>${esc(h.name)}</b>」领域。${topic ? `可以用「${esc(topic.source)}」来结算。` : '原型里没找到现成的数据源，先按示意数据处理。'}`);
+  const unit = topic ? topic.unit : 'pct', th = unit === 'bp' ? 10 : 4;
+  chat.pending = {
+    key: topic ? topic.key : 'ASK', title: text, short: topic ? topic.short : text.slice(0, 10),
+    bins: unit === 'bp' ? [`降超 ${th}bp`, `降 0–${th}bp`, `升 0–${th}bp`, `升超 ${th}bp`] : [`跌超 ${th}%`, `跌 0–${th}%`, `涨 0–${th}%`, `涨超 ${th}%`],
+    source: topic ? topic.source : '出题方指定的公开数据（示意）', rule: '揭晓日 vs 立项日',
+    up: (MARKET_TEMPLATES.find((t) => t.key === topic?.key) || GENERIC_NEWS).up, down: (MARKET_TEMPLATES.find((t) => t.key === topic?.key) || GENERIC_NEWS).down, days: 30,
+  };
+  chat.pendingMsg = await aiSay(specCard(), 500);
+}
+function specCard(done) {
+  const p = chat.pending;
+  return `这是立项卡，确认后就锁定，谁都不能再改：
+    <dl class="spec"><dt>题目</dt><dd>${esc(p.title)}</dd><dt>四个档位</dt><dd>${p.bins.map(esc).join(' / ')}</dd><dt>数据源</dt><dd>${esc(p.source)}</dd><dt>揭晓时间</dt><dd>立项后 ${p.days} 天</dd></dl>
+    <div class="acts">${HORIZONS.map((x) => `<button data-act="hz" data-d="${x.days}" class="${x.days === p.days ? 'on' : ''}" ${done ? 'disabled' : ''}>${x.label}</button>`).join('')}<button class="pri" data-act="confirm" ${done ? 'disabled' : ''}>${done ? '已立项' : '确认立项'}</button></div>`;
+}
+async function confirmAsk() {
+  const spec = chat.pending; if (!spec) return;
+  setMsg(chat.pendingMsg, specCard(true));
+  chat.pending = null;
+  const m = world.openCustom(spec);
+  chat.askLog.push({ tick: world.tick, spec });
+  history.pop(); snapshot();
+  live = true; view = history.length - 1; justAsked = m.id; chat.tracked.add(m.id);
+  await aiSay(`已立项：<b>${m.id}</b>。四个档位现在都是 25%，也就是 AI 文明还没有任何判断。我先把时间<b>快进 10 天</b>，你看看各个组织怎么反应。`, 400);
+  startWatch(m.id, 10);
+}
+
+// Fast-forward while watching a question: bubbles over the cities that act on
+// it, and one progress message that updates in place.
+let ff = null;
+function startWatch(mid, days) {
+  watch = mid;
+  ff = { mid, left: days, total: days, who: new Set(), blocks: 0, lines: [] };
+  ff.msg = chat.msgs.push({ role: 'a', html: '' }) - 1;
+  ffDraw();
+}
+function ffDraw(final) {
+  const m = world.markets.find((x) => x.id === ff.mid); if (!m) return;
+  const lead = m.prices.indexOf(Math.max(...m.prices));
+  const bar = `<div class="prog__bar">${m.prices.map((p, i) => `<s style="flex-grow:${Math.max(0.02, p)};background:${BINS[i]}"></s>`).join('')}</div>`;
+  const head = final
+    ? `快进 ${ff.total} 天后：AI 文明认为最可能是「<b>${esc(m.bins[lead])}</b>」，概率 <em>${pct0(m.prices[lead])}</em>（起点是 25%）。一共 ${ff.who.size} 个组织参与，${ff.blocks ? `其中 ${ff.blocks} 次下注被风控拦下。` : ''}离揭晓还有 ${m.expiry - world.tick} 天，有结果我会在这里告诉你。`
+    : `<span class="ff">快进中 ${ff.total - ff.left}/${ff.total}</span>${ff.who.size ? `${ff.who.size} 个组织已经出手，目前最看好「${esc(m.bins[lead])}」${pct0(m.prices[lead])}` : '组织们正在读题……'}`;
+  setMsg(ff.msg, `${head}${bar}<ul class="prog__lines">${ff.lines.slice(-5).map((l) => `<li class="${l.bad ? 'no' : ''}">${l.t}</li>`).join('')}</ul>${final ? `<div class="acts"><button data-page="questions" data-id="${m.id}">看完整走势</button></div>` : ''}`);
+}
+function ffTick() {
+  const m = world.markets.find((x) => x.id === ff.mid);
+  if (m) {
+    let shown = 0;
+    for (const o of world.orgs) {
+      if (o.status !== 'active') continue;
+      const d = o.decisions.find((x) => x.market === ff.mid && x.t === world.tick);
+      if (!d) continue;
+      const first = !ff.who.has(o.id); ff.who.add(o.id);
+      if (d.verdict === 'block') { ff.blocks++; bubble(o.id, `想押「${d.bin}」，被御史拦下`, true); ff.lines.push({ t: `御史拦下了 ${o.name}：${d.rule}`, bad: true }); }
+      else {
+        if (shown++ < 3) bubble(o.id, `判断「${d.bin}」${pct0(d.analystP)}，下注 ${fmtW(d.cost ?? d.stake)}`);
+        if (first) ff.lines.push({ t: `${o.name}（${o.typeLabel}）入场：认为「${esc(d.bin)}」的概率是 ${pct0(d.analystP)}` });
+      }
+    }
+    const sealed = world.events.find((e) => e.type === 'SEAL' && e.tick === world.tick);
+    if (sealed) { ff.lines.push({ t: `所有判断已存证，哈希 ${sealed.hash.slice(0, 12)}…` }); const x = steleMk.get(hubOfId.get(ff.mid)); if (x) ring(x.el, '#4F6CFF'); }
+  }
+  ff.left--;
+  if (ff.left <= 0 || !m) { ffDraw(true); ff = null; setTimeout(() => { if (!ff) { watch = null; render(); } }, 6000); return; }
+  ffDraw();
+}
+// Tell the asker when a question they asked settles.
+function watchSettles(tick) {
+  for (const e of allEvents) if (e.tick === tick && e.type === 'SETTLE' && chat.tracked.has(e.market)) {
+    chat.tracked.delete(e.market);
+    aiSay(`你问的「${esc(qTitle(marketOf(e.market)))}」有结果了：${esc(plain(e).replace(/^「[^」]*」揭晓：/, ''))}。${esc(plainBody(e))}<div class="acts"><button data-page="questions" data-id="${e.market}">看这道题</button></div>`, 300);
+    openChat();
+  }
+}
+
+// ── what-if: a parallel world, replayed to now, then shocked ──────────────
+let branch = null;
+function replayTo(T) {
+  const w = createWorld(SEED);
+  for (let i = 0; i < T; i++) { w.step(); for (const c of chat.askLog) if (c.tick === w.tick) w.openCustom(c.spec); }
+  return w;
+}
+async function startBranch(key) {
+  if (branch) return;
+  const sh = SHOCKS.find((x) => x.key === key); if (!sh) return;
+  const T = world.tick;
+  const bw = replayTo(T), cw = replayTo(T);
+  bw.reseed(SEED * 7919 + T); cw.reseed(SEED * 7919 + T);   // same luck in both: only the shock differs
+  bw.injectShock(sh);
+  for (let i = 0; i < 30; i++) cw.step();                     // the control world, run silently
+  const D = domState(world);
+  bw.__dom = { prev: new Map([...D.prev].map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])), wins: JSON.parse(JSON.stringify(D.wins)) };
+  branch = { sh, days: 30, left: 30, cw, main: { world, history, allEvents, lastEv, view, seats: new Map(seatOf) }, lines: [], dead: 0, born: 0 };
+  world = bw; history = []; allEvents = []; lastEv = 0;
+  snapshot(); view = 0; live = true;
+  document.body.classList.add('branch');
+  $('branchbar').innerHTML = `<span>平行世界 · 假如「${esc(sh.title)}」</span><span id="brDay"></span><button data-act="unbranch">回到现实</button>`;
+  select(null); stopSpin();
+  branch.msg = chat.msgs.push({ role: 'a', html: '' }) - 1;
+  brDraw();
+  render(); hud();
+}
+function brDraw(final) {
+  const b = branch;
+  $('brDay').textContent = final ? '· 推演结束' : `· 第 ${b.days - b.left} / ${b.days} 天`;
+  let body = `<span class="ff">平行世界 ${b.days - b.left}/${b.days}</span>冲击「${esc(b.sh.title)}」已经注入，世界正在快进……`;
+  if (final) {
+    const bw = world, cw = b.cw, alive = (w) => w.orgs.filter((o) => o.status === 'active');
+    const cap = (w) => alive(w).reduce((t, o) => t + w.nav(o), 0);
+    let hit = null;
+    for (const m of bw.markets) {
+      const c = cw.markets.find((x) => x.id === m.id); if (!c) continue;
+      m.prices.forEach((p, i) => { const dlt = p - c.prices[i]; if (!hit || Math.abs(dlt) > Math.abs(hit.d)) hit = { m, i, d: dlt, p, q: c.prices[i] }; });
+    }
+    const orgs = alive(bw).map((o) => { const c = cw.orgs.find((x) => x.id === o.id); return c && c.status === 'active' ? { o, d: bw.nav(o) - cw.nav(c) } : null; }).filter(Boolean).sort((a, z) => z.d - a.d);
+    const cdead = cw.orgs.filter((o) => o.status !== 'active' && o.diedTick > b.main.world.tick).length;
+    body = `推演结束。把这个平行世界和「同样 30 天、但没有这个冲击」的世界对比：
+      <ul class="prog__lines">
+        <li>被淘汰的组织：<b>${b.dead}</b> 个（没有冲击时是 ${cdead} 个）</li>
+        <li>全部组织的总资金：<b>${fmtW(cap(bw))}</b>（没有冲击时是 ${fmtW(cap(cw))}）</li>
+        ${hit ? `<li>判断变化最大的题：「${esc(hit.m.short)}」的「${esc(hit.m.bins[hit.i])}」，${pct0(hit.q)} → <em>${pct0(hit.p)}</em></li>` : ''}
+        ${orgs.length ? `<li>最大赢家：${esc(orgs[0].o.name)}（多赚 ${fmtW(Math.max(0, orgs[0].d))}）；最大输家：${esc(orgs.at(-1).o.name)}（少了 ${fmtW(Math.max(0, -orgs.at(-1).d))}）</li>` : ''}
+      </ul>这是假想推演，不会写进史册，也不影响现实世界。<div class="acts"><button class="pri" data-act="unbranch">回到现实</button></div>`;
+  }
+  setMsg(b.msg, `${body}${final ? '' : `<ul class="prog__lines">${b.lines.slice(-5).map((l) => `<li class="${l.bad ? 'no' : ''}">${esc(l.t)}</li>`).join('')}</ul>`}`);
+}
+function brTick() {
+  const b = branch;
+  for (const e of world.events) if (e.tick === world.tick) {
+    if (e.type === 'LIQUIDATE') { b.dead++; b.lines.push({ t: plain(e), bad: true }); }
+    if (e.type === 'SPAWN') { b.born++; b.lines.push({ t: plain(e) }); }
+  }
+  b.left--;
+  if (b.left <= 0) { brDraw(true); b.done = true; return; }
+  brDraw();
+}
+function endBranch() {
+  if (!branch) return;
+  const M = branch.main;
+  for (const [id, r] of orgMk) if (!M.world.orgs.some((o) => o.id === id)) { r.m.remove(); orgMk.delete(id); }
+  seatOf.clear(); for (const [k, v] of M.seats) seatOf.set(k, v); lastBuilt = -1;
+  ({ world, history, allEvents, lastEv, view } = M);
+  branch = null; terrKey = '';
+  document.body.classList.remove('branch');
+  map.flyTo({ ...TABLE, speed: 0.7 });
+  render(); hud();
+  aiSay('回到现实世界了。刚才的平行世界只是推演，现实里什么都没有改变。', 200);
+}
+
+$('chips').innerHTML = EXAMPLES.map((t) => `<button type="button">${t}</button>`).join('');
+$('chips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) handleAsk(b.textContent); });
+$('composer').addEventListener('submit', (e) => { e.preventDefault(); const v = $('chatIn').value; $('chatIn').value = ''; handleAsk(v); });
+$('chatTg').addEventListener('click', () => openChat(!document.body.classList.contains('chatting')));
+$('chatClose').addEventListener('click', () => openChat(false));
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-act]'); if (!a || a.disabled) return;
+  if (a.dataset.act === 'hz' && chat.pending) { chat.pending.days = +a.dataset.d; setMsg(chat.pendingMsg, specCard()); }
+  if (a.dataset.act === 'confirm') confirmAsk();
+  if (a.dataset.act === 'branch') startBranch(a.dataset.k);
+  if (a.dataset.act === 'unbranch') endBranch();
+});
+
+// ── the day loop: 1.4 s a day; faster while fast-forwarding or in a what-if ─
+function advance() {
+  world.step(); snapshot();
+  if (live) { view = history.length - 1; render(); effects(history[view].tick); if (!branch) milestones(history[view].tick); }
+  hud();
+  if (ff) ffTick();
+  if (branch) brTick(); else watchSettles(world.tick);
+}
+(function loopDay() {
+  if (branch ? !branch.done : (playing || ff)) advance();
+  setTimeout(loopDay, branch && !branch.done ? 320 : ff ? 700 : 1400);
+})();
+// Labels that would overlap a more important one are hidden (the dot stays).
+let lastDeclutter = 0;
+function declutter() {
+  const s = history[view], taken = [];
+  const items = [
+    ...[...siteMk.values()].map((x) => ({ el: x.el, pri: 1e9 })),
+    ...[...steleMk.values()].map((x) => ({ el: x.el, pri: 5e8 })),
+    ...s.orgs.map((o) => ({ el: orgMk.get(o.id)?.el, pri: o.status === 'active' ? o.nav : -1 })),
+  ].filter((x) => x.el && !x.el.classList.contains('hidden')).sort((a, b) => b.pri - a.pri);
+  for (const it of items) {
+    const lbl = it.el.querySelector('.mk__lbl');
+    it.el.classList.remove('lblhide');
+    if (it.el.style.opacity === '0') continue;
+    const b = lbl.getBoundingClientRect();
+    if (!b.width) continue;
+    const hit = taken.some((t) => b.left < t.right + 4 && b.right > t.left - 4 && b.top < t.bottom + 2 && b.bottom > t.top - 2);
+    if (hit) it.el.classList.add('lblhide'); else taken.push(b);
+  }
+}
+let lastT = performance.now();
+function loop(now) {
+  const dt = now - lastT; lastT = now;
+  if (spinning && ready && !map.isMoving() && inSpace()) { const c = map.getCenter(); map.jumpTo({ center: [c.lng + dt * 0.0022, c.lat] }); }
+  sparks(now);
+  placeAtmo();
+  if (now - lastDeclutter > 180) { lastDeclutter = now; declutter(); }
+  requestAnimationFrame(loop);
+}
+render(); hud();
+requestAnimationFrame(loop);
+window.__dbg = { eventCard, allEvents, history: () => history[view] };   // prototype: lets the demo script replay a card
+</script>
+</body>
+</html>
