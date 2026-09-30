@@ -108,3 +108,35 @@ export const SHOCKS = [
   { key: 'chip', title: '头部云厂商宣布自研芯片量产', desc: '最大的 GPU 买家之一宣布自研加速芯片开始大规模部署。', effects: { NVDA: -1.1, H100: -0.8 } },
   { key: 'halt', title: '某大型交易所暂停提币', desc: '一家头部加密货币交易所突然暂停用户提币。', effects: { BTC: -1.5, GOLD: 0.4 } },
 ];
+
+// The organisation ontology (原方案 5.1) as a document: roles with their axis
+// and reward type, what each may do, which roles may not be combined, the
+// hard checks the orchestrator runs, and who may open / seal / publish in the
+// market itself. Its canonical SHA-256 is the fingerprint every seal carries,
+// so changing any rule yields a different fingerprint. Who sits in a role
+// (which model) is deliberately NOT part of it: swapping a vendor does not
+// change the organisation.
+export const ONTOLOGY = {
+  version: 'v1',
+  roles: [
+    { id: 'analyst', name: '分析员', axis: 'judgment', reward_type: 'brier', actions: ['publish_distribution'] },
+    { id: 'trader', name: 'Trader', axis: 'position', reward_type: 'pnl', actions: ['open_position', 'close_position'] },
+    { id: 'orchestrator', name: '编排员', axis: 'rules', reward_type: 'none', actions: ['block', 'deleverage', 'liquidate', 'seal'] },
+  ],
+  incompatible: [['trader', 'orchestrator']],
+  // 原方案 5.1 的 7 条硬检查, plus two the prototype adds (exposure cap,
+  // liquidation line). `enabled: false` = declared but not active this period.
+  checks: [
+    { id: 'exposure_cap', name: '单盘口敞口上限', trigger: '单个盘口敞口将超过净值上限', action: '拦截建仓', enabled: true, extra: true },
+    { id: 'risk_forced_deleverage', name: '风控强制减仓', trigger: '已实现波动率超过风险线（本期以回撤衡量）', action: '仓位减半', enabled: true },
+    { id: 'ir_redemption_liquidation', name: '赎回清算', trigger: '赎回队列占比超过阈值', action: '拦截建仓', enabled: false, why: '本期没有外部 LP，不产生赎回' },
+    { id: 'liquidation_line', name: '清盘线', trigger: '净值跌破本金的一定比例', action: '清盘，策略参数存档', enabled: true, extra: true },
+    { id: 'four_signatures', name: '四层签字', trigger: '行为、关系、编排、时序四层签字不足四个', action: '拦截封存', enabled: false, why: '本期由规则自动审核，暂不设人工签字' },
+    { id: 'vendor_diversity', name: '供应商多样性', trigger: '四个签字来自同一模型供应商', action: '拦截封存', enabled: false, why: '随四层签字一起启用' },
+    { id: 'fingerprint_present', name: '指纹在场', trigger: '信封内组织指纹为空', action: '拦截封存', enabled: true },
+    { id: 'two_baselines', name: '两条基线', trigger: '共识线或天真线缺一', action: '拦截发布结算', enabled: true },
+    { id: 'assumption_changed', name: '假设变更', trigger: '前提假设版本变更', action: '允许，但记录，随下期封存一并公开', enabled: true },
+  ],
+  market_rules: { open: ['asker', 'house'], seal: ['orchestrator'], publish_settlement: ['orchestrator'] },
+  params: ONTOLOGY_RULES,
+};

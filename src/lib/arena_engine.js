@@ -11,7 +11,7 @@
 
 import {
   TRADERS, RESEARCH, KOLS, KOL_LINES, MARKET_TEMPLATES,
-  NEW_ORG_NAMES, ATTRIBUTION, ONTOLOGY_RULES as RULES,
+  NEW_ORG_NAMES, ATTRIBUTION, ONTOLOGY_RULES as RULES, ONTOLOGY,
 } from '../data/arena_seed.js';
 
 const NB = 4;
@@ -45,6 +45,24 @@ export function lmsrPrices(q, b) {
 const softmax = (v) => lmsrPrices(v, 1);
 export const argmax = (v) => v.reduce((bi, x, i) => (x > v[bi] ? i : bi), 0);
 export const brier = (p, outcome) => p.reduce((s, x, i) => s + (x - (i === outcome ? 1 : 0)) ** 2, 0);
+// Log score (原方案 5.4 的辅助分): −ln p(落档), lower is better; a flat 25% scores ln 4 ≈ 1.386.
+export const logScore = (p, outcome) => -Math.log(Math.max(p[outcome], 1e-6));
+
+// Canonical JSON, the prototype's stand-in for 原方案 5.1's normalisation: object
+// keys sorted by code point at every level, numbers fixed to 6 decimals, no
+// whitespace. Two parties serialising the same value get the same bytes, so
+// anyone can recompute a hash or a fingerprint from the published content.
+export function canonical(v) {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  }
+  if (typeof v === 'number') return JSON.stringify(Number.isInteger(v) ? v : +v.toFixed(6));
+  return JSON.stringify(v);
+}
+// Organisation fingerprint: SHA-256 of the canonical ontology; 64 hex on the
+// envelope, the first 16 for display.
+export const ontologyFingerprint = (doc = ONTOLOGY) => sha256Hex(canonical(doc));
 
 // Synchronous SHA-256 (UTF-8 in, hex out) so seals are real hashes that anyone
 // can recompute from the payload, even during the synchronous prefill.
@@ -117,11 +135,15 @@ export function createWorld(seed = 1) {
   const POOL = TRADERS.reduce((s, t) => s + t.capital, 0);
   const B = (0.02 * POOL * 5) / Math.log(NB);
 
+  // A copy, not the shared seed object: a "change the rules" what-if branch
+  // edits its own world's rules without touching the main world.
+  const R = { ...RULES };
+
   const w = {
     tick: 0,
     b: B,
-    rules: RULES,
-    fingerprint: sha256Hex(JSON.stringify(RULES)).slice(0, 16),
+    rules: R,
+    fingerprint: null,        // set below, once sha256Hex is in scope
     orgs: [],
     markets: [],
     archive: [],
@@ -199,6 +221,8 @@ export function createWorld(seed = 1) {
       openTick: w.tick, expiry: w.tick + dur,
       hist: [{ t: w.tick, p: start.slice() }],
       seals: [], scored: null, lastNews: null, newsCount: 0, asked: !!custom,
+      impact: {},             // orgId → how much its trades moved each bin's price
+      newsLog: [],            // {tick, text, dir} — every headline this market saw
     };
     w.markets.push(m);
     addEvent('OPEN', `开盘 ${m.id} · ${m.short}`, `${custom ? '出题方提交的新题。' : ''}${m.title}。${dur} 天后揭晓，四档初始价各 25%。`, { market: m.id });
@@ -219,9 +243,19 @@ export function createWorld(seed = 1) {
     const cost = lmsrCost(m.q, B) - c0;
     o.cash -= cost;
     pos(o, m)[i] += lo;
-    m.prices = lmsrPrices(m.q, B);
+    reprice(o, m);
     w._volNow += cost;
     return { shares: lo, cost };
+  }
+
+  // Every price change comes from a trade, so crediting each trade's move to
+  // the organisation that made it decomposes the price exactly:
+  // 25% + Σ impacts = the current price, bin by bin.
+  function reprice(o, m) {
+    const before = m.prices;
+    m.prices = lmsrPrices(m.q, B);
+    const acc = (m.impact[o.id] ||= [0, 0, 0, 0]);
+    m.prices.forEach((p, k) => { acc[k] += p - before[k]; });
   }
 
   function sell(o, m, i, shares) {
@@ -230,7 +264,7 @@ export function createWorld(seed = 1) {
     const proceeds = c0 - lmsrCost(m.q, B);
     o.cash += proceeds;
     pos(o, m)[i] -= shares;
-    m.prices = lmsrPrices(m.q, B);
+    reprice(o, m);
     w._volNow += proceeds;
     return proceeds;
   }
@@ -291,6 +325,43 @@ export function createWorld(seed = 1) {
     return softmax(lg);
   }
 
+  // The analyst's one-line why, in the voice of its type. Built from the same
+  // state the belief model used, so the words match what drove the number.
+  function reasonFor(o, m, i) {
+    const bin = `「${m.bins[i]}」`;
+    const h = m.hist;
+    const news = m.newsLog.at(-1);
+    switch (o.type) {
+      case 'trend': {
+        const past = h[Math.max(0, h.length - 4)].p[i];
+        return `过去 3 天${bin}从 ${pct(past)} 走到 ${pct(m.prices[i])}，趋势还在，顺势加仓。`;
+      }
+      case 'arb': {
+        const win = h.slice(-6);
+        const ma = win.reduce((s, x) => s + x.p[i], 0) / win.length;
+        return `${bin}现在 ${pct(m.prices[i])}，近 6 天均值 ${pct(ma)}，偏得太远，押它回归。`;
+      }
+      case 'macro':
+        return news ? `综合近期消息，最近一条是「${news.text}」，基本面指向${bin}。` : `从基本面看，${bin}被低估了。`;
+      case 'event':
+        return news && news.tick === w.tick ? `今天的消息「${news.text}」直接影响${bin}，抢在别人前面动手。` : `没有新消息，按之前的判断在${bin}上小仓位试探。`;
+      case 'vc':
+        return `${bin}只有 ${pct(m.prices[i])}，赔率够高，押一个小概率大回报。`;
+      case 'short': {
+        const top = argmax(m.prices);
+        return top === i ? `市场对${bin}的共识还不算过热，先跟着看。` : `共识过度集中在「${m.bins[top]}」（${pct(m.prices[top])}），反向押${bin}。`;
+      }
+      case 'retail_hot':
+        return `KOL 都在喊${bin}，赶紧跟上。`;
+      case 'retail_contra':
+        return `大家都在追热点，我们反着来，押${bin}。`;
+      case 'retail_dca':
+        return `研究所最新研报看好${bin}，按计划小额定投。`;
+      default:
+        return `判断${bin}被低估。`;
+    }
+  }
+
   function pushDecision(o, d) {
     o.decisions.unshift(d);
     if (o.decisions.length > 40) o.decisions.length = 40;
@@ -328,10 +399,11 @@ export function createWorld(seed = 1) {
     const d = {
       t: w.tick, market: m.id, short: m.short, bin: m.bins[i],
       analystP: q[i], price, f, stake, verdict: 'pass', rule: null,
+      reason: reasonFor(o, m, i),
     };
-    if (exposure + stake > RULES.maxMarketExposure * N) {
+    if (exposure + stake > R.maxMarketExposure * N) {
       d.verdict = 'block';
-      d.rule = `单盘口敞口将达 ${pct((exposure + stake) / N)}，超过 ${pct(RULES.maxMarketExposure)} 上限`;
+      d.rule = `单盘口敞口将达 ${pct((exposure + stake) / N)}，超过 ${pct(R.maxMarketExposure)} 上限`;
       o.blocks++;
       pushDecision(o, d);
       if (rand() < 0.12) {
@@ -362,7 +434,7 @@ export function createWorld(seed = 1) {
   function risk(o) {
     const N = nav(o);
     o.peak = Math.max(o.peak, N);
-    if (N < o.initial * RULES.liquidationLine) {
+    if (N < o.initial * R.liquidationLine) {
       closeAll(o);
       o.status = 'liquidated';
       o.diedTick = w.tick;
@@ -372,7 +444,7 @@ export function createWorld(seed = 1) {
       return;
     }
     if (o.cooldown > 0) { o.cooldown--; return; }
-    if (N < o.peak * (1 - RULES.maxDrawdown)) {
+    if (N < o.peak * (1 - R.maxDrawdown)) {
       for (const mid of Object.keys(o.positions)) {
         const m = marketById(mid);
         if (!m) continue;
@@ -380,7 +452,7 @@ export function createWorld(seed = 1) {
       }
       o.cooldown = 15;
       o.delevers++;
-      addEvent('DELEVER', `风控强平 · ${o.name}`, `回撤 ${pct(1 - N / o.peak)}，超过 ${pct(RULES.maxDrawdown)} 线，所有仓位减半。`, { org: o.id });
+      addEvent('DELEVER', `风控强平 · ${o.name}`, `回撤 ${pct(1 - N / o.peak)}，超过 ${pct(R.maxDrawdown)} 线，所有仓位减半。`, { org: o.id });
     }
   }
 
@@ -413,6 +485,7 @@ export function createWorld(seed = 1) {
         m.s = m.s.map((x, i) => x + vec[i] * 0.8);
         const text = pick(dir > 0 ? m.tpl.up : m.tpl.down);
         m.lastNews = { tick: w.tick, vec, text, dir };
+        m.newsLog.push({ tick: w.tick, text, dir });
         m.newsCount++;
         addEvent('NEWS', text, `${m.short} · ${dir > 0 ? '利多' : '利空'}。首批送达：宏观、事件驱动基金；散户稍后经 KOL 获知。`, { market: m.id });
       }
@@ -435,22 +508,52 @@ export function createWorld(seed = 1) {
 
   // ── sealing & settlement ──────────────────────────────────────────────────
 
+  // The reasoning chain an envelope carries: who holds the leading bin, who
+  // bets against it, and the headline that moved it last. Built from state, so
+  // it is deterministic and anyone replaying the world gets the same words.
+  function reasoningChain(m) {
+    const top = argmax(m.prices);
+    const holders = w.orgs
+      .map((o) => ({ o, P: o.positions[m.id] }))
+      .filter((x) => x.P)
+      .map(({ o, P }) => ({ o, lead: Math.max(0, P[top]) * m.prices[top], other: P.reduce((s, x, i) => (i === top ? s : s + Math.max(0, x) * m.prices[i]), 0) }));
+    const pro = holders.filter((h) => h.lead > 500).sort((a, b) => b.lead - a.lead).slice(0, 2).map((h) => h.o.name);
+    const con = holders.filter((h) => h.other > h.lead && h.other > 500).sort((a, b) => b.other - a.other).slice(0, 1).map((h) => h.o.name);
+    const news = m.newsLog.at(-1);
+    return `市场给「${m.bins[top]}」${pct(m.prices[top])}。`
+      + `${pro.length ? `主要看多这一档的是${pro.join('、')}` : '这一档暂时没有集中持仓'}`
+      + `${con.length ? `；${con[0]}押在其他档位` : ''}。`
+      + `${news ? `最近一条推动价格的消息是「${news.text}」（第 ${news.tick} 天）。` : ''}`;
+  }
+
+  // 原方案 5.4 的封存信封, one per open market.
+  function envelope(m) {
+    return {
+      topic_ref: { id: m.id, title: m.title, source: m.source, rule: m.rule, open_day: m.openTick, settle_day: m.expiry, bins: m.bins },
+      probability_tree: Object.fromEntries(m.bins.map((b, i) => [`bin_${i + 1}`, +m.prices[i].toFixed(4)])),
+      sampling_error: null,
+      reasoning_chain: reasoningChain(m),
+      assumption_version: 'v1',
+      falsification_condition: `若揭晓前「${m.source}」停止发布或更改口径，本判断作废。`,
+      ontology_fingerprint: w.fingerprint,
+      signatures: [],
+      role_models: { analyst: '模拟：按组织类型的公式', trader: '凯利公式', orchestrator: 'ontology 硬规则' },
+    };
+  }
+
   function seal() {
     if (!w.markets.length) return;
     const n = w.seals.length + 1;
-    const payload = {
-      n, day: w.tick, fingerprint: w.fingerprint,
-      markets: w.markets.map((m) => ({ id: m.id, p: m.prices.map((x) => +x.toFixed(4)) })),
-    };
-    const json = JSON.stringify(payload);
+    const payload = { n, day: w.tick, envelopes: w.markets.map(envelope) };
+    const json = canonical(payload);
     const hash = sha256Hex(json);
-    w.seals.unshift({ n, tick: w.tick, hash, json });
+    w.seals.unshift({ n, tick: w.tick, hash, json, markets: w.markets.map((m) => m.id) });
     for (const m of w.markets) {
       const rec = { n, tick: w.tick, hash, p: m.prices.slice() };
       m.seals.push(rec);
-      if (m.seals.length === RULES.scoredSealIndex + 1) m.scored = rec;
+      if (m.seals.length === R.scoredSealIndex + 1) m.scored = rec;
     }
-    addEvent('SEAL', `第 ${n} 号封存`, `${w.markets.length} 个盘口的价格快照 · 组织指纹 ${w.fingerprint}`, { hash });
+    addEvent('SEAL', `第 ${n} 号封存`, `${w.markets.length} 个盘口的封存信封 · 组织指纹 ${w.fingerprint.slice(0, 16)}`, { hash });
   }
 
   function settle(m) {
@@ -482,7 +585,8 @@ export function createWorld(seed = 1) {
     const entry = {
       id: m.id, title: m.title, short: m.short, bins: m.bins, openTick: m.openTick, settleTick: w.tick,
       outcome, judged, final: m.prices.slice(), human: m.human, brier: b, naive, consensus,
-      checks, hit, attribution, scoredSeal: m.scored, hist: m.hist,
+      log: logScore(judged, outcome), naiveLog: logScore([0.25, 0.25, 0.25, 0.25], outcome), consensusLog: logScore(m.human, outcome),
+      checks, hit, attribution, scoredSeal: m.scored, hist: m.hist, impact: m.impact, source: m.source, rule: m.rule,
     };
     w.archive.unshift(entry);
     addEvent('SETTLE', `揭晓 ${m.id} · ${m.short}`,
@@ -509,12 +613,13 @@ export function createWorld(seed = 1) {
     for (const o of w.orgs) if (o.status === 'active') o.navHist.push({ t: w.tick, v: nav(o) });
     w.volume.push(w._volNow);
     if (w.volume.length > 400) w.volume.shift();
-    if (w.tick % RULES.sealEvery === 0) seal();
+    if (w.tick % R.sealEvery === 0) seal();
     for (const m of [...w.markets]) if (w.tick >= m.expiry) settle(m);
     while (w.markets.length < OPEN_MARKETS) openMarket();
     if (w._spawnAt != null && w.tick >= w._spawnAt) { w._spawnAt = null; spawn(); }
   }
 
+  w.fingerprint = ontologyFingerprint({ ...ONTOLOGY, params: { ...R } });
   TRADERS.forEach((d) => w.orgs.push(makeOrg(d)));
   for (let i = 0; i < OPEN_MARKETS; i++) openMarket(10 + i * 7);
 
@@ -538,6 +643,12 @@ export function createWorld(seed = 1) {
 
   w.step = step;
   w.reseed = (s) => { rand = mulberry32(s); };
+  // 组织压力测试 / 私有分叉 (原方案 5.1): change the rules — a new parallel
+  // economy, so a new fingerprint.
+  w.setRules = (patch) => {
+    Object.assign(R, patch);
+    w.fingerprint = ontologyFingerprint({ ...ONTOLOGY, params: { ...R } });
+  };
   // A question submitted by an outside asker (原方案 1.2 模拟盘: 别人丢题目进来).
   // `spec` has the template fields (key, title, short, bins, source, rule,
   // up, down) plus `days` until it settles. Callers replaying the world for a
