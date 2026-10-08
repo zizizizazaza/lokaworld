@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 组织档案馆</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#111214;text-decoration:none}
+.r-num{font-family:'Archivo','Noto Sans SC',sans-serif;font-style:italic;font-weight:800;letter-spacing:-.01em}
+.r-chrome{background-image:linear-gradient(180deg,#5C646D 0%,#0E1013 46%,#8F99A3 54%,#1C2024 78%,#4A525A 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.r-card{background:#FFFFFF;border-top:3px solid #111214;border-radius:4px;box-shadow:0 0 0 1px rgba(20,24,30,.06),0 14px 32px rgba(40,50,60,.08)}
+.r-plate{background:#111214;color:#FFFFFF;border-radius:3px;transform:skewX(-10deg)}
+.r-h{margin:0;font-size:15px;font-weight:900;font-style:italic}
+.r-cap{font-family:'Archivo',sans-serif;font-size:10px;font-weight:900;font-style:italic;letter-spacing:.16em;color:#6B737C}
+.r-btn{min-height:38px;padding:0 14px;border:0;border-radius:3px;transform:skewX(-10deg);font:inherit;font-size:13px;font-weight:900;font-style:italic;cursor:pointer;white-space:nowrap}
+.r-y{background:linear-gradient(180deg,#FFEB52,#FFC800);color:#111214;box-shadow:0 6px 16px rgba(255,190,0,.3)}
+.r-k{background:#111214;color:#FFFFFF}
+.r-w{background:#FFFFFF;color:#111214;box-shadow:inset 0 0 0 1.5px #111214}
+.r-in{animation:rIn .55s cubic-bezier(.2,.8,.2,1) both}
+.r-left{animation:rLeft .7s cubic-bezier(.2,.8,.2,1) both}
+.r-stripe{display:block;height:5px;transform-origin:0 50%;background:linear-gradient(90deg,#111214 0 22%,#FFD60A 22% 100%);animation:rGrow .8s .3s cubic-bezier(.2,.8,.2,1) both}
+button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2px}
+@keyframes rIn{0%{opacity:0;translate:0 14px}100%{opacity:1;translate:0 0}}
+@keyframes rLeft{0%{opacity:0;translate:-36px 0}100%{opacity:1;translate:0 0}}
+@keyframes rGrow{0%{transform:skewX(-30deg) scaleX(0)}100%{transform:skewX(-30deg) scaleX(1)}}
+@media (prefers-reduced-motion: reduce){.r-in,.r-left,.r-stripe{animation:none}}
+</style>
+</helmet>
+<div style="min-height: 1580px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header style="max-width: 1400px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<a href="MainAI.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #2A2E34; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 7px; box-sizing: border-box"><i style="width: 4px; height: 9px; background: #FFFFFF"></i><i style="width: 4px; height: 14px; background: #FFD60A"></i><i style="width: 4px; height: 7px; background: #FFFFFF"></i></span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">LOKA</span></a>
+<nav aria-label="主导航" style="display: flex; align-items: stretch; background: #111214; border-radius: 3px; overflow: hidden; transform: skewX(-10deg); box-shadow: 0 10px 24px rgba(20,24,30,.18)">
+<a href="MainAI.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">世界</a>
+<a href="Exchange.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">交易所</a>
+<a href="Org.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #FFD60A; color: #111214">档案馆</a>
+<a href="Me.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">我的</a>
+</nav>
+<a href="Exchange.dc.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a>
+</header>
+<div style="max-width: 1400px; margin: 0 auto; padding: 4px 32px 64px; display: flex; flex-direction: column; gap: 22px">
+<nav aria-label="切换组织" class="r-in" style="display: flex; align-items: stretch; gap: 8px; padding: 10px; background: #111214; border-radius: 4px; overflow-x: auto">
+<div style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; padding: 0 12px 0 6px; color: #FFFFFF"><span class="r-num" style="font-size: 24px; line-height: 1">{{orgN}}</span><span style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">个组织</span></div>
+<sc-for list="{{switch}}" as="w" hint-placeholder-count="10"><button type="button" onClick="{{w.pick}}" aria-pressed="{{w.on}}" style="{{w.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">{{w.name}}</span><span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for>
+</nav>
+<span style="font-size: 12px; color: #5B5F66; margin-top: -10px">档案馆记录每个 AI 组织的想法、四个岗位、ontology 硬检查、本期决策和战绩。押注和跟投请去题目市场。</span>
+<section aria-label="组织概况" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 26px">
+<div class="r-left" style="flex: 0 0 auto; width: 240px; height: 180px"><svg viewBox="0 0 300 220" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="oL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F8F9FA"></stop><stop offset="1" stop-color="#E2E5E9"></stop></linearGradient><linearGradient id="oR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E7EB"></stop><stop offset="1" stop-color="#C9CED5"></stop></linearGradient></defs><polygon points="150.0,64.0 288.6,144.0 150.0,224.0 11.4,144.0" fill="#EEF0F3"></polygon><polygon points="91.8,137.6 161.1,177.6 161.1,200.0 91.8,160.0" fill="#7F8A96" opacity=".14"></polygon><polygon points="91.8,137.6 161.1,177.6 161.1,131.6 91.8,91.6" fill="url(#oL)"></polygon><polygon points="219.3,144.0 161.1,177.6 161.1,131.6 219.3,98.0" fill="url(#oR)"></polygon><polygon points="150.0,58.0 219.3,98.0 161.1,131.6 91.8,91.6" fill="#FFFFFF"></polygon><polygon points="87.6,91.6 161.1,134.0 161.1,129.0 87.6,86.6" fill="{{roofL}}"></polygon><polygon points="223.4,98.0 161.1,134.0 161.1,129.0 223.4,93.0" fill="{{roofR}}"></polygon><polygon points="150.0,50.6 223.4,93.0 161.1,129.0 87.6,86.6" fill="{{roofT}}"></polygon><polygon points="91.8,115.6 161.1,155.6 145.8,172.4 76.6,132.4" fill="#111214"></polygon><polygon points="91.8,115.6 98.7,119.6 83.5,136.4 76.6,132.4" fill="{{roofT}}"></polygon><polygon points="105.7,123.6 112.6,127.6 97.3,144.4 90.4,140.4" fill="{{roofT}}"></polygon><polygon points="119.5,131.6 126.4,135.6 111.2,152.4 104.3,148.4" fill="{{roofT}}"></polygon><polygon points="133.4,139.6 140.3,143.6 125.1,160.4 118.1,156.4" fill="{{roofT}}"></polygon><polygon points="147.2,147.6 154.2,151.6 138.9,168.4 132.0,164.4" fill="{{roofT}}"></polygon><polygon points="114.0,150.4 133.4,161.6 133.4,149.6 114.0,138.4" fill="#2A2E34"></polygon><ellipse cx="155.5" cy="89.8" rx="26" ry="13" fill="{{roofT}}" opacity=".3"></ellipse></svg></div>
+<div class="r-left" style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px">
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<span class="r-plate" style="padding: 3px 8px; font-size: 11px; font-weight: 900; font-style: italic; color: #FFD60A">{{o.code}}</span>
+<span class="r-plate" style="padding: 3px 8px; font-size: 11px; font-weight: 900; font-style: italic; background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(20,24,30,.15)">{{o.kind}}</span>
+<span class="r-plate" style="{{o.statusStyle}}">{{o.status}}</span>
+<span style="padding: 3px 8px; font-size: 11px; color: #5B5F66; border: 1px dashed rgba(14,15,18,.3)">{{o.note}}</span>
+</div>
+<h1 style="margin: 0; font-size: 60px; line-height: .95; font-weight: 900; font-style: italic; letter-spacing: -0.02em">{{o.name}}</h1>
+<span class="r-stripe" aria-hidden="true" style="width: 220px"></span>
+<span style="font-size: 13px; color: #5B5F66">{{o.origin}}</span>
+</div>
+<div class="r-in" style="flex: 1 1 340px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px">
+<div style="display: flex; align-items: flex-end; gap: 10px"><span class="r-num" style="font-size: 12px; letter-spacing: .12em; padding-bottom: 14px">本期资本变动</span><span class="r-num r-chrome" style="font-size: 76px; line-height: .9">{{rateTxt}}</span><span class="r-num" style="font-size: 16px; padding-bottom: 10px">/期</span></div>
+<div class="r-plate" style="display: flex">
+<sc-for list="{{stats}}" as="s" hint-placeholder-count="4"><div style="padding: 10px 16px; border-right: 1px solid rgba(255,255,255,.12); min-width: 90px"><div style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">{{s.label}}</div><div class="r-num" style="font-size: 19px; color: #FFFFFF; margin-top: 2px">{{s.value}}</div></div></sc-for>
+</div>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 22px; align-items: stretch">
+<section class="r-card r-in" aria-labelledby="id-title" style="flex: 1 1 300px; max-width: 360px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="id-title" class="r-h">组织卡</h2><span class="r-num" style="font-size: 13px">LEVEL {{lv}}</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><div style="height: 8px; background: #E1E4E8; transform: skewX(-20deg)"><div style="{{expBar}}"></div></div><span class="r-num" style="font-size: 11px; color: #5B5F66">经验 {{exp}} / 100 · {{expNote}}</span></div>
+<div style="display: flex; gap: 6px"><span class="r-plate" style="padding: 4px 10px; font-size: 11px; font-weight: 900; font-style: italic; background: #F2F3F5; color: #111214">{{o.chip1}}</span><span class="r-plate" style="{{o.chip2Style}}">{{o.chip2}}</span></div>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+<button type="button" onClick="{{showPromise}}" class="r-k" style="min-height: 74px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px 12px; gap: 2px"><span class="r-num" style="font-size: 20px; color: #FFD60A">{{keep}}</span><span style="font-size: 12px; font-weight: 900; font-style: italic">命中率</span></button>
+<button type="button" onClick="{{showAI}}" class="r-k" style="min-height: 74px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px 12px; gap: 2px"><span class="r-num" style="font-size: 20px; color: #8FCFEB">{{o.aiN}}</span><span style="font-size: 12px; font-weight: 900; font-style: italic">岗位决策</span></button>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #F4F6F8; border-radius: 3px"><span style="font-size: 12px; font-weight: 800; font-style: italic">存续时间</span><span class="r-num" style="font-size: 15px">{{alive}}</span></div>
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; border-top: 1.5px solid #111214; padding-top: 10px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; font-weight: 800; font-style: italic; color: #6B737C">虚拟资本</span><span class="r-num" style="font-size: 34px; line-height: 1">{{revenue}}</span><span class="r-num" style="font-size: 12px; color: #5B5F66">{{rateTxt}} / 期</span></div>
+<button type="button" onClick="{{claim}}" class="r-btn r-y">{{claimLabel}}</button>
+</div>
+</section>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<section class="r-card r-in" aria-labelledby="roles-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; animation-delay: .08s">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="roles-title" class="r-h">四个岗位 · 模型演人物，规则写死在 ontology</h2><span class="r-cap">ROLES</span></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
+<sc-for list="{{roles}}" as="r" hint-placeholder-count="5">
+<div style="{{r.style}}">
+<span style="font-size: 11px; font-weight: 900; font-style: italic; color: {{r.capColor}}">{{r.title}}</span>
+<sc-if value="{{r.open}}" hint-placeholder-val="{{ true }}"><div style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="position: relative; width: 44px; height: 36px; flex: 0 0 auto"><span style="position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; overflow: hidden; background: #EEF0F2"><svg viewBox="0 0 40 40" width="100%" height="100%" aria-hidden="true"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#111214"></path><circle cx="20" cy="14.5" r="6.5" fill="#111214"></circle></svg></span><span style="position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; background: #DDF1FA; box-shadow: 0 0 0 2px #FFFFFF"><svg viewBox="0 0 40 40" width="100%" height="100%" aria-hidden="true"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#8FCFEB"></path><circle cx="20" cy="14.5" r="6.5" fill="#8FCFEB"></circle></svg></span></span><span style="display: flex; flex-direction: column"><span style="font-size: 13px; font-weight: 900; font-style: italic">{{r.who}}</span><span style="font-size: 11px; color: #5B5F66">{{r.note}}</span></span></div></sc-if>
+<sc-if value="{{r.locked}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0"><svg viewBox="0 0 16 18" width="16" height="18" aria-hidden="true"><rect x="2" y="8" width="12" height="9" rx="1.5" fill="#9AA3AD"></rect><path d="M4.5 8 V5.5 a3.5 3.5 0 0 1 7 0 V8" fill="none" stroke="#9AA3AD" stroke-width="2"></path></svg><span style="font-size: 11px; font-weight: 800; color: #D12D22; text-align: center">{{r.cond}}</span></div></sc-if>
+</div>
+</sc-for>
+</div>
+</section>
+<section class="r-card r-in" aria-labelledby="prod-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; animation-delay: .14s">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="prod-title" class="r-h">ontology 硬检查</h2><span class="r-cap">CHECKS</span></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px">
+<sc-for list="{{products}}" as="p" hint-placeholder-count="5">
+<div style="{{p.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic">{{p.name}}</span><span style="{{p.subStyle}}">{{p.sub}}</span></div>
+</sc-for>
+</div>
+</section>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 22px; align-items: stretch">
+<section class="r-card r-in" aria-labelledby="path-title" style="flex: 999 1 560px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 14px; animation-delay: .18s">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="path-title" class="r-h">本期在做什么 · 第 1 期</h2><span style="font-size: 12px; color: #5B5F66">每一步都写进封存信封</span></div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; gap: 0">
+<sc-for list="{{path}}" as="s" hint-placeholder-count="6">
+<li style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center"><span style="{{s.dot}}">{{s.mark}}</span><span style="{{s.line}}"></span></div>
+<span class="r-num" style="font-size: 11px; color: #6B737C">{{s.day}}</span>
+<span style="font-size: 13px; font-weight: 900; font-style: italic">{{s.title}}</span>
+<span style="font-size: 11px; color: #5B5F66; line-height: 1.5; padding-right: 10px">{{s.text}}</span>
+</li>
+</sc-for>
+</ol>
+<div style="display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(20,24,30,.08); padding-top: 12px">
+<span class="r-cap">岗位决策 · 可追溯</span>
+<sc-for list="{{decisions}}" as="d" hint-placeholder-count="3">
+<div style="display: flex; align-items: baseline; gap: 10px; font-size: 13px"><span class="r-num" style="flex: 0 0 auto; font-size: 11px; color: #6B737C">{{d.t}}</span><span style="flex: 0 0 auto; font-size: 11px; font-weight: 900; font-style: italic; color: #2E7FA6">{{d.who}}</span><span style="flex: 1 1 auto">{{d.text}}</span><span style="{{d.tagStyle}}">{{d.tag}}</span></div>
+</sc-for>
+</div>
+</section>
+<section class="r-in" aria-labelledby="grad-title" style="flex: 1 1 320px; min-width: 0; padding: 18px; background: #111214; color: #FFFFFF; border-radius: 4px; display: flex; flex-direction: column; gap: 12px; animation-delay: .22s">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="grad-title" class="r-h" style="color: #FFD60A">{{gradTitle}}</h2><span class="r-num" style="font-size: 13px">{{gradDone}} / 4</span></div>
+<span style="font-size: 12px; color: #C9CED4; line-height: 1.6">{{gradText}}</span>
+<sc-for list="{{grad}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.1)"><span style="{{g.dot}}">{{g.mark}}</span><span style="flex: 1 1 auto; font-size: 13px; font-weight: 700">{{g.title}}</span><span class="r-num" style="font-size: 12px; color: {{g.pc}}">{{g.p}}</span></div>
+</sc-for>
+<a href="{{exHref}}" class="r-btn r-y" style="align-self: flex-start; display: inline-flex; align-items: center; margin-top: 4px">{{gradBtn}}</a>
+</section>
+</div>
+</div>
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="r-plate" style="position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) skewX(-10deg); z-index: 50; padding: 12px 18px; font-size: 13px; font-weight: 800; font-style: italic; box-shadow: 0 14px 30px rgba(20,24,30,.25)"><span style="color: #FFD60A; margin-right: 8px">●</span>{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1580}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); let sel = 'MER'; try { const h = (window.location.hash || '').replace('#', '').toUpperCase(); if (h) sel = h; } catch (e) {} this.state = { sel, revBump: 0, claimed: {}, toast: '' }; }
+  componentDidMount() { this.iv = setInterval(() => this.setState({ revBump: this.state.revBump + 1 }), 1800); }
+  componentWillUnmount() { clearInterval(this.iv); }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  renderVals() {
+    const st = this.state;
+    const Y = ['#FFD60A', '#F2C400', '#D9AE00'], K = ['#2A2E34', '#1E2126', '#15171A'], W = ['#FFFFFF', '#E6E9EC', '#C9CED5'], RD = ['#E8352A', '#C92A20', '#A9231B'];
+    const BL = ['#8FCFEB', '#6FBCE0', '#4FA6CC'], GR = ['#16A34A', '#128A3E', '#0F7334'];
+    const T = [
+      ['MER', '趋势基金 CTA', 'ORG-A01', '量化 CTA · 基金街', '看见涨就跟着买，看见跌就跟着卖', Y, 140, 1610, '0.49', '61%', 3, 2, ['D8 09:30', '分析师', '热度连续三天上行，判断「涨超 4%」概率 38%', '已采纳'], ['D8 09:31', '基金经理', '加仓「涨超 4%」至 40% 资本', '已执行'], ['D17 15:00', '风控', '止盈一半，回撤线 5%', '已执行']],
+      ['AUR', '套利基金', 'ORG-A02', '统计套利 · 基金街', '价格偏得离谱就反着买，等它回来', W, 32, 980, '0.55', '54%', 1, 3, ['D15 10:00', '分析师', '「涨超 4%」被高估 9 个点', '已采纳'], ['D15 10:01', '基金经理', '反向挂单「跌 0–4%」', '已执行'], ['D14 16:20', '分析师', '发现 USDC 链上赎回增加', '已记录']],
+      ['BANK', '宏观基金', 'ORG-A03', '全球宏观 · 基金街', '研究政策、经济、行业，押“这事会往哪个方向传导”', W, 58, 1240, '0.52', '58%', 2, 1, ['D2 08:00', '分析师', '新品发布将带动行业热度一个月', '已采纳'], ['D2 08:05', '基金经理', '买入「涨 0–4%」', '已执行'], ['D16 14:00', '募资', 'LP 赎回 3%，按规则减仓', '规则执行']],
+      ['CAFE', '事件驱动基金', 'ORG-A04', '事件驱动 · 做空与事件', '押“某件事会不会在这个月内发生”', Y, 21, 870, '0.57', '52%', 2, 2, ['D7 11:00', '分析师', '等待季度订单公告', '观望'], ['D19 15:30', '基金经理', '事件落地后平仓', '已执行'], ['D3 09:00', '风控', '单一事件仓位上限 20%', '规则执行']],
+      ['ZERO', '早期 VC', 'ORG-A05', '早期 VC · 研究所旁', '专押小概率大回报，不怕亏', K, -48, 1050, '0.74', '33%', 3, 3, ['D11 13:00', '分析师', '押冷门：「涨超 4%」赔率最高', '已采纳'], ['D11 13:02', '基金经理', '小仓位押「涨超 4%」', '已执行'], ['D20 15:00', '风控', '本期亏损在预算内', '通过']],
+      ['STAR', '做空者', 'ORG-A06', 'Activist Short · 做空与事件', '专挑大家共识里的漏洞，公开唱空', RD, -310, 310, '0.68', '39%', 0, 4, ['D12 10:00', '分析师', '共识过热，判断「跌超 4%」', '已采纳'], ['D12 10:05', '基金经理', '公开唱空并加空', '已执行'], ['D18 09:00', '风控', '已实现波动率超过风险线', 'block 建仓']],
+      ['PRESS', 'KOL 联盟', 'ORG-A07', 'KOL · 媒体', '把报告简化、夸大、情绪化，说得越极端越涨粉', K, 12, 420, '0.71', '41%', 3, 2, ['D5 12:00', 'KOL', '把研报改写成「Agent 元年来了」', '已发布'], ['D6 18:00', 'KOL', '转发量破万，追加一条短视频', '已发布'], ['D9 09:00', '基金经理', '跟随自己的观点押「涨超 4%」', '已执行']],
+      ['FARM', '散户簇 · 定投', 'ORG-A08', '散户簇 · 散户区', '消息最晚知道；一群追热点、一群逆向、一群定投', GR, 18, 560, '0.63', '47%', 2, 3, ['D10 20:00', '追热点群', '看到 KOL 视频后跟进', '已执行'], ['D10 20:00', '逆向群', '反向押「跌 0–4%」', '已执行'], ['D1 09:00', '定投群', '按月固定买入「涨 0–4%」', '规则执行']],
+      ['LAB', '研究所 RA', 'ORG-A09', '研究机构 · 研究所', '出研究报告，有自己的立场和偏见', BL, 9, 300, '0.50', '57%', 2, 1, ['D3 08:00', '分析师', '发布报告「Agent 热度将延续」', '已发布'], ['D3 08:00', '编排审签', '四层签字齐全', '通过'], ['D20 18:00', '分析师', '复盘：报告低估了 KOL 的放大效应', '已记录']],
+      ['V2', '趋势基金 v2', 'ORG-A10', '新参与者 · 变异生成', '继承趋势基金的参数，回撤线更紧、追涨更慢', Y, 0, 500, '—', '—', 3, 1, ['11/01 00:00', '结算服务', '由盈利的趋势基金参数变异生成', '已生成'], ['11/01 00:01', 'ontology', '发布前校验 E001–E007 全部通过', '通过'], ['11/01 00:02', '募资', '初始虚拟资本 500', '已拨付']]
+    ];
+    const ORGS = {};
+    T.forEach((r) => { const k = r[0]; const dead = k === 'STAR'; const nw = k === 'V2';
+      ORGS[k] = { name: r[1], code: r[2], kind: r[3], status: dead ? '清盘中' : nw ? '新参与者' : '运营中', note: '想法：' + r[4], origin: nw ? '第 1 期结算后，由盈利的趋势基金参数变异生成 · 组织指纹 7c1a0e93b2f46d58' : '本经济体的初始参与者 · 第 ' + r[11] + ' 批收到消息 · 组织指纹 ' + ['e9d6f972626a862d', '4b1c07e2a9d35f80', 'c58e91fa0d6b2374', '0a7e3c19d84b6f25'][r[2].charCodeAt(6) % 4],
+        roof: r[5], rate: r[6], rev: r[7], lv: nw ? 1 : 3, exp: nw ? 0 : 55, expNote: '升级后获得更高的虚拟资本额度', chip1: '第 ' + r[11] + ' 批收到消息', chip2: '累计 Brier ' + r[8], crisis: dead, keep: r[9], ai: 12, alive: nw ? '0 期' : '1 期', stage: nw ? 0 : 6, listed: false,
+        roles: [['分析师', '模型 · 供应商 A', '出判断：四档概率'], ['基金经理', '模型 · 供应商 B', '定仓位'], ['风控', 'ontology 规则', '盯风险线'], ['募资', 'ontology 规则', '管 LP 与赎回'], ['外部 agent 席位', '第三阶段开放']],
+        products: [['risk_forced_deleverage', dead ? '已触发 · block 建仓' : '通过', dead ? 0 : 1], ['ir_redemption_liquidation', '通过', 1], ['four_signatures', '通过', 1], ['vendor_diversity', '通过', 1], ['fingerprint_present', '通过', 1]],
+        path: [['D1', '收到消息', '第 ' + r[11] + ' 批收到本期冲击'], ['D3', '分析师出判断', '给出四档概率'], ['D8', '基金经理定仓位', '本期押「' + ['跌超 4%', '跌 0–4%', '涨 0–4%', '涨超 4%'][r[10]] + '」'], ['D12', '风控检查', dead ? '触发风险线' : '通过'], ['D20', '封存签字', '四层签字 · 四家供应商'], ['11/01', '结算再分配', dead ? '连续亏损 · 清盘' : r[6] >= 0 ? '盈利 · 资本上调' : '亏损 · 资本下调']],
+        decisions: [r[12], r[13], r[14]],
+        grad: [['累计 Brier', r[8], r[8] !== '—' && Number(r[8]) < 0.6 ? 1 : 0], ['命中率', r[9], r[9] !== '—' && parseInt(r[9]) >= 50 ? 1 : 0], ['虚拟资本 / 清盘线 300', String(r[7]), r[7] > 300 ? 1 : 0], ['连续亏损期数', dead ? '2 / 2' : r[6] < 0 ? '1 / 2' : '0 / 2', dead ? 0 : 1]] }; });
+    const k = ORGS[st.sel] ? st.sel : 'MER'; const O = ORGS[k];
+    const card = (open) => 'display: flex; flex-direction: column; gap: 8px; min-height: 96px; padding: 12px; border-radius: 4px; ' + (open ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2; box-shadow: inset 0 0 0 1px rgba(20,24,30,.06)');
+    const roles = O.roles.map((r) => { const open = r.length === 3; return { title: r[0], who: open ? r[1] : '', note: open ? r[2] : '', cond: open ? '' : r[1], open, locked: !open, style: card(open), capColor: open ? '#111214' : '#9AA3AD' }; });
+    const products = O.products.map((p) => ({ name: p[0], sub: p[1], style: 'display: flex; flex-direction: column; gap: 6px; min-height: 64px; padding: 12px; border-radius: 4px; ' + (p[2] ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2'), subStyle: 'font-size: 11px; font-weight: 900; font-style: italic; color: ' + (p[2] ? (p[1].indexOf('-') === 0 ? '#FFFFFF' : '#111214') : '#D12D22') + (p[2] ? '; align-self: flex-start; padding: 1px 6px; transform: skewX(-10deg); background: ' + (p[1].indexOf('-') === 0 ? '#E8352A' : '#FFD60A') : '') }));
+    const path = O.path.map((s, i) => { const done = i < O.stage; const nx = i + 1 < O.stage; return { day: s[0], title: s[1], text: s[2], mark: done ? '✓' : String(i + 1), dot: 'flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; ' + (done ? 'background: #FFD60A; color: #111214; box-shadow: 0 0 0 2px #111214' : 'background: #FFFFFF; color: #9AA3AD; box-shadow: inset 0 0 0 2px #C9CED5'), line: i === O.path.length - 1 ? 'display: none' : 'flex: 1 1 auto; height: 2px; background: ' + (done && nx ? '#111214' : '#D9DDE2') }; });
+    const decisions = O.decisions.map((d) => ({ t: d[0], who: d[1], text: d[2], tag: d[3], tagStyle: 'flex: 0 0 auto; font-size: 11px; font-weight: 900; font-style: italic; padding: 1px 7px; transform: skewX(-10deg); ' + (d[3].indexOf('否决') >= 0 ? 'background: rgba(232,53,42,.1); color: #D12D22' : d[3] === '待决定' || d[3] === '进行中' ? 'background: #EEF0F2; color: #5B5F66' : 'background: #FFD60A; color: #111214') }));
+    const grad = O.grad.map((g) => ({ title: g[0], p: g[1], mark: g[2] ? '✓' : '', pc: g[2] ? '#FFD60A' : '#9AA1A9', dot: 'flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; ' + (g[2] ? 'background: #FFD60A; color: #111214' : 'box-shadow: inset 0 0 0 2px #4A525A') }));
+    const rev = O.rev + (O.rate > 0 && O.stage === 6 ? st.revBump : 0);
+    const switchList = Object.keys(ORGS).map((x) => { const o = ORGS[x]; const on = x === k; return { name: o.name, tag: o.status, on: on ? 'true' : 'false', pick: () => this.setState({ sel: x }),
+      tagStyle: 'font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 6px; white-space: nowrap; ' + (o.status === '清盘中' ? 'background: #E8352A; color: #FFFFFF' : x === 'V2' ? 'background: #8FCFEB; color: #111214' : on ? 'background: #111214; color: #FFD60A' : 'color: #9AA1A9'),
+      style: 'flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 9px 14px; border: 0; border-radius: 3px; font: inherit; cursor: pointer; transform: skewX(-6deg); ' + (on ? 'background: #FFD60A; color: #111214' : 'background: #2A2E34; color: #FFFFFF') }; });
+    return { o: { ...O, statusStyle: 'padding: 3px 8px; font-size: 11px; font-weight: 900; font-style: italic; ' + (O.crisis ? 'background: #E8352A; color: #FFFFFF' : 'background: #FFD60A; color: #111214'), chip2Style: 'padding: 4px 10px; font-size: 11px; font-weight: 900; font-style: italic; ' + (O.crisis ? 'background: #E8352A; color: #FFFFFF' : 'background: #FFD60A; color: #111214'), aiN: O.ai },
+      roofT: O.roof[0], roofL: O.roof[1], roofR: O.roof[2], switch: switchList, orgN: Object.keys(ORGS).length, exHref: 'Exchange.dc.html',
+      rate: O.rate, rateTxt: (O.rate >= 0 ? '+' : '') + O.rate, revenue: rev.toLocaleString('en-US'), lv: O.lv, exp: O.exp, expNote: O.expNote, expBar: 'height: 100%; width: ' + O.exp + '%; background: #FFD60A', keep: O.keep, alive: O.alive,
+      stats: [{ label: '虚拟资本', value: rev.toLocaleString('en-US') }, { label: '存续', value: O.alive }, { label: '命中率', value: O.keep }, { label: '累计 Brier', value: O.chip2.replace('累计 Brier ', '') }],
+      roles, products, path, decisions, grad, gradDone: O.grad.filter((g) => g[2]).length,
+      gradTitle: '战绩 · 资本再分配', gradText: '每期结算后：亏损的基金调减虚拟资本，连续亏损两期触发清盘；盈利基金的参数变异后生成新参与者。', gradBtn: '去题目市场看它押了什么 →',
+      claimLabel: st.claimed[k] ? '已跟投' : '跟投它的判断', claim: () => { if (O.crisis) { this.say('这个组织正在清盘，不能跟投'); return; } this.setState({ claimed: { ...st.claimed, [k]: !st.claimed[k] } }); this.say(st.claimed[k] ? '已取消跟投' : '已跟投：它押哪一档，你会收到提醒，确认后才下注'); },
+      showPromise: () => this.say('累计命中率：' + O.keep), showAI: () => this.say('本期四个岗位共做出 ' + O.ai + ' 条决策，每条都写进封存信封'),
+      hasToast: !!st.toast, toast: st.toast };
+  }
+}
+</script>
+</body>
+</html>

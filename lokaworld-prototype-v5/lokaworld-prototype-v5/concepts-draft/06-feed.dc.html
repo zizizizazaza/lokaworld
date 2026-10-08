@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>文明模拟 · 推演信息流</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#111214;text-decoration:none}
+.f-num{font-family:'Archivo','Noto Sans SC',sans-serif;font-style:italic;font-weight:800;letter-spacing:-.01em}
+.f-chrome{background-image:linear-gradient(180deg,#5C646D 0%,#0E1013 46%,#8F99A3 54%,#1C2024 78%,#4A525A 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.f-it{font-style:italic;font-weight:900}
+.f-card{background:#FFFFFF;border-top:3px solid #111214;border-radius:4px;box-shadow:0 0 0 1px rgba(20,24,30,.06),0 14px 32px rgba(40,50,60,.08)}
+.f-plate{background:#111214;color:#FFFFFF;border-radius:3px;transform:skewX(-10deg)}
+.f-tag{display:inline-flex;align-items:center;font-size:11px;font-weight:900;font-style:italic;padding:3px 8px;border-radius:2px;transform:skewX(-10deg);white-space:nowrap}
+.f-btn{min-height:38px;padding:0 14px;border:0;border-radius:3px;font:inherit;font-size:13px;font-weight:900;font-style:italic;cursor:pointer;white-space:nowrap;transform:skewX(-10deg)}
+.f-btn:focus-visible,.f-chip:focus-visible{outline:2px solid #111214;outline-offset:2px}
+.f-chip{min-height:34px;padding:0 12px;border-radius:3px;font:inherit;font-size:13px;font-weight:800;font-style:italic;cursor:pointer;white-space:nowrap}
+.f-in{animation:fIn .45s cubic-bezier(.2,.8,.2,1) both}
+.f-left{animation:fLeft .7s cubic-bezier(.2,.8,.2,1) both}
+.f-stripe{display:block;height:5px;transform-origin:0 50%;background:linear-gradient(90deg,#111214 0 22%,#9DB4C4 22% 100%);animation:fGrow .8s .3s cubic-bezier(.2,.8,.2,1) both}
+.f-spin{animation:fSpin 1s linear infinite}
+@keyframes fIn{0%{opacity:0;translate:0 14px}100%{opacity:1;translate:0 0}}
+@keyframes fLeft{0%{opacity:0;translate:-36px 0}100%{opacity:1;translate:0 0}}
+@keyframes fGrow{0%{transform:skewX(-30deg) scaleX(0)}100%{transform:skewX(-30deg) scaleX(1)}}
+@keyframes fSpin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.f-in,.f-left,.f-stripe,.f-spin{animation:none}}
+</style>
+</helmet>
+<div style="min-height: 1600px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+
+<header style="max-width: 1360px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #8FCFEB; display: flex; align-items: center; justify-content: center; color: #111214; font-family: Archivo, sans-serif; font-weight: 900; font-style: italic; font-size: 13px">M</span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">文明模拟</span></span>
+<span style="font-family: Archivo, sans-serif; font-size: 10px; font-weight: 900; font-style: italic; letter-spacing: .16em; color: #6B737C">ON MITRA PROTOCOL</span>
+</div>
+<nav aria-label="主导航" class="f-plate" style="display: flex; align-items: stretch; overflow: hidden; box-shadow: 0 10px 24px rgba(20,24,30,.18)">
+<sc-for list="{{navs}}" as="n" hint-placeholder-count="4">
+<button type="button" onClick="{{n.pick}}" aria-pressed="{{n.on}}" style="{{n.style}}">{{n.label}}</button>
+</sc-for>
+</nav>
+<button type="button" onClick="{{focusComposer}}" class="f-btn" style="min-height: 42px; background: linear-gradient(180deg,#D8F1FC,#8FCFEB); color: #111214; box-shadow: 0 6px 16px rgba(70,150,190,.28)">＋ 发起推演</button>
+</header>
+
+<div style="max-width: 1360px; margin: 0 auto; padding: 4px 32px 64px; display: flex; flex-direction: column; gap: 24px">
+
+<section class="f-left" style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="f-num" style="font-size: 11px; letter-spacing: .16em">SIMULATE · BET · SETTLE</span>
+<h1 style="margin: 0; font-size: 56px; line-height: 1; font-weight: 900; font-style: italic; letter-spacing: -0.02em">先看见还没发生的事</h1>
+<span class="f-stripe" aria-hidden="true" style="width: 260px"></span>
+<p style="margin: 4px 0 0; color: #5B5F66">AI 分身先替你把未来跑一遍，大家再押它会不会成真。每月对账，写进履历。</p>
+</div>
+<div style="display: flex; align-items: flex-end; gap: 12px">
+<span class="f-num" style="font-size: 12px; letter-spacing: .12em; padding-bottom: 14px">距 11 月对账日</span>
+<span class="f-num f-chrome" style="font-size: 84px; line-height: .9">23</span>
+<span class="f-num" style="font-size: 18px; padding-bottom: 10px">天</span>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<aside aria-label="我的 mitra" style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<section class="f-card f-in" aria-labelledby="me-title" style="padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 12px">
+<div aria-hidden="true" style="position: relative; width: 64px; height: 52px; flex: 0 0 auto">
+<span style="position: absolute; left: 0; top: 0; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: #EEF0F2; box-shadow: inset 0 0 0 1px rgba(20,24,30,.1)"><svg viewBox="0 0 40 40" width="100%" height="100%"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#111214"></path><circle cx="20" cy="14.5" r="6.5" fill="#111214"></circle></svg></span>
+<span style="position: absolute; right: 0; bottom: 0; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; background: #8FCFEB; box-shadow: 0 0 0 3px #FFFFFF"><svg viewBox="0 0 40 40" width="100%" height="100%"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#FFFFFF" stroke="#111214" stroke-width="1.4"></path><circle cx="20" cy="14.5" r="6.5" fill="#FFFFFF" stroke="#111214" stroke-width="1.4"></circle></svg></span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<h2 id="me-title" style="margin: 0; font-size: 17px; font-weight: 900; font-style: italic">@你 + AI 分身</h2>
+<span style="font-size: 12px; color: #5B5F66">mitra · 已在 Kartā 登记</span>
+</div>
+</div>
+<div style="display: flex; align-items: flex-end; gap: 10px; border-top: 1px solid rgba(20,24,30,.08); padding-top: 12px">
+<span class="f-num f-chrome" style="font-size: 52px; line-height: .9">{{myThick}}</span>
+<div style="display: flex; flex-direction: column; padding-bottom: 4px">
+<span class="f-it" style="font-size: 12px">履历厚度</span>
+<span style="font-size: 11px; color: #5B5F66">押得越多、对得越准越厚</span>
+</div>
+</div>
+<div class="f-plate" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr))">
+<sc-for list="{{myStats}}" as="s" hint-placeholder-count="3">
+<div style="padding: 10px 12px; border-right: 1px solid rgba(255,255,255,.12)">
+<div style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">{{s.label}}</div>
+<div class="f-num" style="font-size: 18px; color: #FFFFFF; margin-top: 2px">{{s.value}}</div>
+</div>
+</sc-for>
+</div>
+<span style="font-size: 11px; color: #5B5F66; line-height: 1.6">积分押注，不涉及真钱。分润只给一层，只给积分和名声。</span>
+</section>
+
+<section class="f-card f-in" aria-labelledby="inv-title" style="padding: 18px; display: flex; flex-direction: column; gap: 10px; animation-delay: .1s">
+<h2 id="inv-title" style="margin: 0; font-size: 15px; font-weight: 900; font-style: italic">邀请同学 · 记账中</h2>
+<span style="font-size: 13px; color: #3E4248; line-height: 1.6">你邀请的 3 人里，2 人参与了押注。被邀请人押对，你得一层积分。</span>
+<button type="button" onClick="{{invite}}" class="f-btn" style="align-self: flex-start; background: #111214; color: #8FCFEB">复制邀请链接</button>
+</section>
+</aside>
+
+<main aria-label="推演信息流" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<section class="f-card f-in" aria-labelledby="cmp-title" style="padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<h2 id="cmp-title" style="margin: 0; font-size: 15px; font-weight: 900; font-style: italic">让 AI 先替你跑一遍</h2>
+<div style="display: flex; gap: 6px; flex-wrap: wrap" role="group" aria-label="推演类型">
+<sc-for list="{{tmpls}}" as="m" hint-placeholder-count="3">
+<button type="button" class="f-chip" onClick="{{m.pick}}" aria-pressed="{{m.on}}" style="{{m.style}}">{{m.label}}</button>
+</sc-for>
+</div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">{{tmplHint}}
+<input type="text" value="{{draft}}" onChange="{{setDraft}}" placeholder="{{tmplPlaceholder}}" style="min-height: 44px; padding: 0 12px; border-radius: 3px; border: 1px solid rgba(14,15,18,.16); background: #FFFFFF; color: #111214; font: inherit; font-size: 14px">
+</label>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+<span style="font-size: 12px; color: #5B5F66">推演 10,000 场后发布，你需要押上一个承诺，说错要赔积分。</span>
+<button type="button" onClick="{{publish}}" class="f-btn" style="background: linear-gradient(180deg,#D8F1FC,#8FCFEB); color: #111214">开始推演 →</button>
+</div>
+</section>
+
+<div style="display: flex; justify-content: space-between; align-items: center">
+<div class="f-plate" role="tablist" aria-label="排序" style="display: flex; overflow: hidden">
+<sc-for list="{{sorts}}" as="o" hint-placeholder-count="2">
+<button type="button" role="tab" aria-selected="{{o.on}}" onClick="{{o.pick}}" style="{{o.style}}">{{o.label}}</button>
+</sc-for>
+</div>
+<span style="font-size: 12px; color: #5B5F66">排序不看点赞，看谁敢担保、担保的人履历有多厚</span>
+</div>
+
+<sc-for list="{{posts}}" as="p" hint-placeholder-count="4">
+<article class="f-card f-in" aria-label="{{p.aria}}" style="padding: 0; overflow: hidden">
+
+<div style="display: flex; align-items: center; gap: 10px; padding: 14px 18px 0">
+<span aria-hidden="true" style="width: 34px; height: 34px; flex: 0 0 auto; border-radius: 50%; overflow: hidden; background: #EEF0F2; box-shadow: inset 0 0 0 1px rgba(20,24,30,.1)"><svg viewBox="0 0 40 40" width="100%" height="100%"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="{{p.fig}}"></path><circle cx="20" cy="14.5" r="6.5" fill="{{p.fig}}"></circle></svg></span>
+<div style="display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0">
+<span style="font-size: 13px; font-weight: 900; font-style: italic">{{p.author}}</span>
+<span style="font-size: 11px; color: #5B5F66">{{p.meta}}</span>
+</div>
+<span class="f-tag" style="{{p.kindStyle}}">{{p.kind}}</span>
+</div>
+
+<sc-if value="{{p.locked}}" hint-placeholder-val="{{ false }}">
+<div style="margin: 14px 18px 18px; padding: 18px; border: 1px dashed rgba(14,15,18,.25); border-radius: 3px; display: flex; align-items: center; gap: 12px; color: #5B5F66">
+<span aria-hidden="true" class="f-num" style="font-size: 28px; color: #111214">●</span>
+<span style="font-size: 13px; line-height: 1.6"><strong style="color: #111214">一段恋爱推演 · 仅双方可见。</strong>恋爱相关的推演和押注默认不公开，只有当事人同意后才能被押注。</span>
+</div>
+</sc-if>
+
+<sc-if value="{{p.settled}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 12px">
+<h3 style="margin: 0; font-size: 17px; font-weight: 900; font-style: italic; line-height: 1.45">{{p.title}}</h3>
+<div class="f-plate" style="display: flex; align-items: center; gap: 14px; padding: 12px 16px">
+<span class="f-tag" style="background: #8FCFEB; color: #111214; transform: none">对账结果</span>
+<span style="font-size: 14px; font-weight: 900; font-style: italic">{{p.result}}</span>
+<span class="f-num" style="margin-left: auto; font-size: 18px; color: #8FCFEB">{{p.gain}}</span>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<button type="button" onClick="{{p.share}}" class="f-btn" style="background: #111214; color: #FFFFFF">晒单</button>
+<button type="button" onClick="{{p.rebet}}" class="f-btn" style="background: #FFFFFF; color: #111214; box-shadow: inset 0 0 0 1.5px #111214">再押一次</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{p.normal}}" hint-placeholder-val="{{ true }}">
+<div style="padding: 12px 18px 0; display: flex; flex-direction: column; gap: 12px">
+<h3 style="margin: 0; font-size: 18px; font-weight: 900; font-style: italic; line-height: 1.45">{{p.title}}</h3>
+<sc-if value="{{p.running}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 12px; padding: 18px; background: #F6F7F9; border-radius: 3px">
+<span aria-hidden="true" class="f-spin" style="width: 22px; height: 22px; border-radius: 50%; border: 3px solid #E1E4E8; border-top-color: #111214"></span>
+<span style="font-size: 13px; font-weight: 800; font-style: italic">AI 分身正在推演 · {{p.runsDone}} / 10,000 场</span>
+</div>
+</sc-if>
+<sc-if value="{{p.ready}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch">
+<div aria-hidden="true" style="flex: 0 0 auto; width: 150px; height: 118px; background: radial-gradient(ellipse at 50% 40%, #FFFFFF 0%, #EEF0F2 70%); border-radius: 3px; position: relative; overflow: hidden">
+<svg viewBox="0 0 150 118" width="150" height="118">
+<polygon points="75,64 128,88 75,112 22,88" fill="#FFFFFF" stroke="#D9DDE2"></polygon>
+<polygon points="22,88 75,112 75,118 22,94" fill="#E2E5E9"></polygon>
+<polygon points="75,112 128,88 128,94 75,118" fill="#C9CED5"></polygon>
+<ellipse cx="58" cy="90" rx="8" ry="2.4" fill="#5A6470" opacity=".2"></ellipse>
+<path d="M53 89 L53 74 Q53 68 58 68 Q63 68 63 74 L63 89Z" fill="{{p.figA}}" stroke="#111214" stroke-width="1"></path>
+<circle cx="58" cy="61" r="5" fill="{{p.figA}}" stroke="#111214" stroke-width="1"></circle>
+<ellipse cx="93" cy="92" rx="8" ry="2.4" fill="#5A6470" opacity=".2"></ellipse>
+<path d="M88 91 L88 76 Q88 70 93 70 Q98 70 98 76 L98 91Z" fill="{{p.figB}}" stroke="#111214" stroke-width="1"></path>
+<circle cx="93" cy="63" r="5" fill="{{p.figB}}" stroke="#111214" stroke-width="1"></circle>
+<path d="M66 54 Q75 44 85 54" fill="none" stroke="#6FBCE0" stroke-width="2" stroke-dasharray="3 3"></path>
+</svg>
+<span class="f-num" style="position: absolute; left: 8px; top: 6px; font-size: 9px; letter-spacing: .1em; color: #6B737C">SIM × 10,000</span>
+</div>
+<div style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="display: flex; align-items: flex-end; gap: 10px">
+<span class="f-num f-chrome" style="font-size: 56px; line-height: .9">{{p.prob}}%</span>
+<span style="font-size: 12px; font-weight: 800; font-style: italic; padding-bottom: 6px; color: #3E4248">{{p.probLabel}}</span>
+</div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px">
+<sc-for list="{{p.timeline}}" as="e" hint-placeholder-count="3">
+<li style="display: flex; gap: 8px; font-size: 12px; line-height: 1.5"><span class="f-num" style="flex: 0 0 auto; width: 44px; color: #6B737C">{{e.m}}</span><span>{{e.t}}</span></li>
+</sc-for>
+</ol>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 900; font-style: italic"><span>押成 {{p.yesPct}}% · {{p.yesN}} 人</span><span style="color: #5B5F66">押不成 {{p.noPct}}% · {{p.noN}} 人</span></div>
+<div style="height: 8px; display: flex; background: #E1E4E8; border-radius: 2px; overflow: hidden"><span style="{{p.yesBar}}"></span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #3E4248">
+<span><strong class="f-it" style="color: #111214">当事人押上：</strong>{{p.stake}}</span>
+<span><strong class="f-it" style="color: #111214">担保：</strong>{{p.guarantor}}</span>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{p.ready}}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 14px; padding: 12px 18px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #F6F7F9; border-top: 1px solid rgba(20,24,30,.06)">
+<button type="button" onClick="{{p.betYes}}" aria-pressed="{{p.yesOn}}" class="f-btn" style="{{p.yesStyle}}">押成</button>
+<button type="button" onClick="{{p.betNo}}" aria-pressed="{{p.noOn}}" class="f-btn" style="{{p.noStyle}}">押不成</button>
+<span aria-hidden="true" style="width: 1px; height: 22px; background: rgba(20,24,30,.15); margin: 0 4px"></span>
+<button type="button" onClick="{{p.repost}}" class="f-btn" style="background: #111214; color: #FFFFFF">押转</button>
+<button type="button" onClick="{{p.swap}}" class="f-btn" style="background: #111214; color: #8FCFEB">换我</button>
+<span style="margin-left: auto; font-size: 12px; color: #5B5F66">{{p.myBet}}</span>
+</div>
+</sc-if>
+</sc-if>
+
+</article>
+</sc-for>
+</main>
+
+<aside aria-label="值得信的人与对账" style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<section class="f-card f-in" aria-labelledby="trust-title" style="padding: 18px; display: flex; flex-direction: column; gap: 10px; animation-delay: .15s">
+<h2 id="trust-title" style="margin: 0; font-size: 15px; font-weight: 900; font-style: italic">值得信的人</h2>
+<span style="font-size: 12px; color: #5B5F66">按履历厚度和命中率排序，不按粉丝数</span>
+<sc-for list="{{trusted}}" as="u" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(20,24,30,.06)">
+<span class="f-num" style="width: 18px; color: #6B737C">{{u.rank}}</span>
+<span style="flex: 1 1 auto; font-weight: 800; font-style: italic">{{u.name}}</span>
+<span class="f-num" style="font-size: 13px">{{u.thick}}</span>
+<span class="f-tag" style="background: rgba(17,18,20,.07); color: #111214">中 {{u.hit}}</span>
+<button type="button" onClick="{{u.follow}}" aria-pressed="{{u.on}}" style="{{u.style}}">{{u.btn}}</button>
+</div>
+</sc-for>
+</section>
+
+<section aria-labelledby="settle-title" class="f-in" style="padding: 18px; display: flex; flex-direction: column; gap: 10px; background: #111214; color: #FFFFFF; border-radius: 4px; animation-delay: .2s">
+<span class="f-tag" style="align-self: flex-start; background: #8FCFEB; color: #111214">对账日 · 每月 1 号</span>
+<h2 id="settle-title" style="margin: 0; font-size: 18px; font-weight: 900; font-style: italic; line-height: 1.4">本期待结算 {{pendingN}} 笔押注</h2>
+<span style="font-size: 12px; color: #C9CED4; line-height: 1.7">对账日统一揭晓谁对谁错、谁守约，结果写进履历并哈希锁定。履历只许分叉，不许合并。</span>
+<div style="display: flex; gap: 14px; padding-top: 4px">
+<div><div class="f-num" style="font-size: 26px; color: #8FCFEB">3</div><div style="font-size: 11px; color: #9AA1A9">你的待结算</div></div>
+<div><div class="f-num" style="font-size: 26px">60%+</div><div style="font-size: 11px; color: #9AA1A9">目标回访率</div></div>
+</div>
+</section>
+
+<section class="f-card f-in" aria-labelledby="red-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; animation-delay: .25s">
+<h2 id="red-title" style="margin: 0; font-size: 13px; font-weight: 900; font-style: italic">规则</h2>
+<ul style="margin: 0; padding-left: 16px; font-size: 12px; color: #3E4248; line-height: 1.8">
+<li>只限成年人，从大学起步</li>
+<li>先积分，后真钱</li>
+<li>AI 分身不能替你承诺，每笔押注本人确认</li>
+</ul>
+</section>
+</aside>
+
+</div>
+</div>
+
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="f-plate" style="position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) skewX(-10deg); z-index: 50; padding: 12px 18px; font-size: 13px; font-weight: 800; font-style: italic; box-shadow: 0 14px 30px rgba(20,24,30,.25)"><span style="color: #8FCFEB; margin-right: 8px">●</span>{{toast}}</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1600}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { nav: 'feed', sort: 'trust', tmpl: '合伙', draft: '', bets: {}, follows: { mira: true }, extra: [], toast: '' };
+    this.timers = [];
+  }
+  componentWillUnmount() { this.timers.forEach((x) => clearTimeout(x)); clearInterval(this.runTimer); }
+  later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  renderVals() {
+    const st = this.state;
+    const ink = '#111214';
+    const navs = [['feed', '推演'], ['bets', '我的押注'], ['settle', '对账'], ['me', '履历']].map((n) => {
+      const on = st.nav === n[0];
+      return { label: n[1], on: on ? 'true' : 'false', pick: () => this.setState({ nav: n[0] }), style: 'min-height: 42px; padding: 0 16px; border: 0; border-radius: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; white-space: nowrap; background: ' + (on ? '#8FCFEB' : 'transparent') + '; color: ' + (on ? ink : '#FFFFFF') };
+    });
+    const T = {
+      '合伙': { hint: '和谁合伙做什么？', ph: '例如：@小林 和我合伙开一家咖啡车' },
+      '恋爱': { hint: '和谁？（默认仅双方可见）', ph: '例如：我和 @她 在一起一年会怎样' },
+      '一个判断': { hint: '你判断会发生什么？', ph: '例如：这学期 AI 课期末会改成开卷' }
+    };
+    const tmpls = Object.keys(T).map((k) => { const on = st.tmpl === k; return { label: k, on: on ? 'true' : 'false', pick: () => this.setState({ tmpl: k }), style: 'border: 1px solid ' + (on ? ink : 'rgba(14,15,18,.16)') + '; background: ' + (on ? ink : '#FFFFFF') + '; color: ' + (on ? '#8FCFEB' : ink) }; });
+    const sorts = [['trust', '按担保'], ['new', '最新']].map((s) => { const on = st.sort === s[0]; return { label: s[1], on: on ? 'true' : 'false', pick: () => this.setState({ sort: s[0] }), style: 'min-height: 36px; padding: 0 14px; border: 0; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#8FCFEB' : 'transparent') + '; color: ' + (on ? ink : '#FFFFFF') }; });
+    const base = [
+      { id: 'p1', author: '@阿柚 × @小林', meta: '经济学院 · 2 小时前 · 担保分 412', fig: '#111214', kind: '合伙', title: '如果我们合伙开一家咖啡车，一年后会怎样？', prob: 61, probLabel: '的推演里，一年后仍在合作', timeline: [{ m: '第 2 月', t: '选址分歧：阿柚要校门口，小林要地铁口' }, { m: '第 5 月', t: '现金流转正，开始讨论第二辆车' }, { m: '第 9 月', t: '扩张节奏争执，最关键的分岔点' }], yes: 64, yesN: 128, noN: 72, stake: '每周出摊 5 天，坚持一年', guarantor: '@Mira（履历 210，命中 71%）', figA: '#111214', figB: '#FFFFFF', trust: 412, t: 2 },
+      { id: 'p2', author: '@Kai', meta: '计算机学院 · 5 小时前 · 担保分 238', fig: '#2A2E34', kind: '一个判断', title: '我判断：这学期 AI 课的期末会改成开卷。', prob: 38, probLabel: '的推演里，期末改成开卷', timeline: [{ m: '第 3 周', t: '助教在群里暗示考试形式会调整' }, { m: '第 8 周', t: '期中成绩分布异常，教研组开会' }, { m: '第 14 周', t: '最终公告发布' }], yes: 41, yesN: 57, noN: 82, stake: '说错了请全班一杯咖啡', guarantor: '@老周（履历 156，命中 64%）', figA: '#2A2E34', figB: '#8FCFEB', trust: 238, t: 5 },
+      { id: 'p3', author: '@某位同学', meta: '1 天前', fig: '#9AA3AD', kind: '恋爱', locked: true, trust: 90, t: 24 },
+      { id: 'p4', author: '@Mira', meta: '9 月对账 · 已结算', fig: '#111214', kind: '对账', settled: true, title: '社团这学期能拉到第一笔赞助吗？', result: '押成 · 命中', gain: '+120 积分', trust: 300, t: 30 }
+    ];
+    const extra = st.extra || [];
+    let list = extra.concat(base);
+    if (st.sort === 'trust') list = list.slice().sort((a, b) => (b.trust || 0) - (a.trust || 0));
+    else list = list.slice().sort((a, b) => (a.t || 0) - (b.t || 0));
+    const kindStyle = (k) => k === '对账' ? 'background: #111214; color: #8FCFEB' : k === '恋爱' ? 'background: #FFFFFF; color: #111214; box-shadow: inset 0 0 0 1px rgba(14,15,18,.25)' : 'background: #DCE6EE; color: #111214';
+    const swapFrom = (p) => () => {
+      const id = 'x' + Date.now();
+      const np = { id, author: '@你 × ' + p.author.split(' × ').pop(), meta: '刚刚 · 换我 · 源自 ' + p.author, fig: '#8FCFEB', kind: p.kind, title: '换成我：' + p.title.replace('我们', '我们俩'), running: true, runsDone: '0', prob: Math.max(12, Math.min(88, p.prob + Math.round((Math.random() - 0.5) * 30))), probLabel: p.probLabel, timeline: p.timeline, yes: 50, yesN: 1, noN: 1, stake: '待你确认', guarantor: '暂无', figA: '#8FCFEB', figB: p.figB, trust: 999, t: 0 };
+      this.setState({ extra: [np].concat(this.state.extra || []), sort: 'new' });
+      this.say('已生成「换我」推演，带着 ' + p.author + ' 的名字继续传播');
+      let n = 0;
+      clearInterval(this.runTimer);
+      this.runTimer = setInterval(() => { n += 2500; const ex = (this.state.extra || []).map((q) => (q.id === id ? { ...q, runsDone: (Math.min(n, 10000)).toLocaleString('en-US') } : q)); if (n >= 10000) { clearInterval(this.runTimer); this.setState({ extra: ex.map((q) => (q.id === id ? { ...q, running: false } : q)) }); this.say('推演完成，等待朋友们押注'); } else { this.setState({ extra: ex }); } }, 600);
+    };
+    const posts = list.map((p) => {
+      const bet = st.bets[p.id];
+      const ready = !p.locked && !p.settled && !p.running;
+      const yesN = (p.yesN || 0) + (bet === 'yes' ? 1 : 0), noN = (p.noN || 0) + (bet === 'no' ? 1 : 0);
+      const yesPct = yesN + noN ? Math.round(yesN / (yesN + noN) * 100) : 50;
+      return {
+        aria: p.kind + '：' + (p.title || '私密推演'), author: p.author, meta: p.meta, fig: p.fig, kind: p.kind, kindStyle: kindStyle(p.kind),
+        locked: !!p.locked, settled: !!p.settled, normal: !p.locked && !p.settled, running: !!p.running, ready, runsDone: p.runsDone || '0',
+        title: p.title || '', result: p.result || '', gain: p.gain || '', prob: p.prob || 0, probLabel: p.probLabel || '', timeline: p.timeline || [],
+        figA: p.figA || '#111214', figB: p.figB || '#FFFFFF', stake: p.stake || '', guarantor: p.guarantor || '',
+        yesPct, noPct: 100 - yesPct, yesN, noN, yesBar: 'display: block; height: 100%; width: ' + yesPct + '%; background: #8FCFEB',
+        yesOn: bet === 'yes' ? 'true' : 'false', noOn: bet === 'no' ? 'true' : 'false',
+        yesStyle: bet === 'yes' ? 'background: #8FCFEB; color: #111214; box-shadow: 0 0 0 2px #111214' : 'background: linear-gradient(180deg,#D8F1FC,#8FCFEB); color: #111214',
+        noStyle: bet === 'no' ? 'background: #111214; color: #FFFFFF; box-shadow: 0 0 0 2px #8FCFEB' : 'background: #FFFFFF; color: #111214; box-shadow: inset 0 0 0 1.5px #111214',
+        myBet: bet ? (bet === 'yes' ? '你押了成 · 10 积分 · 对账日见' : '你押了不成 · 10 积分 · 对账日见') : '押对加分，押错扣分',
+        betYes: () => { this.setState({ bets: { ...st.bets, [p.id]: 'yes' } }); this.say('已押成 10 积分，本人确认 ✓'); },
+        betNo: () => { this.setState({ bets: { ...st.bets, [p.id]: 'no' } }); this.say('已押不成 10 积分，本人确认 ✓'); },
+        repost: () => { const side = st.bets[p.id] || 'yes'; this.setState({ bets: { ...st.bets, [p.id]: side } }); this.say('已押转（' + (side === 'yes' ? '押成' : '押不成') + '）：押对了，你的名字会跟着结果被看见'); },
+        swap: swapFrom(p),
+        share: () => this.say('已生成晒单卡片，可分享到朋友圈'),
+        rebet: () => this.say('已加入下一期押注')
+      };
+    });
+    const trusted = [['mira', '@Mira', 210, '71%'], ['zhou', '@老周', 156, '64%'], ['kai', '@Kai', 132, '58%'], ['lin', '@小林', 98, '66%']].map((u, i) => {
+      const on = !!st.follows[u[0]];
+      return { rank: i + 1, name: u[1], thick: u[2], hit: u[3], on: on ? 'true' : 'false', btn: on ? '已授信' : '授信', follow: () => this.setState({ follows: { ...st.follows, [u[0]]: !on } }),
+        style: 'min-height: 30px; padding: 0 10px; border: 0; border-radius: 2px; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; transform: skewX(-10deg); background: ' + (on ? '#111214' : '#DCE6EE') + '; color: ' + (on ? '#9FDCF4' : '#111214') };
+    });
+    const nBets = Object.keys(st.bets).length;
+    const publish = () => {
+      const txt = (st.draft || '').trim() || T[st.tmpl].ph.replace('例如：', '');
+      const id = 'n' + Date.now();
+      const np = { id, author: '@你', meta: '刚刚 · 发起推演', fig: '#8FCFEB', kind: st.tmpl, locked: st.tmpl === '恋爱', title: txt, running: st.tmpl !== '恋爱', runsDone: '0', prob: 30 + Math.round(Math.random() * 40), probLabel: '的推演里，这件事成真', timeline: [{ m: '第 1 月', t: '起步顺利，双方投入度高' }, { m: '第 4 月', t: '出现第一次分歧' }, { m: '第 10 月', t: '关键选择决定结果' }], yes: 50, yesN: 0, noN: 0, stake: '待你确认', guarantor: '暂无', figA: '#8FCFEB', figB: '#FFFFFF', trust: 999, t: 0 };
+      this.setState({ extra: [np].concat(st.extra || []), draft: '', sort: 'new' });
+      if (np.locked) { this.say('已创建私密推演，仅双方可见'); return; }
+      this.say('推演已开始，完成后自动发布');
+      let n = 0; clearInterval(this.runTimer);
+      this.runTimer = setInterval(() => { n += 2500; const ex = (this.state.extra || []).map((q) => (q.id === id ? { ...q, runsDone: (Math.min(n, 10000)).toLocaleString('en-US') } : q)); if (n >= 10000) { clearInterval(this.runTimer); this.setState({ extra: ex.map((q) => (q.id === id ? { ...q, running: false } : q)) }); this.say('推演完成，已发布到信息流'); } else { this.setState({ extra: ex }); } }, 600);
+    };
+    return {
+      navs, tmpls, sorts, posts, trusted,
+      tmplHint: T[st.tmpl].hint, tmplPlaceholder: T[st.tmpl].ph, draft: st.draft, setDraft: (e) => this.setState({ draft: e.target.value }),
+      publish, focusComposer: () => this.say('在上方输入框写下你想推演的事'),
+      invite: () => this.say('邀请链接已复制'),
+      myThick: 128 + nBets * 2, myStats: [{ label: '命中率', value: '64%' }, { label: '守约', value: '12/12' }, { label: '积分', value: (2340 - nBets * 10).toLocaleString('en-US') }],
+      pendingN: (1284 + nBets).toLocaleString('en-US'),
+      hasToast: !!st.toast, toast: st.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

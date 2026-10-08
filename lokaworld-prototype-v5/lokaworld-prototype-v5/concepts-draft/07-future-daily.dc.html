@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>未来日报</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Noto+Serif+SC:wght@700;900&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#111214;text-decoration:none}
+.f-num{font-family:'Archivo','Noto Sans SC',sans-serif;font-style:italic;font-weight:800;letter-spacing:-.01em}
+.f-chrome{background-image:linear-gradient(180deg,#5C646D 0%,#0E1013 46%,#8F99A3 54%,#1C2024 78%,#4A525A 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.f-it{font-style:italic;font-weight:900}
+.f-card{background:#FFFFFF;border-top:3px solid #111214;border-radius:4px;box-shadow:0 0 0 1px rgba(20,24,30,.06),0 14px 32px rgba(40,50,60,.08)}
+.f-plate{background:#111214;color:#FFFFFF;border-radius:3px;transform:skewX(-10deg)}
+.f-tag{display:inline-flex;align-items:center;font-size:11px;font-weight:900;font-style:italic;padding:3px 8px;border-radius:2px;transform:skewX(-10deg);white-space:nowrap}
+.f-btn{min-height:36px;padding:0 14px;border:0;border-radius:3px;font:inherit;font-size:13px;font-weight:900;font-style:italic;cursor:pointer;white-space:nowrap;transform:skewX(-10deg)}
+.f-btn:focus-visible,button:focus-visible{outline:2px solid #111214;outline-offset:2px}
+.f-ice{background:linear-gradient(180deg,#D8F1FC,#8FCFEB);color:#111214;box-shadow:0 6px 16px rgba(70,150,190,.28)}
+.f-dark{background:#111214;color:#FFFFFF}
+.f-line{background:#FFFFFF;color:#111214;box-shadow:inset 0 0 0 1.5px #111214}
+.f-in{animation:fIn .5s cubic-bezier(.2,.8,.2,1) both}
+.f-left{animation:fLeft .7s cubic-bezier(.2,.8,.2,1) both}
+.f-stripe{display:block;height:5px;transform-origin:0 50%;background:linear-gradient(90deg,#111214 0 22%,#9DB4C4 22% 100%);animation:fGrow .8s .3s cubic-bezier(.2,.8,.2,1) both}
+@keyframes fIn{0%{opacity:0;translate:0 14px}100%{opacity:1;translate:0 0}}
+@keyframes fLeft{0%{opacity:0;translate:-36px 0}100%{opacity:1;translate:0 0}}
+@keyframes fGrow{0%{transform:skewX(-30deg) scaleX(0)}100%{transform:skewX(-30deg) scaleX(1)}}
+@keyframes fSpin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.f-in,.f-left,.f-stripe{animation:none}}
+
+</style>
+</helmet>
+<div style="min-height: 1500px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header style="max-width: 1360px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #8FCFEB; display: flex; align-items: center; justify-content: center; color: #111214; font-family: Archivo, sans-serif; font-weight: 900; font-style: italic; font-size: 13px">M</span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">文明模拟</span></span><span class="f-num" style="font-size: 10px; letter-spacing: .16em; color: #6B737C">ON MITRA</span></div>
+<nav aria-label="方案切换" class="f-plate" style="display: flex; align-items: stretch; overflow: hidden; box-shadow: 0 10px 24px rgba(20,24,30,.18)"><a href="MitraFeed.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">信息流</a><a href="FutureDaily.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #8FCFEB; color: #111214">未来日报</a><a href="FutureTimeline.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">时间轴</a><a href="SimStage.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">推演舞台</a><a href="FateBoard.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">命运看板</a></nav>
+<button type="button" onClick="{{newSim}}" class="f-btn f-ice" style="min-height: 42px">＋ 发起推演</button>
+</header>
+<div style="max-width: 1360px; margin: 0 auto; padding: 0 32px 64px">
+<section class="f-left" aria-label="报头" style="border-top: 6px solid #111214; border-bottom: 1.5px solid #111214; padding: 14px 0 10px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="f-num" style="font-size: 11px; letter-spacing: .2em">THE FUTURE DAILY · 由 10,000 场推演生成</span>
+<h1 style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 84px; line-height: 1; font-weight: 900; letter-spacing: .08em">未来日报</h1>
+</div>
+<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding-bottom: 8px">
+<span class="f-num" style="font-size: 26px">2027 · 10 · 08</span>
+<span style="font-size: 12px; color: #5B5F66">第 041 期 · 今天是 2026 年 10 月 8 日，这份报纸写的是一年后</span>
+<span class="f-tag" style="background: #111214; color: #8FCFEB">本期 7 条未来 · 1,284 人在押</span>
+</div>
+</section>
+<div style="display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1.5px solid #111214">
+<article class="f-in" aria-labelledby="lead-title" style="flex: 999 1 640px; min-width: 0; padding: 22px 28px 26px 0; border-right: 1px solid rgba(17,18,20,.18); display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; gap: 8px; align-items: center"><span class="f-tag" style="background: #8FCFEB; color: #111214">头版</span><span style="font-size: 12px; color: #5B5F66">{{lead.who}} · {{lead.dept}} · 揭晓于 {{lead.reveal}}</span></div>
+<h2 id="lead-title" style="margin: 0; font-family: 'Noto Serif SC', serif; font-size: 50px; line-height: 1.15; font-weight: 900">{{lead.title}}</h2>
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 22px">
+<div style="display: flex; align-items: flex-end; gap: 10px"><span class="f-num f-chrome" style="font-size: 120px; line-height: .85">{{lead.prob}}%</span></div>
+<div style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px">
+<span style="font-size: 15px; line-height: 1.7; color: #2A2E34">本报讯　10,000 场推演中，有 {{lead.hits}} 场的结局是这辆咖啡车一年后仍在营业。最大的分岔出现在第 9 个月：是否开第二辆车。</span>
+<span style="font-size: 12px; color: #5B5F66">当事人押上：{{lead.stake}} · 担保：{{lead.guar}}（履历 {{lead.guarT}}）</span>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; max-width: 640px">
+<div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 900; font-style: italic"><span>信 {{lead.yesPct}}% · {{lead.yesN}} 人</span><span style="color: #5B5F66">不信 {{lead.noPct}}% · {{lead.noN}} 人</span></div>
+<div style="height: 8px; display: flex; background: #E1E4E8"><span style="{{lead.bar}}"></span></div>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<button type="button" onClick="{{lead.yes}}" aria-pressed="{{lead.yesOn}}" class="f-btn" style="{{lead.yesStyle}}">我信 · 押成</button>
+<button type="button" onClick="{{lead.no}}" aria-pressed="{{lead.noOn}}" class="f-btn" style="{{lead.noStyle}}">我不信 · 押不成</button>
+<button type="button" onClick="{{lead.swap}}" class="f-btn f-dark" style="color: #8FCFEB">换我上头条</button>
+<a href="SimStage.dc.html" class="f-btn f-line" style="display: inline-flex; align-items: center">看完整推演 →</a>
+</div>
+</article>
+<aside aria-label="本月即将揭晓" class="f-in" style="flex: 1 1 300px; min-width: 0; padding: 22px 0 26px 28px; display: flex; flex-direction: column; gap: 12px; animation-delay: .1s">
+<h3 style="margin: 0; font-size: 13px; font-weight: 900; font-style: italic; letter-spacing: .12em; border-bottom: 1.5px solid #111214; padding-bottom: 6px">即将揭晓 · 倒计时</h3>
+<sc-for list="{{soon}}" as="s" hint-placeholder-count="3">
+<div style="display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(17,18,20,.1)">
+<span class="f-num f-chrome" style="font-size: 34px; line-height: 1; min-width: 64px">{{s.days}}</span>
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 11px; color: #5B5F66">天后揭晓 · {{s.reveal}}</span><span style="font-family: 'Noto Serif SC', serif; font-size: 16px; font-weight: 900">{{s.title}}</span></div>
+</div>
+</sc-for>
+<h3 style="margin: 10px 0 0; font-size: 13px; font-weight: 900; font-style: italic; letter-spacing: .12em; border-bottom: 1.5px solid #111214; padding-bottom: 6px">更正启事 · 已对账</h3>
+<sc-for list="{{done}}" as="d" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(17,18,20,.1)">
+<span style="{{d.stamp}}">{{d.stampText}}</span>
+<span style="flex: 1 1 auto; font-size: 13px; font-weight: 700">{{d.title}}</span>
+<span class="f-num" style="font-size: 12px; color: #5B5F66">{{d.date}}</span>
+</div>
+</sc-for>
+</aside>
+</div>
+<section aria-label="二版" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0">
+<sc-for list="{{rest}}" as="r" hint-placeholder-count="6">
+<article class="f-in" style="{{r.cell}}">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span class="f-tag" style="background: #DCE6EE; color: #111214">{{r.kind}}</span><span style="font-size: 11px; color: #5B5F66">揭晓 {{r.reveal}}</span></div>
+<div style="display: flex; align-items: flex-start; gap: 14px">
+<h3 style="flex: 1 1 auto; margin: 0; font-family: 'Noto Serif SC', serif; font-size: 22px; line-height: 1.3; font-weight: 900">{{r.title}}</h3>
+<span class="f-num f-chrome" style="font-size: 46px; line-height: .9">{{r.prob}}%</span>
+</div>
+<span style="font-size: 12px; color: #5B5F66">{{r.who}} · 押上：{{r.stake}}</span>
+<div style="display: flex; gap: 6px; align-items: center">
+<button type="button" onClick="{{r.yes}}" aria-pressed="{{r.yesOn}}" class="f-btn" style="{{r.yesStyle}}">押成</button>
+<button type="button" onClick="{{r.no}}" aria-pressed="{{r.noOn}}" class="f-btn" style="{{r.noStyle}}">押不成</button>
+<span style="margin-left: auto; font-size: 11px; font-weight: 900; font-style: italic">信 {{r.yesPct}}%</span>
+</div>
+</article>
+</sc-for>
+</section>
+<p style="margin: 18px 0 0; font-size: 11px; color: #5B5F66; text-align: center">本报所有新闻均为 AI 推演结果，非事实报道。积分押注，不涉及真钱。</p>
+</div>
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="f-plate" style="position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) skewX(-10deg); z-index: 50; padding: 12px 18px; font-size: 13px; font-weight: 800; font-style: italic; box-shadow: 0 14px 30px rgba(20,24,30,.25)"><span style="color: #8FCFEB; margin-right: 8px">●</span>{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { bets: {}, toast: '' }; }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  renderVals() {
+    const st = this.state;
+    const SIMS = [
+      { id: 's1', who: '@阿柚 × @小林', kind: '合伙', title: '阿柚与小林的咖啡车，一年后仍在营业', q: '合伙开咖啡车一年后还在一起做吗？', prob: 61, reveal: '2027-10-01', yesN: 128, noN: 72, stake: '每周出摊 5 天，坚持一年', guar: '@Mira', guarT: 210, dept: '经济学院' },
+      { id: 's2', who: '@Mira', kind: '判断', title: 'Mira 当选学生会主席', q: '我会当选这届学生会主席', prob: 69, reveal: '2026-12-05', yesN: 311, noN: 140, stake: '落选就公开写一篇复盘', guar: '@老周', guarT: 156, dept: '法学院' },
+      { id: 's3', who: '@阿诺 × @Kai', kind: '合伙', title: '零号团队拿下冬季黑客松一等奖', q: '我们俩组队能拿黑客松一等奖', prob: 33, reveal: '2026-11-20', yesN: 54, noN: 98, stake: '没拿奖就请全队吃饭', guar: '@小林', guarT: 98, dept: '计算机学院' },
+      { id: 's4', who: '@Kai', kind: '判断', title: 'AI 课期末改为开卷考试', q: '这学期 AI 课期末会改成开卷', prob: 38, reveal: '2027-01-10', yesN: 57, noN: 82, stake: '说错请全班一杯咖啡', guar: '@老周', guarT: 156, dept: '计算机学院' },
+      { id: 's5', who: '@老周', kind: '判断', title: '校园报订阅突破一万', q: '校园报这学期订阅能破一万', prob: 44, reveal: '2027-01-15', yesN: 76, noN: 90, stake: '没破就停更一周', guar: '@Mira', guarT: 210, dept: '新闻学院' },
+      { id: 's6', who: '@雨婷', kind: '判断', title: '雨婷考研上岸', q: '我能考上本校的研究生', prob: 52, reveal: '2027-03-20', yesN: 203, noN: 160, stake: '每天学习 8 小时打卡', guar: '@Kai', guarT: 132, dept: '数学学院' },
+      { id: 's7', who: '@小林', kind: '判断', title: '小林的毕业设计入选年展', q: '我的毕设能入选毕业年展', prob: 57, reveal: '2027-06-10', yesN: 88, noN: 61, stake: '每周更新一次进度', guar: '@阿柚', guarT: 77, dept: '美术学院' }
+    ];
+    const DONE = [
+      { id: 'd1', who: '@Mira', title: '社团拉到第一笔赞助', side: '押成', ok: true, pts: '+120', date: '2026-09-28' },
+      { id: 'd2', who: '@老周', title: '食堂期中前更换供应商', side: '押不成', ok: true, pts: '+80', date: '2026-09-15' },
+      { id: 'd3', who: '@Kai', title: '新图书馆国庆前开放', side: '押成', ok: false, pts: '-30', date: '2026-09-30' }
+    ];
+    const today = new Date('2026-10-08');
+    const days = (d) => Math.round((new Date(d) - today) / 86400000);
+    const mk = (s) => { const b = st.bets[s.id]; const y = s.yesN + (b === 'yes' ? 1 : 0), n = s.noN + (b === 'no' ? 1 : 0); const yp = Math.round(y / (y + n) * 100);
+      return { ...s, hits: (s.prob * 100).toLocaleString('en-US'), yesN: y, noN: n, yesPct: yp, noPct: 100 - yp, bar: 'display: block; height: 100%; width: ' + yp + '%; background: #8FCFEB',
+        yesOn: b === 'yes' ? 'true' : 'false', noOn: b === 'no' ? 'true' : 'false',
+        yesStyle: b === 'yes' ? 'background: #111214; color: #8FCFEB' : 'background: linear-gradient(180deg,#D8F1FC,#8FCFEB); color: #111214',
+        noStyle: b === 'no' ? 'background: #111214; color: #FFFFFF' : 'background: #FFFFFF; color: #111214; box-shadow: inset 0 0 0 1.5px #111214',
+        yes: () => { this.setState({ bets: { ...st.bets, [s.id]: 'yes' } }); this.say('已押成 10 积分：你相信「' + s.title + '」'); },
+        no: () => { this.setState({ bets: { ...st.bets, [s.id]: 'no' } }); this.say('已押不成 10 积分'); },
+        swap: () => this.say('正在把你换进这条新闻，推演完成后生成你的头条') }; };
+    const lead = mk(SIMS[0]);
+    const rest = SIMS.slice(1).map((s, i) => ({ ...mk(s), cell: 'padding: 20px 24px 22px ' + (i % 3 === 0 ? '0' : '24px') + '; border-bottom: 1px solid rgba(17,18,20,.18); border-left: ' + (i % 3 === 0 ? '0' : '1px solid rgba(17,18,20,.18)') + '; display: flex; flex-direction: column; gap: 10px; animation-delay: ' + (0.15 + i * 0.05).toFixed(2) + 's' }));
+    const soon = SIMS.slice().sort((a, b) => days(a.reveal) - days(b.reveal)).slice(0, 3).map((s) => ({ days: days(s.reveal), reveal: s.reveal.slice(5).replace('-', '/'), title: s.title }));
+    const done = DONE.map((d) => ({ ...d, stampText: d.ok ? '已证实' : '已证伪', stamp: 'flex: 0 0 auto; font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 6px; transform: rotate(-6deg); border: 1.5px solid ' + (d.ok ? '#111214' : '#C0281B') + '; color: ' + (d.ok ? '#111214' : '#C0281B'), date: d.date.slice(5).replace('-', '/') }));
+    return { lead, rest, soon, done, newSim: () => this.say('写下你想推演的事，明天的日报可能就有你'), hasToast: !!st.toast, toast: st.toast };
+  }
+}
+</script>
+</body>
+</html>
