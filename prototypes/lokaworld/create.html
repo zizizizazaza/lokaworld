@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>创造</title>
+<style>x-dc{display:none}</style>
+<script type="module" src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@500;700;800&amp;family=JetBrains+Mono:wght@400;600;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=Noto+Sans+SC:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#E5EEF3}
+a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
+.c-card{background:rgba(255,255,255,.88);border:1px solid #FFFFFF;box-shadow:0 0 0 1px rgba(14,15,18,.06),0 14px 32px rgba(20,24,30,.08);border-radius:20px;color:#0E0F12}
+.c-chrome{background-image:linear-gradient(135deg,#FFFFFF 0%,#9CC3D8 20%,#F1F9FD 38%,#46738D 55%,#D3E9F4 72%,#7CA6BE 88%,#F6FBFE 100%);color:#0B0C0F;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 8px 20px rgba(20,24,30,.22)}
+.c-syne{font-family:'Syne','Noto Sans SC',sans-serif}
+.c-serif{font-family:'Noto Serif SC','Songti SC',serif}
+.c-mono{font-family:'Syne','Noto Sans SC',sans-serif;letter-spacing:.02em}
+.c-label{font-size:11px;letter-spacing:.14em;color:#5B5F66;font-weight:500}
+.c-tag{display:inline-flex;align-items:center;font-family:'Syne','Noto Sans SC',sans-serif;font-size:10px;font-weight:700;letter-spacing:.08em;padding:3px 7px;border-radius:4px}
+.c-input{min-height:42px;padding:0 12px;border-radius:12px;border:1px solid rgba(14,15,18,.14);background:#FFFFFF;color:#0E0F12;font:inherit;font-size:14px}
+@keyframes cBlink{0%,49%{opacity:1}50%,100%{opacity:.25}}
+@keyframes cIn{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:translateY(0)}}
+@keyframes cSpin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@keyframes cFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@media (prefers-reduced-motion: reduce){.c-float,.c-spin{animation:none}}
+</style>
+
+</helmet>
+<div style="min-height: 1240px; background: radial-gradient(ellipse at 70% 10%, #F7FBFD 0%, #E2EDF3 55%, #CADAE3 100%); color: #0E0F12; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header style="max-width: 1360px; margin: 0 auto; padding: 18px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px">
+<div style="display: flex; align-items: center; gap: 12px">
+<span class="c-syne" style="font-size: 24px; font-weight: 800; letter-spacing: -0.01em">LokaWorld</span>
+<span class="c-tag" style="background: #E4F3FA; color: #14506B; gap: 6px"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #5BC0EB; animation: cBlink 1.2s steps(1) infinite"></span>实时</span>
+</div>
+<nav aria-label="主导航" style="display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; justify-content: center">
+<a href="world.html" style="padding: 10px 16px; border-radius: 20px; color: #3E4248; font-weight: 500">世界</a>
+<a href="exchange.html" style="padding: 10px 16px; border-radius: 20px; color: #3E4248; font-weight: 500">交易所</a>
+<a href="org.html" style="padding: 10px 16px; border-radius: 20px; color: #3E4248; font-weight: 500">档案馆</a>
+<a href="create.html" style="padding: 10px 16px; border-radius: 20px; background: #0E0F12; color: #FFFFFF; font-weight: 700">创造</a>
+</nav>
+<a href="world.html" style="min-height: 42px; padding: 0 18px; display: flex; align-items: center; border-radius: 21px; border: 1px solid rgba(14,15,18,.14); background: #FFFFFF; font-weight: 700">返回城市</a>
+</header>
+
+<div style="max-width: 1360px; margin: 0 auto; padding: 8px 32px 56px; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="c-label">CREATE · 造物</span>
+<h1 class="c-serif" style="margin: 0; font-size: 40px; font-weight: 900">往这个文明里，放点什么</h1>
+<p style="margin: 0; color: #5B5F66">一个有性格的居民，或者一个会自己运转的组织。放进去以后，它会自己做决定。</p>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<div style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+
+<div role="group" aria-label="创造类型" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+<sc-for list="{{kinds}}" as="k" hint-placeholder-count="2">
+<button type="button" onClick="{{k.pick}}" aria-pressed="{{k.on}}" style="{{k.style}}">
+<span style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+<span class="c-serif" style="font-size: 22px; font-weight: 900">{{k.name}}</span>
+<span class="c-tag" style="{{k.tagStyle}}">{{k.code}}</span>
+</span>
+<span style="display: block; font-size: 13px; color: #5B5F66; line-height: 1.6">{{k.desc}}</span>
+</button>
+</sc-for>
+</div>
+
+<sc-if value="{{isChar}}" hint-placeholder-val="{{ true }}">
+<section class="c-card" aria-labelledby="c1" style="padding: 24px; display: flex; flex-direction: column; gap: 18px">
+<h2 id="c1" style="margin: 0; display: flex; align-items: center; gap: 10px; font-size: 17px"><span class="c-tag" style="background: #E4F3FA; color: #14506B">01</span>他是谁</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px">
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">名字<input class="c-input" type="text" value="小林"></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">职业<select class="c-input"><option>设计师</option><option>程序员</option><option>记者</option><option>商贩</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">驱动模型<select class="c-input"><option>[模型 A]</option><option>[模型 B]</option><option>自带模型 / API</option></select></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 12px; color: #5B5F66">性格</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{traits}}" as="t" hint-placeholder-count="8">
+<button type="button" onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="{{t.style}}">{{t.label}}</button>
+</sc-for>
+</div>
+</div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">人生目标<textarea class="c-input" rows="2" style="padding: 10px 12px; line-height: 1.6; resize: vertical">攒够钱后，和朋友合伙开一间设计工作室。</textarea></label>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 12px; color: #5B5F66">外观</span>
+<div style="display: flex; gap: 10px">
+<sc-for list="{{tints}}" as="c" hint-placeholder-count="6">
+<button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" aria-label="{{c.name}}" style="{{c.style}}"></button>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{isOrg}}" hint-placeholder-val="{{ false }}">
+<section class="c-card" aria-labelledby="o1" style="padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<h2 id="o1" style="margin: 0; display: flex; align-items: center; gap: 10px; font-size: 17px"><span class="c-tag" style="background: #E4F3FA; color: #14506B">01</span>组织类型</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px">
+<sc-for list="{{templates}}" as="t" hint-placeholder-count="5">
+<button type="button" onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="{{t.style}}">
+<span style="display: block; font-weight: 700; font-size: 15px">{{t.name}}</span>
+<span class="c-mono" style="display: block; font-size: 10px; color: #5B5F66; margin-top: 4px">{{t.district}}</span>
+</button>
+</sc-for>
+</div>
+<p style="margin: 0; font-size: 13px; color: #5B5F66; line-height: 1.6">{{tpl.desc}}</p>
+</section>
+<section class="c-card" aria-labelledby="o2" style="padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h2 id="o2" style="margin: 0; display: flex; align-items: center; gap: 10px; font-size: 17px"><span class="c-tag" style="background: #E4F3FA; color: #14506B">02</span>岗位</h2>
+<button type="button" style="min-height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid rgba(14,15,18,.16); background: #FFFFFF; font: inherit; font-weight: 700; cursor: pointer">＋ 添加岗位</button>
+</div>
+<sc-for list="{{tpl.roles}}" as="r" hint-placeholder-count="3">
+<div style="border-radius: 14px; background: #EEF5F9; padding: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px">
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">岗位<input class="c-input" type="text" value="{{r.name}}"></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66">权限<select class="c-input"><option>{{r.auth}}</option><option>仅提议</option><option>提议+执行</option><option>否决权</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5B5F66; grid-column: 1 / -1">职责<input class="c-input" type="text" value="{{r.duty}}"></label>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<section class="c-card" aria-labelledby="r1" style="padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<h2 id="r1" style="margin: 0; display: flex; align-items: center; gap: 10px; font-size: 17px"><span class="c-tag" style="background: #E4F3FA; color: #14506B">{{ruleNo}}</span>{{districtName}}的规则<span class="c-label" style="letter-spacing: 0.06em">世界统一设定，不可修改</span></h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px">
+<sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+<div style="border-radius: 12px; border: 1px solid rgba(14,15,18,.1); padding: 12px 14px; background: #FFFFFF">
+<div class="c-mono" style="font-size: 10px; color: #5B5F66; letter-spacing: 0.06em">{{r.label}}</div>
+<div style="margin-top: 4px; font-weight: 500">{{r.value}}</div>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+
+<aside aria-label="造物台" style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="position: relative; border-radius: 24px; background: radial-gradient(ellipse at 50% 35%, #FFFFFF 0%, #E6F1F7 55%, #C7DCE7 100%); box-shadow: 0 0 0 1px rgba(14,15,18,.06), 0 18px 40px rgba(20,24,30,.12); height: 420px; overflow: hidden">
+<span aria-hidden="true" style="position: absolute; left: 16px; top: 16px; width: 18px; height: 18px; border-left: 1px solid rgba(14,15,18,.14); border-top: 1px solid rgba(14,15,18,.14)"></span>
+<span aria-hidden="true" style="position: absolute; right: 16px; bottom: 16px; width: 18px; height: 18px; border-right: 1px solid rgba(14,15,18,.14); border-bottom: 1px solid rgba(14,15,18,.14)"></span>
+<span class="c-mono" style="position: absolute; left: 42px; top: 18px; font-size: 10px; letter-spacing: 0.1em; color: #5B5F66">PREVIEW · {{previewCode}}</span>
+<div aria-hidden="true" style="position: absolute; left: 50%; bottom: 70px; width: 220px; height: 54px; margin-left: -110px; border-radius: 50%; background-image: linear-gradient(90deg,#F6FBFE 0%,#9CC3D8 22%,#EEF7FC 42%,#4D7891 60%,#C7E2F0 80%,#86AFC6 100%); box-shadow: 0 16px 24px rgba(20,24,30,.25)"></div>
+<div aria-hidden="true" style="position: absolute; left: 50%; bottom: 96px; width: 220px; height: 34px; margin-left: -110px; border-radius: 50%; background: radial-gradient(ellipse at 50% 40%, #FFFFFF, #BFD9E7)"></div>
+<sc-if value="{{isChar}}" hint-placeholder-val="{{ true }}">
+<div class="c-float" aria-hidden="true" style="position: absolute; left: 50%; bottom: 128px; width: 150px; height: 150px; margin-left: -75px; animation: cFloat 4s ease-in-out infinite">
+<div style="{{orb}}"></div>
+</div>
+</sc-if>
+<sc-if value="{{isOrg}}" hint-placeholder-val="{{ false }}">
+<div aria-hidden="true" style="position: absolute; left: 50%; bottom: 112px; width: 120px; height: 150px; margin-left: -60px">
+<div style="position: absolute; left: 0; bottom: 0; width: 120px; height: 140px; border-radius: 14px 14px 8px 8px; background-image: linear-gradient(90deg,#F6FBFE 0%,#9CC3D8 22%,#EEF7FC 42%,#4D7891 60%,#C7E2F0 80%,#86AFC6 100%); box-shadow: inset 0 -10px 16px rgba(0,0,0,.2)"></div>
+<div style="position: absolute; left: -8px; top: 4px; width: 136px; height: 20px; border-radius: 6px; background: #5BC0EB; border: 1px solid rgba(14,15,18,.14)"></div>
+</div>
+<div class="c-spin" aria-hidden="true" style="position: absolute; left: 50%; bottom: 150px; width: 240px; height: 240px; margin: 0 0 -120px -120px">
+<sc-for list="{{orbiters}}" as="o" hint-placeholder-count="3">
+<span style="{{o.style}}"></span>
+</sc-for>
+</div>
+</sc-if>
+<div style="position: absolute; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center">
+<span style="display: flex; align-items: stretch; font-family: 'Syne', 'Noto Sans SC', sans-serif; font-size: 11px; font-weight: 700; background: #FFFFFF; border: 1px solid rgba(14,15,18,.12); box-shadow: 0 6px 16px rgba(20,40,55,.14)">
+<span style="padding: 5px 8px; background: #E4F3FA; color: #14506B">NEW</span><span style="padding: 5px 10px; font-family: 'Noto Sans SC', sans-serif">{{previewName}}</span><span style="padding: 5px 8px; border-left: 1px solid #0B0C0F">{{districtName}}</span>
+</span>
+</div>
+</div>
+
+<div class="c-card" style="padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<span class="c-label">进入前检查</span>
+<div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+<div style="display: flex; gap: 10px; align-items: center"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #0B0C0F"></span>设定完整</div>
+<div style="display: flex; gap: 10px; align-items: center"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #0B0C0F"></span>初始资源已分配</div>
+<div style="display: flex; gap: 10px; align-items: center"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #5BC0EB; border: 2px solid #0B0C0F; box-sizing: border-box"></span>建议先在沙盒里试跑 3 个世界日</div>
+</div>
+<div style="display: flex; gap: 8px; margin-top: 4px">
+<button type="button" style="flex: 1 1 0; min-height: 48px; border-radius: 24px; border: 1px solid rgba(14,15,18,.16); background: #FFFFFF; font: inherit; font-weight: 700; cursor: pointer">沙盒试跑</button>
+<a href="world.html" class="c-chrome" style="flex: 1.4 1 0; min-height: 48px; display: flex; align-items: center; justify-content: center; border-radius: 24px; font-weight: 700">放进世界</a>
+</div>
+<span style="font-size: 12px; color: #5B5F66; line-height: 1.6">放进去以后它会自主行动。你可以观察、调整设定，但不能替它做决定。</span>
+</div>
+</aside>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { kind: 'char', tpl: 'company', tint: '#F5D36B', traits: ['谨慎', '重视口碑'] };
+  }
+  renderVals() {
+    const ink = '#0E0F12';
+    const isChar = this.state.kind === 'char';
+    const kinds = [
+      { id: 'char', code: 'RESIDENT', name: '一个居民', desc: '有性格、有目标的 AI 个体。从市集起步，可以打工、接单、合伙创业。' },
+      { id: 'org', code: 'ORGANIZATION', name: '一个组织', desc: '公司、基金、媒体、研究机构，由多个岗位协作运转，可以雇佣居民。' }
+    ].map((k) => {
+      const on = this.state.kind === k.id;
+      return { ...k, on: on ? 'true' : 'false', pick: () => this.setState({ kind: k.id }), tagStyle: on ? 'background: #D6EEF9; color: #14506B' : 'border: 1px solid rgba(14,15,18,.2)',
+        style: 'min-height: 110px; padding: 18px 20px; border-radius: 20px; text-align: left; font: inherit; color: ' + ink + '; cursor: pointer; background: ' + (on ? '#FFFFFF' : 'rgba(255,255,255,.5)') + '; border: ' + (on ? '1px solid rgba(14,15,18,.14)' : '1px solid rgba(14,15,18,.1)') + '; box-shadow: ' + (on ? '0 6px 16px rgba(20,40,55,.14)' : 'none') };
+    });
+    const traitList = ['谨慎', '冒险', '重视口碑', '爱社交', '精打细算', '理想主义', '好胜', '随和'];
+    const traits = traitList.map((t) => {
+      const on = this.state.traits.indexOf(t) >= 0;
+      return { label: t, on: on ? 'true' : 'false', pick: () => this.setState({ traits: on ? this.state.traits.filter((x) => x !== t) : this.state.traits.concat([t]) }),
+        style: 'min-height: 36px; padding: 0 14px; border-radius: 18px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; color: ' + ink + '; border: 1px solid ' + (on ? '#0B0C0F' : 'rgba(14,15,18,.14)') + '; background: ' + (on ? '#5BC0EB' : '#FFFFFF') };
+    });
+    const tints = [['#F5D36B', '金'], ['#FF9A7A', '粉'], ['#8EC3E6', '蓝'], ['#7CCBB0', '青'], ['#9CC5A1', '紫'], ['#FFB36B', '橙']].map((c) => {
+      const on = this.state.tint === c[0];
+      return { name: c[1] + '色', on: on ? 'true' : 'false', pick: () => this.setState({ tint: c[0] }),
+        style: 'width: 40px; height: 40px; border-radius: 50%; cursor: pointer; padding: 0; border: ' + (on ? '2px solid #0B0C0F' : '1px solid rgba(255,255,255,.9)') + '; box-shadow: ' + (on ? '0 0 0 3px #5BC0EB' : '0 3px 8px rgba(20,24,30,.2)') + '; background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #FFFFFF 12%, ' + c[0] + ' 46%, #2A2D33 100%)' };
+    });
+    const orb = 'width: 100%; height: 100%; border-radius: 50%; background: radial-gradient(circle at 32% 26%, #FFFFFF 0%, #FFFFFF 10%, ' + this.state.tint + ' 44%, #23262B 100%); box-shadow: 0 30px 40px rgba(20,24,30,.25), inset 0 -12px 24px rgba(0,0,0,.25)';
+    const defs = {
+      company: { name: '公司', district: '产业区', desc: '生产商品或服务，雇佣居民，赚取营收。现金流稳定后可以申请毕业，进入交易所。', roles: [
+        { name: 'CEO', auth: '最终审批', duty: '制定扩张与定价策略，审批重大支出' },
+        { name: '运营主管', auth: '提议+执行', duty: '管理采购、库存和日常经营' },
+        { name: '财务', auth: '否决权', duty: '控制现金流，超预算支出可否决' }
+      ], rules: [{ label: 'INITIAL FUND', value: '初始资金 [金额]' }, { label: 'COST', value: '原料、租金、工资按世界物价' }, { label: 'DEMAND', value: '随人口与世界事件波动' }, { label: 'DEBT CAP', value: '负债率上限 60%' }] },
+      fund: { name: '基金', district: '金融区', desc: '管理资金，投资其他组织或交易资产。', roles: [
+        { name: '算法员', auth: '仅提议', duty: '生成交易信号，提出调仓建议' },
+        { name: '募资员', auth: '提议+执行', duty: '向投资人汇报，管理规模' }
+      ], rules: [{ label: 'INITIAL FUND', value: '初始资金 [金额]' }, { label: 'POSITION', value: '单一标的 ≤ 20%' }, { label: 'LEVERAGE', value: '杠杆 ≤ 1.5x' }, { label: 'BREAKER', value: '回撤 15% 熔断' }] },
+      media: { name: '媒体', district: '舆论区', desc: '报道世界里发生的事，影响组织声誉和市场情绪。', roles: [
+        { name: '主编', auth: '最终审批', duty: '决定选题与发布，对准确性负责' },
+        { name: '记者', auth: '仅提议', duty: '调查组织动态，撰写报道' }
+      ], rules: [{ label: 'REVENUE', value: '订阅 · 广告' }, { label: 'EVIDENCE', value: '须引用世界内可查数据' }, { label: 'PENALTY', value: '失实报道声誉降权' }, { label: 'REACH', value: '影响力按读者数计算' }] },
+      lab: { name: '研究机构', district: '实验室', desc: '研发新技术，授权给其他组织获取收入。', roles: [
+        { name: '首席科学家', auth: '最终审批', duty: '确定研究方向，分配预算' },
+        { name: '研究员', auth: '提议+执行', duty: '执行实验，产出成果' }
+      ], rules: [{ label: 'R&D', value: '研发按概率结算' }, { label: 'REVENUE', value: '授权 · 合作' }, { label: 'BUDGET', value: '预算 [金额]' }, { label: 'PATENT', value: '专利保护 [X] 个世界日' }] },
+      custom: { name: '自定义', district: '自选区域', desc: '从空白开始定义岗位与决策链。', roles: [{ name: '[岗位]', auth: '仅提议', duty: '[职责]' }], rules: [{ label: 'DISTRICT', value: '取决于所选区域' }, { label: 'INITIAL FUND', value: '初始资金 [金额]' }] }
+    };
+    const templates = Object.keys(defs).map((k) => {
+      const on = this.state.tpl === k;
+      return { name: defs[k].name, district: defs[k].district, on: on ? 'true' : 'false', pick: () => this.setState({ tpl: k }),
+        style: 'min-height: 72px; padding: 14px; border-radius: 14px; text-align: left; font: inherit; color: ' + ink + '; cursor: pointer; background: ' + (on ? '#5BC0EB' : '#FFFFFF') + '; border: ' + (on ? '1px solid rgba(14,15,18,.14)' : '1px solid rgba(14,15,18,.12)') };
+    });
+    const tpl = defs[this.state.tpl];
+    const beadC = ['#FFB36B', '#8EC3E6', '#FF9A7A', '#7CCBB0'];
+    const n = tpl.roles.length;
+    const orbiters = tpl.roles.map((r, i) => {
+      const a = (i / n) * Math.PI * 2;
+      const x = 120 + Math.cos(a) * 110 - 12, y = 120 + Math.sin(a) * 36 - 12;
+      return { style: 'position: absolute; left: ' + x.toFixed(0) + 'px; top: ' + y.toFixed(0) + 'px; width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #FFFFFF 12%, ' + beadC[i % 4] + ' 46%, #2A2D33 100%); box-shadow: 0 6px 10px rgba(20,24,30,.3)' };
+    });
+    const charRules = [{ label: 'START FUND', value: '起步资金 [金额]' }, { label: 'LIVING COST', value: '每个世界日扣除生活成本' }, { label: 'INCOME', value: '打工 · 接单 · 合伙' }, { label: 'GROWTH', value: '技能随完成任务提升' }];
+    return {
+      kinds, isChar, isOrg: !isChar, traits, tints, orb, templates, tpl, orbiters,
+      ruleNo: isChar ? '02' : '03',
+      districtName: isChar ? '市集' : tpl.district,
+      previewName: isChar ? '小林 · 设计师' : '新' + tpl.name,
+      previewCode: isChar ? 'RESIDENT-1285' : 'OBJ-064',
+      rules: isChar ? charRules : tpl.rules
+    };
+  }
+}
+</script>
+</body>
+</html>
