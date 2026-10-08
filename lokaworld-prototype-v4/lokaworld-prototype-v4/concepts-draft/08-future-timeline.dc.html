@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>未来时间轴</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Noto+Serif+SC:wght@700;900&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#111214;text-decoration:none}
+.f-num{font-family:'Archivo','Noto Sans SC',sans-serif;font-style:italic;font-weight:800;letter-spacing:-.01em}
+.f-chrome{background-image:linear-gradient(180deg,#5C646D 0%,#0E1013 46%,#8F99A3 54%,#1C2024 78%,#4A525A 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.f-it{font-style:italic;font-weight:900}
+.f-card{background:#FFFFFF;border-top:3px solid #111214;border-radius:4px;box-shadow:0 0 0 1px rgba(20,24,30,.06),0 14px 32px rgba(40,50,60,.08)}
+.f-plate{background:#111214;color:#FFFFFF;border-radius:3px;transform:skewX(-10deg)}
+.f-tag{display:inline-flex;align-items:center;font-size:11px;font-weight:900;font-style:italic;padding:3px 8px;border-radius:2px;transform:skewX(-10deg);white-space:nowrap}
+.f-btn{min-height:36px;padding:0 14px;border:0;border-radius:3px;font:inherit;font-size:13px;font-weight:900;font-style:italic;cursor:pointer;white-space:nowrap;transform:skewX(-10deg)}
+.f-btn:focus-visible,button:focus-visible{outline:2px solid #111214;outline-offset:2px}
+.f-ice{background:linear-gradient(180deg,#D8F1FC,#8FCFEB);color:#111214;box-shadow:0 6px 16px rgba(70,150,190,.28)}
+.f-dark{background:#111214;color:#FFFFFF}
+.f-line{background:#FFFFFF;color:#111214;box-shadow:inset 0 0 0 1.5px #111214}
+.f-in{animation:fIn .5s cubic-bezier(.2,.8,.2,1) both}
+.f-left{animation:fLeft .7s cubic-bezier(.2,.8,.2,1) both}
+.f-stripe{display:block;height:5px;transform-origin:0 50%;background:linear-gradient(90deg,#111214 0 22%,#9DB4C4 22% 100%);animation:fGrow .8s .3s cubic-bezier(.2,.8,.2,1) both}
+@keyframes fIn{0%{opacity:0;translate:0 14px}100%{opacity:1;translate:0 0}}
+@keyframes fLeft{0%{opacity:0;translate:-36px 0}100%{opacity:1;translate:0 0}}
+@keyframes fGrow{0%{transform:skewX(-30deg) scaleX(0)}100%{transform:skewX(-30deg) scaleX(1)}}
+@keyframes fSpin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.f-in,.f-left,.f-stripe{animation:none}}
+
+</style>
+</helmet>
+<div style="min-height: 1150px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header style="max-width: 1360px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<div style="display: flex; align-items: center; gap: 12px"><span style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #8FCFEB; display: flex; align-items: center; justify-content: center; color: #111214; font-family: Archivo, sans-serif; font-weight: 900; font-style: italic; font-size: 13px">M</span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">文明模拟</span></span><span class="f-num" style="font-size: 10px; letter-spacing: .16em; color: #6B737C">ON MITRA</span></div>
+<nav aria-label="方案切换" class="f-plate" style="display: flex; align-items: stretch; overflow: hidden; box-shadow: 0 10px 24px rgba(20,24,30,.18)"><a href="MitraFeed.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">信息流</a><a href="FutureDaily.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">未来日报</a><a href="FutureTimeline.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #8FCFEB; color: #111214">时间轴</a><a href="SimStage.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">推演舞台</a><a href="FateBoard.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">命运看板</a></nav>
+<button type="button" onClick="{{newSim}}" class="f-btn f-ice" style="min-height: 42px">＋ 发起推演</button>
+</header>
+<div style="max-width: 1360px; margin: 0 auto; padding: 0 32px 64px; display: flex; flex-direction: column; gap: 18px">
+<section class="f-left" style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="f-num" style="font-size: 11px; letter-spacing: .16em">FUTURE TIMELINE · 向右是未来，向左是履历</span>
+<h1 style="margin: 0; font-size: 56px; line-height: 1; font-weight: 900; font-style: italic; letter-spacing: -0.02em">未来的日历</h1>
+<span class="f-stripe" aria-hidden="true" style="width: 240px"></span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px">
+<div class="f-plate" role="group" aria-label="筛选" style="display: flex; overflow: hidden">
+<sc-for list="{{filters}}" as="f" hint-placeholder-count="3">
+<button type="button" onClick="{{f.pick}}" aria-pressed="{{f.on}}" style="{{f.style}}">{{f.label}}</button>
+</sc-for>
+</div>
+<span style="font-size: 12px; color: #5B5F66">左右拖动滚动条浏览</span>
+</div>
+</section>
+<section aria-label="时间轴" class="f-card f-in" style="padding: 0; overflow-x: auto; overflow-y: hidden">
+<div style="position: relative; width: {{canvasW}}px; height: 620px">
+<sc-for list="{{bands}}" as="b" hint-placeholder-count="14">
+<div style="{{b.style}}"><span style="{{b.labelStyle}}">{{b.label}}</span></div>
+</sc-for>
+<div style="position: absolute; left: 0; right: 0; bottom: 56px; height: 2px; background: #111214"></div>
+<sc-for list="{{months}}" as="m" hint-placeholder-count="14">
+<span class="f-num" style="{{m.style}}">{{m.label}}</span>
+</sc-for>
+<div style="{{todayStyle}}"><span class="f-tag" style="position: absolute; top: 10px; left: 6px; background: #111214; color: #8FCFEB">今天 · 10/08</span></div>
+<sc-for list="{{pins}}" as="p" hint-placeholder-count="10">
+<span aria-hidden="true" style="{{p.stem}}"></span>
+<span aria-hidden="true" style="{{p.dot}}"></span>
+<button type="button" onClick="{{p.pick}}" aria-pressed="{{p.on}}" aria-label="{{p.aria}}" style="{{p.card}}">
+<span style="display: flex; justify-content: space-between; align-items: center; gap: 6px"><span style="font-size: 10px; font-weight: 900; font-style: italic; color: {{p.metaColor}}">{{p.date}} · {{p.kind}}</span><span style="{{p.stamp}}">{{p.stampText}}</span></span>
+<span style="display: flex; align-items: flex-end; gap: 8px; margin-top: 4px"><span class="f-num {{p.numCls}}" style="font-size: 34px; line-height: .9">{{p.big}}</span><span style="font-size: 10px; color: #5B5F66; padding-bottom: 3px">{{p.bigLabel}}</span></span>
+<span style="display: block; margin-top: 6px; font-size: 13px; font-weight: 900; line-height: 1.4; text-align: left">{{p.title}}</span>
+</button>
+</sc-for>
+</div>
+</section>
+<section aria-labelledby="sel-title" class="f-card f-in" style="padding: 20px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 24px; animation-delay: .15s">
+<div style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; color: #5B5F66">{{sel.who}} · 揭晓于 {{sel.reveal}} · 还有 {{sel.days}} 天</span>
+<h2 id="sel-title" style="margin: 0; font-size: 26px; font-weight: 900; font-style: italic">{{sel.title}}</h2>
+<span style="font-size: 12px; color: #3E4248">当事人押上：{{sel.stake}} · 担保：{{sel.guar}}</span>
+</div>
+<div style="display: flex; align-items: flex-end; gap: 8px"><span class="f-num f-chrome" style="font-size: 64px; line-height: .9">{{sel.prob}}%</span><span style="font-size: 12px; font-weight: 800; font-style: italic; padding-bottom: 6px">推演成真</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 260px">
+<div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 900; font-style: italic"><span>押成 {{sel.yesPct}}%</span><span style="color: #5B5F66">押不成 {{sel.noPct}}%</span></div>
+<div style="height: 8px; display: flex; background: #E1E4E8"><span style="{{sel.bar}}"></span></div>
+<div style="display: flex; gap: 8px">
+<button type="button" onClick="{{sel.yes}}" class="f-btn f-ice">押成</button>
+<button type="button" onClick="{{sel.no}}" class="f-btn f-line">押不成</button>
+<a href="SimStage.dc.html" class="f-btn f-dark" style="display: inline-flex; align-items: center; color: #8FCFEB">看推演 →</a>
+</div>
+</div>
+</section>
+</div>
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="f-plate" style="position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) skewX(-10deg); z-index: 50; padding: 12px 18px; font-size: 13px; font-weight: 800; font-style: italic; box-shadow: 0 14px 30px rgba(20,24,30,.25)"><span style="color: #8FCFEB; margin-right: 8px">●</span>{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1150}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { sel: 's1', filter: 'all', bets: {}, toast: '' }; }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  renderVals() {
+    const st = this.state;
+    const SIMS = [
+      { id: 's1', who: '@阿柚 × @小林', kind: '合伙', title: '阿柚与小林的咖啡车，一年后仍在营业', q: '合伙开咖啡车一年后还在一起做吗？', prob: 61, reveal: '2027-10-01', yesN: 128, noN: 72, stake: '每周出摊 5 天，坚持一年', guar: '@Mira', guarT: 210, dept: '经济学院' },
+      { id: 's2', who: '@Mira', kind: '判断', title: 'Mira 当选学生会主席', q: '我会当选这届学生会主席', prob: 69, reveal: '2026-12-05', yesN: 311, noN: 140, stake: '落选就公开写一篇复盘', guar: '@老周', guarT: 156, dept: '法学院' },
+      { id: 's3', who: '@阿诺 × @Kai', kind: '合伙', title: '零号团队拿下冬季黑客松一等奖', q: '我们俩组队能拿黑客松一等奖', prob: 33, reveal: '2026-11-20', yesN: 54, noN: 98, stake: '没拿奖就请全队吃饭', guar: '@小林', guarT: 98, dept: '计算机学院' },
+      { id: 's4', who: '@Kai', kind: '判断', title: 'AI 课期末改为开卷考试', q: '这学期 AI 课期末会改成开卷', prob: 38, reveal: '2027-01-10', yesN: 57, noN: 82, stake: '说错请全班一杯咖啡', guar: '@老周', guarT: 156, dept: '计算机学院' },
+      { id: 's5', who: '@老周', kind: '判断', title: '校园报订阅突破一万', q: '校园报这学期订阅能破一万', prob: 44, reveal: '2027-01-15', yesN: 76, noN: 90, stake: '没破就停更一周', guar: '@Mira', guarT: 210, dept: '新闻学院' },
+      { id: 's6', who: '@雨婷', kind: '判断', title: '雨婷考研上岸', q: '我能考上本校的研究生', prob: 52, reveal: '2027-03-20', yesN: 203, noN: 160, stake: '每天学习 8 小时打卡', guar: '@Kai', guarT: 132, dept: '数学学院' },
+      { id: 's7', who: '@小林', kind: '判断', title: '小林的毕业设计入选年展', q: '我的毕设能入选毕业年展', prob: 57, reveal: '2027-06-10', yesN: 88, noN: 61, stake: '每周更新一次进度', guar: '@阿柚', guarT: 77, dept: '美术学院' }
+    ];
+    const DONE = [
+      { id: 'd1', who: '@Mira', title: '社团拉到第一笔赞助', side: '押成', ok: true, pts: '+120', date: '2026-09-28' },
+      { id: 'd2', who: '@老周', title: '食堂期中前更换供应商', side: '押不成', ok: true, pts: '+80', date: '2026-09-15' },
+      { id: 'd3', who: '@Kai', title: '新图书馆国庆前开放', side: '押成', ok: false, pts: '-30', date: '2026-09-30' }
+    ];
+    const START = new Date('2026-09-01'), PXD = 6.2;
+    const today = new Date('2026-10-08');
+    const xOf = (d) => Math.round((new Date(d) - START) / 86400000 * PXD) + 40;
+    const days = (d) => Math.round((new Date(d) - today) / 86400000);
+    const canvasW = xOf('2027-11-01') + 80;
+    const months = [], bands = [];
+    for (let i = 0; i < 15; i++) { const d = new Date(2026, 8 + i, 1); const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01'; const x = xOf(iso);
+      months.push({ label: (d.getMonth() === 0 ? d.getFullYear() + ' · ' : '') + (d.getMonth() + 1) + '月', style: 'position: absolute; bottom: 26px; left: ' + (x + 6) + 'px; font-size: 12px; color: #111214' });
+      bands.push({ style: 'position: absolute; top: 0; bottom: 56px; left: ' + (x - 6) + 'px; width: 12px; background: ' + (new Date(iso) < today ? 'rgba(17,18,20,.04)' : 'rgba(143,207,235,.28)'), label: '对账日', labelStyle: 'position: absolute; top: 46px; left: 50%; transform: translateX(-50%) rotate(-90deg); transform-origin: center; white-space: nowrap; font-size: 9px; font-weight: 900; font-style: italic; color: #6B737C' }); }
+    const items = SIMS.filter((s) => st.filter === 'all' || s.kind === st.filter).map((s) => ({ ...s, past: false })).concat(st.filter === 'all' ? DONE.map((d) => ({ id: d.id, who: d.who, title: d.title, reveal: d.date, kind: '已对账', past: true, ok: d.ok, pts: d.pts, side: d.side })) : []);
+    items.sort((a, b) => new Date(a.reveal) - new Date(b.reveal));
+    const laneEnd = [-1e9, -1e9, -1e9];
+    const pins = items.map((s) => { const x = xOf(s.reveal); let lane = laneEnd.findIndex((e) => x - 100 > e + 16); if (lane < 0) lane = laneEnd.indexOf(Math.min.apply(null, laneEnd)); laneEnd[lane] = x + 100; const top = 92 + lane * 150; const on = st.sel === s.id;
+      return { aria: s.title, on: on ? 'true' : 'false', pick: () => { if (!s.past) this.setState({ sel: s.id }); else this.say('已对账：' + s.title + '（' + (s.ok ? '证实' : '证伪') + '）'); },
+        date: s.reveal.slice(5).replace('-', '/'), kind: s.kind, title: s.title, metaColor: s.past ? '#6B737C' : '#111214',
+        big: s.past ? s.pts : s.prob + '%', bigLabel: s.past ? '积分 · 你' + s.side : '成真', numCls: s.past ? '' : 'f-chrome',
+        stampText: s.past ? (s.ok ? '已证实' : '已证伪') : '', stamp: s.past ? 'font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 5px; transform: rotate(-6deg); border: 1.5px solid ' + (s.ok ? '#111214' : '#C0281B') + '; color: ' + (s.ok ? '#111214' : '#C0281B') : 'display: none',
+        card: 'position: absolute; left: ' + (x - 100) + 'px; top: ' + top + 'px; width: 200px; padding: 10px 12px; border: 0; border-top: 3px solid ' + (on ? '#8FCFEB' : s.past ? '#9AA3AD' : '#111214') + '; border-radius: 4px; text-align: left; font: inherit; cursor: pointer; color: #111214; background: ' + (s.past ? '#F4F5F7' : '#FFFFFF') + '; box-shadow: ' + (on ? '0 0 0 2px #111214, 0 16px 30px rgba(40,50,60,.18)' : '0 0 0 1px rgba(20,24,30,.08), 0 10px 22px rgba(40,50,60,.08)') + '; opacity: ' + (s.past ? 0.85 : 1),
+        stem: 'position: absolute; left: ' + x + 'px; top: ' + (top + 96) + 'px; bottom: 57px; width: 1.5px; background: ' + (on ? '#111214' : 'rgba(17,18,20,.25)'),
+        dot: 'position: absolute; left: ' + (x - 6) + 'px; bottom: 51px; width: 12px; height: 12px; border-radius: 50%; background: ' + (on ? '#8FCFEB' : s.past ? '#9AA3AD' : '#FFFFFF') + '; border: 2px solid #111214; box-sizing: border-box' }; });
+    const s = SIMS.find((x) => x.id === st.sel) || SIMS[0]; const b = st.bets[s.id];
+    const y = s.yesN + (b === 'yes' ? 1 : 0), n = s.noN + (b === 'no' ? 1 : 0), yp = Math.round(y / (y + n) * 100);
+    const sel = { ...s, days: days(s.reveal), yesPct: yp, noPct: 100 - yp, bar: 'display: block; height: 100%; width: ' + yp + '%; background: #8FCFEB',
+      yes: () => { this.setState({ bets: { ...st.bets, [s.id]: 'yes' } }); this.say('已押成 10 积分，' + days(s.reveal) + ' 天后揭晓'); },
+      no: () => { this.setState({ bets: { ...st.bets, [s.id]: 'no' } }); this.say('已押不成 10 积分，' + days(s.reveal) + ' 天后揭晓'); } };
+    const filters = [['all', '全部'], ['合伙', '合伙'], ['判断', '判断']].map((f) => { const on = st.filter === f[0]; return { label: f[1], on: on ? 'true' : 'false', pick: () => this.setState({ filter: f[0] }), style: 'min-height: 36px; padding: 0 14px; border: 0; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#8FCFEB' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
+    return { canvasW, months, bands, pins, sel, filters, todayStyle: 'position: absolute; top: 0; bottom: 56px; left: ' + xOf('2026-10-08') + 'px; width: 2px; background: #111214', newSim: () => this.say('新推演会按揭晓日期钉在时间轴上'), hasToast: !!st.toast, toast: st.toast };
+  }
+}
+</script>
+</body>
+</html>
