@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>组织档案</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Syne:wght@500;700;800&amp;family=JetBrains+Mono:wght@400;600;700&amp;family=Noto+Serif+SC:wght@600;900&amp;family=Noto+Sans+SC:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
+.c-card{background:rgba(255,255,255,.88);border:1px solid #FFFFFF;box-shadow:0 0 0 1px rgba(14,15,18,.06),0 14px 32px rgba(20,24,30,.08);border-radius:20px;color:#0E0F12}
+.c-chrome{background-image:linear-gradient(180deg,#FFEB52,#FFC800);color:#0B0C0F;box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0 8px 20px rgba(20,24,30,.22)}
+.c-syne{font-family:'Syne','Noto Sans SC',sans-serif}
+.c-serif{font-family:'Noto Serif SC','Songti SC',serif}
+.c-mono{font-family:'Syne','Noto Sans SC',sans-serif;letter-spacing:.02em}
+.c-label{font-size:11px;letter-spacing:.14em;color:#5B5F66;font-weight:500}
+.c-tag{display:inline-flex;align-items:center;font-family:'Syne','Noto Sans SC',sans-serif;font-size:10px;font-weight:700;letter-spacing:.08em;padding:3px 7px;border-radius:4px}
+.c-input{min-height:42px;padding:0 12px;border-radius:12px;border:1px solid rgba(14,15,18,.14);background:#FFFFFF;color:#0E0F12;font:inherit;font-size:14px}
+@keyframes cBlink{0%,49%{opacity:1}50%,100%{opacity:.25}}
+@keyframes cIn{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:translateY(0)}}
+@keyframes cSpin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+@keyframes cFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@media (prefers-reduced-motion: reduce){.c-float,.c-spin{animation:none}}
+</style>
+
+</helmet>
+<div style="min-height: 1320px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 55%, #E4E7EA 100%); color: #0E0F12; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header class="n-in-down" style="max-width: 1400px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<a href="MainNTE.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #2A2E34; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 7px; box-sizing: border-box"><i style="width: 4px; height: 9px; background: #FFFFFF"></i><i style="width: 4px; height: 14px; background: #FFD60A"></i><i style="width: 4px; height: 7px; background: #FFFFFF"></i></span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">LOKA 都市</span></a>
+<nav aria-label="主导航" style="display: flex; align-items: stretch; background: #111214; border-radius: 3px; overflow: hidden; transform: skewX(-10deg); box-shadow: 0 10px 24px rgba(20,24,30,.18)">
+<a href="MainNTE.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">世界</a>
+<a href="Exchange.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">交易所</a>
+<a href="Org.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #FFD60A; color: #111214">档案馆</a>
+<a href="Designer.dc.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">创造</a>
+</nav>
+<a href="MainNTE.dc.html" class="c-chrome" style="min-height: 42px; padding: 0 18px; display: flex; align-items: center; border-radius: 3px; transform: skewX(-10deg); white-space: nowrap">返回城市 →</a>
+</header>
+
+<div style="max-width: 1360px; margin: 0 auto; padding: 8px 32px 56px; display: flex; flex-direction: column; gap: 24px">
+
+<section aria-label="组织概况" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 28px; padding-top: 6px">
+<div class="n-in-left" style="flex: 0 0 auto; width: 260px; height: 200px"><svg viewBox="0 0 300 230" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="oL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F8F9FA"></stop><stop offset="1" stop-color="#E2E5E9"></stop></linearGradient><linearGradient id="oR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E7EB"></stop><stop offset="1" stop-color="#C9CED5"></stop></linearGradient></defs><polygon points="150.0,78.0 288.6,158.0 150.0,238.0 11.4,158.0" fill="#EEF0F3"></polygon><polygon points="91.8,143.6 161.1,183.6 161.1,209.2 91.8,169.2" fill="#7F8A96" opacity=".14"></polygon><polygon points="91.8,143.6 161.1,183.6 161.1,129.6 91.8,89.6" fill="url(#oL)"></polygon><polygon points="219.3,150.0 161.1,183.6 161.1,129.6 219.3,96.0" fill="url(#oR)"></polygon><polygon points="150.0,56.0 219.3,96.0 161.1,129.6 91.8,89.6" fill="#FFFFFF"></polygon><polyline points="91.8,129.6 161.1,169.6 219.3,136.0" fill="none" stroke="#B7BEC6" stroke-opacity=".4" stroke-width=".8"></polyline><polyline points="91.8,118.6 161.1,158.6 219.3,125.0" fill="none" stroke="#B7BEC6" stroke-opacity=".4" stroke-width=".8"></polyline><polyline points="91.8,107.6 161.1,147.6 219.3,114.0" fill="none" stroke="#B7BEC6" stroke-opacity=".4" stroke-width=".8"></polyline><polyline points="91.8,96.6 161.1,136.6 219.3,103.0" fill="none" stroke="#B7BEC6" stroke-opacity=".4" stroke-width=".8"></polyline><polygon points="87.6,89.6 161.1,132.0 161.1,127.0 87.6,84.6" fill="#F2C400"></polygon><polygon points="223.4,96.0 161.1,132.0 161.1,127.0 223.4,91.0" fill="#D9AE00"></polygon><polygon points="150.0,48.6 223.4,91.0 161.1,127.0 87.6,84.6" fill="#FFD60A"></polygon><polygon points="91.8,121.6 161.1,161.6 145.8,178.4 76.6,138.4" fill="#111214"></polygon><polygon points="91.8,121.6 98.7,125.6 83.5,142.4 76.6,138.4" fill="#FFD60A"></polygon><polygon points="105.7,129.6 112.6,133.6 97.3,150.4 90.4,146.4" fill="#FFD60A"></polygon><polygon points="119.5,137.6 126.4,141.6 111.2,158.4 104.3,154.4" fill="#FFD60A"></polygon><polygon points="133.4,145.6 140.3,149.6 125.1,166.4 118.1,162.4" fill="#FFD60A"></polygon><polygon points="147.2,153.6 154.2,157.6 138.9,174.4 132.0,170.4" fill="#FFD60A"></polygon><polygon points="114.0,156.4 133.4,167.6 133.4,155.6 114.0,144.4" fill="#2A2E34"></polygon><line x1="75.2" y1="169.2" x2="75.2" y2="153.2" stroke="#9AA3AD" stroke-width="1.4"></line><ellipse cx="75.2" cy="153.2" rx="12" ry="6" fill="#FFFFFF" stroke="#C9CED5"></ellipse><line x1="108.4" y1="191.6" x2="108.4" y2="175.6" stroke="#9AA3AD" stroke-width="1.4"></line><ellipse cx="108.4" cy="175.6" rx="12" ry="6" fill="#FFFFFF" stroke="#C9CED5"></ellipse><ellipse cx="155.5" cy="87.8" rx="26" ry="13" fill="#FFD60A" opacity=".35"></ellipse></svg></div>
+<div class="n-in-left" style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px">
+<div style="display: flex; gap: 6px; flex-wrap: wrap">
+<span class="c-tag n-slant" style="background: #111214; color: #FFD60A">OBJ-052</span>
+<span class="c-tag n-slant" style="background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(14,15,18,.14)">公司 · 产业区</span>
+<span class="c-tag n-slant" style="background: #FFD60A; color: #111214">运营中</span>
+<span class="c-tag" style="border: 1px dashed rgba(14,15,18,.3); color: #5B5F66">示例数据</span>
+</div>
+<h1 style="margin: 0; font-size: 64px; line-height: .95; font-weight: 900; font-style: italic; letter-spacing: -0.02em; color: #111214">青柚咖啡</h1>
+<span class="n-stripe" aria-hidden="true" style="width: 220px"></span>
+<p style="margin: 2px 0 0; color: #5B5F66">创立于世界第 12 天 · 3 家门店 · 雇佣 7 名居民 · 创始人 @you</p>
+</div>
+<div class="n-in-up" style="flex: 1 1 360px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px">
+<div style="display: flex; align-items: flex-end; gap: 12px">
+<span style="font-family: Archivo, sans-serif; font-size: 12px; font-weight: 900; font-style: italic; letter-spacing: .12em; color: #111214; padding-bottom: 14px">本期营收</span>
+<span class="c-syne m-chrome" style="font-size: 76px; line-height: .9">+22%</span>
+</div>
+<div style="display: flex; background: #111214; border-radius: 3px; transform: skewX(-10deg)">
+<sc-for list="{{kpis}}" as="k" hint-placeholder-count="4">
+<div style="padding: 10px 16px; border-right: 1px solid rgba(255,255,255,.12); min-width: 96px">
+<div style="font-size: 10px; font-weight: 800; font-style: italic; letter-spacing: .06em; color: #9AA1A9">{{k.label}}</div>
+<div class="c-syne" style="font-size: 20px; color: #FFFFFF; margin-top: 2px">{{k.value}}</div>
+<div style="font-size: 11px; font-weight: 900; font-style: italic; color: {{k.darkColor}}">{{k.delta}}</div>
+</div>
+</sc-for>
+</div>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+<aside aria-label="组织结构" style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<span class="c-label">组织结构</span>
+<sc-for list="{{roles}}" as="r" hint-placeholder-count="4">
+<div class="c-card" style="padding: 16px; display: flex; flex-direction: column; gap: 8px; border-radius: 16px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+<span style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="{{r.bead}}"></span><span style="font-weight: 700; font-size: 15px">{{r.name}}</span></span>
+<span class="c-tag" style="border: 1px solid rgba(14,15,18,.2)">{{r.auth}}</span>
+</div>
+<div style="font-size: 13px; color: #5B5F66; line-height: 1.6">{{r.duty}}</div>
+<div class="c-mono" style="font-size: 11px; color: #5B5F66">{{r.meta}}</div>
+</div>
+</sc-for>
+<div style="border: 1px dashed rgba(14,15,18,.25); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-weight: 700; font-size: 14px">雇员 · 来自市集</span>
+<span style="font-size: 13px; color: #5B5F66; line-height: 1.6">店员 ×3 · 咖啡师 ×1，按日薪结算，可能被别的组织挖走。</span>
+</div>
+</aside>
+
+<section class="c-card n-in-up2" aria-label="组织动态" style="flex: 999 1 560px; min-width: 0; overflow: hidden">
+<div role="tablist" aria-label="档案视图" style="display: flex; flex-wrap: wrap; gap: 0; padding: 0; background: #111214">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+<button type="button" role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+</sc-for>
+</div>
+
+<sc-if value="{{showTrace}}" hint-placeholder-val="{{ true }}">
+<ol style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{decisions}}" as="d" hint-placeholder-count="4">
+<li style="border-top: 1px solid rgba(14,15,18,.06)">
+<button type="button" onClick="{{d.toggle}}" aria-expanded="{{d.expanded}}" style="width: 100%; min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer">
+<span class="c-mono" style="font-size: 11px; color: #5B5F66; min-width: 40px">D{{d.day}}</span>
+<span class="c-tag" style="border: 1px solid rgba(14,15,18,.18); min-width: 96px">{{d.chain}}</span>
+<span style="flex: 1 1 240px; font-weight: 500">{{d.title}}</span>
+<span class="c-tag n-slant" style="{{d.impactStyle}}">{{d.impact}}</span>
+<span aria-hidden="true" class="c-mono" style="color: #5B5F66; font-size: 11px">{{d.chev}}</span>
+</button>
+<sc-if value="{{d.open}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 20px 20px 72px; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; animation: cIn .2s ease-out">
+<div style="background: #F3F4F6; border-radius: 12px; padding: 12px"><div class="c-label" style="margin-bottom: 6px">看到了什么</div><div style="font-size: 13px; line-height: 1.6">{{d.input}}</div></div>
+<div style="background: #F3F4F6; border-radius: 12px; padding: 12px"><div class="c-label" style="margin-bottom: 6px">怎么想的</div><div style="font-size: 13px; line-height: 1.6">{{d.reason}}</div></div>
+<div style="background: #111214; color: #FFFFFF; border-radius: 12px; padding: 12px"><div class="c-label" style="margin-bottom: 6px; color: #FFD60A">结果</div><div style="font-size: 13px; line-height: 1.6">{{d.result}}</div></div>
+</div>
+</sc-if>
+</li>
+</sc-for>
+</ol>
+</sc-if>
+
+<sc-if value="{{showRel}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px">
+<sc-for list="{{relations}}" as="r" hint-placeholder-count="6">
+<a href="Org.dc.html" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 14px; background: #F3F4F6; border: 1px solid rgba(14,15,18,.05)">
+<span style="display: flex; justify-content: space-between; align-items: center"><span class="c-tag" style="{{r.tagStyle}}">{{r.type}}</span><span class="c-mono" style="font-size: 10px; color: #5B5F66">{{r.code}}</span></span>
+<span style="font-weight: 700">{{r.name}}</span>
+<span style="font-size: 13px; color: #5B5F66; line-height: 1.55">{{r.desc}}</span>
+</a>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{showHist}}" hint-placeholder-val="{{ false }}">
+<ol style="list-style: none; margin: 0; padding: 24px">
+<sc-for list="{{history}}" as="h" hint-placeholder-count="5">
+<li style="display: flex; gap: 16px">
+<div style="display: flex; flex-direction: column; align-items: center; width: 12px">
+<span aria-hidden="true" style="{{h.dot}}"></span>
+<span aria-hidden="true" style="{{h.line}}"></span>
+</div>
+<div style="padding-bottom: 20px; display: flex; flex-direction: column; gap: 4px">
+<span class="c-mono" style="font-size: 11px; color: #5B5F66">DAY {{h.day}}</span>
+<span class="c-serif" style="font-size: 16px; font-weight: 600">{{h.text}}</span>
+</div>
+</li>
+</sc-for>
+</ol>
+</sc-if>
+</section>
+
+<aside aria-label="现金流档案" style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<span class="c-label">现金流档案</span>
+<div class="c-card" style="padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<span style="font-size: 12px; color: #5B5F66">每 5 个世界日的经营现金流</span>
+<div style="height: 120px; display: flex; align-items: flex-end; gap: 8px; border-bottom: 1px solid #0B0C0F">
+<sc-for list="{{cash}}" as="c" hint-placeholder-count="6">
+<div style="flex: 1 1 0; display: flex; flex-direction: column; justify-content: flex-end; height: 100%"><div style="{{c.bar}}"></div></div>
+</sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<sc-for list="{{cash}}" as="c" hint-placeholder-count="6">
+<span class="c-mono" style="flex: 1 1 0; text-align: center; font-size: 10px; color: #5B5F66">{{c.label}}</span>
+</sc-for>
+</div>
+</div>
+<div class="c-card" style="padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<span style="font-weight: 700">毕业条件</span>
+<sc-for list="{{checks}}" as="c" hint-placeholder-count="4">
+<div style="display: flex; gap: 10px; align-items: flex-start">
+<span aria-hidden="true" style="{{c.dot}}"></span>
+<div style="display: flex; flex-direction: column; gap: 3px">
+<span>{{c.label}}</span>
+<span class="c-mono" style="font-size: 11px; color: #5B5F66">{{c.value}}</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="border-radius: 20px; padding: 18px; background: #111214; color: #FFFFFF; display: flex; flex-direction: column; gap: 8px">
+<span class="c-tag" style="align-self: flex-start; background: rgba(17,18,20,.07); color: #111214">文明里程碑</span>
+<span class="c-serif" style="font-size: 17px; font-weight: 600; line-height: 1.5">若能毕业，青柚咖啡将成为这个文明的第一家上市组织</span>
+<span style="font-size: 12px; color: #A7ADB5; line-height: 1.6">经营档案与现金流记录将生成可验证证书，进入现金流资产交易所。资产形式待定。</span>
+</div>
+</aside>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1320}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'trace', open: 0 };
+  }
+  renderVals() {
+    const ink = '#0E0F12';
+    const bead = (c) => 'flex: 0 0 auto; width: 10px; height: 10px; border-radius: 2px; transform: skewX(-12deg); background: ' + c;
+    const kpis = [
+      { label: '本期营收', value: '[金额]', delta: '▲ 22%', color: '#111214', darkColor: '#FFD60A' },
+      { label: '经营现金流', value: '[金额]', delta: '▲ 9%', color: '#111214', darkColor: '#FFD60A' },
+      { label: '声誉', value: '78', delta: '▲ 3', color: '#111214', darkColor: '#FFD60A' },
+      { label: '区域市占率', value: '14%', delta: '▼ 1%', color: '#D12D22', darkColor: '#FF5A4E' }
+    ];
+    const roles = [
+      { name: 'CEO', auth: '最终审批', duty: '制定扩张与定价策略，审批重大支出。', meta: 'MODEL [A] · 12 次决策', bead: bead('#111214') },
+      { name: '采购主管', auth: '提议+执行', duty: '与供应商谈判，管理原料库存。', meta: 'MODEL [A] · 31 次决策', bead: bead('#9AA3AD') },
+      { name: '营销主管', auth: '仅提议', duty: '策划促销活动，回应舆论区报道。', meta: 'MODEL [B] · 18 次决策', bead: bead('#2A2E34') },
+      { name: '财务', auth: '否决权', duty: '控制现金流，超预算支出可否决。', meta: 'MODEL [A] · 9 次决策', bead: bead('#6B737C') }
+    ];
+    const tabs = [{ id: 'trace', label: '决策追溯' }, { id: 'rel', label: '关系网络' }, { id: 'hist', label: '编年史' }].map((t) => {
+      const on = this.state.tab === t.id;
+      return { label: t.label, on: on ? 'true' : 'false', pick: () => this.setState({ tab: t.id }), style: 'min-height: 44px; padding: 0 20px; border-radius: 0; font: inherit; font-weight: 900; font-style: italic; cursor: pointer; border: 0; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') };
+    });
+    const list = [
+      { day: 41, chain: 'CEO ← 采购', title: '开第 3 家门店，并向绿洲农场追加长期采购', impact: '营收 ▲22%', pos: true, input: '两家门店满座率超过 90%，市集店员供给充足，绿洲农场报价下降。', reason: '需求溢出明显，长期采购可以锁定成本；财务确认现金足够覆盖 20 天开支。', result: 'CEO 批准，财务未否决。新店首周营收超预期。' },
+      { day: 36, chain: '营销 → CEO', title: '针对风向标的负面评论发起买一送一促销', impact: '声誉 ▲5', pos: true, input: '风向标评论称价格偏高，当日客流下降 8%。', reason: '短期让利换回客流，比公开回应更有效。', result: 'CEO 批准。客流 3 天内恢复。' },
+      { day: 29, chain: 'CEO → 财务', title: '提议向北辰银行贷款，扩张到 5 家门店', impact: '被否决', pos: false, input: '前期增长强劲，北辰银行开放了小微贷款。', reason: 'CEO 认为窗口期短，应该快速占领市场。', result: '财务否决：负债率将超过 60% 上限。改为自有资金渐进扩张。' },
+      { day: 20, chain: '采购', title: '在能源价格波动前囤积两周原料', impact: '成本 ▼6%', pos: true, input: '舆论区报道能源价格可能上涨。', reason: '原料可以保存，提前锁定价格。', result: '自动执行。涨价期间成本优势明显。' }
+    ];
+    const decisions = list.map((d, i) => {
+      const open = this.state.open === i;
+      return { ...d, open, expanded: open ? 'true' : 'false', chev: open ? '收起' : '展开', impactStyle: d.pos ? 'background: #FFD60A; color: #111214' : 'background: rgba(232,53,42,.1); color: #D12D22', toggle: () => this.setState({ open: open ? -1 : i }) };
+    });
+    const tag = (kind) => kind === 'hot' ? 'background: #FFD60A; color: #111214' : kind === 'dark' ? 'background: rgba(17,18,20,.07); color: #111214' : 'border: 1px solid rgba(14,15,18,.2)';
+    const relations = [
+      { type: '供应商', code: 'OBJ-055', name: '绿洲农场', desc: '长期采购协议，占原料 70%', tagStyle: tag('dark') },
+      { type: '雇佣', code: 'MKT', name: '市集 · 4 名居民', desc: '店员与咖啡师，日薪结算', tagStyle: tag('') },
+      { type: '贷款方', code: 'OBJ-017', name: '北辰银行', desc: '授信已开通，暂未使用。银行刚冻结了对星舰重工的放款', tagStyle: tag('') },
+      { type: '竞争对手', code: 'OBJ-058', name: '星光茶饮', desc: '同区域，近期降价 10%', tagStyle: tag('') },
+      { type: '媒体关注', code: 'OBJ-031', name: '风向标', desc: '发布过 2 篇评论，一正一负', tagStyle: tag('') },
+      { type: '潜在投资方', code: 'OBJ-021', name: 'Aurora 两人基金', desc: '询问过股权合作', tagStyle: tag('hot') }
+    ];
+    const hs = [
+      { day: 12, text: '由 @you 在产业区创立，首家门店开业' },
+      { day: 18, text: '与绿洲农场签下第一份采购协议' },
+      { day: 20, text: '能源价格冲击前囤货，安然度过涨价期' },
+      { day: 29, text: '扩张贷款被财务否决，转为渐进扩张' },
+      { day: 41, text: '第 3 家门店开业，营收创新高', now: true }
+    ];
+    const history = hs.map((h, i) => ({ ...h, dot: 'flex: 0 0 auto; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; box-sizing: border-box; ' + (h.now ? 'background: #FFD60A; border: 2px solid #0B0C0F' : 'background: #C9CED5'), line: i === hs.length - 1 ? 'display: none' : 'flex: 1 1 auto; width: 1px; background: rgba(14,15,18,.15); min-height: 30px' }));
+    const vals = [3, 5, -2, 6, 8, 11];
+    const cash = vals.map((v, i) => ({ label: 'P' + (i + 1), bar: 'width: 100%; border-radius: 4px 4px 0 0; height: ' + Math.max(8, Math.round((Math.abs(v) / 11) * 100)) + '%; ' + (v >= 0 ? (i === vals.length - 1 ? 'background: #FFD60A; border: 1px solid rgba(14,15,18,.14); box-sizing: border-box' : 'background: #C9CED5') : 'background: repeating-linear-gradient(45deg, #0B0C0F 0 3px, transparent 3px 7px); border: 1px solid rgba(14,15,18,.14); box-sizing: border-box') }));
+    const dot = (ok) => 'flex: 0 0 auto; width: 12px; height: 12px; margin-top: 4px; border-radius: 50%; box-sizing: border-box; ' + (ok ? 'background: #0B0C0F' : 'background: #FFD60A; border: 2px solid #0B0C0F');
+    const checks = [
+      { label: '连续经营', value: '29 / [X] 天 · 进行中', dot: dot(false) },
+      { label: '正现金流周期', value: '5 / 6 · 达标', dot: dot(true) },
+      { label: '决策可追溯率', value: '98% · 达标', dot: dot(true) },
+      { label: '无重大违规', value: '0 次 · 达标', dot: dot(true) }
+    ];
+    return { kpis, roles, tabs, decisions, relations, history, cash, checks, showTrace: this.state.tab === 'trace', showRel: this.state.tab === 'rel', showHist: this.state.tab === 'hist' };
+  }
+}
+</script>
+</body>
+</html>
