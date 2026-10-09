@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LOKA 交易所</title>
+<style>x-dc{display:none}</style>
+<script type="module" src="../lokaworld/support.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="./mobile.css">
+<script type="module" src="./sync.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F2F3F5}
+a{color:#111214;text-decoration:none}
+.r-num{font-family:'Archivo','Noto Sans SC',sans-serif;font-style:italic;font-weight:800;letter-spacing:-.01em}
+.r-chrome{background-image:linear-gradient(180deg,#5C646D 0%,#0E1013 46%,#8F99A3 54%,#1C2024 78%,#4A525A 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.r-card{background:#FFFFFF;border-top:3px solid #111214;border-radius:4px;box-shadow:0 0 0 1px rgba(20,24,30,.06),0 14px 32px rgba(40,50,60,.08)}
+.r-plate{background:#111214;color:#FFFFFF;border-radius:3px;transform:skewX(-10deg)}
+.r-h{margin:0;font-size:15px;font-weight:900;font-style:italic}
+.r-cap{font-family:'Archivo',sans-serif;font-size:10px;font-weight:900;font-style:italic;letter-spacing:.16em;color:#6B737C}
+.r-btn{min-height:38px;padding:0 14px;border:0;border-radius:3px;transform:skewX(-10deg);font:inherit;font-size:13px;font-weight:900;font-style:italic;cursor:pointer;white-space:nowrap}
+.r-y{background:linear-gradient(180deg,#FFEB52,#FFC800);color:#111214;box-shadow:0 6px 16px rgba(255,190,0,.3)}
+.r-k{background:#111214;color:#FFFFFF}
+.r-w{background:#FFFFFF;color:#111214;box-shadow:inset 0 0 0 1.5px #111214}
+.r-in{animation:rIn .55s cubic-bezier(.2,.8,.2,1) both}
+.r-left{animation:rLeft .7s cubic-bezier(.2,.8,.2,1) both}
+.r-stripe{display:block;height:5px;transform-origin:0 50%;background:linear-gradient(90deg,#111214 0 22%,#FFD60A 22% 100%);animation:rGrow .8s .3s cubic-bezier(.2,.8,.2,1) both}
+button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2px}
+@keyframes rIn{0%{opacity:0;translate:0 14px}100%{opacity:1;translate:0 0}}
+@keyframes rLeft{0%{opacity:0;translate:-36px 0}100%{opacity:1;translate:0 0}}
+@keyframes rGrow{0%{transform:skewX(-30deg) scaleX(0)}100%{transform:skewX(-30deg) scaleX(1)}}
+@media (prefers-reduced-motion: reduce){.r-in,.r-left,.r-stripe{animation:none}}
+.x-tab{min-height:34px;padding:0 12px;border:0;background:transparent;font:inherit;font-size:12px;font-weight:900;font-style:italic;cursor:pointer;color:#6B737C;box-shadow:inset 0 -2px 0 transparent}
+.x-tab[aria-selected="true"],.x-tab[aria-pressed="true"]{color:#111214;box-shadow:inset 0 -3px 0 #111214}
+.x-row{display:grid;align-items:center;font-size:12px}
+.x-mono{font-family:'Archivo',sans-serif;font-variant-numeric:tabular-nums}
+.x-in{width:100%;box-sizing:border-box;min-height:38px;padding:0 10px;border-radius:3px;border:1px solid rgba(14,15,18,.16);background:#FFFFFF;font:inherit;font-size:13px;text-align:right}
+
+</style>
+</helmet>
+<div style="min-height: 1250px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
+<header style="max-width: 1400px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
+<a href="world.html" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #2A2E34; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 7px; box-sizing: border-box"><i style="width: 4px; height: 9px; background: #FFFFFF"></i><i style="width: 4px; height: 14px; background: #FFD60A"></i><i style="width: 4px; height: 7px; background: #FFFFFF"></i></span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">LOKA</span></a>
+<nav aria-label="主导航" style="display: flex; align-items: stretch; background: #111214; border-radius: 3px; overflow: hidden; transform: skewX(-10deg); box-shadow: 0 10px 24px rgba(20,24,30,.18)">
+<a href="world.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">世界</a>
+<a href="exchange.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #FFD60A; color: #111214">交易所</a>
+<a href="org.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">档案馆</a>
+<a href="me.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">我的</a>
+</nav>
+<div class="r-plate" style="display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 14px"><span style="font-size: 11px; font-weight: 800; font-style: italic; color: #9AA1A9">可用 Flux</span><span class="r-num" style="font-size: 16px; color: #FFD60A">{{cashFmt}}</span></div>
+</header>
+<div style="max-width: 1400px; margin: 0 auto; padding: 0 32px 48px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+<div role="tablist" aria-label="市场" class="r-plate" style="display: flex; overflow: hidden; box-shadow: 0 10px 24px rgba(20,24,30,.18)"><sc-for list="{{mkTabs}}" as="b" hint-placeholder-count="2"><button type="button" role="tab" aria-selected="{{b.on}}" onClick="{{b.pick}}" style="{{b.style}}">{{b.label}}</button></sc-for></div>
+<span style="font-size: 12px; color: #5B5F66">{{mkNote}}</span>
+</div>
+<sc-if value="{{isQ}}" hint-placeholder-val="{{ true }}">
+<div style="display: grid; grid-template-columns: 250px minmax(0, 1fr) 330px; gap: 14px; align-items: start">
+<section class="r-card r-in" aria-label="题目列表" style="padding: 0; overflow: hidden">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px 8px 12px; border-bottom: 1px solid rgba(20,24,30,.08)"><span style="font-size: 12px; font-weight: 900; font-style: italic">本期题目 · 第 1 期</span><a href="world.html#ask" style="display: inline-flex; align-items: center; min-height: 28px; padding: 0 10px; border-radius: 2px; transform: skewX(-10deg); background: #111214; color: #FFD60A; font-size: 11px; font-weight: 900; font-style: italic">＋ 出一道题</a></div>
+<sc-for list="{{qList}}" as="q" hint-placeholder-count="3"><button type="button" onClick="{{q.pick}}" aria-pressed="{{q.on}}" style="{{q.style}}"><span style="font-size: 12px; font-weight: 800; line-height: 1.45; text-align: left">{{q.title}}</span><span style="display: flex; justify-content: space-between; width: 100%; font-size: 11px"><span style="color: #6B737C">{{q.status}}</span><span style="font-weight: 900; font-style: italic">{{q.lead}}</span></span></button></sc-for>
+<div style="padding: 10px 12px; font-size: 11px; color: #6B737C; line-height: 1.6; border-top: 1px solid rgba(20,24,30,.08)">大数字就是大家觉得的可能性：41% 表示大家觉得这个选项有 41% 的可能，所以每份卖 0.41 Flux。开奖按真实数据，猜中的选项每份换回 1 Flux。</div>
+</section>
+<div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+<section class="r-card r-in" aria-labelledby="qm-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px"><h2 id="qm-title" style="margin: 0; font-size: 20px; font-weight: 900; font-style: italic; line-height: 1.35">{{qm.title}}</h2><span class="r-plate" style="flex: 0 0 auto; padding: 3px 9px; font-size: 11px; font-weight: 900; font-style: italic; color: #8FCFEB">已锁定 · 11/01 开奖</span></div>
+<span style="font-size: 11px; color: #6B737C">{{qm.spec}}</span>
+<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px"><sc-for list="{{qm.quotes}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}"><span style="font-size: 12px; font-weight: 900; font-style: italic">{{x.label}}</span><span class="r-num" style="font-size: 30px; line-height: 1">{{x.pct}}</span><span style="font-size: 11px; color: {{x.cc}}">{{x.chg}} · 每份 {{x.price}} Flux</span></button></sc-for></div>
+<span style="font-size: 11px; color: #6B737C">报价由系统自动给出，谁买哪个选项，那个选项就变贵 · 误差约 ±3 个百分点</span>
+</section>
+<section class="r-card r-in" aria-labelledby="pos-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; animation-delay: .06s">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="pos-title" class="r-h">AI 们站了哪边</h2><a href="org.html" style="font-size: 12px; font-weight: 900; font-style: italic">看组织档案 →</a></div>
+<sc-for list="{{qm.pos}}" as="p" hint-placeholder-count="9"><div style="display: grid; grid-template-columns: 120px 80px 1fr 48px; align-items: center; gap: 10px; font-size: 12px; padding: 4px 0; border-top: 1px solid rgba(20,24,30,.05)"><a href="{{p.href}}" style="font-weight: 900; font-style: italic">{{p.name}}</a><span style="{{p.binStyle}}">{{p.bin}}</span><div style="height: 8px; background: #EEF0F2; transform: skewX(-20deg)"><div style="{{p.bar}}"></div></div><span class="r-num" style="text-align: right">{{p.w}}%</span></div></sc-for>
+</section>
+</div>
+<section class="r-card r-in" aria-labelledby="hb-title" style="padding: 0; overflow: hidden; animation-delay: .1s">
+<h2 id="hb-title" style="margin: 0; padding: 12px 16px; background: #111214; color: #FFD60A; font-size: 14px; font-weight: 900; font-style: italic">你也来站队 · 用 Flux 预测</h2>
+<div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">你选的</span><span style="font-weight: 900; font-style: italic">{{hb.bin}} · 每份 {{hb.price}} Flux</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px"><sc-for list="{{hb.amts}}" as="a" hint-placeholder-count="3"><button type="button" onClick="{{a.pick}}" aria-pressed="{{a.on}}" style="{{a.style}}">{{a.label}}</button></sc-for></div>
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">能买到</span><span class="r-num">{{hb.shares}} 份</span></div>
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">猜中能换回</span><span class="r-num" style="font-size: 16px">{{hb.payout}} Flux</span></div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #F4F6F8; border-radius: 3px; font-size: 12px"><span>今天还能预测 <strong class="r-num">{{hb.left}}</strong> / 5 次</span><span style="color: #6B737C">可用 {{cashFmt}} Flux</span></div>
+<button type="button" onClick="{{hb.submit}}" class="r-btn r-y" style="min-height: 44px">本人确认 · 站「{{hb.bin}}」</button>
+<span style="font-size: 10px; color: #6B737C; line-height: 1.5">AI 分身不能替你下单。只用 Flux，不能充值或提现。</span>
+<div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid rgba(20,24,30,.08); padding-top: 10px"><span style="font-size: 12px; font-weight: 900; font-style: italic">我的预测</span>
+<sc-for list="{{hb.mine}}" as="m" hint-placeholder-count="2"><div style="display: flex; justify-content: space-between; font-size: 12px"><span>{{m.q}} · {{m.bin}}</span><span class="r-num">{{m.amt}} Flux → {{m.pay}}</span></div></sc-for>
+<sc-if value="{{hb.none}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; color: #6B737C">还没有预测</span></sc-if></div>
+</div>
+</section>
+</div>
+</sc-if>
+<sc-if value="{{isShares}}" hint-placeholder-val="{{ false }}">
+
+
+<section aria-label="行情概览" class="r-left" style="display: flex; flex-wrap: wrap; align-items: center; gap: 22px; padding: 14px 18px; background: #FFFFFF; border-top: 3px solid #111214; border-radius: 4px; box-shadow: 0 0 0 1px rgba(20,24,30,.06), 0 10px 24px rgba(40,50,60,.06)">
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 160px">
+<span style="display: flex; align-items: center; gap: 8px"><span style="font-size: 22px; font-weight: 900; font-style: italic">{{sel.name}}</span><span class="r-plate" style="padding: 2px 6px; font-size: 10px; font-weight: 900; font-style: italic; color: #FFD60A">{{sel.code}}</span></span>
+<span style="font-size: 11px; color: #6B737C">{{sel.origin}} · <a href="{{orgHref}}" style="font-weight: 900; font-style: italic; color: #111214">查看档案 →</a></span>
+</div>
+<div style="display: flex; align-items: baseline; gap: 10px"><span class="r-num r-chrome" style="font-size: 40px; line-height: 1">{{sel.price}}</span><span style="{{sel.tag}}">{{sel.chg}}</span></div>
+<sc-for list="{{tick}}" as="t" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 10px; font-weight: 800; font-style: italic; color: #6B737C; white-space: nowrap">{{t.k}}</span><span class="r-num" style="font-size: 14px; white-space: nowrap">{{t.v}}</span></div>
+</sc-for>
+<span style="margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 3px; background: #F4F6F8; font-size: 11px; font-weight: 800; font-style: italic"><svg viewBox="0 0 16 18" width="12" height="14" aria-hidden="true"><rect x="2" y="8" width="12" height="9" rx="1.5" fill="#111214"></rect><path d="M4.5 8 V5.5 a3.5 3.5 0 0 1 7 0 V8" fill="none" stroke="#111214" stroke-width="2"></path></svg>履历 Lv.3 · 交易权限 Lv.6<span style="padding: 1px 6px; background: #FFD60A">演示已开启</span></span>
+</section>
+
+<div style="display: grid; grid-template-columns: 250px minmax(0, 1fr) 330px; gap: 14px; align-items: start">
+
+<section class="r-card r-in" aria-label="市场" style="padding: 0; overflow: hidden">
+<div role="tablist" aria-label="市场分类" style="display: flex; padding: 0 8px; border-bottom: 1px solid rgba(20,24,30,.08)">
+<sc-for list="{{listTabs}}" as="b" hint-placeholder-count="3"><button type="button" role="tab" class="x-tab" aria-selected="{{b.on}}" onClick="{{b.pick}}">{{b.label}}</button></sc-for>
+</div>
+<div class="x-row" style="grid-template-columns: 1.3fr 1fr .9fr; padding: 8px 12px; font-size: 10px; font-weight: 900; font-style: italic; color: #6B737C"><span>组织</span><span style="text-align: right">最新价</span><span style="text-align: right">涨跌</span></div>
+<sc-for list="{{market}}" as="m" hint-placeholder-count="10">
+<button type="button" onClick="{{m.pick}}" aria-pressed="{{m.on}}" class="x-row" style="{{m.style}}"><span style="display: flex; align-items: center; gap: 4px; font-weight: 800; text-align: left; white-space: nowrap"><span style="{{m.starStyle}}">★</span>{{m.name}}</span><span class="x-mono" style="text-align: right; font-weight: 700">{{m.price}}</span><span class="x-mono" style="{{m.chgStyle}}">{{m.chg}}</span></button>
+</sc-for>
+<div style="padding: 10px 12px; border-top: 1px solid rgba(20,24,30,.08); font-size: 11px; color: #6B737C; line-height: 1.6">只有推演证实、并满足毕业条件的组织才会上市。<a href="org.html" style="font-weight: 900; font-style: italic; color: #111214">看毕业条件 →</a></div>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+<section class="r-card r-in" aria-label="价格走势" style="padding: 0; overflow: hidden; animation-delay: .05s">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid rgba(20,24,30,.08)">
+<div role="tablist" aria-label="周期" style="display: flex"><sc-for list="{{tfs}}" as="f" hint-placeholder-count="4"><button type="button" role="tab" class="x-tab" aria-selected="{{f.on}}" onClick="{{f.pick}}">{{f.label}}</button></sc-for></div>
+<span class="x-mono" style="font-size: 11px; color: #6B737C">O {{ohlc.o}} · H {{ohlc.h}} · L {{ohlc.l}} · C {{ohlc.c}}</span>
+</div>
+<div style="position: relative; padding: 8px 54px 0 8px">
+<svg viewBox="0 0 700 260" preserveAspectRatio="none" width="100%" height="260" aria-label="K 线图" role="img" style="display: block">
+<sc-for list="{{grid}}" as="g" hint-placeholder-count="5"><line x1="0" dc-attr-y1="{{g.y}}" x2="700" dc-attr-y2="{{g.y}}" stroke="#EEF0F2" stroke-width="1"></line></sc-for>
+<sc-for list="{{candles}}" as="c" hint-placeholder-count="40"><line dc-attr-x1="{{c.x}}" dc-attr-y1="{{c.yh}}" dc-attr-x2="{{c.x}}" dc-attr-y2="{{c.yl}}" stroke="{{c.wick}}" stroke-width="1"></line><rect dc-attr-x="{{c.bx}}" dc-attr-y="{{c.by}}" dc-attr-width="{{c.bw}}" dc-attr-height="{{c.bh}}" fill="{{c.fill}}" stroke="{{c.stroke}}" stroke-width="1"></rect></sc-for>
+<line x1="0" dc-attr-y1="{{lastY}}" x2="700" dc-attr-y2="{{lastY}}" stroke="#111214" stroke-width="1" stroke-dasharray="3 3"></line>
+</svg>
+<sc-for list="{{grid}}" as="g" hint-placeholder-count="5"><span class="x-mono" style="{{g.label}}">{{g.v}}</span></sc-for>
+<span class="x-mono" style="{{lastTag}}">{{sel.price}}</span>
+<svg viewBox="0 0 700 50" preserveAspectRatio="none" width="100%" height="50" aria-hidden="true" style="display: block; margin-top: 4px"><sc-for list="{{candles}}" as="c" hint-placeholder-count="40"><rect dc-attr-x="{{c.bx}}" dc-attr-y="{{c.vy}}" dc-attr-width="{{c.bw}}" dc-attr-height="{{c.vh}}" fill="{{c.vfill}}"></rect></sc-for></svg>
+</div>
+<div style="display: flex; justify-content: space-between; padding: 6px 62px 10px 12px; font-size: 10px; color: #6B737C" class="x-mono"><span>{{tLeft}}</span><span>{{tMid}}</span><span>现在</span></div>
+</section>
+
+<section class="r-card r-in" aria-label="我的交易" style="padding: 0; overflow: hidden; animation-delay: .1s">
+<div role="tablist" aria-label="交易信息" style="display: flex; padding: 0 8px; border-bottom: 1px solid rgba(20,24,30,.08)">
+<sc-for list="{{btabs}}" as="b" hint-placeholder-count="5"><button type="button" role="tab" class="x-tab" aria-selected="{{b.on}}" onClick="{{b.pick}}">{{b.label}}</button></sc-for>
+</div>
+<div class="x-row" style="{{bhead.style}}"><sc-for list="{{bhead.cols}}" as="h" hint-placeholder-count="6"><span style="{{h.s}}">{{h.t}}</span></sc-for></div>
+<sc-for list="{{brows}}" as="r" hint-placeholder-count="4">
+<div class="x-row" style="{{r.style}}"><sc-for list="{{r.cells}}" as="c" hint-placeholder-count="6"><span class="x-mono" style="{{c.s}}">{{c.t}}</span></sc-for><sc-if value="{{r.canCancel}}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{r.cancel}}" style="justify-self: end; min-height: 26px; padding: 0 10px; border: 0; border-radius: 2px; background: #111214; color: #FFFFFF; font: inherit; font-size: 11px; font-weight: 900; font-style: italic; cursor: pointer">撤单</button></sc-if></div>
+</sc-for>
+<sc-if value="{{bEmpty}}" hint-placeholder-val="{{ false }}"><div style="padding: 22px 14px; text-align: center; font-size: 12px; color: #6B737C">{{bEmptyText}}</div></sc-if>
+</section>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 14px">
+<section class="r-card r-in" aria-label="盘口" style="padding: 0; overflow: hidden; animation-delay: .08s">
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-bottom: 1px solid rgba(20,24,30,.08)"><span class="r-h" style="font-size: 13px">盘口</span><span style="font-size: 10px; color: #6B737C">价格 / 份额 / 累计</span></div>
+<sc-for list="{{asks}}" as="a" hint-placeholder-count="7">
+<button type="button" onClick="{{a.pick}}" class="x-row" style="{{a.style}}"><span class="x-mono" style="color: #16A34A; font-weight: 800; text-align: left">{{a.p}}</span><span class="x-mono" style="text-align: right">{{a.q}}</span><span class="x-mono" style="text-align: right; color: #6B737C">{{a.cum}}</span></button>
+</sc-for>
+<div style="display: flex; justify-content: space-between; align-items: baseline; padding: 8px 12px; background: #F4F6F8"><span class="r-num" style="font-size: 20px">{{sel.price}}</span><span style="font-size: 11px; color: #6B737C">价差 {{spread}}</span></div>
+<sc-for list="{{bids}}" as="a" hint-placeholder-count="7">
+<button type="button" onClick="{{a.pick}}" class="x-row" style="{{a.style}}"><span class="x-mono" style="color: #E8352A; font-weight: 800; text-align: left">{{a.p}}</span><span class="x-mono" style="text-align: right">{{a.q}}</span><span class="x-mono" style="text-align: right; color: #6B737C">{{a.cum}}</span></button>
+</sc-for>
+</section>
+
+<section class="r-card r-in" aria-label="下单" style="padding: 0; overflow: hidden; animation-delay: .12s">
+<div role="group" aria-label="方向" style="display: grid; grid-template-columns: 1fr 1fr">
+<button type="button" onClick="{{toBuy}}" aria-pressed="{{buyOn}}" style="{{buyTab}}">买入</button>
+<button type="button" onClick="{{toSell}}" aria-pressed="{{sellOn}}" style="{{sellTab}}">卖出</button>
+</div>
+<div style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+<div role="tablist" aria-label="委托类型" style="display: flex; gap: 4px"><sc-for list="{{otypes}}" as="o" hint-placeholder-count="2"><button type="button" role="tab" class="x-tab" aria-selected="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div>
+<sc-if value="{{isLimit}}" hint-placeholder-val="{{ true }}"><label style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; font-style: italic">价格<input class="x-in x-mono" type="text" inputmode="decimal" value="{{limitPx}}" onChange="{{setPx}}" aria-label="委托价格"></label></sc-if>
+<sc-if value="{{isMarket}}" hint-placeholder-val="{{ false }}"><div style="display: flex; align-items: center; justify-content: space-between; min-height: 38px; padding: 0 10px; border-radius: 3px; background: #F4F6F8; font-size: 12px; color: #5B5F66">以当前最优价成交 <span class="x-mono" style="font-weight: 800; color: #111214">≈ {{mktPx}}</span></div></sc-if>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; font-style: italic">数量<input class="x-in x-mono" type="text" inputmode="numeric" value="{{qty}}" onChange="{{setQty}}" aria-label="委托数量"></label>
+<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px"><sc-for list="{{pcts}}" as="p" hint-placeholder-count="4"><button type="button" onClick="{{p.pick}}" style="min-height: 28px; border: 0; border-radius: 2px; background: #F2F3F5; font: inherit; font-size: 11px; font-weight: 900; font-style: italic; cursor: pointer">{{p.label}}</button></sc-for></div>
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">{{availLabel}}</span><span class="x-mono" style="font-weight: 800">{{avail}}</span></div>
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">合计</span><span class="x-mono" style="font-weight: 800">{{total}} Flux</span></div>
+<button type="button" onClick="{{submit}}" style="{{submitStyle}}">{{submitLabel}}</button>
+<div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 3px; background: #111214; color: #FFFFFF; font-size: 11px"><span>每期持有 1 份分红约</span><span class="x-mono" style="color: #FFD60A; font-weight: 800">{{divPer}} Flux · 年化 {{divYield}}</span></div>
+<span style="font-size: 10px; color: #6B737C; line-height: 1.5">只用Flux，不能充值或提现。分红按组织每期的模拟收入计算，开奖日发放。</span>
+</div>
+</section>
+</div>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="r-plate" style="position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) skewX(-10deg); z-index: 50; padding: 12px 18px; font-size: 13px; font-weight: 800; font-style: italic; box-shadow: 0 14px 30px rgba(20,24,30,.25)"><span style="color: #FFD60A; margin-right: 8px">●</span>{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1250}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.O = { MER: ['趋势基金 CTA', 'ORG-A01', 31.8, '基金街 · 初始参与者', 0.048], AUR: ['套利基金', 'ORG-A02', 12.9, '基金街 · 初始参与者', 0.051], BANK: ['宏观基金', 'ORG-A03', 49.2, '基金街 · 初始参与者', 0.041], CAFE: ['事件驱动基金', 'ORG-A04', 7.10, '做空与事件 · 初始参与者', 0.072], ZERO: ['早期 VC', 'ORG-A05', 1.9, '研究所旁 · 初始参与者', 0.0], STAR: ['做空者', 'ORG-A06', 21.0, '做空与事件 · 正在出局', 0.018], PRESS: ['KOL 联盟', 'ORG-A07', 8.6, 'KOL · 媒体', 0.055], FARM: ['散户簇 · 定投', 'ORG-A08', 4.4, '散户区', 0.064], LAB: ['研究所 RA', 'ORG-A09', 15.6, '研究所', 0.038] };
+    const cand = {};
+    Object.keys(this.O).forEach((k, idx) => { const base = this.O[k][2]; let p = base * (0.9 + (idx % 3) * 0.05); const arr = [];
+      for (let i = 0; i < 160; i++) { const o = p; let h = o, l = o; let c = o; for (let j = 0; j < 4; j++) { c = c + (base - c) * 0.03 + c * (Math.random() - 0.5) * 0.018; h = Math.max(h, c); l = Math.min(l, c); } arr.push([o, h, l, c, 200 + Math.round(Math.random() * 800)]); p = c; }
+      cand[k] = arr; });
+    let sel0 = 'MER'; try { const h = (window.location.hash || '').replace('#', '').toUpperCase(); if (this.O[h]) sel0 = h; } catch (e) {}
+    this.state = { cand, n: 0, sel: sel0, mk: (function () { try { return (window.location.hash || '').length > 1 ? 's' : 'q'; } catch (e) { return 'q'; } })(), tf: '1H', listTab: 'all', fav: { CAFE: true, PRESS: true }, side: 'buy', otype: 'limit', px: '', qty: '10', cash: 2340, pos: {}, orders: [], fills: [], btab: 'pos', toast: '' };
+  }
+  componentDidMount() {
+    this.iv = setInterval(() => {
+      const st = this.state; const cand = {}; const n = st.n + 1;
+      Object.keys(this.O).forEach((k) => { const a = st.cand[k].slice(); const base = this.O[k][2]; const last = a[a.length - 1]; let c = last[3] + (base - last[3]) * 0.03 + last[3] * (Math.random() - 0.5) * 0.012;
+        if (n % 6 === 0) { a.push([last[3], Math.max(last[3], c), Math.min(last[3], c), c, 120 + Math.round(Math.random() * 300)]); a.shift(); } else { a[a.length - 1] = [last[0], Math.max(last[1], c), Math.min(last[2], c), c, last[4] + Math.round(Math.random() * 60)]; }
+        cand[k] = a; });
+      const px = (k) => cand[k][cand[k].length - 1][3];
+      let cash = st.cash; const pos = { ...st.pos }; const fills = st.fills.slice(); const orders = [];
+      st.orders.forEach((o) => { const p = px(o.k); if ((o.side === 'buy' && p <= o.px) || (o.side === 'sell' && p >= o.px)) { const cur = pos[o.k] || { qty: 0, avg: 0, div: 0 };
+          if (o.side === 'buy') { const q = cur.qty + o.qty; pos[o.k] = { ...cur, qty: q, avg: (cur.avg * cur.qty + o.px * o.qty) / q }; } else { const q = cur.qty - o.qty; pos[o.k] = { ...cur, qty: q, avg: q ? cur.avg : 0 }; cash += o.px * o.qty; }
+          fills.unshift({ k: o.k, side: o.side, px: o.px, qty: o.qty, t: '刚刚' }); this.say('委托成交：' + (o.side === 'buy' ? '买入 ' : '卖出 ') + this.O[o.k][0] + ' ' + o.qty + ' 份'); } else orders.push(o); });
+      this.setState({ cand, n, orders, pos, cash, fills });
+    }, 2000);
+  }
+  componentWillUnmount() { clearInterval(this.iv); }
+  say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
+  renderVals() {
+    const st = this.state; const O = this.O; const k = st.sel;
+    const px = (x) => st.cand[x][st.cand[x].length - 1][3];
+    const open24 = (x) => st.cand[x][st.cand[x].length - 24][0];
+    const chg = (x) => (px(x) / open24(x) - 1) * 100;
+    const fmtC = (c) => (c >= 0 ? '+' : '') + c.toFixed(2) + '%';
+    const f2 = (v) => v.toFixed(2);
+    const c0 = chg(k); const last24 = st.cand[k].slice(-24);
+    const hi = Math.max.apply(null, last24.map((c) => c[1])), lo = Math.min.apply(null, last24.map((c) => c[2])), vol = last24.reduce((s, c) => s + c[4], 0);
+    const sel = { name: O[k][0], code: O[k][1], origin: O[k][3] + ' · 份额模拟盘', price: f2(px(k)), chg: fmtC(c0),
+      tag: 'padding: 3px 9px; font-size: 13px; font-weight: 900; font-style: italic; transform: skewX(-12deg); color: #FFFFFF; background: ' + (c0 >= 0 ? '#E8352A' : '#16A34A') };
+    const tick = [['24h 最高', f2(hi)], ['24h 最低', f2(lo)], ['24h 成交', vol.toLocaleString('en-US') + ' 份'], ['持有人', (48 + k.length * 7) + ' 人'], ['分红年化', (O[k][4] * 100).toFixed(1) + '%'], ['现金流', O[k][4] > 0 ? '为正' : '未分红']].map((t) => ({ k: t[0], v: t[1] }));
+    const listTabs = [['all', '全部'], ['fav', '自选'], ['cand', '毕业候选']].map((b) => ({ label: b[1], on: st.listTab === b[0] ? 'true' : 'false', pick: () => this.setState({ listTab: b[0] }) }));
+    let keys = Object.keys(O); if (st.listTab === 'fav') keys = keys.filter((x) => st.fav[x]);
+    const market = (st.listTab === 'cand' ? [] : keys.map((x) => { const on = x === k; const cc = chg(x); return { name: O[x][0], price: f2(px(x)), chg: fmtC(cc), on: on ? 'true' : 'false', pick: () => this.setState({ sel: x, px: '' }),
+        starStyle: 'font-size: 11px; color: ' + (st.fav[x] ? '#E8B800' : '#D9DDE2'),
+        chgStyle: 'text-align: right; font-weight: 800; color: ' + (cc >= 0 ? '#E8352A' : '#16A34A'),
+        style: 'width: 100%; grid-template-columns: 1.3fr 1fr .9fr; padding: 9px 12px; border: 0; font: inherit; cursor: pointer; color: #111214; background: ' + (on ? '#FFF7CC' : '#FFFFFF') + '; box-shadow: ' + (on ? 'inset 3px 0 0 #FFD60A' : 'inset 0 -1px 0 rgba(20,24,30,.05)') }; }))
+      .concat(st.listTab === 'fav' ? [] : [['阿柚咖啡车', '存续 3/30 天'], ['雨婷自习室', '推演中'], ['阿诺工作室', '推演中']].map((x) => ({ name: '🔒 ' + x[0], price: '—', chg: x[1], on: 'false', pick: () => this.say(x[0] + ' 还没有毕业：' + x[1]), starStyle: 'display: none', chgStyle: 'text-align: right; font-size: 10px; color: #9AA3AD', style: 'width: 100%; grid-template-columns: 1.3fr 1fr .9fr; padding: 9px 12px; border: 0; font: inherit; cursor: pointer; color: #9AA3AD; background: #FAFBFC; box-shadow: inset 0 -1px 0 rgba(20,24,30,.05)' })));
+    const TF = { '1H': 1, '4H': 2, '1D': 4, '1W': 8 };
+    const tfs = Object.keys(TF).map((t) => ({ label: t, on: st.tf === t ? 'true' : 'false', pick: () => this.setState({ tf: t }) }));
+    const agg = TF[st.tf]; const src = st.cand[k]; const cs = [];
+    for (let i = src.length; i > 0 && cs.length < 40; i -= agg) { const g = src.slice(Math.max(0, i - agg), i); if (!g.length) break; cs.unshift([g[0][0], Math.max.apply(null, g.map((c) => c[1])), Math.min.apply(null, g.map((c) => c[2])), g[g.length - 1][3], g.reduce((s, c) => s + c[4], 0)]); }
+    const mx = Math.max.apply(null, cs.map((c) => c[1])) * 1.01, mn = Math.min.apply(null, cs.map((c) => c[2])) * 0.99; const vmx = Math.max.apply(null, cs.map((c) => c[4]));
+    const Y = (v) => (250 - (v - mn) / (mx - mn) * 240).toFixed(1); const step = 700 / cs.length; const bw = Math.max(3, step * 0.6);
+    const candles = cs.map((c, i) => { const up = c[3] >= c[0]; const x = (i + 0.5) * step; const top = Math.min(Number(Y(c[0])), Number(Y(c[3]))); const h = Math.max(1, Math.abs(Number(Y(c[0])) - Number(Y(c[3]))));
+      return { x: x.toFixed(1), yh: Y(c[1]), yl: Y(c[2]), bx: (x - bw / 2).toFixed(1), by: top.toFixed(1), bw: bw.toFixed(1), bh: h.toFixed(1), fill: up ? '#E8352A' : '#16A34A', stroke: up ? '#E8352A' : '#16A34A', wick: up ? '#E8352A' : '#16A34A', vy: (50 - c[4] / vmx * 46).toFixed(1), vh: (c[4] / vmx * 46).toFixed(1), vfill: up ? 'rgba(232,53,42,.35)' : 'rgba(22,163,74,.35)' }; });
+    const grid = [0, 1, 2, 3, 4].map((i) => { const v = mn + (mx - mn) * (i / 4); const y = Y(v); return { y, v: f2(v), label: 'position: absolute; right: 6px; top: ' + (8 + Number(y)).toFixed(0) + 'px; font-size: 10px; color: #9AA3AD; transform: translateY(-50%)' }; });
+    const ly = Y(px(k));
+    const lc = cs[cs.length - 1];
+    const T0 = { '1H': ['40 小时前', '20 小时前'], '4H': ['80 小时前', '40 小时前'], '1D': ['7 天前', '3 天前'], '1W': ['10 周前', '5 周前'] }[st.tf];
+    const QM = [['q1', 'AI Agent 这个月还会更火吗？', [12, 23, 41, 24], '数据：公开搜索指数 · 算法：10 月日均值 ÷ 9 月日均值 − 1'], ['q2', 'AI 机房缺电，卖电的 Bloom Energy 这个月股价会涨吗？', [18, 20, 27, 35], '数据：公开股票行情 · 算法：10 月末收盘价 ÷ 9 月末收盘价 − 1'], ['q3', 'USDC（一种稳定币）这个月会变多还是变少？', [10, 28, 38, 24], '数据：发行方公开披露 · 算法：10 月末流通量 ÷ 9 月末流通量 − 1']];
+    const BL4 = ['大跌', '小跌', '小涨', '大涨'];
+    const qi = Math.max(0, QM.findIndex((q) => q[0] === (st.qsel || 'q1'))); const QQ = QM[qi]; const qb = st.qbin === undefined ? QQ[2].indexOf(Math.max.apply(null, QQ[2])) : st.qbin;
+    const jit = (i) => Math.sin(st.n * 0.9 + i * 1.7 + qi) * 0.6;
+    const pr = QQ[2].map((p, i) => Math.max(0.02, (p + jit(i)) / 100));
+    const qList = QM.map((q) => { const on = q[0] === QQ[0]; const top = q[2].indexOf(Math.max.apply(null, q[2])); return { title: q[1], status: '已锁定', lead: BL4[top] + ' ' + q[2][top] + '%', on: on ? 'true' : 'false', pick: () => this.setState({ qsel: q[0], qbin: undefined }), style: 'width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 0; font: inherit; cursor: pointer; color: #111214; background: ' + (on ? '#FFF7CC' : '#FFFFFF') + '; box-shadow: ' + (on ? 'inset 3px 0 0 #FFD60A' : 'inset 0 -1px 0 rgba(20,24,30,.05)') }; });
+    const quotes = pr.map((p, i) => { const on = i === qb; const d = jit(i); return { label: BL4[i], price: p.toFixed(2), pct: Math.round(p * 100) + '%', chg: (d >= 0 ? '+' : '') + d.toFixed(1), cc: d >= 0 ? '#E8352A' : '#16A34A', on: on ? 'true' : 'false', pick: () => this.setState({ qbin: i }), style: 'display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; text-align: left; ' + (on ? 'background: #111214; color: #FFD60A' : 'background: #F4F6F8; color: #111214') }; });
+    const PO = [['MER', '趋势基金 CTA', 3, 40], ['AUR', '套利基金', 1, 22], ['BANK', '宏观基金', 2, 35], ['CAFE', '事件驱动基金', 2, 18], ['ZERO', '早期 VC', 3, 12], ['STAR', '做空者', 0, 30], ['PRESS', 'KOL 联盟', 3, 15], ['FARM', '散户簇 · 定投', 2, 26], ['LAB', '研究所 RA', 2, 10]];
+    const shift = qi === 1 ? 1 : 0;
+    const qpos = PO.map((p) => { const b = Math.min(3, p[2] + (shift && p[2] < 3 ? 1 : 0)); return { name: p[1], href: 'org.html#' + p[0], bin: BL4[b], w: p[3], binStyle: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 1px 6px; transform: skewX(-10deg); ' + (b === qb ? 'background: #FFD60A; color: #111214' : 'background: #EEF0F2; color: #3E4248'), bar: 'height: 100%; width: ' + p[3] * 2 + '%; background: ' + (b === qb ? '#111214' : '#9AA3AD') }; });
+    const amt = st.amt || 50; const qprice = pr[qb]; const shares = Math.floor(amt / qprice);
+    const left = Math.max(0, 5 - (st.betN || 0));
+    const hb = { bin: BL4[qb], price: qprice.toFixed(2), shares, payout: shares, left,
+      amts: [10, 50, 100].map((a) => ({ label: a + ' Flux', on: a === amt ? 'true' : 'false', pick: () => this.setState({ amt: a }), style: 'min-height: 32px; border: 0; border-radius: 2px; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; ' + (a === amt ? 'background: #111214; color: #FFD60A' : 'background: #F2F3F5; color: #111214') })),
+      submit: () => { if (left <= 0) { this.say('今日预测次数已用完，明天再来'); return; } if (amt > st.cash) { this.say('可用 Flux 不足'); return; } this.setState({ cash: st.cash - amt, betN: (st.betN || 0) + 1, qbets: (st.qbets || []).concat([{ q: '题目 ' + (qi + 1), bin: BL4[qb], amt, pay: shares }]) }); this.say('已站「' + BL4[qb] + '」' + amt + ' Flux，猜中能换回 ' + shares + ' Flux'); },
+      mine: (st.qbets || []).slice(-4).map((m) => ({ q: m.q, bin: m.bin, amt: m.amt, pay: m.pay })), none: !(st.qbets || []).length };
+    const mk = st.mk || 'q';
+    // order book
+    const p0 = px(k); const tickSz = p0 > 20 ? 0.05 : 0.01; const seed = st.n;
+    const lvl = (i, s) => Math.round(40 + Math.abs(Math.sin(i * 7.3 + seed * 0.7 + s)) * 260);
+    let ca = 0; const asksRaw = []; for (let i = 7; i >= 1; i--) { asksRaw.push([p0 + tickSz * i, lvl(i, 1)]); }
+    const askCum = []; for (let i = asksRaw.length - 1; i >= 0; i--) { ca += asksRaw[i][1]; askCum[i] = ca; }
+    let cb = 0; const bidsRaw = []; for (let i = 1; i <= 7; i++) { cb += lvl(i, 2); bidsRaw.push([p0 - tickSz * i, lvl(i, 2), cb]); }
+    const maxCum = Math.max(ca, cb);
+    const asks = asksRaw.map((a, i) => ({ p: f2(a[0]), q: a[1], cum: askCum[i], pick: () => this.setState({ px: f2(a[0]), otype: 'limit', side: 'buy' }), style: 'width: 100%; grid-template-columns: 1fr 1fr 1fr; padding: 4px 12px; border: 0; font: inherit; cursor: pointer; background: linear-gradient(270deg, rgba(22,163,74,.12) ' + (askCum[i] / maxCum * 100).toFixed(0) + '%, transparent 0)' }));
+    const bids = bidsRaw.map((b) => ({ p: f2(b[0]), q: b[1], cum: b[2], pick: () => this.setState({ px: f2(b[0]), otype: 'limit', side: 'sell' }), style: 'width: 100%; grid-template-columns: 1fr 1fr 1fr; padding: 4px 12px; border: 0; font: inherit; cursor: pointer; background: linear-gradient(270deg, rgba(232,53,42,.12) ' + (b[2] / maxCum * 100).toFixed(0) + '%, transparent 0)' }));
+    // order form
+    const isLimit = st.otype === 'limit'; const pos = st.pos[k] || { qty: 0, avg: 0, div: 0 };
+    const limitPx = st.px === '' ? f2(st.side === 'buy' ? p0 + tickSz : p0 - tickSz) : st.px; const usePx = isLimit ? Number(limitPx) || p0 : (st.side === 'buy' ? p0 + tickSz : p0 - tickSz);
+    const qn = Math.max(0, Math.floor(Number(st.qty) || 0)); const total = usePx * qn;
+    const otypes = [['limit', '限价'], ['market', '市价']].map((o) => ({ label: o[1], on: st.otype === o[0] ? 'true' : 'false', pick: () => this.setState({ otype: o[0] }) }));
+    const pcts = [25, 50, 75, 100].map((p) => ({ label: p + '%', pick: () => { const q = st.side === 'buy' ? Math.floor(st.cash * p / 100 / usePx) : Math.floor(pos.qty * p / 100); this.setState({ qty: String(q) }); } }));
+    const submit = () => {
+      if (!qn) { this.say('请输入数量'); return; }
+      if (st.side === 'buy' && total > st.cash) { this.say('可用 Flux不足'); return; }
+      if (st.side === 'sell' && qn > pos.qty) { this.say('可卖份额不足'); return; }
+      const marketable = !isLimit || (st.side === 'buy' ? usePx >= p0 - 0.005 : usePx <= p0 + 0.005);
+      if (marketable) { const np = { ...st.pos }; let cash = st.cash;
+        if (st.side === 'buy') { const q = pos.qty + qn; np[k] = { ...pos, qty: q, avg: (pos.avg * pos.qty + usePx * qn) / q }; cash -= total; } else { const q = pos.qty - qn; np[k] = { ...pos, qty: q, avg: q ? pos.avg : 0 }; cash += total; }
+        this.setState({ pos: np, cash, fills: [{ k, side: st.side, px: usePx, qty: qn, t: '刚刚' }].concat(st.fills), btab: 'pos' }); this.say((st.side === 'buy' ? '已买入 ' : '已卖出 ') + O[k][0] + ' ' + qn + ' 份 @ ' + f2(usePx)); }
+      else { this.setState({ orders: st.orders.concat([{ id: Date.now(), k, side: st.side, px: usePx, qty: qn }]), cash: st.side === 'buy' ? st.cash - total : st.cash, btab: 'orders' }); this.say('委托已挂出：' + (st.side === 'buy' ? '买入 ' : '卖出 ') + qn + ' 份 @ ' + f2(usePx)); }
+    };
+    // bottom tabs
+    const btabs = [['pos', '持仓'], ['orders', '当前委托 ' + st.orders.length], ['fills', '成交记录'], ['holders', '持有人排行'], ['div', '分红记录']].map((b) => ({ label: b[1], on: st.btab === b[0] ? 'true' : 'false', pick: () => this.setState({ btab: b[0] }) }));
+    const cell = (t, s) => ({ t: String(t), s: s || '' }); const R = 'text-align: right'; const B = 'font-weight: 800';
+    let cols = [], rows = [], tpl = '', empty = '';
+    if (st.btab === 'pos') { tpl = '1.3fr .8fr .9fr .9fr 1fr .9fr'; cols = ['组织', '持有', '成本', '现价', '浮动盈亏', '已得分红'];
+      rows = Object.keys(st.pos).filter((x) => st.pos[x].qty > 0).map((x) => { const p = st.pos[x]; const pl = (px(x) - p.avg) * p.qty; return { cells: [cell(O[x][0], B), cell(p.qty, R), cell(f2(p.avg), R), cell(f2(px(x)), R), cell((pl >= 0 ? '+' : '') + pl.toFixed(1), R + '; ' + B + '; color: ' + (pl >= 0 ? '#E8352A' : '#16A34A')), cell(p.div.toFixed(1), R)] }; }); empty = '还没有持仓。在右侧下单，或点盘口价格快速填入。'; }
+    else if (st.btab === 'orders') { tpl = '1.2fr .7fr .8fr .8fr .8fr'; cols = ['组织', '方向', '委托价', '数量', ''];
+      rows = st.orders.map((o) => ({ cells: [cell(O[o.k][0], B), cell(o.side === 'buy' ? '买入' : '卖出', 'color: ' + (o.side === 'buy' ? '#E8352A' : '#16A34A') + '; ' + B), cell(f2(o.px), R), cell(o.qty, R)], canCancel: true, cancel: () => this.setState({ orders: st.orders.filter((y) => y.id !== o.id), cash: o.side === 'buy' ? st.cash + o.px * o.qty : st.cash }) })); empty = '没有挂单。限价单在价格到达时自动成交。'; }
+    else if (st.btab === 'fills') { tpl = '1.2fr .7fr .8fr .8fr .8fr'; cols = ['组织', '方向', '成交价', '数量', '时间'];
+      const fs = st.fills.concat([{ k, side: 'buy', px: p0 * 0.997, qty: 20, t: 'Mira · 3 分钟前' }, { k, side: 'sell', px: p0 * 1.002, qty: 10, t: 'Kai · 5 分钟前' }]);
+      rows = fs.slice(0, 6).map((f) => ({ cells: [cell(O[f.k][0], B), cell(f.side === 'buy' ? '买入' : '卖出', 'color: ' + (f.side === 'buy' ? '#E8352A' : '#16A34A') + '; ' + B), cell(f2(f.px), R), cell(f.qty, R), cell(f.t, R + '; color: #6B737C')] })); }
+    else if (st.btab === 'holders') { tpl = '.4fr 1.2fr .8fr .8fr .8fr'; cols = ['#', '持有人', '信用分', '猜中率', '持有'];
+      rows = [['Mira', 210, '71%', 120], ['老周', 156, '64%', 80], ['Kai', 132, '58%', 60], ['小林', 98, '66%', 40], ['雨婷', 88, '61%', 25]].map((h, i) => ({ cells: [cell(i + 1, 'color: #6B737C'), cell(h[0], B), cell(h[1], R), cell(h[2], R), cell(h[3] + ' 份', R + '; ' + B)] })); }
+    else { tpl = '1fr 1.2fr .9fr 1fr'; cols = ['开奖日', '组织', '每份分红', '状态'];
+      rows = [['11/01', O[k][0], f2(p0 * O[k][4] / 12), '待发放'], ['10/01', O[k][0], f2(p0 * O[k][4] / 12 * 0.95), '已发放'], ['09/01', O[k][0], f2(p0 * O[k][4] / 12 * 0.9), '已发放']].map((d) => ({ cells: [cell(d[0], 'color: #6B737C'), cell(d[1], B), cell(d[2] + ' Flux', R), cell(d[3], R + '; ' + B)] })); }
+    const bhead = { style: 'grid-template-columns: ' + tpl + '; padding: 8px 14px; font-size: 10px; font-weight: 900; font-style: italic; color: #6B737C; background: #F7F8FA', cols: cols.map((c, i) => ({ t: c, s: i === 0 ? '' : 'text-align: right' })) };
+    const brows = rows.map((r) => ({ ...r, canCancel: !!r.canCancel, cancel: r.cancel || (() => {}), style: 'grid-template-columns: ' + tpl + '; padding: 9px 14px; border-top: 1px solid rgba(20,24,30,.05)' }));
+    const buy = st.side === 'buy';
+    const tabS = (on, isBuy) => 'min-height: 44px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? (isBuy ? '#E8352A' : '#16A34A') : '#F2F3F5') + '; color: ' + (on ? '#FFFFFF' : '#6B737C');
+    return { mkTabs: [['q', '题目市场'], ['s', '组织份额 · 第三阶段预告']].map((x) => ({ label: x[1], on: mk === x[0] ? 'true' : 'false', pick: () => this.setState({ mk: x[0] }), style: 'min-height: 42px; padding: 0 20px; border: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (mk === x[0] ? '#FFD60A' : 'transparent') + '; color: ' + (mk === x[0] ? '#111214' : '#FFFFFF') })), isQ: mk === 'q', isShares: mk !== 'q', mkNote: mk === 'q' ? '对 AI 们的每道题站队：大数字就是大家觉得的可能性' : '买卖 AI 组织的份额：第三阶段才开放，现在是模拟演示', qList, qm: { title: QQ[1], spec: QQ[3], quotes, pos: qpos }, hb, orgHref: 'org.html#' + k, sel, tick, listTabs, market, tfs, candles, grid, lastY: ly, lastTag: 'position: absolute; right: 2px; top: calc(8px + ' + (Number(ly) / 260 * 260).toFixed(0) + 'px); transform: translateY(-50%); padding: 1px 5px; font-size: 10px; font-weight: 800; background: #111214; color: #FFD60A',
+      ohlc: { o: f2(lc[0]), h: f2(lc[1]), l: f2(lc[2]), c: f2(lc[3]) }, tLeft: T0[0], tMid: T0[1],
+      asks, bids, spread: f2(tickSz * 2),
+      toBuy: () => this.setState({ side: 'buy' }), toSell: () => this.setState({ side: 'sell' }), buyOn: buy ? 'true' : 'false', sellOn: buy ? 'false' : 'true', buyTab: tabS(buy, true), sellTab: tabS(!buy, false),
+      otypes, isLimit, isMarket: !isLimit, limitPx, setPx: (e) => this.setState({ px: e.target.value }), mktPx: f2(usePx), qty: st.qty, setQty: (e) => this.setState({ qty: e.target.value.replace(/[^0-9]/g, '') }), pcts,
+      availLabel: buy ? '可用 Flux' : '可卖份额', avail: buy ? st.cash.toFixed(1) : String(pos.qty), total: total.toFixed(1),
+      submit, submitLabel: (buy ? '买入 ' : '卖出 ') + O[k][0], submitStyle: 'min-height: 44px; border: 0; border-radius: 3px; transform: skewX(-10deg); font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; ' + (buy ? 'background: #E8352A; color: #FFFFFF; box-shadow: 0 6px 16px rgba(232,53,42,.3)' : 'background: #16A34A; color: #FFFFFF; box-shadow: 0 6px 16px rgba(22,163,74,.3)'),
+      divPer: f2(p0 * O[k][4] / 12), divYield: (O[k][4] * 100).toFixed(1) + '%',
+      btabs, bhead, brows, bEmpty: brows.length === 0, bEmptyText: empty,
+      cashFmt: st.cash.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ','), hasToast: !!st.toast, toast: st.toast };
+  }
+}
+</script>
+</body>
+</html>

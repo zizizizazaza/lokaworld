@@ -1,0 +1,106 @@
+/*
+ * Phone layout for the lite pages (≤ 760px wide). Desktop is untouched.
+ *
+ * The v5 pages are desktop designs with inline styles, so these rules lean on
+ * !important and on selectors for the page's own classes and inline-style
+ * fragments. Share links mostly open on phones, so the city (world.html) and
+ * the landing / share sheets are the priority; the other pages reflow to one column.
+ */
+@media (max-width: 760px) {
+
+  /* ---------------------------------------------------------------- 世界 --- */
+
+  /* the stage was locked to 1100px wide */
+  [data-groot] { min-width: 0 !important; }
+
+  /* top bar: drop the big "41 城镇时代" title, keep the nav and 出题 */
+  [data-groot] div.n-in-left { display: none !important; }
+  header.n-in-down > div { padding: 10px 8px !important; gap: 6px !important; justify-content: space-between !important; }
+  header.n-in-down > div > div[aria-hidden="true"] { display: none !important; }
+  header.n-in-down nav[aria-label="主导航"] a { padding: 0 10px !important; min-height: 36px !important; font-size: 12px !important; }
+  header.n-in-down button { min-height: 36px !important; padding: 0 10px !important; font-size: 12px !important; white-space: nowrap; }
+
+  /* question card → bottom sheet above the tray handle */
+  section.q-card {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: 52px !important;
+    width: auto !important;
+    max-height: 50vh !important;
+    overflow-y: auto !important;
+    zoom: 1 !important;
+  }
+  [data-groot] button.n-in-left { left: 8px !important; top: auto !important; bottom: 52px !important; }
+
+  /* "D11 · 第三幕…" banner under the top bar */
+  .q-banner { left: 8px !important; right: 8px !important; top: 60px !important; max-width: none !important; padding: 6px 10px 6px 8px !important; }
+  .q-banner .m-chrome { font-size: 22px !important; }
+
+  /* onboarding card: across the top, clear of the bottom sheet it points at */
+  .g-card { left: 8px !important; right: 8px !important; top: 60px !important; bottom: auto !important; max-width: none !important; transform: none !important; flex-wrap: wrap; }
+
+  /* side panels (史册, 居民, 对话, 出题/推演, plot detail …) and modals: full width */
+  .n-panel {
+    left: 8px !important;
+    right: 8px !important;
+    width: auto !important;
+    max-width: none !important;
+    top: 60px !important;
+    max-height: calc(100% - 120px) !important;
+    overflow-y: auto !important;
+    zoom: 1 !important;
+  }
+  .q-modal { width: calc(100vw - 24px) !important; max-height: calc(100% - 40px); overflow-y: auto; padding: 16px !important; zoom: 1 !important; }
+
+  /* map labels a size down */
+  .p-lab { zoom: .62 !important; }
+  .o-chip { zoom: .72 !important; }
+  .q-board { zoom: .8; }
+
+  /* bottom tray: keep the handle, make the open tray fit; no half-visible
+     "现实时间" corner peeking out when it's closed */
+  .d-handle { max-width: calc(100vw - 16px); overflow: hidden; }
+  .d-bottom section { left: 12px !important; max-width: calc(100vw - 24px); }
+  .d-bottom:not(.d-open) > section { visibility: hidden; }
+  .m-fade { display: none !important; }
+
+  /* share layer: invite entry under the nav, left (the bottom belongs to the tray
+     handle; the map's 「LOKA 交易所」 label sits top-centre/right) */
+  .sh-entry { top: 58px !important; bottom: auto !important; left: 8px; right: auto !important; min-height: 30px; padding: 0 10px; font-size: 11px; z-index: 25; }
+  .q-banner { top: 96px !important; }
+  .sh-prompt { left: 8px !important; right: 8px !important; bottom: 8px !important; max-width: none !important; flex-wrap: wrap; }
+  .sh-sides { grid-template-columns: repeat(2, 1fr); }
+  .sh-h { font-size: 19px; }
+
+  /* ------------------------------------------- 交易所 / 档案馆 / 我的 ---- */
+
+  .dc-root header:not(.n-in-down) { padding: 12px !important; flex-wrap: wrap !important; gap: 10px !important; }
+  .dc-root header:not(.n-in-down) > nav[aria-label="主导航"] { order: 3; flex: 1 1 100%; transform: none !important; }
+  .dc-root header:not(.n-in-down) > nav[aria-label="主导航"] > a { flex: 1 1 0; justify-content: center; padding: 0 6px !important; }
+  .dc-root [style*="max-width: 1400px"] { padding-left: 12px !important; padding-right: 12px !important; }
+
+  /* multi-column desktop grids → one column (交易所 main, 我的 履历 / 账本) */
+  .dc-root [style*="grid-template-columns: 250px minmax(0, 1fr) 330px"],
+  .dc-root [style*="grid-template-columns: 360px minmax(0, 1fr) 330px"],
+  .dc-root [style*="grid-template-columns: 360px minmax(0, 1fr)"],
+  .dc-root [style*="grid-template-columns: minmax(0, 1fr) 420px"] { grid-template-columns: minmax(0, 1fr) !important; }
+  .dc-root [style*="flex: 0 0 220px"] { flex: 1 1 100% !important; }
+
+  /* 交易所: the four option cards as 2 × 2 */
+  .dc-root [style*="grid-template-columns: repeat(4, 1fr); gap: 8px"] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+
+  /* stat plates: two per row; the 我的 tab strip stays one row */
+  /* (div only: small span.r-plate tags like 「已锁定 · 11/01 开奖」 keep their shape) */
+  .dc-root div.r-plate:not([role="tablist"]) { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 100%; transform: none !important; align-self: stretch !important; }
+  .dc-root div.r-plate:not([role="tablist"]) > div { min-width: 0 !important; }
+  .dc-root [role="tablist"].r-plate { flex-wrap: nowrap !important; max-width: 100%; transform: none !important; }
+  .dc-root [role="tablist"].r-plate > button { flex: 1 1 auto; padding: 0 12px !important; white-space: nowrap; }
+
+  /* big display numbers */
+  .dc-root .r-num[style*="font-size: 64px"], .dc-root .r-num[style*="font-size: 72px"], .dc-root .r-num[style*="font-size: 80px"] { font-size: 44px !important; }
+
+  /* 我的 · 邀请 */
+  .inv-plate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; transform: none; }
+  .inv-plate > div { min-width: 0; border-right: 0; }
+}
