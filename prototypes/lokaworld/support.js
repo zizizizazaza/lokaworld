@@ -37,7 +37,7 @@ const truthy = (v) => !!v && v !== 'false';
 // --- template compile: DOM nodes -> tiny IR ---------------------------------
 let uid = 0;
 function compile(node) {
-  if (node.nodeType === 3) return { t: 'text', raw: node.data, dyn: node.data.includes('{{') };
+  if (node.nodeType === 3) return { t: 'text', id: uid++, raw: node.data, dyn: node.data.includes('{{') };
   if (node.nodeType !== 1) return null;
   const tag = node.localName;
   const kids = () => Array.from(node.childNodes).map(compile).filter(Boolean);
@@ -59,7 +59,7 @@ function compile(node) {
 function render(irs, scope, keyBase, out) {
   for (const ir of irs) {
     if (ir.t === 'text') {
-      out.push({ text: ir.dyn ? ir.raw.replace(ANY, (_, e) => { const v = lookup(e, scope); return v == null ? '' : String(v); }) : ir.raw, key: keyBase + 't' + out.length });
+      out.push({ text: ir.dyn ? ir.raw.replace(ANY, (_, e) => { const v = lookup(e, scope); return v == null ? '' : String(v); }) : ir.raw, key: keyBase + 't' + ir.id });
     } else if (ir.t === 'if') {
       if (truthy(evalAttr(ir.value, scope))) render(ir.kids, scope, keyBase + 'i' + ir.id + '/', out);
     } else if (ir.t === 'for') {
@@ -129,10 +129,14 @@ function update(el, v, first) {
   patchChildren(el, v.kids);
 }
 
+// Never move a node that stays: re-inserting an element restarts its CSS
+// animations (the page's intro wipe/slide-ins would replay on every toggle).
+// So drop departing nodes first, then walk in order and only insert new ones.
 function patchChildren(parent, vkids) {
+  const wanted = new Set(vkids.map((v) => v.key));
   const existing = new Map();
   for (const n of Array.from(parent.childNodes)) {
-    if (n.__k !== undefined) existing.set(n.__k, n);
+    if (n.__k !== undefined && wanted.has(n.__k) && !existing.has(n.__k)) existing.set(n.__k, n);
     else parent.removeChild(n);
   }
   let cursor = parent.firstChild;
@@ -140,15 +144,14 @@ function patchChildren(parent, vkids) {
     let n = existing.get(v.key);
     const reusable = n && ('text' in v ? n.nodeType === 3 : n.nodeType === 1 && n.localName === v.tag);
     if (reusable) {
-      existing.delete(v.key);
       if ('text' in v) { if (n.data !== v.text) n.data = v.text; } else update(n, v, false);
     } else {
+      if (n) { if (n === cursor) cursor = cursor.nextSibling; n.remove(); }
       n = create(v);
     }
-    if (n !== cursor) parent.insertBefore(n, cursor);
-    else cursor = cursor.nextSibling;
+    if (n === cursor) cursor = cursor.nextSibling;
+    else parent.insertBefore(n, cursor);
   }
-  for (const n of existing.values()) n.remove();
 }
 
 // --- component base -------------------------------------------------------------
