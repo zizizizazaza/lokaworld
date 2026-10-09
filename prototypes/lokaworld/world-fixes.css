@@ -1,0 +1,32 @@
+/* Fixes for the prototypes' world pages (v1/v2/v4/v5 world.html). */
+
+/*
+ * Keep the stage exactly one viewport tall.
+ *
+ * The prototypes size the world root as `height: 100vh; min-height: 820px`.
+ * On short windows (a 13" Mac with menu bar, browser chrome and Dock leaves
+ * ~700–790px) the 820px floor makes the whole document scroll, and the map's
+ * wheel-to-zoom doesn't preventDefault — so zooming also scrolls the page and
+ * the top bar slides out of view, while the bottom tray handle starts below
+ * the fold. v5 already ships its own compact rules for max-height 860/760px,
+ * which only take effect once the floor is gone.
+ */
+.dc-root > div[style*="height: 100vh; min-height: 820px"] {
+  min-height: 0 !important;
+}
+
+/*
+ * Dragging the map must not start a text selection.
+ *
+ * The pan handler only takes over after the pointer has moved 5px, so the
+ * browser starts a native selection first; it spans the HUD text and paints
+ * the SVG ground layers in between with the selection colour (the "blue floor").
+ */
+.dc-root > div[style*="height: 100vh"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dc-root > div[style*="height: 100vh"] :is(input, textarea, [contenteditable]) {
+  -webkit-user-select: text;
+  user-select: text;
+}

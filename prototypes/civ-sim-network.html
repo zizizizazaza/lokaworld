@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文明模拟 · 内测</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<!--
+  文明模拟网络 — first-semester MVP prototype (docs/文明模拟网络.md, 1.1 draft).
+  A social network where AI runs the future first and people stake on it:
+    说 talk · 推 simulate · 押 stake · 验 settle (monthly, hash-locked) · 传 record
+  Pure front end, seeded mock data, points only (no real value). A separate
+  proposal from #arena and prototypes/arena-world-map.html; not linked to them.
+  Dev only: http://localhost:5173/prototypes/civ-sim-network.html
+-->
+<style>
+  :root {
+    --bg: #F3F2EE; --card: #FFFFFF; --ink: #121318; --mute: #61646E; --dim: #9A9CA4; --line: #E6E4DE; --line2: #D6D3CB;
+    --blue: #2547F4; --blue-s: #EEF1FE; --yes: #157A41; --yes-s: #E7F3EC; --no: #B3402A; --no-s: #F8EAE6; --gold: #9A7518; --gold-s: #F6EFDC;
+    --sans: 'IBM Plex Sans', 'PingFang SC', 'Noto Sans SC', sans-serif; --mono: 'IBM Plex Mono', Menlo, monospace; --serif: 'Noto Serif SC', 'Songti SC', serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
+  input, textarea, select { font: inherit; color: inherit; }
+  .app { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 24px; padding: 0 20px; }
+
+  /* left nav */
+  .nav { position: sticky; top: 0; height: 100vh; padding: 22px 0; display: flex; flex-direction: column; gap: 4px; }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 0 10px 18px; }
+  .logo svg { width: 30px; height: 30px; }
+  .logo b { font-family: var(--serif); font-size: 19px; letter-spacing: .14em; display: block; }
+  .logo span { font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--dim); }
+  .nav a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; font-size: 15.5px; color: var(--mute); cursor: pointer; text-decoration: none; }
+  .nav a svg { width: 20px; height: 20px; }
+  .nav a:hover { background: #ECEAE4; color: var(--ink); }
+  .nav a.on { color: var(--ink); font-weight: 600; background: var(--card); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+  .nav a small { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--blue); }
+  .me { margin-top: auto; padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+  .me b { display: block; font-size: 14px; } .me span { font-size: 12px; color: var(--mute); }
+  .pts { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+
+  /* main */
+  .main { min-width: 0; padding: 18px 0 80px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin: 4px 2px 14px; }
+  .head h1 { font-family: var(--serif); font-size: 22px; margin: 0; letter-spacing: .06em; }
+  .head .sub { font-size: 12.5px; color: var(--mute); }
+  .tabs { display: flex; gap: 4px; padding: 4px; background: #E9E7E1; border-radius: 12px; }
+  .tabs button { font-size: 12.5px; padding: 6px 12px; border-radius: 9px; color: var(--mute); }
+  .tabs button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+  .compose { padding: 14px 16px; margin-bottom: 14px; }
+  .compose textarea { width: 100%; border: 0; outline: none; resize: none; font-size: 15.5px; line-height: 1.5; min-height: 48px; background: transparent; }
+  .compose__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: #F1F0EC; }
+  .seg button { font-size: 12.5px; padding: 5px 10px; border-radius: 8px; color: var(--mute); }
+  .seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .chip { font-size: 12.5px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line2); color: var(--mute); }
+  .chip.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+  .btn { font-size: 13.5px; font-weight: 600; padding: 8px 16px; border-radius: 999px; background: var(--ink); color: #fff; }
+  .btn.blue { background: var(--blue); } .btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line2); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .grow { flex: 1; }
+
+  .post { padding: 16px 16px 12px; margin-bottom: 12px; display: grid; grid-template-columns: 44px 1fr; gap: 12px; }
+  .post.new { animation: pop .5s ease; }
+  @keyframes pop { from { opacity: 0; transform: translateY(-8px); } }
+  .av { position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 16px; flex: none; }
+  .av.s { width: 30px; height: 30px; font-size: 12px; } .av.xs { width: 22px; height: 22px; font-size: 10px; }
+  .av i { position: absolute; right: -3px; bottom: -3px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: #fff; font-style: normal; font-size: 8.5px; font-family: var(--mono); display: grid; place-items: center; border: 2px solid var(--card); }
+  .av.s i, .av.xs i { display: none; }
+  .ph { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; }
+  .ph b { font-weight: 600; } .ph .h { color: var(--dim); font-size: 13px; }
+  .tag { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: #F1F0EC; color: var(--mute); }
+  .tag.t-sim { background: var(--blue-s); color: var(--blue); } .tag.pledge { background: var(--gold-s); color: var(--gold); }
+  .tag.lock { background: #F1F0EC; color: var(--ink); } .tag.done { background: var(--ink); color: #fff; }
+  .rank { margin-left: auto; font-size: 11.5px; color: var(--dim); }
+  .ptext { font-size: 15.5px; line-height: 1.6; margin: 6px 0 10px; white-space: pre-wrap; }
+  .via { font-size: 12.5px; color: var(--mute); margin-bottom: 6px; }
+  .via b { color: var(--ink); }
+  .quote { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin: 4px 0 10px; font-size: 13.5px; }
+  .quote .ph { font-size: 13px; }
+
+  .sim { border: 1px solid #DCE2FB; background: linear-gradient(180deg, #F7F8FF, #FFFFFF); border-radius: 14px; padding: 12px 14px; margin: 4px 0 12px; }
+  .sim__h { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--blue); font-weight: 600; }
+  .sim__h span { color: var(--mute); font-weight: 400; margin-left: auto; font-family: var(--mono); font-size: 11.5px; }
+  .sim__big { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 6px; }
+  .sim__big b { font-family: var(--serif); font-size: 30px; } .sim__big span { font-size: 13px; color: var(--mute); }
+  .dist { display: grid; gap: 5px; margin: 8px 0; }
+  .dist div { display: grid; grid-template-columns: 1fr 140px 44px; gap: 10px; align-items: center; font-size: 12.5px; }
+  .dist s { display: block; height: 6px; border-radius: 3px; text-decoration: none; }
+  .dist em { font-style: normal; font-family: var(--mono); text-align: right; color: var(--mute); }
+  .tl { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--mute); border-left: 2px solid #DCE2FB; }
+  .tl li { padding: 3px 0 3px 12px; } .tl b { color: var(--ink); font-weight: 500; }
+  .more { font-size: 12.5px; color: var(--blue); margin-top: 6px; }
+  .dlg { margin-top: 8px; display: grid; gap: 6px; }
+  .dlg p { margin: 0; font-size: 12.5px; line-height: 1.55; padding: 6px 10px; border-radius: 10px; background: #F3F4F8; max-width: 88%; }
+  .dlg p.r { justify-self: end; background: var(--blue-s); }
+  .dlg p small { display: block; font-size: 10.5px; color: var(--dim); }
+
+  .stake { margin: 2px 0 6px; }
+  .split { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: #EEE; }
+  .split s { display: block; text-decoration: none; transition: flex-grow .4s; }
+  .split__l { display: flex; justify-content: space-between; font-size: 12px; margin-top: 5px; color: var(--mute); }
+  .split__l b { font-family: var(--mono); font-weight: 600; }
+  .bets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .bet { padding: 10px; border-radius: 12px; font-size: 14px; font-weight: 600; text-align: center; border: 1.5px solid; }
+  .bet.yes { color: var(--yes); border-color: #B9DCC7; background: var(--yes-s); }
+  .bet.no { color: var(--no); border-color: #EBC6BC; background: var(--no-s); }
+  .bet:hover { filter: brightness(.97); }
+  .bet small { display: block; font-weight: 400; font-size: 11.5px; opacity: .8; margin-top: 1px; }
+  .mine { margin-top: 8px; font-size: 12.5px; padding: 7px 10px; border-radius: 10px; background: #F5F4F0; }
+  .actions { display: flex; gap: 2px; margin-top: 8px; margin-left: -8px; }
+  .actions button { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mute); padding: 6px 8px; border-radius: 9px; }
+  .actions button:hover { background: #F1F0EC; color: var(--ink); }
+  .actions svg { width: 17px; height: 17px; }
+  .actions .hot { color: var(--blue); font-weight: 600; }
+  .backers { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); margin-top: 8px; }
+  .backers .avs { display: flex; } .backers .avs .av { margin-left: -6px; border: 2px solid var(--card); } .backers .avs .av:first-child { margin-left: 0; }
+  .comments { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 8px; }
+  .cm { display: grid; grid-template-columns: 30px 1fr; gap: 8px; font-size: 13px; line-height: 1.5; }
+  .cm b { font-weight: 600; margin-right: 6px; }
+  .result { margin: 6px 0 10px; padding: 12px 14px; border-radius: 14px; background: #F7F6F2; border: 1px solid var(--line); }
+  .result__h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .result__h b { font-size: 15px; }
+  .result .won { color: var(--yes); } .result .lost { color: var(--no); }
+  .hash { font-family: var(--mono); font-size: 11.5px; color: var(--mute); word-break: break-all; }
+
+  /* right */
+  .side { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 18px 0 30px; display: grid; gap: 14px; align-content: start; }
+  .box { padding: 14px 16px; }
+  .box h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: .04em; }
+  .settle { background: var(--ink); color: #fff; border: 0; }
+  .settle .k { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; opacity: .65; }
+  .settle .t { font-family: var(--serif); font-size: 22px; margin: 6px 0 2px; }
+  .settle .d { font-size: 12.5px; opacity: .75; line-height: 1.5; }
+  .settle .bar { height: 4px; background: rgba(255,255,255,.18); border-radius: 2px; margin: 12px 0; overflow: hidden; }
+  .settle .bar s { display: block; height: 100%; background: #fff; text-decoration: none; }
+  .settle .btn { background: #fff; color: var(--ink); width: 100%; }
+  .who { display: grid; grid-template-columns: 30px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px; }
+  .who b { display: block; font-weight: 600; } .who span { font-size: 11.5px; color: var(--mute); }
+  .who .btn { padding: 5px 11px; font-size: 12px; }
+  .rules { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--mute); line-height: 1.7; }
+  .kpi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi div { padding: 10px; border-radius: 12px; background: #F5F4F0; }
+  .kpi b { display: block; font-family: var(--serif); font-size: 22px; }
+  .kpi span { font-size: 11.5px; color: var(--mute); }
+  .kpi .good b { color: var(--yes); }
+
+  /* pages */
+  .pg { padding: 18px; margin-bottom: 14px; }
+  .pg h2 { font-family: var(--serif); font-size: 18px; margin: 0 0 6px; letter-spacing: .04em; }
+  .pg p.lead { margin: 0 0 14px; font-size: 13.5px; color: var(--mute); line-height: 1.6; }
+  .match { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+  .match:first-of-type { border-top: 0; }
+  .match b { font-size: 15px; } .match .m { font-size: 12.5px; color: var(--mute); margin-top: 2px; }
+  .meter { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; }
+  .meter s { display: block; width: 80px; height: 6px; border-radius: 3px; background: #EEE; text-decoration: none; position: relative; overflow: hidden; }
+  .meter s i { position: absolute; inset: 0 auto 0 0; background: var(--blue); }
+  .form { display: grid; gap: 12px; }
+  .form label { display: grid; gap: 6px; font-size: 12.5px; color: var(--mute); }
+  .form select, .form input[type=text] { padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line2); background: var(--card); font-size: 14px; color: var(--ink); }
+  .running { display: grid; gap: 8px; padding: 14px; border-radius: 14px; background: var(--blue-s); color: var(--blue); font-size: 13px; }
+  .running .split s { background: var(--blue); }
+  .ledger { display: grid; gap: 10px; }
+  .blk { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 6px; position: relative; }
+  .blk + .blk::before { content: ''; position: absolute; left: 22px; top: -11px; height: 10px; border-left: 2px dashed var(--line2); }
+  .blk__h { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .blk__h b { font-family: var(--serif); }
+  .blk__h .btn { margin-left: auto; padding: 5px 12px; font-size: 12px; }
+  .entry { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 12.5px; padding: 4px 0; border-top: 1px dashed var(--line); }
+  .ok { color: var(--yes); } .bad { color: var(--no); }
+  .v { font-size: 12.5px; padding: 8px 10px; border-radius: 10px; }
+  .v.ok { background: var(--yes-s); } .v.bad { background: var(--no-s); }
+  .prof { display: grid; grid-template-columns: 72px 1fr; gap: 14px; align-items: center; }
+  .prof .av { width: 72px; height: 72px; font-size: 26px; }
+  .prof h2 { margin: 0; }
+  .rec { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .rec .m { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
+  .tree { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+  .tree ul { list-style: none; margin: 0; padding-left: 22px; border-left: 1px dashed var(--line2); }
+  .tree li { padding: 5px 0; }
+  .tree .row { display: inline-flex; align-items: center; gap: 8px; }
+  .tree .gain { font-family: var(--mono); font-size: 11.5px; color: var(--yes); }
+  .spark { width: 100%; height: 70px; display: block; }
+
+  /* sheets */
+  .veil { position: fixed; inset: 0; background: rgba(18,19,24,.42); display: none; place-items: center; z-index: 20; padding: 16px; }
+  .veil.show { display: grid; animation: fade .2s; }
+  @keyframes fade { from { opacity: 0; } }
+  .sheet { width: min(460px, 100%); background: var(--card); border-radius: 20px; padding: 20px; box-shadow: 0 30px 80px rgba(0,0,0,.25); max-height: calc(100vh - 32px); overflow: auto; }
+  .sheet h3 { margin: 0 0 4px; font-family: var(--serif); font-size: 19px; }
+  .sheet p { margin: 0 0 14px; font-size: 13px; color: var(--mute); line-height: 1.6; }
+  .sheet .amt { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 14px; }
+  .sheet .twin { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+  .sheet .twin .bet.sel { box-shadow: 0 0 0 2px currentColor; }
+  .sheet .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  .advice { display: grid; grid-template-columns: 30px 1fr; gap: 10px; padding: 10px 12px; border-radius: 12px; background: #F5F4F0; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
+  .confirm { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--mute); margin-bottom: 14px; }
+  .confirm input { margin-top: 2px; }
+  .gate { text-align: center; }
+  .gate svg { width: 54px; height: 54px; margin: 6px auto 10px; display: block; }
+  .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 13px; display: none; z-index: 30; }
+  .toast.show { display: block; animation: fade .2s; }
+  .empty { padding: 30px; text-align: center; color: var(--dim); font-size: 13px; }
+
+  @media (max-width: 1100px) { .app { grid-template-columns: 200px minmax(0, 1fr); } .side { display: none; } }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; padding: 0 12px; }
+    .nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; z-index: 10; flex-direction: row; justify-content: space-around; padding: 6px; background: var(--card); border-top: 1px solid var(--line); }
+    .nav .logo, .nav .me, .nav a span, .nav a small { display: none; }
+    .nav a { padding: 10px; }
+    .dist div { grid-template-columns: 1fr 80px 40px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="nav" id="nav"></nav>
+  <main class="main" id="main"></main>
+  <aside class="side" id="side"></aside>
+</div>
+<div class="veil" id="veil"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import { sha256Hex, canonical } from '/src/lib/arena_engine.js';
+
+// ── seeded helpers ──────────────────────────────────────────────────────────
+const mulberry = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const strSeed = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const pct = (x) => `${Math.round(x * 100)}%`;
+const $ = (id) => document.getElementById(id);
+
+// ── people: each mitra = a person + their AI 分身 ─────────────────────────────
+// traits: [行动力, 稳定, 外向, 节俭, 冒险] — the AI 分身 learned them from chat history (mock).
+const SCHOOL = '北辰大学';
+const PEOPLE = [
+  ['me', '你', '#2547F4', '数据科学 · 大三', [0.6, 0.6, 0.5, 0.5, 0.6]],
+  ['lx', '林夏', '#C0392B', '新闻 · 大三', [0.8, 0.5, 0.9, 0.3, 0.7]],
+  ['zy', '周屿', '#2E9E5B', '工商管理 · 大四', [0.9, 0.4, 0.7, 0.4, 0.9]],
+  ['hc', '何川', '#C9971A', '计算机 · 大四', [0.6, 0.8, 0.3, 0.7, 0.4]],
+  ['ck', '陈可', '#8E44AD', '图书馆学 · 研一', [0.5, 0.9, 0.4, 0.8, 0.2]],
+  ['zym', '赵一鸣', '#E0701F', '体育 · 大二', [0.7, 0.4, 0.8, 0.3, 0.6]],
+  ['sm', '苏蔓', '#139C9C', '交互设计 · 大四', [0.8, 0.6, 0.6, 0.5, 0.5]],
+  ['jb', '江北', '#3F51B5', '软件工程 · 大四', [0.4, 0.7, 0.3, 0.6, 0.4]],
+  ['tt', '唐糖', '#CF4F86', '心理学 · 大三', [0.6, 0.6, 0.8, 0.4, 0.5]],
+  ['my', '孟遥', '#6B8E23', '物理 · 大三', [0.5, 0.8, 0.3, 0.7, 0.3]],
+  ['yq', '叶青', '#9A5B34', '金融 · 研二', [0.7, 0.7, 0.5, 0.6, 0.6]],
+  ['sz', '沈舟', '#4A7FA8', '社会学 · 大二', [0.6, 0.5, 0.9, 0.4, 0.5]],
+  ['bl', '白露', '#B0395F', '音乐 · 大三', [0.5, 0.4, 0.8, 0.3, 0.7]],
+];
+const U = Object.fromEntries(PEOPLE.map(([id, name, color, major, traits]) => [id, { id, name, color, major, traits, pts: id === 'me' ? 500 : 300 + (strSeed(id) & 255), hits: 0, total: 0, kept: 0, pledges: 0, joined: 1 }]));
+const ME = U.me;
+const ava = (id, size = '', ai = false) => { const u = U[id]; return `<span class="av ${size}" style="background:${u.color}">${esc(u.name.slice(-1) === '你' ? '你' : u.name.slice(0, 1))}${ai ? '<i>AI</i>' : ''}</span>`; };
+
+// 授信 graph: who backs (follows) whom. 关注 = 授信.
+const trusts = new Set(['lx>zy', 'hc>zy', 'yq>zy', 'sz>zy', 'zy>hc', 'ck>hc', 'jb>hc', 'yq>ck', 'me>ck', 'lx>ck', 'tt>my', 'my>tt', 'sm>jb', 'jb>sm', 'yq>sm', 'zym>sz', 'bl>sz', 'lx>yq', 'zy>yq', 'hc>yq', 'ck>yq', 'sm>yq', 'me>lx', 'zy>lx', 'sz>lx', 'lx>me', 'tt>me']);
+const backersOf = (id) => [...trusts].filter((k) => k.endsWith(`>${id}`)).map((k) => k.split('>')[0]);
+const hitRate = (u) => (u.hits + 1) / (u.total + 2);
+// 信誉: own record, plus how much the people who back you are themselves worth (one hop).
+const cred = (id) => { const u = U[id]; const own = hitRate(u) * Math.log2(2 + u.total); return own + 0.25 * backersOf(id).reduce((t, b) => t + hitRate(U[b]) * Math.log2(2 + U[b].total), 0); };
+
+// ── 推 · the simulator: "相处一万场" ───────────────────────────────────────────
+const KINDS = {
+  biz: { label: '合伙', q: (a, b) => `${a} 和 ${b} 合伙一年，还在一起做吗？`, outs: ['一年后还在一起做，而且在赚钱', '还在做，但一直在亏钱', '和平散伙，还是朋友', '闹翻了'], yes: [0, 1], w: [1, 0.6, -0.2, 0.5, 0.4],
+    beats: ['第 2 个月：{a}主动扛下了进货，{b}管账', '第 5 个月：现金流第一次转正', '第 7 个月：为要不要开第二个点吵了一架', '第 9 个月：{b}想先退出一半股份', '第 11 个月：寒假客流掉了四成'] },
+  love: { label: '恋爱', q: (a, b) => `${a} 和 ${b} 在一起一年，还在一起吗？`, outs: ['一年后还在一起，而且很稳', '还在一起，但常吵架', '和平分开', '很快就分开了'], yes: [0, 1], w: [0.3, 1, 0.6, 0.2, -0.3],
+    beats: ['第 1 个月：每天聊到凌晨两点', '第 3 个月：第一次因为作息吵架', '第 6 个月：一起过了生日，{a}准备了很久', '第 8 个月：实习季，见面变成一周一次', '第 10 个月：讨论毕业后去哪个城市'] },
+  goal: { label: '一个判断', q: (a, b) => `${a}${b ? ` 和 ${b}` : ''}能按时做成这件事吗？`, outs: ['按时做成', '晚一个月内做成', '拖得更久', '放弃了'], yes: [0], w: [1.1, 0.7, -0.1, 0.3, 0.3],
+    beats: ['第 1 周：拆完任务，排期很乐观', '第 3 周：发现最难的部分被低估了', '第 5 周：{a}连续熬夜追进度', '第 7 周：砍掉了两个功能', '最后一周：只剩测试'] },
+};
+function simulate(kind, aId, bId, salt = '') {
+  const K = KINDS[kind], A = U[aId], B = bId ? U[bId] : null;
+  const rnd = mulberry(strSeed(`${kind}|${aId}|${bId}|${salt}`));
+  // compatibility from the two 分身' traits (similar steadiness, complementary drive)
+  const t = A.traits.map((x, i) => (B ? (x + B.traits[i]) / 2 - Math.abs(x - B.traits[i]) * 0.35 : x));
+  const base = t.reduce((s, x, i) => s + x * K.w[i], 0) / K.w.reduce((s, w) => s + Math.abs(w), 0);
+  const counts = [0, 0, 0, 0];
+  for (let r = 0; r < 10000; r++) {
+    const z = base + (rnd() + rnd() + rnd() - 1.5) * 0.32;
+    counts[z > 0.62 ? 0 : z > 0.5 ? 1 : z > 0.36 ? 2 : 3]++;
+  }
+  const yes = K.yes.reduce((s, i) => s + counts[i], 0);
+  const beats = [...K.beats].sort(() => rnd() - 0.5).slice(0, 3).sort((x, y) => K.beats.indexOf(x) - K.beats.indexOf(y)).map((s) => s.replaceAll('{a}', A.name).replaceAll('{b}', B ? B.name : A.name));
+  const lines = B ? [
+    [aId, kind === 'love' ? '周末想去看海，你呢？' : kind === 'biz' ? '我觉得先别招人，我们俩先顶三个月。' : '这周能把登录做完吗？'],
+    [bId, kind === 'love' ? '可以，但我周日要回实验室。' : kind === 'biz' ? '行，但账必须每周对一次。' : '能，前提是设计稿周三给我。'],
+    [aId, kind === 'love' ? '那周六去，晚上我送你回去。' : kind === 'biz' ? '好，那利润先不分，全投进去。' : '周三给，不行我先给线框。'],
+    [bId, kind === 'love' ? '好。' : kind === 'biz' ? '先投两个月，之后再看。' : 'OK，那我先搭框架。'],
+  ] : [];
+  return { kind, a: aId, b: bId, runs: 10000, counts, p: yes / 10000, beats, lines };
+}
+
+// ── posts ──────────────────────────────────────────────────────────────────
+// type: claim (判断，加押) · pledge (承诺，本人押上) · sim (AI 模拟) · repost (押转) · result (对账结果)
+let seq = 0;
+const posts = [];
+function addPost(p) { const q = { id: `p${++seq}`, stakes: [], comments: [], status: 'open', created: state.month, ...p }; posts.unshift(q); return q; }
+function stake(p, uid, side, pts, via = null) { p.stakes.push({ u: uid, side, pts, at: state.clock, via }); U[uid].pts -= pts; }
+const state = { month: 1, clock: 0, page: 'feed', sort: 'trust', ledger: [], invites: [], visits: [], fresh: new Set(), expanded: new Set(), gate: true, sim: null };
+
+function seed() {
+  // ── month 1, already settled before you open the app (first 对账日) ──
+  const m1 = [
+    addPost({ type: 'claim', author: 'sz', text: '社团招新能过 50 人。我押 80 分。', due: 1 }),
+    addPost({ type: 'pledge', author: 'ck', text: '我押上承诺：这个月每天 9 点前到图书馆，没做到全扣。', due: 1 }),
+    addPost({ type: 'claim', author: 'bl', text: '校园歌手大赛的报名会延长一周。', due: 1 }),
+  ];
+  stake(m1[0], 'sz', 'yes', 80); stake(m1[0], 'zym', 'yes', 40); stake(m1[0], 'lx', 'no', 30); stake(m1[0], 'me', 'yes', 50);
+  stake(m1[1], 'ck', 'yes', 100); stake(m1[1], 'yq', 'yes', 60); stake(m1[1], 'hc', 'yes', 40); stake(m1[1], 'me', 'yes', 40); stake(m1[1], 'tt', 'no', 20);
+  stake(m1[2], 'bl', 'yes', 50); stake(m1[2], 'sm', 'no', 40); stake(m1[2], 'me', 'yes', 30);
+  m1[0].truth = 'yes'; m1[1].truth = 'yes'; m1[2].truth = 'no';
+  // a few more first-month judgements, so everyone starts with a record
+  const MORE = [['yq', '这周五的宏观课会改成线上。'], ['hc', '黑客松我们队能进前五。'], ['lx', '校报这期的专访能拿到院长。'], ['tt', '心理协会的讲座报名会满。'], ['jb', '食堂二楼的新窗口月底前开业。'], ['zy', '跳蚤市场的摊位两天内会被订完。']];
+  const rr = mulberry(20260901);
+  for (const [a, text] of MORE) {
+    const p = addPost({ type: 'claim', author: a, text, due: 1 });
+    stake(p, a, 'yes', 40);
+    for (const u of Object.keys(U).filter((x) => x !== a && x !== 'me' && rr() < 0.45)) stake(p, u, rr() < 0.55 ? 'yes' : 'no', [10, 20, 30][Math.floor(rr() * 3)]);
+    p.truth = rr() < 0.55 ? 'yes' : 'no';
+  }
+  settle(true);   // writes ledger block #1, results, records
+
+  // ── month 2, open ──
+  const s1 = simulate('biz', 'zy', 'hc');
+  const p1 = addPost({ type: 'sim', author: 'zy', text: '我和 @何川 打算寒假前在东门开个咖啡摊。让分身先替我们合伙了一年，你们押押看。', sim: s1, due: 2 });
+  stake(p1, 'zy', 'yes', 120); stake(p1, 'hc', 'yes', 80); stake(p1, 'yq', 'yes', 60); stake(p1, 'lx', 'yes', 30); stake(p1, 'sm', 'no', 50); stake(p1, 'jb', 'no', 30);
+  p1.comments.push({ u: 'sm', text: '押不成。他俩上次办活动就在分工上吵过。', side: 'no' }, { u: 'yq', text: '何川管账我放心，押成。', side: 'yes' });
+
+  const p2 = addPost({ type: 'claim', author: 'ck', text: '期中前，图书馆 24 小时自习室会重新开放。我押 100 分。', due: 2 });
+  stake(p2, 'ck', 'yes', 100); stake(p2, 'my', 'yes', 30); stake(p2, 'hc', 'no', 40); stake(p2, 'zym', 'no', 20);
+
+  const p3 = addPost({ type: 'pledge', author: 'zym', text: '我押上承诺：这个月每周跑步 3 次，每次 5 公里。没做到，押的 60 分全扣。', due: 2 });
+  stake(p3, 'zym', 'yes', 60); stake(p3, 'sz', 'yes', 30); stake(p3, 'bl', 'no', 25); stake(p3, 'lx', 'no', 20);
+
+  const s4 = simulate('goal', 'sm', 'jb');
+  const p4 = addPost({ type: 'sim', author: 'sm', text: '我们组的毕设 App 能在期末前上线吗？分身算了一万次，有点扎心。', sim: s4, due: 3 });
+  stake(p4, 'sm', 'yes', 70); stake(p4, 'jb', 'yes', 50); stake(p4, 'hc', 'no', 40); stake(p4, 'yq', 'no', 30);
+
+  const s5 = simulate('love', 'tt', 'my');
+  const p5 = addPost({ type: 'sim', author: 'tt', text: '我和孟遥让分身先谈了一万场。只给最好的几个朋友看。', sim: s5, due: 3, private: true, audience: ['tt', 'my', 'me', 'lx', 'sz'] });
+  stake(p5, 'tt', 'yes', 50); stake(p5, 'my', 'yes', 50); stake(p5, 'lx', 'yes', 20);
+
+  const p6 = addPost({ type: 'repost', author: 'yq', of: p1.id, side: 'yes', text: '押成。他俩一个敢冲一个管钱，组合是对的。', due: 2 });
+  stake(p1, 'yq', 'yes', 40, p6.id);
+
+  const s7 = simulate('biz', 'lx', 'hc', 'swap');
+  const p7 = addPost({ type: 'sim', author: 'lx', text: '换我：如果是我和何川合伙呢？', sim: s7, origin: p1.id, due: 2 });
+  stake(p7, 'lx', 'yes', 40); stake(p7, 'hc', 'no', 30);
+
+  const p8 = addPost({ type: 'claim', author: 'bl', text: '这学期的校园歌手大赛决赛会延期到期末之后。', due: 3 });
+  stake(p8, 'bl', 'yes', 40); stake(p8, 'sz', 'no', 20);
+
+  state.month = 2; state.clock = 3;
+  state.fresh.clear();
+  // invite tree (记账的邀请机制): who brought whom in
+  // [inviter, invitee, month joined]; 'seed' = the founding three
+  state.invites = [['seed', 'zy', 0], ['seed', 'lx', 0], ['seed', 'ck', 0], ['zy', 'hc', 1], ['zy', 'yq', 1], ['lx', 'sz', 1], ['lx', 'tt', 1], ['lx', 'me', 1], ['ck', 'my', 1], ['hc', 'jb', 2], ['yq', 'sm', 2], ['sz', 'zym', 2], ['sz', 'bl', 2]];
+  state.visits = [{ month: 1, rate: 0.69 }];
+}
+
+// ── 验 · monthly settlement, hash-chained ────────────────────────────────────
+function outcomeOf(p) {
+  if (p.truth) return p.truth;
+  const r = mulberry(strSeed(`truth|${p.id}`))();
+  const prob = p.type === 'sim' ? p.sim.p : p.type === 'pledge' ? 0.7 : 0.5;
+  return r < prob ? 'yes' : 'no';
+}
+function settle(silent = false) {
+  const due = posts.filter((p) => p.status === 'open' && p.type !== 'repost' && p.due <= state.month);
+  const entries = [];
+  for (const p of due) {
+    const out = outcomeOf(p);
+    p.status = 'settled'; p.outcome = out;
+    const pool = { yes: 0, no: 0 }; p.stakes.forEach((s) => (pool[s.side] += s.pts));
+    for (const s of p.stakes) {
+      const u = U[s.u], right = s.side === out;
+      // right: stake back + a share of the other side (more if you went against the crowd, a bit more if early); wrong: lose the stake
+      const early = 1 + 0.4 * Math.max(0, 1 - s.at / 6);
+      const gain = right ? Math.round(s.pts + s.pts * Math.min(2, (pool[out === 'yes' ? 'no' : 'yes'] + 20) / (pool[out] + 20)) * early * 0.5) : 0;
+      u.pts += gain; u.total++; if (right) u.hits++;
+      if (p.type === 'pledge' && s.u === p.author) { u.pledges++; if (out === 'yes') u.kept++; }
+      s.gain = gain - s.pts;
+    }
+    entries.push({ post: p.id, author: p.author, text: p.text.slice(0, 40), outcome: out, stakes: p.stakes.map((s) => ({ u: s.u, side: s.side, pts: s.pts, net: s.gain })) });
+  }
+  const n = state.ledger.length + 1, prev = state.ledger.at(-1)?.hash || '0'.repeat(64);
+  const json = canonical({ n, month: state.month, prev, entries });
+  const hash = sha256Hex(json);
+  state.ledger.push({ n, month: state.month, prev, json, hash, entries });
+  const r = addPost({ type: 'result', author: 'sys', text: '', block: n, due: state.month });
+  r.status = 'settled';
+  if (!silent) state.fresh.add(r.id);
+  return { n, entries, hash };
+}
+U.sys = { id: 'sys', name: '对账日', color: '#121318', major: '', traits: [], pts: 0, hits: 0, total: 0, kept: 0, pledges: 0 };
+
+// ── ranking: not by likes — by who dares to back it, and how thick their record is ──
+function rankOf(p) {
+  if (p.type === 'result') return p.block === state.ledger.length ? 1e6 : -1;
+  const backers = p.stakes.filter((s) => s.side === 'yes');
+  const score = backers.reduce((t, s) => t + cred(s.u) * Math.sqrt(s.pts), 0) + p.stakes.filter((s) => s.side === 'no').reduce((t, s) => t + cred(s.u) * Math.sqrt(s.pts) * 0.6, 0);
+  return score + (state.fresh.has(p.id) ? 1e5 : 0) + (p.status === 'open' ? 50 : 0);
+}
+function rankWhy(p) {
+  const b = p.stakes.filter((s) => s.u !== p.author);
+  if (!b.length) return '还没有人押';
+  const avg = b.reduce((t, s) => t + hitRate(U[s.u]), 0) / b.length;
+  return `${b.length} 人押注 · 押注人平均命中 ${pct(avg)}`;
+}
+const visible = (p) => !p.private || p.audience.includes('me');
+
+// ── render: shell ──────────────────────────────────────────────────────────
+const IC = {
+  feed: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
+  sim: '<circle cx="12" cy="12" r="8"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4"/><circle cx="12" cy="12" r="2"/>',
+  match: '<circle cx="9" cy="10" r="4"/><circle cx="16" cy="10" r="4"/><path d="M3 20c1-3 3-4 6-4M21 20c-1-3-3-4-6-4"/>',
+  ledger: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+  invite: '<circle cx="9" cy="8" r="4"/><path d="M2 20c1-4 4-6 7-6s6 2 7 6M19 8v6M16 11h6"/>',
+  repost: '<path d="M7 7h10l-3-3M17 17H7l3 3"/><path d="M17 7v5M7 17v-5"/>',
+  swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+const PAGES = [['feed', '首页'], ['sim', '模拟'], ['match', '匹配'], ['ledger', '对账'], ['profile', '履历'], ['invite', '邀请']];
+function renderNav() {
+  const open = posts.filter((p) => p.status === 'open' && p.due === state.month && p.stakes.some((s) => s.u === 'me')).length;
+  $('nav').innerHTML = `<div class="logo"><svg viewBox="0 0 32 32" fill="none" stroke="#2547F4" stroke-width="1.6"><circle cx="16" cy="16" r="12"/><path d="M8 20c3-6 13-6 16 0M10 12c2 3 10 3 12 0"/><circle cx="16" cy="16" r="2" fill="#2547F4" stroke="none"/></svg><div><b>文明模拟</b><span>${SCHOOL} · 内测</span></div></div>
+    ${PAGES.map(([k, n]) => `<a data-page="${k}" class="${state.page === k ? 'on' : ''}">${icon(k)}<span>${n}</span>${k === 'ledger' && open ? `<small>${open}</small>` : ''}</a>`).join('')}
+    <div class="me">${ava('me', '', true)}<div><b>你 + 你的分身</b><span><span class="pts">${ME.pts}</span> 积分 · 命中 ${pct(hitRate(ME))}</span></div></div>`;
+}
+function renderSide() {
+  const daysLeft = 30 - state.clock * 3;
+  const top = Object.values(U).filter((u) => u.id !== 'sys' && u.id !== 'me').sort((a, b) => cred(b.id) - cred(a.id)).slice(0, 5);
+  const last = state.visits.at(-1);
+  $('side').innerHTML = `
+    <div class="card box settle"><div class="k">${state.month > 3 ? '首学期 · 3 次对账已完成' : `第 ${state.month} 次对账日 · 共 3 次`}</div>
+      ${state.month > 3 ? '<div class="t">首学期结束</div><div class="d">三次对账都已完成，所有结果都写进了履历。</div>'
+        : `<div class="t">还剩 ${Math.max(1, daysLeft)} 天</div><div class="d">到期的押注会在对账日统一结算：谁对谁错、谁守约，写进履历，哈希锁定。</div>
+      <div class="bar"><s style="width:${Math.min(100, state.clock / 10 * 100)}%"></s></div>
+      <button class="btn" data-act="settle">快进到对账日</button>`}</div>
+    <div class="card box"><h3>值得信的人</h3>${top.map((u) => `<div class="who">${ava(u.id, 's')}<div><b>${esc(u.name)}</b><span>命中 ${pct(hitRate(u))} · ${backersOf(u.id).length} 人授信</span></div>${trusts.has(`me>${u.id}`) ? '<button class="btn ghost" data-act="trust" data-id="' + u.id + '">已授信</button>' : '<button class="btn" data-act="trust" data-id="' + u.id + '">授信</button>'}</div>`).join('')}
+      <p style="margin:8px 0 0;font-size:11.5px;color:var(--dim)">按押注履历排序，不按粉丝数。关注一个人就是给他授信。</p></div>
+    <div class="card box"><h3>首学期指标</h3><div class="kpi">
+      <div class="${kFactor() > 1 ? 'good' : ''}"><b>${kFactor().toFixed(2)}</b><span>转介绍系数（目标 &gt; 1）</span></div>
+      <div class="${last && last.rate > 0.6 ? 'good' : ''}"><b>${last ? pct(last.rate) : '—'}</b><span>对账日回访率（目标 &gt; 60%）</span></div></div></div>
+    <div class="card box"><h3>规则</h3><ol class="rules">
+      <li>只用积分，不接真钱。</li><li>只收年满 18 岁的大学生和研究生。</li><li>AI 分身可以建议，但每笔押注都要本人确认。</li><li>恋爱相关的押注默认不公开。</li><li>邀请奖励只给一层，只给积分和名声。</li></ol></div>`;
+}
+function render() {
+  renderNav(); renderSide();
+  const main = $('main');
+  main.innerHTML = { feed: pageFeed, sim: pageSim, match: pageMatch, ledger: pageLedger, profile: pageProfile, invite: pageInvite }[state.page]();
+  state.fresh.forEach((id) => setTimeout(() => state.fresh.delete(id), 4000));
+}
+
+// ── 首页 · feed ────────────────────────────────────────────────────────────
+function pageFeed() {
+  const list = posts.filter(visible).filter((p) => p.type !== 'result' || state.sort !== 'mine');
+  const sorted = state.sort === 'time' ? list : [...list].sort((a, b) => rankOf(b) - rankOf(a));
+  return `<div class="head"><h1>首页</h1><div class="tabs"><button data-sort="trust" class="${state.sort === 'trust' ? 'on' : ''}">按担保</button><button data-sort="time" class="${state.sort === 'time' ? 'on' : ''}">按时间</button></div></div>
+    ${composer()}${sorted.map(postHtml).join('')}`;
+}
+let draft = { text: '', kind: 'claim', pts: 50, due: 0 };
+function composer() {
+  return `<div class="card compose">
+    <div style="display:grid;grid-template-columns:44px 1fr;gap:12px">${ava('me', '', true)}<textarea id="draft" placeholder="${draft.kind === 'pledge' ? '押上一个承诺：这个月我会……' : '说一个判断，并押上它'}" rows="2">${esc(draft.text)}</textarea></div>
+    <div class="compose__row">
+      <div class="seg"><button data-kind="claim" class="${draft.kind === 'claim' ? 'on' : ''}">判断</button><button data-kind="pledge" class="${draft.kind === 'pledge' ? 'on' : ''}">承诺</button></div>
+      ${[20, 50, 100].map((n) => `<button class="chip ${draft.pts === n ? 'on' : ''}" data-dpts="${n}">押 ${n}</button>`).join('')}
+      <div class="seg"><button data-due="0" class="${draft.due === 0 ? 'on' : ''}">本月对账</button><button data-due="1" class="${draft.due === 1 ? 'on' : ''}">下月对账</button></div>
+      <span class="grow"></span>
+      <button class="btn ghost" data-act="tosim">让分身先模拟</button>
+      <button class="btn blue" data-act="publish">发布并加押</button>
+    </div>
+    <div style="font-size:11.5px;color:var(--dim);margin-top:8px">发帖就是加押：说错了，押的积分要赔。</div></div>`;
+}
+function splitHtml(p) {
+  const y = p.stakes.filter((s) => s.side === 'yes').reduce((t, s) => t + s.pts, 0), n = p.stakes.filter((s) => s.side === 'no').reduce((t, s) => t + s.pts, 0);
+  const tot = y + n || 1;
+  return `<div class="stake"><div class="split"><s style="flex-grow:${y || 0.001};background:var(--yes)"></s><s style="flex-grow:${n || 0.001};background:var(--no)"></s></div>
+    <div class="split__l"><span>押成 <b>${y}</b> 分 · ${pct(y / tot)}</span><span>押不成 <b>${n}</b> 分 · ${pct(n / tot)}</span></div></div>`;
+}
+function simHtml(sim, id) {
+  const K = KINDS[sim.kind], A = U[sim.a], B = sim.b ? U[sim.b] : null;
+  const open = state.expanded.has(id);
+  return `<div class="sim"><div class="sim__h">${icon('sim').replace('<svg', '<svg width="15" height="15"')} AI 分身模拟 · ${K.label}<span>${sim.runs.toLocaleString()} 次</span></div>
+    <div class="sim__big"><b>${pct(sim.p)}</b><span>${esc(K.q(A.name, B ? B.name : ''))} 一万次里有 ${Math.round(sim.p * 10000).toLocaleString()} 次「成」</span></div>
+    <div class="dist">${K.outs.map((o, i) => `<div><span>${esc(o)}</span><s style="background:${K.yes.includes(i) ? 'var(--yes)' : 'var(--no)'};opacity:${0.35 + 0.65 * (sim.counts[i] / Math.max(...sim.counts))};width:${(sim.counts[i] / 10000) * 100 * 1.4}%"></s><em>${pct(sim.counts[i] / 10000)}</em></div>`).join('')}</div>
+    <ul class="tl">${sim.beats.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+    ${sim.lines.length ? `<button class="more" data-expand="${id}">${open ? '收起' : '看两个分身的一段对话 ›'}</button>
+      ${open ? `<div class="dlg">${sim.lines.map(([u, t], k) => `<p class="${k % 2 ? 'r' : ''}"><small>${esc(U[u].name)}的分身</small>${esc(t)}</p>`).join('')}</div>` : ''}` : ''}</div>`;
+}
+function myStakesHtml(p) {
+  const mine = p.stakes.filter((s) => s.u === 'me');
+  if (!mine.length) return '';
+  const tot = { yes: 0, no: 0 }; mine.forEach((s) => (tot[s.side] += s.pts));
+  const parts = Object.entries(tot).filter(([, v]) => v).map(([k, v]) => `${k === 'yes' ? '押成' : '押不成'} ${v} 分`);
+  if (p.status === 'settled') { const net = mine.reduce((t, s) => t + (s.gain || 0), 0); return `<div class="mine">你${parts.join('、')}，结果 <b class="${net >= 0 ? 'ok' : 'bad'}">${net >= 0 ? '+' : ''}${net}</b> 分</div>`; }
+  return `<div class="mine">你已${parts.join('、')} · 第 ${p.due} 次对账日结算</div>`;
+}
+function postHtml(p) {
+  if (p.type === 'result') return resultHtml(p);
+  const A = U[p.author];
+  const tag = { claim: '<span class="tag">判断</span>', pledge: '<span class="tag pledge">承诺</span>', sim: '<span class="tag t-sim">模拟</span>', repost: '<span class="tag">押转</span>' }[p.type];
+  const head = `<div class="ph"><b>${esc(A.name)}</b><span class="h">${esc(A.major)}</span>${tag}${p.private ? `<span class="tag lock">仅 ${p.audience.length} 人可见</span>` : ''}${p.status === 'settled' ? '<span class="tag done">已对账</span>' : ''}<span class="rank" title="排序依据">${esc(rankWhy(p))}</span></div>`;
+  if (p.type === 'repost') {
+    const o = posts.find((q) => q.id === p.of);
+    return `<article class="card post ${state.fresh.has(p.id) ? 'new' : ''}">${ava(p.author, '', true)}<div>${head}
+      <div class="via">押转 · 选了 <b class="${p.side === 'yes' ? 'ok' : 'bad'}">${p.side === 'yes' ? '押成' : '押不成'}</b>，对错一起担</div>
+      <div class="ptext">${esc(p.text)}</div>
+      <div class="quote"><div class="ph">${ava(o.author, 'xs')}<b>${esc(U[o.author].name)}</b>${o.type === 'sim' ? `<span class="tag t-sim">模拟 ${pct(o.sim.p)}</span>` : ''}</div><div style="margin-top:4px">${esc(o.text)}</div></div>
+      ${chainHtml(o)}</div></article>`;
+  }
+  const origin = p.origin && posts.find((q) => q.id === p.origin);
+  const settled = p.status === 'settled';
+  return `<article class="card post ${state.fresh.has(p.id) ? 'new' : ''}">${ava(p.author, '', true)}<div>${head}
+    ${origin ? `<div class="via">换我 · 源自 <b>${esc(U[origin.author].name)}</b> 的模拟（${pct(origin.sim.p)}）</div>` : ''}
+    <div class="ptext">${esc(p.text)}</div>
+    ${p.sim ? simHtml(p.sim, p.id) : ''}
+    ${settled ? `<div class="result"><div class="result__h"><b class="${p.outcome === 'yes' ? 'ok' : 'bad'}">${p.outcome === 'yes' ? (p.type === 'pledge' ? '守约了' : '成了') : (p.type === 'pledge' ? '没守约' : '没成')}</b><span style="color:var(--mute)">第 ${p.due} 次对账日结算</span></div></div>` : ''}
+    ${splitHtml(p)}
+    ${!settled ? `<div class="bets"><button class="bet yes" data-bet="${p.id}" data-side="yes">押成<small>${p.type === 'pledge' ? '相信他做得到' : '会发生'}</small></button><button class="bet no" data-bet="${p.id}" data-side="no">押不成<small>${p.type === 'pledge' ? '我觉得做不到' : '不会发生'}</small></button></div>` : ''}
+    ${myStakesHtml(p)}
+    ${backersHtml(p)}
+    <div class="actions">
+      ${!settled && !p.private ? `<button data-repost="${p.id}">${icon('repost')}押转</button>` : ''}
+      ${p.sim && !settled ? `<button class="hot" data-swap="${p.id}">${icon('swap')}换我</button>` : ''}
+      <button data-cmt="${p.id}">${icon('chat')}${p.comments.length || ''} 评论</button>
+    </div>
+    ${p.comments.length ? `<div class="comments">${p.comments.map((c) => `<div class="cm">${ava(c.u, 's')}<div><b>${esc(U[c.u].name)}</b>${c.side ? `<span class="tag" style="color:${c.side === 'yes' ? 'var(--yes)' : 'var(--no)'}">${c.side === 'yes' ? '押成' : '押反方向'}</span> ` : ''}${esc(c.text)}</div></div>`).join('')}</div>` : ''}
+  </div></article>`;
+}
+function backersHtml(p) {
+  const by = [...new Set(p.stakes.filter((s) => s.u !== p.author).map((s) => s.u))];
+  if (!by.length) return '';
+  return `<div class="backers"><span class="avs">${by.slice(0, 6).map((u) => ava(u, 'xs')).join('')}</span>${by.slice(0, 3).map((u) => esc(U[u].name)).join('、')}${by.length > 3 ? ` 等 ${by.length} 人` : ''}押了</div>`;
+}
+// 转发链：每一层的命中率
+function chainHtml(o) {
+  const reps = posts.filter((q) => q.type === 'repost' && q.of === o.id);
+  if (!reps.length) return '';
+  return `<div class="backers">转发链：${[o.author, ...reps.map((r) => r.author)].map((u) => `${esc(U[u].name)}<span class="hash">（命中 ${pct(hitRate(U[u]))}）</span>`).join(' → ')}</div>`;
+}
+function resultHtml(p) {
+  const B = state.ledger[p.block - 1];
+  const me = B.entries.flatMap((e) => e.stakes.filter((s) => s.u === 'me').map((s) => ({ ...s, e })));
+  const net = me.reduce((t, s) => t + s.net, 0);
+  return `<article class="card post ${state.fresh.has(p.id) ? 'new' : ''}"><span class="av" style="background:var(--ink)">验</span><div>
+    <div class="ph"><b>第 ${B.n} 次对账日</b><span class="tag done">已锁定</span><span class="rank">${B.entries.length} 笔押注结算</span></div>
+    <div class="ptext">${B.entries.length} 个判断和承诺到期。谁对谁错、谁守约，已经写进每个人的履历。</div>
+    <div class="result">${B.entries.map((e) => `<div class="entry"><span>${esc(U[e.author].name)}：${esc(e.text)}…</span><b class="${e.outcome === 'yes' ? 'ok' : 'bad'}">${e.outcome === 'yes' ? '成' : '不成'}</b></div>`).join('')}
+      ${me.length ? `<div class="entry"><span>你押了 ${me.length} 笔</span><b class="${net >= 0 ? 'ok' : 'bad'}">${net >= 0 ? '+' : ''}${net} 分</b></div>` : ''}
+      <div class="hash" style="margin-top:8px">哈希 ${B.hash.slice(0, 32)}…</div></div>
+    <div class="actions"><button data-page="ledger">${icon('ledger')}去对账页验证</button></div></div></article>`;
+}
+
+// ── 模拟 · run a future first ────────────────────────────────────────────────
+function pageSim() {
+  const sv = state.sim || { kind: 'biz', with: 'hc', text: '' };
+  state.sim = sv;
+  const others = Object.values(U).filter((u) => !['me', 'sys'].includes(u.id));
+  return `<div class="head"><h1>模拟</h1><span class="sub">硅基答题，碳基出题</span></div>
+    <div class="card pg"><h2>让分身先替你跑一遍未来</h2><p class="lead">选一件事和一个人。你们俩的 AI 分身会按照各自从聊天里学到的性格，先「相处一万场」，告诉你这件事有多大可能成。然后你可以把结果发出去，让朋友来押。</p>
+      <div class="form">
+        <label>要模拟的事<div class="seg">${Object.entries(KINDS).map(([k, K]) => `<button data-skind="${k}" class="${sv.kind === k ? 'on' : ''}">${K.label}</button>`).join('')}</div></label>
+        <label>和谁<select id="swith">${sv.kind === 'goal' ? '<option value="">只有我自己</option>' : ''}${others.map((u) => `<option value="${u.id}" ${sv.with === u.id ? 'selected' : ''}>${esc(u.name)} · ${esc(u.major)}</option>`).join('')}</select></label>
+        <label>想说点什么（发帖时用）<input type="text" id="stext" value="${esc(sv.text)}" placeholder="${sv.kind === 'biz' ? '我们想一起开个……' : sv.kind === 'love' ? '我们让分身先谈了一万场' : '这件事我们能按时做成吗？'}"></label>
+        ${sv.kind === 'love' ? '<div class="advice">' + icon('lock').replace('<svg', '<svg width="22" height="22"') + '<span>恋爱相关的模拟默认<b>不公开</b>：只有你们两人和你挑选的朋友能看到和押注。</span></div>' : ''}
+        <div><button class="btn blue" data-act="runsim">开始模拟一万场</button></div>
+        <div id="simout">${sv.result ? simResultHtml(sv) : ''}</div>
+      </div></div>`;
+}
+function simResultHtml(sv) {
+  return `${simHtml(sv.result, 'draft')}<div style="display:flex;gap:8px"><button class="btn blue" data-act="postsim">发出去，让朋友押</button><button class="btn ghost" data-act="runsim">换个种子再跑</button></div>`;
+}
+
+// ── 匹配 · AI 先谈一万场 ─────────────────────────────────────────────────────
+function pageMatch() {
+  const others = Object.values(U).filter((u) => !['me', 'sys'].includes(u.id));
+  const scored = others.map((u) => ({ u, biz: simulate('biz', 'me', u.id, 'match').p, love: simulate('love', 'me', u.id, 'match').p })).sort((a, b) => b.biz + b.love - a.biz - a.love);
+  return `<div class="head"><h1>匹配</h1><span class="sub">学校冷启动：AI 先谈一万场</span></div>
+    <div class="card pg"><h2>你的分身已经和 ${others.length} 个人的分身聊过了</h2><p class="lead">每两个人之间，分身们各自先相处了一万场：一起合伙会怎样，在一起又会怎样。这里只给你看结果，不会替你去联系任何人。</p>
+      ${scored.slice(0, 8).map(({ u, biz, love }) => `<div class="match">${ava(u.id, '', true)}<div><b>${esc(u.name)}</b><div class="m">${esc(u.major)} · 命中 ${pct(hitRate(u))} · ${backersOf(u.id).length} 人授信</div>
+        <div class="meter" style="margin-top:6px">合伙<s><i style="width:${biz * 100}%"></i></s>${pct(biz)}<span style="width:12px"></span>相处<s><i style="width:${love * 100}%;background:#CF4F86"></i></s>${pct(love)}</div></div>
+        <div style="display:grid;gap:6px"><button class="btn ghost" data-quick="biz" data-id="${u.id}">模拟合伙</button><button class="btn ghost" data-quick="love" data-id="${u.id}">模拟相处</button></div></div>`).join('')}</div>`;
+}
+
+// ── 对账 · the ledger ───────────────────────────────────────────────────────
+function pageLedger() {
+  const mineOpen = posts.filter((p) => p.status === 'open' && p.stakes.some((s) => s.u === 'me'));
+  return `<div class="head"><h1>对账</h1><span class="sub">每月一次，统一结算，哈希锁定</span></div>
+    <div class="card pg"><h2>你押着的 ${mineOpen.length} 笔</h2><p class="lead">到期的会在对账日统一揭晓。</p>
+      ${mineOpen.map((p) => `<div class="rec"><span class="m">第 ${p.due} 次</span><span>${esc(p.text.slice(0, 34))}…</span><b>${p.stakes.filter((s) => s.u === 'me').map((s) => `${s.side === 'yes' ? '成' : '不成'} ${s.pts}`).join(' / ')}</b></div>`).join('') || '<div class="empty">现在没有押着的</div>'}</div>
+    <div class="card pg"><h2>账本</h2><p class="lead">每次对账生成一块账本，记录所有到期押注的结果，并带上上一块的哈希，连成一条链。改动任何一笔，这一块和之后所有块的哈希都会对不上。履历只许分叉，不许合并。</p>
+      <div class="ledger">${[...state.ledger].reverse().map((B) => `<div class="blk"><div class="blk__h"><b>第 ${B.n} 次对账日</b><span class="tag">${B.entries.length} 笔</span><button class="btn ghost" data-verify="${B.n}">验证</button><button class="btn ghost" data-tamper="${B.n}">改一笔试试</button></div>
+        <div class="hash">本块 ${B.hash}</div><div class="hash">上一块 ${B.prev}</div>
+        ${B.entries.map((e) => `<div class="entry"><span>${esc(U[e.author].name)}：${esc(e.text)}…</span><b class="${e.outcome === 'yes' ? 'ok' : 'bad'}">${e.outcome === 'yes' ? '成' : '不成'}</b></div>`).join('')}
+        <div id="v${B.n}"></div></div>`).join('')}</div></div>`;
+}
+function verify(n, tamper) {
+  const B = state.ledger[n - 1];
+  let json = B.json, note = '用账本原文重新计算 SHA-256';
+  if (tamper) { json = json.replace(/"outcome":"(yes|no)"/, (m, o) => `"outcome":"${o === 'yes' ? 'no' : 'yes'}"`); note = '把第一笔的结果偷偷改成相反，再算一次'; }
+  const got = sha256Hex(json), ok = got === B.hash;
+  const linkOk = n === 1 || state.ledger[n - 2].hash === B.prev;
+  $(`v${n}`).innerHTML = `<div class="v ${ok && linkOk ? 'ok' : 'bad'}"><div>${note}</div><div class="hash">算出 ${got.slice(0, 32)}…</div><div class="hash">账本 ${B.hash.slice(0, 32)}…</div><b>${ok && linkOk ? '✓ 一致：这次对账没有被改过，也和上一块连得上' : '✗ 不一致：改动被发现了'}</b></div>`;
+}
+
+// ── 履历 · the record you can't take elsewhere ──────────────────────────────
+function pageProfile() {
+  const recs = state.ledger.flatMap((B) => B.entries.flatMap((e) => e.stakes.filter((s) => s.u === 'me').map((s) => ({ B, e, s }))));
+  let run = 500; const pts = [500, ...recs.map((r) => (run += r.s.net))];
+  const W = 600, H = 70, mx = Math.max(...pts) * 1.1, mn = Math.min(...pts) * 0.9;
+  const backers = backersOf('me');
+  return `<div class="head"><h1>履历</h1><span class="sub">越积越厚，只在这里有效</span></div>
+    <div class="card pg"><div class="prof">${ava('me', '', true)}<div><h2>你 + 你的分身</h2><div style="font-size:13px;color:var(--mute);margin-top:4px">${SCHOOL} · ${esc(ME.major)}</div></div></div>
+      <div class="kpi" style="margin-top:16px;grid-template-columns:repeat(4,1fr)">
+        <div><b>${ME.total}</b><span>笔已对账</span></div><div><b>${pct(hitRate(ME))}</b><span>命中率</span></div>
+        <div><b>${backers.length}</b><span>人给你授信</span></div><div><b>${ME.pts}</b><span>积分</span></div></div>
+      ${pts.length > 1 ? `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="margin-top:14px"><polyline fill="none" stroke="#2547F4" stroke-width="2" points="${pts.map((v, i) => `${(i / (pts.length - 1)) * W},${H - ((v - mn) / (mx - mn)) * H}`).join(' ')}"/></svg><div style="font-size:11.5px;color:var(--dim)">积分走势（每笔对账一个点）</div>` : ''}
+      ${backers.length ? `<div class="backers" style="margin-top:12px"><span class="avs">${backers.map((u) => ava(u, 'xs')).join('')}</span>${backers.map((u) => esc(U[u].name)).join('、')} 给你授信了</div>` : ''}</div>
+    <div class="card pg"><h2>每一笔</h2>${recs.slice().reverse().map(({ B, e, s }) => `<div class="rec"><span class="m">第 ${B.n} 次</span><span>${esc(U[e.author].name)}：${esc(e.text)}… · 你${s.side === 'yes' ? '押成' : '押不成'} ${s.pts}</span><b class="${s.net >= 0 ? 'ok' : 'bad'}">${s.net >= 0 ? '+' : ''}${s.net}</b></div>`).join('') || '<div class="empty">还没有对账过的押注</div>'}
+      <p style="font-size:11.5px;color:var(--dim);margin:12px 0 0">每一笔都在账本里有哈希。离开这个网络，这份履历就带不走。</p></div>`;
+}
+
+// ── 邀请 · invites, with the books kept ──────────────────────────────────────
+// 转介绍系数 (this month): people who joined by invitation this month ÷ members at the start of the month
+function kFactor() {
+  const m = Math.min(state.month, 3);
+  const before = state.invites.filter(([, , j]) => j < m).length || 1;
+  return state.invites.filter(([a, , j]) => a !== 'seed' && j === m).length / before;
+}
+function pageInvite() {
+  const kids = (id) => state.invites.filter(([a]) => a === id).map(([, b]) => b);
+  const node = (id) => `<li><span class="row">${ava(id, 'xs')}<b>${esc(U[id].name)}</b>${kids(id).length ? `<span class="gain">邀请 ${kids(id).length} 人 · +${kids(id).length * 20} 积分</span>` : ''}</span>${kids(id).length ? `<ul>${kids(id).map(node).join('')}</ul>` : ''}</li>`;
+  return `<div class="head"><h1>邀请</h1><span class="sub">记账的邀请机制 · 本月转介绍系数 ${kFactor().toFixed(2)}</span></div>
+    <div class="card pg"><h2>你的邀请链接</h2><p class="lead">每邀请一位同学加入，你得 20 积分。<b>奖励只给一层</b>：你邀请的人再去邀请别人，你不会再拿，也只给积分和名声，不给钱。</p>
+      <div style="display:flex;gap:8px;align-items:center"><input type="text" readonly value="civsim.app/i/me-${strSeed('me') & 0xffff}" style="flex:1;padding:9px 11px;border-radius:10px;border:1px solid var(--line2);font-family:var(--mono);font-size:13px"><button class="btn blue" data-act="invite">模拟一位同学接受邀请</button></div></div>
+    <div class="card pg"><h2>邀请图谱</h2><p class="lead">谁把谁带进来，全部记账。转介绍系数大于 1，才往下一个学校走。</p>
+      <ul class="tree">${kids('seed').map(node).join('')}</ul></div>`;
+}
+
+// ── sheets ─────────────────────────────────────────────────────────────────
+function openSheet(html) { $('sheet').innerHTML = html; $('veil').classList.add('show'); }
+function closeSheet() { $('veil').classList.remove('show'); }
+let pending = null;
+// 分身的建议: compare the crowd with the simulation / the author's record
+function advice(p) {
+  const y = p.stakes.filter((s) => s.side === 'yes').reduce((t, s) => t + s.pts, 0), n = p.stakes.filter((s) => s.side === 'no').reduce((t, s) => t + s.pts, 0);
+  const crowd = y / (y + n || 1);
+  const est = p.sim ? p.sim.p : p.type === 'pledge' ? 0.4 + 0.5 * ((U[p.author].kept + 1) / (U[p.author].pledges + 2)) : hitRate(U[p.author]);
+  const side = est >= 0.5 ? 'yes' : 'no';
+  const why = p.sim ? `模拟里一万次有 ${pct(est)} 成，大家押成的比例是 ${pct(crowd)}。` : p.type === 'pledge' ? `${U[p.author].name}过去的承诺守约率估计在 ${pct(est)} 左右。` : `${U[p.author].name}过去的判断命中率是 ${pct(est)}。`;
+  return { side, why: `${why}${Math.abs(est - crowd) > 0.12 ? (est > crowd ? '大家可能低估了。' : '大家可能高估了。') : '和大家的看法差不多。'}` };
+}
+function betSheet(pid, side) {
+  const p = posts.find((q) => q.id === pid), ad = advice(p);
+  pending = { pid, side, pts: 50 };
+  openSheet(`<h3>押${side === 'yes' ? '成' : '不成'}</h3><p>${esc(p.text)}</p>
+    <div class="twin"><button class="bet yes ${side === 'yes' ? 'sel' : ''}" data-pside="yes">押成</button><button class="bet no ${side === 'no' ? 'sel' : ''}" data-pside="no">押不成</button></div>
+    <div class="advice">${ava('me', 's', true)}<span><b>你的分身建议押${ad.side === 'yes' ? '成' : '不成'}。</b>${esc(ad.why)} 建议只是参考，押不押、押哪边由你决定。</span></div>
+    <div style="font-size:12.5px;color:var(--mute)">押多少积分（你有 ${ME.pts}）</div>
+    <div class="amt">${[10, 20, 50, 100].map((n) => `<button class="chip ${n === 50 ? 'on' : ''}" data-ppts="${n}">${n}</button>`).join('')}</div>
+    <label class="confirm"><input type="checkbox" id="iconfirm"> 这是我本人的决定，不是分身替我押的。对了按比例加分，错了押的积分全扣。</label>
+    <div class="foot"><button class="btn ghost" data-act="close">取消</button><button class="btn blue" data-act="dobet" id="dobet" disabled>确认押注</button></div>`);
+}
+function repostSheet(pid) {
+  const p = posts.find((q) => q.id === pid);
+  pending = { pid, side: null, pts: 20, repost: true };
+  openSheet(`<h3>押转</h3><p>转发必须选一边。转出去之后，结果出来时你的名字会和它一起被看见，对错一起担；越早转，拿得越多。</p>
+    <div class="quote">${esc(p.text)}</div>
+    <div class="twin"><button class="bet yes" data-pside="yes">押成并转发</button><button class="bet no" data-pside="no">押不成并转发</button></div>
+    <input type="text" id="rtext" placeholder="说说你为什么这么押（可选）" style="width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line2);margin-bottom:12px">
+    <div class="amt">${[10, 20, 50].map((n) => `<button class="chip ${n === 20 ? 'on' : ''}" data-ppts="${n}">押 ${n}</button>`).join('')}</div>
+    <label class="confirm"><input type="checkbox" id="iconfirm"> 这是我本人的决定。</label>
+    <div class="foot"><button class="btn ghost" data-act="close">取消</button><button class="btn blue" data-act="dorepost" id="dobet" disabled>押转</button></div>`);
+}
+function swapSheet(pid) {
+  const p = posts.find((q) => q.id === pid), sim = p.sim;
+  const keep = sim.b && sim.a !== 'me' ? [sim.a, sim.b] : [sim.a];
+  pending = { pid, swap: true, with: keep.find((x) => x !== 'me') || sim.a };
+  openSheet(`<h3>换我</h3><p>把这条模拟里的一个人换成你，让分身们再跑一万场。新结果会带着「源自 ${esc(U[p.author].name)}」继续传下去。</p>
+    <div class="form"><label>和谁一起<select id="swapwith">${keep.map((u) => `<option value="${u}">${esc(U[u].name)}</option>`).join('')}</select></label></div>
+    <div id="swapout" style="margin-top:12px"></div>
+    <div class="foot"><button class="btn ghost" data-act="close">取消</button><button class="btn blue" data-act="doswap">换成我，跑一万场</button></div>`);
+}
+function gateSheet() {
+  openSheet(`<div class="gate"><svg viewBox="0 0 32 32" fill="none" stroke="#2547F4" stroke-width="1.6"><circle cx="16" cy="16" r="12"/><path d="M8 20c3-6 13-6 16 0M10 12c2 3 10 3 12 0"/><circle cx="16" cy="16" r="2" fill="#2547F4" stroke="none"/></svg>
+    <h3>文明模拟 · ${SCHOOL}首学期内测</h3>
+    <p>AI 分身先替你把未来跑一遍，大家再押它会不会成真。每月一次对账，谁对谁错写进履历。<br>内测期间只用积分，没有真钱。</p></div>
+    <label class="confirm"><input type="checkbox" id="iconfirm"> 我已年满 18 岁，是${SCHOOL}的在读学生</label>
+    <div class="foot"><button class="btn blue" data-act="enter" id="dobet" disabled style="width:100%">进入</button></div>`);
+}
+
+// ── actions ────────────────────────────────────────────────────────────────
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 2600); }
+function tickClock() { state.clock = Math.min(9, state.clock + 1); }
+// other people keep acting a little whenever you do something (so the feed lives)
+function othersAct() {
+  const rnd = mulberry(strSeed(`act|${state.clock}|${posts.length}`));
+  const open = posts.filter((p) => p.status === 'open' && p.type !== 'repost' && visible(p));
+  for (let k = 0; k < 2 && open.length; k++) {
+    const p = open[Math.floor(rnd() * open.length)];
+    const pool = Object.values(U).filter((u) => !['me', 'sys'].includes(u.id) && (!p.private || p.audience.includes(u.id)));
+    const u = pool[Math.floor(rnd() * pool.length)];
+    const est = p.sim ? p.sim.p : 0.5;
+    stake(p, u.id, rnd() < est ? 'yes' : 'no', [10, 20, 30, 50][Math.floor(rnd() * 4)]);
+  }
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'draft') draft.text = e.target.value; if (e.target.id === 'stext' && state.sim) state.sim.text = e.target.value; });
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'iconfirm') { const b = $('dobet'); if (b) b.disabled = !e.target.checked; }
+  if (e.target.id === 'swith' && state.sim) { state.sim.with = e.target.value; state.sim.result = null; render(); }
+});
+document.addEventListener('click', (e) => {
+  const t = (sel) => e.target.closest(sel);
+  let x;
+  if (e.target === $('veil') && !state.gate) return closeSheet();
+  if ((x = t('[data-page]'))) { state.page = x.dataset.page; render(); window.scrollTo(0, 0); return; }
+  if ((x = t('[data-sort]'))) { state.sort = x.dataset.sort; render(); return; }
+  if ((x = t('[data-kind]'))) { draft.kind = x.dataset.kind; render(); return; }
+  if ((x = t('[data-dpts]'))) { draft.pts = +x.dataset.dpts; render(); return; }
+  if ((x = t('[data-due]'))) { draft.due = +x.dataset.due; render(); return; }
+  if ((x = t('[data-expand]'))) { const id = x.dataset.expand; state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id); if (id === 'draft') { $('simout').innerHTML = simResultHtml(state.sim); } else render(); return; }
+  if ((x = t('[data-bet]'))) { betSheet(x.dataset.bet, x.dataset.side); return; }
+  if ((x = t('[data-repost]'))) { repostSheet(x.dataset.repost); return; }
+  if ((x = t('[data-swap]'))) { swapSheet(x.dataset.swap); return; }
+  if ((x = t('[data-cmt]'))) { toast('原型里评论只读；在评论里押反方向，就是点「押不成」。'); return; }
+  if ((x = t('[data-pside]'))) { pending.side = x.dataset.pside; $('sheet').querySelectorAll('[data-pside]').forEach((b) => b.classList.toggle('sel', b === x)); return; }
+  if ((x = t('[data-ppts]'))) { pending.pts = +x.dataset.ppts; $('sheet').querySelectorAll('[data-ppts]').forEach((b) => b.classList.toggle('on', b === x)); return; }
+  if ((x = t('[data-skind]'))) { state.sim.kind = x.dataset.skind; state.sim.result = null; if (x.dataset.skind === 'goal') state.sim.with = ''; else if (!state.sim.with) state.sim.with = 'hc'; render(); return; }
+  if ((x = t('[data-quick]'))) { state.page = 'sim'; state.sim = { kind: x.dataset.quick, with: x.dataset.id, text: '' }; state.sim.result = simulate(state.sim.kind, 'me', state.sim.with); render(); window.scrollTo(0, 0); return; }
+  if ((x = t('[data-act="trust"]'))) { const k = `me>${x.dataset.id}`; trusts.has(k) ? trusts.delete(k) : trusts.add(k); toast(trusts.has(k) ? `你给 ${U[x.dataset.id].name} 授信了：他押的东西会排得更靠前。` : '已取消授信'); render(); return; }
+  if ((x = t('[data-verify]'))) { verify(+x.dataset.verify, false); return; }
+  if ((x = t('[data-tamper]'))) { verify(+x.dataset.tamper, true); return; }
+  const act = t('[data-act]')?.dataset.act;
+  if (!act) return;
+  if (act === 'close') closeSheet();
+  if (act === 'enter') { state.gate = false; closeSheet(); }
+  if (act === 'dobet') {
+    const p = posts.find((q) => q.id === pending.pid);
+    if (pending.pts > ME.pts) { toast('积分不够'); return; }
+    stake(p, 'me', pending.side, pending.pts); tickClock(); othersAct(); closeSheet();
+    toast(`已押${pending.side === 'yes' ? '成' : '不成'} ${pending.pts} 分，第 ${p.due} 次对账日结算`); render();
+  }
+  if (act === 'dorepost') {
+    if (!pending.side) { toast('转发前先选一边'); return; }
+    const p = posts.find((q) => q.id === pending.pid);
+    const r = addPost({ type: 'repost', author: 'me', of: p.id, side: pending.side, text: $('rtext').value.trim() || (pending.side === 'yes' ? '押成。' : '押不成。'), due: p.due });
+    stake(p, 'me', pending.side, pending.pts, r.id); state.fresh.add(r.id); tickClock(); othersAct(); closeSheet();
+    toast('押转成功：你的名字会跟着结果一起被看见'); render();
+  }
+  if (act === 'doswap') {
+    const p = posts.find((q) => q.id === pending.pid), w = $('swapwith').value;
+    const sim = simulate(p.sim.kind, 'me', w, `swap${posts.length}`);
+    const q = addPost({ type: 'sim', author: 'me', text: `换我：如果是我和${U[w].name}呢？`, sim, origin: p.id, due: p.due, private: p.private, audience: p.audience });
+    stake(q, 'me', sim.p >= 0.5 ? 'yes' : 'no', 20); state.fresh.add(q.id); tickClock(); othersAct(); closeSheet();
+    toast(`换成你之后：${pct(sim.p)}（原来是 ${pct(p.sim.p)}）。新模拟已经发出去了`); render();
+  }
+  if (act === 'publish') {
+    const text = (draft.text || '').trim();
+    if (!text) { toast('先写点什么'); return; }
+    if (draft.pts > ME.pts) { toast('积分不够'); return; }
+    const p = addPost({ type: draft.kind, author: 'me', text: draft.kind === 'pledge' && !/承诺/.test(text) ? `我押上承诺：${text}` : text, due: state.month + draft.due });
+    stake(p, 'me', 'yes', draft.pts); state.fresh.add(p.id); draft = { text: '', kind: 'claim', pts: 50, due: 0 }; tickClock(); othersAct();
+    toast('发出去了。说错了要赔'); render();
+  }
+  if (act === 'tosim') { state.page = 'sim'; state.sim = { kind: 'goal', with: '', text: draft.text }; render(); }
+  if (act === 'runsim') {
+    const sv = state.sim; sv.with = $('swith') ? $('swith').value : sv.with; sv.text = $('stext')?.value || sv.text;
+    sv.salt = (sv.salt || 0) + (sv.result ? 1 : 0);
+    const out = $('simout');
+    out.innerHTML = `<div class="running">两个分身正在相处……<div class="split"><s id="runbar" style="flex-grow:0.01"></s><s style="flex-grow:1;background:transparent"></s></div><span id="runn" class="hash">0 / 10,000</span></div>`;
+    let k = 0;
+    const iv = setInterval(() => { k += 1; const n = Math.min(10000, Math.round(10000 * (k / 14) ** 1.5)); $('runbar') && ($('runbar').style.flexGrow = n / 10000 + 0.01); $('runn') && ($('runn').textContent = `${n.toLocaleString()} / 10,000`);
+      if (k >= 14) { clearInterval(iv); sv.result = simulate(sv.kind, 'me', sv.with || null, `u${sv.salt}`); out.innerHTML = simResultHtml(sv); } }, 70);
+  }
+  if (act === 'postsim') {
+    const sv = state.sim, sim = sv.result, love = sv.kind === 'love';
+    const p = addPost({ type: 'sim', author: 'me', text: sv.text || KINDS[sv.kind].q('我', sv.with ? U[sv.with].name : ''), sim, due: state.month + 1, private: love, audience: love ? ['me', sv.with, 'lx', 'ck', 'tt'] : undefined });
+    stake(p, 'me', sim.p >= 0.5 ? 'yes' : 'no', 30); state.fresh.add(p.id); state.sim = null; state.page = 'feed'; tickClock(); othersAct();
+    toast(love ? '已发出，只有你挑的朋友能看到' : '已发出，朋友们可以来押了'); render(); window.scrollTo(0, 0);
+  }
+  if (act === 'settle') {
+    const { n, entries } = settle();
+    const mine = entries.flatMap((x) => x.stakes.filter((s) => s.u === 'me'));
+    const net = mine.reduce((t, s) => t + s.net, 0);
+    state.visits.push({ month: state.month, rate: 0.58 + mulberry(strSeed(`v${n}`))() * 0.18 });
+    // the network grows: a few members bring in classmates during the next month
+    const rg = mulberry(strSeed(`grow${n}`)), names = ['钟灵', '许诺', '罗森', '温言', '庄周', '季风', '夏至', '黎川', '柏舟', '安然', '程曦', '宁远'];
+    const members = state.invites.map(([, b]) => b).filter((x) => x !== 'me');
+    for (let k = 0; k < 4 + Math.floor(rg() * 4) && state.month < 3; k++) {
+      const id = `g${n}${k}`, from = members[Math.floor(rg() * members.length)];
+      U[id] = { id, name: names[(n * 5 + k) % names.length], color: ['#7A5CC4', '#2F8F6F', '#B7791F', '#4A7FA8', '#B0395F', '#6B8E23'][k % 6], major: '新同学', traits: [0.5, 0.6, 0.6, 0.5, 0.5], pts: 300, hits: 0, total: 0, kept: 0, pledges: 0 };
+      state.invites.push([from, id, state.month + 1]);
+    }
+    state.month++; state.clock = 0; state.page = 'feed';
+    toast(`第 ${n} 次对账日：${entries.length} 笔到期${mine.length ? `，你 ${net >= 0 ? '+' : ''}${net} 分` : ''}`); render(); window.scrollTo(0, 0);
+  }
+  if (act === 'invite') {
+    const pool = ['wq', 'lm', 'gx', 'fy', 'hx', 'qs'];
+    const id = pool.find((p) => !U[p]);
+    if (!id) { toast('原型里的同学都邀请完了'); return; }
+    const names = { wq: '吴桥', lm: '黎明', gx: '顾小', fy: '方远', hx: '韩笑', qs: '秦思' };
+    U[id] = { id, name: names[id], color: ['#7A5CC4', '#2F8F6F', '#B7791F', '#3F51B5', '#C0392B', '#139C9C'][pool.indexOf(id)], major: '新同学', traits: [0.5, 0.6, 0.6, 0.5, 0.5], pts: 300, hits: 0, total: 0, kept: 0, pledges: 0 };
+    state.invites.push(['me', id, Math.min(state.month, 3)]); ME.pts += 20;
+    toast(`${names[id]} 接受了邀请：你 +20 积分（只给这一层）`); render();
+  }
+});
+
+seed();
+render();
+gateSheet();
+window.__civ = { state, posts, U };   // prototype: for demo scripts
+</script>
+</body>
+</html>
