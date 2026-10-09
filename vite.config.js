@@ -25,6 +25,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         arenaWorldMap: fileURLToPath(new URL('./prototypes/arena-world-map.html', import.meta.url)),
+        civSimNetwork: fileURLToPath(new URL('./prototypes/civ-sim-network.html', import.meta.url)),
         lokaWorld: fileURLToPath(new URL('./prototypes/lokaworld/world.html', import.meta.url)),
         lokaOrg: fileURLToPath(new URL('./prototypes/lokaworld/org.html', import.meta.url)),
         lokaCreate: fileURLToPath(new URL('./prototypes/lokaworld/create.html', import.meta.url)),
