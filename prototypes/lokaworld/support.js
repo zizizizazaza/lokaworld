@@ -4,6 +4,9 @@
 //   {{a.b}}       path lookups in text and attributes ({{ false }} etc. are literals)
 //   <sc-for list="{{xs}}" as="x">  /  <sc-if value="{{cond}}">
 //   on<Event> / on<Event>Capture (text-input onChange fires per keystroke, React-style)
+//   data-dc-external on an element: its children are owned by outside code
+//   <dc-table>, <dc-tr>, ...: table tags renamed at conversion time, rendered as real ones
+//   window.dcApp + a 'dc:render' event after every render, for add-on scripts
 //   class Component extends DCLogic { state, setState, renderVals(), componentDidMount() }
 // DOM is patched in place, keyed by template position + loop index, so CSS
 // animations and input focus survive the periodic setState ticks.
@@ -35,11 +38,14 @@ function evalAttr(raw, scope) {
 const truthy = (v) => !!v && v !== 'false';
 
 // --- template compile: DOM nodes -> tiny IR ---------------------------------
+const DC_TABLE_TAGS = new Set(['table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td'].map((t) => 'dc-' + t));
 let uid = 0;
 function compile(node) {
   if (node.nodeType === 3) return { t: 'text', id: uid++, raw: node.data, dyn: node.data.includes('{{') };
   if (node.nodeType !== 1) return null;
-  const tag = node.localName;
+  // Table markup arrives as <dc-table>/<dc-tr>/...: a real <table> would make the
+  // HTML parser hoist <sc-for> out of <tbody> and leave its rows behind empty.
+  const tag = DC_TABLE_TAGS.has(node.localName) ? node.localName.slice(3) : node.localName;
   const kids = () => Array.from(node.childNodes).map(compile).filter(Boolean);
   if (tag === 'sc-for') return { t: 'for', id: uid++, list: node.getAttribute('list'), as: node.getAttribute('as'), kids: kids() };
   if (tag === 'sc-if') return { t: 'if', id: uid++, value: node.getAttribute('value'), kids: kids() };
@@ -126,7 +132,9 @@ function update(el, v, first) {
   for (const type in el.__e) handlers[type] = null;
   el.__e = Object.assign(handlers, v.events);
 
-  patchChildren(el, v.kids);
+  // data-dc-external: an empty slot whose children belong to an add-on script
+  // (e.g. the lite pages' invite list); the runtime leaves them alone.
+  if (!('data-dc-external' in v.attrs)) patchChildren(el, v.kids);
 }
 
 // Never move a node that stays: re-inserting an element restarts its CSS
@@ -191,7 +199,13 @@ function boot() {
 
   const Component = new Function('DCLogic', script.textContent + '\n;return Component;')(DCLogic);
   const comp = new Component(props);
-  comp.__flush = () => patchChildren(host, render(ir, comp.renderVals(), '', []));
+  comp.__flush = () => {
+    patchChildren(host, render(ir, comp.renderVals(), '', []));
+    document.dispatchEvent(new CustomEvent('dc:render', { detail: comp }));
+  };
+  // Add-on scripts (the lite pages' cross-page sync) read and patch the page
+  // component through this handle and listen for 'dc:render'.
+  window.dcApp = comp;
   comp.__flush();
   if (comp.componentDidMount) comp.componentDidMount();
   window.addEventListener('pagehide', () => comp.componentWillUnmount && comp.componentWillUnmount());
