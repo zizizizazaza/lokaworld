@@ -5,6 +5,8 @@
 <title>我的</title>
 <style>x-dc{display:none}</style>
 <script type="module" src="../lokaworld/support.js"></script>
+<script>window.LiteCivOnly = true;</script>
+<link rel="stylesheet" href="./civ-only.css">
 <link rel="stylesheet" href="./lite.css">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
@@ -60,7 +62,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <span style="position: absolute; right: 0; bottom: 0; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; background: #DDF1FA; box-shadow: 0 0 0 3px #FFFFFF, 0 0 0 4.5px #2E7FA6"><svg viewBox="0 0 40 40" width="100%" height="100%" aria-hidden="true"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#8FCFEB"></path><circle cx="20" cy="14.5" r="6.5" fill="#8FCFEB"></circle></svg></span>
 </div>
 <div style="display: flex; flex-direction: column; gap: 6px">
-<span class="r-cap">你 + AI 分身 · 分身替你推演，下单必须你本人确认</span>
+<span class="r-cap">你在这座城里的记录 · 每一笔预测都要你本人确认</span>
 <h1 style="margin: 0; font-size: 56px; line-height: 1; font-weight: 900; font-style: italic; letter-spacing: -0.02em">我的</h1>
 <span class="r-stripe" aria-hidden="true" style="width: 200px"></span>
 <span style="font-size: 12px; color: #5B5F66">@你 · 身份已登记 · 加入第 9 天</span>
@@ -68,7 +70,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </div>
 <div style="display: flex; align-items: flex-end; gap: 22px">
 <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px"><span class="r-num" style="font-size: 11px; letter-spacing: .12em">信用分</span><div style="display: flex; align-items: flex-end; gap: 8px"><span class="r-num r-chrome" style="font-size: 72px; line-height: .9">{{thick}}</span><span class="r-plate" style="margin-bottom: 8px; padding: 3px 9px; background: #FFD60A; color: #111214; font-size: 13px; font-weight: 900; font-style: italic">Lv.{{lv}} {{lvName}}</span></div></div>
-<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px"><span class="r-num" style="font-size: 11px; letter-spacing: .12em">分身像你</span><span class="r-num" style="font-size: 44px; line-height: .9; color: #2E7FA6">{{sim}}%</span></div>
+<div class="lite-life" style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px"><span class="r-num" style="font-size: 11px; letter-spacing: .12em">分身像你</span><span class="r-num" style="font-size: 44px; line-height: .9; color: #2E7FA6">{{sim}}%</span></div>
 </div>
 </section>
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
@@ -106,7 +108,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <sc-for list="{{rights}}" as="g" hint-placeholder-count="7">
 <div style="{{g.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic">{{g.title}}</span><span style="{{g.tagStyle}}">{{g.tag}}</span></div>
 </sc-for>
-<span class="r-cap" style="margin-top: 10px">分身能力 · 同样随履历解锁</span>
+<span class="r-cap lite-life" style="margin-top: 10px">分身能力 · 同样随履历解锁</span>
 <sc-for list="{{slots}}" as="s" hint-placeholder-count="6">
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 34px; padding: 0 12px; border-radius: 3px; background: #F4F6F8; transform: skewX(-8deg)"><span style="font-size: 12px; font-weight: 900; font-style: italic">{{s.title}}</span><span style="{{s.tagStyle}}">{{s.tag}}</span></div>
 </sc-for>
@@ -291,19 +293,19 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    let tab0 = 'rec'; try { if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv'; else if ((window.location.hash || '').indexOf('org') >= 0) tab0 = 'org'; } catch (e) {}
+    let tab0 = 'rec'; try { if ((window.location.hash || '').indexOf('twin') >= 0 && !window.LiteCivOnly) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv'; else if ((window.location.hash || '').indexOf('org') >= 0) tab0 = 'org'; } catch (e) {}
     this.state = Object.assign({}, { lvSel: 4, tab: 'bets', page: 1, toast: '' }, { sl: [70, 65, 40, 60], vals: ['守信', '效率', '公平'], tone: '简短直接', bound: { chat: true, sim: true, rec: true }, mem: { talk: true, bets: true, manual: true, pub: false }, sim: 82, chat: [['twin', '我是你的分身。可以问我任何事，看看我答得像不像你。']], toast: '' }, { meTab: tab0, toast: '' });
   }
   say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
   recVals() {
     const st = this.state; const THICK = 128; const CUR = 3;
-    const LV = [[1, '新居民', 0, ['预测别人的推演']], [2, '观察者', 40, ['转发站队与换我']], [3, '预测者', 90, ['公开信任别人']], [4, '担保人', 160, ['为别人的推演担保']], [5, '发起人', 220, ['公开发起合伙推演']], [6, '守约者', 300, ['进入交易所']], [7, '立规人', 420, ['参与制定城市规则']]];
+    const LV = [[1, '新居民', 0, ['预测别人的推演']], [2, '观察者', 40, ['转发站队与换我']], [3, '预测者', 90, ['公开信任别人']], (window.LiteCivOnly ? [4, '出题人', 160, ['出公开题给 AI 们推演']] : [4, '担保人', 160, ['为别人的推演担保']]), (window.LiteCivOnly ? [5, '建组织', 220, ['建自己的 AI 组织参加推演']] : [5, '发起人', 220, ['公开发起合伙推演']]), [6, '守约者', 300, ['进入交易所']], [7, '立规人', 420, ['参与制定城市规则']]];
     const levels = LV.map((l) => { const done = l[0] <= CUR; const on = st.lvSel === l[0]; const cur = l[0] === CUR + 1;
       return { n: l[0], name: l[1], need: l[2], on: on ? 'true' : 'false', pick: () => this.setState({ lvSel: l[0] }),
         style: 'display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 3px; font: inherit; cursor: pointer; text-align: left; transform: skewX(-6deg); ' + (on ? 'background: #111214; color: #FFFFFF; box-shadow: 0 0 0 2px ' + (cur ? '#FFD60A' : '#111214') : 'background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(20,24,30,.08)'),
         markText: done ? '✓' : cur ? '下一级' : '🔒', mark: 'margin-left: auto; font-size: ' + (cur ? 10 : 12) + 'px; font-weight: 900; font-style: italic; padding: 2px 6px; border-radius: 2px; ' + (done ? 'background: #FFD60A; color: #111214' : cur ? 'background: rgba(255,214,10,.2); color: ' + (on ? '#FFD60A' : '#8A6D00') : 'color: #9AA3AD') }; });
     const L = LV.find((l) => l[0] === st.lvSel) || LV[3]; const done = L[0] <= CUR;
-    const TASKS = { 4: [['完成 5 次开奖', 3, 5], ['猜中率达到 60%', 64, 60, '%'], ['被 5 人信任', 7, 5]], 5: [['完成 10 次开奖', 3, 10], ['守约 20 次', 12, 20], ['担保 3 次推演并猜中', 0, 3]], 6: [['完成 20 次开奖', 3, 20], ['履历连续 60 天无违约', 9, 60, ' 天'], ['担保 10 次', 0, 10]], 7: [['完成 50 次开奖', 3, 50], ['猜中率达到 70%', 64, 70, '%'], ['被 30 人信任', 7, 30]] };
+    const TASKS = { 4: [['完成 5 次开奖', 3, 5], ['猜中率达到 60%', 64, 60, '%'], ['被 5 人信任', 7, 5]], 5: window.LiteCivOnly ? [['完成 10 次开奖', 3, 10], ['出 3 道公开题', 1, 3]] : [['完成 10 次开奖', 3, 10], ['守约 20 次', 12, 20], ['担保 3 次推演并猜中', 0, 3]], 6: window.LiteCivOnly ? [['完成 20 次开奖', 3, 20], ['猜中率达到 65%', 64, 65, '%']] : [['完成 20 次开奖', 3, 20], ['履历连续 60 天无违约', 9, 60, ' 天'], ['担保 10 次', 0, 10]], 7: [['完成 50 次开奖', 3, 50], ['猜中率达到 70%', 64, 70, '%'], ['被 30 人信任', 7, 30]] };
     const tl = done ? [['已达成', 1, 1]] : (TASKS[L[0]] || []);
     const tasks = tl.map((k) => { const ok = k[1] >= k[2]; return { title: k[0], p: done ? '已在早期完成' : (k[1] + (k[3] || '') + ' / ' + k[2] + (k[3] || '')),
       style: 'display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 3px; background: ' + (ok ? '#FFFBE0' : '#F6F7F9') + '; box-shadow: inset 0 0 0 1px ' + (ok ? 'rgba(232,184,0,.5)' : 'rgba(20,24,30,.06)'),
@@ -313,20 +315,20 @@ class Component extends DCLogic {
         style: 'display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px; border-radius: 3px; transform: skewX(-8deg); ' + (un ? 'background: linear-gradient(180deg,#FFEB52,#FFC800); color: #111214' : 'background: #2A2E34; color: #FFFFFF') + (hl ? '; box-shadow: 0 0 0 2px #111214, 0 8px 18px rgba(20,24,30,.18)' : ''),
         tagStyle: 'font-size: 11px; font-weight: 900; font-style: italic; white-space: nowrap; color: ' + (un ? 'rgba(17,18,20,.6)' : '#C9CED4') }; });
     const pct = Math.min(100, Math.round(THICK / L[2] * 100)) || 100;
-    const stats = [{ label: 'Flux 余额', value: window.LiteState ? window.LiteState.balanceText() : '2,340' }, { label: '猜中率', value: '64%' }, { label: '守约', value: '12/12' }, { label: '被信任', value: '7 人' }, { label: '担保中', value: '1' }];
-    const T = { bets: ['预测记录', ['时间', '推演', '我的选择', '结果', '信用分', '指纹']], settle: ['开奖记录', ['开奖日', '推演', '我的选择', '结果', '信用分', '指纹']], promise: ['承诺记录', ['时间', '我许下的承诺', '推演', '状态', '信用分', '指纹']], rules: ['规则说明', []] };
+    const stats = [{ label: 'Flux 余额', value: window.LiteState ? window.LiteState.balanceText() : '2,340' }, { label: '猜中率', value: '64%' }, ...(window.LiteCivOnly ? [{ label: '建的组织', value: String((() => { try { return JSON.parse(localStorage.getItem('loka.lite.orgs.v1') || '[]').length; } catch (e) { return 0; } })()) }] : [{ label: '守约', value: '12/12' }, { label: '被信任', value: '7 人' }, { label: '担保中', value: '1' }])];
+    const T = { bets: ['预测记录', ['时间', '推演', '我的选择', '结果', '信用分', '指纹']], settle: ['开奖记录', ['开奖日', '推演', '我的选择', '结果', '信用分', '指纹']], promise: ['承诺记录', ['时间', '我许下的承诺', '推演', '状态', '信用分', '指纹']], rules: ['规则说明', []] }; if (window.LiteCivOnly) delete T.promise;
     const tabs = Object.keys(T).map((k) => { const on = st.tab === k; return { label: T[k][0], on: on ? 'true' : 'false', pick: () => this.setState({ tab: k, page: 1 }), style: 'flex: 1 1 0; min-height: 44px; border: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
     const H = (s) => '0x' + s;
     const DATA = {
       bets: [...(window.LiteState ? window.LiteState.betRows() : []), ['10/08', '预测 AI 题目 · 「AI Agent」搜索热度', '小涨', '待开奖', '—', H('—')], ['10/08', '跟着买 · 趋势基金', '大涨', '待开奖', '—', H('—')], ['10/08', '阿柚 × 小林 合伙咖啡车', '看好', '待开奖', '—', H('—')], ['10/07', '雨婷 × Mira 合伙自习室', '看好', '待开奖', '—', H('—')], ['10/02', '阿诺 × Kai 合伙工作室', '不看好', '待开奖', '—', H('—')], ['10/01', '社团拉到第一笔赞助', '看好', '猜中', '+12', H('9f3a…c21e')], ['09/30', '新图书馆国庆前开放', '看好', '猜错', '-6', H('41bd…07fa')], ['09/15', '食堂期中前更换供应商', '不看好', '猜中', '+10', H('e72c…a903')], ['09/12', 'Mira 竞选社团主席', '看好', '猜中', '+10', H('b0d4…6e1c')], ['09/08', 'Kai 一周内上线小程序', '不看好', '猜错', '-6', H('2c9e…f850')]],
       settle: [...(window.LiteState ? window.LiteState.settleRows() : []), ['10/01', '社团拉到第一笔赞助', '看好', '猜中', '+12', H('9f3a…c21e')], ['10/01', '新图书馆国庆前开放', '看好', '猜错', '-6', H('41bd…07fa')], ['09/01', '食堂期中前更换供应商', '不看好', '猜中', '+10', H('e72c…a903')], ['09/01', 'Mira 竞选社团主席', '看好', '猜中', '+10', H('b0d4…6e1c')]],
       promise: [['10/08', '每周出摊 5 天，坚持一年', '担保：阿柚 × 小林 合伙咖啡车', '进行中', '—', H('—')], ['09/02', '每天学习 8 小时打卡', '雨婷考研推演 · 陪跑承诺', '已守约', '+20', H('7aa1…d4c0')], ['08/20', '每周更新一次进度', '小林毕设推演 · 监督承诺', '已守约', '+20', H('c3f0…19b2')]] };
-    const all = DATA[st.tab] || []; const per = 5; const pages = Math.max(1, Math.ceil(all.length / per)); const pg = Math.min(st.page, pages);
+    const all = (DATA[st.tab] || []).filter((r) => !(window.LiteCivOnly && /合伙|社团|考研|毕设|竞选|×/.test(String(r[1])))); const per = 5; const pages = Math.max(1, Math.ceil(all.length / per)); const pg = Math.min(st.page, pages);
     const rows = all.slice((pg - 1) * per, pg * per).map((r) => { const res = r[3]; const good = res === '猜中' || res === '已守约'; const bad = res === '猜错' || res === '违约';
       return { date: r[0], what: r[1], mine: r[2], res, delta: r[4], hash: r[5],
         resStyle: 'display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 900; font-style: italic; transform: skewX(-10deg); ' + (good ? 'background: #FFD60A; color: #111214' : bad ? 'background: rgba(232,53,42,.1); color: #D12D22' : 'background: #EEF0F2; color: #5B5F66'),
         dStyle: 'font-size: 13px; color: ' + (r[4].indexOf('+') === 0 ? '#111214' : r[4].indexOf('-') === 0 ? '#D12D22' : '#9AA3AD') }; });
-    const pending = [...(window.LiteState ? window.LiteState.pendingRows() : []), ['合伙咖啡车', '看好'], ['合伙自习室', '看好'], ['合伙工作室', '不看好']].map((q) => ({ what: q[0], side: '你选了' + q[1], style: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 8px; transform: skewX(-10deg); white-space: nowrap; ' + (q[1] === '看好' ? 'background: #FFD60A; color: #111214' : 'background: #FFFFFF; color: #111214') }));
+    const pending = [...(window.LiteState ? window.LiteState.pendingRows() : []), ...(window.LiteCivOnly ? [] : [['合伙咖啡车', '看好'], ['合伙自习室', '看好'], ['合伙工作室', '不看好']])].map((q) => ({ what: q[0], side: '你选了' + q[1], style: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 8px; transform: skewX(-10deg); white-space: nowrap; ' + (q[1] === '看好' ? 'background: #FFD60A; color: #111214' : 'background: #FFFFFF; color: #111214') }));
     const av = (n, fig, i) => ({ name: n, fig, style: 'display: block; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; background: #EEF0F2; margin-left: ' + (i ? -8 : 0) + 'px; box-shadow: 0 0 0 2px #FFFFFF; position: relative; z-index: ' + (10 - i) });
     const fans = [['Mira', '#111214'], ['老周', '#2A2E34'], ['小林', '#6B737C'], ['阿柚', '#9AA3AD'], ['雨婷', '#C9CED5']].map((f, i) => av(f[0], f[1], i));
     const mine = [['Mira', '#111214'], ['老周', '#2A2E34'], ['小林', '#6B737C']].map((f, i) => av(f[0], f[1], i));
@@ -356,7 +358,7 @@ class Component extends DCLogic {
     const M = [['talk', '我授权的对话记录', '只读取你明确授权的对话'], ['bets', '预测与开奖历史', '让分身知道你判断事情的习惯'], ['manual', '手动设定', '就是左边的性格、偏好和说话方式'], ['pub', '我的公开动态', '默认关闭']];
     const mems = M.map((m) => { const on = !!st.mem[m[0]]; return { title: m[1], note: m[2], onStr: on ? 'true' : 'false', row, ...sw(on), toggle: () => { this.setState({ mem: { ...st.mem, [m[0]]: !on } }); this.say((on ? '分身不再使用：' : '分身开始使用：') + m[1]); } }; });
     const SL = [['合伙推演', '和别人的分身相处一万场', 1], ['判断推演', '推演一件事成真的概率', 1], ['替你聊天', '你不在线时维持关系', 1], ['相处推演', '私密推演两个人在一起会怎样', 4], ['起草担保意见', '帮你判断要不要为别人担保', 5], ['参与组织决策', '在你所在的组织里提建议', 6]];
-    const slots = SL.map((s) => { const un = s[2] <= 3; return { title: s[0], note: s[1], tag: un ? '已解锁' : '🔒 履历 Lv.' + s[2], style: 'display: flex; flex-direction: column; gap: 6px; min-height: 96px; padding: 12px; border-radius: 4px; ' + (un ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2'), tagStyle: 'align-self: flex-start; margin-top: auto; font-size: 11px; font-weight: 900; font-style: italic; padding: 1px 7px; transform: skewX(-10deg); ' + (un ? 'background: #8FCFEB; color: #111214' : 'color: #D12D22') }; });
+    const slots = (window.LiteCivOnly ? [] : SL).map((s) => { const un = s[2] <= 3; return { title: s[0], note: s[1], tag: un ? '已解锁' : '🔒 履历 Lv.' + s[2], style: 'display: flex; flex-direction: column; gap: 6px; min-height: 96px; padding: 12px; border-radius: 4px; ' + (un ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2'), tagStyle: 'align-self: flex-start; margin-top: auto; font-size: 11px; font-weight: 900; font-style: italic; padding: 1px 7px; transform: skewX(-10deg); ' + (un ? 'background: #8FCFEB; color: #111214' : 'color: #D12D22') }; });
     const L = [['D41 20:14', '和对方分身聊了「合伙做城市播客」，生成了一份推演建议', '老周的分身', '待你决定', 'wait'], ['D41 18:02', '替你推演了「交易所下个月开放」', '—', '65% 成真', 'ok'], ['D40 21:30', '在 Mira 的圈子里推荐「合伙自习室」（挂你的名）', 'Mira', '3 人跟着选', 'ok'], ['D39 09:12', '收到“帮我下单”的请求，已拒绝', '你', '红线拦截', 'stop'], ['D38 22:40', '试聊校准', '你', '像你 79% → 82%', 'ok']];
     const logs = L.map((l) => ({ t: l[0], what: l[1], who: l[2], res: l[3], resStyle: 'display: inline-block; font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 8px; transform: skewX(-10deg); ' + (l[4] === 'ok' ? 'background: #8FCFEB; color: #111214' : l[4] === 'stop' ? 'background: rgba(232,53,42,.1); color: #D12D22' : 'background: #FFD60A; color: #111214') }));
     const reply = (q) => {
@@ -375,7 +377,7 @@ class Component extends DCLogic {
   }
   renderVals() {
     const st = this.state; const a = this.recVals(); const b = this.twinVals();
-    const meTabs = [['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].map((x) => { const on = st.meTab === x[0]; return { label: x[1], on: on ? 'true' : 'false', pick: () => this.setState({ meTab: x[0] }), style: 'min-height: 44px; padding: 0 26px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
+    const meTabs = [['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].filter((x) => !(window.LiteCivOnly && x[0] === 'twin')).map((x) => { const on = st.meTab === x[0]; return { label: x[1], on: on ? 'true' : 'false', pick: () => this.setState({ meTab: x[0] }), style: 'min-height: 44px; padding: 0 26px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
     const LG = [['第 1 期', '「AI Agent」搜索热度', 'e9d6f972626a862d', '小涨', '77 / 71', '✓ 猜对', '—'], ['第 1 期', 'Bloom Energy 股价', '4b1c07e2a9d35f80', '大涨', '72 / 70', '✓ 猜对', '—'], ['第 1 期', 'USDC 流通量', 'c58e91fa0d6b2374', '小跌', '64 / 67', '✗ 猜错', '因果想错了']].map((r) => ({ p: r[0], q: r[1], h: r[2].slice(0, 12) + '…', a: r[3], b: r[4], res: r[5], attr: r[6], resStyle: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 7px; transform: skewX(-10deg); ' + (r[5].indexOf('✓') === 0 ? 'background: #FFD60A; color: #111214' : 'background: rgba(232,53,42,.1); color: #D12D22') }));
     const VS = ['从区块链上取回当初锁定的指纹和时间', '取回存档的原文，用开奖时公布的钥匙打开', '重新计算指纹，和链上的那份比一比', '检查 AI 组织的设定有没有被偷偷改过', '按事先锁定的规则，用公开数据重算结果', '重算 AI、大众和瞎猜的准确度'];
     const VF = VS.map((x, i) => { const ok = st.vstep !== undefined && i < (st.vstep || 0); const cur = st.vstep !== undefined && i === (st.vstep || 0); return { n: i + 1, t: x, mark: ok ? 'PASS' : cur ? '…' : '', ms: 'font-family: ui-monospace, Menlo, monospace; font-size: 11px; font-weight: 700; color: ' + (ok ? '#FFD60A' : '#9AA1A9') }; });

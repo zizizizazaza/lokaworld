@@ -50,6 +50,8 @@ function bigCard(p) {
       el('span', { class: 'ov-k' }, '四层签字'),
       el('span', { class: 'ov-sigs' }, p.envelope.content.signatures.map((x) => el('span', { class: 'nte-chip', title: LAYER_DESC[x.layer] || '' }, `${x.layer} · ${x.vendor}`))),
       el('span', { class: 'ov-meta' }, '行为＝每个岗位的判断对不对 · 关系＝谁听谁的 · 编排＝流程和顺序 · 时序＝消息谁先知道'),
+      el('span', { class: 'ov-k' }, '前提假设版本'),
+      el('span', { class: 'ov-meta' }, `第 ${String(p.envelope.content.assumption_version || 'v1').replace('v', '')} 版 · ` + ((p.envelope.content.assumptions || []).length ? p.envelope.content.assumptions.join('；') : '没有额外假设，原样推演')),
       el('span', { class: 'ov-meta' }, `${p.org.name} · 组织指纹（规矩的唯一编号）${p.org.fingerprint} · 锁进保险箱于 ${md(p.envelope.sealed_at)}`)),
     el('div', { class: 'ov-big-f' },
       open || p.lastFail ? el('a', { class: 'nte-pill y sm', href: `#report-${p.id}` }, '看开奖报告 ↓') : (p.world ? el('a', { class: 'nte-pill w sm', href: `world.html#q=${p.world.qid}` }, '在世界里看这道题 →') : null)));
