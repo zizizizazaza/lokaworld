@@ -19,7 +19,7 @@ import { FORMULAS, INST_DEFAULT, SIZES, DEFAULT_ROSTER, instConfig, pickBin } fr
 export const ORGS = [
   { k: 'BANK', name: '宏观基金', en: 'MACRO FUND', l: 50.0, t: 4.56, ml: 64, mt: 40, rule: '跟基本面：哪个选项现在最可能，就买哪个' },
   { k: 'MER', name: '趋势基金', en: 'TREND FUND', l: 56.58, t: 15.06, ml: 80, mt: 40, rule: '追涨：哪个选项涨得最快，就追哪个' },
-  { k: 'AUR', name: '套利基金', en: 'ARBITRAGE', l: 43.25, t: 18.67, ml: 48, mt: 45, rule: '反向：哪个选项比大众预期贵得最多，就卖哪个' },
+  { k: 'AUR', name: '套利基金', en: 'ARBITRAGE', l: 43.25, t: 18.67, ml: 40.5, mt: 45, rule: '反向：哪个选项比大众预期贵得最多，就卖哪个' },
   { k: 'PRESS', name: 'KOL 联盟', en: 'KOL', l: 30.6, t: 32.72, ml: 40, mt: 64, rule: '转述：有新消息就放大转发，没有就不动' },
   { k: 'STAR', name: '做空者', en: 'SHORT SELLER', l: 68.88, t: 33.22, ml: 66, mt: 48, rule: '唱空：赌最热门的选项会落空' },
   { k: 'CAFE', name: '事件驱动基金', en: 'EVENT DRIVEN', l: 76.85, t: 49.61, rule: '只看消息：消息指向哪个选项，就买哪个' },

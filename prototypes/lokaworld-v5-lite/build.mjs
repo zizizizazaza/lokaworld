@@ -121,7 +121,17 @@ const RULES = [
   ['本期已结算，重置演示后再试', '本期已开奖，重置演示后再试'],
   ['本期已结算，下期再押', '本期已开奖，下期再来'],
   ['你也来押 · 10 Flux', '你站哪边？· 10 Flux'],
-  ['押中按赔率得 Flux，押错扣 10', '猜对按赔率拿 Flux，猜错扣 10'],
+  ['押中按赔率得 Flux，押错扣 10', '点上面的选项站队 · 猜错扣 10'],
+  // the four option rows are the bet buttons (they used to be listed twice: odds rows, then a
+  // row of four buttons); a row's click runs the old button's pick, so limits and toasts stay
+  ['<div class="q-bin"><span style="{{b.ls}}">{{b.label}}</span>', '<button type="button" class="q-bin" onClick="{{b.pick}}" aria-pressed="{{b.on}}" aria-label="{{b.aria}}"><span style="{{b.ls}}">{{b.label}}</span>'],
+  ['{{b.p}}%</span></div>', '{{b.p}}%</span></button>'],
+  ['<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px"><sc-for list="{{binBtns}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}">{{x.label}}</button></sc-for></div>', ''],
+  ['return { label: l, p: binsP[i], ls:', "return { label: l, p: binsP[i], pick: () => binBtns[i].pick(), on: myBin === i ? 'true' : 'false', aria: '选「' + l + '」· 10 Flux', ls:"],
+
+  // --- city: ground district names. Five of six repeat an organisation's own label (研究所,
+  // 散户, KOL, the funds) and sat away from it; keep only 规矩区, where your organisations stand
+  ['"tf": "translate(10%,0)"}].map((d) => {', "\"tf\": \"translate(10%,0)\"}].filter((d) => d.code === 'GOV').map((d) => {"],
 
   // --- result: Brier → 准确度 (0–100, higher is better) ---------------------
   ['实际落档：{{rActual}}', '实际结果：{{rActual}}'],

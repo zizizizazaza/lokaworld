@@ -577,7 +577,10 @@
 .lk-cta:focus-visible { outline: 3px solid var(--nte-pink); outline-offset: 3px; }
 .lk-cta b { position: relative; white-space: nowrap; font-size: 30px; font-weight: 900; font-style: italic; letter-spacing: .06em; line-height: 1.1; text-shadow: 0 2px 0 rgba(0, 0, 0, .12); }
 .lk-cta small { position: relative; font-family: Archivo, sans-serif; font-size: 10px; font-weight: 900; letter-spacing: .3em; opacity: .85; }
-.lk-cta-bg { position: absolute; right: -10px; bottom: -14px; font-family: Archivo, sans-serif; font-size: 52px; font-weight: 900; font-style: italic; color: rgba(255, 255, 255, .16); white-space: nowrap; }
+/* the button bleeds off the right edge (margin-right < 0), so the watermark is clipped to the
+   button and reads from its visible left end: CIVILIZ… rather than a stray …LIZATIO */
+.lk-cta { overflow: hidden; }
+.lk-cta-bg { position: absolute; left: 28px; bottom: -14px; font-family: Archivo, sans-serif; font-size: 52px; font-weight: 900; font-style: italic; color: rgba(255, 255, 255, .16); white-space: nowrap; }
 .lk-cta::after { content: ''; position: absolute; left: 22px; right: 60px; top: 10px; height: 2px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .6) 0 10px, transparent 10px 16px); }
 .lk-cta.busy { background: linear-gradient(100deg, #3A3F46, #26292E); box-shadow: 0 16px 34px rgba(0, 0, 0, .3); }
 .lk-cta.busy b { font-size: 24px; }
