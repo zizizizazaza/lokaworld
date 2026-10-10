@@ -56,6 +56,8 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
   box-shadow: 0 10px 24px rgba(20, 24, 30, .18);
 }
 .lite-org-btn:hover { background: #2A2E34; }
+/* world.html's own a:hover { color: #000 } outranks .lite-org-btn; keep the text yellow */
+a.lite-org-btn:hover { color: #FFD60A; }
 .lite-org-btn:focus-visible { outline: 2px solid #2E7FA6; outline-offset: 2px; }
 
 /* ---------------------------------------------------------------------------
@@ -398,13 +400,13 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
 .qn-s { font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 7px; border-radius: 2px; transform: skewX(-10deg); white-space: nowrap; }
 
 /* ---- 入场转场 ---------------------------------------------------------------
-   The stock wipe bands are 140%-tall boxes under skewX(-18deg), poking out past the
-   stage on every side. On a busy first load the browser can mis-track the repaint
-   area of such a layer and leave stale pieces of the black band in the bottom-left
-   corner: two black spikes with an 18° left edge and a vertical right edge (the
-   edge of the screen rect that never got repainted). So the bands here are plain
-   axis-aligned boxes that fit the stage height; the slant is a clip-path, and the
-   motion is a pure translateX from fully off-left to fully off-right. */
+   On a busy first load the browser can leave stale pieces of the black band in the
+   bottom-left corner: black spikes with an 18° left edge and a vertical right edge,
+   one per frame the sweep took while the city was still rendering. Bands here are
+   axis-aligned boxes that fit the stage height (no 140%-tall skewed layer poking
+   past the stage); the slant is a clip-path and the motion a pure translateX from
+   fully off-left to fully off-right. Start timing and the final repaint: below and
+   in world-link.js. */
 @media (prefers-reduced-motion: no-preference) {
   .n-wipe i {
     top: 0 !important;
@@ -418,8 +420,13 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
   0% { transform: translateX(-100%); }
   100% { transform: translateX(100vw); }
 }
-/* belt and braces: world-link.js marks the wipe done 1.6 s after it appears, so a band
-   whose animation stalled on a heavy first load can never stay stuck on screen */
+/* Hold the wipe (bands off screen, layer's fade timer not running) until world-link.js
+   sees the page painted and idle and sets data-lite-go: the spikes only ever came from
+   the sweep's first half-second overlapping the city's first render. If the script never
+   runs, the held bands just stay off screen. */
+.n-wipe:not([data-lite-go]), .n-wipe:not([data-lite-go]) i { animation-play-state: paused !important; }
+/* world-link.js marks the wipe done 1.6 s after it starts, so a band whose animation
+   stalled can never stay stuck on screen */
 .n-wipe[data-lite-done] { display: none !important; }
 
 /* ---- 一键演示 button (top bar) --------------------------------------------- */

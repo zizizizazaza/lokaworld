@@ -83,6 +83,49 @@ const TYPES = [
   { id: 'retail', label: '散户', lag: [2, 3], w: 0.28, gain: 1.7 },
 ];
 
+// the city's nine institutions each trade by one formula (③ 机构级: one formula → one position).
+// Their orders move the price a little every day; 随便改 can swap a formula, change the size
+// or leave an institution out (assumption kind 'inst').
+export const FORMULAS = {
+  fund: { name: '跟基本面', verb: '买', rule: '哪个选项现在最可能，就买哪个', sign: 1 },
+  trend: { name: '追涨', verb: '追涨', rule: '哪个选项涨得最快，就追哪个', sign: 1 },
+  arb: { name: '反向', verb: '反向卖', rule: '哪个选项比大众预期贵得最多，就卖哪个', sign: -1 },
+  relay: { name: '转述', verb: '转发看好', idle: '观望', rule: '有新消息就放大转发，没有就不动', sign: 1, news: true },
+  short: { name: '唱空', verb: '唱空', rule: '赌最热门的选项会落空', sign: -1 },
+  event: { name: '只看消息', verb: '买', idle: '等消息', rule: '消息指向哪个选项，就买哪个', sign: 1, news: true },
+  follow: { name: '跟风', verb: '跟风买', idle: '定投', rule: '两天前 KOL 喊什么，今天就买什么', sign: 1 },
+  report: { name: '出报告', verb: '报告看好', idle: '研究中', rule: '只在有消息的那天表态', sign: 1, news: true },
+  tail: { name: '押冷门', verb: '押冷门', rule: '赌两头最便宜的那个极端选项', sign: 1 },
+};
+export const INST_DEFAULT = { BANK: 'fund', MER: 'trend', AUR: 'arb', PRESS: 'relay', STAR: 'short', CAFE: 'event', FARM: 'follow', LAB: 'report', ZERO: 'tail' };
+export const SIZES = [[0, '不参与'], [0.5, '轻仓'], [1, '原样'], [2.5, '重仓']];
+
+/** { BANK: { f, size }, … } for a version's assumptions (defaults where nothing was changed). */
+export function instConfig(assumptions = []) {
+  const cfg = Object.fromEntries(Object.entries(INST_DEFAULT).map(([k, f]) => [k, { f, size: 1 }]));
+  assumptions.filter((a) => a.kind === 'inst' && cfg[a.k]).forEach((a) => { cfg[a.k] = { f: a.f || cfg[a.k].f, size: a.size == null ? 1 : a.size }; });
+  return cfg;
+}
+
+/**
+ * What formula f picks given the market: price (now), prev (the day before), cons (what the
+ * crowd thought at the start), news (the option today's news points to, or null), news2
+ * (two days ago). → { bin, verb, quiet } — quiet = nothing to do today.
+ */
+export function pickBin(f, { price, prev, cons, news, news2 }) {
+  const F = FORMULAS[f] || FORMULAS.fund;
+  const top = argmax(price);
+  const idle = (bin) => ({ bin, verb: F.idle || '观望', quiet: true });
+  switch (f) {
+    case 'trend': return { bin: argmax(price.map((x, i) => x - prev[i])), verb: F.verb };
+    case 'arb': return { bin: argmax(price.map((x, i) => x - cons[i])), verb: F.verb };
+    case 'relay': case 'event': case 'report': return news != null ? { bin: news, verb: F.verb } : idle(top);
+    case 'follow': return news2 != null ? { bin: news2, verb: F.verb } : { bin: top, verb: F.idle };
+    case 'tail': return { bin: price[0] < price[price.length - 1] ? 0 : price.length - 1, verb: F.verb };
+    default: return { bin: top, verb: F.verb };
+  }
+}
+
 // --- storage -------------------------------------------------------------------------------------
 const KEY = 'loka.lite.periods.v1';
 export function loadPeriods() {
@@ -151,25 +194,35 @@ const argmax = (v) => v.indexOf(Math.max(...v));
 const round = (v, d = 3) => v.map((x) => Math.round(x * 10 ** d) / 10 ** d);
 
 /** One path: 20 days × (shock → info layer → decisions → clearing → books). */
-function runPath(topic, preset, r, detail) {
+function runPath(topic, shocks, r, detail, kolGain = 1, insts = []) {
   const lag = Object.fromEntries(TYPES.map((t) => [t.id, t.lag[0] + Math.floor(r() * (t.lag[1] - t.lag[0] + 1))]));
   const belief = Object.fromEntries(TYPES.map((t) => [t.id, topic.consensus.map((c) => Math.log(Math.max(c, 0.01)))]));
   const prices = [topic.consensus.slice()];
   const mood = [0, 1, 2, 3].map(() => gauss(r) * 0.32);   // path-level noise: seeds and arrival order differ
   const days = [];
+  const newsOn = {};
+  shocks.forEach((sh) => { if (newsOn[sh.day] == null) newsOn[sh.day] = sh.bin; });
+  let flow = [0, 0, 0, 0];   // the institutions' net orders, fading a little every day
   for (let d = 1; d <= DAYS; d++) {
     const arrived = [];
-    preset.shocks.forEach((sh) => {
+    shocks.forEach((sh) => {
       TYPES.forEach((t) => {
         if (sh.day + lag[t.id] !== d) return;
         // KOL re-broadcasts amplify the shock for whoever follows them (retail)
-        const amp = t.id === 'retail' ? 1.25 : 1;
+        const amp = t.id === 'retail' ? 1 + 0.25 * kolGain : t.id === 'kol' ? kolGain : 1;
         belief[t.id][sh.bin] += sh.s * 0.8 * t.gain * amp * (0.3 + 1.4 * r());
         arrived.push(t.label);
       });
     });
     TYPES.forEach((t) => { belief[t.id] = belief[t.id].map((x) => x + gauss(r) * 0.06); });
-    const logit = [0, 1, 2, 3].map((i) => TYPES.reduce((s, t) => s + t.w * belief[t.id][i], 0) + mood[i] * (d / DAYS));
+    const mkt = { price: prices[d - 1], prev: prices[Math.max(0, d - 2)], cons: topic.consensus, news: newsOn[d] ?? null, news2: newsOn[d - 2] ?? null };
+    flow = flow.map((x) => x * 0.85);
+    insts.forEach(({ f, size }) => {
+      if (!size) return;
+      const x = pickBin(f, mkt);
+      if (!x.quiet) flow[x.bin] += FORMULAS[f].sign * 0.05 * size;
+    });
+    const logit = [0, 1, 2, 3].map((i) => TYPES.reduce((s, t) => s + t.w * belief[t.id][i], 0) + mood[i] * (d / DAYS) + flow[i]);
     const price = softmax(logit);
     prices.push(price);
     if (detail) days.push({ day: d, arrived: [...new Set(arrived)], price: round(price), org: round(softmax(belief.org)) });
@@ -202,10 +255,37 @@ function orgChain(body, day, orgDist, shock, bins) {
   return lines;
 }
 
-/** 200 independent paths; mean closing price = the distribution (§3.2, §5.3). */
-export async function simulate(p) {
+// --- 沙盘: assumptions and versions ---------------------------------------------------------------
+// Stage 3 is a loop: run → read this version's conclusion → not happy? 质疑 / 补充 → rerun.
+// An assumption changes the inputs, never the seed, so v2 − v1 is exactly what you changed.
+//   { kind: 'weight', day, factor, text }   a piece of news counts more (factor > 1) or less
+//   { kind: 'drop',   day, text }           a piece of news is ignored
+//   { kind: 'add',    day, bin, s, text }   a piece of news nobody had
+//   { kind: 'kol',    gain, text }          how loud the KOL relay is (1 = as is)
+//   { kind: 'move',   day, to, text }       a piece of news arrives on another day
+//   { kind: 'inst',   k, f, size, text }    an institution trades by another formula / size (0 = out)
+export function applyAssumptions(shocks, assumptions = []) {
+  let list = shocks.map((sh) => ({ ...sh }));
+  let kolGain = 1;
+  for (const a of assumptions) {
+    if (a.kind === 'weight') list = list.map((sh) => (sh.day === a.day ? { ...sh, s: sh.s * a.factor, tuned: a.factor } : sh));
+    else if (a.kind === 'drop') list = list.filter((sh) => sh.day !== a.day);
+    else if (a.kind === 'add') list.push({ day: a.day, bin: a.bin, s: a.s || 0.34, text: a.news || a.text, kol: `「${(a.news || a.text).slice(0, 14)}」`, added: true });
+    else if (a.kind === 'kol') kolGain *= a.gain;
+  }
+  // moves last: weight / drop name a piece of news by the day it originally came
+  const moves = assumptions.filter((a) => a.kind === 'move');
+  if (moves.length) list = list.map((sh) => { const m = !sh.added && moves.find((a) => a.day === sh.day); return m ? { ...sh, day: m.to, movedFrom: sh.day } : sh; });
+  list.sort((x, y) => x.day - y.day);
+  return { shocks: list, kolGain };
+}
+
+function runAll(p, assumptions, salt = 0) {
   const preset = presetOf(p);
-  const seed = parseInt((p.topic.hash || '1234abcd').slice(0, 8), 16);
+  const { shocks, kolGain } = applyAssumptions(preset.shocks, assumptions);
+  const insts = Object.values(instConfig(assumptions));
+  // 随便重开 changes only the salt: same news, same rules, other random draws
+  const seed = (parseInt((p.topic.hash || '1234abcd').slice(0, 8), 16) ^ Math.imul(salt, 2654435761)) >>> 0;
   const r = rng(seed);
   const sum = [0, 0, 0, 0];
   const orgSum = [0, 0, 0, 0];
@@ -213,7 +293,7 @@ export async function simulate(p) {
   const converge = [];
   let first = null;
   for (let k = 0; k < PATHS; k++) {
-    const path = runPath(p.topic, preset, r, k === 0);
+    const path = runPath(p.topic, shocks, r, k === 0, kolGain, insts);
     if (k === 0) first = path;
     path.final.forEach((x, i) => { sum[i] += x; });
     path.orgFinal.forEach((x, i) => { orgSum[i] += x; });
@@ -225,12 +305,15 @@ export async function simulate(p) {
   const top = Math.max(...dist);
   const error = Math.round(Math.sqrt((top * (1 - top)) / PATHS) * 1000) / 1000;   // ≈ 3 pts at p ≈ 0.25–0.4
   const heavy = argmax(orgDist);
-  const shockOn = Object.fromEntries(preset.shocks.map((s) => [s.day, s]));
+  const shockOn = {};
+  shocks.forEach((sh) => { if (!shockOn[sh.day]) shockOn[sh.day] = sh; });
   const days = first.days.map((d) => {
     const sh = shockOn[d.day] || null;
     return {
       ...d,
       shock: sh ? sh.text : null,
+      shockBin: sh ? sh.bin : null,
+      added: !!(sh && sh.added),
       info: sh ? [`研究机构发报告：「${sh.text}」意味着第 ${sh.bin + 1} 档概率上升`, `KOL 转述：${sh.kol}`] : [],
       chain: orgChain(p.org.body, d.day, d.org, sh, p.topic.bins),
       volume: Math.round(800 + (sh ? 2400 * sh.s : 0) + d.day * 13),
@@ -238,15 +321,70 @@ export async function simulate(p) {
   });
   const posLabels = Object.values(p.org.body.positions).map((x) => x.label);
   const reasoning = [
-    `${posLabels[0] || '研究'}：${preset.shocks.filter((s) => s.bin === heavy).map((s) => s.text).slice(0, 2).join('；') || '综合 20 天的消息'}，指向第 ${heavy + 1} 档`,
-    `反向证据：${preset.shocks.filter((s) => s.bin !== heavy).map((s) => s.text).slice(0, 2).join('；')}`,
+    `${posLabels[0] || '研究'}：${shocks.filter((sh) => sh.bin === heavy).map((sh) => sh.text).slice(0, 2).join('；') || '综合 20 天的消息'}，指向第 ${heavy + 1} 档`,
+    `反向证据：${shocks.filter((sh) => sh.bin !== heavy).map((sh) => sh.text).slice(0, 2).join('；') || '没有'}`,
     `200 条路径里，第 ${argmax(dist) + 1} 档在 ${winners[argmax(dist)]} 条里收盘最高`,
     `${posLabels[1] || '决策'}：押第 ${heavy + 1} 档最重`,
   ];
-  p.sim = { dist, error, heavy, winners, converge, prices: first.prices, days, reasoning, ran_at: new Date().toISOString() };
-  // a question already shown in the city has fixed odds: land the 200-path mean on them
-  if (p.target) pinTo(p.sim, p.target.map((x) => x / 100));
+  if (assumptions.length) reasoning.push(`这一版的前提假设：${assumptions.map((a) => a.text).join('；')}`);
+  return { dist, error, heavy, winners, converge, prices: first.prices, days, shocks, kolGain, reasoning, ran_at: new Date().toISOString() };
+}
+
+const normalize = (v) => { const t = v.reduce((a, b) => a + b, 0); return v.map((x) => x / t); };
+
+/**
+ * 200 independent paths; mean closing price = the distribution (§3.2, §5.3), under the
+ * period's current assumptions. Every run is kept as a version (第 N 版) so the sandbox
+ * can compare them and the envelope can name the one that was sealed.
+ */
+export async function simulate(p) {
+  const assumptions = p.assumptions || [];
+  const salt = p.salt || 0;
+  const sim = runAll(p, assumptions, salt);
+  // a question already shown in the city has fixed odds for its first version; later
+  // versions move from there by exactly what the assumptions moved the raw run
+  if (p.target) {
+    let target = p.target.map((x) => x / 100);
+    if (assumptions.length || salt) {
+      const base = runAll(p, [], 0);
+      target = round(normalize(target.map((t, i) => Math.max(0.01, t + sim.dist[i] - base.dist[i]))));
+    }
+    pinTo(sim, target);
+  }
+  sim.version = ((p.versions || []).length) + 1;
+  sim.assumptions = JSON.parse(JSON.stringify(assumptions));
+  sim.salt = salt;
+  p.sim = sim;
+  p.versions = [...(p.versions || []), { n: sim.version, assumptions: sim.assumptions, salt, reroll: !!p.rerolling, dist: sim.dist, heavy: sim.heavy, error: sim.error, org: p.org.name, at: sim.ran_at }];
+  delete p.rerolling;
+  p.convPlayed = false;
   p.stage = 'seal';
+}
+
+/**
+ * 随便重开: the same assumptions with another random seed — another 200 runs of the same
+ * world. If the conclusion barely moves, it is not luck.
+ */
+export async function reroll(p) {
+  p.assumptions = JSON.parse(JSON.stringify((p.sim && p.sim.assumptions) || p.assumptions || []));
+  let salt = p.salt || 0;
+  while (salt === (p.salt || 0)) salt = 1 + Math.floor(Math.random() * 0x7ffffffe);
+  p.salt = salt;
+  p.rerolling = true;
+  await simulate(p);
+}
+
+/** Go back to an earlier version (before sealing): its assumptions become current again. */
+export async function useVersion(p, n) {
+  const v = (p.versions || []).find((x) => x.n === n);
+  if (!v) return;
+  const keep = p.versions;
+  p.assumptions = JSON.parse(JSON.stringify(v.assumptions));
+  p.salt = v.salt || 0;
+  p.versions = keep.filter((x) => x.n < n);
+  await simulate(p);
+  p.versions = keep;
+  p.sim.version = n;
 }
 
 // --- 封存 --------------------------------------------------------------------------------------
@@ -268,7 +406,9 @@ export function envelopeContent(p) {
     probability_tree: { bin_1: s.dist[0], bin_2: s.dist[1], bin_3: s.dist[2], bin_4: s.dist[3] },
     sampling_error: s.error,
     reasoning_chain: s.reasoning.join(' / '),
-    assumption_version: 'v3',
+    assumption_version: 'v' + (p.sim.version || 1),
+    assumptions: (p.sim.assumptions || []).map((a) => a.text),
+    random_seed: p.sim.salt || 0,
     falsification_condition: presetOf(p).falsify,
     ontology_fingerprint: p.org.fingerprint,
     topic_ref: p.topic.hash,

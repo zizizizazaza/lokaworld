@@ -1,0 +1,18 @@
+/*
+ * 只演文明模拟的题目推演。人生推演那条线（合伙 / 相处 / 判断的地块、居民、对话、关系）
+ * 在 v5-lite 里先隐藏，不删：build.mjs 里 CIV_ONLY = false 就恢复（这个文件和
+ * window.LiteCivOnly 开关一起不再注入）。地块、居民气泡、出题面板的「推演我自己」
+ * 由 world.html 的规则按 window.LiteCivOnly 关掉；这里只收工具栏的三个按钮。
+ */
+.lite-life,
+[data-life="true"] { display: none !important; }
+
+/* 居民: the walkers stay as street life, but without names, AI twins or the
+   resident detail they open (those are the 人生推演 line) */
+.c-bead .c-tag { display: none !important; }
+.c-bead { pointer-events: none !important; }
+.c-bead svg g:has(ellipse[stroke="#5FB6DD"]) { display: none !important; }
+
+/* the institutions get rooftop markers (world-link.js) instead of v5's small chips and
+   floating action tags */
+.o-chip, .n-disc, .q-act { display: none !important; }

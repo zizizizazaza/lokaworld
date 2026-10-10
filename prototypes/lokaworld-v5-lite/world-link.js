@@ -20,8 +20,13 @@
 
 import {
   LAYERS, VENDORS, DAYS, PATHS, VERIFY_STEPS, loadPeriods, savePeriod, getPeriod, deletePeriod,
-  availableOrgs, simulate, sealChecks, seal, verify, worldPeriod, toUserQ,
+  availableOrgs, simulate, reroll, useVersion, sealChecks, seal, verify, worldPeriod, toUserQ,
 } from './period.js';
+import {
+  ORGS, ORG_BY_KEY, FORMULAS, INST_DEFAULT, SIZES, dayPositions, divergence, mapActs, arcLinks, oddsAt,
+  challengeOptions, versionDelta, askList, answer, formulaOf, shortBins,
+} from './sandbox.js';
+import { fingerprint } from './ontology.js';
 import { BINS, QUESTIONS, setResult, resetPeriod } from './state.js';
 import { stepsList, ceremony, failText, acc as accOf } from './settle-view.js';
 
@@ -64,7 +69,15 @@ function sv(tag, attrs = {}, ...kids) {
 }
 
 // --- current question ---------------------------------------------------------------------
-const mirrorOf = (qid, QD) => loadPeriods().find((p) => p.world && p.world.qid === qid && p.world.hash === QD.hash) || null;
+// the city asks for the period many times per frame: parse storage only when it changed
+let pcache = { raw: undefined, list: [] };
+function periodsCached() {
+  let raw = null;
+  try { raw = localStorage.getItem('loka.lite.periods.v1'); } catch (e) { /* ignore */ }
+  if (raw !== pcache.raw) pcache = { raw, list: loadPeriods() };
+  return pcache.list;
+}
+const mirrorOf = (qid, QD) => periodsCached().find((p) => p.world && p.world.qid === qid && p.world.hash === QD.hash) || null;
 const binsOf = (QD) => (QD.bins || BINS).map((b) => b.replace(/（.*）$/, ''));
 function current() {
   const app = comp();
@@ -77,8 +90,36 @@ function current() {
   return { app, st, qid, QD, ws: qa.stage || 'idle', day: qa.day || 0, p: mirrorOf(qid, QD) };
 }
 
+const mirrorFor = (qid) => { const QD = (window.LiteQS || {})[qid]; return QD ? mirrorOf(qid, QD) : null; };
 window.LiteLink = {
-  envHash(qid) { const QS = window.LiteQS || {}; const QD = QS[qid]; const p = QD && mirrorOf(qid, QD); return p && p.envelope ? p.envelope.hash : ''; },
+  envHash(qid) { const p = mirrorFor(qid); return p && p.envelope ? p.envelope.hash : ''; },
+  /** the card's numbers = this period's current version (and its settlement, once opened) */
+  override(qid, QD) {
+    const p = mirrorOf(qid, QD);
+    if (!p || !p.sim) return null;
+    const o = { pf: oddsAt(p, 20) };
+    if (p.settle) { o.brier = p.settle.scores.brier.toFixed(2); o.cons = p.settle.scores.consensus.toFixed(2); o.hit = p.settle.hit; }
+    return o;
+  },
+  /** card + exchange-board odds for the city's day (the run on days 1–19, the version's result after) */
+  odds(qid, day, stage) {
+    const p = mirrorFor(qid);
+    if (!p || !p.sim || stage === 'idle') return null;
+    return oddsAt(p, stage === 'sim' ? Math.max(1, day) : 20);
+  },
+  /** ③ on the map: what a few institutions did that day, each by its own formula */
+  acts(qid, day) { const p = mirrorFor(qid); return p && p.sim && day > 0 ? mapActs(p, Math.min(day, DAYS)) : null; },
+  /** ② on the map: who passed what to whom that day, from the run (null = the city's own) */
+  links(qid, day) { const p = mirrorFor(qid); return p && p.sim && day > 0 ? arcLinks(p, Math.min(day, DAYS)) : null; },
+  /** after 开奖 a built-in question can still be run (and rerun) as long as it isn't sealed */
+  canRun(qid) { const p = mirrorFor(qid); return !p || !p.envelope; },
+  /** an institution's position on its chip and card */
+  fav(k) {
+    const c = current();
+    if (!c || !c.p || !c.p.sim) return null;
+    const x = dayPositions(c.p, c.ws === 'sim' ? Math.max(1, c.day) : 20)[k];
+    return x ? x.text : null;
+  },
 };
 
 const pending = new Set();
@@ -182,7 +223,7 @@ function renderSlot() {
   const c = current();
   if (!slot || !c) return;
   const { qid, QD, ws, p } = c;
-  const key = [qid, QD.hash, ws, p ? p.id + rankP(p) + p.org.ontology_id : '-', activeOrgId()].join('|');
+  const key = [qid, QD.hash, ws, ws === 'sim' ? Math.floor(c.day / 4) : '', p ? p.id + rankP(p) + p.org.ontology_id + 'v' + (p.sim ? p.sim.version : 0) + '/' + (p.versions || []).length : '-', activeOrgId()].join('|');
   if (slot.dataset.key === key) return;
   slot.dataset.key = key;
 
@@ -211,8 +252,34 @@ function renderSlot() {
     sealed: ['看信封 · 保险箱 →', () => openPanel('vault')],
     settled: ['看拆封核对 →', () => { const m = mirrorOf(qid, QD); if (m) openPanel('settle', m.id); }],
   }[ws];
-  const link = go ? el('button', { type: 'button', class: 'lq-go', onclick: go[1] }, go[0]) : el('span', { class: 'lq-k' }, '点「开始」后，推演台会显示你的组织每天怎么决策');
-  slot.replaceChildren(orgRow, link);
+  const link = go ? el('button', { type: 'button', class: 'lq-go', onclick: go[1] }, go[0]) : el('span', { class: 'lq-k' }, '点「开始」，看城里的 AI 们怎么演这道题');
+  slot.replaceChildren(...[orgRow, versionBlock(c), link].filter(Boolean));
+}
+
+// 第 N 版 / 比上一版 / 分歧度 / 质疑 · 补充 — the sandbox loop on the card
+function versionBlock(c) {
+  const { p, ws } = c;
+  if (!p || !p.sim || ws === 'idle') return null;
+  const vs = p.versions || [];
+  const cur = p.sim.version || 1;
+  const open = ws === 'done';
+  const delta = versionDelta(p);
+  const dv = ws === 'sim' ? divergence(p, Math.max(1, c.day)) : divergence(p, 20);
+  return el('div', { class: 'lq-ver' },
+    el('div', { class: 'lq-ver-h' },
+      el('span', { class: 'lq-k' }, ws === 'sim' ? '推演中' : RANK_W[ws] >= 3 ? '锁进去的是' : '当前版本'),
+      vs.length > 1 && open
+        ? el('span', { class: 'lq-vs', role: 'group', 'aria-label': '版本' }, vs.map((v) => el('button', { type: 'button', class: v.n === cur ? 'on' : '', 'aria-pressed': v.n === cur ? 'true' : 'false', onclick: async () => { if (v.n === cur) return; const pp = getPeriod(p.id); await useVersion(pp, v.n); savePeriod(pp); c.app.setState({}); say(`切回第 ${v.n} 版`); } }, `v${v.n}`)))
+        : el('b', {}, `第 ${cur} 版`),
+      dv ? el('span', { class: 'lq-dv' + (dv.v >= 0.5 ? ' hi' : '') }, `分歧度 ${dv.pct}% · ${dv.label}`) : null),
+    delta && ws !== 'sim' ? el('div', { class: 'lq-delta' }, (vs.find((v) => v.n === cur) || {}).reroll
+      ? `比第 ${delta.from} 版（只换了随机种子）：${delta.moves.length ? delta.text : '几乎没变，说明结论不是运气'}`
+      : `比第 ${delta.from} 版：${delta.text}`) : null,
+    (p.sim.assumptions || []).length ? el('div', { class: 'lq-asm' }, '前提假设：' + p.sim.assumptions.map((a) => a.text).join('；')) : null,
+    open ? el('div', { class: 'lq-loop' },
+      el('button', { type: 'button', class: 'lq-q', onclick: () => openPanel('challenge') }, '不满意：质疑 / 补充'),
+      el('button', { type: 'button', class: 'lq-q ghost', title: '前提不变，换一组随机数再跑 200 次', onclick: doReroll }, '随便重开'),
+      el('span', { class: 'lq-k' }, '满意就点下面的「锁进保险箱」')) : null);
 }
 
 // --- the map layer: HQ + 保险箱 ------------------------------------------------------------
@@ -231,21 +298,55 @@ function renderMap() {
     if (line) bubble = { blocked: !!blocked, day: d.day, who: `${line.who} · ${line.act}`, text: line.text };
   }
   const open = ui.kind === 'sim' || ui.kind === 'org';
-  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault'].join('|');
+  const dv = p && p.sim && ws !== 'idle' ? divergence(p, ws === 'sim' ? Math.max(1, day) : 20) : null;
+  const sel = c.st.selOrg || '';
+  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault', dv ? dv.pct : '', p && p.sim ? p.sim.version : 0, sel].join('|');
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const lockSvg = sv('svg', { viewBox: '0 0 16 18', width: 12, height: 13, 'aria-hidden': 'true' }, sv('rect', { x: 2, y: 8, width: 12, height: 9, rx: 1.5, fill: '#111214' }), sv('path', { d: 'M4.5 8 V5.5 a3.5 3.5 0 0 1 7 0 V8', fill: 'none', stroke: '#111214', 'stroke-width': 2 }));
   layer.replaceChildren(...[
+    // printed on the model, like 异环's CITY TYCOON: across the sky and on the base plate
+    el('span', { class: 'lk-print sky', 'aria-hidden': 'true' }, 'CIVILIZATION'),
+    el('span', { class: 'lk-print ground', 'aria-hidden': 'true' }, 'LOKA SANDBOX', el('small', {}, 'NEVER STOP SIMULATING · 沙盘 · 第 1 期')),
+    ...orgMarkers(c, sel),
     el('span', { class: 'nte-ring' + (ws === 'sim' ? ' live' : '') + (open ? ' pk' : ''), style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-hidden': 'true' }),
     el('button', { type: 'button', class: 'lk-mark', style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-label': `你的组织：${org.name}`, onclick: () => openPanel(ws === 'idle' ? 'org' : 'sim') },
       el('span', { class: 'nte-tag' + (open ? ' on' : '') }, el('i', { 'aria-hidden': 'true' }, '◆'), el('span', {}, el('b', {}, org.name), el('small', {}, ws === 'sim' ? `推演中 · 第 ${day} 天` : '你的组织 · 参与推演')))),
     bubble ? el('div', { class: 'lk-bubble nte-paper' + (bubble.blocked ? ' blocked' : ''), style: `left:${HQ.l}%;top:${HQ.t}%` },
       el('span', { class: 'lk-bub-h' }, el('b', {}, `D${bubble.day}`), bubble.who, bubble.blocked ? el('span', { class: 'nte-chip r' }, '被规矩拦下') : null),
       el('span', { class: 'lk-bub-t' }, bubble.text)) : null,
+    dv ? el('div', { class: 'lk-dv' + (dv.v >= 0.5 ? ' hi' : ''), style: 'left:50%;top:52%', title: '参与者之间的意见有多分散' }, el('b', {}, `分歧度 ${dv.pct}%`), dv.label) : null,
     el('span', { class: 'nte-ring' + (ui.kind === 'vault' ? ' pk' : ''), id: 'lk-vault-ring', style: `left:${VAULT.l}%;top:${VAULT.t}%`, 'aria-hidden': 'true' }),
     el('button', { type: 'button', class: 'lk-mark', id: 'lk-vault', style: `left:${VAULT.l}%;top:${VAULT.t}%`, 'aria-label': `保险箱，里面有 ${sealedN} 个信封`, onclick: () => openPanel('vault') },
       el('span', { class: 'nte-tag' + (ui.kind === 'vault' ? ' on' : '') }, el('i', { 'aria-hidden': 'true' }, lockSvg), el('span', {}, el('b', {}, '保险箱'), el('small', {}, sealedN ? `${sealedN} 个信封 · 开奖才打开` : '还没有信封')))),
   ].filter(Boolean));
+}
+
+/**
+ * ③ on the map: each institution as a rooftop marker (like 异环's 大亨等级 — big italic
+ * name, a small EN line, yellow rings on the roof). The line under the name is its
+ * position by its own formula; the rings light up on the days it acts.
+ */
+function orgMarkers(c, sel) {
+  const { p, ws, day } = c;
+  const live = p && p.sim && ws !== 'idle';
+  const d = ws === 'sim' ? Math.max(1, day) : 20;
+  const pos = live ? dayPositions(p, d) : {};
+  const acting = live && ws === 'sim' ? new Set(mapActs(p, d).map(([k]) => k)) : new Set();
+  return ORGS.map((o) => {
+    const x = pos[o.k];
+    const state = !live ? 'idle' : x && x.out ? 'out' : acting.has(o.k) ? 'act' : x && x.quiet ? 'quiet' : 'on';
+    return el('button', {
+      type: 'button', class: `lk-org ${state}${sel === o.k ? ' sel' : ''}`, style: `left:${o.ml || o.l}%;top:${o.mt || o.t}%`,
+      'aria-label': `${o.name}：${x ? x.text : '待推演'}`,
+      onclick: () => { const app = comp(); app.setState({ selOrg: sel === o.k ? '' : o.k, sel: '', creating: false, connecting: false, manual: false }); },
+    },
+    el('span', { class: 'lk-org-rings', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
+    el('span', { class: 'lk-org-tag' },
+      el('b', {}, o.name),
+      el('small', {}, `LOKA · ${o.en}`),
+      el('em', {}, x ? x.text : live ? '观望' : '待推演')));
+  });
 }
 
 function flyEnvelope() {
@@ -257,10 +358,40 @@ function flyEnvelope() {
   setTimeout(() => { env.remove(); const v = document.getElementById('lk-vault-ring'); if (v) { v.classList.remove('glow'); void v.offsetWidth; v.classList.add('glow'); } }, 1200);
 }
 
+// --- HUD: big next-step button (bottom right), like 大亨等级 ----------
+const ctaEl = el('div', { class: 'lk-cta-wrap' });
+document.body.append(ctaEl);
+
+/** The one next step for the question on the card, as a big orange button. */
+function renderCta() {
+  const c = current();
+  if (!c) return;
+  const { p, ws, qid, day } = c;
+  const click = (sel) => () => { const b = document.querySelector(sel); if (b) b.click(); };
+  const step = {
+    idle: ['开始推演', 'START', click('[data-guide="g-q"]')],
+    sim: [`推演中 ${day}/20`, 'RUNNING · 点开看推演台', () => openPanel('sim')],
+    done: ['锁进保险箱', 'SEAL', () => openPanel('seal')],
+    sealed: c.st.settled ? ['看保险箱', 'NEXT PERIOD', () => openPanel('vault')] : ['快进开奖', 'OPEN', click('[data-guide="g-ff"]')],
+    settled: ['看开奖报告', 'REPORT', () => { if (p) location.href = `org.html#report-${p.id}`; }],
+  }[ws];
+  const hidden = !!ui.kind || !step || !!(c.st.launch || c.st.selOrg);
+  const key = [ws, day, qid, hidden, demo.step].join('|');
+  if (ctaEl.dataset.key === key) return;
+  ctaEl.dataset.key = key;
+  if (hidden || demo.step >= 0) { ctaEl.replaceChildren(); return; }
+  ctaEl.replaceChildren(...[
+    ws === 'done' ? el('button', { type: 'button', class: 'lk-cta-sub', onclick: () => openPanel('challenge') }, '不满意？质疑 / 补充') : null,
+    el('button', { type: 'button', class: 'lk-cta' + (ws === 'sim' ? ' busy' : ''), onclick: step[2] },
+      el('span', { class: 'lk-cta-bg', 'aria-hidden': 'true' }, 'CIVILIZATION'),
+      el('b', {}, step[0]),
+      el('small', {}, step[1]))].filter(Boolean));
+}
+
 // --- panels -------------------------------------------------------------------------------
 const layerEl = el('div', { class: 'lk-layer' });
 document.body.append(layerEl);
-const ui = { kind: null, pid: null, selDay: null, conv: null, convTimer: null, verify: null, closedSim: {}, runId: 0 };
+const ui = { kind: null, pid: null, selDay: null, conv: null, convTimer: null, verify: null, closedSim: {}, runId: 0, draft: null, draftOrg: null, noteText: '', noteBin: null, chat: {} };
 
 function closePanel() {
   if (ui.kind === 'sim') { const c = current(); if (c && c.p) ui.closedSim[c.p.id] = true; }
@@ -270,6 +401,7 @@ function closePanel() {
   layerEl.replaceChildren();
   rendered = '';
   renderMap();
+  renderCta();
   if (location.hash === '#vault') history.replaceState(null, '', location.pathname + location.search);
 }
 function openPanel(kind, pid) {
@@ -279,6 +411,7 @@ function openPanel(kind, pid) {
   renderPanel();
   if (kind === 'settle') runCeremony();
   renderMap();
+  renderCta();
   const x = layerEl.querySelector('.nte-close');
   if (x) x.focus({ preventScroll: true });
 }
@@ -294,7 +427,7 @@ const modal = (narrow, ...kids) => [el('div', { class: 'lk-scrim', onclick: clos
 let rendered = '';
 function renderPanel() {
   if (!ui.kind) return;
-  const fn = { sim: panelSim, seal: panelSeal, sealed: panelSealed, settle: panelSettle, settled: panelSettled, vault: panelVault, org: panelOrg }[ui.kind];
+  const fn = { sim: panelSim, challenge: panelChallenge, ask: panelAsk, seal: panelSeal, sealed: panelSealed, settle: panelSettle, settled: panelSettled, vault: panelVault, org: panelOrg }[ui.kind];
   const out = fn();
   if (!out) { if (ui.kind) closePanel(); return; }
   const scroll = layerEl.querySelector('.lk-sim-main') || layerEl.querySelector('.lk-body');
@@ -362,15 +495,22 @@ function panelSim() {
   const blocked = d.chain.find((x) => x.blocked);
   const row = (n, t, body, cls) => el('div', { class: 'nte-row' + (cls ? ' ' + cls : '') },
     el('span', { class: 'nte-num' }, el('b', {}, n), el('small', {}, 'step')), el('div', {}, el('div', { class: 't' }, t), body));
+  const pos = dayPositions(p, sel);
+  const dOdds = oddsAt(p, sel);
+  const dDv = divergence(p, sel);
   const rows = el('div', { class: 'lk-steps' },
-    row(1, '消息来了', el('div', { class: 'd' }, d.shock ? `「${d.shock}」 · 先到 ${d.arrived.join('、') || '—'}` : (d.arrived.length ? `前几天的消息今天才传到 ${d.arrived.join('、')}` : '没有新消息'))),
-    row(2, '研究所和 KOL', el('div', { class: 'd' }, d.info.length ? d.info.map((x) => el('div', {}, x)) : '安静的一天')),
-    row(3, `${p.org.name} 内部决策`, el('div', { class: 'lk-chain' }, d.chain.filter((x, i) => i === 0 || x.blocked || /押第/.test(x.text)).map((x) => el('div', { class: x.blocked ? 'blk' : '' }, el('b', {}, `${x.who} · ${x.act}`), x.text))), blocked ? 'fail' : 'cur'),
-    row(4, '成交', el('div', { class: 'd' }, `${d.volume} 手 · ` + d.price.map((v, i) => `${bins[i]} ${pct(v)}`).join(' / '))),
-    row(5, '记账', el('div', { class: 'd' }, `${p.org.name}现在看：` + d.org.map((v, i) => `${bins[i]} ${pct(v)}`).join(' / '))));
+    row(1, '消息进来', el('div', { class: 'd' }, d.shock ? [`「${d.shock}」 · 先到 ${d.arrived.join('、') || '—'}`, d.added ? el('span', { class: 'nte-chip pk lk-added' }, '你补充的假设') : null] : (d.arrived.length ? `前几天的消息今天才传到 ${d.arrived.join('、')}` : '没有新消息'))),
+    row(2, '研究机构出报告、大 V 转述', el('div', { class: 'd' }, d.info.length ? d.info.map((x) => el('div', {}, x)) : '安静的一天')),
+    row(3, '各家决策', el('div', {},
+      el('div', { class: 'lk-k' }, '机构级 · 一个公式出仓位（点一家问它）'),
+      el('div', { class: 'lk-insts' }, ORGS.map((o) => el('button', { type: 'button', class: 'lk-inst' + (pos[o.k] && pos[o.k].quiet ? ' q' : ''), onclick: () => openPanel('ask', o.k), title: o.rule }, el('b', {}, o.name), pos[o.k] ? pos[o.k].text : ''))),
+      el('div', { class: 'lk-k lk-posrow' }, `拆到岗位 · ${p.org.name}（点一个岗位问它）`,
+        Object.values(p.org.body.positions).map((x, i, all) => [el('button', { type: 'button', class: 'lk-pos', onclick: () => openPanel('ask', 'pos:' + x.label) }, x.label), i < all.length - 1 ? el('span', { 'aria-hidden': 'true' }, '→') : null]).flat()),
+      el('div', { class: 'lk-chain' }, d.chain.filter((x, i) => i === 0 || x.blocked || /押第/.test(x.text)).map((x) => el('div', { class: x.blocked ? 'blk' : '' }, el('b', {}, `${x.who} · ${x.act}`), x.text)))), blocked ? 'fail' : 'cur'),
+    row(4, '汇总', el('div', { class: 'd' }, el('div', {}, dOdds.map((v, i) => `${bins[i]} ${v}%`).join(' / ')), el('div', { class: 'lk-dvline' + (dDv.v >= 0.5 ? ' hi' : '') }, `分歧度 ${dDv.pct}% · ${dDv.label}`))));
 
   const top = el('div', { class: 'lk-sim-top' },
-    el('span', { class: 'nte-num lk-bignum' }, el('b', {}, sel), el('small', {}, `day / ${DAYS}`)),
+    el('span', { class: 'nte-num lk-bignum' }, el('b', {}, sel), el('small', {}, `day / ${DAYS} · v${sim.version || 1}`)),
     el('div', { class: 'lk-sim-tt' }, el('div', { class: 'lk-sim-title' }, `第 ${sel} 天`), el('div', { class: 'lk-sub' }, blocked ? '规矩拦下了一步' : d.shock ? '有新消息' : '平静的一天')),
     running ? el('span', { class: 'nte-chip pk' }, '推演中') : el('span', { class: 'nte-chip g' }, '20 天跑完'));
 
@@ -382,16 +522,218 @@ function panelSim() {
     : el('div', { class: 'lk-sim-foot' },
       el('div', { class: 'lk-row' },
         el('span', { class: 'nte-num' }, el('b', {}, Math.min(PATHS, k * 10)), el('small', {}, `runs / ${PATHS}`)),
-        el('span', { class: 'lk-sub', style: 'text-align:right' }, ui.conv != null ? '重演中…' : `可能偏差 ±${(sim.error * 100).toFixed(1)}% · ${p.org.name}押得最重：${bins[sim.heavy]}`)),
+        el('span', { class: 'lk-sub', style: 'text-align:right' }, ui.conv != null ? '重演中…' : `第 ${sim.version || 1} 版的结论 · 分歧度 ${divergence(p, 20).pct}%（${divergence(p, 20).label}）· ${p.org.name}押得最重：${bins[sim.heavy]}`)),
       el('div', { class: 'nte-bar' }, el('i', { style: `width:${(k / sim.converge.length) * 100}%` })),
       el('div', { class: 'nte-dist' }, dist.map((v, i) => el('div', { class: 'r' + (i === topI ? ' top' : '') }, el('span', {}, bins[i]),
         el('span', { class: 'track' }, el('span', { class: 'fill', style: `width:${v * 100}%` }), ui.conv == null ? el('span', { class: 'err', style: `left:${Math.max(0, v - sim.error) * 100}%;width:${sim.error * 200}%` }) : null),
         el('b', {}, pct(v))))),
-      el('div', { class: 'lk-row', style: 'justify-content:flex-end' }, xlink, ws === 'done' && ui.conv == null ? el('button', { type: 'button', class: 'nte-pill y', onclick: () => openPanel('seal') }, '锁进保险箱 →') : null));
+      el('div', { class: 'lk-row', style: 'justify-content:flex-end' }, xlink,
+        ws === 'done' && ui.conv == null ? el('button', { type: 'button', class: 'nte-pill ghost sm', onclick: () => openPanel('challenge') }, '不满意：质疑 / 补充') : null,
+        ws === 'done' && ui.conv == null ? el('button', { type: 'button', class: 'nte-pill y', onclick: () => openPanel('seal') }, '满意，锁进保险箱 →') : null));
 
   return side(head('推演台', QD.title),
     el('div', { class: 'lk-body lk-sim' }, days, el('div', { class: 'lk-sim-main' }, top, rows)),
     foot);
+}
+
+// 质疑 / 补充 ---------------------------------------------------------------------------------
+// The sandbox's 「不满意」 branch: push back on the news, add what was missed, turn the KOL
+// relay up or down, swap the organisation — then rerun the city as the next version.
+const sameNews = (a, day) => (a.kind === 'weight' || a.kind === 'drop') && a.day === day;
+function setNews(day, a) {
+  ui.draft = ui.draft.filter((x) => !sameNews(x, day));
+  if (a) ui.draft.push(a);
+  renderPanel();
+}
+function toggleDraft(a) {
+  const i = ui.draft.findIndex((x) => x.kind === a.kind && x.text === a.text);
+  if (i >= 0) ui.draft.splice(i, 1);
+  else {
+    if (a.kind === 'kol') ui.draft = ui.draft.filter((x) => x.kind !== 'kol');
+    ui.draft.push(a);
+  }
+  renderPanel();
+}
+
+const moveOf = (day) => ui.draft.find((a) => a.kind === 'move' && a.day === day);
+function setMove(n, to) {
+  ui.draft = ui.draft.filter((x) => !(x.kind === 'move' && x.day === n.day));
+  if (to !== n.day) ui.draft.push({ kind: 'move', day: n.day, to, text: `「${n.text}」改成第 ${to} 天${to < n.day ? '就' : '才'}到` });
+  renderPanel();
+}
+const instOf = (k) => { const a = ui.draft.find((x) => x.kind === 'inst' && x.k === k); return a ? { f: a.f || INST_DEFAULT[k], size: a.size } : { f: INST_DEFAULT[k], size: 1 }; };
+function setInst(k, f, size) {
+  ui.draft = ui.draft.filter((x) => !(x.kind === 'inst' && x.k === k));
+  if (f !== INST_DEFAULT[k] || size !== 1) {
+    const name = ORG_BY_KEY[k].name;
+    const bits = [f !== INST_DEFAULT[k] ? `改用「${FORMULAS[f].name}」` : '', size > 1 ? '重仓' : size > 0 && size < 1 ? '轻仓' : ''].filter(Boolean);
+    ui.draft.push({ kind: 'inst', k, f, size, text: size === 0 ? `${name}：这一版不参与` : `${name}：${bits.join('、')}` });
+  }
+  renderPanel();
+}
+
+/** 随便重开: the same assumptions, another random seed, another 200 runs. */
+async function doReroll() {
+  const c = current();
+  if (!c || !c.p || !c.p.sim) return;
+  const p = getPeriod(c.p.id);
+  ui.draft = null; ui.draftOrg = null;
+  await reroll(p);
+  savePeriod(p);
+  closePanel();
+  replayCity(c.qid);
+  say(`第 ${p.sim.version} 版：前提不变，换了一组随机数重开`);
+}
+
+function panelChallenge() {
+  const c = current();
+  if (!c || !c.p || !c.p.sim) return null;
+  const { p } = c;
+  if (!ui.draft) ui.draft = JSON.parse(JSON.stringify(p.assumptions || []));
+  if (!ui.draftOrg) ui.draftOrg = p.org.ontology_id;
+  const opt = challengeOptions(p);
+  const bins = shortBins(p);
+  const odds = oddsAt(p, 20);
+  const dv = divergence(p, 20);
+  const next = ((p.versions || []).length) + 1;
+  const newsState = (day) => { const x = ui.draft.find((a) => sameNews(a, day)); return !x ? 'as' : x.kind === 'drop' ? 'drop' : x.factor > 1 ? 'up' : 'down'; };
+  const seg = (on, label, fn) => el('button', { type: 'button', class: 'lk-seg' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: fn }, label);
+  const orgs = availableOrgs();
+  const kol = (ui.draft.find((a) => a.kind === 'kol') || { gain: 1 }).gain;
+  const changed = JSON.stringify(ui.draft) !== JSON.stringify(p.sim.assumptions || []) || ui.draftOrg !== p.org.ontology_id;
+
+  return modal(false,
+    el('div', { class: 'nte-sheet' },
+      el('div', { class: 'nte-sheet-h' },
+        el('div', { class: 'nte-sheet-tt' }, el('h2', { class: 'lk-title', id: 'lk-title' }, '质疑 / 补充'), el('span', { class: 'lk-sub' }, `改了前提，城里按新的假设重跑一遍，得到第 ${next} 版；两版的结论可以并排比`)),
+        el('span', { class: 'nte-badge' }, el('b', {}, `v${p.sim.version || 1}`), el('small', {}, '当前版本'))),
+      el('button', { type: 'button', class: 'nte-close nte-sheet-x', 'aria-label': '关闭', onclick: closePanel }, '✕'),
+      el('div', { class: 'lk-body nte-sheet-b' },
+        el('div', { class: 'lk-cnow' }, el('span', { class: 'lk-k' }, `第 ${p.sim.version || 1} 版的结论`), el('b', {}, odds.map((v, i) => `${bins[i]} ${v}%`).join(' · ')), el('span', { class: 'lk-dvline' + (dv.v >= 0.5 ? ' hi' : '') }, `分歧度 ${dv.pct}% · ${dv.label}`)),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '质疑：这些消息看得对吗？'),
+          opt.news.map((n) => el('div', { class: 'nte-row lk-crow' },
+            el('span', { class: 'nte-num' }, el('b', {}, n.day), el('small', {}, 'day')),
+            el('div', {}, el('div', { class: 't' }, n.text),
+              el('div', { class: 'd lk-when' }, '第',
+                el('select', { class: 'nte-sel lk-day', 'aria-label': '这条消息第几天到', onchange: (e) => setMove(n, +e.target.value) },
+                  Array.from({ length: 19 }, (_, i) => i + 1).map((d) => el('option', { value: d, selected: d === ((moveOf(n.day) || {}).to || n.day) ? true : null }, d))),
+                `天到 · 指向「${n.bin}」`)),
+            el('span', { class: 'lk-segs' },
+              seg(newsState(n.day) === 'up', '更看重', () => setNews(n.day, newsState(n.day) === 'up' ? null : n.heavier)),
+              seg(newsState(n.day) === 'down', '看轻点', () => setNews(n.day, newsState(n.day) === 'down' ? null : n.lighter)),
+              seg(newsState(n.day) === 'drop', '不可信', () => setNews(n.day, newsState(n.day) === 'drop' ? null : n.drop)))))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '补充：漏了什么？'),
+          el('div', { class: 'lk-chips' }, opt.add.map((a) => seg(ui.draft.some((x) => x.text === a.text), a.text.replace(/^补充：/, ''), () => toggleDraft(a)))),
+          el('div', { class: 'lk-note' },
+            el('input', { type: 'text', class: 'lk-in', placeholder: '自己写一句，比如：下个月有大厂发布会', value: ui.noteText, oninput: (e) => { ui.noteText = e.target.value; } }),
+            el('span', { class: 'lk-chips' }, bins.map((b, i) => seg(ui.noteBin === i, b, () => { ui.noteBin = i; renderPanel(); }))),
+            el('button', { type: 'button', class: 'nte-pill w sm', onclick: () => { const t = (ui.noteText || '').trim(); if (!t || ui.noteBin == null) { say('写一句话，再选它指向哪个选项'); return; } ui.draft.push(opt.note(t, ui.noteBin)); ui.noteText = ''; ui.noteBin = null; renderPanel(); } }, '加上'))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '随便改'),
+          el('div', { class: 'lk-crow2' }, el('span', { class: 'lk-k' }, 'KOL 的影响力'),
+            el('span', { class: 'lk-segs' },
+              seg(kol < 1, '调低', () => toggleDraft(opt.kol[0])),
+              seg(kol === 1, '原样', () => { ui.draft = ui.draft.filter((x) => x.kind !== 'kol'); renderPanel(); }),
+              seg(kol > 1, '调高', () => toggleDraft(opt.kol[1])))),
+          el('div', { class: 'lk-crow2' }, el('span', { class: 'lk-k' }, '参与推演的组织'),
+            el('select', { class: 'nte-sel', onchange: (e) => { ui.draftOrg = e.target.value; renderPanel(); } }, orgs.map((o) => el('option', { value: o.ontology_id, selected: o.ontology_id === ui.draftOrg ? true : null }, o.name))))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '随便改 · 机构怎么下单'),
+          el('p', { class: 'lk-sub' }, '每家机构只用一个公式出仓位。换个公式、加减仓位，或者让它这一版不参与。'),
+          el('div', { class: 'lk-irows' }, ORGS.map((o) => {
+            const cur = instOf(o.k);
+            return el('div', { class: 'lk-irow' + (cur.size === 0 ? ' out' : '') },
+              el('b', {}, o.name),
+              el('select', { class: 'nte-sel', 'aria-label': `${o.name}用什么公式`, disabled: cur.size === 0 ? true : null, title: FORMULAS[cur.f].rule, onchange: (e) => setInst(o.k, e.target.value, cur.size) },
+                Object.entries(FORMULAS).map(([id, F]) => el('option', { value: id, selected: id === cur.f ? true : null }, F.name + (id === INST_DEFAULT[o.k] ? '（原样）' : '')))),
+              el('span', { class: 'lk-segs', role: 'group', 'aria-label': `${o.name}的仓位` }, SIZES.map(([v, l]) => seg(cur.size === v, l, () => setInst(o.k, cur.f, v)))));
+          }))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, `第 ${next} 版会带上的前提假设`),
+          ui.draft.length ? el('div', { class: 'lk-chips' }, ui.draft.map((a, i) => el('span', { class: 'nte-chip pk lk-asm' }, a.text, el('button', { type: 'button', 'aria-label': '去掉这条', onclick: () => { ui.draft.splice(i, 1); renderPanel(); } }, '✕'))))
+            : el('p', { class: 'lk-sub' }, '还没有。没有任何假设就是原样推演。'))),
+      el('div', { class: 'nte-sheet-f' },
+        el('button', { type: 'button', class: 'nte-pill ghost-d sm', onclick: () => { ui.draft = null; ui.draftOrg = null; closePanel(); } }, '算了'),
+        el('button', { type: 'button', class: 'nte-pill ghost-d sm', title: '前提不变，换一组随机数再跑 200 次', onclick: doReroll }, '原样随便重开'),
+        el('button', { type: 'button', class: 'nte-pill y', disabled: changed ? null : true, onclick: rerun }, changed ? `按这些假设重开 · 第 ${next} 版` : '还没改任何东西'))));
+}
+
+/** Rerun the period with the draft as its assumptions, and replay the 20 days in the city. */
+async function rerun() {
+  const c = current();
+  if (!c || !c.p) return;
+  const p = getPeriod(c.p.id);
+  p.assumptions = ui.draft || [];
+  if (ui.draftOrg && ui.draftOrg !== p.org.ontology_id) {
+    const o = availableOrgs().find((x) => x.ontology_id === ui.draftOrg);
+    if (o) {
+      const body = JSON.parse(JSON.stringify(o.body));
+      p.org = { ontology_id: o.ontology_id, name: o.name, version: o.version || 'v1', fingerprint: (await fingerprint(body)).short, body, demo: !!o.demo };
+      try { localStorage.setItem(ORG_KEY, o.ontology_id); } catch (e) { /* ignore */ }
+    }
+  }
+  ui.draft = null; ui.draftOrg = null;
+  await simulate(p);
+  savePeriod(p);
+  closePanel();
+  replayCity(c.qid);
+  say(`第 ${p.sim.version} 版：按新的前提假设，城里重新推演一遍`);
+}
+function replayCity(qid) {
+  const app = comp();
+  const Q = { ...(app.state.Q || {}) };
+  Q[qid] = { ...(Q[qid] || {}), stage: 'idle', day: 0 };
+  app.setState({ Q, qSel: qid });
+  setTimeout(() => {
+    const b = document.querySelector('[data-guide="g-q"]');
+    if (b) b.click();
+    // the city refuses a rerun once another question has been opened — then skip the replay
+    setTimeout(() => { const cc = current(); if (cc && cc.qid === qid && cc.ws === 'idle') setStage(qid, 'done'); }, 400);
+  }, 120);
+}
+
+// 跟角色聊天 ---------------------------------------------------------------------------------
+// who = an institution key (BANK …) or 'pos:<post>' in your organisation. Answers come from
+// this version's run (sandbox.js answer) — canned wording, no model behind it.
+function chatBlock(p, who, where) {
+  const log = ui.chat[who] || (ui.chat[who] = []);
+  const ask = (q, typed) => {
+    log.push({ q, a: answer(p, who, q) });
+    renderPanel(); renderAskSlot(true);
+    if (typed) { const i = document.querySelector(`.lk-chat-in[data-where="${where}"] input`); if (i) i.focus({ preventScroll: true }); }
+  };
+  return el('div', { class: 'lk-chat' },
+    log.length ? el('div', { class: 'lk-chat-log' }, log.slice(where === 'slot' ? -4 : -6).flatMap((m) => [el('div', { class: 'lk-msg me' }, m.q), el('div', { class: 'lk-msg it' }, m.a)])) : null,
+    el('div', { class: 'lk-chips' }, askList(p, who).map((q) => el('button', { type: 'button', class: 'lk-seg', onclick: () => ask(q) }, q))),
+    el('form', { class: 'lk-chat-in', 'data-where': where, onsubmit: (e) => { e.preventDefault(); const q = e.target.querySelector('input').value.trim(); if (q) ask(q, true); } },
+      el('input', { type: 'text', class: 'lk-in', maxlength: '60', placeholder: '随便问，比如：你第 8 天在干嘛？', 'aria-label': '想问它什么' }),
+      el('button', { type: 'submit', class: 'nte-pill y sm' }, '问')));
+}
+
+function panelAsk() {
+  const c = current();
+  const who = ui.pid;
+  if (!c || !c.p || !c.p.sim || !who) return side(head('问问城里的人', '还没开始推演'), el('div', { class: 'lk-body' }, el('p', { class: 'lk-sub' }, '点题目卡上的「开始」，推演跑起来以后就能问。')));
+  const p = c.p;
+  const isPos = who.startsWith('pos:');
+  const o = isPos ? null : ORG_BY_KEY[who];
+  const title = isPos ? `${p.org.name} · ${who.slice(4)}` : o.name;
+  return side(head(isPos ? '问岗位' : '问机构', title),
+    el('div', { class: 'lk-body' },
+      el('p', { class: 'lk-sub' }, isPos ? `你的组织里的一个岗位。它按组织写死的规矩做事，回答来自第 ${p.sim.version || 1} 版的推演。` : `机构级参与者，只用一个公式出仓位：${formulaOf(p, who).rule}。`),
+      chatBlock(p, who, 'panel'),
+      el('button', { type: 'button', class: 'nte-pill ghost sm', style: 'align-self:flex-start', onclick: () => openPanel('sim') }, '← 回推演台')));
+}
+
+/** The city's own AI-org card gets the same questions (slot #lite-ask). */
+function renderAskSlot(force) {
+  const slot = document.getElementById('lite-ask');
+  const c = current();
+  if (!slot || !c) return;
+  const k = c.st.selOrg;
+  const key = [k, c.p && c.p.sim ? c.p.sim.version : 0, (ui.chat[k] || []).length].join('|');
+  if (!force && slot.dataset.key === key) return;
+  slot.dataset.key = key;
+  if (!k || !ORG_BY_KEY[k]) { slot.replaceChildren(); return; }
+  if (!c.p || !c.p.sim) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '这道题开始推演后才能问'))); return; }
+  slot.replaceChildren(el('div', { class: 'lk-ask-h' }, `问它 · ${formulaOf(c.p, k).rule}`), chatBlock(c.p, k, 'slot'));
 }
 
 // 封存台 ----------------------------------------------------------------------------------
@@ -440,11 +782,11 @@ function panelSeal() {
   });
 
   const five = [
-    ['四个选项的可能性', bins.map((b, i) => `${b} ${pct(p.sim.dist[i])}`).join(' · ')],
+    ['四个选项的可能性（概率树）', bins.map((b, i) => `${b} ${pct(p.sim.dist[i])}`).join(' · ') + `（重演 ${PATHS} 遍，可能偏差 ±${(p.sim.error * 100).toFixed(1)}%）`],
     ['推理链', p.sim.reasoning.slice(0, 2).join('；')],
     ['什么情况算判断作废', (p.presetData || {}).falsify || ''],
     ['组织指纹（规矩的唯一编号）', `${p.org.fingerprint} · ${p.org.name}`],
-    ['可能偏差', `±${(p.sim.error * 100).toFixed(1)}%（重演 ${PATHS} 遍取平均，难免有这么多偏差）`],
+    ['前提假设版本', `第 ${p.sim.version || 1} 版 · ` + ((p.sim.assumptions || []).length ? p.sim.assumptions.map((a) => a.text).join('；') : '没有额外假设，原样推演')],
   ];
 
   return modal(true,
@@ -582,6 +924,7 @@ function panelOrg() {
       el('p', { class: 'lk-sub' }, '它在城里和别的 AI 组织一起推演。每一步都按它自己写死的规矩走，规矩不让做的事，当天就会被拦下。'),
       el('div', { class: 'lk-sec' }, el('h3', {}, `岗位 · ${pos.length}`), el('p', {}, pos.map((x) => x.label).join(' → '))),
       el('div', { class: 'lk-sec' }, el('h3', {}, `写死的规矩 · ${checks.length}`), el('ul', { class: 'lk-chain' }, checks.map((x) => el('li', {}, x.message)))),
+      el('div', { class: 'lk-sec' }, el('h3', {}, '问岗位'), el('div', { class: 'lk-chips' }, pos.map((x) => el('button', { type: 'button', class: 'lk-seg', onclick: () => openPanel('ask', 'pos:' + x.label) }, x.label))), el('p', { class: 'lk-sub' }, '推演跑起来以后，可以问每个岗位为什么这么判断、哪天被规矩拦下。')),
       org.fingerprint ? el('p', { class: 'lk-mono' }, '指纹 ' + org.fingerprint) : null,
       el('a', { class: 'lk-btn g sm', href: 'create-org.html', style: 'align-self:flex-start' }, '换一个 / 再建一个组织')));
 }
@@ -607,12 +950,13 @@ window.addEventListener('click', (e) => {
 // the 保险箱, fast-forward to 开奖 and tick through the six checks. Every step goes
 // through the same functions a person's clicks use; a caption bar says what is
 // happening and 停止 hands control back at any point.
-const DEMO_STEPS = ['推演', '锁进保险箱', '开奖', '核对'];
+const DEMO_STEPS = ['推演', '质疑重跑', '锁进保险箱', '开奖', '核对'];
 const demo = { run: 0, step: -1, text: '', done: false };
 const demoBar = el('div', { class: 'lk-demo', role: 'status', 'aria-live': 'polite', hidden: true });
 document.body.append(demoBar);
 
 function renderDemo() {
+  renderCta();
   if (demo.step < 0) { demoBar.hidden = true; return; }
   demoBar.hidden = false;
   demoBar.replaceChildren(...[
@@ -656,9 +1000,35 @@ function startDemo() {
     await until(() => { const c = current(); return c.p && c.p.convPlayed; });
     await wait(1600);
 
-    // 2 锁进保险箱: four layers, four different vendors, one by one
+    // 2 质疑 / 补充 → 第 2 版 (the sandbox loop)
+    say_(1, '不满意？质疑一条消息、补充一条漏掉的，按新的前提假设让城里重跑一遍');
+    openPanel('challenge');
+    await wait(1200);
+    {
+      const p1 = current().p;
+      const opt = challengeOptions(p1);
+      const odds1 = oddsAt(p1, 20);
+      const topBin = shortBins(p1)[odds1.indexOf(Math.max(...odds1))];
+      const second = odds1.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0])[1][1];
+      ui.draft = [(opt.news.find((n) => n.bin === topBin) || opt.news[0]).lighter];
+      renderPanel();
+      await wait(1300);
+      ui.draft.push(opt.add[second]);
+      renderPanel();
+      await wait(1600);
+    }
+    await rerun();
+    await until(() => current().ws === 'sim');
+    say_(1, '第 2 版：同样的城市、同样的随机种子，只改了前提假设');
+    await until(() => current().ws === 'done');
+    openPanel('sim');
+    await until(() => { const c = current(); return c.p && c.p.convPlayed; });
+    { const dl = versionDelta(current().p); say_(1, `第 2 版的结论出来了：比第 1 版 ${dl ? dl.text : '几乎没变'}，满意了就锁进保险箱`); }
+    await wait(2400);
+
+    // 3 锁进保险箱: four layers, four different vendors, one by one
     const c = current();
-    say_(1, '四位审签人各签一层，而且必须来自不同的模型厂商');
+    say_(2, '四位审签人各签一层，而且必须来自不同的模型厂商');
     openPanel('seal');
     await wait(900);
     const sigs = c.p.seal.signatures;
@@ -672,39 +1042,60 @@ function startDemo() {
       renderPanel();
     }
     await wait(1000);
-    say_(1, '签齐了，锁进保险箱：内容加密，对外只公开一串防伪码');
+    say_(2, '签齐了，锁进保险箱：信封里写明用的是第 2 版和它的前提假设');
     await sealNow(c.p, c.qid);
     await wait(2600);
     finishSeal();
     await wait(1800);
 
     // 3 开奖
-    say_(2, '快进到开奖日：公布钥匙，当众打开信封');
+    say_(3, '快进到开奖日：公布钥匙，当众打开信封');
     await until(() => document.querySelector('[data-guide="g-ff"]'));
     document.querySelector('[data-guide="g-ff"]').click();
     await until(() => ui.kind === 'settle');
 
     // 4 核对
-    say_(3, '任何人都能按同样的 6 步把整条记录核对一遍');
+    say_(4, '任何人都能按同样的 6 步把整条记录核对一遍');
     await until(() => ui.kind === 'settled');
-    demo.step = 3; demo.done = true; demo.text = '演示完成：答案锁定在开奖前，开奖后逐步核对，谁也改不了';
+    demo.step = 4; demo.done = true; demo.text = '演示完成：答案锁定在开奖前，开奖后逐步核对，谁也改不了';
     renderDemo();
   })().catch((e) => { if (!(e instanceof DemoStopped)) { console.error(e); stopDemo(); } });
 }
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.lite-demo-btn')) startDemo(); });
 
-// --- the city's entrance wipe: always gone 1.6 s after it appears ---------------------------
+// --- the city's entrance wipe ---------------------------------------------------------------
+// The bands sit paused off screen (lite.css) until the page has painted and gone idle: a
+// band sweeping over the city while its first render is still landing can leave stale
+// black slivers in the bottom-left corner. Once the wipe is gone, the stage gets one
+// imperceptible opacity nudge so the whole screen is recomposited and nothing lingers.
 const wipeSeen = new WeakSet();
+const afterFrames = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+const whenIdle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 600 }) : setTimeout(fn, 200));
+function repaintStage() {
+  const s = document.querySelector('[data-groot]');
+  if (!s) return;
+  s.style.opacity = '0.999';
+  afterFrames(() => { s.style.opacity = ''; });
+}
+function finishWipe(w) {
+  if (w.hasAttribute('data-lite-done')) return;
+  w.setAttribute('data-lite-done', '');
+  afterFrames(repaintStage);
+}
 function retireWipes() {
   document.querySelectorAll('.n-wipe:not([data-lite-done])').forEach((w) => {
     if (wipeSeen.has(w)) return;
     wipeSeen.add(w);
-    setTimeout(() => w.setAttribute('data-lite-done', ''), 1600);
+    afterFrames(() => whenIdle(() => {
+      w.setAttribute('data-lite-go', '');
+      setTimeout(() => finishWipe(w), 1600);
+    }));
   });
 }
 retireWipes();
 document.addEventListener('dc:render', retireWipes);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) document.querySelectorAll('.n-wipe').forEach((w) => { if (wipeSeen.has(w)) w.setAttribute('data-lite-done', ''); }); });
+// back from a background tab: a wipe that was already sweeping is stale, drop it
+document.addEventListener('visibilitychange', () => { if (!document.hidden) document.querySelectorAll('.n-wipe[data-lite-go]').forEach(finishWipe); });
 
 // --- wiring -------------------------------------------------------------------------------
 let pulled = false;
@@ -714,6 +1105,8 @@ function onRender() {
   if (!pulled) { pulled = true; pullIntoCity(); }
   renderSlot();
   renderMap();
+  renderAskSlot();
+  renderCta();
   pushFromCity();
   const c = current();
   if (!c) return;
@@ -721,7 +1114,7 @@ function onRender() {
   const wsKey = c.qid + c.ws;
   if (wsKey !== lastWs) {
     lastWs = wsKey;
-    if (c.ws === 'sim' && c.p && !ui.closedSim[c.p.id] && !ui.kind) openPanel('sim');
+    // the 推演台 no longer opens by itself: the city plays the run, the deck is the record
   }
   // the city re-renders on every clock tick; the 推演台 only needs to follow the day
   if (ui.kind === 'sim') { const k = c.qid + c.ws + c.day + (c.p ? rankP(c.p) : ''); if (k !== ui.simKey) { ui.simKey = k; renderPanel(); } }

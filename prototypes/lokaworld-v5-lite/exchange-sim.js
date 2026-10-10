@@ -96,7 +96,7 @@ function render(force) {
   slot.replaceChildren(el('div', { class: 'nte-panel xs', 'data-mark': 'REPLAY' },
     el('div', { class: 'xs-head' },
       el('span', { class: 'nte-tab' }, el('i', { 'aria-hidden': 'true' }, '▶'), '推演回放'),
-      el('span', { class: 'xs-sub' }, `${p.org.name} 和城里的 AI 们一起推演 · ${p.envelope ? '答案已锁进保险箱' : '还没锁进保险箱'}`),
+      el('span', { class: 'xs-sub' }, `第 ${p.sim.version || 1} 版 · ${p.org.name} 和城里的 AI 们一起推演 · ${p.envelope ? '答案已锁进保险箱' : '还没锁进保险箱'}`),
       el('a', { class: 'nte-pill ghost sm', href: `world.html#q=${qid}` }, '在世界里看 →')),
     el('div', { class: 'xs-body' },
       el('div', { class: 'xs-left' },

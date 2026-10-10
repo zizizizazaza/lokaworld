@@ -49,7 +49,7 @@ const RULES = [
   // the map gets a layer world-link.js fills: your organisation's HQ and the 保险箱
   ['<div class="c-vig" aria-hidden="true"></div>', '<div data-dc-external="" id="lite-map" class="lk-map"></div><div class="c-vig" aria-hidden="true"></div>'],
   // a question you set yourself still runs after 开奖 (it goes into the next period); the three built-in ones don't
-  ["if (qStage !== 'idle') return; if (st.settled) { this.say('本期已结算，重置演示后再试'); return; }", "if (qStage !== 'idle') return; if (st.settled && !QD.mine) { this.say('本期已结算，重置演示后再试'); return; }"],
+  ["if (qStage !== 'idle') return; if (st.settled) { this.say('本期已结算，重置演示后再试'); return; }", "if (qStage !== 'idle') return; if (st.settled && !QD.mine && !(window.LiteLink && window.LiteLink.canRun && window.LiteLink.canRun(qid))) { this.say('本期已结算，重置演示后再试'); return; }"],
   ["['跌>4', '跌0-4', '涨0-4', '涨>4']", "['大跌', '小跌', '小涨', '大涨']"],
   ['跌超 4% · 跌 0–4% · 涨 0–4% · 涨超 4%', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'],
   ['做市商报价 · LMSR', '大家觉得的可能性'],
@@ -258,6 +258,32 @@ const RULES = [
   ["{ k: '累计 Brier', v: a[3] }", "{ k: '累计准确度', v: isNaN(Number(a[3])) ? a[3] : String(Math.round((1 - Number(a[3]) / 2) * 100)) }"],
   [">Flux 余额<", ">Flux 积分余额<"],
   ["带着你的 AI 分身，推演一次合伙、一个判断或一段相处，押上你的承诺。", "带着你的 AI 分身（照你的性格学出来的 AI：替你推演、陪你聊，但不替你做决定），推演一次合伙、一个判断或一段相处，押上你的承诺。"],
+
+  // --- 只做文明模拟（题目推演）：人生推演那条线隐藏，不删 —— 开关见 CIV_ONLY ---
+  ["lnChoose: !LN.mode, lnPub: LN.mode === 'pub',", "lnChoose: !LN.mode && !window.LiteCivOnly, lnPub: LN.mode === 'pub' || (!LN.mode && !!window.LiteCivOnly),"],
+  ["lnStepName: !LN.mode ? '选择类型' : LN.mode === 'pub' ?", "lnStepName: (!LN.mode && !window.LiteCivOnly) ? '选择类型' : LN.mode !== 'self' ?"],
+  ["(LN.mode === 'pub' ? (LN.pstep || 1)", "(LN.mode === 'pub' || (!LN.mode && window.LiteCivOnly) ? (LN.pstep || 1)"],
+  ["plots: replaying ? [] : plots, pp,", "plots: (replaying || window.LiteCivOnly) ? [] : plots, pp,"],
+  ["hasPlot: !replaying && !!sp0", "hasPlot: !window.LiteCivOnly && !replaying && !!sp0"],
+  ["showTalk: !st.rel && !replaying,", "showTalk: !window.LiteCivOnly && !st.rel && !replaying,"],
+  ["<button type=\"button\" onClick=\"{{toggleChat}}\" aria-pressed=\"{{chatOn}}\"", "<button type=\"button\" class=\"lite-life\" onClick=\"{{toggleChat}}\" aria-pressed=\"{{chatOn}}\""],
+  ["<button type=\"button\" onClick=\"{{toggleRel}}\"", "<button type=\"button\" class=\"lite-life\" onClick=\"{{toggleRel}}\""],
+  ["return { label: b.label, icon: b.icon,", "return { life: b.id === 'people' ? 'true' : 'false', label: b.label, icon: b.icon,"],
+  ["<button type=\"button\" onClick=\"{{b.pick}}\" aria-pressed=\"{{b.on}}\" style=\"{{b.style}}\">{{b.label}}", "<button type=\"button\" data-life=\"{{b.life}}\" onClick=\"{{b.pick}}\" aria-pressed=\"{{b.on}}\" style=\"{{b.style}}\">{{b.label}}"],
+  ["settleBig: st.settled ? hits + '/' + (myN || 0) : '23', settleUnit: st.settled ? '猜中' : '天', settleSub: st.settled ? '2 块地盖起新楼 · 1 块地释放' : '3 块地在推演 · 你预测了 ' + myN + ' 笔',", "settleBig: st.settled ? (window.LiteCivOnly ? Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled' && QS[i].hit).length + '/' + Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled').length : hits + '/' + (myN || 0)) : '23', settleUnit: st.settled ? (window.LiteCivOnly ? 'AI 猜中' : '猜中') : '天', settleSub: window.LiteCivOnly ? (st.settled ? '已锁进保险箱的题目全部揭晓' : '本期 ' + Object.keys(QS).length + ' 道题 · 已锁进保险箱 ' + Object.keys(QS).filter((i) => ['sealed', 'settled'].includes((QST[i] || {}).stage)).length + ' 道') : (st.settled ? '2 块地盖起新楼 · 1 块地释放' : '3 块地在推演 · 你预测了 ' + myN + ' 笔'),"],
+  ["pBack: () => (pstep > 1 ? setLN({ pstep: pstep - 1 }) : setLN({ mode: undefined })),", "pBack: () => (pstep > 1 ? setLN({ pstep: pstep - 1 }) : (window.LiteCivOnly ? this.setState({ launch: false, ln: null }) : setLN({ mode: undefined }))),"],
+  ["出题 / 推演", "出题"],
+
+  // --- 第三阶段 · 沙盘：城市按推演数据演（sandbox.js），题目卡读当前版本 ---
+  ["const QD = QS[qid]; BINL = QD.bins || BINL0;", "const QD = QS[qid]; BINL = QD.bins || BINL0; if (window.LiteLink && window.LiteLink.override) Object.assign(QD, window.LiteLink.override(qid, QD) || {});"],
+  ["const binsP = (() => { if (qDay === 0) return [25, 25, 25, 25];", "const binsP = (() => { if (qDay === 0) return [25, 25, 25, 25]; const lo = window.LiteLink && window.LiteLink.odds ? window.LiteLink.odds(qid, qDay, qStage) : null; if (lo) return lo;"],
+  ["const acts = (ACTS[qDay] || []).map(", "const acts = ((window.LiteLink && window.LiteLink.acts ? window.LiteLink.acts(qid, qDay) : null) || ACTS[qDay] || []).map("],
+  ["price: (((st.Q || {})[st.qSel || 'q1'] || {}).day || 0) > 0 ? '押 ' + BINL[FAV[k]] : '待推演'", "price: (((st.Q || {})[st.qSel || 'q1'] || {}).day || 0) > 0 ? ((window.LiteLink && window.LiteLink.fav ? window.LiteLink.fav(k) : null) || '押 ' + BINL[FAV[k]]) : '待推演'"],
+  ["bet: qd > 0 ? '押「' + BINL[FV[k]] + '」' : '待推演',", "bet: qd > 0 ? ((window.LiteLink && window.LiteLink.fav ? window.LiteLink.fav(k) : null) || '押「' + BINL[FV[k]] + '」') : '待推演',"],
+  ["{{ao.bet}}</span></div>", "{{ao.bet}}</span></div><div data-dc-external=\"\" id=\"lite-ask\" class=\"lite-ask\"></div>"],
+  ["锁进保险箱 · 开奖才打开", "满意，锁进保险箱"],
+  // ② the arcs on the map come from the run: who passed what to whom that day (sandbox.js arcLinks)
+  ["const arcs = PH.links.map(", "const arcs = ((window.LiteLink && window.LiteLink.links && window.LiteLink.links(qid, qDay)) || PH.links).map("],
 ];
 
 // 我的: two extra tabs whose bodies are empty slots — 组织 (me-orgs.js) and 邀请 (me-invites.js)
@@ -366,6 +392,20 @@ const ME_RULES = [
   ["趋势基金 CTA", "趋势基金"],
   ["MY MITRA · 你 + AI 分身", "你 + AI 分身 · 分身替你推演，下单必须你本人确认"],
   ["$ pramana verify --period 2026-11", "一键核对 · 2026 年 11 月这一期"],
+
+  // --- 只做文明模拟：分身 / 合伙 / 担保 / 承诺 收起来（window.LiteCivOnly，见 CIV_ONLY） ---
+  ["[['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].map(", "[['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].filter((x) => !(window.LiteCivOnly && x[0] === 'twin')).map("],
+  ["if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin';", "if ((window.location.hash || '').indexOf('twin') >= 0 && !window.LiteCivOnly) tab0 = 'twin';"],
+  ["<span class=\"r-cap\">你 + AI 分身 · 分身替你推演，下单必须你本人确认</span>", "<span class=\"r-cap\">你在这座城里的记录 · 每一笔预测都要你本人确认</span>"],
+  ["<div style=\"display: flex; flex-direction: column; align-items: flex-end; gap: 4px\"><span class=\"r-num\" style=\"font-size: 11px; letter-spacing: .12em\">分身像你</span>", "<div class=\"lite-life\" style=\"display: flex; flex-direction: column; align-items: flex-end; gap: 4px\"><span class=\"r-num\" style=\"font-size: 11px; letter-spacing: .12em\">分身像你</span>"],
+  ["{ label: '守约', value: '12/12' }, { label: '被信任', value: '7 人' }, { label: '担保中', value: '1' }];", "...(window.LiteCivOnly ? [{ label: '建的组织', value: String((() => { try { return JSON.parse(localStorage.getItem('loka.lite.orgs.v1') || '[]').length; } catch (e) { return 0; } })()) }] : [{ label: '守约', value: '12/12' }, { label: '被信任', value: '7 人' }, { label: '担保中', value: '1' }])];"],
+  ["[4, '担保人', 160, ['为别人的推演担保']], [5, '发起人', 220, ['公开发起合伙推演']],", "(window.LiteCivOnly ? [4, '出题人', 160, ['出公开题给 AI 们推演']] : [4, '担保人', 160, ['为别人的推演担保']]), (window.LiteCivOnly ? [5, '建组织', 220, ['建自己的 AI 组织参加推演']] : [5, '发起人', 220, ['公开发起合伙推演']]),"],
+  ["5: [['完成 10 次开奖', 3, 10], ['守约 20 次', 12, 20], ['担保 3 次推演并猜中', 0, 3]], 6: [['完成 20 次开奖', 3, 20], ['履历连续 60 天无违约', 9, 60, ' 天'], ['担保 10 次', 0, 10]],", "5: window.LiteCivOnly ? [['完成 10 次开奖', 3, 10], ['出 3 道公开题', 1, 3]] : [['完成 10 次开奖', 3, 10], ['守约 20 次', 12, 20], ['担保 3 次推演并猜中', 0, 3]], 6: window.LiteCivOnly ? [['完成 20 次开奖', 3, 20], ['猜中率达到 65%', 64, 65, '%']] : [['完成 20 次开奖', 3, 20], ['履历连续 60 天无违约', 9, 60, ' 天'], ['担保 10 次', 0, 10]],"],
+  ["promise: ['承诺记录', ['时间', '我许下的承诺', '推演', '状态', '信用分', '指纹']], rules: ['规则说明', []] };", "promise: ['承诺记录', ['时间', '我许下的承诺', '推演', '状态', '信用分', '指纹']], rules: ['规则说明', []] }; if (window.LiteCivOnly) delete T.promise;"],
+  ["const all = DATA[st.tab] || [];", "const all = (DATA[st.tab] || []).filter((r) => !(window.LiteCivOnly && /合伙|社团|考研|毕设|竞选|×/.test(String(r[1]))));"],
+  ["['合伙咖啡车', '看好'], ['合伙自习室', '看好'], ['合伙工作室', '不看好']", "...(window.LiteCivOnly ? [] : [['合伙咖啡车', '看好'], ['合伙自习室', '看好'], ['合伙工作室', '不看好']])"],
+  ["const slots = SL.map((s) => {", "const slots = (window.LiteCivOnly ? [] : SL).map((s) => {"],
+  ["<span class=\"r-cap\" style=\"margin-top: 10px\">分身能力 · 同样随履历解锁</span>", "<span class=\"r-cap lite-life\" style=\"margin-top: 10px\">分身能力 · 同样随履历解锁</span>"],
 ];
 
 // 交易所: the 题目市场 half speaks the world page's language (options 大跌…大涨,
@@ -413,6 +453,10 @@ const EX_RULES = [
   ["买卖 AI 组织的份额：第三阶段才开放，现在是模拟演示", "买卖 AI 组织的份额：即将开放，现在是模拟演示"],
   ["误差约 ±3 个百分点", "可能偏差约 ±3%"],
   [">可用 Flux</span>", ">可用 Flux 积分</span>"],
+
+  // --- 只做文明模拟：合伙地块的份额不上架 ---
+  ["[['阿柚咖啡车', '存续 3/30 天'], ['雨婷自习室', '推演中'], ['阿诺工作室', '推演中']]", "(window.LiteCivOnly ? [] : [['阿柚咖啡车', '存续 3/30 天'], ['雨婷自习室', '推演中'], ['阿诺工作室', '推演中']])"],
+  ["AI 分身不能替你下单。", "AI 不能替你下单。"],
 ];
 
 // 档案馆: the AI organisations' back office. Keep the mechanics (roles, hard
@@ -522,9 +566,13 @@ const SYNC = '<script type="module" src="./sync.js"></script>';
 // The v5 pages ship no viewport meta, so phones would lay them out 980px wide
 // and shrink them; mobile.css then reflows them for ≤ 760px screens.
 const MOBILE = ['<meta name="viewport" content="width=device-width, initial-scale=1">', '<link rel="stylesheet" href="./mobile.css">'];
-build('world.html', RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./share.js"></script>', SYNC, '<link rel="stylesheet" href="./nte.css">', '<link rel="stylesheet" href="./world-stage.css">', '<script type="module" src="./world-link.js"></script>']);
-build('me.html', ME_RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./me-invites.js"></script>', '<script type="module" src="./me-orgs.js"></script>', SYNC]);
-build('exchange.html', EX_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', SYNC, '<script type="module" src="./exchange-sim.js"></script>']);
+// 人生推演（合伙 / 相处 / 判断地块、居民、对话、关系）在 v5-lite 里先隐藏，只演文明模拟的题目推演。
+// 改成 false 重新 build 即可恢复，规则本身不用动。
+const CIV_ONLY = true;
+const CIV_TAGS = CIV_ONLY ? ['<script>window.LiteCivOnly = true;</script>', '<link rel="stylesheet" href="./civ-only.css">'] : [];
+build('world.html', RULES, [...CIV_TAGS, '<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./share.js"></script>', SYNC, '<link rel="stylesheet" href="./nte.css">', '<link rel="stylesheet" href="./world-stage.css">', '<script type="module" src="./world-link.js"></script>']);
+build('me.html', ME_RULES, [...CIV_TAGS, '<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./me-invites.js"></script>', '<script type="module" src="./me-orgs.js"></script>', SYNC]);
+build('exchange.html', EX_RULES, [...CIV_TAGS, ...MOBILE, '<link rel="stylesheet" href="./nte.css">', SYNC, '<script type="module" src="./exchange-sim.js"></script>']);
 build('org.html', ORG_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./org-vault.js"></script>']);
 // the share poster has no jargon
 fs.copyFileSync(path.join(SRC, 'poster.html'), path.join(HERE, 'poster.html'));

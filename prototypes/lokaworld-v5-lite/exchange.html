@@ -5,6 +5,8 @@
 <title>LOKA 交易所</title>
 <style>x-dc{display:none}</style>
 <script type="module" src="../lokaworld/support.js"></script>
+<script>window.LiteCivOnly = true;</script>
+<link rel="stylesheet" href="./civ-only.css">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
 <link rel="stylesheet" href="./nte.css">
@@ -89,7 +91,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #6B737C">猜中能换回</span><span class="r-num" style="font-size: 16px">{{hb.payout}} Flux</span></div>
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #F4F6F8; border-radius: 3px; font-size: 12px"><span>今天还能预测 <strong class="r-num">{{hb.left}}</strong> / 5 次</span><span style="color: #6B737C">可用 {{cashFmt}} Flux</span></div>
 <button type="button" onClick="{{hb.submit}}" class="r-btn r-y" style="min-height: 44px">本人确认 · 站「{{hb.bin}}」</button>
-<span style="font-size: 10px; color: #6B737C; line-height: 1.5">AI 分身不能替你下单。只用 Flux，不能充值或提现。</span>
+<span style="font-size: 10px; color: #6B737C; line-height: 1.5">AI 不能替你下单。只用 Flux，不能充值或提现。</span>
 <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid rgba(20,24,30,.08); padding-top: 10px"><span style="font-size: 12px; font-weight: 900; font-style: italic">我的预测</span>
 <sc-for list="{{hb.mine}}" as="m" hint-placeholder-count="2"><div style="display: flex; justify-content: space-between; font-size: 12px"><span>{{m.q}} · {{m.bin}}</span><span class="r-num">{{m.amt}} Flux → {{m.pay}}</span></div></sc-for>
 <sc-if value="{{hb.none}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; color: #6B737C">还没有预测</span></sc-if></div>
@@ -241,7 +243,7 @@ class Component extends DCLogic {
         starStyle: 'font-size: 11px; color: ' + (st.fav[x] ? '#E8B800' : '#D9DDE2'),
         chgStyle: 'text-align: right; font-weight: 800; color: ' + (cc >= 0 ? '#E8352A' : '#16A34A'),
         style: 'width: 100%; grid-template-columns: 1.3fr 1fr .9fr; padding: 9px 12px; border: 0; font: inherit; cursor: pointer; color: #111214; background: ' + (on ? '#FFF7CC' : '#FFFFFF') + '; box-shadow: ' + (on ? 'inset 3px 0 0 #FFD60A' : 'inset 0 -1px 0 rgba(20,24,30,.05)') }; }))
-      .concat(st.listTab === 'fav' ? [] : [['阿柚咖啡车', '存续 3/30 天'], ['雨婷自习室', '推演中'], ['阿诺工作室', '推演中']].map((x) => ({ name: '🔒 ' + x[0], price: '—', chg: x[1], on: 'false', pick: () => this.say(x[0] + ' 还没有毕业：' + x[1]), starStyle: 'display: none', chgStyle: 'text-align: right; font-size: 10px; color: #9AA3AD', style: 'width: 100%; grid-template-columns: 1.3fr 1fr .9fr; padding: 9px 12px; border: 0; font: inherit; cursor: pointer; color: #9AA3AD; background: #FAFBFC; box-shadow: inset 0 -1px 0 rgba(20,24,30,.05)' })));
+      .concat(st.listTab === 'fav' ? [] : (window.LiteCivOnly ? [] : [['阿柚咖啡车', '存续 3/30 天'], ['雨婷自习室', '推演中'], ['阿诺工作室', '推演中']]).map((x) => ({ name: '🔒 ' + x[0], price: '—', chg: x[1], on: 'false', pick: () => this.say(x[0] + ' 还没有毕业：' + x[1]), starStyle: 'display: none', chgStyle: 'text-align: right; font-size: 10px; color: #9AA3AD', style: 'width: 100%; grid-template-columns: 1.3fr 1fr .9fr; padding: 9px 12px; border: 0; font: inherit; cursor: pointer; color: #9AA3AD; background: #FAFBFC; box-shadow: inset 0 -1px 0 rgba(20,24,30,.05)' })));
     const TF = { '1H': 1, '4H': 2, '1D': 4, '1W': 8 };
     const tfs = Object.keys(TF).map((t) => ({ label: t, on: st.tf === t ? 'true' : 'false', pick: () => this.setState({ tf: t }) }));
     const agg = TF[st.tf]; const src = st.cand[k]; const cs = [];
