@@ -261,6 +261,23 @@ function orgChain(body, day, orgDist, shock, bins) {
   return lines;
 }
 
+/**
+ * 文明演化: how one of your organisations bets on a question that has been run — on the
+ * option its own decision chain leans to most (the run's 押得最重), sized by how strict its
+ * rules are: every enabled check that guards an irreversible action (下注、对外发言、接受捐款…,
+ * not the signature checks on 封存) makes it more careful. size = 1.5 − 0.25 × checks,
+ * between 0.5 and 1.5; with no irreversible action at all it only puts in 0.5.
+ */
+export function orgBet(p, body) {
+  const sim = p.sim;
+  if (!sim || !body) return null;
+  const acts = body.actions || {};
+  const irreversible = Object.keys(acts).filter((k) => acts[k].irreversible);
+  const guards = Object.values(body.checks || {}).filter((c) => c.enabled !== false && irreversible.includes(c.on) && !/signatures/.test(c.when)).length;
+  const size = !irreversible.length ? 0.5 : Math.max(0.5, Math.min(1.5, 1.5 - 0.25 * guards));
+  return { bin: sim.heavy, sign: 1, size, guards };
+}
+
 // --- 沙盘: assumptions and versions ---------------------------------------------------------------
 // Stage 3 is a loop: run → read this version's conclusion → not happy? 质疑 / 补充 → rerun.
 // An assumption changes the inputs, never the seed, so v2 − v1 is exactly what you changed.

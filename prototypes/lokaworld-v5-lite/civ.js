@@ -10,7 +10,7 @@
 // its results — the same results always grow the same city. State: localStorage
 // loka.lite.civ.v1 = { period, roster, start, history }.
 
-import { INST_DEFAULT, FORMULAS } from './period.js';
+import { INST_DEFAULT, FORMULAS, orgBet } from './period.js';
 import { ORGS, dayPositions, oddsAt, shortBins, formulaOf, rosterOf } from './sandbox.js';
 import { MAX_PERIOD, periodQuestions } from './civ-topics.js';
 
@@ -28,7 +28,10 @@ export const PLOTS = [
   ...ORGS.map((o) => ({ id: 'P-' + o.k, l: o.ml || o.l, t: o.mt || o.t })),
   { id: 'P10', l: 62, t: 74 }, { id: 'P11', l: 74, t: 70 }, { id: 'P12', l: 85, t: 62 },
 ];
-export const plotOf = (id) => PLOTS.find((x) => x.id === id) || PLOTS[0];
+// your organisations: one plot each in the 规矩区, by the 保险箱 (the first is the old HQ spot)
+export const USER_PLOTS = [{ id: 'U1', l: 45.5, t: 87 }, { id: 'U2', l: 56.5, t: 88 }, { id: 'U3', l: 66.5, t: 86 }, { id: 'U4', l: 37, t: 92 }];
+export const plotOf = (id) => PLOTS.find((x) => x.id === id) || USER_PLOTS.find((x) => x.id === id) || null;
+export const isUser = (r) => r.kind === 'user';
 const OUTSIDERS = [['新锐量化', 'NEW QUANT'], ['家族办公室', 'FAMILY OFFICE'], ['主权基金', 'SOVEREIGN FUND'], ['游资', 'HOT MONEY'], ['对冲基金', 'HEDGE FUND'], ['养老金', 'PENSION FUND'], ['做市商', 'MARKET MAKER'], ['天使投资人', 'ANGEL']];
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
@@ -102,9 +105,40 @@ export function questions(c) {
 
 // --- roster ---------------------------------------------------------------------------------------
 export const aliveOf = (list) => list.filter((r) => !r.died);
+/** The city's institutions only (your organisations aside): what 清盘 / 复制 / 入场 count. */
+export const instAlive = (list) => aliveOf(list).filter((r) => !isUser(r));
 /** What a new period's runs take: the living institutions, without the book-keeping. */
 export function rosterForRun(c) {
-  return aliveOf(c.roster).map(({ id, base, name, en, f, size, parent, outsider }) => ({ id, base, name, en, f, size, parent, outsider }));
+  return instAlive(c.roster).map(({ id, base, name, en, f, size, parent, outsider }) => ({ id, base, name, en, f, size, parent, outsider }));
+}
+
+/**
+ * Every organisation you have (published ones and the demo template) has a seat in the
+ * city: 100 capital, a plot in the 规矩区, and it wins or loses at 演化 like everyone else.
+ * Returns true when the roster changed.
+ */
+export function syncUserOrgs(c, orgs) {
+  let changed = false;
+  orgs.forEach((o) => {
+    const id = 'U:' + o.ontology_id;
+    const r = c.roster.find((x) => x.id === id);
+    if (r) { if (r.name !== o.name) { r.name = o.name; changed = true; } return; }
+    const used = new Set(c.roster.filter(isUser).map((x) => x.plot));
+    const pl = USER_PLOTS.find((x) => !used.has(x.id));
+    c.roster.push({ id, kind: 'user', ontology_id: o.ontology_id, name: o.name, en: o.demo ? 'DEMO ORG' : 'YOUR ORG', demo: !!o.demo, f: null, size: 1, capital: RULES.start, gen: 1, parent: null, outsider: false, born: c.period, died: null, plot: pl ? pl.id : null, joins: 1 });
+    changed = true;
+  });
+  if (changed) saveCiv(c);
+  return changed;
+}
+
+/** A wound-up organisation of yours comes back with fresh capital. */
+export function reenter(c, id) {
+  const r = c.roster.find((x) => x.id === id && isUser(x) && x.died);
+  if (!r) return false;
+  r.died = null; r.capital = RULES.start; r.joins = (r.joins || 1) + 1; r.born = c.period;
+  saveCiv(c);
+  return true;
 }
 /** The roster at timeline stop i (0 = the start), and which period it closes (0 for the start). */
 export function snapshotAt(c, i) {
@@ -128,7 +162,7 @@ function betOf(p, id) {
  * Settle the period: `ps` = its opened questions (period.js records with .sim and .settle).
  * Returns the history entry (or the existing one: evolving twice changes nothing).
  */
-export function evolve(c, ps) {
+export function evolve(c, ps, bodies = {}) {
   const done = c.history.find((h) => h.period === c.period);
   if (done) return done;
   ps = ps.filter((p) => p.sim && p.settle);
@@ -143,10 +177,11 @@ export function evolve(c, ps) {
     const actual = p.settle.actual;
     const odds = oddsAt(p, 20).map((x) => x / 100);
     const bins = shortBins(p);
-    rosterOf(p).forEach(({ id }) => {
+    const bets = rosterOf(p).map(({ id }) => [id, betOf(p, id), formulaOf(p, id).size]);
+    // your organisations bet by their own rules (period.js orgBet)
+    alive.filter(isUser).forEach((r) => { const b = orgBet(p, bodies[r.ontology_id]); if (b) bets.push([r.id, b, b.size]); });
+    bets.forEach(([id, bet, size]) => {
       if (!(id in cap0)) return;
-      const bet = betOf(p, id);
-      const size = formulaOf(p, id).size;
       if (!bet || !size) return;
       const stake = cap0[id] * RULES.stake * size;
       const q = Math.min(0.97, Math.max(0.03, bet.sign > 0 ? odds[bet.bin] : 1 - odds[bet.bin]));
@@ -162,14 +197,15 @@ export function evolve(c, ps) {
 
   // 1 清盘
   const died = alive.filter((r) => r.capital < RULES.windUp).map((r) => { r.died = n; return r.id; });
-  const used = new Set(aliveOf(c.roster).map((r) => r.plot));
+  const used = new Set(instAlive(c.roster).map((r) => r.plot));
   const freePlot = () => { const pl = PLOTS.find((x) => !used.has(x.id)); if (pl) used.add(pl.id); return pl ? pl.id : null; };
   const r = rng(hashStr(`${n}|${ps.map((p) => p.id + ':' + p.settle.actual).join(',')}`));
   const born = [];
 
-  // 2 复制变异: the best of the survivors, if it made ≥ +15%
-  const best = aliveOf(c.roster).sort((a, b) => ret[b.id] - ret[a.id])[0];
-  if (best && ret[best.id] >= RULES.spawnAt && aliveOf(c.roster).length < RULES.maxAlive) {
+  // 2 复制变异: the best of the surviving institutions, if it made ≥ +15% (your
+  //   organisations don't spawn: their rules are yours to change, not the city's)
+  const best = instAlive(c.roster).sort((a, b) => ret[b.id] - ret[a.id])[0];
+  if (best && ret[best.id] >= RULES.spawnAt && instAlive(c.roster).length < RULES.maxAlive) {
     const plot = freePlot();
     if (plot) {
       const gen = best.gen + 1;
@@ -195,7 +231,7 @@ export function evolve(c, ps) {
   }
 
   // 3 新人入场
-  while (aliveOf(c.roster).length < RULES.minAlive) {
+  while (instAlive(c.roster).length < RULES.minAlive) {
     const plot = freePlot();
     if (!plot) break;
     const taken = new Set(c.roster.map((x) => x.name));
@@ -237,7 +273,7 @@ export function formulaBoard(c) {
   c.history.forEach((h) => {
     Object.entries(h.pnl).forEach(([id, v]) => {
       const r = h.snapshot.find((x) => x.id === id);
-      if (!r) return;
+      if (!r || isUser(r)) return;
       const k = r.f;
       tot[k] = tot[k] || { f: k, name: FORMULAS[k].name, pnl: 0, n: 0 };
       tot[k].pnl += v; tot[k].n += 1;
@@ -248,12 +284,13 @@ export function formulaBoard(c) {
 
 /** Headline numbers for the 文明报告. */
 export function summary(c) {
-  const all = c.roster;
+  const all = c.roster.filter((r) => !isUser(r));
   const alive = aliveOf(all);
   const firstIds = new Set(c.start.map((r) => r.id));
   return {
     day: dayOf(c), periods: c.history.length, startN: c.start.length, aliveN: alive.length,
     diedN: all.filter((r) => r.died).length, bornN: all.filter((r) => r.born > 0).length,
+    users: c.roster.filter(isUser),
     founders: alive.filter((r) => firstIds.has(r.id)),
     richest: alive.slice().sort((a, b) => b.capital - a.capital)[0] || null,
     oldestLine: alive.slice().sort((a, b) => b.gen - a.gen)[0] || null,

@@ -52,7 +52,7 @@ function tree(c) {
   const node = (r) => el('li', { class: 'ch-node' + (r.died ? ' dead' : '') },
     el('span', { class: 'ch-n' },
       el('b', {}, r.name),
-      el('small', {}, `${FORMULAS[r.f].name}${r.size > 1 ? ' · 重仓' : r.size < 1 ? ' · 轻仓' : ''}`),
+      el('small', {}, r.kind === 'user' ? `你的组织${(r.joins || 1) > 1 ? ` · 第 ${r.joins} 次入场` : ''}` : `${FORMULAS[r.f].name}${r.size > 1 ? ' · 重仓' : r.size < 1 ? ' · 轻仓' : ''}`),
       r.died ? el('em', { class: 'down' }, `第 ${r.died} 期清盘`) : el('em', { class: 'up' }, `资金 ${Math.round(r.capital)}`),
       r.mutation ? el('small', { class: 'ch-mut' }, r.mutation) : null),
     kids(r.id).length ? el('ul', {}, kids(r.id).map(node)) : null);

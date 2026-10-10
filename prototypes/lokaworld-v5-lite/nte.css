@@ -755,3 +755,10 @@ em.down { color: var(--nte-pink); }
 .ch-node.dead > .ch-n { opacity: .6; }
 .ch-node.dead > .ch-n b { text-decoration: line-through; }
 .ch-note { margin: 0; }
+
+/* your organisations on the map (world-link.js userMarkers) */
+.lk-user:not(.me) .nte-tag { background: rgba(17, 18, 20, .82); }
+.lk-user.dead { filter: grayscale(1); opacity: .65; }
+.lk-user.dead .nte-tag b { text-decoration: line-through; }
+.lk-user .lk-pnl { right: -10px; top: -16px; }
+.lk-evrow .lk-k.lk-mine { color: var(--nte-pink); font-weight: 900; }

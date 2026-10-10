@@ -315,6 +315,9 @@ const RULES = [
    "锁进保险箱的题已经开奖。下一步点右下角「演化」：按开奖结果给城里每家机构结算，亏光的清盘，赚得最多的复制出后代。"],
   ["(qid === 'q1' ? ' 做空者连亏出局，趋势基金「复制」出了一个新选手。' : '')", "''"],
   ["attrLabel: '做空者为什么出局了？→'", "attrLabel: ''"],
+  // 新手引导: once skipped or finished it stays off (world-link.js remembers it), also after 重置演示
+  ["this.state = { sel: '', district: ''", "this.state = { guideOff: (() => { try { return localStorage.getItem('loka.lite.guideOff.v1') === '1'; } catch (e) { return false; } })(), sel: '', district: ''"],
+  ["guideClicked: false, guideOff: false,", "guideClicked: false, guideOff: (() => { try { return localStorage.getItem('loka.lite.guideOff.v1') === '1'; } catch (e) { return false; } })(),"],
   // 快进 in the 工具 drawer
   ["<button type=\"button\" class=\"lite-dock-invite\">邀请好友<em>+20</em></button>",
    "<button type=\"button\" class=\"lite-dock-invite\">邀请好友<em>+20</em></button>\n<button type=\"button\" class=\"lite-ff\" data-to=\"one\">快进一期<em>+20 天</em></button>\n<button type=\"button\" class=\"lite-ff\" data-to=\"end\">快进到第 240 天</button>"],

@@ -29,7 +29,7 @@ import {
 import {
   civ, resetCiv, dayOf, stops as civStops, era as civEra, evolved, finished, miles as civMiles, questions as civQuestions,
   rosterForRun, snapshotAt, aliveOf, plotOf, evolve as civEvolve, advance as civAdvance, formulaBoard, summary as civSummary,
-  RULES, MAX_PERIOD, START_DAY, END_DAY, cityIdx,
+  RULES, MAX_PERIOD, START_DAY, END_DAY, cityIdx, syncUserOrgs, reenter, isUser, instAlive,
 } from './civ.js';
 import { fingerprint } from './ontology.js';
 import { BINS, QUESTIONS, setResult, resetPeriod, setPeriodQuestions } from './state.js';
@@ -325,8 +325,11 @@ function renderMap() {
   const dv = p && p.sim && ws !== 'idle' ? divergence(p, ws === 'sim' ? Math.max(1, day) : 20) : null;
   const sel = c.st.selOrg || '';
   const cv = civ();
+  syncUserOrgs(cv, availableOrgs());
   const vs = viewStop(c);
-  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault', dv ? dv.pct : '', p && p.sim ? p.sim.version : 0, sel, cv.period, cv.history.length, vs.i].join('|');
+  const hq = hqPos(org);
+  const users = cv.roster.filter(isUser).map((r) => r.id + (r.died || '') + Math.round(r.capital)).join(',');
+  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault', dv ? dv.pct : '', p && p.sim ? p.sim.version : 0, sel, cv.period, cv.history.length, vs.i, users].join('|');
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const lockSvg = sv('svg', { viewBox: '0 0 16 18', width: 12, height: 13, 'aria-hidden': 'true' }, sv('rect', { x: 2, y: 8, width: 12, height: 9, rx: 1.5, fill: '#111214' }), sv('path', { d: 'M4.5 8 V5.5 a3.5 3.5 0 0 1 7 0 V8', fill: 'none', stroke: '#111214', 'stroke-width': 2 }));
@@ -335,10 +338,8 @@ function renderMap() {
     el('span', { class: 'lk-print sky', 'aria-hidden': 'true' }, 'CIVILIZATION'),
     el('span', { class: 'lk-print ground', 'aria-hidden': 'true' }, 'LOKA SANDBOX', el('small', {}, `NEVER STOP SIMULATING · 沙盘 · 第 ${cv.period} 期`)),
     ...orgMarkers(c, sel),
-    el('span', { class: 'nte-ring' + (ws === 'sim' ? ' live' : '') + (open ? ' pk' : ''), style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-hidden': 'true' }),
-    el('button', { type: 'button', class: 'lk-mark', style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-label': `你的组织：${org.name}`, onclick: () => openPanel(ws === 'idle' ? 'org' : 'sim') },
-      el('span', { class: 'nte-tag' + (open ? ' on' : '') }, el('i', { 'aria-hidden': 'true' }, '◆'), el('span', {}, el('b', {}, org.name), el('small', {}, ws === 'sim' ? `推演中 · 第 ${day} 天` : '你的组织 · 参与推演')))),
-    bubble ? el('div', { class: 'lk-bubble nte-paper' + (bubble.blocked ? ' blocked' : ''), style: `left:${HQ.l}%;top:${HQ.t}%` },
+    ...userMarkers(c, org, open),
+    bubble ? el('div', { class: 'lk-bubble nte-paper' + (bubble.blocked ? ' blocked' : ''), style: `left:${hq.l}%;top:${hq.t}%` },
       el('span', { class: 'lk-bub-h' }, el('b', {}, `D${bubble.day}`), bubble.who, bubble.blocked ? el('span', { class: 'nte-chip r' }, '被规矩拦下') : null),
       el('span', { class: 'lk-bub-t' }, bubble.text)) : null,
     dv ? el('div', { class: 'lk-dv' + (dv.v >= 0.5 ? ' hi' : ''), style: 'left:50%;top:52%', title: '参与者之间的意见有多分散' }, el('b', {}, `分歧度 ${dv.pct}%`), dv.label) : null,
@@ -375,8 +376,8 @@ function orgMarkers(c, sel) {
   const d = ws === 'sim' ? Math.max(1, day) : 20;
   const pos = live ? dayPositions(p, d) : {};
   const acting = live && ws === 'sim' ? new Set(mapActs(p, d).map(([k]) => k)) : new Set();
-  const list = snap.list.filter((r) => !r.died || r.died === snap.period);
-  const top = Math.max(RULES.start, ...aliveOf(snap.list).map((r) => r.capital));
+  const list = snap.list.filter((r) => !isUser(r) && (!r.died || r.died === snap.period));
+  const top = Math.max(RULES.start, ...instAlive(snap.list).map((r) => r.capital));
   const nameOf = (id) => (snap.list.find((x) => x.id === id) || { name: id }).name;
   return list.map((r) => {
     const pl = plotOf(r.plot);
@@ -405,10 +406,66 @@ function orgMarkers(c, sel) {
   });
 }
 
+/** Where the organisation running this question stands (its plot in the 规矩区). */
+function hqPos(org) {
+  const r = org && civ().roster.find((x) => x.id === 'U:' + org.ontology_id);
+  const pl = r && r.plot ? plotOf(r.plot) : null;
+  return pl || HQ;
+}
+
+/**
+ * Your organisations on the map, one plot each: name, capital, this period's profit after
+ * 演化. The one running the question on the card gets the ring and the decision bubble;
+ * click another to let it run this question instead (or to bring a wound-up one back).
+ */
+function userMarkers(c, org, open) {
+  const cv = civ();
+  const vs = viewStop(c);
+  const last = cv.history[cv.history.length - 1] || null;
+  const snap = vs.replay ? snapshotAt(cv, vs.i) : { list: cv.roster, period: cv.history.length, h: last };
+  const showPnl = !!snap.h && (vs.replay || evolved(cv));
+  const { ws, day } = c;
+  return snap.list.filter((r) => isUser(r) && r.plot && (!r.died || r.died === snap.period || !vs.replay)).flatMap((r) => {
+    const pl = plotOf(r.plot);
+    const me = org && r.ontology_id === org.ontology_id && !vs.replay;
+    const dead = !!r.died;
+    const pn = showPnl ? snap.h.pnl[r.id] : null;
+    const line = dead ? `已清盘 · 第 ${r.died} 期` : me ? (ws === 'sim' ? `推演中 · 第 ${day} 天` : '参与这道题') : '你的组织';
+    return [
+      me ? el('span', { class: 'nte-ring' + (ws === 'sim' ? ' live' : '') + (open ? ' pk' : ''), style: `left:${pl.l}%;top:${pl.t}%`, 'aria-hidden': 'true' }) : null,
+      el('button', {
+        type: 'button', class: 'lk-mark lk-user' + (me ? ' me' : '') + (dead ? ' dead' : ''), style: `left:${pl.l}%;top:${pl.t}%`,
+        'aria-label': `你的组织：${r.name}，${line}，资金 ${Math.round(r.capital)}`,
+        onclick: () => { if (me && !dead) openPanel(ws === 'idle' ? 'org' : 'sim'); else openPanel('ask', r.id); },
+      },
+      el('span', { class: 'nte-tag' + (me && open ? ' on' : '') }, el('i', { 'aria-hidden': 'true' }, '◆'),
+        el('span', {}, el('b', {}, r.name), el('small', {}, `${line} · 资金 ${Math.round(r.capital)}`))),
+      pn ? el('span', { class: 'lk-pnl ' + (pn > 0 ? 'up' : 'down') }, (pn > 0 ? '+' : '') + Math.round(pn)) : null),
+    ].filter(Boolean);
+  });
+}
+
+/** Let another of your organisations run the question on the card (only before it starts). */
+async function useOrgHere(ontologyId) {
+  const c = current();
+  if (!c) return;
+  if (c.ws !== 'idle' || (c.p && c.p.sim)) { say('这道题已经开始推演，参与的组织不能换了；下一道题再换'); return; }
+  try { localStorage.setItem(ORG_KEY, ontologyId); } catch (e) { /* ignore */ }
+  if (c.p) deletePeriod(c.p.id);
+  await ensureMirror(c.qid, c.QD);
+  const slot = document.getElementById('lite-qlink');
+  if (slot) slot.dataset.key = '';
+  closePanel();
+  renderSlot(); renderMap();
+  say('换好了：这道题由它来推演');
+}
+
 function flyEnvelope() {
   const layer = document.getElementById('lite-map');
   if (!layer) return;
-  const env = el('span', { class: 'lk-env', style: `left:${HQ.l}%;top:${HQ.t - 4}%`, 'aria-hidden': 'true' });
+  const c = current();
+  const hq = hqPos(c && c.p ? c.p.org : activeOrg());
+  const env = el('span', { class: 'lk-env', style: `left:${hq.l}%;top:${hq.t - 4}%`, 'aria-hidden': 'true' });
   layer.append(env);
   requestAnimationFrame(() => requestAnimationFrame(() => { env.style.left = VAULT.l + '%'; env.style.top = (VAULT.t - 4) + '%'; env.style.transform = 'scale(.6)'; }));
   setTimeout(() => { env.remove(); const v = document.getElementById('lk-vault-ring'); if (v) { v.classList.remove('glow'); void v.offsetWidth; v.classList.add('glow'); } }, 1200);
@@ -794,6 +851,22 @@ function panelAsk() {
   const cv = civ();
   const r = cv.roster.find((x) => x.id === who) || (p && orgIn(p, who)) || null;
   if (!r) return null;
+  if (isUser(r)) {
+    const book = cv.history.filter((h) => r.id in h.pnl).map((h) => `第 ${h.period} 期 ${h.pnl[r.id] > 0 ? '+' : ''}${Math.round(h.pnl[r.id])}`);
+    const running = p && p.org && p.org.ontology_id === r.ontology_id;
+    return side(head(r.died ? '已清盘的组织' : '你的组织', r.name),
+      el('div', { class: 'lk-body' },
+        el('div', { class: 'lk-civcard' },
+          el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '怎么下单'), el('b', {}, '押自己岗位链判断最重的那一档。规矩里盯着不可撤销动作（下注、对外发言…）的检查越多，押得越轻：仓位 = 1.5 − 0.25 × 检查数，最低 0.5')),
+          el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '资金'), el('b', {}, r.died ? `清盘时 ${Math.round(r.capital)}（低于 ${RULES.windUp}）` : String(Math.round(r.capital)))),
+          el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '入场'), el('b', {}, `第 ${r.born || 1} 期${(r.joins || 1) > 1 ? ` · 第 ${r.joins} 次入场` : ''}`)),
+          book.length ? el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '每期盈亏'), el('b', {}, book.join(' · '))) : null),
+        el('p', { class: 'lk-sub' }, r.died ? '它亏到资金低于 40，已经离场。重新入场会带 100 资金回到城里，之前的成绩留在文明史里。'
+          : running ? '这道题由它在推演。每期演化时，它和城里的机构一样按开奖结果结算；资金低于 40 也会清盘。'
+            : '它在城里有一块地，每期演化都跟着结算。题目卡上还没开始推演的题，可以换它来推演。'),
+        r.died ? el('button', { type: 'button', class: 'nte-pill y', style: 'align-self:flex-start', onclick: () => { reenter(civ(), r.id); closePanel(); renderMap(); say(`${r.name}带着 100 资金重新入场`); } }, '重新入场（资金 100）')
+          : !running ? el('button', { type: 'button', class: 'nte-pill y', style: 'align-self:flex-start', onclick: () => useOrgHere(r.ontology_id) }, '让它推演这道题') : null));
+  }
   const nameOf = (id) => (cv.roster.find((x) => x.id === id) || { name: id }).name;
   const book = cv.history.filter((h) => who in h.pnl).map((h) => `第 ${h.period} 期 ${h.pnl[who] > 0 ? '+' : ''}${Math.round(h.pnl[who])}`);
   const inRun = p && p.sim && orgIn(p, who);
@@ -1056,7 +1129,9 @@ function doEvolve(show) {
   const cv = civ();
   const QS = periodQS();
   const ps = Object.keys(QS).map((qid) => mirrorOf(qid, QS[qid])).filter((x) => x && x.settle);
-  const h = civEvolve(cv, ps);
+  const bodies = Object.fromEntries(availableOrgs().map((o) => [o.ontology_id, o.body]));
+  syncUserOrgs(cv, availableOrgs());
+  const h = civEvolve(cv, ps, bodies);
   if (!h) { say('这一期还没有开奖的题：先把至少一道题锁进保险箱，再开奖'); return null; }
   const app = comp();
   if (app) app.setState({ dayIdx: 999 });
@@ -1164,7 +1239,7 @@ function panelEvolve() {
   const name = (id) => (h.snapshot.find((r) => r.id === id) || { name: id }).name;
   const rows = Object.keys(h.pnl).map((id) => ({ r: h.snapshot.find((x) => x.id === id), before: (snapBefore.find((x) => x.id === id) || { capital: RULES.start }).capital, pnl: h.pnl[id], ret: h.ret[id] }))
     .filter((x) => x.r).sort((a, b) => b.ret - a.ret);
-  const best = rows[0];
+  const best = rows.filter((x) => !isUser(x.r))[0];
   const from = cv.history.length > 1 ? cv.history[cv.history.length - 2].day : START_DAY;
   return modal(false,
     el('div', { class: 'nte-sheet' },
@@ -1182,7 +1257,7 @@ function panelEvolve() {
         el('div', { class: 'lk-csec' }, el('h3', {}, '各家结算'),
           el('div', { class: 'lk-evrows' }, rows.map((x) => el('div', { class: 'lk-evrow' + (x.r.died === h.period ? ' dead' : '') + (x === best && x.ret >= RULES.spawnAt * 100 ? ' best' : '') },
             el('b', {}, x.r.name),
-            el('span', { class: 'lk-k' }, FORMULAS[x.r.f].name),
+            el('span', { class: 'lk-k' + (isUser(x.r) ? ' lk-mine' : '') }, isUser(x.r) ? '你的组织' : FORMULAS[x.r.f].name),
             el('span', { class: 'lk-evbar' }, el('i', { style: `width:${Math.min(100, (x.r.capital / Math.max(...rows.map((y) => y.r.capital), RULES.start)) * 100)}%` })),
             el('span', { class: 'lk-evnum' }, `${Math.round(x.before)} → ${Math.round(x.r.capital)}`),
             el('em', { class: x.pnl >= 0 ? 'up' : 'down' }, `${x.ret > 0 ? '+' : ''}${x.ret}%`),
@@ -1223,6 +1298,8 @@ function panelCivReport() {
         el('div', { class: 'lk-csec' }, el('h3', {}, '哪种公式活得最好（累计盈亏）'),
           el('div', { class: 'lk-evrows' }, board.map((x) => el('div', { class: 'lk-fbrow' },
             el('b', {}, x.name), el('span', { class: 'lk-fbbar' + (x.pnl < 0 ? ' neg' : '') }, el('i', { style: `width:${(Math.abs(x.pnl) / maxAbs) * 100}%` })), el('em', { class: x.pnl >= 0 ? 'up' : 'down' }, `${x.pnl > 0 ? '+' : ''}${Math.round(x.pnl)}`))))),
+        sm.users.length ? el('div', { class: 'lk-csec' }, el('h3', {}, '你的组织'),
+          el('p', { class: 'lk-sub' }, sm.users.map((r) => `${r.name}：${r.died ? `第 ${r.died} 期清盘` : `资金 ${Math.round(r.capital)}`}${(r.joins || 1) > 1 ? `（第 ${r.joins} 次入场）` : ''}`).join(' · '))) : null,
         el('div', { class: 'lk-csec' }, el('h3', {}, `从第 ${START_DAY} 天活到现在`),
           el('p', { class: 'lk-sub' }, sm.founders.length ? sm.founders.map((r) => `${r.name}（${Math.round(r.capital)}）`).join('、') : '一家都没有：开局的九家全都离场了。')),
         el('div', { class: 'lk-csec' }, el('h3', {}, '离场的'),
@@ -1441,6 +1518,12 @@ function onRender() {
   if (ui.kind === 'sim') { const k = c.qid + c.ws + c.day + (c.p ? rankP(c.p) : ''); if (k !== ui.simKey) { ui.simKey = k; renderPanel(); } }
 }
 document.addEventListener('dc:render', onRender);
+// 新手引导: skipped or finished once → remembered (build.mjs reads it back on load and on 重置演示)
+document.addEventListener('dc:render', () => {
+  const app = comp();
+  if (!app || !app.state.guideOff) return;
+  try { if (localStorage.getItem('loka.lite.guideOff.v1') !== '1') localStorage.setItem('loka.lite.guideOff.v1', '1'); } catch (e) { /* private mode */ }
+});
 window.addEventListener('hashchange', () => pullIntoCity());
 window.addEventListener('storage', (e) => { if (e.key === 'loka.lite.periods.v1') { pullIntoCity(); const s = document.getElementById('lite-qlink'); if (s) s.dataset.key = ''; renderSlot(); renderMap(); } });
 let sawSettled = false;
