@@ -10,6 +10,7 @@
 // Balance = START_FLUX − Σ amt + Σ pay of correct predictions + invite rewards.
 
 import { allRecords } from './invites.js';
+import { periodMeta } from './civ-topics.js';
 
 const KEY = 'loka.lite.state.v1';
 export const START_FLUX = 2340;
@@ -21,6 +22,18 @@ export const QUESTIONS = {
   2: { title: 'AI 机房缺电，卖电的 Bloom Energy 这个月股价会涨吗？', short: 'Bloom Energy 股价', pf: [18, 20, 27, 35], actual: 3 },
   3: { title: 'USDC（一种稳定币）这个月会变多还是变少？', short: 'USDC 流通量', pf: [10, 28, 38, 24], actual: 1 },
 };
+const FIRST = JSON.parse(JSON.stringify(QUESTIONS));
+
+/**
+ * 文明演化: from 第 2 期 on the three questions are the period's own (civ-topics.js). The
+ * object is updated in place so every page that imported QUESTIONS sees the same period.
+ */
+export function setPeriodQuestions(n) {
+  const next = periodMeta(n) || FIRST;
+  Object.keys(QUESTIONS).forEach((k) => { delete QUESTIONS[k]; });
+  Object.assign(QUESTIONS, JSON.parse(JSON.stringify(next)));
+}
+try { const c = JSON.parse(localStorage.getItem('loka.lite.civ.v1') || 'null'); if (c && c.period > 1) setPeriodQuestions(c.period); } catch (e) { /* first visit */ }
 
 function read() {
   try {

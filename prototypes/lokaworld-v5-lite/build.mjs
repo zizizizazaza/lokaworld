@@ -284,6 +284,40 @@ const RULES = [
   ["锁进保险箱 · 开奖才打开", "满意，锁进保险箱"],
   // ② the arcs on the map come from the run: who passed what to whom that day (sandbox.js arcLinks)
   ["const arcs = PH.links.map(", "const arcs = ((window.LiteLink && window.LiteLink.links && window.LiteLink.links(qid, qDay)) || PH.links).map("],
+  // descendants and newcomers aren't in the city's O table: their map point comes from civ.js
+  ["const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : [O[k][3], O[k][4]];",
+   "const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : O[k] ? [O[k][3], O[k][4]] : ((window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || [50, 50]);"],
+
+  // --- 文明演化 (civ.js, docs/文明演化设计.md) -----------------------------------------------------
+  // from 第 2 期 on the card's questions are the period's own
+  ['if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;',
+   "{ const CQ = window.LiteLink && window.LiteLink.questions ? window.LiteLink.questions() : null; if (CQ) { Object.keys(QS).forEach((k) => { delete QS[k]; }); Object.assign(QS, JSON.parse(JSON.stringify(CQ))); } } if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;"],
+  // the 文明时间轴: one stop per period (文明第 1 / 20 / 40 … 天) instead of the city's 14 days of history
+  ["const STOPS = [1, 3, 6, 9, 12, 15, 19, 23, 27, 30, 33, 36, 39, 41];",
+   "const STOPS = (window.LiteLink && window.LiteLink.stops && window.LiteLink.stops()) || [1, 3, 6, 9, 12, 15, 19, 23, 27, 30, 33, 36, 39, 41];"],
+  ["const dayIdx = st.dayIdx === undefined ? STOPS.length - 1 : st.dayIdx;",
+   "const dayIdx = st.dayIdx === undefined || st.dayIdx >= STOPS.length ? STOPS.length - 1 : st.dayIdx;"],
+  ["const posOf = (d) => ((d - 1) / 40 * 100).toFixed(2);",
+   "const posOf = (d) => ((d - STOPS[0]) / Math.max(1, STOPS[STOPS.length - 1] - STOPS[0]) * 100).toFixed(2);"],
+  // the city draws its buildings by timeline index; with one stop per period that would be an
+  // empty 第 1 天 city — draw it as built up as its 文明日 says instead
+  ['data-day="{{dayIdx}}"', 'data-day="{{cityIdx}}"'],
+  ["const MILES = {", "const MILES = (window.LiteLink && window.LiteLink.miles && window.LiteLink.miles()) || {"],
+  ["const eraName = dayNum <= 9 ? '聚落时代' : '城镇时代';",
+   "const eraName = window.LiteLink && window.LiteLink.era ? window.LiteLink.era(dayNum) : (dayNum <= 9 ? '聚落时代' : '城镇时代');"],
+  ["settleAct: settle, dayIdx, dayNum, dayTitle, eraName,",
+   "settleAct: settle, dayIdx, dayNum, dayTitle, eraName, civN: (window.LiteLink && window.LiteLink.periodNo ? window.LiteLink.periodNo() : 1), cityIdx: (window.LiteLink && window.LiteLink.cityIdx ? window.LiteLink.cityIdx(dayNum) : dayIdx), civSub: (window.LiteLink && window.LiteLink.periodLabel ? window.LiteLink.periodLabel() : '世界时间'),"],
+  ['文明第 {{dayNum}} 天 · 世界时间', '文明第 {{dayNum}} 天 · {{civSub}}'],
+  ['本期题目 · 第 1 期', '本期题目 · 第 {{civN}} 期'],
+  ['第 1 期开奖了', '第 {{civN}} 期开奖了'],
+  // the city's made-up 第 1 期 story (做空者 out, 趋势基金 copied) gives way to the real 演化
+  ["AI 猜对了。做空者连亏出局，赚得最多的趋势基金「复制」出了一个新选手。你也来试试：站队、跟着某个 AI 买，或者推演你自己的事。",
+   "锁进保险箱的题已经开奖。下一步点右下角「演化」：按开奖结果给城里每家机构结算，亏光的清盘，赚得最多的复制出后代。"],
+  ["(qid === 'q1' ? ' 做空者连亏出局，趋势基金「复制」出了一个新选手。' : '')", "''"],
+  ["attrLabel: '做空者为什么出局了？→'", "attrLabel: ''"],
+  // 快进 in the 工具 drawer
+  ["<button type=\"button\" class=\"lite-dock-invite\">邀请好友<em>+20</em></button>",
+   "<button type=\"button\" class=\"lite-dock-invite\">邀请好友<em>+20</em></button>\n<button type=\"button\" class=\"lite-ff\" data-to=\"one\">快进一期<em>+20 天</em></button>\n<button type=\"button\" class=\"lite-ff\" data-to=\"end\">快进到第 240 天</button>"],
 ];
 
 // 我的: two extra tabs whose bodies are empty slots — 组织 (me-orgs.js) and 邀请 (me-invites.js)
@@ -466,7 +500,7 @@ const EX_RULES = [
 const ACC = "(r[8] === '—' ? '—' : String(Math.round((1 - Number(r[8]) / 2) * 100)))";
 const ORG_RULES = [
   // 信封墙 (org-vault.js fills it), at the top of the archive
-  ['<nav aria-label="切换组织" class="r-in"', '<section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in"'],
+  ['<nav aria-label="切换组织" class="r-in"', '<section data-dc-external="" id="lite-civ" aria-label="文明史"></section><section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in"'],
   ['档案馆记录每个 AI 组织的想法、四个岗位、ontology 硬检查、本期决策和战绩。押注和跟投请去题目市场。',
    '档案馆记录每个 AI 组织在想什么、内部怎么分工、守哪些写死的规矩、这期做了什么、战绩如何。想站队或跟着某个 AI 买，去题目市场。'],
   // 建组织 entries (create-org.html is ours): a header button next to 去题目市场 …
@@ -573,7 +607,7 @@ const CIV_TAGS = CIV_ONLY ? ['<script>window.LiteCivOnly = true;</script>', '<li
 build('world.html', RULES, [...CIV_TAGS, '<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./share.js"></script>', SYNC, '<link rel="stylesheet" href="./nte.css">', '<link rel="stylesheet" href="./world-stage.css">', '<script type="module" src="./world-link.js"></script>']);
 build('me.html', ME_RULES, [...CIV_TAGS, '<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./me-invites.js"></script>', '<script type="module" src="./me-orgs.js"></script>', SYNC]);
 build('exchange.html', EX_RULES, [...CIV_TAGS, ...MOBILE, '<link rel="stylesheet" href="./nte.css">', SYNC, '<script type="module" src="./exchange-sim.js"></script>']);
-build('org.html', ORG_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./org-vault.js"></script>']);
+build('org.html', ORG_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./org-vault.js"></script>', '<script type="module" src="./civ-history.js"></script>']);
 // the share poster has no jargon
 fs.copyFileSync(path.join(SRC, 'poster.html'), path.join(HERE, 'poster.html'));
 console.log('built lokaworld-v5-lite: world, me, exchange, org (+ copied poster)');

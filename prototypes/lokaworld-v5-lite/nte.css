@@ -544,24 +544,30 @@
 .lk-org-tag b { font-size: 19px; font-weight: 900; font-style: italic; line-height: 1.05; color: #111214; white-space: nowrap; text-shadow: 0 0 6px #FFFFFF, 0 0 2px #FFFFFF; }
 .lk-org-tag small { font-family: Archivo, sans-serif; font-size: 7px; font-weight: 900; letter-spacing: .14em; color: #5F666E; white-space: nowrap; }
 .lk-org-tag em { margin-top: 2px; padding: 1px 8px; border-radius: 999px; background: #111214; color: #FFFFFF; font-size: 10px; font-weight: 900; font-style: normal; white-space: nowrap; }
-.lk-org-rings { position: absolute; left: 50%; top: 100%; width: 74px; height: 28px; margin: 4px 0 0 -37px; pointer-events: none; }
-.lk-org-rings i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 196, 0, .55); }
-.lk-org-rings i:nth-child(2) { inset: 5px 12px; background: radial-gradient(closest-side, rgba(255, 214, 10, .55), rgba(255, 214, 10, .1)); }
-.lk-org-rings i:nth-child(3) { inset: 10px 26px; background: #FFD60A; box-shadow: 0 0 12px rgba(255, 196, 0, .8); }
 .lk-org.idle .lk-org-tag em { background: #DDE0E4; color: #5F666E; }
 .lk-org.quiet { opacity: .55; }
 .lk-org.out { opacity: .35; }
+/* the marker's foot: a thin stem down to a dot on the roof, like 异环's map pins. Quiet by
+   default; only the institutions acting today light up (yellow dot + one ripple) */
+.lk-org-rings { position: absolute; left: 50%; top: 100%; width: 14px; height: 34px; margin: 2px 0 0 -7px; pointer-events: none; }
+.lk-org-rings i { position: absolute; left: 50%; }
+.lk-org-rings i:nth-child(1) { top: 26px; width: 28px; height: 12px; margin: -6px 0 0 -14px; border-radius: 50%; border: 2px solid var(--nte-yellow); opacity: 0; }
+.lk-org-rings i:nth-child(2) { top: 0; width: 2px; height: 24px; margin-left: -1px; background: linear-gradient(rgba(17, 18, 20, .75), rgba(17, 18, 20, .25)); }
+.lk-org-rings i:nth-child(3) { top: 22px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #111214; box-shadow: 0 0 0 2px #FFFFFF, 0 2px 6px rgba(20, 24, 30, .3); }
+.lk-org.idle .lk-org-rings i:nth-child(3), .lk-org.quiet .lk-org-rings i:nth-child(3) { background: #8C939B; }
+.lk-org.act .lk-org-rings i:nth-child(3) { background: var(--nte-yellow); box-shadow: 0 0 0 2px #111214, 0 0 10px rgba(255, 196, 0, .7); }
+.lk-org.act .lk-org-rings i:nth-child(1) { animation: lkRing 1.4s ease-out infinite; }
+@keyframes lkRing { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.4); opacity: 0; } }
+.lk-org.sel .lk-org-rings i:nth-child(3), .lk-org:hover .lk-org-rings i:nth-child(3), .lk-org.new .lk-org-rings i:nth-child(3) { background: var(--nte-pink); box-shadow: 0 0 0 2px #FFFFFF, 0 0 10px var(--nte-pink-glow); }
+.lk-org.dead .lk-org-rings i:nth-child(2) { background: repeating-linear-gradient(rgba(95, 102, 110, .6) 0 3px, transparent 3px 6px); }
+.lk-org.dead .lk-org-rings i:nth-child(3) { background: #FFFFFF; box-shadow: 0 0 0 2px #8C939B; }
 .lk-org.out .lk-org-rings { display: none; }
 .lk-org.out .lk-org-tag em { background: #DDE0E4; color: #5F666E; }
-.lk-org.quiet .lk-org-rings i:nth-child(3) { background: #C9CED4; box-shadow: none; }
 .lk-org.on .lk-org-tag em { background: #111214; color: var(--nte-yellow); }
 .lk-org.act .lk-org-tag em { background: var(--nte-yellow); color: #111214; }
-.lk-org.act .lk-org-rings i:first-child { animation: lkRing 1.2s ease-out infinite; }
 .lk-org:hover .lk-org-tag b, .lk-org.sel .lk-org-tag b { color: var(--nte-pink); }
-.lk-org.sel .lk-org-rings i { border-color: var(--nte-pink); }
 .lk-org:focus-visible { outline: none; }
 .lk-org:focus-visible .lk-org-tag b { color: var(--nte-pink); text-decoration: underline; }
-@keyframes lkRing { 0% { transform: scale(.7); opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
 
 /* the big next-step button, bottom right — half off the screen like 大亨等级's 升级 */
 .lk-cta-wrap { position: fixed; right: 0; bottom: 64px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
@@ -577,8 +583,18 @@
 .lk-cta.busy b { font-size: 24px; }
 .lk-cta-sub { margin-right: 20px; min-height: 36px; padding: 0 18px; border: 0; border-radius: 999px; background: #111214; color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 900; cursor: pointer; box-shadow: 0 0 0 2px var(--nte-pink), 0 10px 22px rgba(20, 24, 30, .25); }
 .lk-cta-sub:hover { background: #2A2E34; }
-@media (max-width: 760px) { .lk-cta-wrap, .lk-print { display: none !important; } .lk-org-tag b { font-size: 14px; } }
-@media (prefers-reduced-motion: reduce) { .lk-org.act .lk-org-rings i { animation: none; } }
+@media (max-width: 760px) {
+  .lk-cta-wrap:not(.civ), .lk-print { display: none !important; }
+  .lk-org-tag b { font-size: 14px; }
+  /* 演化 / 进入下一期 on a phone: a smaller button above the bottom bar */
+  .lk-cta-wrap.civ { bottom: 76px; }
+  .lk-cta-wrap.civ .lk-cta { width: 200px; min-height: 58px; margin-right: -30px; padding: 0 46px 0 26px; }
+  .lk-cta-wrap.civ .lk-cta b { font-size: 20px; }
+  .lk-cta-wrap.civ .lk-cta-bg { font-size: 34px; }
+  .lk-cta-wrap.civ .lk-cta-sub { min-height: 30px; font-size: 12px; }
+  .lk-cta-wrap.civ .lk-cta small { white-space: nowrap; letter-spacing: .12em; }
+}
+@media (prefers-reduced-motion: reduce) { .lk-org.act .lk-org-rings i:first-child { animation: none; opacity: .6; } }
 
 /* phones: the city re-renders heavily, entrance animations start late and the panel
    would sit invisible — show panels and result popups straight away */
@@ -633,3 +649,109 @@
   .q-banner.q-banner .m-chrome { font-size: 44px !important; }
   .q-banner.q-banner > span:last-child > span:last-child { font-size: 17px !important; }
 }
+
+/* --- 文明演化 (civ.js, world-link.js) ------------------------------------------------------- */
+/* rooftop markers: capital, this period's profit, ruins, newcomers */
+.lk-cap { display: block; width: 64px; height: 4px; margin-top: 3px; border-radius: 2px; background: rgba(17, 18, 20, .14); overflow: hidden; }
+.lk-cap i { display: block; height: 100%; background: #111214; }
+.lk-org.new .lk-cap i { background: var(--nte-pink); }
+.lk-new { margin-left: 6px; padding: 1px 6px; border-radius: 3px; background: var(--nte-pink); color: #FFFFFF; font-family: Archivo, sans-serif; font-size: 9px; font-weight: 900; font-style: normal; letter-spacing: .08em; vertical-align: 4px; text-shadow: none; }
+.lk-org.new { animation: lkLand .6s var(--nte-ease) both; }
+@keyframes lkLand { from { opacity: 0; transform: translate(-50%, -160%); } to { opacity: 1; transform: translate(-50%, -100%); } }
+.lk-org.dead { opacity: .7; filter: grayscale(1); }
+.lk-org.dead .lk-org-tag b { text-decoration: line-through; text-decoration-thickness: 2px; color: #5F666E; }
+.lk-org.dead .lk-org-tag em { background: #5F666E; color: #FFFFFF; }
+.lk-pnl { position: absolute; right: -8px; top: -14px; padding: 1px 8px; border-radius: 999px; font-family: Archivo, sans-serif; font-size: 13px; font-weight: 900; font-style: italic; box-shadow: 0 4px 10px rgba(20, 24, 30, .2); pointer-events: none; }
+.lk-pnl.up { background: var(--nte-yellow); color: #111214; }
+.lk-pnl.down { background: var(--nte-pink); color: #FFFFFF; }
+
+/* 快进 in the 工具 drawer */
+.lite-ff { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 112px; min-height: 36px; padding: 0 10px 0 12px; border: 0; border-radius: 3px; transform: skewX(-10deg); background: #111214; color: var(--nte-yellow); font: inherit; font-size: 12px; font-weight: 900; font-style: italic; white-space: nowrap; cursor: pointer; }
+.lite-ff em { font-size: 10px; font-style: italic; color: #FFFFFF; }
+.lite-ff:hover { background: #2A2E34; }
+.lite-ff:focus-visible { outline: 2px solid var(--nte-pink); outline-offset: 2px; }
+
+/* one line per period while fast-forwarding */
+.lk-civtoast { position: fixed; left: 50%; top: 92px; z-index: 70; display: flex; align-items: center; gap: 14px; padding: 10px 20px 10px 12px; transform: translateX(-50%); border-radius: 4px; background: #111214; color: #FFFFFF; box-shadow: 0 0 0 2px var(--nte-yellow), 0 16px 34px rgba(20, 24, 30, .3); animation: nDownT .3s var(--nte-ease) both; }
+.lk-civtoast[hidden] { display: none; }
+@keyframes nDownT { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.lk-ct-day { display: flex; flex-direction: column; align-items: center; min-width: 64px; }
+.lk-ct-day b { font-family: Archivo, sans-serif; font-size: 34px; font-weight: 900; font-style: italic; line-height: 1; color: var(--nte-yellow); }
+.lk-ct-day small { font-size: 10px; font-weight: 900; color: var(--nte-muted); white-space: nowrap; }
+.lk-ct-t { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.lk-ct-t b { font-size: 14px; font-style: italic; }
+.lk-ct-t small { color: var(--nte-muted); }
+
+/* an institution's civ card in 问机构 */
+.lk-civcard { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--nte-row); }
+.lk-civrow { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.6; }
+.lk-civrow .lk-k { margin: 0; }
+.lk-civrow b { font-weight: 700; color: #FFFFFF; }
+
+/* 演化 panel */
+.lk-evq { grid-template-columns: minmax(0, 1fr) auto; }
+.lk-evrows { display: flex; flex-direction: column; gap: 4px; }
+.lk-evrow { display: grid; grid-template-columns: 112px 72px minmax(40px, 1fr) 84px 60px auto; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 9px; background: var(--nte-row); font-size: 12px; }
+.lk-evrow > b { font-style: italic; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lk-evrow .lk-k { margin: 0; }
+.lk-evbar, .lk-fbbar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.lk-evbar i, .lk-fbbar i { display: block; height: 100%; background: var(--nte-yellow); }
+.lk-evnum { font-family: Archivo, sans-serif; font-weight: 900; color: #E6E9EC; text-align: right; white-space: nowrap; }
+.lk-evrow em, .lk-fbrow em { font-family: Archivo, sans-serif; font-weight: 900; font-style: italic; text-align: right; }
+em.up { color: var(--nte-yellow); }
+em.down { color: var(--nte-pink); }
+.lk-evrow.best { box-shadow: inset 0 0 0 2px var(--nte-yellow); }
+.lk-evrow.dead { opacity: .7; }
+.lk-evrow.dead > b { text-decoration: line-through; }
+.lk-evrow.dead .lk-evbar i { background: var(--nte-pink); }
+@media (max-width: 560px) { .lk-evrow { grid-template-columns: minmax(0, 1fr) 84px 52px; } .lk-evrow .lk-k, .lk-evrow .lk-evbar { display: none; } }
+
+/* 文明报告 */
+.lk-civstats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.lk-civstats > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 9px; background: var(--nte-row); }
+.lk-civstats small { font-size: 11px; font-weight: 900; color: var(--nte-muted); }
+.lk-civstats b { font-family: Archivo, sans-serif; font-size: 22px; font-weight: 900; font-style: italic; color: #FFFFFF; }
+.lk-acc { margin: 0; padding: 10px 12px; border-radius: 9px; background: var(--nte-row); }
+.lk-acc svg { display: block; width: 100%; height: auto; }
+.lk-acc path { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.lk-acc path.ai { stroke: var(--nte-yellow); }
+.lk-acc path.cr { stroke: var(--nte-pink); stroke-dasharray: 2 6; }
+.lk-acc circle.ai { fill: var(--nte-yellow); }
+.lk-acc line.g { stroke: rgba(255, 255, 255, .25); stroke-dasharray: 4 6; }
+.lk-acc figcaption { display: flex; gap: 14px; margin-top: 6px; font-size: 11px; font-weight: 700; color: var(--nte-muted); }
+.lk-acc figcaption .ai { color: var(--nte-yellow); }
+.lk-acc figcaption .cr { color: var(--nte-pink); }
+.lk-fbrow { display: grid; grid-template-columns: 80px minmax(0, 1fr) 56px; align-items: center; gap: 10px; padding: 4px 10px; font-size: 12px; }
+.lk-fbrow > b { color: #FFFFFF; font-style: italic; }
+.lk-fbbar.neg i { background: var(--nte-pink); }
+@media (max-width: 560px) { .lk-civstats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .lk-org.new, .lk-civtoast { animation: none; } }
+
+/* 档案馆 · 文明史 (civ-history.js) */
+#lite-civ { display: block; scroll-margin-top: 16px; }
+.ch-body { display: flex; flex-direction: column; gap: 16px; padding: 4px 16px 18px; }
+.ch-sec { display: flex; flex-direction: column; gap: 8px; }
+.ch-sec > h3 { margin: 0; font-size: 15px; font-weight: 900; font-style: italic; color: #FFFFFF; }
+.ch-acc text.t { fill: var(--nte-muted); font-size: 11px; font-weight: 700; }
+.ch-log { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ch-log > li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--nte-row); }
+.ch-day { display: flex; flex-direction: column; align-items: center; }
+.ch-day b { font-family: Archivo, sans-serif; font-size: 26px; font-weight: 900; font-style: italic; line-height: 1; color: var(--nte-yellow); }
+.ch-day small { font-size: 10px; font-weight: 900; color: var(--nte-muted); }
+.ch-ev { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ch-qs, .ch-moves { display: flex; flex-wrap: wrap; gap: 4px; }
+.ch-qs .nte-chip { white-space: normal; }
+.ch-tag { padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; }
+.ch-tag.up { background: rgba(255, 214, 10, .14); color: var(--nte-yellow); }
+.ch-tag.down { background: rgba(255, 61, 139, .16); color: var(--nte-pink); }
+.ch-tree, .ch-tree ul { margin: 0; padding: 0; list-style: none; }
+.ch-tree { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.ch-tree ul { margin: 4px 0 0 14px; padding-left: 10px; border-left: 2px solid rgba(255, 214, 10, .35); }
+.ch-n { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: 8px; background: var(--nte-row); }
+.ch-n b { font-style: italic; color: #FFFFFF; }
+.ch-n small { font-size: 11px; color: var(--nte-muted); }
+.ch-n em { font-family: Archivo, sans-serif; font-size: 12px; font-weight: 900; font-style: italic; }
+.ch-n .ch-mut { color: var(--nte-pink); }
+.ch-node.dead > .ch-n { opacity: .6; }
+.ch-node.dead > .ch-n b { text-decoration: line-through; }
+.ch-note { margin: 0; }

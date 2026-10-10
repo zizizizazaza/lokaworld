@@ -24,10 +24,15 @@ import {
 } from './period.js';
 import {
   ORGS, ORG_BY_KEY, FORMULAS, INST_DEFAULT, SIZES, dayPositions, divergence, mapActs, arcLinks, oddsAt,
-  challengeOptions, versionDelta, askList, answer, formulaOf, shortBins,
+  challengeOptions, versionDelta, askList, answer, formulaOf, shortBins, rosterOf, orgIn,
 } from './sandbox.js';
+import {
+  civ, resetCiv, dayOf, stops as civStops, era as civEra, evolved, finished, miles as civMiles, questions as civQuestions,
+  rosterForRun, snapshotAt, aliveOf, plotOf, evolve as civEvolve, advance as civAdvance, formulaBoard, summary as civSummary,
+  RULES, MAX_PERIOD, START_DAY, END_DAY, cityIdx,
+} from './civ.js';
 import { fingerprint } from './ontology.js';
-import { BINS, QUESTIONS, setResult, resetPeriod } from './state.js';
+import { BINS, QUESTIONS, setResult, resetPeriod, setPeriodQuestions } from './state.js';
 import { stepsList, ceremony, failText, acc as accOf } from './settle-view.js';
 
 const ORG_KEY = 'loka.lite.activeOrg.v1';
@@ -92,6 +97,25 @@ function current() {
 
 const mirrorFor = (qid) => { const QD = (window.LiteQS || {})[qid]; return QD ? mirrorOf(qid, QD) : null; };
 window.LiteLink = {
+  // 文明演化 (civ.js): the period's questions, the 文明日 timeline and its labels
+  questions() { return civQuestions(civ()); },
+  periodNo() { return civ().period; },
+  stops() { return civStops(civ()); },
+  era(d) { return civEra(d); },
+  /** how built-up the city looks on 文明日 d (world.html's own 14 stops) */
+  cityIdx(d) { return cityIdx(d); },
+  miles() { return civMiles(civ()); },
+  periodLabel() {
+    const cv = civ();
+    const app = comp();
+    const n = civStops(cv).length;
+    const di = app ? app.state.dayIdx : undefined;
+    // a stop in the past on the timeline: say which moment it is
+    if (di !== undefined && di < n - 1) return di === 0 ? '开局' : `第 ${di} 期结束`;
+    return `第 ${cv.period} 期${evolved(cv) ? ' · 已演化' : ''}`;
+  },
+  /** map point of an institution that isn't one of the city's own nine (descendants, newcomers) */
+  pt(k) { const r = civ().roster.find((x) => x.id === k); if (!r) return null; const pl = plotOf(r.plot); return [pl.l, pl.t]; },
   envHash(qid) { const p = mirrorFor(qid); return p && p.envelope ? p.envelope.hash : ''; },
   /** the card's numbers = this period's current version (and its settlement, once opened) */
   override(qid, QD) {
@@ -127,7 +151,7 @@ async function ensureMirror(qid, QD) {
   let p = mirrorOf(qid, QD);
   if (p || pending.has(qid + QD.hash)) return p;
   pending.add(qid + QD.hash);
-  p = await worldPeriod(qid, QD, activeOrg());
+  p = await worldPeriod(qid, QD, activeOrg(), rosterForRun(civ()));
   savePeriod(p);
   pending.delete(qid + QD.hash);
   return p;
@@ -300,14 +324,16 @@ function renderMap() {
   const open = ui.kind === 'sim' || ui.kind === 'org';
   const dv = p && p.sim && ws !== 'idle' ? divergence(p, ws === 'sim' ? Math.max(1, day) : 20) : null;
   const sel = c.st.selOrg || '';
-  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault', dv ? dv.pct : '', p && p.sim ? p.sim.version : 0, sel].join('|');
+  const cv = civ();
+  const vs = viewStop(c);
+  const key = [org.ontology_id, org.name, ws, day, sealedN, bubble ? bubble.blocked : '', open, ui.kind === 'vault', dv ? dv.pct : '', p && p.sim ? p.sim.version : 0, sel, cv.period, cv.history.length, vs.i].join('|');
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   const lockSvg = sv('svg', { viewBox: '0 0 16 18', width: 12, height: 13, 'aria-hidden': 'true' }, sv('rect', { x: 2, y: 8, width: 12, height: 9, rx: 1.5, fill: '#111214' }), sv('path', { d: 'M4.5 8 V5.5 a3.5 3.5 0 0 1 7 0 V8', fill: 'none', stroke: '#111214', 'stroke-width': 2 }));
   layer.replaceChildren(...[
     // printed on the model, like 异环's CITY TYCOON: across the sky and on the base plate
     el('span', { class: 'lk-print sky', 'aria-hidden': 'true' }, 'CIVILIZATION'),
-    el('span', { class: 'lk-print ground', 'aria-hidden': 'true' }, 'LOKA SANDBOX', el('small', {}, 'NEVER STOP SIMULATING · 沙盘 · 第 1 期')),
+    el('span', { class: 'lk-print ground', 'aria-hidden': 'true' }, 'LOKA SANDBOX', el('small', {}, `NEVER STOP SIMULATING · 沙盘 · 第 ${cv.period} 期`)),
     ...orgMarkers(c, sel),
     el('span', { class: 'nte-ring' + (ws === 'sim' ? ' live' : '') + (open ? ' pk' : ''), style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-hidden': 'true' }),
     el('button', { type: 'button', class: 'lk-mark', style: `left:${HQ.l}%;top:${HQ.t}%`, 'aria-label': `你的组织：${org.name}`, onclick: () => openPanel(ws === 'idle' ? 'org' : 'sim') },
@@ -322,30 +348,60 @@ function renderMap() {
   ].filter(Boolean));
 }
 
+/** Which timeline stop the city shows: i, and whether that is a stop in the past. */
+function viewStop(c) {
+  const n = civStops(civ()).length;
+  const di = c.st.dayIdx;
+  const i = di === undefined || di >= n ? n - 1 : di;
+  return { i, replay: i < n - 1 };
+}
+
 /**
  * ③ on the map: each institution as a rooftop marker (like 异环's 大亨等级 — big italic
- * name, a small EN line, yellow rings on the roof). The line under the name is its
- * position by its own formula; the rings light up on the days it acts.
+ * name, a small line, yellow rings on the roof). While a question runs the line under the
+ * name is its position by its own formula; otherwise its capital. 文明演化 adds a capital
+ * bar, the period's profit after 演化, ruins of the ones wound up and a NEW tag on
+ * descendants and newcomers. A stop in the past on the timeline shows that period's city.
  */
 function orgMarkers(c, sel) {
+  const cv = civ();
+  const vs = viewStop(c);
+  const last = cv.history[cv.history.length - 1] || null;
+  const snap = vs.replay ? snapshotAt(cv, vs.i) : { list: cv.roster, period: cv.history.length, h: last };
+  const justEvolved = !vs.replay && evolved(cv);
+  const showPnl = !!snap.h && (vs.replay || justEvolved);
   const { p, ws, day } = c;
-  const live = p && p.sim && ws !== 'idle';
+  const live = !vs.replay && !justEvolved && p && p.sim && ws !== 'idle';
   const d = ws === 'sim' ? Math.max(1, day) : 20;
   const pos = live ? dayPositions(p, d) : {};
   const acting = live && ws === 'sim' ? new Set(mapActs(p, d).map(([k]) => k)) : new Set();
-  return ORGS.map((o) => {
-    const x = pos[o.k];
-    const state = !live ? 'idle' : x && x.out ? 'out' : acting.has(o.k) ? 'act' : x && x.quiet ? 'quiet' : 'on';
+  const list = snap.list.filter((r) => !r.died || r.died === snap.period);
+  const top = Math.max(RULES.start, ...aliveOf(snap.list).map((r) => r.capital));
+  const nameOf = (id) => (snap.list.find((x) => x.id === id) || { name: id }).name;
+  return list.map((r) => {
+    const pl = plotOf(r.plot);
+    const x = pos[r.id];
+    const dead = !!r.died;
+    const isNew = !dead && r.born > 0 && r.born === snap.period;
+    const state = dead ? 'dead' : !live || !x ? 'idle' : x.out ? 'out' : acting.has(r.id) ? 'act' : x.quiet ? 'quiet' : 'on';
+    const pn = showPnl ? snap.h.pnl[r.id] : null;
+    const line = dead ? `已清盘 · 第 ${r.died} 期` : x ? x.text : live ? '观望' : `资金 ${Math.round(r.capital)}`;
     return el('button', {
-      type: 'button', class: `lk-org ${state}${sel === o.k ? ' sel' : ''}`, style: `left:${o.ml || o.l}%;top:${o.mt || o.t}%`,
-      'aria-label': `${o.name}：${x ? x.text : '待推演'}`,
-      onclick: () => { const app = comp(); app.setState({ selOrg: sel === o.k ? '' : o.k, sel: '', creating: false, connecting: false, manual: false }); },
+      type: 'button', class: `lk-org ${state}${sel === r.id ? ' sel' : ''}${isNew ? ' new' : ''}`, style: `left:${pl.l}%;top:${pl.t}%`,
+      'aria-label': `${r.name}：${line}`,
+      onclick: () => {
+        // the city's own nine open their card (with 问它); everyone else, and any stop in the past, the side panel
+        if (!vs.replay && !dead && ORG_BY_KEY[r.id]) { const app = comp(); app.setState({ selOrg: sel === r.id ? '' : r.id, sel: '', creating: false, connecting: false, manual: false }); }
+        else openPanel('ask', r.id);
+      },
     },
     el('span', { class: 'lk-org-rings', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
     el('span', { class: 'lk-org-tag' },
-      el('b', {}, o.name),
-      el('small', {}, `LOKA · ${o.en}`),
-      el('em', {}, x ? x.text : live ? '观望' : '待推演')));
+      el('b', {}, r.name, isNew ? el('i', { class: 'lk-new' }, 'NEW') : null),
+      el('small', {}, r.parent ? kin(nameOf(r.parent)) : r.outsider ? `外来者 · ${r.en}` : `LOKA · ${r.en}`),
+      el('em', {}, line),
+      dead ? null : el('span', { class: 'lk-cap', title: `资金 ${r.capital}` }, el('i', { style: `width:${Math.max(4, Math.min(100, (r.capital / top) * 100))}%` }))),
+    pn ? el('span', { class: 'lk-pnl ' + (pn > 0 ? 'up' : 'down') }, (pn > 0 ? '+' : '') + Math.round(pn)) : null);
   });
 }
 
@@ -368,20 +424,31 @@ function renderCta() {
   if (!c) return;
   const { p, ws, qid, day } = c;
   const click = (sel) => () => { const b = document.querySelector(sel); if (b) b.click(); };
-  const step = {
+  let step = {
     idle: ['开始推演', 'START', click('[data-guide="g-q"]')],
     sim: [`推演中 ${day}/20`, 'RUNNING · 点开看推演台', () => openPanel('sim')],
     done: ['锁进保险箱', 'SEAL', () => openPanel('seal')],
     sealed: c.st.settled ? ['看保险箱', 'NEXT PERIOD', () => openPanel('vault')] : ['快进开奖', 'OPEN', click('[data-guide="g-ff"]')],
     settled: ['看开奖报告', 'REPORT', () => { if (p) location.href = `org.html#report-${p.id}`; }],
   }[ws];
-  const hidden = !!ui.kind || !step || !!(c.st.launch || c.st.selOrg);
-  const key = [ws, day, qid, hidden, demo.step].join('|');
+  const cv = civ();
+  let sub = ws === 'done' ? ['不满意？质疑 / 补充', () => openPanel('challenge')] : null;
+  const civStep = !!(c.st.settled || evolved(cv));
+  ctaEl.classList.toggle('civ', civStep);   // phones keep only this button (演化 / 下一期)
+  if (civStep) {
+    // 文明演化: once this period is opened, settle it and move the city on
+    step = !evolved(cv) ? ['演化', `EVOLVE · 结算第 ${cv.period} 期`, () => doEvolve(true)]
+      : finished(cv) ? ['文明报告', `REPORT · 第 ${dayOf(cv)} 天`, () => openPanel('civreport')]
+        : [`进入第 ${cv.period + 1} 期`, `NEXT · 文明第 ${dayOf(cv)} 天`, () => advancePeriod()];
+    sub = evolved(cv) ? ['看这一期的演化', () => openPanel('evolve')] : p && p.settle ? ['看开奖报告', () => { location.href = `org.html#report-${p.id}`; }] : null;
+  }
+  const hidden = !!ui.kind || !step || !!(c.st.launch || c.st.selOrg) || viewStop(c).replay || ff.busy;
+  const key = [ws, day, qid, hidden, demo.step, cv.period, cv.history.length, c.st.settled].join('|');
   if (ctaEl.dataset.key === key) return;
   ctaEl.dataset.key = key;
   if (hidden || demo.step >= 0) { ctaEl.replaceChildren(); return; }
   ctaEl.replaceChildren(...[
-    ws === 'done' ? el('button', { type: 'button', class: 'lk-cta-sub', onclick: () => openPanel('challenge') }, '不满意？质疑 / 补充') : null,
+    sub ? el('button', { type: 'button', class: 'lk-cta-sub', onclick: sub[1] }, sub[0]) : null,
     el('button', { type: 'button', class: 'lk-cta' + (ws === 'sim' ? ' busy' : ''), onclick: step[2] },
       el('span', { class: 'lk-cta-bg', 'aria-hidden': 'true' }, 'CIVILIZATION'),
       el('b', {}, step[0]),
@@ -427,7 +494,7 @@ const modal = (narrow, ...kids) => [el('div', { class: 'lk-scrim', onclick: clos
 let rendered = '';
 function renderPanel() {
   if (!ui.kind) return;
-  const fn = { sim: panelSim, challenge: panelChallenge, ask: panelAsk, seal: panelSeal, sealed: panelSealed, settle: panelSettle, settled: panelSettled, vault: panelVault, org: panelOrg }[ui.kind];
+  const fn = { sim: panelSim, challenge: panelChallenge, ask: panelAsk, seal: panelSeal, sealed: panelSealed, settle: panelSettle, settled: panelSettled, vault: panelVault, org: panelOrg, evolve: panelEvolve, civreport: panelCivReport }[ui.kind];
   const out = fn();
   if (!out) { if (ui.kind) closePanel(); return; }
   const scroll = layerEl.querySelector('.lk-sim-main') || layerEl.querySelector('.lk-body');
@@ -561,12 +628,14 @@ function setMove(n, to) {
   if (to !== n.day) ui.draft.push({ kind: 'move', day: n.day, to, text: `「${n.text}」改成第 ${to} 天${to < n.day ? '就' : '才'}到` });
   renderPanel();
 }
-const instOf = (k) => { const a = ui.draft.find((x) => x.kind === 'inst' && x.k === k); return a ? { f: a.f || INST_DEFAULT[k], size: a.size } : { f: INST_DEFAULT[k], size: 1 }; };
+const ownOf = (k) => { const c = current(); const r = c && c.p ? orgIn(c.p, k) : null; return r ? { f: r.f, size: r.size == null ? 1 : r.size, name: r.name } : { f: INST_DEFAULT[k] || 'fund', size: 1, name: k }; };
+const instOf = (k) => { const a = ui.draft.find((x) => x.kind === 'inst' && x.k === k); const own = ownOf(k); return a ? { f: a.f || own.f, size: a.size } : { f: own.f, size: own.size }; };
 function setInst(k, f, size) {
   ui.draft = ui.draft.filter((x) => !(x.kind === 'inst' && x.k === k));
-  if (f !== INST_DEFAULT[k] || size !== 1) {
-    const name = ORG_BY_KEY[k].name;
-    const bits = [f !== INST_DEFAULT[k] ? `改用「${FORMULAS[f].name}」` : '', size > 1 ? '重仓' : size > 0 && size < 1 ? '轻仓' : ''].filter(Boolean);
+  const own = ownOf(k);
+  if (f !== own.f || size !== own.size) {
+    const name = own.name;
+    const bits = [f !== own.f ? `改用「${FORMULAS[f].name}」` : '', size !== own.size ? (size > 1 ? '重仓' : size > 0 && size < 1 ? '轻仓' : '正常仓位') : ''].filter(Boolean);
     ui.draft.push({ kind: 'inst', k, f, size, text: size === 0 ? `${name}：这一版不参与` : `${name}：${bits.join('、')}` });
   }
   renderPanel();
@@ -638,13 +707,14 @@ function panelChallenge() {
             el('select', { class: 'nte-sel', onchange: (e) => { ui.draftOrg = e.target.value; renderPanel(); } }, orgs.map((o) => el('option', { value: o.ontology_id, selected: o.ontology_id === ui.draftOrg ? true : null }, o.name))))),
         el('div', { class: 'lk-csec' }, el('h3', {}, '随便改 · 机构怎么下单'),
           el('p', { class: 'lk-sub' }, '每家机构只用一个公式出仓位。换个公式、加减仓位，或者让它这一版不参与。'),
-          el('div', { class: 'lk-irows' }, ORGS.map((o) => {
-            const cur = instOf(o.k);
+          el('div', { class: 'lk-irows' }, rosterOf(p).map((o) => {
+            const cur = instOf(o.id);
+            const own = ownOf(o.id);
             return el('div', { class: 'lk-irow' + (cur.size === 0 ? ' out' : '') },
               el('b', {}, o.name),
-              el('select', { class: 'nte-sel', 'aria-label': `${o.name}用什么公式`, disabled: cur.size === 0 ? true : null, title: FORMULAS[cur.f].rule, onchange: (e) => setInst(o.k, e.target.value, cur.size) },
-                Object.entries(FORMULAS).map(([id, F]) => el('option', { value: id, selected: id === cur.f ? true : null }, F.name + (id === INST_DEFAULT[o.k] ? '（原样）' : '')))),
-              el('span', { class: 'lk-segs', role: 'group', 'aria-label': `${o.name}的仓位` }, SIZES.map(([v, l]) => seg(cur.size === v, l, () => setInst(o.k, cur.f, v)))));
+              el('select', { class: 'nte-sel', 'aria-label': `${o.name}用什么公式`, disabled: cur.size === 0 ? true : null, title: FORMULAS[cur.f].rule, onchange: (e) => setInst(o.id, e.target.value, cur.size) },
+                Object.entries(FORMULAS).map(([id, F]) => el('option', { value: id, selected: id === cur.f ? true : null }, F.name + (id === own.f ? '（原样）' : '')))),
+              el('span', { class: 'lk-segs', role: 'group', 'aria-label': `${o.name}的仓位` }, SIZES.map(([v, l]) => seg(cur.size === v, v === own.size && v !== 0 ? '原样' : v === 1 ? '正常' : l, () => setInst(o.id, cur.f, v)))));
           }))),
         el('div', { class: 'lk-csec' }, el('h3', {}, `第 ${next} 版会带上的前提假设`),
           ui.draft.length ? el('div', { class: 'lk-chips' }, ui.draft.map((a, i) => el('span', { class: 'nte-chip pk lk-asm' }, a.text, el('button', { type: 'button', 'aria-label': '去掉这条', onclick: () => { ui.draft.splice(i, 1); renderPanel(); } }, '✕'))))
@@ -710,16 +780,36 @@ function chatBlock(p, who, where) {
 function panelAsk() {
   const c = current();
   const who = ui.pid;
-  if (!c || !c.p || !c.p.sim || !who) return side(head('问问城里的人', '还没开始推演'), el('div', { class: 'lk-body' }, el('p', { class: 'lk-sub' }, '点题目卡上的「开始」，推演跑起来以后就能问。')));
+  if (!c || !who) return null;
   const p = c.p;
-  const isPos = who.startsWith('pos:');
-  const o = isPos ? null : ORG_BY_KEY[who];
-  const title = isPos ? `${p.org.name} · ${who.slice(4)}` : o.name;
-  return side(head(isPos ? '问岗位' : '问机构', title),
+  if (who.startsWith('pos:')) {
+    if (!p || !p.sim) return side(head('问岗位', '还没开始推演'), el('div', { class: 'lk-body' }, el('p', { class: 'lk-sub' }, '点题目卡上的「开始」，推演跑起来以后就能问。')));
+    return side(head('问岗位', `${p.org.name} · ${who.slice(4)}`),
+      el('div', { class: 'lk-body' },
+        el('p', { class: 'lk-sub' }, `你的组织里的一个岗位。它按组织写死的规矩做事，回答来自第 ${p.sim.version || 1} 版的推演。`),
+        chatBlock(p, who, 'panel'),
+        el('button', { type: 'button', class: 'nte-pill ghost sm', style: 'align-self:flex-start', onclick: () => openPanel('sim') }, '← 回推演台')));
+  }
+  // an institution: who it is in the civilisation, then (if it is in this question's run) questions
+  const cv = civ();
+  const r = cv.roster.find((x) => x.id === who) || (p && orgIn(p, who)) || null;
+  if (!r) return null;
+  const nameOf = (id) => (cv.roster.find((x) => x.id === id) || { name: id }).name;
+  const book = cv.history.filter((h) => who in h.pnl).map((h) => `第 ${h.period} 期 ${h.pnl[who] > 0 ? '+' : ''}${Math.round(h.pnl[who])}`);
+  const inRun = p && p.sim && orgIn(p, who);
+  const F = inRun ? formulaOf(p, who) : { rule: (FORMULAS[r.f] || FORMULAS.fund).rule, size: r.size };
+  return side(head(r.died ? '已清盘的机构' : '问机构', r.name),
     el('div', { class: 'lk-body' },
-      el('p', { class: 'lk-sub' }, isPos ? `你的组织里的一个岗位。它按组织写死的规矩做事，回答来自第 ${p.sim.version || 1} 版的推演。` : `机构级参与者，只用一个公式出仓位：${formulaOf(p, who).rule}。`),
-      chatBlock(p, who, 'panel'),
-      el('button', { type: 'button', class: 'nte-pill ghost sm', style: 'align-self:flex-start', onclick: () => openPanel('sim') }, '← 回推演台')));
+      el('div', { class: 'lk-civcard' },
+        el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '来历'),
+          el('b', {}, r.parent ? `${kin(nameOf(r.parent))} · 第 ${r.gen} 代（第 ${r.born} 期诞生）` : r.outsider ? `外来者（第 ${r.born} 期入场）` : '第 1 期就在城里')),
+        r.mutation ? el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '变异'), el('b', {}, r.mutation)) : null,
+        el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '公式'), el('b', {}, `${(FORMULAS[r.f] || FORMULAS.fund).name}：${F.rule}`)),
+        el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '资金'), el('b', {}, r.died ? `清盘时 ${Math.round(r.capital)}（低于 ${RULES.windUp}）` : String(Math.round(r.capital)))),
+        book.length ? el('div', { class: 'lk-civrow' }, el('span', { class: 'lk-k' }, '每期盈亏'), el('b', {}, book.join(' · '))) : null),
+      inRun ? chatBlock(p, who, 'panel')
+        : el('p', { class: 'lk-sub' }, r.died ? '它已经离场，不能再问了。' : p && p.sim ? '它是这一期开奖后才入场的，下一期的推演里才能问它。' : '这道题开始推演后才能问它。'),
+      ui.kind === 'ask' && p && p.sim && c.ws !== 'idle' ? el('button', { type: 'button', class: 'nte-pill ghost sm', style: 'align-self:flex-start', onclick: () => openPanel('sim') }, '← 回推演台') : null));
 }
 
 /** The city's own AI-org card gets the same questions (slot #lite-ask). */
@@ -733,6 +823,7 @@ function renderAskSlot(force) {
   slot.dataset.key = key;
   if (!k || !ORG_BY_KEY[k]) { slot.replaceChildren(); return; }
   if (!c.p || !c.p.sim) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '这道题开始推演后才能问'))); return; }
+  if (!orgIn(c.p, k)) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '它已经清盘离场'))); return; }
   slot.replaceChildren(el('div', { class: 'lk-ask-h' }, `问它 · ${formulaOf(c.p, k).rule}`), chatBlock(c.p, k, 'slot'));
 }
 
@@ -929,6 +1020,220 @@ function panelOrg() {
       el('a', { class: 'lk-btn g sm', href: 'create-org.html', style: 'align-self:flex-start' }, '换一个 / 再建一个组织')));
 }
 
+// --- 文明演化: 演化 → next period, fast-forward, the 文明报告 -----------------------------------------
+const ff = { busy: false };
+const toastEl = el('div', { class: 'lk-civtoast', role: 'status', 'aria-live': 'polite', hidden: true });
+document.body.append(toastEl);
+let toastTimer = 0;
+function toast(h, extra) {
+  if (!h) return;
+  const name = (id) => (h.snapshot.find((r) => r.id === id) || { name: id }).name;
+  toastEl.hidden = false;
+  toastEl.replaceChildren(
+    el('span', { class: 'lk-ct-day' }, el('b', {}, h.day), el('small', {}, `第 ${h.period} 期 · ${civEra(h.day)}`)),
+    el('span', { class: 'lk-ct-t' },
+      el('b', {}, `AI 准确度 ${h.acc} · 大众 ${h.crowd}`),
+      el('span', {}, [h.died.length ? `${h.died.map(name).join('、')}清盘` : '', h.born.length ? `${h.born.map(name).join('、')}入场` : ''].filter(Boolean).join(' · ') || '没有机构清盘，也没有新机构'),
+      extra ? el('small', {}, extra) : null));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+}
+
+/**
+ * This period's questions, straight from civ.js — right after 进入下一期 the city has not
+ * rendered yet, so window.LiteQS can still hold the last period's.
+ */
+function periodQS() {
+  const app = comp();
+  const own = civQuestions(civ());
+  const QS = own ? { ...own } : Object.fromEntries(Object.entries(window.LiteQS || {}).filter(([k]) => k !== 'q4'));
+  if (app && app.state.userQ) QS.q4 = app.state.userQ;
+  return QS;
+}
+
+/** The opened questions of this period → 演化 (civ.js). */
+function doEvolve(show) {
+  const cv = civ();
+  const QS = periodQS();
+  const ps = Object.keys(QS).map((qid) => mirrorOf(qid, QS[qid])).filter((x) => x && x.settle);
+  const h = civEvolve(cv, ps);
+  if (!h) { say('这一期还没有开奖的题：先把至少一道题锁进保险箱，再开奖'); return null; }
+  const app = comp();
+  if (app) app.setState({ dayIdx: 999 });
+  renderMap(); renderCta();
+  if (show) openPanel('evolve');
+  return h;
+}
+
+/** Next period: the city's question card starts over with the period's own three questions. */
+function advancePeriod(silent) {
+  const cv = civ();
+  if (!civAdvance(cv)) return false;
+  ui.advancing = true;
+  setTimeout(() => { ui.advancing = false; }, 3000);
+  resetPeriod();
+  setPeriodQuestions(cv.period);
+  closePanel();
+  const app = comp();
+  app.setState({ settled: false, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, flash: false, pBets: {}, betsToday: 0, dayIdx: 999, qMin: false, selOrg: '' });
+  if (!silent) say(`第 ${cv.period} 期开始：文明第 ${dayOf(cv)} 天，城里现在有 ${aliveOf(cv.roster).length} 家机构`);
+  return true;
+}
+
+/** Every question of this period run, sealed (four vendors) and opened without the ceremonies. */
+async function settleAllQuietly() {
+  const app = comp();
+  const QS = periodQS();
+  const Q = { ...(app.state.Q || {}) };
+  for (const qid of Object.keys(QS)) {
+    const p = await ensureMirror(qid, QS[qid]);
+    if (!p) continue;
+    if (!p.sim) await simulate(p);
+    if (!p.envelope) { p.seal.signatures = LAYERS.map((l, i) => ({ layer: l.id, vendor: VENDORS[i], signed: true })); await seal(p); }
+    if (!p.settle) { const res = await verify(p); if (!res.failAt) { p.settle = { ...res, settled_at: new Date().toISOString() }; p.stage = 'settled'; } }
+    savePeriod(p);
+    Q[qid] = { ...(Q[qid] || {}), stage: p.settle ? 'settled' : 'sealed', day: 20 };
+  }
+  app.setState({ settled: true, Q });
+}
+
+/** 快进一期: run, seal and open what is left of this period, 演化, into the next one. */
+async function ffPeriod() {
+  const c = current();
+  if (!c) return null;
+  if (Object.values(c.st.Q || {}).some((q) => q.stage === 'sim')) { say('有题正在推演，等它跑完再快进'); return null; }
+  const cv = civ();
+  if (finished(cv)) return null;
+  if (!evolved(cv)) { await settleAllQuietly(); await new Promise((ok) => setTimeout(ok, 60)); }
+  const h = doEvolve(false);
+  if (!h) return null;
+  toast(h);
+  if (!finished(civ())) advancePeriod(true);
+  return h;
+}
+async function ffRun(toEnd) {
+  if (ff.busy) return;
+  ff.busy = true;
+  closePanel();
+  renderCta();
+  try {
+    do {
+      const h = await ffPeriod();
+      if (!h) break;
+      await new Promise((ok) => setTimeout(ok, toEnd ? 1500 : 400));
+    } while (toEnd && !finished(civ()));
+  } finally { ff.busy = false; renderCta(); }
+  if (toEnd && finished(civ())) openPanel('civreport');
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest && e.target.closest('.lite-ff');
+  if (t) ffRun(t.dataset.to === 'end');
+});
+
+/** Full reset (tray 「重置演示」 or the demo): back to 第 1 期, 文明第 40 天. */
+function resetCivilisation() {
+  loadPeriods().filter((p) => p.id.startsWith('w_')).forEach((p) => deletePeriod(p.id));
+  resetCiv();
+  setPeriodQuestions(1);
+}
+
+/** 「X 的后代」, with a space after a name that ends in a Latin letter (「早期 VC 的后代」). */
+const kin = (name) => `${name}${/[A-Za-z0-9]$/.test(name) ? ' ' : ''}的后代`;
+
+const sparkPath = (vals, w, h, lo, hi) => vals.map((v, i) => `${i ? 'L' : 'M'} ${(vals.length === 1 ? w / 2 : (i / (vals.length - 1)) * w).toFixed(1)} ${(h - ((v - lo) / (hi - lo)) * h).toFixed(1)}`).join(' ');
+/** AI and the crowd, one point per period. */
+function accChart(hist, w = 520, h = 120) {
+  const ai = hist.map((x) => x.acc);
+  const cr = hist.map((x) => x.crowd);
+  const lo = Math.min(40, ...ai, ...cr) - 2;
+  const hi = Math.max(80, ...ai, ...cr) + 2;
+  return el('figure', { class: 'lk-acc' },
+    sv('svg', { viewBox: `-8 -8 ${w + 16} ${h + 16}`, role: 'img', 'aria-label': `每期 AI 准确度 ${ai.join('、')}，大众 ${cr.join('、')}` },
+      sv('line', { x1: 0, x2: w, y1: h - ((50 - lo) / (hi - lo)) * h, y2: h - ((50 - lo) / (hi - lo)) * h, class: 'g' }),
+      sv('path', { d: sparkPath(cr, w, h, lo, hi), class: 'cr' }),
+      sv('path', { d: sparkPath(ai, w, h, lo, hi), class: 'ai' }),
+      ...ai.map((v, i) => sv('circle', { cx: ai.length === 1 ? w / 2 : (i / (ai.length - 1)) * w, cy: h - ((v - lo) / (hi - lo)) * h, r: 4, class: 'ai' }))),
+    el('figcaption', {}, el('span', { class: 'ai' }, 'AI 准确度'), el('span', { class: 'cr' }, '大众'), el('span', {}, '虚线 = 50（瞎猜）')));
+}
+
+function panelEvolve() {
+  const cv = civ();
+  const h = cv.history[cv.history.length - 1];
+  if (!h) return null;
+  const snapBefore = cv.history.length > 1 ? cv.history[cv.history.length - 2].snapshot : cv.start;
+  const name = (id) => (h.snapshot.find((r) => r.id === id) || { name: id }).name;
+  const rows = Object.keys(h.pnl).map((id) => ({ r: h.snapshot.find((x) => x.id === id), before: (snapBefore.find((x) => x.id === id) || { capital: RULES.start }).capital, pnl: h.pnl[id], ret: h.ret[id] }))
+    .filter((x) => x.r).sort((a, b) => b.ret - a.ret);
+  const best = rows[0];
+  const from = cv.history.length > 1 ? cv.history[cv.history.length - 2].day : START_DAY;
+  return modal(false,
+    el('div', { class: 'nte-sheet' },
+      el('div', { class: 'nte-sheet-h' },
+        el('div', { class: 'nte-sheet-tt' }, el('h2', { class: 'lk-title', id: 'lk-title' }, `第 ${h.period} 期演化`),
+          el('span', { class: 'lk-sub' }, `按开奖结果给每家机构结算：资金低于 ${RULES.windUp} 清盘；收益最高且 ≥ +${Math.round(RULES.spawnAt * 100)}% 的复制出后代；少于 ${RULES.minAlive} 家时外来者入场`)),
+        el('span', { class: 'nte-badge' }, el('b', {}, h.day), el('small', {}, `从第 ${from} 天`))),
+      el('button', { type: 'button', class: 'nte-close nte-sheet-x', 'aria-label': '关闭', onclick: closePanel }, '✕'),
+      el('div', { class: 'lk-body nte-sheet-b' },
+        el('div', { class: 'lk-cnow' }, el('span', { class: 'lk-k' }, `${civEra(h.day)} · 本期 ${h.questions.length} 道题`), el('b', {}, `AI 准确度 ${h.acc} · 大众 ${h.crowd}`),
+          el('span', { class: 'lk-dvline' + (h.acc >= h.crowd ? '' : ' hi') }, h.acc > h.crowd ? 'AI 比大众准' : h.acc === h.crowd ? '和大众一样' : 'AI 不如大众')),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '本期的题'),
+          h.questions.map((q) => el('div', { class: 'nte-row lk-evq' }, el('div', {}, el('div', { class: 't' }, q.title), el('div', { class: 'd' }, `开出「${q.actual}」· AI 觉得最可能「${q.top}」`)),
+            el('span', { class: 'nte-chip' + (q.hit ? ' y' : '') }, `AI ${q.ai} · 大众 ${q.crowd}`)))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '各家结算'),
+          el('div', { class: 'lk-evrows' }, rows.map((x) => el('div', { class: 'lk-evrow' + (x.r.died === h.period ? ' dead' : '') + (x === best && x.ret >= RULES.spawnAt * 100 ? ' best' : '') },
+            el('b', {}, x.r.name),
+            el('span', { class: 'lk-k' }, FORMULAS[x.r.f].name),
+            el('span', { class: 'lk-evbar' }, el('i', { style: `width:${Math.min(100, (x.r.capital / Math.max(...rows.map((y) => y.r.capital), RULES.start)) * 100)}%` })),
+            el('span', { class: 'lk-evnum' }, `${Math.round(x.before)} → ${Math.round(x.r.capital)}`),
+            el('em', { class: x.pnl >= 0 ? 'up' : 'down' }, `${x.ret > 0 ? '+' : ''}${x.ret}%`),
+            x.r.died === h.period ? el('span', { class: 'nte-chip r' }, '清盘') : null)))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '新入场'),
+          h.born.length ? h.born.map((id) => { const r = h.snapshot.find((x) => x.id === id); return el('div', { class: 'nte-row lk-evq' }, el('div', {}, el('div', { class: 't' }, r.name, el('i', { class: 'lk-new' }, 'NEW')), el('div', { class: 'd' }, r.parent ? `${kin(name(r.parent))}：${r.mutation}` : `外来者：用「${FORMULAS[r.f].name}」下单，资金 ${r.capital}`))); })
+            : el('p', { class: 'lk-sub' }, best && best.ret < RULES.spawnAt * 100 ? `最好的${best.r.name}只赚了 ${best.ret}%，不到 +${Math.round(RULES.spawnAt * 100)}%，这一期没有后代。` : '城里没有空地块了。'))),
+      el('div', { class: 'nte-sheet-f' },
+        el('a', { class: 'nte-pill ghost-d sm', href: 'org.html#civ' }, '档案馆 · 文明史 →'),
+        finished(cv) ? el('button', { type: 'button', class: 'nte-pill y', onclick: () => openPanel('civreport') }, `看 ${h.day} 天文明报告`)
+          : [el('button', { type: 'button', class: 'nte-pill ghost-d sm', onclick: () => { closePanel(); advancePeriod(true); ffRun(true); } }, `快进到第 ${END_DAY} 天`),
+            el('button', { type: 'button', class: 'nte-pill y', onclick: () => advancePeriod() }, `进入第 ${h.period + 1} 期 →`)])));
+}
+
+function panelCivReport() {
+  const cv = civ();
+  if (!cv.history.length) return null;
+  const sm = civSummary(cv);
+  const board = formulaBoard(cv);
+  const maxAbs = Math.max(1, ...board.map((x) => Math.abs(x.pnl)));
+  const gone = cv.roster.filter((r) => r.died).sort((a, b) => a.died - b.died);
+  const kids = cv.roster.filter((r) => r.born > 0);
+  const nameOf = (id) => (cv.roster.find((x) => x.id === id) || { name: id }).name;
+  const better = sm.acc.filter((v, i) => v > sm.crowd[i]).length;
+  return modal(false,
+    el('div', { class: 'nte-sheet' },
+      el('div', { class: 'nte-sheet-h' },
+        el('div', { class: 'nte-sheet-tt' }, el('h2', { class: 'lk-title', id: 'lk-title' }, `${sm.day} 天文明报告`),
+          el('span', { class: 'lk-sub' }, `${sm.periods} 期 · ${sm.periods * 3} 道题。城市怎么变，全部由每期的开奖结果按固定规则算出来（结果是演示用的预设）`)),
+        el('span', { class: 'nte-badge' }, el('b', {}, sm.day), el('small', {}, civEra(sm.day)))),
+      el('button', { type: 'button', class: 'nte-close nte-sheet-x', 'aria-label': '关闭', onclick: closePanel }, '✕'),
+      el('div', { class: 'lk-body nte-sheet-b' },
+        el('div', { class: 'lk-civstats' },
+          [['开局', `${sm.startN} 家`], ['现在', `${sm.aliveN} 家`], ['清盘', `${sm.diedN} 家`], ['诞生', `${sm.bornN} 家`]].map(([k, v]) => el('div', {}, el('small', {}, k), el('b', {}, v)))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '有没有变准'),
+          accChart(cv.history),
+          el('p', { class: 'lk-sub' }, `${sm.periods} 期里，AI 有 ${better} 期比大众准。曲线是多少就画多少，没有为了好看去挑结果。`)),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '哪种公式活得最好（累计盈亏）'),
+          el('div', { class: 'lk-evrows' }, board.map((x) => el('div', { class: 'lk-fbrow' },
+            el('b', {}, x.name), el('span', { class: 'lk-fbbar' + (x.pnl < 0 ? ' neg' : '') }, el('i', { style: `width:${(Math.abs(x.pnl) / maxAbs) * 100}%` })), el('em', { class: x.pnl >= 0 ? 'up' : 'down' }, `${x.pnl > 0 ? '+' : ''}${Math.round(x.pnl)}`))))),
+        el('div', { class: 'lk-csec' }, el('h3', {}, `从第 ${START_DAY} 天活到现在`),
+          el('p', { class: 'lk-sub' }, sm.founders.length ? sm.founders.map((r) => `${r.name}（${Math.round(r.capital)}）`).join('、') : '一家都没有：开局的九家全都离场了。')),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '离场的'),
+          el('p', { class: 'lk-sub' }, gone.length ? gone.map((r) => `第 ${r.died} 期 ${r.name}`).join(' · ') : '没有机构清盘。')),
+        el('div', { class: 'lk-csec' }, el('h3', {}, '诞生的'),
+          el('p', { class: 'lk-sub' }, kids.length ? kids.map((r) => `第 ${r.born} 期 ${r.name}${r.parent ? `（${kin(nameOf(r.parent))}）` : '（外来者）'}`).join(' · ') : '没有新机构。'))),
+      el('div', { class: 'nte-sheet-f' },
+        el('a', { class: 'nte-pill ghost-d sm', href: 'org.html#civ' }, '档案馆 · 文明史 →'),
+        el('button', { type: 'button', class: 'nte-pill y', onclick: closePanel }, '回到城里'))));
+}
+
 // --- the card's 锁进保险箱 goes through the 封存台 -----------------------------------------------
 window.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('[data-guide="g-seal"]');
@@ -950,7 +1255,7 @@ window.addEventListener('click', (e) => {
 // the 保险箱, fast-forward to 开奖 and tick through the six checks. Every step goes
 // through the same functions a person's clicks use; a caption bar says what is
 // happening and 停止 hands control back at any point.
-const DEMO_STEPS = ['推演', '质疑重跑', '锁进保险箱', '开奖', '核对'];
+const DEMO_STEPS = ['推演', '质疑重跑', '锁进保险箱', '开奖', '核对', '演化', `快进到第 ${END_DAY} 天`];
 const demo = { run: 0, step: -1, text: '', done: false };
 const demoBar = el('div', { class: 'lk-demo', role: 'status', 'aria-live': 'polite', hidden: true });
 document.body.append(demoBar);
@@ -964,7 +1269,7 @@ function renderDemo() {
     el('ol', { class: 'lk-demo-steps' }, DEMO_STEPS.map((t, i) => el('li', { class: i < demo.step || demo.done ? 'ok' : i === demo.step ? 'cur' : '' }, el('b', {}, i + 1), t))),
     el('span', { class: 'lk-demo-t' }, demo.text),
     demo.done
-      ? [el('a', { class: 'nte-pill y sm', href: 'org.html#vault' }, '去档案馆看开奖报告 →'), el('button', { type: 'button', class: 'nte-pill ghost sm', onclick: startDemo }, '再演示一次'), el('button', { type: 'button', class: 'nte-close lk-demo-x', 'aria-label': '关闭', onclick: stopDemo }, '✕')]
+      ? [el('a', { class: 'nte-pill y sm', href: 'org.html#civ' }, '去档案馆看文明史 →'), el('button', { type: 'button', class: 'nte-pill ghost sm', onclick: startDemo }, '再演示一次'), el('button', { type: 'button', class: 'nte-close lk-demo-x', 'aria-label': '关闭', onclick: stopDemo }, '✕')]
       : el('button', { type: 'button', class: 'nte-pill w sm', onclick: stopDemo }, '停止')].flat());
 }
 function stopDemo() { demo.run++; demo.step = -1; demo.done = false; renderDemo(); }
@@ -982,10 +1287,10 @@ function startDemo() {
   (async () => {
     // a clean city: the demo always starts from 第 1 题, nothing run yet
     closePanel();
-    say_(0, '先把城市重置到开奖前，从第 1 道题开始');
-    loadPeriods().filter((p) => p.id.startsWith('w_')).forEach((p) => deletePeriod(p.id));
+    say_(0, `先把城市重置到文明第 ${START_DAY} 天，从第 1 期第 1 道题开始`);
+    resetCivilisation();
     resetPeriod();
-    app.setState({ settled: false, pBets: {}, swapped: {}, plotSel: '', guideClicked: true, guideOff: true, betsToday: 0, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, qMin: false, rel: false, drawer: '', chat: false, connecting: false, launch: false, dayIdx: 13 });
+    app.setState({ settled: false, pBets: {}, swapped: {}, plotSel: '', guideClicked: true, guideOff: true, betsToday: 0, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, qMin: false, rel: false, drawer: '', chat: false, connecting: false, launch: false, dayIdx: 999, selOrg: '' });
     await wait(900);
 
     // 1 推演
@@ -1057,7 +1362,23 @@ function startDemo() {
     // 4 核对
     say_(4, '任何人都能按同样的 6 步把整条记录核对一遍');
     await until(() => ui.kind === 'settled');
-    demo.step = 4; demo.done = true; demo.text = '演示完成：答案锁定在开奖前，开奖后逐步核对，谁也改不了';
+    await wait(2600);
+
+    // 6 演化: the city settles the period and moves on
+    say_(5, '演化：按开奖结果给城里每家机构结算，亏光的清盘，赚最多的复制出后代');
+    closePanel();
+    await settleAllQuietly();
+    await wait(400);
+    doEvolve(true);
+    await wait(5200);
+
+    // 7 快进 to 第 240 天
+    say_(6, `快进：每一期都推演、封存、开奖、演化，一直到文明第 ${END_DAY} 天`);
+    closePanel();
+    advancePeriod(true);
+    await ffRun(true);
+    await until(() => ui.kind === 'civreport', 120000);
+    demo.step = 6; demo.done = true; demo.text = `演示完成：${dayOf(civ())} 天里，城里的机构换了一批；每一步都由开奖结果算出来`;
     renderDemo();
   })().catch((e) => { if (!(e instanceof DemoStopped)) { console.error(e); stopDemo(); } });
 }
@@ -1129,7 +1450,9 @@ document.addEventListener('dc:render', () => {
   if (app.state.settled) sawSettled = true;
   else if (sawSettled && !app.state.userQ && !Object.keys(app.state.Q || {}).length) {
     sawSettled = false;
-    loadPeriods().filter((p) => p.id.startsWith('w_')).forEach((p) => deletePeriod(p.id));
+    if (ui.advancing) { ui.advancing = false; return; }   // 进入下一期, not a reset
+    resetCivilisation();
+    app.setState({ dayIdx: 999 });
     closePanel(); renderMap();
   }
 });
