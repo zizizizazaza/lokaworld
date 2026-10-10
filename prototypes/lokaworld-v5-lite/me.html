@@ -8,7 +8,9 @@
 <link rel="stylesheet" href="./lite.css">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
+<link rel="stylesheet" href="./nte.css">
 <script type="module" src="./me-invites.js"></script>
+<script type="module" src="./me-orgs.js"></script>
 <script type="module" src="./sync.js"></script>
 </head>
 <body>
@@ -58,7 +60,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <span style="position: absolute; right: 0; bottom: 0; width: 48px; height: 48px; border-radius: 50%; overflow: hidden; background: #DDF1FA; box-shadow: 0 0 0 3px #FFFFFF, 0 0 0 4.5px #2E7FA6"><svg viewBox="0 0 40 40" width="100%" height="100%" aria-hidden="true"><path d="M10 40 L10 30 Q10 23 20 23 Q30 23 30 30 L30 40Z" fill="#8FCFEB"></path><circle cx="20" cy="14.5" r="6.5" fill="#8FCFEB"></circle></svg></span>
 </div>
 <div style="display: flex; flex-direction: column; gap: 6px">
-<span class="r-cap">MY MITRA · 你 + AI 分身</span>
+<span class="r-cap">你 + AI 分身 · 分身替你推演，下单必须你本人确认</span>
 <h1 style="margin: 0; font-size: 56px; line-height: 1; font-weight: 900; font-style: italic; letter-spacing: -0.02em">我的</h1>
 <span class="r-stripe" aria-hidden="true" style="width: 200px"></span>
 <span style="font-size: 12px; color: #5B5F66">@你 · 身份已登记 · 加入第 9 天</span>
@@ -197,7 +199,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </section>
 <section class="r-in" aria-labelledby="vf-title" style="padding: 18px; background: #111214; color: #FFFFFF; border-radius: 4px; display: flex; flex-direction: column; gap: 10px; animation-delay: .08s">
 <h2 id="vf-title" class="r-h" style="color: #FFD60A">任何人都能独立验证</h2>
-<span style="font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #C9CED4">$ pramana verify --period 2026-11</span>
+<span style="font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #C9CED4">一键核对 · 2026 年 11 月这一期</span>
 <sc-for list="{{verify}}" as="v" hint-placeholder-count="6"><div style="display: grid; grid-template-columns: 18px 1fr 44px; gap: 8px; align-items: baseline; font-size: 12px; padding: 4px 0; border-top: 1px solid rgba(255,255,255,.08)"><span class="r-num" style="color: #6B737C">{{v.n}}</span><span>{{v.t}}</span><span style="{{v.ms}}">{{v.mark}}</span></div></sc-for>
 <button type="button" onClick="{{runVerify}}" class="r-btn r-y" style="align-self: flex-start; margin-top: 4px">{{vLabel}}</button>
 <span style="font-size: 11px; color: #9AA1A9; line-height: 1.6">锁定方式、打分方法和验证工具全部开源；AI 模型本身和组织的内部设定不开源。</span>
@@ -206,6 +208,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </div>
 </sc-if>
 <sc-if value="{{isInv}}" hint-placeholder-val="{{ false }}"><div class="lite-inv" data-dc-external></div></sc-if>
+<sc-if value="{{isOrg}}" hint-placeholder-val="{{ false }}"><div class="lite-myorg" data-dc-external></div></sc-if>
 <sc-if value="{{isTwin}}" hint-placeholder-val="{{ false }}">
 <div class="r-plate" style="align-self: flex-start; display: flex; transform: skewX(-10deg)">
 <sc-for list="{{tstats}}" as="s" hint-placeholder-count="4"><div style="padding: 10px 18px; border-right: 1px solid rgba(255,255,255,.12); min-width: 96px"><div style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">{{s.label}}</div><div class="r-num" style="font-size: 20px; color: #FFFFFF; margin-top: 2px">{{s.value}}</div></div></sc-for>
@@ -288,7 +291,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    let tab0 = 'rec'; try { if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv'; } catch (e) {}
+    let tab0 = 'rec'; try { if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv'; else if ((window.location.hash || '').indexOf('org') >= 0) tab0 = 'org'; } catch (e) {}
     this.state = Object.assign({}, { lvSel: 4, tab: 'bets', page: 1, toast: '' }, { sl: [70, 65, 40, 60], vals: ['守信', '效率', '公平'], tone: '简短直接', bound: { chat: true, sim: true, rec: true }, mem: { talk: true, bets: true, manual: true, pub: false }, sim: 82, chat: [['twin', '我是你的分身。可以问我任何事，看看我答得像不像你。']], toast: '' }, { meTab: tab0, toast: '' });
   }
   say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
@@ -315,7 +318,7 @@ class Component extends DCLogic {
     const tabs = Object.keys(T).map((k) => { const on = st.tab === k; return { label: T[k][0], on: on ? 'true' : 'false', pick: () => this.setState({ tab: k, page: 1 }), style: 'flex: 1 1 0; min-height: 44px; border: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
     const H = (s) => '0x' + s;
     const DATA = {
-      bets: [...(window.LiteState ? window.LiteState.betRows() : []), ['10/08', '预测 AI 题目 · 「AI Agent」搜索热度', '小涨', '待开奖', '—', H('—')], ['10/08', '跟着买 · 趋势基金 CTA', '大涨', '待开奖', '—', H('—')], ['10/08', '阿柚 × 小林 合伙咖啡车', '看好', '待开奖', '—', H('—')], ['10/07', '雨婷 × Mira 合伙自习室', '看好', '待开奖', '—', H('—')], ['10/02', '阿诺 × Kai 合伙工作室', '不看好', '待开奖', '—', H('—')], ['10/01', '社团拉到第一笔赞助', '看好', '猜中', '+12', H('9f3a…c21e')], ['09/30', '新图书馆国庆前开放', '看好', '猜错', '-6', H('41bd…07fa')], ['09/15', '食堂期中前更换供应商', '不看好', '猜中', '+10', H('e72c…a903')], ['09/12', 'Mira 竞选社团主席', '看好', '猜中', '+10', H('b0d4…6e1c')], ['09/08', 'Kai 一周内上线小程序', '不看好', '猜错', '-6', H('2c9e…f850')]],
+      bets: [...(window.LiteState ? window.LiteState.betRows() : []), ['10/08', '预测 AI 题目 · 「AI Agent」搜索热度', '小涨', '待开奖', '—', H('—')], ['10/08', '跟着买 · 趋势基金', '大涨', '待开奖', '—', H('—')], ['10/08', '阿柚 × 小林 合伙咖啡车', '看好', '待开奖', '—', H('—')], ['10/07', '雨婷 × Mira 合伙自习室', '看好', '待开奖', '—', H('—')], ['10/02', '阿诺 × Kai 合伙工作室', '不看好', '待开奖', '—', H('—')], ['10/01', '社团拉到第一笔赞助', '看好', '猜中', '+12', H('9f3a…c21e')], ['09/30', '新图书馆国庆前开放', '看好', '猜错', '-6', H('41bd…07fa')], ['09/15', '食堂期中前更换供应商', '不看好', '猜中', '+10', H('e72c…a903')], ['09/12', 'Mira 竞选社团主席', '看好', '猜中', '+10', H('b0d4…6e1c')], ['09/08', 'Kai 一周内上线小程序', '不看好', '猜错', '-6', H('2c9e…f850')]],
       settle: [...(window.LiteState ? window.LiteState.settleRows() : []), ['10/01', '社团拉到第一笔赞助', '看好', '猜中', '+12', H('9f3a…c21e')], ['10/01', '新图书馆国庆前开放', '看好', '猜错', '-6', H('41bd…07fa')], ['09/01', '食堂期中前更换供应商', '不看好', '猜中', '+10', H('e72c…a903')], ['09/01', 'Mira 竞选社团主席', '看好', '猜中', '+10', H('b0d4…6e1c')]],
       promise: [['10/08', '每周出摊 5 天，坚持一年', '担保：阿柚 × 小林 合伙咖啡车', '进行中', '—', H('—')], ['09/02', '每天学习 8 小时打卡', '雨婷考研推演 · 陪跑承诺', '已守约', '+20', H('7aa1…d4c0')], ['08/20', '每周更新一次进度', '小林毕设推演 · 监督承诺', '已守约', '+20', H('c3f0…19b2')]] };
     const all = DATA[st.tab] || []; const per = 5; const pages = Math.max(1, Math.ceil(all.length / per)); const pg = Math.min(st.page, pages);
@@ -372,13 +375,13 @@ class Component extends DCLogic {
   }
   renderVals() {
     const st = this.state; const a = this.recVals(); const b = this.twinVals();
-    const meTabs = [['rec', '履历'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].map((x) => { const on = st.meTab === x[0]; return { label: x[1], on: on ? 'true' : 'false', pick: () => this.setState({ meTab: x[0] }), style: 'min-height: 44px; padding: 0 26px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
+    const meTabs = [['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']].map((x) => { const on = st.meTab === x[0]; return { label: x[1], on: on ? 'true' : 'false', pick: () => this.setState({ meTab: x[0] }), style: 'min-height: 44px; padding: 0 26px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'transparent') + '; color: ' + (on ? '#111214' : '#FFFFFF') }; });
     const LG = [['第 1 期', '「AI Agent」搜索热度', 'e9d6f972626a862d', '小涨', '77 / 71', '✓ 猜对', '—'], ['第 1 期', 'Bloom Energy 股价', '4b1c07e2a9d35f80', '大涨', '72 / 70', '✓ 猜对', '—'], ['第 1 期', 'USDC 流通量', 'c58e91fa0d6b2374', '小跌', '64 / 67', '✗ 猜错', '因果想错了']].map((r) => ({ p: r[0], q: r[1], h: r[2].slice(0, 12) + '…', a: r[3], b: r[4], res: r[5], attr: r[6], resStyle: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 2px 7px; transform: skewX(-10deg); ' + (r[5].indexOf('✓') === 0 ? 'background: #FFD60A; color: #111214' : 'background: rgba(232,53,42,.1); color: #D12D22') }));
     const VS = ['从区块链上取回当初锁定的指纹和时间', '取回存档的原文，用开奖时公布的钥匙打开', '重新计算指纹，和链上的那份比一比', '检查 AI 组织的设定有没有被偷偷改过', '按事先锁定的规则，用公开数据重算结果', '重算 AI、大众和瞎猜的准确度'];
     const VF = VS.map((x, i) => { const ok = st.vstep !== undefined && i < (st.vstep || 0); const cur = st.vstep !== undefined && i === (st.vstep || 0); return { n: i + 1, t: x, mark: ok ? 'PASS' : cur ? '…' : '', ms: 'font-family: ui-monospace, Menlo, monospace; font-size: 11px; font-weight: 700; color: ' + (ok ? '#FFD60A' : '#9AA1A9') }; });
     const rec = st.meTab === 'rec'; const led = st.meTab === 'ledger';
-    return Object.assign({}, b, a, { tstats: b.stats, stats: a.stats, slots: b.slots, sim: b.sim, meTabs, isRec: rec, isInv: st.meTab === 'inv', isTwin: st.meTab === 'twin', isLedger: led, ledger: LG, verify: VF, runVerify: () => { if (this.vt) return; this.setState({ vstep: 0 }); this.vt = setInterval(() => { const n = (this.state.vstep || 0) + 1; this.setState({ vstep: n }); if (n >= 6) { clearInterval(this.vt); this.vt = null; this.say('验证通过：第 1 期全链条 PASS'); } }, 500); }, vDone: (st.vstep || 0) >= 6, vLabel: (st.vstep || 0) >= 6 ? 'PASS · 6 / 6 步全部通过' : st.vstep !== undefined ? '验证中 · 第 ' + Math.min(6, (st.vstep || 0) + 1) + ' 步' : '运行验证', toRec: () => this.setState({ meTab: 'rec' }),
-      privText: st.meTab === 'inv' ? '私密 · 邀请记录只有你自己能看到' : rec ? '公开 · 别人点开你的主页时能看到履历' : led ? '公开 · 任何人都能独立复算' : '私密 · 分身的设定只有你自己能看和修改',
+    return Object.assign({}, b, a, { tstats: b.stats, stats: a.stats, slots: b.slots, sim: b.sim, meTabs, isRec: rec, isInv: st.meTab === 'inv', isOrg: st.meTab === 'org', isTwin: st.meTab === 'twin', isLedger: led, ledger: LG, verify: VF, runVerify: () => { if (this.vt) return; this.setState({ vstep: 0 }); this.vt = setInterval(() => { const n = (this.state.vstep || 0) + 1; this.setState({ vstep: n }); if (n >= 6) { clearInterval(this.vt); this.vt = null; this.say('验证通过：第 1 期全链条 PASS'); } }, 500); }, vDone: (st.vstep || 0) >= 6, vLabel: (st.vstep || 0) >= 6 ? 'PASS · 6 / 6 步全部通过' : st.vstep !== undefined ? '验证中 · 第 ' + Math.min(6, (st.vstep || 0) + 1) + ' 步' : '运行验证', toRec: () => this.setState({ meTab: 'rec' }),
+      privText: st.meTab === 'org' ? '公开 · 组织的规矩和指纹谁都能核对' : st.meTab === 'inv' ? '私密 · 邀请记录只有你自己能看到' : rec ? '公开 · 别人点开你的主页时能看到履历' : led ? '公开 · 任何人都能独立复算' : '私密 · 分身的设定只有你自己能看和修改',
       privStyle: 'font-size: 12px; font-weight: 900; font-style: italic; padding: 5px 12px; transform: skewX(-10deg); ' + (rec || led ? 'background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1.5px #111214' : 'background: #111214; color: #8FCFEB'),
       hasToast: !!st.toast, toast: st.toast });
   }

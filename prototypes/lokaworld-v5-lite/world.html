@@ -10,6 +10,9 @@
 <link rel="stylesheet" href="./mobile.css">
 <script type="module" src="./share.js"></script>
 <script type="module" src="./sync.js"></script>
+<link rel="stylesheet" href="./nte.css">
+<link rel="stylesheet" href="./world-stage.css">
+<script type="module" src="./world-link.js"></script>
 <link rel="stylesheet" href="../lokaworld/world-fixes.css">
 </head>
 <body>
@@ -263,7 +266,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <button type="button" class="s-talk" onClick="{{k.open}}" aria-label="{{k.aria}}" style="{{k.pos}}"><span class="s-bub"><span class="s-name">{{k.label}}</span><i></i><i></i><i></i></span><svg viewBox="0 0 30 28" width="30" height="28" aria-hidden="true" style="display: block; overflow: visible"><ellipse cx="15" cy="26" rx="14" ry="2.6" fill="#5A6470" opacity=".18"></ellipse><path d="M5 25 L5 15.4 Q5 12 7.6 12 Q10.2 12 10.2 15.4 L10.2 25Z" fill="{{k.fa}}" stroke="#111214" stroke-width=".8"></path><circle cx="7.6" cy="8.6" r="2.8" fill="{{k.fa}}" stroke="#111214" stroke-width=".8"></circle><path d="M19.8 25 L19.8 15.4 Q19.8 12 22.4 12 Q25 12 25 15.4 L25 25Z" fill="{{k.fb}}" stroke="#111214" stroke-width=".8"></path><circle cx="22.4" cy="8.6" r="2.8" fill="{{k.fb}}" stroke="#111214" stroke-width=".8"></circle></svg></button>
 </sc-for>
 </sc-if>
-<div class="c-vig" aria-hidden="true"></div>
+<div data-dc-external="" id="lite-map" class="lk-map"></div><div class="c-vig" aria-hidden="true"></div>
 <sc-if value="{{rel}}" hint-placeholder-val="{{ false }}">
 <div aria-hidden="true" style="position: absolute; inset: -4%; z-index: 12; pointer-events: none; background: rgba(244,245,247,.7)"></div>
 <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%; z-index: 13; pointer-events: none; overflow: visible">
@@ -372,7 +375,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <a href="org.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">档案馆</a>
 <a href="me.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">我的</a>
 </nav>
-<button type="button" onClick="{{openLaunch}}" aria-pressed="{{launchStr}}" class="c-chrome" style="min-height: 42px; padding: 0 18px; border: 0; border-radius: 3px; transform: skewX(-10deg); font: inherit; font-weight: 900; cursor: pointer; white-space: nowrap">＋ 出题 / 推演</button>
+<div class="lite-top-actions"><button type="button" class="lite-org-btn lite-demo-btn" title="自动走完一遍：推演 → 锁进保险箱 → 开奖 → 核对"><i aria-hidden="true">▶</i><span>一键演示</span></button><a href="create-org.html" class="lite-org-btn">＋ 建组织</a><button type="button" onClick="{{openLaunch}}" aria-pressed="{{launchStr}}" class="c-chrome" style="min-height: 42px; padding: 0 18px; border: 0; border-radius: 3px; transform: skewX(-10deg); font: inherit; font-weight: 900; cursor: pointer; white-space: nowrap">＋ 出题 / 推演</button></div>
 </div>
 </header>
 <nav aria-label="世界工具" class="d-dock {{dockCls}}" style="position: absolute; right: 24px; top: 50%; transform: translateY(-50%); z-index: 20; display: flex; flex-direction: column; gap: 6px">
@@ -384,6 +387,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <button type="button" onClick="{{toggleRel}}" aria-pressed="{{relOn}}" style="{{relBtnStyle}}">关系</button>
 <span aria-hidden="true" style="height: 1px; margin: 4px 10px; background: rgba(17,18,20,.2)"></span>
 <button type="button" onClick="{{openConnect}}" aria-pressed="{{connectingStr}}" style="{{connBtnStyle}}">接入 agent</button>
+<button type="button" class="lite-dock-invite">邀请好友<em>+20</em></button>
 </nav>
 
 
@@ -396,7 +400,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <span style="font-size: 12px; color: #3E4248; line-height: 1.6; padding: 6px 8px; background: #F4F6F8; border-left: 3px solid #111214">想法：{{ao.idea}}</span>
 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px"><sc-for list="{{ao.stats}}" as="s" hint-placeholder-count="3"><div style="display: flex; flex-direction: column; gap: 2px; padding: 8px; background: #F7F8FA; border-radius: 3px"><span style="font-size: 10px; font-weight: 800; font-style: italic; color: #6B737C">{{s.k}}</span><span class="c-syne" style="font-size: 16px">{{s.v}}</span></div></sc-for></div>
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #111214; color: #FFFFFF; border-radius: 3px; font-size: 12px"><span>本期预测</span><span style="font-weight: 900; font-style: italic; color: #FFD60A">{{ao.bet}}</span></div>
-<span style="font-size: 11px; color: #5B5F66">四个岗位：分析师、基金经理由模型扮演；风控、募资由 ontology 规则管</span>
+<span style="font-size: 11px; color: #5B5F66">四个岗位：分析师、基金经理由模型扮演；风控、募资按写死的规矩管</span>
 <div style="display: flex; gap: 6px"><button type="button" onClick="{{ao.follow}}" aria-pressed="{{ao.followOn}}" style="{{ao.followStyle}}">{{ao.followLabel}}</button><a href="{{ao.href}}" style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; min-height: 36px; border-radius: 3px; transform: skewX(-10deg); box-shadow: inset 0 0 0 1.5px #111214; font-size: 12px; font-weight: 900; font-style: italic">查看档案 →</a></div>
 </div>
 </section>
@@ -641,7 +645,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <span style="font-size: 12px; font-weight: 700; color: #2A2E34; white-space: nowrap">{{settleSub}}</span>
 <button type="button" data-guide="g-ff" onClick="{{settleAct}}" style="min-height: 32px; padding: 0 12px; border: 0; border-radius: 2px; transform: skewX(-10deg); background: #111214; color: #FFD60A; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; white-space: nowrap">{{settleBtn}}</button>
 </div>
-<button type="button" onClick="{{togglePf}}" aria-pressed="{{pfOn}}" style="align-self: flex-start; display: flex; align-items: baseline; gap: 8px; padding: 2px 0; border: 0; background: transparent; font: inherit; cursor: pointer"><span style="font-size: 11px; font-weight: 900; font-style: italic; color: #6B737C">Flux 余额</span><span class="c-syne" style="font-size: 14px; color: #111214">{{totalFmt}}</span><span style="{{pnlLight}}">{{pnlPct}}</span></button>
+<button type="button" onClick="{{togglePf}}" aria-pressed="{{pfOn}}" style="align-self: flex-start; display: flex; align-items: baseline; gap: 8px; padding: 2px 0; border: 0; background: transparent; font: inherit; cursor: pointer"><span style="font-size: 11px; font-weight: 900; font-style: italic; color: #6B737C">Flux 积分余额</span><span class="c-syne" style="font-size: 14px; color: #111214">{{totalFmt}}</span><span style="{{pnlLight}}">{{pnlPct}}</span></button>
 </section>
 </sc-if>
 <section aria-label="时间" style="position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20; width: min(720px, calc(100vw - 700px)); display: flex; align-items: flex-end; gap: 12px">
@@ -743,7 +747,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <sc-if value="{{lnChoose}}" hint-placeholder-val="{{ true }}">
 <span style="font-size: 12px; color: #5B5F66">你想推演什么？</span>
 <button type="button" onClick="{{pickPub}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 0; border-radius: 4px; background: #111214; color: #FFFFFF; font: inherit; cursor: pointer; text-align: left"><span style="display: flex; justify-content: space-between; width: 100%"><span style="font-size: 15px; font-weight: 900; font-style: italic; color: #FFD60A">出一道公共题</span><span style="font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 6px; background: #FFD60A; color: #111214">学院</span></span><span style="font-size: 12px; color: #C9CED4; line-height: 1.5">问 AI 经济体一件能用公开数据验证的事，比如股价、搜索热度、链上数据。AI 们会算出每种结果的可能性，到期按真实数据开奖。</span></button>
-<button type="button" onClick="{{pickSelf}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 0; border-radius: 4px; background: #F4F6F8; color: #111214; font: inherit; cursor: pointer; text-align: left"><span style="font-size: 15px; font-weight: 900; font-style: italic">推演我自己</span><span style="font-size: 12px; color: #5B5F66; line-height: 1.5">带着你的 AI 分身，推演一次合伙、一个判断或一段相处，押上你的承诺。</span></button>
+<button type="button" onClick="{{pickSelf}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 0; border-radius: 4px; background: #F4F6F8; color: #111214; font: inherit; cursor: pointer; text-align: left"><span style="font-size: 15px; font-weight: 900; font-style: italic">推演我自己</span><span style="font-size: 12px; color: #5B5F66; line-height: 1.5">带着你的 AI 分身（照你的性格学出来的 AI：替你推演、陪你聊，但不替你做决定），推演一次合伙、一个判断或一段相处，押上你的承诺。</span></button><a href="create-org.html" style="display: block; padding: 10px 14px; border: 1px dashed rgba(20,24,30,.25); border-radius: 4px; font-size: 12px; color: #3E4248">想用自己的 AI 组织来跑？<strong style="color: #111214; font-style: italic">先建一个组织 →</strong></a>
 </sc-if>
 <sc-if value="{{lnPub}}" hint-placeholder-val="{{ false }}">
 <sc-if value="{{pS1}}" hint-placeholder-val="{{ true }}">
@@ -754,7 +758,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <span style="font-size: 11px; color: #5B5F66; padding: 8px 10px; background: #F4F6F8; border-left: 3px solid #111214">下一步，研究所会帮你把这句话改成一道规则清楚的题。提交后就不能再改了。</span>
 </sc-if>
 <sc-if value="{{pS2}}" hint-placeholder-val="{{ false }}">
-<span style="font-size: 11px; font-weight: 900; font-style: italic; color: #2E7FA6">研究所 RA 已起草，请逐项确认</span>
+<span style="font-size: 11px; font-weight: 900; font-style: italic; color: #2E7FA6">研究所已起草，请逐项确认</span>
 <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 900; font-style: italic">名称<input type="text" value="{{pName}}" onChange="{{setPName}}" style="min-height: 36px; padding: 0 10px; border-radius: 3px; border: 1px solid rgba(14,15,18,.16); font: inherit; font-size: 12px; font-weight: 400; font-style: normal"></label>
 <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; font-weight: 900; font-style: italic">数据源 · 只允许公开数据</span><div style="display: flex; flex-wrap: wrap; gap: 4px"><sc-for list="{{pSrcs}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}">{{x.label}}</button></sc-for></div></div>
 <div style="display: grid; grid-template-columns: 64px 1fr; gap: 4px 8px; padding: 8px 10px; background: #F4F6F8; border-radius: 3px; font-size: 11px; line-height: 1.5"><span style="font-weight: 900; font-style: italic">取数规则</span><span>{{pRule}}</span><span style="font-weight: 900; font-style: italic">到期日</span><span>11/01 · 下一个开奖日</span></div>
@@ -819,10 +823,11 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <section class="q-card n-in-left" aria-labelledby="q-title" style="left: max(32px, calc(50% - 668px)); top: 106px">
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; background: #111214; color: #FFFFFF">
 <span style="font-size: 12px; font-weight: 900; font-style: italic; color: #FFD60A; white-space: nowrap">本期题目 · 第 1 期</span>
-<div role="tablist" aria-label="题目" style="display: flex; gap: 3px"><sc-for list="{{qTabs}}" as="x" hint-placeholder-count="3"><button type="button" role="tab" aria-selected="{{x.on}}" aria-label="{{x.aria}}" onClick="{{x.pick}}" style="{{x.style}}">{{x.label}}<span style="{{x.dot}}"></span></button></sc-for></div>
+<div class="qn-pager"><button type="button" onClick="{{qPrev}}" aria-label="上一道题">‹</button><button type="button" class="qn-all" onClick="{{qListToggle}}" aria-expanded="{{qListStr}}" aria-label="查看全部题目">{{qPos}}<span aria-hidden="true">▾</span></button><button type="button" onClick="{{qNext}}" aria-label="下一道题">›</button></div>
 <span style="{{qPill}}">{{qStatus}}</span>
 <button type="button" onClick="{{qCollapse}}" aria-label="收起题目卡片" style="width: 24px; height: 24px; border: 0; border-radius: 2px; background: rgba(255,255,255,.1); color: #FFFFFF; font: inherit; font-size: 14px; line-height: 1; cursor: pointer">–</button>
 </div>
+<sc-if value="{{qListOn}}" hint-placeholder-val="{{ false }}"><ul class="qn-list" aria-label="全部题目"><sc-for list="{{qTabs}}" as="x" hint-placeholder-count="3"><li><button type="button" onClick="{{x.pick}}" data-on="{{x.on}}"><b>{{x.label}}</b><span class="qn-t">{{x.title}}</span><span class="qn-s" style="{{x.pill}}">{{x.stage}}</span></button></li></sc-for></ul></sc-if>
 <div style="padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px">
 <h2 id="q-title" style="margin: 0; font-size: 16px; font-weight: 900; font-style: italic; line-height: 1.4">{{qTitle}}</h2>
 <div class="lite-row"><button type="button" onClick="{{toggleSpec}}" style="align-self: flex-start; padding: 0; border: 0; background: transparent; font: inherit; font-size: 11px; font-weight: 900; font-style: italic; color: #6B737C; cursor: pointer">{{specLabel}}</button><a class="lite-trust" href="trust.html">为什么可信？</a></div>
@@ -836,7 +841,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <div class="q-bin"><span style="{{b.ls}}">{{b.label}}</span><div style="height: 10px; background: #EEF0F2; transform: skewX(-20deg)"><div style="{{b.bar}}"></div></div><span class="c-syne" style="{{b.ps}}">{{b.p}}%</span></div>
 </sc-for>
 </div>
-<span style="font-size: 11px; color: #3E4248; line-height: 1.5; padding: 6px 8px; border-left: 3px solid #111214; background: #F7F8FA">{{qFeed}}</span>
+<span style="font-size: 11px; color: #3E4248; line-height: 1.5; padding: 6px 8px; border-left: 3px solid #111214; background: #F7F8FA">{{qFeed}}</span><div data-dc-external="" id="lite-qlink" class="lite-qlink"></div>
 <sc-if value="{{qIdle}}" hint-placeholder-val="{{ true }}"><button type="button" data-guide="g-q" onClick="{{startSim}}" style="min-height: 38px; border: 0; border-radius: 3px; transform: skewX(-10deg); background: linear-gradient(180deg,#FFEB52,#FFC800); color: #111214; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer">▶ 开始：看 AI 们怎么判断</button></sc-if>
 <sc-if value="{{qRunning}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 4px"><div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 900; font-style: italic"><span>推演中 · 第 {{qDay}} / 20 天</span><span style="color: #6B737C">重演 200 遍取平均</span></div><div style="height: 4px; background: #EEF0F2"><div style="{{qProg}}"></div></div></div></sc-if>
 <sc-if value="{{qDone}}" hint-placeholder-val="{{ false }}"><button type="button" data-guide="g-seal" onClick="{{seal}}" style="min-height: 38px; border: 0; border-radius: 3px; transform: skewX(-10deg); background: #111214; color: #FFD60A; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer">锁进保险箱 · 开奖才打开</button></sc-if>
@@ -995,7 +1000,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 </div>
 <div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px">
 <button type="button" onClick="{{confirmCreate}}" class="c-chrome" style="min-height: 50px; border: 0; border-radius: 25px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer">放进世界</button>
-<a href="me.html#twin" style="text-align: center; font-size: 12px; color: #5B5F66; padding: 6px">更多设置，或创建一个组织 →</a>
+<span style="display: flex; justify-content: center; gap: 14px; font-size: 12px; padding: 6px"><a href="me.html#twin" style="color: #5B5F66">分身设置 →</a><a href="create-org.html" style="color: #111214; font-weight: 900">创建一个组织 →</a></span>
 </div>
 </section>
 </sc-if>
@@ -1063,7 +1068,7 @@ class Component extends DCLogic {
   later(ms, fn) { this.timers.push(setTimeout(fn, ms)); }
   patchNew(id, patch) { this.setState({ newcomers: this.state.newcomers.map((n) => (n.id === id ? { ...n, ...patch } : n)) }); }
   renderVals() {
-    const BINL = ['大跌', '小跌', '小涨', '大涨'];
+    const BINL0 = ['大跌', '小跌', '小涨', '大涨']; let BINL = BINL0;
     const ink = '#0E0F12';
     const speed = this.state.speed;
     const m = this.state.minutes;
@@ -1082,7 +1087,7 @@ class Component extends DCLogic {
       const on = drawer === b.id;
       return { label: b.label, icon: b.icon, dot: !!b.dot && !on && !this.state.seenChron, on: on ? 'true' : 'false', pick: () => this.setState({ drawer: on ? '' : b.id, seenChron: this.state.seenChron || b.id === 'chron' }), style: grpBtn(on) };
     });
-    const distLabels = [{"code": "FIN", "name": "基金街", "l": 61.26, "t": 28.33, "tf": "translate(10px,-130%)"}, {"code": "IND", "name": "做空 · 事件", "l": 78.41, "t": 63.5, "tf": "translate(0,-50%)"}, {"code": "MED", "name": "KOL · 媒体", "l": 21.77, "t": 44.67, "tf": "translate(-100%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 26.44, "t": 68.17, "tf": "translate(-100%,20%)"}, {"code": "GOV", "name": "规则 · ontology", "l": 35.28, "t": 76.67, "tf": "translate(0,30%)"}, {"code": "LAB", "name": "研究所", "l": 59.87, "t": 81.33, "tf": "translate(10%,0)"}].map((d) => {
+    const distLabels = [{"code": "FIN", "name": "基金街", "l": 61.26, "t": 28.33, "tf": "translate(10px,-130%)"}, {"code": "IND", "name": "做空 · 事件", "l": 78.41, "t": 63.5, "tf": "translate(0,-50%)"}, {"code": "MED", "name": "KOL · 媒体", "l": 21.77, "t": 44.67, "tf": "translate(-100%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 26.44, "t": 68.17, "tf": "translate(-100%,20%)"}, {"code": "GOV", "name": "规矩区", "l": 35.28, "t": 76.67, "tf": "translate(0,30%)"}, {"code": "LAB", "name": "研究所", "l": 59.87, "t": 81.33, "tf": "translate(10%,0)"}].map((d) => {
       const on = this.state.district === d.code;
       return { name: d.name, on: on ? 'true' : 'false', pick: () => this.setState({ district: on ? '' : d.code }),
         style: 'position: absolute; left: ' + d.l + '%; top: ' + d.t + '%; transform: ' + d.tf + '; z-index: 8; min-height: 32px; padding: 0 14px; border-radius: 16px; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .1em; cursor: pointer; white-space: nowrap; font-style: italic; font-weight: 900; letter-spacing: .2em; font-size: 11px; color: ' + (on ? '#FFD60A' : '#6B737C') + '; background: ' + (on ? '#111214' : 'transparent') + '; border: 0; border-radius: 3px; box-shadow: none; text-shadow: ' + (on ? 'none' : '0 0 6px #FFFFFF, 0 0 2px #FFFFFF') };
@@ -1197,7 +1202,7 @@ class Component extends DCLogic {
         ring: 'left: ' + g.top[0] + '%; top: ' + g.top[1] + '%; --rc: ' + (res === 'pending' ? '#FFC400' : res === 'locked' ? '#9AA3AD' : '#111214') + '; --rg: ' + (res === 'pending' ? 'rgba(255,196,0,.55)' : 'rgba(154,163,173,.35)') + (res === 'gone' || res === 'built' ? '; display: none' : sel ? '; transform: scale(1.3)' : ''),
         beam: 'left: ' + g.top[0] + '%; top: ' + g.top[1] + '%; --rc: #FFC400' + (res === 'gone' || res === 'locked' ? '; display: none' : ''),
         big: res === 'locked' ? '' : (res === 'built' ? '✓ ' : res === 'gone' ? '✗ ' : '') + p.short,
-        micro: res === 'locked' ? '' : 'L.O.K.A · PLOT-0' + p.id.slice(1) + ' · SIM×10,000',
+        micro: res === 'locked' ? '' : '推演 1 万次',
         sub: res === 'locked' ? '点「发起推演」，或在对话里让分身先跑一遍' : res === 'pending' ? (sw === 'run' ? (p.id === 'p4' ? '分身推演中…' : '换我推演中…') : (sw === 'done' ? '推演中 · 你的版本 ' + (p.prob - 7) + '%' : '推演中 · ' + p.prob + '% 成真')) : res === 'built' ? (p.spawn ? '重新洗牌 · 新选手' : '已证实 · 盖起来了') : '未成 · 地块释放',
         brand: 'display: none; ' + 'position: absolute; left: -14px; top: -6px; padding: 0 8px 0 6px; font-family: Archivo, sans-serif; font-size: 20px; line-height: 1.25; font-weight: 900; font-style: italic; letter-spacing: .04em; transform: skewX(-14deg); ' + (sel ? 'background: #111214; color: #FFD60A' : res === 'locked' || res === 'gone' ? 'background: #E1E4E8; color: #FFFFFF' : res === 'built' ? 'background: #111214; color: #FFFFFF' : 'background: #FFD60A; color: rgba(17,18,20,.18)'),
         nameSt: 'position: relative; font-size: ' + (res === 'locked' ? 0 : 22) + 'px; line-height: 1.1; font-weight: 900; font-style: italic; letter-spacing: -0.01em; white-space: nowrap; color: ' + (res === 'gone' ? '#6B737C' : '#111214') + '; text-shadow: 2px 2px 0 #FFFFFF, -2px -2px 0 #FFFFFF, 2px -2px 0 #FFFFFF, -2px 2px 0 #FFFFFF, 0 8px 18px rgba(20,24,30,.18)',
@@ -1307,8 +1312,8 @@ class Component extends DCLogic {
         spec: [['看什么', 'USDC 月末流通量环比变动'], ['数据从哪来', '发行方公开披露'], ['怎么算', '10 月末流通量 ÷ 9 月末流通量 − 1'], ['哪天开奖', '11/01'], ['四个选项', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'], ['为啥问', '降息预期会不会推动稳定币增发']],
         ev: [[0, '规则已锁定，开奖前谁都改不了。点下面的按钮，看 AI 们怎么判断。'], [1, 'D1 「要降息了」的消息，宏观基金和套利基金先听到。'], [4, 'D4 研究所：「一降息，稳定币就会变多。」'], [7, 'D7 KOL：「稳定币要爆发了！」'], [11, 'D11 定投的那群散户一直在买。'], [14, 'D14 套利基金发现：其实换回美元的人在变多，但没人注意。'], [20, 'D20 收盘：重演 200 遍取平均，「小涨」的可能性最大。']],
         attrLabel: '为什么猜错了？→', aTitle: 'AI 这次猜错了：它们以为「小涨」，结果是「小跌」', aLayer: '关系', aText: '研究所和宏观基金都以为「一降息，稳定币就会变多」，可这个月并没有发生，反而有更多人把 USDC 换回了美元。套利基金第 14 天就发现了苗头，下一期它说话的分量会更大。' } };
-    if (st.userQ) QS.q4 = st.userQ;
-    const qid = QS[st.qSel] ? st.qSel : 'q1'; const QD = QS[qid]; const QST = st.Q || {}; const qa = QST[qid] || {};
+    if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;
+    const qid = QS[st.qSel] ? st.qSel : 'q1'; const QD = QS[qid]; BINL = QD.bins || BINL0; const QST = st.Q || {}; const qa = QST[qid] || {};
     const setQ = (id, patch) => this.setState({ Q: Object.assign({}, this.state.Q || {}, { [id]: Object.assign({}, (this.state.Q || {})[id] || {}, patch) }) });
     const PF = QD.pf;
     const qDay = qa.day || 0; const qStage = qa.stage || 'idle';
@@ -1320,7 +1325,7 @@ class Component extends DCLogic {
     const bins = BINL.map((l, i) => { const hit = qStage === 'settled' && i === actual; return { label: l, p: binsP[i], ls: 'font-weight: ' + (hit ? 900 : 700) + '; font-style: italic; color: ' + (hit ? '#111214' : '#3E4248'), ps: 'font-size: 13px; text-align: right; color: ' + (hit ? '#111214' : '#3E4248'), bar: 'height: 100%; width: ' + binsP[i] + '%; background: ' + (hit ? '#FFD60A' : (qDay > 0 && binsP[i] === Math.max.apply(null, binsP) ? '#111214' : '#9AA3AD')) + '; transition: width .4s' }; });
     const qStatus = { idle: '待开始', sim: '推演中', done: '待锁定', sealed: '已锁定', settled: '已开奖' }[qStage];
     const qPill = 'font-size: 10px; font-weight: 900; font-style: italic; padding: 2px 8px; transform: skewX(-10deg); ' + (qStage === 'settled' ? 'background: #FFD60A; color: #111214' : qStage === 'sealed' ? 'background: #8FCFEB; color: #111214' : 'background: #2A2E34; color: #FFFFFF');
-    const startSim = () => { if (qStage !== 'idle') return; if (st.settled) { this.say('本期已开奖，重置演示后再试'); return; } const id = qid; setQ(id, { stage: 'sim', day: 0 }); clearInterval(this.qTimer); this.qTimer = setInterval(() => { const cur = ((this.state.Q || {})[id] || {}).day || 0; const d = cur + 1; if (d >= 20) { clearInterval(this.qTimer); setQ(id, { day: 20, stage: 'done' }); this.say('推演完成：四个选项的可能性已经算出来了'); } else setQ(id, { day: d }); }, 450); };
+    const startSim = () => { if (qStage !== 'idle') return; if (st.settled && !QD.mine) { this.say('本期已开奖，重置演示后再试'); return; } const id = qid; setQ(id, { stage: 'sim', day: 0 }); clearInterval(this.qTimer); this.qTimer = setInterval(() => { const cur = ((this.state.Q || {})[id] || {}).day || 0; const d = cur + 1; if (d >= 20) { clearInterval(this.qTimer); setQ(id, { day: 20, stage: 'done' }); this.say('推演完成：四个选项的可能性已经算出来了'); } else setQ(id, { day: d }); }, 450); };
     const seal = () => { if (qStage !== 'done') return; setQ(qid, { stage: 'sealed' }); this.setState({ sealOpen: true }); };
     const binBtns = BINL.map((l, i) => { const on = myBin === i; const lock = qStage === 'settled'; return { label: l, on: on ? 'true' : 'false', pick: () => { if (lock) { this.say('本期已开奖，下期再来'); return; } if (myBin === undefined && dailyLeft <= 0) { this.say('今日预测次数已用完'); return; } setQ(qid, { bin: i }); this.setState({ betsToday: (st.betsToday || 0) + (myBin === undefined ? 1 : 0) }); this.say('已选「' + l + '」10 Flux，本人确认 ✓'); },
       style: 'min-height: 30px; padding: 0 2px; border: 0; border-radius: 2px; font: inherit; font-size: 10px; font-weight: 900; font-style: italic; cursor: pointer; ' + (on ? (lock && i === actual ? 'background: #FFD60A; color: #111214' : 'background: #111214; color: #FFD60A') : 'background: #F2F3F5; color: #111214') }; });
@@ -1383,7 +1388,7 @@ class Component extends DCLogic {
     };
     const orgChips = Object.keys(O).map((k, idx) => {
       const o = O[k]; const c = chgOf(k); const on = st.selOrg === k; const unborn = replaying && ORGBORN[k] > dayNum; const feat = on || !!st.pos[k];
-      const AIN = { BANK: '宏观基金', MER: '趋势基金 CTA', AUR: '套利基金', PRESS: 'KOL 联盟', STAR: '做空者', CAFE: '事件驱动基金', FARM: '散户簇 · 定投', LAB: '研究所 RA', ZERO: '早期 VC' }; const FAV = { BANK: 2, MER: 3, AUR: 1, PRESS: 3, STAR: 0, CAFE: 2, FARM: 2, LAB: 2, ZERO: 3 }; const dead = k === 'STAR' && st.settled && ((st.Q || {}).q1 || {}).stage === 'settled';
+      const AIN = { BANK: '宏观基金', MER: '趋势基金', AUR: '套利基金', PRESS: 'KOL 联盟', STAR: '做空者', CAFE: '事件驱动基金', FARM: '散户簇 · 定投', LAB: '研究所', ZERO: '早期 VC' }; const FAV = { BANK: 2, MER: 3, AUR: 1, PRESS: 3, STAR: 0, CAFE: 2, FARM: 2, LAB: 2, ZERO: 3 }; const dead = k === 'STAR' && st.settled && ((st.Q || {}).q1 || {}).stage === 'settled';
       return { name: (AIN[k] || o[0]) + (dead ? ' · 已出局' : ''), short: o[1].replace('OBJ-', ''), aria: (AIN[k] || o[0]), price: (((st.Q || {})[st.qSel || 'q1'] || {}).day || 0) > 0 ? '押 ' + BINL[FAV[k]] : '待推演', chg: '', on: on ? 'true' : 'false',
         pick: () => this.setState({ selOrg: on ? '' : k, sel: '', creating: false, connecting: false, manual: false }),
         codeStyle: 'display: none', crisis: !!crisis[k] && feat && !on, mark: feat && !on, priceStyle: feat ? 'padding: 4px 6px; font-family: Archivo, sans-serif' : 'display: none',
@@ -1471,14 +1476,15 @@ class Component extends DCLogic {
       jobs, traitOpts, tintOpts, draftName, draftJob: st.dJob, draftTraits: st.dTraits.join(' · ') || '未设定', draftGoal: jobInfo[st.dJob].goal,
       draftOrb: avatar('#FFD60A', 64),
       nextNo, confirmCreate, pop: popN, popFmt: popN.toLocaleString('en-US'), hasToast: !!st.toast, toastText: st.toast, toastTag: (() => { const m = st.toast || ''; return /封存|保险箱/.test(m) ? '封存' : /结算|开奖|揭晓/.test(m) ? '结算' : /推演/.test(m) ? '推演' : /押/.test(m) ? '预测' : /重置/.test(m) ? '演示' : /授信|担保/.test(m) ? '信任' : /分身/.test(m) ? '分身' : '提示'; })(), themeVars, materials, cars,
-      orgChips, hasOrg: !!so, hasOrgOld: false, aiOrgOn: !!so && !st.rel, ao: (() => { if (!so) return {}; const k = st.selOrg; const AT = { BANK: ['全球宏观', '研究政策、经济、行业，押“这事会往哪个方向传导”', '1,240', '0.52', '58%'], MER: ['量化 CTA · 趋势', '看见涨就跟着买，看见跌就跟着卖', '1,610', '0.49', '61%'], AUR: ['统计套利', '价格偏得离谱就反着买，等它回来', '980', '0.55', '54%'], PRESS: ['KOL', '把报告简化、夸大、情绪化，说得越极端越涨粉', '420', '0.71', '41%'], STAR: ['Activist Short', '专挑大家共识里的漏洞，公开唱空', '310', '0.68', '39%'], CAFE: ['事件驱动', '押“某件事会不会在这个月内发生”', '870', '0.57', '52%'], FARM: ['散户簇 · 定投', '消息最晚知道，每月固定买入', '560', '0.63', '47%'], LAB: ['研究机构 RA', '出研究报告，有自己的立场和偏见', '—', '0.50', '57%'], ZERO: ['早期 VC', '专押小概率大回报，不怕亏', '1,050', '0.74', '33%'] }; const a = AT[k] || ['AI 组织', '', '—', '—', '—']; const FV = { BANK: 2, MER: 3, AUR: 1, PRESS: 3, STAR: 0, CAFE: 2, FARM: 2, LAB: 2, ZERO: 3 }; const qd = (((st.Q || {})[st.qSel || 'q1'] || {}).day || 0); const fol = !!(st.follow || {})[k]; const dead = k === 'STAR' && st.settled && ((st.Q || {}).q1 || {}).stage === 'settled';
-        return { type: a[0], name: ({ BANK: '宏观基金', MER: '趋势基金 CTA', AUR: '套利基金', PRESS: 'KOL 联盟', STAR: '做空者', CAFE: '事件驱动基金', FARM: '散户簇 · 定投', LAB: '研究所 RA', ZERO: '早期 VC' }[k] || '') + (dead ? ' · 已出局' : ''), idea: a[1], stats: [{ k: '虚拟资本', v: dead ? '0' : a[2] }, { k: '累计 Brier', v: a[3] }, { k: '命中率', v: a[4] }], bet: qd > 0 ? '押「' + BINL[FV[k]] + '」' : '待推演', href: 'org.html#' + k, close: () => this.setState({ selOrg: '' }),
+      orgChips, hasOrg: !!so, hasOrgOld: false, aiOrgOn: !!so && !st.rel, ao: (() => { if (!so) return {}; const k = st.selOrg; const AT = { BANK: ['全球宏观', '研究政策、经济、行业，押“这事会往哪个方向传导”', '1,240', '0.52', '58%'], MER: ['量化 · 趋势', '看见涨就跟着买，看见跌就跟着卖', '1,610', '0.49', '61%'], AUR: ['统计套利', '价格偏得离谱就反着买，等它回来', '980', '0.55', '54%'], PRESS: ['KOL', '把报告简化、夸大、情绪化，说得越极端越涨粉', '420', '0.71', '41%'], STAR: ['Activist Short', '专挑大家共识里的漏洞，公开唱空', '310', '0.68', '39%'], CAFE: ['事件驱动', '押“某件事会不会在这个月内发生”', '870', '0.57', '52%'], FARM: ['散户簇 · 定投', '消息最晚知道，每月固定买入', '560', '0.63', '47%'], LAB: ['研究机构 RA', '出研究报告，有自己的立场和偏见', '—', '0.50', '57%'], ZERO: ['早期 VC', '专押小概率大回报，不怕亏', '1,050', '0.74', '33%'] }; const a = AT[k] || ['AI 组织', '', '—', '—', '—']; const FV = { BANK: 2, MER: 3, AUR: 1, PRESS: 3, STAR: 0, CAFE: 2, FARM: 2, LAB: 2, ZERO: 3 }; const qd = (((st.Q || {})[st.qSel || 'q1'] || {}).day || 0); const fol = !!(st.follow || {})[k]; const dead = k === 'STAR' && st.settled && ((st.Q || {}).q1 || {}).stage === 'settled';
+        return { type: a[0], name: ({ BANK: '宏观基金', MER: '趋势基金', AUR: '套利基金', PRESS: 'KOL 联盟', STAR: '做空者', CAFE: '事件驱动基金', FARM: '散户簇 · 定投', LAB: '研究所', ZERO: '早期 VC' }[k] || '') + (dead ? ' · 已出局' : ''), idea: a[1], stats: [{ k: '虚拟资本', v: dead ? '0' : a[2] }, { k: '累计准确度', v: isNaN(Number(a[3])) ? a[3] : String(Math.round((1 - Number(a[3]) / 2) * 100)) }, { k: '命中率', v: a[4] }], bet: qd > 0 ? '押「' + BINL[FV[k]] + '」' : '待推演', href: 'org.html#' + k, close: () => this.setState({ selOrg: '' }),
           followOn: fol ? 'true' : 'false', followLabel: fol ? '已跟着它' : '跟着它买', followStyle: 'flex: 1 1 0; min-height: 36px; border: 0; border-radius: 3px; transform: skewX(-10deg); font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; ' + (fol ? 'background: #111214; color: #FFD60A' : 'background: linear-gradient(180deg,#FFEB52,#FFC800); color: #111214'),
           follow: () => { if (dead) { this.say('这个选手已经出局，不能跟着买'); return; } this.setState({ follow: Object.assign({}, st.follow || {}, { [k]: !fol }) }); this.say(fol ? '已取消跟随' : '已关注：它每次下单都会提醒你，你确认后才跟'); } }; })(), org, closeOrg: () => this.setState({ selOrg: '', manual: false, panX: 0, panY: 0, zoom: 1.3 }), orgHref: 'org.html#' + (st.selOrg || ''), plots: replaying ? [] : plots, pp,
       qShow: !st.rel && !replaying && !st.qMin, qMinShow: !st.rel && !replaying && !!st.qMin, qExpand: () => this.setState({ qMin: false }), qCollapse: () => this.setState({ qMin: true }),
       qMinNote: (() => { const ids = Object.keys(QS); const n = (s) => ids.filter((i) => ((QST[i] || {}).stage || 'idle') === s).length; return st.settled ? '已开奖 ' + n('settled') : '已锁定 ' + n('sealed') + ' / ' + ids.length; })(),
-      qTabs: Object.keys(QS).map((id, i) => { const on = id === qid; const sg = (QST[id] || {}).stage || 'idle'; return { label: String(i + 1), aria: QS[id].mine ? '你出的题' : '题目 ' + (i + 1), on: on ? 'true' : 'false', pick: () => this.setState({ qSel: id }), style: 'position: relative; width: 24px; height: 24px; border: 0; border-radius: 2px; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'rgba(255,255,255,.1)') + '; color: ' + (on ? '#111214' : '#FFFFFF'), dot: 'position: absolute; right: 2px; top: 2px; width: 5px; height: 5px; border-radius: 50%; background: ' + (sg === 'settled' ? (QS[id].hit ? '#FFD60A' : '#E8352A') : sg === 'sealed' ? '#8FCFEB' : sg === 'idle' ? 'transparent' : '#FFFFFF') }; }),
-      qTitle: (QD.mine ? '【你出的题】' : '') + QD.title, qCount: Object.keys(QS).length, qHash: '0x' + QD.hash.slice(0, 8) + '…', qHashFull: QD.hash + '…',
+      qTabs: Object.keys(QS).map((id, i) => { const on = id === qid; const sg = (QST[id] || {}).stage || 'idle'; return { label: String(i + 1), title: (QS[id].mine ? '【你出的题】' : '') + QS[id].title, stage: ({ idle: '待开始', sim: '推演中', done: '待锁定', sealed: '已锁定', settled: QS[id].hit ? '猜中' : '没猜中' })[sg], pill: 'background: ' + (sg === 'settled' ? (QS[id].hit ? '#FFD60A' : '#E8352A') : sg === 'sealed' ? '#8FCFEB' : sg === 'idle' ? '#E6E9EC' : '#111214') + '; color: ' + (sg === 'settled' && !QS[id].hit ? '#FFFFFF' : sg === 'sim' || sg === 'done' ? '#FFD60A' : '#111214'), aria: QS[id].mine ? '你出的题' : '题目 ' + (i + 1), on: on ? 'true' : 'false', pick: () => this.setState({ qSel: id, qList: false }), style: 'position: relative; width: 24px; height: 24px; border: 0; border-radius: 2px; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? '#FFD60A' : 'rgba(255,255,255,.1)') + '; color: ' + (on ? '#111214' : '#FFFFFF'), dot: 'position: absolute; right: 2px; top: 2px; width: 5px; height: 5px; border-radius: 50%; background: ' + (sg === 'settled' ? (QS[id].hit ? '#FFD60A' : '#E8352A') : sg === 'sealed' ? '#8FCFEB' : sg === 'idle' ? 'transparent' : '#FFFFFF') }; }),
+      qPos: (Object.keys(QS).indexOf(qid) + 1) + ' / ' + Object.keys(QS).length, qPrev: () => { const ids = Object.keys(QS); this.setState({ qSel: ids[(ids.indexOf(qid) - 1 + ids.length) % ids.length], qList: false }); }, qNext: () => { const ids = Object.keys(QS); this.setState({ qSel: ids[(ids.indexOf(qid) + 1) % ids.length], qList: false }); }, qListOn: !!st.qList, qListStr: st.qList ? 'true' : 'false', qListToggle: () => this.setState({ qList: !st.qList }),
+      qTitle: (QD.mine ? '【你出的题】' : '') + QD.title, qCount: Object.keys(QS).length, qHash: '0x' + ((window.LiteLink && window.LiteLink.envHash(qid)) || QD.hash).slice(0, 8) + '…', qHashFull: ((window.LiteLink && window.LiteLink.envHash(qid)) || QD.hash),
       rActual: BINL[QD.actual], rHit: QD.hit ? '✓ AI 猜对了' : '✗ AI 猜错了', rHitStyle: 'font-size: 12px; font-weight: 900; font-style: italic; color: ' + (QD.hit ? '#FFD60A' : '#FF6B5E'), rBrier: Math.round((1 - QD.brier / 2) * 100), rCons: Math.round((1 - QD.cons / 2) * 100), rBrierStyle: 'font-size: 14px; color: ' + (QD.hit ? '#FFD60A' : '#FF6B5E'),
       rNote: QD.hit ? 'AI 觉得最可能的选项真的出现了，而且比大众猜得准。' : 'AI 觉得最可能的选项没有出现，这次也没比大众猜得准。',
       rAttrLabel: QD.attrLabel || '看排行榜 →', aTitle: QD.aTitle, aText: QD.aText,

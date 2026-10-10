@@ -38,6 +38,26 @@ details.lite-tech[open] > summary::after { content: ' ▾'; }
 details.lite-tech[open] > * + * { margin-top: 6px; }
 details.lite-tech .lite-trust { color: #8FCFEB; }
 
+/* 建组织 button next to 出题 / 推演 in the city's top bar */
+.lite-top-actions { display: flex; align-items: center; gap: 8px; }
+.lite-org-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 3px;
+  transform: skewX(-10deg);
+  background: #111214;
+  color: #FFD60A;
+  font-weight: 900;
+  font-style: italic;
+  white-space: nowrap;
+  text-decoration: none;
+  box-shadow: 0 10px 24px rgba(20, 24, 30, .18);
+}
+.lite-org-btn:hover { background: #2A2E34; }
+.lite-org-btn:focus-visible { outline: 2px solid #2E7FA6; outline-offset: 2px; }
+
 /* ---------------------------------------------------------------------------
  * Distribution layer (share.js): invite entry, prompts, share sheet, landing.
  * Lives outside .dc-root, so it keeps its own font stack.
@@ -52,35 +72,37 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
   --sh-accent: #FFD60A;
   --sh-blue: #2E7FA6;
 }
-.sh-entry, .sh-prompt, .sh-modal {
+.sh-prompt, .sh-modal {
   font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: var(--sh-ink);
 }
 .sh-prompt, .sh-prompt *, .sh-modal, .sh-modal * { box-sizing: border-box; }
-.sh-entry {
-  position: fixed;
-  top: 76px;
-  right: max(32px, calc(50% - 668px));
-  z-index: 30;
+/* 邀请 entry: a button in the 工具 dock, shaped like its neighbours but yellow */
+.lite-dock-invite {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 14px;
+  justify-content: space-between;
+  gap: 4px;
+  width: 112px;
+  min-height: 40px;
+  padding: 0 12px 0 14px;
   border: 0;
   border-radius: 3px;
   transform: skewX(-10deg);
-  background: var(--sh-ink);
-  color: #FFFFFF;
+  background: var(--sh-accent);
+  color: var(--sh-ink);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 900;
   font-style: italic;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(20, 24, 30, .22);
+  box-shadow: 0 8px 18px rgba(255, 190, 0, .3);
 }
-.sh-entry em { color: var(--sh-accent); font-style: italic; }
-.sh-entry:hover { background: #2A2E34; }
+.lite-dock-invite em { font-size: 11px; font-style: italic; }
+.lite-dock-invite:hover { filter: brightness(1.05); }
+.lite-dock-invite:focus-visible { outline: 2px solid var(--sh-blue); outline-offset: 2px; }
 
 /* prompt toast, bottom-right */
 .sh-prompt {
@@ -145,7 +167,7 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
 }
 .sh-prompt .sh-x { background: rgba(255, 255, 255, .1); }
 .sh-x.sm { width: 24px; height: 24px; font-size: 15px; }
-.sh-primary:focus-visible, .sh-ghost:focus-visible, .sh-x:focus-visible, .sh-side:focus-visible, .sh-tab:focus-visible, .sh-entry:focus-visible {
+.sh-primary:focus-visible, .sh-ghost:focus-visible, .sh-x:focus-visible, .sh-side:focus-visible, .sh-tab:focus-visible {
   outline: 2px solid var(--sh-blue);
   outline-offset: 2px;
 }
@@ -342,3 +364,65 @@ details.lite-tech .lite-trust { color: #8FCFEB; }
   .inv-when, .inv-mode { grid-column: auto; }
   .inv-q { grid-column: 1 / -1; }
 }
+
+/* ---- 题目卡 ↔ 一期 (world-link.js) ------------------------------------------ */
+.lite-qlink { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 3px; background: #F4F6F8; font-size: 12px; }
+.lite-qlink:empty { display: none; }
+.lq-org { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lq-k { color: #5F666E; font-weight: 700; }
+.lq-org b { font-weight: 900; font-style: italic; }
+.lq-org code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #3E4248; }
+.lq-org select { min-height: 26px; padding: 0 6px; border: 1px solid rgba(20,24,30,.25); border-radius: 3px; font: inherit; font-weight: 900; background: #FFF; }
+.lq-org a { font-weight: 900; border-bottom: 2px solid #FFD60A; }
+.lq-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.lq-chain li { padding: 3px 8px; border-radius: 2px; background: #FFFFFF; line-height: 1.5; }
+.lq-chain li.blocked { background: #FDE7E5; color: #B42318; font-weight: 700; }
+.lq-chain b { font-weight: 900; font-style: italic; }
+.lq-go { align-self: flex-start; font-weight: 900; font-style: italic; color: #111214; border-bottom: 2px solid #FFD60A; }
+.lq-go:hover { background: #FFD60A; }
+
+/* ---- 题目卡: pager + full list (many questions) ------------------------------ */
+.qn-pager { display: flex; align-items: center; gap: 2px; }
+.qn-pager button { height: 24px; min-width: 22px; padding: 0 4px; border: 0; border-radius: 2px; background: rgba(255,255,255,.1); color: #FFFFFF; font: inherit; font-size: 13px; font-weight: 900; cursor: pointer; }
+.qn-pager button:hover { background: rgba(255,255,255,.2); }
+.qn-pager .qn-all { display: flex; align-items: center; gap: 4px; padding: 0 8px; font-family: Archivo, sans-serif; font-size: 12px; font-style: italic; white-space: nowrap; }
+.qn-pager .qn-all[aria-expanded="true"] { background: #FFD60A; color: #111214; }
+.qn-pager .qn-all span { font-size: 9px; }
+.qn-pager button:focus-visible, .qn-list button:focus-visible { outline: 2px solid #FFD60A; outline-offset: 1px; }
+.qn-list { list-style: none; margin: 0; padding: 6px; max-height: 280px; overflow-y: auto; background: #1B1D21; display: flex; flex-direction: column; gap: 3px; }
+.qn-list button { width: 100%; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 7px 8px; border: 0; border-radius: 2px; background: transparent; color: #FFFFFF; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.qn-list button:hover { background: rgba(255,255,255,.08); }
+.qn-list button[data-on="true"] { background: rgba(255,214,10,.14); box-shadow: inset 0 0 0 1px #FFD60A; }
+.qn-list b { font-family: Archivo, sans-serif; font-style: italic; color: #FFD60A; }
+.qn-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qn-s { font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 7px; border-radius: 2px; transform: skewX(-10deg); white-space: nowrap; }
+
+/* ---- 入场转场 ---------------------------------------------------------------
+   The stock wipe bands are 140%-tall boxes under skewX(-18deg), poking out past the
+   stage on every side. On a busy first load the browser can mis-track the repaint
+   area of such a layer and leave stale pieces of the black band in the bottom-left
+   corner: two black spikes with an 18° left edge and a vertical right edge (the
+   edge of the screen rect that never got repainted). So the bands here are plain
+   axis-aligned boxes that fit the stage height; the slant is a clip-path, and the
+   motion is a pure translateX from fully off-left to fully off-right. */
+@media (prefers-reduced-motion: no-preference) {
+  .n-wipe i {
+    top: 0 !important;
+    bottom: 0 !important;
+    clip-path: polygon(min(32vh, 50%) 0, 100% 0, calc(100% - min(32vh, 50%)) 100%, 0 100%);
+    will-change: transform;
+    animation-name: liteWipe !important;
+  }
+}
+@keyframes liteWipe {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100vw); }
+}
+/* belt and braces: world-link.js marks the wipe done 1.6 s after it appears, so a band
+   whose animation stalled on a heavy first load can never stay stuck on screen */
+.n-wipe[data-lite-done] { display: none !important; }
+
+/* ---- 一键演示 button (top bar) --------------------------------------------- */
+.lite-demo-btn { gap: 6px; border: 0; font: inherit; font-weight: 900; font-style: italic; cursor: pointer; background: #FFFFFF; color: #111214; box-shadow: 0 0 0 2px #FF3D8B, 0 10px 24px rgba(255, 61, 139, .25); }
+.lite-demo-btn i { font-style: normal; color: #FF3D8B; }
+.lite-demo-btn:hover { background: #FFF0F6; }

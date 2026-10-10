@@ -19,6 +19,14 @@
   header.n-in-down > div > div[aria-hidden="true"] { display: none !important; }
   header.n-in-down nav[aria-label="主导航"] a { padding: 0 10px !important; min-height: 36px !important; font-size: 12px !important; }
   header.n-in-down button { min-height: 36px !important; padding: 0 10px !important; font-size: 12px !important; white-space: nowrap; }
+  .lite-top-actions { gap: 4px; }
+  .lite-org-btn { min-height: 36px; padding: 0 8px; font-size: 12px; }
+  .lite-demo-btn span { display: none; }   /* ▶ only — the bar is full on phones */
+  /* with ▶ in the bar, everything tightens a little so 我的 still fits on a 390px phone */
+  header.n-in-down nav[aria-label="主导航"] a { padding: 0 6px !important; }
+  .lite-top-actions { gap: 3px; }
+  .lite-top-actions .lite-org-btn { padding: 0 6px; }
+  .lite-top-actions button.c-chrome { padding: 0 7px !important; }
 
   /* question card → bottom sheet above the tray handle */
   section.q-card {
@@ -65,10 +73,7 @@
   .d-bottom:not(.d-open) > section { visibility: hidden; }
   .m-fade { display: none !important; }
 
-  /* share layer: invite entry under the nav, left (the bottom belongs to the tray
-     handle; the map's 「LOKA 交易所」 label sits top-centre/right) */
-  .sh-entry { top: 58px !important; bottom: auto !important; left: 8px; right: auto !important; min-height: 30px; padding: 0 10px; font-size: 11px; z-index: 25; }
-  .q-banner { top: 96px !important; }
+  /* share layer (the invite entry itself is in the 工具 dock) */
   .sh-prompt { left: 8px !important; right: 8px !important; bottom: 8px !important; max-width: none !important; flex-wrap: wrap; }
   .sh-sides { grid-template-columns: repeat(2, 1fr); }
   .sh-h { font-size: 19px; }
@@ -103,4 +108,9 @@
   /* 我的 · 邀请 */
   .inv-plate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; transform: none; }
   .inv-plate > div { min-width: 0; border-right: 0; }
+}
+
+/* very small phones: no room for ▶ next to the nav — the demo is a desktop / tablet thing */
+@media (max-width: 380px) {
+  .lite-demo-btn { display: none !important; }
 }

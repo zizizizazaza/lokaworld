@@ -346,9 +346,8 @@ function watch() {
 // --- boot -------------------------------------------------------------------------------
 
 function boot() {
-  document.body.append(h('button', {
-    type: 'button', class: 'sh-entry', onclick: () => openShare(),
-  }, h('span', {}, '邀请好友来站队'), h('em', {}, `+${REWARD.inviter} Flux`)));
+  // the entry is a button in the 工具 dock (build.mjs adds it); the page re-renders, so listen on the document
+  document.addEventListener('click', (e) => { if (e.target.closest('.lite-dock-invite')) openShare(); });
 
   // remember the sides already picked before we started watching
   const st0 = readCard();

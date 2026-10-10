@@ -7,7 +7,9 @@
 <script type="module" src="../lokaworld/support.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
+<link rel="stylesheet" href="./nte.css">
 <script type="module" src="./sync.js"></script>
+<script type="module" src="./exchange-sim.js"></script>
 </head>
 <body>
 <x-dc>
@@ -52,7 +54,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <a href="org.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">档案馆</a>
 <a href="me.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">我的</a>
 </nav>
-<div class="r-plate" style="display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 14px"><span style="font-size: 11px; font-weight: 800; font-style: italic; color: #9AA1A9">可用 Flux</span><span class="r-num" style="font-size: 16px; color: #FFD60A">{{cashFmt}}</span></div>
+<div class="r-plate" style="display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 14px"><span style="font-size: 11px; font-weight: 800; font-style: italic; color: #9AA1A9">可用 Flux 积分</span><span class="r-num" style="font-size: 16px; color: #FFD60A">{{cashFmt}}</span></div>
 </header>
 <div style="max-width: 1400px; margin: 0 auto; padding: 0 32px 48px; display: flex; flex-direction: column; gap: 14px">
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap">
@@ -71,9 +73,9 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px"><h2 id="qm-title" style="margin: 0; font-size: 20px; font-weight: 900; font-style: italic; line-height: 1.35">{{qm.title}}</h2><span class="r-plate" style="flex: 0 0 auto; padding: 3px 9px; font-size: 11px; font-weight: 900; font-style: italic; color: #8FCFEB">已锁定 · 11/01 开奖</span></div>
 <span style="font-size: 11px; color: #6B737C">{{qm.spec}}</span>
 <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px"><sc-for list="{{qm.quotes}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}"><span style="font-size: 12px; font-weight: 900; font-style: italic">{{x.label}}</span><span class="r-num" style="font-size: 30px; line-height: 1">{{x.pct}}</span><span style="font-size: 11px; color: {{x.cc}}">{{x.chg}} · 每份 {{x.price}} Flux</span></button></sc-for></div>
-<span style="font-size: 11px; color: #6B737C">报价由系统自动给出，谁买哪个选项，那个选项就变贵 · 误差约 ±3 个百分点</span>
+<span style="font-size: 11px; color: #6B737C">报价由系统自动给出，谁买哪个选项，那个选项就变贵 · 可能偏差约 ±3%</span>
 </section>
-<section class="r-card r-in" aria-labelledby="pos-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; animation-delay: .06s">
+<section data-dc-external="" id="lite-xsim" aria-label="推演回放"></section><section class="r-card r-in" aria-labelledby="pos-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; animation-delay: .06s">
 <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="pos-title" class="r-h">AI 们站了哪边</h2><a href="org.html" style="font-size: 12px; font-weight: 900; font-style: italic">看组织档案 →</a></div>
 <sc-for list="{{qm.pos}}" as="p" hint-placeholder-count="9"><div style="display: grid; grid-template-columns: 120px 80px 1fr 48px; align-items: center; gap: 10px; font-size: 12px; padding: 4px 0; border-top: 1px solid rgba(20,24,30,.05)"><a href="{{p.href}}" style="font-weight: 900; font-style: italic">{{p.name}}</a><span style="{{p.binStyle}}">{{p.bin}}</span><div style="height: 8px; background: #EEF0F2; transform: skewX(-20deg)"><div style="{{p.bar}}"></div></div><span class="r-num" style="text-align: right">{{p.w}}%</span></div></sc-for>
 </section>
@@ -197,7 +199,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.O = { MER: ['趋势基金 CTA', 'ORG-A01', 31.8, '基金街 · 初始参与者', 0.048], AUR: ['套利基金', 'ORG-A02', 12.9, '基金街 · 初始参与者', 0.051], BANK: ['宏观基金', 'ORG-A03', 49.2, '基金街 · 初始参与者', 0.041], CAFE: ['事件驱动基金', 'ORG-A04', 7.10, '做空与事件 · 初始参与者', 0.072], ZERO: ['早期 VC', 'ORG-A05', 1.9, '研究所旁 · 初始参与者', 0.0], STAR: ['做空者', 'ORG-A06', 21.0, '做空与事件 · 正在出局', 0.018], PRESS: ['KOL 联盟', 'ORG-A07', 8.6, 'KOL · 媒体', 0.055], FARM: ['散户簇 · 定投', 'ORG-A08', 4.4, '散户区', 0.064], LAB: ['研究所 RA', 'ORG-A09', 15.6, '研究所', 0.038] };
+    this.O = { MER: ['趋势基金', 'ORG-A01', 31.8, '基金街 · 初始参与者', 0.048], AUR: ['套利基金', 'ORG-A02', 12.9, '基金街 · 初始参与者', 0.051], BANK: ['宏观基金', 'ORG-A03', 49.2, '基金街 · 初始参与者', 0.041], CAFE: ['事件驱动基金', 'ORG-A04', 7.10, '做空与事件 · 初始参与者', 0.072], ZERO: ['早期 VC', 'ORG-A05', 1.9, '研究所旁 · 初始参与者', 0.0], STAR: ['做空者', 'ORG-A06', 21.0, '做空与事件 · 正在出局', 0.018], PRESS: ['KOL 联盟', 'ORG-A07', 8.6, 'KOL · 媒体', 0.055], FARM: ['散户簇 · 定投', 'ORG-A08', 4.4, '散户区', 0.064], LAB: ['研究所', 'ORG-A09', 15.6, '研究所', 0.038] };
     const cand = {};
     Object.keys(this.O).forEach((k, idx) => { const base = this.O[k][2]; let p = base * (0.9 + (idx % 3) * 0.05); const arr = [];
       for (let i = 0; i < 160; i++) { const o = p; let h = o, l = o; let c = o; for (let j = 0; j < 4; j++) { c = c + (base - c) * 0.03 + c * (Math.random() - 0.5) * 0.018; h = Math.max(h, c); l = Math.min(l, c); } arr.push([o, h, l, c, 200 + Math.round(Math.random() * 800)]); p = c; }
@@ -259,7 +261,7 @@ class Component extends DCLogic {
     const pr = QQ[2].map((p, i) => Math.max(0.02, (p + jit(i)) / 100));
     const qList = QM.map((q) => { const on = q[0] === QQ[0]; const top = q[2].indexOf(Math.max.apply(null, q[2])); return { title: q[1], status: '已锁定', lead: BL4[top] + ' ' + q[2][top] + '%', on: on ? 'true' : 'false', pick: () => this.setState({ qsel: q[0], qbin: undefined }), style: 'width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 0; font: inherit; cursor: pointer; color: #111214; background: ' + (on ? '#FFF7CC' : '#FFFFFF') + '; box-shadow: ' + (on ? 'inset 3px 0 0 #FFD60A' : 'inset 0 -1px 0 rgba(20,24,30,.05)') }; });
     const quotes = pr.map((p, i) => { const on = i === qb; const d = jit(i); return { label: BL4[i], price: p.toFixed(2), pct: Math.round(p * 100) + '%', chg: (d >= 0 ? '+' : '') + d.toFixed(1), cc: d >= 0 ? '#E8352A' : '#16A34A', on: on ? 'true' : 'false', pick: () => this.setState({ qbin: i }), style: 'display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; text-align: left; ' + (on ? 'background: #111214; color: #FFD60A' : 'background: #F4F6F8; color: #111214') }; });
-    const PO = [['MER', '趋势基金 CTA', 3, 40], ['AUR', '套利基金', 1, 22], ['BANK', '宏观基金', 2, 35], ['CAFE', '事件驱动基金', 2, 18], ['ZERO', '早期 VC', 3, 12], ['STAR', '做空者', 0, 30], ['PRESS', 'KOL 联盟', 3, 15], ['FARM', '散户簇 · 定投', 2, 26], ['LAB', '研究所 RA', 2, 10]];
+    const PO = [['MER', '趋势基金', 3, 40], ['AUR', '套利基金', 1, 22], ['BANK', '宏观基金', 2, 35], ['CAFE', '事件驱动基金', 2, 18], ['ZERO', '早期 VC', 3, 12], ['STAR', '做空者', 0, 30], ['PRESS', 'KOL 联盟', 3, 15], ['FARM', '散户簇 · 定投', 2, 26], ['LAB', '研究所', 2, 10]];
     const shift = qi === 1 ? 1 : 0;
     const qpos = PO.map((p) => { const b = Math.min(3, p[2] + (shift && p[2] < 3 ? 1 : 0)); return { name: p[1], href: 'org.html#' + p[0], bin: BL4[b], w: p[3], binStyle: 'font-size: 11px; font-weight: 900; font-style: italic; padding: 1px 6px; transform: skewX(-10deg); ' + (b === qb ? 'background: #FFD60A; color: #111214' : 'background: #EEF0F2; color: #3E4248'), bar: 'height: 100%; width: ' + p[3] * 2 + '%; background: ' + (b === qb ? '#111214' : '#9AA3AD') }; });
     const amt = st.amt || 50; const qprice = pr[qb]; const shares = Math.floor(amt / qprice);
@@ -313,7 +315,7 @@ class Component extends DCLogic {
     const brows = rows.map((r) => ({ ...r, canCancel: !!r.canCancel, cancel: r.cancel || (() => {}), style: 'grid-template-columns: ' + tpl + '; padding: 9px 14px; border-top: 1px solid rgba(20,24,30,.05)' }));
     const buy = st.side === 'buy';
     const tabS = (on, isBuy) => 'min-height: 44px; border: 0; font: inherit; font-size: 14px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (on ? (isBuy ? '#E8352A' : '#16A34A') : '#F2F3F5') + '; color: ' + (on ? '#FFFFFF' : '#6B737C');
-    return { mkTabs: [['q', '题目市场'], ['s', '组织份额 · 第三阶段预告']].map((x) => ({ label: x[1], on: mk === x[0] ? 'true' : 'false', pick: () => this.setState({ mk: x[0] }), style: 'min-height: 42px; padding: 0 20px; border: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (mk === x[0] ? '#FFD60A' : 'transparent') + '; color: ' + (mk === x[0] ? '#111214' : '#FFFFFF') })), isQ: mk === 'q', isShares: mk !== 'q', mkNote: mk === 'q' ? '对 AI 们的每道题站队：大数字就是大家觉得的可能性' : '买卖 AI 组织的份额：第三阶段才开放，现在是模拟演示', qList, qm: { title: QQ[1], spec: QQ[3], quotes, pos: qpos }, hb, orgHref: 'org.html#' + k, sel, tick, listTabs, market, tfs, candles, grid, lastY: ly, lastTag: 'position: absolute; right: 2px; top: calc(8px + ' + (Number(ly) / 260 * 260).toFixed(0) + 'px); transform: translateY(-50%); padding: 1px 5px; font-size: 10px; font-weight: 800; background: #111214; color: #FFD60A',
+    return { mkTabs: [['q', '题目市场'], ['s', '组织份额 · 即将开放']].map((x) => ({ label: x[1], on: mk === x[0] ? 'true' : 'false', pick: () => this.setState({ mk: x[0] }), style: 'min-height: 42px; padding: 0 20px; border: 0; font: inherit; font-size: 13px; font-weight: 900; font-style: italic; cursor: pointer; background: ' + (mk === x[0] ? '#FFD60A' : 'transparent') + '; color: ' + (mk === x[0] ? '#111214' : '#FFFFFF') })), isQ: mk === 'q', isShares: mk !== 'q', mkNote: mk === 'q' ? '对 AI 们的每道题站队：大数字就是大家觉得的可能性' : '买卖 AI 组织的份额：即将开放，现在是模拟演示', qList, qm: { title: QQ[1], spec: QQ[3], quotes, pos: qpos }, hb, orgHref: 'org.html#' + k, sel, tick, listTabs, market, tfs, candles, grid, lastY: ly, lastTag: 'position: absolute; right: 2px; top: calc(8px + ' + (Number(ly) / 260 * 260).toFixed(0) + 'px); transform: translateY(-50%); padding: 1px 5px; font-size: 10px; font-weight: 800; background: #111214; color: #FFD60A',
       ohlc: { o: f2(lc[0]), h: f2(lc[1]), l: f2(lc[2]), c: f2(lc[3]) }, tLeft: T0[0], tMid: T0[1],
       asks, bids, spread: f2(tickSz * 2),
       toBuy: () => this.setState({ side: 'buy' }), toSell: () => this.setState({ side: 'sell' }), buyOn: buy ? 'true' : 'false', sellOn: buy ? 'false' : 'true', buyTab: tabS(buy, true), sellTab: tabS(!buy, false),
