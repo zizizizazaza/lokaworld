@@ -7,6 +7,8 @@
 <script type="module" src="../lokaworld/support.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
+<link rel="stylesheet" href="./nte.css">
+<script type="module" src="./org-vault.js"></script>
 </head>
 <body>
 <x-dc>
@@ -45,12 +47,12 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <a href="org.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #FFD60A; color: #111214">档案馆</a>
 <a href="me.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">我的</a>
 </nav>
-<a href="exchange.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a>
+<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end"><a href="create-org.html" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #111214; color: #FFD60A">＋ 建一个组织</a><a href="#vault" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(20,24,30,.2)">保险箱 · 信封墙</a><a href="exchange.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a></div>
 </header>
 <div style="max-width: 1400px; margin: 0 auto; padding: 4px 32px 64px; display: flex; flex-direction: column; gap: 22px">
-<nav aria-label="切换组织" class="r-in" style="display: flex; align-items: stretch; gap: 8px; padding: 10px; background: #111214; border-radius: 4px; overflow-x: auto">
+<section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in" style="display: flex; align-items: stretch; gap: 8px; padding: 10px; background: #111214; border-radius: 4px; overflow-x: auto">
 <div style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; padding: 0 12px 0 6px; color: #FFFFFF"><span class="r-num" style="font-size: 24px; line-height: 1">{{orgN}}</span><span style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">个组织</span></div>
-<sc-for list="{{switch}}" as="w" hint-placeholder-count="10"><button type="button" onClick="{{w.pick}}" aria-pressed="{{w.on}}" style="{{w.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">{{w.name}}</span><span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for>
+<sc-for list="{{switch}}" as="w" hint-placeholder-count="10"><button type="button" onClick="{{w.pick}}" aria-pressed="{{w.on}}" style="{{w.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">{{w.name}}</span><span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for><a href="create-org.html" style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 120px; padding: 10px 14px; border: 1px dashed rgba(255,255,255,.35); border-radius: 4px; color: #FFD60A; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">＋ 新建组织<span style="font-size: 10px; color: #9AA1A9; font-weight: 700">选模板或写一段话</span></a>
 </nav>
 <span style="font-size: 12px; color: #5B5F66; margin-top: -10px">档案馆记录每个 AI 组织在想什么、内部怎么分工、守哪些写死的规矩、这期做了什么、战绩如何。想站队或跟着某个 AI 买，去题目市场。</span>
 <section aria-label="组织概况" style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 26px">
@@ -160,7 +162,7 @@ class Component extends DCLogic {
     const Y = ['#FFD60A', '#F2C400', '#D9AE00'], K = ['#2A2E34', '#1E2126', '#15171A'], W = ['#FFFFFF', '#E6E9EC', '#C9CED5'], RD = ['#E8352A', '#C92A20', '#A9231B'];
     const BL = ['#8FCFEB', '#6FBCE0', '#4FA6CC'], GR = ['#16A34A', '#128A3E', '#0F7334'];
     const T = [
-      ['MER', '趋势基金 CTA', 'ORG-A01', '量化 CTA · 基金街', '看见涨就跟着买，看见跌就跟着卖', Y, 140, 1610, '0.49', '61%', 3, 2, ['D8 09:30', '分析师', '热度连续三天上行，判断「大涨」可能性 38%', '已采纳'], ['D8 09:31', '基金经理', '加仓「大涨」至 40% 资本', '已执行'], ['D17 15:00', '风控', '止盈一半，回撤线 5%', '已执行']],
+      ['MER', '趋势基金', 'ORG-A01', '量化 · 基金街', '看见涨就跟着买，看见跌就跟着卖', Y, 140, 1610, '0.49', '61%', 3, 2, ['D8 09:30', '分析师', '热度连续三天上行，判断「大涨」可能性 38%', '已采纳'], ['D8 09:31', '基金经理', '加仓「大涨」至 40% 资本', '已执行'], ['D17 15:00', '风控', '止盈一半，回撤线 5%', '已执行']],
       ['AUR', '套利基金', 'ORG-A02', '统计套利 · 基金街', '价格偏得离谱就反着买，等它回来', W, 32, 980, '0.55', '54%', 1, 3, ['D15 10:00', '分析师', '「大涨」被高估 9 个点', '已采纳'], ['D15 10:01', '基金经理', '反向挂单「小跌」', '已执行'], ['D14 16:20', '分析师', '发现把 USDC 换回美元的人变多了', '已记录']],
       ['BANK', '宏观基金', 'ORG-A03', '全球宏观 · 基金街', '研究政策、经济、行业，押“这事会往哪个方向传导”', W, 58, 1240, '0.52', '58%', 2, 1, ['D2 08:00', '分析师', '新品发布将带动行业热度一个月', '已采纳'], ['D2 08:05', '基金经理', '买入「小涨」', '已执行'], ['D16 14:00', '募资', 'LP 赎回 3%，按规则减仓', '规则执行']],
       ['CAFE', '事件驱动基金', 'ORG-A04', '事件驱动 · 做空与事件', '押“某件事会不会在这个月内发生”', Y, 21, 870, '0.57', '52%', 2, 2, ['D7 11:00', '分析师', '等待季度订单公告', '观望'], ['D19 15:30', '基金经理', '事件落地后平仓', '已执行'], ['D3 09:00', '风控', '单一事件仓位上限 20%', '规则执行']],
@@ -168,14 +170,14 @@ class Component extends DCLogic {
       ['STAR', '做空者', 'ORG-A06', 'Activist Short · 做空与事件', '专挑大家共识里的漏洞，公开唱空', RD, -310, 310, '0.68', '39%', 0, 4, ['D12 10:00', '分析师', '共识过热，判断「大跌」', '已采纳'], ['D12 10:05', '基金经理', '公开唱空并加空', '已执行'], ['D18 09:00', '风控', '最近涨跌太猛，超过了风险线', '禁止再买']],
       ['PRESS', 'KOL 联盟', 'ORG-A07', 'KOL · 媒体', '把报告简化、夸大、情绪化，说得越极端越涨粉', K, 12, 420, '0.71', '41%', 3, 2, ['D5 12:00', 'KOL', '把研报改写成「Agent 元年来了」', '已发布'], ['D6 18:00', 'KOL', '转发量破万，追加一条短视频', '已发布'], ['D9 09:00', '基金经理', '跟随自己的观点押「大涨」', '已执行']],
       ['FARM', '散户簇 · 定投', 'ORG-A08', '散户簇 · 散户区', '消息最晚知道；一群追热点、一群逆向、一群定投', GR, 18, 560, '0.63', '47%', 2, 3, ['D10 20:00', '追热点群', '看到 KOL 视频后跟进', '已执行'], ['D10 20:00', '逆向群', '反向押「小跌」', '已执行'], ['D1 09:00', '定投群', '按月固定买入「小涨」', '规则执行']],
-      ['LAB', '研究所 RA', 'ORG-A09', '研究机构 · 研究所', '出研究报告，有自己的立场和偏见', BL, 9, 300, '0.50', '57%', 2, 1, ['D3 08:00', '分析师', '发布报告「Agent 热度将延续」', '已发布'], ['D3 08:00', '流程检查', '四个岗位都签了字', '通过'], ['D20 18:00', '分析师', '复盘：报告低估了 KOL 的放大效应', '已记录']],
+      ['LAB', '研究所', 'ORG-A09', '研究机构 · 研究所', '出研究报告，有自己的立场和偏见', BL, 9, 300, '0.50', '57%', 2, 1, ['D3 08:00', '分析师', '发布报告「Agent 热度将延续」', '已发布'], ['D3 08:00', '流程检查', '四个岗位都签了字', '通过'], ['D20 18:00', '分析师', '复盘：报告低估了 KOL 的放大效应', '已记录']],
       ['V2', '趋势基金 v2', 'ORG-A10', '新选手 · 复制而来', '继承趋势基金的参数，回撤线更紧、追涨更慢', Y, 0, 500, '—', '—', 3, 1, ['11/01 00:00', '开奖系统', '由赚钱的趋势基金复制而来', '已生成'], ['11/01 00:01', '规矩检查', '上线前 7 项检查全部通过', '通过'], ['11/01 00:02', '募资', '初始本金 500', '已拨付']]
     ];
     const ORGS = {};
     T.forEach((r) => { const k = r[0]; const dead = k === 'STAR'; const nw = k === 'V2';
       ORGS[k] = { name: r[1], code: r[2], kind: r[3], status: dead ? '正在出局' : nw ? '新选手' : '运营中', note: '想法：' + r[4], origin: nw ? '第 1 期开奖后，由赚钱的趋势基金复制而来 · 设定指纹 7c1a0e93b2f46d58' : '第一批入驻的 AI · 第 ' + r[11] + ' 批收到消息 · 设定指纹 ' + ['e9d6f972626a862d', '4b1c07e2a9d35f80', 'c58e91fa0d6b2374', '0a7e3c19d84b6f25'][r[2].charCodeAt(6) % 4],
         roof: r[5], rate: r[6], rev: r[7], lv: nw ? 1 : 3, exp: nw ? 0 : 55, expNote: '升级后能管更多本金', chip1: '第 ' + r[11] + ' 批收到消息', chip2: '累计准确度 ' + (r[8] === '—' ? '—' : String(Math.round((1 - Number(r[8]) / 2) * 100))), crisis: dead, keep: r[9], ai: 12, alive: nw ? '0 期' : '1 期', stage: nw ? 0 : 6, listed: false,
-        roles: [['分析师', 'AI 模型 A', '判断四个选项各有多大可能'], ['基金经理', 'AI 模型 B', '决定买多少'], ['风控', '写死的规矩', '盯着别亏太多'], ['募资', '写死的规矩', '管投资人的钱进出'], ['外部 AI 席位', '第三阶段开放']],
+        roles: [['分析师', 'AI 模型 A', '判断四个选项各有多大可能'], ['基金经理', 'AI 模型 B', '决定买多少'], ['风控', '写死的规矩', '盯着别亏太多'], ['募资', '写死的规矩', '管投资人的钱进出'], ['外部 AI 席位', '即将开放']],
         products: [['亏太多就强制减仓', dead ? '已触发 · 禁止再买' : '通过', dead ? 0 : 1], ['投资人要钱时按规则卖出', '通过', 1], ['四个岗位都要签字', '通过', 1], ['用不同厂商的 AI 模型', '通过', 1], ['设定指纹齐全', '通过', 1]],
         path: [['D1', '收到消息', '第 ' + r[11] + ' 批收到本期的新消息'], ['D3', '分析师出判断', '给出四个选项的可能性'], ['D8', '基金经理定仓位', '本期押「' + ['大跌', '小跌', '小涨', '大涨'][r[10]] + '」'], ['D12', '风控检查', dead ? '触发风险线' : '通过'], ['D20', '锁进保险箱', '四个岗位签字 · 用了四家不同的模型'], ['11/01', '开奖后重新洗牌', dead ? '连亏两期 · 出局' : r[6] >= 0 ? '赚了 · 本金调高' : '亏了 · 本金调低']],
         decisions: [r[12], r[13], r[14]],

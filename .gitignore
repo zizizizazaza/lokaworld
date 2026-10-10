@@ -77,3 +77,6 @@ abel-invest-workspace/
 backend/data/population/_raw/*
 !backend/data/population/_raw/geo_country_centroids.geojson
 !backend/data/population/_raw/geo_iso3_latlon.json
+
+# local-only design notes
+docs/异环风格UI规范.md

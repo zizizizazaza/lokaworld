@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>建一个组织 · LOKA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@1,800;1,900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./builder.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="world.html" aria-label="LOKA 首页"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><b>LOKA</b></a>
+  <nav class="main" aria-label="主导航">
+    <a href="world.html">世界</a><a href="exchange.html">交易所</a><a href="org.html" class="on">档案馆</a><a href="me.html">我的</a>
+  </nav>
+  <a class="btn btn-g" href="org.html">回到档案馆</a>
+</header>
+
+<main class="wrap">
+  <div class="head" id="head">
+    <div>
+      <h1>建一个<span class="hl">组织</span></h1>
+      <p class="lede">先定好这个组织有哪些岗位、谁能做什么、哪些事不能由同一个人做、哪些情况必须拦下。规矩写死，发布后有指纹，之后谁也改不了。</p>
+    </div>
+    <ol class="steps" id="steps" aria-label="进度"></ol>
+  </div>
+  <div id="view" aria-live="polite"></div>
+</main>
+<div class="dock on-dark" id="dock" hidden></div>
+
+<script type="module" src="./create-org.js"></script>
+</body>
+</html>

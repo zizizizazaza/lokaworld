@@ -25,7 +25,31 @@ const RULES = [
   ['<title>世界 · AI 经济体 + 人下场</title>', '<title>世界 · 大白话版</title>'],
 
   // --- options: 四档 → 大跌 / 小跌 / 小涨 / 大涨 ------------------------------
-  ["const BINL = ['跌超 4%', '跌 0–4%', '涨 0–4%', '涨超 4%']", "const BINL = ['大跌', '小跌', '小涨', '大涨']"],
+  // (a let, so 「你出的题」 can bring its own four options — see world-link below)
+  ["const BINL = ['跌超 4%', '跌 0–4%', '涨 0–4%', '涨超 4%']", "const BINL0 = ['大跌', '小跌', '小涨', '大涨']; let BINL = BINL0"],
+
+  // --- world-link.js: the 一期 flow (推演台 / 封存台 / 拆封核对 / 保险箱) in the city ---------
+  ['const QD = QS[qid];', 'const QD = QS[qid]; BINL = QD.bins || BINL0;'],
+  ['if (st.userQ) QS.q4 = st.userQ;', 'if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;'],
+  ["qHash: '0x' + QD.hash.slice(0, 8) + '…', qHashFull: QD.hash + '…',",
+   "qHash: '0x' + ((window.LiteLink && window.LiteLink.envHash(qid)) || QD.hash).slice(0, 8) + '…', qHashFull: ((window.LiteLink && window.LiteLink.envHash(qid)) || QD.hash),"],
+  ['{{qFeed}}</span>', '{{qFeed}}</span><div data-dc-external="" id="lite-qlink" class="lite-qlink"></div>'],
+  // --- 题目卡: many questions → a pager (‹ 2 / 12 ›) + the full list, instead of one tab per question ---
+  ["<div role=\"tablist\" aria-label=\"题目\" style=\"display: flex; gap: 3px\"><sc-for list=\"{{qTabs}}\" as=\"x\" hint-placeholder-count=\"3\"><button type=\"button\" role=\"tab\" aria-selected=\"{{x.on}}\" aria-label=\"{{x.aria}}\" onClick=\"{{x.pick}}\" style=\"{{x.style}}\">{{x.label}}<span style=\"{{x.dot}}\"></span></button></sc-for></div>",
+   "<div class=\"qn-pager\"><button type=\"button\" onClick=\"{{qPrev}}\" aria-label=\"上一道题\">‹</button><button type=\"button\" class=\"qn-all\" onClick=\"{{qListToggle}}\" aria-expanded=\"{{qListStr}}\" aria-label=\"查看全部题目\">{{qPos}}<span aria-hidden=\"true\">▾</span></button><button type=\"button\" onClick=\"{{qNext}}\" aria-label=\"下一道题\">›</button></div>"],
+  ["<button type=\"button\" onClick=\"{{qCollapse}}\" aria-label=\"收起题目卡片\" style=\"width: 24px; height: 24px; border: 0; border-radius: 2px; background: rgba(255,255,255,.1); color: #FFFFFF; font: inherit; font-size: 14px; line-height: 1; cursor: pointer\">–</button>\n</div>",
+   "<button type=\"button\" onClick=\"{{qCollapse}}\" aria-label=\"收起题目卡片\" style=\"width: 24px; height: 24px; border: 0; border-radius: 2px; background: rgba(255,255,255,.1); color: #FFFFFF; font: inherit; font-size: 14px; line-height: 1; cursor: pointer\">–</button>\n</div>\n<sc-if value=\"{{qListOn}}\" hint-placeholder-val=\"{{ false }}\"><ul class=\"qn-list\" aria-label=\"全部题目\"><sc-for list=\"{{qTabs}}\" as=\"x\" hint-placeholder-count=\"3\"><li><button type=\"button\" onClick=\"{{x.pick}}\" data-on=\"{{x.on}}\"><b>{{x.label}}</b><span class=\"qn-t\">{{x.title}}</span><span class=\"qn-s\" style=\"{{x.pill}}\">{{x.stage}}</span></button></li></sc-for></ul></sc-if>"],
+  ["label: String(i + 1), aria: QS[id].mine ? '你出的题' : '题目 ' + (i + 1), on: on ? 'true' : 'false', pick: () => this.setState({ qSel: id }),",
+   "label: String(i + 1), title: (QS[id].mine ? '【你出的题】' : '') + QS[id].title, stage: ({ idle: '待开始', sim: '推演中', done: '待锁定', sealed: '已锁定', settled: QS[id].hit ? '猜中' : '没猜中' })[sg], pill: 'background: ' + (sg === 'settled' ? (QS[id].hit ? '#FFD60A' : '#E8352A') : sg === 'sealed' ? '#8FCFEB' : sg === 'idle' ? '#E6E9EC' : '#111214') + '; color: ' + (sg === 'settled' && !QS[id].hit ? '#FFFFFF' : sg === 'sim' || sg === 'done' ? '#FFD60A' : '#111214'), aria: QS[id].mine ? '你出的题' : '题目 ' + (i + 1), on: on ? 'true' : 'false', pick: () => this.setState({ qSel: id, qList: false }),"],
+  ["qTitle: (QD.mine ? '【你出的题】' : '') + QD.title,",
+   "qPos: (Object.keys(QS).indexOf(qid) + 1) + ' / ' + Object.keys(QS).length, qPrev: () => { const ids = Object.keys(QS); this.setState({ qSel: ids[(ids.indexOf(qid) - 1 + ids.length) % ids.length], qList: false }); }, qNext: () => { const ids = Object.keys(QS); this.setState({ qSel: ids[(ids.indexOf(qid) + 1) % ids.length], qList: false }); }, qListOn: !!st.qList, qListStr: st.qList ? 'true' : 'false', qListToggle: () => this.setState({ qList: !st.qList }),\n      qTitle: (QD.mine ? '【你出的题】' : '') + QD.title,"],
+  // --- 邀请 lives in the 工具 dock (share.js opens the sheet on click) ---
+  ["<button type=\"button\" onClick=\"{{openConnect}}\" aria-pressed=\"{{connectingStr}}\" style=\"{{connBtnStyle}}\">接入 agent</button>",
+   "<button type=\"button\" onClick=\"{{openConnect}}\" aria-pressed=\"{{connectingStr}}\" style=\"{{connBtnStyle}}\">接入 agent</button>\n<button type=\"button\" class=\"lite-dock-invite\">邀请好友<em>+20</em></button>"],
+  // the map gets a layer world-link.js fills: your organisation's HQ and the 保险箱
+  ['<div class="c-vig" aria-hidden="true"></div>', '<div data-dc-external="" id="lite-map" class="lk-map"></div><div class="c-vig" aria-hidden="true"></div>'],
+  // a question you set yourself still runs after 开奖 (it goes into the next period); the three built-in ones don't
+  ["if (qStage !== 'idle') return; if (st.settled) { this.say('本期已结算，重置演示后再试'); return; }", "if (qStage !== 'idle') return; if (st.settled && !QD.mine) { this.say('本期已结算，重置演示后再试'); return; }"],
   ["['跌>4', '跌0-4', '涨0-4', '涨>4']", "['大跌', '小跌', '小涨', '大涨']"],
   ['跌超 4% · 跌 0–4% · 涨 0–4% · 涨超 4%', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'],
   ['做市商报价 · LMSR', '大家觉得的可能性'],
@@ -207,22 +231,45 @@ const RULES = [
   ['已押「', '已选「'],
   // one word for "the day results come out", on both pages
   ['对账', '开奖'],
+  // 建组织 button in the top bar, next to 出题 / 推演 (wrapped so the bar keeps its spacing)
+  ['<button type="button" onClick="{{openLaunch}}" aria-pressed="{{launchStr}}" class="c-chrome"',
+   '<div class="lite-top-actions"><button type="button" class="lite-org-btn lite-demo-btn" title="自动走完一遍：推演 → 锁进保险箱 → 开奖 → 核对"><i aria-hidden="true">▶</i><span>一键演示</span></button><a href="create-org.html" class="lite-org-btn">＋ 建组织</a><button type="button" onClick="{{openLaunch}}" aria-pressed="{{launchStr}}" class="c-chrome"'],
+  ['white-space: nowrap">＋ 出题 / 推演</button>', 'white-space: nowrap">＋ 出题 / 推演</button></div>'],
+  // and inside 出题 / 推演, step 1, under its two choices
+  ['带着你的 AI 分身，推演一次合伙、一个判断或一段相处，押上你的承诺。</span></button>',
+   '带着你的 AI 分身，推演一次合伙、一个判断或一段相处，押上你的承诺。</span></button><a href="create-org.html" style="display: block; padding: 10px 14px; border: 1px dashed rgba(20,24,30,.25); border-radius: 4px; font-size: 12px; color: #3E4248">想用自己的 AI 组织来跑？<strong style="color: #111214; font-style: italic">先建一个组织 →</strong></a>'],
+  // (legacy creator panel, unreachable in v5; kept pointing somewhere sensible)
+  // the launch panel's "更多设置，或创建一个组织" pointed at 我的 · 分身; split it (create-org.html is ours)
+  ['<a href="me.html#twin" style="text-align: center; font-size: 12px; color: #5B5F66; padding: 6px">更多设置，或创建一个组织 →</a>',
+   '<span style="display: flex; justify-content: center; gap: 14px; font-size: 12px; padding: 6px"><a href="me.html#twin" style="color: #5B5F66">分身设置 →</a><a href="create-org.html" style="color: #111214; font-weight: 900">创建一个组织 →</a></span>'],
   // the tray's legacy "我的仓位 100,000" becomes the Flux balance shared across pages (state.js)
   ['>我的仓位<', '>Flux 余额<'],
   ['totalFmt: fmtN(total),', 'totalFmt: window.LiteState ? window.LiteState.balanceText() : fmtN(total),'],
   ["pnlPct: (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + '%',", "pnlPct: '',"],
+
+  // --- new-user words (2026-10-10): no ontology / Brier / plot codes / trade abbreviations ---
+  ["研究所 RA 已起草", "研究所已起草"],
+  ["研究所 RA", "研究所"],
+  ["趋势基金 CTA", "趋势基金"],
+  ["量化 CTA", "量化"],
+  ["\"name\": \"规则 · ontology\"", "\"name\": \"规矩区\""],
+  ["风控、募资由 ontology 规则管", "风控、募资按写死的规矩管"],
+  ["micro: res === 'locked' ? '' : 'L.O.K.A · PLOT-0' + p.id.slice(1) + ' · SIM×10,000',", "micro: res === 'locked' ? '' : '推演 1 万次',"],
+  ["{ k: '累计 Brier', v: a[3] }", "{ k: '累计准确度', v: isNaN(Number(a[3])) ? a[3] : String(Math.round((1 - Number(a[3]) / 2) * 100)) }"],
+  [">Flux 余额<", ">Flux 积分余额<"],
+  ["带着你的 AI 分身，推演一次合伙、一个判断或一段相处，押上你的承诺。", "带着你的 AI 分身（照你的性格学出来的 AI：替你推演、陪你聊，但不替你做决定），推演一次合伙、一个判断或一段相处，押上你的承诺。"],
 ];
 
-// 我的: a fourth tab, 邀请, whose body is an empty slot filled by me-invites.js
+// 我的: two extra tabs whose bodies are empty slots — 组织 (me-orgs.js) and 邀请 (me-invites.js)
 // (data-dc-external tells the runtime to leave the slot's children alone).
 const ME_RULES = [
   ["if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin';",
-   "if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv';"],
-  ["[['rec', '履历'], ['twin', '分身'], ['ledger', '账本']]", "[['rec', '履历'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']]"],
-  ["isRec: rec, isTwin: st.meTab === 'twin'", "isRec: rec, isInv: st.meTab === 'inv', isTwin: st.meTab === 'twin'"],
-  ['privText: rec ?', "privText: st.meTab === 'inv' ? '私密 · 邀请记录只有你自己能看到' : rec ?"],
+   "if ((window.location.hash || '').indexOf('twin') >= 0) tab0 = 'twin'; else if ((window.location.hash || '').indexOf('invite') >= 0) tab0 = 'inv'; else if ((window.location.hash || '').indexOf('org') >= 0) tab0 = 'org';"],
+  ["[['rec', '履历'], ['twin', '分身'], ['ledger', '账本']]", "[['rec', '履历'], ['org', '组织'], ['twin', '分身'], ['ledger', '账本'], ['inv', '邀请']]"],
+  ["isRec: rec, isTwin: st.meTab === 'twin'", "isRec: rec, isInv: st.meTab === 'inv', isOrg: st.meTab === 'org', isTwin: st.meTab === 'twin'"],
+  ['privText: rec ?', "privText: st.meTab === 'org' ? '公开 · 组织的规矩和指纹谁都能核对' : st.meTab === 'inv' ? '私密 · 邀请记录只有你自己能看到' : rec ?"],
   ['<sc-if value="{{isTwin}}" hint-placeholder-val="{{ false }}">',
-   '<sc-if value="{{isInv}}" hint-placeholder-val="{{ false }}"><div class="lite-inv" data-dc-external></div></sc-if>\n<sc-if value="{{isTwin}}" hint-placeholder-val="{{ false }}">'],
+   '<sc-if value="{{isInv}}" hint-placeholder-val="{{ false }}"><div class="lite-inv" data-dc-external></div></sc-if>\n<sc-if value="{{isOrg}}" hint-placeholder-val="{{ false }}"><div class="lite-myorg" data-dc-external></div></sc-if>\n<sc-if value="{{isTwin}}" hint-placeholder-val="{{ false }}">'],
 
   // --- plain language, same vocabulary as the world page ---------------------
   // twin test-chat: the canned questions and the keyword routing must change together
@@ -314,12 +361,19 @@ const ME_RULES = [
   ["settle: [['10/01', '社团拉到第一笔赞助'", "settle: [...(window.LiteState ? window.LiteState.settleRows() : []), ['10/01', '社团拉到第一笔赞助'"],
   ["const pending = [['合伙咖啡车', '看好']", "const pending = [...(window.LiteState ? window.LiteState.pendingRows() : []), ['合伙咖啡车', '看好']"],
   ["const stats = [{ label: '猜中率'", "const stats = [{ label: 'Flux 余额', value: window.LiteState ? window.LiteState.balanceText() : '2,340' }, { label: '猜中率'"],
+
+  // --- new-user words (2026-10-10) ---
+  ["趋势基金 CTA", "趋势基金"],
+  ["MY MITRA · 你 + AI 分身", "你 + AI 分身 · 分身替你推演，下单必须你本人确认"],
+  ["$ pramana verify --period 2026-11", "一键核对 · 2026 年 11 月这一期"],
 ];
 
 // 交易所: the 题目市场 half speaks the world page's language (options 大跌…大涨,
 // headline number = likelihood %, price demoted to "每份 x Flux"). The 组织份额 half
 // is a trading terminal preview, so K 线 / 盘口 / 限价 / 市价 / 持仓 stay as they are.
 const EX_RULES = [
+  // 推演回放: the market side of the city's 推演 (exchange-sim.js fills it), above 「AI 们站了哪边」
+  ['<section class="r-card r-in" aria-labelledby="pos-title"', '<section data-dc-external="" id="lite-xsim" aria-label="推演回放"></section><section class="r-card r-in" aria-labelledby="pos-title"'],
   ["'「AI Agent」一词本月搜索热度环比会怎么变？'", "'AI Agent 这个月还会更火吗？'"],
   ["'Bloom Energy 本月股价会怎么走？'", "'AI 机房缺电，卖电的 Bloom Energy 这个月股价会涨吗？'"],
   ["'稳定币 USDC 本月流通量环比会怎么变？'", "'USDC（一种稳定币）这个月会变多还是变少？'"],
@@ -351,6 +405,14 @@ const EX_RULES = [
   ['履历厚度', '信用分'],
   ['命中率', '猜中率'],
   ['押注', '预测'],
+
+  // --- new-user words (2026-10-10) ---
+  ["研究所 RA", "研究所"],
+  ["趋势基金 CTA", "趋势基金"],
+  ["['s', '组织份额 · 第三阶段预告']", "['s', '组织份额 · 即将开放']"],
+  ["买卖 AI 组织的份额：第三阶段才开放，现在是模拟演示", "买卖 AI 组织的份额：即将开放，现在是模拟演示"],
+  ["误差约 ±3 个百分点", "可能偏差约 ±3%"],
+  [">可用 Flux</span>", ">可用 Flux 积分</span>"],
 ];
 
 // 档案馆: the AI organisations' back office. Keep the mechanics (roles, hard
@@ -359,8 +421,16 @@ const EX_RULES = [
 // displayed number becomes 准确度 = (1 − Brier ÷ 2) × 100.
 const ACC = "(r[8] === '—' ? '—' : String(Math.round((1 - Number(r[8]) / 2) * 100)))";
 const ORG_RULES = [
+  // 信封墙 (org-vault.js fills it), at the top of the archive
+  ['<nav aria-label="切换组织" class="r-in"', '<section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in"'],
   ['档案馆记录每个 AI 组织的想法、四个岗位、ontology 硬检查、本期决策和战绩。押注和跟投请去题目市场。',
    '档案馆记录每个 AI 组织在想什么、内部怎么分工、守哪些写死的规矩、这期做了什么、战绩如何。想站队或跟着某个 AI 买，去题目市场。'],
+  // 建组织 entries (create-org.html is ours): a header button next to 去题目市场 …
+  ['<a href="exchange.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a>',
+   '<div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end"><a href="create-org.html" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #111214; color: #FFD60A">＋ 建一个组织</a><a href="#vault" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(20,24,30,.2)">保险箱 · 信封墙</a><a href="exchange.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a></div>'],
+  // … and a "new" tile at the end of the 10-organisation strip
+  ['<span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for>',
+   '<span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for><a href="create-org.html" style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 120px; padding: 10px 14px; border: 1px dashed rgba(255,255,255,.35); border-radius: 4px; color: #FFD60A; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">＋ 新建组织<span style="font-size: 10px; color: #9AA1A9; font-weight: 700">选模板或写一段话</span></a>'],
   ['四个岗位 · 模型演人物，规则写死在 ontology', '四个岗位 · AI 模型扮演角色，规矩提前写死'],
   ['>ontology 硬检查<', '>写死的规矩 · 每一步自动检查<'],
   ['每一步都写进封存信封', '每一步都锁进保险箱'],
@@ -422,6 +492,12 @@ const ORG_RULES = [
   ['「跌 0–4%」', '「小跌」'],
   ['」概率 ', '」可能性 '],
   ['命中率', '猜中率'],
+
+  // --- new-user words (2026-10-10) ---
+  ["研究所 RA", "研究所"],
+  ["趋势基金 CTA", "趋势基金"],
+  ["量化 CTA", "量化"],
+  ["['外部 AI 席位', '第三阶段开放']", "['外部 AI 席位', '即将开放']"],
 ];
 
 // lite.css styles the copy tweaks, the distribution layer and the 邀请 tab.
@@ -446,10 +522,10 @@ const SYNC = '<script type="module" src="./sync.js"></script>';
 // The v5 pages ship no viewport meta, so phones would lay them out 980px wide
 // and shrink them; mobile.css then reflows them for ≤ 760px screens.
 const MOBILE = ['<meta name="viewport" content="width=device-width, initial-scale=1">', '<link rel="stylesheet" href="./mobile.css">'];
-build('world.html', RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./share.js"></script>', SYNC]);
-build('me.html', ME_RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./me-invites.js"></script>', SYNC]);
-build('exchange.html', EX_RULES, [...MOBILE, SYNC]);
-build('org.html', ORG_RULES, [...MOBILE]);
+build('world.html', RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<script type="module" src="./share.js"></script>', SYNC, '<link rel="stylesheet" href="./nte.css">', '<link rel="stylesheet" href="./world-stage.css">', '<script type="module" src="./world-link.js"></script>']);
+build('me.html', ME_RULES, ['<link rel="stylesheet" href="./lite.css">', ...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./me-invites.js"></script>', '<script type="module" src="./me-orgs.js"></script>', SYNC]);
+build('exchange.html', EX_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', SYNC, '<script type="module" src="./exchange-sim.js"></script>']);
+build('org.html', ORG_RULES, [...MOBILE, '<link rel="stylesheet" href="./nte.css">', '<script type="module" src="./org-vault.js"></script>']);
 // the share poster has no jargon
 fs.copyFileSync(path.join(SRC, 'poster.html'), path.join(HERE, 'poster.html'));
 console.log('built lokaworld-v5-lite: world, me, exchange, org (+ copied poster)');

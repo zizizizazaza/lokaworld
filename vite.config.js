@@ -52,6 +52,7 @@ export default defineConfig({
         lokaV5LitePoster: fileURLToPath(new URL('./prototypes/lokaworld-v5-lite/poster.html', import.meta.url)),
         lokaV5LiteExchange: fileURLToPath(new URL('./prototypes/lokaworld-v5-lite/exchange.html', import.meta.url)),
         lokaV5LiteTrust: fileURLToPath(new URL('./prototypes/lokaworld-v5-lite/trust.html', import.meta.url)),
+        lokaV5LiteCreateOrg: fileURLToPath(new URL('./prototypes/lokaworld-v5-lite/create-org.html', import.meta.url)),
       },
     },
   },
