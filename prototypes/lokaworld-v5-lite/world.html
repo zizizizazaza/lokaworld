@@ -842,7 +842,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 </sc-if>
 <div style="display: flex; flex-direction: column; gap: 6px">
 <sc-for list="{{bins}}" as="b" hint-placeholder-count="4">
-<div class="q-bin"><span style="{{b.ls}}">{{b.label}}</span><div style="height: 10px; background: #EEF0F2; transform: skewX(-20deg)"><div style="{{b.bar}}"></div></div><span class="c-syne" style="{{b.ps}}">{{b.p}}%</span></div>
+<button type="button" class="q-bin" onClick="{{b.pick}}" aria-pressed="{{b.on}}" aria-label="{{b.aria}}"><span style="{{b.ls}}">{{b.label}}</span><div style="height: 10px; background: #EEF0F2; transform: skewX(-20deg)"><div style="{{b.bar}}"></div></div><span class="c-syne" style="{{b.ps}}">{{b.p}}%</span></button>
 </sc-for>
 </div>
 <span style="font-size: 11px; color: #3E4248; line-height: 1.5; padding: 6px 8px; border-left: 3px solid #111214; background: #F7F8FA">{{qFeed}}</span><div data-dc-external="" id="lite-qlink" class="lite-qlink"></div>
@@ -860,7 +860,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 </sc-if>
 <div style="display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(20,24,30,.08); padding-top: 10px">
 <div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 12px; font-weight: 900; font-style: italic">你站哪边？· 10 Flux</span><span style="font-size: 10px; color: #6B737C">{{myBinNote}}</span></div>
-<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px"><sc-for list="{{binBtns}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}">{{x.label}}</button></sc-for></div>
+
 </div>
 </div>
 </section>
@@ -1091,7 +1091,7 @@ class Component extends DCLogic {
       const on = drawer === b.id;
       return { life: b.id === 'people' ? 'true' : 'false', label: b.label, icon: b.icon, dot: !!b.dot && !on && !this.state.seenChron, on: on ? 'true' : 'false', pick: () => this.setState({ drawer: on ? '' : b.id, seenChron: this.state.seenChron || b.id === 'chron' }), style: grpBtn(on) };
     });
-    const distLabels = [{"code": "FIN", "name": "基金街", "l": 61.26, "t": 28.33, "tf": "translate(10px,-130%)"}, {"code": "IND", "name": "做空 · 事件", "l": 78.41, "t": 63.5, "tf": "translate(0,-50%)"}, {"code": "MED", "name": "KOL · 媒体", "l": 21.77, "t": 44.67, "tf": "translate(-100%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 26.44, "t": 68.17, "tf": "translate(-100%,20%)"}, {"code": "GOV", "name": "规矩区", "l": 35.28, "t": 76.67, "tf": "translate(0,30%)"}, {"code": "LAB", "name": "研究所", "l": 59.87, "t": 81.33, "tf": "translate(10%,0)"}].map((d) => {
+    const distLabels = [{"code": "FIN", "name": "基金街", "l": 61.26, "t": 28.33, "tf": "translate(10px,-130%)"}, {"code": "IND", "name": "做空 · 事件", "l": 78.41, "t": 63.5, "tf": "translate(0,-50%)"}, {"code": "MED", "name": "KOL · 媒体", "l": 21.77, "t": 44.67, "tf": "translate(-100%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 26.44, "t": 68.17, "tf": "translate(-100%,20%)"}, {"code": "GOV", "name": "规矩区", "l": 35.28, "t": 76.67, "tf": "translate(0,30%)"}, {"code": "LAB", "name": "研究所", "l": 59.87, "t": 81.33, "tf": "translate(10%,0)"}].filter((d) => d.code === 'GOV').map((d) => {
       const on = this.state.district === d.code;
       return { name: d.name, on: on ? 'true' : 'false', pick: () => this.setState({ district: on ? '' : d.code }),
         style: 'position: absolute; left: ' + d.l + '%; top: ' + d.t + '%; transform: ' + d.tf + '; z-index: 8; min-height: 32px; padding: 0 14px; border-radius: 16px; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .1em; cursor: pointer; white-space: nowrap; font-style: italic; font-weight: 900; letter-spacing: .2em; font-size: 11px; color: ' + (on ? '#FFD60A' : '#6B737C') + '; background: ' + (on ? '#111214' : 'transparent') + '; border: 0; border-radius: 3px; box-shadow: none; text-shadow: ' + (on ? 'none' : '0 0 6px #FFFFFF, 0 0 2px #FFFFFF') };
@@ -1326,14 +1326,14 @@ class Component extends DCLogic {
     const EV = QD.ev;
     const qFeed = qStage === 'settled' ? (QD.hit ? '开奖了：AI 猜对了，成绩记进排行榜，永远删不掉。' : '开奖了：AI 猜错了，48 小时内必须公开复盘。') + '' : qStage === 'sealed' ? '答案已锁进保险箱，11/01 当众打开。' : EV.filter((e) => e[0] <= qDay).pop()[1];
     const myBin = qa.bin; const actual = QD.actual;
-    const bins = BINL.map((l, i) => { const hit = qStage === 'settled' && i === actual; return { label: l, p: binsP[i], ls: 'font-weight: ' + (hit ? 900 : 700) + '; font-style: italic; color: ' + (hit ? '#111214' : '#3E4248'), ps: 'font-size: 13px; text-align: right; color: ' + (hit ? '#111214' : '#3E4248'), bar: 'height: 100%; width: ' + binsP[i] + '%; background: ' + (hit ? '#FFD60A' : (qDay > 0 && binsP[i] === Math.max.apply(null, binsP) ? '#111214' : '#9AA3AD')) + '; transition: width .4s' }; });
+    const bins = BINL.map((l, i) => { const hit = qStage === 'settled' && i === actual; return { label: l, p: binsP[i], pick: () => binBtns[i].pick(), on: myBin === i ? 'true' : 'false', aria: '选「' + l + '」· 10 Flux', ls: 'font-weight: ' + (hit ? 900 : 700) + '; font-style: italic; color: ' + (hit ? '#111214' : '#3E4248'), ps: 'font-size: 13px; text-align: right; color: ' + (hit ? '#111214' : '#3E4248'), bar: 'height: 100%; width: ' + binsP[i] + '%; background: ' + (hit ? '#FFD60A' : (qDay > 0 && binsP[i] === Math.max.apply(null, binsP) ? '#111214' : '#9AA3AD')) + '; transition: width .4s' }; });
     const qStatus = { idle: '待开始', sim: '推演中', done: '待锁定', sealed: '已锁定', settled: '已开奖' }[qStage];
     const qPill = 'font-size: 10px; font-weight: 900; font-style: italic; padding: 2px 8px; transform: skewX(-10deg); ' + (qStage === 'settled' ? 'background: #FFD60A; color: #111214' : qStage === 'sealed' ? 'background: #8FCFEB; color: #111214' : 'background: #2A2E34; color: #FFFFFF');
     const startSim = () => { if (qStage !== 'idle') return; if (st.settled && !QD.mine && !(window.LiteLink && window.LiteLink.canRun && window.LiteLink.canRun(qid))) { this.say('本期已开奖，重置演示后再试'); return; } const id = qid; setQ(id, { stage: 'sim', day: 0 }); clearInterval(this.qTimer); this.qTimer = setInterval(() => { const cur = ((this.state.Q || {})[id] || {}).day || 0; const d = cur + 1; if (d >= 20) { clearInterval(this.qTimer); setQ(id, { day: 20, stage: 'done' }); this.say('推演完成：四个选项的可能性已经算出来了'); } else setQ(id, { day: d }); }, 450); };
     const seal = () => { if (qStage !== 'done') return; setQ(qid, { stage: 'sealed' }); this.setState({ sealOpen: true }); };
     const binBtns = BINL.map((l, i) => { const on = myBin === i; const lock = qStage === 'settled'; return { label: l, on: on ? 'true' : 'false', pick: () => { if (lock) { this.say('本期已开奖，下期再来'); return; } if (myBin === undefined && dailyLeft <= 0) { this.say('今日预测次数已用完'); return; } setQ(qid, { bin: i }); this.setState({ betsToday: (st.betsToday || 0) + (myBin === undefined ? 1 : 0) }); this.say('已选「' + l + '」10 Flux，本人确认 ✓'); },
       style: 'min-height: 30px; padding: 0 2px; border: 0; border-radius: 2px; font: inherit; font-size: 10px; font-weight: 900; font-style: italic; cursor: pointer; ' + (on ? (lock && i === actual ? 'background: #FFD60A; color: #111214' : 'background: #111214; color: #FFD60A') : 'background: #F2F3F5; color: #111214') }; });
-    const myBinNote = myBin === undefined ? '猜对按赔率拿 Flux，猜错扣 10' : (qStage === 'settled' ? (myBin === actual ? '你猜中了 · +30 Flux' : '你猜错了 · -10 Flux') : '你选了「' + BINL[myBin] + '」· 到期揭晓');
+    const myBinNote = myBin === undefined ? '点上面的选项站队 · 猜错扣 10' : (qStage === 'settled' ? (myBin === actual ? '你猜中了 · +30 Flux' : '你猜错了 · -10 Flux') : '你选了「' + BINL[myBin] + '」· 到期揭晓');
     const SRC = qDay <= 3 ? [O.LAB, O.BANK] : qDay <= 8 ? [O.PRESS, O.MER] : qDay <= 14 ? [[0, 0, 0, 26.4, 66], [0, 0, 0, 34, 76]] : [[0, 0, 0, 50.2, 29], O.AUR];
     const ripAt = (a) => 'left: ' + a[3] + '%; top: ' + a[4] + '%';
     const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : O[k] ? [O[k][3], O[k][4]] : ((window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || [50, 50]);

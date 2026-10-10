@@ -31,7 +31,8 @@ function readCard() {
     label: b.firstElementChild.textContent.trim(),
     p: parseInt(b.lastElementChild.textContent, 10) || 0,
   }));
-  const mineBtn = [...c.querySelectorAll('button[aria-pressed="true"]')].find((b) => BINS.includes(b.textContent.trim()));
+  // the option rows are the bet buttons: label in the first cell, odds in the last
+  const mineRow = c.querySelector('.q-bin[aria-pressed="true"]');
   const text = c.innerText;
   const settled = /实际结果：/.test(text);
   return {
@@ -39,7 +40,7 @@ function readCard() {
     title: (c.querySelector('#q-title') || {}).textContent || '',
     odds,
     started: odds.some((o) => o.p !== 25),
-    mine: mineBtn ? mineBtn.textContent.trim() : null,
+    mine: mineRow ? mineRow.firstElementChild.textContent.trim() : null,
     settled,
     actual: settled ? (text.match(/实际结果：(\S+)/) || [])[1] : null,
     aiHit: /AI 猜对了/.test(text),
@@ -50,7 +51,7 @@ function readCard() {
 
 function pickSide(label) {
   const c = card();
-  const b = c && [...c.querySelectorAll('button[aria-pressed]')].find((x) => x.textContent.trim() === label);
+  const b = c && [...c.querySelectorAll('.q-bin')].find((x) => x.firstElementChild.textContent.trim() === label);
   if (b) b.click();
   return !!b;
 }

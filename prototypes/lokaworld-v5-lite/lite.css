@@ -399,6 +399,35 @@ a.lite-org-btn:hover { color: #FFD60A; }
 .qn-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-s { font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 7px; border-radius: 2px; transform: skewX(-10deg); white-space: nowrap; }
 
+/* 题目卡: each option row is also the bet button for that option (build.mjs) */
+.q-card button.q-bin { width: calc(100% + 12px); margin: 0 -6px; padding: 3px 6px; border: 0; border-radius: 3px; background: transparent; font: inherit; font-size: 12px; color: inherit; text-align: left; cursor: pointer; transition: background .15s; }
+.q-card button.q-bin:hover { background: #F2F3F5; }
+.q-card button.q-bin[aria-pressed="true"] { background: rgba(255, 214, 10, .28); box-shadow: inset 3px 0 0 #111214; }
+.q-card button.q-bin:focus-visible { outline: 2px solid #2E7FA6; outline-offset: 1px; }
+
+@media (min-width: 761px) {
+  /* the big orange HUD button (world-link.js) is the next step; the card's own start /
+     seal buttons stay (the guide points at them, the HUD clicks them) but step back to a
+     secondary look. Phones hide the HUD, so there the card keeps its primary buttons. */
+  .q-card [data-guide="g-q"], .q-card [data-guide="g-seal"] {
+    background: #FFFFFF !important;
+    color: #111214 !important;
+    box-shadow: inset 0 0 0 1.5px #111214;
+  }
+  .q-card [data-guide="g-q"]:hover, .q-card [data-guide="g-seal"]:hover { background: #F2F3F5 !important; }
+
+  /* 工具 dock, collapsed: world.html parks it exactly at the right edge, so its skewed
+     buttons poked a few px back in as black slivers. Park it 16px further out and move
+     the 工具 tab back by the same amount. */
+  .d-dock:not(.d-open):not(:hover):not(:focus-within) { transform: translate(calc(100% + 40px), -50%) !important; }
+  .d-dock .d-tab { left: -60px; }
+}
+
+/* bottom drawer, collapsed: the 开奖 block is taller than the drawer, so its first line
+   (现实时间 · 距 11/1 开奖日) stuck out above the screen edge, repeating the handle's
+   距开奖日 countdown. Hide it once the drawer has slid away; it shows again on open. */
+.d-bottom:not(.d-open):not(:hover):not(:focus-within) section[aria-labelledby="settle-title"] { visibility: hidden; transition: visibility 0s .8s; }
+
 /* ---- 入场转场 ---------------------------------------------------------------
    On a busy first load the browser can leave stale pieces of the black band in the
    bottom-left corner: black spikes with an 18° left edge and a vertical right edge,
