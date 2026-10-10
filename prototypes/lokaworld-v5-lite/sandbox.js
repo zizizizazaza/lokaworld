@@ -12,7 +12,7 @@
 // new version), 随便重开 (same assumptions, new random seed: period.js reroll) and talking
 // to the city's roles (answer — canned wording picked by keywords, no model behind it).
 
-import { FORMULAS, INST_DEFAULT, SIZES, instConfig, pickBin } from './period.js';
+import { FORMULAS, INST_DEFAULT, SIZES, DEFAULT_ROSTER, instConfig, pickBin } from './period.js';
 
 // l / t: where each one stands on the city map (% of the camera, as in world.html's O table);
 // ml / mt: where its rooftop marker goes when l / t is outside the default camera or under the HUD
@@ -28,6 +28,18 @@ export const ORGS = [
   { k: 'ZERO', name: '早期 VC', en: 'EARLY VC', l: 49.48, t: 74.22, rule: '押冷门：赌两头最便宜的那个极端选项' },
 ];
 export const ORG_BY_KEY = Object.fromEntries(ORGS.map((o) => [o.k, o]));
+
+/**
+ * The institutions a period ran with (文明演化: the roster changes from period to period —
+ * some are wound up, descendants and newcomers join). Each entry: { id, base, name, en, f, size }.
+ */
+export function rosterOf(p) {
+  return ((p && p.roster) || DEFAULT_ROSTER).map((r) => {
+    const o = ORG_BY_KEY[r.base] || {};
+    return { ...r, name: r.name || o.name || r.id, en: r.en || o.en || '' };
+  });
+}
+export const orgIn = (p, id) => rosterOf(p).find((r) => r.id === id) || null;
 const argmax = (v) => v.indexOf(Math.max(...v));
 const pct = (x) => Math.round(x * 100);
 export const shortBins = (p) => (p.topic.bins || ['大跌', '小跌', '小涨', '大涨']).map((b) => String(b).replace(/（.*）$/, ''));
@@ -49,20 +61,21 @@ export function dayPositions(p, d) {
   // percentages as the card shows them (whole numbers that add up to 100)
   const shown = oddsAt(p, d);
   const mkt = { price, prev, cons: p.topic.consensus, news: day.shockBin, news2: twoAgo ? twoAgo.shockBin : null };
-  const cfg = instConfig(sim.assumptions);
-  return Object.fromEntries(ORGS.map((o) => {
-    const c = cfg[o.k];
-    if (!c.size) return [o.k, { bin: null, verb: '不参与', quiet: true, out: true, text: '这一版不参与' }];
+  const cfg = instConfig(sim.assumptions, p.roster);
+  return Object.fromEntries(rosterOf(p).map((o) => {
+    const c = cfg[o.id];
+    if (!c.size) return [o.id, { bin: null, verb: '不参与', quiet: true, out: true, text: '这一版不参与' }];
     const x = pickBin(c.f, mkt);
-    return [o.k, { ...x, sign: FORMULAS[c.f].sign, pct: shown[x.bin], text: `${x.verb}「${bins[x.bin]}」${x.quiet ? '' : ' ' + shown[x.bin] + '%'}` }];
+    return [o.id, { ...x, sign: FORMULAS[c.f].sign, pct: shown[x.bin], text: `${x.verb}「${bins[x.bin]}」${x.quiet ? '' : ' ' + shown[x.bin] + '%'}` }];
   }));
 }
 
 /** An institution's formula in this version: { f, size, name, rule, changed }. */
 export function formulaOf(p, k) {
-  const c = instConfig((p.sim && p.sim.assumptions) || [])[k];
+  const own = orgIn(p, k) || { f: INST_DEFAULT[k] || 'fund', size: 1 };
+  const c = instConfig((p.sim && p.sim.assumptions) || [], p.roster)[k] || { f: own.f, size: own.size };
   const F = FORMULAS[c.f];
-  return { ...c, name: F.name, rule: F.rule, changed: c.f !== INST_DEFAULT[k] || c.size !== 1 };
+  return { ...c, name: F.name, rule: F.rule, changed: c.f !== own.f || c.size !== (own.size == null ? 1 : own.size) };
 }
 export { FORMULAS, INST_DEFAULT, SIZES };
 
@@ -93,7 +106,7 @@ export function mapActs(p, d) {
   const pos = dayPositions(p, d);
   const day = p.sim.days[Math.min(d, p.sim.days.length) - 1];
   const order = day.shockBin != null ? ['LAB', 'PRESS', 'CAFE', 'MER'] : [['BANK', 'STAR'], ['MER', 'AUR'], ['FARM', 'ZERO'], ['AUR', 'BANK'], ['STAR', 'FARM']][d % 5];
-  return order.map((k) => [k, pos[k].text]).filter(([k]) => !pos[k].quiet);
+  return order.filter((k) => pos[k] && !pos[k].quiet).map((k) => [k, pos[k].text]);
 }
 
 /**
@@ -111,21 +124,22 @@ export function arcLinks(p, d) {
   const pos = dayPositions(p, d);
   const prevPos = d > 1 ? dayPositions(p, d - 1) : {};
   const live = (k) => pos[k] && !pos[k].quiet;
+  const gone = (k) => !pos[k] || pos[k].out;
   const L = [];
   if (day.shockBin != null) {
-    if (live('LAB') && !pos.PRESS.out) L.push(['LAB', 'PRESS']);
+    if (live('LAB') && !gone('PRESS')) L.push(['LAB', 'PRESS']);
     if (live('PRESS')) {
       L.push(['PRESS', 'R1']);
       if (sim.kolGain >= 1) L.push(['PRESS', 'R2']);
       if (sim.kolGain > 1) L.push(['PRESS', 'R3']);
     }
-    ['CAFE', 'MER', 'BANK'].forEach((k) => { if (live(k) && pos[k].bin === day.shockBin && !pos.LAB.out) L.push(['LAB', k]); });
+    ['CAFE', 'MER', 'BANK'].forEach((k) => { if (live(k) && pos[k].bin === day.shockBin && !gone('LAB')) L.push(['LAB', k]); });
   }
   const two = d > 2 ? sim.days[d - 3] : null;
   if (two && two.shockBin != null && live('FARM')) L.push(['R1', 'EXC'], ['R2', 'EXC'], ['R3', 'EXC']);
-  ORGS.forEach((o) => {
-    if (o.k === 'LAB' || o.k === 'PRESS' || !live(o.k)) return;
-    if (!prevPos[o.k] || prevPos[o.k].bin !== pos[o.k].bin) L.push([o.k, 'EXC']);
+  rosterOf(p).forEach(({ id }) => {
+    if (id === 'LAB' || id === 'PRESS' || !live(id)) return;
+    if (!prevPos[id] || prevPos[id].bin !== pos[id].bin) L.push([id, 'EXC']);
   });
   const seen = new Set();
   return L.filter(([a, b]) => { const k = a + b; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
@@ -191,8 +205,9 @@ export function askList(p, who) {
   if (who.startsWith('pos:')) {
     return ['你这期为什么这么判断？', '哪天被规矩拦下过？', '如果我不同意你呢？'];
   }
-  if (who === 'PRESS') return ['你今天在喊什么？', '散户真的听你的吗？', '你觉得谁会错？'];
-  if (who === 'FARM') return ['你跟谁买的？', '你怕不怕亏？', last ? `第 ${last.day} 天那条消息你怎么看？` : '最近的消息你怎么看？'];
+  const base = (orgIn(p, who) || {}).base;
+  if (base === 'PRESS') return ['你今天在喊什么？', '散户真的听你的吗？', '你觉得谁会错？'];
+  if (base === 'FARM') return ['你跟谁买的？', '你怕不怕亏？', last ? `第 ${last.day} 天那条消息你怎么看？` : '最近的消息你怎么看？'];
   return ['你这期押哪个？为什么？', last ? `第 ${last.day} 天那条消息你怎么看？` : '最近的消息你怎么看？', '你觉得谁会错？'];
 }
 
@@ -203,16 +218,17 @@ export function answer(p, who, q) {
   if (!sim) return '还没开始推演，先点题目卡上的「开始」。';
   if (!text) return '想问什么？';
   if (who.startsWith('pos:')) return postAnswer(p, who.slice(4), text);
-  const o = ORG_BY_KEY[who];
+  const o = orgIn(p, who);
   if (!o) return '……';
-  const v = VOICE[who] || { pre: '', fallback: '' };
+  const v = VOICE[o.base] || { pre: '', fallback: '' };
+  const kin = o.parent ? `我是${(orgIn(p, o.parent) || { name: o.parent }).name}的后代，` : o.outsider ? '我是外来者，' : '';
   const F = formulaOf(p, who);
   const end = dayPositions(p, 20)[who];
   const top = bins[argmax(sim.dist)];
 
   const dm = text.match(DAYQ);
   if (/你好|您好|嗨|^hi\b|hello|在吗/i.test(text) && !dm) return v.hi || `你好，我是${o.name}。我只用一个公式下单：${F.rule}。`;
-  if (/你是谁|介绍|干什么|做什么|干嘛/.test(text) && !dm) return `${v.hi || `我是${o.name}。`}我的公式：${F.rule}${F.changed ? '（这一版被你改过）' : ''}。`;
+  if (/你是谁|介绍|干什么|做什么|干嘛|来历|后代|祖先/.test(text) && !dm) return `${v.hi || `我是${o.name}。`}${kin}我的公式：${F.rule}${F.changed ? '（这一版被你改过）' : ''}。`;
   if (end.out) return '这一版我不参与——是你在「随便改」里把我拿掉的。想让我回来，就在质疑 / 补充里把我改回「原样」。';
 
   if (dm) {
@@ -224,14 +240,15 @@ export function answer(p, who, q) {
   }
   if (/谁会错|风险|分歧|谁错|危险|泡沫/.test(text)) {
     const dv = divergence(p, 20);
-    return `${dv.label}（分歧度 ${dv.pct}%）。${who === 'STAR' ? `大家都挤在「${top}」，挤的地方最容易错。` : who === 'AUR' ? '谁追得最急谁就最贵，我专门站在他们对面。' : who === 'PRESS' ? '错不错不归我管，我只管喊得够不够响。' : who === 'FARM' ? '应该是我吧……我总比消息晚两天。' : '追热点的散户。他们总比消息晚两天。'}`;
+    const b = o.base;
+    return `${dv.label}（分歧度 ${dv.pct}%）。${b === 'STAR' ? `大家都挤在「${top}」，挤的地方最容易错。` : b === 'AUR' ? '谁追得最急谁就最贵，我专门站在他们对面。' : b === 'PRESS' ? '错不错不归我管，我只管喊得够不够响。' : b === 'FARM' ? '应该是我吧……我总比消息晚两天。' : '追热点的散户。他们总比消息晚两天。'}`;
   }
-  if (who === 'PRESS' && /听|散户|影响|带节奏|音量/.test(text)) {
+  if (o.base === 'PRESS' && /听|散户|影响|带节奏|音量/.test(text)) {
     const g = sim.kolGain || 1;
     return `${v.pre}我喊完大概两天，散户就冲进来了。${g > 1 ? `这一版你把我的音量调高了（×${g}），散户跟得更猛。` : g < 1 ? `这一版你把我的音量调低了（×${g}），没几个人听。` : '这一版我的音量是原样。'}`;
   }
-  if (who === 'FARM' && /跟谁|听谁|为什么买|跟着/.test(text)) return `${v.pre}两天前 KOL 喊什么我就买什么。到第 20 天，我${end.text}。`;
-  if (/怕|亏|赔|止损/.test(text)) return who === 'FARM' ? `${v.pre}怕啊。但大家都在买「${top}」，我不买心里更慌。` : `亏了就亏了，我的仓位是${F.size > 1 ? '重仓' : F.size < 1 ? '轻仓' : '正常仓位'}，公式说怎么做就怎么做。`;
+  if (o.base === 'FARM' && /跟谁|听谁|为什么买|跟着/.test(text)) return `${v.pre}两天前 KOL 喊什么我就买什么。到第 20 天，我${end.text}。`;
+  if (/怕|亏|赔|止损/.test(text)) return o.base === 'FARM' ? `${v.pre}怕啊。但大家都在买「${top}」，我不买心里更慌。` : `亏了就亏了，我的仓位是${F.size > 1 ? '重仓' : F.size < 1 ? '轻仓' : '正常仓位'}，公式说怎么做就怎么做。`;
   if (/消息|新闻|研报|报告|传言|喊什么|在喊/.test(text)) {
     const last = sim.shocks.filter((sh) => sh.day <= 20).pop();
     if (!last) return '这一版没什么新消息。';
@@ -242,10 +259,12 @@ export function answer(p, who, q) {
   if (/准不准|靠谱|可信|对不对|猜中|准吗/.test(text)) return `我只是一个公式（${F.rule}），准不准开奖才知道。开奖后每家的仓位都会算分。`;
   if (/为什么|理由|依据|怎么想|逻辑|公式|规则|规矩|怎么算/.test(text)) return `${v.pre}我的公式是「${F.rule}」${F.changed ? '（这一版被你改过）' : ''}。所以到第 20 天，我${end.text}。`;
   if (/押|买|卖|仓位|持仓|结论|看好|看空|站哪|选哪|哪个/.test(text)) return `${v.pre}到第 20 天，我${end.text}。理由就一条：${F.rule}。`;
-  const other = ORGS.find((x) => x.k !== who && (text.includes(x.name) || (x.k === 'PRESS' && /KOL|大V|大 V/i.test(text))));
+  // the longest name first: 「趋势基金 II」 is not 「趋势基金」
+  const other = rosterOf(p).filter((x) => x.id !== who).sort((a, b) => b.name.length - a.name.length)
+    .find((x) => text.includes(x.name) || (x.base === 'PRESS' && /KOL|大V|大 V/i.test(text)));
   if (other) {
-    const ox = dayPositions(p, 20)[other.k];
-    return `${other.name}？${ox.out ? '它这一版没参与。' : `它${ox.text}，按它自己的公式「${formulaOf(p, other.k).rule}」。`}${who === 'AUR' || who === 'STAR' ? '我一般站在它对面。' : ''}`;
+    const ox = dayPositions(p, 20)[other.id];
+    return `${other.name}？${ox.out ? '它这一版没参与。' : `它${ox.text}，按它自己的公式「${formulaOf(p, other.id).rule}」。`}${o.base === 'AUR' || o.base === 'STAR' ? '我一般站在它对面。' : ''}`;
   }
   return `${v.fallback || '这个我答不上来，我只会按公式做事。'}可以问我：押哪个、为什么、第几天怎么看、谁会错。`;
 }

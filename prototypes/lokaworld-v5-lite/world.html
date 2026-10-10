@@ -237,7 +237,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <div class="{{stageClass}}" data-groot="1" style="position: relative; height: 100%; min-width: 1100px; overflow: hidden">
 
 <div onPointerDown="{{panDown}}" onPointerMove="{{panMove}}" onPointerUp="{{panUp}}" onPointerCancel="{{panUp}}" onWheel="{{wheel}}" onClickCapture="{{clickGuard}}" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; container-type: size; touch-action: none; cursor: {{panCursor}}">
-<div class="n-cam" data-day="{{dayIdx}}" style="position: relative; flex: 0 0 auto; width: max(100cqw, calc(100cqh * 1.6667)); aspect-ratio: 1200 / 720; {{camStyle}}">
+<div class="n-cam" data-day="{{cityIdx}}" style="position: relative; flex: 0 0 auto; width: max(100cqw, calc(100cqh * 1.6667)); aspect-ratio: 1200 / 720; {{camStyle}}">
 <svg viewBox="0 0 1200 720" width="100%" height="100%" role="img" aria-label="LOKA 城市白模：密集楼群、主干道与六个核心城区，边缘有正在建设的空地" style="display:block;overflow:visible;position:relative;z-index:1;filter:drop-shadow(0.7px 0 0 rgba(255,110,160,.32)) drop-shadow(-0.7px 0 0 rgba(70,185,235,.32))"><defs>
 <linearGradient id="wL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F8F9FA"></stop><stop offset="1" stop-color="#E2E5E9"></stop></linearGradient>
 <linearGradient id="wR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E4E7EB"></stop><stop offset="1" stop-color="#C9CED5"></stop></linearGradient>
@@ -390,6 +390,8 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <span aria-hidden="true" style="height: 1px; margin: 4px 10px; background: rgba(17,18,20,.2)"></span>
 <button type="button" onClick="{{openConnect}}" aria-pressed="{{connectingStr}}" style="{{connBtnStyle}}">接入 agent</button>
 <button type="button" class="lite-dock-invite">邀请好友<em>+20</em></button>
+<button type="button" class="lite-ff" data-to="one">快进一期<em>+20 天</em></button>
+<button type="button" class="lite-ff" data-to="end">快进到第 240 天</button>
 </nav>
 
 
@@ -597,7 +599,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <span class="c-syne m-chrome" style="font-size: 66px; line-height: .86; padding-right: 4px">{{dayNum}}</span>
 <div style="display: flex; flex-direction: column; gap: 3px; padding-bottom: 2px">
 <span style="font-size: 24px; font-weight: 900; font-style: italic; line-height: 1; color: #111214">{{eraName}}</span>
-<span style="display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 900; font-style: italic; color: #111214"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #E8352A; animation: cBlink 1.2s steps(1) infinite"></span>文明第 {{dayNum}} 天 · 世界时间</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 900; font-style: italic; color: #111214"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #E8352A; animation: cBlink 1.2s steps(1) infinite"></span>文明第 {{dayNum}} 天 · {{civSub}}</span>
 </div>
 </div>
 <span aria-hidden="true" class="n-stripe" style="display: block; width: 210px; height: 4px; transform: skewX(-30deg); background: linear-gradient(90deg, #111214 0 22%, #FFD60A 22% 100%)"></span>
@@ -628,7 +630,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <sc-if value="{{doneOn}}" hint-placeholder-val="{{ false }}">
 <div class="g-card" role="status" style="left: 50%; bottom: 172px; transform: translateX(-50%); z-index: 72">
 <span class="c-syne" style="flex: 0 0 auto; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; background: #FFD60A; color: #111214; font-size: 16px; transform: skewX(-10deg)">✓</span>
-<div style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span style="font-size: 14px; font-weight: 900; font-style: italic">第 1 期开奖了</span><span style="font-size: 12px; color: #C9CED4; line-height: 1.5">AI 猜对了。做空者连亏出局，赚得最多的趋势基金「复制」出了一个新选手。你也来试试：站队、跟着某个 AI 买，或者推演你自己的事。</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span style="font-size: 14px; font-weight: 900; font-style: italic">第 {{civN}} 期开奖了</span><span style="font-size: 12px; color: #C9CED4; line-height: 1.5">锁进保险箱的题已经开奖。下一步点右下角「演化」：按开奖结果给城里每家机构结算，亏光的清盘，赚得最多的复制出后代。</span></div>
 <button type="button" onClick="{{gClose}}" style="flex: 0 0 auto; min-height: 30px; padding: 0 12px; border: 0; border-radius: 2px; background: #FFD60A; color: #111214; font: inherit; font-size: 12px; font-weight: 900; font-style: italic; cursor: pointer">完成</button>
 </div>
 </sc-if>
@@ -824,7 +826,7 @@ a{color:#0E0F12;text-decoration:none}a:hover{color:#000000}
 <sc-if value="{{qShow}}" hint-placeholder-val="{{ true }}">
 <section class="q-card n-in-left" aria-labelledby="q-title" style="left: max(32px, calc(50% - 668px)); top: 106px">
 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; background: #111214; color: #FFFFFF">
-<span style="font-size: 12px; font-weight: 900; font-style: italic; color: #FFD60A; white-space: nowrap">本期题目 · 第 1 期</span>
+<span style="font-size: 12px; font-weight: 900; font-style: italic; color: #FFD60A; white-space: nowrap">本期题目 · 第 {{civN}} 期</span>
 <div class="qn-pager"><button type="button" onClick="{{qPrev}}" aria-label="上一道题">‹</button><button type="button" class="qn-all" onClick="{{qListToggle}}" aria-expanded="{{qListStr}}" aria-label="查看全部题目">{{qPos}}<span aria-hidden="true">▾</span></button><button type="button" onClick="{{qNext}}" aria-label="下一道题">›</button></div>
 <span style="{{qPill}}">{{qStatus}}</span>
 <button type="button" onClick="{{qCollapse}}" aria-label="收起题目卡片" style="width: 24px; height: 24px; border: 0; border-radius: 2px; background: rgba(255,255,255,.1); color: #FFFFFF; font: inherit; font-size: 14px; line-height: 1; cursor: pointer">–</button>
@@ -1015,7 +1017,7 @@ class Component extends DCLogic {
   constructor(props) {
     super(props);
     props = props || {};
-    this.state = { sel: '', district: '', speed: 1, minutes: 600, guess: '', drawer: '', creating: false, dName: '阿珂', dJob: '设计师', dTraits: ['好奇'], dTint: '#FFD60A', newcomers: [], toast: '', material: '冰蓝', selOrg: '', net: false, pf: false, connecting: false, cnName: 'Atlas-7', cnRole: '居民', cnProto: 'Loka Agent Protocol', hs: 0, cash: 100000, pos: {}, prices: this.seedPrices() };
+    this.state = { guideOff: (() => { try { return localStorage.getItem('loka.lite.guideOff.v1') === '1'; } catch (e) { return false; } })(), sel: '', district: '', speed: 1, minutes: 600, guess: '', drawer: '', creating: false, dName: '阿珂', dJob: '设计师', dTraits: ['好奇'], dTint: '#FFD60A', newcomers: [], toast: '', material: '冰蓝', selOrg: '', net: false, pf: false, connecting: false, cnName: 'Atlas-7', cnRole: '居民', cnProto: 'Loka Agent Protocol', hs: 0, cash: 100000, pos: {}, prices: this.seedPrices() };
     this.timers = [];
     this.state.dayIdx = 13;
     this.state.zoom = 1.3;
@@ -1305,7 +1307,7 @@ class Component extends DCLogic {
       q1: { title: 'AI Agent 这个月还会更火吗？', pf: [12, 23, 41, 24], actual: 2, brier: '0.47', cons: '0.58', hit: true, hash: 'e9d6f972626a862d',
         spec: [['看什么', '「AI Agent」一词月均搜索热度环比变动'], ['数据从哪来', '公开搜索指数'], ['怎么算', '10 月日均值 ÷ 9 月日均值 − 1'], ['哪天开奖', '11/01'], ['四个选项', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'], ['为啥问', '新品发布后的热度能否延续']],
         ev: [[0, '规则已锁定，开奖前谁都改不了。点下面的按钮，看 AI 们怎么判断。'], [1, 'D1 来了条新消息，只有研究所和宏观基金先知道。'], [3, 'D3 研究所出报告：「Agent 还会继续火。」'], [5, 'D5 KOL 一转发，话就变成了：「Agent 元年来了！」'], [8, 'D8 趋势基金：「还会更火，我重仓大涨！」'], [10, 'D10 散户最后才刷到这条，追热点的那群人冲了进来。'], [12, 'D12 做空者唱反调：「已经到顶了，我赌大跌。」'], [15, 'D15 套利基金：「你们想多了。」它反着下单。'], [18, 'D18 吵得差不多了，大家的看法越来越接近。'], [20, 'D20 收盘：把这 20 天重演 200 遍取平均，四个选项的可能性出来了。']],
-        attrLabel: '做空者为什么出局了？→', aTitle: '做空者赌「大跌」，连亏两期，出局了', aLayer: '时序', aText: '它看对了方向，但看错了时间：它以为热度这个月就会回落，结果回落发生在下个月。它的打法已经存档；这期赚得最多的趋势基金被「复制」了一份，新选手接班。' },
+        attrLabel: '', aTitle: '做空者赌「大跌」，连亏两期，出局了', aLayer: '时序', aText: '它看对了方向，但看错了时间：它以为热度这个月就会回落，结果回落发生在下个月。它的打法已经存档；这期赚得最多的趋势基金被「复制」了一份，新选手接班。' },
       q2: { title: 'AI 机房缺电，卖电的 Bloom Energy 这个月股价会涨吗？', pf: [18, 20, 27, 35], actual: 3, brier: '0.57', cons: '0.61', hit: true, hash: '4b1c07e2a9d35f80',
         spec: [['看什么', 'Bloom Energy 月度涨跌幅'], ['数据从哪来', '公开股票行情'], ['怎么算', '10 月末收盘价 ÷ 9 月末收盘价 − 1'], ['哪天开奖', '11/01'], ['四个选项', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'], ['为啥问', '电力会不会成为 AI 数据中心的瓶颈']],
         ev: [[0, '规则已锁定，开奖前谁都改不了。点下面的按钮，看 AI 们怎么判断。'], [1, 'D1 一份「机房缺电」的数据，宏观基金先拿到了。'], [3, 'D3 研究所出报告：「电，才是 AI 下一个卡脖子的地方。」'], [6, 'D6 KOL 喊成了「得电者得天下！」散户开始盯上它。'], [9, 'D9 宏观基金：「卖电的要涨，我押大涨！」'], [12, 'D12 做空者：「太贵了，我不信。」'], [15, 'D15 事件驱动基金按兵不动，等季度订单公布。'], [20, 'D20 收盘：重演 200 遍取平均，「大涨」的可能性最大。']],
@@ -1314,7 +1316,7 @@ class Component extends DCLogic {
         spec: [['看什么', 'USDC 月末流通量环比变动'], ['数据从哪来', '发行方公开披露'], ['怎么算', '10 月末流通量 ÷ 9 月末流通量 − 1'], ['哪天开奖', '11/01'], ['四个选项', '大跌（跌超 4%）· 小跌（0–4%）· 小涨（0–4%）· 大涨（涨超 4%）'], ['为啥问', '降息预期会不会推动稳定币增发']],
         ev: [[0, '规则已锁定，开奖前谁都改不了。点下面的按钮，看 AI 们怎么判断。'], [1, 'D1 「要降息了」的消息，宏观基金和套利基金先听到。'], [4, 'D4 研究所：「一降息，稳定币就会变多。」'], [7, 'D7 KOL：「稳定币要爆发了！」'], [11, 'D11 定投的那群散户一直在买。'], [14, 'D14 套利基金发现：其实换回美元的人在变多，但没人注意。'], [20, 'D20 收盘：重演 200 遍取平均，「小涨」的可能性最大。']],
         attrLabel: '为什么猜错了？→', aTitle: 'AI 这次猜错了：它们以为「小涨」，结果是「小跌」', aLayer: '关系', aText: '研究所和宏观基金都以为「一降息，稳定币就会变多」，可这个月并没有发生，反而有更多人把 USDC 换回了美元。套利基金第 14 天就发现了苗头，下一期它说话的分量会更大。' } };
-    if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;
+    { const CQ = window.LiteLink && window.LiteLink.questions ? window.LiteLink.questions() : null; if (CQ) { Object.keys(QS).forEach((k) => { delete QS[k]; }); Object.assign(QS, JSON.parse(JSON.stringify(CQ))); } } if (st.userQ) QS.q4 = st.userQ; window.LiteQS = QS;
     const qid = QS[st.qSel] ? st.qSel : 'q1'; const QD = QS[qid]; BINL = QD.bins || BINL0; if (window.LiteLink && window.LiteLink.override) Object.assign(QD, window.LiteLink.override(qid, QD) || {}); const QST = st.Q || {}; const qa = QST[qid] || {};
     const setQ = (id, patch) => this.setState({ Q: Object.assign({}, this.state.Q || {}, { [id]: Object.assign({}, (this.state.Q || {})[id] || {}, patch) }) });
     const PF = QD.pf;
@@ -1322,7 +1324,7 @@ class Component extends DCLogic {
     const ease = (x) => 1 - Math.pow(1 - x, 2);
     const binsP = (() => { if (qDay === 0) return [25, 25, 25, 25]; const lo = window.LiteLink && window.LiteLink.odds ? window.LiteLink.odds(qid, qDay, qStage) : null; if (lo) return lo; const e = ease(qDay / 20); const raw = PF.map((f, i) => 25 + (f - 25) * e + (qDay < 20 ? Math.sin(qDay * 1.7 + i * 2.1) * 4 * (1 - e) : 0)); const s = raw.reduce((a, b) => a + b, 0); const r = raw.map((x) => Math.round(x / s * 100)); r[2] += 100 - r.reduce((a, b) => a + b, 0); return r; })();
     const EV = QD.ev;
-    const qFeed = qStage === 'settled' ? (QD.hit ? '开奖了：AI 猜对了，成绩记进排行榜，永远删不掉。' : '开奖了：AI 猜错了，48 小时内必须公开复盘。') + (qid === 'q1' ? ' 做空者连亏出局，趋势基金「复制」出了一个新选手。' : '') : qStage === 'sealed' ? '答案已锁进保险箱，11/01 当众打开。' : EV.filter((e) => e[0] <= qDay).pop()[1];
+    const qFeed = qStage === 'settled' ? (QD.hit ? '开奖了：AI 猜对了，成绩记进排行榜，永远删不掉。' : '开奖了：AI 猜错了，48 小时内必须公开复盘。') + '' : qStage === 'sealed' ? '答案已锁进保险箱，11/01 当众打开。' : EV.filter((e) => e[0] <= qDay).pop()[1];
     const myBin = qa.bin; const actual = QD.actual;
     const bins = BINL.map((l, i) => { const hit = qStage === 'settled' && i === actual; return { label: l, p: binsP[i], ls: 'font-weight: ' + (hit ? 900 : 700) + '; font-style: italic; color: ' + (hit ? '#111214' : '#3E4248'), ps: 'font-size: 13px; text-align: right; color: ' + (hit ? '#111214' : '#3E4248'), bar: 'height: 100%; width: ' + binsP[i] + '%; background: ' + (hit ? '#FFD60A' : (qDay > 0 && binsP[i] === Math.max.apply(null, binsP) ? '#111214' : '#9AA3AD')) + '; transition: width .4s' }; });
     const qStatus = { idle: '待开始', sim: '推演中', done: '待锁定', sealed: '已锁定', settled: '已开奖' }[qStage];
@@ -1334,7 +1336,7 @@ class Component extends DCLogic {
     const myBinNote = myBin === undefined ? '猜对按赔率拿 Flux，猜错扣 10' : (qStage === 'settled' ? (myBin === actual ? '你猜中了 · +30 Flux' : '你猜错了 · -10 Flux') : '你选了「' + BINL[myBin] + '」· 到期揭晓');
     const SRC = qDay <= 3 ? [O.LAB, O.BANK] : qDay <= 8 ? [O.PRESS, O.MER] : qDay <= 14 ? [[0, 0, 0, 26.4, 66], [0, 0, 0, 34, 76]] : [[0, 0, 0, 50.2, 29], O.AUR];
     const ripAt = (a) => 'left: ' + a[3] + '%; top: ' + a[4] + '%';
-    const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : [O[k][3], O[k][4]];
+    const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : O[k] ? [O[k][3], O[k][4]] : ((window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || [50, 50]);
     const arcOf = (a, b) => { const p = QPT(a), q = QPT(b); const mx = (p[0] + q[0]) / 2, my = Math.min(p[1], q[1]) - 9; return 'M ' + p[0] + ' ' + p[1] + ' Q ' + mx + ' ' + my + ' ' + q[0] + ' ' + q[1]; };
     const PH = qDay <= 3 ? { name: '第一幕 · 机构先知道', links: [['LAB', 'BANK'], ['LAB', 'MER'], ['BANK', 'CAFE']], col: '#111214' } : qDay <= 8 ? { name: '第二幕 · KOL 带节奏', links: [['LAB', 'PRESS'], ['PRESS', 'R1'], ['PRESS', 'R2'], ['PRESS', 'R3']], col: '#FFB800' } : qDay <= 14 ? { name: '第三幕 · 散户冲进来', links: [['R1', 'EXC'], ['R2', 'EXC'], ['R3', 'EXC'], ['STAR', 'EXC']], col: '#E8352A' } : { name: '第四幕 · 收盘成交', links: [['MER', 'EXC'], ['AUR', 'EXC'], ['BANK', 'EXC'], ['ZERO', 'EXC']], col: '#2E7FA6' };
     const arcs = ((window.LiteLink && window.LiteLink.links && window.LiteLink.links(qid, qDay)) || PH.links).map((l) => ({ d: arcOf(l[0], l[1]), col: PH.col, cls: 'q-arc ' + (qDay % 2 ? 'a' : 'b') }));
@@ -1365,17 +1367,17 @@ class Component extends DCLogic {
         swap: () => { this.setState({ swapped: { ...st.swapped, [sp0.id]: 'run' } }); this.say('换我：你的 AI 分身已经进入这块地，重新推演一万场'); this.later(2600, () => { this.setState({ swapped: { ...this.state.swapped, [sp0.id]: 'done' } }); this.say('你的版本推演完成：' + (sp0.prob - 7) + '%'); }); } }; }
     const myN = Object.keys(st.pBets).length;
     const hits = PL.filter((p) => st.pBets[p.id] && ((p.win && st.pBets[p.id] === 'yes') || (!p.win && st.pBets[p.id] === 'no'))).length;
-    const settle = () => { if (st.settled) { clearInterval(this.qTimer); this.setState({ settled: false, pBets: {}, swapped: {}, plotSel: '', guideClicked: false, guideOff: false, betsToday: 0, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null }); this.say('已重置演示'); return; } const QQ = st.Q || {}; const sealedIds = Object.keys(QQ).filter((i) => QQ[i].stage === 'sealed'); if (!sealedIds.length) { this.say('先让 AI 们推演完，并把至少一道题锁进保险箱，才能开奖'); return; } const nq = {}; Object.keys(QQ).forEach((i) => { nq[i] = Object.assign({}, QQ[i], QQ[i].stage === 'sealed' ? { stage: 'settled' } : {}); }); this.setState({ settled: true, flash: true, Q: nq }); this.later(1400, () => this.setState({ flash: false })); this.say('开奖日：锁好的题目全部揭晓，没锁的这期不算'); };
-    const STOPS = [1, 3, 6, 9, 12, 15, 19, 23, 27, 30, 33, 36, 39, 41];
-    const MILES = { 1: '第一批居民', 3: '交易诞生', 12: '第一家公司', 19: '信用诞生', 27: '舆论诞生', 33: '制度诞生', 41: '第一场舆论危机' };
+    const settle = () => { if (st.settled) { clearInterval(this.qTimer); this.setState({ settled: false, pBets: {}, swapped: {}, plotSel: '', guideClicked: false, guideOff: (() => { try { return localStorage.getItem('loka.lite.guideOff.v1') === '1'; } catch (e) { return false; } })(), betsToday: 0, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null }); this.say('已重置演示'); return; } const QQ = st.Q || {}; const sealedIds = Object.keys(QQ).filter((i) => QQ[i].stage === 'sealed'); if (!sealedIds.length) { this.say('先让 AI 们推演完，并把至少一道题锁进保险箱，才能开奖'); return; } const nq = {}; Object.keys(QQ).forEach((i) => { nq[i] = Object.assign({}, QQ[i], QQ[i].stage === 'sealed' ? { stage: 'settled' } : {}); }); this.setState({ settled: true, flash: true, Q: nq }); this.later(1400, () => this.setState({ flash: false })); this.say('开奖日：锁好的题目全部揭晓，没锁的这期不算'); };
+    const STOPS = (window.LiteLink && window.LiteLink.stops && window.LiteLink.stops()) || [1, 3, 6, 9, 12, 15, 19, 23, 27, 30, 33, 36, 39, 41];
+    const MILES = (window.LiteLink && window.LiteLink.miles && window.LiteLink.miles()) || { 1: '第一批居民', 3: '交易诞生', 12: '第一家公司', 19: '信用诞生', 27: '舆论诞生', 33: '制度诞生', 41: '第一场舆论危机' };
     const ORGBORN = { BANK: 19, MER: 22, AUR: 24, PRESS: 27, STAR: 15, CAFE: 12, FARM: 14, LAB: 35, ZERO: 39 };
-    const dayIdx = st.dayIdx === undefined ? STOPS.length - 1 : st.dayIdx;
+    const dayIdx = st.dayIdx === undefined || st.dayIdx >= STOPS.length ? STOPS.length - 1 : st.dayIdx;
     const dayNum = STOPS[dayIdx];
     const replaying = dayIdx < STOPS.length - 1;
     const lastMile = Object.keys(MILES).map(Number).filter((d) => d <= dayNum).pop();
     const dayTitle = MILES[lastMile] || '';
-    const eraName = dayNum <= 9 ? '聚落时代' : '城镇时代';
-    const posOf = (d) => ((d - 1) / 40 * 100).toFixed(2);
+    const eraName = window.LiteLink && window.LiteLink.era ? window.LiteLink.era(dayNum) : (dayNum <= 9 ? '聚落时代' : '城镇时代');
+    const posOf = (d) => ((d - STOPS[0]) / Math.max(1, STOPS[STOPS.length - 1] - STOPS[0]) * 100).toFixed(2);
     const stopPlay = () => { clearInterval(this.playTimer); this.playTimer = null; this.setState({ playing: false }); };
     const ticks = STOPS.map((d, i) => { const ms = MILES[d]; const past = i <= dayIdx; return { aria: '第 ' + d + ' 天' + (ms ? ' · ' + ms : ''), pick: () => { stopPlay(); this.setState({ dayIdx: i, selOrg: '', manual: false }); }, label: ms && d !== 1 ? ms : '',
       style: 'left: ' + posOf(d) + '%',
@@ -1539,7 +1541,7 @@ class Component extends DCLogic {
           card = 'left: ' + cx + 'px; ' + (below ? 'top: ' + (R.y + R.h + 46) + 'px' : 'top: ' + Math.max(90, R.y - 110) + 'px') + '; transform: translateX(-50%); max-width: 460px'; }
         return { forceOn: active, doneOn: step === 4 && !replaying, gB1: b1, gB2: b2, gB3: b3, gB4: b4, gRing: ring, gFinger: finger, gCard: card,
           gNum: String(Math.min(step, 3)), gTitle: active ? G[step][0] : '', gText: active ? G[step][1] : '', g1: step >= 1 ? 'on' : '', g2: step >= 2 ? 'on' : '', g3: step >= 3 ? 'on' : '',
-          gNudge: () => this.say('先完成高亮的这一步，或点「跳过引导」'), gClose: () => this.setState({ guideOff: true, gRect: null }) }; })(), toggleTray: () => this.setState({ trayOpen: !st.trayOpen }), relOn: st.rel ? 'true' : 'false', relBtnStyle: grpBtn(st.rel), closePlot: () => this.setState({ plotSel: '' }), flash: !!st.flash, settleLabel: st.settled ? '现实时间 · 11/1 开奖 · 已揭晓' : '现实时间 · 距 11/1 开奖日', settleBig: st.settled ? (window.LiteCivOnly ? Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled' && QS[i].hit).length + '/' + Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled').length : hits + '/' + (myN || 0)) : '23', settleUnit: st.settled ? (window.LiteCivOnly ? 'AI 猜中' : '猜中') : '天', settleSub: window.LiteCivOnly ? (st.settled ? '已锁进保险箱的题目全部揭晓' : '本期 ' + Object.keys(QS).length + ' 道题 · 已锁进保险箱 ' + Object.keys(QS).filter((i) => ['sealed', 'settled'].includes((QST[i] || {}).stage)).length + ' 道') : (st.settled ? '2 块地盖起新楼 · 1 块地释放' : '3 块地在推演 · 你预测了 ' + myN + ' 笔'), settleBtn: st.settled ? '重置演示' : '快进到开奖日 →', settleAct: settle, dayIdx, dayNum, dayTitle, eraName, replaying, ticks, tlFill, tlHandle, togglePlay, playIcon: st.playing ? '❚❚' : '▶', playAria: st.playing ? '暂停回放' : '从第 1 天开始回放', toNow: () => { stopPlay(); this.setState({ dayIdx: STOPS.length - 1 }); }, camStyle: camFinal, focusStyle: (fo && !st.manual) ? focusStyle : 'opacity: 0', focused: !!fo && !st.manual,
+          gNudge: () => this.say('先完成高亮的这一步，或点「跳过引导」'), gClose: () => this.setState({ guideOff: true, gRect: null }) }; })(), toggleTray: () => this.setState({ trayOpen: !st.trayOpen }), relOn: st.rel ? 'true' : 'false', relBtnStyle: grpBtn(st.rel), closePlot: () => this.setState({ plotSel: '' }), flash: !!st.flash, settleLabel: st.settled ? '现实时间 · 11/1 开奖 · 已揭晓' : '现实时间 · 距 11/1 开奖日', settleBig: st.settled ? (window.LiteCivOnly ? Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled' && QS[i].hit).length + '/' + Object.keys(QS).filter((i) => (QST[i] || {}).stage === 'settled').length : hits + '/' + (myN || 0)) : '23', settleUnit: st.settled ? (window.LiteCivOnly ? 'AI 猜中' : '猜中') : '天', settleSub: window.LiteCivOnly ? (st.settled ? '已锁进保险箱的题目全部揭晓' : '本期 ' + Object.keys(QS).length + ' 道题 · 已锁进保险箱 ' + Object.keys(QS).filter((i) => ['sealed', 'settled'].includes((QST[i] || {}).stage)).length + ' 道') : (st.settled ? '2 块地盖起新楼 · 1 块地释放' : '3 块地在推演 · 你预测了 ' + myN + ' 笔'), settleBtn: st.settled ? '重置演示' : '快进到开奖日 →', settleAct: settle, dayIdx, dayNum, dayTitle, eraName, civN: (window.LiteLink && window.LiteLink.periodNo ? window.LiteLink.periodNo() : 1), cityIdx: (window.LiteLink && window.LiteLink.cityIdx ? window.LiteLink.cityIdx(dayNum) : dayIdx), civSub: (window.LiteLink && window.LiteLink.periodLabel ? window.LiteLink.periodLabel() : '世界时间'), replaying, ticks, tlFill, tlHandle, togglePlay, playIcon: st.playing ? '❚❚' : '▶', playAria: st.playing ? '暂停回放' : '从第 1 天开始回放', toNow: () => { stopPlay(); this.setState({ dayIdx: STOPS.length - 1 }); }, camStyle: camFinal, focusStyle: (fo && !st.manual) ? focusStyle : 'opacity: 0', focused: !!fo && !st.manual,
       panCursor: st.dragging ? 'grabbing' : 'grab',
       panDown: (e) => { if (e.button !== undefined && e.button !== 0) return; this._drag = { x: e.clientX, y: e.clientY, px: this.state.panX || 0, py: this.state.panY || 0, moved: false, id: e.pointerId, el: e.currentTarget }; this._moved = false; },
       panMove: (e) => { const d = this._drag; if (!d) return; const dx = e.clientX - d.x, dy = e.clientY - d.y; if (!d.moved && Math.abs(dx) + Math.abs(dy) < 5) return; if (!d.moved) { d.moved = true; this._moved = true; try { d.el.setPointerCapture(d.id); } catch (err) {} } const z = this.state.zoom || 1; const r = d.el.getBoundingClientRect(); const bw = Math.max(r.width, r.height * 1.6667) * z; const bh = bw / 1.6667; const lx = Math.max(60, (bw - r.width) / 2 + 80), ly = Math.max(60, (bh - r.height) / 2 + 80); const nx = Math.max(-lx, Math.min(lx, d.px + dx)), ny = Math.max(-ly, Math.min(ly, d.py + dy)); if (this._raf) return; this._raf = requestAnimationFrame(() => { this._raf = null; this.setState({ panX: nx, panY: ny, dragging: true, manual: true }); }); },

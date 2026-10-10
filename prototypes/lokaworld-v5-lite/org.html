@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="./mobile.css">
 <link rel="stylesheet" href="./nte.css">
 <script type="module" src="./org-vault.js"></script>
+<script type="module" src="./civ-history.js"></script>
 </head>
 <body>
 <x-dc>
@@ -50,7 +51,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end"><a href="create-org.html" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #111214; color: #FFD60A">＋ 建一个组织</a><a href="#vault" class="r-btn" style="display: flex; align-items: center; min-height: 42px; background: #FFFFFF; color: #111214; box-shadow: 0 0 0 1px rgba(20,24,30,.2)">保险箱 · 信封墙</a><a href="exchange.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">去题目市场 →</a></div>
 </header>
 <div style="max-width: 1400px; margin: 0 auto; padding: 4px 32px 64px; display: flex; flex-direction: column; gap: 22px">
-<section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in" style="display: flex; align-items: stretch; gap: 8px; padding: 10px; background: #111214; border-radius: 4px; overflow-x: auto">
+<section data-dc-external="" id="lite-civ" aria-label="文明史"></section><section data-dc-external="" id="lite-vault" aria-label="保险箱 · 信封墙"></section><nav aria-label="切换组织" class="r-in" style="display: flex; align-items: stretch; gap: 8px; padding: 10px; background: #111214; border-radius: 4px; overflow-x: auto">
 <div style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; padding: 0 12px 0 6px; color: #FFFFFF"><span class="r-num" style="font-size: 24px; line-height: 1">{{orgN}}</span><span style="font-size: 10px; font-weight: 800; font-style: italic; color: #9AA1A9">个组织</span></div>
 <sc-for list="{{switch}}" as="w" hint-placeholder-count="10"><button type="button" onClick="{{w.pick}}" aria-pressed="{{w.on}}" style="{{w.style}}"><span style="font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">{{w.name}}</span><span style="{{w.tagStyle}}">{{w.tag}}</span></button></sc-for><a href="create-org.html" style="flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 120px; padding: 10px 14px; border: 1px dashed rgba(255,255,255,.35); border-radius: 4px; color: #FFD60A; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap">＋ 新建组织<span style="font-size: 10px; color: #9AA1A9; font-weight: 700">选模板或写一段话</span></a>
 </nav>

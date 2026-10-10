@@ -100,9 +100,15 @@ export const FORMULAS = {
 export const INST_DEFAULT = { BANK: 'fund', MER: 'trend', AUR: 'arb', PRESS: 'relay', STAR: 'short', CAFE: 'event', FARM: 'follow', LAB: 'report', ZERO: 'tail' };
 export const SIZES = [[0, '不参与'], [0.5, '轻仓'], [1, '原样'], [2.5, '重仓']];
 
-/** { BANK: { f, size }, … } for a version's assumptions (defaults where nothing was changed). */
-export function instConfig(assumptions = []) {
-  const cfg = Object.fromEntries(Object.entries(INST_DEFAULT).map(([k, f]) => [k, { f, size: 1 }]));
+/** The nine institutions of 第 1 期, as a roster (civ.js grows and shrinks it period by period). */
+export const DEFAULT_ROSTER = Object.entries(INST_DEFAULT).map(([id, f]) => ({ id, base: id, f, size: 1 }));
+
+/**
+ * { BANK: { f, size }, … } for a version's assumptions over the roster that period ran
+ * with (its own formula and size where 随便改 changed nothing).
+ */
+export function instConfig(assumptions = [], roster = DEFAULT_ROSTER) {
+  const cfg = Object.fromEntries(roster.map((r) => [r.id, { f: r.f, size: r.size == null ? 1 : r.size }]));
   assumptions.filter((a) => a.kind === 'inst' && cfg[a.k]).forEach((a) => { cfg[a.k] = { f: a.f || cfg[a.k].f, size: a.size == null ? 1 : a.size }; });
   return cfg;
 }
@@ -255,6 +261,23 @@ function orgChain(body, day, orgDist, shock, bins) {
   return lines;
 }
 
+/**
+ * 文明演化: how one of your organisations bets on a question that has been run — on the
+ * option its own decision chain leans to most (the run's 押得最重), sized by how strict its
+ * rules are: every enabled check that guards an irreversible action (下注、对外发言、接受捐款…,
+ * not the signature checks on 封存) makes it more careful. size = 1.5 − 0.25 × checks,
+ * between 0.5 and 1.5; with no irreversible action at all it only puts in 0.5.
+ */
+export function orgBet(p, body) {
+  const sim = p.sim;
+  if (!sim || !body) return null;
+  const acts = body.actions || {};
+  const irreversible = Object.keys(acts).filter((k) => acts[k].irreversible);
+  const guards = Object.values(body.checks || {}).filter((c) => c.enabled !== false && irreversible.includes(c.on) && !/signatures/.test(c.when)).length;
+  const size = !irreversible.length ? 0.5 : Math.max(0.5, Math.min(1.5, 1.5 - 0.25 * guards));
+  return { bin: sim.heavy, sign: 1, size, guards };
+}
+
 // --- 沙盘: assumptions and versions ---------------------------------------------------------------
 // Stage 3 is a loop: run → read this version's conclusion → not happy? 质疑 / 补充 → rerun.
 // An assumption changes the inputs, never the seed, so v2 − v1 is exactly what you changed.
@@ -283,7 +306,7 @@ export function applyAssumptions(shocks, assumptions = []) {
 function runAll(p, assumptions, salt = 0) {
   const preset = presetOf(p);
   const { shocks, kolGain } = applyAssumptions(preset.shocks, assumptions);
-  const insts = Object.values(instConfig(assumptions));
+  const insts = Object.values(instConfig(assumptions, p.roster));
   // 随便重开 changes only the salt: same news, same rules, other random draws
   const seed = (parseInt((p.topic.hash || '1234abcd').slice(0, 8), 16) ^ Math.imul(salt, 2654435761)) >>> 0;
   const r = rng(seed);
@@ -559,18 +582,22 @@ function presetFromWorld(QD, bins) {
 }
 
 /** Period for one city question (q1–q4). Stage starts at 'sim': the city's questions are already 立项. */
-export async function worldPeriod(qid, QD, org) {
+export async function worldPeriod(qid, QD, org, roster) {
   const bins = QD.bins || (specOf(QD, '四个选项') ? specOf(QD, '四个选项').split(/\s*·\s*/) : WORLD_BINS);
   const p = await newPeriod(org);
   p.id = 'w_' + qid + '_' + String(QD.hash).slice(0, 6);
   p.world = { qid, hash: QD.hash };
-  p.target = QD.pf.slice();
-  p.presetData = presetFromWorld(QD, bins);
+  // 第 1 期's built-in questions show fixed odds on the card; later periods' questions
+  // (civ-topics.js) bring their own news and crowd, and the AI odds are whatever the run gives
+  if (!QD.preset) p.target = QD.pf.slice();
+  p.presetData = QD.preset || presetFromWorld(QD, bins);
+  if (roster) p.roster = roster.map((r) => ({ ...r }));
+  if (QD.civPeriod) p.civPeriod = QD.civPeriod;
   if (qid === 'q4') p.worldQ = QD;
   Object.assign(p.topic, {
-    preset: 'world', question: QD.title, bins, due: WORLD_DUE,
+    preset: 'world', question: QD.title, bins, due: QD.due || WORLD_DUE,
     source: specOf(QD, '数据从哪来') || specOf(QD, '数据源') || '公开数据', rule: specOf(QD, '怎么算') || specOf(QD, '取数规则') || '到期日按公开数据取数',
-    consensus: consensusFor(QD.cons, QD.actual),
+    consensus: QD.preset ? QD.preset.consensus.slice() : consensusFor(QD.cons, QD.actual),
   });
   await lockTopic(p);
   return p;
