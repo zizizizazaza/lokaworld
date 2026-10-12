@@ -88,7 +88,7 @@ function viewStart() {
         h('strong', {}, o.name),
         h('span', { class: 'muted' }, `${o.positions} 个岗位 · ${o.checks} 条规矩 · ${new Date(o.published_at).toLocaleDateString('zh-CN')}`),
         h('code', {}, '指纹 ' + o.fingerprint),
-        h('a', { class: 'mine-go', href: 'world.html', onclick: () => { try { localStorage.setItem('loka.lite.activeOrg.v1', o.ontology_id); } catch (e) { /* ignore */ } } }, '让它去城里推演 →'))))) : null);
+        h('a', { class: 'mine-go', href: 'map.html', onclick: () => { try { localStorage.setItem('loka.lite.activeOrg.v1', o.ontology_id); } catch (e) { /* ignore */ } } }, '让它去地图推演 →'))))) : null);
 }
 
 // --- the ~25 s job (mocks POST /ontology/from-text + GET /jobs/{id}) -------------------------------
@@ -311,7 +311,7 @@ function viewPublished() {
       h('div', { class: 'fp' }, p.fingerprint),
       h('div', { class: 'full' }, 'SHA-256 ' + p.fingerprint_full),
       h('div', { class: 'actions' },
-        h('a', { class: 'btn btn-y', href: 'world.html#ask' }, '去城里出题，让它参与推演 →'),
+        h('a', { class: 'btn btn-y', href: 'map.html#ask' }, '去地图出题，让它参与推演 →'),
         h('a', { class: 'btn btn-g', href: 'org.html' }, '去档案馆'),
         btn('btn-g', '再建一个', () => { state.draft = null; state.validation = null; go('start'); }))),
     h('div', { class: 'pub-side' },

@@ -72,8 +72,8 @@ function render(force) {
       el('div', { class: 'xs-head' }, el('span', { class: 'nte-tab' }, el('i', { 'aria-hidden': 'true' }, '▶'), '推演回放'), el('span', { class: 'xs-sub' }, '城里的 AI 们推演 20 天，再重演 200 遍取平均')),
       el('div', { class: 'xs-empty' },
         el('span', { class: 'nte-num' }, el('b', {}, '0'), el('small', {}, `runs / ${PATHS}`)),
-        el('div', {}, el('b', {}, '这道题还没在城里推演'), el('div', { class: 'xs-sub' }, '去世界里点「开始」，推演完这里会出现价格走势和 200 遍的平均结果。')),
-        el('a', { class: 'nte-pill y', href: `world.html#q=${qid}` }, '去世界开始推演 →'))));
+        el('div', {}, el('b', {}, '这道题还没在城里推演'), el('div', { class: 'xs-sub' }, '去地图上点「开始推演」，推演完这里会出现价格走势和 200 遍的平均结果。')),
+        el('a', { class: 'nte-pill y', href: `map.html#q=${qid}` }, '去地图开始推演 →'))));
     return;
   }
 
@@ -97,7 +97,7 @@ function render(force) {
     el('div', { class: 'xs-head' },
       el('span', { class: 'nte-tab' }, el('i', { 'aria-hidden': 'true' }, '▶'), '推演回放'),
       el('span', { class: 'xs-sub' }, `第 ${p.sim.version || 1} 版 · ${p.org.name} 和城里的 AI 们一起推演 · ${p.envelope ? '答案已锁进保险箱' : '还没锁进保险箱'}`),
-      el('a', { class: 'nte-pill ghost sm', href: `world.html#q=${qid}` }, '在世界里看 →')),
+      el('a', { class: 'nte-pill ghost sm', href: `map.html#q=${qid}` }, '在地图上看 →')),
     el('div', { class: 'xs-body' },
       el('div', { class: 'xs-left' },
         el('div', { class: 'xs-legend' }, el('span', { class: 'xs-k' }, '其中一遍的四档价格'), bins.map((b, i) => el('span', {}, el('i', { style: `background:${BIN_COLORS[i]}` }), b))),

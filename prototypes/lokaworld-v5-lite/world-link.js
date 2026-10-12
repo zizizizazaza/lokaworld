@@ -1205,7 +1205,7 @@ function advancePeriod(silent) {
   setPeriodQuestions(cv.period);
   closePanel();
   const app = comp();
-  app.setState({ settled: false, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, flash: false, pBets: {}, betsToday: 0, dayIdx: 999, qMin: false, selOrg: '' });
+  app.setState({ settled: false, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, flash: false, pBets: {}, betsToday: 0, dayIdx: 999, qMin: false, selOrg: '', civP: cv.period });
   if (!silent) say(`第 ${cv.period} 期开始：文明第 ${dayOf(cv)} 天，城里现在有 ${aliveOf(cv.roster).length} 家机构`);
   return true;
 }
@@ -1573,6 +1573,19 @@ function onRender() {
   if (ui.kind === 'sim') { const k = c.qid + c.ws + c.day + (c.p ? rankP(c.p) : ''); if (k !== ui.simKey) { ui.simKey = k; renderPanel(); } }
 }
 document.addEventListener('dc:render', onRender);
+// the period moved on somewhere else (the map page, another tab): the card starts over with
+// the new period's questions instead of showing the last period's stages
+document.addEventListener('dc:render', () => {
+  const app = comp();
+  if (!app) return;
+  const n = civ().period;
+  if (app.state.civP === n) return;
+  if (app.state.civP === undefined || ui.advancing) { app.setState({ civP: n }); return; }
+  // not a 重置演示: keep the civilisation (the sawSettled reset below checks this flag)
+  ui.advancing = true;
+  setTimeout(() => { ui.advancing = false; }, 3000);
+  app.setState({ civP: n, settled: false, Q: {}, qSel: 'q1', sealOpen: false, attrOpen: false, userQ: null, dayIdx: 999, selOrg: '' });
+});
 // 新手引导: skipped or finished once → remembered (build.mjs reads it back on load and on 重置演示)
 document.addEventListener('dc:render', () => {
   const app = comp();

@@ -627,6 +627,21 @@ const ORG_RULES = [
 // share.js adds invite / 转发站队 / 反着站 / 晒战报 and the friend's landing view.
 const RUNTIME_TAG = '<script type="module" src="../lokaworld/support.js"></script>';
 
+// The top nav in five: 地图 (map.html) · 城市 (the v5 world page) · 交易所 · 档案馆 · 我的.
+// v5's single 「世界」 tab becomes two; the city keeps its highlight on world.html.
+const NAV_WORLD = /<a href="world\.html" style="(display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; )([^"]*)">世界<\/a>/;
+function navFive(html, page) {
+  const m = html.match(NAV_WORLD);
+  if (!m) throw new Error(`top nav 「世界」 tab not found in ${page}`);
+  html = html.replace(NAV_WORLD, `<a href="map.html" style="${m[1]}color: #FFFFFF">地图</a><a href="CITY_TAB" style="${m[1]}${m[2]}">城市</a>`);
+  // 城市 is kept as the old version (its own tab only); every other link goes to the map
+  if (page !== 'world.html') {
+    html = html.replace(/href="world\.html(#ask)?"/g, (_, a) => `href="map.html${a || ''}"`)
+      .split('回到城市继续预测').join('回到地图继续预测').split('回到城市 →').join('回到地图 →');
+  }
+  return html.replace('href="CITY_TAB"', 'href="world.html"');
+}
+
 function build(page, rules, extraTags) {
   let html = fs.readFileSync(path.join(SRC, page), 'utf8');
   const misses = [];
@@ -635,6 +650,7 @@ function build(page, rules, extraTags) {
     html = html.split(from).join(to);
   }
   if (misses.length) throw new Error(`rules with no match in v5 ${page}:\n  ` + misses.join('\n  '));
+  html = navFive(html, page);
   if (!html.includes(RUNTIME_TAG)) throw new Error(`runtime script tag not found in ${page}`);
   html = html.replace(RUNTIME_TAG, RUNTIME_TAG + '\n' + extraTags.join('\n'));
   fs.writeFileSync(path.join(HERE, page), html);

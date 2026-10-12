@@ -904,5 +904,4 @@ em.down { color: var(--nte-pink); }
 .ov-who { font-size: 10px; font-weight: 800; color: var(--nte-pink); }
 .ov-open { padding: 4px 0 8px; }
 
-/* 交易所 is out of the main nav for now (the page itself still works if linked directly) */
-nav[aria-label="主导航"] > a[href="exchange.html"] { display: none !important; }
+/* top nav: 地图 · 城市 · 交易所 · 档案馆 · 我的 (build.mjs navFive) */

@@ -77,7 +77,7 @@ function render() {
       el('div', { class: 'xs-empty' },
         el('span', { class: 'nte-num' }, el('b', {}, START_DAY), el('small', {}, '文明日')),
         el('div', {}, el('b', {}, '文明刚开局'), el('div', { class: 'xs-sub' }, '第 1 期开奖并演化之后，这里会记下谁清盘、谁诞生、AI 有没有比大众准。')),
-        el('a', { class: 'nte-pill y', href: 'world.html' }, '去世界推演第 1 期 →'))));
+        el('a', { class: 'nte-pill y', href: 'map.html' }, '去地图推演第 1 期 →'))));
     return;
   }
   const board = formulaBoard(c);

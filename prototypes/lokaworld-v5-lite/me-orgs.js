@@ -71,7 +71,7 @@ function bigCard(org, rec) {
     el('div', { class: 'mo-sec' }, el('span', { class: 'ov-k' }, `写死的规矩 · ${checks.length}`),
       el('ul', { class: 'mo-rules' }, checks.slice(0, 4).map((c) => el('li', {}, c.message)), checks.length > 4 ? el('li', { class: 'more' }, `还有 ${checks.length - 4} 条`) : null)),
     el('div', { class: 'mo-big-f' },
-      active ? el('a', { class: 'nte-pill y sm', href: 'world.html' }, '去城里看它推演 →')
+      active ? el('a', { class: 'nte-pill y sm', href: 'map.html' }, '去地图看它推演 →')
         : el('button', { type: 'button', class: 'nte-pill y sm', onclick: () => { try { localStorage.setItem(ORG_KEY, org.ontology_id); } catch (e) { /* ignore */ } render(true); } }, '让它去城里推演'),
       el('a', { class: 'nte-pill ghost sm', href: `org.html#org=${encodeURIComponent('U:' + org.ontology_id)}` }, '看档案 · 提问推演 →'),
       el('a', { class: 'nte-pill ghost sm', href: 'org.html#vault' }, '看信封墙')));
@@ -81,14 +81,14 @@ function periodRows(rec) {
   if (!rec.ps.length) {
     return el('div', { class: 'xs-empty mo-empty' },
       el('span', { class: 'nte-num' }, el('b', {}, '0'), el('small', {}, 'periods')),
-      el('div', {}, el('b', {}, '它还没在城里推演过'), el('div', { class: 'xs-sub' }, '在世界的题目卡上选它参与推演，点「开始」。')),
-      el('a', { class: 'nte-pill y sm', href: 'world.html' }, '去世界 →'));
+      el('div', {}, el('b', {}, '它还没在城里推演过'), el('div', { class: 'xs-sub' }, '在地图的题目卡上选它参与推演，点「开始」。')),
+      el('a', { class: 'nte-pill y sm', href: 'map.html' }, '去地图 →'));
   }
   return el('div', { class: 'mo-rows' }, rec.ps.map((p, i) => {
     const st = stageOf(p);
     const pick = myPick(p);
     const bins = (p.topic.bins || BINS).map(short);
-    return el('a', { class: 'nte-row mo-row' + (p.settle && p.settle.hit ? '' : p.settle || p.lastFail ? ' fail' : ''), href: p.envelope ? `org.html#report-${p.id}` : `world.html#q=${p.world ? p.world.qid : 'q1'}` },
+    return el('a', { class: 'nte-row mo-row' + (p.settle && p.settle.hit ? '' : p.settle || p.lastFail ? ' fail' : ''), href: p.envelope ? `org.html#report-${p.id}` : `map.html#q=${p.world ? p.world.qid : 'q1'}` },
       el('span', { class: 'nte-num' }, el('b', {}, rec.ps.length - i), el('small', {}, 'period')),
       el('div', {},
         el('div', { class: 't' }, p.topic.question),

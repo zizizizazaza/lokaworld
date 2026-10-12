@@ -58,7 +58,7 @@ function bigCard(p) {
       el('span', { class: 'ov-meta' }, `第 ${String(p.envelope.content.assumption_version || 'v1').replace('v', '')} 版 · ` + ((p.envelope.content.assumptions || []).length ? p.envelope.content.assumptions.join('；') : '没有额外假设，原样推演')),
       el('span', { class: 'ov-meta' }, `${p.org.name} · 组织指纹（规矩的唯一编号）${p.org.fingerprint} · 锁进保险箱于 ${md(p.envelope.sealed_at)}`)),
     el('div', { class: 'ov-big-f' },
-      open || p.lastFail ? el('a', { class: 'nte-pill y sm', href: `#report-${p.id}` }, '看开奖报告 ↓') : (p.world ? el('a', { class: 'nte-pill w sm', href: `world.html#q=${p.world.qid}` }, '在世界里看这道题 →') : null),
+      open || p.lastFail ? el('a', { class: 'nte-pill y sm', href: `#report-${p.id}` }, '看开奖报告 ↓') : (p.world ? el('a', { class: 'nte-pill w sm', href: `map.html#q=${p.world.qid}` }, '在地图上看这道题 →') : null),
       p.archive ? el('a', { class: 'nte-pill w sm', href: `#org=${encodeURIComponent(p.archive.key)}` }, `回到「${p.org.name}」的档案 →`) : null));
 }
 
@@ -155,8 +155,8 @@ function render(force) {
         el('a', { class: 'nte-pill y', href: '#lite-ask' }, '去推演 ↓'))
       : el('div', { class: 'xs-empty' },
         el('span', { class: 'nte-num' }, el('b', {}, '0'), el('small', {}, 'sealed')),
-        el('div', {}, el('b', {}, '保险箱还是空的'), el('div', { class: 'xs-sub' }, '去世界里让 AI 们推演一道题，推演完点「锁进保险箱」，信封就会出现在这里。')),
-        el('a', { class: 'nte-pill y', href: 'world.html' }, '去世界开始推演 →')),
+        el('div', {}, el('b', {}, '保险箱还是空的'), el('div', { class: 'xs-sub' }, '去地图上让 AI 们推演一道题，推演完点「锁进保险箱」，信封就会出现在这里。')),
+        el('a', { class: 'nte-pill y', href: 'map.html' }, '去地图开始推演 →')),
     list.length ? report : null));
 }
 
