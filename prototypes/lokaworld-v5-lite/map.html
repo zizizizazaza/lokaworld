@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地球 Online</title>
+<!--
+  地球 Online — the civilisation on a map (demo). Same data as the city (world.html):
+  civ.js roster / evolution, period.js runs, sandbox.js positions. Institutions stand at
+  their headquarters, this period's questions at the place they are about, positions
+  run as arcs from HQ to question. Light by default (the v5 family); 夜间 is the 异环
+  map look (black line art). Map UI after 异环's 地图索引 / 车队挑战: the index opens from
+  the top right, the period's questions are cards along the bottom, a card opens its poster.
+  Only four things stay on screen: the title, the nav, the cards, the next-step button.
+-->
+<script>try { if (localStorage.getItem('loka.lite.mapTheme') === 'night') document.documentElement.dataset.theme = 'night'; } catch (e) { /* ignore */ }</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,600;0,800;1,700;1,800;1,900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<link rel="stylesheet" href="./nte.css">
+<link rel="stylesheet" href="./world-stage.css">
+<link rel="stylesheet" href="./map.css">
+</head>
+<body>
+<div id="mp-intro" class="mp-intro" aria-hidden="true">
+  <div class="mi-bg"><span>EARTH ONLINE</span><span>EARTH ONLINE</span><span>EARTH ONLINE</span></div>
+  <div class="mi-c">
+    <span class="mi-k">LOKA · CIVILIZATION SIMULATION</span>
+    <b class="mi-t">地球 Online</b>
+    <span class="mi-stripe"></span>
+    <span class="mi-day" id="mi-day">文明第 — 天</span>
+    <span class="mi-bar"><i id="mi-bar"></i></span>
+    <span class="mi-s" id="mi-s">连接地图…</span>
+  </div>
+  <div class="mi-wipe"><i></i><i></i></div>
+</div>
+<script>try { if (sessionStorage.getItem('loka.lite.mapIntro') === '1') document.documentElement.classList.add('mi-quick'); } catch (e) { /* ignore */ }</script>
+<div id="map" aria-label="地球 Online 地图"></div>
+<div id="ov"><svg id="ov-svg" aria-hidden="true"></svg><div id="ov-labels"></div></div>
+
+<header class="mp-title" id="mp-title"></header>
+<div class="mp-topbar">
+<nav class="mp-nav" aria-label="页面">
+  <a class="on" href="./map.html">地图</a><a href="./world.html">城市</a><a href="./exchange.html">交易所</a><a href="./org.html">档案馆</a><a href="./me.html">我的</a>
+</nav>
+<div class="mp-acts" id="mp-acts"></div>
+</div>
+<div class="mp-tools" id="mp-tools"></div>
+<aside class="mp-index" id="mp-index" aria-label="地图索引"></aside>
+<section class="mp-poster" id="mp-poster" aria-label="选中的题"></section>
+<section class="mp-cards" id="mp-cards" aria-label="本期题目"></section>
+<div class="lk-cta-wrap civ mp-cta" id="mp-cta"></div>
+<div id="mp-panel"></div>
+<div class="lk-civtoast" id="mp-toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="./map.js"></script>
+</body>
+</html>

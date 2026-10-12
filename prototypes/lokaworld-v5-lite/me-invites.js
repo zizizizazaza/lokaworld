@@ -88,11 +88,11 @@ function render(slot) {
       h('section', { class: 'r-card inv-list', 'aria-labelledby': 'inv-list-title' },
         h('div', { class: 'inv-head' },
           h('h2', { id: 'inv-list-title', class: 'r-h' }, '邀请记录'),
-          h('a', { class: 'inv-cta', href: 'world.html?invite=1' }, '去邀请 →')),
+          h('a', { class: 'inv-cta', href: 'map.html?invite=1' }, '去邀请 →')),
         rows.length ? h('ul', { class: 'inv-rows' }, rows) : h('p', { class: 'inv-empty' }, '还没有邀请记录'),
         h('p', { class: 'inv-note' }, hasLive
           ? '带「示例」的是演示数据；其余是你在这台浏览器里发出的邀请。'
-          : '下面都是示例。去城里站个队、复制链接或点「模拟朋友打开」，你的真实邀请就会出现在最上面。'),
+          : '下面都是示例。去地图上站个队、复制链接或点「模拟朋友打开」，你的真实邀请就会出现在最上面。'),
         hasLive ? h('button', { type: 'button', class: 'inv-clear', onclick: () => { clearLive(); render(slot); } }, '清空我的演示记录') : null),
       h('aside', { class: 'inv-side' },
         h('section', { class: 'inv-graph', 'aria-labelledby': 'inv-graph-title' },

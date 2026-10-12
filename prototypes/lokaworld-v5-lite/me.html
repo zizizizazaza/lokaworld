@@ -45,14 +45,14 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </helmet>
 <div style="min-height: 1800px; background: radial-gradient(ellipse at 50% 0%, #FFFFFF 0%, #F2F3F5 50%, #E6E9EC 100%); color: #111214; font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 14px">
 <header style="max-width: 1400px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px">
-<a href="world.html" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #2A2E34; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 7px; box-sizing: border-box"><i style="width: 4px; height: 9px; background: #FFFFFF"></i><i style="width: 4px; height: 14px; background: #FFD60A"></i><i style="width: 4px; height: 7px; background: #FFFFFF"></i></span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">LOKA</span></a>
+<a href="map.html" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 22px; background: #111214; color: #FFFFFF"><span aria-hidden="true" style="width: 30px; height: 30px; border-radius: 50%; background: #2A2E34; display: flex; align-items: flex-end; justify-content: center; gap: 2px; padding-bottom: 7px; box-sizing: border-box"><i style="width: 4px; height: 9px; background: #FFFFFF"></i><i style="width: 4px; height: 14px; background: #FFD60A"></i><i style="width: 4px; height: 7px; background: #FFFFFF"></i></span><span style="font-size: 15px; font-weight: 900; font-style: italic; white-space: nowrap">LOKA</span></a>
 <nav aria-label="主导航" style="display: flex; align-items: stretch; background: #111214; border-radius: 3px; overflow: hidden; transform: skewX(-10deg); box-shadow: 0 10px 24px rgba(20,24,30,.18)">
-<a href="world.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">世界</a>
+<a href="map.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">地图</a><a href="world.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">城市</a>
 <a href="exchange.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">交易所</a>
 <a href="org.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; color: #FFFFFF">档案馆</a>
 <a href="me.html" style="display: flex; align-items: center; min-height: 42px; padding: 0 16px; font-size: 13px; font-weight: 900; font-style: italic; white-space: nowrap; background: #FFD60A; color: #111214">我的</a>
 </nav>
-<a href="world.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">回到城市 →</a>
+<a href="map.html" class="r-btn r-y" style="display: flex; align-items: center; min-height: 42px">回到地图 →</a>
 </header>
 <div style="max-width: 1400px; margin: 0 auto; padding: 4px 32px 64px; display: flex; flex-direction: column; gap: 20px">
 <section class="r-left" aria-label="我" style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px">
@@ -168,7 +168,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <sc-for list="{{pending}}" as="q" hint-placeholder-count="3">
 <div style="display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(255,255,255,.1)"><span style="font-size: 13px; font-weight: 700">{{q.what}}</span><span style="{{q.style}}">{{q.side}}</span></div>
 </sc-for>
-<a href="world.html" style="align-self: flex-start; margin-top: 4px; font-size: 12px; font-weight: 900; font-style: italic; color: #FFD60A">回到城市继续预测 →</a>
+<a href="map.html" style="align-self: flex-start; margin-top: 4px; font-size: 12px; font-weight: 900; font-style: italic; color: #FFD60A">回到地图继续预测 →</a>
 </section>
 <section class="r-card r-in" aria-labelledby="trust-title" style="padding: 18px; display: flex; flex-direction: column; gap: 12px; animation-delay: .2s">
 <h2 id="trust-title" class="r-h">信任网络</h2>
@@ -197,7 +197,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="mq-title" class="r-h">我出的题</h2><span style="font-size: 11px; color: #6B737C">公开题目</span></div>
 <div style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: #F4F6F8; border-radius: 3px"><span style="font-size: 13px; font-weight: 900; font-style: italic">英伟达下个月股价会涨吗？</span><span style="font-size: 11px; color: #5B5F66">已锁定 · 指纹 3f2a91c0… · 11/01 开奖 · 12 人预测</span></div>
 <span style="font-size: 11px; color: #5B5F66; line-height: 1.6">用一句话提问，研究所帮你写好规则，检查通过后进入本期公开题目。预测的人越多，你的信用分加得越多。</span>
-<a href="world.html#ask" class="r-btn r-y" style="align-self: flex-start; display: inline-flex; align-items: center">＋ 出一道题</a>
+<a href="map.html#ask" class="r-btn r-y" style="align-self: flex-start; display: inline-flex; align-items: center">＋ 出一道题</a>
 </section>
 <section class="r-in" aria-labelledby="vf-title" style="padding: 18px; background: #111214; color: #FFFFFF; border-radius: 4px; display: flex; flex-direction: column; gap: 10px; animation-delay: .08s">
 <h2 id="vf-title" class="r-h" style="color: #FFD60A">任何人都能独立验证</h2>
