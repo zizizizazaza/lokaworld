@@ -399,6 +399,13 @@ a.lite-org-btn:hover { color: #FFD60A; }
 .qn-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qn-s { font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 7px; border-radius: 2px; transform: skewX(-10deg); white-space: nowrap; }
 
+/* the run's arcs on the map (build.mjs + world-link.js arcKind): thick enough to follow,
+   coloured by what passes along them, with one tag per kind at the middle of its arc */
+.q-arc { stroke-width: 3.2 !important; }
+.lite-arc-tag { position: absolute; z-index: 13; transform: translate(-50%, -50%) skewX(-8deg); padding: 2px 8px; border-radius: 2px; font-size: 11px; font-weight: 900; font-style: italic; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 10px rgba(20, 24, 30, .2); animation: liteTagIn .35s ease-out both; }
+@keyframes liteTagIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lite-arc-tag { animation: none; } }
+
 /* 题目卡: each option row is also the bet button for that option (build.mjs) */
 .q-card button.q-bin { width: calc(100% + 12px); margin: 0 -6px; padding: 3px 6px; border: 0; border-radius: 3px; background: transparent; font: inherit; font-size: 12px; color: inherit; text-align: left; cursor: pointer; transition: background .15s; }
 .q-card button.q-bin:hover { background: #F2F3F5; }

@@ -568,6 +568,17 @@
 .lk-org:hover .lk-org-tag b, .lk-org.sel .lk-org-tag b { color: var(--nte-pink); }
 .lk-org:focus-visible { outline: none; }
 .lk-org:focus-visible .lk-org-tag b { color: var(--nte-pink); text-decoration: underline; }
+/* an empty plot (civ.js PLOTS no living institution holds): where 演化 seats the next one */
+.lk-lot { position: absolute; z-index: 0; transform: translate(-50%, -50%) skewX(-8deg); display: flex; flex-direction: column; align-items: center; gap: 0; padding: 2px 8px; border: 1.5px dashed rgba(17, 18, 20, .35); border-radius: 3px; background: rgba(247, 248, 250, .8); pointer-events: none; }
+.lk-lot b { font-size: 11px; line-height: 1.3; font-weight: 900; font-style: italic; letter-spacing: .2em; color: #5F666E; white-space: nowrap; }
+.lk-lot small { font-size: 8px; line-height: 1.3; font-weight: 700; color: #8C939B; white-space: nowrap; }
+/* the map is laid out in % of the camera, the markers in px: below 1500 px wide (1280 × 720 at
+   150 % scaling is common) they shrink so the 基金街's two columns keep clear of each other and
+   of the 工具 tab, also once 演化 has made the labels wider (NEW, 资金 …) */
+@media (max-width: 1500px) {
+  .lk-org { transform: translate(-50%, -100%) scale(.82); transform-origin: 50% 100%; }
+  .lk-lot { transform: translate(-50%, -50%) skewX(-8deg) scale(.85); }
+}
 
 /* the big next-step button, bottom right — half off the screen like 大亨等级's 升级 */
 .lk-cta-wrap { position: fixed; right: 0; bottom: 64px; z-index: 60; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }

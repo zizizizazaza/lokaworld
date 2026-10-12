@@ -14,18 +14,20 @@
 
 import { FORMULAS, INST_DEFAULT, SIZES, DEFAULT_ROSTER, instConfig, pickBin } from './period.js';
 
-// l / t: where each one stands on the city map (% of the camera, as in world.html's O table);
-// ml / mt: where its rooftop marker goes when l / t is outside the default camera or under the HUD
+// l / t: where each one stands in world.html's own O table (% of the camera);
+// ml / mt: where it stands on the lite map, grouped by what it does — the money in the 基金街
+// (right of the 交易所), the news in the 消息区 (研究所 → KOL, left of it), the 散户 below,
+// so the arcs read 研究所 → KOL → 散户 → 交易所. world.html's O table follows these (build.mjs).
 export const ORGS = [
-  { k: 'BANK', name: '宏观基金', en: 'MACRO FUND', l: 50.0, t: 4.56, ml: 64, mt: 40, rule: '跟基本面：哪个选项现在最可能，就买哪个' },
-  { k: 'MER', name: '趋势基金', en: 'TREND FUND', l: 56.58, t: 15.06, ml: 80, mt: 40, rule: '追涨：哪个选项涨得最快，就追哪个' },
-  { k: 'AUR', name: '套利基金', en: 'ARBITRAGE', l: 43.25, t: 18.67, ml: 40.5, mt: 45, rule: '反向：哪个选项比大众预期贵得最多，就卖哪个' },
-  { k: 'PRESS', name: 'KOL 联盟', en: 'KOL', l: 30.6, t: 32.72, ml: 40, mt: 64, rule: '转述：有新消息就放大转发，没有就不动' },
-  { k: 'STAR', name: '做空者', en: 'SHORT SELLER', l: 68.88, t: 33.22, ml: 66, mt: 48, rule: '唱空：赌最热门的选项会落空' },
-  { k: 'CAFE', name: '事件驱动基金', en: 'EVENT DRIVEN', l: 76.85, t: 49.61, rule: '只看消息：消息指向哪个选项，就买哪个' },
-  { k: 'FARM', name: '散户', en: 'RETAIL', l: 71.22, t: 58.69, rule: '跟风：两天前 KOL 喊什么，今天就买什么' },
-  { k: 'LAB', name: '研究所', en: 'RESEARCH', l: 58.14, t: 60.33, rule: '出报告：只在有消息的那天表态' },
-  { k: 'ZERO', name: '早期 VC', en: 'EARLY VC', l: 49.48, t: 74.22, rule: '押冷门：赌两头最便宜的那个极端选项' },
+  { k: 'BANK', name: '宏观基金', en: 'MACRO FUND', l: 50.0, t: 4.56, ml: 67.5, mt: 44, rule: '跟基本面：哪个选项现在最可能，就买哪个' },
+  { k: 'MER', name: '趋势基金', en: 'TREND FUND', l: 56.58, t: 15.06, ml: 77, mt: 44, rule: '追涨：哪个选项涨得最快，就追哪个' },
+  { k: 'AUR', name: '套利基金', en: 'ARBITRAGE', l: 43.25, t: 18.67, ml: 77, mt: 75, rule: '反向：哪个选项比大众预期贵得最多，就卖哪个' },
+  { k: 'PRESS', name: 'KOL 联盟', en: 'KOL', l: 30.6, t: 32.72, ml: 41, mt: 62, rule: '转述：有新消息就放大转发，没有就不动' },
+  { k: 'STAR', name: '做空者', en: 'SHORT SELLER', l: 68.88, t: 33.22, ml: 67.5, mt: 64, rule: '唱空：赌最热门的选项会落空' },
+  { k: 'CAFE', name: '事件驱动基金', en: 'EVENT DRIVEN', l: 76.85, t: 49.61, ml: 67.5, mt: 75, rule: '只看消息：消息指向哪个选项，就买哪个' },
+  { k: 'FARM', name: '散户', en: 'RETAIL', l: 71.22, t: 58.69, ml: 52, mt: 70, rule: '跟风：两天前 KOL 喊什么，今天就买什么' },
+  { k: 'LAB', name: '研究所', en: 'RESEARCH', l: 58.14, t: 60.33, ml: 41, mt: 47, rule: '出报告：只在有消息的那天表态' },
+  { k: 'ZERO', name: '早期 VC', en: 'EARLY VC', l: 49.48, t: 74.22, ml: 77, mt: 64, rule: '押冷门：赌两头最便宜的那个极端选项' },
 ];
 export const ORG_BY_KEY = Object.fromEntries(ORGS.map((o) => [o.k, o]));
 
