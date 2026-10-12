@@ -23,6 +23,15 @@ const OPPOSITE = { 大跌: '大涨', 小跌: '小涨', 小涨: '小跌', 大涨:
 
 function card() { return document.querySelector('.q-card'); }
 
+// the card's words, one space between text nodes. Not innerText: that forces a layout on every
+// read, and readCard runs every 500 ms — it was the biggest single cost of the city's first seconds
+function textOf(node) {
+  const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const out = [];
+  for (let n = w.nextNode(); n; n = w.nextNode()) { const t = n.nodeValue.trim(); if (t) out.push(t); }
+  return out.join(' ');
+}
+
 function readCard() {
   const c = card();
   if (!c) return null;
@@ -33,7 +42,7 @@ function readCard() {
   }));
   // the option rows are the bet buttons: label in the first cell, odds in the last
   const mineRow = c.querySelector('.q-bin[aria-pressed="true"]');
-  const text = c.innerText;
+  const text = textOf(c);
   const settled = /实际结果：/.test(text);
   return {
     q: tab ? tab.textContent.trim() : '1',
@@ -323,6 +332,7 @@ const seen = { picks: {}, settled: {} };
 let quietUntil = 0;
 
 function watch() {
+  if (document.hidden) return;
   const st = readCard();
   if (!st || openModal || Date.now() < quietUntil) return;
   const key = st.q;

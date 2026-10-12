@@ -28,7 +28,7 @@ import {
 } from './sandbox.js';
 import {
   civ, resetCiv, dayOf, stops as civStops, era as civEra, evolved, finished, miles as civMiles, questions as civQuestions,
-  rosterForRun, snapshotAt, aliveOf, plotOf, evolve as civEvolve, advance as civAdvance, formulaBoard, summary as civSummary,
+  rosterForRun, snapshotAt, aliveOf, plotOf, PLOTS, CROWD, evolve as civEvolve, advance as civAdvance, formulaBoard, summary as civSummary,
   RULES, MAX_PERIOD, START_DAY, END_DAY, cityIdx, syncUserOrgs, reenter, isUser, instAlive,
 } from './civ.js';
 import { fingerprint } from './ontology.js';
@@ -40,8 +40,18 @@ const RANK_W = { idle: 0, sim: 1, done: 2, sealed: 3, settled: 4 };
 const rankP = (p) => (p.settle ? 4 : p.envelope ? 3 : p.sim ? 2 : 0);
 // map positions (% of the city camera), in the 规则 · ontology quarter
 const HQ = { l: 45.5, t: 87 };
-const VAULT = { l: 31.5, t: 80 };
+const VAULT = { l: 34.5, t: 85 };   // clear of the question card's corner down to 1280 px wide
 const BIN_COLORS = ['#8C939B', '#5DA9D6', '#FFD60A', '#FF8A5B'];
+// the arcs on the map during a run (arcLinks): the news chain in ink, KOL's relay orange,
+// the 散户 arriving late red, institutions trading at the 交易所 blue
+const ARC_KIND = {
+  report: { text: '出报告', col: '#111214', ink: '#FFFFFF' },
+  news: { text: '消息', col: '#111214', ink: '#FFFFFF' },
+  relay: { text: '转发', col: '#FF9F1C', ink: '#111214' },
+  crowd: { text: '散户跟进', col: '#E8352A', ink: '#FFFFFF' },
+  trade: { text: '下单', col: '#2E7FA6', ink: '#FFFFFF' },
+  other: { text: '', col: '#111214', ink: '#FFFFFF' },
+};
 
 const comp = () => window.dcApp;
 const say = (m) => { const a = comp(); if (a && a.say) a.say(m); };
@@ -115,7 +125,10 @@ window.LiteLink = {
     return `第 ${cv.period} 期${evolved(cv) ? ' · 已演化' : ''}`;
   },
   /** map point of an institution that isn't one of the city's own nine (descendants, newcomers) */
-  pt(k) { const r = civ().roster.find((x) => x.id === k); if (!r) return null; const pl = plotOf(r.plot); return [pl.l, pl.t]; },
+  pt(k) {
+    if (CROWD[k]) return CROWD[k];
+    const r = civ().roster.find((x) => x.id === k); if (!r) return null; const pl = plotOf(r.plot); return pl ? [pl.l, pl.t] : null;
+  },
   envHash(qid) { const p = mirrorFor(qid); return p && p.envelope ? p.envelope.hash : ''; },
   /** the card's numbers = this period's current version (and its settlement, once opened) */
   override(qid, QD) {
@@ -135,6 +148,36 @@ window.LiteLink = {
   acts(qid, day) { const p = mirrorFor(qid); return p && p.sim && day > 0 ? mapActs(p, Math.min(day, DAYS)) : null; },
   /** ② on the map: who passed what to whom that day, from the run (null = the city's own) */
   links(qid, day) { const p = mirrorFor(qid); return p && p.sim && day > 0 ? arcLinks(p, Math.min(day, DAYS)) : null; },
+  /** what passes along an arc, by its ends (arcLinks' cases): its tag and colour */
+  arcKind(a, b) {
+    if (a === 'LAB') return b === 'PRESS' ? ARC_KIND.report : ARC_KIND.news;
+    if (a === 'PRESS') return ARC_KIND.relay;
+    if (/^R\d$/.test(a)) return ARC_KIND.crowd;
+    if (b === 'EXC') return ARC_KIND.trade;
+    return ARC_KIND.other;
+  },
+  /** an arc's control point: bowed out from the straight line, to its upper side (to the left when it runs straight down) */
+  arcCtrl(p, q) {
+    const dx = q[0] - p[0], dy = q[1] - p[1];
+    const len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len, ny = dx / len;
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    const k = Math.min(9, len * 0.22);
+    return [(p[0] + q[0]) / 2 + nx * k, (p[1] + q[1]) / 2 + ny * k];
+  },
+  /** one tag per kind of arc shown, at the middle of its first arc (the same curve as world.html's arcOf) */
+  arcTags(links, pt) {
+    const seen = new Set();
+    return links.map(([a, b]) => {
+      const k = window.LiteLink.arcKind(a, b);
+      if (!k.text || seen.has(k.text)) return null;
+      seen.add(k.text);
+      const p = pt(a), q = pt(b);
+      const [mx, my] = window.LiteLink.arcCtrl(p, q);
+      const x = (p[0] + 2 * mx + q[0]) / 4, y = (p[1] + 2 * my + q[1]) / 4;
+      return { text: k.text, style: `left:${x.toFixed(2)}%;top:${y.toFixed(2)}%;background:${k.col};color:${k.ink}` };
+    }).filter(Boolean);
+  },
   /** after 开奖 a built-in question can still be run (and rerun) as long as it isn't sealed */
   canRun(qid) { const p = mirrorFor(qid); return !p || !p.envelope; },
   /** an institution's position on its chip and card */
@@ -379,14 +422,22 @@ function orgMarkers(c, sel) {
   const list = snap.list.filter((r) => !isUser(r) && (!r.died || r.died === snap.period));
   const top = Math.max(RULES.start, ...instAlive(snap.list).map((r) => r.capital));
   const nameOf = (id) => (snap.list.find((x) => x.id === id) || { name: id }).name;
-  return list.map((r) => {
+  // empty plots, the way civ.js fills them (freePlot): any plot no living institution holds.
+  // 演化 puts newcomers and descendants here, so say so while they stand empty.
+  const held = new Set(list.map((r) => r.plot));
+  const lots = PLOTS.filter((pl) => !held.has(pl.id)).map((pl) => el('span', { class: 'lk-lot', style: `left:${pl.l}%;top:${pl.t}%`, 'aria-hidden': 'true' },
+    el('b', {}, '空地'), el('small', {}, '演化时新机构入驻')));
+  return [...lots, ...list.map((r) => {
     const pl = plotOf(r.plot);
     const x = pos[r.id];
     const dead = !!r.died;
     const isNew = !dead && r.born > 0 && r.born === snap.period;
     const state = dead ? 'dead' : !live || !x ? 'idle' : x.out ? 'out' : acting.has(r.id) ? 'act' : x.quiet ? 'quiet' : 'on';
     const pn = showPnl ? snap.h.pnl[r.id] : null;
-    const line = dead ? `已清盘 · 第 ${r.died} 期` : x ? x.text : live ? '观望' : `资金 ${Math.round(r.capital)}`;
+    // between runs the line says how it plays (追涨 / 唱空 / 跟风 …), plus its capital once that has moved
+    const style = (FORMULAS[r.f] || {}).name || '';
+    const cap = Math.round(r.capital);
+    const line = dead ? `已清盘 · 第 ${r.died} 期` : x ? x.text : live ? '观望' : cap !== RULES.start ? `${style} · 资金 ${cap}` : style;
     return el('button', {
       type: 'button', class: `lk-org ${state}${sel === r.id ? ' sel' : ''}${isNew ? ' new' : ''}`, style: `left:${pl.l}%;top:${pl.t}%`,
       'aria-label': `${r.name}：${line}`,
@@ -403,7 +454,7 @@ function orgMarkers(c, sel) {
       el('em', {}, line),
       dead ? null : el('span', { class: 'lk-cap', title: `资金 ${r.capital}` }, el('i', { style: `width:${Math.max(4, Math.min(100, (r.capital / top) * 100))}%` }))),
     pn ? el('span', { class: 'lk-pnl ' + (pn > 0 ? 'up' : 'down') }, (pn > 0 ? '+' : '') + Math.round(pn)) : null);
-  });
+  })];
 }
 
 /** Where the organisation running this question stands (its plot in the 规矩区). */

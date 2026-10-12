@@ -129,9 +129,12 @@ const RULES = [
   ['<div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px"><sc-for list="{{binBtns}}" as="x" hint-placeholder-count="4"><button type="button" onClick="{{x.pick}}" aria-pressed="{{x.on}}" style="{{x.style}}">{{x.label}}</button></sc-for></div>', ''],
   ['return { label: l, p: binsP[i], ls:', "return { label: l, p: binsP[i], pick: () => binBtns[i].pick(), on: myBin === i ? 'true' : 'false', aria: '选「' + l + '」· 10 Flux', ls:"],
 
-  // --- city: ground district names. Five of six repeat an organisation's own label (研究所,
-  // 散户, KOL, the funds) and sat away from it; keep only 规矩区, where your organisations stand
-  ['"tf": "translate(10%,0)"}].map((d) => {', "\"tf\": \"translate(10%,0)\"}].filter((d) => d.code === 'GOV').map((d) => {"],
+  // --- city: ground district names, matching how the lite map groups the institutions
+  // (sandbox.js ORGS ml / mt): the money right of the 交易所, the news left of it, the 散户
+  // below, your organisations by the 保险箱 (规则 · ontology becomes 规矩区 here). The city's six
+  // old quarters didn't line up with where anyone stood on this map.
+  ['const distLabels = [{"code": "FIN", "name": "基金街", "l": 61.26, "t": 28.33, "tf": "translate(10px,-130%)"}, {"code": "IND", "name": "做空 · 事件", "l": 78.41, "t": 63.5, "tf": "translate(0,-50%)"}, {"code": "MED", "name": "KOL · 媒体", "l": 21.77, "t": 44.67, "tf": "translate(-100%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 26.44, "t": 68.17, "tf": "translate(-100%,20%)"}, {"code": "GOV", "name": "规则 · ontology", "l": 35.28, "t": 76.67, "tf": "translate(0,30%)"}, {"code": "LAB", "name": "研究所", "l": 59.87, "t": 81.33, "tf": "translate(10%,0)"}]',
+   'const distLabels = [{"code": "FIN", "name": "基金街", "l": 72.25, "t": 34, "tf": "translate(-50%,-50%)"}, {"code": "NEWS", "name": "消息区", "l": 41, "t": 53, "tf": "translate(-50%,-50%)"}, {"code": "MKT", "name": "散户区", "l": 52, "t": 77, "tf": "translate(-50%,0)"}, {"code": "GOV", "name": "规矩区", "l": 41.5, "t": 76, "tf": "translate(-50%,0)"}]'],
 
   // --- result: Brier → 准确度 (0–100, higher is better) ---------------------
   ['实际落档：{{rActual}}', '实际结果：{{rActual}}'],
@@ -262,7 +265,6 @@ const RULES = [
   ["研究所 RA", "研究所"],
   ["趋势基金 CTA", "趋势基金"],
   ["量化 CTA", "量化"],
-  ["\"name\": \"规则 · ontology\"", "\"name\": \"规矩区\""],
   ["风控、募资由 ontology 规则管", "风控、募资按写死的规矩管"],
   ["micro: res === 'locked' ? '' : 'L.O.K.A · PLOT-0' + p.id.slice(1) + ' · SIM×10,000',", "micro: res === 'locked' ? '' : '推演 1 万次',"],
   ["{ k: '累计 Brier', v: a[3] }", "{ k: '累计准确度', v: isNaN(Number(a[3])) ? a[3] : String(Math.round((1 - Number(a[3]) / 2) * 100)) }"],
@@ -294,9 +296,23 @@ const RULES = [
   ["锁进保险箱 · 开奖才打开", "满意，锁进保险箱"],
   // ② the arcs on the map come from the run: who passed what to whom that day (sandbox.js arcLinks)
   ["const arcs = PH.links.map(", "const arcs = ((window.LiteLink && window.LiteLink.links && window.LiteLink.links(qid, qDay)) || PH.links).map("],
-  // descendants and newcomers aren't in the city's O table: their map point comes from civ.js
+  // each arc coloured by what passes along it (报告 / 消息 / 转发 / 散户跟进 / 下单), one tag per kind
+  ["(l) => ({ d: arcOf(l[0], l[1]), col: PH.col, cls: 'q-arc ' + (qDay % 2 ? 'a' : 'b') }));",
+   "(l) => ({ d: arcOf(l[0], l[1]), col: (window.LiteLink && window.LiteLink.arcKind) ? window.LiteLink.arcKind(l[0], l[1]).col : PH.col, cls: 'q-arc ' + (qDay % 2 ? 'a' : 'b'), l })); const arcTags = (window.LiteLink && window.LiteLink.arcTags) ? window.LiteLink.arcTags(arcs.map((a) => a.l), QPT) : [];"],
+  // arcs bow out sideways from their own direction (world-link.js arcCtrl) instead of always
+  // upward, so 研究所 → KOL (one above the other) doesn't hook up and back down
+  ["const arcOf = (a, b) => { const p = QPT(a), q = QPT(b); const mx = (p[0] + q[0]) / 2, my = Math.min(p[1], q[1]) - 9; return",
+   "const arcOf = (a, b) => { const p = QPT(a), q = QPT(b); const [mx, my] = (window.LiteLink && window.LiteLink.arcCtrl) ? window.LiteLink.arcCtrl(p, q) : [(p[0] + q[0]) / 2, Math.min(p[1], q[1]) - 9]; return"],
+  ['</sc-for></svg><span class="{{ripCls}}"', '</sc-for></svg><sc-for list="{{arcTags}}" as="t" hint-placeholder-count="2"><span class="lite-arc-tag" style="{{t.style}}">{{t.text}}</span></sc-for><span class="{{ripCls}}"'],
+  ['ripPos2: ripAt(SRC[1]), arcs, acts,', 'ripPos2: ripAt(SRC[1]), arcs, arcTags, acts,'],
+  // descendants and newcomers aren't in the city's O table: their map point comes from civ.js;
+  // so do the 散户 on the street (R1–R3), next to the 散户 marker
   ["const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : [O[k][3], O[k][4]];",
-   "const QPT = (k) => k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : O[k] ? [O[k][3], O[k][4]] : ((window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || [50, 50]);"],
+   "const QPT = (k) => (/^(R[123]|EXC)$/.test(k) && window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || (k === 'EXC' ? [50.2, 29] : k === 'R1' ? [26.4, 66] : k === 'R2' ? [34, 76] : k === 'R3' ? [21, 57] : O[k] ? [O[k][3], O[k][4]] : ((window.LiteLink && window.LiteLink.pt && window.LiteLink.pt(k)) || [50, 50]));"],
+  // the nine stand where the lite map puts them (sandbox.js ORGS ml / mt, grouped by what they
+  // do): the arcs, the day's action chips, the camera on 选中 and the focus glow all follow
+  ["刚拿到第一笔授权收入。'] };",
+   "刚拿到第一笔授权收入。'] }; { const LPT = (k) => (window.LiteLink && window.LiteLink.pt) ? window.LiteLink.pt(k) : null; Object.keys(O).forEach((k) => { const q = LPT(k); if (q) O[k] = [O[k][0], O[k][1], O[k][2], q[0], q[1], ...O[k].slice(5)]; }); }"],
 
   // --- 文明演化 (civ.js, docs/文明演化设计.md) -----------------------------------------------------
   // from 第 2 期 on the card's questions are the period's own

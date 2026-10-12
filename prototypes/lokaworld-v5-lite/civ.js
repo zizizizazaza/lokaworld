@@ -23,11 +23,16 @@ export const START_DAY = 40;
 export const END_DAY = START_DAY + MAX_PERIOD * PERIOD_DAYS;
 export const RULES = { start: 100, stake: 0.1, windUp: 40, spawnAt: 0.15, spawnCapital: 50, minAlive: 7, maxAlive: 12 };
 
-// where institutions stand: the nine of 第 1 期 (their rooftop markers) + three spare plots
+// where institutions stand: the nine of 第 1 期 (their rooftop markers) + three spare plots.
+// P10 / P11 sit on the two empty foundations world.html draws (dashed lots in the 基金街 and
+// by the 消息区), P12 in the 基金街 beside the dock tab; the map labels them 空地 while they are free.
 export const PLOTS = [
   ...ORGS.map((o) => ({ id: 'P-' + o.k, l: o.ml || o.l, t: o.mt || o.t })),
-  { id: 'P10', l: 62, t: 74 }, { id: 'P11', l: 74, t: 70 }, { id: 'P12', l: 85, t: 62 },
+  { id: 'P10', l: 61.2, t: 55 }, { id: 'P11', l: 39.9, t: 72.5 }, { id: 'P12', l: 77, t: 55 },
 ];
+// the arcs' other ends: the 散户 out on the street (R1–R3: KOL → 散户 → 交易所), around the
+// 散户 marker, and the 交易所 (EXC) on its roof — world.html's own point sits under the top bar
+export const CROWD = { R1: [47, 75], R2: [55, 77.5], R3: [58, 72], EXC: [50.2, 39] };
 // your organisations: one plot each in the 规矩区, by the 保险箱 (the first is the old HQ spot)
 export const USER_PLOTS = [{ id: 'U1', l: 45.5, t: 87 }, { id: 'U2', l: 56.5, t: 88 }, { id: 'U3', l: 66.5, t: 86 }, { id: 'U4', l: 37, t: 92 }];
 export const plotOf = (id) => PLOTS.find((x) => x.id === id) || USER_PLOTS.find((x) => x.id === id) || null;
