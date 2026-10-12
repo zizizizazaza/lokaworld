@@ -3,11 +3,15 @@
 // right, locked ones under a padlock until 开奖. Same period data as the city
 // (period.js). build.mjs adds the empty slot (#lite-vault, data-dc-external);
 // org.html#vault scrolls to it.
+//
+// Two walls: 城里 (the city's questions, opened from the world) and 公司组织 (envelopes your
+// organisations sealed in the archive, archive-link.js; opened here when due). They never mix:
+// the city's 演化 reads only its own, a company's envelopes count only for that company.
 
 import { loadPeriods, getPeriod } from './period.js';
 import { stepsList, reportView, tamperControls, ceremony, failText } from './settle-view.js';
 
-const ui = { sel: null, key: '', run: null, cancel: null };
+const ui = { sel: null, key: '', run: null, cancel: null, src: null };
 const md = (iso) => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const daysLeft = (due) => Math.max(0, Math.ceil((new Date(due + 'T00:00:00').getTime() - Date.now()) / 86400000));
 const short = (b) => b.replace(/（.*）$/, '');
@@ -54,7 +58,8 @@ function bigCard(p) {
       el('span', { class: 'ov-meta' }, `第 ${String(p.envelope.content.assumption_version || 'v1').replace('v', '')} 版 · ` + ((p.envelope.content.assumptions || []).length ? p.envelope.content.assumptions.join('；') : '没有额外假设，原样推演')),
       el('span', { class: 'ov-meta' }, `${p.org.name} · 组织指纹（规矩的唯一编号）${p.org.fingerprint} · 锁进保险箱于 ${md(p.envelope.sealed_at)}`)),
     el('div', { class: 'ov-big-f' },
-      open || p.lastFail ? el('a', { class: 'nte-pill y sm', href: `#report-${p.id}` }, '看开奖报告 ↓') : (p.world ? el('a', { class: 'nte-pill w sm', href: `world.html#q=${p.world.qid}` }, '在世界里看这道题 →') : null)));
+      open || p.lastFail ? el('a', { class: 'nte-pill y sm', href: `#report-${p.id}` }, '看开奖报告 ↓') : (p.world ? el('a', { class: 'nte-pill w sm', href: `world.html#q=${p.world.qid}` }, '在世界里看这道题 →') : null),
+      p.archive ? el('a', { class: 'nte-pill w sm', href: `#org=${encodeURIComponent(p.archive.key)}` }, `回到「${p.org.name}」的档案 →`) : null));
 }
 
 // 开奖报告 for the selected envelope: the six checks, PASS / FAIL, then the report.
@@ -63,6 +68,23 @@ function reportSection(p) {
   if (!p) return null;
   const live = ui.run && ui.run.id === p.id ? ui.run : null;
   const res = live ? live.res : (p.settle || (p.lastFail ? { failAt: p.lastFail.failAt, steps: p.lastFail.steps } : null));
+  const rerun = () => {
+    if (ui.cancel) ui.cancel();
+    ui.run = { id: p.id, i: 0, res: null, done: false };
+    render(true);
+    ui.cancel = ceremony(getPeriod(p.id) || p, (v) => {
+      ui.run = { id: p.id, ...v };
+      render(true);
+      // the file's record and the archive's chat read the opened envelope
+      if (v.done && window.dcApp && window.dcApp.setState) window.dcApp.setState({});
+    }, 420);
+  };
+  if (!res && !live && p.archive) {
+    const left = daysLeft(p.topic.due);
+    return el('div', { class: 'ov-report', id: `report-${p.id}` },
+      el('div', { class: 'sv-h' }, el('h3', {}, '开奖报告'), el('span', { class: 'xs-sub' }, left ? `这个信封还锁着，${p.topic.due} 到期（还有 ${left} 天）。到期后在这里拆封，逐步核对、出成绩。` : '已经到期，可以拆封了：逐步核对防伪码、规矩指纹和结果，再出成绩。')),
+      el('div', { class: 'ov-open' }, el('button', { type: 'button', class: 'nte-pill y', onclick: rerun }, left ? '演示：快进到开奖日，现在拆封' : '到期拆封')));
+  }
   if (!res && !live) {
     return el('div', { class: 'ov-report', id: `report-${p.id}` },
       el('div', { class: 'sv-h' }, el('h3', {}, '开奖报告'), el('span', { class: 'xs-sub' }, '这个信封还锁着。开奖日（世界里的「快进到开奖日」）打开后，这里会出现逐步核对和成绩。')));
@@ -70,12 +92,6 @@ function reportSection(p) {
   const at = live ? live.i : (res.failAt || 6);
   const done = !live || live.done;
   const failed = done && !!res && res.failAt > 0;
-  const rerun = () => {
-    if (ui.cancel) ui.cancel();
-    ui.run = { id: p.id, i: 0, res: null, done: false };
-    render(true);
-    ui.cancel = ceremony(getPeriod(p.id) || p, (v) => { ui.run = { id: p.id, ...v }; render(true); }, 420);
-  };
   return el('div', { class: 'ov-report', id: `report-${p.id}` },
     el('div', { class: 'sv-h' }, el('h3', {}, '开奖报告'), el('span', { class: 'xs-sub' }, p.topic.question)),
     el('div', { class: 'ov-report-grid' },
@@ -93,8 +109,14 @@ function render(force) {
   const slot = document.getElementById('lite-vault');
   if (!slot) return;
   if (!slot.firstChild) force = true;
-  const list = loadPeriods().filter((p) => p.world && p.envelope);
-  const key = list.map((p) => p.id + (p.settle ? 's' : '') + (p.lastFail ? 'f' : '')).join(',') + '|' + ui.sel + '|' + (ui.run ? ui.run.i + String(ui.run.done) : '');
+  const all = loadPeriods().filter((p) => p.envelope && (p.world || p.archive));
+  const cityN = all.filter((p) => p.world).length;
+  const orgN = all.filter((p) => p.archive).length;
+  const want = all.find((p) => p.id === ui.sel);
+  if (want) ui.src = want.archive ? 'org' : 'city';
+  if (!ui.src) ui.src = cityN || !orgN ? 'city' : 'org';
+  const list = all.filter((p) => (ui.src === 'org' ? p.archive : p.world));
+  const key = all.map((p) => p.id + (p.settle ? 's' : '') + (p.lastFail ? 'f' : '')).join(',') + '|' + ui.src + '|' + ui.sel + '|' + (ui.run ? ui.run.i + String(ui.run.done) : '');
   if (!force && key === ui.key) return;
   ui.key = key;
   if (!list.find((p) => p.id === ui.sel)) ui.sel = list.length ? list[0].id : null;
@@ -106,6 +128,10 @@ function render(force) {
     el('div', { class: 'xs-head' },
       el('span', { class: 'nte-tab' }, el('i', { 'aria-hidden': 'true' }, lockIcon('#111214', 11)), '保险箱 · 信封墙'),
       el('span', { class: 'xs-sub' }, '每期 AI 的答案锁进来，只露出一串防伪码；开奖日当众打开，任何人都能按同样步骤核对'),
+      el('span', { class: 'ov-src', role: 'tablist', 'aria-label': '哪面墙' }, [['city', `城里 · ${cityN}`], ['org', `公司组织 · ${orgN}`]].map(([k, t]) => el('button', {
+        type: 'button', role: 'tab', class: 'ov-src-b' + (ui.src === k ? ' on' : ''), 'aria-selected': ui.src === k ? 'true' : 'false',
+        onclick: () => { if (ui.src === k) return; ui.src = k; ui.sel = null; if (ui.cancel) ui.cancel(); ui.run = null; render(true); },
+      }, t))),
       el('span', { class: 'ov-count' }, el('span', { class: 'nte-num' }, el('b', {}, list.length), el('small', {}, 'sealed')), el('span', { class: 'nte-num' }, el('b', {}, opened), el('small', {}, 'opened')))),
     list.length
       ? el('div', { class: 'ov-body' },
@@ -120,8 +146,13 @@ function render(force) {
           el('span', { class: 'nte-env-art', 'aria-hidden': 'true' }, p.settle ? null : el('i', { class: 'nte-env-lock' }, lockIcon('#111214', 12))),
           el('span', { class: 'nte-chip ' + st[1] }, st[0]),
           el('b', {}, p.settle ? p.topic.question : '内容加密中'),
+          p.archive ? el('small', { class: 'ov-who' }, p.org.name) : null,
           el('span', { class: 'lk-mono' }, p.envelope.hash.slice(0, 16) + '…'));
         })))
+      : ui.src === 'org' ? el('div', { class: 'xs-empty' },
+        el('span', { class: 'nte-num' }, el('b', {}, '0'), el('small', {}, 'sealed')),
+        el('div', {}, el('b', {}, '公司组织还没有信封'), el('div', { class: 'xs-sub' }, '在下面选你建的组织，推演一道题，点「满意，锁进保险箱」，信封就会出现在这里。')),
+        el('a', { class: 'nte-pill y', href: '#lite-ask' }, '去推演 ↓'))
       : el('div', { class: 'xs-empty' },
         el('span', { class: 'nte-num' }, el('b', {}, '0'), el('small', {}, 'sealed')),
         el('div', {}, el('b', {}, '保险箱还是空的'), el('div', { class: 'xs-sub' }, '去世界里让 AI 们推演一道题，推演完点「锁进保险箱」，信封就会出现在这里。')),

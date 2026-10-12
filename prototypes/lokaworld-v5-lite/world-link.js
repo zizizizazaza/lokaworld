@@ -250,9 +250,11 @@ async function pullIntoCity() {
   const patch = {};
   const raw = location.hash.replace(/^#/, '');
   const hp = new URLSearchParams(raw.includes('=') ? raw : '');
-  const wantP = hp.get('p') ? getPeriod(hp.get('p')) : null;
+  // envelopes a company sealed in the archive (archive-link.js) are that company's own, not 「你出的题」
+  const wp = hp.get('p') ? getPeriod(hp.get('p')) : null;
+  const wantP = wp && !wp.archive ? wp : null;
   if (!st.userQ || (wantP && (!wantP.world || wantP.world.qid === 'q4') && st.userQ.hash !== (wantP.world ? wantP.world.hash : wantP.topic.hash))) {
-    const src = wantP || loadPeriods().find((p) => p.topic.locked_at && (!p.world || p.world.qid === 'q4'));
+    const src = wantP || loadPeriods().find((p) => !p.archive && p.topic.locked_at && (!p.world || p.world.qid === 'q4'));
     if (src) {
       const uq = await toUserQ(src);
       if (!src.world) { src.world = { qid: 'q4', hash: uq.hash }; src.worldQ = uq; savePeriod(src); }
@@ -946,9 +948,11 @@ function renderAskSlot(force) {
   if (!force && slot.dataset.key === key) return;
   slot.dataset.key = key;
   if (!k || !ORG_BY_KEY[k]) { slot.replaceChildren(); return; }
-  if (!c.p || !c.p.sim) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '这道题开始推演后才能问'))); return; }
-  if (!orgIn(c.p, k)) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '它已经清盘离场'))); return; }
-  slot.replaceChildren(el('div', { class: 'lk-ask-h' }, `问它 · ${formulaOf(c.p, k).rule}`), chatBlock(c.p, k, 'slot'));
+  // its file in the archive, where any of this period's questions can be run and asked about
+  const file = el('a', { class: 'lk-ask-file', href: `org.html#org=${encodeURIComponent(k)}` }, '去档案馆看它的档案 · 提问推演 →');
+  if (!c.p || !c.p.sim) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '这道题开始推演后才能问')), file); return; }
+  if (!orgIn(c.p, k)) { slot.replaceChildren(el('div', { class: 'lk-ask-h' }, '问它', el('small', {}, '它已经清盘离场')), file); return; }
+  slot.replaceChildren(el('div', { class: 'lk-ask-h' }, `问它 · ${formulaOf(c.p, k).rule}`), chatBlock(c.p, k, 'slot'), file);
 }
 
 // 封存台 ----------------------------------------------------------------------------------

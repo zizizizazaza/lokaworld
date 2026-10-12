@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="./mobile.css">
 <link rel="stylesheet" href="./nte.css">
+<script type="module" src="./archive-link.js"></script>
 <script type="module" src="./org-vault.js"></script>
 <script type="module" src="./civ-history.js"></script>
 </head>
@@ -77,6 +78,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </div>
 </section>
 
+<section data-dc-external="" id="lite-ask" aria-label="提问 · 推演"></section>
 <div style="display: flex; flex-wrap: wrap; gap: 22px; align-items: stretch">
 <section class="r-card r-in" aria-labelledby="id-title" style="flex: 1 1 300px; max-width: 360px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
 <div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="id-title" class="r-h">组织卡</h2><span class="r-num" style="font-size: 13px">LEVEL {{lv}}</span></div>
@@ -95,7 +97,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 
 <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
 <section class="r-card r-in" aria-labelledby="roles-title" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; animation-delay: .08s">
-<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="roles-title" class="r-h">四个岗位 · AI 模型扮演角色，规矩提前写死</h2><span class="r-cap">ROLES</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="roles-title" class="r-h">{{o.rolesTitle}}</h2><span class="r-cap">ROLES</span></div>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px">
 <sc-for list="{{roles}}" as="r" hint-placeholder-count="5">
 <div style="{{r.style}}">
@@ -119,7 +121,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 
 <div style="display: flex; flex-wrap: wrap; gap: 22px; align-items: stretch">
 <section class="r-card r-in" aria-labelledby="path-title" style="flex: 999 1 560px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 14px; animation-delay: .18s">
-<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="path-title" class="r-h">本期在做什么 · 第 1 期</h2><span style="font-size: 12px; color: #5B5F66">每一步都锁进保险箱</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline"><h2 id="path-title" class="r-h">{{o.pathTitle}}</h2><span style="font-size: 12px; color: #5B5F66">每一步都锁进保险箱</span></div>
 <ol style="list-style: none; margin: 0; padding: 0; display: flex; gap: 0">
 <sc-for list="{{path}}" as="s" hint-placeholder-count="6">
 <li style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px">
@@ -154,7 +156,7 @@ button:focus-visible,a:focus-visible{outline:2px solid #111214;outline-offset:2p
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1580}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); let sel = 'MER'; try { const h = (window.location.hash || '').replace('#', '').toUpperCase(); if (h) sel = h; } catch (e) {} this.state = { sel, revBump: 0, claimed: {}, toast: '' }; }
+  constructor(props) { super(props); let sel = ''; try { const h = (window.location.hash || '').replace('#', '').toUpperCase(); if (h) sel = h; } catch (e) {} this.state = { sel, revBump: 0, claimed: {}, toast: '' }; }
   componentDidMount() { this.iv = setInterval(() => this.setState({ revBump: this.state.revBump + 1 }), 1800); }
   componentWillUnmount() { clearInterval(this.iv); }
   say(msg) { this.setState({ toast: msg }); clearTimeout(this.tt); this.tt = setTimeout(() => this.setState({ toast: '' }), 2600); }
@@ -183,7 +185,8 @@ class Component extends DCLogic {
         path: [['D1', '收到消息', '第 ' + r[11] + ' 批收到本期的新消息'], ['D3', '分析师出判断', '给出四个选项的可能性'], ['D8', '基金经理定仓位', '本期押「' + ['大跌', '小跌', '小涨', '大涨'][r[10]] + '」'], ['D12', '风控检查', dead ? '触发风险线' : '通过'], ['D20', '锁进保险箱', '四个岗位签字 · 用了四家不同的模型'], ['11/01', '开奖后重新洗牌', dead ? '连亏两期 · 出局' : r[6] >= 0 ? '赚了 · 本金调高' : '亏了 · 本金调低']],
         decisions: [r[12], r[13], r[14]],
         grad: [['累计准确度 · 高于 70 分', (r[8] === '—' ? '—' : String(Math.round((1 - Number(r[8]) / 2) * 100))), r[8] !== '—' && Number(r[8]) < 0.6 ? 1 : 0], ['猜中率', r[9], r[9] !== '—' && parseInt(r[9]) >= 50 ? 1 : 0], ['本金 / 出局线 300', String(r[7]), r[7] > 300 ? 1 : 0], ['连续亏损期数', dead ? '2 / 2' : r[6] < 0 ? '1 / 2' : '0 / 2', dead ? 0 : 1]] }; });
-    const k = ORGS[st.sel] ? st.sel : 'MER'; const O = ORGS[k];
+    { const LA = window.LiteArchive && window.LiteArchive.orgs ? window.LiteArchive.orgs(ORGS) : null; if (LA) { Object.keys(ORGS).forEach((x) => { delete ORGS[x]; }); Object.assign(ORGS, LA); } }
+    const k = ORGS[st.sel] ? st.sel : ((window.LiteArchive && window.LiteArchive.initial(ORGS)) || 'MER'); const O = ORGS[k]; window.LiteArchiveSel = k;
     const card = (open) => 'display: flex; flex-direction: column; gap: 8px; min-height: 96px; padding: 12px; border-radius: 4px; ' + (open ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2; box-shadow: inset 0 0 0 1px rgba(20,24,30,.06)');
     const roles = O.roles.map((r) => { const open = r.length === 3; return { title: r[0], who: open ? r[1] : '', note: open ? r[2] : '', cond: open ? '' : r[1], open, locked: !open, style: card(open), capColor: open ? '#111214' : '#9AA3AD' }; });
     const products = O.products.map((p) => ({ name: p[0], sub: p[1], style: 'display: flex; flex-direction: column; gap: 6px; min-height: 64px; padding: 12px; border-radius: 4px; ' + (p[2] ? 'background: #FFFFFF; box-shadow: 0 0 0 1.5px #111214' : 'background: #EEF0F2'), subStyle: 'font-size: 11px; font-weight: 900; font-style: italic; color: ' + (p[2] ? (p[1].indexOf('-') === 0 ? '#FFFFFF' : '#111214') : '#D12D22') + (p[2] ? '; align-self: flex-start; padding: 1px 6px; transform: skewX(-10deg); background: ' + (p[1].indexOf('-') === 0 ? '#E8352A' : '#FFD60A') : '') }));
@@ -192,12 +195,12 @@ class Component extends DCLogic {
     const grad = O.grad.map((g) => ({ title: g[0], p: g[1], mark: g[2] ? '✓' : '', pc: g[2] ? '#FFD60A' : '#9AA1A9', dot: 'flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; ' + (g[2] ? 'background: #FFD60A; color: #111214' : 'box-shadow: inset 0 0 0 2px #4A525A') }));
     const rev = O.rev + (O.rate > 0 && O.stage === 6 ? st.revBump : 0);
     const switchList = Object.keys(ORGS).map((x) => { const o = ORGS[x]; const on = x === k; return { name: o.name, tag: o.status, on: on ? 'true' : 'false', pick: () => this.setState({ sel: x }),
-      tagStyle: 'font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 6px; white-space: nowrap; ' + (o.status === '正在出局' ? 'background: #E8352A; color: #FFFFFF' : x === 'V2' ? 'background: #8FCFEB; color: #111214' : on ? 'background: #111214; color: #FFD60A' : 'color: #9AA1A9'),
+      tagStyle: 'font-size: 10px; font-weight: 900; font-style: italic; padding: 1px 6px; white-space: nowrap; ' + ((o.status === '正在出局' || o.dead) ? 'background: #E8352A; color: #FFFFFF' : (x === 'V2' || o.mine) ? 'background: #8FCFEB; color: #111214' : on ? 'background: #111214; color: #FFD60A' : 'color: #9AA1A9'),
       style: 'flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 9px 14px; border: 0; border-radius: 3px; font: inherit; cursor: pointer; transform: skewX(-6deg); ' + (on ? 'background: #FFD60A; color: #111214' : 'background: #2A2E34; color: #FFFFFF') }; });
     return { o: { ...O, statusStyle: 'padding: 3px 8px; font-size: 11px; font-weight: 900; font-style: italic; ' + (O.crisis ? 'background: #E8352A; color: #FFFFFF' : 'background: #FFD60A; color: #111214'), chip2Style: 'padding: 4px 10px; font-size: 11px; font-weight: 900; font-style: italic; ' + (O.crisis ? 'background: #E8352A; color: #FFFFFF' : 'background: #FFD60A; color: #111214'), aiN: O.ai },
       roofT: O.roof[0], roofL: O.roof[1], roofR: O.roof[2], switch: switchList, orgN: Object.keys(ORGS).length, exHref: 'exchange.html',
       rate: O.rate, rateTxt: (O.rate >= 0 ? '+' : '') + O.rate, revenue: rev.toLocaleString('en-US'), lv: O.lv, exp: O.exp, expNote: O.expNote, expBar: 'height: 100%; width: ' + O.exp + '%; background: #FFD60A', keep: O.keep, alive: O.alive,
-      stats: [{ label: '本金（虚拟）', value: rev.toLocaleString('en-US') }, { label: '存续', value: O.alive }, { label: '猜中率', value: O.keep }, { label: '累计准确度', value: O.chip2.replace('累计准确度 ', '') }],
+      stats: [{ label: '本金（虚拟）', value: rev.toLocaleString('en-US') }, { label: '存续', value: O.alive }, { label: '猜中率', value: O.keep }, { label: O.chip2Label || '累计准确度', value: O.chip2Value || O.chip2.replace('累计准确度 ', '') }],
       roles, products, path, decisions, grad, gradDone: O.grad.filter((g) => g[2]).length,
       gradTitle: '战绩 · 优胜劣汰', gradText: '每期开奖后：亏钱的基金本金调低，连亏两期就出局；赚钱的基金会被复制出一个新选手。', gradBtn: '去题目市场看它站了哪边 →',
       claimLabel: st.claimed[k] ? '已跟着它' : '跟着它买', claim: () => { if (O.crisis) { this.say('这个组织正在出局，不能跟着买'); return; } this.setState({ claimed: { ...st.claimed, [k]: !st.claimed[k] } }); this.say(st.claimed[k] ? '已取消跟随' : '已关注：它每次下单都会提醒你，你确认后才跟'); },
