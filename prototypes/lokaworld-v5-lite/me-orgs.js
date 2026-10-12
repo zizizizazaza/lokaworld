@@ -73,6 +73,7 @@ function bigCard(org, rec) {
     el('div', { class: 'mo-big-f' },
       active ? el('a', { class: 'nte-pill y sm', href: 'world.html' }, '去城里看它推演 →')
         : el('button', { type: 'button', class: 'nte-pill y sm', onclick: () => { try { localStorage.setItem(ORG_KEY, org.ontology_id); } catch (e) { /* ignore */ } render(true); } }, '让它去城里推演'),
+      el('a', { class: 'nte-pill ghost sm', href: `org.html#org=${encodeURIComponent('U:' + org.ontology_id)}` }, '看档案 · 提问推演 →'),
       el('a', { class: 'nte-pill ghost sm', href: 'org.html#vault' }, '看信封墙')));
 }
 
@@ -91,7 +92,7 @@ function periodRows(rec) {
       el('span', { class: 'nte-num' }, el('b', {}, rec.ps.length - i), el('small', {}, 'period')),
       el('div', {},
         el('div', { class: 't' }, p.topic.question),
-        el('div', { class: 'd' }, `押得最重：${bins[p.sim.heavy]}`, p.settle ? ` · 实际：${bins[p.settle.actual]}` : '',
+        el('div', { class: 'd' }, `押得最重：${bins[p.sim.heavy]}`, p.settle ? ` · 实际：${bins[p.settle.actual]}` : '', p.archive ? ' · 在档案馆封存' : '',
           pick ? el('span', { class: 'mo-pick ' + pick.state }, `你站了「${pick.bin}」${pick.state === 'hit' ? ' · 猜对' : pick.state === 'miss' ? ' · 猜错' : ''}`) : null)),
       el('span', { class: 'mo-row-r' },
         p.settle ? el('span', { class: 'mo-acc' }, el('b', {}, acc(p.settle.scores.brier)), el('small', {}, '准确度')) : null,
