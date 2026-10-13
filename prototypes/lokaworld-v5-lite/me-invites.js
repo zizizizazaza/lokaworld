@@ -1,7 +1,5 @@
-// 我的 · 邀请 tab for the lite prototype. The tab and an empty
-// <div class="lite-inv" data-dc-external> slot are added by build.mjs; this
-// script fills the slot whenever it appears, from the invite records that
-// share.js keeps in localStorage (plus bundled examples, see invites.js).
+// 我的 · 邀请 tab. Fills the empty <div class="lite-inv"> slot in me.html from the
+// invite records map-share.js keeps in localStorage (plus bundled examples, see invites.js).
 
 import { REWARD, allRecords, clearLive, onChange } from './invites.js';
 
@@ -107,7 +105,7 @@ function render(slot) {
             h('li', {}, `朋友完成第一次预测，你得 +${REWARD.inviter} Flux，朋友得新手 ${REWARD.friend} Flux。只注册不算。`),
             h('li', {}, '只奖励你直接邀请的人，不做多级分成。'),
             h('li', {}, `每天最多奖励 ${REWARD.dailyCap} 人，防止刷号。`),
-            h('li', {}, 'K 值 = 平均每个人带来几个新人。K 大于 1，城市就会自己长大。')),
+            h('li', {}, 'K 值 = 平均每个人带来几个新人。K 大于 1，社区就会自己长大。')),
           h('span', { class: 'inv-fine' }, 'Flux 是站内积分，不涉及真钱。')))));
 }
 
