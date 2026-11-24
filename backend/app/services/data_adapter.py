@@ -724,7 +724,12 @@ def md_body_to_html(md: str) -> str:
     setting. The sentinel keeps the parser happy and lets us inject
     the trusted div in a final post-process step.
     """
-    md_text = _strip_machine_ids(md)
+    # Exhibits first: their JSON is data, not prose. Run the prose cleaners
+    # over it and _strip_bilingual_quotes deletes every "…CJK…" string value,
+    # the JSON no longer parses, and the whole chart is silently dropped.
+    # Once base64-encoded into the sentinel nothing below can touch it.
+    md_text = _EXHIBIT_BLOCK_RE.sub(lambda m: _exhibit_to_sentinel(m.group(1)), md or "")
+    md_text = _strip_machine_ids(md_text)
     md_text = _strip_orphan_emphasis(md_text)
     md_text = _strip_bilingual_quotes(md_text)
     if not md_text:
@@ -744,10 +749,7 @@ def md_body_to_html(md: str) -> str:
         flags=re.MULTILINE,
     )
 
-    # [[exhibit]]{...json...}[[/exhibit]] → base64 sentinel (validated; bad
-    # JSON is dropped so no raw block leaks into the prose).
-    md_text = _EXHIBIT_BLOCK_RE.sub(lambda m: _exhibit_to_sentinel(m.group(1)), md_text)
-
+    # ([[exhibit]] blocks were already swapped for sentinels at the top.)
     html = _get_md_renderer().render(md_text)
 
     # markdown-it wraps the sentinel in <p>…</p> since it sat on its

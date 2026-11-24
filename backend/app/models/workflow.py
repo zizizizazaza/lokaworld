@@ -32,7 +32,24 @@ AVAILABLE_TOOLS = [
     "simulation_run",           # simulation_runner.py (OASIS)
     "chart_aggregation",        # chart_aggregator.py
     "report_generation",        # report_agent.py
+    # Personal-decision mode (sim_kind == "personal"). Never offered to the
+    # Manager Agent — the personal DAG is fixed (workflow_planner.plan_personal_dag).
+    "self_world_building",      # personal/self_world.py
+    "decision_assumptions",     # personal/assumptions.py
+    "decision_engine",          # personal/decision_engine.py (Monte Carlo)
+    "decision_report",          # personal/decision_report.py
 ]
+
+# Tools that belong to the personal pipeline only. The economic planner's tool
+# menu filters these out so the Manager Agent never mixes the two.
+PERSONAL_TOOLS = ("self_world_building", "decision_assumptions",
+                  "decision_engine", "decision_report")
+
+# What kind of simulation a run is. "economic" is the original multi-agent
+# pipeline; "personal" is one person's decision (fixed 4-node DAG, no OASIS).
+# Deliberately NOT `mode` (that is how decision points resolve) nor
+# `scenario_mode` (outcome count) — both names are taken.
+SimKind = Literal["economic", "personal"]
 
 RunMode = Literal["sandbox", "community", "user"]
 NodeType = Literal["single-agent", "multi-agent", "tool"]
@@ -131,6 +148,8 @@ TOOL_PREREQS = {
     "chart_aggregation":  ("simulation_run",),
     "profile_generation": ("ontology_generation",),
     "entity_extraction":  ("graph_construction",),
+    "decision_engine":    ("decision_assumptions",),
+    "decision_report":    ("decision_engine",),
 }
 
 
@@ -224,6 +243,14 @@ class WorkflowDAG(BaseModel):
     # page ({angle, summary, marginals, structure}). Stamped on the DAG so the
     # executor forwards it to the stakeholder/profile nodes at run time.
     topic_analysis: Optional[dict] = Field(default=None)
+    # Which pipeline this run is. Chosen by the user in the UI (经济模拟 /
+    # 个人决策), never inferred. Defaults to "economic" so every existing DAG,
+    # cached or on disk, keeps meaning what it meant.
+    sim_kind: SimKind = Field(default="economic")
+    # Personal runs only: the profile the user confirmed on the profile card
+    # ({profile, provided, options, variants, lang, summary}). None → the
+    # first personal node extracts it from the question.
+    personal_profile: Optional[dict] = Field(default=None)
     nodes: List[WorkflowNode]
     edges: List[Tuple[str, str]] = Field(
         default_factory=list,

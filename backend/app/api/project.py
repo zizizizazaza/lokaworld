@@ -889,7 +889,21 @@ def project_data(project_id: str):
         "analysis_focus": workflow_dag.get("analysis_focus") or [],
         "audience": workflow_dag.get("audience") or "",
         "perspective": workflow_dag.get("perspective") or "",
+        # 经济模拟 / 个人决策 — the frontend picks the report layout from this.
+        "sim_kind": workflow_dag.get("sim_kind") or "economic",
     }
+
+    # Personal-decision runs: the engine output (every number in the report),
+    # the confirmed profile and the assumptions, for the decision view and for
+    # restoring the profile card. Absent on economic runs.
+    decision_payload = None
+    if run_config["sim_kind"] == "personal":
+        decision_payload = {
+            "profile": load_json("00_personal_profile.json"),
+            "world": load_json("00_self_world.json"),
+            "assumptions": load_json("02_decision_assumptions.json"),
+            "results": load_json("06_decision.json"),
+        }
 
     return jsonify({
         "success": True,
@@ -904,6 +918,7 @@ def project_data(project_id: str):
             "report": report_payload,
             "report_markdown": report_md,
             "profileCount": profile_count,
+            "decision": decision_payload,
         }
     })
 

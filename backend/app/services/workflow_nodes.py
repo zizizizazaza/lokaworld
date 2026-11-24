@@ -190,6 +190,11 @@ class NodeContext:
     population_spec: Optional[Dict[str, Any]] = None
     survey_spec: Optional[Dict[str, Any]] = None
 
+    # Personal-decision runs (dag.sim_kind == "personal"). personal_profile is
+    # the user-confirmed profile card, or None → extracted from the question.
+    sim_kind: str = "economic"
+    personal_profile: Optional[Dict[str, Any]] = None
+
     # Per-node id used by emit_event when the handler doesn't pass one;
     # set by dispatch_node before invoking each handler.
     _current_node_id: Optional[str] = None
@@ -2739,6 +2744,165 @@ def handle_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
              f"{len(world.get('edges', []))} influence links")
 
 
+# ─────────────────────────────────────────── personal decision (sim_kind) ──
+#
+# Four tool nodes, fixed order (workflow_planner.plan_personal_dag). The logic
+# lives in services/personal/pipeline.py so the standalone runner
+# (backend/scripts/run_personal_case.py) executes the same code. These
+# handlers only move data between ctx, disk and the timeline.
+
+def _personal_llm(max_tokens: int, temperature: float):
+    from .llm_adapter import complete as _c
+    return lambda s, u: _c(s, u, temperature=temperature, max_tokens=max_tokens)
+
+
+def _personal_artifact(ctx: NodeContext, key: str, filename: str) -> Dict[str, Any]:
+    """In-memory first (same run), then the run dir — so a handler still works
+    if a node is re-dispatched on its own."""
+    if key in ctx.artifacts and ctx.artifacts[key] is not None:
+        return ctx.artifacts[key]
+    p = ctx.run_dir / filename
+    if p.exists():
+        val = json.loads(p.read_text(encoding="utf-8"))
+        ctx.artifacts[key] = val
+        return val
+    raise RuntimeError(f"{key} missing — the node that produces {filename} did not run")
+
+
+def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
+    from .personal import pipeline as pp
+    from .personal import self_world as sw
+
+    ctx.emit(node.id, 5, "Reading the person's profile")
+    profile_info = pp.resolve_profile(ctx.requirement, ctx.personal_profile,
+                                      _personal_llm(1200, 0.1))
+    ctx.save(pp.F_PROFILE, profile_info)
+    ctx.artifacts["personal_profile"] = profile_info
+    ctx.emit_event("personal_profile", {
+        "summary": profile_info.get("summary"), "profile": profile_info.get("profile"),
+        "provided": profile_info.get("provided"), "missing": profile_info.get("missing"),
+        "options": profile_info.get("options"), "variants": profile_info.get("variants"),
+    })
+    # monthly_burn may be estimated by the assumptions step; anything else
+    # missing means the run would be about a made-up person — stop here.
+    hard_missing = [f for f in profile_info.get("missing") or [] if f != "monthly_burn"]
+    if hard_missing:
+        raise pp.MissingProfileError(
+            "personal profile is missing required fields: " + ", ".join(hard_missing)
+            + " — state them in the question or fill them on the profile card")
+
+    ctx.emit(node.id, 35, "Building the person-centred world")
+    world = sw.build_self_world(ctx.requirement, profile_info, _personal_llm(2500, 0.3))
+    ctx.save(pp.F_WORLD, world)
+    ctx.artifacts["self_world"] = world
+    ctx.emit_event("self_world_built", {
+        "summary": world.get("summary", ""), "fallback": bool(world.get("fallback")),
+        "key_variables": world.get("key_variables", []),
+        "nodes": [{k: n.get(k) for k in ("id", "name", "kind", "influence")}
+                  for n in world.get("nodes", [])],
+        "edges": [{k: e.get(k) for k in ("from", "to", "strength")}
+                  for e in world.get("edges", [])],
+    })
+
+    if not ctx.project_id:
+        try:
+            from ..models.project import ProjectManager
+            _proj = ProjectManager.create_project(name=(ctx.requirement or "Decision")[:60])
+            _proj.simulation_requirement = ctx.requirement or ""
+            _txt = "\n".join(filter(None, [ctx.requirement or "", world.get("summary", "")]))
+            _proj.total_text_length = len(_txt)
+            ProjectManager.save_project(_proj)
+            ProjectManager.save_extracted_text(_proj.project_id, _txt or "decision")
+            ctx.project_id = _proj.project_id
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"{node.id} project creation failed: {e}")
+    ctx.emit(node.id, 100, f"World ready · {len(world.get('nodes', []))} nodes"
+             f"{' (fallback)' if world.get('fallback') else ''}")
+
+
+def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
+    from .personal import pipeline as pp
+    from .personal import assumptions as asm
+
+    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
+    search_fn = None
+    try:
+        from . import web_search
+        if web_search.is_configured():
+            def search_fn(q):  # noqa: E306
+                res = web_search.search(q, max_results=4, stage="personal")
+                if res.get("error"):
+                    logger.warning(f"{node.id} search '{q[:60]}' failed: {res['error']}")
+                return res
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} web search unavailable: {e}")
+
+    ctx.emit(node.id, 10, "Setting base rates and payoffs")
+    info = asm.build_assumptions(ctx.requirement, profile_info, world,
+                                 _personal_llm(3000, 0.2), search_fn)
+    ctx.save(pp.F_ASSUMPTIONS, info)
+    ctx.artifacts["assumptions"] = info
+    ctx.emit_event("assumptions_ready", {
+        "params": {k: {"value": v.get("value"), "low": v.get("low"), "high": v.get("high"),
+                       "source_kind": v.get("source_kind")}
+                   for k, v in (info.get("params") or {}).items()},
+        "filled_profile": info.get("filled_profile"),
+        "sources": len(info.get("sources") or []),
+    })
+    n_model = sum(1 for v in info["params"].values() if v.get("source_kind") != "default")
+    ctx.emit(node.id, 100, f"Assumptions ready · {n_model}/{len(info['params'])} set for this case, "
+                           f"{len(info.get('sources') or [])} sources")
+
+
+def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
+    from .personal import pipeline as pp
+
+    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
+    ctx.emit(node.id, 10, "Simulating 10,000 parallel lives")
+    res = pp.run_engine(profile_info, info, cancel_check=ctx.check_cancel)
+    ctx.save(pp.F_DECISION, res)
+    ctx.artifacts["decision"] = res
+    h = res["headline"]
+    ctx.emit_event("decision_ready", {
+        "p_success": h["p_success_mc"], "p_success_analytic": h["p_success_analytic"],
+        "runway_months": res["runway_months"], "ev_try": h["ev_try"], "ev_job": h["ev_job"],
+        "stop_after": res["stop_after"], "outcome_mix": res["outcome_mix"],
+        "variants": [{k: v.get(k) for k in ("key", "label", "p_success", "ev_gap", "stop_after")}
+                     for v in res.get("variants") or []],
+    })
+    ctx.emit(node.id, 100, f"Simulated {h['sims']:,} lives · success {h['p_success_mc'] * 100:.1f}%")
+
+
+def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
+    from .personal import pipeline as pp
+    from .personal import decision_report as dr
+
+    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
+    info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
+    res = _personal_artifact(ctx, "decision", pp.F_DECISION)
+    ctx.emit(node.id, 10, "Writing the decision report")
+    rep = dr.build_report(ctx.requirement, profile_info, world, info, res,
+                          complete_fn=_personal_llm(2500, 0.5))
+    md = rep["markdown"]
+    ctx.save("05b_report.json", {
+        "outline": {"title": rep["title"], "summary": rep["summary"]},
+        "markdown_content": md, "sim_kind": "personal",
+        "narrative_audit": rep["narrative_audit"],
+    })
+    (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
+    ctx.report_markdown = md
+    try:
+        from .report_pdf import ensure_report_pdf
+        ensure_report_pdf(ctx.run_dir)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} report pdf pre-generation skipped: {e}")
+    ctx.emit_event("report_ready", {"title": rep["title"], "summary": rep["summary"]})
+    ctx.emit(node.id, 100, "Report ready")
+
+
 HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "world_building":         handle_world_building,
     "stakeholder_expansion":  handle_stakeholder_expansion,
@@ -2749,6 +2913,10 @@ HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "simulation_run":         handle_simulation_run,
     "chart_aggregation":      handle_chart_aggregation,
     "report_generation":      handle_report_generation,
+    "self_world_building":    handle_self_world_building,
+    "decision_assumptions":   handle_decision_assumptions,
+    "decision_engine":        handle_decision_engine,
+    "decision_report":        handle_decision_report,
 }
 
 

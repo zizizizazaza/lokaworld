@@ -591,6 +591,49 @@ def plan_workflow(
     return _parse_and_validate(default, workflow_id)
 
 
+def plan_personal_dag(question: str, *, mode: RunMode = "sandbox",
+                      personal_profile: dict | None = None) -> WorkflowDAG:
+    """The fixed DAG for a personal-decision run (sim_kind == "personal").
+
+    No Manager Agent, no LLM: the steps are always the same four, and running
+    the economic planner here is exactly how a personal question used to end up
+    as a macro simulation. Built directly with model_validate, so none of the
+    economic post-processing (_prepend_build_world, Zep stage pruning) applies.
+    agent_count / max_rounds are schema placeholders — nothing reads them."""
+    nodes = [
+        {"id": "self_world", "name": "Build the person's world", "type": "tool",
+         "tool": "self_world_building", "est_minutes": 1, "produces": ["self_world"],
+         "description": "Read the person's profile from the question (or the confirmed "
+                        "profile card) and reconstruct the small world around them: "
+                        "people, organisations, market and the variables that move "
+                        "their odds."},
+        {"id": "assumptions", "name": "Set the assumptions", "type": "tool",
+         "tool": "decision_assumptions", "est_minutes": 1, "produces": ["assumptions"],
+         "description": "Base rates and payoffs the model runs on, each with a range "
+                        "and a source (web search when available, else model estimate)."},
+        {"id": "engine", "name": "Simulate parallel lives", "type": "tool",
+         "tool": "decision_engine", "est_minutes": 1, "produces": ["decision"],
+         "description": "Monte Carlo: 10,000 lives per option and per what-if, the "
+                        "cost ladder per extra attempt, and the stopping point."},
+        {"id": "report", "name": "Write the decision report", "type": "tool",
+         "tool": "decision_report", "est_minutes": 1, "produces": ["report"],
+         "description": "Conditional conclusion, outcome odds, cost ladder, "
+                        "representative lives and what-ifs. Every number from the engine."},
+    ]
+    return WorkflowDAG.model_validate({
+        "workflow_id": _new_workflow_id(),
+        "question": question,
+        "mode": mode,
+        "agent_count": 5,
+        "max_rounds": 1,
+        "sim_kind": "personal",
+        "personal_profile": personal_profile or None,
+        "nodes": nodes,
+        "edges": [["self_world", "assumptions"], ["assumptions", "engine"],
+                  ["engine", "report"]],
+    })
+
+
 def refine_workflow(
     dag: WorkflowDAG,
     instruction: str,

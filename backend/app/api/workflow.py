@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from . import workflow_bp
 from ..config import Config
 from ..models.workflow import WorkflowDAG
-from ..services.workflow_planner import plan_workflow, refine_workflow
+from ..services.workflow_planner import plan_workflow, plan_personal_dag, refine_workflow
 from ..services.workflow_executor import (
     _LIVE_STATUSES,
     start_run,
@@ -184,6 +184,15 @@ def workflow_plan():
             return jsonify({"success": False,
                             "error": f"invalid mode: {mode}"}), 400
 
+        # 经济模拟 / 个人决策 — the user's explicit choice in the UI. A personal
+        # run gets a fixed 4-node DAG and never touches the economic planner.
+        sim_kind = str(body.get("sim_kind") or "economic").lower().strip()
+        if sim_kind not in ("economic", "personal"):
+            return jsonify({"success": False,
+                            "error": f"invalid sim_kind: {sim_kind}"}), 400
+        if sim_kind == "personal":
+            return _plan_personal(question, mode, body)
+
         agent_count = int(body.get("agent_count") or 2000)
         max_rounds = int(body.get("max_rounds") or 40)
 
@@ -315,6 +324,63 @@ def workflow_plan():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _plan_personal(question: str, mode: str, body: dict):
+    """/plan for sim_kind == "personal". Same eager-reservation contract as the
+    economic path so Studio's plan → run handshake is identical."""
+    from ..services.personal import person_profile as _pp
+    given = body.get("personal_profile")
+    profile = _pp.normalize(given, question) if isinstance(given, dict) and given else None
+
+    reserved_run_id = None
+    if bool(body.get("eager_run")) and g.user_id:
+        blocked = _concurrent_run_block(g.user_id)
+        if blocked is not None:
+            return blocked
+        reserved_run_id = reserve_run(g.user_id, question)
+    try:
+        dag = plan_personal_dag(question, mode=mode, personal_profile=profile)
+    except Exception:
+        if reserved_run_id:
+            discard_reserved_run(reserved_run_id)
+        raise
+    with _CACHE_LOCK:
+        _DAG_CACHE[dag.workflow_id] = dag
+    _persist_dag(dag)
+    data = dag.to_public_dict()
+    if reserved_run_id:
+        data["run_id"] = reserved_run_id
+    return jsonify({"success": True, "data": data})
+
+
+@workflow_bp.route("/analyze-personal", methods=["POST"])
+@login_required
+def workflow_analyze_personal():
+    """Personal-decision counterpart of /analyze-topic: read the person's
+    numbers out of the question for the profile card.
+
+    Body: {question}
+    Returns: {lang, summary, profile{...}, provided[], missing[], options[], variants[]}
+    `missing` lists required fields the question did not give; the card asks
+    the user for them (monthly_burn may stay empty — the run then estimates it
+    and labels it as estimated)."""
+    gated = _invite_gate_response()
+    if gated is not None:
+        return gated
+    body = request.get_json(silent=True) or {}
+    question = (body.get("question") or "").strip()
+    if not question:
+        return jsonify({"success": False, "error": "question is required"}), 400
+    try:
+        from ..services.personal import person_profile as _pp
+        from ..services.llm_adapter import complete as _complete
+        info = _pp.extract_profile(
+            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=1200))
+        return jsonify({"success": True, "data": info})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"analyze-personal failed: {e}", exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @workflow_bp.route("/refine", methods=["POST"])
 def workflow_refine():
     """
@@ -344,6 +410,14 @@ def workflow_refine():
                 "success": False,
                 "error": "workflow not found — re-plan or POST full DAG",
             }), 404
+
+        if getattr(dag, "sim_kind", "economic") == "personal":
+            # refine re-plans with the economic Manager Agent prompt, which
+            # would turn a personal DAG back into a macro simulation.
+            return jsonify({
+                "success": False,
+                "error": "personal-decision workflows have a fixed plan and cannot be refined",
+            }), 400
 
         new_dag, diff = refine_workflow(dag, instruction)
 
