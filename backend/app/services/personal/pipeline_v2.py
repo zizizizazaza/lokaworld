@@ -157,7 +157,8 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
         model = assm_info["model"]
         picks = ge.prepare_storylines(model, cfg["storylines"])
         stories = la.generic_storylines(model, picks, cfg["rounds"])
-        table = model["params"]
+        # agents only move numbers that matter (a no-effect param is tested out)
+        table = {k: v for k, v in model["params"].items() if not v.get("no_effect")}
         options = model["options"]
     rec = la.run_agents(question, intake.get("summary") or question, lang, world, options, table,
                         stories, cfg, complete_fn, emit=emit, cancel_check=cancel_check)

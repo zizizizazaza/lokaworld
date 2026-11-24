@@ -1,0 +1,537 @@
+"""
+code_builder.py — the LLM writes the decision model as code; the code tests it.
+
+    model = build_code_model(question, intake, world, complete_fn)
+
+Loop (after Squiggle AI's generate → run → fix-until-it-runs → adjust):
+  1. draft: parameters + events (JSON) and path(life, option) (Python, toolkit only)
+  2. validate: whitelist, compile, run every option in a few hundred lives and
+     with every parameter at its low and high end — any error goes back to the
+     model verbatim and it fixes the code (≤ 4 rounds)
+  3. test: behaviour checks that do not depend on the kind of question —
+     a parameter that changes nothing, an income that lowers net worth, a
+     cost that raises it, a monthly amount counted twice, results that never
+     vary, options that never differ, raw scores outside 0-10
+  4. review: the model sees its own code, a quick simulation and what the
+     tests found, and returns a corrected version (≤ 2 rounds); the candidate
+     with the fewest test findings wins
+
+Raises CodeBuildError when no version runs — decision_model falls back to the
+JSON schema builder.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+try:
+    from . import decision_model as dm
+    from . import generic_engine as ge
+    from . import model_code as mc
+except ImportError:  # standalone
+    import decision_model as dm  # type: ignore
+    import generic_engine as ge  # type: ignore
+    import model_code as mc  # type: ignore
+
+CompleteFn = Callable[[str, str], str]
+
+ROLES = ("income", "cost", "asset", "debt", "rate", "probability", "score", "time", "other")
+TRIAL_LIVES = 200
+PROBE_LIVES = 300
+
+
+class CodeBuildError(RuntimeError):
+    pass
+
+
+# ───────────────────────────────────────────────────────────────── prompts ──
+
+def _sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You write a QUANTITATIVE DECISION MODEL as code, for a Monte-Carlo simulation of one "
+        "person's choice. You do not give advice; you write down how each option could unfold, "
+        "with honest uncertainty. Thousands of lives are simulated: each life draws every "
+        "parameter within its range and its own luck, and calls your function once per option.\n\n"
+        "Reply with exactly two fenced blocks and nothing else:\n"
+        "```json\n"
+        "{\n"
+        '  "horizon_months": int,     // 12-120: long enough to see the CONSEQUENCES, not just the transition\n'
+        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number",\n'
+        '               "role": "income|cost|asset|debt|rate|probability|score|time|other",\n'
+        '               "per": "month|once|year|none",   // for money: is it an amount per month or a one-off?\n'
+        '               "value": number, "low": number, "high": number,\n'
+        '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
+        '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ]\n'
+        "                              // for life.pick declare each outcome as \"key:name\"\n"
+        "}\n"
+        "```\n"
+        "```python\n"
+        "def path(life, option):\n"
+        "    ...\n"
+        "```\n\n"
+        "THE TOOLKIT (the only things the code may call):\n"
+        f"{mc.TOOLKIT_DOC}\n"
+        "RULES:\n"
+        "- Every number comes from life.p(\"<declared param id>\") (or is a plain constant that needs no "
+        "uncertainty). Every uncertain number is a param with a range a careful analyst would defend. "
+        "Probabilities are 0-1, rates are yearly ratios (0.035), money is per month where it recurs.\n"
+        "- The person's stated numbers (INPUTS with stated=true) are facts: declare them with their id, "
+        "value=low=high=the stated value, and use them. INPUTS with value null must be estimated.\n"
+        "- Money = net worth at the horizon. Start with the savings (led.cash), add every income and "
+        "subtract every cost on EVERY path with led.monthly — the same income on every path where it "
+        "continues, each path's own costs (rent vs mortgage, tuition, childcare). Money kept is invested: "
+        "give the ledger a cash_return param. Something bought keeps value: led.buy / led.asset. Money "
+        "borrowed: led.loan or led.buy (never also subtract the same payment by hand). Return the ledger.\n"
+        "- Keep it fast: thousands of lives run this code. Use led.monthly with start/end/growth for "
+        "anything that recurs (an income lost for some months = a negative led.monthly over those months) "
+        "— never loop month by month.\n"
+        "- Uncertain things that may or may not happen are life.event(...) with a probability param and a "
+        "window. A follow-up (re-employment after a job loss, recovery after an illness) is an event called "
+        "only when its trigger happened, with a window after the trigger's month. Alternative outcomes of the "
+        "same thing (finds a job / does not) are ONE life.pick. Something that surely happens is not an event.\n"
+        "- An option that DELAYS something (a child in 2-3 years, buying later) still gets it later: model "
+        "it in that month — waiting is not the same as never.\n"
+        "- Score dimensions: return a 0-10 level for this path in this life, from score params (ranges of at "
+        "least ±1.5) shifted by what happened (events). Respect each dimension's better direction: for "
+        "better=\"lower\" a higher level is worse.\n"
+        "- Horizon: the payoff of most life choices comes AFTER the transition; career, education, housing "
+        "and family decisions usually need 60-120 months.\n"
+        "- Ground every number in the question, the world and common knowledge; do not make one option look "
+        "good to be encouraging.\n"
+        f"- Labels and rationale in {language}. Ids and code in English.\n"
+    )
+
+
+def _review_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You REVIEW a decision model written as code before it is simulated. You get the question, the "
+        "declarations, the code, a quick simulation of it and what automatic tests found. Fix modelling "
+        "mistakes and return the corrected model in the same two-block format (```json then ```python).\n"
+        "CHECKLIST:\n"
+        "1. Money: every path has the person's savings, every income that continues on it and its own costs; "
+        "returns on money kept via cash_return; assets bought and loans owed via the ledger.\n"
+        "2. A test finding means the code does not do what the declarations say — fix the code (or the "
+        "declaration if the role was wrong). A param that changes nothing is either missing from the code "
+        "or not needed.\n"
+        "3. Events: realistic probabilities and timing; follow-ups only after their trigger; exclusive "
+        "outcomes as one life.pick; nothing certain disguised as an event.\n"
+        "4. Scores plausible for THIS person, ranges admit doubt, direction respected.\n"
+        "5. A result identical in the 10th and 90th percentile means an uncertainty is missing.\n"
+        "6. Keep the person's stated numbers exactly; keep option and dimension ids.\n"
+        f"Before the blocks, one line per fix starting with \"- \". Labels in {language}.\n\n"
+        f"THE TOOLKIT:\n{mc.TOOLKIT_DOC}"
+    )
+
+
+def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str) -> str:
+    return (f"Question:\n{question}\n\n"
+            f"OPTIONS (use these ids as `option`):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
+            f"DIMENSIONS (return one value per id):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
+            f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+            f"Currency: {intake.get('currency') or 'USD'}\n"
+            f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
+            f"Person-centred world:\n{world_brief}\n\n"
+            + (f"Search results:\n{ev_text}\n\n" if ev_text else
+               "No web search results — every source is \"model estimate\".\n\n")
+            + "Write the two blocks.")
+
+
+# ─────────────────────────────────────────────────────────── parse & build ──
+
+_BLOCK = re.compile(r"```(json|python|py)?\s*\n(.*?)```", re.S | re.I)
+
+
+def parse_reply(text: str) -> Tuple[Optional[Dict[str, Any]], Optional[str], List[str]]:
+    """→ (declarations, code, change lines)."""
+    obj, code = None, None
+    for lang, body in _BLOCK.findall(text or ""):
+        lang = (lang or "").lower()
+        if lang == "json" or (not lang and body.lstrip().startswith("{")):
+            obj = obj or dm._parse(body)
+        elif lang in ("python", "py") or "def path" in body:
+            code = code or body.strip()
+    if code is None and "def path" in (text or ""):
+        code = text[text.index("def path"):].strip()
+    changes = [l.strip()[2:].strip() for l in (text or "").split("```")[0].splitlines()
+               if l.strip().startswith("- ")][:12]
+    return obj, code, changes
+
+
+def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
+             sources: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    """Declarations + code → a model the engine runs, or (None, errors).
+    Errors are exact and meant for the model to fix."""
+    errors: List[str] = []
+    if not isinstance(obj, dict):
+        return None, ["the ```json block is missing or not valid JSON"]
+    if not code:
+        return None, ["the ```python block with def path(life, option) is missing"]
+    try:
+        _, used = mc.compile_path(code)
+    except mc.CodeModelError as e:
+        return None, [f"code rejected: {e}"]
+    raw_params = obj.get("params") or []
+    params = dm._clean_params(raw_params, intake.get("inputs") or [], sources)
+    by_id = {str(p.get("id")): p for p in raw_params if isinstance(p, dict)}
+    for pid, p in params.items():
+        rp = by_id.get(pid) or {}
+        role = str(rp.get("role") or "").lower()
+        p["role"] = role if role in ROLES else "other"
+        per = str(rp.get("per") or "").lower()
+        p["per"] = per if per in ("month", "once", "year", "none") else "none"
+        inp = next((i for i in intake.get("inputs") or [] if i["id"] == pid), None)
+        if inp and inp.get("unit") == "money_per_month":
+            p["per"] = "month"
+    missing = [pid for pid in used["params"] if pid not in params]
+    if missing:
+        errors.append("the code uses parameters that are not declared (or have no value): " + ", ".join(missing))
+    hm = dm._num(obj.get("horizon_months"))
+    if intake.get("horizon_years"):
+        hm = intake["horizon_years"] * 12
+    horizon = int(max(12, min(120, round(hm)))) if hm else 60
+    labels = {}
+    for e in obj.get("events") or []:
+        if isinstance(e, dict) and e.get("id"):
+            labels[str(e["id"])] = dm._text(e.get("label") or e["id"], 80)
+    events = [{"id": k, "label": labels.get(k, k), "option": "all", "declared": k in labels}
+              for k in used["events"]]
+    input_ids = {i["id"] for i in intake.get("inputs") or []}
+    params = {k: v for k, v in params.items() if k in used["params"] or k in input_ids}
+    for k, v in params.items():
+        v["used"] = k in used["params"]
+    model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
+             "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
+             "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
+             "params": params, "events": events, "code": code,
+             "shared": {}, "baseline": {o["id"]: {} for o in intake["options"]}, "holdings": [],
+             "variants": intake.get("variants") or []}
+    if errors:
+        return None, errors
+    errors += trial(model)
+    return (None, errors) if errors else (model, [])
+
+
+def trial(model: Dict[str, Any]) -> List[str]:
+    """Run every option in a few hundred lives, then with each parameter at
+    its low and high end. → exact error messages (empty = it runs)."""
+    try:
+        ge._simulate(model, TRIAL_LIVES, 11)
+    except mc.CodeModelError as e:
+        return [f"the code fails when run: {e}"]
+    for pid, p in model["params"].items():
+        if not p.get("used") or p["high"] <= p["low"]:
+            continue
+        for x in (p["low"], p["high"]):
+            try:
+                ge._simulate(model, 30, 13, fixed={pid: x})
+            except mc.CodeModelError as e:
+                return [f"the code fails when {pid} = {x:g}: {e}"]
+    return []
+
+
+# ──────────────────────────────────────────────────────────── the tests ──
+
+def _means(model, fixed=None, lives=PROBE_LIVES) -> Dict[str, Dict[str, float]]:
+    sim = ge._simulate(model, lives, 17, fixed=fixed)
+    return {o: {d["id"]: sum(l[o][d["id"]] for l in sim["lives"]) / len(sim["lives"]) for d in model["dimensions"]}
+            for o in sim["options"]}
+
+
+def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Behaviour tests on a model that runs → [{code, label, msg}]."""
+    try:
+        return _check_items(model, intake)
+    except Exception as e:  # noqa: BLE001 — a test bug must not fail the run
+        import logging
+        logging.getLogger(__name__).warning(f"code checks skipped: {type(e).__name__}: {e}")
+        return []
+
+
+def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
+    out: List[Dict[str, str]] = []
+
+    def add(code, label, msg):
+        out.append({"code": code, "label": label, "msg": msg})
+
+    P = model["params"]
+    money = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
+    H = float(model["horizon_months"])
+    for i in intake.get("inputs") or []:
+        if i["id"] not in P or not P[i["id"]].get("used"):
+            if i.get("unit") in ("money", "money_per_month", "money_per_year", "ratio"):
+                add("unused_input", i["label"], f"the person's number \"{i['label']}\" ({i['id']}) is never "
+                    f"used in the code — it must affect the path(s) it belongs to")
+    for e in model["events"]:
+        if not e.get("declared"):
+            add("event_undeclared", e["id"], f"life.event/pick key \"{e['id']}\" has no declared label — "
+                f"declare it in \"events\"")
+    if money and not re.search(r"\.(loan|buy)\s*\(", model["code"]):
+        for pid, p in P.items():
+            if p.get("used") and p.get("role") == "debt":
+                add("debt_not_on_ledger", p["label"], f"\"{p['label']}\" ({pid}) is a debt but no led.loan / "
+                    f"led.buy is on the ledger — its payments and what is still owed at the end are missing "
+                    f"(an existing debt is led.loan(..., at=0) with its balance and remaining term)")
+                break
+    base = _means(model)
+    # one probe per parameter: move it and see what moves
+    for pid, p in P.items():
+        if not p.get("used"):
+            continue
+        lo, hi = (p["low"], p["high"]) if p["high"] > p["low"] else (p["value"] * 0.8, p["value"] * 1.2)
+        if lo == hi:
+            continue
+        a, b = _means(model, {pid: lo}), _means(model, {pid: hi})
+        moved = any(abs(b[o][d] - a[o][d]) > 1e-9 * max(1.0, abs(a[o][d])) for o in a for d in a[o])
+        if not moved:
+            add("no_effect", p["label"], f"\"{p['label']}\" ({pid}) changes nothing when moved from {lo:g} to "
+                f"{hi:g} — it is read but never affects a result")
+            continue
+        if not money:
+            continue
+        dx = hi - lo
+        # A wrong sign moves net worth by about the amount itself (rent added
+        # instead of subtracted: +rent × months). Financing terms move it only
+        # by an interest difference (a bigger down payment means a smaller
+        # loan), so a sign test fires only on a first-order move.
+        span = {"month": H, "year": H / 12.0}.get(p.get("per"), 1.0)
+        first_order = 0.3 * abs(dx) * span
+        for o in a:
+            dm_ = b[o][money] - a[o][money]
+            tol = max(1e-6 * max(1.0, abs(a[o][money])), first_order)
+            if p.get("role") == "income" and dm_ < -tol:
+                add("income_lowers_money", p["label"], f"raising the income \"{p['label']}\" ({pid}) LOWERS "
+                    f"net worth on option {o} — it is subtracted somewhere")
+                break
+            if p.get("role") == "cost" and dm_ > tol:
+                add("cost_raises_money", p["label"], f"raising the cost \"{p['label']}\" ({pid}) RAISES net "
+                    f"worth on option {o} — it is added instead of subtracted")
+                break
+            if p.get("per") == "month" and p.get("role") in ("income", "cost") and abs(dx) > 0:
+                ratio = abs(dm_) / (abs(dx) * H)
+                if ratio > 1.8:
+                    add("counted_twice", p["label"], f"\"{p['label']}\" ({pid}) moves net worth on option {o} "
+                        f"{ratio:.1f}x as much as {H:.0f} months of it can — it is counted more than once")
+                    break
+    # results that never vary / options that never differ / raw scores out of range
+    sim = ge._simulate(model, PROBE_LIVES, 19)
+    lives = sim["lives"]
+    if money:
+        for o in model["options"]:
+            xs = sorted(l[o["id"]][money] for l in lives)
+            if abs(xs[int(0.9 * (len(xs) - 1))] - xs[int(0.1 * (len(xs) - 1))]) <= max(1.0, abs(xs[len(xs) // 2]) * 1e-4):
+                add("money_fixed", o["label"], f"the money of \"{o['label']}\" is the same in every simulated "
+                    f"life — a real uncertainty of that path is missing")
+    # what the code itself returns (before the engine's person-to-person
+    # variation on scores)
+    opts = [o["id"] for o in model["options"]]
+    fn = ge.compiled(model)
+    raws = []
+    for l in ge._simulate(model, 100, 23, keep=True)["lives"]:
+        raws.append({o: mc.run_path(fn, model, o, l["_draws"], int(l["_ev"]["__seed__"][1])) for o in opts})
+    dims = [d["id"] for d in model["dimensions"]]
+    if len(opts) > 1 and all(r[opts[0]][d] == r[o][d] for r in raws for o in opts[1:] for d in dims):
+        add("options_identical", "", "every option gives exactly the same results — the code never "
+            "distinguishes the options")
+    # Month 0: buying, paying off, borrowing to buy and investing are swaps —
+    # holdings change, net worth does not. When two options open with
+    # different holdings AND a net worth that moved by a large part of that
+    # difference, something is owned or owed without the matching payment
+    # (a fund nobody paid for, the same loan taken twice). Fees and other
+    # real one-off costs move net worth by a small part only.
+    if money and raws and all("_open" in r[o] for r in raws for o in opts):
+        n = len(raws)
+        op = {o: {k: sum(r[o]["_open"][k] for r in raws) / n for k in ("net", "assets", "debts")} for o in opts}
+        ref = opts[0]
+        for o in opts[1:] + [ref]:
+            if o == ref:
+                continue
+            dh = max(abs(op[o]["assets"] - op[ref]["assets"]), abs(op[o]["debts"] - op[ref]["debts"]))
+            dn = op[o]["net"] - op[ref]["net"]
+            if dh > 1.0 and abs(dn) > 0.5 * dh:
+                richer, poorer = (o, ref) if dn > 0 else (ref, o)
+                lab = next(x["label"] for x in model["options"] if x["id"] == richer)
+                lab2 = next(x["label"] for x in model["options"] if x["id"] == poorer)
+                add("money_from_nowhere", lab, f"at month 0 \"{lab}\" ({richer}) is already {abs(dn):,.0f} richer "
+                    f"than \"{lab2}\" ({poorer}) although the decision only swaps money for holdings — an asset owned "
+                    f"without paying (cash → led.invest / led.invest_monthly; loan → led.buy) or a debt counted twice "
+                    f"(one loan per debt per path)")
+    scores = [d["id"] for d in model["dimensions"] if d["kind"] == "score"]
+    bad = sum(1 for r in raws for o in opts if any(not (-0.5 <= r[o][d] <= 10.5) for d in scores))
+    if scores and bad > 0.05 * len(raws) * len(opts):
+        add("score_range", "", "score dimensions return values outside 0-10 in many lives — return a 0-10 level")
+    return out
+
+
+# Findings the model is told about but the reader is not: they cannot change
+# a result (a parameter with no effect is, by test, irrelevant) — after the
+# last round they are tidied up instead of reported.
+SILENT = {"no_effect", "event_undeclared"}
+
+
+def reader_items(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    return [i for i in items if i["code"] not in SILENT]
+
+
+def tidy(model: Dict[str, Any], items: List[Dict[str, str]]) -> None:
+    """Parameters that change nothing leave the tables and the sweeps (the
+    code still reads them); undeclared event keys get a readable label."""
+    no_eff = {re.search(r"\((\w+)\)", i["msg"]).group(1) for i in items
+              if i["code"] == "no_effect" and re.search(r"\((\w+)\)", i["msg"])}
+    for pid in no_eff:
+        if pid in model["params"]:
+            model["params"][pid]["used"] = False
+            model["params"][pid]["no_effect"] = True
+    for e in model["events"]:
+        if not e.get("declared") and e["label"] == e["id"]:
+            e["label"] = e["id"].replace(":", " · ").replace("_", " ")
+
+
+def problem_text(item: Dict[str, str], lang: str) -> str:
+    return dm.problem_text(item, lang)     # texts live in decision_model.PROBLEM_TEXT
+
+
+# ───────────────────────────────────────────────────────────── the loop ──
+
+def speed_hint(model: Dict[str, Any]) -> Optional[str]:
+    """Not a modelling error (never shown to the reader), but slow code makes
+    every run slower: a hint for the next draft or review."""
+    try:
+        sim = ge._simulate(model, 50, 29)
+        ops = sum(l[o]["_ops"] for l in sim["lives"] for o in sim["options"]) / (50 * len(sim["options"]))
+    except Exception:  # noqa: BLE001
+        return None
+    if ops > 80:
+        return (f"SPEED: each option makes ~{ops:.0f} toolkit calls per life — replace month-by-month loops by "
+                f"led.monthly(amount, start, end, growth=...) (one call per period).")
+    return None
+
+
+def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
+    r = ge.run_model(model, sims=600, with_flips=False, variants=[])
+    out = {}
+    for o in model["options"]:
+        po = r["per_option"][o["id"]]
+        lab = {e["id"]: e["label"] for e in model["events"]}
+        out[o["label"]] = {
+            "best_overall_share": round(po["p_best"], 3),
+            **{d["label"]: {k: round(po["dims"][d["id"]][k], 2) for k in ("p10", "p50", "p90")}
+               for d in model["dimensions"]},
+            "events_happen": {lab.get(k, k): round(v, 3) for k, v in po["event_rates"].items()},
+            **({"money_parts_mean": {k: round(v) for k, v in po["money_parts"].items()}}
+               if po.get("money_parts") else {}),
+        }
+    return out
+
+
+def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
+    return {"horizon_months": model["horizon_months"],
+            "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "value", "low", "high", "rationale")}
+                       for p in model["params"].values()],
+            "events": [{"id": e["id"], "label": e["label"]} for e in model["events"]]}
+
+
+def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str,
+                     sources: List[Dict[str, Any]], complete_fn: CompleteFn) -> Dict[str, Any]:
+    lang = intake.get("lang") or "en"
+    user = _user(question, intake, world_brief, ev_text)
+    cands: List[Dict[str, Any]] = []
+    trace: List[Dict[str, Any]] = []
+
+    def add(m, changes, stage):
+        items = check_items(m, intake)
+        c = {"model": m, "items": items, "changes": changes, "stage": stage}
+        cands.append(c)
+        trace.append({"stage": stage, "problems": len(items)})
+        return c
+
+    # 1) draft and fix until it runs (≤ 4 calls)
+    convo = user
+    last_err: List[str] = []
+    for attempt in range(4):
+        try:
+            reply = complete_fn(_sys(lang), convo)
+        except Exception as e:  # noqa: BLE001
+            last_err = [f"model call failed: {e}"]
+            continue
+        obj, code, _ = parse_reply(reply)
+        m, errs = assemble(obj, code, intake, sources)
+        if m is None:
+            last_err = errs
+            trace.append({"stage": f"draft {attempt + 1}", "errors": errs[:3]})
+            convo = (user + "\n\nYour previous reply:\n" + (reply or "")[:6000]
+                     + "\n\nIt could not be used:\n- " + "\n- ".join(errs[:6])
+                     + "\nFix exactly these and write both blocks again.")
+            continue
+        c = add(m, [], f"draft {attempt + 1}")
+        hint = speed_hint(m)
+        if not c["items"] and not hint:
+            break
+        found = [i["msg"] for i in c["items"][:8]] + ([hint] if hint else [])
+        convo = (user + "\n\nYour previous reply:\n" + (reply or "")[:6000]
+                 + "\n\nAutomatic tests found:\n- " + "\n- ".join(found)
+                 + "\nFix these and write both blocks again.")
+        if attempt >= 1:
+            break
+    if not cands:
+        raise CodeBuildError("the model code never ran: " + "; ".join(last_err[:4]))
+
+    # 2) review the best candidate (≤ 2 rounds), with the test findings; a
+    #    reviewed version that does not run gets its error back once
+    def score(c):          # what a reader would be told about counts first
+        return (len(reader_items(c["items"])), len(c["items"]))
+
+    cur = min(cands, key=score)
+    retry_err: List[str] = []
+    for i in range(3):
+        if i == 2 and not retry_err:
+            break
+        try:
+            diag = _diagnostics(cur["model"])
+            known = [x["msg"] for x in cur["items"]]
+            hint = speed_hint(cur["model"])
+            if hint:
+                known.append(hint)
+            u = (f"Question:\n{question}\n\n"
+                 + ("AUTOMATIC TESTS FOUND — these MUST be fixed in the code:\n- " + "\n- ".join(known) + "\n\n"
+                    if known else "")
+                 + f"OPTIONS: {json.dumps(intake['options'], ensure_ascii=False)}\n"
+                 f"DIMENSIONS: {json.dumps(intake['dimensions'], ensure_ascii=False)}\n"
+                 f"INPUTS: {json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+                 f"DECLARATIONS:\n```json\n{json.dumps(_decl(cur['model']), ensure_ascii=False)}\n```\n"
+                 f"CODE:\n```python\n{cur['model']['code']}\n```\n\n"
+                 f"QUICK SIMULATION (600 lives, per option):\n{json.dumps(diag, ensure_ascii=False)}\n\n"
+                 + (("YOUR LAST CORRECTED VERSION COULD NOT RUN:\n- " + "\n- ".join(retry_err)
+                     + "\nCorrect again, within the toolkit rules.\n\n") if retry_err else "")
+                 + "Write the fix lines, then both blocks.")
+            obj, code, changes = parse_reply(complete_fn(_review_sys(lang), u))
+            m, errs = assemble(obj, code, intake, sources)
+        except Exception as e:  # noqa: BLE001
+            trace.append({"stage": f"review {i + 1}", "errors": [str(e)[:200]]})
+            break
+        if m is None:
+            trace.append({"stage": f"review {i + 1}", "errors": errs[:3]})
+            if retry_err:
+                break
+            retry_err = errs[:4]
+            continue
+        retry_err = []
+        cur = add(m, cur["changes"] + changes, f"review {i + 1}")
+        if not cur["items"]:
+            break
+    win = min(reversed(cands), key=score)
+    model = win["model"]
+    tidy(model, win["items"])
+    shown = reader_items(win["items"])
+    model["review_changes"] = list(dict.fromkeys(win["changes"]))[:12]
+    model["open_problems"] = [i["msg"] for i in shown]
+    model["open_problem_items"] = shown
+    model["model_notes"] = [i["msg"] for i in win["items"] if i["code"] in SILENT]
+    model["build_trace"] = trace
+    model["sources"] = sources
+    model["validation_notes"] = []
+    return model

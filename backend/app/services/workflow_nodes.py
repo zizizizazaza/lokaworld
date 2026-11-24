@@ -2888,7 +2888,7 @@ def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
     generic = intake["template"] == "generic"
     ctx.emit(node.id, 10, "Building the decision model" if generic else "Setting base rates and payoffs")
     info = p2.build_inputs(ctx.requirement, intake, world,
-                           _personal_llm(4000, 0.2) if generic else _personal_llm(3000, 0.2),
+                           _personal_llm(6000, 0.2) if generic else _personal_llm(3000, 0.2),
                            _personal_search_fn(node))
     ctx.save(pp.F_ASSUMPTIONS, info)
     ctx.artifacts["assumptions"] = info

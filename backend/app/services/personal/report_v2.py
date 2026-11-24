@@ -363,11 +363,11 @@ def _g_costs(res, model, f) -> str:
         lines.append(f.t(f"钱上：「{ol[b]}」比「{ol[r]}」平均{'多' if diff >= 0 else '少'} {f.money(abs(diff))}。",
                          f"Money: \"{ol[b]}\" averages {f.money(abs(diff))} {'more' if diff >= 0 else 'less'} than \"{ol[r]}\"."))
         lines.append("")
-    if money and (model.get("holdings") or model.get("cash_return")) and all(
+    if money and (model.get("holdings") or model.get("cash_return") or model.get("code")) and all(
             "money_parts" in res["per_option"][o["id"]] for o in res["options"]):
         H = res["horizon_months"]
-        lines += [f.t(f"{fmt_val('months', H, f)}后的{money['label']}由什么构成（平均值；净资产 = 现金 + 资产 − 负债）：",
-                      f"What {money['label']} at {fmt_val('months', H, f)} is made of (averages; net = cash + assets − debts):"),
+        lines += [f.t(f"「{money['label']}」由什么构成（第 {fmt_val('months', H, f)}末的平均值；净资产 = 现金 + 资产 − 负债）：",
+                      f"What \"{money['label']}\" is made of (averages at month {H}; net = cash + assets − debts):"),
                   "", f"| {f.t('选项', 'Option')} | {f.t('现金（含收益）', 'Cash (with returns)')} | {f.t('资产', 'Assets')} | "
                       f"{f.t('负债', 'Debts')} | {f.t('合计', 'Net')} |", "|---|---|---|---|---|"]
         for o in res["options"]:
@@ -387,6 +387,8 @@ def _g_costs(res, model, f) -> str:
         po = res["per_option"][o["id"]]
         for e in model["events"]:
             if e["id"] in po["event_rates"]:
+                if model.get("code") and po["event_rates"][e["id"]] <= 0:
+                    continue          # checked on this path but never happens here
                 tag = f.t("（之后转向「", " (then switches to \"") + ol.get(e["switch_to"], "") + f.t("」）", "\")") if e.get("switch_to") else ""
                 lines.append(f"| {o['label']} | {e['label']}{tag} | {f.pct(po['event_rates'][e['id']])} |")
     sw = [(o, res["per_option"][o["id"]]["switch_rate"]) for o in res["options"] if res["per_option"][o["id"]]["switch_rate"] > 0.005]
@@ -488,6 +490,8 @@ def _g_assumptions(res, model, f) -> str:
               f"| {f.t('参数', 'Parameter')} | {f.t('取值（合理区间）', 'Value (range)')} | {f.t('可信度', 'Credibility')} | {f.t('理由', 'Why')} |",
               "|---|---|---|---|"]
     for pid, p in model["params"].items():
+        if p.get("no_effect"):
+            continue                  # tested: moving it changes no result
         k = p["kind"]
         val = fmt_val(k, p["value"], f)
         before = fmt_val(k, p.get("value_before_agents"), f) if p.get("agent_adjusted") else None
@@ -528,7 +532,7 @@ def _g_assumptions(res, model, f) -> str:
                           f"related conclusions with care.")]
     chk = [(o, res["check"][o["id"]]) for o in res["options"] if res["check"][o["id"]].get("money_mean_analytic") is not None
            and res["check"][o["id"]].get("money_mean_mc") is not None]
-    ledger = bool(model.get("holdings") or model.get("cash_return"))
+    ledger = bool(model.get("holdings") or model.get("cash_return") or model.get("code"))
     ledger_zh = ("钱按期末净资产算：现金 + 持有的资产 − 还欠的债。现金包括所有收支，从到账那个月起按理财收益复利；"
                  "资产按购入价和年涨跌幅计算期末价值；贷款的月供和期末剩余欠款由代码按本金、利率和还款额计算。") if ledger else ""
     ledger_en = ("Money is net worth at the horizon: cash + assets held − debts owed. Cash includes every flow, "
@@ -540,7 +544,10 @@ def _g_assumptions(res, model, f) -> str:
         f"每一遍人生在每个 0–10 评分上再加一个个人差异（标准差 1 分）——同一条路，不同的人感受不同。"
         f"{ledger_zh}"
         f"综合比较把每个维度在全部人生里标准化后按权重相加。翻转点：逐个参数扫过区间、其余照常随机，找领先变成落后的位置。"
-        f"模型先由 AI 起草，代码校验后再按清单自检一轮（每个选项的收支是否建全、资产是否计入、是否漏掉不确定性）。",
+        + (f"模型由 AI 写成一段模拟代码，只能调用经过测试的记账和随机工具；代码先在受限环境里试跑，再逐个参数做行为测试"
+           f"（参数不起作用、收入越高净资产反而越低、支出越高净资产反而越高、重复计算、结果从不变化等），发现问题就让 AI 修正后重测。"
+           if model.get("code") else
+           f"模型先由 AI 起草，代码校验后再按清单自检一轮（每个选项的收支是否建全、资产是否计入、是否漏掉不确定性）。"),
         f"Monte Carlo, {res['sims']:,} lives (seed {res['seed']}). Each uncertain parameter is drawn from a triangular "
         f"distribution on its range (mode = the assumed value); each event happens with its probability, at a uniform "
         f"time in its window; a give-up event moves the path onto the other option's baseline from that month. Each "
@@ -548,8 +555,13 @@ def _g_assumptions(res, model, f) -> str:
         f"differently. {ledger_en}"
         f"The overall comparison standardises each dimension across all lives and adds them by weight. "
         f"Flip points: each parameter is swept across its range with everything else random, to find where the lead "
-        f"changes sign. The model is drafted by AI, validated by code, then reviewed once against a checklist "
-        f"(every option's own income and costs, assets counted, no missing uncertainty).")]
+        f"changes sign. "
+        + ("The model is written by AI as simulation code that may only call a tested ledger and luck toolkit; "
+           "it is trial-run in a restricted sandbox, then every parameter is probed (no effect, income lowering "
+           "net worth, cost raising it, double counting, results that never vary) and the AI fixes what the tests "
+           "find." if model.get("code") else
+           "The model is drafted by AI, validated by code, then reviewed once against a checklist "
+           "(every option's own income and costs, assets counted, no missing uncertainty)."))]
     if chk:
         lines += ["", f.t("核对：", "Check: ") + ("；" if f.zh else "; ").join(
             f.t(f"「{o['label']}」钱的平均值 模拟 {f.money(c['money_mean_mc'])} / 公式 {f.money(c['money_mean_analytic'])}",

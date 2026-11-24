@@ -244,7 +244,8 @@ def test_shared_money_counts_once_per_option_and_cashless_money_is_rejected():
     assert model is None and any("no option-specific cash flows" in p for p in problems)
 
 
-def test_build_model_repairs_then_fails_loudly():
+def test_build_model_repairs_then_fails_loudly(monkeypatch):
+    monkeypatch.setenv("LOKA_PERSONAL_CODE_MODEL", "0")      # the JSON schema builder
     calls = []
 
     def bad(s, u):
@@ -296,7 +297,8 @@ def test_soft_checks_catch_unused_stated_money_and_positive_costs():
         (35000 - (200 + 300 + 500) / 3) * model["horizon_months"], rel=1e-9)
 
 
-def test_build_model_redrafts_on_soft_problems_and_keeps_a_valid_fallback():
+def test_build_model_redrafts_on_soft_problems_and_keeps_a_valid_fallback(monkeypatch):
+    monkeypatch.setenv("LOKA_PERSONAL_CODE_MODEL", "0")      # the JSON schema builder
     it = _intake()
     it["inputs"].append({"id": "monthly_rent", "label": "月租", "value": 5500, "unit": "money_per_month", "stated": True})
     calls = []

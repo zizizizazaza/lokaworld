@@ -385,7 +385,20 @@ def _sec_variants(res, f) -> str:
     return "\n".join(lines)
 
 
+_ID_IN_PARENS = re.compile(r"\s*[（(]\s*[a-z][a-z0-9]*(?:_[a-z0-9]+)+\s*[）)]")
+
+
+def _no_ids(text: Any) -> str:
+    """The world builder sometimes echoes input ids: "MBA后薪资（post_mba_salary）"."""
+    return _ID_IN_PARENS.sub("", str(text or ""))
+
+
 def _sec_world(world: Dict[str, Any], f: Fmt, note: str) -> str:
+    world = {**world,
+             "summary": _no_ids(world.get("summary")),
+             "nodes": [{**n, "role": _no_ids(n.get("role", ""))} for n in world.get("nodes", [])],
+             "key_variables": [_no_ids(v) for v in world.get("key_variables") or []],
+             "risks": [_no_ids(r) for r in world.get("risks") or []]}
     lines = [f"## 7. {f.t('这个人的世界', 'The world around this person')}", ""]
     if world.get("summary"):
         lines += [world["summary"], ""]

@@ -128,3 +128,11 @@ def test_catches_text_the_renderer_drops():
     # by data_adapter._strip_bilingual_quotes
     md = GOOD.replace("正文。", '他说"这条路风险很大而且很难回头"(risky) 然后离开了。')
     assert "text_dropped" in _codes(md)
+
+
+def test_world_section_drops_echoed_parameter_ids():
+    import decision_report as dr
+    world = {"summary": "s", "nodes": [{"name": "我", "kind": "self", "role": "月薪（monthly_salary）"}],
+             "key_variables": ["MBA毕业后薪资（post_mba_salary）", "Income (monthly_income)"], "risks": []}
+    sec = dr._sec_world(world, rv.Fmt("zh", "CNY"), "")
+    assert "post_mba_salary" not in sec and "monthly_salary" not in sec and "MBA毕业后薪资" in sec

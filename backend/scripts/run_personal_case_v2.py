@@ -55,7 +55,7 @@ def main() -> int:
 
     llm_intake = v1.make_complete_fn(1800, 0.1)
     llm_world = v1.make_complete_fn(2500, 0.3)
-    llm_model = v1.make_complete_fn(4000, 0.2)
+    llm_model = v1.make_complete_fn(6000, 0.2)
     llm_agent = v1.make_complete_fn(400, 0.7)
     llm_cast = v1.make_complete_fn(4000, 0.4)
     llm_report = v1.make_complete_fn(3000, 0.5)

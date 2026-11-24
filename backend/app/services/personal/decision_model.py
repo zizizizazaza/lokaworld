@@ -147,8 +147,10 @@ def _intake_sys(lang: str) -> str:
         "NEVER invent a value: for up to 4 IMPORTANT numbers the text does not give, "
         "add an entry with value null and stated=false. Percent values are 0-100.\n"
         "- dimensions: what the outcome should be judged on for THIS person, 1-4 of "
-        "them. Use kind \"money\" (at most one: net money over the horizon) only when "
-        "money matters to the choice; use kind \"score\" (0-10) for things like "
+        "them. Whenever the text gives money numbers (savings, income, prices, costs) "
+        "or the choice clearly moves money, include exactly ONE kind \"money\" dimension "
+        "(net worth at the horizon) — do not replace it by a \"financial security\" score; "
+        "without money in the question, use none. Use kind \"score\" (0-10) for things like "
         "wellbeing, relationship, health, career growth, regret. Weights 1-5 reflect "
         "what the text says the person cares about (default 3). Prefer labels where "
         "higher is better (\"financial security\", not \"financial pressure\"); if a "
@@ -1258,6 +1260,15 @@ PROBLEM_TEXT = {
     "monthly_to_shared": ("「{label}」想改变的收入在共同部分，改不到",
                           "\"{label}\" tries to replace an income that is shared and is not affected"),
     "holding_invalid": ("资产或贷款「{label}」信息不全，没有计入", "The holding \"{label}\" is incomplete and was left out"),
+    "no_effect": ("「{label}」在模型里不起任何作用", "\"{label}\" has no effect in the model"),
+    "income_lowers_money": ("收入「{label}」越高，净资产反而越低", "A higher income \"{label}\" lowers net worth"),
+    "cost_raises_money": ("支出「{label}」越高，净资产反而越高", "A higher cost \"{label}\" raises net worth"),
+    "counted_twice": ("「{label}」被重复计算了", "\"{label}\" is counted more than once"),
+    "options_identical": ("所有选项的结果完全一样", "Every option gives the same result"),
+    "money_from_nowhere": ("「{label}」一开始就多出一份没付钱的资产", "\"{label}\" starts with an asset nobody paid for"),
+    "debt_not_on_ledger": ("负债「{label}」没有记进账本，期末欠款没算", "The debt \"{label}\" is not on the ledger"),
+    "score_range": ("评分超出了 0–10", "Scores fall outside 0-10"),
+    "event_undeclared": ("事件「{label}」没有说明", "The event \"{label}\" has no label"),
     "certain_event": ("「{label}」在每一遍人生里都会发生，可能漏了“在某事之后才发生”",
                       "\"{label}\" happens in every life — probably a follow-up missing its trigger"),
 }
@@ -1382,7 +1393,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     intake = monthly_intake(intake)          # the engine runs per month
     if complete_fn is None:
         from ..llm_adapter import complete as _c  # type: ignore
-        complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=4000)  # noqa: E731
+        complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=6000)  # noqa: E731
     sources: List[Dict[str, Any]] = []
     ev_text = ""
     if search_fn is not None:
@@ -1412,6 +1423,21 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
             + (f"Search results:\n{ev_text}\n\n" if ev_text else
                "No web search results — every source is \"model estimate\".\n\n")
             + "Output the JSON object.")
+    # The model as CODE first (code_builder): any kind of question, tested by
+    # behaviour, no schema to outgrow. The JSON schema below is the fallback
+    # when no version of the code runs.
+    code_fallback = None
+    if use_code_model():
+        try:
+            from . import code_builder as cb
+        except ImportError:
+            import code_builder as cb  # type: ignore
+        try:
+            m = cb.build_code_model(question, intake, world_brief, ev_text, sources, complete_fn)
+            m["searched"] = search_fn is not None
+            return m
+        except cb.CodeBuildError as e:
+            code_fallback = str(e)[:300]
     # Every model that validates is a candidate, scored by the code checks;
     # the best one wins (a later round can make a model worse).
     cands: List[Dict[str, Any]] = []          # {"model", "soft", "problems", "changes", "stage"}
@@ -1466,4 +1492,12 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     model["build_trace"] = [{"stage": c["stage"], "problems": len(c["soft"])} for c in cands]
     model["searched"] = search_fn is not None
     model["validation_notes"] = win["problems"]
+    if code_fallback:
+        model["code_fallback"] = code_fallback
     return model
+
+
+def use_code_model() -> bool:
+    """Code models unless LOKA_PERSONAL_CODE_MODEL=0 (the JSON schema builder)."""
+    import os
+    return os.environ.get("LOKA_PERSONAL_CODE_MODEL", "1") != "0"

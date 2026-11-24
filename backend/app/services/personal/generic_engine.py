@@ -83,8 +83,11 @@ def _draw_life(model: Dict[str, Any], rng: random.Random,
         x = _tri(rng, p["low"], p["value"], p["high"])
         draws[pid] = fixed[pid] if fixed and pid in fixed else x
     ev = {}
+    if model.get("code"):
+        # code models draw their luck from a per-life seed (model_code.Life)
+        ev["__seed__"] = (True, float(rng.getrandbits(52)))
     groups: Dict[str, List[float]] = {}         # group → [shared draw, probability used so far]
-    for e in model["events"]:
+    for e in ([] if model.get("code") else model["events"]):
         p = max(0.0, min(1.0, _val(e["prob"], draws)))
         u, v = rng.random(), rng.random()
         w0, w1 = e["window"]
@@ -288,6 +291,41 @@ def _hist(xs: List[float], bins: int = 12) -> Dict[str, Any]:
     return {"edges": [lo + i * w for i in range(bins + 1)], "counts": counts}
 
 
+_COMPILED: Dict[str, Any] = {}
+
+
+def compiled(model: Dict[str, Any]):
+    """The model's path() function, compiled once per code text."""
+    code = model["code"]
+    fn = _COMPILED.get(code)
+    if fn is None:
+        try:
+            from . import model_code as mc
+        except ImportError:
+            import model_code as mc  # type: ignore
+        fn = _COMPILED[code] = mc.compile_path(code)[0]
+        if len(_COMPILED) > 200:
+            _COMPILED.pop(next(iter(_COMPILED)))
+    return fn
+
+
+def _code_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
+                  ev: Dict[str, Tuple[bool, float]]) -> Dict[str, Any]:
+    try:
+        from . import model_code as mc
+    except ImportError:
+        import model_code as mc  # type: ignore
+    r = mc.run_path(compiled(model), model, oid, draws, int(ev["__seed__"][1]))
+    for d in model["dimensions"]:
+        if d["kind"] == "score":
+            r[d["id"]] = max(0.0, min(10.0, r[d["id"]] + draws.get(f"~{oid}~{d['id']}", 0.0)))
+    hits = r.pop("_hits")
+    r["_hits"] = hits
+    r["events"] = [k for k, t in hits.items() if t is not None]
+    r["switched"], r["t_switch"] = None, None
+    return r
+
+
 def _simulate(model: Dict[str, Any], sims: int, seed: int,
               fixed: Optional[Dict[str, float]] = None, keep: bool = False,
               cancel_check=None) -> Dict[str, Any]:
@@ -298,7 +336,8 @@ def _simulate(model: Dict[str, Any], sims: int, seed: int,
         if cancel_check and i % 2000 == 0:
             cancel_check()
         draws, ev = _draw_life(model, rng, fixed)
-        row = {o: _option_outcome(model, o, draws, ev) for o in opts}
+        row = {o: (_code_outcome(model, o, draws, ev) if model.get("code") else _option_outcome(model, o, draws, ev))
+               for o in opts}
         if keep:
             row["_draws"] = draws
             row["_ev"] = ev
@@ -360,9 +399,17 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
                            "p90": _pct(xs, 0.9), "p_best": dim_win[d["id"]][o] / n,
                            "hist": _hist(xs)}
         ev_rate = {}
-        for e in model["events"]:
-            if e["option"] in (o, "all"):
-                ev_rate[e["id"]] = sum(1 for l in lives if e["id"] in l[o]["events"]) / n
+        if model.get("code"):
+            # code: an event "belongs" to an option when that path checks it
+            checked = []
+            for l in lives[:500]:
+                checked += [k for k in l[o]["_hits"] if k not in checked]
+            for k in checked:
+                ev_rate[k] = sum(1 for l in lives if l[o]["_hits"].get(k) is not None) / n
+        else:
+            for e in model["events"]:
+                if e["option"] in (o, "all"):
+                    ev_rate[e["id"]] = sum(1 for l in lives if e["id"] in l[o]["events"]) / n
         per[o] = {"dims": dd, "utility_mean": sum(utils[o]) / n, "p_best": best_count[o] / n,
                   "switch_rate": sum(1 for l in lives if l[o]["switched"]) / n,
                   "event_rates": ev_rate}
@@ -389,7 +436,7 @@ def _share_better(model, sim, consts, a: str, b: str) -> float:
 
 def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                 sims: int = SWEEP_SIMS, seed: int = DEFAULT_SEED, points: int = SWEEP_POINTS,
-                max_full: int = 8, cancel_check=None) -> List[Dict[str, Any]]:
+                max_full: int = 8, screen_sims: int = 600, cancel_check=None) -> List[Dict[str, Any]]:
     """Sweep each uncertain parameter across [low, high] (others still drawn)
     and report the gap best − runner-up at each end and where it crosses 0.
 
@@ -399,7 +446,7 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
              if p.get("used") and p["high"] > p["low"]]
     screen = []
     for pid, p in cands:
-        g = [_gap_between(model, _simulate(model, 600, seed, fixed={pid: x}, cancel_check=cancel_check),
+        g = [_gap_between(model, _simulate(model, screen_sims, seed, fixed={pid: x}, cancel_check=cancel_check),
                           consts, best, runner) for x in (p["low"], p["high"])]
         screen.append((abs(g[1] - g[0]), pid, p))
     screen.sort(key=lambda t: -t[0])
@@ -429,13 +476,13 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
 
 
 def auto_variants(model: Dict[str, Any], consts, best: str, runner: str, *,
-                  seed: int = DEFAULT_SEED, k: int = 2) -> List[Dict[str, Any]]:
+                  seed: int = DEFAULT_SEED, k: int = 2, n: int = 800) -> List[Dict[str, Any]]:
     """When the person asked for no what-if: the k numbers (theirs first, then
     estimated money / odds / durations — not subjective scores) whose change
     of 30% (probabilities: 15 points) moves the outcome most, each in the
     direction that helps the runner-up."""
     zh = model.get("lang") == "zh"
-    base_gap = _gap_between(model, _simulate(model, 800, seed), consts, best, runner)
+    base_gap = _gap_between(model, _simulate(model, n, seed), consts, best, runner)
     cands = []
     for pid, p in model["params"].items():
         if not p.get("used") or p["kind"] in ("score",) or not p.get("value"):
@@ -449,7 +496,7 @@ def auto_variants(model: Dict[str, Any], consts, best: str, runner: str, *,
         for x, sign in alts:
             if x == v:
                 continue
-            g = _gap_between(model, _simulate(model, 800, seed, fixed={pid: x}), consts, best, runner)
+            g = _gap_between(model, _simulate(model, n, seed, fixed={pid: x}), consts, best, runner)
             if best_alt is None or g < best_alt[1]:
                 best_alt = (x, g, sign)
         if best_alt is None:
@@ -473,8 +520,8 @@ def analytic_money(model: Dict[str, Any], oid: str) -> Optional[float]:
     """Closed-form E[money] for an option whose path has no switch events and
     whose event probabilities and effects are independent params."""
     dims = [d for d in model["dimensions"] if d["kind"] == "money"]
-    if not dims:
-        return None
+    if not dims or model.get("code"):
+        return None                     # code models have no closed form to check against
     if any(e["option"] == oid and e.get("switch_to") for e in model["events"]):
         return None
     if any(e["option"] in (oid, "all") and any(ef.get("monthly_to") is not None for ef in e["effects"])
@@ -520,7 +567,13 @@ def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str
         l = lives[order[int(q * (len(order) - 1))]]
         o = l[oid]
         timeline = []
-        for e in model["events"]:
+        if model.get("code"):
+            labels = {e["id"]: e["label"] for e in model["events"]}
+            for k, t in (o.get("_hits") or {}).items():
+                if t is not None:
+                    timeline.append({"event": k, "label": labels.get(k, k), "month": round(t, 1),
+                                     "option": oid, "switch_to": None})
+        for e in ([] if model.get("code") else model["events"]):
             hit, t = l["_ev"][e["id"]]
             if e["id"] in o["events"] or (e["id"] == o.get("switched")):
                 timeline.append({"event": e["id"], "label": e["label"], "month": round(t, 1),
@@ -543,6 +596,20 @@ def prepare_storylines(model: Dict[str, Any], k: int = 3, *, sims: int = 2000,
     return pick_storylines(model, sim, consts, option or model["options"][0]["id"], k)
 
 
+def _budget(model: Dict[str, Any], lives: List[Dict[str, Any]], sims: int) -> Dict[str, int]:
+    ops = 0.0
+    if model.get("code") and lives:
+        sample = lives[:500]
+        ops = sum(l[o]["_ops"] for l in sample for o in l if not o.startswith("_")) / len(sample)
+    if ops <= 80:
+        tier = {"sweep": SWEEP_SIMS, "screen": 600, "probe": 800, "variant": sims}
+    elif ops <= 400:
+        tier = {"sweep": 800, "screen": 400, "probe": 500, "variant": min(sims, 6000)}
+    else:
+        tier = {"sweep": 400, "screen": 200, "probe": 300, "variant": min(sims, 3000)}
+    return {**tier, "ops_per_life": round(ops)}
+
+
 def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DEFAULT_SEED,
               variants: Optional[List[Dict[str, Any]]] = None, with_flips: bool = True,
               cancel_check=None) -> Dict[str, Any]:
@@ -560,21 +627,26 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get(mid) or {}).get("mean"),
                               "money_mean_analytic": analytic_money(model, o["id"])}
                     for o in model["options"]}
+    # Code models can be heavier (month-by-month loops): the follow-up runs
+    # are sized by how many toolkit calls a life makes — deterministic, so the
+    # same model always gets the same numbers on any machine.
+    budget = _budget(model, base["lives"], sims)
+    res["budget"] = budget
     if with_flips and summ["runner_up"]:
-        res["flips"] = flip_points(model, consts, summ["best"], summ["runner_up"],
-                                   seed=seed, cancel_check=cancel_check)
+        res["flips"] = flip_points(model, consts, summ["best"], summ["runner_up"], seed=seed,
+                                   sims=budget["sweep"], screen_sims=budget["screen"], cancel_check=cancel_check)
     else:
         res["flips"] = []
     var_out = []
     vlist = variants if variants is not None else (model.get("variants") or [])
     if variants is None and not vlist and with_flips and summ["runner_up"]:
-        vlist = auto_variants(model, consts, summ["best"], summ["runner_up"], seed=seed)
+        vlist = auto_variants(model, consts, summ["best"], summ["runner_up"], seed=seed, n=budget["probe"])
         res["variants_auto"] = bool(vlist)
     for v in vlist:
         change = {k: float(x) for k, x in (v.get("change") or {}).items() if k in model["params"]}
         if not change:
             continue
-        sim = _simulate(model, sims, seed, fixed=change, cancel_check=cancel_check)
+        sim = _simulate(model, budget["variant"], seed, fixed=change, cancel_check=cancel_check)
         s = _summarise(model, sim, consts)
         var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change, "auto": bool(v.get("auto")),
                         "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
