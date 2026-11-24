@@ -301,6 +301,7 @@ export function personalFromBundle(decision) {
     world: decision.world || null,
     assumptions: decision.assumptions ? {
       params: decision.assumptions.params, sources: (decision.assumptions.sources || []).length,
+      filled_profile: decision.assumptions.filled_profile || null,
     } : null,
     decision: r.headline ? {
       p_success: h.p_success_mc, runway_months: r.runway_months, ev_try: h.ev_try, ev_job: h.ev_job,
