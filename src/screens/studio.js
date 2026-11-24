@@ -19,9 +19,14 @@ import { getUser, getUserDisplay, isLoggedIn } from '../lib/auth.js';
 import { openLoginModal } from '../components/login_modal.js';
 import { applyEvidence, renderEvidenceSummaryHtml } from '../lib/evidence.js';
 import {
-  streamTriageIntake, analyzeTopic, planWorkflow, runWorkflow, pollRun,
+  streamTriageIntake, analyzeTopic, analyzePersonal, planWorkflow, runWorkflow, pollRun,
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
+import {
+  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_CSS, emptyPersonal, personalBlocking,
+  personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
+  PROFILE_FIELDS, fmtPct, fmtMoney,
+} from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
 import { IS_LOCAL_DEV } from '../lib/invite.js';
@@ -80,13 +85,19 @@ const LENSES = {
 //   Frame the Core → Map the Ecosystem → Populate the World →
 //   Run the Simulation → Distill the Insights.
 // Drives the persistent "Task Progress N/5" header and the run choreography.
-const STAGES = [
+const ECON_STAGES = [
   { slug: 'groups', name: 'Core Organizations', out: 'Define the core organizations that drive the outcome' },
   { slug: 'dimensions', name: 'Stakeholder Groups', out: 'Map the affected groups around the decision core' },
   { slug: 'populate', name: 'Populate the World', out: 'Turn stakeholders into personas, core organizations highlighted' },
   { slug: 'simulate', name: 'Run the Simulation', out: 'Agents post, reply and influence each other across the rounds' },
   { slug: 'distill', name: 'Distill the Insights', out: 'Aggregate the whole run into one decision report' },
 ];
+// The stage list the progress header shows. Swapped (never mutated) by
+// setSimKind() inside the screen when the user picks 个人决策, so every
+// STAGES[...] read picks up the current mode's list. Both lists have 5 steps.
+let STAGES = ECON_STAGES;
+const PERSONAL_PROMPT = 'Describe the decision in your own words — who the person is, the options, and the '
+  + 'numbers you know (savings, offer, how many tries so far). The example below is pre-filled, just hit send.';
 
 // The old Scenario page's config fields — now collected conversationally
 // (focus areas) or left as adjustable defaults, then all surfaced together
@@ -441,6 +452,10 @@ export function createStudio(onExit, onProfile) {
   // ── State ────────────────────────────────────────────────────────────
   const state = {
     phase: 'scenario',            // scenario | simulating | report
+    // 经济模拟 / 个人决策 — chosen with the toggle above the composer, never
+    // inferred. Survives start() so a new session keeps the user's last pick.
+    simKind: 'economic',
+    personal: null,               // personal mode: the profile card's data (analyze-personal → user edits)
     activeSession: null,          // nav rail — which Recents item is loaded (null = current/new)
     role: null,                   // individual | organization
     lens: 'investor',             // active perspective in report
@@ -509,6 +524,7 @@ export function createStudio(onExit, onProfile) {
     pending: false,      // Run clicked, plan/run still in flight (mock beats freeze)
     active: false,       // run_id obtained — timeline events drive the UI
     runId: null,
+    personal: {},        // personal mode: step outputs from the timeline (see studio_personal.js)
     cursor: 0,           // timeline event cursor (max consumed event id)
     agentTotal: 0,       // from agents_total
     agentIds: new Set(), // dedup for agent_spawned (marked at enqueue time)
@@ -715,6 +731,7 @@ export function createStudio(onExit, onProfile) {
     LIVE.appendedRound = 0; LIVE.axes = []; LIVE.axisOwner = null; LIVE.axesUserSeeded = false; LIVE.allTopics = []; LIVE.reportSections = [];
     LIVE.reportTotal = 0; LIVE.reportProgress = 0; LIVE.reportCurrent = '';
     LIVE.projectId = null; LIVE.stopped = false;
+    LIVE.personal = {};   // personal mode: {profile, world, assumptions, decision, report} from the timeline
     LIVE.simQueued = false; LIVE.simQueuedMin = 0; LIVE.simQueuedPos = 0;
     _population = null;
     _realProfilesLoaded = false; _realProfilesPromise = null;
@@ -1258,7 +1275,43 @@ export function createStudio(onExit, onProfile) {
           try { if (dimsCardEl) recordDimsCard(); } catch (_) { /* card refresh is cosmetic */ }
         }
         break;
+      case 'personal_profile':
+        // A reattached run arrives with whatever mode the shell was in —
+        // the first personal event is proof of what this run is.
+        if (!isPersonal()) { setSimKind('personal'); if (state.simStarted) state.tab = 'run'; }
+        LIVE.personal.profile = d;
+        bumpPersonal(1);
+        break;
+      case 'self_world_built': {
+        LIVE.personal.world = d;
+        const n = (d.nodes || []).filter((x) => x.kind !== 'self').length;
+        bubble('sys', `✓ Mapped the person's world — ${n} people, organisations and forces around the decision.`);
+        bumpPersonal(2);
+        break;
+      }
+      case 'assumptions_ready': {
+        LIVE.personal.assumptions = d;
+        const pr = d.params || {};
+        const base = pr.base_success_rate ? fmtPct(pr.base_success_rate.value) : '—';
+        const cur = ((LIVE.personal.profile || {}).profile || {}).currency || 'USD';
+        const burn = (d.filled_profile || {}).monthly_burn;
+        bubble('sys', `✓ Assumptions set — a typical attempt like this works ${base} of the time`
+          + `${burn ? `; monthly living cost not given, estimated at ${fmtMoney(burn, cur)}` : ''}`
+          + `${d.sources ? '' : ' (model estimates — no web sources this run)'}.`);
+        bumpPersonal(3);
+        break;
+      }
+      case 'decision_ready':
+        LIVE.personal.decision = d;
+        bubble('sys', `✓ Simulated 10,000 parallel lives — the next attempt works in <strong>${fmtPct(d.p_success)}</strong> of them. Writing the report…`);
+        bumpPersonal(4);
+        break;
+      case 'report_ready':
+        LIVE.personal.report = d;
+        bumpPersonal(4);
+        break;
       case 'node_started': {
+        if (isPersonal()) break;
         // The populate card appears when the backend actually starts
         // generating agents — not minutes earlier at Run-click (a 0/100 bar
         // hanging through stakeholder expansion read as a stall).
@@ -1272,6 +1325,7 @@ export function createStudio(onExit, onProfile) {
         break;
       }
       case 'node_completed': {
+        if (isPersonal()) break;
         const nid = String(ev.node_id || '').toLowerCase();
         // Stakeholder expansion done → Stage 2 (Stakeholder Groups) complete,
         // Stage 3 (Populate the World: ontology → world → agents) active.
@@ -1490,8 +1544,10 @@ export function createStudio(onExit, onProfile) {
         // Every step is exception-guarded and finish() is idempotent with a
         // watchdog: this branch runs EXACTLY ONCE (LIVE.stopped gates any
         // retry), so a single throw here used to freeze the page at 99%.
-        try { populateDoneLive(); } catch (e) { console.warn('[studio] populateDoneLive failed:', e); }
-        try { runSimDoneLive(); } catch (e) { console.warn('[studio] runSimDoneLive failed:', e); }
+        if (!isPersonal()) {
+          try { populateDoneLive(); } catch (e) { console.warn('[studio] populateDoneLive failed:', e); }
+          try { runSimDoneLive(); } catch (e) { console.warn('[studio] runSimDoneLive failed:', e); }
+        }
         let finished = false;
         const finish = () => {
           if (finished) return;
@@ -1505,13 +1561,15 @@ export function createStudio(onExit, onProfile) {
           // from the actions API with correct round_num/threading — repaint the
           // Step-4 card so its final stat line + headlines reflect that precise
           // data, not the coarser live-event tallies the mid-run refreshes used.
+          if (isPersonal()) return;
           try { refreshProc3(); } catch (e) { console.warn('[studio] sim card refresh failed:', e); }
           try { refreshProc4(); } catch (e) { console.warn('[studio] distill refresh failed:', e); }
         };
         if (LIVE.projectId) {
           // Real report/graph for the output tabs + real discussion threads
           // (round/topic/replies from the actions API) for the Record tab.
-          Promise.allSettled([loadRealData(), loadRealDiscussion(LIVE.projectId)])
+          Promise.allSettled([loadRealData(),
+            isPersonal() ? Promise.resolve() : loadRealDiscussion(LIVE.projectId)])
             .then(finish, finish);
           // Watchdog: even if the enrichment hangs, the run STILL completes
           // in the UI (tabs lazily reload real data on their own).
@@ -1568,7 +1626,13 @@ export function createStudio(onExit, onProfile) {
           .map((x) => (x.desc ? `${x.short}: ${x.desc}${x.eg ? `（${x.eg}）` : ''}` : x.short)),
         axis_owners: _keptAxes.map((x) => orgNameById(x.by)),
       } : null;
-      const dag = await planWorkflow({
+      const dag = isPersonal() ? await planWorkflow({
+        question: state.scenario,
+        mode: 'sandbox',
+        simKind: 'personal',
+        personalProfile: personalPayload(state.personal || emptyPersonal(state.scenario)),
+        eagerRun: true,
+      }) : await planWorkflow({
         question: state.scenario,
         mode: 'sandbox',
         agentCount: state.config.agents,
@@ -2602,7 +2666,9 @@ export function createStudio(onExit, onProfile) {
       : SIM.topic;
     const S5 = SIM.step5_distill_the_insights;
     const headline = isReal
-      ? `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`
+      ? (isPersonal()
+        ? `10,000 simulated lives · ${(state.realReport.sections || []).length} sections`
+        : `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`)
       : S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
     row.className = `${NS}-msg ${NS}-msg--report`;
@@ -2994,13 +3060,55 @@ export function createStudio(onExit, onProfile) {
     // just types their scenario into the composer (handled in submitInput). We
     // pre-fill the demo scenario so the walkthrough flows straight into the
     // canned dataset; clear it and type your own to override.
-    bubble('sys', 'What would you like to simulate? Describe a real-world scenario, policy, or event in your own words — the example below is pre-filled, just hit send.');
-    input.value = SIM.topic;
+    state.personal = null;
+    setSimKind(state.simKind);    // keep the user's last pick; re-sync STAGES
+    bubble('sys', isPersonal()
+      ? PERSONAL_PROMPT
+      : 'What would you like to simulate? Describe a real-world scenario, policy, or event in your own words — the example below is pre-filled, just hit send.');
+    input.value = isPersonal() ? PERSONAL_EXAMPLE : SIM.topic;
     setTimeout(() => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; }, 0);
+    renderModeToggle();
     setPhase('scenario');
     // Fresh intake starts in the conversation — open the sheet on mobile so the
     // first prompt + composer are visible without hunting for the chat FAB.
     openChatSheetIfMobile();
+  }
+
+  // ── 经济模拟 / 个人决策 ───────────────────────────────────────────────────
+  // The user picks the simulation kind explicitly — the backend never guesses
+  // it (guessing is how a personal question came back as a macro simulation).
+  function isPersonal() { return state.simKind === 'personal'; }
+  function setSimKind(kind) {
+    state.simKind = kind === 'personal' ? 'personal' : 'economic';
+    STAGES = isPersonal() ? PERSONAL_STAGES : ECON_STAGES;
+  }
+  // Segmented toggle in the ask slot above the composer — only before a
+  // scenario is submitted (onScenarioText clears the slot).
+  function renderModeToggle() {
+    askSlot.innerHTML = `<div class="${NS}-modes" role="radiogroup" aria-label="Simulation type">
+        <span>Simulate</span>
+        <div class="${NS}-review-seg">
+          <button type="button" role="radio" data-kind="economic" class="${!isPersonal() ? 'is-on' : ''}" aria-checked="${!isPersonal()}">Economic / social scenario</button>
+          <button type="button" role="radio" data-kind="personal" class="${isPersonal() ? 'is-on' : ''}" aria-checked="${isPersonal()}">Personal decision</button>
+        </div>
+      </div>`;
+    askSlot.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => {
+      const prev = state.simKind;
+      if (b.dataset.kind === prev) return;
+      setSimKind(b.dataset.kind);
+      // Swap the prefilled example only if the user hasn't typed their own.
+      const prevExample = prev === 'personal' ? PERSONAL_EXAMPLE : SIM.topic;
+      if (!input.value.trim() || input.value === prevExample) {
+        input.value = isPersonal() ? PERSONAL_EXAMPLE : SIM.topic;
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+      }
+      bubble('sys', isPersonal() ? PERSONAL_PROMPT
+        : 'Back to an economic / social scenario — describe a policy, event, or shock in your own words.');
+      renderModeToggle();
+      updateProgressHeader();
+      renderWork();
+    }));
   }
 
   // Entry router: classify free text before analyze-topic. meta_chat /
@@ -3046,7 +3154,7 @@ export function createStudio(onExit, onProfile) {
         // Drop an empty / tiny ack bubble so Who's asking? leads cleanly.
         if (!reply || reply.length < 8) row.remove();
         else if (txtEl) txtEl.innerHTML = markdownToHtml(reply);
-        onScenarioText(scenario);
+        onScenarioText(isPersonal() ? text : scenario);
         return;
       }
       el.classList.remove(`${NS}-running`);
@@ -3146,6 +3254,8 @@ export function createStudio(onExit, onProfile) {
     el.classList.add(`${NS}-running`);
     input.disabled = true;
     sendBtn.disabled = true;
+    askSlot.innerHTML = '';   // the 经济/个人 toggle is a pre-submit choice
+    if (isPersonal()) { startPersonalIntake(text); return; }
     startAnalysis(text);
     // Both intake questions moved into Step 3 ("who is this for" + "what should
     // it weight"), which sits AFTER the decision core and stakeholder groups
@@ -3154,6 +3264,87 @@ export function createStudio(onExit, onProfile) {
     // straight to the analysis wait.
     bubble('sys', 'Got it — analyzing the scenario to build the world.');
     awaitAnalysisThenReveal();
+  }
+
+  // Personal mode: read the person's numbers (analyze-personal), then open
+  // the profile card. A failed read still opens the card — empty, every
+  // required field flagged — so the user can type the numbers in.
+  function startPersonalIntake(text) {
+    const tok = sessionToken;
+    state.analyzing = true;
+    state.ready = false;
+    const b = bubble('sys', `<span class="${NS}-spin" aria-hidden="true"></span>`
+      + `Reading the person's numbers from your question<span class="${NS}-proc-dots">…</span>`);
+    renderWork();
+    updateProgressHeader();
+    analyzePersonal(text)
+      .catch((e) => { console.debug('[studio] analyze-personal failed:', e && e.message); return null; })
+      .then((d) => {
+        if (!sessionAlive(tok) || state.simStarted) return;
+        state.analyzing = false;
+        const txt = b.querySelector(`.${NS}-txt`);
+        if (d && d.profile) {
+          state.personal = d;
+          const miss = personalBlocking(d);
+          if (txt) {
+            txt.innerHTML = miss.length
+              ? `Read what I could from your question. A few numbers are still needed — fill them in on the card below.`
+              : `✓ Read the profile from your question — check the numbers on the card below, then run.`;
+          }
+        } else {
+          state.personal = emptyPersonal(text);
+          if (txt) txt.innerHTML = '⚠ Could not read the numbers automatically — please fill them in on the card below.';
+        }
+        state.ready = true;
+        state.setupStep = 1;
+        renderWork();
+        showReviewForm();
+        updateProgressHeader();
+      });
+  }
+
+  function wirePersonalCard() {
+    const P = state.personal;
+    if (!P) return;
+    const runBtn = askSlot.querySelector(`#${NS}-pf-run`);
+    const blockEl = askSlot.querySelector(`#${NS}-pf-block`);
+    const labelOf = (k) => (PROFILE_FIELDS.find((f) => f.k === k) || {}).label || k;
+    const syncBlocking = () => {
+      const blocking = personalBlocking(P);
+      askSlot.querySelectorAll(`.${NS}-pf-field[data-k]`).forEach((f) =>
+        f.classList.toggle('is-missing', blocking.includes(f.dataset.k)));
+      if (runBtn) runBtn.disabled = blocking.length > 0;
+      if (blockEl) blockEl.textContent = blocking.length ? `Still needed: ${blocking.map(labelOf).join(', ')}` : '';
+    };
+    // Typing never re-renders the card (that would steal focus) — only the
+    // missing markers and the Run button follow the values.
+    askSlot.querySelectorAll('input[data-k]').forEach((inp) => inp.addEventListener('input', () => {
+      const k = inp.dataset.k;
+      if (k === 'currency') { P.profile.currency = inp.value.trim().toUpperCase() || 'USD'; return; }
+      const v = inp.value.trim();
+      P.profile[k] = v === '' || Number.isNaN(+v) ? null : +v;
+      syncBlocking();
+    }));
+    askSlot.querySelectorAll('input[data-opt]').forEach((inp) => inp.addEventListener('input', () => {
+      const i = +inp.dataset.opt;
+      P.options = P.options || [];
+      P.options[i] = { ...(P.options[i] || { key: i ? 'job' : 'try' }), label: inp.value };
+    }));
+    askSlot.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
+      P.variants.splice(+b.dataset.delvar, 1);
+      showReviewForm();
+    }));
+    askSlot.querySelectorAll('[data-addvar]').forEach((b) => b.addEventListener('click', () => {
+      const v = variantPresets(P)[+b.dataset.addvar];
+      if (v) { P.variants = (P.variants || []).concat([v]); showReviewForm(); }
+    }));
+    if (runBtn) runBtn.addEventListener('click', () => {
+      if (personalBlocking(P).length) return;
+      const opts = (P.options || []).map((o) => o && o.label).filter(Boolean);
+      bubble('user', opts.length === 2 ? `Run: ${_esc(opts[0])} vs ${_esc(opts[1])}` : 'Run decision simulation');
+      runSimulation();
+    });
+    syncBlocking();
   }
 
   // Retry after an analysis failure — re-run analyze for the SAME scenario
@@ -4093,6 +4284,7 @@ export function createStudio(onExit, onProfile) {
   }
 
   function runSimulation() {
+    if (isPersonal()) { runPersonalSimulation(); return; }
     clearKGTimers();
     resetLive();
     // Record whether the user already has a confirmed stakeholder-group preview
@@ -4147,6 +4339,44 @@ export function createStudio(onExit, onProfile) {
     // unwinds back to the review form with a chat explanation.
     startRealRun();
   }
+  // Personal mode run: same plan → run → poll → report chain as the economic
+  // run (startRealRun / watchLiveStatus), minus the agent/round choreography.
+  // The right panel is the "Run" tab: one card per step, filled by events.
+  function runPersonalSimulation() {
+    clearKGTimers();
+    resetLive();
+    LIVE.pending = true;
+    askSlot.innerHTML = '';
+    el.classList.add(`${NS}-running`);
+    const payload = personalPayload(state.personal);
+    LIVE.personal = { profile: { ...payload, missing: payload.profile.monthly_burn == null ? ['monthly_burn'] : [] } };
+    state.stageIdx = 1;            // the person is confirmed — world comes next
+    state.simStarted = true;
+    _liveRunOwned = true;
+    state.simProgress = 0;
+    state.tab = 'run';
+    state.phase = 'simulating';
+    closeChatSheet();
+    renderWork();
+    updateProgressHeader();
+    upsertLiveRecent();
+    toBottom();
+    startRealRun();
+  }
+  function bumpPersonal(i) {
+    if (state.phase === 'report') return;
+    state.stageIdx = Math.max(state.stageIdx, i);
+    updateProgressHeader();
+    if (state.simStarted && state.tab === 'run') renderWork();
+  }
+  function renderPersonalRunWork() {
+    teardownKG();
+    work.innerHTML = workHeaderHtml()
+      + personalRunHtml(LIVE.personal || {}, state.stageIdx, state.phase, NS, _esc);
+    wireProgress();
+    wireTabs();
+  }
+
   // Run finalizer — flips the session into its completed state. A PLAIN
   // function shared by every path (wizard Run, fresh relaunch, mock demo
   // AND mid-run reattach). It used to be a late-bound closure assigned only
@@ -4163,7 +4393,9 @@ export function createStudio(onExit, onProfile) {
     state.tab = 'report';
     el.classList.remove(`${NS}-running`); // run done → restore the composer
     renderWork();
-    bubble('sys', `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
+    bubble('sys', isPersonal()
+      ? 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.'
+      : `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
     recordReport();             // drop the report card into the conversation, right after the summary
   }
 
@@ -4506,7 +4738,9 @@ export function createStudio(onExit, onProfile) {
     { k: 'config', label: 'Config' },
   ];
   function tabList() {
-    const t = TABS.slice();
+    // Personal runs have no graph / population / discussion / config — those
+    // tabs would fall back to the demo's mock data, which reads as this run's.
+    const t = isPersonal() ? [{ k: 'run', label: 'Run' }] : TABS.slice();
     if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
     return t;
   }
@@ -4624,6 +4858,7 @@ export function createStudio(onExit, onProfile) {
     // not leak a detached tsparticles loop.
     teardownSparkles();
     if (!state.simStarted) return renderScenarioWork();
+    if (isPersonal()) return state.tab === 'report' ? renderReportWork() : renderPersonalRunWork();
     if (state.tab === 'config') return renderConfigWork();
     if (state.tab === 'report') return renderReportWork();
     if (state.tab === 'population') return renderPopulationWork();
@@ -4643,13 +4878,14 @@ export function createStudio(onExit, onProfile) {
       // wait) instead of a static placeholder — Step 1 is deliberately
       // blocked on the real decision core.
       if (state.analyzing) {
+        const what = isPersonal() ? "Reading the person's numbers" : 'Analyzing your scenario · identifying the decision core';
         work.innerHTML = workHeaderHtml() + `
           <div class="${NS}-kg">
             <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
-            <div class="${NS}-kg-overlay"><p>Analyzing your scenario · identifying the decision core</p></div>
+            <div class="${NS}-kg-overlay"><p>${what}</p></div>
           </div>`;
         wireProgress();
-        mountAmbience('Analyzing your scenario');
+        mountAmbience(isPersonal() ? 'Reading the profile' : 'Analyzing your scenario');
         return;
       }
       work.innerHTML = workHeaderHtml() + `
@@ -4660,7 +4896,9 @@ export function createStudio(onExit, onProfile) {
             <path d="M36 11v50" stroke-dasharray="2 5"/>
           </svg>
           <h3>Nothing running yet</h3>
-          <p>Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.</p>
+          <p>${isPersonal()
+            ? "Describe the decision on the left — the person's profile opens there, and the simulation runs here."
+            : 'Answer on the left — once the intake opens, the core organizations appear here and the world grows as you add stakeholder groups.'}</p>
         </div>`;
       wireProgress();
       return;
@@ -4671,6 +4909,16 @@ export function createStudio(onExit, onProfile) {
     // cards are the setup's working surface; the REAL world graph mounts
     // when the run starts and world_built data lands.
     teardownKG();
+    if (isPersonal()) {
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-kg">
+          <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
+          <div class="${NS}-kg-overlay"><p>Check the person's numbers on the left · one click from running</p></div>
+        </div>`;
+      wireProgress();
+      mountAmbience('Confirm the profile · then simulate parallel lives');
+      return;
+    }
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-kg">
         <div class="${NS}-kg-canvas" id="${NS}-kg-canvas"></div>
@@ -4941,6 +5189,7 @@ export function createStudio(onExit, onProfile) {
   //     LAST because it needs Step 1/2's real org list to offer real choices
   //     instead of a blind individual/organization guess.
   function reviewHtml() {
+    if (isPersonal()) return personalCardHtml(state.personal || emptyPersonal(state.scenario), NS, _esc);
     if (state.setupStep === 0) {
       // Pre-step: confirm the analysis parameters (horizon / confidence /
       // rounds / agents / mode / models) BEFORE editing the world. Same
@@ -5033,6 +5282,7 @@ export function createStudio(onExit, onProfile) {
   }
 
   function wireReview() {
+    if (isPersonal()) { wirePersonalCard(); return; }
     // Config pre-step (setupStep 0): live-edit the advanced knobs, then
     // advance to Step 1 (organizations).
     wireConfigFields();
@@ -5734,6 +5984,34 @@ export function createStudio(onExit, onProfile) {
         state.role = rc.audience === 'organization' ? 'organization' : 'individual';
         state.lens = state.role === 'organization' ? 'policymaker' : 'investor';
       }
+      // The saved run decides the mode, not whatever the shell was last on.
+      setSimKind(rc.sim_kind === 'personal' ? 'personal' : 'economic');
+      if (isPersonal()) {
+        LIVE.personal = personalFromBundle(bundle.decision);
+        if (state.realReport) LIVE.personal.report = { title: state.realReport.title, summary: state.realReport.subtitle };
+        state.ready = true;
+        state.simStarted = true;
+        state.phase = 'report';
+        state.tab = 'report';
+        state.reportOpened = true;
+        state.stageIdx = STAGES.length;
+        thread.innerHTML = '';
+        askSlot.innerHTML = '';
+        input.value = '';
+        input.style.height = 'auto';
+        bubble('sys', 'Restored this decision simulation — everything below is the saved record of the run.');
+        if (state.scenario) bubble('user', _esc(state.scenario));
+        bubble('sys', 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.');
+        recordReport();
+        await replayChatHistory(pid);
+        if (!sessionAlive(tok)) return;
+        el.classList.remove(`${NS}-running`);
+        input.disabled = false;
+        sendBtn.disabled = false;
+        renderWork();
+        updateProgressHeader();
+        return;
+      }
       state.ready = true;
       state.simStarted = true;
       state.phase = 'report';
@@ -5852,6 +6130,9 @@ export function createStudio(onExit, onProfile) {
       // exactly like the scenario entry path does).
       goWork();
       start();
+      // Assume economic until the replay says otherwise — the first
+      // personal_profile event flips a personal run (see consumeRunEvent).
+      setSimKind('economic');
       resetLive();
       LIVE.active = true;
       LIVE.runId = run.run_id;
@@ -7163,7 +7444,7 @@ function _injectStyles() {
   if (document.getElementById(NS + '-style')) return;
   const s = document.createElement('style');
   s.id = NS + '-style';
-  s.textContent = `
+  s.textContent = PERSONAL_CSS + `
   .flow-screen--studio{
     --st-paper:#eeeeef; --st-card:#ffffff; --st-nav:#f4f4f6; --st-ink:#16171d; --st-mut:#6a6f7c;
     --st-line:#e4e5e9; --st-line-soft:#ededf0; --st-accent:#2547f4; --st-accent-soft:#8497ff;
