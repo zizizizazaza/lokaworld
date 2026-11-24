@@ -2785,10 +2785,22 @@ def _personal_search_fn(node: WorkflowNode):
 
 
 def _agent_llm():
-    """Cast = one long call; every agent turn = a short one."""
+    """Cast and member creation are long calls; a role's batch of members
+    (≤12 answers) is medium; the protagonist's turn is short."""
     cast = _personal_llm(4000, 0.4)
+    members = _personal_llm(3000, 0.8)
+    group = _personal_llm(2500, 0.7)
     turn = _personal_llm(400, 0.7)
-    return lambda s, u: (cast if "You cast the AGENTS" in s else turn)(s, u)
+
+    def route(s, u):
+        if "You cast the AGENTS" in s:
+            return cast(s, u)
+        if "You create the individual MEMBERS" in s:
+            return members(s, u)
+        if "You play the MEMBERS" in s:
+            return group(s, u)
+        return turn(s, u)
+    return route
 
 
 def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:

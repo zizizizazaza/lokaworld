@@ -151,6 +151,17 @@ def _worker(run_id: str, doc_path: Path, requirement: str,
     logger.info(f"pipeline {run_id} completed -> project {project_id}")
 
 
+def _slim_agents(rec):
+    """The agent record minus the per-member round log (thousands of entries
+    with 200 agents) — the Studio rebuilds Agents/Discussion from roster and
+    actions; the log already went into the report."""
+    if not isinstance(rec, dict):
+        return rec
+    out = dict(rec)
+    out["storylines"] = [{k: v for k, v in s.items() if k != "log"} for s in rec.get("storylines") or []]
+    return out
+
+
 def _check_project_ownership(project_id: str):
     """Return None if current user owns the project, else a Flask
     response tuple to short-circuit the handler.
@@ -903,7 +914,7 @@ def project_data(project_id: str):
             "profile": load_json("00_personal_profile.json"),
             "world": load_json("00_self_world.json"),
             "assumptions": load_json("02_decision_assumptions.json"),
-            "agents": load_json("07_life_agents.json"),
+            "agents": _slim_agents(load_json("07_life_agents.json")),
             "results": load_json("06_decision.json"),
         }
 

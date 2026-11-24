@@ -56,7 +56,8 @@ export const PROFILE_FIELDS = [
 ];
 const V1_REQUIRED = ['prior_failures', 'savings', 'offer_salary', 'attempt_months'];
 const CJK = /[一-鿿]/;
-const SIM_BOUNDS = { agents: [4, 16], rounds: [3, 8], storylines: [1, 4] };
+const SIM_BOUNDS = { agents: [5, 200], rounds: [3, 8], storylines: [1, 4] };
+const SIM_DEFAULT = { agents: 50, rounds: 6, storylines: 3 };
 
 // A v1 profile-info object (bare startup profile) → the v2 card shape.
 function cardFromV1(info) {
@@ -72,7 +73,7 @@ function cardFromV1(info) {
     dimensions: [{ id: 'money', label: 'Net worth over the horizon', kind: 'money', weight: 5, better: 'higher' }],
     variants: (info.variants || []).map((v) => ({ key: v.key, label: v.label, change: v.profile || v.change || {} })),
     currency: p.currency || 'USD',
-    sim: { agents: 10, rounds: 6, storylines: 3 },
+    sim: { ...SIM_DEFAULT },
   };
 }
 
@@ -86,7 +87,7 @@ export function normalizeCard(d) {
   c.inputs = (c.inputs || []).map((x) => ({ ...x }));
   c.dimensions = (c.dimensions || []).map((x) => ({ better: 'higher', ...x }));
   c.variants = (c.variants || []).map((v) => ({ ...v, change: v.change || v.profile || {} }));
-  c.sim = { agents: 10, rounds: 6, storylines: 3, ...(c.sim || {}) };
+  c.sim = { ...SIM_DEFAULT, ...(c.sim || {}) };
   c.currency = c.currency || 'USD';
   return c;
 }
@@ -121,7 +122,7 @@ export function personalPayload(card) {
   const sim = {};
   Object.entries(SIM_BOUNDS).forEach(([k, [lo, hi]]) => {
     const v = num(c.sim[k]);
-    sim[k] = v == null ? { agents: 10, rounds: 6, storylines: 3 }[k] : Math.max(lo, Math.min(hi, Math.round(v)));
+    sim[k] = v == null ? SIM_DEFAULT[k] : Math.max(lo, Math.min(hi, Math.round(v)));
   });
   return {
     kind: 'decision', template: c.template, lang: c.lang, summary: c.summary,
@@ -208,6 +209,19 @@ function credTag(p) {
   return '🟡 estimate';
 }
 
+// Agent turns and a rough wall-clock. Members of a role are played 12 per
+// call, ~16 calls at a time; rounds run one after another (~15 s per wave of
+// calls), plus ~1.5 min for reading, the model, casting and the report.
+export function simEstimate(sim) {
+  const a = +sim.agents || 50, r = +sim.rounds || 6, s = +sim.storylines || 3;
+  const calls = (Math.ceil(Math.max(0, a - 9) / 12) + 8) * s;     // ~8 roles, the big ones split
+  const perRound = Math.ceil(calls / 16) * 4 + 8;      // measured: 200 agents ≈ 20 s a round
+  const secs = r * perRound + 90;
+  const lo = Math.max(1, Math.round(secs * 0.8 / 60));
+  const hi = Math.max(lo + 1, Math.round(secs * 1.3 / 60));
+  return `≈ ${a * r * s} agent turns · about ${lo}–${hi} min`;
+}
+
 // ── Decision card (left, in the ask slot) ───────────────────────────────────
 export function personalCardHtml(card, NS, esc) {
   const c = normalizeCard(card);
@@ -223,7 +237,7 @@ export function personalCardHtml(card, NS, esc) {
       <label class="${NS}-pf-field${miss ? ' is-missing' : ''}" data-k="${esc(i.id)}">
         <span>${esc(i.label)}${note ? ` <em>${esc(note)}</em>` : ''}</span>
         <span class="${NS}-pf-in">
-          <input type="number" inputmode="decimal" step="any" data-in="${esc(i.id)}"
+          <input type="number" inputmode="decimal" min="0" step="any" data-in="${esc(i.id)}"
             value="${esc(inputShown(i))}" placeholder="${miss ? 'required' : ''}">
           ${unit ? `<i>${esc(unit)}</i>` : ''}
         </span>
@@ -249,12 +263,21 @@ export function personalCardHtml(card, NS, esc) {
   const varAdder = !startup && numeric.length ? `
     <div class="${NS}-pf-varadd">
       <select data-varin>${numeric.map((i) => `<option value="${esc(i.id)}">${esc(i.label)}</option>`).join('')}</select>
-      <span>→</span><input type="number" step="any" data-varval placeholder="new value">
-      <button type="button" data-varadd>+ Add</button>
+      <div><span>→</span><input type="number" min="0" step="any" data-varval placeholder="new value">
+        <button type="button" data-varadd>+ Add what-if</button></div>
     </div>` : '';
-  const simField = (k, label) => `
-    <label class="${NS}-pf-field"><span>${esc(label)}</span>
-      <span class="${NS}-pf-in"><input type="number" min="${SIM_BOUNDS[k][0]}" max="${SIM_BOUNDS[k][1]}" step="1" data-sim="${k}" value="${esc(String(c.sim[k]))}"></span></label>`;
+  // Same slider as the economic Config tab — the range is the limit, nothing
+  // to type past it.
+  const simField = (k, label) => {
+    const [lo, hi] = SIM_BOUNDS[k];
+    const v = Math.max(lo, Math.min(hi, +c.sim[k] || lo));
+    return `
+    <label class="${NS}-slider ${NS}-pf-slider">
+      <span>${esc(label)} <em>${lo}–${hi}</em></span>
+      <input type="range" min="${lo}" max="${hi}" step="${k === 'agents' ? 5 : 1}" data-sim="${k}" value="${v}">
+      <b data-simv="${k}">${v}</b>
+    </label>`;
+  };
   return `
     <div class="${NS}-review ${NS}-step1 ${NS}-pf">
       <div class="${NS}-review-head"><h3>The decision</h3>
@@ -292,7 +315,10 @@ export function personalCardHtml(card, NS, esc) {
       </div>
       <div class="${NS}-pf-simset">
         <div class="${NS}-pf-sub">Agents</div>
-        <div class="${NS}-pf-grid ${NS}-pf-grid3">${simField('agents', 'Agents')}${simField('rounds', 'Rounds')}${simField('storylines', 'Storylines')}</div>
+        ${simField('agents', 'Agents (the person + people around them)')}
+        ${simField('rounds', 'Rounds per storyline')}
+        ${simField('storylines', 'Storylines (lives played out)')}
+        <p class="${NS}-pf-none" data-simest>${esc(simEstimate(c.sim))}</p>
       </div>
       <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `Still needed: ${esc(blocking.join(', '))}` : ''}</p>
       <div class="${NS}-step-actions">
@@ -384,18 +410,19 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
         .filter(([, c]) => Math.abs(c.after - c.before) > 1e-9)
         .sort((a, b) => Math.abs(b[1].after - b[1].before) / Math.max(1e-9, b[1].high - b[1].low)
           - Math.abs(a[1].after - a[1].before) / Math.max(1e-9, a[1].high - a[1].low))
-        .slice(0, 6)
         .map(([k, c]) => {
           const p = (A && A.params && A.params[k]) || {};
           const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(p.kind, x, cur));
-          return `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
-        }).join('');
+          // a move too small to show at display precision is not shown at all
+          return f(c.before) === f(c.after) ? ''
+            : `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
+        }).filter(Boolean).slice(0, 6).join('');
       cal = rows ? `<p class="${NS}-pr-note">How their choices moved the assumptions (always inside the plausible range):</p>
           <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>`
-        : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved.</p>`;
+        : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved noticeably.</p>`;
       if (G.failed && G.calls && G.failed / G.calls > 0.2) cal += `<p class="${NS}-pr-note">⚠ ${G.failed} of ${G.calls} agent turns returned nothing usable.</p>`;
     }
-    ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Population</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
+    ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Agents</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
   }
 
   let dec = '';
@@ -514,8 +541,18 @@ export const PERSONAL_CSS = `
   .st-pf-var{display:flex; align-items:center; gap:.5rem; background:var(--st-accent-bg); border-radius:9px; padding:.4rem .6rem; margin-bottom:.35rem; font-size:.8rem;}
   .st-pf-var b{font-weight:600; color:var(--st-ink);}
   .st-pf-var small{flex:1; color:var(--st-mut);}
-  .st-pf-varadd{display:flex; align-items:center; gap:.35rem; margin-top:.3rem; flex-wrap:wrap;}
-  .st-pf-varadd select{flex:1 1 8rem;} .st-pf-varadd input{width:7rem;}
+  .st-pf{overflow-x:hidden;}
+  .st-pf > *{min-width:0;}
+  .st-pf-varadd{display:flex; flex-direction:column; gap:.35rem; margin-top:.3rem;}
+  .st-pf-varadd select{width:100%;}
+  .st-pf-varadd > div{display:flex; align-items:center; gap:.4rem;}
+  .st-pf-varadd > div input{flex:1; min-width:0;}
+  .st-pf-varadd > div span{font-size:.8rem; color:var(--st-mut);}
+  .st-pf-slider{margin:.15rem 0 .35rem; gap:.6rem;}
+  .st-pf .st-pf-slider span{width:11rem; font-size:.76rem; line-height:1.25;}
+  .st-pf-slider input{flex:1; min-width:0;}
+  .st-pf-slider b{min-width:1.6rem; text-align:right; font-size:.85rem;}
+  .st-pf-slider em{font-style:normal; color:var(--st-mut); font-size:.7rem; margin-left:.25rem;}
   .st-pf-varadd button, .st-pf-presets button{font:inherit; font-size:.76rem; border:1px dashed #c7c3b8; border-radius:14px; background:none; padding:.3rem .65rem; color:var(--st-accent); cursor:pointer;}
   .st-pf-presets{display:flex; flex-wrap:wrap; gap:.35rem;}
   .st-pf-none{font-size:.78rem; color:var(--st-mut); margin:0 0 .35rem;}

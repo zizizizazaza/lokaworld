@@ -25,7 +25,7 @@ import {
 import {
   PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  normalizeCard, inputParsed, fmtPct, fmtMoney, fmtParam,
+  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -1315,7 +1315,7 @@ export function createStudio(onExit, onProfile) {
         LIVE.personal.agents = { ...(LIVE.personal.agents || {}), ...d, done: true };
         const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
         bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} turns)`
-          + ` — their choices moved ${moved} assumption${moved === 1 ? '' : 's'}. See <strong>Population</strong> and <strong>Discussion</strong>.`);
+          + ` — their choices moved ${moved} assumption${moved === 1 ? '' : 's'}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
         bumpPersonal(4);
         break;
       }
@@ -3444,7 +3444,11 @@ export function createStudio(onExit, onProfile) {
     }));
     askSlot.querySelectorAll('input[data-sim]').forEach((inp) => inp.addEventListener('input', () => {
       P.sim = P.sim || {};
-      P.sim[inp.dataset.sim] = inp.value === '' ? null : +inp.value;
+      P.sim[inp.dataset.sim] = +inp.value;
+      const lbl = askSlot.querySelector(`[data-simv="${inp.dataset.sim}"]`);
+      if (lbl) lbl.textContent = inp.value;
+      const est = askSlot.querySelector('[data-simest]');
+      if (est) est.textContent = simEstimate(P.sim);
     }));
     askSlot.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
       P.variants.splice(+b.dataset.delvar, 1);
@@ -6685,16 +6689,41 @@ export function createStudio(onExit, onProfile) {
     const agents = populationAgents();
     if (isPersonal()) {
       const G = LIVE.personal.agents || {};
+      // Roles (the agent's department) with their headcount — a big run has
+      // ~200 agents, so the grid is filterable by role.
+      const counts = new Map();
+      agents.forEach((a) => counts.set(a.faction, (counts.get(a.faction) || 0) + 1));
+      const roles = [...counts.keys()];
+      if (state.agentFilter !== 'all' && !counts.has(state.agentFilter)) state.agentFilter = 'all';
+      const list = state.agentFilter === 'all' ? agents : agents.filter((a) => a.faction === state.agentFilter);
+      const dropdown = roles.length > 1 ? `
+        <div class="${NS}-fdrop">
+          <button type="button" class="${NS}-fdrop-btn"><span>${_esc(state.agentFilter === 'all' ? 'All roles' : state.agentFilter)}</span><i class="${NS}-fdrop-chev">⌄</i></button>
+          <div class="${NS}-fdrop-menu">
+            <button type="button" class="${NS}-fdrop-opt ${state.agentFilter === 'all' ? 'is-sel' : ''}" data-val="all">All roles · ${agents.length}</button>
+            ${roles.map((r) => `<button type="button" class="${NS}-fdrop-opt ${state.agentFilter === r ? 'is-sel' : ''}" data-val="${_esc(r)}">${_esc(r)} · ${counts.get(r)}</button>`).join('')}
+          </div>
+        </div>` : '';
       work.innerHTML = workHeaderHtml() + `
         <div class="${NS}-pane">
-          <div class="${NS}-pane-hd"><h2>Agents</h2><p>The person and the people and organisations around the decision. Each acts round by round; its choices — not its words — move the model's assumptions.</p></div>
-          ${miniStatsHtml([{ n: agents.length, label: 'agents' }, { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }])}
+          <div class="${NS}-pane-hd"><h2>Agents</h2><p>The person and the people and organisations around the decision, grouped by role. Each acts round by round; its choices — not its words — move the model's assumptions, and each role counts once however many agents it has.</p></div>
+          ${miniStatsHtml([{ n: agents.length, label: 'agents' }, { n: roles.length, label: 'roles' }, { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }])}
+          ${agents.length ? `<div class="${NS}-pane-sec ${NS}-pane-sec--row"><span>Agents · ${list.length}</span>${dropdown}</div>` : ''}
           ${agents.length
-            ? `<div class="${NS}-agents ${NS}-agents--pop">${agents.map(agentProfileHtml).join('')}</div>`
+            ? `<div class="${NS}-agents ${NS}-agents--pop">${list.map(agentProfileHtml).join('')}</div>`
             : `<div class="${NS}-empty">${liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.'}</div>`}
         </div>`;
       wireProgress();
       wireTabs();
+      const drop = work.querySelector(`.${NS}-fdrop`);
+      if (drop) {
+        const btn = drop.querySelector(`.${NS}-fdrop-btn`);
+        if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); drop.classList.toggle('is-open'); });
+        drop.querySelectorAll(`.${NS}-fdrop-opt`).forEach((o) => o.addEventListener('click', () => {
+          state.agentFilter = o.dataset.val;
+          renderWork();
+        }));
+      }
       return;
     }
     const org = orgCounts();
