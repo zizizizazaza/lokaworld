@@ -116,16 +116,35 @@ def make_complete_fn(max_tokens: int, temperature: float):
 
 
 def make_search_fn():
-    key = os.environ.get("TAVILY_API_KEY") or ""
-    if not key:
+    """Exa first, Tavily as fallback (same order as app/services/web_search)."""
+    exa = os.environ.get("EXA_API_KEY") or ""
+    tav = os.environ.get("TAVILY_API_KEY") or ""
+    if not exa and not tav:
         return None
 
     def search(q: str):
-        r = _post("https://api.tavily.com/search", timeout=30,
-                          json={"api_key": key, "query": q, "max_results": 4,
+        errs = []
+        if exa:
+            try:
+                r = _post("https://api.exa.ai/search", timeout=30, headers={"x-api-key": exa},
+                          json={"query": q, "numResults": 4, "type": "auto",
+                                "contents": {"text": {"maxCharacters": 1500}}})
+                r.raise_for_status()
+                return {"results": [{"title": x.get("title") or "", "url": x.get("url") or "",
+                                     "content": x.get("text") or ""} for x in r.json().get("results") or []],
+                        "provider": "exa"}
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"exa: {e}")
+        if tav:
+            try:
+                r = _post("https://api.tavily.com/search", timeout=30,
+                          json={"api_key": tav, "query": q, "max_results": 4,
                                 "search_depth": "basic", "include_answer": True})
-        r.raise_for_status()
-        return r.json()
+                r.raise_for_status()
+                return {**r.json(), "provider": "tavily"}
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"tavily: {e}")
+        return {"results": [], "error": "; ".join(errs)}
 
     return search
 

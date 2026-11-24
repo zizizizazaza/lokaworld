@@ -40,6 +40,9 @@ _da = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_da)
 
 
+SEARCH = False
+
+
 def one(case, out_dir: Path, sims: int):
     t0 = time.time()
     rec = {"key": case["key"], "cat": case.get("cat"), "q": case["q"]}
@@ -53,7 +56,10 @@ def one(case, out_dir: Path, sims: int):
         if intake["template"] != "generic":
             rec.update(status="startup_template", secs=round(time.time() - t0, 1))
             return rec
-        model = dm.build_model(case["q"], intake, None, v1.make_complete_fn(6000, 0.2), None)
+        model = dm.build_model(case["q"], intake, None, v1.make_complete_fn(6000, 0.2),
+                               v1.make_search_fn() if SEARCH else None)
+        rec["sources"] = len(model.get("sources") or [])
+        rec["cited_params"] = sum(1 for p in model["params"].values() if p.get("source_kind") == "web")
         rec["kind"] = "code" if model.get("code") else "json"
         rec["fallback"] = model.get("code_fallback")
         rec["trace"] = model.get("build_trace")
@@ -85,7 +91,10 @@ def main() -> int:
     ap.add_argument("--only")
     ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--sims", type=int, default=3000)
+    ap.add_argument("--search", action="store_true", help="web search (Exa, then Tavily)")
     a = ap.parse_args()
+    global SEARCH
+    SEARCH = a.search
     v1.load_env(ROOT / ".env")
     cases = json.loads((Path(__file__).parent / "personal_eval.json").read_text(encoding="utf-8"))
     if a.only:
@@ -103,7 +112,7 @@ def main() -> int:
                 b = max(rec["result"].items(), key=lambda kv: kv[1]["p_best"])
                 best = f"best={b[0]} {b[1]['p_best']:.0%}"
             print(f"{rec['key']:22s} {rec['status']:8s} {rec.get('kind', ''):4s} {rec.get('secs', 0):6.1f}s "
-                  f"open={rec.get('open')} lint={rec.get('lint')} {best} {rec.get('error', '')[:120]}", flush=True)
+                  f"open={rec.get('open')} lint={rec.get('lint')} src={rec.get('sources')}/{rec.get('cited_params')} {best} {rec.get('error', '')[:120]}", flush=True)
     gen = [r for r in results if r.get("template") == "generic"]
     summ = {"cases": len(results), "generic": len(gen),
             "ok": sum(r["status"] == "ok" for r in gen),

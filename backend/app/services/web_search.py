@@ -122,11 +122,33 @@ def _api_key() -> Optional[str]:
     return key or None
 
 
+EXA_ENDPOINT = "https://api.exa.ai/search"
+
+
+def _exa_key() -> Optional[str]:
+    key = os.environ.get("EXA_API_KEY", "").strip()
+    return key or None
+
+
+# Providers in order (WEB_SEARCH_PROVIDERS=exa,tavily). When one is out of
+# quota or rejects the key, the next one answers — a run never silently
+# loses its sources because one plan ran out (Tavily returned 432 for days).
+_KEYS = {"exa": _exa_key, "tavily": _api_key}
+# provider → time until which it is skipped (quota / auth failures)
+_dead: Dict[str, float] = {}
+_DEAD_FOR = 600.0
+
+
+def _providers() -> List[str]:
+    order = [p.strip().lower() for p in (os.environ.get("WEB_SEARCH_PROVIDERS") or "exa,tavily").split(",")]
+    return [p for p in order if p in _KEYS and _KEYS[p]()]
+
+
 def is_configured() -> bool:
-    """True if web search will actually hit Tavily. False = silent
-    no-op mode (returns empty results). Callers can use this to skip
-    enrichment paths up front without making a wasted call."""
-    return _api_key() is not None
+    """True if some provider has a key. False = silent no-op mode
+    (returns empty results). Callers can use this to skip enrichment
+    paths up front without making a wasted call."""
+    return bool(_providers())
 
 
 def search(query: str,
@@ -138,6 +160,91 @@ def search(query: str,
            exclude_domains: Optional[List[str]] = None,
            timeout: float = 15.0,
            stage: str = "report") -> Dict[str, Any]:
+    """Search with the first provider that answers (see _providers).
+    Same return shape whatever the provider; `provider` names who answered
+    and `error` is set only when every provider failed."""
+    if (os.environ.get("LOKA_BENCHMARK_NO_LEAK") or "").lower() in ("1", "true", "yes"):
+        logger.info("no-leak mode: web search blocked for %r", query[:60])
+        return {"query": query, "results": [], "answer": ""}
+    import time
+    errors = []
+    for p in _providers():
+        if _dead.get(p, 0) > time.time():
+            continue
+        fn = _search_exa if p == "exa" else _search_tavily
+        out = fn(query, max_results=max_results, search_depth=search_depth, include_answer=include_answer,
+                 include_domains=include_domains, exclude_domains=exclude_domains, timeout=timeout, stage=stage)
+        if not out.get("error"):
+            out["provider"] = p
+            return out
+        errors.append(f"{p}: {out['error']}")
+        code = str(out["error"])[:3]
+        if code in ("401", "402", "403", "429", "432", "433"):
+            _dead[p] = time.time() + _DEAD_FOR          # out of quota / bad key: skip it for a while
+            logger.warning(f"web search provider {p} disabled for {_DEAD_FOR:.0f}s: {out['error'][:120]}")
+    if not errors:
+        logger.info("web_search skipped: no provider configured or all disabled")
+        return {"query": query, "answer": None, "results": [], "error": None if not _providers() else "all providers disabled"}
+    return {"query": query, "answer": None, "results": [], "error": "; ".join(errors)[:400]}
+
+
+def _search_exa(query: str, *, max_results: int, search_depth: str, include_answer: bool,
+                include_domains: Optional[List[str]], exclude_domains: Optional[List[str]],
+                timeout: float, stage: str) -> Dict[str, Any]:
+    import time
+    t0 = time.time()
+    payload: Dict[str, Any] = {"query": query, "numResults": max(1, min(10, max_results)), "type": "auto",
+                               "contents": {"text": {"maxCharacters": 1500}}}
+    if include_domains:
+        payload["includeDomains"] = include_domains
+    if exclude_domains:
+        payload["excludeDomains"] = exclude_domains
+    try:
+        r = requests.post(EXA_ENDPOINT, json=payload, timeout=timeout,
+                          headers={"x-api-key": _exa_key() or "", "Content-Type": "application/json"})
+    except Exception as e:
+        logger.warning(f"exa request failed: {e}")
+        err = {"query": query, "answer": None, "results": [], "error": str(e)}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    if r.status_code >= 400:
+        logger.warning(f"exa rejected query={query!r}: {r.status_code} {r.text[:300]}")
+        err = {"query": query, "answer": None, "results": [], "error": f"{r.status_code} {r.text[:200]}"}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    try:
+        body = r.json()
+    except Exception as e:
+        logger.warning(f"exa returned non-JSON: {e}")
+        err = {"query": query, "answer": None, "results": [], "error": "parse"}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    results: List[Dict[str, Any]] = []
+    for item in (body.get("results") or [])[:max_results]:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("text") or item.get("summary") or " ".join(item.get("highlights") or [])).strip()
+        results.append({
+            "title": (item.get("title") or "").strip(),
+            "url": (item.get("url") or "").strip(),
+            "content": text,
+            "score": float(item.get("score") or 0.0),
+            "published_date": (item.get("publishedDate") or None),
+        })
+    out = {"query": query, "answer": None, "results": results, "error": None}
+    _record(query, stage, out, time.time() - t0)
+    return out
+
+
+def _search_tavily(query: str,
+                   *,
+                   max_results: int = 5,
+                   search_depth: str = "basic",
+                   include_answer: bool = True,
+                   include_domains: Optional[List[str]] = None,
+                   exclude_domains: Optional[List[str]] = None,
+                   timeout: float = 15.0,
+                   stage: str = "report") -> Dict[str, Any]:
     """Hit Tavily's /search endpoint and return a normalised result.
 
     Benchmark no-leak mode: when LOKA_BENCHMARK_NO_LEAK is set, EVERY live

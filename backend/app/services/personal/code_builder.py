@@ -100,8 +100,10 @@ def _sys(lang: str) -> str:
         "better=\"lower\" a higher level is worse.\n"
         "- Horizon: the payoff of most life choices comes AFTER the transition; career, education, housing "
         "and family decisions usually need 60-120 months.\n"
-        "- Ground every number in the question, the world and common knowledge; do not make one option look "
-        "good to be encouraging.\n"
+        "- Ground every number in the question, the search results and common knowledge; do not make one "
+        "option look good to be encouraging. When a search result states a number you use (a price, a rate, a "
+        "salary, a probability), set the param's value/range from it and its source to \"[n]\"; a source is "
+        "cited only for a number that result actually contains.\n"
         f"- Labels and rationale in {language}. Ids and code in English.\n"
     )
 

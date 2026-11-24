@@ -1394,19 +1394,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     if complete_fn is None:
         from ..llm_adapter import complete as _c  # type: ignore
         complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=6000)  # noqa: E731
-    sources: List[Dict[str, Any]] = []
-    ev_text = ""
-    if search_fn is not None:
-        try:
-            res = search_fn(f"{intake.get('summary') or question} statistics probability outcomes") or {}
-            lines = []
-            for r in (res.get("results") or [])[:5]:
-                n = len(sources) + 1
-                sources.append({"n": n, "title": str(r.get("title") or "")[:160], "url": str(r.get("url") or "")})
-                lines.append(f"[{n}] {r.get('title', '')} — {r.get('url', '')}\n    {str(r.get('content') or '')[:500]}")
-            ev_text = "\n".join(lines)
-        except Exception:  # noqa: BLE001
-            ev_text = ""
+    sources, ev_text = gather_evidence(question, intake, search_fn, complete_fn)
     world_brief = ""
     if world:
         world_brief = json.dumps({"summary": world.get("summary"),
@@ -1495,6 +1483,62 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     if code_fallback:
         model["code_fallback"] = code_fallback
     return model
+
+
+def _queries_sys(lang: str) -> str:
+    return (
+        "You plan WEB SEARCHES that find the real-world numbers a decision model needs. "
+        "Given a personal decision, list 3-5 short search queries, each aimed at ONE number the "
+        "model must estimate (a typical price, cost, rate, salary, probability, duration) for "
+        "this person's place and situation. Not advice, not opinions — numbers. Write each query "
+        "the way it is best searched: in Chinese for China-specific facts, else in English. "
+        "Return ONLY {\"queries\": [\"...\"]}."
+    )
+
+
+def gather_evidence(question: str, intake: Dict[str, Any], search_fn, complete_fn,
+                    max_sources: int = 10) -> Tuple[List[Dict[str, Any]], str]:
+    """Targeted searches for the numbers the model has to estimate → (numbered
+    sources, text for the model prompt). One summary search used to bring back
+    nothing usable; now the LLM names 3-5 numbers to look up and they are
+    searched in parallel. Never raises: no search, no sources."""
+    if search_fn is None:
+        return [], ""
+    queries: List[str] = []
+    try:
+        brief = {"decision": intake.get("summary") or question,
+                 "inputs_to_estimate": [i["label"] for i in intake.get("inputs") or [] if i.get("value") is None],
+                 "inputs_given": [f"{i['label']}={i['value']}" for i in intake.get("inputs") or [] if i.get("value") is not None],
+                 "options": [o["label"] for o in intake.get("options") or []]}
+        obj = _parse(complete_fn(_queries_sys(intake.get("lang") or "en"),
+                                 json.dumps(brief, ensure_ascii=False))) or {}
+        queries = [str(q).strip()[:120] for q in obj.get("queries") or [] if str(q).strip()][:5]
+    except Exception:  # noqa: BLE001
+        queries = []
+    if not queries:
+        queries = [f"{intake.get('summary') or question} statistics"]
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(q):
+        try:
+            return q, (search_fn(q) or {})
+        except Exception:  # noqa: BLE001
+            return q, {}
+    with ThreadPoolExecutor(max_workers=min(5, len(queries))) as pool:
+        found = list(pool.map(one, queries))
+    sources: List[Dict[str, Any]] = []
+    lines: List[str] = []
+    seen = set()
+    for q, res in found:
+        for r in (res.get("results") or [])[:3]:
+            url = str(r.get("url") or "")
+            if not url or url in seen or len(sources) >= max_sources:
+                continue
+            seen.add(url)
+            n = len(sources) + 1
+            sources.append({"n": n, "title": str(r.get("title") or "")[:160], "url": url, "query": q})
+            lines.append(f"[{n}] ({q}) {r.get('title', '')} — {url}\n    {str(r.get('content') or '').replace(chr(10), ' ')[:600]}")
+    return sources, "\n".join(lines)
 
 
 def use_code_model() -> bool:
