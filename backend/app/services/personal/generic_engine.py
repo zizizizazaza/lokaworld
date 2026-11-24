@@ -71,10 +71,12 @@ def _draw_life(model: Dict[str, Any], rng: random.Random,
     params = model["params"]
     draws = {}
     for pid, p in params.items():
-        if fixed and pid in fixed:
-            draws[pid] = fixed[pid]
-        else:
-            draws[pid] = _tri(rng, p["low"], p["value"], p["high"])
+        # always draw, then override: skipping the draw for a fixed parameter
+        # shifted every later random number, so a what-if or a sweep no longer
+        # ran on the same lives as the base case (two different what-ifs once
+        # came out identical because they shifted the stream the same way)
+        x = _tri(rng, p["low"], p["value"], p["high"])
+        draws[pid] = fixed[pid] if fixed and pid in fixed else x
     ev = {}
     for e in model["events"]:
         p = max(0.0, min(1.0, _val(e["prob"], draws)))

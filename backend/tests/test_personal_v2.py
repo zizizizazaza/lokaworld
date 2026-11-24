@@ -116,6 +116,21 @@ def test_engine_matches_closed_form_and_is_reproducible():
     assert abs(sum(r1["per_option"][o]["p_best"] for o in ("o1", "o2")) - 1) < 1e-9
 
 
+def test_a_what_if_changes_only_what_it_touches():
+    """Common random numbers: fixing a parameter must not shift the random
+    stream. Fixing a parameter at the value every life already draws (low ==
+    high) must give exactly the base result, and fixing an unused one too."""
+    m = mba_model(variants=[])
+    m["params"]["unused"] = P("unused", 5, 1, 9, used=False)
+    base = ge.run_model(m, sims=2000, with_flips=False, variants=[])
+    same = ge.run_model(m, sims=2000, with_flips=False,
+                        variants=[{"key": "s", "label": "s", "change": {"salary_now": 25000}},
+                                  {"key": "u", "label": "u", "change": {"unused": 7}}])
+    for v in same["variants"]:
+        assert v["per_option"]["o1"]["p_best"] == base["per_option"]["o1"]["p_best"]
+        assert v["per_option"]["o1"]["dims"]["money"]["mean"] == base["per_option"]["o1"]["dims"]["money"]["mean"]
+
+
 def test_cheaper_variant_helps_the_option_it_touches():
     r = ge.run_model(mba_model(), sims=3000, with_flips=False)
     v = r["variants"][0]
