@@ -4581,8 +4581,12 @@ export function createStudio(onExit, onProfile) {
           + 'does not cover the asked aspect, say so plainly instead of '
           + 'guessing. If the user asks to CHANGE assumptions, settings, or to '
           + 're-run the simulation, explain that chat cannot modify the '
-          + 'analysis and point them to the Config tab\'s "Update & replay" '
-          + 'button. Never echo machine identifiers of the form '
+          + (isPersonal()
+            ? 'analysis and tell them to start a New simulation in Personal '
+              + 'decision mode and change the numbers on the profile card. '
+            : 'analysis and point them to the Config tab\'s "Update & replay" '
+              + 'button. ')
+          + 'Never echo machine identifiers of the form '
           + 'xxx_<digits>_xxx; refer to stakeholders by their role names.',
       });
       const finalText = await streamReportChat(payload, (acc) => {
