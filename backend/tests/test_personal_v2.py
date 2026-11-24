@@ -289,7 +289,7 @@ def test_soft_checks_catch_unused_stated_money_and_positive_costs():
     raw["shared"] = {"monthly": "salary_now"}
     raw["baseline"].append({"option": "o1", "dimension": "money", "monthly": "-monthly_rent"})
     model, _ = dm.validate_model(raw, it)
-    assert dm.soft_checks(model, it) == []
+    assert [i for i in dm.soft_check_items(model, it) if i["code"] != "no_cash_return"] == []
     # the minus reference subtracts in the engine and in the closed form
     r = ge.run_model(model, sims=500, with_flips=False, variants=[])
     assert r["check"]["o2"]["money_mean_analytic"] == pytest.approx(

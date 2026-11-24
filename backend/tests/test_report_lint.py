@@ -88,6 +88,10 @@ def test_catches_empty_sections_and_numbering_gaps():
 
 def test_catches_values_html_and_placeholders_that_should_not_show():
     assert "bad_value" in _codes(GOOD.replace("正文。", "中位数 None 万元"))
+    assert "bad_value" in _codes(GOOD.replace("| 1 |", "| nan |"))
+    assert "bad_value" in _codes(GOOD.replace("正文。", "range $None – 5"))
+    # ordinary English is not a broken value
+    assert "bad_value" not in _codes(GOOD.replace("正文。", "an undefined freelance role. None of them left."))
     assert "raw_html" in _codes(GOOD.replace("| 1 |", "| 1<br>2 |"))
     assert "template_left" in _codes(GOOD.replace("正文。", "选项 {label} 更好"))
 

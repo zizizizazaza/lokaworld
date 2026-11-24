@@ -430,14 +430,29 @@ def _model_sys(lang: str) -> str:
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
         '  "shared": {"upfront": "<ref>", "monthly": "<ref>"},   // money that is the SAME under every option\n'
         '  "baseline": [ {"option": "o1", "dimension": "<dimension id>",\n'
-        '                 "monthly": "<param id or number>",   // money dims: this option\'s OWN extra income minus its own costs, per month\n'
+        '                 "monthly": "<param id or number>",   // money dims: this option\'s OWN extra income minus its own costs, per month;\n'
+        '                                                      // several amounts: a list that adds up, e.g. ["-rent", "-living_cost"]\n'
         '                 "upfront": "<param id or number>",   // money dims: one-off amount at the start (negative = cost)\n'
         '                 "level": "<param id or number>"} ],  // score dims: typical 0-10 level on this path\n'
         '  "events": [ {"id": "snake_case", "label": "...", "option": "o1" | "all",\n'
         '               "prob": "<param id>",                  // chance it happens within the window\n'
         '               "window": [start_month, end_month],\n'
         '               "effects": [ {"dimension": "<id>", "once": "<ref>", "monthly": "<ref>", "monthly_to": "<ref>", "shift": "<ref>"} ],\n'
-        '               "switch_to": null | "o2"} ]            // the person abandons this option for another\n'
+        '               "switch_to": null | "o2",              // the person abandons this option for another\n'
+        '               "after": null | "<earlier event id>",  // a follow-up: only if that event happened; window counts from its month\n'
+        '               "group": null | "<name>"} ],           // exclusive outcomes (job found / not found): same group, exactly one happens\n'
+        '  "cash_return": "<param id>" | null,     // yearly return earned on money kept (savings and every month\'s surplus)\n'
+        '  "holdings": [                           // what the person OWNS or OWES at the end, per option\n'
+        '     {"id": "home", "label": "...", "option": "o1" | "all", "type": "asset",\n'
+        '      "value": "<ref>",                   // value when acquired (full price of a home, a car)\n'
+        '      "growth": "<ref>",                  // yearly change of that value as a ratio: 0.02 = +2%/yr, -0.15 = a car losing value\n'
+        '      "start_month": 0},\n'
+        '     {"id": "mortgage", "label": "...", "option": "o1" | "all", "type": "loan",\n'
+        '      "principal": "<ref>", "rate": "<ref>",   // amount borrowed; yearly interest rate as a ratio (0.035)\n'
+        '      "payment": "<ref>" | null,          // monthly payment if known …\n'
+        '      "term_months": "<ref>" | null,      // … or the term, and the payment is computed\n'
+        '      "cash": false,                      // true only if the borrowed money is handed to the person as cash\n'
+        '      "start_month": 0} ]\n'
         "}\n"
         "RULES:\n"
         "- One baseline entry per option per dimension. Money baselines use monthly "
@@ -446,11 +461,20 @@ def _model_sys(lang: str) -> str:
         "option in \"shared\" (starting savings as upfront; income and ordinary living "
         "costs that do not depend on the choice as monthly). Each option's money baseline "
         "holds ONLY what differs on that path: rent vs mortgage, a salary that stops or "
-        "changes, tuition, rent saved by living with family, money set aside for a child. "
-        "Money that is NOT spent on one path (a down payment kept, tuition not paid) "
-        "earns investment returns on that path — model them (e.g. a one-off near the "
-        "horizon). Assets still held at the horizon (home value, equity stake) count as "
-        "a one-off event near the end.\n"
+        "changes, tuition, rent saved by living with family, money set aside for a child.\n"
+        "- Money at the horizon = cash + what is owned − what is owed. The CODE does that "
+        "arithmetic; you only give the numbers:\n"
+        "  · cash_return: if money that is kept would be saved or invested (it usually "
+        "is), point cash_return at a yearly-return param; every flow then compounds. "
+        "Do NOT model investment returns as events.\n"
+        "  · Buying something that keeps value (a home, a car, a stake): pay the cash "
+        "part as the option's upfront cost (the down payment), and add an \"asset\" "
+        "holding at the FULL price with its yearly growth.\n"
+        "  · Borrowing (mortgage, car loan, student loan): add a \"loan\" holding with "
+        "principal, yearly rate and the monthly payment (or the term). The code charges "
+        "the payment every month and subtracts what is still owed at the end — so do "
+        "NOT also put that payment in the baseline or an event.\n"
+        "  · Never use an event to add an end value or an investment balance.\n"
         "- Effects: \"once\" = one-off money; \"monthly_to\" = this option's own monthly "
         "money BECOMES this value from then on (a new salary after graduating, a new job, "
         "rent after moving) — use it whenever income or a cost is replaced; \"monthly\" = "
@@ -470,7 +494,15 @@ def _model_sys(lang: str) -> str:
         "their id as params, value=low=high=the stated value. INPUTS with value null "
         "must be estimated: give them a value and range.\n"
         "- 3-10 events in total, the ones that decide how each option turns out (the "
-        "good and the bad). Use switch_to for giving up / falling back.\n"
+        "good and the bad). Use switch_to for giving up / falling back. A recovery or "
+        "follow-up (a new job after losing one, getting better after falling ill) is an "
+        "event with \"after\": the earlier event's id, and a window counted from that "
+        "event — never an event that happens to everyone. Alternative outcomes of the "
+        "same thing (finds a job / does not; promoted / not) share a \"group\": exactly one "
+        "of them happens, their probabilities add up to 1.\n"
+        "- An option that DELAYS something (a child in 2-3 years, buying later) still "
+        "gets it later: model it as an event in that window, with its costs from then on "
+        "— waiting is not the same as never.\n"
         "- Horizon: the payoff of most life choices comes AFTER the transition (a degree "
         "pays after graduation, a move after settling in). Choose horizon_months so it "
         "runs at least 3 years past the last event window; career, education, housing "
@@ -517,9 +549,7 @@ class ModelBuildError(RuntimeError):
     """The model could not produce a usable decision model twice in a row."""
 
 
-def _ref(v: Any, params: Dict[str, Any]) -> Any:
-    """A reference is a param id, "-<param id>" (its negative — stated
-    amounts are positive, costs subtract them), or a number; else None."""
+def _ref1(v: Any, params: Dict[str, Any]) -> Any:
     if isinstance(v, str):
         s = v.strip()
         neg = s.startswith("-") and not _num(s)
@@ -530,11 +560,61 @@ def _ref(v: Any, params: Dict[str, Any]) -> Any:
     return _num(v)
 
 
+_TERM_RE = re.compile(r"([+-]?)\s*([A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?)")
+
+
+def _ref(v: Any, params: Dict[str, Any]) -> Any:
+    """A reference is a param id, "-<param id>" (its negative — stated
+    amounts are positive, costs subtract them), or a number; else None.
+    Several terms — a list, or "-rent-living_cost" — become a list that the
+    engine sums (one of them used to be silently dropped)."""
+    if isinstance(v, list):
+        terms = [t for t in (_ref(x, params) for x in v) if t is not None]
+        flat = [x for t in terms for x in (t if isinstance(t, list) else [t])]
+        return None if not flat else flat[0] if len(flat) == 1 else flat
+    if isinstance(v, str) and not _num(v.strip()):
+        s = v.strip()
+        one = _ref1(s, params)
+        if one is not None:
+            return one
+        terms = _TERM_RE.findall(s)
+        if len(terms) >= 2 and "".join(sg + t for sg, t in terms).replace(" ", "") == s.replace(" ", ""):
+            out = []
+            for sign, tok in terms:
+                r = _ref1(("-" if sign == "-" else "") + tok, params)
+                if r is None:
+                    return None                 # an unknown term: do not guess
+                out.append(r)
+            return out
+        return None
+    return _ref1(v, params)
+
+
 def ref_pid(v: Any) -> Optional[str]:
-    """The param id a reference points at (sign stripped), or None."""
+    """The param id a reference points at (sign stripped), or None.
+    For a list of terms: the first param."""
+    if isinstance(v, list):
+        return next((ref_pid(x) for x in v if isinstance(x, str)), None)
     if isinstance(v, str):
         return v[1:] if v.startswith("-") else v
     return None
+
+
+def ref_pids(v: Any) -> List[str]:
+    """Every param id a reference (or list of terms) points at."""
+    if isinstance(v, list):
+        return [p for x in v for p in ref_pids(x)]
+    p = ref_pid(v)
+    return [p] if p else []
+
+
+def _merge_ref(a: Any, b: Any) -> Any:
+    """Two baseline entries for the same option and field add up."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return (a if isinstance(a, list) else [a]) + (b if isinstance(b, list) else [b])
 
 
 _KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0),
@@ -628,6 +708,9 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
             continue
         if dim_by[d]["kind"] == "money":
             entry = {"monthly": _ref(b.get("monthly"), params), "upfront": _ref(b.get("upfront"), params)}
+            prev = baseline[o].get(d)
+            if prev:                          # a second entry for the same option adds (rent + living costs)
+                entry = {k: _merge_ref(prev.get(k), entry.get(k)) for k in ("monthly", "upfront")}
         else:
             entry = {"level": _ref(b.get("level"), params)}
         baseline[o][d] = entry
@@ -687,19 +770,50 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
         if not effs and not sw:
             problems.append(f"event {eid}: no usable effects")
             continue
+        # a follow-up of an EARLIER event (no cycles): only if that one happened,
+        # its window counted from that event's month
+        after = _sid(e.get("after"), "") if e.get("after") else None
+        if after and after not in seen:
+            problems.append(f"event {eid}: 'after' must name an earlier event — ignored")
+            after = None
+        group = _sid(e.get("group"), "") if e.get("group") else None
         seen.add(eid)
         events.append({"id": eid, "label": _text(e.get("label") or eid, 80), "option": opt,
-                       "prob": prob, "window": [w0, w1], "effects": effs, "switch_to": sw})
+                       "prob": prob, "window": [w0, w1], "effects": effs, "switch_to": sw, "after": after,
+                       "group": group or None})
         if len(events) >= MAX_EVENTS:
             break
     if not events:
         problems.append("no usable events")
+    # "X happens with p" + "not-X happens with 1-p" drawn independently leaves
+    # lives where both or neither happen (no job at all after the degree):
+    # complements on the same path are one group of exclusive outcomes
+    for b in events:
+        pr = b["prob"]
+        if isinstance(pr, list) and len(pr) == 2 and 1.0 in pr:
+            neg = next((x for x in pr if isinstance(x, str) and x.startswith("-")), None)
+            a = next((x for x in events if x is not b and x["prob"] == (neg or "")[1:]
+                      and x["option"] == b["option"] and x.get("after") == b.get("after")), None) if neg else None
+            if a and not (a.get("group") and b.get("group") and a["group"] != b["group"]):
+                g = a.get("group") or b.get("group") or f"g_{a['id']}"
+                a["group"] = b["group"] = g
+                problems.append(f"events {a['id']} / {b['id']}: complementary outcomes — grouped so exactly one happens")
 
-    for md in [d for d, dd in dim_by.items() if dd["kind"] == "money"]:
+    money_dims =[d for d, dd in dim_by.items() if dd["kind"] == "money"]
+    cash_return = _ref(obj.get("cash_return"), params) if money_dims else None
+    if isinstance(cash_return, str) and cash_return.startswith("-"):
+        cash_return = cash_return[1:]
+    holdings, notes = _clean_holdings(obj.get("holdings"), params, opt_ids, money_dims, horizon,
+                                      baseline, events, problems)
+    for o, n in notes:
+        problems.append(n)
+
+    for md in money_dims:
         def _nz(v):
-            return v is not None and (isinstance(v, str) or abs(v) > 1e-9)
+            return v is not None and (isinstance(v, (str, list)) or abs(v) > 1e-9)
         opt_cash = any(_nz(v) for o in opt_ids for v in (baseline[o].get(md) or {}).values())
         ev_cash = any(ef["dimension"] == md for e in events for ef in e["effects"])
+        opt_cash = opt_cash or any(h["option"] != "all" and h["dimension"] == md for h in holdings)
         if not opt_cash and not ev_cash:
             problems.append(f"missing baseline: money dimension {md} has no option-specific cash flows "
                             "— every option's own income and costs must be modelled")
@@ -710,13 +824,21 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
     used = set()
     for o in baseline.values():
         for e in o.values():
-            used.update(ref_pid(v) for v in e.values() if isinstance(v, str))
-    used.update(ref_pid(v) for v in shared.values() if isinstance(v, str))
+            for v in e.values():
+                used.update(ref_pids(v))
+    for v in shared.values():
+        used.update(ref_pids(v))
     for e in events:
-        if isinstance(e["prob"], str):
-            used.add(ref_pid(e["prob"]))
+        used.update(ref_pids(e["prob"]))
         for ef in e["effects"]:
-            used.update(ref_pid(v) for k, v in ef.items() if k != "dimension" and isinstance(v, str))
+            for k, v in ef.items():
+                if k != "dimension":
+                    used.update(ref_pids(v))
+    for h in holdings:
+        for k in _HOLDING_REFS:
+            used.update(ref_pids(h.get(k)))
+    if isinstance(cash_return, str):
+        used.add(cash_return)
     input_ids = {i["id"] for i in intake.get("inputs") or []}
     params = {k: v for k, v in params.items() if k in used or k in input_ids}
     for k, v in params.items():
@@ -726,8 +848,123 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
              "summary": intake.get("summary"), "horizon_months": horizon,
              "options": options, "dimensions": dims, "params": params,
              "shared": shared, "baseline": baseline, "events": events,
+             "holdings": holdings, "cash_return": cash_return,
+             "holding_problems": [p for p in problems if p.startswith("holding ")],
              "variants": intake.get("variants") or []}
     return model, problems
+
+
+_HOLDING_REFS = ("value", "growth", "principal", "rate", "payment", "term_months")
+
+
+def _drop_term(ref: Any, pid: str) -> Any:
+    """The reference without the terms pointing at `pid`."""
+    if isinstance(ref, list):
+        rest = [x for x in ref if ref_pid(x) != pid]
+        return None if not rest else rest[0] if len(rest) == 1 else rest
+    return None if ref_pid(ref) == pid else ref
+
+
+def _clean_holdings(raw: Any, params: Dict[str, Any], opt_ids: set, money_dims: List[str], horizon: int,
+                    baseline: Dict[str, Dict[str, Dict[str, Any]]], events: List[Dict[str, Any]],
+                    problems: List[str]) -> Tuple[List[Dict[str, Any]], List[Tuple[str, str]]]:
+    """Assets and loans held at the horizon. Also removes a loan payment that
+    the model ALSO put in a baseline or event (the engine charges it already)."""
+    out: List[Dict[str, Any]] = []
+    notes: List[Tuple[str, str]] = []
+    if not money_dims:
+        return out, notes
+    seen = set()
+    for i, h in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(h, dict):
+            continue
+        hid = _sid(h.get("id") or h.get("label"), f"h{i + 1}")
+        if hid in seen:
+            continue
+        opt = str(h.get("option") or "all")
+        if opt != "all" and opt not in opt_ids:
+            problems.append(f"holding {hid}: unknown option {opt}")
+            continue
+        typ = str(h.get("type") or "").lower()
+        typ = "loan" if typ in ("loan", "debt", "mortgage", "liability") else "asset" if typ in (
+            "asset", "property", "investment", "stake") else ""
+        refs = {k: _ref(h.get(k), params) for k in _HOLDING_REFS}
+        for k, v in refs.items():          # amounts and rates are positive; growth may be negative
+            if k != "growth" and isinstance(v, str) and v.startswith("-"):
+                refs[k] = v[1:]
+            elif k != "growth" and isinstance(v, float):
+                refs[k] = abs(v)
+        if typ == "asset" and refs["value"] is None:
+            problems.append(f"holding {hid}: an asset needs a value")
+            continue
+        if typ == "loan" and refs["payment"] is None and refs["term_months"] is None:
+            problems.append(f"holding {hid}: a loan needs a payment or a term")
+            continue
+        if not typ:
+            problems.append(f"holding {hid}: type must be asset or loan")
+            continue
+        d = _sid(h.get("dimension"), "") if h.get("dimension") else money_dims[0]
+        if d not in money_dims:
+            d = money_dims[0]
+        s = _num(h.get("start_month"))
+        ent = {"id": hid, "label": _text(h.get("label") or hid, 60), "option": opt, "type": typ, "dimension": d,
+               "start_month": max(0.0, min(float(horizon), s or 0.0))}
+        if typ == "asset":
+            ent.update(value=refs["value"], growth=refs["growth"] if refs["growth"] is not None else 0.0)
+        else:
+            ent.update(principal=refs["principal"], rate=refs["rate"] if refs["rate"] is not None else 0.0,
+                       payment=refs["payment"], term_months=refs["term_months"], cash=bool(h.get("cash")))
+            # the payment is charged by the engine — drop the same param from
+            # this option's baseline / events so it is not paid twice
+            pay = ref_pid(refs["payment"]) if isinstance(refs["payment"], str) else None
+            if pay:
+                for o in ([opt] if opt != "all" else list(opt_ids)):
+                    e = baseline.get(o, {}).get(d) or {}
+                    if pay in ref_pids(e.get("monthly")):
+                        e["monthly"] = _drop_term(e.get("monthly"), pay)
+                        notes.append((o, f"loan {hid}: its payment was also in baseline {o} — removed there"))
+                for ev in events:
+                    if ev["option"] not in (opt, "all") and opt != "all":
+                        continue
+                    for ef in ev["effects"]:
+                        for k in ("monthly", "monthly_to"):
+                            if ef.get("dimension") == d and pay in ref_pids(ef.get(k)):
+                                ef[k] = _drop_term(ef.get(k), pay)
+                                notes.append((opt, f"loan {hid}: its payment was also in event {ev['id']} — removed there"))
+        seen.add(hid)
+        out.append(ent)
+        if len(out) >= 8:
+            break
+    # Price − down payment is arithmetic, not judgement: when a loan on a path
+    # that buys exactly one asset has no principal, or borrows the FULL price
+    # although a down payment is paid, the code sets it (the model kept
+    # writing the full price even when told).
+    def _v(ref):
+        if isinstance(ref, list):
+            xs = [_v(x) for x in ref]
+            return None if any(x is None for x in xs) else sum(xs)
+        if isinstance(ref, str):
+            x = (params.get(ref.lstrip("-")) or {}).get("value")
+            return None if x is None else (-x if ref.startswith("-") else x)
+        return ref
+    for h in list(out):
+        if h["type"] != "loan":
+            continue
+        assets = [a for a in out if a["type"] == "asset" and a["option"] == h["option"]]
+        up = ((baseline.get(h["option"]) or {}).get(h["dimension"]) or {}).get("upfront") if h["option"] != "all" else None
+        down = -(_v(up) or 0.0) if up is not None else 0.0
+        if len(assets) == 1 and down > 0:
+            price = _v(assets[0]["value"])
+            pr = _v(h["principal"]) if h["principal"] is not None else None
+            if price and (pr is None or abs(pr - price) <= 0.02 * price):
+                terms = [assets[0]["value"]] + (up if isinstance(up, list) else [up])
+                h["principal"] = terms
+                notes.append((h["option"], f"loan {h['id']}: principal set to price − down payment "
+                                           f"({price:,.0f} − {down:,.0f})"))
+        if h["principal"] is None:
+            problems.append(f"holding {h['id']}: a loan needs a principal")
+            out.remove(h)
+    return out, notes
 
 
 _COST_WORDS = re.compile(r"cost|rent|fee|tuition|expense|spend|mortgage|payment|price|bill|"
@@ -738,7 +975,28 @@ _MONEY_UNITS = ("money", "money_per_month", "money_per_year")
 def soft_check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
     """Deterministic checks the LLM keeps getting wrong, as {code, label, msg}.
     `msg` (English, with ids) goes back to the model in repair/review rounds;
-    `code` + `label` let the report say it in the reader's language."""
+    `code` + `label` let the report say it in the reader's language.
+    A check that breaks on an unexpected model shape must never fail the run."""
+    try:
+        return _soft_check_items(model, intake)
+    except Exception as e:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning(f"soft checks skipped: {type(e).__name__}: {e}")
+        return []
+
+
+def _num_ref(ref: Any, params: Dict[str, Any]) -> Optional[float]:
+    """A reference's value at the params' assumed values (lists add up)."""
+    if isinstance(ref, list):
+        vals = [_num_ref(x, params) for x in ref]
+        return None if any(v is None for v in vals) else sum(vals)
+    if isinstance(ref, str):
+        v = (params.get(ref.lstrip("-")) or {}).get("value")
+        return None if v is None else (-v if ref.startswith("-") else v)
+    return float(ref) if isinstance(ref, (int, float)) else None
+
+
+def _soft_check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
 
     def add(code: str, label: str, msg: str) -> None:
@@ -756,17 +1014,21 @@ def soft_check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict
             who = "the person's stated number" if i.get("stated") else "the key number"
             add("unused_input", i["label"], f"{who} \"{i['label']}\" ({i['id']}{shown}) is never used — "
                 f"it must enter the money of the option(s) it belongs to")
-    flows = []                                   # (ref, where, kind)
+    flows = []                                   # (ref, where, kind) — one row per term
+
+    def _terms(ref):
+        return ref if isinstance(ref, list) else [ref]
     for o, dims in model["baseline"].items():
         for d, e in dims.items():
             if d in money:
-                flows += [(e.get(k), f"baseline {o}.{k}", "base") for k in ("monthly", "upfront")]
+                flows += [(t, f"baseline {o}.{k}", "base") for k in ("monthly", "upfront") for t in _terms(e.get(k))]
     for k in ("monthly", "upfront"):
-        flows.append(((model.get("shared") or {}).get(k), f"shared.{k}", "base"))
+        flows += [(t, f"shared.{k}", "base") for t in _terms((model.get("shared") or {}).get(k))]
     for e in model["events"]:
         for ef in e["effects"]:
             if ef["dimension"] in money:
-                flows += [(ef.get(k), f"event {e['id']}.{k}", k) for k in ("once", "monthly", "monthly_to")]
+                flows += [(t, f"event {e['id']}.{k}", k) for k in ("once", "monthly", "monthly_to")
+                          for t in _terms(ef.get(k))]
     income_re = re.compile(r"saved|saving|省|结余|income|收入|salary|薪|wage|pay\b|工资", re.I)
     seen = set()
     for ref, where, kind in flows:
@@ -819,6 +1081,133 @@ def soft_check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict
                     p = model["params"][ef["monthly"]]
                     add("salary_added", p.get("label", ""), f"event {e['id']} ADDS a salary (\"{p.get('label')}\") "
                         f"on top of the salary already in that option; if it replaces the old salary use \"monthly_to\"")
+    # ── event effects that cannot mean what the model wants ──
+    sh_m = set(ref_pids((model.get("shared") or {}).get("monthly")))
+    H_ = float(model["horizon_months"])
+    for e in model["events"]:
+        opts = [o["id"] for o in model["options"]] if e["option"] == "all" else [e["option"]]
+        for ef in e["effects"]:
+            if ef["dimension"] not in money:
+                continue
+            if ef.get("monthly") is not None and ef.get("monthly_to") is not None:
+                add("ambiguous_effect", e["label"], f"event {e['id']} has both \"monthly\" (adds on top) and "
+                    f"\"monthly_to\" (replaces) — keep the one that is meant")
+            flowing = set(sh_m)
+            for o in opts:
+                flowing |= {x for x in ref_pids(((model["baseline"].get(o) or {}).get(ef["dimension"]) or {})
+                                                .get("monthly"))}
+            for t in (ef.get("monthly") if isinstance(ef.get("monthly"), list) else [ef.get("monthly")]):
+                if isinstance(t, str) and not t.startswith("-") and t in flowing:
+                    p = model["params"].get(t) or {}
+                    add("income_double", p.get("label", t), f"event {e['id']} adds \"{p.get('label', t)}\" ({t}) "
+                        f"again on top of the same monthly flow — that counts it twice; a raise is the extra amount, "
+                        f"a lost income is \"-{t}\"")
+            mt = ef.get("monthly_to")
+            # only when it tries to stop or reset an income that lives in shared
+            # (a path with no income that later "becomes" a new salary is fine)
+            def _sum(ref):
+                tot = 0.0
+                for t in (ref if isinstance(ref, list) else [ref]):
+                    if isinstance(t, (int, float)):
+                        tot += t
+                    elif isinstance(t, str):
+                        v = (model["params"].get(t.lstrip("-")) or {}).get("value") or 0.0
+                        tot += -v if t.startswith("-") else v
+                return tot
+            # zero or negative ("-income_loss") also tries to take an income away
+            resets = (mt is not None and _sum(mt) <= 0) or bool(set(ref_pids(mt)) & sh_m)
+            def _own_income(o):
+                ref = ((model["baseline"].get(o) or {}).get(ef["dimension"]) or {}).get("monthly")
+                tot = 0.0
+                for t in (ref if isinstance(ref, list) else [ref]):
+                    if isinstance(t, (int, float)):
+                        tot += t
+                    elif isinstance(t, str):
+                        v = (model["params"].get(t.lstrip("-")) or {}).get("value") or 0.0
+                        tot += -v if t.startswith("-") else v
+                return tot > 0
+            # resetting an option's own flow only stops an income if that flow IS
+            # an income; otherwise it does nothing (or cancels a cost like rent)
+            if mt is not None and resets and sh_m and not all(_own_income(o) for o in opts):
+                add("monthly_to_shared", e["label"], f"event {e['id']} uses \"monthly_to\", which replaces only the "
+                    f"option's OWN monthly flow — but that option has none, the income is in \"shared\" and is not "
+                    f"affected; to lose or change a shared income use \"monthly\" (e.g. \"-<income>\" or the raise)")
+    for e in model["events"]:
+        pv = _num_ref(e["prob"], model["params"])
+        if (pv is not None and pv >= 0.99 and not e.get("after") and not e.get("group")
+                and e["window"][1] - e["window"][0] >= 12
+                and e["window"][0] < H_ - 1):
+            add("certain_event", e["label"], f"event {e['id']} happens in every life at a random month — if it "
+                f"follows another event (a new job after a job loss) give it \"after\": <that event id>; "
+                f"otherwise it is not uncertain and belongs in the baseline")
+    for msg in model.get("holding_problems") or []:
+        add("holding_invalid", msg.split(":")[0].replace("holding ", ""), msg + " — the holding was dropped")
+    # ── the ledger: holdings and returns ──
+    H = float(model["horizon_months"])
+    holdings = model.get("holdings") or []
+    P = model["params"]
+
+    def _pval(ref):
+        if isinstance(ref, list):
+            vals = [_pval(x) for x in ref]
+            return None if any(v is None for v in vals) else sum(vals)
+        if isinstance(ref, str):
+            p = P.get(ref.lstrip("-")) or {}
+            v = p.get("value")
+            return (-v if ref.startswith("-") else v) if v is not None else None
+        return ref
+
+    def _held(oid, typ):
+        return any(h["type"] == typ and h["option"] in (oid, "all") for h in holdings)
+
+    for e in model["events"]:
+        pv = _pval(e["prob"])
+        if e["window"][0] >= H - 1 and pv is not None and pv >= 0.99 and any(
+                ef["dimension"] in money and ef.get("once") is not None for ef in e["effects"]):
+            add("terminal_event", e["label"], f"event {e['id']} adds a value at the very end with certainty — an "
+                f"end value is not an event: use an \"asset\" holding (what is owned) or cash_return (returns on "
+                f"money kept)")
+    buy_re = re.compile(r"down ?payment|deposit|purchase|buy|首付|购房|买房|购车|买车|购买|房款|车款", re.I)
+    loan_re = re.compile(r"mortgage|loan|月供|房贷|车贷|贷款|还款", re.I)
+    for o, dims in model["baseline"].items():
+        for d, e in dims.items():
+            if d not in money:
+                continue
+            for up in (e.get("upfront") if isinstance(e.get("upfront"), list) else [e.get("upfront")]):
+                if isinstance(up, str) and up.startswith("-") and not _held(o, "asset"):
+                    p = P.get(up[1:]) or {}
+                    if buy_re.search(f"{up[1:]} {p.get('label', '')}"):
+                        add("asset_missing", p.get("label", up[1:]), f"option {o} pays \"{p.get('label')}\" to buy "
+                            f"something but owns nothing at the end — add an \"asset\" holding at the full price")
+    for ref, where, kind in flows:
+        if not (isinstance(ref, str) and ref.startswith("-") and where.endswith(("monthly", "monthly_to"))):
+            continue
+        p = P.get(ref[1:]) or {}
+        o = where.split()[1].split(".")[0] if where.startswith("baseline") else None
+        if loan_re.search(f"{ref[1:]} {p.get('label', '')}") and o and not _held(o, "loan"):
+            add("loan_missing", p.get("label", ref[1:]), f"\"{p.get('label')}\" is a loan payment in {where} but "
+                f"no loan is held — add a \"loan\" holding (principal, rate, this payment) so what is still owed "
+                f"at the end is subtracted")
+    for h in holdings:
+        if h["type"] != "loan":
+            continue
+        if not h.get("rate") or (_pval(h.get("rate")) or 0) <= 0:
+            add("loan_no_rate", h["label"], f"loan {h['id']} has no interest rate — the balance left at the end "
+                f"would be far too low; give a yearly rate param")
+        assets = [a for a in holdings if a["type"] == "asset" and a["option"] == h["option"]]
+        if len(assets) == 1 and h["option"] != "all":
+            v, pr = _pval(assets[0]["value"]), _pval(h["principal"])
+            up = -(_pval(((model["baseline"].get(h["option"]) or {}).get(h["dimension"]) or {}).get("upfront")) or 0)
+            if v and pr and up > 0 and abs(v - up - pr) > 0.1 * v:
+                add("loan_principal_mismatch", h["label"], f"price {v:,.0f} ≠ down payment {up:,.0f} + loan "
+                    f"{pr:,.0f} on option {h['option']} — the loan principal should be the price minus the down payment")
+    if H >= 24 and model.get("cash_return") is None:
+        add("no_cash_return", "", "money kept earns nothing over the horizon — set cash_return to a yearly-return "
+            "param (savings or investment return) so kept money compounds on every path")
+    for i in intake.get("inputs") or []:
+        if i.get("unit") == "ratio" and i["id"] not in used:
+            add("unused_input", i["label"], f"the key rate \"{i['label']}\" ({i['id']}) is never used — a return "
+                f"belongs in cash_return, a price change in an asset's growth, an interest rate in a loan")
     # a money result that never varies across lives is missing its uncertainty
     try:
         try:
@@ -852,6 +1241,25 @@ PROBLEM_TEXT = {
                      "\"{label}\" is added on top of the existing salary and may be double counted"),
     "money_fixed": ("「{label}」这条路的钱在所有模拟里都一样，缺少不确定性",
                     "The money on \"{label}\" is the same in every simulated life — an uncertainty is missing"),
+    "terminal_event": ("「{label}」把期末价值当成了一件必然发生的事，期末资产应按持有资产计算",
+                       "\"{label}\" adds an end value as a certain event instead of a held asset"),
+    "asset_missing": ("付了「{label}」买东西，期末却没有算这份资产",
+                      "\"{label}\" buys something, but nothing owned is counted at the end"),
+    "loan_missing": ("「{label}」是还贷，但没有算期末还欠多少",
+                     "\"{label}\" is a loan payment, but what is still owed at the end is not counted"),
+    "loan_no_rate": ("贷款「{label}」没有利率，期末欠款会被低估",
+                     "The loan \"{label}\" has no interest rate; what is owed at the end is understated"),
+    "loan_principal_mismatch": ("贷款「{label}」的本金和「总价 − 首付」对不上",
+                                "The loan \"{label}\" does not equal price minus down payment"),
+    "no_cash_return": ("存下来的钱没有任何收益", "Money kept earns no return"),
+    "ambiguous_effect": ("「{label}」同时写了“增加”和“变为”，含义不清",
+                         "\"{label}\" both adds and replaces a monthly amount"),
+    "income_double": ("「{label}」被重复计入了一次", "\"{label}\" is counted twice"),
+    "monthly_to_shared": ("「{label}」想改变的收入在共同部分，改不到",
+                          "\"{label}\" tries to replace an income that is shared and is not affected"),
+    "holding_invalid": ("资产或贷款「{label}」信息不全，没有计入", "The holding \"{label}\" is incomplete and was left out"),
+    "certain_event": ("「{label}」在每一遍人生里都会发生，可能漏了“在某事之后才发生”",
+                      "\"{label}\" happens in every life — probably a follow-up missing its trigger"),
 }
 
 
@@ -870,9 +1278,10 @@ def _review_sys(lang: str) -> str:
         "1. Money: each option's money must include ALL of that option's own recurring "
         "income and costs (rent vs mortgage, salary vs none, rent saved by living with "
         "family, tuition…) — two options sharing one 'surplus' figure is almost always "
-        "wrong. Money is the change in net worth over the horizon, so assets held at the "
-        "end (home equity, investments and their returns, equity stakes) must be counted, "
-        "e.g. as a one-off event near the horizon.\n"
+        "wrong. Money is net worth at the horizon = cash + holdings: an asset bought "
+        "(home, car, stake) is an \"asset\" holding at full price with its growth; money "
+        "borrowed is a \"loan\" holding (its payment is charged by the code — not also in "
+        "the baseline); returns on money kept come from cash_return, never from events.\n"
         "2. A money or score result that is identical in the 10th and 90th percentile "
         "means a real uncertainty is missing (prices, returns, raises, job loss…): add it.\n"
         "3. Score levels (0-10) must be plausible for THIS person, with ranges that admit "
@@ -885,6 +1294,9 @@ def _review_sys(lang: str) -> str:
         "probably miss each option's own costs.\n"
         "7. A new salary or a replaced cost is \"monthly_to\" (becomes), not \"monthly\" "
         "(adds on top) — adding a new salary on top of the old one double counts.\n"
+        "8. A follow-up (re-employment after a job loss, recovery after an illness) must "
+        "have \"after\": <that event id>; an event that happens to everyone with "
+        "certainty at a random time is almost always a missing \"after\".\n"
         "Return ONLY this JSON object:\n"
         '{"changes": ["one line per fix"], "model": { same schema as the input model }}\n'
         "If nothing needs fixing, return the model unchanged with an empty changes list.\n"
@@ -902,11 +1314,13 @@ def to_raw(model: Dict[str, Any]) -> Dict[str, Any]:
     for o, dims in model["baseline"].items():
         for d, e in dims.items():
             baseline.append({"option": o, "dimension": d, **{k: v for k, v in e.items() if v is not None}})
-    events = [{k: e[k] for k in ("id", "label", "option", "prob", "window", "effects", "switch_to")}
+    events = [{k: e.get(k) for k in ("id", "label", "option", "prob", "window", "effects", "switch_to", "after", "group")}
               for e in model["events"]]
+    holdings = [{k: v for k, v in h.items() if v is not None and k != "dimension"} for h in model.get("holdings") or []]
     return {"horizon_months": model["horizon_months"], "params": params,
             "shared": {k: v for k, v in (model.get("shared") or {}).items() if v is not None},
-            "baseline": baseline, "events": events}
+            "baseline": baseline, "events": events,
+            "cash_return": model.get("cash_return"), "holdings": holdings}
 
 
 def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:

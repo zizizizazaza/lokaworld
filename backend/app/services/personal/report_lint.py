@@ -32,7 +32,15 @@ SUPPORTED_EXHIBITS = {"comparison", "range_bars", "scenario_range", "grouped_bar
 
 _EXHIBIT_RE = re.compile(r"\[\[exhibit\]\]\s*(\{.*?\})\s*\[\[/exhibit\]\]", re.S)
 _SECTION_RE = re.compile(r"^## +(.+)$", re.M)
-_BAD_VALUE_RE = re.compile(r"(?<![A-Za-z_])(None|nan|NaN|inf|-inf|undefined|null)(?![A-Za-z_])")
+# only where a VALUE should be — a whole table cell, next to a unit, after a
+# currency sign — so English prose ("an undefined role", "None of them") passes
+_BAD_TOKEN = r"(None|nan|NaN|-?inf|undefined|null)"
+_BAD_VALUE_RE = re.compile(
+    r"\|\s*" + _BAD_TOKEN + r"\s*(?=\|)"
+    r"|" + _BAD_TOKEN + r"\s*(?:万|元|%|/10|个月|年|months?\b|years?\b)"
+    r"|[$¥€£]\s*" + _BAD_TOKEN + r"(?![A-Za-z])"
+    r"|(?<![A-Za-z])" + _BAD_TOKEN + r"\s*[–-]\s*\d"
+    r"|\d\s*[–-]\s*" + _BAD_TOKEN + r"(?![A-Za-z])")
 _RAW_HTML_RE = re.compile(r"</?(br|div|span|p|b|i|sup|sub|table|tr|td)\b[^>]*>", re.I)
 _TEMPLATE_RE = re.compile(r"\{[a-z_][a-z0-9_]*\}")
 _TEXT_CHARS_RE = re.compile(r"[一-鿿A-Za-z0-9]")
@@ -196,7 +204,8 @@ def lint_report(md: str, model: Optional[Dict[str, Any]] = None, lang: str = "zh
         # ── text that should never reach a reader ──
         for m in _BAD_VALUE_RE.finditer(prose):
             ctx = prose[max(0, m.start() - 20): m.end() + 20].replace("\n", " ")
-            issues.append(_issue("bad_value", name, f"'{m.group(1)}' in text: …{ctx}…"))
+            tok = next(g for g in m.groups() if g)
+            issues.append(_issue("bad_value", name, f"'{tok}' in text: …{ctx}…"))
         for m in _RAW_HTML_RE.finditer(prose):
             issues.append(_issue("raw_html", name, f"raw HTML {m.group(0)!r} — the renderer escapes it"))
         for m in _TEMPLATE_RE.finditer(prose):

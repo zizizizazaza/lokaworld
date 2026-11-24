@@ -7,10 +7,13 @@ draws are used for every option (common random numbers), so differences
 between options come from the options, not from sampling noise.
 
 For each option and each dimension the engine records:
-  money  — net money over the horizon: upfront + monthly × months + event
-           one-offs + event monthly changes from the month they happen; an
-           event with switch_to moves the person onto the other option's
-           baseline from that month on
+  money  — net worth at the horizon = cash + assets − debts (money_parts).
+           Cash: upfront + monthly flows + event one-offs and monthly changes
+           from the month they happen, each compounding at cash_return from
+           the month it lands; an event with switch_to moves the person onto
+           the other option's baseline from that month on. Assets and loans
+           are "holdings": value × (1+growth)^years, and what a loan still
+           owes (its payments come out of cash)
   score  — the 0-10 level at the horizon: the path's level (or the switched-to
            path's level) plus every event shift, clipped to 0-10
 
@@ -59,6 +62,8 @@ def _tri_mean(p: Dict[str, Any]) -> float:
 def _val(ref: Any, draws: Dict[str, float]) -> float:
     if ref is None:
         return 0.0
+    if isinstance(ref, list):              # several terms: rent + living costs …
+        return sum(_val(r, draws) for r in ref)
     if isinstance(ref, str):
         if ref.startswith("-"):
             return -draws.get(ref[1:], 0.0)
@@ -78,16 +83,142 @@ def _draw_life(model: Dict[str, Any], rng: random.Random,
         x = _tri(rng, p["low"], p["value"], p["high"])
         draws[pid] = fixed[pid] if fixed and pid in fixed else x
     ev = {}
+    groups: Dict[str, List[float]] = {}         # group → [shared draw, probability used so far]
     for e in model["events"]:
         p = max(0.0, min(1.0, _val(e["prob"], draws)))
         u, v = rng.random(), rng.random()
         w0, w1 = e["window"]
-        ev[e["id"]] = (u < p, w0 + v * (w1 - w0))
+        g = e.get("group")
+        if g:
+            # mutually exclusive outcomes (job found / not found): one draw per
+            # group, each outcome owns its own slice of it — never both, and
+            # never neither when the slices add up to 1
+            st = groups.setdefault(g, [u, 0.0])
+            lo = st[1]
+            st[1] = min(1.0, lo + p)
+            u = 2.0 if st[0] >= st[1] or st[0] < lo else -1.0   # → hit iff the draw is in [lo, lo+p)
+        parent = e.get("after")
+        if parent and parent in ev:
+            # a follow-up (a new job after losing one): only if the parent
+            # happened, its window counted from the parent's month
+            hit_p, t_p = ev[parent]
+            ev[e["id"]] = (hit_p and u < p, t_p + w0 + v * (w1 - w0))
+        else:
+            ev[e["id"]] = (u < p, w0 + v * (w1 - w0))
     for o in model["options"]:
         for d in model["dimensions"]:
             if d["kind"] == "score":
                 draws[f"~{o['id']}~{d['id']}"] = rng.gauss(0.0, SCORE_NOISE_SD)
     return draws, ev
+
+
+# ─────────────────────────────────────────────────── money: a small ledger ──
+#
+# Money at the horizon = cash + assets − debts.
+#   cash    every flow (shared, the option's own, events, loan payments), each
+#           growing at the model's cash_return from the month it lands — money
+#           kept is money invested
+#   assets  holdings of type "asset": value at acquisition × (1+growth)^years
+#   debts   holdings of type "loan": what is still owed at the horizon, from
+#           principal, yearly rate and the monthly payment (or the term)
+# The model only supplies numbers; the arithmetic is here.
+
+def _growth(model: Dict[str, Any], draws: Dict[str, float]) -> float:
+    """Monthly log growth of cash (0 = cash earns nothing)."""
+    r = _val(model.get("cash_return"), draws) if model.get("cash_return") is not None else 0.0
+    return math.log1p(max(-0.95, min(1.0, r))) / 12.0
+
+
+def _fv(lg: float, H: float, t: float) -> float:
+    return math.exp(lg * (H - t)) if lg else 1.0
+
+
+def _flow(lg: float, H: float, m: float, a: float, b: float) -> float:
+    """Value at H of m per month paid from month a to month b."""
+    a, b = max(0.0, a), min(H, b)
+    if b <= a or not m:
+        return 0.0
+    if abs(lg) < 1e-12:
+        return m * (b - a)
+    return m * (math.exp(lg * (H - a)) - math.exp(lg * (H - b))) / lg
+
+
+def loan_schedule(principal: float, rate: float, payment: Optional[float], term: Optional[float],
+                  months: float) -> Tuple[float, float, float]:
+    """→ (monthly payment, months actually paid within `months`, balance left).
+    The payment is the stated one, else the annuity for the term."""
+    P = max(0.0, principal)
+    i = max(0.0, rate) / 12.0
+    if payment is None or payment <= 0:
+        n = max(1.0, term or 360.0)
+        payment = P / n if i == 0 else P * i / (1.0 - (1.0 + i) ** -n)
+    if P <= 0:
+        return payment, 0.0, 0.0
+    if i == 0:
+        n_off = P / payment
+    elif payment > P * i:
+        n_off = -math.log(1.0 - P * i / payment) / math.log1p(i)
+    else:
+        n_off = math.inf                       # payment does not even cover interest
+    paid = min(months, n_off)
+    if paid >= n_off:
+        return payment, n_off, 0.0
+    bal = P * (1 + i) ** paid - (payment * ((1 + i) ** paid - 1) / i if i else payment * paid)
+    return payment, paid, max(0.0, bal)
+
+
+def money_parts(model: Dict[str, Any], oid: str, did: str, draws: Dict[str, float],
+                active: List[Tuple[Dict[str, Any], float, float]],
+                t_sw: Optional[float] = None, sw_to: Optional[str] = None) -> Dict[str, float]:
+    """{cash, assets, debts} at the horizon on option `oid` for money dimension
+    `did`. `active` = (event, month, weight); weight < 1 gives expectations."""
+    H = float(model["horizon_months"])
+    lg = _growth(model, draws)
+    base = model["baseline"]
+    b = base[oid].get(did) or {}
+    sh = model.get("shared") or {}
+    cash = (_val(b.get("upfront"), draws) + _val(sh.get("upfront"), draws)) * _fv(lg, H, 0.0)
+    cash += _flow(lg, H, _val(sh.get("monthly"), draws), 0.0, H)
+    # the path's own monthly level: the baseline, replaced from the month of
+    # each "monthly_to" event (a new salary, a new rent…), until the person
+    # switches to another option's baseline
+    end = t_sw if t_sw is not None else H
+    steps = sorted((t, _val(ef["monthly_to"], draws)) for e, t, _ in active for ef in e["effects"]
+                   if ef["dimension"] == did and ef.get("monthly_to") is not None and t < end)
+    level, t_prev = _val(b.get("monthly"), draws), 0.0
+    for t, new_level in steps:
+        cash += _flow(lg, H, level, t_prev, t)
+        level, t_prev = new_level, t
+    cash += _flow(lg, H, level, t_prev, end)
+    if t_sw is not None:
+        bt = base[sw_to].get(did) or {}
+        cash += _flow(lg, H, _val(bt.get("monthly"), draws), t_sw, H)
+    for e, t, w in active:
+        for ef in e["effects"]:
+            if ef["dimension"] != did:
+                continue
+            cash += w * (_val(ef.get("once"), draws) * _fv(lg, H, t)
+                         + _flow(lg, H, _val(ef.get("monthly"), draws), t, H))
+    assets = debts = 0.0
+    for h in model.get("holdings") or []:
+        if h["option"] not in (oid, "all") or h.get("dimension", did) != did:
+            continue
+        s = float(h.get("start_month") or 0.0)
+        if s > H:
+            continue
+        if h["type"] == "asset":
+            g = max(-0.95, _val(h.get("growth"), draws))
+            assets += max(0.0, _val(h.get("value"), draws)) * (1.0 + g) ** ((H - s) / 12.0)
+        else:
+            P = _val(h.get("principal"), draws)
+            pay = _val(h.get("payment"), draws) if h.get("payment") is not None else None
+            term = _val(h.get("term_months"), draws) if h.get("term_months") is not None else None
+            pay, paid, bal = loan_schedule(P, _val(h.get("rate"), draws), pay, term, H - s)
+            cash -= _flow(lg, H, pay, s, s + paid)
+            if h.get("cash"):
+                cash += P * _fv(lg, H, s)          # the borrowed money arrives as cash
+            debts += bal
+    return {"cash": cash, "assets": assets, "debts": debts}
 
 
 def _option_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
@@ -107,40 +238,22 @@ def _option_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
         if e["option"] not in (oid, "all"):
             continue
         hit, t = ev[e["id"]]
-        if not hit or t >= H:
+        if not hit or t > H:
+            # an event AT the horizon still counts (it used to be dropped with
+            # `t >= H`, which silently erased every "value at the end" one-off)
             continue
         if e["option"] == oid and t_sw is not None and t > t_sw:
             continue              # left this path before it could happen
         active.append((e, t))
     out: Dict[str, Any] = {"events": [e["id"] for e, _ in active], "switched": sw_id, "t_switch": t_sw}
+    first_money = next((d["id"] for d in dims if d["kind"] == "money"), None)
     for d in dims:
         did = d["id"]
-        b = base[oid].get(did) or {}
         if d["kind"] == "money":
-            monthly = _val(b.get("monthly"), draws)
-            sh = model.get("shared") or {}
-            total = (_val(b.get("upfront"), draws) + _val(sh.get("upfront"), draws)
-                     + _val(sh.get("monthly"), draws) * H)
-            # the path's own monthly level: the baseline, replaced from the
-            # month of each "monthly_to" event (a new salary, a new rent…),
-            # until the person switches to another option's baseline
-            end = t_sw if t_sw is not None else H
-            steps = sorted((t, _val(ef["monthly_to"], draws)) for e, t in active for ef in e["effects"]
-                           if ef["dimension"] == did and ef.get("monthly_to") is not None and t < end)
-            level, t_prev = monthly, 0.0
-            for t, new_level in steps:
-                total += level * (t - t_prev)
-                level, t_prev = new_level, t
-            total += level * (end - t_prev)
-            if t_sw is not None:
-                bt = base[sw_to].get(did) or {}
-                total += _val(bt.get("monthly"), draws) * (H - t_sw)
-            for e, t in active:
-                for ef in e["effects"]:
-                    if ef["dimension"] != did:
-                        continue
-                    total += _val(ef.get("once"), draws) + _val(ef.get("monthly"), draws) * (H - t)
-            out[did] = total
+            parts = money_parts(model, oid, did, draws, [(e, t, 1.0) for e, t in active], t_sw, sw_to)
+            out[did] = parts["cash"] + parts["assets"] - parts["debts"]
+            if did == first_money:
+                out["_parts"] = parts
         else:
             path = sw_to if t_sw is not None else oid
             src = base[path]
@@ -253,6 +366,10 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
         per[o] = {"dims": dd, "utility_mean": sum(utils[o]) / n, "p_best": best_count[o] / n,
                   "switch_rate": sum(1 for l in lives if l[o]["switched"]) / n,
                   "event_rates": ev_rate}
+        if lives and "_parts" in lives[0][o]:
+            # what the money at the horizon is made of (means add up to the mean)
+            per[o]["money_parts"] = {k: sum(l[o]["_parts"][k] for l in lives) / n
+                                     for k in ("cash", "assets", "debts")}
     ranked = sorted(opts, key=lambda o: per[o]["utility_mean"], reverse=True)
     return {"per_option": per, "ranking": ranked, "best": ranked[0],
             "runner_up": ranked[1] if len(ranked) > 1 else None,
@@ -364,32 +481,29 @@ def analytic_money(model: Dict[str, Any], oid: str) -> Optional[float]:
            for e in model["events"]):
         return None                     # level changes interact; no simple closed form
     did = dims[0]["id"]
-    P = model["params"]
-    def mean(ref):
-        if isinstance(ref, str):
-            neg = ref.startswith("-")
-            k = ref[1:] if neg else ref
-            v = _tri_mean(P[k]) if k in P else 0.0
-            return -v if neg else v
-        return float(ref) if ref is not None else 0.0
+    # every parameter at its mean, every event weighted by its probability at
+    # the middle of its window, through the same ledger (exact when cash earns
+    # nothing and there are no holdings; close otherwise — growth is convex)
+    means = {k: _tri_mean(p) for k, p in model["params"].items()}
     H = float(model["horizon_months"])
-    b = model["baseline"][oid].get(did) or {}
-    sh = model.get("shared") or {}
-    total = (mean(b.get("upfront")) + mean(b.get("monthly")) * H
-             + mean(sh.get("upfront")) + mean(sh.get("monthly")) * H)
+    active = []
+    eff: Dict[str, Tuple[float, float]] = {}          # event → (probability, expected month)
+    used: Dict[str, float] = {}                        # group → probability already taken
     for e in model["events"]:
-        if e["option"] not in (oid, "all"):
-            continue
-        p = max(0.0, min(1.0, mean(e["prob"])))
         w0, w1 = e["window"]
-        if w0 >= H:
+        p = max(0.0, min(1.0, _val(e["prob"], means)))
+        if e.get("group"):
+            taken = used.get(e["group"], 0.0)
+            p = max(0.0, min(p, 1.0 - taken))
+            used[e["group"]] = taken + p
+        par = eff.get(e.get("after") or "")
+        p, t = (par[0] * p, par[1] + (w0 + w1) / 2.0) if par else (p, (w0 + w1) / 2.0)
+        eff[e["id"]] = (p, t)
+        if e["option"] not in (oid, "all") or t > H:
             continue
-        w1 = min(w1, H)
-        rem = H - (w0 + w1) / 2.0
-        for ef in e["effects"]:
-            if ef["dimension"] == did:
-                total += p * (mean(ef.get("once")) + mean(ef.get("monthly")) * rem)
-    return total
+        active.append((e, t, p))
+    parts = money_parts(model, oid, did, means, active)
+    return parts["cash"] + parts["assets"] - parts["debts"]
 
 
 def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str,
@@ -442,7 +556,8 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
         "norm": {k: list(v) for k, v in consts.items()},
         **summ,
     }
-    res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get("money") or {}).get("mean"),
+    mid = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
+    res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get(mid) or {}).get("mean"),
                               "money_mean_analytic": analytic_money(model, o["id"])}
                     for o in model["options"]}
     if with_flips and summ["runner_up"]:
