@@ -486,7 +486,6 @@ export function createStage(host) {
           el('span', { class: 'nte-chip y' }, `${p.topic.due.slice(5).replace('-', '/')} 当众打开`))),
       el('div', { class: 'nte-band' }, el('h2', { id: 'lk-title' }, '已锁进保险箱')),
       el('div', { class: 'nte-result-f' },
-        el('a', { class: 'nte-pill ghost-d sm', href: 'org.html#vault' }, '去档案馆看信封墙 →'),
         el('button', { type: 'button', class: 'nte-pill w', onclick: done }, '确认')))];
   }
 
@@ -541,7 +540,6 @@ export function createStage(host) {
               el('div', {}, el('b', {}, acc(res.scores.lazy)), el('small', {}, '瞎猜')))]),
       el('div', { class: 'nte-band' + (failed ? ' fail' : '') }, el('h2', { id: 'lk-title' }, failed ? `第 ${res.failAt} 步失败` : '核对通过')),
       el('div', { class: 'nte-result-f' },
-        el('a', { class: 'nte-pill ghost-d sm', href: `org.html#report-${p.id}` }, failed ? '去档案馆看哪里不对 →' : '去档案馆看开奖报告 →'),
         failed ? el('button', { type: 'button', class: 'nte-pill ghost-d sm', onclick: again }, '再核对一次') : null,
         el('button', { type: 'button', class: 'nte-pill w', onclick: done }, '确认')))];
   }
@@ -582,7 +580,6 @@ export function createStage(host) {
             h.born.length ? h.born.map((id) => { const r = h.snapshot.find((x) => x.id === id); return el('div', { class: 'nte-row lk-evq' }, el('div', {}, el('div', { class: 't' }, r.name, el('i', { class: 'lk-new' }, 'NEW')), el('div', { class: 'd' }, r.parent ? `${kin(name(r.parent))}：${r.mutation}` : `外来者：用「${FORMULAS[r.f].name}」下单，资金 ${r.capital}`))); })
               : el('p', { class: 'lk-sub' }, best && best.ret < RULES.spawnAt * 100 ? `最好的${best.r.name}只赚了 ${best.ret}%，不到 +${Math.round(RULES.spawnAt * 100)}%，这一期没有后代。` : '城里没有空地块了。'))),
         el('div', { class: 'nte-sheet-f' },
-          el('a', { class: 'nte-pill ghost-d sm', href: 'org.html#civ' }, '档案馆 · 文明史 →'),
           finished(cv) ? el('button', { type: 'button', class: 'nte-pill y', onclick: () => { close(); host.report(); } }, `看 ${h.day} 天文明报告`)
             : [el('button', { type: 'button', class: 'nte-pill ghost-d sm', onclick: () => { close(); host.fastForward(); } }, `快进到第 ${END_DAY} 天`),
               el('button', { type: 'button', class: 'nte-pill y', onclick: () => { close(); host.advance(); } }, `进入第 ${h.period + 1} 期 →`)])));
@@ -661,8 +658,7 @@ export function createStage(host) {
     return side(head('保险箱', `${list.length} 个信封`),
       el('div', { class: 'lk-body' },
         el('p', { class: 'lk-sub' }, '锁进来的答案只露出一串防伪码。开奖日当众打开，任何人都能按同样步骤核对。点开过的信封可以再核对一次。'),
-        list.length ? el('div', { class: 'nte-envs' }, list.slice().reverse().map(tile)) : el('div', { class: 'lk-empty' }, '还没有信封。推演完一道题，锁进保险箱，信封就在这里。'),
-        el('a', { class: 'nte-pill ghost sm', href: 'org.html#vault', style: 'align-self:flex-start' }, '在档案馆看完整信封墙 →')));
+        list.length ? el('div', { class: 'nte-envs' }, list.slice().reverse().map(tile)) : el('div', { class: 'lk-empty' }, '还没有信封。推演完一道题，锁进保险箱，信封就在这里。')));
   }
 
   // --- what the map's 一键演示 drives (the same steps a person's clicks take) ---------------------------

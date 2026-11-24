@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帖子 · LOKA</title>
+<!--
+  帖子 (placeholder): one 剧本 = one post, every reply = one person's game
+  (docs/LokaWorld-经济沙盘与帖子-完整逻辑-v0.1.md §三). The list and the post page
+  come once the sandbox engine can produce games.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wght@0,800;1,800;1,900&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./page.css">
+<style>
+  .ps-how { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0; border-top: 1px solid var(--pg-line); }
+  .ps-how li { padding: 18px 28px 22px; display: flex; flex-direction: column; gap: 6px; }
+  .ps-how li + li { border-left: 1px solid var(--pg-line); }
+  .ps-how b { font-size: 15px; font-weight: 900; font-style: italic; }
+  .ps-how p { margin: 0; font-size: 13px; line-height: 1.7; color: var(--pg-ink-2); }
+  @media (max-width: 760px) {
+    .ps-how li { padding: 14px 20px 16px; }
+    .ps-how li + li { border-left: 0; border-top: 1px solid var(--pg-line); }
+  }
+</style>
+</head>
+<body>
+<header class="pg-top">
+  <a class="pg-logo" href="map.html" aria-label="LOKA 首页"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><b>LOKA</b></a>
+  <nav class="pg-nav" aria-label="主导航"><a href="map.html">模拟</a><a href="posts.html" class="on" aria-current="page">帖子</a><a href="me.html">我的</a></nav>
+  <a class="r-btn r-y" href="map.html">去模拟 →</a>
+</header>
+
+<main class="pg-main">
+  <section class="pg-hero">
+    <div class="pg-id">
+      <div class="pg-id-t">
+        <span class="r-cap">SCENARIOS · 一个剧本一个帖子</span>
+        <h1>帖子</h1>
+        <span class="r-stripe" aria-hidden="true" style="width: 200px"></span>
+        <span class="pg-sub">每个帖子是一个剧本，下面每条回复是某个人玩的一局</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="r-card">
+    <div class="pg-empty">
+      <div class="pg-empty-n"><b>0</b><small>POSTS</small></div>
+      <div class="pg-empty-t">
+        <b>第一批剧本还在准备</b>
+        <p>剧本是一个冲击加一个问题，比如「芯片断供 6 个月，经济会衰退吗？」。帖子顶部是不加干预跑 200 遍的结局分布，下面是大家各自玩出来的结局。</p>
+      </div>
+      <div class="pg-empty-a"><a class="r-btn r-y" href="map.html">去模拟 →</a></div>
+    </div>
+    <ul class="ps-how" aria-label="在帖子里能做什么">
+      <li><b>复刻</b><p>从别人那一局接着玩，只改一个条件，两局并排比。</p></li>
+      <li><b>挑战</b><p>换成相反的立场再来一局：「你让它崩了，我来救。」</p></li>
+      <li><b>评论</b><p>讨论某一步为什么导致了这个结局。</p></li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

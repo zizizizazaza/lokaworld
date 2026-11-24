@@ -1219,6 +1219,9 @@ def _run_worker(run_id: str, dag: WorkflowDAG,
     # User-confirmed step-0 analysis (angle + edited hierarchy): the
     # stakeholder node trusts it instead of re-classifying.
     ctx.topic_analysis = getattr(dag, 'topic_analysis', None)
+    # 经济模拟 / 个人决策. Personal runs carry the confirmed profile card.
+    ctx.sim_kind = getattr(dag, 'sim_kind', None) or 'economic'
+    ctx.personal_profile = getattr(dag, 'personal_profile', None)
     # Seed the geography anchor from step 0 so it is available even when the
     # DAG has no build_world node. build_world overwrites this with the world's
     # own (authoritative) value when it runs — see handle_world_building.

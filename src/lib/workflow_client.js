@@ -110,9 +110,30 @@ export async function analyzeTopic(question) {
 }
 
 /**
+ * Personal-decision counterpart of analyzeTopic: read the person's numbers
+ * out of the question for the profile card. Never invents a number — fields
+ * the question does not give come back null and are listed in `missing`.
+ * @param {string} question
+ * @returns {Promise<{lang, summary, profile, provided, missing, options, variants}>}
+ */
+export async function analyzePersonal(question) {
+  const res = await authFetch('/api/workflow/analyze-personal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error(`analyzePersonal ${res.status}`);
+  const body = await res.json();
+  if (!body.success) throw new Error(body.error || 'analyzePersonal failed');
+  return body.data;
+}
+
+/**
  * @param {object} opts
  * @param {string} opts.question      required
  * @param {"sandbox"|"community"|"user"} [opts.mode="sandbox"]
+ * @param {"economic"|"personal"} [opts.simKind="economic"]  经济模拟 / 个人决策
+ * @param {object} [opts.personalProfile]  confirmed profile card (personal only)
  * @param {number} [opts.agentCount=2000]
  * @param {number} [opts.maxRounds=40]
  * @returns {Promise<object>} WorkflowDAG (with total_est_minutes)
@@ -132,10 +153,15 @@ export async function planWorkflow({
   docText = '',
   topicAnalysis = null,
   eagerRun = false,
+  simKind = 'economic',
+  personalProfile = null,
 }) {
   const payload = {
     question,
     mode,
+    // 经济模拟 / 个人决策 — the user's explicit choice; the backend never
+    // infers it. 'personal' gets a fixed 4-step plan with no OASIS.
+    sim_kind: simKind === 'personal' ? 'personal' : 'economic',
     agent_count: agentCount,
     max_rounds: maxRounds,
     // Forecast window — Manager Agent uses this to set simulation
@@ -167,6 +193,7 @@ export async function planWorkflow({
   // User-confirmed step-0 classification + edited hierarchy — stamped on
   // the DAG so the stakeholder/profile nodes organise the run around it.
   if (topicAnalysis) payload.topic_analysis = topicAnalysis;
+  if (simKind === 'personal' && personalProfile) payload.personal_profile = personalProfile;
   // Optional: extracted text from a user-uploaded document on the
   // Scenario page. Backend stamps it on the DAG so the
   // stakeholder_expansion node can use it as extra_context. Skipped

@@ -980,7 +980,7 @@ function renderPanel() {
       el('div', { class: 'lk-evrows' }, board.map((x) => el('div', { class: 'lk-fbrow' }, el('b', {}, x.name), el('span', { class: 'lk-fbbar' + (x.pnl < 0 ? ' neg' : '') }, el('i', { style: `width:${(Math.abs(x.pnl) / maxAbs) * 100}%` })), el('em', { class: x.pnl >= 0 ? 'up' : 'down' }, `${x.pnl > 0 ? '+' : ''}${Math.round(x.pnl)}`)))),
       el('h3', {}, `从第 ${START_DAY} 天活到现在`),
       el('p', { class: 'mp-sub' }, sm.founders.length ? sm.founders.map((r) => `${r.name}（${Math.round(r.capital)}）`).join('、') : '开局的机构全都离场了。')],
-    [el('a', { class: 'nte-pill ghost-d sm', href: './org.html#civ' }, '档案馆 · 文明史 →'), el('button', { type: 'button', class: 'nte-pill y sm', onclick: () => { ui.view = 0; closePanel(); } }, `回看第 ${START_DAY} 天`)]));
+    [el('button', { type: 'button', class: 'nte-pill y sm', onclick: () => { ui.view = 0; closePanel(); } }, `回看第 ${START_DAY} 天`)]));
   }
 }
 
@@ -1000,7 +1000,7 @@ function renderDemo() {
     el('ol', { class: 'lk-demo-steps' }, DEMO_STEPS.map((t, i) => el('li', { class: i < demo.step || demo.done ? 'ok' : i === demo.step ? 'cur' : '' }, el('b', {}, i + 1), t))),
     el('span', { class: 'lk-demo-t' }, demo.text),
     demo.done
-      ? [el('a', { class: 'nte-pill y sm', href: './org.html#civ' }, '去档案馆看文明史 →'), el('button', { type: 'button', class: 'nte-pill ghost sm', onclick: startDemo }, '再演示一次'), el('button', { type: 'button', class: 'nte-close lk-demo-x', 'aria-label': '关闭', onclick: stopDemo }, '✕')]
+      ? [el('button', { type: 'button', class: 'nte-pill y sm', onclick: startDemo }, '再演示一次'), el('button', { type: 'button', class: 'nte-close lk-demo-x', 'aria-label': '关闭', onclick: stopDemo }, '✕')]
       : el('button', { type: 'button', class: 'nte-pill w sm', onclick: stopDemo }, '停止')].flat());
 }
 function stopDemo() { demo.run++; demo.step = -1; demo.done = false; renderDemo(); render(); }
@@ -1151,7 +1151,7 @@ render();
   else if (/^#(q=|ask)/.test(location.hash)) intro.done.then(() => fromHash());
   else intro.done.then(() => guide.maybeStart());
 }
-/** Links from 交易所 / 档案馆 / 我的 / 建组织: #q=q2 opens that question, #ask opens 出题. */
+/** Links from other pages: #q=q2 opens that question, #ask opens 出题. */
 function fromHash() {
   const h = location.hash;
   const q = (h.match(/^#q=(q\d)/) || [])[1];
