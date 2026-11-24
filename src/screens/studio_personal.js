@@ -231,7 +231,10 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       const v = f.unit === 'money' ? fmtMoney(p[f.k], cur) : `${p[f.k]}${f.unit && f.unit !== 'money' ? ` ${f.unit}` : ''}`;
       return `<div><span>${esc(f.label)}</span><b>${esc(v)}</b></div>`;
     }).join('');
-    const est = (P.profile.missing || []).includes('monthly_burn') ? `<p class="${NS}-pr-note">Monthly living cost not given — the next step estimates it.</p>` : '';
+    const burnEst = ((P.assumptions || {}).filled_profile || {}).monthly_burn;
+    const est = !(P.profile.missing || []).includes('monthly_burn') ? ''
+      : burnEst ? `<p class="${NS}-pr-note">Monthly living cost not given — estimated at ${esc(fmtMoney(burnEst, cur))}.</p>`
+        : `<p class="${NS}-pr-note">Monthly living cost not given — the next step estimates it.</p>`;
     prof = `<div class="${NS}-pr-kv">${rows}</div>${est}`;
   }
 
@@ -311,8 +314,8 @@ export function personalFromBundle(decision) {
 export const PERSONAL_CSS = `
   .st-modes{display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.2rem 0 .1rem;}
   .st-modes > span{font-size:.74rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase;}
-  .st-pf-grid{display:grid; grid-template-columns:1fr 1fr; gap:.55rem .8rem;}
-  .st-pf-field{display:flex; flex-direction:column; gap:.25rem; font-size:.76rem; color:var(--st-mut);}
+  .st-pf-grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.55rem .8rem;}
+  .st-pf-field{display:flex; flex-direction:column; gap:.25rem; min-width:0; font-size:.76rem; color:var(--st-mut);}
   .st-pf-field em{font-style:normal; opacity:.75;}
   .st-pf-in{display:flex; align-items:center; gap:.35rem; background:var(--st-card); border:1px solid #c7c3b8; border-radius:9px; padding:0 .55rem;}
   .st-pf-in:focus-within{border-color:var(--st-accent);}
