@@ -1314,7 +1314,7 @@ export function createStudio(onExit, onProfile) {
       case 'agents_done': {
         LIVE.personal.agents = { ...(LIVE.personal.agents || {}), ...d, done: true };
         const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
-        bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} turns)`
+        bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} model calls)`
           + ` — their choices moved ${moved} assumption${moved === 1 ? '' : 's'}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
         bumpPersonal(4);
         break;
@@ -1349,8 +1349,13 @@ export function createStudio(onExit, onProfile) {
         LIVE.personal.decision = d;
         if (d.template === 'generic') {
           const lbl = Object.fromEntries((d.options || []).map((o) => [o.id, o.label]));
-          bubble('sys', `✓ Simulated 10,000 parallel lives — <strong>${_esc(lbl[d.best] || '')}</strong> comes out ahead in `
-            + `<strong>${fmtPct((d.p_best || {})[d.best])}</strong> of them. Writing the report…`);
+          const pb = d.p_best || {};
+          const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
+          bubble('sys', most && most !== d.best
+            ? `✓ Simulated 10,000 parallel lives — nearly a tie: <strong>${_esc(lbl[d.best] || '')}</strong> has the higher average score, `
+              + `<strong>${_esc(lbl[most] || '')}</strong> is better in <strong>${fmtPct(pb[most])}</strong> of them. Writing the report…`
+            : `✓ Simulated 10,000 parallel lives — <strong>${_esc(lbl[d.best] || '')}</strong> comes out ahead in `
+              + `<strong>${fmtPct(pb[d.best])}</strong> of them. Writing the report…`);
         } else {
           bubble('sys', `✓ Simulated 10,000 parallel lives — the next attempt works in <strong>${fmtPct(d.p_success)}</strong> of them. Writing the report…`);
         }
