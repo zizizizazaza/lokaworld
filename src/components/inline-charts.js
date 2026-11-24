@@ -992,7 +992,13 @@ function _exhibitOption(echarts, spec) {
     const series = spec.series || [];
     if (!cats.length || !series.length) return null;
     // MGI two-tone: hero series = deep navy, comparison = bright blue.
-    const colorFor = (si) => (series.length <= 1 ? _GOLD : (si === 0 ? _GOLD : _NAVY));
+    // Three or more series used to paint every series after the first navy, so
+    // e.g. "median" and "best 10%" were indistinguishable. Past two series use
+    // a light→dark ramp (ordered series such as low/median/high read naturally).
+    const _RAMP3 = ['#8fb0ef', _GOLD, _NAVY, '#9aa3ad', '#b9cdf6', '#3f6fd8'];
+    const colorFor = (si) => (series.length <= 1 ? _GOLD
+      : series.length === 2 ? (si === 0 ? _GOLD : _NAVY)
+      : _RAMP3[si % _RAMP3.length]);
     return {
       ...base, graphic: deltaGraphic,
       legend: series.length > 1 ? { data: series.map((s) => s.name), top: 0, right: 0, icon: 'rect', itemWidth: 11, itemHeight: 11, itemGap: 16, textStyle: { color: _INK2, fontSize: 12, fontFamily: _EXFONT } } : undefined,

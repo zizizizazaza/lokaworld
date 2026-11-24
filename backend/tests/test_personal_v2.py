@@ -443,6 +443,24 @@ def test_auto_what_ifs_and_flip_shares_when_none_were_asked():
     assert ge.run_model(m, sims=300, with_flips=False, variants=[])["variants"] == []
 
 
+def test_outcomes_table_is_transposed_and_lower_is_better_tails_swap():
+    import json, re
+    from app.services.personal import report_v2 as rv
+    m = mba_model(variants=[])
+    m["lang"] = "zh"
+    m["dimensions"][-1]["better"] = "lower"
+    r = ge.run_model(m, sims=600, with_flips=False, variants=[])
+    md = rv._g_outcomes(r, m, rv.Fmt("zh", "CNY"))
+    rows = [l for l in md.splitlines() if l.startswith("|") and not l.startswith("|---")]
+    assert all(l.count("|") == len(r["options"]) + 2 for l in rows)      # one column per option
+    ex = [json.loads(x) for x in re.findall(r"\[\[exhibit\]\](\{.*?\})\[\[/exhibit\]\]", md)]
+    d = m["dimensions"][-1]
+    bars = next(e for e in ex if e.get("type") == "grouped_bars" and e["title"] == rv.dlabel(d, rv.Fmt("zh", "CNY")))
+    worst = next(s for s in bars["series"] if s["name"] == "差的 10%")["data"]
+    best = next(s for s in bars["series"] if s["name"] == "好的 10%")["data"]
+    assert all(w >= b for w, b in zip(worst, best))                      # lower is better → worst is the high tail
+
+
 def test_problem_text_reads_without_ids():
     item = {"code": "unused_input", "label": "月租", "msg": "the person's stated number \"月租\" (monthly_rent) ..."}
     assert dm.problem_text(item, "zh") == "你给的「月租」没有被模型用上"

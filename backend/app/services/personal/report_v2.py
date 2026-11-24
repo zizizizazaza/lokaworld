@@ -314,27 +314,36 @@ def _g_outcomes(res, model, f) -> str:
         f"The person is put into {res['sims']:,} parallel lives; each life draws every uncertain assumption within its "
         f"range and which events happen and when. Every option uses the same draws, so differences come from the "
         f"options alone. Outcomes are measured after {fmt_val('months', H, f)}."))
-    hdr = f"| {f.t('选项', 'Option')} | " + " | ".join(
-        f"{dlabel(d, f)} {f.t('中位数', 'median')} | {d['label']} 10%–90%" for d in model["dimensions"]) + \
-        f" | {f.t('综合最优的比例', 'Best overall')} |"
-    lines += ["", hdr, "|" + "---|" * (2 * len(model["dimensions"]) + 2)]
-    for o in res["options"]:
-        po = res["per_option"][o["id"]]
+    # Rows = dimensions, columns = options: the old one-row-per-option layout had
+    # 2 columns per dimension (8–10 columns) and overflowed a narrow report panel.
+    lines += ["", f.t("每格是中位数，括号里是 10%–90% 的区间。", "Each cell is the median; brackets give the 10%–90% range.")]
+    hdr = f"| {f.t('看什么', 'Measure')} | " + " | ".join(o["label"] for o in res["options"]) + " |"
+    lines += ["", hdr, "|" + "---|" * (len(res["options"]) + 1)]
+    for d in model["dimensions"]:
         cells = []
-        for d in model["dimensions"]:
-            x = po["dims"][d["id"]]
-            cells += [fmt_dim(d, x["p50"], f), f"{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}"]
-        lines.append(f"| {o['label']} | " + " | ".join(cells) + f" | {f.pct(po['p_best'])} |")
+        for o in res["options"]:
+            x = res["per_option"][o["id"]]["dims"][d["id"]]
+            cells.append(f"{fmt_dim(d, x['p50'], f)}（{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}）"
+                         if f.zh else
+                         f"{fmt_dim(d, x['p50'], f)} ({fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)})")
+        lines.append(f"| {dlabel(d, f)} | " + " | ".join(cells) + " |")
+    lines.append(f"| {f.t('综合最优的比例', 'Best overall')} | " +
+                 " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
     for d in model["dimensions"]:
         conv = (lambda v: f.money_axis(v)) if d["kind"] == "money" else (lambda v: round(v, 1))
+        # "Worst / best 10%" depend on the direction: for a lower-is-better
+        # dimension (pressure, risk) the low end p10 is the GOOD tail.
+        lower = d.get("better") == "lower"
+        order = ((("p90", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p10", "好的 10%", "Best 10%"))
+                 if lower else
+                 (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p90", "好的 10%", "Best 10%")))
         lines += ["", _exhibit({
             "type": "grouped_bars",
             "title": dlabel(d, f),
             "unit": f.money_axis_unit if d["kind"] == "money" else "/10",
             "categories": [short_label(o["label"], 10) for o in res["options"]],
             "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
-                       for k, n_zh, n_en in (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"),
-                                             ("p90", "好的 10%", "Best 10%"))]})]
+                       for k, n_zh, n_en in order]})]
     lines += ["", _exhibit({"type": "comparison", "title": f.t("综合最优的比例", "Share of lives where each option is best"),
                             "unit": "%", "series": [{"label": o["label"], "value": round(res["per_option"][o["id"]]["p_best"] * 100, 1),
                                                      "primary": o["id"] == res["best"]} for o in res["options"]]})]
@@ -453,19 +462,22 @@ def _g_assumptions(res, model, f) -> str:
     for d in model["dimensions"]:
         lines.append(f"| {dlabel(d, f)} | {f.t('钱', 'money') if d['kind'] == 'money' else f.t('0–10 评分', '0–10 score')} | {d['weight']} |")
     lines += ["", f"### {f.t('参数', 'Parameters')}", "",
-              f"| {f.t('参数', 'Parameter')} | {f.t('取值', 'Value')} | {f.t('合理区间', 'Range')} | {f.t('可信度', 'Credibility')} | {f.t('理由', 'Why')} |",
-              "|---|---|---|---|---|"]
+              # value and range share a column: five columns squeezed "🟢 你给的" onto two lines
+              f"| {f.t('参数', 'Parameter')} | {f.t('取值（合理区间）', 'Value (range)')} | {f.t('可信度', 'Credibility')} | {f.t('理由', 'Why')} |",
+              "|---|---|---|---|"]
     for pid, p in model["params"].items():
         k = p["kind"]
         val = fmt_val(k, p["value"], f)
         before = fmt_val(k, p.get("value_before_agents"), f) if p.get("agent_adjusted") else None
         if before and before != val:          # only when the move shows at display precision
             val = f"{val}" + f.t(f"（agent 前 {before}）", f" (before agents {before})")
-        rng = "—" if p["high"] <= p["low"] else f"{fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)}"
+        if p["high"] > p["low"]:
+            rng = f"{fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)}"
+            val += f.t(f"（{rng}）", f" ({rng})")       # data_adapter escapes raw HTML, so no <br>
         why = (p.get("rationale") or "").replace("|", "/")
         if p.get("estimated_input"):
             why = f.t("题目没给，估计。", "Not stated; estimated. ") + why
-        lines.append(f"| {p['label']} | {val} | {rng} | {_cred(p, f)} | {why} |")
+        lines.append(f"| {p['label']} | {val} | {_cred(p, f)} | {why or '—'} |")
     srcs = model.get("sources") or []
     if srcs:
         lines += ["", f"**{f.t('检索来源', 'Sources')}**", ""] + [f"{s['n']}. [{s['title'] or s['url']}]({s['url']})" for s in srcs]
