@@ -2167,19 +2167,31 @@ export function createStudio(onExit, onProfile) {
   // here and disconnected before each re-observe, because renderHome() runs
   // again on every pill toggle and a listener per render would pile up.
   let homeGrowRO = null;
-  function renderHome() {
-    const pills = HOME_PILLS.map((p) => `
+  function renderHome(keepText) {
+    const personal = isPersonal();
+    const modes = `<div class="${NS}-modes ${NS}-home-modes" role="radiogroup" aria-label="Simulation type">
+          <div class="${NS}-review-seg">
+            <button type="button" role="radio" data-kind="economic" class="${!personal ? 'is-on' : ''}" aria-checked="${!personal}">Economic / social scenario</button>
+            <button type="button" role="radio" data-kind="personal" class="${personal ? 'is-on' : ''}" aria-checked="${personal}">Personal decision</button>
+          </div>
+        </div>`;
+    const pills = personal ? '' : HOME_PILLS.map((p) => `
       <button type="button" class="${NS}-pill${homePill === p.id ? ' is-on' : ''}" data-pill="${p.id}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${p.icon}</svg>
         <span>${_esc(p.label)}</span>
       </button>`).join('');
-    const active = HOME_PILLS.find((p) => p.id === homePill);
-    const egs = active ? `<div class="${NS}-egs">${active.egs.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '';
+    const active = personal ? null : HOME_PILLS.find((p) => p.id === homePill);
+    const egList = personal ? [PERSONAL_EXAMPLE] : (active ? active.egs : []);
+    const egs = egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '';
+    const placeholder = personal
+      ? 'Describe the person, their numbers, and the choice they face…'
+      : 'Describe a scenario, policy, or event…';
     homeEl.innerHTML = `
       <div class="${NS}-home-in">
         <h1 class="${NS}-home-title">Test any decision before you make it.</h1>
+        ${modes}
         <div class="${NS}-home-box">
-          <textarea id="${NS}-home-input" rows="1" placeholder="Describe a scenario, policy, or event…"></textarea>
+          <textarea id="${NS}-home-input" rows="1" placeholder="${placeholder}"></textarea>
           <div class="${NS}-home-bar">
             <button type="button" class="${NS}-home-send" id="${NS}-home-send" aria-label="Run"><i>↑</i></button>
           </div>
@@ -2232,6 +2244,13 @@ export function createStudio(onExit, onProfile) {
     hi.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
     sendBtn.addEventListener('click', submit);
     homeEl.querySelectorAll(`.${NS}-pill`).forEach((b) => b.addEventListener('click', () => { homePill = homePill === b.dataset.pill ? null : b.dataset.pill; renderHome(); }));
+    homeEl.querySelectorAll(`.${NS}-home-modes [data-kind]`).forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.kind === state.simKind) return;
+      setSimKind(b.dataset.kind);
+      homePill = null;
+      renderHome(hi.value);   // keep whatever the user already typed
+    }));
+    if (keepText) { hi.value = keepText; grow(); }
     homeEl.querySelectorAll(`.${NS}-eg`).forEach((b) => b.addEventListener('click', () => {
       hi.value = b.dataset.eg;
       grow();
@@ -2287,6 +2306,7 @@ export function createStudio(onExit, onProfile) {
   function beginFromScenario(text) {
     goWork();
     start();
+    askSlot.innerHTML = '';  // the mode was already picked on the home screen
     thread.innerHTML = '';   // skip the canned intake prompt; the user already asked
     input.value = '';
     input.style.height = 'auto';
@@ -3117,6 +3137,10 @@ export function createStudio(onExit, onProfile) {
   // Reply streams over SSE (typewriter) via /intake-triage/stream.
   async function handleIntakeMessage(text) {
     if (intakeBusy) return;
+    // Personal mode skips the triage: it is tuned for economic scenarios and
+    // would answer a personal question with clarifying questions (or treat
+    // it as chat). The profile card is the personal mode's clarification.
+    if (isPersonal()) { onScenarioText(text); return; }
     intakeBusy = true;
     const tok = sessionToken;   // pin this session across the SSE stream await
     input.disabled = true;
@@ -7607,6 +7631,8 @@ function _injectStyles() {
   .st-home{padding:clamp(44px,12vh,124px) 5vw 6vh; flex-direction:column; justify-content:flex-start; align-items:center; min-height:100%; box-sizing:border-box;}
   .st-home-in{width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; align-items:center; text-align:center;}
   .st-home-title{font-family:'Cormorant Garamond','Source Serif 4',Georgia,serif; font-weight:400; font-size:clamp(2rem,3.2vw,2.9rem); line-height:1.08; letter-spacing:-.02em; color:var(--st-ink); margin:0;}
+  .st-home-modes{justify-content:center; margin:24px 0 0; padding:0;}
+  .st-home-modes + .st-home-box{margin-top:14px;}
   .st-home-box{width:100%; margin:32px 0 0; background:var(--st-card); border:1px solid var(--st-line); border-radius:16px;
     padding:16px 16px 12px; box-shadow:0 8px 30px rgba(16,17,22,.05); transition:border-color .15s, box-shadow .15s;}
   .st-home-box:focus-within{border-color:#c9cdd6; box-shadow:0 12px 34px rgba(16,17,22,.09);}
