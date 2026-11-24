@@ -363,6 +363,20 @@ def test_calibration_stays_inside_range_and_skips_fixed_params():
     assert la.calibrate(params, _cast(), stories)["p"]["after"] <= 0.6
 
 
+def test_more_agent_decisions_move_an_assumption_further():
+    params = {"p": {"label": "p", "value": 0.5, "low": 0.0, "high": 1.0}}
+
+    def run(n_members, rounds):
+        cast = _cast(n_members)
+        log = [{"label": f"r{i}", "responses": [_resp(m["id"], "recruiters", "hire", "给offer")
+                                                 for m in cast["roles"][1]["members"]]} for i in range(rounds)]
+        return la.calibrate(params, cast, [{"label": "A", "weight": 1, "log": log}])["p"]
+    few, many = run(2, 3), run(60, 6)
+    assert few["signal"] == many["signal"] == -1.0           # everyone hires → p down, fully agreed
+    assert 0.5 > few["after"] > many["after"] >= 0.05        # more evidence → further, never past 90%
+    assert many["confidence"] > 0.9 > 0.1 > few["confidence"] > 0
+
+
 def test_a_big_group_does_not_outvote_a_single_person():
     """The partner pushes p up; the recruiters push it down. With 1 recruiter
     or 40, the result is the same — a role counts once, by its influence."""

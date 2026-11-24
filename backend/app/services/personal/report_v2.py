@@ -155,18 +155,27 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
                          "No agent choice touched an adjustable assumption; every number keeps its original value."))
     else:
         lines.append(f.t(
-            "每个动作事先声明会把哪些假设往上或往下推。所有 agent、所有轮次按选择概率加权平均，再减半作用，"
-            "且不超出合理区间。agent 说的话本身不改变任何数字。",
-            "Each action declares in advance which assumptions it pushes up or down. Pushes are averaged over all "
-            "agents and rounds, weighted by choice probability, halved, and kept inside the plausible range. What "
+            "每个动作事先声明会把哪些假设往上或往下推；按 agent 实际选的动作计算。同一角色内取平均，角色之间按影响力加权，"
+            "人多的角色不会因此多占分量。表态的 agent 越多、轮次和故事线越多，证据越充分，假设就越往 agent 的集体倾向移动"
+            "（「证据充分度」一列），但不会超出合理区间。agent 说的话本身不改变任何数字。",
+            "Each action declares in advance which assumptions it pushes up or down, and the action an agent actually "
+            "chose is what counts. Members of a role are averaged and roles weighted by influence, so headcount buys "
+            "no extra say. The more agent decisions bear on an assumption (more agents, rounds, storylines), the further "
+            "it moves toward their collective lean (the Evidence column) — never outside the plausible range. What "
             "agents say changes no number."))
         lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('agent 前', 'Before')} | {f.t('agent 后', 'After')} | "
-                      f"{f.t('合理区间', 'Range')} | {f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|"]
+                      f"{f.t('合理区间', 'Range')} | {f.t('集体倾向', 'Lean')} | {f.t('证据充分度', 'Evidence')} | "
+                      f"{f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|---|---|"]
         for pid, c in sorted(cal.items(), key=lambda kv: -abs(kv[1]["after"] - kv[1]["before"]) /
                              max(1e-9, kv[1]["high"] - kv[1]["low"])):
             drv = "；".join(f"{d['agent']}·{d['round'].split('（')[0]}·{d['choice']}" for d in c.get("drivers") or [])
+            lean = c.get("signal", 0.0)
+            lean_s = (f.t("往上", "up") if lean > 0 else f.t("往下", "down")) + f" {abs(lean) * 100:.0f}%" \
+                if abs(lean) >= 0.005 else f.t("相互抵消", "balanced")
+            conf = c.get("confidence")
             lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} | {param_fmt(pid, c['after'])} | "
-                         f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])} | {drv or '—'} |")
+                         f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])} | {lean_s} | "
+                         f"{'—' if conf is None else f'{conf * 100:.0f}%'}（{c.get('n', 0)}） | {drv or '—'} |")
     return "\n".join(lines)
 
 
