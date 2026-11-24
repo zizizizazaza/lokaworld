@@ -384,18 +384,19 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
         .filter(([, c]) => Math.abs(c.after - c.before) > 1e-9)
         .sort((a, b) => Math.abs(b[1].after - b[1].before) / Math.max(1e-9, b[1].high - b[1].low)
           - Math.abs(a[1].after - a[1].before) / Math.max(1e-9, a[1].high - a[1].low))
-        .slice(0, 6)
         .map(([k, c]) => {
           const p = (A && A.params && A.params[k]) || {};
           const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(p.kind, x, cur));
-          return `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
-        }).join('');
+          // a move too small to show at display precision is not shown at all
+          return f(c.before) === f(c.after) ? ''
+            : `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
+        }).filter(Boolean).slice(0, 6).join('');
       cal = rows ? `<p class="${NS}-pr-note">How their choices moved the assumptions (always inside the plausible range):</p>
           <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>`
-        : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved.</p>`;
+        : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved noticeably.</p>`;
       if (G.failed && G.calls && G.failed / G.calls > 0.2) cal += `<p class="${NS}-pr-note">⚠ ${G.failed} of ${G.calls} agent turns returned nothing usable.</p>`;
     }
-    ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Population</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
+    ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Agents</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
   }
 
   let dec = '';
