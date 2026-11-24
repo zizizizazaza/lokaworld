@@ -735,10 +735,15 @@ _COST_WORDS = re.compile(r"cost|rent|fee|tuition|expense|spend|mortgage|payment|
 _MONEY_UNITS = ("money", "money_per_month", "money_per_year")
 
 
-def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
-    """Deterministic checks the LLM keeps getting wrong. Not fatal on their own;
-    they drive the repair and review rounds and are reported if they remain."""
-    out = []
+def soft_check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Deterministic checks the LLM keeps getting wrong, as {code, label, msg}.
+    `msg` (English, with ids) goes back to the model in repair/review rounds;
+    `code` + `label` let the report say it in the reader's language."""
+    out: List[Dict[str, str]] = []
+
+    def add(code: str, label: str, msg: str) -> None:
+        out.append({"code": code, "label": label, "msg": msg})
+
     money = {d["id"] for d in model["dimensions"] if d["kind"] == "money"}
     if not money:
         return out
@@ -749,8 +754,8 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
         if i.get("unit") in _MONEY_UNITS and i["id"] not in used:
             shown = f" = {i['value']:g}" if i.get("value") is not None else ""
             who = "the person's stated number" if i.get("stated") else "the key number"
-            out.append(f"{who} \"{i['label']}\" ({i['id']}{shown}) is never used — "
-                       f"it must enter the money of the option(s) it belongs to")
+            add("unused_input", i["label"], f"{who} \"{i['label']}\" ({i['id']}{shown}) is never used — "
+                f"it must enter the money of the option(s) it belongs to")
     flows = []                                   # (ref, where, kind)
     for o, dims in model["baseline"].items():
         for d, e in dims.items():
@@ -770,16 +775,17 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
         neg = ref.startswith("-")
         pid = ref[1:] if neg else ref
         p = model["params"].get(pid) or {}
-        text = f"{pid} {p.get('label', '')}"
+        label = p.get("label", pid)
+        text = f"{pid} {label}"
         is_income = bool(income_re.search(text))
         if not neg and p.get("value", 0) > 0 and _COST_WORDS.search(text) and not is_income:
             seen.add(ref)
-            out.append(f"\"{p.get('label', pid)}\" ({pid}) looks like a cost but adds money in {where}; "
-                       f"costs must subtract — reference it as \"-{pid}\"")
+            add("cost_as_income", label, f"\"{label}\" ({pid}) looks like a cost but adds money in {where}; "
+                f"costs must subtract — reference it as \"-{pid}\"")
         elif neg and kind == "base" and is_income and p.get("value", 0) > 0:
             seen.add(ref)
-            out.append(f"{where} subtracts an income (\"{p.get('label', pid)}\"); an option without that "
-                       f"income simply leaves it out (monthly 0 or its own costs)")
+            add("income_subtracted", label, f"{where} subtracts an income (\"{label}\"); an option without that "
+                f"income simply leaves it out (monthly 0 or its own costs)")
     # a yearly figure used as a monthly flow (12x too big)
     year_re = re.compile(r"annual|yearly|per year|/yr|年薪|每年|年收入|年开销|年支出|全年", re.I)
     for ref, where, kind in flows:
@@ -787,9 +793,10 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
                 ("monthly", "monthly_to")):
             pid = ref.lstrip("-")
             p = model["params"].get(pid) or {}
-            if year_re.search(f"{pid} {p.get('label', '')}") and not re.search(r"月|month", p.get("label", ""), re.I):
-                out.append(f"\"{p.get('label', pid)}\" ({pid}) is a yearly figure used as a MONTHLY flow in {where}; "
-                           f"use a per-month param (divide by 12)")
+            label = p.get("label", pid)
+            if year_re.search(f"{pid} {label}") and not re.search(r"月|month", label, re.I):
+                add("yearly_as_monthly", label, f"\"{label}\" ({pid}) is a yearly figure used as a MONTHLY flow "
+                    f"in {where}; use a per-month param (divide by 12)")
     # a new salary ADDED on top of a path that already earns a salary
     salary_re = re.compile(r"salary|薪|工资", re.I)
     raise_re = re.compile(r"raise|bonus|increase|加薪|涨薪|奖金|增幅|上涨", re.I)
@@ -810,8 +817,8 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
             for ef in e["effects"]:
                 if ef["dimension"] == d and _is_salary(ef.get("monthly")):
                     p = model["params"][ef["monthly"]]
-                    out.append(f"event {e['id']} ADDS a salary (\"{p.get('label')}\") on top of the salary already "
-                               f"in that option; if it replaces the old salary use \"monthly_to\"")
+                    add("salary_added", p.get("label", ""), f"event {e['id']} ADDS a salary (\"{p.get('label')}\") "
+                        f"on top of the salary already in that option; if it replaces the old salary use \"monthly_to\"")
     # a money result that never varies across lives is missing its uncertainty
     try:
         try:
@@ -823,11 +830,34 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
             for d in money:
                 x = r["per_option"][o["id"]]["dims"][d]
                 if abs(x["p90"] - x["p10"]) <= max(1.0, abs(x["p50"]) * 1e-4):
-                    out.append(f"the money of \"{o['label']}\" is the same in every simulated life "
-                               f"({x['p50']:,.0f}) — a real uncertainty of that path is missing")
+                    add("money_fixed", o["label"], f"the money of \"{o['label']}\" is the same in every simulated "
+                        f"life ({x['p50']:,.0f}) — a real uncertainty of that path is missing")
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
+    """The check messages for the model (repair / review rounds)."""
+    return [i["msg"] for i in soft_check_items(model, intake)]
+
+
+PROBLEM_TEXT = {
+    "unused_input": ("你给的「{label}」没有被模型用上", "Your number \"{label}\" is not used by the model"),
+    "cost_as_income": ("「{label}」像是一笔支出，却被算成了收入", "\"{label}\" looks like a cost but is counted as income"),
+    "income_subtracted": ("「{label}」这笔收入被错误地扣除了", "The income \"{label}\" is wrongly subtracted"),
+    "yearly_as_monthly": ("「{label}」是按年计的数字，却被当作每月金额使用",
+                          "\"{label}\" is a yearly figure used as a monthly amount"),
+    "salary_added": ("「{label}」在原有工资之外又加了一份，可能重复计算",
+                     "\"{label}\" is added on top of the existing salary and may be double counted"),
+    "money_fixed": ("「{label}」这条路的钱在所有模拟里都一样，缺少不确定性",
+                    "The money on \"{label}\" is the same in every simulated life — an uncertainty is missing"),
+}
+
+
+def problem_text(item: Dict[str, str], lang: str) -> str:
+    zh, en = PROBLEM_TEXT.get(item.get("code"), ("{label}", "{label}"))
+    return (zh if lang == "zh" else en).format(label=item.get("label", ""))
 
 
 def _review_sys(lang: str) -> str:
@@ -1018,6 +1048,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
         model["draft_before_review"] = to_raw(best["model"])
     model["review_changes"] = list(dict.fromkeys(win["changes"]))[:12]
     model["open_problems"] = win["soft"]
+    model["open_problem_items"] = soft_check_items(model, intake) if win["soft"] else []
     model["build_trace"] = [{"stage": c["stage"], "problems": len(c["soft"])} for c in cands]
     model["searched"] = search_fn is not None
     model["validation_notes"] = win["problems"]

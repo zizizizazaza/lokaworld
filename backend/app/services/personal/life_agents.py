@@ -116,8 +116,10 @@ def _cast_sys(lang: str) -> str:
         "or down (-) if this role does it, -1..1 (1 = strong push). Only parameters this "
         "role really influences. A parameter with low == high is a fixed fact and cannot "
         "be pushed — never use it.\n"
-        "- Protagonist choices: how the person can act each round (keep going, adjust, "
-        "change course …), with effects on parameters the person controls.\n"
+        "- Protagonist choices: in each storyline the person is ALREADY on one of the "
+        "options; the choices are how they act on that path each round (push harder, "
+        "cut costs, ask for help, network, consider giving up …) — NOT which option to "
+        "pick. Effects on parameters the person controls.\n"
         "- No real names of private people; role names only.\n"
         f"- Write names, personas and labels in {language}.\n"
         "No prose."
@@ -446,7 +448,8 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                         chunk = mem[b:b + BATCH]
                         user = (f"Group: {role['name']}. {role['persona']}\n"
                                 f"The person: {prot['name']}. Decision: {summary or question}\n"
-                                f"Story so far ({s['premise']}):\n{history}\n"
+                                + (f"In this storyline the person has chosen: {s['path']}.\n" if s.get("path") else "")
+                                + f"Story so far ({s['premise']}):\n{history}\n"
                                 + (f"Last round:\n{prev}\n" if prev else "")
                                 + f"Now: {rd['label']}.\nChoices: "
                                 + json.dumps([{"id": c["id"], "label": c["label"]} for c in role["choices"]], ensure_ascii=False)
@@ -487,7 +490,10 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                 reacts = _round_digest(cur, roles, prot["name"])
                 user = (f"You are: {prot['name']}. {prot['persona']}\n"
                         f"Your decision: {summary or question}\n"
-                        f"Story so far ({s['premise']}):\n{_brief_facts(s['rounds'][:r + 1], lang)}\n"
+                        + (f"In this storyline you chose \"{s['path']}\" at the start; the facts below are what "
+                           f"happens on that path. Decide how you act on it now — you may think about giving up, "
+                           f"but you cannot undo the choice by saying so.\n" if s.get("path") else "")
+                        + f"Story so far ({s['premise']}):\n{_brief_facts(s['rounds'][:r + 1], lang)}\n"
                         f"What the people around you did this round:\n{reacts}\n"
                         f"Now: {rd['label']}. Your choices: "
                         + json.dumps([{"id": c["id"], "label": c["label"]} for c in prot["choices"]], ensure_ascii=False)
@@ -588,7 +594,7 @@ def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
         v = p["value"]
         new = v + max_move * conf * s * ((p["high"] - v) if s > 0 else (v - p["low"]))
         new = max(p["low"], min(p["high"], new))
-        drivers = sorted(a["drivers"], key=lambda d: -abs(d["push"]))[:3]
+        drivers = sorted(a["drivers"], key=lambda d: -abs(d["push"]))[:12]
         out[pid] = {"label": p["label"], "before": v, "after": new, "signal": s, "confidence": conf,
                     "n": a["n"], "low": p["low"], "high": p["high"], "drivers": drivers}
     return out
@@ -683,12 +689,12 @@ def generic_storylines(model: Dict[str, Any], picks: List[Dict[str, Any]], n_rou
         key = "ABCD"[j] if j < 4 else str(j + 1)
         label = _t(lang, f"故事线 {key}（{names.get(j, '')}）", f"Storyline {key} ({names.get(j, '')})")
         out.append({"key": key, "label": label, "premise": names.get(j, ""), "weight": 1.0,
-                    "rounds": rounds, "outcome": pk.get("outcome")})
+                    "path": opt_lbl.get(pk["option"], ""), "rounds": rounds, "outcome": pk.get("outcome")})
     return out
 
 
 def startup_storylines(res: Dict[str, Any], profile: Dict[str, Any], lang: str,
-                       n_rounds: int, k: int) -> List[Dict[str, Any]]:
+                       n_rounds: int, k: int, path: str = "") -> List[Dict[str, Any]]:
     """Representative lives of the startup engine (one per outcome kind) →
     rounds over the attempt. Weighted by how often each outcome happens."""
     reps = res.get("representatives") or []
@@ -728,7 +734,7 @@ def startup_storylines(res: Dict[str, Any], profile: Dict[str, Any], lang: str,
         key = "ABCD"[j] if j < 4 else str(j + 1)
         out.append({"key": key, "label": _t(lang, f"故事线 {key}（{kind_name.get(kind, kind)}）",
                                              f"Storyline {key} ({kind_name.get(kind, kind)})"),
-                    "premise": kind_name.get(kind, kind or ""),
+                    "premise": kind_name.get(kind, kind or ""), "path": path,
                     "weight": max(1e-3, float(mix.get(mix_key.get(kind, ""), 0.0) or 0.0)),
                     "rounds": rounds, "outcome": {"kind": kind}})
     return out

@@ -262,6 +262,12 @@ def _gap_between(model, sim, consts, a: str, b: str) -> float:
     return sum(_utility(model, l[a], consts) - _utility(model, l[b], consts) for l in sim["lives"]) / n
 
 
+def _share_better(model, sim, consts, a: str, b: str) -> float:
+    """Share of lives in which option a beats option b overall."""
+    n = len(sim["lives"])
+    return sum(1 for l in sim["lives"] if _utility(model, l[a], consts) > _utility(model, l[b], consts)) / n
+
+
 def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                 sims: int = SWEEP_SIMS, seed: int = DEFAULT_SEED, points: int = SWEEP_POINTS,
                 max_full: int = 8, cancel_check=None) -> List[Dict[str, Any]]:
@@ -281,10 +287,11 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
     out = []
     for _, pid, p in screen[:max_full]:
         xs = [p["low"] + (p["high"] - p["low"]) * i / (points - 1) for i in range(points)]
-        gaps = []
+        gaps, shares = [], []
         for x in xs:
             sim = _simulate(model, sims, seed, fixed={pid: x}, cancel_check=cancel_check)
             gaps.append(_gap_between(model, sim, consts, best, runner))
+            shares.append(_share_better(model, sim, consts, best, runner))
         flip_at, direction = None, None
         for i in range(1, len(xs)):
             g0, g1 = gaps[i - 1], gaps[i]
@@ -295,9 +302,51 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
         out.append({"param": pid, "label": p["label"], "kind": p["kind"],
                     "value": p["value"], "low": p["low"], "high": p["high"],
                     "gap_low": gaps[0], "gap_high": gaps[-1], "swing": abs(gaps[-1] - gaps[0]),
+                    "share_low": shares[0], "share_high": shares[-1],
                     "flip_at": flip_at, "flip_direction": direction,
                     "source_kind": p.get("source_kind")})
     out.sort(key=lambda r: (r["flip_at"] is None, -r["swing"]))
+    return out
+
+
+def auto_variants(model: Dict[str, Any], consts, best: str, runner: str, *,
+                  seed: int = DEFAULT_SEED, k: int = 2) -> List[Dict[str, Any]]:
+    """When the person asked for no what-if: the k numbers (theirs first, then
+    estimated money / odds / durations — not subjective scores) whose change
+    of 30% (probabilities: 15 points) moves the outcome most, each in the
+    direction that helps the runner-up."""
+    zh = model.get("lang") == "zh"
+    base_gap = _gap_between(model, _simulate(model, 800, seed), consts, best, runner)
+    cands = []
+    for pid, p in model["params"].items():
+        if not p.get("used") or p["kind"] in ("score",) or not p.get("value"):
+            continue
+        v = float(p["value"])
+        if p["kind"] == "prob":
+            alts = [(min(1.0, v + 0.15), "+"), (max(0.0, v - 0.15), "-")]
+        else:
+            alts = [(v * 1.3, "+"), (v * 0.7, "-")]
+        best_alt = None
+        for x, sign in alts:
+            if x == v:
+                continue
+            g = _gap_between(model, _simulate(model, 800, seed, fixed={pid: x}), consts, best, runner)
+            if best_alt is None or g < best_alt[1]:
+                best_alt = (x, g, sign)
+        if best_alt is None:
+            continue
+        mine = p.get("source_kind") == "user" or p.get("estimated_input")
+        cands.append((abs(base_gap - best_alt[1]) * (1.5 if mine else 1.0), pid, p, best_alt))
+    cands.sort(key=lambda t: -t[0])
+    out = []
+    for _, pid, p, (x, _, sign) in cands[:k]:
+        if p["kind"] == "prob":
+            lab = (f"「{p['label']}」{'高' if sign == '+' else '低'} 15 个百分点" if zh
+                   else f"\"{p['label']}\" {'+' if sign == '+' else '-'}15 points")
+        else:
+            lab = (f"「{p['label']}」{'高' if sign == '+' else '低'} 30%" if zh
+                   else f"\"{p['label']}\" {'+' if sign == '+' else '-'}30%")
+        out.append({"key": f"auto_{pid}", "label": lab, "change": {pid: x}, "auto": True})
     return out
 
 
@@ -400,13 +449,17 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     else:
         res["flips"] = []
     var_out = []
-    for v in variants or model.get("variants") or []:
+    vlist = variants if variants is not None else (model.get("variants") or [])
+    if variants is None and not vlist and with_flips and summ["runner_up"]:
+        vlist = auto_variants(model, consts, summ["best"], summ["runner_up"], seed=seed)
+        res["variants_auto"] = bool(vlist)
+    for v in vlist:
         change = {k: float(x) for k, x in (v.get("change") or {}).items() if k in model["params"]}
         if not change:
             continue
         sim = _simulate(model, sims, seed, fixed=change, cancel_check=cancel_check)
         s = _summarise(model, sim, consts)
-        var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change,
+        var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change, "auto": bool(v.get("auto")),
                         "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
                         "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],
                                            "p_best": s["per_option"][o]["p_best"],

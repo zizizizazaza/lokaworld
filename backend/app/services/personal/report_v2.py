@@ -70,6 +70,16 @@ def _cred(p: Dict[str, Any], f: Fmt) -> str:
     return f.t("🟡 模型估计", "🟡 model estimate")
 
 
+_BOLD_COLON = re.compile(r"\*\*([^*\n]+?)([：:])\*\*(?=[^\s*])")
+
+
+def fix_md(md: str) -> str:
+    """'**Label：**text' does not render as bold (a closing ** after
+    punctuation must be followed by space or punctuation) — the reader saw the
+    asterisks. Move the colon outside: '**Label**：text'."""
+    return _BOLD_COLON.sub(lambda m: f"**{m.group(1)}**{m.group(2)}", md or "")
+
+
 def _renumber(md: str) -> str:
     n = [0]
 
@@ -130,20 +140,33 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
         lines += ["", f"### {s['label']}", ""]
         if s.get("narrative"):
             lines += [s["narrative"], ""]
-        for rd in s.get("log") or []:
+        roles = rec.get("roles") or []
+        groups = [r for r in roles if (r.get("members") or 1) > 1]
+        singles = [r for r in roles if (r.get("members") or 1) <= 1]
+        for ri, rd in enumerate(s.get("log") or []):
             facts = ("；" if f.zh else "; ").join(rd.get("facts") or []) or f.t("没有大事发生", "nothing major")
             lines.append(f"- **{rd['label']}**：{facts}" if f.zh else f"- **{rd['label']}**: {facts}")
-            # one voice per role, at most four roles, so a big group does not fill the page
-            seen_roles, notable = set(), []
-            for x in rd.get("responses") or []:
-                rid = x.get("role_id") or x.get("agent_id")
-                if x.get("say") and rid not in seen_roles:
-                    seen_roles.add(rid)
-                    notable.append(x)
-                if len(notable) >= 4:
-                    break
-            for x in notable:
-                lines.append(f"  - {x['name']}〔{x['choice_label']}〕{x['say']}")
+            resp = rd.get("responses") or []
+            # every group: how its members split, plus one of them in their words
+            for g in groups:
+                xs = [x for x in resp if x.get("role_id") == g["id"]]
+                if not xs:
+                    continue
+                counts: Dict[str, int] = {}
+                for x in xs:
+                    counts[x["choice_label"]] = counts.get(x["choice_label"], 0) + 1
+                split = " · ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+                voice = next((x for x in xs[ri % len(xs):] + xs if x.get("say")), None)
+                lines.append(f"  - {g['name']}（{len(xs)} {f.t('人', 'agents')}：{split}）"
+                             + (f"——{voice['name']}：{voice['say']}" if voice and f.zh else
+                                f" — {voice['name']}: {voice['say']}" if voice else ""))
+            # individuals: three per round, rotating, so each one is heard over the rounds
+            if singles:
+                pick = [singles[(ri * 3 + j) % len(singles)] for j in range(min(3, len(singles)))]
+                for r in pick:
+                    x = next((x for x in resp if x.get("role_id") == r["id"] and x.get("say")), None)
+                    if x:
+                        lines.append(f"  - {x['name']}〔{x['choice_label']}〕{x['say']}")
             d = rd.get("decision")
             if d:
                 lines.append(f"  - **{d['name']}**〔{d['choice_label']}〕{d.get('say', '')}")
@@ -168,7 +191,13 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
                       f"{f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|---|---|"]
         for pid, c in sorted(cal.items(), key=lambda kv: -abs(kv[1]["after"] - kv[1]["before"]) /
                              max(1e-9, kv[1]["high"] - kv[1]["low"])):
-            drv = "；".join(f"{d['agent']}·{d['round'].split('（')[0]}·{d['choice']}" for d in c.get("drivers") or [])
+            seen_drv, drv_items = set(), []
+            for d in c.get("drivers") or []:
+                key = (d["agent"].split("（")[0], d["choice"])
+                if key not in seen_drv:
+                    seen_drv.add(key)
+                    drv_items.append(f"{d['agent']}·{d['choice']}")
+            drv = "；".join(drv_items[:3])
             lean = c.get("signal", 0.0)
             lean_s = (f.t("往上", "up") if lean > 0 else f.t("往下", "down")) + f" {abs(lean) * 100:.0f}%" \
                 if abs(lean) >= 0.005 else f.t("相互抵消", "balanced")
@@ -302,7 +331,7 @@ def _g_outcomes(res, model, f) -> str:
             "type": "grouped_bars",
             "title": dlabel(d, f),
             "unit": f.money_axis_unit if d["kind"] == "money" else "/10",
-            "categories": [o["label"] for o in res["options"]],
+            "categories": [short_label(o["label"], 10) for o in res["options"]],
             "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
                        for k, n_zh, n_en in (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"),
                                              ("p90", "好的 10%", "Best 10%"))]})]
@@ -336,20 +365,30 @@ def _g_costs(res, model, f) -> str:
     return "\n".join(lines)
 
 
+def short_label(text: str, n: int = 9) -> str:
+    """Chart axis labels: long Chinese parameter names overlap under the bars."""
+    t = str(text or "")
+    return t if len(t) <= n else t[:n - 1] + "…"
+
+
 def _g_flips(res, model, f) -> str:
     ol = _olbl(res)
     lines = [f"## 4. {f.t('什么情况下结论会反过来', 'What would reverse the conclusion')}", ""]
     run = res.get("runner_up")
     if not run or not res.get("flips"):
         return "\n".join(lines + [f.t("（只有一个选项，或没有可变动的假设。）", "(Only one option, or nothing uncertain to vary.)")])
+    b = ol[res["best"]]
     lines.append(f.t(
-        f"把每个假设单独从下限扫到上限（其余照常随机），看「{ol[res['best']]}」对「{ol[run]}」的综合领先会不会变成落后。"
-        f"领先幅度用标准化得分表示（0 = 打平）。",
-        f"Each assumption is swept from its low to its high end on its own (everything else still random), to see "
-        f"whether \"{ol[res['best']]}\" stops leading \"{ol[run]}\". The lead is a standardised score (0 = a tie)."))
+        f"把每个假设单独从下限调到上限（其余照常随机），看「{b}」比「{ol[run]}」更好的人生占比怎么变。"
+        f"占比跌破 50%，结论就反过来了。",
+        f"Each assumption is moved from its low to its high end on its own (everything else still random), to see how "
+        f"the share of lives where \"{b}\" beats \"{ol[run]}\" changes. Below 50%, the conclusion reverses."))
+    has_share = all("share_low" in x for x in res["flips"])
     lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('当前', 'Assumed')} | {f.t('合理区间', 'Range')} | "
-                  f"{f.t('取下限时的领先', 'Lead at low')} | {f.t('取上限时的领先', 'Lead at high')} | {f.t('翻转点', 'Flips at')} |",
-              "|---|---|---|---|---|---|"]
+                  + (f"{f.t(f'取下限时「{b}」更好的占比', f'At low: {b} better in')} | "
+                     f"{f.t(f'取上限时「{b}」更好的占比', f'At high: {b} better in')} | " if has_share else
+                     f"{f.t('取下限时的领先', 'Lead at low')} | {f.t('取上限时的领先', 'Lead at high')} | ")
+                  + f"{f.t('翻转点', 'Flips at')} |", "|---|---|---|---|---|---|"]
     for x in res["flips"][:8]:
         p = model["params"][x["param"]]
         k = p["kind"]
@@ -357,14 +396,18 @@ def _g_flips(res, model, f) -> str:
         if x.get("flip_at") is not None:
             flip = f.t(f"{'高于' if x['flip_direction'] == 'above' else '低于'} {fmt_val(k, x['flip_at'], f)} 时「{ol[run]}」更好",
                        f"{x['flip_direction']} {fmt_val(k, x['flip_at'], f)} → \"{ol[run]}\"")
+        ends = (f"{f.pct(x['share_low'])} | {f.pct(x['share_high'])}" if has_share
+                else f"{x['gap_low']:+.2f} | {x['gap_high']:+.2f}")
         lines.append(f"| {x['label']} | {fmt_val(k, p['value'], f)} | {fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)} | "
-                     f"{x['gap_low']:+.2f} | {x['gap_high']:+.2f} | {flip} |")
+                     f"{ends} | {flip} |")
     top = res["flips"][:6]
-    lines += ["", _exhibit({"type": "grouped_bars",
-                            "title": f.t(f"「{ol[res['best']]}」的领先：假设取下限 vs 上限", f"Lead of \"{ol[res['best']]}\": assumption at low vs high"),
-                            "unit": f.t("标准分", "score"), "categories": [x["label"] for x in top],
-                            "series": [{"name": f.t("取下限", "At low"), "data": [round(x["gap_low"], 2) for x in top]},
-                                       {"name": f.t("取上限", "At high"), "data": [round(x["gap_high"], 2) for x in top]}]})]
+    if has_share:
+        lines += ["", _exhibit({"type": "grouped_bars",
+                                "title": f.t(f"「{b}」更好的人生占比：假设取下限 vs 上限", f"Lives where \"{b}\" is better: assumption at low vs high"),
+                                "subtitle": f.t("低于 50% 表示结论反过来", "Below 50% the conclusion reverses"),
+                                "unit": "%", "categories": [short_label(x["label"]) for x in top],
+                                "series": [{"name": f.t("取下限", "At low"), "data": [round(x["share_low"] * 100, 1) for x in top]},
+                                           {"name": f.t("取上限", "At high"), "data": [round(x["share_high"] * 100, 1) for x in top]}]})]
     return "\n".join(lines)
 
 
@@ -376,6 +419,11 @@ def _g_variants(res, model, f) -> str:
         return "\n".join(lines + [f.t("（本次没有设置对比项。）", "(No what-ifs requested.)")])
     lines.append(f.t("同一个人、同一组随机数，只改一个条件，所以差别完全来自这个条件。",
                      "Same person, same random draws, one input changed — every difference comes from that input."))
+    if res.get("variants_auto"):
+        lines += ["", f.t("题目里没有指定要对比什么，系统挑了对结果影响最大的两个数字，各往不利于当前结论的方向改一档"
+                          "（金额和时长改 30%，概率改 15 个百分点）。",
+                          "The question named no what-if, so the two numbers that move the result most were each "
+                          "changed one step against the current conclusion (amounts and durations by 30%, odds by 15 points).")]
     lines += ["", f"| {f.t('情形', 'Case')} | {f.t('改了什么', 'Change')} | {f.t('综合更好', 'Comes out ahead')} | "
                   + " | ".join(f"{f.t('综合最优比例', 'Best in')}·{o['label']}" for o in res["options"]) + " |",
               "|---|---|---|" + "---|" * len(res["options"])]
@@ -410,9 +458,9 @@ def _g_assumptions(res, model, f) -> str:
     for pid, p in model["params"].items():
         k = p["kind"]
         val = fmt_val(k, p["value"], f)
-        if p.get("agent_adjusted"):
-            val = f"{val}" + f.t(f"（agent 前 {fmt_val(k, p['value_before_agents'], f)}）",
-                                 f" (before agents {fmt_val(k, p['value_before_agents'], f)})")
+        before = fmt_val(k, p.get("value_before_agents"), f) if p.get("agent_adjusted") else None
+        if before and before != val:          # only when the move shows at display precision
+            val = f"{val}" + f.t(f"（agent 前 {before}）", f" (before agents {before})")
         rng = "—" if p["high"] <= p["low"] else f"{fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)}"
         why = (p.get("rationale") or "").replace("|", "/")
         if p.get("estimated_input"):
@@ -424,13 +472,26 @@ def _g_assumptions(res, model, f) -> str:
     else:
         lines += ["", f.t("本次没有拿到联网检索结果，标 🟡 的假设都是模型估计，请按自己的判断核对。",
                           "No web search results this run; every 🟡 assumption is a model estimate.")]
-    if model.get("review_changes"):
-        lines += ["", f"### {f.t('模型自检时做的修正', 'Fixes made when the model checked itself')}", ""]
-        lines += [f"- {c}" for c in model["review_changes"]]
-    if model.get("open_problems"):
-        lines += ["", f"### {f.t('⚠ 代码检查仍发现的问题', '⚠ Problems the code checks still found')}", "",
-                  f.t("以下问题经过自检仍未修好，相关的结论请谨慎看待：", "These survived the review; treat the related conclusions with care:")]
-        lines += [f"- {c}" for c in model["open_problems"]]
+    try:
+        from .decision_model import problem_text
+    except ImportError:
+        from decision_model import problem_text  # type: ignore
+    n_fix = len(model.get("review_changes") or [])
+    if n_fix:
+        lines += ["", f.t(f"模型搭好后按检查清单自检了一轮，修正了 {n_fix} 处建模问题（如收支漏算、重复计算）。",
+                          f"After it was built, the model was checked against a checklist and {n_fix} modelling "
+                          f"problems were fixed (missing or double-counted income and costs).")]
+    items = model.get("open_problem_items") or []
+    if items:
+        lang = "zh" if f.zh else "en"
+        lines += ["", f"### {f.t('⚠ 自检后仍未修好的问题', '⚠ Problems left after the check')}", "",
+                  f.t("下面这些问题自动修正没能解决，涉及它们的结论请谨慎看待：",
+                      "Automatic fixing did not resolve these; treat the conclusions they touch with care:")]
+        lines += [f"- {problem_text(i, lang)}" for i in items]
+    elif model.get("open_problems"):
+        lines += ["", f.t(f"⚠ 自检后仍有 {len(model['open_problems'])} 处建模问题没有修好，相关结论请谨慎看待。",
+                          f"⚠ {len(model['open_problems'])} modelling problems were left after the check; treat the "
+                          f"related conclusions with care.")]
     chk = [(o, res["check"][o["id"]]) for o in res["options"] if res["check"][o["id"]].get("money_mean_analytic") is not None
            and res["check"][o["id"]].get("money_mean_mc") is not None]
     lines += ["", f"### {f.t('方法', 'Method')}", "", f.t(
@@ -581,7 +642,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         dr._sec_world(world, f, nar["world_note"]),
         _g_assumptions(res, model, f),
     ]
-    md = dr.protect_cjk_quotes(_renumber(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n"))
+    md = fix_md(dr.protect_cjk_quotes(_renumber(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n")))
     return {"title": title, "summary": concl, "markdown": md, "narrative_audit": nar["audit"]}
 
 
@@ -593,6 +654,7 @@ def build_startup_report(question: str, intake: Dict[str, Any], world: Dict[str,
     rep = dr.build_report(question, prof, world, assm_info, res, complete_fn=_llm(complete_fn, use_llm),
                           use_llm=use_llm)
     if not agents_rec:
+        rep["markdown"] = fix_md(rep["markdown"])
         return rep
     f = Fmt(prof.get("lang") or "en", res["profile"].get("currency") or "USD")
     if use_llm:
@@ -607,7 +669,7 @@ def build_startup_report(question: str, intake: Dict[str, Any], world: Dict[str,
     anchor = re.search(r"^## 7\. ", md, flags=re.M)
     md = (md[:anchor.start()] + sec + "\n\n" + md[anchor.start():]) if anchor else (md + "\n\n" + sec)
     md = md.replace("假设见第 8 节", "假设见第 9 节").replace("in\nsection 8", "in\nsection 9").replace("section 8 and", "section 9 and")
-    rep["markdown"] = dr.protect_cjk_quotes(_renumber(md))
+    rep["markdown"] = fix_md(dr.protect_cjk_quotes(_renumber(md)))
     return rep
 
 

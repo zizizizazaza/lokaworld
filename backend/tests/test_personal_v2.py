@@ -409,6 +409,30 @@ def test_allocate_gives_extra_agents_to_collective_roles_by_influence():
     assert a["rates"] == 1 and sum(a.values()) == 199
 
 
+def test_report_markdown_fixes():
+    from app.services.personal import report_v2 as rv
+    assert rv.fix_md("**决定结果的变量：**月薪") == "**决定结果的变量**：月薪"
+    assert rv.fix_md("**模型之外的风险：**\n- a") == "**模型之外的风险：**\n- a"     # already renders, untouched
+    assert rv.short_label("MBA毕业后6个月内找到满意工作概率") == "MBA毕业后6个…"
+
+
+def test_auto_what_ifs_and_flip_shares_when_none_were_asked():
+    m = mba_model(variants=[])
+    m["lang"] = "zh"
+    r = ge.run_model(m, sims=1500)
+    assert r["variants_auto"] and len(r["variants"]) == 2
+    assert all(v["auto"] and ("高" in v["label"] or "低" in v["label"]) for v in r["variants"])
+    fl = r["flips"][0]
+    assert 0.0 <= fl["share_low"] <= 1.0 and 0.0 <= fl["share_high"] <= 1.0
+    # explicit empty list (internal diagnostics) → no what-ifs at all
+    assert ge.run_model(m, sims=300, with_flips=False, variants=[])["variants"] == []
+
+
+def test_problem_text_reads_without_ids():
+    item = {"code": "unused_input", "label": "月租", "msg": "the person's stated number \"月租\" (monthly_rent) ..."}
+    assert dm.problem_text(item, "zh") == "你给的「月租」没有被模型用上"
+
+
 def test_conclusion_says_tie_when_average_and_majority_disagree():
     from app.services.personal import report_v2 as rv
     res = {"options": [{"id": "o1", "label": "读MBA"}, {"id": "o2", "label": "继续工作"}], "best": "o2",

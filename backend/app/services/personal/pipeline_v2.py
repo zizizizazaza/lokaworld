@@ -149,7 +149,8 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
         profile, assm = engine_inputs(prof_info, assm_info)
         pre = de.run_decision(profile, assm, variants=None, sims=2000,
                               max_attempt=profile.prior_failures + 1, cancel_check=cancel_check)
-        stories = la.startup_storylines(pre, pre["profile"], lang, cfg["rounds"], cfg["storylines"])
+        try_label = ((prof_info.get("options") or [{}])[0] or {}).get("label") or ""
+        stories = la.startup_storylines(pre, pre["profile"], lang, cfg["rounds"], cfg["storylines"], path=try_label)
         table = startup_param_table(assm_info, lang)
         options = [{"id": f"o{i + 1}", "label": o.get("label")} for i, o in enumerate(prof_info.get("options") or [])]
     else:
