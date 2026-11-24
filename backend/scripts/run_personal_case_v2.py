@@ -158,6 +158,11 @@ def main() -> int:
         save("report_payload.json", payload)
         n_ex = sum(s["body"].count('class="inline-exhibit"') for s in payload["sections"])
         print(f"         frontend payload: {len(payload['sections'])} sections, {n_ex} exhibits")
+        import report_lint
+        issues = report_lint.lint_report(rep["markdown"], assm.get("model"), intake.get("lang") or "en",
+                                         renderer=da.md_body_to_html)
+        save("report_lint.json", issues)
+        print(f"         report lint: {report_lint.summary(issues)}")
     except Exception as e:  # noqa: BLE001
         print(f"         (payload check skipped: {type(e).__name__}: {e})")
     print(f"done in {time.time() - t0:.1f}s → {out}")

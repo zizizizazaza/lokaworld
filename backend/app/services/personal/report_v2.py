@@ -186,9 +186,10 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
             "no extra say. The more agent decisions bear on an assumption (more agents, rounds, storylines), the further "
             "it moves toward their collective lean (the Evidence column) — never outside the plausible range. What "
             "agents say changes no number."))
-        lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('agent 前', 'Before')} | {f.t('agent 后', 'After')} | "
-                      f"{f.t('合理区间', 'Range')} | {f.t('集体倾向', 'Lean')} | {f.t('证据充分度', 'Evidence')} | "
-                      f"{f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|---|---|"]
+        # before → after and the range share one column (7 columns overflowed the panel)
+        lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('agent 前 → 后（合理区间）', 'Before → after (range)')} | "
+                      f"{f.t('集体倾向', 'Lean')} | {f.t('证据充分度', 'Evidence')} | "
+                      f"{f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|"]
         for pid, c in sorted(cal.items(), key=lambda kv: -abs(kv[1]["after"] - kv[1]["before"]) /
                              max(1e-9, kv[1]["high"] - kv[1]["low"])):
             seen_drv, drv_items = set(), []
@@ -202,8 +203,9 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
             lean_s = (f.t("往上", "up") if lean > 0 else f.t("往下", "down")) + f" {abs(lean) * 100:.0f}%" \
                 if abs(lean) >= 0.005 else f.t("相互抵消", "balanced")
             conf = c.get("confidence")
-            lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} | {param_fmt(pid, c['after'])} | "
-                         f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])} | {lean_s} | "
+            rng = f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])}"
+            lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} → {param_fmt(pid, c['after'])}"
+                         f"{f.t(f'（{rng}）', f' ({rng})')} | {lean_s} | "
                          f"{'—' if conf is None else f'{conf * 100:.0f}%'}（{c.get('n', 0)}） | {drv or '—'} |")
     return "\n".join(lines)
 

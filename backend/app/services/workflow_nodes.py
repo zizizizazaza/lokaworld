@@ -2989,10 +2989,22 @@ def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
     if rec:
         ctx.save(p2.F_AGENTS, rec)            # storyline narratives added by the report
     md = rep["markdown"]
+    # What a reader would see wrong (wide tables, stray **, swapped labels …).
+    # Never blocks the report; logged and kept next to it for diagnosis.
+    lint = []
+    try:
+        from .personal import report_lint as rl
+        model = info.get("model") if intake["template"] == "generic" else None
+        lint = rl.lint_report(md, model, intake.get("lang") or "en")
+        if lint:
+            logger.warning(f"{node.id} report lint: {rl.summary(lint)} — "
+                           + "; ".join(f"[{i['code']}] {i['section']}: {i['msg']}" for i in lint[:6]))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} report lint skipped: {e}")
     ctx.save("05b_report.json", {
         "outline": {"title": rep["title"], "summary": rep["summary"]},
         "markdown_content": md, "sim_kind": "personal", "template": intake["template"],
-        "narrative_audit": rep["narrative_audit"],
+        "narrative_audit": rep["narrative_audit"], "lint": lint,
     })
     (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
     ctx.report_markdown = md

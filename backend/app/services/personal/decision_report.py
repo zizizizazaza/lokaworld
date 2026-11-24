@@ -246,10 +246,15 @@ def _sec_threshold(res, f) -> str:
                   f"The assumptions put the average success at {f.money(head['mean_success_value'])}. The last "
                   f"column is the condition: if you believe a success is worth more than that on average, that "
                   f"attempt is worth making.")]
+    def _bin(v: float) -> str:
+        # "1049.6~1100.8" ran into its neighbours; whole numbers past 100 are enough
+        x = f.money_axis(v)
+        return f"{x:.0f}" if abs(x) >= 100 else f"{x:g}"
+
     cats = []
     for i in range(len(hist["shares"])):
         a, b = hist["edges"][i], hist["edges"][i + 1]
-        cats.append(f"{f.money_axis(a)}~{f.money_axis(b)}")
+        cats.append(f"{_bin(a)}~{_bin(b)}")
     lines += ["", _exhibit({
         "type": "grouped_bars",
         "title": f.t(f"继续做：{p['horizon_years']} 年后净资产分布", f"Trying: net worth after {p['horizon_years']} years"),
