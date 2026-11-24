@@ -432,8 +432,13 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
         <span>${esc(o.label)}</span><i style="width:${(((D.p_best || {})[o.id] || 0) * 100).toFixed(1)}%"></i><b>${esc(fmtPct((D.p_best || {})[o.id]))}</b></div>`).join('');
     const fl = (D.flips || []).find((x) => x.flip_at != null);
+    const pb = D.p_best || {};
+    const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
+    const verdict = most && most !== D.best
+      ? `Nearly a tie: <b>${esc(lbl[D.best] || '')}</b> has the higher average score, <b>${esc(lbl[most] || '')}</b> wins more lives.`
+      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead.`;
     dec = `<p>Best overall in each share of the 10,000 lives:</p>${bars}
-      <p><b>${esc(lbl[D.best] || '')}</b> comes out ahead.${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur))}.` : ' No single assumption reverses it within its range.'}</p>
+      <p>${verdict}${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur))}.` : ' No single assumption reverses it within its range.'}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
   } else if (D) {
     const mix = D.outcome_mix || {};

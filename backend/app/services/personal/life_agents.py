@@ -216,8 +216,12 @@ def allocate(roles: List[Dict[str, Any]], total: int) -> Dict[str, int]:
     if total <= len(order):
         return {r["id"]: 1 for r in order[:max(1, total)]}
     out = {r["id"]: 1 for r in order}
-    pool = [r for r in order if r["collective"]] or \
-        [r for r in order if r["kind"] in ("organization", "market")] or order
+    # extra agents only go to groups of PEOPLE; an abstract force (interest
+    # rates, cost of living — kind "channel") stays one voice however many
+    # agents are requested
+    people = [r for r in order if r["kind"] != "channel"]
+    pool = [r for r in people if r["collective"]] or \
+        [r for r in people if r["kind"] in ("organization", "market")] or people or order
     rest = total - len(order)
     tw = sum(r["influence"] for r in pool) or 1
     shares = [(r["id"], rest * r["influence"] / tw) for r in pool]

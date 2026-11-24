@@ -186,6 +186,23 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
     pb = res["per_option"][best]["p_best"]
     if run is None:
         return f.t(f"只有一个选项「{ol[best]}」。", f"There is only one option, \"{ol[best]}\".")
+    # the option with the higher average weighted score need not be the one
+    # that wins most often (a risky path wins more lives but by less, or the
+    # reverse) — then it is a near tie, and the sentence has to say both
+    most = max(res["options"], key=lambda o: res["per_option"][o["id"]]["p_best"])["id"]
+    if most != best:
+        pm = res["per_option"][most]["p_best"]
+        s = f.t(f"在这些假设下，两条路几乎打平：「{ol[best]}」的平均综合得分略高，但「{ol[most]}」在 {f.pct(pm)} 的平行人生里更好"
+                f"——它赢的次数多，但赢得少、输的时候输得多。",
+                f"Under these assumptions the options are nearly tied: \"{ol[best]}\" has the slightly higher average "
+                f"score, but \"{ol[most]}\" is better in {f.pct(pm)} of simulated lives — it wins more often, by less, "
+                f"and loses by more.")
+        fl = _first_flip(res)
+        if fl:
+            p = model["params"][fl["param"]]
+            s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {fmt_val(p['kind'], p['value'], f)}）。",
+                     f" The assumption that tips it most is \"{fl['label']}\" (assumed {fmt_val(p['kind'], p['value'], f)}).")
+        return s
     close = pb < 0.55
     s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
              f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out slightly ahead, but it is "

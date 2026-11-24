@@ -389,6 +389,19 @@ def test_allocate_gives_extra_agents_to_collective_roles_by_influence():
     assert a["recruiters"] > a["customers"] > 1
     small = la.allocate(roles, 2)
     assert small == {"spouse": 1, "boss": 1}
+    # an abstract force marked collective still stays one voice
+    roles.append({"id": "rates", "kind": "channel", "collective": True, "influence": 5})
+    a = la.allocate(roles, 199)
+    assert a["rates"] == 1 and sum(a.values()) == 199
+
+
+def test_conclusion_says_tie_when_average_and_majority_disagree():
+    from app.services.personal import report_v2 as rv
+    res = {"options": [{"id": "o1", "label": "读MBA"}, {"id": "o2", "label": "继续工作"}], "best": "o2",
+           "runner_up": "o1", "flips": [],
+           "per_option": {"o1": {"p_best": 0.522}, "o2": {"p_best": 0.478}}}
+    s = rv.conclusion_generic(res, {"params": {}}, rv.Fmt("zh", "CNY"))
+    assert "几乎打平" in s and "「读MBA」在 52.2%" in s
 
 
 def test_members_get_distinct_names_and_fallbacks():
