@@ -348,6 +348,24 @@ def test_api_plan_personal_returns_fixed_dag(client):
     assert d["personal_profile"]["profile"]["savings"] == 40000
 
 
+def test_api_plan_keeps_a_v2_generic_card(client):
+    card = {"kind": "decision", "template": "generic", "lang": "zh", "summary": "MBA?",
+            "options": [{"id": "o1", "label": "读"}, {"id": "o2", "label": "不读"}],
+            "inputs": [{"id": "salary", "label": "月薪", "value": 35000, "unit": "money_per_month", "stated": True}],
+            "dimensions": [{"id": "money", "label": "钱", "kind": "money", "weight": 3}],
+            "variants": [], "currency": "CNY", "sim": {"agents": 6, "rounds": 4, "storylines": 2}}
+    r = client.post("/api/workflow/plan", json={"question": Q, "sim_kind": "personal", "personal_profile": card})
+    assert r.status_code == 200, r.get_json()
+    d = r.get_json()["data"]
+    pp_ = d["personal_profile"]
+    assert pp_["template"] == "generic" and pp_["inputs"][0]["value"] == 35000
+    assert pp_["sim"] == {"agents": 6, "rounds": 4, "storylines": 2}
+    assert d["agent_count"] == 6 and d["max_rounds"] == 4
+    # and the run's first node accepts it (no startup-profile fields required)
+    from app.services.personal import pipeline_v2 as p2
+    assert p2.resolve_intake(Q, pp_)["template"] == "generic"
+
+
 def test_api_plan_rejects_unknown_sim_kind(client):
     r = client.post("/api/workflow/plan", json={"question": Q, "sim_kind": "astrology"})
     assert r.status_code == 400
