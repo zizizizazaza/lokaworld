@@ -355,14 +355,13 @@ def _plan_personal(question: str, mode: str, body: dict):
 @workflow_bp.route("/analyze-personal", methods=["POST"])
 @login_required
 def workflow_analyze_personal():
-    """Personal-decision counterpart of /analyze-topic: read the person's
-    numbers out of the question for the profile card.
+    """Personal-decision counterpart of /analyze-topic: structure ANY personal
+    question for the decision card (services/personal/decision_model.analyze).
 
     Body: {question}
-    Returns: {lang, summary, profile{...}, provided[], missing[], options[], variants[]}
-    `missing` lists required fields the question did not give; the card asks
-    the user for them (monthly_burn may stay empty — the run then estimates it
-    and labels it as estimated)."""
+    Returns: {kind: "decision"|"safety", template, lang, summary, options[],
+              inputs[], dimensions[], variants[], currency, horizon_years, sim,
+              missing[], message (safety only), profile (startup template only)}"""
     gated = _invite_gate_response()
     if gated is not None:
         return gated
@@ -371,10 +370,10 @@ def workflow_analyze_personal():
     if not question:
         return jsonify({"success": False, "error": "question is required"}), 400
     try:
-        from ..services.personal import person_profile as _pp
+        from ..services.personal import decision_model as _dm
         from ..services.llm_adapter import complete as _complete
-        info = _pp.extract_profile(
-            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=1200))
+        info = _dm.analyze(
+            question, lambda s, u: _complete(s, u, temperature=0.1, max_tokens=1800))
         return jsonify({"success": True, "data": info})
     except Exception as e:  # noqa: BLE001
         logger.error(f"analyze-personal failed: {e}", exc_info=True)

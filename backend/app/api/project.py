@@ -899,9 +899,11 @@ def project_data(project_id: str):
     decision_payload = None
     if run_config["sim_kind"] == "personal":
         decision_payload = {
+            "intake": load_json("00_decision_intake.json"),
             "profile": load_json("00_personal_profile.json"),
             "world": load_json("00_self_world.json"),
             "assumptions": load_json("02_decision_assumptions.json"),
+            "agents": load_json("07_life_agents.json"),
             "results": load_json("06_decision.json"),
         }
 

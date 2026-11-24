@@ -2769,30 +2769,61 @@ def _personal_artifact(ctx: NodeContext, key: str, filename: str) -> Dict[str, A
     raise RuntimeError(f"{key} missing — the node that produces {filename} did not run")
 
 
+def _personal_search_fn(node: WorkflowNode):
+    try:
+        from . import web_search
+        if web_search.is_configured():
+            def search_fn(q):
+                res = web_search.search(q, max_results=4, stage="personal")
+                if res.get("error"):
+                    logger.warning(f"{node.id} search '{q[:60]}' failed: {res['error']}")
+                return res
+            return search_fn
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{node.id} web search unavailable: {e}")
+    return None
+
+
+def _agent_llm():
+    """Cast = one long call; every agent turn = a short one."""
+    cast = _personal_llm(4000, 0.4)
+    turn = _personal_llm(400, 0.7)
+    return lambda s, u: (cast if "You cast the AGENTS" in s else turn)(s, u)
+
+
 def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
     from .personal import pipeline as pp
+    from .personal import pipeline_v2 as p2
     from .personal import self_world as sw
 
-    ctx.emit(node.id, 5, "Reading the person's profile")
-    profile_info = pp.resolve_profile(ctx.requirement, ctx.personal_profile,
-                                      _personal_llm(1200, 0.1))
-    ctx.save(pp.F_PROFILE, profile_info)
-    ctx.artifacts["personal_profile"] = profile_info
-    ctx.emit_event("personal_profile", {
-        "summary": profile_info.get("summary"), "profile": profile_info.get("profile"),
-        "provided": profile_info.get("provided"), "missing": profile_info.get("missing"),
-        "options": profile_info.get("options"), "variants": profile_info.get("variants"),
-    })
-    # monthly_burn may be estimated by the assumptions step; anything else
-    # missing means the run would be about a made-up person — stop here.
-    hard_missing = [f for f in profile_info.get("missing") or [] if f != "monthly_burn"]
-    if hard_missing:
-        raise pp.MissingProfileError(
-            "personal profile is missing required fields: " + ", ".join(hard_missing)
-            + " — state them in the question or fill them on the profile card")
+    ctx.emit(node.id, 5, "Reading the decision")
+    try:
+        intake = p2.resolve_intake(ctx.requirement, ctx.personal_profile, _personal_llm(1800, 0.1))
+    except p2.SafetyStop as e:
+        ctx.emit_event("personal_safety", {"message": e.message})
+        raise RuntimeError(e.message) from None
+    ctx.save(p2.F_INTAKE, intake)
+    ctx.artifacts["intake"] = intake
+    ev = {k: intake.get(k) for k in ("template", "lang", "summary", "options", "inputs",
+                                     "dimensions", "variants", "currency", "sim")}
+    if intake["template"] == "repeat_attempt":
+        profile_info = intake["profile_info"]
+        ctx.save(pp.F_PROFILE, profile_info)
+        ctx.artifacts["personal_profile"] = profile_info
+        ev.update({"profile": profile_info.get("profile"), "provided": profile_info.get("provided"),
+                   "missing": profile_info.get("missing")})
+        # monthly_burn may be estimated by the assumptions step; anything else
+        # missing means the run would be about a made-up person — stop here.
+        hard_missing = [f for f in profile_info.get("missing") or [] if f != "monthly_burn"]
+        if hard_missing:
+            ctx.emit_event("personal_profile", ev)
+            raise pp.MissingProfileError(
+                "personal profile is missing required fields: " + ", ".join(hard_missing)
+                + " — state them in the question or fill them on the profile card")
+    ctx.emit_event("personal_profile", ev)
 
     ctx.emit(node.id, 35, "Building the person-centred world")
-    world = sw.build_self_world(ctx.requirement, profile_info, _personal_llm(2500, 0.3))
+    world = sw.build_self_world(ctx.requirement, p2.world_profile(intake), _personal_llm(2500, 0.3))
     ctx.save(pp.F_WORLD, world)
     ctx.artifacts["self_world"] = world
     ctx.emit_event("self_world_built", {
@@ -2820,52 +2851,104 @@ def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
              f"{' (fallback)' if world.get('fallback') else ''}")
 
 
+def _assumptions_event(info: Dict[str, Any]) -> Dict[str, Any]:
+    params = {}
+    for k, v in (info.get("params") or {}).items():
+        params[k] = {"value": v.get("value"), "low": v.get("low"), "high": v.get("high"),
+                     "source_kind": v.get("source_kind"), "label": v.get("label"), "kind": v.get("kind"),
+                     "before": v.get("value_before_agents"), "agent_adjusted": bool(v.get("agent_adjusted"))}
+    ev = {"template": info.get("template"), "params": params,
+          "filled_profile": info.get("filled_profile"), "sources": len(info.get("sources") or [])}
+    if info.get("template") == "generic":
+        m = info["model"]
+        ev.update({"horizon_months": m["horizon_months"],
+                   "events": [{"id": e["id"], "label": e["label"], "option": e["option"]} for e in m["events"]],
+                   "options": m["options"], "dimensions": m["dimensions"]})
+    return ev
+
+
 def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
     from .personal import pipeline as pp
-    from .personal import assumptions as asm
+    from .personal import pipeline_v2 as p2
 
-    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
-    search_fn = None
-    try:
-        from . import web_search
-        if web_search.is_configured():
-            def search_fn(q):  # noqa: E306
-                res = web_search.search(q, max_results=4, stage="personal")
-                if res.get("error"):
-                    logger.warning(f"{node.id} search '{q[:60]}' failed: {res['error']}")
-                return res
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"{node.id} web search unavailable: {e}")
-
-    ctx.emit(node.id, 10, "Setting base rates and payoffs")
-    info = asm.build_assumptions(ctx.requirement, profile_info, world,
-                                 _personal_llm(3000, 0.2), search_fn)
+    generic = intake["template"] == "generic"
+    ctx.emit(node.id, 10, "Building the decision model" if generic else "Setting base rates and payoffs")
+    info = p2.build_inputs(ctx.requirement, intake, world,
+                           _personal_llm(4000, 0.2) if generic else _personal_llm(3000, 0.2),
+                           _personal_search_fn(node))
     ctx.save(pp.F_ASSUMPTIONS, info)
     ctx.artifacts["assumptions"] = info
-    ctx.emit_event("assumptions_ready", {
-        "params": {k: {"value": v.get("value"), "low": v.get("low"), "high": v.get("high"),
-                       "source_kind": v.get("source_kind")}
-                   for k, v in (info.get("params") or {}).items()},
-        "filled_profile": info.get("filled_profile"),
-        "sources": len(info.get("sources") or []),
+    ctx.emit_event("assumptions_ready", _assumptions_event(info))
+    if generic:
+        m = info["model"]
+        ctx.emit(node.id, 100, f"Decision model ready · {len(m['params'])} parameters, "
+                               f"{len(m['events'])} events, {m['horizon_months']} months")
+    else:
+        n_model = sum(1 for v in info["params"].values() if v.get("source_kind") != "default")
+        ctx.emit(node.id, 100, f"Assumptions ready · {n_model}/{len(info['params'])} set for this case, "
+                               f"{len(info.get('sources') or [])} sources")
+
+
+def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
+    from .personal import pipeline as pp
+    from .personal import pipeline_v2 as p2
+
+    intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
+    world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
+    info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
+    cfg = intake.get("sim") or {}
+    ctx.emit(node.id, 5, f"Casting {cfg.get('agents', 10)} agents")
+
+    def emit(kind, data):
+        ctx.emit_event(kind, data)
+        if kind == "round_progress":
+            ctx.emit(node.id, 10 + int(85 * data["round"] / max(1, data["total"])),
+                     f"Round {data['round']}/{data['total']}")
+
+    rec = p2.run_agent_layer(ctx.requirement, intake, world, info, _agent_llm(),
+                             emit=emit, cancel_check=ctx.check_cancel)
+    ctx.save(p2.F_AGENTS, rec)
+    ctx.save(pp.F_ASSUMPTIONS, info)          # now agent-calibrated
+    ctx.artifacts["life_agents"] = rec
+    ctx.artifacts["assumptions"] = info
+    ctx.emit_event("agents_done", {
+        "agents": len(rec.get("roster") or []), "storylines": len(rec.get("storylines") or []),
+        "rounds": (rec.get("config") or {}).get("rounds"), "calls": rec["stats"]["calls"],
+        "failed": rec["stats"]["failed"], "cast_fallback": rec.get("cast_fallback"),
+        "calibration": {k: {kk: c[kk] for kk in ("label", "before", "after", "low", "high", "signal")}
+                        for k, c in (rec.get("calibration") or {}).items()},
     })
-    n_model = sum(1 for v in info["params"].values() if v.get("source_kind") != "default")
-    ctx.emit(node.id, 100, f"Assumptions ready · {n_model}/{len(info['params'])} set for this case, "
-                           f"{len(info.get('sources') or [])} sources")
+    ctx.emit(node.id, 100, f"Agents done · {rec['stats']['calls']} turns, "
+                           f"{len(rec.get('calibration') or {})} assumptions moved")
 
 
 def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
     from .personal import pipeline as pp
+    from .personal import pipeline_v2 as p2
 
-    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
     ctx.emit(node.id, 10, "Simulating 10,000 parallel lives")
-    res = pp.run_engine(profile_info, info, cancel_check=ctx.check_cancel)
+    res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel)
     ctx.save(pp.F_DECISION, res)
     ctx.artifacts["decision"] = res
+    if intake["template"] == "generic":
+        ctx.emit_event("decision_ready", {
+            "template": "generic", "best": res["best"], "runner_up": res.get("runner_up"),
+            "options": res["options"],
+            "p_best": {o: res["per_option"][o]["p_best"] for o in res["per_option"]},
+            "flips": [{k: x.get(k) for k in ("param", "label", "kind", "value", "flip_at", "flip_direction")}
+                      for x in (res.get("flips") or [])[:3]],
+            "variants": [{"key": v.get("key"), "label": v.get("label"), "best": v.get("best")}
+                         for v in res.get("variants") or []],
+        })
+        ctx.emit(node.id, 100, f"Simulated {res['sims']:,} lives")
+        return
     h = res["headline"]
     ctx.emit_event("decision_ready", {
+        "template": "repeat_attempt",
         "p_success": h["p_success_mc"], "p_success_analytic": h["p_success_analytic"],
         "runway_months": res["runway_months"], "ev_try": h["ev_try"], "ev_job": h["ev_job"],
         "stop_after": res["stop_after"], "outcome_mix": res["outcome_mix"],
@@ -2877,19 +2960,26 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
 
 def handle_decision_report(ctx: NodeContext, node: WorkflowNode) -> None:
     from .personal import pipeline as pp
-    from .personal import decision_report as dr
+    from .personal import pipeline_v2 as p2
+    from .personal import report_v2 as rv
 
-    profile_info = _personal_artifact(ctx, "personal_profile", pp.F_PROFILE)
+    intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     world = _personal_artifact(ctx, "self_world", pp.F_WORLD)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
     res = _personal_artifact(ctx, "decision", pp.F_DECISION)
+    try:
+        rec = _personal_artifact(ctx, "life_agents", p2.F_AGENTS)
+    except RuntimeError:
+        rec = None
     ctx.emit(node.id, 10, "Writing the decision report")
-    rep = dr.build_report(ctx.requirement, profile_info, world, info, res,
-                          complete_fn=_personal_llm(2500, 0.5))
+    rep = rv.build_any_report(ctx.requirement, intake, world, info, rec, res,
+                              complete_fn=_personal_llm(3000, 0.5))
+    if rec:
+        ctx.save(p2.F_AGENTS, rec)            # storyline narratives added by the report
     md = rep["markdown"]
     ctx.save("05b_report.json", {
         "outline": {"title": rep["title"], "summary": rep["summary"]},
-        "markdown_content": md, "sim_kind": "personal",
+        "markdown_content": md, "sim_kind": "personal", "template": intake["template"],
         "narrative_audit": rep["narrative_audit"],
     })
     (ctx.run_dir / "05c_report.md").write_text(md, encoding="utf-8")
@@ -2915,6 +3005,7 @@ HANDLERS: Dict[str, Callable[[NodeContext, WorkflowNode], None]] = {
     "report_generation":      handle_report_generation,
     "self_world_building":    handle_self_world_building,
     "decision_assumptions":   handle_decision_assumptions,
+    "life_agents":            handle_life_agents,
     "decision_engine":        handle_decision_engine,
     "decision_report":        handle_decision_report,
 }

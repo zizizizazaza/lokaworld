@@ -611,26 +611,33 @@ def plan_personal_dag(question: str, *, mode: RunMode = "sandbox",
          "tool": "decision_assumptions", "est_minutes": 1, "produces": ["assumptions"],
          "description": "Base rates and payoffs the model runs on, each with a range "
                         "and a source (web search when available, else model estimate)."},
+        {"id": "agents", "name": "Agents play it out", "type": "tool",
+         "tool": "life_agents", "est_minutes": 3, "produces": ["life_agents"],
+         "description": "The person and the people / organisations around them act "
+                        "round by round in storylines drawn from the model; their "
+                        "typed choices move the assumptions within their ranges."},
         {"id": "engine", "name": "Simulate parallel lives", "type": "tool",
          "tool": "decision_engine", "est_minutes": 1, "produces": ["decision"],
-         "description": "Monte Carlo: 10,000 lives per option and per what-if, the "
-                        "cost ladder per extra attempt, and the stopping point."},
+         "description": "Monte Carlo: 10,000 lives per option and per what-if, "
+                        "flip points and the closed-form check."},
         {"id": "report", "name": "Write the decision report", "type": "tool",
          "tool": "decision_report", "est_minutes": 1, "produces": ["report"],
-         "description": "Conditional conclusion, outcome odds, cost ladder, "
-                        "representative lives and what-ifs. Every number from the engine."},
+         "description": "Conditional conclusion, outcomes per option, what reverses "
+                        "it, the agents' storylines and what-ifs. Every number from code."},
     ]
+    sim = (personal_profile or {}).get("sim") if isinstance(personal_profile, dict) else None
+    sim = sim if isinstance(sim, dict) else {}
     return WorkflowDAG.model_validate({
         "workflow_id": _new_workflow_id(),
         "question": question,
         "mode": mode,
-        "agent_count": 5,
-        "max_rounds": 1,
+        "agent_count": max(5, min(16, int(sim.get("agents") or 10))),
+        "max_rounds": max(1, min(8, int(sim.get("rounds") or 6))),
         "sim_kind": "personal",
         "personal_profile": personal_profile or None,
         "nodes": nodes,
-        "edges": [["self_world", "assumptions"], ["assumptions", "engine"],
-                  ["engine", "report"]],
+        "edges": [["self_world", "assumptions"], ["assumptions", "agents"],
+                  ["agents", "engine"], ["engine", "report"]],
     })
 
 

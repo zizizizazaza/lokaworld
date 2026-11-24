@@ -23,9 +23,9 @@ import {
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import {
-  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_CSS, emptyPersonal, personalBlocking,
+  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  PROFILE_FIELDS, fmtPct, fmtMoney,
+  normalizeCard, inputParsed, fmtPct, fmtMoney, fmtParam,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -1017,7 +1017,9 @@ export function createStudio(onExit, onProfile) {
     // original — match on the quoted post's text (quoted_content/post_content)
     // instead, so it attaches to the right topic. LIKE/REPOST already carry the
     // original text in `content`.
-    const pc = kind === 'CREATE_COMMENT' ? ''
+    // A comment that names its post (personal-mode agents reply to one of
+    // several same-round storyline posts by the same author) attaches to it.
+    const pc = kind === 'CREATE_COMMENT' ? String(d.post_content || '').trim().slice(0, 60)
       : kind === 'QUOTE_POST' ? String(d.quoted_content || d.original_content || d.quote_content || d.post_content || '').trim().slice(0, 60)
       : content.trim().slice(0, 60);
     if (pc) t = LIVE.allTopics.find((x) => x.topic.startsWith(pc)) || null;
@@ -1097,9 +1099,24 @@ export function createStudio(onExit, onProfile) {
     switch (ev.type) {
       case 'agents_total':
         LIVE.agentTotal = d.target || d.actual || LIVE.agentTotal;
+        if (isPersonal()) {
+          LIVE.personal.agents = { ...(LIVE.personal.agents || {}), agents: LIVE.agentTotal };
+          bumpPersonal(3);
+          break;
+        }
         updateGenBar();
         break;
       case 'agent_spawned':
+        // Personal runs have ~10 agents, all at once — no drip, no populate
+        // card; they go straight onto the Population tab.
+        if (isPersonal()) {
+          if (d.id == null || LIVE.agentIds.has(String(d.id))) break;
+          LIVE.agentIds.add(String(d.id));
+          LIVE.agents.push({ ...mapAgentEvent(d), is_core: !!d.is_core });
+          _population = null;
+          if (state.simStarted && state.tab === 'population') renderWork();
+          break;
+        }
         // Backend emits one event per generated profile, but parallel
         // generation + the 2s timeline poll means they ARRIVE in bursts of
         // dozens. Queue them and admit via the drip timer so the counter,
@@ -1153,6 +1170,14 @@ export function createStudio(onExit, onProfile) {
         break;
       }
       case 'round_progress': {
+        if (isPersonal()) {
+          LIVE.totalRounds = d.total || LIVE.totalRounds;
+          LIVE.appendedRound = Math.max(LIVE.appendedRound, d.round || 0);
+          state.simRound = LIVE.appendedRound;
+          LIVE.personal.agents = { ...(LIVE.personal.agents || {}), round: d.round, total: d.total };
+          if (state.simStarted && (state.tab === 'record' || state.tab === 'run')) renderWork();
+          break;
+        }
         LIVE.simQueued = false;   // rounds are streaming → no longer queued
         LIVE.totalRounds = d.total || LIVE.totalRounds;
         const cur = d.round ?? d.current ?? 0;
@@ -1279,9 +1304,21 @@ export function createStudio(onExit, onProfile) {
         // A reattached run arrives with whatever mode the shell was in —
         // the first personal event is proof of what this run is.
         if (!isPersonal()) { setSimKind('personal'); if (state.simStarted) state.tab = 'run'; }
-        LIVE.personal.profile = d;
+        LIVE.personal.card = normalizeCard(d);
+        if (!LIVE.personal.agents) LIVE.personal.agents = {};
         bumpPersonal(1);
         break;
+      case 'personal_safety':
+        bubble('sys', `⚠ ${_esc(d.message || '')}`);
+        break;
+      case 'agents_done': {
+        LIVE.personal.agents = { ...(LIVE.personal.agents || {}), ...d, done: true };
+        const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
+        bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} turns)`
+          + ` — their choices moved ${moved} assumption${moved === 1 ? '' : 's'}. See <strong>Population</strong> and <strong>Discussion</strong>.`);
+        bumpPersonal(4);
+        break;
+      }
       case 'self_world_built': {
         LIVE.personal.world = d;
         const n = (d.nodes || []).filter((x) => x.kind !== 'self').length;
@@ -1292,23 +1329,37 @@ export function createStudio(onExit, onProfile) {
       case 'assumptions_ready': {
         LIVE.personal.assumptions = d;
         const pr = d.params || {};
-        const base = pr.base_success_rate ? fmtPct(pr.base_success_rate.value) : '—';
-        const cur = ((LIVE.personal.profile || {}).profile || {}).currency || 'USD';
-        const burn = (d.filled_profile || {}).monthly_burn;
-        bubble('sys', `✓ Assumptions set — a typical attempt like this works ${base} of the time`
-          + `${burn ? `; monthly living cost not given, estimated at ${fmtMoney(burn, cur)}` : ''}`
-          + `${d.sources ? '' : ' (model estimates — no web sources this run)'}.`);
+        const cur = (LIVE.personal.card || {}).currency || 'USD';
+        if (d.template === 'generic') {
+          const est = Object.values(pr).filter((p) => p.source_kind !== 'user').length;
+          bubble('sys', `✓ Decision model built — ${Object.keys(pr).length} parameters (${est} estimated), `
+            + `${(d.events || []).length} uncertain events, looking ${d.horizon_months} months ahead`
+            + `${d.sources ? '' : ' (model estimates — no web sources this run)'}. Casting the agents…`);
+        } else {
+          const base = pr.base_success_rate ? fmtPct(pr.base_success_rate.value) : '—';
+          const burn = (d.filled_profile || {}).monthly_burn;
+          bubble('sys', `✓ Assumptions set — a typical attempt like this works ${base} of the time`
+            + `${burn ? `; monthly living cost not given, estimated at ${fmtMoney(burn, cur)}` : ''}`
+            + `${d.sources ? '' : ' (model estimates — no web sources this run)'}. Casting the agents…`);
+        }
         bumpPersonal(3);
         break;
       }
-      case 'decision_ready':
+      case 'decision_ready': {
         LIVE.personal.decision = d;
-        bubble('sys', `✓ Simulated 10,000 parallel lives — the next attempt works in <strong>${fmtPct(d.p_success)}</strong> of them. Writing the report…`);
-        bumpPersonal(4);
+        if (d.template === 'generic') {
+          const lbl = Object.fromEntries((d.options || []).map((o) => [o.id, o.label]));
+          bubble('sys', `✓ Simulated 10,000 parallel lives — <strong>${_esc(lbl[d.best] || '')}</strong> comes out ahead in `
+            + `<strong>${fmtPct((d.p_best || {})[d.best])}</strong> of them. Writing the report…`);
+        } else {
+          bubble('sys', `✓ Simulated 10,000 parallel lives — the next attempt works in <strong>${fmtPct(d.p_success)}</strong> of them. Writing the report…`);
+        }
+        bumpPersonal(5);
         break;
+      }
       case 'report_ready':
         LIVE.personal.report = d;
-        bumpPersonal(4);
+        bumpPersonal(5);
         break;
       case 'node_started': {
         if (isPersonal()) break;
@@ -2181,7 +2232,7 @@ export function createStudio(onExit, onProfile) {
         <span>${_esc(p.label)}</span>
       </button>`).join('');
     const active = personal ? null : HOME_PILLS.find((p) => p.id === homePill);
-    const egList = personal ? [PERSONAL_EXAMPLE] : (active ? active.egs : []);
+    const egList = personal ? PERSONAL_EXAMPLES : (active ? active.egs : []);
     const egs = egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '';
     const placeholder = personal
       ? 'Describe the person, their numbers, and the choice they face…'
@@ -3298,7 +3349,7 @@ export function createStudio(onExit, onProfile) {
     state.analyzing = true;
     state.ready = false;
     const b = bubble('sys', `<span class="${NS}-spin" aria-hidden="true"></span>`
-      + `Reading the person's numbers from your question<span class="${NS}-proc-dots">…</span>`);
+      + `Reading the decision from your question<span class="${NS}-proc-dots">…</span>`);
     renderWork();
     updateProgressHeader();
     analyzePersonal(text)
@@ -3307,17 +3358,31 @@ export function createStudio(onExit, onProfile) {
         if (!sessionAlive(tok) || state.simStarted) return;
         state.analyzing = false;
         const txt = b.querySelector(`.${NS}-txt`);
-        if (d && d.profile) {
-          state.personal = d;
-          const miss = personalBlocking(d);
+        if (d && d.kind === 'safety') {
+          // No simulation for a safety question — say so and hand the
+          // composer back; the mode toggle stays where it was.
+          if (txt) txt.innerHTML = `⚠ ${_esc(d.message || 'This question is not simulated here.')}`;
+          state.ready = false;
+          el.classList.remove(`${NS}-running`);
+          input.disabled = false;
+          sendBtn.disabled = false;
+          renderWork();
+          updateProgressHeader();
+          return;
+        }
+        const card = d && (d.inputs || d.profile) ? normalizeCard(d) : null;
+        if (card) {
+          state.personal = card;
+          const miss = personalBlocking(card);
+          const nOpt = card.options.filter((o) => (o.label || '').trim()).length;
           if (txt) {
             txt.innerHTML = miss.length
-              ? `Read what I could from your question. A few numbers are still needed — fill them in on the card below.`
-              : `✓ Read the profile from your question — check the numbers on the card below, then run.`;
+              ? `Read what I could. Still needed on the card below: ${_esc(miss.join(', '))}.`
+              : `✓ Read the decision — ${nOpt} options, ${card.inputs.filter((i) => i.value != null).length} numbers from your question. Check the card below, then run.`;
           }
         } else {
           state.personal = emptyPersonal(text);
-          if (txt) txt.innerHTML = '⚠ Could not read the numbers automatically — please fill them in on the card below.';
+          if (txt) txt.innerHTML = '⚠ Could not read the question automatically — fill in the options on the card below.';
         }
         state.ready = true;
         state.setupStep = 1;
@@ -3332,27 +3397,54 @@ export function createStudio(onExit, onProfile) {
     if (!P) return;
     const runBtn = askSlot.querySelector(`#${NS}-pf-run`);
     const blockEl = askSlot.querySelector(`#${NS}-pf-block`);
-    const labelOf = (k) => (PROFILE_FIELDS.find((f) => f.k === k) || {}).label || k;
+    const inputOf = (id) => (P.inputs || []).find((i) => i.id === id);
     const syncBlocking = () => {
       const blocking = personalBlocking(P);
-      askSlot.querySelectorAll(`.${NS}-pf-field[data-k]`).forEach((f) =>
-        f.classList.toggle('is-missing', blocking.includes(f.dataset.k)));
+      askSlot.querySelectorAll(`.${NS}-pf-field[data-k]`).forEach((f) => {
+        const i = inputOf(f.dataset.k);
+        f.classList.toggle('is-missing', !!(i && i.required && (i.value == null || i.value === '')));
+      });
       if (runBtn) runBtn.disabled = blocking.length > 0;
-      if (blockEl) blockEl.textContent = blocking.length ? `Still needed: ${blocking.map(labelOf).join(', ')}` : '';
+      if (blockEl) blockEl.textContent = blocking.length ? `Still needed: ${blocking.join(', ')}` : '';
     };
     // Typing never re-renders the card (that would steal focus) — only the
-    // missing markers and the Run button follow the values.
-    askSlot.querySelectorAll('input[data-k]').forEach((inp) => inp.addEventListener('input', () => {
-      const k = inp.dataset.k;
-      if (k === 'currency') { P.profile.currency = inp.value.trim().toUpperCase() || 'USD'; return; }
-      const v = inp.value.trim();
-      P.profile[k] = v === '' || Number.isNaN(+v) ? null : +v;
+    // missing markers and the Run button follow the values. Structural edits
+    // (add/remove an option or a what-if) re-render it.
+    askSlot.querySelectorAll('input[data-in]').forEach((inp) => inp.addEventListener('input', () => {
+      const i = inputOf(inp.dataset.in);
+      if (!i) return;
+      i.value = inputParsed(i, inp.value);
       syncBlocking();
     }));
+    const cur = askSlot.querySelector('input[data-cur]');
+    if (cur) cur.addEventListener('input', () => { P.currency = cur.value.trim().toUpperCase() || 'USD'; });
+    const hz = askSlot.querySelector('input[data-horizon]');
+    if (hz) hz.addEventListener('input', () => { const v = hz.value.trim(); P.horizon_years = v === '' || Number.isNaN(+v) ? null : +v; });
     askSlot.querySelectorAll('input[data-opt]').forEach((inp) => inp.addEventListener('input', () => {
       const i = +inp.dataset.opt;
-      P.options = P.options || [];
-      P.options[i] = { ...(P.options[i] || { key: i ? 'job' : 'try' }), label: inp.value };
+      P.options[i] = { ...(P.options[i] || { id: `o${i + 1}` }), label: inp.value };
+      syncBlocking();
+    }));
+    askSlot.querySelectorAll('[data-delopt]').forEach((b) => b.addEventListener('click', () => {
+      P.options.splice(+b.dataset.delopt, 1);
+      showReviewForm();
+    }));
+    const addOpt = askSlot.querySelector('[data-addopt]');
+    if (addOpt) addOpt.addEventListener('click', () => {
+      P.options.push({ id: `o${P.options.length + 1}`, label: '' });
+      showReviewForm();
+    });
+    askSlot.querySelectorAll('select[data-dimw]').forEach((s) => s.addEventListener('change', () => {
+      P.dimensions[+s.dataset.dimw].weight = +s.value;
+    }));
+    askSlot.querySelectorAll('[data-dimdir]').forEach((b) => b.addEventListener('click', () => {
+      const d = P.dimensions[+b.dataset.dimdir];
+      d.better = d.better === 'lower' ? 'higher' : 'lower';
+      showReviewForm();
+    }));
+    askSlot.querySelectorAll('input[data-sim]').forEach((inp) => inp.addEventListener('input', () => {
+      P.sim = P.sim || {};
+      P.sim[inp.dataset.sim] = inp.value === '' ? null : +inp.value;
     }));
     askSlot.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
       P.variants.splice(+b.dataset.delvar, 1);
@@ -3362,10 +3454,22 @@ export function createStudio(onExit, onProfile) {
       const v = variantPresets(P)[+b.dataset.addvar];
       if (v) { P.variants = (P.variants || []).concat([v]); showReviewForm(); }
     }));
+    const varAdd = askSlot.querySelector('[data-varadd]');
+    if (varAdd) varAdd.addEventListener('click', () => {
+      const id = askSlot.querySelector('select[data-varin]').value;
+      const i = inputOf(id);
+      const raw = askSlot.querySelector('input[data-varval]').value;
+      const val = i ? inputParsed(i, raw) : null;
+      if (!i || val == null) return;
+      const shown = /^money/.test(i.unit) ? fmtMoney(val, P.currency) : i.unit === 'ratio' ? fmtPct(val) : String(val);
+      P.variants = (P.variants || []).concat([{ key: `v_${id}_${(P.variants || []).length + 1}`,
+        label: `${i.label} → ${shown}`, change: { [id]: val } }]);
+      showReviewForm();
+    });
     if (runBtn) runBtn.addEventListener('click', () => {
       if (personalBlocking(P).length) return;
-      const opts = (P.options || []).map((o) => o && o.label).filter(Boolean);
-      bubble('user', opts.length === 2 ? `Run: ${_esc(opts[0])} vs ${_esc(opts[1])}` : 'Run decision simulation');
+      const opts = (P.options || []).map((o) => o && (o.label || '').trim()).filter(Boolean);
+      bubble('user', `Run: ${opts.map(_esc).join(' vs ')}`);
       runSimulation();
     });
     syncBlocking();
@@ -4373,7 +4477,7 @@ export function createStudio(onExit, onProfile) {
     askSlot.innerHTML = '';
     el.classList.add(`${NS}-running`);
     const payload = personalPayload(state.personal);
-    LIVE.personal = { profile: { ...payload, missing: payload.profile.monthly_burn == null ? ['monthly_burn'] : [] } };
+    LIVE.personal = { card: payload, agents: {} };
     state.stageIdx = 1;            // the person is confirmed — world comes next
     state.simStarted = true;
     _liveRunOwned = true;
@@ -4766,9 +4870,12 @@ export function createStudio(onExit, onProfile) {
     { k: 'config', label: 'Config' },
   ];
   function tabList() {
-    // Personal runs have no graph / population / discussion / config — those
-    // tabs would fall back to the demo's mock data, which reads as this run's.
-    const t = isPersonal() ? [{ k: 'run', label: 'Run' }] : TABS.slice();
+    // Personal runs: the step-by-step Run panel plus the agents (Population)
+    // and their exchanges (Discussion). No graph / observatory / config —
+    // those would fall back to the demo's mock data.
+    const t = isPersonal()
+      ? [{ k: 'run', label: 'Run' }, { k: 'population', label: 'Agents' }, { k: 'record', label: 'Discussion' }]
+      : TABS.slice();
     if (state.reportOpened) t.push({ k: 'report', label: 'Report' });
     return t;
   }
@@ -4886,7 +4993,12 @@ export function createStudio(onExit, onProfile) {
     // not leak a detached tsparticles loop.
     teardownSparkles();
     if (!state.simStarted) return renderScenarioWork();
-    if (isPersonal()) return state.tab === 'report' ? renderReportWork() : renderPersonalRunWork();
+    if (isPersonal()) {
+      if (state.tab === 'report') return renderReportWork();
+      if (state.tab === 'population') return renderPopulationWork();
+      if (state.tab === 'record') return renderRecordWork();
+      return renderPersonalRunWork();
+    }
     if (state.tab === 'config') return renderConfigWork();
     if (state.tab === 'report') return renderReportWork();
     if (state.tab === 'population') return renderPopulationWork();
@@ -6017,6 +6129,15 @@ export function createStudio(onExit, onProfile) {
       if (isPersonal()) {
         LIVE.personal = personalFromBundle(bundle.decision);
         if (state.realReport) LIVE.personal.report = { title: state.realReport.title, summary: state.realReport.subtitle };
+        // Agents + their exchanges (v2 runs) → Agents / Discussion tabs.
+        const ag = (bundle.decision || {}).agents;
+        if (ag) {
+          LIVE.agents = (ag.roster || []).map((r) => ({ ...mapAgentEvent(r), is_core: !!r.is_core }));
+          LIVE.agentTotal = LIVE.agents.length;
+          LIVE.totalRounds = (ag.config || {}).rounds || 0;
+          _population = null;
+          if ((ag.actions || []).length) rebuildRoundsFromActions(ag.actions);
+        }
         state.ready = true;
         state.simStarted = true;
         state.phase = 'report';
@@ -6029,7 +6150,9 @@ export function createStudio(onExit, onProfile) {
         input.style.height = 'auto';
         bubble('sys', 'Restored this decision simulation — everything below is the saved record of the run.');
         if (state.scenario) bubble('user', _esc(state.scenario));
-        bubble('sys', 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.');
+        bubble('sys', ag
+          ? `${LIVE.agents.length} agents played the decision out round by round, then <strong>10,000 parallel lives</strong> were simulated for each option and what-if. Step-by-step numbers: <strong>Run</strong> · the agents: <strong>Agents</strong> · what they said: <strong>Discussion</strong>.`
+          : 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.');
         recordReport();
         await replayChatHistory(pid);
         if (!sessionAlive(tok)) return;
@@ -6554,12 +6677,26 @@ export function createStudio(onExit, onProfile) {
     teardownKG();
     // Kick the real-profile merge; when it lands, re-render so the cards
     // pick up real age/MBTI/country/bio (guarded: only while still here).
-    if (liveOn() && !_realProfilesLoaded) {
+    if (liveOn() && !_realProfilesLoaded && !isPersonal()) {
       ensureRealProfiles().then((ok) => {
         if (ok && state.simStarted && state.tab === 'population') renderWork();
       });
     }
     const agents = populationAgents();
+    if (isPersonal()) {
+      const G = LIVE.personal.agents || {};
+      work.innerHTML = workHeaderHtml() + `
+        <div class="${NS}-pane">
+          <div class="${NS}-pane-hd"><h2>Agents</h2><p>The person and the people and organisations around the decision. Each acts round by round; its choices — not its words — move the model's assumptions.</p></div>
+          ${miniStatsHtml([{ n: agents.length, label: 'agents' }, { n: G.storylines || '—', label: 'storylines' }, { n: G.rounds || G.total || LIVE.totalRounds || '—', label: 'rounds' }])}
+          ${agents.length
+            ? `<div class="${NS}-agents ${NS}-agents--pop">${agents.map(agentProfileHtml).join('')}</div>`
+            : `<div class="${NS}-empty">${liveOn() ? '◷ The agents are cast once the decision model is built…' : 'No agents to show.'}</div>`}
+        </div>`;
+      wireProgress();
+      wireTabs();
+      return;
+    }
     const org = orgCounts();
     // Persona group filter — every distinct faction present.
     const factions = [...new Set(agents.map((a) => a.faction))];

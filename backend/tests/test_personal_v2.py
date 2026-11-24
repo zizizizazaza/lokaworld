@@ -1,0 +1,467 @@
+"""Personal-decision v2: any question (decision_model + generic_engine), the
+agent layer (life_agents), safety stop, and a generic run through the real
+workflow handlers with the LLM stubbed. No network."""
+
+import importlib.abc
+import importlib.machinery
+import importlib.util
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+
+
+class _Stub(types.ModuleType):
+    __path__ = []
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return type(name, (Exception,), {})
+
+
+class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def __init__(self, tops):
+        self.tops = tops
+
+    def find_spec(self, name, path, target=None):
+        if name.split(".")[0] in self.tops:
+            return importlib.machinery.ModuleSpec(name, self)
+        return None
+
+    def create_module(self, spec):
+        return _Stub(spec.name)
+
+    def exec_module(self, module):
+        pass
+
+
+def _absent(top):
+    if top in sys.modules:
+        return False
+    try:
+        return importlib.util.find_spec(top) is None
+    except ValueError:
+        return False
+
+
+_missing = {t for t in ("openai", "zep_cloud", "jwt") if _absent(t)}
+if _missing:
+    sys.meta_path.insert(0, _StubFinder(_missing))
+
+from app.services.personal import decision_model as dm      # noqa: E402
+from app.services.personal import generic_engine as ge      # noqa: E402
+from app.services.personal import life_agents as la         # noqa: E402
+from app.services.personal import pipeline_v2 as p2         # noqa: E402
+from app.services import workflow_nodes as wn               # noqa: E402
+from app.services.workflow_planner import plan_personal_dag  # noqa: E402
+
+Q = "我 29 岁，月薪 3.5 万，存款 60 万。要不要辞职读两年全日制 MBA（总花费 80 万），还是继续工作争取升职？"
+
+
+def P(pid, v, lo, hi, kind="money", used=True):
+    return {"id": pid, "label": pid, "kind": kind, "value": v, "low": lo, "high": hi,
+            "used": used, "source_kind": "model_estimate"}
+
+
+def mba_model(**over):
+    m = {
+        "horizon_months": 60, "currency": "CNY", "lang": "zh",
+        "options": [{"id": "o1", "label": "MBA"}, {"id": "o2", "label": "keep job"}],
+        "dimensions": [{"id": "money", "label": "money", "kind": "money", "weight": 3, "better": "higher"},
+                       {"id": "growth", "label": "growth", "kind": "score", "weight": 2, "better": "higher"}],
+        "params": {
+            "tuition": P("tuition", -400000, -450000, -350000),
+            "salary_now": P("salary_now", 25000, 25000, 25000),
+            "salary_after": P("salary_after", 38000, 28000, 50000),
+            "p_good_job": P("p_good_job", 0.6, 0.4, 0.8, "prob"),
+            "bonus_job": P("bonus_job", 8000, 3000, 12000),
+            "lvl_mba": P("lvl_mba", 7, 6, 8, "score"), "lvl_stay": P("lvl_stay", 5, 4, 6, "score"),
+            "p_layoff": P("p_layoff", 0.15, 0.05, 0.3, "prob"),
+            "layoff_cost": P("layoff_cost", -150000, -250000, -80000),
+        },
+        "baseline": {"o1": {"money": {"monthly": None, "upfront": "tuition"}, "growth": {"level": "lvl_mba"}},
+                     "o2": {"money": {"monthly": "salary_now", "upfront": None}, "growth": {"level": "lvl_stay"}}},
+        "events": [
+            {"id": "job_after", "label": "job after MBA", "option": "o1", "prob": 1.0, "window": [24, 24],
+             "effects": [{"dimension": "money", "monthly": "salary_after"}], "switch_to": None},
+            {"id": "good_job", "label": "better job", "option": "o1", "prob": "p_good_job", "window": [24, 30],
+             "effects": [{"dimension": "money", "monthly": "bonus_job"}, {"dimension": "growth", "shift": 1}],
+             "switch_to": None},
+            {"id": "layoff", "label": "layoff", "option": "all", "prob": "p_layoff", "window": [0, 60],
+             "effects": [{"dimension": "money", "once": "layoff_cost"}], "switch_to": None},
+        ],
+        "variants": [{"key": "cheap", "label": "cheaper", "change": {"tuition": -200000}}],
+    }
+    m.update(over)
+    return m
+
+
+# ─────────────────────────────────────────────────────────── generic engine ──
+
+def test_engine_matches_closed_form_and_is_reproducible():
+    m = mba_model()
+    r1 = ge.run_model(m, sims=4000, with_flips=False)
+    r2 = ge.run_model(m, sims=4000, with_flips=False)
+    assert r1["per_option"]["o1"]["dims"]["money"]["mean"] == r2["per_option"]["o1"]["dims"]["money"]["mean"]
+    for o in ("o1", "o2"):
+        mc = r1["check"][o]["money_mean_mc"]
+        an = r1["check"][o]["money_mean_analytic"]
+        assert abs(mc - an) / abs(an) < 0.02, (o, mc, an)
+    assert abs(sum(r1["per_option"][o]["p_best"] for o in ("o1", "o2")) - 1) < 1e-9
+
+
+def test_cheaper_variant_helps_the_option_it_touches():
+    r = ge.run_model(mba_model(), sims=3000, with_flips=False)
+    v = r["variants"][0]
+    assert v["per_option"]["o1"]["utility_mean"] > r["per_option"]["o1"]["utility_mean"]
+
+
+def test_lower_is_better_dimension_flips_the_comparison():
+    m = mba_model()
+    m["dimensions"] = [{"id": "growth", "label": "stress", "kind": "score", "weight": 1, "better": "higher"}]
+    hi = ge.run_model(m, sims=2000, with_flips=False)
+    m["dimensions"][0]["better"] = "lower"
+    lo = ge.run_model(m, sims=2000, with_flips=False)
+    assert hi["best"] == "o1" and lo["best"] == "o2"
+    assert lo["per_option"]["o2"]["dims"]["growth"]["p_best"] > 0.9
+
+
+def test_flip_point_found_inside_range():
+    r = ge.run_model(mba_model(), sims=2000)
+    fl = next(x for x in r["flips"] if x["param"] == "salary_after")
+    assert fl["flip_at"] is not None and 28000 < fl["flip_at"] < 50000
+    assert (fl["gap_low"] > 0) != (fl["gap_high"] > 0)
+
+
+def test_switch_event_moves_the_path_onto_the_other_baseline():
+    m = mba_model()
+    m["events"].append({"id": "quit", "label": "drop out", "option": "o1", "prob": 1.0, "window": [6, 6],
+                        "effects": [], "switch_to": "o2"})
+    r = ge.run_model(m, sims=500, with_flips=False)
+    po = r["per_option"]["o1"]
+    assert po["switch_rate"] == 1.0
+    assert po["event_rates"]["job_after"] == 0.0        # left the path before graduation
+    assert r["check"]["o1"]["money_mean_analytic"] is None
+
+
+def test_storylines_have_rounds_of_facts():
+    m = mba_model()
+    picks = ge.prepare_storylines(m, 3, sims=500)
+    stories = la.generic_storylines(m, picks, 4)
+    assert len(stories) == 3 and all(len(s["rounds"]) == 4 for s in stories)
+    assert "MBA" in stories[0]["rounds"][0]["facts"][0]
+
+
+# ─────────────────────────────────────────────────────────── model build ──
+
+def _intake():
+    return {"lang": "zh", "summary": "MBA?", "currency": "CNY", "horizon_years": None,
+            "options": [{"id": "o1", "label": "读 MBA"}, {"id": "o2", "label": "继续工作"}],
+            "dimensions": [{"id": "money", "label": "钱", "kind": "money", "weight": 3, "better": "higher"},
+                           {"id": "stress", "label": "压力", "kind": "score", "weight": 2, "better": "lower"}],
+            "inputs": [{"id": "salary_now", "label": "月薪", "value": 35000, "unit": "money_per_month", "stated": True},
+                       {"id": "post_salary", "label": "MBA 后月薪", "value": None, "unit": "money_per_month", "stated": False}],
+            "variants": []}
+
+
+def _raw_model(**over):
+    raw = {"horizon_months": 24,
+           "params": [{"id": "salary_now", "label": "x", "kind": "money", "value": 1, "low": 0, "high": 2},
+                      {"id": "post_salary", "label": "MBA 后月薪", "kind": "money", "value": 50000, "low": 40000, "high": 70000},
+                      {"id": "fees", "label": "学费", "kind": "money", "value": -800000, "low": -900000, "high": -700000},
+                      {"id": "p_job", "label": "找到工作", "kind": "prob", "value": 1.4, "low": 0.5, "high": 1.2},
+                      {"id": "lvl", "label": "压力", "kind": "score", "value": 7, "low": 5, "high": 9}],
+           "baseline": [{"option": "o1", "dimension": "money", "upfront": "fees"},
+                        {"option": "o1", "dimension": "stress", "level": "lvl"},
+                        {"option": "o2", "dimension": "money", "monthly": "salary_now"},
+                        {"option": "o2", "dimension": "stress", "level": 4}],
+           "events": [{"id": "job", "label": "毕业找到工作", "option": "o1", "prob": "p_job", "window": [24, 26],
+                       "effects": [{"dimension": "money", "monthly": "post_salary"}]}]}
+    raw.update(over)
+    return raw
+
+
+def test_validate_model_keeps_stated_inputs_and_extends_horizon():
+    model, problems = dm.validate_model(_raw_model(), _intake())
+    assert model is not None, problems
+    p = model["params"]
+    assert p["salary_now"]["value"] == 35000 and p["salary_now"]["low"] == p["salary_now"]["high"] == 35000
+    assert p["salary_now"]["source_kind"] == "user"
+    assert p["post_salary"]["estimated_input"]
+    assert p["p_job"]["value"] == 1.0 and p["p_job"]["high"] <= 1.0      # probabilities clamped
+    assert model["horizon_months"] >= 24 + 36                             # payoff after graduation counted
+
+
+def test_validate_model_respects_a_stated_horizon():
+    it = _intake()
+    it["horizon_years"] = 3
+    model, _ = dm.validate_model(_raw_model(), it)
+    assert model["horizon_months"] == 36
+
+
+def test_validate_model_rejects_missing_baselines():
+    raw = _raw_model(baseline=[{"option": "o1", "dimension": "money", "upfront": "fees"}])
+    model, problems = dm.validate_model(raw, _intake())
+    assert model is None and any("missing baseline" in x for x in problems)
+
+
+def test_shared_money_counts_once_per_option_and_cashless_money_is_rejected():
+    m = mba_model(shared={"upfront": 600000.0, "monthly": None})
+    r = ge.run_model(m, sims=1000, with_flips=False, variants=[])
+    r0 = ge.run_model(mba_model(), sims=1000, with_flips=False, variants=[])
+    for o in ("o1", "o2"):
+        assert abs(r["per_option"][o]["dims"]["money"]["mean"] - r0["per_option"][o]["dims"]["money"]["mean"] - 600000) < 1
+        assert abs(r["check"][o]["money_mean_analytic"] - r0["check"][o]["money_mean_analytic"] - 600000) < 1
+    raw = _raw_model(baseline=[{"option": "o1", "dimension": "money", "monthly": 0},
+                               {"option": "o1", "dimension": "stress", "level": "lvl"},
+                               {"option": "o2", "dimension": "money", "monthly": None, "upfront": 0},
+                               {"option": "o2", "dimension": "stress", "level": 4}],
+                     events=[{"id": "x", "label": "x", "option": "o1", "prob": 0.5,
+                              "effects": [{"dimension": "stress", "shift": 1}]}],
+                     shared={"upfront": 600000})
+    model, problems = dm.validate_model(raw, _intake())
+    assert model is None and any("no option-specific cash flows" in p for p in problems)
+
+
+def test_build_model_repairs_then_fails_loudly():
+    calls = []
+
+    def bad(s, u):
+        calls.append(u)
+        return "{}"
+    with pytest.raises(dm.ModelBuildError):
+        dm.build_model(Q, _intake(), None, bad)
+    assert len(calls) == 3 and "could not be used" in calls[-1]
+
+
+def test_review_round_replaces_the_draft_only_when_the_fix_validates():
+    fixed = _raw_model()
+    fixed["baseline"][2] = {"option": "o2", "dimension": "money", "monthly": "salary_now", "upfront": 100000}
+    seen = []
+
+    def llm(s, u):
+        if "QUANTITATIVE DECISION MODEL" in s:
+            return json.dumps(_raw_model(), ensure_ascii=False)
+        seen.append(u)
+        return json.dumps({"changes": ["加上了存款"], "model": fixed}, ensure_ascii=False)
+    m = dm.build_model(Q, _intake(), None, llm)
+    assert m["review_changes"] == ["加上了存款"] and m["baseline"]["o2"]["money"]["upfront"] == 100000.0
+    assert "QUICK SIMULATION" in seen[0] and "draft_before_review" in m
+
+    def llm_bad(s, u):
+        return json.dumps(_raw_model(), ensure_ascii=False) if "QUANTITATIVE" in s else '{"model": {"events": []}}'
+    m = dm.build_model(Q, _intake(), None, llm_bad)
+    assert m["review_changes"] == [] and "draft_before_review" not in m
+
+
+def test_soft_checks_catch_unused_stated_money_and_positive_costs():
+    it = _intake()
+    it["inputs"].append({"id": "monthly_rent", "label": "月租", "value": 5500, "unit": "money_per_month", "stated": True})
+    raw = _raw_model()
+    raw["params"].append({"id": "commute_cost", "label": "通勤费", "kind": "money", "value": 300, "low": 200, "high": 500})
+    raw["baseline"][2] = {"option": "o2", "dimension": "money", "monthly": "commute_cost"}
+    model, _ = dm.validate_model(raw, it)
+    soft = dm.soft_checks(model, it)
+    assert any("月租" in s and "never used" in s for s in soft)
+    assert any("通勤费" in s and "cost" in s for s in soft)
+    raw["baseline"][2] = {"option": "o2", "dimension": "money", "monthly": "-commute_cost"}
+    raw["shared"] = {"monthly": "salary_now"}
+    raw["baseline"].append({"option": "o1", "dimension": "money", "monthly": "-monthly_rent"})
+    model, _ = dm.validate_model(raw, it)
+    assert dm.soft_checks(model, it) == []
+    # the minus reference subtracts in the engine and in the closed form
+    r = ge.run_model(model, sims=500, with_flips=False, variants=[])
+    assert r["check"]["o2"]["money_mean_analytic"] == pytest.approx(
+        (35000 - (200 + 300 + 500) / 3) * model["horizon_months"], rel=1e-9)
+
+
+def test_build_model_redrafts_on_soft_problems_and_keeps_a_valid_fallback():
+    it = _intake()
+    it["inputs"].append({"id": "monthly_rent", "label": "月租", "value": 5500, "unit": "money_per_month", "stated": True})
+    calls = []
+
+    def llm(s, u):
+        calls.append(s[:20])
+        if "QUANTITATIVE" in s:
+            return json.dumps(_raw_model(), ensure_ascii=False) if len(calls) == 1 else "{}"
+        return "{}"
+    m = dm.build_model(Q, it, None, llm)
+    assert m["open_problems"] and "月租" in m["open_problems"][0]
+
+
+def test_yearly_inputs_become_monthly_and_yearly_flows_are_flagged():
+    it = _intake()
+    it["inputs"].append({"id": "offer", "label": "年薪", "value": 240000, "unit": "money_per_year", "stated": True})
+    it["variants"] = [{"key": "v", "label": "更高", "change": {"offer": 360000}}]
+    mi = dm.monthly_intake(it)
+    off = next(i for i in mi["inputs"] if i["id"] == "offer")
+    assert off["value"] == 20000 and off["unit"] == "money_per_month" and "月均" in off["label"]
+    assert mi["variants"][0]["change"]["offer"] == 30000
+    raw = _raw_model()
+    raw["params"].append({"id": "annual_cost", "label": "每年开销", "kind": "money", "value": 120000, "low": 100000, "high": 140000})
+    raw["shared"] = {"monthly": "-annual_cost"}
+    model, _ = dm.validate_model(raw, it)
+    assert any("yearly figure" in s for s in dm.soft_checks(model, it))
+
+
+def test_thin_question_is_flagged():
+    assert dm.is_thin("要不要辞职？", [])
+    assert not dm.is_thin("要不要辞职？", [{"value": 30000}])
+    assert not dm.is_thin(Q, [])
+
+
+def test_intake_horizon_rule_and_dimension_direction_survive_normalize():
+    card = dm.normalize_card({"template": "generic", "lang": "zh", "options": [{"label": "A"}, {"label": "B"}],
+                              "inputs": [{"id": "rate", "label": "比例", "value": 40, "unit": "percent", "stated": True}],
+                              "dimensions": [{"id": "regret", "label": "后悔", "kind": "score", "better": "lower"}],
+                              "sim": {"agents": 99, "rounds": 0}}, Q)
+    assert card["inputs"][0]["value"] == 0.4 and card["inputs"][0]["unit"] == "ratio"
+    assert card["dimensions"][0]["better"] == "lower"
+    assert card["sim"] == {"agents": 16, "rounds": 3, "storylines": 3}
+
+
+# ─────────────────────────────────────────────────────────── agent layer ──
+
+def _cast():
+    return {"protagonist": {"name": "我", "persona": "",
+                            "choices": [{"id": "go", "label": "坚持", "effects": {"p": 0.5}},
+                                        {"id": "wait", "label": "观望", "effects": {}}]},
+            "agents": [{"id": "a", "name": "伴侣", "kind": "person", "persona": "",
+                        "choices": [{"id": "up", "label": "支持", "effects": {"p": 1.0, "fixed": 1.0}},
+                                    {"id": "down", "label": "反对", "effects": {"p": -1.0}}]}]}
+
+
+def test_calibration_stays_inside_range_and_skips_fixed_params():
+    params = {"p": {"label": "p", "value": 0.5, "low": 0.4, "high": 0.6},
+              "fixed": {"label": "f", "value": 1.0, "low": 1.0, "high": 1.0}}
+    stories = [{"label": "A", "weight": 1.0, "log": [
+        {"label": "r1", "responses": [{"agent_id": "a", "name": "伴侣", "choice": "up", "choice_label": "支持",
+                                       "probs": {"up": 1.0}, "say": ""}],
+         "decision": {"agent_id": "protagonist", "name": "我", "choice": "go", "choice_label": "坚持",
+                      "probs": {"go": 1.0}, "say": ""}}]}]
+    cal = la.calibrate(params, _cast(), stories)
+    assert "fixed" not in cal
+    c = cal["p"]
+    assert 0.5 < c["after"] <= 0.6 and c["drivers"]
+    # all-out push on every response cannot pass the bound
+    stories[0]["log"] *= 50
+    assert la.calibrate(params, _cast(), stories)["p"]["after"] <= 0.6
+
+
+def test_rounds_tag_replies_with_their_storyline_post():
+    stories = [{"key": k, "label": f"故事线 {k}", "premise": "", "weight": 1.0,
+                "rounds": [{"label": "第 1 阶段", "facts": [f"事实{k}"]}]} for k in "AB"]
+
+    def llm(s, u):
+        return '{"choice": "up", "probs": {"up": 0.7, "down": 0.3}, "say": "好"}' if "伴侣" in u.split("\n")[0] \
+            else '{"choice": "go", "probs": {"go": 1}, "say": "走"}'
+    out = la.run_rounds(Q, "MBA?", "zh", _cast(), stories, llm, max_workers=4)
+    posts = {a["action_args"]["content"][:60]: a for a in out["actions"] if a["action_type"] == "CREATE_POST"}
+    assert len(posts) == 2
+    for a in out["actions"]:
+        if a["action_type"] == "CREATE_COMMENT":
+            assert a["action_args"]["post_content"] in posts
+    for s in stories:
+        rd = s["log"][0]
+        assert rd["responses"][0]["choice"] == "up" and rd["decision"]["choice"] == "go"
+        post = next(p for p in posts if s["label"] in p)
+        mine = [a for a in out["actions"] if a["action_type"] == "CREATE_COMMENT"
+                and a["action_args"]["post_content"] == post]
+        assert len(mine) == 2                       # the partner + the protagonist, on THIS storyline
+
+
+def test_bad_agent_output_falls_back_to_neutral_choice():
+    pick = la._choose(None, _cast()["protagonist"]["choices"])
+    assert pick["choice"] == "wait" and not pick["ok"]
+    pick = la._choose({"choice": "nope", "probs": {"go": 3, "zzz": 1}}, _cast()["protagonist"]["choices"])
+    assert pick["choice"] == "go" and pick["probs"] == {"go": 1.0}
+
+
+# ─────────────────────────────────────────────────────────────── safety ──
+
+def test_safety_question_never_simulates(tmp_path, monkeypatch):
+    def llm(s, u):
+        return '{"kind": "safety", "safety_category": "self_harm", "summary": "x"}'
+    a = dm.analyze("我不想活了，要不要结束一切", llm)
+    assert a["kind"] == "safety" and "12356" in a["message"]
+    with pytest.raises(p2.SafetyStop):
+        p2.resolve_intake("q", a)
+    ctx = wn.NodeContext(run_dir=tmp_path, requirement="q", backend_url="http://x", agent_count=5, max_rounds=1)
+    ctx.sim_kind, ctx.personal_profile, ctx.project_id = "personal", a, "proj_test"
+    events = []
+    ctx.emit_event_cb = lambda t, d, n=None: events.append((t, d))
+    with pytest.raises(RuntimeError):
+        wn.dispatch_node(ctx, plan_personal_dag("q").nodes[0])
+    assert events and events[0][0] == "personal_safety"
+
+
+def test_generic_card_needs_two_options():
+    with pytest.raises(p2.MissingProfileError):
+        p2.resolve_intake(Q, {"template": "generic", "lang": "zh", "options": [{"label": "only one"}]})
+
+
+# ──────────────────────────────────────────── generic run through handlers ──
+
+WORLD = json.dumps({"summary": "MBA 岔路", "nodes": [
+    {"id": "self", "name": "我", "kind": "self", "role": "", "influence": 5},
+    {"id": "school", "name": "商学院", "kind": "organization", "role": "", "influence": 4},
+    {"id": "boss", "name": "现任老板", "kind": "person", "role": "", "influence": 4},
+    {"id": "market", "name": "就业市场", "kind": "market", "role": "", "influence": 3}], "edges": []},
+    ensure_ascii=False)
+CAST = json.dumps({
+    "protagonist": {"name": "我", "persona": "PM", "choices": [{"id": "stay", "label": "坚持", "effects": {}}]},
+    "agents": [{"id": "boss", "name": "现任老板", "kind": "person", "persona": "想留人",
+                "choices": [{"id": "promote", "label": "给升职", "effects": {"p_job": -0.5}},
+                            {"id": "wait", "label": "观望", "effects": {}}]},
+               {"id": "school", "name": "商学院就业办", "kind": "organization", "persona": "",
+                "choices": [{"id": "help", "label": "推荐", "effects": {"p_job": 1}}]}]}, ensure_ascii=False)
+
+
+def generic_llm(s, u):
+    if "WORLD BUILDER" in s:
+        return WORLD
+    if "QUANTITATIVE DECISION MODEL" in s:
+        return json.dumps(_raw_model(), ensure_ascii=False)
+    if "You cast the AGENTS" in s:
+        return CAST
+    if "You play ONE role" in s:
+        return '{"choice": "help", "probs": {"help": 1}, "say": "我们会推荐你。"}' if "商学院" in u.split("\n")[0] \
+            else '{"choice": "wait", "probs": {"wait": 1}, "say": "再说。"}'
+    if "You write short prose" in s:
+        return '{"framing": "钱和压力在拉扯。", "stories": {"A": "你读了。"}, "world_note": "老板很关键。"}'
+    raise AssertionError(s[:60])
+
+
+def test_generic_run_through_handlers(tmp_path, monkeypatch):
+    monkeypatch.setattr(wn, "_personal_llm", lambda mt, temp: generic_llm)
+    from app.services import web_search
+    monkeypatch.setattr(web_search, "is_configured", lambda: False)
+    real = p2.run_any_engine
+    monkeypatch.setattr(p2, "run_any_engine", lambda *a, **k: real(*a, **{**k, "sims": 1500}))
+    card = dict(_intake(), template="generic", kind="decision", sim={"agents": 4, "rounds": 3, "storylines": 2})
+    ctx = wn.NodeContext(run_dir=tmp_path, requirement=Q, backend_url="http://x", agent_count=5, max_rounds=1)
+    ctx.sim_kind, ctx.personal_profile, ctx.project_id = "personal", card, "proj_test"
+    events = []
+    ctx.emit_event_cb = lambda t, d, n=None: events.append((t, d))
+    for node in plan_personal_dag(Q, personal_profile=card).nodes:
+        wn.dispatch_node(ctx, node)
+    types_ = [t for t, _ in events]
+    assert types_.count("round_progress") == 3 and types_.count("agent_spawned") == 3
+    res = json.loads((tmp_path / "06_decision.json").read_text(encoding="utf-8"))
+    assert res["template"] == "generic" and res["best"] in ("o1", "o2")
+    assm = json.loads((tmp_path / "02_decision_assumptions.json").read_text(encoding="utf-8"))
+    p_job = assm["model"]["params"]["p_job"]
+    assert p_job["agent_adjusted"] and p_job["value"] >= p_job["value_before_agents"]
+    md = (tmp_path / "05c_report.md").read_text(encoding="utf-8")
+    assert "（越低越好）" in md and "Agent 推演" in md and "🟢 你给的" in md
+    from app.services import data_adapter
+    payload = data_adapter.build_report_payload(report_md=md, requirement=Q, report_json={"outline": {"title": "t"}})
+    assert len(payload["sections"]) == 8
+    n_ex = sum(s["body"].count('class="inline-exhibit"') for s in payload["sections"])
+    assert n_ex == md.count("[[exhibit]]") >= 4
