@@ -1,0 +1,571 @@
+"""
+report_v2.py — reports for any personal decision, with the agent layer.
+
+* generic template: a full report built here from generic_engine output
+* repeat_attempt template: the v1 startup report (decision_report) plus the
+  agent section, renumbered
+
+Numbers first, words second: every figure is formatted here from engine or
+agent output; the LLM writes framing and the storyline narratives only, and
+its text is checked against the numbers this module printed (same audit as
+decision_report).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+try:
+    from . import decision_report as dr
+except ImportError:  # standalone
+    import decision_report as dr  # type: ignore
+
+CompleteFn = Callable[[str, str], str]
+Fmt = dr.Fmt
+_exhibit = dr._exhibit
+
+
+# ───────────────────────────────────────────────────────────── formatting ──
+
+def fmt_val(kind: str, v: Optional[float], f: Fmt) -> str:
+    if v is None or (isinstance(v, float) and not math.isfinite(v)):
+        return "—"
+    if kind == "money":
+        return f.money(v)
+    if kind == "prob":
+        return f.pct(v)
+    if kind == "ratio":
+        return f.pct(v) if abs(v) <= 1.5 else f"{v:g}"
+    if kind == "months":
+        return f.months(v)
+    if kind == "years":
+        s = f"{v:.1f}".rstrip("0").rstrip(".")
+        return f.t(f"{s} 年", f"{s} years")
+    if kind == "score":
+        return f"{v:.1f}/10"
+    a = abs(v)
+    return f"{v:,.0f}" if a >= 100 else (f"{v:.2f}".rstrip("0").rstrip(".") if a < 10 else f"{v:.1f}")
+
+
+def fmt_dim(dim: Dict[str, Any], v: Optional[float], f: Fmt) -> str:
+    return f.money(v) if dim["kind"] == "money" else (f"{v:.1f}/10" if v is not None else "—")
+
+
+def dlabel(d: Dict[str, Any], f: Fmt) -> str:
+    """Dimension label, with the direction when lower is better."""
+    return d["label"] + (f.t("（越低越好）", " (lower is better)") if d.get("better") == "lower" else "")
+
+
+def _cred(p: Dict[str, Any], f: Fmt) -> str:
+    sk = p.get("source_kind")
+    if sk == "user":
+        return f.t("🟢 你给的", "🟢 stated")
+    if sk == "web":
+        return f.t("🟢 有来源 ", "🟢 sourced ") + ", ".join(f"[{n}]" for n in p.get("citations") or [])
+    if p.get("kind") == "score":
+        return f.t("🔴 主观评分", "🔴 subjective score")
+    return f.t("🟡 模型估计", "🟡 model estimate")
+
+
+def _renumber(md: str) -> str:
+    n = [0]
+
+    def rep(m):
+        n[0] += 1
+        return f"## {n[0]}. "
+    return re.sub(r"^## \d+\. ", rep, md, flags=re.M)
+
+
+# ────────────────────────────────────────────────────────── agent section ──
+
+def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float], str]) -> str:
+    """Who the agents were, what happened in each storyline, and how their
+    choices moved the parameters."""
+    if not rec:
+        return ""
+    cfg = rec.get("config") or {}
+    stats = rec.get("stats") or {}
+    roster = rec.get("roster") or []
+    lines = [f"## 9. {f.t('Agent 推演：身边的人会怎么做', 'Agent simulation: what the people around them do')}", ""]
+    lines.append(f.t(
+        f"{len(roster)} 个 agent（当事人 + {max(0, len(roster) - 1)} 个身边的人和机构）在 {len(rec.get('storylines') or [])} 条故事线里"
+        f"各走了 {cfg.get('rounds', '?')} 轮，共 {stats.get('calls', 0)} 次模型调用。每条故事线是模拟里抽出的一遍真实人生，"
+        f"agent 只知道当轮之前发生的事。每个 agent 每一轮从事先定好的几个动作里选一个，并给出每个动作的可能性。",
+        f"{len(roster)} agents (the person + {max(0, len(roster) - 1)} people and organisations around them) played "
+        f"{cfg.get('rounds', '?')} rounds in each of {len(rec.get('storylines') or [])} storylines — {stats.get('calls', 0)} "
+        f"model calls. Each storyline is one life drawn from the simulation; agents only know what has happened so "
+        f"far. Every round each agent picks one of a fixed set of actions and says how likely each one is."))
+    if stats.get("calls") and stats.get("failed", 0) / max(1, stats["calls"]) > 0.2:
+        lines += ["", f.t(f"⚠ 有 {stats['failed']} 次调用没有返回可用结果，按「先观望」处理。",
+                          f"⚠ {stats['failed']} calls returned nothing usable and were treated as \"wait and see\".")]
+    if rec.get("cast_fallback"):
+        lines += ["", f.t("⚠ 模型没有返回可用的角色表，使用了通用角色，agent 的选择不影响参数。",
+                          "⚠ The model returned no usable cast; generic roles were used and their choices move no parameter.")]
+    lines += ["", f"| {f.t('角色', 'Role')} | {f.t('类型', 'Kind')} | {f.t('可选动作', 'Possible actions')} |", "|---|---|---|"]
+    for r in roster:
+        acts = "、".join(r.get("choices") or []) if f.zh else ", ".join(r.get("choices") or [])
+        if r.get("id") == "protagonist":
+            acts = ("、" if f.zh else ", ").join(c["label"] for c in (rec.get("protagonist") or {}).get("choices") or [])
+        lines.append(f"| {r['name']} | {r.get('department', '')} | {acts} |")
+
+    for s in rec.get("storylines") or []:
+        lines += ["", f"### {s['label']}", ""]
+        if s.get("narrative"):
+            lines += [s["narrative"], ""]
+        for rd in s.get("log") or []:
+            facts = ("；" if f.zh else "; ").join(rd.get("facts") or []) or f.t("没有大事发生", "nothing major")
+            lines.append(f"- **{rd['label']}**：{facts}" if f.zh else f"- **{rd['label']}**: {facts}")
+            notable = [x for x in rd.get("responses") or [] if x.get("say")][:3]
+            for x in notable:
+                lines.append(f"  - {x['name']}〔{x['choice_label']}〕{x['say']}")
+            d = rd.get("decision")
+            if d:
+                lines.append(f"  - **{d['name']}**〔{d['choice_label']}〕{d.get('say', '')}")
+
+    cal = rec.get("calibration") or {}
+    lines += ["", f"### {f.t('agent 的选择如何改变了假设', 'How the agents moved the assumptions')}", ""]
+    if not cal:
+        lines.append(f.t("agent 的选择没有触及任何可调的假设，数字全部沿用原假设。",
+                         "No agent choice touched an adjustable assumption; every number keeps its original value."))
+    else:
+        lines.append(f.t(
+            "每个动作事先声明会把哪些假设往上或往下推。所有 agent、所有轮次按选择概率加权平均，再减半作用，"
+            "且不超出合理区间。agent 说的话本身不改变任何数字。",
+            "Each action declares in advance which assumptions it pushes up or down. Pushes are averaged over all "
+            "agents and rounds, weighted by choice probability, halved, and kept inside the plausible range. What "
+            "agents say changes no number."))
+        lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('agent 前', 'Before')} | {f.t('agent 后', 'After')} | "
+                      f"{f.t('合理区间', 'Range')} | {f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|"]
+        for pid, c in sorted(cal.items(), key=lambda kv: -abs(kv[1]["after"] - kv[1]["before"]) /
+                             max(1e-9, kv[1]["high"] - kv[1]["low"])):
+            drv = "；".join(f"{d['agent']}·{d['round'].split('（')[0]}·{d['choice']}" for d in c.get("drivers") or [])
+            lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} | {param_fmt(pid, c['after'])} | "
+                         f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])} | {drv or '—'} |")
+    return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────── generic sections ──
+
+def _olbl(res: Dict[str, Any]) -> Dict[str, str]:
+    return {o["id"]: o["label"] for o in res["options"]}
+
+
+def _first_flip(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    return next((x for x in res.get("flips") or [] if x.get("flip_at") is not None), None)
+
+
+def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
+    ol = _olbl(res)
+    best, run = res["best"], res.get("runner_up")
+    pb = res["per_option"][best]["p_best"]
+    if run is None:
+        return f.t(f"只有一个选项「{ol[best]}」。", f"There is only one option, \"{ol[best]}\".")
+    close = pb < 0.55
+    s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
+             f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out slightly ahead, but it is "
+             f"close: it is the overall best in only {f.pct(pb)} of simulated lives.")
+         if close else
+         f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」整体更好：在 {f.pct(pb)} 的平行人生里它是综合最优的选择。",
+             f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out ahead: it is the overall "
+             f"best choice in {f.pct(pb)} of simulated lives."))
+    fl = _first_flip(res)
+    if fl:
+        p = model["params"][fl["param"]]
+        dir_zh = "高于" if fl["flip_direction"] == "above" else "低于"
+        dir_en = "above" if fl["flip_direction"] == "above" else "below"
+        s += f.t(
+            f"这个结论最容易被「{fl['label']}」推翻：它{dir_zh} {fmt_val(p['kind'], fl['flip_at'], f)} 时"
+            f"（当前假设 {fmt_val(p['kind'], p['value'], f)}，合理区间 {fmt_val(p['kind'], p['low'], f)}–{fmt_val(p['kind'], p['high'], f)}），"
+            f"「{ol[run]}」会更好。",
+            f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {fmt_val(p['kind'], fl['flip_at'], f)} "
+            f"(assumed {fmt_val(p['kind'], p['value'], f)}, range {fmt_val(p['kind'], p['low'], f)}–"
+            f"{fmt_val(p['kind'], p['high'], f)}), \"{ol[run]}\" wins instead.")
+    else:
+        s += f.t("每个假设在合理区间内单独变动，结论都不会翻转。",
+                 " No single assumption, moved across its plausible range, reverses the conclusion.")
+    return s
+
+
+def _subjective_share(model: Dict[str, Any]) -> float:
+    tw = sum(d["weight"] for d in model["dimensions"]) or 1
+    return sum(d["weight"] for d in model["dimensions"] if d["kind"] == "score") / tw
+
+
+def _g_conclusion(res, model, f, framing: str) -> str:
+    ol = _olbl(res)
+    lines = [f"## 1. {f.t('结论', 'Conclusion')}", "", f"**{conclusion_generic(res, model, f)}**", ""]
+    for d in model["dimensions"]:
+        parts = []
+        for o in res["options"]:
+            x = res["per_option"][o["id"]]["dims"][d["id"]]
+            parts.append(f.t(f"「{o['label']}」中位数 {fmt_dim(d, x['p50'], f)}（10%–90%：{fmt_dim(d, x['p10'], f)}–{fmt_dim(d, x['p90'], f)}）",
+                             f"\"{o['label']}\" median {fmt_dim(d, x['p50'], f)} (10–90%: {fmt_dim(d, x['p10'], f)}–{fmt_dim(d, x['p90'], f)})"))
+        win = max(res["options"], key=lambda o: res["per_option"][o["id"]]["dims"][d["id"]]["p_best"])
+        wp = res["per_option"][win["id"]]["dims"][d["id"]]["p_best"]
+        sep = "；" if f.zh else "; "
+        lines.append(f"- **{dlabel(d, f)}**（{f.t('权重', 'weight')} {d['weight']}）：" + sep.join(parts)
+                     + f.t(f"。「{win['label']}」在这一项上胜出的比例 {f.pct(wp)}。",
+                           f". \"{win['label']}\" is ahead on this in {f.pct(wp)} of lives."))
+    if framing:
+        lines += ["", framing]
+    if model.get("thin"):
+        lines += ["", f.t("> ⚠ 题目几乎没有给出这个人的具体情况，模型的每个数字都是按一般人估计的——这个结论说的是「一般情况下」，"
+                          "不是你的情况。补充收入、存款、原因和顾虑后再跑，结论才会是关于你的。",
+                          "> ⚠ The question says almost nothing about this person, so every number in the model is a "
+                          "general estimate — this is the answer for a typical case, not yours. Add income, savings, "
+                          "reasons and worries and run again for an answer about you.")]
+    if _subjective_share(model) >= 0.5:
+        lines += ["", f.t("> ⚠ 这道题的结果主要来自主观评分（0–10 分），适合比较两条路的方向和相对高低，不适合当作精确预测。",
+                          "> ⚠ This result rests mostly on subjective 0–10 scores: read it for direction and relative "
+                          "size, not as a precise forecast.")]
+    lines += ["", f.t("> 这是在明确假设下的模拟，不是预测；所有假设和来源见最后一节，改任何一个都会改变结论。",
+                      "> A simulation under stated assumptions, not a forecast; every assumption and its source is in "
+                      "the last section, and changing any of them changes the conclusion.")]
+    return "\n".join(lines)
+
+
+def _g_outcomes(res, model, f) -> str:
+    lines = [f"## 2. {f.t('每条路的结果分布', 'How each option turns out')}", ""]
+    H = res["horizon_months"]
+    lines.append(f.t(
+        f"同一个人放进 {res['sims']:,} 遍平行人生，每一遍把所有不确定的假设在合理区间里各抽一次，并抽出哪些事会发生、何时发生，"
+        f"每个选项都用同一组随机数，所以差别只来自选项本身。看的是 {fmt_val('months', H, f)} 后的结果。",
+        f"The person is put into {res['sims']:,} parallel lives; each life draws every uncertain assumption within its "
+        f"range and which events happen and when. Every option uses the same draws, so differences come from the "
+        f"options alone. Outcomes are measured after {fmt_val('months', H, f)}."))
+    hdr = f"| {f.t('选项', 'Option')} | " + " | ".join(
+        f"{dlabel(d, f)} {f.t('中位数', 'median')} | {d['label']} 10%–90%" for d in model["dimensions"]) + \
+        f" | {f.t('综合最优的比例', 'Best overall')} |"
+    lines += ["", hdr, "|" + "---|" * (2 * len(model["dimensions"]) + 2)]
+    for o in res["options"]:
+        po = res["per_option"][o["id"]]
+        cells = []
+        for d in model["dimensions"]:
+            x = po["dims"][d["id"]]
+            cells += [fmt_dim(d, x["p50"], f), f"{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}"]
+        lines.append(f"| {o['label']} | " + " | ".join(cells) + f" | {f.pct(po['p_best'])} |")
+    for d in model["dimensions"]:
+        conv = (lambda v: f.money_axis(v)) if d["kind"] == "money" else (lambda v: round(v, 1))
+        lines += ["", _exhibit({
+            "type": "grouped_bars",
+            "title": dlabel(d, f),
+            "unit": f.money_axis_unit if d["kind"] == "money" else "/10",
+            "categories": [o["label"] for o in res["options"]],
+            "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
+                       for k, n_zh, n_en in (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"),
+                                             ("p90", "好的 10%", "Best 10%"))]})]
+    lines += ["", _exhibit({"type": "comparison", "title": f.t("综合最优的比例", "Share of lives where each option is best"),
+                            "unit": "%", "series": [{"label": o["label"], "value": round(res["per_option"][o["id"]]["p_best"] * 100, 1),
+                                                     "primary": o["id"] == res["best"]} for o in res["options"]]})]
+    return "\n".join(lines)
+
+
+def _g_costs(res, model, f) -> str:
+    ol = _olbl(res)
+    lines = [f"## 3. {f.t('每条路要付出什么、会遇到什么', 'What each option costs and risks')}", ""]
+    money = next((d for d in model["dimensions"] if d["kind"] == "money"), None)
+    if money and res.get("runner_up"):
+        b, r = res["best"], res["runner_up"]
+        diff = res["per_option"][b]["dims"]["money"]["mean"] - res["per_option"][r]["dims"]["money"]["mean"]
+        lines.append(f.t(f"钱上：「{ol[b]}」比「{ol[r]}」平均{'多' if diff >= 0 else '少'} {f.money(abs(diff))}。",
+                         f"Money: \"{ol[b]}\" averages {f.money(abs(diff))} {'more' if diff >= 0 else 'less'} than \"{ol[r]}\"."))
+        lines.append("")
+    lines += [f"| {f.t('选项', 'Option')} | {f.t('事件', 'Event')} | {f.t('发生的比例', 'Happens in')} |", "|---|---|---|"]
+    for o in res["options"]:
+        po = res["per_option"][o["id"]]
+        for e in model["events"]:
+            if e["id"] in po["event_rates"]:
+                tag = f.t("（之后转向「", " (then switches to \"") + ol.get(e["switch_to"], "") + f.t("」）", "\")") if e.get("switch_to") else ""
+                lines.append(f"| {o['label']} | {e['label']}{tag} | {f.pct(po['event_rates'][e['id']])} |")
+    sw = [(o, res["per_option"][o["id"]]["switch_rate"]) for o in res["options"] if res["per_option"][o["id"]]["switch_rate"] > 0.005]
+    for o, rate in sw:
+        lines += ["", f.t(f"「{o['label']}」这条路上，{f.pct(rate)} 的人生中途放弃、转向了别的选项。",
+                          f"On \"{o['label']}\", {f.pct(rate)} of lives give up part-way and switch to another option.")]
+    return "\n".join(lines)
+
+
+def _g_flips(res, model, f) -> str:
+    ol = _olbl(res)
+    lines = [f"## 4. {f.t('什么情况下结论会反过来', 'What would reverse the conclusion')}", ""]
+    run = res.get("runner_up")
+    if not run or not res.get("flips"):
+        return "\n".join(lines + [f.t("（只有一个选项，或没有可变动的假设。）", "(Only one option, or nothing uncertain to vary.)")])
+    lines.append(f.t(
+        f"把每个假设单独从下限扫到上限（其余照常随机），看「{ol[res['best']]}」对「{ol[run]}」的综合领先会不会变成落后。"
+        f"领先幅度用标准化得分表示（0 = 打平）。",
+        f"Each assumption is swept from its low to its high end on its own (everything else still random), to see "
+        f"whether \"{ol[res['best']]}\" stops leading \"{ol[run]}\". The lead is a standardised score (0 = a tie)."))
+    lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('当前', 'Assumed')} | {f.t('合理区间', 'Range')} | "
+                  f"{f.t('取下限时的领先', 'Lead at low')} | {f.t('取上限时的领先', 'Lead at high')} | {f.t('翻转点', 'Flips at')} |",
+              "|---|---|---|---|---|---|"]
+    for x in res["flips"][:8]:
+        p = model["params"][x["param"]]
+        k = p["kind"]
+        flip = "—"
+        if x.get("flip_at") is not None:
+            flip = f.t(f"{'高于' if x['flip_direction'] == 'above' else '低于'} {fmt_val(k, x['flip_at'], f)} 时「{ol[run]}」更好",
+                       f"{x['flip_direction']} {fmt_val(k, x['flip_at'], f)} → \"{ol[run]}\"")
+        lines.append(f"| {x['label']} | {fmt_val(k, p['value'], f)} | {fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)} | "
+                     f"{x['gap_low']:+.2f} | {x['gap_high']:+.2f} | {flip} |")
+    top = res["flips"][:6]
+    lines += ["", _exhibit({"type": "grouped_bars",
+                            "title": f.t(f"「{ol[res['best']]}」的领先：假设取下限 vs 上限", f"Lead of \"{ol[res['best']]}\": assumption at low vs high"),
+                            "unit": f.t("标准分", "score"), "categories": [x["label"] for x in top],
+                            "series": [{"name": f.t("取下限", "At low"), "data": [round(x["gap_low"], 2) for x in top]},
+                                       {"name": f.t("取上限", "At high"), "data": [round(x["gap_high"], 2) for x in top]}]})]
+    return "\n".join(lines)
+
+
+def _g_variants(res, model, f) -> str:
+    ol = _olbl(res)
+    vs = res.get("variants") or []
+    lines = [f"## 6. {f.t('改一个输入，结果怎么变', 'Change one input')}", ""]
+    if not vs:
+        return "\n".join(lines + [f.t("（本次没有设置对比项。）", "(No what-ifs requested.)")])
+    lines.append(f.t("同一个人、同一组随机数，只改一个条件，所以差别完全来自这个条件。",
+                     "Same person, same random draws, one input changed — every difference comes from that input."))
+    lines += ["", f"| {f.t('情形', 'Case')} | {f.t('改了什么', 'Change')} | {f.t('综合更好', 'Comes out ahead')} | "
+                  + " | ".join(f"{f.t('综合最优比例', 'Best in')}·{o['label']}" for o in res["options"]) + " |",
+              "|---|---|---|" + "---|" * len(res["options"])]
+    lines.append(f"| {f.t('原始情形', 'As given')} | — | {ol[res['best']]} | "
+                 + " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
+    for v in vs:
+        ch = ("；" if f.zh else "; ").join(
+            f"{model['params'][k]['label']} → {fmt_val(model['params'][k]['kind'], x, f)}" for k, x in v["change"].items())
+        lines.append(f"| {v['label']} | {ch} | {ol[v['best']]} | "
+                     + " | ".join(f.pct(v["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
+        if v["best"] != res["best"]:
+            lines += ["", f.t(f"**{v['label']}**：结论反过来了，「{ol[v['best']]}」变成更好的选择。",
+                              f"**{v['label']}**: the conclusion reverses — \"{ol[v['best']]}\" comes out ahead.")]
+    lines += ["", _exhibit({"type": "comparison",
+                            "title": f.t(f"「{ol[res['best']]}」综合最优的比例", f"Share of lives where \"{ol[res['best']]}\" is best"),
+                            "unit": "%", "series": [{"label": f.t("原始情形", "As given"), "value": round(res["per_option"][res["best"]]["p_best"] * 100, 1), "primary": True}]
+                            + [{"label": v["label"], "value": round(v["per_option"][res["best"]]["p_best"] * 100, 1)} for v in vs]})]
+    return "\n".join(lines)
+
+
+def _g_assumptions(res, model, f) -> str:
+    lines = [f"## 8. {f.t('假设、可信度与方法', 'Assumptions, credibility and method')}", ""]
+    lines.append(f.t("🟢 = 你给的或有来源；🟡 = 模型按常识估计；🔴 = 主观评分（0–10），只适合比较相对高低。",
+                     "🟢 = stated by you or sourced; 🟡 = model estimate; 🔴 = subjective 0–10 score, for relative comparison only."))
+    lines += ["", f"### {f.t('看重什么', 'What the outcome is judged on')}", "",
+              f"| {f.t('维度', 'Dimension')} | {f.t('类型', 'Kind')} | {f.t('权重', 'Weight')} |", "|---|---|---|"]
+    for d in model["dimensions"]:
+        lines.append(f"| {dlabel(d, f)} | {f.t('钱', 'money') if d['kind'] == 'money' else f.t('0–10 评分', '0–10 score')} | {d['weight']} |")
+    lines += ["", f"### {f.t('参数', 'Parameters')}", "",
+              f"| {f.t('参数', 'Parameter')} | {f.t('取值', 'Value')} | {f.t('合理区间', 'Range')} | {f.t('可信度', 'Credibility')} | {f.t('理由', 'Why')} |",
+              "|---|---|---|---|---|"]
+    for pid, p in model["params"].items():
+        k = p["kind"]
+        val = fmt_val(k, p["value"], f)
+        if p.get("agent_adjusted"):
+            val = f"{val}" + f.t(f"（agent 前 {fmt_val(k, p['value_before_agents'], f)}）",
+                                 f" (before agents {fmt_val(k, p['value_before_agents'], f)})")
+        rng = "—" if p["high"] <= p["low"] else f"{fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)}"
+        why = (p.get("rationale") or "").replace("|", "/")
+        if p.get("estimated_input"):
+            why = f.t("题目没给，估计。", "Not stated; estimated. ") + why
+        lines.append(f"| {p['label']} | {val} | {rng} | {_cred(p, f)} | {why} |")
+    srcs = model.get("sources") or []
+    if srcs:
+        lines += ["", f"**{f.t('检索来源', 'Sources')}**", ""] + [f"{s['n']}. [{s['title'] or s['url']}]({s['url']})" for s in srcs]
+    else:
+        lines += ["", f.t("本次没有拿到联网检索结果，标 🟡 的假设都是模型估计，请按自己的判断核对。",
+                          "No web search results this run; every 🟡 assumption is a model estimate.")]
+    if model.get("review_changes"):
+        lines += ["", f"### {f.t('模型自检时做的修正', 'Fixes made when the model checked itself')}", ""]
+        lines += [f"- {c}" for c in model["review_changes"]]
+    if model.get("open_problems"):
+        lines += ["", f"### {f.t('⚠ 代码检查仍发现的问题', '⚠ Problems the code checks still found')}", "",
+                  f.t("以下问题经过自检仍未修好，相关的结论请谨慎看待：", "These survived the review; treat the related conclusions with care:")]
+        lines += [f"- {c}" for c in model["open_problems"]]
+    chk = [(o, res["check"][o["id"]]) for o in res["options"] if res["check"][o["id"]].get("money_mean_analytic") is not None
+           and res["check"][o["id"]].get("money_mean_mc") is not None]
+    lines += ["", f"### {f.t('方法', 'Method')}", "", f.t(
+        f"蒙特卡洛 {res['sims']:,} 遍（随机种子 {res['seed']}）。每个不确定的参数按三角分布在区间里抽取（众数是给定值）；"
+        f"每个事件按它的概率决定是否发生、在时间窗里均匀决定何时发生；放弃并转向的事件让这条路从那个月起改用另一选项的基线。"
+        f"每一遍人生在每个 0–10 评分上再加一个个人差异（标准差 1 分）——同一条路，不同的人感受不同。"
+        f"综合比较把每个维度在全部人生里标准化后按权重相加。翻转点：逐个参数扫过区间、其余照常随机，找领先变成落后的位置。"
+        f"模型先由 AI 起草，代码校验后再按清单自检一轮（每个选项的收支是否建全、资产是否计入、是否漏掉不确定性）。",
+        f"Monte Carlo, {res['sims']:,} lives (seed {res['seed']}). Each uncertain parameter is drawn from a triangular "
+        f"distribution on its range (mode = the assumed value); each event happens with its probability, at a uniform "
+        f"time in its window; a give-up event moves the path onto the other option's baseline from that month. Each "
+        f"life also gets its own offset on every 0–10 score (sd 1 point) — people experience the same path "
+        f"differently. The overall comparison standardises each dimension across all lives and adds them by weight. "
+        f"Flip points: each parameter is swept across its range with everything else random, to find where the lead "
+        f"changes sign. The model is drafted by AI, validated by code, then reviewed once against a checklist "
+        f"(every option's own income and costs, assets counted, no missing uncertainty).")]
+    if chk:
+        lines += ["", f.t("核对：", "Check: ") + ("；" if f.zh else "; ").join(
+            f.t(f"「{o['label']}」钱的平均值 模拟 {f.money(c['money_mean_mc'])} / 公式 {f.money(c['money_mean_analytic'])}",
+                f"\"{o['label']}\" mean money simulated {f.money(c['money_mean_mc'])} / closed form {f.money(c['money_mean_analytic'])}")
+            for o, c in chk)]
+    return "\n".join(lines)
+
+
+# ──────────────────────────────────────────────────────────────── LLM ──
+
+def _nar_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You write short prose for a personal decision report. All numbers are already "
+        "computed and given in FACTS. HARD RULE: only use numbers that appear verbatim in "
+        "FACTS; never compute or invent a figure. Do not give advice — describe what the "
+        "simulation shows.\n"
+        "Return ONLY this JSON object:\n"
+        "{\n"
+        '  "framing": "2-3 sentences: what drives the conclusion",\n'
+        '  "stories": {"<storyline key>": "3-4 sentences, second person, retelling that storyline from its rounds and what the people said"},\n'
+        '  "world_note": "1-2 sentences on which people/organisations matter most and why"\n'
+        "}\n"
+        f"Write in {language}. No prose outside the JSON."
+    )
+
+
+def _narrative(facts: Dict[str, Any], lang: str, complete_fn: Optional[CompleteFn]) -> Dict[str, Any]:
+    out = {"framing": "", "stories": {}, "world_note": "", "audit": {"retried": False, "stripped": []}}
+    if complete_fn is None:
+        return out
+    blob = json.dumps(facts, ensure_ascii=False)
+    allowed = set(dr._numbers(blob))
+    user = "FACTS:\n" + json.dumps(facts, ensure_ascii=False, indent=1) + "\n\nOutput the JSON object."
+    obj = None
+    for attempt in range(2):
+        try:
+            m = dr._JSON_RE.search(complete_fn(_nar_sys(lang), user) or "")
+            obj = json.loads(m.group(0)) if m else None
+        except Exception:  # noqa: BLE001
+            obj = None
+        if not isinstance(obj, dict):
+            continue
+        texts = [str(obj.get("framing") or ""), str(obj.get("world_note") or "")] + \
+            [str(v or "") for v in (obj.get("stories") or {}).values()]
+        bad = sorted({b for t in texts for b in dr._bad_numbers(t, allowed)})
+        if not bad or attempt == 1:
+            break
+        out["audit"]["retried"] = True
+        user += (f"\n\nYour previous answer used numbers not in FACTS: {', '.join(bad)}. "
+                 "Rewrite using only numbers from FACTS (or none).")
+    if not isinstance(obj, dict):
+        return out
+
+    def _clean(t: Any) -> str:
+        t = str(t or "").strip()
+        bad = dr._bad_numbers(t, allowed)
+        if bad:
+            out["audit"]["stripped"].extend(bad)
+            t = dr._strip_bad_sentences(t, allowed)
+        return t
+    out["framing"] = _clean(obj.get("framing"))
+    out["world_note"] = _clean(obj.get("world_note"))
+    st = obj.get("stories") if isinstance(obj.get("stories"), dict) else {}
+    out["stories"] = {str(k): _clean(v) for k, v in st.items()}
+    return out
+
+
+def _story_digest(rec: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out = []
+    for s in (rec or {}).get("storylines") or []:
+        rounds = []
+        for rd in s.get("log") or []:
+            rounds.append({"stage": rd["label"], "facts": rd.get("facts"),
+                           "reactions": [f"{x['name']}: {x['choice_label']} — {x['say']}" for x in rd.get("responses") or []][:5],
+                           "decision": (rd.get("decision") or {}).get("choice_label")})
+        out.append({"key": s["key"], "label": s["label"], "rounds": rounds})
+    return out
+
+
+# ───────────────────────────────────────────────────────────── assemble ──
+
+def _llm(complete_fn, use_llm):
+    if not use_llm:
+        return None
+    if complete_fn is not None:
+        return complete_fn
+    try:
+        from ..llm_adapter import complete as _c  # type: ignore
+        return lambda s, u: _c(s, u, temperature=0.5, max_tokens=3000)  # noqa: E731
+    except ImportError:
+        return None
+
+
+def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str, Any],
+                         assm_info: Dict[str, Any], agents_rec: Optional[Dict[str, Any]],
+                         res: Dict[str, Any], complete_fn: Optional[CompleteFn] = None,
+                         use_llm: bool = True) -> Dict[str, Any]:
+    model = assm_info["model"]
+    model["thin"] = bool(intake.get("thin"))
+    lang = intake.get("lang") or "en"
+    f = Fmt(lang, model.get("currency") or "USD")
+    ol = _olbl(res)
+    concl = conclusion_generic(res, model, f)
+    facts = {
+        "decision": intake.get("summary"), "conclusion": concl,
+        "options": {o["label"]: {dlabel(d, f): {"median": fmt_dim(d, res["per_option"][o["id"]]["dims"][d["id"]]["p50"], f),
+                                              "best_share": f.pct(res["per_option"][o["id"]]["dims"][d["id"]]["p_best"])}
+                                 for d in model["dimensions"]} for o in res["options"]},
+        "overall_best_share": {ol[o]: f.pct(res["per_option"][o]["p_best"]) for o in ol},
+        "storylines": _story_digest(agents_rec),
+        "world": {"summary": world.get("summary"),
+                  "nodes": [f"{n['name']}: {n.get('role', '')}" for n in world.get("nodes", [])]},
+    }
+    nar = _narrative(facts, lang, _llm(complete_fn, use_llm))
+    if agents_rec:
+        for s in agents_rec.get("storylines") or []:
+            s["narrative"] = nar["stories"].get(s["key"]) or ""
+
+    def pfmt(pid, v):
+        p = model["params"].get(pid) or {}
+        return fmt_val(p.get("kind") or "number", v, f)
+
+    title = f.t("个人决策推演：", "Personal decision: ") + " vs ".join(o["label"] for o in res["options"])
+    parts = [
+        _g_conclusion(res, model, f, nar["framing"]),
+        _g_outcomes(res, model, f),
+        _g_costs(res, model, f),
+        _g_flips(res, model, f),
+        agents_section(agents_rec, f, pfmt) if agents_rec else "",
+        _g_variants(res, model, f),
+        dr._sec_world(world, f, nar["world_note"]),
+        _g_assumptions(res, model, f),
+    ]
+    md = dr.protect_cjk_quotes(_renumber(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n"))
+    return {"title": title, "summary": concl, "markdown": md, "narrative_audit": nar["audit"]}
+
+
+def build_startup_report(question: str, intake: Dict[str, Any], world: Dict[str, Any],
+                         assm_info: Dict[str, Any], agents_rec: Optional[Dict[str, Any]],
+                         res: Dict[str, Any], complete_fn: Optional[CompleteFn] = None,
+                         use_llm: bool = True) -> Dict[str, Any]:
+    prof = intake["profile_info"]
+    rep = dr.build_report(question, prof, world, assm_info, res, complete_fn=_llm(complete_fn, use_llm),
+                          use_llm=use_llm)
+    if not agents_rec:
+        return rep
+    f = Fmt(prof.get("lang") or "en", res["profile"].get("currency") or "USD")
+    if use_llm:
+        facts = {"decision": prof.get("summary"), "conclusion": rep["summary"],
+                 "storylines": _story_digest(agents_rec)}
+        nar = _narrative(facts, prof.get("lang") or "en", _llm(complete_fn, use_llm))
+        for s in agents_rec.get("storylines") or []:
+            s["narrative"] = nar["stories"].get(s["key"]) or ""
+        rep["narrative_audit"]["agents"] = nar["audit"]
+    sec = agents_section(agents_rec, f, lambda pid, v: dr._fmt_param(pid, v, f))
+    md = rep["markdown"]
+    anchor = re.search(r"^## 7\. ", md, flags=re.M)
+    md = (md[:anchor.start()] + sec + "\n\n" + md[anchor.start():]) if anchor else (md + "\n\n" + sec)
+    md = md.replace("假设见第 8 节", "假设见第 9 节").replace("in\nsection 8", "in\nsection 9").replace("section 8 and", "section 9 and")
+    rep["markdown"] = dr.protect_cjk_quotes(_renumber(md))
+    return rep
+
+
+def build_any_report(question: str, intake: Dict[str, Any], world: Dict[str, Any],
+                     assm_info: Dict[str, Any], agents_rec: Optional[Dict[str, Any]],
+                     res: Dict[str, Any], complete_fn: Optional[CompleteFn] = None,
+                     use_llm: bool = True) -> Dict[str, Any]:
+    if intake["template"] == "repeat_attempt":
+        return build_startup_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)
+    return build_generic_report(question, intake, world, assm_info, agents_rec, res, complete_fn, use_llm)

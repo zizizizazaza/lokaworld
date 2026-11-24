@@ -97,7 +97,34 @@ NARRATIVE_JSON = json.dumps({
     "world_note": "录用公司最重要。"}, ensure_ascii=False)
 
 
+INTAKE_JSON = json.dumps({"kind": "decision", "template": "repeat_attempt", "summary": "第5次还是接工作",
+                          "options": [{"label": "做第5个"}, {"label": "接工作"}], "inputs": [], "dimensions": []},
+                         ensure_ascii=False)
+
+CAST_JSON = json.dumps({
+    "protagonist": {"name": "主角", "persona": "连续创业者",
+                    "choices": [{"id": "push", "label": "继续推进", "effects": {"monthly_burn": -0.5}},
+                                {"id": "wait", "label": "观望", "effects": {}}]},
+    "agents": [{"id": "investor", "name": "天使投资人", "node": "funding", "kind": "organization",
+                "persona": "看重数据", "choices": [{"id": "invest", "label": "投资", "effects": {"base_success_rate": 1}},
+                                                   {"id": "pass", "label": "不投", "effects": {"base_success_rate": -1}}]},
+               {"id": "recruiter", "name": "录用公司HR", "node": "employer", "kind": "organization",
+                "persona": "想招人", "choices": [{"id": "hold", "label": "保留offer", "effects": {"reemploy_salary_factor": 1}},
+                                                 {"id": "wait", "label": "观望", "effects": {}}]}]},
+    ensure_ascii=False)
+
+
 def fake_llm(system, user):
+    if "You read a PERSONAL DECISION question" in system:
+        return INTAKE_JSON
+    if "You cast the AGENTS" in system:
+        return CAST_JSON
+    if "You play ONE role" in system:
+        if "天使投资人" in user:
+            return '{"choice": "invest", "probs": {"invest": 0.8, "pass": 0.2}, "say": "数据还行，先投一点。"}'
+        return '{"choice": "wait", "probs": {"wait": 1}, "say": "再看看。"}'
+    if "You write short prose for a personal decision report" in system:
+        return '{"framing": "", "stories": {"A": "你撑了一阵。"}, "world_note": ""}'
     if "extract a structured profile" in system:
         return PROFILE_JSON
     if "WORLD BUILDER" in system:
@@ -169,10 +196,10 @@ def test_missing_profile_raises_instead_of_defaulting():
 def test_personal_dag_is_fixed_and_valid():
     dag = plan_personal_dag(Q, personal_profile={"profile": {"savings": 1}})
     assert dag.sim_kind == "personal"
-    assert [n.tool for n in dag.nodes] == ["self_world_building", "decision_assumptions",
+    assert [n.tool for n in dag.nodes] == ["self_world_building", "decision_assumptions", "life_agents",
                                            "decision_engine", "decision_report"]
-    assert dag.edges == [("self_world", "assumptions"), ("assumptions", "engine"),
-                         ("engine", "report")]
+    assert dag.edges == [("self_world", "assumptions"), ("assumptions", "agents"),
+                         ("agents", "engine"), ("engine", "report")]
     # round-trips the way /run rehydrates a DAG from the request body
     again = WorkflowDAG.model_validate(dag.model_dump())
     assert again.sim_kind == "personal" and again.personal_profile == {"profile": {"savings": 1}}
@@ -207,30 +234,42 @@ def stub_llm(monkeypatch):
     from app.services import web_search
     monkeypatch.setattr(web_search, "is_configured", lambda: False)
     # keep the engine fast in tests
-    real = pp.run_engine
-    monkeypatch.setattr(pp, "run_engine", lambda *a, **k: real(*a, **{**k, "sims": 2000}))
+    from app.services.personal import pipeline_v2 as p2
+    real = p2.run_any_engine
+    monkeypatch.setattr(p2, "run_any_engine", lambda *a, **k: real(*a, **{**k, "sims": 2000}))
 
 
 def test_handlers_run_end_to_end(tmp_path, stub_llm, monkeypatch):
     # decision_report's own LLM default is replaced by the handler's complete_fn
-    ctx, events = _ctx(tmp_path)
+    ctx, events = _ctx(tmp_path)          # no card → the question is analyzed
     dag = plan_personal_dag(Q)
     for node in dag.nodes:
         wn.dispatch_node(ctx, node)
 
-    for f in (pp.F_PROFILE, pp.F_WORLD, pp.F_ASSUMPTIONS, pp.F_DECISION,
-              "05c_report.md", "05b_report.json"):
+    for f in (pp.F_PROFILE, pp.F_WORLD, pp.F_ASSUMPTIONS, pp.F_DECISION, "00_decision_intake.json",
+              "07_life_agents.json", "05c_report.md", "05b_report.json"):
         assert (tmp_path / f).exists(), f
     types_ = [t for t, _ in events]
-    assert types_ == ["personal_profile", "self_world_built", "assumptions_ready",
-                      "decision_ready", "report_ready"]
+    order = ["personal_profile", "self_world_built", "assumptions_ready", "agents_total",
+             "agent_spawned", "round_action", "round_progress", "agents_done", "decision_ready", "report_ready"]
+    assert [t for t in order if t in types_] == order
+    assert [t for t in types_ if t in ("personal_profile", "self_world_built", "assumptions_ready",
+                                      "agents_done", "decision_ready", "report_ready")] ==         ["personal_profile", "self_world_built", "assumptions_ready", "agents_done", "decision_ready", "report_ready"]
+    rec = json.loads((tmp_path / "07_life_agents.json").read_text(encoding="utf-8"))
+    assert rec["stats"]["calls"] > 0 and rec["stats"]["failed"] == 0
+    # the investor mostly invests → the base success rate moved up, inside its range
+    cal = rec["calibration"]["base_success_rate"]
+    assert cal["before"] < cal["after"] <= cal["high"]
     res = json.loads((tmp_path / pp.F_DECISION).read_text(encoding="utf-8"))
-    assert res["profile"]["monthly_burn"] == 4500           # estimated, flagged
-    assert res["filled_profile"] == {"monthly_burn": 4500.0}
+    # estimated (4500, range 3500-6000), then pushed down by the protagonist's
+    # "keep pushing" choice — inside the range, and still flagged as filled
+    assert 3500 <= res["profile"]["monthly_burn"] < 4500
+    assert res["filled_profile"] == {"monthly_burn": res["profile"]["monthly_burn"]}
     md = (tmp_path / "05c_report.md").read_text(encoding="utf-8")
     assert "9999" not in md                                 # invented number cut
-    assert "8.9 个月" in md
+    assert "个月" in md
     assert md.count("[[exhibit]]") >= 4
+    assert "Agent 推演" in md and "天使投资人" in md
     assert ctx.report_markdown == md
 
     # the frontend payload keeps every exhibit (Chinese labels included)
@@ -239,7 +278,7 @@ def test_handlers_run_end_to_end(tmp_path, stub_llm, monkeypatch):
                                                 report_json={"outline": {"title": "t"}})
     n_ex = sum(s["body"].count('class="inline-exhibit"') for s in payload["sections"])
     assert n_ex == md.count("[[exhibit]]")
-    assert len(payload["sections"]) == 8
+    assert len(payload["sections"]) == 9
 
 
 def test_handler_stops_on_missing_required_fields(tmp_path, stub_llm):
@@ -325,4 +364,8 @@ def test_api_analyze_personal(client):
     r = client.post("/api/workflow/analyze-personal", json={"question": Q})
     assert r.status_code == 200
     d = r.get_json()["data"]
-    assert d["profile"]["savings"] == 40000 and d["missing"] == ["monthly_burn"]
+    assert d["kind"] == "decision" and d["template"] == "repeat_attempt"
+    sav = next(i for i in d["inputs"] if i["id"] == "savings")
+    assert sav["value"] == 40000 and sav["required"]
+    burn = next(i for i in d["inputs"] if i["id"] == "monthly_burn")
+    assert burn["value"] is None and burn["estimate_if_empty"] and d["missing"] == []

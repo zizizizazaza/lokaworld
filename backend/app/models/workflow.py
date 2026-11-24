@@ -35,14 +35,15 @@ AVAILABLE_TOOLS = [
     # Personal-decision mode (sim_kind == "personal"). Never offered to the
     # Manager Agent — the personal DAG is fixed (workflow_planner.plan_personal_dag).
     "self_world_building",      # personal/self_world.py
-    "decision_assumptions",     # personal/assumptions.py
-    "decision_engine",          # personal/decision_engine.py (Monte Carlo)
-    "decision_report",          # personal/decision_report.py
+    "decision_assumptions",     # personal/assumptions.py | decision_model.py
+    "life_agents",              # personal/life_agents.py (agents over engine storylines)
+    "decision_engine",          # personal/decision_engine.py | generic_engine.py (Monte Carlo)
+    "decision_report",          # personal/report_v2.py
 ]
 
 # Tools that belong to the personal pipeline only. The economic planner's tool
 # menu filters these out so the Manager Agent never mixes the two.
-PERSONAL_TOOLS = ("self_world_building", "decision_assumptions",
+PERSONAL_TOOLS = ("self_world_building", "decision_assumptions", "life_agents",
                   "decision_engine", "decision_report")
 
 # What kind of simulation a run is. "economic" is the original multi-agent
@@ -148,6 +149,7 @@ TOOL_PREREQS = {
     "chart_aggregation":  ("simulation_run",),
     "profile_generation": ("ontology_generation",),
     "entity_extraction":  ("graph_construction",),
+    "life_agents":        ("decision_assumptions",),
     "decision_engine":    ("decision_assumptions",),
     "decision_report":    ("decision_engine",),
 }

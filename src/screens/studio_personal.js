@@ -1,114 +1,153 @@
 // studio_personal.js — Studio's 个人决策 (personal decision) mode.
 //
-// Pure helpers only: the stage list, the profile card, the live run panel and
-// their CSS. All state and wiring stay in studio.js; everything here takes
-// plain data in and returns HTML, so studio.js only adds the branches.
+// Pure helpers only: the stage list, the decision card, the live run panel
+// and their CSS. All state and wiring stay in studio.js; everything here
+// takes plain data in and returns HTML.
 //
 // The backend contract (see backend/app/services/personal/):
-//   POST /api/workflow/analyze-personal  → profile info for the card
-//   POST /api/workflow/plan {sim_kind:'personal', personal_profile}
-//   timeline events: personal_profile, self_world_built, assumptions_ready,
-//                    decision_ready, report_ready
-//   GET /api/project/<id>/data → config.sim_kind, decision{profile,world,assumptions,results}
+//   POST /api/workflow/analyze-personal  → the decision card
+//        {kind: 'decision'|'safety', template: 'repeat_attempt'|'generic', lang, summary,
+//         options[{id,label}], inputs[{id,label,value,unit,stated,required?}],
+//         dimensions[{id,label,kind:'money'|'score',weight,better}], variants[{key,label,change}],
+//         currency, horizon_years, sim{agents,rounds,storylines}, message (safety)}
+//   POST /api/workflow/plan {sim_kind:'personal', personal_profile: <the card>}
+//   timeline: personal_profile, self_world_built, assumptions_ready, agents_total,
+//             agent_spawned, round_progress, round_action, agents_done,
+//             decision_ready, report_ready, personal_safety
+//   GET /api/project/<id>/data → config.sim_kind, decision{intake,profile,world,assumptions,agents,results}
 
-// Same 5-step shape as the economic STAGES so the progress header, which
-// indexes STAGES positionally, works unchanged. Slugs 'simulate' / 'distill'
-// are kept on purpose (studio.js looks them up by name).
+// Same shape as the economic STAGES so the progress header works unchanged.
+// Slugs 'simulate' / 'distill' are kept on purpose (studio.js looks them up):
+// 'simulate' is the agent rounds, so the Discussion tab's "debate starting"
+// state lines up with them.
 export const PERSONAL_STAGES = [
-  { slug: 'profile', name: 'Confirm the Person', out: "Read the person's numbers and confirm the profile" },
+  { slug: 'profile', name: 'Confirm the Decision', out: 'Options, the numbers, and what matters' },
   { slug: 'world', name: 'Map Their World', out: 'People, organisations and markets around the decision' },
-  { slug: 'assume', name: 'Set the Assumptions', out: 'Base rates and payoffs, each with a range and a source' },
-  { slug: 'simulate', name: 'Simulate Parallel Lives', out: '10,000 lives per option and per what-if' },
-  { slug: 'distill', name: 'Write the Decision', out: 'Conditional conclusion, costs and what-ifs' },
+  { slug: 'assume', name: 'Build the Model', out: 'Every assumption with a range and a source' },
+  { slug: 'simulate', name: 'Agents Play It Out', out: 'The person and the people around them, round by round' },
+  { slug: 'lives', name: 'Simulate Parallel Lives', out: '10,000 lives per option and per what-if' },
+  { slug: 'distill', name: 'Write the Decision', out: 'Conditional conclusion, what reverses it, what-ifs' },
 ];
 
-// Prefilled in the composer when the user switches to personal mode — the
-// leader's acceptance case, in the UI's language. Any language works; the
-// report follows the language of the question.
 export const PERSONAL_EXAMPLE = "I'm 38. I've built 4 products and none of them took off. "
   + "I have $40k of savings left and a job offer at $150k a year. "
   + "Should I spend 18 more months on a 5th product, or take the job? "
   + "Also show what changes if I'd had one small success before, or twice the savings.";
 
-// Field order and labels for the profile card. `req` mirrors
-// person_profile.REQUIRED; monthly_burn is required by the engine but may be
-// left empty — the run then estimates it and labels it as estimated.
-export const PROFILE_FIELDS = [
-  { k: 'age', label: 'Age', unit: 'years', int: true },
-  { k: 'prior_failures', label: 'Past attempts that failed', unit: '', int: true, req: true },
-  { k: 'prior_successes', label: 'Past small successes', unit: '', int: true },
-  { k: 'savings', label: 'Savings', unit: 'money', req: true },
-  { k: 'monthly_burn', label: 'Monthly living cost', unit: 'money', optional: 'estimated if empty' },
-  { k: 'offer_salary', label: 'Job offer (per year)', unit: 'money', req: true },
-  { k: 'attempt_months', label: 'Next attempt length', unit: 'months', int: true, req: true },
-  { k: 'horizon_years', label: 'Compare over', unit: 'years', int: true },
+export const PERSONAL_EXAMPLES = [
+  PERSONAL_EXAMPLE,
+  "I'm 29, a product manager earning $9k a month with $150k saved. I got into a full-time two-year MBA "
+    + "that costs about $200k all in. Quit and go, or stay and push for a promotion next year? "
+    + 'I care most about long-term income and career ceiling, but two years without pay worries me.',
+  "My partner got a job offer in another city. We've been together 6 years and I like my own job a lot. "
+    + "Do I move with them, stay and try long distance for a year, or ask them to turn it down?",
 ];
-const REQUIRED_KEYS = PROFILE_FIELDS.filter((f) => f.req).map((f) => f.k);
 
+// v1 compatibility: the startup profile fields (old cards / restored v1 runs).
+export const PROFILE_FIELDS = [
+  { k: 'age', label: 'Age', unit: 'years' },
+  { k: 'prior_failures', label: 'Past attempts that failed', unit: 'count' },
+  { k: 'prior_successes', label: 'Past small successes', unit: 'count' },
+  { k: 'savings', label: 'Savings', unit: 'money' },
+  { k: 'monthly_burn', label: 'Monthly living cost', unit: 'money_per_month' },
+  { k: 'offer_salary', label: 'Job offer (per year)', unit: 'money_per_year' },
+  { k: 'attempt_months', label: 'Next attempt length', unit: 'months' },
+  { k: 'horizon_years', label: 'Compare over', unit: 'years' },
+];
+const V1_REQUIRED = ['prior_failures', 'savings', 'offer_salary', 'attempt_months'];
 const CJK = /[一-鿿]/;
+const SIM_BOUNDS = { agents: [4, 16], rounds: [3, 8], storylines: [1, 4] };
+
+// A v1 profile-info object (bare startup profile) → the v2 card shape.
+function cardFromV1(info) {
+  const p = (info && info.profile) || {};
+  const provided = new Set((info && info.provided) || []);
+  return {
+    kind: 'decision', template: 'repeat_attempt', lang: info.lang, summary: info.summary,
+    options: (info.options || []).map((o, i) => ({ id: `o${i + 1}`, label: o.label })),
+    inputs: PROFILE_FIELDS.map((f) => ({
+      id: f.k, label: f.label, value: p[f.k] ?? null, unit: f.unit, stated: provided.has(f.k),
+      required: V1_REQUIRED.includes(f.k), estimate_if_empty: f.k === 'monthly_burn',
+    })),
+    dimensions: [{ id: 'money', label: 'Net worth over the horizon', kind: 'money', weight: 5, better: 'higher' }],
+    variants: (info.variants || []).map((v) => ({ key: v.key, label: v.label, change: v.profile || v.change || {} })),
+    currency: p.currency || 'USD',
+    sim: { agents: 10, rounds: 6, storylines: 3 },
+  };
+}
+
+export function normalizeCard(d) {
+  if (!d) return null;
+  if (d.kind === 'safety') return d;
+  if (!d.inputs && d.profile) return cardFromV1(d);
+  const c = { ...d };
+  c.options = (c.options || []).map((o, i) => ({ id: o.id || `o${i + 1}`, label: o.label || '' }));
+  while (c.options.length < 2) c.options.push({ id: `o${c.options.length + 1}`, label: '' });
+  c.inputs = (c.inputs || []).map((x) => ({ ...x }));
+  c.dimensions = (c.dimensions || []).map((x) => ({ better: 'higher', ...x }));
+  c.variants = (c.variants || []).map((v) => ({ ...v, change: v.change || v.profile || {} }));
+  c.sim = { agents: 10, rounds: 6, storylines: 3, ...(c.sim || {}) };
+  c.currency = c.currency || 'USD';
+  return c;
+}
 
 export function emptyPersonal(question) {
-  const profile = {};
-  PROFILE_FIELDS.forEach((f) => { profile[f.k] = null; });
-  profile.horizon_years = 10;
-  profile.currency = 'USD';
   const zh = CJK.test(question || '');
-  return {
-    lang: zh ? 'zh' : 'en',
-    summary: question || '',
-    profile,
-    provided: [],
-    missing: REQUIRED_KEYS.slice(),
-    options: [{ key: 'try', label: zh ? '继续再做一次' : 'Try once more' },
-      { key: 'job', label: zh ? '接下这份工作' : 'Take the job' }],
-    variants: [],
-  };
-}
-
-// Fields the Run button still needs (monthly_burn is never blocking).
-export function personalBlocking(info) {
-  const p = (info && info.profile) || {};
-  return REQUIRED_KEYS.filter((k) => p[k] == null || p[k] === '' || Number.isNaN(+p[k]));
-}
-
-// The body sent as personal_profile — the backend normalizes it again, but
-// sending exactly the card's state keeps "provided" honest (what the user
-// confirmed vs what the run will estimate).
-export function personalPayload(info) {
-  const p = {};
-  PROFILE_FIELDS.forEach((f) => {
-    const v = info.profile[f.k];
-    p[f.k] = (v == null || v === '' || Number.isNaN(+v)) ? null : +v;
+  return normalizeCard({
+    kind: 'decision', template: 'generic', lang: zh ? 'zh' : 'en', summary: question || '',
+    options: [{ id: 'o1', label: '' }, { id: 'o2', label: '' }],
+    inputs: [],
+    dimensions: [{ id: 'wellbeing', label: zh ? '整体满意度' : 'Overall wellbeing', kind: 'score', weight: 3, better: 'higher' }],
+    variants: [], currency: 'USD', horizon_years: null,
   });
-  p.currency = info.profile.currency || 'USD';
+}
+
+// What still blocks the Run button, as human-readable labels.
+export function personalBlocking(card) {
+  if (!card) return ['the decision'];
+  const out = [];
+  const named = (card.options || []).filter((o) => (o.label || '').trim());
+  if (named.length < 2) out.push('at least two options');
+  (card.inputs || []).forEach((i) => {
+    if (i.required && (i.value == null || i.value === '' || Number.isNaN(+i.value))) out.push(i.label);
+  });
+  return out;
+}
+
+export function personalPayload(card) {
+  const c = normalizeCard(card);
+  const opts = c.options.filter((o) => (o.label || '').trim()).map((o, i) => ({ id: `o${i + 1}`, label: o.label.trim() }));
+  const num = (v) => (v == null || v === '' || Number.isNaN(+v) ? null : +v);
+  const sim = {};
+  Object.entries(SIM_BOUNDS).forEach(([k, [lo, hi]]) => {
+    const v = num(c.sim[k]);
+    sim[k] = v == null ? { agents: 10, rounds: 6, storylines: 3 }[k] : Math.max(lo, Math.min(hi, Math.round(v)));
+  });
   return {
-    lang: info.lang,
-    summary: info.summary,
-    profile: p,
-    provided: PROFILE_FIELDS.map((f) => f.k).filter((k) => p[k] != null),
-    options: info.options,
-    variants: (info.variants || []).filter((v) => v && v.profile && Object.keys(v.profile).length),
+    kind: 'decision', template: c.template, lang: c.lang, summary: c.summary,
+    currency: c.currency, horizon_years: num(c.horizon_years),
+    options: opts,
+    inputs: c.inputs.map((i) => ({ ...i, value: num(i.value), stated: num(i.value) != null })),
+    dimensions: c.dimensions,
+    variants: (c.variants || []).filter((v) => v && v.change && Object.keys(v.change).length),
+    sim,
   };
 }
 
-// What-if presets offered under the card when not already present.
-export function variantPresets(info) {
-  const p = info.profile || {};
-  const zh = info.lang === 'zh';
+// What-if presets: the startup template keeps the leader's two (+ half time);
+// generic cards get a "change one number" builder instead (studio.js wires it).
+export function variantPresets(card) {
+  if (!card || card.template !== 'repeat_attempt') return [];
+  const val = (id) => {
+    const i = (card.inputs || []).find((x) => x.id === id);
+    return i && i.value != null && i.value !== '' ? +i.value : null;
+  };
+  const zh = card.lang === 'zh';
   const out = [];
-  if (!(+p.prior_successes > 0)) {
-    out.push({ key: 'small_success', label: zh ? '前面有过一次小成功' : 'Had one small success before',
-      profile: { prior_successes: 1 } });
-  }
-  if (+p.savings > 0) {
-    out.push({ key: 'double_savings', label: zh ? '存款多一倍' : 'Twice the savings',
-      profile: { savings: +p.savings * 2 } });
-  }
-  if (+p.attempt_months > 0) {
-    out.push({ key: 'half_time', label: zh ? '时间减半' : 'Half the time',
-      profile: { attempt_months: Math.max(1, Math.round(+p.attempt_months / 2)) } });
-  }
-  const have = new Set((info.variants || []).map((v) => v.key));
+  if (!(val('prior_successes') > 0)) out.push({ key: 'small_success', label: zh ? '前面有过一次小成功' : 'Had one small success before', change: { prior_successes: 1 } });
+  if (val('savings') > 0) out.push({ key: 'double_savings', label: zh ? '存款多一倍' : 'Twice the savings', change: { savings: val('savings') * 2 } });
+  if (val('attempt_months') > 0) out.push({ key: 'half_time', label: zh ? '时间减半' : 'Half the time', change: { attempt_months: Math.max(1, Math.round(val('attempt_months') / 2)) } });
+  const have = new Set((card.variants || []).map((v) => v.key));
   return out.filter((v) => !have.has(v.key));
 }
 
@@ -130,61 +169,132 @@ function fmtMonths(m) {
   if (m == null || !Number.isFinite(+m)) return 'unlimited';
   return `${(+m).toFixed(1).replace(/\.0$/, '')} mo`;
 }
+function fmtNum(v) {
+  const a = Math.abs(+v);
+  return a >= 100 ? Math.round(+v).toLocaleString() : String(+(+v).toFixed(a < 10 ? 2 : 1));
+}
+// Generic parameter value by kind (decision_model PARAM_KINDS).
+export function fmtParam(kind, v, cur) {
+  if (v == null || !Number.isFinite(+v)) return '—';
+  if (kind === 'money') return fmtMoney(v, cur);
+  if (kind === 'prob') return fmtPct(v);
+  if (kind === 'ratio') return Math.abs(v) <= 1.5 ? fmtPct(v) : fmtNum(v);
+  if (kind === 'months') return fmtMonths(v);
+  if (kind === 'years') return `${fmtNum(v)} yr`;
+  if (kind === 'score') return `${(+v).toFixed(1)}/10`;
+  return fmtNum(v);
+}
+function unitLabel(unit, cur) {
+  return {
+    money: cur, money_per_month: `${cur}/mo`, money_per_year: `${cur}/yr`, months: 'months',
+    years: 'years', ratio: '%', percent: '%', score: '/10', count: '', number: '',
+  }[unit] ?? '';
+}
+// Ratios are edited as percents.
+export function inputShown(i) {
+  if (i.value == null || i.value === '') return '';
+  return i.unit === 'ratio' ? String(+(+i.value * 100).toFixed(4)) : String(i.value);
+}
+export function inputParsed(i, raw) {
+  const v = String(raw).trim();
+  if (v === '' || Number.isNaN(+v)) return null;
+  return i.unit === 'ratio' ? +v / 100 : +v;
+}
+function credTag(p) {
+  if (p.source_kind === 'user') return '🟢 stated';
+  if (p.source_kind === 'web') return '🟢 sourced';
+  if (p.kind === 'score') return '🔴 score';
+  if (p.source_kind === 'default') return '⚪ default';
+  return '🟡 estimate';
+}
 
-// ── Profile card (left, in the ask slot) ────────────────────────────────────
-export function personalCardHtml(info, NS, esc) {
-  const p = info.profile || {};
-  const blocking = personalBlocking(info);
-  const cur = p.currency || 'USD';
-  const field = (f) => {
-    const v = p[f.k];
-    const miss = f.req && (v == null || v === '');
-    const unit = f.unit === 'money' ? cur : f.unit;
+// ── Decision card (left, in the ask slot) ───────────────────────────────────
+export function personalCardHtml(card, NS, esc) {
+  const c = normalizeCard(card);
+  const cur = c.currency || 'USD';
+  const blocking = personalBlocking(c);
+  const startup = c.template === 'repeat_attempt';
+  const opts = c.options;
+  const field = (i) => {
+    const miss = i.required && (i.value == null || i.value === '');
+    const note = i.required ? '' : (i.value == null || i.value === '') ? 'estimated if empty' : '';
+    const unit = unitLabel(i.unit, cur);
     return `
-      <label class="${NS}-pf-field${miss ? ' is-missing' : ''}" data-k="${f.k}">
-        <span>${esc(f.label)}${f.optional ? ` <em>${esc(f.optional)}</em>` : ''}</span>
+      <label class="${NS}-pf-field${miss ? ' is-missing' : ''}" data-k="${esc(i.id)}">
+        <span>${esc(i.label)}${note ? ` <em>${esc(note)}</em>` : ''}</span>
         <span class="${NS}-pf-in">
-          <input type="number" inputmode="decimal" min="0" step="${f.int ? 1 : 'any'}"
-            data-k="${f.k}" value="${v == null ? '' : esc(String(v))}" placeholder="${miss ? 'required' : ''}">
+          <input type="number" inputmode="decimal" step="any" data-in="${esc(i.id)}"
+            value="${esc(inputShown(i))}" placeholder="${miss ? 'required' : ''}">
           ${unit ? `<i>${esc(unit)}</i>` : ''}
         </span>
       </label>`;
   };
-  const opts = info.options || [];
-  const vars = info.variants || [];
-  const presets = variantPresets(info);
+  const dimRow = (d, i) => `
+    <div class="${NS}-pf-dim">
+      <div><b>${esc(d.label)}</b><small>${d.kind === 'money' ? 'money' : '0–10 score'}${d.kind === 'score'
+        ? ` · <button type="button" data-dimdir="${i}" class="${NS}-pf-dir">${d.better === 'lower' ? '↓ lower is better' : '↑ higher is better'}</button>` : ''}</small></div>
+      <label><span>weight</span><select data-dimw="${i}">${[1, 2, 3, 4, 5].map((w) => `<option value="${w}"${+d.weight === w ? ' selected' : ''}>${w}</option>`).join('')}</select></label>
+    </div>`;
+  const inputById = Object.fromEntries(c.inputs.map((i) => [i.id, i]));
   const varLabel = (v) => {
-    const ch = Object.entries(v.profile || {}).map(([k, val]) => {
-      const f = PROFILE_FIELDS.find((x) => x.k === k);
-      const shown = f && f.unit === 'money' ? fmtMoney(val, cur) : val;
-      return `${f ? f.label : k} → ${shown}`;
+    const ch = Object.entries(v.change || {}).map(([k, val]) => {
+      const i = inputById[k];
+      const shown = i && /^money/.test(i.unit) ? fmtMoney(val, cur) : i && i.unit === 'ratio' ? fmtPct(val) : val;
+      return `${i ? i.label : k} → ${shown}`;
     }).join(', ');
     return `<b>${esc(v.label || v.key)}</b><small>${esc(ch)}</small>`;
   };
+  const presets = variantPresets(c);
+  const numeric = c.inputs.filter((i) => i.id !== 'horizon_years');
+  const varAdder = !startup && numeric.length ? `
+    <div class="${NS}-pf-varadd">
+      <select data-varin>${numeric.map((i) => `<option value="${esc(i.id)}">${esc(i.label)}</option>`).join('')}</select>
+      <span>→</span><input type="number" step="any" data-varval placeholder="new value">
+      <button type="button" data-varadd>+ Add</button>
+    </div>` : '';
+  const simField = (k, label) => `
+    <label class="${NS}-pf-field"><span>${esc(label)}</span>
+      <span class="${NS}-pf-in"><input type="number" min="${SIM_BOUNDS[k][0]}" max="${SIM_BOUNDS[k][1]}" step="1" data-sim="${k}" value="${esc(String(c.sim[k]))}"></span></label>`;
   return `
     <div class="${NS}-review ${NS}-step1 ${NS}-pf">
-      <div class="${NS}-review-head"><h3>The person</h3>
-        <p>Read from your question — check the numbers. Required fields are marked; leave the monthly cost empty and the run will estimate it (and say so in the report).</p></div>
-      <div class="${NS}-pf-grid">${PROFILE_FIELDS.map(field).join('')}</div>
-      <label class="${NS}-pf-field ${NS}-pf-cur">
-        <span>Currency</span>
-        <span class="${NS}-pf-in"><input type="text" maxlength="8" data-k="currency" value="${esc(cur)}"></span>
-      </label>
+      <div class="${NS}-review-head"><h3>The decision</h3>
+        <p>Read from your question — check it. Numbers left empty are estimated by the run and labelled as estimates in the report.</p></div>
+      ${startup ? `<p class="${NS}-pf-tpl">Matched the specialised model for <b>one more attempt vs a job</b>.</p>` : ''}
+      ${c.thin ? `<p class="${NS}-pf-thin">⚠ The question says very little about you, so the model will use general estimates and the answer will be about a typical person. Add your numbers below — or go back and describe your situation, reasons and worries — for an answer about you.</p>` : ''}
       <div class="${NS}-pf-opts">
-        <div class="${NS}-pf-sub">The two options</div>
-        <div class="${NS}-pf-optrow">
-          <input type="text" maxlength="60" data-opt="0" value="${esc((opts[0] && opts[0].label) || '')}" aria-label="Risky option">
-          <span>vs</span>
-          <input type="text" maxlength="60" data-opt="1" value="${esc((opts[1] && opts[1].label) || '')}" aria-label="Safe option">
-        </div>
+        <div class="${NS}-pf-sub">Options</div>
+        ${opts.map((o, i) => `
+          <div class="${NS}-pf-optrow">
+            <input type="text" maxlength="60" data-opt="${i}" value="${esc(o.label || '')}" placeholder="Option ${i + 1}" aria-label="Option ${i + 1}">
+            ${!startup && opts.length > 2 ? `<button type="button" data-delopt="${i}" aria-label="Remove">×</button>` : ''}
+          </div>`).join('')}
+        ${!startup && opts.length < 4 ? `<button type="button" class="${NS}-pf-addopt" data-addopt>+ Add an option</button>` : ''}
+      </div>
+      <div class="${NS}-pf-sub">The numbers</div>
+      ${c.inputs.length ? `<div class="${NS}-pf-grid">${c.inputs.map(field).join('')}</div>`
+        : `<p class="${NS}-pf-none">No numbers in the question — the run estimates what it needs and labels it.</p>`}
+      <div class="${NS}-pf-grid">
+        ${!startup ? `<label class="${NS}-pf-field"><span>Compare over <em>chosen by the model if empty</em></span>
+          <span class="${NS}-pf-in"><input type="number" min="1" max="30" step="1" data-horizon value="${esc(c.horizon_years == null ? '' : String(c.horizon_years))}"><i>years</i></span></label>` : ''}
+        <label class="${NS}-pf-field ${NS}-pf-cur"><span>Currency</span>
+          <span class="${NS}-pf-in"><input type="text" maxlength="8" data-cur value="${esc(cur)}"></span></label>
+      </div>
+      <div class="${NS}-pf-dims">
+        <div class="${NS}-pf-sub">What matters · weight 1–5</div>
+        ${c.dimensions.map(dimRow).join('')}
       </div>
       <div class="${NS}-pf-vars">
         <div class="${NS}-pf-sub">What-ifs at the end · same person, one input changed</div>
-        ${vars.length ? vars.map((v, i) => `<div class="${NS}-pf-var">${varLabel(v)}<button type="button" data-delvar="${i}" aria-label="Remove">×</button></div>`).join('')
-          : `<p class="${NS}-pf-none">None — add one below.</p>`}
+        ${c.variants.length ? c.variants.map((v, i) => `<div class="${NS}-pf-var">${varLabel(v)}<button type="button" data-delvar="${i}" aria-label="Remove">×</button></div>`).join('')
+          : `<p class="${NS}-pf-none">None yet.</p>`}
         ${presets.length ? `<div class="${NS}-pf-presets">${presets.map((v, i) => `<button type="button" data-addvar="${i}">+ ${esc(v.label)}</button>`).join('')}</div>` : ''}
+        ${varAdder}
       </div>
-      <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `Still needed: ${esc(blocking.map((k) => (PROFILE_FIELDS.find((f) => f.k === k) || {}).label || k).join(', '))}` : ''}</p>
+      <div class="${NS}-pf-simset">
+        <div class="${NS}-pf-sub">Agents</div>
+        <div class="${NS}-pf-grid ${NS}-pf-grid3">${simField('agents', 'Agents')}${simField('rounds', 'Rounds')}${simField('storylines', 'Storylines')}</div>
+      </div>
+      <p class="${NS}-pf-block" id="${NS}-pf-block">${blocking.length ? `Still needed: ${esc(blocking.join(', '))}` : ''}</p>
       <div class="${NS}-step-actions">
         <button type="button" class="${NS}-review-run" id="${NS}-pf-run"${blocking.length ? ' disabled' : ''}>Run decision simulation →</button>
       </div>
@@ -192,8 +302,6 @@ export function personalCardHtml(info, NS, esc) {
 }
 
 // ── Run panel (right, "Run" tab) ────────────────────────────────────────────
-// P = { profile, world, assumptions, decision, report } — each filled by its
-// timeline event (or by the restored bundle).
 const ASSUMPTION_LABELS = {
   base_success_rate: 'Base success rate per attempt',
   prior_strength: 'Evidence per attempt (κ)',
@@ -214,9 +322,13 @@ function fmtAssumption(k, v, cur) {
   return String(+v);
 }
 
+// P = { card, world, assumptions, agents, decision, report } — each filled by
+// its timeline event (or by the restored bundle).
 export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   const st = (i) => (phase === 'report' || stageIdx > i ? 'done' : stageIdx === i ? 'active' : 'pending');
-  const cur = (P.profile && P.profile.profile && P.profile.profile.currency) || 'USD';
+  const card = P.card ? normalizeCard(P.card) : null;
+  const cur = (card && card.currency) || 'USD';
+  const startup = (card && card.template === 'repeat_attempt') || (P.assumptions && P.assumptions.template === 'repeat_attempt');
   const step = (i, title, body) => `
     <section class="${NS}-pr-step is-${st(i)}">
       <header><span class="${NS}-pr-dot"></span><h4>${esc(title)}</h4>
@@ -224,18 +336,15 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       ${body ? `<div class="${NS}-pr-body">${body}</div>` : ''}
     </section>`;
 
-  let prof = '';
-  if (P.profile && P.profile.profile) {
-    const p = P.profile.profile;
-    const rows = PROFILE_FIELDS.filter((f) => p[f.k] != null).map((f) => {
-      const v = f.unit === 'money' ? fmtMoney(p[f.k], cur) : `${p[f.k]}${f.unit && f.unit !== 'money' ? ` ${f.unit}` : ''}`;
-      return `<div><span>${esc(f.label)}</span><b>${esc(v)}</b></div>`;
-    }).join('');
-    const burnEst = ((P.assumptions || {}).filled_profile || {}).monthly_burn;
-    const est = !(P.profile.missing || []).includes('monthly_burn') ? ''
-      : burnEst ? `<p class="${NS}-pr-note">Monthly living cost not given — estimated at ${esc(fmtMoney(burnEst, cur))}.</p>`
-        : `<p class="${NS}-pr-note">Monthly living cost not given — the next step estimates it.</p>`;
-    prof = `<div class="${NS}-pr-kv">${rows}</div>${est}`;
+  let dec0 = '';
+  if (card) {
+    const opts = card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(`<span class="${NS}-pr-vs">vs</span>`);
+    const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
+    const est = card.inputs.filter((i) => i.value == null || i.value === '').map((i) => i.label);
+    dec0 = `<div class="${NS}-pr-chips">${opts}</div>
+      ${rows ? `<div class="${NS}-pr-kv">${rows}</div>` : ''}
+      ${est.length ? `<p class="${NS}-pr-note">Not given — the model estimates: ${esc(est.join(', '))}.</p>` : ''}
+      <p class="${NS}-pr-note">Judged on: ${esc(card.dimensions.map((d) => `${d.label} (×${d.weight}${d.better === 'lower' ? ', lower is better' : ''})`).join(' · '))}</p>`;
   }
 
   let world = '';
@@ -247,17 +356,59 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   }
 
   let assm = '';
-  if (P.assumptions && P.assumptions.params) {
-    const rows = Object.entries(P.assumptions.params).map(([k, v]) => `
-      <tr><td>${esc(ASSUMPTION_LABELS[k] || k)}</td><td>${esc(fmtAssumption(k, v.value, cur))}</td>
-        <td class="${NS}-pr-src">${esc(v.source_kind === 'web' ? 'web' : v.source_kind === 'default' ? 'default' : 'model estimate')}</td></tr>`).join('');
-    assm = `<table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>
-      ${P.assumptions.sources ? '' : `<p class="${NS}-pr-note">No web sources this run — every assumption is a model estimate.</p>`}`;
+  const A = P.assumptions;
+  if (A && A.params) {
+    const rows = Object.entries(A.params).map(([k, v]) => {
+      const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
+      const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(v.kind, x, cur));
+      const val = v.agent_adjusted && v.before != null ? `${f(v.before)} → ${f(v.value)}` : f(v.value);
+      return `<tr><td>${esc(label)}</td><td>${esc(val)}</td><td class="${NS}-pr-src">${esc(startup
+        ? (v.source_kind === 'web' ? '🟢 sourced' : v.source_kind === 'default' ? '⚪ default' : '🟡 estimate') : credTag(v))}</td></tr>`;
+    }).join('');
+    assm = `${!startup && A.events ? `<p>${esc(`${Object.keys(A.params).length} parameters · ${A.events.length} uncertain events · ${A.horizon_months} months ahead`)}</p>` : ''}
+      <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>
+      ${A.sources ? '' : `<p class="${NS}-pr-note">No web sources this run — 🟡 values are model estimates.</p>`}`;
+  }
+
+  let ag = '';
+  const G = P.agents || {};
+  if (G.total || G.done) {
+    const head = `<div class="${NS}-pr-kpis">
+        <div><b>${esc(String(G.agents || G.spawned || '—'))}</b><span>agents</span></div>
+        <div><b>${esc(G.done ? String(G.rounds || G.total || '—') : `${G.round || 0} / ${G.total || '—'}`)}</b><span>${G.done ? 'rounds' : 'round'}</span></div>
+        <div><b>${esc(String(G.storylines || '—'))}</b><span>storylines</span></div>
+      </div>`;
+    let cal = '';
+    if (G.done) {
+      const rows = Object.entries(G.calibration || {})
+        .filter(([, c]) => Math.abs(c.after - c.before) > 1e-9)
+        .sort((a, b) => Math.abs(b[1].after - b[1].before) / Math.max(1e-9, b[1].high - b[1].low)
+          - Math.abs(a[1].after - a[1].before) / Math.max(1e-9, a[1].high - a[1].low))
+        .slice(0, 6)
+        .map(([k, c]) => {
+          const p = (A && A.params && A.params[k]) || {};
+          const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(p.kind, x, cur));
+          return `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
+        }).join('');
+      cal = rows ? `<p class="${NS}-pr-note">How their choices moved the assumptions (always inside the plausible range):</p>
+          <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>`
+        : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved.</p>`;
+      if (G.failed && G.calls && G.failed / G.calls > 0.2) cal += `<p class="${NS}-pr-note">⚠ ${G.failed} of ${G.calls} agent turns returned nothing usable.</p>`;
+    }
+    ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Population</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
   }
 
   let dec = '';
   const D = P.decision;
-  if (D) {
+  if (D && D.template === 'generic') {
+    const lbl = Object.fromEntries((D.options || []).map((o) => [o.id, o.label]));
+    const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
+        <span>${esc(o.label)}</span><i style="width:${(((D.p_best || {})[o.id] || 0) * 100).toFixed(1)}%"></i><b>${esc(fmtPct((D.p_best || {})[o.id]))}</b></div>`).join('');
+    const fl = (D.flips || []).find((x) => x.flip_at != null);
+    dec = `<p>Best overall in each share of the 10,000 lives:</p>${bars}
+      <p><b>${esc(lbl[D.best] || '')}</b> comes out ahead.${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur))}.` : ' No single assumption reverses it within its range.'}</p>
+      ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
+  } else if (D) {
     const mix = D.outcome_mix || {};
     const stop = D.stop_after;
     dec = `<div class="${NS}-pr-kpis">
@@ -282,63 +433,95 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       <p class="${NS}-pr-note">The full report is in the <b>Report</b> tab.</p>` : '';
 
   return `<div class="${NS}-pr">
-      ${step(0, 'The person', prof)}
+      ${step(0, 'The decision', dec0)}
       ${step(1, 'Their world', world)}
-      ${step(2, 'Assumptions', assm)}
-      ${step(3, 'Parallel lives', dec)}
-      ${step(4, 'Decision report', rep)}
+      ${step(2, startup ? 'Assumptions' : 'Decision model', assm)}
+      ${step(3, 'Agents play it out', ag)}
+      ${step(4, 'Parallel lives', dec)}
+      ${step(5, 'Decision report', rep)}
     </div>`;
 }
 
-// Turn the restored bundle's `decision` block into the same P shape the
-// live events build, so the Run tab looks identical after a reload.
+// The restored bundle's `decision` block → the same P shape the live events
+// build, so the Run tab looks identical after a reload. v1 runs (no intake,
+// no agents) still restore.
 export function personalFromBundle(decision) {
   if (!decision) return {};
   const r = decision.results || {};
-  const h = r.headline || {};
-  return {
-    profile: decision.profile || null,
-    world: decision.world || null,
-    assumptions: decision.assumptions ? {
-      params: decision.assumptions.params, sources: (decision.assumptions.sources || []).length,
-      filled_profile: decision.assumptions.filled_profile || null,
-    } : null,
-    decision: r.headline ? {
-      p_success: h.p_success_mc, runway_months: r.runway_months, ev_try: h.ev_try, ev_job: h.ev_job,
+  const intake = decision.intake;
+  const card = intake ? normalizeCard(intake) : (decision.profile ? cardFromV1(decision.profile) : null);
+  const a = decision.assumptions || null;
+  let assumptions = null;
+  if (a && a.template === 'generic' && a.model) {
+    const params = {};
+    Object.entries(a.model.params || {}).forEach(([k, v]) => {
+      params[k] = { ...v, before: v.value_before_agents };
+    });
+    assumptions = { template: 'generic', params, sources: (a.sources || []).length,
+      horizon_months: a.model.horizon_months, events: a.model.events || [] };
+  } else if (a) {
+    const params = {};
+    Object.entries(a.params || {}).forEach(([k, v]) => { params[k] = { ...v, before: v.value_before_agents }; });
+    assumptions = { template: 'repeat_attempt', params, sources: (a.sources || []).length, filled_profile: a.filled_profile || null };
+  }
+  const ag = decision.agents;
+  const agents = ag ? {
+    done: true, agents: (ag.roster || []).length, storylines: (ag.storylines || []).length,
+    rounds: (ag.config || {}).rounds, calls: (ag.stats || {}).calls, failed: (ag.stats || {}).failed,
+    calibration: ag.calibration || {},
+  } : {};
+  let dec = null;
+  if (r.template === 'generic') {
+    dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
+      p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
+      flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })) };
+  } else if (r.headline) {
+    const h = r.headline;
+    dec = { template: 'repeat_attempt', p_success: h.p_success_mc, runway_months: r.runway_months, ev_try: h.ev_try, ev_job: h.ev_job,
       stop_after: r.stop_after, outcome_mix: r.outcome_mix,
-      variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, p_success: v.p_success })),
-    } : null,
-    report: null,
-  };
+      variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, p_success: v.p_success })) };
+  }
+  return { card, world: decision.world || null, assumptions, agents, decision: dec, report: null };
 }
 
 export const PERSONAL_CSS = `
   .st-modes{display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; padding:.2rem 0 .1rem;}
   .st-modes > span{font-size:.74rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase;}
-  .st-pf-grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.55rem .8rem;}
+  .st-pf-grid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:.55rem .8rem; margin-bottom:.55rem;}
+  .st-pf-grid3{grid-template-columns:repeat(3, minmax(0,1fr));}
   .st-pf-field{display:flex; flex-direction:column; gap:.25rem; min-width:0; font-size:.76rem; color:var(--st-mut);}
   .st-pf-field em{font-style:normal; opacity:.75;}
   .st-pf-in{display:flex; align-items:center; gap:.35rem; background:var(--st-card); border:1px solid #c7c3b8; border-radius:9px; padding:0 .55rem;}
   .st-pf-in:focus-within{border-color:var(--st-accent);}
   .st-pf-in input{flex:1; min-width:0; border:0; outline:none; background:none; font:inherit; font-size:.88rem; color:var(--st-ink); padding:.45rem 0;}
-  .st-pf-in i{font-style:normal; font-size:.72rem; color:var(--st-mut);}
+  .st-pf-in i{font-style:normal; font-size:.72rem; color:var(--st-mut); white-space:nowrap;}
   .st-pf-field.is-missing .st-pf-in{border-color:#d9534f; background:#fff6f5;}
   .st-pf-cur{max-width:9rem;}
-  .st-pf-sub{font-size:.72rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase; margin-bottom:.35rem;}
-  .st-pf-optrow{display:flex; align-items:center; gap:.45rem;}
-  .st-pf-optrow input{flex:1; min-width:0; font:inherit; font-size:.85rem; border:1px solid #c7c3b8; border-radius:9px; padding:.45rem .55rem; background:var(--st-card); color:var(--st-ink); outline:none;}
+  .st-pf-tpl{font-size:.76rem; color:var(--st-mut); margin:0 0 .4rem;}
+  .st-pf-thin{font-size:.76rem; color:#8a5a00; background:#fff7e6; border-radius:9px; padding:.45rem .6rem; margin:0 0 .5rem;}
+  .st-pf-sub{font-size:.72rem; color:var(--st-mut); font-family:var(--font-mono, monospace); letter-spacing:.04em; text-transform:uppercase; margin:.5rem 0 .35rem;}
+  .st-pf-optrow{display:flex; align-items:center; gap:.45rem; margin-bottom:.35rem;}
+  .st-pf-optrow input, .st-pf-varadd input, .st-pf-varadd select, .st-pf-dim select{font:inherit; font-size:.85rem; border:1px solid #c7c3b8; border-radius:9px; padding:.42rem .55rem; background:var(--st-card); color:var(--st-ink); outline:none; min-width:0;}
+  .st-pf-optrow input{flex:1;}
   .st-pf-optrow input:focus{border-color:var(--st-accent);}
-  .st-pf-optrow span{font-size:.75rem; color:var(--st-mut);}
+  .st-pf-optrow button, .st-pf-var button{border:0; background:none; font-size:1rem; color:var(--st-mut); cursor:pointer; line-height:1;}
+  .st-pf-addopt{font:inherit; font-size:.76rem; border:1px dashed #c7c3b8; border-radius:14px; background:none; padding:.3rem .65rem; color:var(--st-accent); cursor:pointer;}
+  .st-pf-dim{display:flex; align-items:center; justify-content:space-between; gap:.6rem; padding:.35rem 0; border-bottom:1px dashed var(--st-line-soft); font-size:.8rem;}
+  .st-pf-dim > div{display:flex; flex-direction:column; min-width:0;}
+  .st-pf-dim small{color:var(--st-mut); font-size:.72rem;}
+  .st-pf-dim label{display:flex; align-items:center; gap:.35rem; font-size:.72rem; color:var(--st-mut);}
+  .st-pf-dir{border:0; background:none; padding:0; font:inherit; font-size:.72rem; color:var(--st-accent); cursor:pointer;}
   .st-pf-var{display:flex; align-items:center; gap:.5rem; background:var(--st-accent-bg); border-radius:9px; padding:.4rem .6rem; margin-bottom:.35rem; font-size:.8rem;}
   .st-pf-var b{font-weight:600; color:var(--st-ink);}
   .st-pf-var small{flex:1; color:var(--st-mut);}
-  .st-pf-var button{border:0; background:none; font-size:1rem; color:var(--st-mut); cursor:pointer; line-height:1;}
+  .st-pf-varadd{display:flex; align-items:center; gap:.35rem; margin-top:.3rem; flex-wrap:wrap;}
+  .st-pf-varadd select{flex:1 1 8rem;} .st-pf-varadd input{width:7rem;}
+  .st-pf-varadd button, .st-pf-presets button{font:inherit; font-size:.76rem; border:1px dashed #c7c3b8; border-radius:14px; background:none; padding:.3rem .65rem; color:var(--st-accent); cursor:pointer;}
   .st-pf-presets{display:flex; flex-wrap:wrap; gap:.35rem;}
-  .st-pf-presets button{font:inherit; font-size:.76rem; border:1px dashed #c7c3b8; border-radius:14px; background:none; padding:.3rem .65rem; color:var(--st-accent); cursor:pointer;}
   .st-pf-none{font-size:.78rem; color:var(--st-mut); margin:0 0 .35rem;}
-  .st-pf-block{font-size:.76rem; color:#c0392b; margin:0; min-height:1em;}
+  .st-pf-block{font-size:.76rem; color:#c0392b; margin:.3rem 0 0; min-height:1em;}
   .st-review-run[disabled]{opacity:.45; cursor:not-allowed;}
-  @media (max-width:520px){ .st-pf-grid{grid-template-columns:1fr;} }
+  @media (max-width:520px){ .st-pf-grid{grid-template-columns:1fr;} .st-pf-grid3{grid-template-columns:repeat(3, minmax(0,1fr));} }
 
   .st-pr{max-width:640px; margin:0 auto; padding:1.2rem 1rem 2rem; display:flex; flex-direction:column; gap:.7rem; overflow-y:auto;}
   .st-pr-step{background:var(--st-card); border:1px solid var(--st-line); border-radius:12px; padding:.75rem .95rem;}
@@ -354,8 +537,9 @@ export const PERSONAL_CSS = `
   .st-pr-kv{display:grid; grid-template-columns:1fr 1fr; gap:.25rem .9rem;}
   .st-pr-kv div{display:flex; justify-content:space-between; gap:.5rem; border-bottom:1px dashed var(--st-line-soft); padding:.15rem 0;}
   .st-pr-kv span{color:var(--st-mut);}
-  .st-pr-chips{display:flex; flex-wrap:wrap; gap:.3rem;}
+  .st-pr-chips{display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; margin-bottom:.35rem;}
   .st-pr-chip{font-size:.74rem; padding:.22rem .55rem; border-radius:11px; background:#f1f2f5;}
+  .st-pr-vs{font-size:.7rem; color:var(--st-mut);}
   .st-pr-chip.k-person{background:#fdf1e6;} .st-pr-chip.k-organization{background:var(--st-accent-bg);}
   .st-pr-chip.k-market{background:#eaf6ee;} .st-pr-chip.k-channel{background:#f3eefb;}
   .st-pr-tbl{width:100%; border-collapse:collapse; font-size:.78rem;}
@@ -367,6 +551,10 @@ export const PERSONAL_CSS = `
   .st-pr-kpis b{font-size:1.05rem;} .st-pr-kpis span{font-size:.7rem; color:var(--st-mut);}
   .st-pr-bar{display:flex; height:10px; border-radius:6px; overflow:hidden; background:#eef0f3;}
   .st-pr-bar i{display:block; height:100%;}
+  .st-pr-opt{display:grid; grid-template-columns:minmax(0,9rem) 1fr auto; align-items:center; gap:.5rem; margin:.25rem 0; font-size:.78rem;}
+  .st-pr-opt span{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .st-pr-opt i{display:block; height:9px; border-radius:5px; background:#c9cdd6;}
+  .st-pr-opt.is-best i{background:var(--st-accent);}
   .b-ok{background:#16a34a;} .b-out{background:#e0a33a;} .b-fail{background:#c9cdd6;}
   .st-pr-legend{font-size:.72rem; color:var(--st-mut); display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .6rem;}
   .st-pr-legend span{display:inline-block; width:9px; height:9px; border-radius:2px;}

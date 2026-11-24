@@ -1,0 +1,418 @@
+"""
+generic_engine.py — Monte Carlo for any decision model (decision_model.py).
+
+One "life" = one draw of every uncertain parameter (triangular on
+[low, value, high]) and of every event (happens or not, and when). The same
+draws are used for every option (common random numbers), so differences
+between options come from the options, not from sampling noise.
+
+For each option and each dimension the engine records:
+  money  — net money over the horizon: upfront + monthly × months + event
+           one-offs + event monthly changes from the month they happen; an
+           event with switch_to moves the person onto the other option's
+           baseline from that month on
+  score  — the 0-10 level at the horizon: the path's level (or the switched-to
+           path's level) plus every event shift, clipped to 0-10
+
+Options are compared per dimension and on a weighted composite (each
+dimension standardised over all lives and options, weighted by the user's
+weights). Then:
+  flips    — for each uncertain parameter, sweep it across its range and find
+             the value at which the leading option changes (the conditional
+             conclusion: "if X is above v, B wins")
+  variants — the same person with one input changed
+  check    — closed-form expected money per option when no switch events are
+             involved, to show the simulation adds up
+
+Pure stdlib; deterministic for a given seed.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Any, Dict, List, Optional, Tuple
+
+DEFAULT_SIMS = 10_000
+DEFAULT_SEED = 20261124
+# People differ in how they experience the same path: each life gets its own
+# offset on every 0-10 score (per option), on top of parameter uncertainty.
+# Without it two paths with fixed levels 7 vs 4 compare 100% / 0%.
+SCORE_NOISE_SD = 1.0
+SWEEP_SIMS = 1_500
+SWEEP_POINTS = 7
+
+
+# ───────────────────────────────────────────────────────────── sampling ──
+
+def _tri(rng: random.Random, lo: float, mode: float, hi: float) -> float:
+    if hi <= lo:
+        return mode
+    return rng.triangular(lo, hi, min(max(mode, lo), hi))
+
+
+def _tri_mean(p: Dict[str, Any]) -> float:
+    lo, v, hi = p["low"], p["value"], p["high"]
+    return (lo + v + hi) / 3.0 if hi > lo else v
+
+
+def _val(ref: Any, draws: Dict[str, float]) -> float:
+    if ref is None:
+        return 0.0
+    if isinstance(ref, str):
+        if ref.startswith("-"):
+            return -draws.get(ref[1:], 0.0)
+        return draws.get(ref, 0.0)
+    return float(ref)
+
+
+def _draw_life(model: Dict[str, Any], rng: random.Random,
+               fixed: Optional[Dict[str, float]] = None) -> Tuple[Dict[str, float], Dict[str, Tuple[bool, float]]]:
+    params = model["params"]
+    draws = {}
+    for pid, p in params.items():
+        if fixed and pid in fixed:
+            draws[pid] = fixed[pid]
+        else:
+            draws[pid] = _tri(rng, p["low"], p["value"], p["high"])
+    ev = {}
+    for e in model["events"]:
+        p = max(0.0, min(1.0, _val(e["prob"], draws)))
+        u, v = rng.random(), rng.random()
+        w0, w1 = e["window"]
+        ev[e["id"]] = (u < p, w0 + v * (w1 - w0))
+    for o in model["options"]:
+        for d in model["dimensions"]:
+            if d["kind"] == "score":
+                draws[f"~{o['id']}~{d['id']}"] = rng.gauss(0.0, SCORE_NOISE_SD)
+    return draws, ev
+
+
+def _option_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
+                    ev: Dict[str, Tuple[bool, float]]) -> Dict[str, Any]:
+    H = float(model["horizon_months"])
+    dims = model["dimensions"]
+    base = model["baseline"]
+    # earliest switch on this option's own path
+    t_sw, sw_to, sw_id = None, None, None
+    for e in model["events"]:
+        if e["option"] == oid and e.get("switch_to"):
+            hit, t = ev[e["id"]]
+            if hit and t < H and (t_sw is None or t < t_sw):
+                t_sw, sw_to, sw_id = t, e["switch_to"], e["id"]
+    active = []
+    for e in model["events"]:
+        if e["option"] not in (oid, "all"):
+            continue
+        hit, t = ev[e["id"]]
+        if not hit or t >= H:
+            continue
+        if e["option"] == oid and t_sw is not None and t > t_sw:
+            continue              # left this path before it could happen
+        active.append((e, t))
+    out: Dict[str, Any] = {"events": [e["id"] for e, _ in active], "switched": sw_id, "t_switch": t_sw}
+    for d in dims:
+        did = d["id"]
+        b = base[oid].get(did) or {}
+        if d["kind"] == "money":
+            monthly = _val(b.get("monthly"), draws)
+            sh = model.get("shared") or {}
+            total = (_val(b.get("upfront"), draws) + _val(sh.get("upfront"), draws)
+                     + _val(sh.get("monthly"), draws) * H)
+            # the path's own monthly level: the baseline, replaced from the
+            # month of each "monthly_to" event (a new salary, a new rent…),
+            # until the person switches to another option's baseline
+            end = t_sw if t_sw is not None else H
+            steps = sorted((t, _val(ef["monthly_to"], draws)) for e, t in active for ef in e["effects"]
+                           if ef["dimension"] == did and ef.get("monthly_to") is not None and t < end)
+            level, t_prev = monthly, 0.0
+            for t, new_level in steps:
+                total += level * (t - t_prev)
+                level, t_prev = new_level, t
+            total += level * (end - t_prev)
+            if t_sw is not None:
+                bt = base[sw_to].get(did) or {}
+                total += _val(bt.get("monthly"), draws) * (H - t_sw)
+            for e, t in active:
+                for ef in e["effects"]:
+                    if ef["dimension"] != did:
+                        continue
+                    total += _val(ef.get("once"), draws) + _val(ef.get("monthly"), draws) * (H - t)
+            out[did] = total
+        else:
+            path = sw_to if t_sw is not None else oid
+            src = base[path]
+            lvl = _val((src.get(did) or {}).get("level"), draws) + draws.get(f"~{path}~{did}", 0.0)
+            for e, t in active:
+                for ef in e["effects"]:
+                    if ef["dimension"] == did:
+                        lvl += _val(ef.get("shift"), draws)
+            out[did] = max(0.0, min(10.0, lvl))
+    return out
+
+
+# ───────────────────────────────────────────────────────────── analysis ──
+
+def _pct(sorted_xs: List[float], q: float) -> float:
+    if not sorted_xs:
+        return 0.0
+    i = min(len(sorted_xs) - 1, max(0, int(round(q * (len(sorted_xs) - 1)))))
+    return sorted_xs[i]
+
+
+def _hist(xs: List[float], bins: int = 12) -> Dict[str, Any]:
+    if not xs:
+        return {"edges": [], "counts": []}
+    lo, hi = min(xs), max(xs)
+    if hi <= lo:
+        return {"edges": [lo, hi], "counts": [len(xs)]}
+    w = (hi - lo) / bins
+    counts = [0] * bins
+    for x in xs:
+        counts[min(bins - 1, int((x - lo) / w))] += 1
+    return {"edges": [lo + i * w for i in range(bins + 1)], "counts": counts}
+
+
+def _simulate(model: Dict[str, Any], sims: int, seed: int,
+              fixed: Optional[Dict[str, float]] = None, keep: bool = False,
+              cancel_check=None) -> Dict[str, Any]:
+    rng = random.Random(seed)
+    opts = [o["id"] for o in model["options"]]
+    lives = []
+    for i in range(sims):
+        if cancel_check and i % 2000 == 0:
+            cancel_check()
+        draws, ev = _draw_life(model, rng, fixed)
+        row = {o: _option_outcome(model, o, draws, ev) for o in opts}
+        if keep:
+            row["_draws"] = draws
+            row["_ev"] = ev
+        lives.append(row)
+    return {"lives": lives, "options": opts}
+
+
+def _norm_consts(model: Dict[str, Any], lives: List[Dict[str, Any]]) -> Dict[str, Tuple[float, float]]:
+    consts = {}
+    opts = [o["id"] for o in model["options"]]
+    for d in model["dimensions"]:
+        xs = [l[o][d["id"]] for l in lives for o in opts]
+        m = sum(xs) / len(xs)
+        sd = math.sqrt(sum((x - m) ** 2 for x in xs) / len(xs))
+        if d["kind"] == "score":
+            sd = max(sd, 1.0)                 # a 1-point score gap is meaningful
+        else:
+            sd = max(sd, abs(m) * 0.05, 1.0)
+        consts[d["id"]] = (m, sd)
+    return consts
+
+
+def _utility(model: Dict[str, Any], out: Dict[str, Any], consts: Dict[str, Tuple[float, float]]) -> float:
+    tw = sum(d["weight"] for d in model["dimensions"]) or 1
+    u = 0.0
+    for d in model["dimensions"]:
+        m, sd = consts[d["id"]]
+        sign = -1.0 if d.get("better") == "lower" else 1.0
+        u += sign * d["weight"] * (out[d["id"]] - m) / sd
+    return u / tw
+
+
+def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
+               consts: Dict[str, Tuple[float, float]]) -> Dict[str, Any]:
+    opts = sim["options"]
+    lives = sim["lives"]
+    n = len(lives)
+    per: Dict[str, Any] = {}
+    utils = {o: [] for o in opts}
+    best_count = {o: 0 for o in opts}
+    dim_win = {d["id"]: {o: 0 for o in opts} for d in model["dimensions"]}
+    for l in lives:
+        us = {o: _utility(model, l[o], consts) for o in opts}
+        for o in opts:
+            utils[o].append(us[o])
+        best_count[max(opts, key=lambda o: us[o])] += 1
+        for d in model["dimensions"]:
+            did = d["id"]
+            pick = min if d.get("better") == "lower" else max
+            top = pick(l[o][did] for o in opts)
+            winners = [o for o in opts if l[o][did] == top]
+            for o in winners:
+                dim_win[did][o] += 1.0 / len(winners)
+    for o in opts:
+        dd = {}
+        for d in model["dimensions"]:
+            xs = sorted(l[o][d["id"]] for l in lives)
+            dd[d["id"]] = {"mean": sum(xs) / n, "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
+                           "p90": _pct(xs, 0.9), "p_best": dim_win[d["id"]][o] / n,
+                           "hist": _hist(xs)}
+        ev_rate = {}
+        for e in model["events"]:
+            if e["option"] in (o, "all"):
+                ev_rate[e["id"]] = sum(1 for l in lives if e["id"] in l[o]["events"]) / n
+        per[o] = {"dims": dd, "utility_mean": sum(utils[o]) / n, "p_best": best_count[o] / n,
+                  "switch_rate": sum(1 for l in lives if l[o]["switched"]) / n,
+                  "event_rates": ev_rate}
+    ranked = sorted(opts, key=lambda o: per[o]["utility_mean"], reverse=True)
+    return {"per_option": per, "ranking": ranked, "best": ranked[0],
+            "runner_up": ranked[1] if len(ranked) > 1 else None,
+            "gap": per[ranked[0]]["utility_mean"] - (per[ranked[1]]["utility_mean"] if len(ranked) > 1 else 0.0)}
+
+
+def _gap_between(model, sim, consts, a: str, b: str) -> float:
+    n = len(sim["lives"])
+    return sum(_utility(model, l[a], consts) - _utility(model, l[b], consts) for l in sim["lives"]) / n
+
+
+def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
+                sims: int = SWEEP_SIMS, seed: int = DEFAULT_SEED, points: int = SWEEP_POINTS,
+                max_full: int = 8, cancel_check=None) -> List[Dict[str, Any]]:
+    """Sweep each uncertain parameter across [low, high] (others still drawn)
+    and report the gap best − runner-up at each end and where it crosses 0.
+
+    Two passes to bound the cost: every parameter at its two ends with a
+    small sample, then a full sweep for the ones that move the gap most."""
+    cands = [(pid, p) for pid, p in model["params"].items()
+             if p.get("used") and p["high"] > p["low"]]
+    screen = []
+    for pid, p in cands:
+        g = [_gap_between(model, _simulate(model, 600, seed, fixed={pid: x}, cancel_check=cancel_check),
+                          consts, best, runner) for x in (p["low"], p["high"])]
+        screen.append((abs(g[1] - g[0]), pid, p))
+    screen.sort(key=lambda t: -t[0])
+    out = []
+    for _, pid, p in screen[:max_full]:
+        xs = [p["low"] + (p["high"] - p["low"]) * i / (points - 1) for i in range(points)]
+        gaps = []
+        for x in xs:
+            sim = _simulate(model, sims, seed, fixed={pid: x}, cancel_check=cancel_check)
+            gaps.append(_gap_between(model, sim, consts, best, runner))
+        flip_at, direction = None, None
+        for i in range(1, len(xs)):
+            g0, g1 = gaps[i - 1], gaps[i]
+            if (g0 > 0) != (g1 > 0) and g0 != g1:
+                flip_at = xs[i - 1] + (xs[i] - xs[i - 1]) * (g0 / (g0 - g1))
+                direction = "above" if g1 < g0 else "below"
+                break
+        out.append({"param": pid, "label": p["label"], "kind": p["kind"],
+                    "value": p["value"], "low": p["low"], "high": p["high"],
+                    "gap_low": gaps[0], "gap_high": gaps[-1], "swing": abs(gaps[-1] - gaps[0]),
+                    "flip_at": flip_at, "flip_direction": direction,
+                    "source_kind": p.get("source_kind")})
+    out.sort(key=lambda r: (r["flip_at"] is None, -r["swing"]))
+    return out
+
+
+def analytic_money(model: Dict[str, Any], oid: str) -> Optional[float]:
+    """Closed-form E[money] for an option whose path has no switch events and
+    whose event probabilities and effects are independent params."""
+    dims = [d for d in model["dimensions"] if d["kind"] == "money"]
+    if not dims:
+        return None
+    if any(e["option"] == oid and e.get("switch_to") for e in model["events"]):
+        return None
+    if any(e["option"] in (oid, "all") and any(ef.get("monthly_to") is not None for ef in e["effects"])
+           for e in model["events"]):
+        return None                     # level changes interact; no simple closed form
+    did = dims[0]["id"]
+    P = model["params"]
+    def mean(ref):
+        if isinstance(ref, str):
+            neg = ref.startswith("-")
+            k = ref[1:] if neg else ref
+            v = _tri_mean(P[k]) if k in P else 0.0
+            return -v if neg else v
+        return float(ref) if ref is not None else 0.0
+    H = float(model["horizon_months"])
+    b = model["baseline"][oid].get(did) or {}
+    sh = model.get("shared") or {}
+    total = (mean(b.get("upfront")) + mean(b.get("monthly")) * H
+             + mean(sh.get("upfront")) + mean(sh.get("monthly")) * H)
+    for e in model["events"]:
+        if e["option"] not in (oid, "all"):
+            continue
+        p = max(0.0, min(1.0, mean(e["prob"])))
+        w0, w1 = e["window"]
+        if w0 >= H:
+            continue
+        w1 = min(w1, H)
+        rem = H - (w0 + w1) / 2.0
+        for ef in e["effects"]:
+            if ef["dimension"] == did:
+                total += p * (mean(ef.get("once")) + mean(ef.get("monthly")) * rem)
+    return total
+
+
+def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str,
+                    k: int = 3) -> List[Dict[str, Any]]:
+    """k lives on option `oid` at evenly spaced utility quantiles (worse →
+    better), with their draws and event timeline, for the agent layer."""
+    lives = [l for l in sim["lives"] if "_draws" in l]
+    if not lives:
+        return []
+    order = sorted(range(len(lives)), key=lambda i: _utility(model, lives[i][oid], consts))
+    qs = [0.5] if k == 1 else [0.15 + 0.7 * i / (k - 1) for i in range(k)]
+    out = []
+    for j, q in enumerate(qs):
+        l = lives[order[int(q * (len(order) - 1))]]
+        o = l[oid]
+        timeline = []
+        for e in model["events"]:
+            hit, t = l["_ev"][e["id"]]
+            if e["id"] in o["events"] or (e["id"] == o.get("switched")):
+                timeline.append({"event": e["id"], "label": e["label"], "month": round(t, 1),
+                                 "option": e["option"], "switch_to": e.get("switch_to")})
+        timeline.sort(key=lambda x: x["month"])
+        out.append({"key": "abc"[j] if j < 3 else f"s{j + 1}", "quantile": round(q, 2), "option": oid,
+                    "outcome": {d["id"]: o[d["id"]] for d in model["dimensions"]},
+                    "switched": o.get("switched"), "t_switch": o.get("t_switch"),
+                    "timeline": timeline,
+                    "draws": {pid: l["_draws"][pid] for pid in model["params"] if pid in l["_draws"]}})
+    return out
+
+
+def prepare_storylines(model: Dict[str, Any], k: int = 3, *, sims: int = 2000,
+                       seed: int = DEFAULT_SEED, option: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Quick pre-run on the drafted model → k representative lives on the
+    first option (the change the person is considering), for the agents."""
+    sim = _simulate(model, sims, seed, keep=True)
+    consts = _norm_consts(model, sim["lives"])
+    return pick_storylines(model, sim, consts, option or model["options"][0]["id"], k)
+
+
+def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DEFAULT_SEED,
+              variants: Optional[List[Dict[str, Any]]] = None, with_flips: bool = True,
+              cancel_check=None) -> Dict[str, Any]:
+    base = _simulate(model, sims, seed, cancel_check=cancel_check)
+    consts = _norm_consts(model, base["lives"])
+    summ = _summarise(model, base, consts)
+    res: Dict[str, Any] = {
+        "template": "generic", "sims": sims, "seed": seed,
+        "horizon_months": model["horizon_months"], "currency": model.get("currency"),
+        "options": model["options"], "dimensions": model["dimensions"],
+        "norm": {k: list(v) for k, v in consts.items()},
+        **summ,
+    }
+    res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get("money") or {}).get("mean"),
+                              "money_mean_analytic": analytic_money(model, o["id"])}
+                    for o in model["options"]}
+    if with_flips and summ["runner_up"]:
+        res["flips"] = flip_points(model, consts, summ["best"], summ["runner_up"],
+                                   seed=seed, cancel_check=cancel_check)
+    else:
+        res["flips"] = []
+    var_out = []
+    for v in variants or model.get("variants") or []:
+        change = {k: float(x) for k, x in (v.get("change") or {}).items() if k in model["params"]}
+        if not change:
+            continue
+        sim = _simulate(model, sims, seed, fixed=change, cancel_check=cancel_check)
+        s = _summarise(model, sim, consts)
+        var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change,
+                        "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
+                        "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],
+                                           "p_best": s["per_option"][o]["p_best"],
+                                           "dims": {d: {k: s["per_option"][o]["dims"][d][k]
+                                                        for k in ("mean", "p10", "p50", "p90", "p_best")}
+                                                    for d in s["per_option"][o]["dims"]}}
+                                       for o in s["per_option"]}})
+    res["variants"] = var_out
+    return res

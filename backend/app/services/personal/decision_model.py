@@ -1,0 +1,1024 @@
+"""
+decision_model.py — turn ANY personal-decision question into something the
+simulation can run.
+
+Two steps, both LLM-drafted and code-validated:
+
+1. analyze(question)   (intake, before the run — feeds the card)
+     kind      "decision" | "safety"
+     template  "repeat_attempt" (another risky attempt vs a salaried offer —
+               the specialised startup engine) | "generic" (everything else)
+     options   2-4 labelled choices (may be fewer: the card then asks)
+     inputs    the person's key numbers: stated ones copied from the text,
+               plus up to a few important unstated ones left null (the run
+               estimates them and labels them as estimated)
+     dimensions what the outcome is judged on: money and/or 0-10 scores
+               (wellbeing, relationship, health, regret…) with weights 1-5
+     variants  what-ifs: same person, one input changed
+
+2. build_model(question, intake, world)   (at run time — generic template)
+     params    every number the engine uses, each value + [low, high] +
+               where it came from (user / web / model estimate)
+     baseline  per option per dimension: monthly money, upfront money, or a
+               0-10 level
+     events    uncertain things that may happen on an option's path:
+               probability (a param), a time window, effects on dimensions,
+               and optionally "switch to another option" (e.g. give up and
+               take the job)
+
+Nothing here decides anything; the engine counts and the report explains.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+try:
+    from . import person_profile as pf
+except ImportError:  # standalone
+    import person_profile as pf  # type: ignore
+
+CompleteFn = Callable[[str, str], str]
+
+TEMPLATES = ("repeat_attempt", "generic")
+PARAM_KINDS = ("money", "prob", "months", "years", "score", "ratio", "count", "number")
+DIM_KINDS = ("money", "score")
+SAFETY_CATEGORIES = ("self_harm", "medical_emergency", "violence", "legal_emergency")
+MAX_OPTIONS = 4
+MAX_DIMS = 4
+MAX_EVENTS = 12
+MAX_PARAMS = 30
+DEFAULT_SIM = {"agents": 10, "rounds": 6, "storylines": 3}
+SIM_BOUNDS = {"agents": (4, 16), "rounds": (3, 8), "storylines": (1, 4)}
+
+_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+_ID_RE = re.compile(r"[^a-z0-9_]+")
+
+
+# ─────────────────────────────────────────────────────────────── helpers ──
+
+def _parse(raw: str) -> Optional[Dict[str, Any]]:
+    m = _JSON_RE.search(raw or "")
+    if not m:
+        return None
+    txt = m.group(0)
+    for cand in (txt, re.sub(r"//[^\n]*", "", txt)):
+        try:
+            obj = json.loads(cand)
+            return obj if isinstance(obj, dict) else None
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def _num(v: Any) -> Optional[float]:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and abs(x) != float("inf") else None
+
+
+def _sid(v: Any, fallback: str) -> str:
+    s = _ID_RE.sub("_", str(v or "").lower()).strip("_")[:40]
+    return s or fallback
+
+
+def _text(v: Any, cap: int = 120) -> str:
+    return str(v or "").strip()[:cap]
+
+
+def _lang_lbl(lang: str, zh: str, en: str) -> str:
+    return zh if lang == "zh" else en
+
+
+def clamp_sim(sim: Any) -> Dict[str, int]:
+    out = dict(DEFAULT_SIM)
+    if isinstance(sim, dict):
+        for k, (lo, hi) in SIM_BOUNDS.items():
+            x = _num(sim.get(k))
+            if x is not None:
+                out[k] = int(max(lo, min(hi, round(x))))
+    return out
+
+
+# ──────────────────────────────────────────────────────────────── intake ──
+
+def _intake_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You read a PERSONAL DECISION question for a simulation. You never give "
+        "advice. You only structure the question.\n"
+        "Return ONLY this JSON object:\n"
+        "{\n"
+        '  "kind": "decision" | "safety",\n'
+        '  "safety_category": null | "self_harm" | "medical_emergency" | "violence" | "legal_emergency",\n'
+        '  "template": "repeat_attempt" | "generic",\n'
+        '  "summary": "one sentence restating the decision",\n'
+        '  "currency": "USD" | "CNY" | ...,\n'
+        '  "horizon_years": int | null,\n'
+        '  "options": [ {"label": "short label of one choice"} ],\n'
+        '  "inputs": [ {"id": "snake_case", "label": "...", "value": number | null,\n'
+        '               "unit": "money" | "money_per_month" | "money_per_year" | "months" | "years" | "percent" | "count" | "score" | "number",\n'
+        '               "stated": true | false} ],\n'
+        '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
+        '                   "better": "higher" | "lower"} ],\n'
+        '  "variants": [ {"label": "what-if the question asks for", "change": {"<input id>": <new value>}} ]\n'
+        "}\n"
+        "RULES:\n"
+        "- kind = \"safety\" ONLY when the person signals intent to hurt themselves or "
+        "someone else, a medical emergency happening now, or an acute legal emergency "
+        "(arrested, served, a court date this week). An ordinary choice that touches "
+        "health, money or law (which treatment plan, whether to sue a landlord, which "
+        "insurance) is a normal \"decision\".\n"
+        "- template = \"repeat_attempt\" when the choice is: make one more attempt at a "
+        "risky venture (startup, business, creative career) after earlier attempts, "
+        "versus a salaried job / offer. Everything else is \"generic\".\n"
+        "- options: the 2-4 choices the person is weighing, as they would name them. "
+        "If the question names only one course of action, add the implicit "
+        "alternative (\"keep things as they are\"). Empty list only if there is truly "
+        "no choice in the text.\n"
+        "- inputs: copy every number the text states (stated=true), converting units "
+        "('4 万美元' = 40000, '月薪 2 万' = 20000 with unit money_per_month, '$40k' = 40000). "
+        "NEVER invent a value: for up to 4 IMPORTANT numbers the text does not give, "
+        "add an entry with value null and stated=false. Percent values are 0-100.\n"
+        "- dimensions: what the outcome should be judged on for THIS person, 1-4 of "
+        "them. Use kind \"money\" (at most one: net money over the horizon) only when "
+        "money matters to the choice; use kind \"score\" (0-10) for things like "
+        "wellbeing, relationship, health, career growth, regret. Weights 1-5 reflect "
+        "what the text says the person cares about (default 3). Prefer labels where "
+        "higher is better (\"financial security\", not \"financial pressure\"); if a "
+        "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
+        "- variants: only what-ifs the question explicitly asks for, as changes to "
+        "input ids.\n"
+        "- horizon_years: ONLY if the text says how far ahead to compare outcomes (\"over "
+        "the next 10 years\", \"比较 5 年后\"). The length of a program, a course, a lease or an "
+        "attempt (\"a two-year MBA\", \"18 months on the product\") is NOT the horizon — "
+        "record it as an input instead and leave horizon_years null.\n"
+        f"- Write summary and every label in {language}.\n"
+        "No prose."
+    )
+
+
+_UNIT_TO_KIND = {"money": "money", "money_per_month": "money", "money_per_year": "money",
+                 "months": "months", "years": "years", "percent": "ratio",
+                 "count": "count", "score": "score", "number": "number"}
+
+
+def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
+    out, seen = [], set()
+    for i, it in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(it, dict):
+            continue
+        iid = _sid(it.get("id") or it.get("label"), f"input_{i + 1}")
+        if iid in seen:
+            continue
+        unit = str(it.get("unit") or "number").strip().lower()
+        if unit not in _UNIT_TO_KIND:
+            unit = "number"
+        val = _num(it.get("value"))
+        if val is not None and unit == "percent":
+            val = val / 100.0 if val > 1 else val
+            unit = "ratio"
+        seen.add(iid)
+        out.append({"id": iid,
+                    "label": _text(it.get("label") or iid, 60),
+                    "value": val,
+                    "unit": unit if unit != "percent" else "ratio",
+                    "stated": bool(it.get("stated")) and val is not None})
+    return out[:14]
+
+
+def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
+    out, seen, has_money = [], set(), False
+    for i, d in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(d, dict):
+            continue
+        kind = str(d.get("kind") or "score").lower()
+        if kind not in DIM_KINDS:
+            kind = "score"
+        if kind == "money":
+            if has_money:
+                continue
+            has_money = True
+            did = "money"
+        else:
+            did = _sid(d.get("id") or d.get("label"), f"score_{i + 1}")
+            if did == "money":
+                did = "money_score"
+        if did in seen:
+            continue
+        seen.add(did)
+        w = _num(d.get("weight"))
+        better = "lower" if kind == "score" and str(d.get("better") or "").lower() in ("lower", "less", "low", "down") \
+            else "higher"
+        out.append({"id": did, "label": _text(d.get("label") or did, 40), "kind": kind,
+                    "weight": int(max(1, min(5, round(w)))) if w is not None else 3,
+                    "better": better})
+    if not out:
+        out = [{"id": "wellbeing", "label": _lang_lbl(lang, "整体满意度", "Overall wellbeing"),
+                "kind": "score", "weight": 3, "better": "higher"}]
+    return out[:MAX_DIMS]
+
+
+def _clean_options(raw: Any, lang: str) -> List[Dict[str, Any]]:
+    out = []
+    for o in raw if isinstance(raw, list) else []:
+        label = _text(o.get("label") if isinstance(o, dict) else o, 60)
+        if label and label not in [x["label"] for x in out]:
+            out.append({"id": f"o{len(out) + 1}", "label": label})
+    return out[:MAX_OPTIONS]
+
+
+def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
+    ids = {i["id"] for i in inputs}
+    out = []
+    for i, v in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(v, dict):
+            continue
+        ch = v.get("change") if isinstance(v.get("change"), dict) else v.get("profile")
+        if not isinstance(ch, dict):
+            continue
+        clean = {k: _num(x) for k, x in ch.items() if k in ids and _num(x) is not None}
+        if clean:
+            out.append({"key": _sid(v.get("key"), f"v{i + 1}"),
+                        "label": _text(v.get("label"), 60) or _lang_lbl(lang, f"对比 {i + 1}", f"Variant {i + 1}"),
+                        "change": clean})
+    return out[:4]
+
+
+# Startup template: the card shows the startup profile as inputs with fixed ids.
+_STARTUP_INPUTS = [
+    ("age", "年龄", "Age", "years"),
+    ("prior_failures", "之前失败次数", "Past attempts that failed", "count"),
+    ("prior_successes", "之前的小成功", "Past small successes", "count"),
+    ("savings", "存款", "Savings", "money"),
+    ("monthly_burn", "每月生活开支", "Monthly living cost", "money_per_month"),
+    ("offer_salary", "录用年薪", "Job offer (per year)", "money_per_year"),
+    ("attempt_months", "这一次计划做多久（月）", "Next attempt length", "months"),
+    ("horizon_years", "比较几年", "Compare over", "years"),
+]
+
+
+def startup_card(profile_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Express the startup profile in the generic card shape."""
+    lang = profile_info.get("lang") or "en"
+    prof = profile_info.get("profile") or {}
+    provided = set(profile_info.get("provided") or [])
+    inputs = []
+    for k, zl, el, unit in _STARTUP_INPUTS:
+        inputs.append({"id": k, "label": _lang_lbl(lang, zl, el), "value": prof.get(k),
+                       "unit": unit, "stated": k in provided,
+                       "required": k in pf.REQUIRED and k != "monthly_burn",
+                       "estimate_if_empty": k == "monthly_burn"})
+    opts = [{"id": f"o{i + 1}", "label": o.get("label") or ""}
+            for i, o in enumerate(profile_info.get("options") or [])][:2]
+    variants = [{"key": v.get("key"), "label": v.get("label"), "change": v.get("profile") or {}}
+                for v in profile_info.get("variants") or []]
+    return {"inputs": inputs, "options": opts, "variants": variants,
+            "currency": prof.get("currency") or "USD",
+            "horizon_years": prof.get("horizon_years"),
+            "dimensions": [{"id": "money", "label": _lang_lbl(lang, "10 年净资产", "Net worth over the horizon"),
+                            "kind": "money", "weight": 5}]}
+
+
+def startup_profile_from_card(card: Dict[str, Any]) -> Dict[str, Any]:
+    """The inverse of startup_card: the confirmed card → person_profile shape."""
+    vals = {i.get("id"): i.get("value") for i in card.get("inputs") or [] if isinstance(i, dict)}
+    prof = {k: vals.get(k) for k, *_ in _STARTUP_INPUTS}
+    prof["currency"] = card.get("currency") or "USD"
+    opts = card.get("options") or []
+    return {
+        "lang": card.get("lang"),
+        "summary": card.get("summary"),
+        "profile": prof,
+        "provided": [k for k in prof if k != "currency" and prof.get(k) is not None],
+        "options": [{"key": "try", "label": (opts[0] or {}).get("label") if len(opts) > 0 else None},
+                    {"key": "job", "label": (opts[1] or {}).get("label") if len(opts) > 1 else None}]
+        if len(opts) >= 2 and all((o or {}).get("label") for o in opts[:2]) else None,
+        "variants": [{"key": v.get("key"), "label": v.get("label"), "profile": v.get("change") or {}}
+                     for v in card.get("variants") or [] if isinstance(v, dict)],
+    }
+
+
+def safety_message(lang: str, category: Optional[str]) -> str:
+    if lang == "zh":
+        return ("这个问题涉及你或他人的安全，这里不做模拟推演。如果你现在处于危险中，请立即拨打 110 或 120，"
+                "或联系身边可以信任的人。中国大陆可拨打全国心理援助热线 12356。")
+    return ("This question touches your or someone else's safety, so it is not simulated here. If you are "
+            "in danger right now, call your local emergency number or reach someone you trust. In the US "
+            "you can call or text 988 (Suicide & Crisis Lifeline).")
+
+
+def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+    """Intake for the card. Never raises; on model failure it returns a
+    generic, empty card the user can fill by hand."""
+    lang = pf.detect_lang(question)
+    if complete_fn is None:
+        try:
+            from ..llm_adapter import complete as _c  # type: ignore
+            complete_fn = lambda s, u: _c(s, u, temperature=0.1, max_tokens=1800)  # noqa: E731
+        except ImportError:
+            complete_fn = None
+    obj = None
+    if complete_fn is not None:
+        for _ in range(2):
+            try:
+                obj = _parse(complete_fn(_intake_sys(lang), f"Question:\n{question}\n\nOutput the JSON object."))
+            except Exception:  # noqa: BLE001
+                obj = None
+            if obj:
+                break
+    obj = obj or {}
+
+    kind = "safety" if str(obj.get("kind") or "").lower() == "safety" else "decision"
+    if kind == "safety":
+        cat = str(obj.get("safety_category") or "").lower()
+        return {"kind": "safety", "lang": lang, "template": None,
+                "safety_category": cat if cat in SAFETY_CATEGORIES else None,
+                "message": safety_message(lang, cat), "summary": _text(obj.get("summary"), 300)}
+
+    template = str(obj.get("template") or "generic").lower()
+    if template not in TEMPLATES:
+        template = "generic"
+    summary = _text(obj.get("summary") or question, 300)
+    base = {"kind": "decision", "lang": lang, "template": template, "summary": summary,
+            "sim": dict(DEFAULT_SIM), "model_failed": not bool(obj)}
+
+    if template == "repeat_attempt":
+        prof = pf.extract_profile(question, complete_fn)
+        card = startup_card(prof)
+        base.update(card)
+        base["profile"] = prof          # kept for older clients
+        base["missing"] = [i["id"] for i in card["inputs"] if i.get("required") and i.get("value") is None]
+        return base
+
+    inputs = _clean_inputs(obj.get("inputs"), lang)
+    hy = _num(obj.get("horizon_years"))
+    base.update({
+        "currency": (_text(obj.get("currency"), 8) or "USD").upper(),
+        "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
+        "options": _clean_options(obj.get("options"), lang),
+        "inputs": inputs,
+        "dimensions": _clean_dims(obj.get("dimensions"), lang),
+        "variants": _clean_variants(obj.get("variants"), inputs, lang),
+        "missing": [],
+        "thin": is_thin(question, inputs),
+    })
+    return base
+
+
+def is_thin(question: str, inputs: List[Dict[str, Any]]) -> bool:
+    """A one-liner with no numbers ("要不要辞职？"): the model has to supply
+    nearly everything, so the result is general, not about this person."""
+    q = (question or "").strip()
+    short = len(q) < (30 if pf.detect_lang(q) == "zh" else 80)
+    return short and not any(i.get("value") is not None for i in inputs or [])
+
+
+def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
+    """Coerce what the card sent back (or analyze() output) into the shape the
+    run uses. Validates again — the card is user input."""
+    lang = card.get("lang") or pf.detect_lang(question)
+    template = card.get("template") if card.get("template") in TEMPLATES else "generic"
+    out = {"kind": "decision", "lang": lang, "template": template,
+           "summary": _text(card.get("summary") or question, 300),
+           "sim": clamp_sim(card.get("sim")),
+           "currency": (_text(card.get("currency"), 8) or "USD").upper()}
+    if template == "repeat_attempt":
+        prof_info = pf.normalize(startup_profile_from_card(card) if card.get("inputs")
+                                 else (card.get("profile_info") or card), question)
+        out["profile_info"] = prof_info
+        out.update(startup_card(prof_info))
+        return out
+    inputs = []
+    for i in _clean_inputs(card.get("inputs"), lang):
+        # user-confirmed values on the card count as stated
+        src = next((x for x in card.get("inputs") or [] if isinstance(x, dict)
+                    and _sid(x.get("id") or x.get("label"), "") == i["id"]), {})
+        i["stated"] = i["value"] is not None and (bool(src.get("stated")) or bool(src.get("confirmed", True)))
+        inputs.append(i)
+    hy = _num(card.get("horizon_years"))
+    out.update({
+        "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
+        "options": _clean_options(card.get("options"), lang),
+        "inputs": inputs,
+        "dimensions": _clean_dims(card.get("dimensions"), lang),
+        "variants": _clean_variants(card.get("variants"), inputs, lang),
+        "thin": is_thin(question, inputs),
+    })
+    return out
+
+
+# ────────────────────────────────────────────────────── generic model build ──
+
+def _model_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You build a QUANTITATIVE DECISION MODEL for a Monte-Carlo simulation of one "
+        "person's choice. You do not give advice; you write down how each option "
+        "could unfold, with honest uncertainty.\n"
+        "Return ONLY this JSON object:\n"
+        "{\n"
+        '  "horizon_months": int,                // 12-120: long enough to see the CONSEQUENCES, not just the decision period\n'
+        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number",\n'
+        '               "value": number, "low": number, "high": number,\n'
+        '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
+        '  "shared": {"upfront": "<ref>", "monthly": "<ref>"},   // money that is the SAME under every option\n'
+        '  "baseline": [ {"option": "o1", "dimension": "<dimension id>",\n'
+        '                 "monthly": "<param id or number>",   // money dims: this option\'s OWN extra income minus its own costs, per month\n'
+        '                 "upfront": "<param id or number>",   // money dims: one-off amount at the start (negative = cost)\n'
+        '                 "level": "<param id or number>"} ],  // score dims: typical 0-10 level on this path\n'
+        '  "events": [ {"id": "snake_case", "label": "...", "option": "o1" | "all",\n'
+        '               "prob": "<param id>",                  // chance it happens within the window\n'
+        '               "window": [start_month, end_month],\n'
+        '               "effects": [ {"dimension": "<id>", "once": "<ref>", "monthly": "<ref>", "monthly_to": "<ref>", "shift": "<ref>"} ],\n'
+        '               "switch_to": null | "o2"} ]            // the person abandons this option for another\n'
+        "}\n"
+        "RULES:\n"
+        "- One baseline entry per option per dimension. Money baselines use monthly "
+        "and/or upfront; score baselines use level (0-10).\n"
+        "- Money = net worth change over the horizon. Put what is the SAME under every "
+        "option in \"shared\" (starting savings as upfront; income and ordinary living "
+        "costs that do not depend on the choice as monthly). Each option's money baseline "
+        "holds ONLY what differs on that path: rent vs mortgage, a salary that stops or "
+        "changes, tuition, rent saved by living with family, money set aside for a child. "
+        "Money that is NOT spent on one path (a down payment kept, tuition not paid) "
+        "earns investment returns on that path — model them (e.g. a one-off near the "
+        "horizon). Assets still held at the horizon (home value, equity stake) count as "
+        "a one-off event near the end.\n"
+        "- Effects: \"once\" = one-off money; \"monthly_to\" = this option's own monthly "
+        "money BECOMES this value from then on (a new salary after graduating, a new job, "
+        "rent after moving) — use it whenever income or a cost is replaced; \"monthly\" = "
+        "an ADDITIONAL change on top (a raise of X, an extra cost); \"shift\" = change of a "
+        "0-10 score (-10..10). Use only the keys that apply.\n"
+        "- An option where income stops (studying, quitting) has monthly 0 or minus its own "
+        "costs — never \"-salary\": the salary simply is not in that option.\n"
+        "- Every uncertain number is a param with a range [low, high] that a careful "
+        "analyst would defend; probabilities are 0-1. Prefer a param over a bare number.\n"
+        "- ALL money flows are PER MONTH (\"monthly\", \"monthly_to\", baselines): a "
+        "$120k/year cost is 10,000 a month. Name params accordingly; never put a yearly "
+        "figure into a monthly flow. INPUTS already give money per month.\n"
+        "- Amounts are positive params; a reference \"-<param id>\" subtracts one. Costs "
+        "(rent, tuition, mortgage, fees, living costs) are always referenced with a minus: "
+        "\"monthly\": \"-monthly_rent\".\n"
+        "- The person's stated numbers (INPUTS with stated=true) are facts: reuse them by "
+        "their id as params, value=low=high=the stated value. INPUTS with value null "
+        "must be estimated: give them a value and range.\n"
+        "- 3-10 events in total, the ones that decide how each option turns out (the "
+        "good and the bad). Use switch_to for giving up / falling back.\n"
+        "- Horizon: the payoff of most life choices comes AFTER the transition (a degree "
+        "pays after graduation, a move after settling in). Choose horizon_months so it "
+        "runs at least 3 years past the last event window; career, education, housing "
+        "and family decisions usually need 60-120 months.\n"
+        "- Score dimensions follow their \"better\" direction: for better=\"lower\" a "
+        "higher level means a worse outcome (e.g. more stress).\n"
+        "- Ground every number in the question, the world and common knowledge; do "
+        "not make one option look good to be encouraging.\n"
+        f"- Write labels and rationale in {language}.\n"
+        "No prose."
+    )
+
+
+def monthly_inputs(inputs: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
+    """The engine runs per month. Annual money inputs (a $220k salary) are
+    converted here, once, so the model never mixes a yearly figure into a
+    monthly flow — a 12x error the model made otherwise."""
+    out = []
+    for i in inputs or []:
+        j = dict(i)
+        if j.get("unit") == "money_per_year":
+            if j.get("value") is not None:
+                j["value"] = float(j["value"]) / 12.0
+            j["unit"] = "money_per_month"
+            j["label"] = f"{j['label']}{'（月均）' if lang == 'zh' else ' (per month)'}"
+            j["converted_from_year"] = True
+        out.append(j)
+    return out
+
+
+def monthly_intake(intake: Dict[str, Any]) -> Dict[str, Any]:
+    """The intake with annual money inputs (and what-ifs on them) per month."""
+    lang = intake.get("lang") or "en"
+    inputs = monthly_inputs(intake.get("inputs") or [], lang)
+    yearly = {i["id"] for i in inputs if i.get("converted_from_year")}
+    variants = []
+    for v in intake.get("variants") or []:
+        ch = {k: (float(x) / 12.0 if k in yearly else x) for k, x in (v.get("change") or {}).items()}
+        variants.append({**v, "change": ch})
+    return {**intake, "inputs": inputs, "variants": variants}
+
+
+class ModelBuildError(RuntimeError):
+    """The model could not produce a usable decision model twice in a row."""
+
+
+def _ref(v: Any, params: Dict[str, Any]) -> Any:
+    """A reference is a param id, "-<param id>" (its negative — stated
+    amounts are positive, costs subtract them), or a number; else None."""
+    if isinstance(v, str):
+        s = v.strip()
+        neg = s.startswith("-") and not _num(s)
+        k = _sid(s[1:] if neg else s, "")
+        if k in params:
+            return ("-" + k) if neg else k
+        return _num(s)
+    return _num(v)
+
+
+def ref_pid(v: Any) -> Optional[str]:
+    """The param id a reference points at (sign stripped), or None."""
+    if isinstance(v, str):
+        return v[1:] if v.startswith("-") else v
+    return None
+
+
+_KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0),
+                "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6)}
+
+
+def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    params: Dict[str, Dict[str, Any]] = {}
+    for i, p in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(p, dict):
+            continue
+        pid = _sid(p.get("id") or p.get("label"), f"p{i + 1}")
+        if pid in params:
+            continue
+        kind = str(p.get("kind") or "number").lower()
+        if kind not in PARAM_KINDS:
+            kind = "number"
+        val = _num(p.get("value"))
+        if val is None:
+            continue
+        lo, hi = _num(p.get("low")), _num(p.get("high"))
+        b = _KIND_BOUNDS.get(kind)
+        if b:
+            val = max(b[0], min(b[1], val))
+        lo = val if lo is None else min(lo, val)
+        hi = val if hi is None else max(hi, val)
+        if b:
+            lo, hi = max(b[0], lo), min(b[1], hi)
+        src = str(p.get("source") or "")
+        cites = sorted({int(n) for n in re.findall(r"\[(\d+)\]", src) if 1 <= int(n) <= len(sources)})
+        params[pid] = {"id": pid, "label": _text(p.get("label") or pid, 60), "kind": kind,
+                       "value": val, "low": lo, "high": hi,
+                       "source_kind": "web" if cites else "model_estimate", "citations": cites,
+                       "rationale": _text(p.get("rationale"), 200)}
+        if len(params) >= MAX_PARAMS:
+            break
+    # stated inputs are facts; unstated ones keep the model's estimate (labelled)
+    for inp in inputs:
+        kind = _UNIT_TO_KIND.get(inp.get("unit") or "number", "number")
+        if inp.get("unit") == "money_per_year" and kind == "money":
+            kind = "money"
+        if inp.get("value") is not None and inp.get("stated"):
+            v = float(inp["value"])
+            params[inp["id"]] = {"id": inp["id"], "label": inp["label"], "kind": kind,
+                                 "value": v, "low": v, "high": v, "source_kind": "user",
+                                 "citations": [], "rationale": "", "unit": inp.get("unit")}
+        elif inp["id"] in params:
+            params[inp["id"]]["source_kind"] = params[inp["id"]].get("source_kind") or "model_estimate"
+            params[inp["id"]]["estimated_input"] = True
+            params[inp["id"]]["unit"] = inp.get("unit")
+    return params
+
+
+def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
+                   sources: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    """→ (model or None, problems). The model is only returned when every
+    option has a baseline for every dimension and at least one event exists."""
+    problems: List[str] = []
+    if not isinstance(obj, dict):
+        return None, ["not a JSON object"]
+    sources = sources or []
+    options = intake["options"]
+    dims = intake["dimensions"]
+    opt_ids = {o["id"] for o in options}
+    dim_by = {d["id"]: d for d in dims}
+    params = _clean_params(obj.get("params"), intake.get("inputs") or [], sources)
+
+    hm = _num(obj.get("horizon_months"))
+    user_horizon = bool(intake.get("horizon_years"))
+    if user_horizon:
+        hm = intake["horizon_years"] * 12
+    horizon = int(max(12, min(120, round(hm)))) if hm else 60
+    if not user_horizon:
+        # the payoff comes after the transition: look at least 3 years past the
+        # latest event start, or events at the edge never count
+        starts = []
+        for e in obj.get("events") or []:
+            w = e.get("window") if isinstance(e, dict) and isinstance(e.get("window"), list) else None
+            x = _num(w[0]) if w else None
+            if x is not None:
+                starts.append(x)
+        if starts and max(starts) + 36 > horizon:
+            horizon = int(min(120, max(starts) + 36))
+
+    baseline: Dict[str, Dict[str, Dict[str, Any]]] = {o: {} for o in opt_ids}
+    for b in obj.get("baseline") or []:
+        if not isinstance(b, dict):
+            continue
+        o, d = str(b.get("option") or ""), _sid(b.get("dimension"), "")
+        if o not in opt_ids or d not in dim_by:
+            continue
+        if dim_by[d]["kind"] == "money":
+            entry = {"monthly": _ref(b.get("monthly"), params), "upfront": _ref(b.get("upfront"), params)}
+        else:
+            entry = {"level": _ref(b.get("level"), params)}
+        baseline[o][d] = entry
+    for o in opt_ids:
+        for d, dm in dim_by.items():
+            e = baseline[o].get(d)
+            if e is None or all(v is None for v in e.values()):
+                problems.append(f"missing baseline for option {o} / dimension {d}")
+
+    sh = obj.get("shared") if isinstance(obj.get("shared"), dict) else {}
+    shared = {"upfront": _ref(sh.get("upfront"), params), "monthly": _ref(sh.get("monthly"), params)}
+
+    events = []
+    seen = set()
+    for i, e in enumerate(obj.get("events") or []):
+        if not isinstance(e, dict):
+            continue
+        eid = _sid(e.get("id") or e.get("label"), f"e{i + 1}")
+        if eid in seen:
+            continue
+        opt = str(e.get("option") or "all")
+        if opt != "all" and opt not in opt_ids:
+            problems.append(f"event {eid}: unknown option {opt}")
+            continue
+        prob = _ref(e.get("prob"), params)
+        if prob is None:
+            problems.append(f"event {eid}: prob must be a param id or a number")
+            continue
+        if isinstance(prob, float):
+            prob = max(0.0, min(1.0, prob))
+        w = e.get("window") if isinstance(e.get("window"), list) else [0, horizon]
+        w0 = _num(w[0]) if len(w) > 0 else 0
+        w1 = _num(w[1]) if len(w) > 1 else horizon
+        w0 = max(0.0, min(float(horizon), w0 if w0 is not None else 0.0))
+        w1 = max(w0, min(float(horizon), w1 if w1 is not None else float(horizon)))
+        effs = []
+        for ef in e.get("effects") or []:
+            if not isinstance(ef, dict):
+                continue
+            d = _sid(ef.get("dimension"), "")
+            if d not in dim_by:
+                continue
+            if dim_by[d]["kind"] == "money":
+                ent = {"dimension": d, "once": _ref(ef.get("once"), params),
+                       "monthly": _ref(ef.get("monthly"), params),
+                       "monthly_to": _ref(ef.get("monthly_to"), params)}
+                if ent["once"] is None and ent["monthly"] is None and ent["monthly_to"] is None:
+                    continue
+            else:
+                sh = _ref(ef.get("shift"), params)
+                if sh is None:
+                    continue
+                ent = {"dimension": d, "shift": sh}
+            effs.append(ent)
+        sw = e.get("switch_to")
+        sw = str(sw) if sw in opt_ids and sw != opt else None
+        if not effs and not sw:
+            problems.append(f"event {eid}: no usable effects")
+            continue
+        seen.add(eid)
+        events.append({"id": eid, "label": _text(e.get("label") or eid, 80), "option": opt,
+                       "prob": prob, "window": [w0, w1], "effects": effs, "switch_to": sw})
+        if len(events) >= MAX_EVENTS:
+            break
+    if not events:
+        problems.append("no usable events")
+
+    for md in [d for d, dd in dim_by.items() if dd["kind"] == "money"]:
+        def _nz(v):
+            return v is not None and (isinstance(v, str) or abs(v) > 1e-9)
+        opt_cash = any(_nz(v) for o in opt_ids for v in (baseline[o].get(md) or {}).values())
+        ev_cash = any(ef["dimension"] == md for e in events for ef in e["effects"])
+        if not opt_cash and not ev_cash:
+            problems.append(f"missing baseline: money dimension {md} has no option-specific cash flows "
+                            "— every option's own income and costs must be modelled")
+    if problems and (not events or any(p.startswith("missing baseline") for p in problems)):
+        return None, problems
+    # every param a model references must exist (refs were resolved above);
+    # drop params nothing uses except the person's own inputs
+    used = set()
+    for o in baseline.values():
+        for e in o.values():
+            used.update(ref_pid(v) for v in e.values() if isinstance(v, str))
+    used.update(ref_pid(v) for v in shared.values() if isinstance(v, str))
+    for e in events:
+        if isinstance(e["prob"], str):
+            used.add(ref_pid(e["prob"]))
+        for ef in e["effects"]:
+            used.update(ref_pid(v) for k, v in ef.items() if k != "dimension" and isinstance(v, str))
+    input_ids = {i["id"] for i in intake.get("inputs") or []}
+    params = {k: v for k, v in params.items() if k in used or k in input_ids}
+    for k, v in params.items():
+        v["used"] = k in used
+
+    model = {"template": "generic", "lang": intake.get("lang"), "currency": intake.get("currency") or "USD",
+             "summary": intake.get("summary"), "horizon_months": horizon,
+             "options": options, "dimensions": dims, "params": params,
+             "shared": shared, "baseline": baseline, "events": events,
+             "variants": intake.get("variants") or []}
+    return model, problems
+
+
+_COST_WORDS = re.compile(r"cost|rent|fee|tuition|expense|spend|mortgage|payment|price|bill|"
+                         r"租|费|支出|开销|开支|月供|房贷|花销|花费|成本|学费|生活费", re.I)
+_MONEY_UNITS = ("money", "money_per_month", "money_per_year")
+
+
+def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
+    """Deterministic checks the LLM keeps getting wrong. Not fatal on their own;
+    they drive the repair and review rounds and are reported if they remain."""
+    out = []
+    money = {d["id"] for d in model["dimensions"] if d["kind"] == "money"}
+    if not money:
+        return out
+    used = {k for k, p in model["params"].items() if p.get("used")}
+    for i in intake.get("inputs") or []:
+        # every money number the intake singled out — stated or to be estimated —
+        # has to move some option's money, or the model ignores what matters
+        if i.get("unit") in _MONEY_UNITS and i["id"] not in used:
+            shown = f" = {i['value']:g}" if i.get("value") is not None else ""
+            who = "the person's stated number" if i.get("stated") else "the key number"
+            out.append(f"{who} \"{i['label']}\" ({i['id']}{shown}) is never used — "
+                       f"it must enter the money of the option(s) it belongs to")
+    flows = []                                   # (ref, where, kind)
+    for o, dims in model["baseline"].items():
+        for d, e in dims.items():
+            if d in money:
+                flows += [(e.get(k), f"baseline {o}.{k}", "base") for k in ("monthly", "upfront")]
+    for k in ("monthly", "upfront"):
+        flows.append(((model.get("shared") or {}).get(k), f"shared.{k}", "base"))
+    for e in model["events"]:
+        for ef in e["effects"]:
+            if ef["dimension"] in money:
+                flows += [(ef.get(k), f"event {e['id']}.{k}", k) for k in ("once", "monthly", "monthly_to")]
+    income_re = re.compile(r"saved|saving|省|结余|income|收入|salary|薪|wage|pay\b|工资", re.I)
+    seen = set()
+    for ref, where, kind in flows:
+        if not isinstance(ref, str) or ref in seen:
+            continue
+        neg = ref.startswith("-")
+        pid = ref[1:] if neg else ref
+        p = model["params"].get(pid) or {}
+        text = f"{pid} {p.get('label', '')}"
+        is_income = bool(income_re.search(text))
+        if not neg and p.get("value", 0) > 0 and _COST_WORDS.search(text) and not is_income:
+            seen.add(ref)
+            out.append(f"\"{p.get('label', pid)}\" ({pid}) looks like a cost but adds money in {where}; "
+                       f"costs must subtract — reference it as \"-{pid}\"")
+        elif neg and kind == "base" and is_income and p.get("value", 0) > 0:
+            seen.add(ref)
+            out.append(f"{where} subtracts an income (\"{p.get('label', pid)}\"); an option without that "
+                       f"income simply leaves it out (monthly 0 or its own costs)")
+    # a yearly figure used as a monthly flow (12x too big)
+    year_re = re.compile(r"annual|yearly|per year|/yr|年薪|每年|年收入|年开销|年支出|全年", re.I)
+    for ref, where, kind in flows:
+        if kind in ("base", "monthly", "monthly_to") and isinstance(ref, str) and where.endswith(
+                ("monthly", "monthly_to")):
+            pid = ref.lstrip("-")
+            p = model["params"].get(pid) or {}
+            if year_re.search(f"{pid} {p.get('label', '')}") and not re.search(r"月|month", p.get("label", ""), re.I):
+                out.append(f"\"{p.get('label', pid)}\" ({pid}) is a yearly figure used as a MONTHLY flow in {where}; "
+                           f"use a per-month param (divide by 12)")
+    # a new salary ADDED on top of a path that already earns a salary
+    salary_re = re.compile(r"salary|薪|工资", re.I)
+    raise_re = re.compile(r"raise|bonus|increase|加薪|涨薪|奖金|增幅|上涨", re.I)
+
+    def _is_salary(ref):
+        if not isinstance(ref, str) or ref.startswith("-"):
+            return False
+        p = model["params"].get(ref) or {}
+        t = f"{ref} {p.get('label', '')}"
+        return p.get("value", 0) > 0 and bool(salary_re.search(t)) and not raise_re.search(t)
+    for e in model["events"]:
+        if e["option"] == "all":
+            continue
+        for d in money:
+            base_m = ((model["baseline"].get(e["option"]) or {}).get(d) or {}).get("monthly")
+            if not _is_salary(base_m):
+                continue
+            for ef in e["effects"]:
+                if ef["dimension"] == d and _is_salary(ef.get("monthly")):
+                    p = model["params"][ef["monthly"]]
+                    out.append(f"event {e['id']} ADDS a salary (\"{p.get('label')}\") on top of the salary already "
+                               f"in that option; if it replaces the old salary use \"monthly_to\"")
+    # a money result that never varies across lives is missing its uncertainty
+    try:
+        try:
+            from . import generic_engine as ge
+        except ImportError:
+            import generic_engine as ge  # type: ignore
+        r = ge.run_model(model, sims=300, with_flips=False, variants=[])
+        for o in model["options"]:
+            for d in money:
+                x = r["per_option"][o["id"]]["dims"][d]
+                if abs(x["p90"] - x["p10"]) <= max(1.0, abs(x["p50"]) * 1e-4):
+                    out.append(f"the money of \"{o['label']}\" is the same in every simulated life "
+                               f"({x['p50']:,.0f}) — a real uncertainty of that path is missing")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _review_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You REVIEW a quantitative decision model before it is simulated. You get the "
+        "question, the model (JSON) and a quick simulation of it. Find modelling "
+        "mistakes and return the corrected model.\n"
+        "CHECKLIST:\n"
+        "1. Money: each option's money must include ALL of that option's own recurring "
+        "income and costs (rent vs mortgage, salary vs none, rent saved by living with "
+        "family, tuition…) — two options sharing one 'surplus' figure is almost always "
+        "wrong. Money is the change in net worth over the horizon, so assets held at the "
+        "end (home equity, investments and their returns, equity stakes) must be counted, "
+        "e.g. as a one-off event near the horizon.\n"
+        "2. A money or score result that is identical in the 10th and 90th percentile "
+        "means a real uncertainty is missing (prices, returns, raises, job loss…): add it.\n"
+        "3. Score levels (0-10) must be plausible for THIS person, with ranges that admit "
+        "real doubt (usually at least ±1.5). Respect each dimension's better direction.\n"
+        "4. Event probabilities and timing must be realistic; payoffs that happen after "
+        "the decision period must fall inside the horizon.\n"
+        "5. Keep the person's stated numbers exactly; keep option and dimension ids.\n"
+        "6. Money that is the same under every option belongs in \"shared\"; option "
+        "baselines carry only what differs. Two options whose money never differs "
+        "probably miss each option's own costs.\n"
+        "7. A new salary or a replaced cost is \"monthly_to\" (becomes), not \"monthly\" "
+        "(adds on top) — adding a new salary on top of the old one double counts.\n"
+        "Return ONLY this JSON object:\n"
+        '{"changes": ["one line per fix"], "model": { same schema as the input model }}\n'
+        "If nothing needs fixing, return the model unchanged with an empty changes list.\n"
+        f"Write labels, rationale and changes in {language}. No prose."
+    )
+
+
+def to_raw(model: Dict[str, Any]) -> Dict[str, Any]:
+    """Validated model → the LLM-facing schema (for the review round)."""
+    params = [{k: p.get(k) for k in ("id", "label", "kind", "value", "low", "high", "rationale")}
+              | {"source": "model estimate" if p.get("source_kind") != "web"
+                 else " ".join(f"[{n}]" for n in p.get("citations") or [])}
+              for p in model["params"].values()]
+    baseline = []
+    for o, dims in model["baseline"].items():
+        for d, e in dims.items():
+            baseline.append({"option": o, "dimension": d, **{k: v for k, v in e.items() if v is not None}})
+    events = [{k: e[k] for k in ("id", "label", "option", "prob", "window", "effects", "switch_to")}
+              for e in model["events"]]
+    return {"horizon_months": model["horizon_months"], "params": params,
+            "shared": {k: v for k, v in (model.get("shared") or {}).items() if v is not None},
+            "baseline": baseline, "events": events}
+
+
+def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        from . import generic_engine as ge
+    except ImportError:
+        import generic_engine as ge  # type: ignore
+    r = ge.run_model(model, sims=1000, with_flips=False, variants=[])
+    out = {}
+    for o in model["options"]:
+        po = r["per_option"][o["id"]]
+        out[o["label"]] = {
+            "best_overall_share": round(po["p_best"], 3),
+            **{d["label"]: {k: round(po["dims"][d["id"]][k], 2) for k in ("p10", "p50", "p90")}
+               for d in model["dimensions"]},
+            "events_happen": {e["label"]: round(po["event_rates"][e["id"]], 3)
+                              for e in model["events"] if e["id"] in po["event_rates"]},
+        }
+    return out
+
+
+def review_model(question: str, intake: Dict[str, Any], model: Dict[str, Any],
+                 complete_fn: CompleteFn, known: Optional[List[str]] = None) -> Tuple[Dict[str, Any], List[str]]:
+    """One self-check round. Returns (model, changes); the original model when
+    the review fails or produces something that does not validate."""
+    lang = intake.get("lang") or "en"
+    try:
+        diag = _diagnostics(model)
+        user = (f"Question:\n{question}\n\n"
+                + (("KNOWN PROBLEMS found by code — these MUST be fixed in the JSON you return "
+                    "(saying so in changes is not enough):\n- " + "\n- ".join(known) + "\n\n") if known else "")
+                +
+                f"OPTIONS: {json.dumps(intake['options'], ensure_ascii=False)}\n"
+                f"DIMENSIONS: {json.dumps(intake['dimensions'], ensure_ascii=False)}\n"
+                f"INPUTS: {json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+                f"MODEL:\n{json.dumps(to_raw(model), ensure_ascii=False)}\n\n"
+                f"QUICK SIMULATION (1,000 lives, per option):\n{json.dumps(diag, ensure_ascii=False)}\n\n"
+                "Output the JSON object.")
+        obj = _parse(complete_fn(_review_sys(lang), user)) or {}
+        raw = obj.get("model") if isinstance(obj.get("model"), dict) else None
+        if not raw:
+            return model, []
+        fixed, problems = validate_model(raw, intake, model.get("sources") or [])
+        if fixed is None:
+            return model, []
+        changes = [str(c)[:200] for c in obj.get("changes") or [] if str(c).strip()][:12]
+        return fixed, changes
+    except Exception:  # noqa: BLE001
+        return model, []
+
+
+def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str, Any]] = None,
+                complete_fn: Optional[CompleteFn] = None,
+                search_fn: Optional[Callable[[str], Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Generic template: LLM drafts, code validates, one repair round. Raises
+    ModelBuildError when no usable model comes back — a run about a model we
+    could not build is worse than a clear failure."""
+    lang = intake.get("lang") or "en"
+    intake = monthly_intake(intake)          # the engine runs per month
+    if complete_fn is None:
+        from ..llm_adapter import complete as _c  # type: ignore
+        complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=4000)  # noqa: E731
+    sources: List[Dict[str, Any]] = []
+    ev_text = ""
+    if search_fn is not None:
+        try:
+            res = search_fn(f"{intake.get('summary') or question} statistics probability outcomes") or {}
+            lines = []
+            for r in (res.get("results") or [])[:5]:
+                n = len(sources) + 1
+                sources.append({"n": n, "title": str(r.get("title") or "")[:160], "url": str(r.get("url") or "")})
+                lines.append(f"[{n}] {r.get('title', '')} — {r.get('url', '')}\n    {str(r.get('content') or '')[:500]}")
+            ev_text = "\n".join(lines)
+        except Exception:  # noqa: BLE001
+            ev_text = ""
+    world_brief = ""
+    if world:
+        world_brief = json.dumps({"summary": world.get("summary"),
+                                  "nodes": [f"{n.get('name')}: {n.get('role', '')}" for n in world.get("nodes", [])],
+                                  "key_variables": world.get("key_variables"),
+                                  "risks": world.get("risks")}, ensure_ascii=False)
+    user = (f"Question:\n{question}\n\n"
+            f"OPTIONS (use these ids):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
+            f"DIMENSIONS (use these ids):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
+            f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+            f"Currency: {intake.get('currency') or 'USD'}\n"
+            f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
+            f"Person-centred world:\n{world_brief}\n\n"
+            + (f"Search results:\n{ev_text}\n\n" if ev_text else
+               "No web search results — every source is \"model estimate\".\n\n")
+            + "Output the JSON object.")
+    # Every model that validates is a candidate, scored by the code checks;
+    # the best one wins (a later round can make a model worse).
+    cands: List[Dict[str, Any]] = []          # {"model", "soft", "problems", "changes", "stage"}
+
+    def add(m, probs, changes, stage):
+        m["sources"] = sources
+        c = {"model": m, "soft": soft_checks(m, intake), "problems": probs, "changes": changes, "stage": stage}
+        cands.append(c)
+        return c
+
+    # 1) draft until it validates and the code checks pass (≤3 calls)
+    last_problems: List[str] = []
+    for attempt in range(3):
+        try:
+            obj = _parse(complete_fn(_model_sys(lang), user))
+        except Exception as e:  # noqa: BLE001
+            last_problems = [f"model call failed: {e}"]
+            continue
+        cand, probs = validate_model(obj or {}, intake, sources)
+        if cand is None:
+            last_problems = probs
+            user += ("\n\nYour previous JSON could not be used: " + "; ".join(probs[:8])
+                     + ". Fix these and output the full JSON object again.")
+            continue
+        c = add(cand, probs, [], f"draft {attempt + 1}")
+        if not c["soft"]:
+            break
+        user += ("\n\nYour previous JSON has modelling errors: " + "; ".join(c["soft"][:8])
+                 + ". Fix these and output the full JSON object again.")
+    if not cands:
+        raise ModelBuildError("could not build a usable decision model: " + "; ".join(last_problems[:6]))
+
+    # 2) review the best draft against the checklist + what the code finds;
+    #    a second review only if code-detectable problems remain
+    best = min(cands, key=lambda c: len(c["soft"]))
+    cur = best
+    for i in range(2):
+        reviewed, ch = review_model(question, intake, cur["model"], complete_fn, cur["soft"] or None)
+        if reviewed is cur["model"]:
+            break
+        cur = add(reviewed, cur["problems"], cur["changes"] + ch, f"review {i + 1}")
+        if not cur["soft"]:
+            break
+    # fewest problems wins; ties go to the later (reviewed) candidate
+    win = min(reversed(cands), key=lambda c: len(c["soft"]))
+    model = win["model"]
+    if win["stage"].startswith("review"):
+        model["draft_before_review"] = to_raw(best["model"])
+    model["review_changes"] = list(dict.fromkeys(win["changes"]))[:12]
+    model["open_problems"] = win["soft"]
+    model["build_trace"] = [{"stage": c["stage"], "problems": len(c["soft"])} for c in cands]
+    model["searched"] = search_fn is not None
+    model["validation_notes"] = win["problems"]
+    return model
