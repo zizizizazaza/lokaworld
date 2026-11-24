@@ -25,7 +25,7 @@ import {
 import {
   PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
-  normalizeCard, inputParsed, fmtPct, fmtMoney, fmtParam,
+  normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
 } from './studio_personal.js';
 import { renderInlineChart, CHART_TITLES, hasChartData, renderExhibit } from '../components/inline-charts.js';
 import { buildReportChatPayload, streamReportChat } from '../lib/report_chat.js';
@@ -3444,7 +3444,11 @@ export function createStudio(onExit, onProfile) {
     }));
     askSlot.querySelectorAll('input[data-sim]').forEach((inp) => inp.addEventListener('input', () => {
       P.sim = P.sim || {};
-      P.sim[inp.dataset.sim] = inp.value === '' ? null : +inp.value;
+      P.sim[inp.dataset.sim] = +inp.value;
+      const lbl = askSlot.querySelector(`[data-simv="${inp.dataset.sim}"]`);
+      if (lbl) lbl.textContent = inp.value;
+      const est = askSlot.querySelector('[data-simest]');
+      if (est) est.textContent = simEstimate(P.sim);
     }));
     askSlot.querySelectorAll('[data-delvar]').forEach((b) => b.addEventListener('click', () => {
       P.variants.splice(+b.dataset.delvar, 1);
