@@ -320,60 +320,111 @@ def test_intake_horizon_rule_and_dimension_direction_survive_normalize():
     card = dm.normalize_card({"template": "generic", "lang": "zh", "options": [{"label": "A"}, {"label": "B"}],
                               "inputs": [{"id": "rate", "label": "比例", "value": 40, "unit": "percent", "stated": True}],
                               "dimensions": [{"id": "regret", "label": "后悔", "kind": "score", "better": "lower"}],
-                              "sim": {"agents": 99, "rounds": 0}}, Q)
+                              "sim": {"agents": 999, "rounds": 0}}, Q)
     assert card["inputs"][0]["value"] == 0.4 and card["inputs"][0]["unit"] == "ratio"
     assert card["dimensions"][0]["better"] == "lower"
-    assert card["sim"] == {"agents": 16, "rounds": 3, "storylines": 3}
+    assert card["sim"] == {"agents": 200, "rounds": 3, "storylines": 3}
 
 
 # ─────────────────────────────────────────────────────────── agent layer ──
 
-def _cast():
+def _cast(n_recruiters=1):
+    rec = [{"id": f"recruiters__{i + 1}", "name": f"招聘方{i + 1}", "persona": ""} for i in range(n_recruiters)] \
+        if n_recruiters > 1 else [{"id": "recruiters", "name": "招聘方", "persona": ""}]
     return {"protagonist": {"name": "我", "persona": "",
                             "choices": [{"id": "go", "label": "坚持", "effects": {"p": 0.5}},
                                         {"id": "wait", "label": "观望", "effects": {}}]},
-            "agents": [{"id": "a", "name": "伴侣", "kind": "person", "persona": "",
-                        "choices": [{"id": "up", "label": "支持", "effects": {"p": 1.0, "fixed": 1.0}},
-                                    {"id": "down", "label": "反对", "effects": {"p": -1.0}}]}]}
+            "roles": [{"id": "a", "name": "伴侣", "kind": "person", "collective": False, "influence": 3,
+                       "persona": "", "members": [{"id": "a", "name": "伴侣", "persona": ""}],
+                       "choices": [{"id": "up", "label": "支持", "effects": {"p": 1.0, "fixed": 1.0}},
+                                   {"id": "down", "label": "反对", "effects": {"p": -1.0}}]},
+                      {"id": "recruiters", "name": "招聘方", "kind": "organization", "collective": True,
+                       "influence": 3, "persona": "", "members": rec,
+                       "choices": [{"id": "hire", "label": "给offer", "effects": {"p": -1.0}},
+                                   {"id": "wait", "label": "观望", "effects": {}}]}]}
+
+
+def _resp(agent_id, role_id, choice, label):
+    return {"agent_id": agent_id, "role_id": role_id, "name": agent_id, "choice": choice,
+            "choice_label": label, "probs": {choice: 1.0}, "say": ""}
 
 
 def test_calibration_stays_inside_range_and_skips_fixed_params():
     params = {"p": {"label": "p", "value": 0.5, "low": 0.4, "high": 0.6},
               "fixed": {"label": "f", "value": 1.0, "low": 1.0, "high": 1.0}}
     stories = [{"label": "A", "weight": 1.0, "log": [
-        {"label": "r1", "responses": [{"agent_id": "a", "name": "伴侣", "choice": "up", "choice_label": "支持",
-                                       "probs": {"up": 1.0}, "say": ""}],
-         "decision": {"agent_id": "protagonist", "name": "我", "choice": "go", "choice_label": "坚持",
-                      "probs": {"go": 1.0}, "say": ""}}]}]
+        {"label": "r1", "responses": [_resp("a", "a", "up", "支持")],
+         "decision": {**_resp("protagonist", "protagonist", "go", "坚持")}}]}]
     cal = la.calibrate(params, _cast(), stories)
     assert "fixed" not in cal
     c = cal["p"]
     assert 0.5 < c["after"] <= 0.6 and c["drivers"]
-    # all-out push on every response cannot pass the bound
-    stories[0]["log"] *= 50
+    stories[0]["log"] *= 50                         # an all-out push cannot pass the bound
     assert la.calibrate(params, _cast(), stories)["p"]["after"] <= 0.6
 
 
-def test_rounds_tag_replies_with_their_storyline_post():
+def test_a_big_group_does_not_outvote_a_single_person():
+    """The partner pushes p up; the recruiters push it down. With 1 recruiter
+    or 40, the result is the same — a role counts once, by its influence."""
+    params = {"p": {"label": "p", "value": 0.5, "low": 0.0, "high": 1.0}}
+
+    def run(n):
+        cast = _cast(n)
+        resp = [_resp("a", "a", "up", "支持")] + [_resp(m["id"], "recruiters", "hire", "给offer")
+                                                 for m in cast["roles"][1]["members"]]
+        return la.calibrate(params, cast, [{"label": "A", "weight": 1, "log": [{"label": "r1", "responses": resp}]}])["p"]
+    one, forty = run(1), run(40)
+    assert one["signal"] == pytest.approx(0.0) and forty["signal"] == pytest.approx(0.0)
+    assert forty["after"] == pytest.approx(one["after"])
+    assert "40/40" in " ".join(d["agent"] for d in forty["drivers"])
+
+
+def test_allocate_gives_extra_agents_to_collective_roles_by_influence():
+    roles = [{"id": "spouse", "kind": "person", "collective": False, "influence": 5},
+             {"id": "boss", "kind": "person", "collective": False, "influence": 4},
+             {"id": "recruiters", "kind": "organization", "collective": True, "influence": 4},
+             {"id": "customers", "kind": "market", "collective": True, "influence": 2}]
+    a = la.allocate(roles, 49)
+    assert sum(a.values()) == 49 and a["spouse"] == 1 and a["boss"] == 1
+    assert a["recruiters"] > a["customers"] > 1
+    small = la.allocate(roles, 2)
+    assert small == {"spouse": 1, "boss": 1}
+
+
+def test_members_get_distinct_names_and_fallbacks():
+    role = {"id": "rec", "name": "招聘方", "persona": "p"}
+    ms = la.expand_members(role, 5, "zh", lambda s, u: '{"members": [{"name": "外企HR"}, {"name": "外企HR"}]}')
+    assert len(ms) == 5 and len({m["name"] for m in ms}) == 5
+    assert ms[0]["id"] == "rec__1" and ms[2]["name"].startswith("招聘方")
+    assert la.expand_members(role, 1, "zh", None) == [{"id": "rec", "name": "招聘方", "persona": "p"}]
+
+
+def test_rounds_batch_members_and_tag_replies_with_their_storyline_post():
     stories = [{"key": k, "label": f"故事线 {k}", "premise": "", "weight": 1.0,
                 "rounds": [{"label": "第 1 阶段", "facts": [f"事实{k}"]}]} for k in "AB"]
+    calls = []
 
     def llm(s, u):
-        return '{"choice": "up", "probs": {"up": 0.7, "down": 0.3}, "say": "好"}' if "伴侣" in u.split("\n")[0] \
-            else '{"choice": "go", "probs": {"go": 1}, "say": "走"}'
-    out = la.run_rounds(Q, "MBA?", "zh", _cast(), stories, llm, max_workers=4)
-    posts = {a["action_args"]["content"][:60]: a for a in out["actions"] if a["action_type"] == "CREATE_POST"}
+        calls.append(s[:24])
+        if "You play the MEMBERS" in s:
+            if "伴侣" in u.split("\n")[0]:
+                return _members_answer(u, {"up": 0.7, "down": 0.3}, "好")
+            return _members_answer(u, {"hire": 1.0}, "来面试")
+        return '{"choice": "go", "probs": {"go": 1}, "say": "走"}'
+    cast = _cast(30)                                  # 30 recruiters → 3 batches per storyline
+    out = la.run_rounds(Q, "MBA?", "zh", cast, stories, llm, max_workers=4)
+    group_calls = sum(1 for c in calls if c.startswith("You play the MEMBERS"))
+    assert group_calls == 2 * (1 + 3)                 # (partner + 3 recruiter batches) × 2 storylines
+    assert out["stats"]["members_missing"] == 0
+    posts = {a["action_args"]["content"][:60] for a in out["actions"] if a["action_type"] == "CREATE_POST"}
     assert len(posts) == 2
-    for a in out["actions"]:
-        if a["action_type"] == "CREATE_COMMENT":
-            assert a["action_args"]["post_content"] in posts
     for s in stories:
         rd = s["log"][0]
-        assert rd["responses"][0]["choice"] == "up" and rd["decision"]["choice"] == "go"
+        assert len(rd["responses"]) == 31 and rd["decision"]["choice"] == "go"
         post = next(p for p in posts if s["label"] in p)
         mine = [a for a in out["actions"] if a["action_type"] == "CREATE_COMMENT"
                 and a["action_args"]["post_content"] == post]
-        assert len(mine) == 2                       # the partner + the protagonist, on THIS storyline
+        assert len(mine) == 32                       # 31 agents + the protagonist, on THIS storyline
 
 
 def test_bad_agent_output_falls_back_to_neutral_choice():
@@ -423,6 +474,14 @@ CAST = json.dumps({
                 "choices": [{"id": "help", "label": "推荐", "effects": {"p_job": 1}}]}]}, ensure_ascii=False)
 
 
+def _members_answer(user, probs, say):
+    import re as _re
+    ids = _re.findall(r"^- (\S+?): ", user, flags=_re.M)
+    choice = max(probs, key=probs.get)
+    return json.dumps({"members": [{"id": i, "choice": choice, "probs": probs, "say": say} for i in ids]},
+                      ensure_ascii=False)
+
+
 def generic_llm(s, u):
     if "WORLD BUILDER" in s:
         return WORLD
@@ -430,9 +489,13 @@ def generic_llm(s, u):
         return json.dumps(_raw_model(), ensure_ascii=False)
     if "You cast the AGENTS" in s:
         return CAST
+    if "You create the individual MEMBERS" in s:
+        return '{"members": [{"name": "外企HR", "persona": "看重稳定"}, {"name": "创业公司CTO", "persona": "看重实操"}]}'
+    if "You play the MEMBERS" in s:
+        return _members_answer(u, {"help": 1} if "商学院" in u.split("\n")[0] else {"wait": 1},
+                               "我们会推荐你。" if "商学院" in u.split("\n")[0] else "再说。")
     if "You play ONE role" in s:
-        return '{"choice": "help", "probs": {"help": 1}, "say": "我们会推荐你。"}' if "商学院" in u.split("\n")[0] \
-            else '{"choice": "wait", "probs": {"wait": 1}, "say": "再说。"}'
+        return '{"choice": "stay", "probs": {"stay": 1}, "say": "先这样。"}'
     if "You write short prose" in s:
         return '{"framing": "钱和压力在拉扯。", "stories": {"A": "你读了。"}, "world_note": "老板很关键。"}'
     raise AssertionError(s[:60])
@@ -452,7 +515,9 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     for node in plan_personal_dag(Q, personal_profile=card).nodes:
         wn.dispatch_node(ctx, node)
     types_ = [t for t, _ in events]
-    assert types_.count("round_progress") == 3 and types_.count("agent_spawned") == 3
+    # 4 agents requested → raised to the minimum of 5: the person, the boss, and
+    # 3 members of the school's careers office (the collective role)
+    assert types_.count("round_progress") == 3 and types_.count("agent_spawned") == 5
     res = json.loads((tmp_path / "06_decision.json").read_text(encoding="utf-8"))
     assert res["template"] == "generic" and res["best"] in ("o1", "o2")
     assm = json.loads((tmp_path / "02_decision_assumptions.json").read_text(encoding="utf-8"))

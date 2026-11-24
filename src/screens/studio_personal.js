@@ -56,7 +56,8 @@ export const PROFILE_FIELDS = [
 ];
 const V1_REQUIRED = ['prior_failures', 'savings', 'offer_salary', 'attempt_months'];
 const CJK = /[一-鿿]/;
-const SIM_BOUNDS = { agents: [4, 16], rounds: [3, 8], storylines: [1, 4] };
+const SIM_BOUNDS = { agents: [5, 200], rounds: [3, 8], storylines: [1, 4] };
+const SIM_DEFAULT = { agents: 50, rounds: 6, storylines: 3 };
 
 // A v1 profile-info object (bare startup profile) → the v2 card shape.
 function cardFromV1(info) {
@@ -72,7 +73,7 @@ function cardFromV1(info) {
     dimensions: [{ id: 'money', label: 'Net worth over the horizon', kind: 'money', weight: 5, better: 'higher' }],
     variants: (info.variants || []).map((v) => ({ key: v.key, label: v.label, change: v.profile || v.change || {} })),
     currency: p.currency || 'USD',
-    sim: { agents: 10, rounds: 6, storylines: 3 },
+    sim: { ...SIM_DEFAULT },
   };
 }
 
@@ -86,7 +87,7 @@ export function normalizeCard(d) {
   c.inputs = (c.inputs || []).map((x) => ({ ...x }));
   c.dimensions = (c.dimensions || []).map((x) => ({ better: 'higher', ...x }));
   c.variants = (c.variants || []).map((v) => ({ ...v, change: v.change || v.profile || {} }));
-  c.sim = { agents: 10, rounds: 6, storylines: 3, ...(c.sim || {}) };
+  c.sim = { ...SIM_DEFAULT, ...(c.sim || {}) };
   c.currency = c.currency || 'USD';
   return c;
 }
@@ -121,7 +122,7 @@ export function personalPayload(card) {
   const sim = {};
   Object.entries(SIM_BOUNDS).forEach(([k, [lo, hi]]) => {
     const v = num(c.sim[k]);
-    sim[k] = v == null ? { agents: 10, rounds: 6, storylines: 3 }[k] : Math.max(lo, Math.min(hi, Math.round(v)));
+    sim[k] = v == null ? SIM_DEFAULT[k] : Math.max(lo, Math.min(hi, Math.round(v)));
   });
   return {
     kind: 'decision', template: c.template, lang: c.lang, summary: c.summary,
@@ -208,13 +209,16 @@ function credTag(p) {
   return '🟡 estimate';
 }
 
-// Agent turns and a rough wall-clock: rounds run one after another (each
-// ~10-15 s with every agent of every storyline in parallel), plus ~1 min for
-// reading, the model and the report.
+// Agent turns and a rough wall-clock. Members of a role are played 12 per
+// call, ~16 calls at a time; rounds run one after another (~15 s per wave of
+// calls), plus ~1.5 min for reading, the model, casting and the report.
 export function simEstimate(sim) {
-  const a = +sim.agents || 10, r = +sim.rounds || 6, s = +sim.storylines || 3;
-  const lo = Math.max(1, Math.round((r * 10 + 60) / 60));
-  const hi = Math.max(lo + 1, Math.round((r * 16 + 90) / 60));
+  const a = +sim.agents || 50, r = +sim.rounds || 6, s = +sim.storylines || 3;
+  const calls = (Math.ceil(Math.max(0, a - 9) / 12) + 8) * s;     // ~8 roles, the big ones split
+  const perRound = Math.ceil(calls / 16) * 4 + 8;      // measured: 200 agents ≈ 20 s a round
+  const secs = r * perRound + 90;
+  const lo = Math.max(1, Math.round(secs * 0.8 / 60));
+  const hi = Math.max(lo + 1, Math.round(secs * 1.3 / 60));
   return `≈ ${a * r * s} agent turns · about ${lo}–${hi} min`;
 }
 
@@ -270,7 +274,7 @@ export function personalCardHtml(card, NS, esc) {
     return `
     <label class="${NS}-slider ${NS}-pf-slider">
       <span>${esc(label)} <em>${lo}–${hi}</em></span>
-      <input type="range" min="${lo}" max="${hi}" step="1" data-sim="${k}" value="${v}">
+      <input type="range" min="${lo}" max="${hi}" step="${k === 'agents' ? 5 : 1}" data-sim="${k}" value="${v}">
       <b data-simv="${k}">${v}</b>
     </label>`;
   };

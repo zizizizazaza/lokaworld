@@ -3,32 +3,39 @@ life_agents.py — the agent layer of a personal-decision run.
 
 Agents act, the engine counts.
 
-1. cast      One LLM call turns the person-centred world into agents: the
-             protagonist plus the people / organisations around them. Every
-             agent gets 2-4 TYPED choices, and every choice says in advance
-             which model parameters it pushes up or down (-1..+1). Nothing an
-             agent "says" changes a number; only its choice does, through
-             these pre-declared effects.
-2. rounds    For each storyline (a life the engine drew — the agents do not
+1. cast      One LLM call turns the person-centred world into ROLES: the
+             protagonist plus 5-12 people / organisations / groups around
+             them. Every role gets 2-4 TYPED choices, and every choice says in
+             advance which model parameters it pushes up or down (-1..+1).
+             Nothing an agent "says" changes a number; only its choice does.
+2. members   The requested agent count is spread over the roles. A collective
+             role (recruiters, customers, colleagues, the market) is expanded
+             into distinct individuals with their own background; an
+             individual role (the spouse, a parent) stays one person. Members
+             share their role's choices but decide for themselves.
+3. rounds    For each storyline (a life the engine drew — the agents do not
              know how it ends) and each round, the round's facts are
-             revealed, every world agent picks one of its choices with
-             probabilities and one line of speech, then the protagonist
-             decides. Calls in a round run in parallel.
-3. calibrate Each parameter moves toward its high or low end by the
-             probability-weighted push of the choices that touch it,
-             averaged over storylines (weighted by how likely each
-             storyline is) and damped — never outside [low, high]. Every
-             move keeps the agents/rounds that drove it.
+             revealed, every member picks one of its role's choices with
+             probabilities and one line of speech (members of a role are
+             played in batches of up to 12 per call), then the protagonist
+             decides.
+4. calibrate Each parameter moves toward its high or low end by the
+             probability-weighted push of the choices that touch it. A role's
+             push is the MEAN over its members, and roles are weighted by
+             their influence in the world — so 30 recruiters do not outvote
+             one spouse just by being 30. Averaged over storylines (weighted
+             by how likely each one is), damped, never outside [low, high].
 
 The timeline gets the same event shapes the economic simulation uses
 (agent_spawned, round_progress, round_action with CREATE_POST /
-CREATE_COMMENT), so the Population and Discussion views render agents and
-their exchanges without a separate UI.
+CREATE_COMMENT), so the Agents and Discussion views render agents and their
+exchanges without a separate UI.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -37,14 +44,11 @@ from typing import Any, Callable, Dict, List, Optional
 CompleteFn = Callable[[str, str], str]
 EmitFn = Callable[[str, Dict[str, Any]], None]
 
-DAMP = 0.5                 # an all-agents-agree push moves a parameter half way to its bound
+DAMP = 0.5                 # an all-roles-agree push moves a parameter half way to its bound
+BATCH = 12                 # members of one role played per call
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ID_RE = re.compile(r"[^a-z0-9_]+")
-GROUP_LABELS = {
-    "zh": {"self": "本人", "person": "身边的人", "organization": "机构", "market": "市场", "channel": "外部环境"},
-    "en": {"self": "The person", "person": "People around them", "organization": "Organisations",
-           "market": "Market", "channel": "Environment"},
-}
+KINDS = ("person", "organization", "market", "channel")
 
 
 def _parse(raw: str) -> Optional[Dict[str, Any]]:
@@ -80,27 +84,30 @@ def _t(lang: str, zh: str, en: str) -> str:
 
 # ─────────────────────────────────────────────────────────────────── cast ──
 
-def _cast_sys(lang: str, n_world: int) -> str:
+def _cast_sys(lang: str) -> str:
     language = "Simplified Chinese" if lang == "zh" else "English"
     return (
         "You cast the AGENTS of a simulation of one person's decision. The world "
-        "around the person is given. Pick the people and organisations whose "
-        "behaviour will most change how this decision turns out, and give each "
-        "one a small set of concrete choices it can make while the person lives "
-        "with the decision.\n"
+        "around the person is given. Define the ROLES whose behaviour will most "
+        "change how this decision turns out, and give each a small set of concrete "
+        "choices it can make while the person lives with the decision.\n"
         "Return ONLY this JSON object:\n"
         "{\n"
         '  "protagonist": {"name": "short role name for the person", "persona": "2 sentences",\n'
         '                  "choices": [ {"id": "snake_case", "label": "...", "effects": {"<param id>": -1..1}} ]},\n'
-        '  "agents": [ {"id": "snake_case", "name": "role name, e.g. Spouse / Angel investor / Target customer (SMB owner)",\n'
-        '               "node": "<world node id it stands for>", "kind": "person|organization|market|channel",\n'
-        '               "persona": "2 sentences: who they are, what they want",\n'
-        '               "choices": [ {"id": "snake_case", "label": "...", "effects": {"<param id>": -1..1}} ]} ]\n'
+        '  "roles": [ {"id": "snake_case", "name": "role name, e.g. Spouse / Recruiters / Target customers (SMB owners)",\n'
+        '              "node": "<world node id it stands for>", "kind": "person|organization|market|channel",\n'
+        '              "collective": true | false,   // true = a group of many different people (recruiters, customers, colleagues, classmates, the market)\n'
+        '              "influence": 1-5,             // how much this role can change the outcome\n'
+        '              "persona": "2 sentences: who they are, what they want",\n'
+        '              "choices": [ {"id": "snake_case", "label": "...", "effects": {"<param id>": -1..1}} ]} ]\n'
         "}\n"
         "RULES:\n"
-        f"- Exactly {n_world} agents (not counting the protagonist). Several agents may "
-        "stand for one world node when it is a group (e.g. two different customers).\n"
-        "- 2-4 choices per agent, things this role would actually do in a few months "
+        "- 5-12 roles (not counting the protagonist). Individuals (a spouse, a parent, "
+        "the current boss) are collective=false; groups the person deals with as many "
+        "different people (employers hiring, customers, investors, peers) are "
+        "collective=true.\n"
+        "- 2-4 choices per role, things this role would actually do in a few months "
         "(invest / pass / ask for more traction; support / push back; renew the offer / "
         "withdraw it …). At least one neutral choice with empty effects.\n"
         "- effects: which PARAMETERS (ids from the list given) the choice pushes up (+) "
@@ -135,27 +142,27 @@ def _clean_choices(raw: Any, movable: set, lang: str) -> List[Dict[str, Any]]:
     return out[:5]
 
 
-def _fallback_cast(world: Dict[str, Any], lang: str, n_world: int) -> Dict[str, Any]:
+def _fallback_cast(world: Dict[str, Any], lang: str) -> Dict[str, Any]:
     nodes = [n for n in (world.get("nodes") or []) if n.get("kind") != "self"]
     nodes.sort(key=lambda n: -(n.get("influence") or 0))
-    agents = []
-    for i, n in enumerate(nodes[:n_world]):
-        agents.append({"id": _sid(n.get("id"), f"a{i + 1}"), "name": n.get("name") or f"agent {i + 1}",
-                       "node": n.get("id"), "kind": n.get("kind") or "person",
-                       "persona": n.get("role") or "",
-                       "choices": [{"id": "support", "label": _t(lang, "支持", "Support"), "effects": {}},
-                                   {"id": "wait", "label": _t(lang, "先观望", "Wait and see"), "effects": {}},
-                                   {"id": "oppose", "label": _t(lang, "反对", "Push back"), "effects": {}}]})
+    roles = []
+    for i, n in enumerate(nodes[:12]):
+        kind = n.get("kind") if n.get("kind") in KINDS else "person"
+        roles.append({"id": _sid(n.get("id"), f"r{i + 1}"), "name": n.get("name") or f"role {i + 1}",
+                      "node": n.get("id"), "kind": kind, "collective": kind in ("market", "organization"),
+                      "influence": int(n.get("influence") or 3), "persona": n.get("role") or "",
+                      "choices": [{"id": "support", "label": _t(lang, "支持", "Support"), "effects": {}},
+                                  {"id": "wait", "label": _t(lang, "先观望", "Wait and see"), "effects": {}},
+                                  {"id": "oppose", "label": _t(lang, "反对", "Push back"), "effects": {}}]})
     return {"protagonist": {"name": _t(lang, "当事人", "The person"), "persona": "",
                             "choices": [{"id": "continue", "label": _t(lang, "继续", "Keep going"), "effects": {}},
                                         {"id": "wait", "label": _t(lang, "先观望", "Wait and see"), "effects": {}}]},
-            "agents": agents, "fallback": True}
+            "roles": roles, "fallback": True}
 
 
-def cast_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
-                options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
-                n_agents: int, complete_fn: Optional[CompleteFn]) -> Dict[str, Any]:
-    n_world = max(2, n_agents - 1)
+def cast_roles(question: str, summary: str, lang: str, world: Dict[str, Any],
+               options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
+               complete_fn: Optional[CompleteFn]) -> Dict[str, Any]:
     movable = {k for k, p in params.items() if p["high"] > p["low"]}
     if complete_fn is not None:
         ptab = [{"id": k, "label": p["label"], "value": p["value"], "low": p["low"], "high": p["high"],
@@ -167,35 +174,137 @@ def cast_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
                 "Output the JSON object.")
         for _ in range(2):
             try:
-                obj = _parse(complete_fn(_cast_sys(lang, n_world), user))
+                obj = _parse(complete_fn(_cast_sys(lang), user))
             except Exception:  # noqa: BLE001
                 obj = None
-            if not obj or not isinstance(obj.get("agents"), list):
+            raw_roles = (obj or {}).get("roles") or (obj or {}).get("agents")
+            if not isinstance(raw_roles, list):
                 continue
-            agents, seen = [], {"protagonist"}
-            for i, a in enumerate(obj["agents"]):
+            roles, seen = [], {"protagonist"}
+            for i, a in enumerate(raw_roles):
                 if not isinstance(a, dict):
                     continue
-                aid = _sid(a.get("id") or a.get("name"), f"a{i + 1}")
-                while aid in seen:
-                    aid = f"{aid}_{i + 1}"
-                seen.add(aid)
+                rid = _sid(a.get("id") or a.get("name"), f"r{i + 1}")
+                while rid in seen:
+                    rid = f"{rid}_{i + 1}"
+                seen.add(rid)
                 kind = str(a.get("kind") or "person").lower()
-                agents.append({"id": aid, "name": str(a.get("name") or aid)[:40],
-                               "node": str(a.get("node") or ""), "kind": kind if kind in GROUP_LABELS["en"] else "person",
-                               "persona": str(a.get("persona") or "")[:300],
-                               "choices": _clean_choices(a.get("choices"), movable, lang)})
-            if len(agents) < 2:
+                kind = kind if kind in KINDS else "person"
+                infl = _f(a.get("influence"))
+                roles.append({"id": rid, "name": str(a.get("name") or rid)[:40],
+                              "node": str(a.get("node") or ""), "kind": kind,
+                              "collective": bool(a.get("collective")),
+                              "influence": int(max(1, min(5, round(infl)))) if infl is not None else 3,
+                              "persona": str(a.get("persona") or "")[:300],
+                              "choices": _clean_choices(a.get("choices"), movable, lang)})
+            if len(roles) < 2:
                 continue
             pr = obj.get("protagonist") if isinstance(obj.get("protagonist"), dict) else {}
             protagonist = {"name": str(pr.get("name") or _t(lang, "当事人", "The person"))[:40],
                            "persona": str(pr.get("persona") or "")[:300],
                            "choices": _clean_choices(pr.get("choices"), movable, lang)}
-            return {"protagonist": protagonist, "agents": agents[:n_world], "fallback": False}
-    return _fallback_cast(world, lang, n_world)
+            return {"protagonist": protagonist, "roles": roles[:12], "fallback": False}
+    return _fallback_cast(world, lang)
+
+
+def allocate(roles: List[Dict[str, Any]], total: int) -> Dict[str, int]:
+    """How many members each role gets for `total` world agents. Fewer agents
+    than roles → the most influential roles, one each. More → every role one,
+    the rest to collective roles in proportion to influence (largest
+    remainder); without collective roles, to organisations and markets."""
+    order = sorted(roles, key=lambda r: -r["influence"])
+    if total <= len(order):
+        return {r["id"]: 1 for r in order[:max(1, total)]}
+    out = {r["id"]: 1 for r in order}
+    pool = [r for r in order if r["collective"]] or \
+        [r for r in order if r["kind"] in ("organization", "market")] or order
+    rest = total - len(order)
+    tw = sum(r["influence"] for r in pool) or 1
+    shares = [(r["id"], rest * r["influence"] / tw) for r in pool]
+    for rid, s in shares:
+        out[rid] += int(math.floor(s))
+    left = rest - sum(int(math.floor(s)) for _, s in shares)
+    for rid, s in sorted(shares, key=lambda t: -(t[1] - math.floor(t[1])))[:left]:
+        out[rid] += 1
+    return out
+
+
+def _members_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You create the individual MEMBERS of one group in a simulation of a "
+        "person's decision. Each member is a different realistic individual of that "
+        "group — different background, situation and leaning — so the group does not "
+        "speak with one voice.\n"
+        "Return ONLY this JSON object:\n"
+        '{"members": [ {"name": "short descriptive label, no real name (e.g. Foreign-firm HR lead, Startup CTO)", '
+        '"persona": "one sentence: who they are and what they tend to do"} ]}\n'
+        f"Write in {language}. No prose."
+    )
+
+
+def expand_members(role: Dict[str, Any], n: int, lang: str,
+                   complete_fn: Optional[CompleteFn]) -> List[Dict[str, Any]]:
+    if n <= 1:
+        return [{"id": role["id"], "name": role["name"], "persona": role["persona"]}]
+    got: List[Dict[str, Any]] = []
+    if complete_fn is not None:
+        for start in range(0, n, 25):
+            k = min(25, n - start)
+            try:
+                obj = _parse(complete_fn(_members_sys(lang),
+                                         f"Group: {role['name']} — {role['persona']}\n"
+                                         f"Create {k} members"
+                                         + (f" (different from: {', '.join(m['name'] for m in got[-10:])})" if got else "")
+                                         + ".\nOutput the JSON object.")) or {}
+            except Exception:  # noqa: BLE001
+                obj = {}
+            for m in obj.get("members") or []:
+                if isinstance(m, dict) and str(m.get("name") or "").strip():
+                    got.append({"name": str(m["name"]).strip()[:40], "persona": str(m.get("persona") or "")[:240]})
+    out, names = [], set()
+    for i in range(n):
+        m = got[i] if i < len(got) else {"name": f"{role['name']} {i + 1}", "persona": role["persona"]}
+        name = m["name"]
+        if name in names:
+            name = f"{name} {i + 1}"
+        names.add(name)
+        out.append({"id": f"{role['id']}__{i + 1}", "name": name, "persona": m["persona"]})
+    return out
+
+
+def build_cast(question: str, summary: str, lang: str, world: Dict[str, Any],
+               options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
+               n_agents: int, cast_fn: Optional[CompleteFn],
+               member_fn: Optional[CompleteFn]) -> Dict[str, Any]:
+    cast = cast_roles(question, summary, lang, world, options, params, cast_fn)
+    alloc = allocate(cast["roles"], max(1, n_agents - 1))
+    cast["roles"] = [r for r in cast["roles"] if r["id"] in alloc]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = {r["id"]: pool.submit(expand_members, r, alloc[r["id"]], lang, member_fn) for r in cast["roles"]}
+        for r in cast["roles"]:
+            r["members"] = futs[r["id"]].result()
+    return cast
 
 
 # ───────────────────────────────────────────────────────────────── rounds ──
+
+def _group_sys(lang: str) -> str:
+    language = "Simplified Chinese" if lang == "zh" else "English"
+    return (
+        "You play the MEMBERS of one group in a simulation of a person's decision. "
+        "Each member acts the way THAT individual realistically would — with their own "
+        "interests and background, not as an advisor and not to be nice. Members of a "
+        "group may disagree. They only know what has happened so far.\n"
+        "Return ONLY this JSON object:\n"
+        '{"members": [ {"id": "<member id>", "choice": "<one choice id>", '
+        '"probs": {"<choice id>": probability, ...}, "say": "one sentence, first person"} ]}\n'
+        "One entry per member listed, in any order. probs: how likely THIS member is to "
+        "make each choice (sum 1).\n"
+        f"Write \"say\" in {language}, at most 50 characters/35 words. No numbers you were "
+        "not given. No prose outside the JSON."
+    )
+
 
 def _agent_sys(lang: str) -> str:
     language = "Simplified Chinese" if lang == "zh" else "English"
@@ -242,23 +351,42 @@ def _brief_facts(rounds_so_far: List[Dict[str, Any]], lang: str) -> str:
     return "\n".join(lines)
 
 
+def _round_digest(prev: Optional[Dict[str, Any]], roles: List[Dict[str, Any]], prot_name: str) -> str:
+    """Last round in this storyline, per role: how the members split + two voices."""
+    if not prev:
+        return ""
+    lines = []
+    for r in roles:
+        rs = [x for x in prev["responses"] if x.get("role_id") == r["id"]]
+        if not rs:
+            continue
+        counts: Dict[str, int] = {}
+        for x in rs:
+            counts[x["choice_label"]] = counts.get(x["choice_label"], 0) + 1
+        split = ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+        voices = " / ".join(x["say"] for x in rs if x["say"])[:160]
+        lines.append(f"- {r['name']} ({split}): {voices}")
+    if prev.get("decision"):
+        lines.append(f"- {prot_name}: {prev['decision']['say']}")
+    return "\n".join(lines)[:2500]
+
+
 def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                storylines: List[Dict[str, Any]], complete_fn: Optional[CompleteFn], *,
-               emit: Optional[EmitFn] = None, cancel_check=None, max_workers: int = 12) -> Dict[str, Any]:
+               emit: Optional[EmitFn] = None, cancel_check=None, max_workers: int = 16) -> Dict[str, Any]:
     """storylines: [{key, label, premise, weight, rounds: [{label, facts: [str]}]}]"""
     prot = cast["protagonist"]
-    agents = cast["agents"]
+    roles = cast["roles"]
     n_rounds = max((len(s["rounds"]) for s in storylines), default=0)
     actions: List[Dict[str, Any]] = []
     lock = threading.Lock()
-    stats = {"calls": 0, "failed": 0}
+    stats = {"calls": 0, "failed": 0, "members_missing": 0}
 
     def call(sys_p: str, user_p: str) -> Optional[Dict[str, Any]]:
         if complete_fn is None:
             return None
         try:
-            raw = complete_fn(sys_p, user_p)
-            obj = _parse(raw)
+            obj = _parse(complete_fn(sys_p, user_p))
         except Exception:  # noqa: BLE001
             obj = None
         with lock:
@@ -284,13 +412,13 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
 
     def ts(r: int, si: int) -> str:
         seq[0] += 1
-        return f"r{r:02d}-s{si}-{seq[0]:04d}"
+        return f"r{r:02d}-s{si}-{seq[0]:05d}"
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         for r in range(n_rounds):
             if cancel_check:
                 cancel_check()
-            # 1) protagonist posts the round's facts (deterministic, no LLM)
+            # 1) the protagonist posts the round's facts (deterministic, no LLM)
             live = [(si, s) for si, s in enumerate(storylines) if r < len(s["rounds"])]
             post_of: Dict[int, str] = {}
             for si, s in live:
@@ -300,45 +428,57 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                 post_of[si] = content[:60]
                 act({"round_num": r + 1, "agent_name": prot["name"], "action_type": "CREATE_POST",
                      "action_args": {"content": content}, "timestamp": ts(r, si), "department": "self"})
-            # 2) world agents react, all storylines in parallel
+            # 2) every role's members react, in batches, all storylines in parallel
             jobs = []
             for si, s in live:
                 rd = s["rounds"][r]
                 history = _brief_facts(s["rounds"][:r + 1], lang)
-                prev = s["log"][-1] if s["log"] else None
-                prev_lines = ""
-                if prev:
-                    prev_lines = "\n".join(f"- {x['name']}: {x['say']}" for x in prev["responses"] if x["say"])[:1500]
-                    if prev.get("decision"):
-                        prev_lines += f"\n- {prot['name']}: {prev['decision']['say']}"
-                for a in agents:
-                    user = (f"You are: {a['name']}. {a['persona']}\n"
-                            f"The person: {prot['name']}. Decision: {summary or question}\n"
-                            f"Story so far ({s['premise']}):\n{history}\n"
-                            + (f"Last round:\n{prev_lines}\n" if prev_lines else "")
-                            + f"Now: {rd['label']}.\nYour choices: "
-                            + json.dumps([{"id": c["id"], "label": c["label"]} for c in a["choices"]], ensure_ascii=False)
-                            + "\nOutput the JSON object.")
-                    jobs.append((si, a, pool.submit(call, _agent_sys(lang), user)))
+                prev = _round_digest(s["log"][-1] if s["log"] else None, roles, prot["name"])
+                for role in roles:
+                    mem = role["members"]
+                    for b in range(0, len(mem), BATCH):
+                        chunk = mem[b:b + BATCH]
+                        user = (f"Group: {role['name']}. {role['persona']}\n"
+                                f"The person: {prot['name']}. Decision: {summary or question}\n"
+                                f"Story so far ({s['premise']}):\n{history}\n"
+                                + (f"Last round:\n{prev}\n" if prev else "")
+                                + f"Now: {rd['label']}.\nChoices: "
+                                + json.dumps([{"id": c["id"], "label": c["label"]} for c in role["choices"]], ensure_ascii=False)
+                                + "\nMembers:\n" + "\n".join(f"- {m['id']}: {m['name']} — {m['persona']}" for m in chunk)
+                                + "\nOutput the JSON object.")
+                        jobs.append((si, role, chunk, pool.submit(call, _group_sys(lang), user)))
             per_story: Dict[int, List[Dict[str, Any]]] = {si: [] for si, _ in live}
-            for si, a, fut in jobs:
-                pick = _choose(fut.result(), a["choices"])
-                lab = next((c["label"] for c in a["choices"] if c["id"] == pick["choice"]), pick["choice"])
-                per_story[si].append({"agent_id": a["id"], "name": a["name"], "choice": pick["choice"],
-                                      "choice_label": lab, "probs": pick["probs"], "say": pick["say"],
-                                      "ok": pick["ok"]})
+            for si, role, chunk, fut in jobs:
+                obj = fut.result() or {}
+                by_id = {}
+                for m in obj.get("members") or []:
+                    if isinstance(m, dict):
+                        by_id[str(m.get("id") or "")] = m
+                if len(chunk) == 1 and not by_id and obj.get("choice"):
+                    by_id[chunk[0]["id"]] = obj           # a single-member answer in the flat shape
+                for m in chunk:
+                    raw = by_id.get(m["id"])
+                    if raw is None:
+                        with lock:
+                            stats["members_missing"] += 1
+                    pick = _choose(raw, role["choices"])
+                    lab = next((c["label"] for c in role["choices"] if c["id"] == pick["choice"]), pick["choice"])
+                    per_story[si].append({"agent_id": m["id"], "role_id": role["id"], "name": m["name"],
+                                          "choice": pick["choice"], "choice_label": lab, "probs": pick["probs"],
+                                          "say": pick["say"], "ok": pick["ok"]})
             for si, s in live:
                 for x in per_story[si]:
                     txt = f"〔{x['choice_label']}〕{x['say']}" if x["say"] else f"〔{x['choice_label']}〕"
                     act({"round_num": r + 1, "agent_name": x["name"], "action_type": "CREATE_COMMENT",
-                         "action_args": {"content": txt, "post_author_name": prot["name"],
-                                         "post_content": post_of[si]},
-                         "timestamp": ts(r, si), "department": next((a["kind"] for a in agents if a["id"] == x["agent_id"]), "")})
+                         "action_args": {"content": txt, "post_author_name": prot["name"], "post_content": post_of[si]},
+                         "timestamp": ts(r, si),
+                         "department": next((ro["name"] for ro in roles if ro["id"] == x["role_id"]), "")})
             # 3) the protagonist decides, per storyline
             pjobs = []
             for si, s in live:
                 rd = s["rounds"][r]
-                reacts = "\n".join(f"- {x['name']}〔{x['choice_label']}〕{x['say']}" for x in per_story[si])[:2500]
+                cur = {"responses": per_story[si]}
+                reacts = _round_digest(cur, roles, prot["name"])
                 user = (f"You are: {prot['name']}. {prot['persona']}\n"
                         f"Your decision: {summary or question}\n"
                         f"Story so far ({s['premise']}):\n{_brief_facts(s['rounds'][:r + 1], lang)}\n"
@@ -350,8 +490,9 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
             for si, s, fut in pjobs:
                 pick = _choose(fut.result(), prot["choices"])
                 lab = next((c["label"] for c in prot["choices"] if c["id"] == pick["choice"]), pick["choice"])
-                dec = {"agent_id": "protagonist", "name": prot["name"], "choice": pick["choice"],
-                       "choice_label": lab, "probs": pick["probs"], "say": pick["say"], "ok": pick["ok"]}
+                dec = {"agent_id": "protagonist", "role_id": "protagonist", "name": prot["name"],
+                       "choice": pick["choice"], "choice_label": lab, "probs": pick["probs"],
+                       "say": pick["say"], "ok": pick["ok"]}
                 s["log"].append({"round": r + 1, "label": s["rounds"][r]["label"],
                                  "facts": s["rounds"][r]["facts"], "responses": per_story[si], "decision": dec})
                 act({"round_num": r + 1, "agent_name": prot["name"], "action_type": "CREATE_COMMENT",
@@ -369,30 +510,46 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
 def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
               storylines: List[Dict[str, Any]], damp: float = DAMP) -> Dict[str, Any]:
     """→ {pid: {before, after, signal, n, drivers}} for every parameter some
-    choice touches. Weighted mean of Σ_choice p(choice)·effect over all
-    responses, storylines weighted by `weight`."""
-    choice_eff: Dict[str, Dict[str, Dict[str, float]]] = {}
-    for a in cast["agents"]:
-        choice_eff[a["id"]] = {c["id"]: c["effects"] for c in a["choices"]}
-    choice_eff["protagonist"] = {c["id"]: c["effects"] for c in cast["protagonist"]["choices"]}
+    choice touches. Per storyline and round, a ROLE's push is the mean of
+    Σ_choice p(choice)·effect over its members; roles are weighted by their
+    influence (the protagonist by 5), storylines by `weight`."""
+    roles = {r["id"]: r for r in cast["roles"]}
+    role_eff = {rid: {c["id"]: c["effects"] for c in r["choices"]} for rid, r in roles.items()}
+    role_eff["protagonist"] = {c["id"]: c["effects"] for c in cast["protagonist"]["choices"]}
+    role_w = {rid: float(r.get("influence") or 3) for rid, r in roles.items()}
+    role_w["protagonist"] = 5.0
+    role_name = {rid: r["name"] for rid, r in roles.items()}
+    role_name["protagonist"] = cast["protagonist"]["name"]
     acc: Dict[str, Dict[str, Any]] = {}
     for s in storylines:
-        w = float(s.get("weight") or 1.0)
+        sw = float(s.get("weight") or 1.0)
         for rd in s.get("log") or []:
-            for x in rd["responses"] + ([rd["decision"]] if rd.get("decision") else []):
-                effs = choice_eff.get(x["agent_id"], {})
+            entries = rd["responses"] + ([rd["decision"]] if rd.get("decision") else [])
+            by_role: Dict[str, List[Dict[str, Any]]] = {}
+            for x in entries:
+                by_role.setdefault(x.get("role_id") or x["agent_id"], []).append(x)
+            for rid, xs in by_role.items():
+                effs = role_eff.get(rid, {})
                 touched = set()
                 for eff in effs.values():
                     touched.update(eff.keys())
                 for pid in touched:
-                    sig = sum(p * effs.get(c, {}).get(pid, 0.0) for c, p in x["probs"].items())
+                    sigs = [sum(p * effs.get(c, {}).get(pid, 0.0) for c, p in x["probs"].items()) for x in xs]
+                    sig = sum(sigs) / len(sigs)
+                    w = sw * role_w.get(rid, 3.0)
                     a = acc.setdefault(pid, {"wsum": 0.0, "w": 0.0, "n": 0, "drivers": []})
                     a["wsum"] += w * sig
                     a["w"] += w
-                    a["n"] += 1
+                    a["n"] += len(xs)
                     if abs(sig) > 0.05:
-                        a["drivers"].append({"agent": x["name"], "storyline": s["label"], "round": rd["label"],
-                                             "choice": x["choice_label"], "say": x["say"],
+                        top = max(xs, key=lambda x: abs(sum(p * effs.get(c, {}).get(pid, 0.0)
+                                                            for c, p in x["probs"].items())))
+                        agree = sum(1 for x in xs if x["choice"] == top["choice"])
+                        who = role_name.get(rid, top["name"])
+                        if len(xs) > 1:
+                            who = f"{who}（{agree}/{len(xs)}）"
+                        a["drivers"].append({"agent": who, "storyline": s["label"], "round": rd["label"],
+                                             "choice": top["choice_label"], "say": top["say"],
                                              "push": round(w * sig, 4)})
     out = {}
     for pid, a in acc.items():
@@ -419,33 +576,39 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
     if complete_fn is None:
         try:
             from ..llm_adapter import complete as _c  # type: ignore
-            complete_fn = lambda s, u: _c(s, u, temperature=0.7, max_tokens=400)  # noqa: E731
+            complete_fn = lambda s, u: _c(s, u, temperature=0.7, max_tokens=2500)  # noqa: E731
             cast_fn = lambda s, u: _c(s, u, temperature=0.4, max_tokens=4000)  # noqa: E731
         except ImportError:
             complete_fn = cast_fn = None
     else:
         cast_fn = complete_fn
-    cast = cast_agents(question, summary, lang, world, options, params, sim_cfg["agents"], cast_fn)
-    groups = GROUP_LABELS["zh" if lang == "zh" else "en"]
+    cast = build_cast(question, summary, lang, world, options, params, sim_cfg["agents"], cast_fn, cast_fn)
+    self_label = _t(lang, "本人", "The person")
     roster = [{"id": "protagonist", "name": cast["protagonist"]["name"], "type": "Protagonist",
-               "department": groups["self"], "persona": cast["protagonist"]["persona"],
-               "summary": cast["protagonist"]["persona"][:200], "profession": groups["self"],
-               "is_core": True, "interests": [c["label"] for c in cast["protagonist"]["choices"]][:4]}]
-    for a in cast["agents"]:
-        roster.append({"id": a["id"], "name": a["name"], "type": a["kind"].capitalize(),
-                       "department": groups.get(a["kind"], a["kind"]), "persona": a["persona"],
-                       "summary": a["persona"][:200], "profession": a["name"], "is_core": False,
-                       "choices": [c["label"] for c in a["choices"]],
-                       "interests": [c["label"] for c in a["choices"]][:4]})
+               "department": self_label, "persona": cast["protagonist"]["persona"],
+               "summary": cast["protagonist"]["persona"][:200], "profession": self_label,
+               "is_core": True, "role_id": "protagonist",
+               "interests": [c["label"] for c in cast["protagonist"]["choices"]][:4]}]
+    for r in cast["roles"]:
+        for m in r["members"]:
+            roster.append({"id": m["id"], "name": m["name"], "type": r["kind"].capitalize(),
+                           "department": r["name"], "persona": m["persona"] or r["persona"],
+                           "summary": (m["persona"] or r["persona"])[:200], "profession": r["name"],
+                           "is_core": False, "role_id": r["id"],
+                           "choices": [c["label"] for c in r["choices"]],
+                           "interests": [c["label"] for c in r["choices"]][:4]})
     if emit:
         emit("agents_total", {"target": len(roster), "actual": len(roster)})
-        for r in roster:
-            emit("agent_spawned", r)
+        for x in roster:
+            emit("agent_spawned", x)
     rr = run_rounds(question, summary, lang, cast, storylines, complete_fn, emit=emit, cancel_check=cancel_check)
     cal = calibrate(params, cast, storylines)
     return {
         "config": dict(sim_cfg), "cast_fallback": bool(cast.get("fallback")),
-        "protagonist": cast["protagonist"], "agents": cast["agents"], "roster": roster,
+        "protagonist": cast["protagonist"],
+        "roles": [{k: r[k] for k in ("id", "name", "kind", "collective", "influence", "persona", "choices")}
+                  | {"members": len(r["members"])} for r in cast["roles"]],
+        "roster": roster,
         "storylines": [{k: s.get(k) for k in ("key", "label", "premise", "weight", "outcome", "log")}
                        for s in storylines],
         "calibration": cal, "actions": rr["actions"], "stats": rr["stats"],

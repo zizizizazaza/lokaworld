@@ -90,26 +90,41 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
     stats = rec.get("stats") or {}
     roster = rec.get("roster") or []
     lines = [f"## 9. {f.t('Agent 推演：身边的人会怎么做', 'Agent simulation: what the people around them do')}", ""]
+    n_roles = len(rec.get("roles") or [])
     lines.append(f.t(
-        f"{len(roster)} 个 agent（当事人 + {max(0, len(roster) - 1)} 个身边的人和机构）在 {len(rec.get('storylines') or [])} 条故事线里"
+        f"{len(roster)} 个 agent（当事人 + {n_roles} 类身边的人和机构，共 {max(0, len(roster) - 1)} 个）在 {len(rec.get('storylines') or [])} 条故事线里"
         f"各走了 {cfg.get('rounds', '?')} 轮，共 {stats.get('calls', 0)} 次模型调用。每条故事线是模拟里抽出的一遍真实人生，"
         f"agent 只知道当轮之前发生的事。每个 agent 每一轮从事先定好的几个动作里选一个，并给出每个动作的可能性。",
-        f"{len(roster)} agents (the person + {max(0, len(roster) - 1)} people and organisations around them) played "
+        f"{len(roster)} agents (the person + {max(0, len(roster) - 1)} people and organisations in {n_roles} roles) played "
         f"{cfg.get('rounds', '?')} rounds in each of {len(rec.get('storylines') or [])} storylines — {stats.get('calls', 0)} "
         f"model calls. Each storyline is one life drawn from the simulation; agents only know what has happened so "
         f"far. Every round each agent picks one of a fixed set of actions and says how likely each one is."))
-    if stats.get("calls") and stats.get("failed", 0) / max(1, stats["calls"]) > 0.2:
-        lines += ["", f.t(f"⚠ 有 {stats['failed']} 次调用没有返回可用结果，按「先观望」处理。",
-                          f"⚠ {stats['failed']} calls returned nothing usable and were treated as \"wait and see\".")]
+    miss = stats.get("members_missing", 0)
+    turns = max(1, (len(roster) - 1) * cfg.get("rounds", 1) * max(1, len(rec.get("storylines") or [])))
+    if (stats.get("calls") and stats.get("failed", 0) / max(1, stats["calls"]) > 0.2) or miss / turns > 0.2:
+        lines += ["", f.t(f"⚠ 有 {stats.get('failed', 0)} 次调用、{miss} 个 agent 回合没有返回可用结果，按「先观望」处理。",
+                          f"⚠ {stats.get('failed', 0)} calls and {miss} agent turns returned nothing usable and were "
+                          f"treated as \"wait and see\".")]
     if rec.get("cast_fallback"):
         lines += ["", f.t("⚠ 模型没有返回可用的角色表，使用了通用角色，agent 的选择不影响参数。",
                           "⚠ The model returned no usable cast; generic roles were used and their choices move no parameter.")]
-    lines += ["", f"| {f.t('角色', 'Role')} | {f.t('类型', 'Kind')} | {f.t('可选动作', 'Possible actions')} |", "|---|---|---|"]
-    for r in roster:
-        acts = "、".join(r.get("choices") or []) if f.zh else ", ".join(r.get("choices") or [])
-        if r.get("id") == "protagonist":
-            acts = ("、" if f.zh else ", ").join(c["label"] for c in (rec.get("protagonist") or {}).get("choices") or [])
-        lines.append(f"| {r['name']} | {r.get('department', '')} | {acts} |")
+    sep = "、" if f.zh else ", "
+    kind_zh = {"person": "身边的人", "organization": "机构", "market": "市场", "channel": "外部环境"}
+    lines += ["", f"| {f.t('角色', 'Role')} | {f.t('人数', 'Agents')} | {f.t('权重', 'Influence')} | "
+                  f"{f.t('可选动作', 'Possible actions')} |", "|---|---|---|---|"]
+    prot = rec.get("protagonist") or {}
+    lines.append(f"| {prot.get('name', '')}（{f.t('本人', 'the person')}） | 1 | 5 | "
+                 f"{sep.join(c['label'] for c in prot.get('choices') or [])} |")
+    for r in rec.get("roles") or []:
+        kind = f.t(kind_zh.get(r.get("kind"), r.get("kind", "")), r.get("kind", ""))
+        lines.append(f"| {r['name']}（{kind}） | {r.get('members', 1)} | {r.get('influence', 3)} | "
+                     f"{sep.join(c['label'] for c in r.get('choices') or [])} |")
+    if any((r.get("members") or 1) > 1 for r in rec.get("roles") or []):
+        lines += ["", f.t("同一角色里的多个 agent 各有不同背景、各自做决定；算对假设的影响时，一个角色只按它的权重算一份，"
+                          "不会因为人数多就压过别的角色。",
+                          "Agents within a role have their own backgrounds and decide for themselves; when the "
+                          "assumptions are moved, each role counts once, by its influence — a big group does not "
+                          "outvote a single person just by being big.")]
 
     for s in rec.get("storylines") or []:
         lines += ["", f"### {s['label']}", ""]
@@ -118,7 +133,15 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
         for rd in s.get("log") or []:
             facts = ("；" if f.zh else "; ").join(rd.get("facts") or []) or f.t("没有大事发生", "nothing major")
             lines.append(f"- **{rd['label']}**：{facts}" if f.zh else f"- **{rd['label']}**: {facts}")
-            notable = [x for x in rd.get("responses") or [] if x.get("say")][:3]
+            # one voice per role, at most four roles, so a big group does not fill the page
+            seen_roles, notable = set(), []
+            for x in rd.get("responses") or []:
+                rid = x.get("role_id") or x.get("agent_id")
+                if x.get("say") and rid not in seen_roles:
+                    seen_roles.add(rid)
+                    notable.append(x)
+                if len(notable) >= 4:
+                    break
             for x in notable:
                 lines.append(f"  - {x['name']}〔{x['choice_label']}〕{x['say']}")
             d = rd.get("decision")

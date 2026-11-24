@@ -109,8 +109,17 @@ def main() -> int:
         elif kind == "round_progress":
             print(f"{lap()}   round {data['round']}/{data['total']} · {n['actions']} actions so far")
 
+    llm_group = v1.make_complete_fn(2500, 0.7)
+    llm_members = v1.make_complete_fn(3000, 0.8)
+
     def agent_fn(s, u):
-        return (llm_cast if "You cast the AGENTS" in s else llm_agent)(s, u)
+        if "You cast the AGENTS" in s:
+            return llm_cast(s, u)
+        if "You create the individual MEMBERS" in s:
+            return llm_members(s, u)
+        if "You play the MEMBERS" in s:
+            return llm_group(s, u)
+        return llm_agent(s, u)
 
     rec = p2.run_agent_layer(a.question, intake, world, assm, agent_fn, emit=emit)
     save(p2.F_AGENTS, rec)

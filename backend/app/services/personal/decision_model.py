@@ -50,8 +50,8 @@ MAX_OPTIONS = 4
 MAX_DIMS = 4
 MAX_EVENTS = 12
 MAX_PARAMS = 30
-DEFAULT_SIM = {"agents": 10, "rounds": 6, "storylines": 3}
-SIM_BOUNDS = {"agents": (4, 16), "rounds": (3, 8), "storylines": (1, 4)}
+DEFAULT_SIM = {"agents": 50, "rounds": 6, "storylines": 3}
+SIM_BOUNDS = {"agents": (5, 200), "rounds": (3, 8), "storylines": (1, 4)}
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ID_RE = re.compile(r"[^a-z0-9_]+")

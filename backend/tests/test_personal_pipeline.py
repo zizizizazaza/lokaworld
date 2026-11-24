@@ -8,6 +8,7 @@ real app modules import. Nothing here calls a network."""
 import importlib.abc
 import importlib.machinery
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -119,10 +120,17 @@ def fake_llm(system, user):
         return INTAKE_JSON
     if "You cast the AGENTS" in system:
         return CAST_JSON
+    if "You create the individual MEMBERS" in system:
+        return '{"members": []}'                      # → role-name fallback members
+    if "You play the MEMBERS" in system:
+        ids = re.findall(r"^- (\S+?): ", user, flags=re.M)
+        investor = "天使投资人" in user.split("\n")[0]
+        return json.dumps({"members": [
+            {"id": i, "choice": "invest" if investor else "wait",
+             "probs": {"invest": 0.8, "pass": 0.2} if investor else {"wait": 1},
+             "say": "数据还行，先投一点。" if investor else "再看看。"} for i in ids]}, ensure_ascii=False)
     if "You play ONE role" in system:
-        if "天使投资人" in user:
-            return '{"choice": "invest", "probs": {"invest": 0.8, "pass": 0.2}, "say": "数据还行，先投一点。"}'
-        return '{"choice": "wait", "probs": {"wait": 1}, "say": "再看看。"}'
+        return '{"choice": "push", "probs": {"push": 1}, "say": "继续。"}'
     if "You write short prose for a personal decision report" in system:
         return '{"framing": "", "stories": {"A": "你撑了一阵。"}, "world_note": ""}'
     if "extract a structured profile" in system:
