@@ -363,6 +363,20 @@ def test_calibration_stays_inside_range_and_skips_fixed_params():
     assert la.calibrate(params, _cast(), stories)["p"]["after"] <= 0.6
 
 
+def test_more_agent_decisions_move_an_assumption_further():
+    params = {"p": {"label": "p", "value": 0.5, "low": 0.0, "high": 1.0}}
+
+    def run(n_members, rounds):
+        cast = _cast(n_members)
+        log = [{"label": f"r{i}", "responses": [_resp(m["id"], "recruiters", "hire", "给offer")
+                                                 for m in cast["roles"][1]["members"]]} for i in range(rounds)]
+        return la.calibrate(params, cast, [{"label": "A", "weight": 1, "log": log}])["p"]
+    few, many = run(2, 3), run(60, 6)
+    assert few["signal"] == many["signal"] == -1.0           # everyone hires → p down, fully agreed
+    assert 0.5 > few["after"] > many["after"] >= 0.05        # more evidence → further, never past 90%
+    assert many["confidence"] > 0.9 > 0.1 > few["confidence"] > 0
+
+
 def test_a_big_group_does_not_outvote_a_single_person():
     """The partner pushes p up; the recruiters push it down. With 1 recruiter
     or 40, the result is the same — a role counts once, by its influence."""
@@ -393,6 +407,30 @@ def test_allocate_gives_extra_agents_to_collective_roles_by_influence():
     roles.append({"id": "rates", "kind": "channel", "collective": True, "influence": 5})
     a = la.allocate(roles, 199)
     assert a["rates"] == 1 and sum(a.values()) == 199
+
+
+def test_report_markdown_fixes():
+    from app.services.personal import report_v2 as rv
+    assert rv.fix_md("**决定结果的变量：**月薪") == "**决定结果的变量**：月薪"
+    assert rv.fix_md("**模型之外的风险：**\n- a") == "**模型之外的风险：**\n- a"     # already renders, untouched
+    assert rv.short_label("MBA毕业后6个月内找到满意工作概率") == "MBA毕业后6个…"
+
+
+def test_auto_what_ifs_and_flip_shares_when_none_were_asked():
+    m = mba_model(variants=[])
+    m["lang"] = "zh"
+    r = ge.run_model(m, sims=1500)
+    assert r["variants_auto"] and len(r["variants"]) == 2
+    assert all(v["auto"] and ("高" in v["label"] or "低" in v["label"]) for v in r["variants"])
+    fl = r["flips"][0]
+    assert 0.0 <= fl["share_low"] <= 1.0 and 0.0 <= fl["share_high"] <= 1.0
+    # explicit empty list (internal diagnostics) → no what-ifs at all
+    assert ge.run_model(m, sims=300, with_flips=False, variants=[])["variants"] == []
+
+
+def test_problem_text_reads_without_ids():
+    item = {"code": "unused_input", "label": "月租", "msg": "the person's stated number \"月租\" (monthly_rent) ..."}
+    assert dm.problem_text(item, "zh") == "你给的「月租」没有被模型用上"
 
 
 def test_conclusion_says_tie_when_average_and_majority_disagree():

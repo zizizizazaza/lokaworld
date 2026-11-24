@@ -7072,7 +7072,7 @@ export function createStudio(onExit, onProfile) {
       <div class="${NS}-rr-sec">
         <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">${_esc(String(s.num || ''))}</span>
           <h3>${_esc(s.title || '')}</h3>
-          ${s.role ? `<span class="${NS}-rr-role">${_esc(s.role)}</span>` : ''}
+          ${s.role && !isPersonal() ? `<span class="${NS}-rr-role">${_esc(s.role)}</span>` : ''}
         </div>
         <div class="${NS}-rr-body">${_sanitizeHtml(s.body)}</div>
       </div>`).join('');
@@ -7118,7 +7118,10 @@ export function createStudio(onExit, onProfile) {
     // (2) [WEB]/[SIM] blockquote badges (CSS on .st-rr below),
     // (3) a per-section "Sourced from N references" credit line,
     // (4) an aggregated Evidence & Sources section appended at the end.
-    try {
+    // Personal reports carry their own sources and credibility section; the
+    // economic evidence layer would read their ⚠ notes as "simulation
+    // citations" and append an unrelated Evidence & Sources block.
+    if (!isPersonal()) try {
       const doc = work.querySelector(`.${NS}-rr`);
       const ev = applyEvidence(doc, {
         sectionSelector: `.${NS}-rr-sec`,

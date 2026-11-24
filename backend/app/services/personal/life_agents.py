@@ -19,12 +19,13 @@ Agents act, the engine counts.
              probabilities and one line of speech (members of a role are
              played in batches of up to 12 per call), then the protagonist
              decides.
-4. calibrate Each parameter moves toward its high or low end by the
-             probability-weighted push of the choices that touch it. A role's
-             push is the MEAN over its members, and roles are weighted by
-             their influence in the world — so 30 recruiters do not outvote
-             one spouse just by being 30. Averaged over storylines (weighted
-             by how likely each one is), damped, never outside [low, high].
+4. calibrate Each parameter moves toward its high or low end by the push of
+             the actions agents actually chose. A role's push is the MEAN over
+             its members, and roles are weighted by their influence in the
+             world — so 30 recruiters do not outvote one spouse just by being
+             30. How far it moves grows with the evidence: the number of agent
+             decisions behind it (more agents, rounds, storylines → closer to
+             the full push). Never outside [low, high].
 
 The timeline gets the same event shapes the economic simulation uses
 (agent_spawned, round_progress, round_action with CREATE_POST /
@@ -44,7 +45,8 @@ from typing import Any, Callable, Dict, List, Optional
 CompleteFn = Callable[[str, str], str]
 EmitFn = Callable[[str, Dict[str, Any]], None]
 
-DAMP = 0.5                 # an all-roles-agree push moves a parameter half way to its bound
+MAX_MOVE = 0.9             # all roles agreeing, with ample evidence: 90% of the way to the bound
+EVIDENCE_SCALE = 150.0     # agent decisions for ~63% confidence (see evidence_confidence)
 BATCH = 12                 # members of one role played per call
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ID_RE = re.compile(r"[^a-z0-9_]+")
@@ -114,8 +116,10 @@ def _cast_sys(lang: str) -> str:
         "or down (-) if this role does it, -1..1 (1 = strong push). Only parameters this "
         "role really influences. A parameter with low == high is a fixed fact and cannot "
         "be pushed — never use it.\n"
-        "- Protagonist choices: how the person can act each round (keep going, adjust, "
-        "change course …), with effects on parameters the person controls.\n"
+        "- Protagonist choices: in each storyline the person is ALREADY on one of the "
+        "options; the choices are how they act on that path each round (push harder, "
+        "cut costs, ask for help, network, consider giving up …) — NOT which option to "
+        "pick. Effects on parameters the person controls.\n"
         "- No real names of private people; role names only.\n"
         f"- Write names, personas and labels in {language}.\n"
         "No prose."
@@ -444,7 +448,8 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                         chunk = mem[b:b + BATCH]
                         user = (f"Group: {role['name']}. {role['persona']}\n"
                                 f"The person: {prot['name']}. Decision: {summary or question}\n"
-                                f"Story so far ({s['premise']}):\n{history}\n"
+                                + (f"In this storyline the person has chosen: {s['path']}.\n" if s.get("path") else "")
+                                + f"Story so far ({s['premise']}):\n{history}\n"
                                 + (f"Last round:\n{prev}\n" if prev else "")
                                 + f"Now: {rd['label']}.\nChoices: "
                                 + json.dumps([{"id": c["id"], "label": c["label"]} for c in role["choices"]], ensure_ascii=False)
@@ -485,7 +490,10 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
                 reacts = _round_digest(cur, roles, prot["name"])
                 user = (f"You are: {prot['name']}. {prot['persona']}\n"
                         f"Your decision: {summary or question}\n"
-                        f"Story so far ({s['premise']}):\n{_brief_facts(s['rounds'][:r + 1], lang)}\n"
+                        + (f"In this storyline you chose \"{s['path']}\" at the start; the facts below are what "
+                           f"happens on that path. Decide how you act on it now — you may think about giving up, "
+                           f"but you cannot undo the choice by saying so.\n" if s.get("path") else "")
+                        + f"Story so far ({s['premise']}):\n{_brief_facts(s['rounds'][:r + 1], lang)}\n"
                         f"What the people around you did this round:\n{reacts}\n"
                         f"Now: {rd['label']}. Your choices: "
                         + json.dumps([{"id": c["id"], "label": c["label"]} for c in prot["choices"]], ensure_ascii=False)
@@ -511,12 +519,28 @@ def run_rounds(question: str, summary: str, lang: str, cast: Dict[str, Any],
 
 # ──────────────────────────────────────────────────────────── calibrate ──
 
+def evidence_confidence(n: int, scale: float = None) -> float:
+    """How far the agents may move an assumption, 0-1, from how many agent
+    decisions bear on it: more agents, rounds and storylines = more evidence.
+    ~0.3 with 10 agents, ~0.9 with 50, ~1 with 200 on a typical parameter."""
+    return 1.0 - math.exp(-max(0, n) / (scale or EVIDENCE_SCALE))
+
+
 def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
-              storylines: List[Dict[str, Any]], damp: float = DAMP) -> Dict[str, Any]:
-    """→ {pid: {before, after, signal, n, drivers}} for every parameter some
-    choice touches. Per storyline and round, a ROLE's push is the mean of
-    Σ_choice p(choice)·effect over its members; roles are weighted by their
-    influence (the protagonist by 5), storylines by `weight`."""
+              storylines: List[Dict[str, Any]], max_move: float = None,
+              abstain: bool = True) -> Dict[str, Any]:
+    """→ {pid: {before, after, signal, confidence, n, drivers}} for every
+    parameter some choice touches.
+
+    A member's push is the effect of the action it actually CHOSE. Per
+    storyline and round a ROLE's push is the mean over its members who took a
+    position on this assumption (abstain=True: "wait and see" carries no
+    information and is left out rather than counted as zero); roles are
+    weighted by their influence (the protagonist by 5), storylines by
+    `weight` — so headcount never buys a role more say. The parameter then
+    moves toward its high or low end by signal × confidence × max_move, where
+    confidence grows with the number of agent decisions behind it."""
+    max_move = MAX_MOVE if max_move is None else max_move
     roles = {r["id"]: r for r in cast["roles"]}
     role_eff = {rid: {c["id"]: c["effects"] for c in r["choices"]} for rid, r in roles.items()}
     role_eff["protagonist"] = {c["id"]: c["effects"] for c in cast["protagonist"]["choices"]}
@@ -538,16 +562,21 @@ def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
                 for eff in effs.values():
                     touched.update(eff.keys())
                 for pid in touched:
-                    sigs = [sum(p * effs.get(c, {}).get(pid, 0.0) for c, p in x["probs"].items()) for x in xs]
+                    sigs = [effs.get(x["choice"], {}).get(pid, 0.0) for x in xs]
+                    if abstain:
+                        # "wait and see" says nothing about this assumption —
+                        # it must not dilute the members who did act on it
+                        sigs = [v for v in sigs if v != 0.0]
+                        if not sigs:
+                            continue
                     sig = sum(sigs) / len(sigs)
                     w = sw * role_w.get(rid, 3.0)
                     a = acc.setdefault(pid, {"wsum": 0.0, "w": 0.0, "n": 0, "drivers": []})
                     a["wsum"] += w * sig
                     a["w"] += w
-                    a["n"] += len(xs)
+                    a["n"] += len(sigs)
                     if abs(sig) > 0.05:
-                        top = max(xs, key=lambda x: abs(sum(p * effs.get(c, {}).get(pid, 0.0)
-                                                            for c, p in x["probs"].items())))
+                        top = max(xs, key=lambda x: abs(effs.get(x["choice"], {}).get(pid, 0.0)))
                         agree = sum(1 for x in xs if x["choice"] == top["choice"])
                         who = role_name.get(rid, top["name"])
                         if len(xs) > 1:
@@ -561,12 +590,13 @@ def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
         if not p or p["high"] <= p["low"] or a["w"] <= 0:
             continue
         s = max(-1.0, min(1.0, a["wsum"] / a["w"]))
+        conf = evidence_confidence(a["n"])
         v = p["value"]
-        new = v + damp * s * ((p["high"] - v) if s > 0 else (v - p["low"]))
+        new = v + max_move * conf * s * ((p["high"] - v) if s > 0 else (v - p["low"]))
         new = max(p["low"], min(p["high"], new))
-        drivers = sorted(a["drivers"], key=lambda d: -abs(d["push"]))[:3]
-        out[pid] = {"label": p["label"], "before": v, "after": new, "signal": s, "n": a["n"],
-                    "low": p["low"], "high": p["high"], "drivers": drivers}
+        drivers = sorted(a["drivers"], key=lambda d: -abs(d["push"]))[:12]
+        out[pid] = {"label": p["label"], "before": v, "after": new, "signal": s, "confidence": conf,
+                    "n": a["n"], "low": p["low"], "high": p["high"], "drivers": drivers}
     return out
 
 
@@ -659,12 +689,12 @@ def generic_storylines(model: Dict[str, Any], picks: List[Dict[str, Any]], n_rou
         key = "ABCD"[j] if j < 4 else str(j + 1)
         label = _t(lang, f"故事线 {key}（{names.get(j, '')}）", f"Storyline {key} ({names.get(j, '')})")
         out.append({"key": key, "label": label, "premise": names.get(j, ""), "weight": 1.0,
-                    "rounds": rounds, "outcome": pk.get("outcome")})
+                    "path": opt_lbl.get(pk["option"], ""), "rounds": rounds, "outcome": pk.get("outcome")})
     return out
 
 
 def startup_storylines(res: Dict[str, Any], profile: Dict[str, Any], lang: str,
-                       n_rounds: int, k: int) -> List[Dict[str, Any]]:
+                       n_rounds: int, k: int, path: str = "") -> List[Dict[str, Any]]:
     """Representative lives of the startup engine (one per outcome kind) →
     rounds over the attempt. Weighted by how often each outcome happens."""
     reps = res.get("representatives") or []
@@ -704,7 +734,7 @@ def startup_storylines(res: Dict[str, Any], profile: Dict[str, Any], lang: str,
         key = "ABCD"[j] if j < 4 else str(j + 1)
         out.append({"key": key, "label": _t(lang, f"故事线 {key}（{kind_name.get(kind, kind)}）",
                                              f"Storyline {key} ({kind_name.get(kind, kind)})"),
-                    "premise": kind_name.get(kind, kind or ""),
+                    "premise": kind_name.get(kind, kind or ""), "path": path,
                     "weight": max(1e-3, float(mix.get(mix_key.get(kind, ""), 0.0) or 0.0)),
                     "rounds": rounds, "outcome": {"kind": kind}})
     return out
