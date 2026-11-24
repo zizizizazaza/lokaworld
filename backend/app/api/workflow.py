@@ -328,8 +328,16 @@ def _plan_personal(question: str, mode: str, body: dict):
     """/plan for sim_kind == "personal". Same eager-reservation contract as the
     economic path so Studio's plan → run handshake is identical."""
     from ..services.personal import person_profile as _pp
+    from ..services.personal import decision_model as _dm
     given = body.get("personal_profile")
-    profile = _pp.normalize(given, question) if isinstance(given, dict) and given else None
+    profile = None
+    if isinstance(given, dict) and given:
+        if given.get("kind") == "safety":
+            profile = given                          # the run stops on it, with the message
+        elif given.get("template") or given.get("inputs"):
+            profile = _dm.normalize_card(given, question)     # v2 decision card
+        else:
+            profile = _pp.normalize(given, question)          # v1 startup profile
 
     reserved_run_id = None
     if bool(body.get("eager_run")) and g.user_id:
