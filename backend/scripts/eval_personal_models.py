@@ -91,7 +91,7 @@ def main() -> int:
     ap.add_argument("--only")
     ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--sims", type=int, default=3000)
-    ap.add_argument("--search", action="store_true", help="web search (Exa, then Tavily)")
+    ap.add_argument("--search", action="store_true", help="web search (DeepSeek Search API, then Exa, then Tavily)")
     a = ap.parse_args()
     global SEARCH
     SEARCH = a.search

@@ -623,6 +623,79 @@ _KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0)
                 "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6)}
 
 
+_NUM_TOKEN = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|％|个百分点|percent)?")
+
+
+def _numbers(text: str) -> List[float]:
+    return [x for x, _ in _tokens(text)]
+
+
+def _tokens(text: str) -> List[Tuple[float, bool]]:
+    """Numbers in text with whether each is a percentage: (3.05, True)."""
+    out = []
+    for t, pct in _NUM_TOKEN.findall(text or ""):
+        try:
+            out.append((round(float(t.replace(",", "")), 4), bool(pct)))
+        except ValueError:
+            pass
+    return out
+
+
+def _distinctive(x: float) -> bool:
+    """A number specific enough to identify where it came from: not a year,
+    not a small whole number (3, 6, 10 appear in every text)."""
+    if x != x or x <= 0:
+        return False
+    if float(x).is_integer():
+        return x >= 100 and not (1990 <= x <= 2100)
+    return True
+
+
+def _forms(kind: str, v: Any) -> set:
+    """How a param value is written in text, as (number, is_percent): rates
+    and probabilities as percentages (0.0305 → (3.05, True)), the rest as is."""
+    if v is None:
+        return set()
+    v = abs(float(v))
+    if kind in ("prob", "ratio") or v < 1:
+        return {(round(v * 100, 4), True)}
+    return {(round(v, 4), False)}
+
+
+def _sig_digits(x: float) -> int:
+    """Significant digits, trailing zeros of whole numbers not counted:
+    3.05 → 3, 24845 → 5, 5000 → 1, 0.8 → 1."""
+    return len(f"{x:.4f}".rstrip("0").rstrip(".").replace(".", "").strip("0"))
+
+
+def match_sources(kind: str, values, rationale: str, sources: List[Dict[str, Any]],
+                  claimed: Optional[List[int]] = None) -> List[int]:
+    """Which sources this param's number really comes from.
+
+    claimed = the [n] the LLM wrote: kept only when that excerpt contains one
+    of the param's numbers (value/low/high, or a number in its rationale) —
+    the LLM over-cites. Without a claim, a source is linked when its excerpt
+    contains the value itself or a rationale number with 3+ significant
+    digits (3.05%, 24845 — not 0.8% or 5000, which are everywhere), or two
+    rationale numbers; percentages only match percentages. Range ends alone
+    never link; subjective scores never cite."""
+    if not sources or kind == "score":
+        return []
+    lo_hi = set().union(*(_forms(kind, v) for v in values[1:])) if len(values) > 1 else set()
+    value = _forms(kind, values[0])
+    rat = {t for t in _tokens(rationale) if t[0] > 0 and not (float(t[0]).is_integer() and 1990 <= t[0] <= 2100)}
+    by_n = {int(s["n"]): set(_tokens(s.get("excerpt") or "")) for s in sources}
+    if claimed:
+        loose = {x for x, _ in value | lo_hi | rat}
+        unverifiable = {int(s["n"]) for s in sources if "excerpt" not in s}     # older sources: trust the claim
+        return [n for n in claimed
+                if n in unverifiable or (n in by_n and loose & {x for x, _ in by_n[n]})][:3]
+    strong = {t for t in value | rat if _distinctive(t[0]) and _sig_digits(t[0]) >= 3}
+    weak = {t for t in rat if _distinctive(t[0])}
+    hits = [n for n, toks in by_n.items() if strong & toks or len(weak & toks) >= 2]
+    return hits[:3]
+
+
 def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     params: Dict[str, Dict[str, Any]] = {}
     for i, p in enumerate(raw if isinstance(raw, list) else []):
@@ -645,8 +718,9 @@ def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str
         hi = val if hi is None else max(hi, val)
         if b:
             lo, hi = max(b[0], lo), min(b[1], hi)
-        src = str(p.get("source") or "")
-        cites = sorted({int(n) for n in re.findall(r"\[(\d+)\]", src) if 1 <= int(n) <= len(sources)})
+        src = str(p.get("source") or "") + " " + str(p.get("rationale") or "")
+        claimed = sorted({int(n) for n in re.findall(r"\[(\d+)\]", src) if 1 <= int(n) <= len(sources)})
+        cites = match_sources(kind, (val, lo, hi), str(p.get("rationale") or ""), sources, claimed or None)
         params[pid] = {"id": pid, "label": _text(p.get("label") or pid, 60), "kind": kind,
                        "value": val, "low": lo, "high": hi,
                        "source_kind": "web" if cites else "model_estimate", "citations": cites,
@@ -1496,6 +1570,12 @@ def _queries_sys(lang: str) -> str:
     )
 
 
+def _plain(text: Any) -> str:
+    """Search text as plain text: tags out, entities decoded, one line."""
+    import html as _html
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]{0,400}>", " ", _html.unescape(str(text or "")))).strip()
+
+
 def gather_evidence(question: str, intake: Dict[str, Any], search_fn, complete_fn,
                     max_sources: int = 10) -> Tuple[List[Dict[str, Any]], str]:
     """Targeted searches for the numbers the model has to estimate → (numbered
@@ -1536,8 +1616,13 @@ def gather_evidence(question: str, intake: Dict[str, Any], search_fn, complete_f
                 continue
             seen.add(url)
             n = len(sources) + 1
-            sources.append({"n": n, "title": str(r.get("title") or "")[:160], "url": url, "query": q})
-            lines.append(f"[{n}] ({q}) {r.get('title', '')} — {url}\n    {str(r.get('content') or '').replace(chr(10), ' ')[:600]}")
+            excerpt = _plain(r.get("content"))[:600]
+            raw_title = str(r.get("title") or "")
+            title = _plain(raw_title)
+            if "<table" in raw_title.lower() or not re.search(r"[A-Za-z一-鿿]{2}", title):
+                title = url.split("/")[2] if "//" in url else url      # a page with no title sent its first table
+            sources.append({"n": n, "title": title[:160], "url": url, "query": q, "excerpt": excerpt})
+            lines.append(f"[{n}] ({q}) {title[:160]} — {url}\n    {excerpt}")
     return sources, "\n".join(lines)
 
 

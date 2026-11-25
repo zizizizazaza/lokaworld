@@ -31,7 +31,9 @@ Fail mode:
 """
 from __future__ import annotations
 
+import html
 import os
+import re
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -78,7 +80,7 @@ def dump_session(run_id: str = "") -> Optional[str]:
     lines: List[str] = []
     tag = f" {run_id}" if run_id else ""
     lines.append(
-        f"[web_search summary]{tag}: {len(hist)} Tavily call(s) during this run"
+        f"[web_search summary]{tag}: {len(hist)} search call(s) during this run"
     )
     for i, entry in enumerate(hist, start=1):
         q = entry.get("query", "")
@@ -130,17 +132,33 @@ def _exa_key() -> Optional[str]:
     return key or None
 
 
-# Providers in order (WEB_SEARCH_PROVIDERS=exa,tavily). When one is out of
-# quota or rejects the key, the next one answers — a run never silently
-# loses its sources because one plan ran out (Tavily returned 432 for days).
-_KEYS = {"exa": _exa_key, "tavily": _api_key}
+DEEPSEEK_SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
+
+
+def _deepseek_key() -> Optional[str]:
+    """DeepSeek's Search API takes the same key as its chat API, so the LLM
+    key is reused when the LLM is DeepSeek. DEEPSEEK_SEARCH_API_KEY overrides."""
+    key = os.environ.get("DEEPSEEK_SEARCH_API_KEY", "").strip()
+    if key:
+        return key
+    base = (os.environ.get("LLM_BASE_URL") or "").lower()
+    if "deepseek" in base:
+        return os.environ.get("LLM_API_KEY", "").strip() or None
+    return None
+
+
+# Providers in order (WEB_SEARCH_PROVIDERS=deepseek,exa,tavily). When one is
+# out of quota or rejects the key, the next one answers — a run never silently
+# loses its sources because one plan ran out (Tavily returned 432 for days,
+# then Exa ran out too).
+_KEYS = {"deepseek": _deepseek_key, "exa": _exa_key, "tavily": _api_key}
 # provider → time until which it is skipped (quota / auth failures)
 _dead: Dict[str, float] = {}
 _DEAD_FOR = 600.0
 
 
 def _providers() -> List[str]:
-    order = [p.strip().lower() for p in (os.environ.get("WEB_SEARCH_PROVIDERS") or "exa,tavily").split(",")]
+    order = [p.strip().lower() for p in (os.environ.get("WEB_SEARCH_PROVIDERS") or "deepseek,exa,tavily").split(",")]
     return [p for p in order if p in _KEYS and _KEYS[p]()]
 
 
@@ -171,11 +189,13 @@ def search(query: str,
     for p in _providers():
         if _dead.get(p, 0) > time.time():
             continue
-        fn = _search_exa if p == "exa" else _search_tavily
+        fn = {"deepseek": _search_deepseek, "exa": _search_exa}.get(p, _search_tavily)
         out = fn(query, max_results=max_results, search_depth=search_depth, include_answer=include_answer,
                  include_domains=include_domains, exclude_domains=exclude_domains, timeout=timeout, stage=stage)
         if not out.get("error"):
             out["provider"] = p
+            for r in out.get("results") or []:
+                tidy_result(r)
             return out
         errors.append(f"{p}: {out['error']}")
         code = str(out["error"])[:3]
@@ -186,6 +206,86 @@ def search(query: str,
         logger.info("web_search skipped: no provider configured or all disabled")
         return {"query": query, "answer": None, "results": [], "error": None if not _providers() else "all providers disabled"}
     return {"query": query, "answer": None, "results": [], "error": "; ".join(errors)[:400]}
+
+
+_TAG = re.compile(r"<[^>]{0,400}>")
+_WS = re.compile(r"\s+")
+
+
+def strip_markup(text: str) -> str:
+    """Page text as plain text: HTML tags removed (DeepSeek returns a page's
+    first table as its title when the page has none), whitespace collapsed."""
+    return _WS.sub(" ", _TAG.sub(" ", html.unescape(text or ""))).strip()
+
+
+def tidy_result(r: Dict[str, Any]) -> Dict[str, Any]:
+    """Plain-text title and content; a title that was only markup or a table
+    of numbers falls back to the site name or the host."""
+    raw_title = r.get("title") or ""
+    title = strip_markup(raw_title)
+    if "<table" in raw_title.lower() or not re.search(r"[A-Za-z一-鿿]{2}", title):
+        url = r.get("url") or ""
+        title = (r.get("site_name") or "").strip() or (url.split("/")[2] if "//" in url else url)
+    r["title"] = title[:200]
+    r["content"] = strip_markup(r.get("content") or "")
+    return r
+
+
+def _search_deepseek(query: str, *, max_results: int, search_depth: str, include_answer: bool,
+                     include_domains: Optional[List[str]], exclude_domains: Optional[List[str]],
+                     timeout: float, stage: str) -> Dict[str, Any]:
+    """DeepSeek Search API (/v1/tools/search): raw results, no model turn.
+    `summary` (600-800 chars, written for a model) is the content; domain
+    filters become site: / -site: operators in the query (max 128 chars)."""
+    import time
+    t0 = time.time()
+    q = query.strip()
+    if include_domains:
+        q += " " + " OR ".join(f"site:{d}" for d in include_domains)
+    if exclude_domains:
+        q += " " + " ".join(f"-site:{d}" for d in exclude_domains)
+    if len(q) > 128:
+        q = query.strip()[:128]
+    payload = {"query": q, "count": max(1, min(50, max_results))}
+    try:
+        r = requests.post(DEEPSEEK_SEARCH_ENDPOINT, json=payload, timeout=timeout,
+                          headers={"Authorization": f"Bearer {_deepseek_key() or ''}",
+                                   "Content-Type": "application/json"})
+    except Exception as e:
+        logger.warning(f"deepseek search request failed: {e}")
+        err = {"query": query, "answer": None, "results": [], "error": str(e)}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    if r.status_code >= 400:
+        logger.warning(f"deepseek search rejected query={query!r}: {r.status_code} {r.text[:300]}")
+        err = {"query": query, "answer": None, "results": [], "error": f"{r.status_code} {r.text[:200]}"}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    try:
+        body = r.json()
+    except Exception as e:
+        logger.warning(f"deepseek search returned non-JSON: {e}")
+        err = {"query": query, "answer": None, "results": [], "error": "parse"}
+        _record(query, stage, err, time.time() - t0)
+        return err
+    results: List[Dict[str, Any]] = []
+    for item in (body.get("results") or [])[:max_results]:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("summary") or item.get("snippet") or item.get("content") or "").strip()
+        results.append({
+            "title": (item.get("title") or "").strip(),
+            "url": (item.get("url") or "").strip(),
+            "content": text,
+            # rerank_score is 0-3 (>=1.5 good); scale to Tavily's 0-1
+            "score": min(1.0, float(item.get("rerank_score") or 0.0) / 3.0),
+            "published_date": (item.get("date") or None),
+            "site_name": item.get("site_name"),
+            "authority": item.get("authority"),
+        })
+    out = {"query": query, "answer": None, "results": results, "error": None}
+    _record(query, stage, out, time.time() - t0)
+    return out
 
 
 def _search_exa(query: str, *, max_results: int, search_depth: str, include_answer: bool,
