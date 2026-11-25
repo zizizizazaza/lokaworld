@@ -19,8 +19,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
     from . import decision_report as dr
+    from . import generic_engine as ge
 except ImportError:  # standalone
     import decision_report as dr  # type: ignore
+    import generic_engine as ge  # type: ignore
 
 CompleteFn = Callable[[str, str], str]
 Fmt = dr.Fmt
@@ -644,15 +646,19 @@ def _g_costs(res, model, f) -> str:
                               f"Assets and debts: {names}. Loan payments and the balance left are computed from "
                               f"principal, rate and payment.")]
         lines.append("")
-    lines += [f"| {f.t('选项', 'Option')} | {f.t('事件', 'Event')} | {f.t('发生的比例', 'Happens in')} |", "|---|---|---|"]
+    rows = []
     for o in res["options"]:
         po = res["per_option"][o["id"]]
         for e in model["events"]:
-            if e["id"] in po["event_rates"]:
+            label = ge.event_display_label(e["id"], e["label"])
+            if label and e["id"] in po["event_rates"]:
                 if model.get("code") and po["event_rates"][e["id"]] <= 0:
                     continue          # checked on this path but never happens here
                 tag = f.t("（之后转向「", " (then switches to \"") + ol.get(e["switch_to"], "") + f.t("」）", "\")") if e.get("switch_to") else ""
-                lines.append(f"| {o['label']} | {e['label']}{tag} | {f.pct(po['event_rates'][e['id']])} |")
+                rows.append(f"| {o['label']} | {label}{tag} | {f.pct(po['event_rates'][e['id']])} |")
+    if rows:
+        lines += [f"| {f.t('选项', 'Option')} | {f.t('事件', 'Event')} | {f.t('发生的比例', 'Happens in')} |",
+                  "|---|---|---|", *rows]
     sw = [(o, res["per_option"][o["id"]]["switch_rate"]) for o in res["options"] if res["per_option"][o["id"]]["switch_rate"] > 0.005]
     for o, rate in sw:
         lines += ["", f.t(f"「{o['label']}」这条路上，{f.pct(rate)} 的人生中途放弃、转向了别的选项。",

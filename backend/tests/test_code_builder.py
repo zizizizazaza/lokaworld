@@ -141,6 +141,39 @@ def test_event_answer_requires_a_specific_pick_outcome():
     assert 0.1 < results["answers"][1]["rate"]["o1"] < 0.3
 
 
+def test_runtime_pick_outcomes_without_labels_are_sent_to_review():
+    from report_v2 import Fmt, _g_costs
+
+    code = GOOD.replace('    return {"money": led',
+                        '    choices = {"mentor": 0.4, "solo": 0.6}\n'
+                        '    life.pick("portfolio_route", choices)\n'
+                        '    return {"money": led')
+    events = [{"id": "job_loss", "label": "失业"},
+              {"id": "portfolio_route", "label": "作品集进展"},
+              {"id": "portfolio_route:mentor", "label": "作品集获得导师反馈"}]
+    draft = reply(code=code, events=events)
+    model, errors = cb.assemble(*cb.parse_reply(draft)[:2], intake(), [])
+    assert not errors
+    missing = {i["label"] for i in cb.check_items(model, intake()) if i["code"] == "event_undeclared"}
+    assert missing == {"portfolio_route:solo"}
+    result = ge.run_model(model, sims=60, with_flips=False, variants=[])
+    report = _g_costs(result, model, Fmt("zh"))
+    assert "作品集获得导师反馈" in report
+    assert "portfolio_route" not in report and "未命名的模拟事件" not in report
+    prompts = []
+    fixed = reply(code=code, events=events + [{"id": "portfolio_route:solo", "label": "独立完成作品集"}])
+
+    def llm(system, user):
+        prompts.append(user)
+        return draft if len(prompts) == 1 else fixed
+
+    model = cb.build_code_model("买房还是租房", intake(), "", "", [], llm)
+    assert "portfolio_route:solo" in prompts[1] and "reader-facing label" in prompts[1]
+    labels = {e["id"]: e["label"] for e in model["events"]}
+    assert labels["portfolio_route:solo"] == "独立完成作品集"
+    assert "portfolio_route" not in labels
+
+
 def test_typed_requests_cannot_be_replaced_by_probability_and_raw_spending():
     question = "下一次继续做还是停下？存款烧掉多少？试到第几次以后应该停？"
     card = {**intake(), "answer_requests": dm.answer_requests(question)}

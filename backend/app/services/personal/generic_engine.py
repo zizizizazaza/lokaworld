@@ -558,30 +558,25 @@ def analytic_money(model: Dict[str, Any], oid: str) -> Optional[float]:
     return parts["cash"] + parts["assets"] - parts["debts"]
 
 
-def _event_display_label(key: str, labels: Dict[str, str], lang: str) -> Optional[str]:
-    def readable(event):
-        label = labels.get(event)
-        if not label or label.casefold() == event.casefold():
-            return None
-        if ":" in event:
-            # A stored branch label may just be the runtime key with different separators.
-            if re.sub(r"[\s_:·]+", "", label).casefold() == re.sub(r"[\s_:·]+", "", event).casefold():
-                return None
-        return label
+_EVENT_CODE = re.compile(
+    r"(?<![a-z0-9_])(?:[a-z][a-z0-9]*_[a-z0-9_]+|[a-z][a-z0-9_-]*:[a-z0-9_-]+)(?![a-z0-9_])", re.I)
 
-    exact = readable(key)
-    if exact:
-        return exact
-    parent, _, outcome = key.partition(":")
-    zh = lang == "zh"
-    if parent == "stay_hk" and outcome in ("yes", "no"):
-        if outcome == "yes":
-            return "毕业后留港" if zh else "Stayed in Hong Kong after graduation"
-        return "毕业后未留港" if zh else "Did not stay in Hong Kong after graduation"
-    label = readable(parent)
-    if label and outcome in ("yes", "no"):
-        return label + (("（是）" if outcome == "yes" else "（否）") if zh else f" ({outcome})")
-    return None
+
+def event_display_label(key: str, label: Optional[str]) -> Optional[str]:
+    """Return a display label only when it supplies reader-facing text."""
+    if not label:
+        return None
+    label = " ".join(label.split()).strip("`")
+    if not label or label.casefold() in (key.casefold(), "未命名的模拟事件", "unnamed simulated event"):
+        return None
+    if _EVENT_CODE.search(label):
+        return None
+    if ":" in key:
+        if label.casefold() == key.split(":", 1)[1].casefold():
+            return None
+        if re.sub(r"[\s_:·]+", "", label).casefold() == re.sub(r"[\s_:·]+", "", key).casefold():
+            return None
+    return label
 
 
 def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str,
@@ -594,23 +589,22 @@ def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str
     order = sorted(range(len(lives)), key=lambda i: _utility(model, lives[i][oid], consts))
     qs = [0.5] if k == 1 else [0.15 + 0.7 * i / (k - 1) for i in range(k)]
     out = []
+    labels = {e["id"]: event_display_label(e["id"], e["label"]) for e in model["events"]}
     for j, q in enumerate(qs):
         l = lives[order[int(q * (len(order) - 1))]]
         o = l[oid]
         timeline = []
         if model.get("code"):
-            labels = {e["id"]: e["label"] for e in model["events"]}
             for k, t in (o.get("_hits") or {}).items():
-                if t is None:
-                    continue
-                label = _event_display_label(k, labels, model.get("lang", "en"))
-                if label:
+                label = labels.get(k)
+                if t is not None and label:
                     timeline.append({"event": k, "label": label, "month": round(t, 1),
                                      "option": oid, "switch_to": None})
         for e in ([] if model.get("code") else model["events"]):
             hit, t = l["_ev"][e["id"]]
-            if e["id"] in o["events"] or (e["id"] == o.get("switched")):
-                timeline.append({"event": e["id"], "label": e["label"], "month": round(t, 1),
+            label = labels[e["id"]]
+            if label and (e["id"] in o["events"] or e["id"] == o.get("switched")):
+                timeline.append({"event": e["id"], "label": label, "month": round(t, 1),
                                  "option": e["option"], "switch_to": e.get("switch_to")})
         timeline.sort(key=lambda x: x["month"])
         out.append({"key": "abc"[j] if j < 3 else f"s{j + 1}", "quantile": round(q, 2), "option": oid,

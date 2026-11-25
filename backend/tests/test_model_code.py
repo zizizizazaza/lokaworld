@@ -96,6 +96,7 @@ def test_static_analysis_lists_params_and_events():
     _, used = mc.compile_path(code)
     assert used["params"] == ["p"]
     assert used["events"] == ["job_loss", "after", "after:good", "after:poor"]
+    assert used["pick_groups"] == ["after"]
 
 
 # ── arithmetic: the toolkit, end to end through the engine ──────────────────
@@ -178,19 +179,23 @@ def test_full_run_with_flips_variants_and_storylines():
     assert all(ev["label"] in ("失业", "再就业奖金", "好结果", "差结果") for p in picks for ev in p["timeline"])
 
 
-@pytest.mark.parametrize(("outcome", "label"), [("yes", "毕业后留港"), ("no", "毕业后未留港")])
-def test_storyline_names_dynamic_branches_for_readers(outcome, label):
+def test_storyline_uses_only_exact_reader_facing_event_labels():
     code = f'''
 def path(life, option):
-    stay_choices = {{"{outcome}": 1}}
-    life.pick("stay_hk", stay_choices, 12)
+    location = {{"au": 1}}
+    life.pick("next_region", location, 12)
     life.event("another_internal_key", 1, 1, 1)
     return {{"net_worth": life.ledger(), "stress": 5}}
 '''
     m = code_model(code=code)
-    m.update(lang="zh", events=[{"id": "stay_hk", "label": "毕业去向"}])
+    m.update(lang="zh", events=[{"id": "next_region", "label": "毕业去向"},
+                               {"id": "next_region:au", "label": "毕业后去澳大利亚"},
+                               {"id": "another_internal_key", "label": "事件another_internal_key"}])
     story, = ge.prepare_storylines(m, 1, sims=10)
-    assert [e["label"] for e in story["timeline"]] == [label]
+    assert [e["label"] for e in story["timeline"]] == ["毕业后去澳大利亚"]
+    m["events"][1]["label"] = "next region · au"
+    story, = ge.prepare_storylines(m, 1, sims=10)
+    assert story["timeline"] == []
 
 
 def test_model_bugs_surface_as_code_model_errors():

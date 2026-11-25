@@ -114,6 +114,10 @@ def _sys(lang: str) -> str:
         "window. A follow-up (re-employment after a job loss, recovery after an illness) is an event called "
         "only when its trigger happened, with a window after the trigger's month. Alternative outcomes of the "
         "same thing (finds a job / does not) are ONE life.pick. Something that surely happens is not an event.\n"
+        "- Declare a reader-facing label in events for each life.event key and each individual life.pick "
+        "outcome. The group alone is insufficient. For life.pick(\"job\", {\"found\": ..., \"none\": ...}), "
+        "declare both job:found and job:none, with distinct complete phrases in the report language. "
+        "Keep internal keys and abbreviations out of labels, including when the outcome dictionary is a variable.\n"
         "- An option that DELAYS something (a child in 2-3 years, buying later) still gets it later: model "
         "it in that month — waiting is not the same as never.\n"
         "- Score dimensions: return a 0-10 level for this path in this life, from score params (ranges of at "
@@ -168,7 +172,9 @@ def _review_sys(lang: str) -> str:
         "declaration if the role was wrong). A param that changes nothing is either missing from the code "
         "or not needed.\n"
         "3. Events: realistic probabilities and timing; follow-ups only after their trigger; exclusive "
-        "outcomes as one life.pick. For a probability about a specific outcome, answer with key:outcome.\n"
+        "outcomes as one life.pick. Declare each exact key:outcome with a reader-facing label describing "
+        "what actually happens, without changing the model's logic just to repair its labels. "
+        "For a probability about a specific outcome, answer with key:outcome.\n"
         "4. Scores plausible for THIS person, ranges admit doubt, direction respected.\n"
         "5. A result identical in the 10th and 90th percentile means an uncertainty is missing.\n"
         "6. Keep the person's stated numbers exactly; keep option and dimension ids.\n"
@@ -265,9 +271,15 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     labels = {}
     for e in obj.get("events") or []:
         if isinstance(e, dict) and e.get("id"):
-            labels[str(e["id"])] = dm._text(e.get("label") or e["id"], 80)
-    events = [{"id": k, "label": labels.get(k, k), "option": "all", "declared": k in labels}
-              for k in used["events"]]
+            key = str(e["id"])
+            labels[key] = ge.event_display_label(key, dm._text(e.get("label"), 80))
+    groups = set(used["pick_groups"])
+    event_keys = dict.fromkeys(k for k in used["events"] if k not in groups)
+    # A pick may use a dictionary variable, so its declared outcomes can be
+    # available before the actual runtime keys are observed by trial().
+    event_keys.update(dict.fromkeys(k for k in labels if ":" in k and k.split(":", 1)[0] in groups))
+    events = [{"id": k, "label": labels.get(k), "option": "all", "declared": bool(labels.get(k))}
+              for k in event_keys]
     input_ids = {i["id"] for i in intake.get("inputs") or []}
     fx_used = [k for k in used["params"] if params.get(k, {}).get("kind") == "fx"]
     if fx_used:
@@ -279,7 +291,7 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
               if k in used["params"] or k in input_ids or k in links.values()}
     for k, v in params.items():
         v["used"] = k in used["params"] or k in links.values()
-    answers, ans_errors = clean_answers(obj.get("answers"), params, {e["id"] for e in events}, intake)
+    answers, ans_errors = clean_answers(obj.get("answers"), params, set(event_keys), intake, groups)
     errors += ans_errors
     answers, answer_issues = bind_answer_requests(answers, params, intake)
     funding_metrics = {}
@@ -335,7 +347,7 @@ def _answer_request(answer, requests):
 
 
 def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
-                  intake: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+                  intake: Dict[str, Any], pick_groups=()) -> Tuple[List[Dict[str, Any]], List[str]]:
     """The model's plan for answering each question → (answers, exact errors).
     A reference to something the model does not have is an error to fix."""
     out: List[Dict[str, Any]] = []
@@ -355,6 +367,9 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
             outcomes = sorted(e for e in events if e.startswith(ev + ":"))
             if outcomes:
                 errors.append(f"answer \"{q}\": choose the exact outcome for '{ev}': {', '.join(outcomes)}")
+                continue
+            if ev in pick_groups:
+                errors.append(f"answer \"{q}\": declare and choose the exact outcome as '{ev}:<outcome>'")
                 continue
             if ev not in events:
                 errors.append(f"answer \"{q}\": event '{ev}' is not used in the code (life.event / life.pick key)")
@@ -518,6 +533,9 @@ def bind_answer_requests(answers, params, intake):
 def trial(model: Dict[str, Any]) -> List[str]:
     """Run every option in a few hundred lives, then with each parameter at
     its low and high end. → exact error messages (empty = it runs)."""
+    def event_keys(run):
+        return {k for life in run["lives"] for o in run["options"] for k in life[o]["_hits"]}
+
     try:
         sim = ge._simulate(model, TRIAL_LIVES, 11, collect_funding=True)
     except mc.CodeModelError as e:
@@ -528,6 +546,7 @@ def trial(model: Dict[str, Any]) -> List[str]:
     if missing:
         return [f"path() never returns the metric(s) {', '.join(missing)} that \"answers\" relies on — "
                 f"return them next to the dimensions, e.g. {{\"money\": led, \"{missing[0]}\": value}}"]
+    observed_events = event_keys(sim)
     probes = {}
     for pid, p in model["params"].items():
         if not p.get("used") or p["high"] <= p["low"]:
@@ -542,9 +561,12 @@ def trial(model: Dict[str, Any]) -> List[str]:
             probes.setdefault(tuple(sorted(a["change"].items())), f"running the what-if {a['change']}")
     for fixed, description in probes.items():
         try:
-            ge._simulate(model, 30, 13, fixed=dict(fixed))
+            observed_events.update(event_keys(ge._simulate(model, 30, 13, fixed=dict(fixed))))
         except mc.CodeModelError as e:
             return [f"the code fails when {description}: {e}"]
+    known = {e["id"] for e in model["events"]}
+    model["events"].extend({"id": k, "label": None, "option": "all", "declared": False}
+                           for k in sorted(observed_events - known))
     return []
 
 
@@ -787,8 +809,8 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                     f"used in the code — it must affect the path(s) it belongs to")
     for e in model["events"]:
         if not e.get("declared"):
-            add("event_undeclared", e["id"], f"life.event/pick key \"{e['id']}\" has no declared label — "
-                f"declare it in \"events\"")
+            add("event_undeclared", e["id"], f"Event \"{e['id']}\" needs a reader-facing label — "
+                f"add its exact id and a natural-language description to \"events\"; keep the key out of the label")
     if money and not re.search(r"\.(loan|buy)\s*\(", model["code"]):
         for pid, p in P.items():
             if p.get("used") and p.get("role") == "debt":
@@ -985,18 +1007,13 @@ def reader_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def tidy(model: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
     """Parameters that change nothing leave the tables and the sweeps (the
-    code still reads them); undeclared event keys get a readable label."""
+    code still reads them)."""
     no_eff = {re.search(r"\((\w+)\)", i["msg"]).group(1) for i in items
               if i["code"] == "no_effect" and re.search(r"\((\w+)\)", i["msg"])}
     for pid in no_eff:
         if pid in model["params"]:
             model["params"][pid]["used"] = False
             model["params"][pid]["no_effect"] = True
-    labels = {e["id"]: e["label"] for e in model["events"]}
-    lang = model.get("lang") or "en"
-    for e in model["events"]:
-        e["label"] = ge._event_display_label(e["id"], labels, lang) or dm._lang_lbl(
-            lang, "未命名的模拟事件", "Unnamed simulated event")
     unanswered = {i["question"]: i for i in items if i.get("question")}
     for a in model.get("answers") or []:
         if a["q"] in unanswered:
@@ -1040,7 +1057,7 @@ def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
             "best_overall_share": round(po["p_best"], 3),
             **{d["label"]: {k: round(po["dims"][d["id"]][k], 2) for k in ("p10", "p50", "p90")}
                for d in model["dimensions"]},
-            "events_happen": {lab.get(k, k): round(v, 3) for k, v in po["event_rates"].items()},
+            "events_happen": {lab.get(k) or k: round(v, 3) for k, v in po["event_rates"].items()},
             **({"money_parts_mean": {k: round(v) for k, v in po["money_parts"].items()}}
                if po.get("money_parts") else {}),
         }

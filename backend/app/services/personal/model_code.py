@@ -517,8 +517,8 @@ _ALLOWED = (
 
 def check_code(code: str) -> Tuple[ast.Module, Dict[str, List[str]]]:
     """Parse and whitelist the model code. → (tree, {"params": [...],
-    "events": [...]}) — the param ids and event keys it uses (string
-    constants only, so they can be checked statically)."""
+    "events": [...], "pick_groups": [...]}) — the parameter IDs, event keys
+    and mutually exclusive event groups visible in the code."""
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
@@ -529,7 +529,7 @@ def check_code(code: str) -> Tuple[ast.Module, Dict[str, List[str]]]:
     fn = fns[0]
     if [a.arg for a in fn.args.args] != ["life", "option"] or fn.args.vararg or fn.args.kwarg:
         raise CodeModelError("the function must be def path(life, option)")
-    used: Dict[str, List[str]] = {"params": [], "events": []}
+    used: Dict[str, List[str]] = {"params": [], "events": [], "pick_groups": []}
     depth = {"for": 0}
 
     def walk(node, for_depth=0):
@@ -560,11 +560,15 @@ def check_code(code: str) -> Tuple[ast.Module, Dict[str, List[str]]]:
                 if (isinstance(f.value, ast.Name) and f.value.id == "life" and f.attr in ("p", "event", "pick", "uniform")):
                     if not node.args or not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
                         raise CodeModelError(f"life.{f.attr}() needs a quoted name as its first argument (line {node.lineno})")
-                    used["params" if f.attr == "p" else "events"].append(node.args[0].value)
+                    key = node.args[0].value
+                    if f.attr != "uniform":
+                        used["params" if f.attr == "p" else "events"].append(key)
+                    if f.attr == "pick":
+                        used["pick_groups"].append(key)
                     if f.attr == "pick" and len(node.args) > 1 and isinstance(node.args[1], ast.Dict):
                         for k in node.args[1].keys:
                             if isinstance(k, ast.Constant):
-                                used["events"].append(f"{node.args[0].value}:{k.value}")
+                                used["events"].append(f"{key}:{k.value}")
             else:
                 raise CodeModelError(f"call not allowed (line {node.lineno})")
         for ch in ast.iter_child_nodes(node):
