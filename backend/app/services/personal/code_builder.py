@@ -70,11 +70,14 @@ def _sys(lang: str) -> str:
         '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ],\n'
         "                              // for life.pick declare each outcome as \"key:name\"\n"
         '  "answers": [               // EVERY question the person asks, in their words, and how the model answers it\n'
+        '                              // include "request": "<id>" on answers to the typed requests below\n'
         '    {"q": "...", "how": "compare"},                          // which option is better overall\n'
         '    {"q": "...", "how": "event", "event": "<exact event id or pick key:outcome>"},\n'
-        '    {"q": "...", "how": "metric", "metric": "<id>", "label": "...", "unit": "money|months|count|number"},\n'
+        '    {"q": "...", "how": "metric", "metric": "<id>", "label": "...", "unit": "money|months|count|number",\n'
+        '     "funding": "spending|savings_used|new_borrowing" },       // funding only for led.funding metrics\n'
         '                              // a number path() computes and returns next to the dimensions\n'
-        '    {"q": "...", "how": "threshold", "param": "<param id>", "low": number, "high": number},\n'
+        '    {"q": "...", "how": "threshold", "param": "<param id>", "low": number, "high": number,\n'
+        '     "count_basis": "previous|ordinal" },                     // only for ordinal_threshold requests\n'
         '                              // "from which X on is the other option better": X is swept over [low, high]\n'
         '    {"q": "...", "how": "what_if", "label": "...", "change": {"<param id>": number}},\n'
         '                              // "what if ...": the same lives with those numbers changed\n'
@@ -128,6 +131,13 @@ def _sys(lang: str) -> str:
         "Name what each metric actually measures, in the main currency for money. Spending, savings withdrawn, "
         "new borrowing and pay forgone are different amounts. Keep separate answers when the user asks for several. Past "
         "experience, base rates and history the person states should shape the probabilities.\n"
+        "- Respect each typed request id. Ordinal/count thresholds sweep a used kind=count parameter with whole "
+        "bounds spanning at most 30 steps. For ordinal_threshold, use count_basis=previous for how many attempts "
+        "already happened, or ordinal for the number of the attempt being simulated. Do not substitute a success "
+        "probability. Bind typed cash questions to the named led.funding kind and use the actual activity's dates. "
+        "A duration_input bounds the window to that activity, and a path that does not take part must omit that metric. "
+        "Use the SAME end value for activity spending and led.funding: if you have a branch that ends the activity "
+        "at stop and starts a different path then, pass stop, even if the planned duration is longer.\n"
         "- Currencies: every amount keeps the currency it is stated in (by the person or by a search "
         "result) — never convert by hand. A money param in another currency than the main one sets its "
         "\"currency\", and each such currency needs ONE exchange-rate param {\"id\": \"fx_hkd\", \"kind\": "
@@ -158,6 +168,10 @@ def _review_sys(lang: str) -> str:
         "the person did not ask. A threshold must vary the quantity they asked about; if the model cannot "
         "identify that threshold, keep the question with how=cannot and explain why. Verify each metric's "
         "label against its formula, including whether it measures spending, savings drawn down, or income forgone.\n"
+        "8. Preserve typed request ids and their exact quantity. A count sweep needs integer bounds, "
+        "a kind=count parameter, and count_basis=previous or ordinal on ordinal requests. Typed cash "
+        "metrics must use the corresponding ledger funding kind, bounded to the actual period. Check whether the "
+        "code uses the actual stop time or quietly reports cash flows after switching to another path.\n"
         f"Before the blocks, one line per fix starting with \"- \". Labels in {language}.\n\n"
         f"THE TOOLKIT:\n{mc.TOOLKIT_DOC}"
     )
@@ -168,6 +182,7 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             f"OPTIONS (use these ids as `option`):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
             f"DIMENSIONS (return one value per id):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
             f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+        f"TYPED REQUESTS (include request=id on each answer):\n{json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
             f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
             f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
             f"Person-centred world:\n{world_brief}\n\n"
@@ -251,6 +266,18 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
         v["used"] = k in used["params"] or k in links.values()
     answers, ans_errors = clean_answers(obj.get("answers"), params, {e["id"] for e in events}, intake)
     errors += ans_errors
+    answers, answer_issues = bind_answer_requests(answers, params, intake)
+    funding_metrics = {}
+    funding_durations = {}
+    for a in answers:
+        if a["how"] != "metric":
+            continue
+        mid, kind = a["metric"], a.get("funding")
+        if mid in funding_metrics and funding_metrics[mid] != kind:
+            errors.append(f"metric '{mid}' must use distinct IDs for different funding quantities")
+        funding_metrics[mid] = kind
+        if a.get("duration_input"):
+            funding_durations[mid] = a["duration_input"]
     # what-ifs the model mapped onto its own numbers replace the intake's guesses
     # (the intake only knows the card's inputs: "one small success before" is
     # not "one failure fewer")
@@ -261,7 +288,10 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
              "params": params, "events": events, "code": code, "fx_links": links,
              "shared": {}, "baseline": {o["id"]: {} for o in intake["options"]}, "holdings": [],
-             "answers": answers, "metrics": [a["metric"] for a in answers if a["how"] == "metric"],
+             "answers": answers, "metrics": list(dict.fromkeys(a["metric"] for a in answers if a["how"] == "metric")),
+             "funding_metrics": {k: v for k, v in funding_metrics.items() if v},
+             "funding_durations": funding_durations,
+             "answer_issues": answer_issues,
              "variants": wif or intake.get("variants") or []}
     if errors:
         return None, errors
@@ -286,6 +316,8 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
         if how not in ANSWER_HOWS or not q:
             continue
         rec: Dict[str, Any] = {"q": q, "how": how}
+        if isinstance(a.get("request"), str):
+            rec["request"] = a["request"]
         if how == "event":
             ev = str(a.get("event") or "")
             outcomes = sorted(e for e in events if e.startswith(ev + ":"))
@@ -304,6 +336,8 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
             unit = str(a.get("unit") or "number").lower()
             rec.update(metric=mid, label=dm._text(a.get("label") or mid, 60),
                        unit=unit if unit in ("money", "months", "count", "number", "prob") else "number")
+            if a.get("funding") in mc.FUNDING_KINDS:
+                rec.update(funding=a["funding"], unit="money")
         elif how == "threshold":
             pid = str(a.get("param") or "")
             lo, hi = dm._num(a.get("low")), dm._num(a.get("high"))
@@ -317,6 +351,8 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
                 errors.append(f"answer \"{q}\": threshold range for '{pid}' is empty — give low < high")
                 continue
             rec.update(param=pid, low=lo, high=hi)
+            if a.get("count_basis") in ("previous", "ordinal"):
+                rec["count_basis"] = a["count_basis"]
         elif how == "what_if":
             ch = a.get("change") if isinstance(a.get("change"), dict) else {}
             change = {}
@@ -335,14 +371,74 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
         out.append(rec)
     if not any(a["how"] == "compare" for a in out):
         out.insert(0, {"q": intake.get("summary") or "", "how": "compare"})
-    return out[:10], errors
+    return out, errors
+
+
+def bind_answer_requests(answers, params, intake):
+    """Bind known questions to their actual quantity before scores go to the report."""
+    requests = intake.get("answer_requests") or []
+    lang = intake.get("lang") or "en"
+    bound = {}
+    free = []
+    for a in answers:
+        named = next((r for r in requests if r["id"] == a.get("request")), None)
+        if named is None and a["how"] != "compare":
+            kinds = {r["kind"] for r in dm.answer_requests(a["q"])}
+            same = [r for r in requests if r["kind"] in kinds or r["q"] == a["q"]]
+            named = same[0] if len(same) == 1 else None
+        if named:
+            bound.setdefault(named["id"], a)
+        else:
+            free.append(a)
+
+    results = []
+    issues = []
+    for r in requests:
+        a = bound.get(r["id"]) or {}
+        kind = r["kind"]
+        duration = r.get("duration_input")
+        if kind in mc.FUNDING_KINDS:
+            valid = a.get("how") == "metric" and a.get("funding") == kind and (not duration or duration in params)
+            requirement = f'answer with led.funding("{kind}", start, actual_end) from the money ledger'
+            if duration:
+                requirement += f", bounded by the stated activity duration '{duration}'"
+        else:
+            basis = a.get("count_basis")
+            lo, hi = a.get("low"), a.get("high")
+            p = params.get(a.get("param"), {})
+            if kind == "ordinal_threshold" and re.search(
+                    r"此前|之前|过往|已尝试|以前|\b(?:prior|previous|past)\b",
+                    f"{p.get('id', '').replace('_', ' ')} {p.get('label', '')}", re.I):
+                basis = "previous"
+                a = {**a, "count_basis": basis}
+            valid = (a.get("how") == "threshold" and params[a["param"]]["kind"] == "count"
+                     and float(lo).is_integer() and float(hi).is_integer() and hi - lo <= 30
+                     and lo >= (1 if basis == "ordinal" else 0)
+                     and (kind != "ordinal_threshold" or basis in ("previous", "ordinal")))
+            requirement = "sweep the requested count, using kind=count and integer bounds"
+            if kind == "ordinal_threshold":
+                requirement += "; declare count_basis as previous or ordinal"
+        if valid:
+            answer = {**a, "q": r["q"], "request": r["id"], "request_kind": kind}
+            if duration:
+                answer["duration_input"] = duration
+            results.append(answer)
+            continue
+        why = a.get("why") if a.get("how") == "cannot" else None
+        why = why or dm._lang_lbl(lang, "模型未能按题目要求的口径计算。", "The model did not compute the requested quantity.")
+        results.append({"q": r["q"], "how": "cannot", "request": r["id"], "why": why})
+        issues.append({"code": "answer_binding", "label": r["q"],
+                       "msg": f"request {r['id']} ({r['q']}): {requirement}, or explicitly explain why it cannot be answered"})
+    # Keep a model's original order for free answers; always make room for
+    # every typed request even if the draft added many unrequested answers.
+    return (free[:max(1, 10 - len(results))] + results), issues
 
 
 def trial(model: Dict[str, Any]) -> List[str]:
     """Run every option in a few hundred lives, then with each parameter at
     its low and high end. → exact error messages (empty = it runs)."""
     try:
-        sim = ge._simulate(model, TRIAL_LIVES, 11)
+        sim = ge._simulate(model, TRIAL_LIVES, 11, collect_funding=True)
     except mc.CodeModelError as e:
         return [f"the code fails when run: {e}"]
     # every metric an answer relies on is returned by some path in some life
@@ -384,7 +480,7 @@ def _cash_runs_out(model: Dict[str, Any], lives: int = 150) -> List[Tuple[str, f
     for _ in range(lives):
         draws, ev = ge._draw_life(model, rng)
         for o in opts:
-            r = mc.run_path(fn, model, o, draws, int(ev["__seed__"][1]), probe=True)
+            r = mc.run_path(fn, model, o, draws, int(ev["__seed__"][1]), probe=True, collect_funding=False)
             lows[o].append(r.get("_cash_shortfall", 0.0))
     out = []
     for o, xs in lows.items():
@@ -469,7 +565,7 @@ def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
 
 
 def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
-    out: List[Dict[str, str]] = []
+    out: List[Dict[str, str]] = list(model.get("answer_issues") or [])
 
     def add(code, label, msg, question=None):
         item = {"code": code, "label": label, "msg": msg}
@@ -602,7 +698,7 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
     raws = []
     for _ in range(100):
         draws, ev = ge._draw_life(model, rng)
-        raws.append({o: mc.run_path(fn, model, o, draws, int(ev["__seed__"][1])) for o in opts})
+        raws.append({o: mc.run_path(fn, model, o, draws, int(ev["__seed__"][1]), collect_funding=False) for o in opts})
     dims = [d["id"] for d in model["dimensions"]]
     if len(opts) > 1 and all(r[opts[0]][d] == r[o][d] for r in raws for o in opts[1:] for d in dims):
         add("options_identical", "", "every option gives exactly the same results — the code never "
@@ -720,6 +816,7 @@ def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str,
                      sources: List[Dict[str, Any]], complete_fn: CompleteFn) -> Dict[str, Any]:
+    intake = {**intake, "answer_requests": dm.answer_requests(question, intake.get("answer_requests"), intake.get("inputs"))}
     lang = intake.get("lang") or "en"
     user = _user(question, intake, world_brief, ev_text)
     cands: List[Dict[str, Any]] = []
@@ -777,6 +874,7 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
                  + f"OPTIONS: {json.dumps(intake['options'], ensure_ascii=False)}\n"
                  f"DIMENSIONS: {json.dumps(intake['dimensions'], ensure_ascii=False)}\n"
                  f"INPUTS: {json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+                 f"TYPED REQUESTS: {json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
                  f"DECLARATIONS:\n```json\n{json.dumps(_decl(cur['model']), ensure_ascii=False)}\n```\n"
                  f"CODE:\n```python\n{cur['model']['code']}\n```\n\n"
                  f"QUICK SIMULATION (600 lives, per option):\n{json.dumps(diag, ensure_ascii=False)}\n\n"

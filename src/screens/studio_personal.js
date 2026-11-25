@@ -130,6 +130,7 @@ export function personalPayload(card) {
     options: opts,
     inputs: c.inputs.map((i) => ({ ...i, value: num(i.value), stated: num(i.value) != null })),
     dimensions: c.dimensions,
+    answer_requests: c.answer_requests || [],
     variants: (c.variants || []).filter((v) => v && v.change && Object.keys(v.change).length),
     sim,
   };

@@ -406,30 +406,59 @@ def _answer_text(answer, res, model, f) -> str:
     if how == "metric":
         values = answer.get("values") or {}
         label = _inline(answer.get("label"))
+        funding = answer.get("funding")
+        funding_labels = {
+            "savings_used": f.t("动用的原有存款", "Original savings used"),
+            "spending": f.t("现金总支出", "Total cash payments"),
+            "new_borrowing": f.t("新增借款本金", "New principal borrowed"),
+        }
+        label = funding_labels.get(funding, label)
         unit = answer.get("unit") or "number"
+
+        def metric_value(value):
+            if funding and f.zh and value is not None and 1e4 <= abs(value) < 1e8:
+                amount = f"{value / 1e4:.2f}".rstrip("0").rstrip(".")
+                return f"{amount} 万{dr.CUR_ZH.get(f.cur, ' ' + f.cur)}"
+            return fmt_val(unit, value, f)
+
         parts = []
         for o in ol:
             v = values.get(o) or {}
             if v.get("p50") is None:
                 continue
-            mid, lo, hi = (fmt_val(unit, v.get(k), f) for k in ("p50", "p10", "p90"))
+            mid, lo, hi = (metric_value(v.get(k)) for k in ("p50", "p10", "p90"))
             part = f.t(f"{ol[o]}的中位数为 {mid}（第 10–90 百分位为 {lo}–{hi}）",
                        f"{ol[o]} has a median of {mid} (10th–90th percentile {lo}–{hi})")
             if 0 < v.get("share", 1) < 1:
                 pct = f.pct(v["share"])
                 part += f.t(f"，占该选项情景的 {pct} 有该指标", f", among the {pct} of its lives with a value")
             parts.append(part + stop)
+            detail = (answer.get("funding_breakdown") or {}).get(o)
+            if detail:
+                spend, debt = (metric_value(detail[k]) for k in ("spending", "new_borrowing"))
+                parts.append(f.t(f"同一期间，现金总支出中位数为 {spend}，新增借款本金中位数为 {debt}。",
+                                 f"In the same period, median cash payments are {spend} and median new principal borrowed is {debt}."))
         if not parts:
             return missing
         lead = f.t(f"本次计算的指标是「{label}」。", f"Measured as {label}. ") if label else ""
-        return lead + f.t("", " ").join(parts) + coverage
+        method = (f.t("按月和现金流变动时点归集，先用期间其他现金收入，再用原有存款和借款。按名义现金流计算，投资划拨单列。",
+                      " Cash payments are allocated by month and flow date, using other receipts first, then original savings "
+                      "and loan proceeds. The calculation uses nominal flows and tracks investment transfers separately.")
+                  if funding == "savings_used" else "")
+        return lead + f.t("", " ").join(parts) + coverage + method
     if how == "threshold":
         points = answer.get("points") or []
         param = model["params"].get(answer.get("param"))
         if len(points) < 2 or not param:
             return missing
-        label = param["label"]
-        low, high = (pval(param, pt["x"], f) for pt in (points[0], points[-1]))
+        count_basis = answer.get("count_basis")
+        label = f.t("要做的是第几次", "the attempt number") if count_basis else param["label"]
+
+        def tested_value(point):
+            x = point["x"]
+            return f.nth(int(x) + (count_basis == "previous")) if count_basis else pval(param, x, f)
+
+        low, high = (tested_value(pt) for pt in (points[0], points[-1]))
         changes = [(a, b) for a, b in zip(points, points[1:]) if a["best"] != b["best"]]
         if not changes:
             best = ol[points[0]["best"]]
@@ -438,7 +467,7 @@ def _answer_text(answer, res, model, f) -> str:
                        f"\"{best}\" has the highest average overall score at all {len(points)} tested values for "
                        f"{label}, from {low} to {high}. The sweep found no reversal in that range.") + coverage
         a, b = changes[0]
-        left, right = pval(param, a["x"], f), pval(param, b["x"], f)
+        left, right = tested_value(a), tested_value(b)
         text = f.t(f"扫描「{label}」时，第一次换成另一选项领先发生在 {left} 与 {right} 之间。"
                    f"两个测试点分别由「{ol[a['best']]}」和「{ol[b['best']]}」领先。",
                    f"The first lead change in the sweep of {label} is between {left} and {right}. "

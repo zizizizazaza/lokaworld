@@ -37,7 +37,7 @@ from __future__ import annotations
 import ast
 import math
 import zlib
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 try:
     from .generic_engine import _flow, _fv, loan_schedule
@@ -46,6 +46,14 @@ except ImportError:  # standalone
 
 MASK = (1 << 64) - 1
 _INF = float("inf")
+FUNDING_KINDS = ("spending", "savings_used", "new_borrowing")
+
+
+class FundingMetric(NamedTuple):
+    ledger: Ledger
+    kind: str
+    start: float
+    end: float
 
 
 class CodeModelError(ValueError):
@@ -102,6 +110,9 @@ class Ledger:
         # cash flows in time order of recording: ("L", amount, month) or
         # ("S", per_month, start, end, growth_log) — for the balance at any month
         self.flows: List[tuple] = []
+        self._flow_tags: Dict[int, str] = {}
+        self._savings_recorded = False
+        self._new_loans: List[Tuple[float, float]] = []
 
     # flows
     def cash(self, amount, at=0):
@@ -142,6 +153,15 @@ class Ledger:
         self.c += scale * ((math.exp(k * b) - math.exp(k * a)) / k if abs(k) > 1e-12 else (b - a))
         return self
 
+    def savings(self, amount):
+        """Record the original liquid savings once, at month zero."""
+        value = _num(amount, "starting savings")
+        if self._savings_recorded or value < 0:
+            raise CodeModelError("led.savings needs one non-negative opening savings balance")
+        self._savings_recorded = True
+        self._flow_tags[len(self.flows)] = "savings"
+        return self.cash(value)
+
     # holdings
     def asset(self, label, value, growth=0.0, at=0):
         """Something owned from month `at`, worth `value` then, changing by
@@ -160,7 +180,10 @@ class Ledger:
     def invest(self, label, amount, growth=0.0, at=0):
         """Move cash into something that grows (a fund, a deposit, a stake):
         cash −amount and an asset worth `amount` then, growing by `growth`."""
+        ix = len(self.flows)
         self.cash(-_num(amount, "amount"), at)
+        if len(self.flows) > ix:
+            self._flow_tags[ix] = "transfer"
         return self.asset(label, amount, growth, at)
 
     def invest_monthly(self, label, amount, growth=0.0, start=0, end=None):
@@ -175,6 +198,7 @@ class Ledger:
         if b <= a or not A:
             return self
         self.c -= _flow(self.lg, self.H, A, a, b)
+        self._flow_tags[len(self.flows)] = "transfer"
         self.flows.append(("S", -A, a, b, 0.0))
         gf = math.log1p(max(-0.95, _num(growth, "growth"))) / 12.0
         v = _flow(gf, self.H, A, a, b)
@@ -182,7 +206,7 @@ class Ledger:
         self.items.append({"type": "asset", "label": str(label), "end_value": v})
         return self
 
-    def loan(self, label, principal, rate, payment=None, term=None, at=0, cash=False):
+    def loan(self, label, principal, rate, payment=None, term=None, at=0, cash=False, new=None):
         """Money borrowed in month `at`. The monthly payment (or the one
         implied by `term` months) is charged from cash until it is repaid;
         what is still owed at the horizon is a debt. cash=True when the
@@ -201,7 +225,10 @@ class Ledger:
             self.flows.append(("S", -pay, at, at + paid, 0.0))
         if cash:
             self.c += P * _fv(self.lg, self.H, at)
+            self._flow_tags[len(self.flows)] = "loan"
             self.flows.append(("L", P, at))
+        if P and (cash if new is None else new):
+            self._new_loans.append((at, P))
         self.d += bal
         if at <= 0:
             self.d0 += P
@@ -217,7 +244,7 @@ class Ledger:
         self.cash(-down, at)
         self.asset(label, price, growth, at)
         if price - down > 0:
-            self.loan(f"{label}·loan", price - down, rate, payment, term, at)
+            self.loan(f"{label}·loan", price - down, rate, payment, term, at, new=True)
         return self
 
     # cash over time
@@ -282,6 +309,86 @@ class Ledger:
             if max(previous, self.c) < -tolerance:
                 low = min(low, previous, self.c)
         return low
+
+    def funding(self, kind, start=0, end=None):
+        """A metric request. The engine evaluates it after all flows are written."""
+        if kind not in FUNDING_KINDS:
+            raise CodeModelError("led.funding needs spending, savings_used or new_borrowing")
+        a = max(0.0, _num(start, "funding start"))
+        b = self.H if end is None else min(self.H, _num(end, "funding end"))
+        if a > b:
+            raise CodeModelError("led.funding end must be at or after start")
+        return FundingMetric(self, kind, a, b)
+
+    def funding_totals(self, start: float, end: float) -> Dict[str, float]:
+        """Nominal cash outflows and original principal used in the given window.
+
+        Settle between posted flow dates. Within an interval, use other cash
+        receipts first, then original savings, then loan proceeds. Portfolio
+        transfers consume available cash without counting as spending.
+        """
+        # Columns: other receipts, original savings, loan proceeds, payments,
+        # and cash transferred into investments.
+        lumps: Dict[float, List[float]] = {}
+        streams = []
+        dates = {0.0, start, end, *range(1, int(end) + 1)}
+        for i, flow in enumerate(self.flows):
+            tag = self._flow_tags.get(i)
+            amount = flow[1]
+            col = {"savings": 1, "loan": 2}.get(tag, 0 if amount >= 0 else 4 if tag == "transfer" else 3)
+            at = flow[2]
+            if at > end:
+                continue
+            dates.add(at)
+            if flow[0] == "L":
+                lumps.setdefault(at, [0.0] * 5)[col] += abs(amount)
+            else:
+                stop = min(end, flow[3])
+                if stop > at:
+                    dates.add(stop)
+                    streams.append((col, abs(amount), at, stop, flow[4]))
+        balances = [0.0, 0.0, 0.0]
+        spending = savings_used = unpaid = 0.0
+
+        def debit(amount):
+            taken_from_savings = 0.0
+            for i in range(3):
+                used = min(amount, balances[i])
+                balances[i] -= used
+                amount -= used
+                if i == 1:
+                    taken_from_savings = used
+            return taken_from_savings, amount
+
+        def settle(flows, include):
+            nonlocal spending, savings_used, unpaid
+            for i in range(3):
+                balances[i] += flows[i]
+            if unpaid:
+                _, unpaid = debit(unpaid)
+            used, short = debit(flows[3])
+            unpaid += short
+            _, short = debit(flows[4])
+            unpaid += short
+            if include:
+                spending += flows[3]
+                savings_used += used
+
+        last = 0.0
+        for t in sorted(dates):
+            if t > last:
+                flows = [0.0] * 5
+                for col, amount, at, stop, growth in streams:
+                    if at <= last < stop:
+                        duration = t - last
+                        factor = math.exp(growth * (last - at)) * math.expm1(growth * duration) / growth if growth else duration
+                        flows[col] += amount * factor
+                settle(flows, last >= start)
+            if t in lumps:
+                settle(lumps[t], start <= t <= end)
+            last = t
+        return {"spending": spending, "savings_used": savings_used,
+                "new_borrowing": sum(amount for t, amount in self._new_loans if start <= t <= end)}
 
     def net(self) -> float:
         return self.c + self.a - self.d
@@ -373,7 +480,8 @@ class Life:
 
 LIFE_METHODS = {"p", "event", "pick", "uniform", "ledger"}
 LIFE_ATTRS = {"months", "option"}
-LEDGER_METHODS = {"cash", "monthly", "invest", "invest_monthly", "asset", "loan", "buy", "net", "parts", "cash_at", "runway"}
+LEDGER_METHODS = {"cash", "monthly", "invest", "invest_monthly", "asset", "loan", "buy", "net", "parts",
+                  "cash_at", "runway", "savings", "funding"}
 def _math(fn, name):
     def f(*a):
         try:
@@ -517,7 +625,7 @@ def compile_path(code: str) -> Tuple[Callable, Dict[str, List[str]]]:
 # ─────────────────────────────────────────────────────────── one outcome ──
 
 def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, float],
-             seed: int, probe: bool = False) -> Dict[str, Any]:
+             seed: int, probe: bool = False, collect_funding: bool = True) -> Dict[str, Any]:
     """One option in one life → {dim: value, "_parts": {...}, "_hits": {...},
     "_metrics": {...}}. probe=True also checks for a persistent cash shortfall."""
     life = Life(draws, seed, model["horizon_months"], oid, fx=model.get("fx_links"))
@@ -552,13 +660,39 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
     # numbers the model computes to answer the person's questions ("savings
     # burned", "months until the money runs out"): declared in "answers"
     mets = {}
+    funding_cache = {}
+    funding_details = {}
+    funding = model.get("funding_metrics") or {}
     for mid in model.get("metrics") or []:
         if mid in out and mid not in res:
             v = out[mid]
+            kind = funding.get(mid)
+            if v is not None and kind:
+                if not isinstance(v, FundingMetric) or v.kind != kind or v.ledger is not money_led:
+                    raise CodeModelError(f"metric '{mid}' must be led.funding('{kind}', ...) on the money ledger")
+                if kind == "savings_used" and not v.ledger._savings_recorded:
+                    raise CodeModelError(f"metric '{mid}' requires led.savings(...) for the opening balance")
+                duration = (model.get("funding_durations") or {}).get(mid)
+                if duration:
+                    factor = 12 if model["params"][duration]["kind"] == "years" else 1
+                    if v.end - v.start > factor * draws[duration] + 1e-6:
+                        raise CodeModelError(f"metric '{mid}' extends past the stated duration '{duration}'; "
+                                             "use the actual end, earlier when the path stops")
+                if not collect_funding:
+                    continue
+                key = (v.start, v.end)
+                if key not in funding_cache:
+                    funding_cache[key] = v.ledger.funding_totals(*key)
+                funding_details[mid] = funding_cache[key]
+                v = funding_cache[key][kind]
+            if isinstance(v, FundingMetric):
+                raise CodeModelError(f"metric '{mid}' must declare its 'funding' kind in answers")
             v = v.net() if isinstance(v, Ledger) else v
             if v is not None:
                 mets[mid] = _num(v, f"metric '{mid}'")
     res["_metrics"] = mets
+    if funding_details:
+        res["_funding"] = funding_details
     if probe and money_led is not None:
         res["_cash_shortfall"] = money_led.cash_shortfall()
     res["_hits"] = life._hits
@@ -587,6 +721,7 @@ led = life.ledger(cash_return=life.p("return_rate"))
                                # money: net worth at the horizon = cash + assets - debts;
                                # cash compounds at the yearly cash_return from the month it lands
 led.cash(amount, at=0)         # one-off amount (negative = cost) in month `at`
+led.savings(amount)            # ORIGINAL liquid savings at month 0; use once INSTEAD OF led.cash for this balance
 led.monthly(amount, start=0, end=None, growth=0.0)
                                # every month in [start, end) (negative = cost), growing by `growth` a year
                                # (a salary with raises, a rent that goes up) — do NOT loop month by month
@@ -597,8 +732,8 @@ led.invest_monthly("label", amount, growth=0.0, start=0, end=None)
 led.asset("label", value, growth=0.0, at=0)      # something owned WITHOUT paying for it here (already owned,
                                # inherited, given); growth per year (0.02, -0.15 for a car). Bought with money?
                                # → led.invest (cash) or led.buy (down payment + loan), never led.asset alone
-led.loan("label", principal, rate, payment=None, term=None, at=0, cash=False)
-                               # borrowed; payments come out of cash until repaid; what is owed at the end is a debt
+led.loan("label", principal, rate, payment=None, term=None, at=0, cash=False, new=None)
+                               # cash=True records a new loan deposited in cash; new=True marks new financing paid directly
 led.buy("label", price, down, rate, payment=None, term=None, growth=0.0, at=0)
                                # = cash -down + asset at full price + loan of price - down
 A debt the person ALREADY has (an existing mortgage) is led.loan(..., at=0) with its current balance and
@@ -616,9 +751,14 @@ led.runway(spend, start=0, end=None)
 Money runs out in real life: a path that lives off savings must say what happens then (stop and take a
 job, borrow with led.loan(..., cash=True), cut costs). A bridge loan must put cash into the ledger and leave
 enough to cover the shortfall and scheduled payments. A loan paid directly to a seller cannot fund living costs.
-Extra numbers that answer the person's questions (savings burned, salary forgone, months until the money
-runs out) are returned next to the dimensions: return {"money": led, ..., "savings_burned": x}; declare
-each in "answers" as a metric. A metric that does not apply to a path is simply left out of that dict.
+For spending, original savings used, or new borrowing, return led.funding(kind, start, end) next to the
+dimensions and declare the same funding kind in the metric answer. The system calculates it from the money
+ledger after path() finishes. Use the actual end of the activity, earlier if the path stops. For example:
+    return {"money": led, "used": led.funding("savings_used", 0, stop)}
+Kinds: "spending" for cash payments (excluding investment transfers), "savings_used" for original principal
+put toward those payments, "new_borrowing" for new nominal principal. Explicitly record the initial balance
+with led.savings before returning savings_used. Other requested numbers such as salary forgone can be
+numeric path metrics. Leave a metric out on a path where it does not apply.
 Return the ledger itself for a money dimension. Score dimensions: return the typical 0-10
 level on this path in this life (the engine adds person-to-person variation and clips 0-10).
 Allowed: if / for over range() / arithmetic / min max abs round log exp sqrt. No imports, no other functions,

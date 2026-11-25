@@ -2,6 +2,7 @@
 
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -125,6 +126,90 @@ def test_event_answer_requires_a_specific_pick_outcome():
     assert not errors
     results = ge.run_model(model, sims=300, with_flips=False)
     assert 0.1 < results["answers"][1]["rate"]["o1"] < 0.3
+
+
+def test_typed_requests_cannot_be_replaced_by_probability_and_raw_spending():
+    question = "下一次继续做还是停下？存款烧掉多少？试到第几次以后应该停？"
+    card = {**intake(), "answer_requests": dm.answer_requests(question)}
+    assert [r["kind"] for r in card["answer_requests"]] == ["savings_used", "ordinal_threshold"]
+    obj, code, _ = cb.parse_reply(reply())
+    obj["answers"] = [
+        {"request": "req1", "q": "存款烧掉多少？", "how": "metric",
+         "metric": "costs", "label": "总支出", "unit": "money"},
+        {"request": "req2", "q": "试到第几次以后应该停？", "how": "threshold",
+         "param": "p_loss", "low": 0.05, "high": 0.3},
+    ]
+    model, errs = cb.assemble(obj, code, card, [])
+    assert not errs
+    checked = [i for i in cb.check_items(model, card) if i["code"] == "answer_binding"]
+    assert len(checked) == 2
+    result = ge.run_model(model, sims=100, with_flips=False, variants=[])
+    assert [a["how"] for a in result["answers"] if a.get("request")] == ["cannot", "cannot"]
+
+
+def test_ordinal_threshold_and_funding_are_computed_for_the_requested_period():
+    from report_v2 import Fmt, _answer_text
+
+    question = "要不要继续做？每多试一次动用多少存款？试到第几次以后应该停？"
+    inputs = [{"id": "activity_months", "label": "活动时长", "value": 8, "unit": "months", "stated": True}]
+    card = {**intake(), "inputs": inputs, "answer_requests": dm.answer_requests(question, inputs=inputs)}
+    assert card["answer_requests"][0]["duration_input"] == "activity_months"
+    obj = {
+        "horizon_months": 24,
+        "params": [{"id": "attempts", "label": "此前次数", "kind": "count", "value": 4, "low": 0, "high": 14}],
+        "answers": [
+            {"q": "动用多少存款", "request": "req1", "how": "metric", "metric": "used", "funding": "savings_used"},
+            {"q": "试到第几次以后应该停", "request": "req2", "how": "threshold",
+             "param": "attempts", "low": 0, "high": 14, "count_basis": "ordinal"},
+        ],
+    }
+    code = """
+def path(life, option):
+    led = life.ledger()
+    led.savings(40000)
+    if option == "o1":
+        stop = 8
+        led.monthly(-5500, 0, stop)
+        led.loan("bridge", 4000, 0, term=20, at=stop, cash=True)
+        led.monthly(8000, stop, 60)
+        return {"money": led, "stress": 4 + 0.1 * life.p("attempts"),
+                "used": led.funding("savings_used", 0, stop)}
+    led.monthly(14000)
+    return {"money": led, "stress": 1}
+"""
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors
+    member_decl = deepcopy(obj)
+    member_decl["params"][0].update(id="attempt_number", label="本次序号", value=5, low=1, high=15)
+    member_decl["answers"][1].update(param="attempt_number", low=1, high=15)
+    member, errors = cb.assemble(member_decl, code.replace('life.p("attempts")', '(life.p("attempt_number") - 1)'), card, [])
+    assert not errors
+    model["members"] = [member]
+    result = ge.run_model(model, sims=100, with_flips=False, variants=[])
+    _, metric, threshold = result["answers"]
+    assert metric["values"]["o1"]["p50"] == 40000 and "o2" not in metric["values"]
+    assert metric["funding_breakdown"]["o1"] == {"spending": 44000, "new_borrowing": 4000}
+    assert [pt["x"] for pt in threshold["points"]] == list(range(15))
+    assert threshold["models"] == 2
+    report = _answer_text(threshold, result, model, Fmt("zh"))
+    assert "第 1 次" in report and "第 15 次" in report
+    wrong_code = code.replace('led.funding("savings_used", 0, stop)', "44000")
+    model, errors = cb.assemble(obj, wrong_code, card, [])
+    assert model is None and "must be led.funding('savings_used'" in errors[0]
+    wrong_window = code.replace('led.funding("savings_used", 0, stop)', 'led.funding("savings_used", 0, life.months)')
+    model, errors = cb.assemble(obj, wrong_window, card, [])
+    assert model is None and "extends past the stated duration" in errors[0]
+
+
+def test_funding_tracks_original_principal_separately_from_income_and_transfers():
+    led = cb.mc.Ledger(12)
+    led.savings(10000)
+    led.invest("fund", 3000)
+    led.monthly(-2000, 0, 6)
+    led.monthly(1000, 0, 3)
+    led.loan("existing debt", 12000, 0, term=120)
+    assert led.funding_totals(0, 6) == {"spending": 12600, "savings_used": 7000, "new_borrowing": 0}
+    assert led.funding_totals(3, 6) == {"spending": 6300, "savings_used": 3700, "new_borrowing": 0}
 
 
 def test_code_that_fails_is_sent_back_with_the_error_and_fixed():

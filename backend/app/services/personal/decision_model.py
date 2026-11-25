@@ -71,6 +71,73 @@ SIM_BOUNDS = {"agents": (5, 200), "rounds": (3, 8), "storylines": (1, 4)}
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ID_RE = re.compile(r"[^a-z0-9_]+")
+_ANSWER_REQUEST_PATTERNS = {
+    "ordinal_threshold": re.compile(
+        r"第\s*[几幾]\s*次\s*(?:以后|之后|之前|起|开始|(?:再|就|才)?(?:不值得|该停|值得))"
+        r"|\b(?:from|after|before|by)\s+(?:which|what)\s+(?:attempt|try|round)\b", re.I),
+    "count_threshold": re.compile(
+        r"(?:多少|几)次(?:以后|之后|才|之前)|\bhow many\s+(?:more\s+)?(?:tries|attempts|rounds)\b"
+        r"[^.!?]{0,60}\b(?:before|until)\b", re.I),
+    "savings_used": re.compile(
+        r"(?:(?:存款|储蓄)[^，,。？?]{0,14}(?:动用|花掉|烧掉|用掉|消耗|耗掉)[^，,。？?]{0,5}多少"
+        r"|(?:动用|花掉|烧掉|用掉|消耗|耗掉)\s*多少(?:原有)?(?:存款|储蓄)"
+        r"|how much[^.!?]{0,65}(?:savings[^.!?]{0,30}(?:use|spend|burn|draw)|"
+        r"(?:use|spend|burn|draw)[^.!?]{0,36}savings))", re.I),
+    "spending": re.compile(r"(?:总支出|总共花费|总共花|一共花)\s*多少|\bhow much\s+(?:will it cost in total|will i spend in total)\b", re.I),
+    "new_borrowing": re.compile(r"(?:要借|需借|需要借|新增借款)\s*多少|\bhow much\s+(?:will|would|do)\s+i\s+(?:need to\s+)?borrow\b", re.I),
+}
+
+
+def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[str, str]]:
+    """Preserve typed requests from intake. Recover explicit wording on old cards."""
+    found = []
+    duration_hints = []
+    durations = {i["id"]: i for i in inputs or [] if i.get("unit") in ("months", "years") and i.get("stated")}
+    question = question or ""
+    for kind, pattern in _ANSWER_REQUEST_PATTERNS.items():
+        for match in pattern.finditer(question):
+            start, end = match.span()
+            if kind.endswith("threshold"):
+                sep = "。！？!?\n;；"
+                start = max(question.rfind(c, 0, start) for c in sep) + 1
+                end = min((question.find(c, end) for c in sep if c in question[end:]), default=len(question))
+                if kind == "count_threshold" and _ANSWER_REQUEST_PATTERNS["ordinal_threshold"].search(question[start:end]):
+                    continue
+            found.append((start, end, kind, question[start:end].strip()))
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        kind, quote = item.get("kind"), _text(item.get("q"), 200)
+        ix = question.find(quote) if quote else -1
+        if not isinstance(kind, str) or kind not in _ANSWER_REQUEST_PATTERNS or ix < 0:
+            continue
+        if kind == "count_threshold" and any(k == "ordinal_threshold" and a < ix + len(quote) and ix < b
+                                             for a, b, k, _ in found):
+            continue
+        duration = item.get("duration_input")
+        if isinstance(duration, str) and duration in durations:
+            duration_hints.append((kind, ix, ix + len(quote), duration))
+        if not any(k == kind and a < ix + len(quote) and ix < b for a, b, k, _ in found):
+            found.append((ix, ix + len(quote), kind, quote))
+    results = []
+    seen = set()
+    for start, end, kind, quote in sorted(found):
+        if (kind, quote) in seen:
+            continue
+        seen.add((kind, quote))
+        r = {"id": f"req{len(results) + 1}", "kind": kind, "q": quote[:200]}
+        if kind in ("spending", "savings_used", "new_borrowing"):
+            duration = next((pid for k, a, b, pid in duration_hints if k == kind and a < end and start < b), None)
+            if not duration and len(durations) == 1:
+                prior = re.split(r"[。！？!?;；\n]", question[:start])[-1]
+                if re.search(r"每(?:多|再)?(?:试|尝试)一次|\b(?:per|each|one more)\s+(?:try|attempt)\b", prior, re.I):
+                    duration = next(iter(durations))
+            if duration:
+                r["duration_input"] = duration
+        results.append(r)
+        if len(results) == 8:
+            break
+    return results
 
 
 # ─────────────────────────────────────────────────────────────── helpers ──
@@ -143,7 +210,10 @@ def _intake_sys(lang: str) -> str:
         '               "stated": true | false} ],\n'
         '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
         '                   "better": "higher" | "lower"} ],\n'
-        '  "variants": [ {"label": "what-if the question asks for", "change": {"<input id>": <new value>}} ]\n'
+        '  "variants": [ {"label": "what-if the question asks for", "change": {"<input id>": <new value>}} ],\n'
+        '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
+        '"ordinal_threshold|count_threshold|savings_used|spending|new_borrowing", '
+        '"duration_input": "<input id, only if the money question is bounded by this stated activity duration>"}]\n'
         "}\n"
         "RULES:\n"
         "- kind = \"safety\" ONLY when the person signals intent to hurt themselves or "
@@ -177,6 +247,11 @@ def _intake_sys(lang: str) -> str:
         "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
         "- variants: only what-ifs the question explicitly asks for, as changes to "
         "input ids.\n"
+        "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold for "
+        "'from which attempt onward' and count_threshold for a quantity or number of occurrences that "
+        "would change the decision. Distinguish consumption of existing savings, total cash spending, "
+        "and new borrowing. Copy the relevant words exactly and keep these separate. When asked what is spent "
+        "during a particular activity, link its stated duration via duration_input when available.\n"
         "- horizon_years: ONLY if the text says how far ahead to compare outcomes (\"over "
         "the next 10 years\", \"比较 5 年后\"). The length of a program, a course, a lease or an "
         "attempt (\"a two-year MBA\", \"18 months on the product\") is NOT the horizon — "
@@ -428,6 +503,7 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         "inputs": inputs,
         "dimensions": _clean_dims(obj.get("dimensions"), lang),
         "variants": _clean_variants(obj.get("variants"), inputs, lang),
+        "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs),
         "missing": [],
         "thin": is_thin(question, inputs),
     })
@@ -468,6 +544,7 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         "inputs": inputs,
         "dimensions": _clean_dims(card.get("dimensions"), lang),
         "variants": _clean_variants(card.get("variants"), inputs, lang),
+        "answer_requests": answer_requests(question, card.get("answer_requests"), inputs),
         "thin": is_thin(question, inputs),
     })
     return out
@@ -1432,6 +1509,7 @@ PROBLEM_TEXT = {
                             "You asked from which \"{label}\" the answer changes, but it does not affect the result in the model"),
     "cash_negative": ("「{label}」这条路上钱会花光（现金变成负数），模型没有处理钱花光之后怎么办",
                       "On \"{label}\" the money runs out (cash below zero) and the model does not say what happens then"),
+    "answer_binding": ("「{label}」未能按题目要求的口径计算", "\"{label}\" could not be computed as asked"),
     "wrong_unit": ("「{label}」的单位用错了：它是按年或一次性的金额，却被当成每月的金额",
                    "\"{label}\" is a yearly or one-off amount but is used as a monthly one"),
     "options_identical": ("所有选项的结果完全一样", "Every option gives the same result"),
@@ -1561,6 +1639,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     could not build is worse than a clear failure."""
     lang = intake.get("lang") or "en"
     intake = monthly_intake(intake)          # the engine runs per month
+    intake["answer_requests"] = answer_requests(question, intake.get("answer_requests"), intake["inputs"])
     if complete_fn is None:
         from ..llm_adapter import complete as _c  # type: ignore
         complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=6000)  # noqa: E731
@@ -1670,6 +1749,9 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     model["build_trace"] = [{"stage": c["stage"], "problems": len(c["soft"])} for c in cands]
     model["searched"] = search_fn is not None
     model["validation_notes"] = win["problems"]
+    if intake["answer_requests"]:
+        why = _lang_lbl(lang, "备用模型未能按要求计算这项指标。", "The fallback model could not compute the requested quantity.")
+        model["answers"] = [{"q": r["q"], "how": "cannot", "why": why} for r in intake["answer_requests"]]
     if code_fallback:
         model["code_fallback"] = code_fallback
     return model

@@ -315,7 +315,7 @@ def compiled(model: Dict[str, Any]):
     return fn
 
 
-def _code_runner(model: Dict[str, Any]):
+def _code_runner(model: Dict[str, Any], collect_funding: bool):
     try:
         from . import model_code as mc
     except ImportError:
@@ -325,7 +325,7 @@ def _code_runner(model: Dict[str, Any]):
     noise_keys = {o["id"]: [(d, f"~{o['id']}~{d}") for d in scores] for o in model["options"]}
 
     def outcome(model, oid, draws, ev):
-        r = mc.run_path(fn, model, oid, draws, int(ev["__seed__"][1]))
+        r = mc.run_path(fn, model, oid, draws, int(ev["__seed__"][1]), collect_funding=collect_funding)
         for d, key in noise_keys[oid]:
             r[d] = max(0.0, min(10.0, r[d] + draws[key]))
         r["events"] = [k for k, t in r["_hits"].items() if t is not None]
@@ -337,10 +337,10 @@ def _code_runner(model: Dict[str, Any]):
 
 def _simulate(model: Dict[str, Any], sims: int, seed: int,
               fixed: Optional[Dict[str, float]] = None, keep: bool = False,
-              cancel_check=None) -> Dict[str, Any]:
+              cancel_check=None, collect_funding: bool = False) -> Dict[str, Any]:
     rng = random.Random(seed)
     opts = [o["id"] for o in model["options"]]
-    outcome = _code_runner(model) if model.get("code") else _option_outcome
+    outcome = _code_runner(model, collect_funding) if model.get("code") else _option_outcome
     lives = []
     for i in range(sims):
         if cancel_check and i % 2000 == 0:
@@ -660,7 +660,7 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     distributions, what-ifs) pools every member's lives; flip points and the
     money / event breakdowns are the primary model's."""
     models = [model] + list(model.get("members") or [])
-    runs = [_simulate(m, sims, seed, cancel_check=cancel_check) for m in models]
+    runs = [_simulate(m, sims, seed, cancel_check=cancel_check, collect_funding=True) for m in models]
     base = runs[0]
     consts = _norm_consts(model, [l for r in runs for l in r["lives"]])
     summ = _pooled(model, runs, consts) if len(models) > 1 else _summarise(model, base, consts)
@@ -750,16 +750,32 @@ def _answers(models, runs, consts, res, budget, seed, cancel_check=None) -> List
                              for o in opts} if lives else {}
         elif a["how"] == "metric":
             mid = a["metric"]
-            matching = [run for m, run in zip(models, runs) if mid in (m.get("metrics") or [])]
-            lives = [l for run in matching for l in run["lives"]]
+            funding = a.get("funding")
+            matching = []
+            for m, run in zip(models, runs):
+                key = mid
+                if funding and a.get("request"):
+                    key = next((other["metric"] for other in m.get("answers") or []
+                                if other.get("request") == a["request"] and other.get("funding") == funding), None)
+                if key in (m.get("metrics") or []) and (m.get("funding_metrics") or {}).get(key) == funding:
+                    matching.append((run, key))
+            total = sum(len(run["lives"]) for run, _ in matching)
             r["models"] = len(matching)
             per = {}
+            breakdown = {}
             for o in opts:
-                xs = sorted(l[o]["_metrics"][mid] for l in lives if mid in (l[o].get("_metrics") or {}))
+                rows = [(l[o], key) for run, key in matching for l in run["lives"]
+                        if key in (l[o].get("_metrics") or {})]
+                xs = sorted(row["_metrics"][key] for row, key in rows)
                 if xs:
                     per[o] = {"mean": sum(xs) / len(xs), "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
-                              "p90": _pct(xs, 0.9), "share": len(xs) / max(1, len(lives))}
+                              "p90": _pct(xs, 0.9), "share": len(xs) / total}
+                if funding == "savings_used" and rows:
+                    details = [row["_funding"][key] for row, key in rows]
+                    breakdown[o] = {k: _pct(sorted(x[k] for x in details), 0.5) for k in ("spending", "new_borrowing")}
             r["values"] = per
+            if breakdown:
+                r["funding_breakdown"] = breakdown
         elif a["how"] == "threshold":
             r.update(_threshold(models, consts, a, budget, seed, cancel_check))
         elif a["how"] == "what_if":
@@ -779,23 +795,39 @@ def _threshold(models, consts, a, budget, seed, cancel_check=None) -> Dict[str, 
     winner at each point and where it changes."""
     pid, lo, hi = a["param"], float(a["low"]), float(a["high"])
     kind = models[0]["params"][pid]["kind"]
-    if kind in ("count", "months", "years") and hi - lo <= 12 and float(lo).is_integer():
+    if a.get("request_kind") in ("ordinal_threshold", "count_threshold"):
+        xs = list(range(int(lo), int(hi) + 1))
+    elif kind in ("count", "months", "years") and hi - lo <= 12 and float(lo).is_integer():
         xs = [lo + i for i in range(int(hi - lo) + 1)]           # "from which attempt on": whole numbers
     else:
         xs = [lo + (hi - lo) * i / (SWEEP_POINTS - 1) for i in range(SWEEP_POINTS)]
-    ms = [m for m in models if pid in m["params"] and not m["params"][pid].get("no_effect")]
+    ms = []
+    for m in models:
+        key, offset = pid, 0
+        if a.get("request_kind") in ("ordinal_threshold", "count_threshold"):
+            other = next((x for x in m.get("answers") or []
+                          if x.get("request") == a["request"] and x.get("request_kind") == a["request_kind"]
+                          and x["how"] == "threshold"), None)
+            if other is None:
+                continue
+            key = other["param"]
+            offset = int(a.get("count_basis") == "previous") - int(other.get("count_basis") == "previous")
+            if lo + offset < other["low"] or hi + offset > other["high"]:
+                continue
+        if key in m["params"] and not m["params"][key].get("no_effect"):
+            ms.append((m, key, offset))
     if not ms:
         return {"points": [], "switch": None, "models": 0}
     n = max(200, budget["sweep"] // max(1, len(ms)))
     pts = []
     for x in xs:
-        util = {o["id"]: 0.0 for o in ms[0]["options"]}
+        util = {o["id"]: 0.0 for o in models[0]["options"]}
         wins = dict.fromkeys(util, 0)
         total = n * len(ms)
-        for m in ms:
-            sim = _simulate(m, n, seed, fixed={pid: x}, cancel_check=cancel_check)
+        for m, key, offset in ms:
+            sim = _simulate(m, n, seed, fixed={key: x + offset}, cancel_check=cancel_check)
             for life in sim["lives"]:
-                scores = {o: _utility(ms[0], life[o], consts) for o in util}
+                scores = {o: _utility(models[0], life[o], consts) for o in util}
                 wins[max(scores, key=scores.get)] += 1
                 for o, score in scores.items():
                     util[o] += score
