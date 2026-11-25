@@ -87,6 +87,9 @@ def _sys(lang: str) -> str:
         "continues, each path's own costs (rent vs mortgage, tuition, childcare). Money kept is invested: "
         "give the ledger a cash_return param. Something bought keeps value: led.buy / led.asset. Money "
         "borrowed: led.loan or led.buy (never also subtract the same payment by hand). Return the ledger.\n"
+        "- \"per\" is how the number is written, and the person's INPUTS keep the unit on their card "
+        "(money_per_month / money_per_year / money = one-off): in led.monthly a yearly amount is divided by 12, "
+        "a one-off amount goes in once (led.cash / led.invest / led.buy) — never charge it every month as it is.\n"
         "- Keep it fast: thousands of lives run this code. Use led.monthly with start/end/growth for "
         "anything that recurs (an income lost for some months = a negative led.monthly over those months) "
         "— never loop month by month.\n"
@@ -194,8 +197,10 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
         per = str(rp.get("per") or "").lower()
         p["per"] = per if per in ("month", "once", "year", "none") else "none"
         inp = next((i for i in intake.get("inputs") or [] if i["id"] == pid), None)
-        if inp and inp.get("unit") == "money_per_month":
-            p["per"] = "month"
+        # the card shows the person's numbers in their unit: the model uses them that way
+        per = {"money_per_month": "month", "money_per_year": "year", "money": "once"}.get((inp or {}).get("unit"))
+        if per and p["kind"] == "money":
+            p["per"] = per
     missing = [pid for pid in used["params"] if pid not in params]
     if missing:
         errors.append("the code uses parameters that are not declared (or have no value): " + ", ".join(missing))
@@ -268,6 +273,70 @@ def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str,
         return []
 
 
+_MONTHLY_CALLS = {"monthly", "invest_monthly"}
+
+
+def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
+    """Params declared per year / one-off that go into led.monthly(...) as a
+    monthly amount: a yearly living cost charged every month is 12x too much.
+    A yearly amount must be divided; a one-off amount may also be a unit
+    price times a count (per-day boarding × days a month), so only the bare
+    amount is flagged. Follows one level of `x = <expr>` aliases."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    def reads(node):
+        """{param id: "bare" | "mul"} read in node and not divided."""
+        out: Dict[str, str] = {}
+
+        def put(pid, kind):
+            if out.get(pid) != "bare":
+                out[pid] = kind
+
+        def walk(n, divided, mul):
+            if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Div, ast.FloorDiv)):
+                walk(n.left, True, mul)
+                walk(n.right, divided, mul)
+                return
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mult):
+                walk(n.left, divided, True)
+                walk(n.right, divided, True)
+                return
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "p"
+                    and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+                if not divided:
+                    put(n.args[0].value, "mul" if mul else "bare")
+                return
+            if isinstance(n, ast.Name) and n.id in alias and not divided:
+                for pid, kind in alias[n.id].items():
+                    put(pid, "mul" if mul else kind)
+                return
+            for c in ast.iter_child_nodes(n):
+                walk(c, divided, mul)
+        walk(node, False, False)
+        return out
+
+    alias: Dict[str, Dict[str, str]] = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            ids = reads(n.value)
+            if ids:
+                alias[n.targets[0].id] = ids
+    bad: List[str] = []
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MONTHLY_CALLS
+                and n.args):
+            amount = n.args[1] if n.func.attr == "invest_monthly" and len(n.args) > 1 else n.args[0]
+            for pid, kind in reads(amount).items():
+                hit = per.get(pid) == "year" or (per.get(pid) == "once" and kind == "bare")
+                if hit and pid not in bad:
+                    bad.append(pid)
+    return bad
+
+
 def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
 
@@ -293,6 +362,15 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                     f"led.buy is on the ledger — its payments and what is still owed at the end are missing "
                     f"(an existing debt is led.loan(..., at=0) with its balance and remaining term)")
                 break
+    per = {pid: p.get("per") for pid, p in P.items() if p.get("kind") == "money"}
+    misused = monthly_misuse(model["code"], per)
+    for pid in misused:
+        p = P[pid]
+        unit = "a YEARLY amount" if p["per"] == "year" else "a ONE-OFF amount"
+        use = ("divide it by 12 inside led.monthly" if p["per"] == "year"
+               else "led.cash / led.invest / led.buy it once (or spread it: amount / months)")
+        add("wrong_unit", p["label"], f"\"{p['label']}\" ({pid}) is {unit}, but led.monthly charges it every "
+            f"month as it is — {use}")
     base = _means(model)
     # one probe per parameter: move it and see what moves
     for pid, p in P.items():
@@ -335,6 +413,17 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                 if ratio > 1.8:
                     add("counted_twice", p["label"], f"\"{p['label']}\" ({pid}) moves net worth on option {o} "
                         f"{ratio:.1f}x as much as {H:.0f} months of it can — it is counted more than once")
+                    break
+            # a yearly or one-off amount used as if it were monthly moves net
+            # worth ~12x (or ~H x) what it can: the card label and the code disagree
+            # (one-off amounts are left to the code check: a price per m² times the
+            # area legitimately moves net worth ~100x its own size)
+            if p.get("per") == "year" and p.get("kind") == "money" and abs(dx) > 0 and pid not in misused:
+                ratio = abs(dm_) / (abs(dx) * H / 12.0)
+                if ratio > 4:
+                    add("wrong_unit", p["label"], f"\"{p['label']}\" ({pid}) is a YEARLY amount, but it moves net "
+                        f"worth on option {o} {ratio:.0f}x as much as that — it is used as a monthly amount; "
+                        f"divide it by 12 in led.monthly, or led.cash it once a year")
                     break
     # results that never vary / options that never differ / raw scores out of range
     sim = ge._simulate(model, PROBE_LIVES, 19)

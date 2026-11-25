@@ -163,6 +163,9 @@ def _intake_sys(lang: str) -> str:
         "('4 万美元' = 40000, '月薪 2 万' = 20000 with unit money_per_month, '$40k' = 40000). "
         "NEVER invent a value: for up to 4 IMPORTANT numbers the text does not give, "
         "add an entry with value null and stated=false. Percent values are 0-100.\n"
+        "- unit must match the label: a label that says per year (年薪, 一年生活费, annual fee) is "
+        "money_per_year, per month (月薪, 每月房租) is money_per_month, a one-off amount (学费 total, a price, "
+        "savings) is money. Estimated inputs too — the person may fill them in, in the unit the label says.\n"
         "- An amount stated in another currency than the main one ('学费 20 万港币', 'a $3k/month offer "
         "in New York' for someone in Shanghai) keeps its number and gets that input's currency — NEVER "
         "convert it.\n"
@@ -172,7 +175,8 @@ def _intake_sys(lang: str) -> str:
         "(net worth at the horizon) — do not replace it by a \"financial security\" score; "
         "without money in the question, use none. Use kind \"score\" (0-10) for things like "
         "wellbeing, relationship, health, career growth, regret. Weights 1-5 reflect "
-        "what the text says the person cares about (default 3). Prefer labels where "
+        "what the text says the person cares about (default 3). A dimension label names WHAT is judged, "
+        "never when (\"净财富\", not \"一年后净财富\" — the span is the simulation's horizon). Prefer labels where "
         "higher is better (\"financial security\", not \"financial pressure\"); if a "
         "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
         "- variants: only what-ifs the question explicitly asks for, as changes to "
@@ -202,6 +206,7 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
         unit = str(it.get("unit") or "number").strip().lower()
         if unit not in _UNIT_TO_KIND:
             unit = "number"
+        unit = _unit_from_label(str(it.get("label") or ""), unit)
         val = _num(it.get("value"))
         if val is not None and unit == "percent":
             val = val / 100.0 if val > 1 else val
@@ -227,6 +232,43 @@ def _own_currency(inputs: List[Dict[str, Any]], main: str) -> List[Dict[str, Any
     return inputs
 
 
+_N_ZH = r"(?:\d+(?:\.\d+)?|[一二两三四五六七八九十半]+)"
+_N_EN = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+_TIME_IN_LABEL = [
+    re.compile(rf"^\s*{_N_ZH}\s*个?\s*(?:年|月)\s*(?:后|内|以后|之后)\s*的?\s*"),           # 一年后净财富
+    re.compile(rf"^\s*(?:未来|今后)\s*{_N_ZH}\s*个?\s*(?:年|月)\s*(?:内)?\s*的?\s*"),      # 未来5年的收入
+    re.compile(rf"\s*[（(]\s*{_N_ZH}\s*个?\s*(?:年|月)\s*(?:后|内)?\s*[)）]\s*$"),          # 净资产（5年后）
+    re.compile(rf"\s*[(（]?\s*(?:after|in|over)\s+(?:the\s+next\s+)?{_N_EN}\s+(?:years?|months?)\s*[)）]?\s*$", re.I),
+    re.compile(rf"^\s*{_N_EN}[- ](?:year|month)\s+", re.I),                                  # 5-year net worth
+]
+
+
+def _timeless(label: str) -> str:
+    """A dimension names WHAT is judged; when is the simulation's horizon.
+    "一年后净财富" with an 84-month horizon told the reader the wrong span."""
+    out = label or ""
+    for rx in _TIME_IN_LABEL:
+        out = rx.sub("", out)
+    out = out.strip()
+    return out[:1].upper() + out[1:] if out[:1].isascii() else out
+
+
+# a money input's label says per month / per year: the unit must agree
+_PER_MONTH = re.compile(r"每月|月薪|月租|月供|月均|/月|／月|一个月|per month|monthly|a month|/mo\b", re.I)
+_PER_YEAR = re.compile(r"每年|年薪|年费|年收入|年均|一年(?!制)|全年|/年|／年|per year|annual|yearly|a year|/yr\b", re.I)
+
+
+def _unit_from_label(label: str, unit: str) -> str:
+    if unit not in ("money", "money_per_month", "money_per_year"):
+        return unit
+    m, y = bool(_PER_MONTH.search(label or "")), bool(_PER_YEAR.search(label or ""))
+    if m and not y:
+        return "money_per_month"
+    if y and not m:
+        return "money_per_year"
+    return unit
+
+
 def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
     out, seen, has_money = [], set(), False
     for i, d in enumerate(raw if isinstance(raw, list) else []):
@@ -250,7 +292,7 @@ def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
         w = _num(d.get("weight"))
         better = "lower" if kind == "score" and str(d.get("better") or "").lower() in ("lower", "less", "low", "down") \
             else "higher"
-        out.append({"id": did, "label": _text(d.get("label") or did, 40), "kind": kind,
+        out.append({"id": did, "label": _timeless(_text(d.get("label") or did, 40)) or did, "kind": kind,
                     "weight": int(max(1, min(5, round(w)))) if w is not None else 3,
                     "better": better})
     if not out:
@@ -1402,6 +1444,8 @@ PROBLEM_TEXT = {
     "income_lowers_money": ("收入「{label}」越高，净资产反而越低", "A higher income \"{label}\" lowers net worth"),
     "cost_raises_money": ("支出「{label}」越高，净资产反而越高", "A higher cost \"{label}\" raises net worth"),
     "counted_twice": ("「{label}」被重复计算了", "\"{label}\" is counted more than once"),
+    "wrong_unit": ("「{label}」的单位用错了：它是按年或一次性的金额，却被当成每月的金额",
+                   "\"{label}\" is a yearly or one-off amount but is used as a monthly one"),
     "options_identical": ("所有选项的结果完全一样", "Every option gives the same result"),
     "money_from_nowhere": ("「{label}」一开始就多出一份没付钱的资产", "\"{label}\" starts with an asset nobody paid for"),
     "debt_not_on_ledger": ("负债「{label}」没有记进账本，期末欠款没算", "The debt \"{label}\" is not on the ledger"),

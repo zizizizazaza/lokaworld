@@ -71,6 +71,14 @@ def _fx_text(cur: Optional[str], v: float, hi: Optional[float], f: Fmt) -> str:
     return f"1 {frm} = {num} {to}"
 
 
+def _link_text(title: str) -> str:
+    """A web page's title as link text: markdown characters out (a paper's
+    title "significant at: ** 1%, * 5%" printed its asterisks), one line."""
+    t = re.sub(r"[*_`\[\]<>|#]+", " ", str(title or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    return t[:140] + ("…" if len(t) > 140 else "")
+
+
 def pval(p: Dict[str, Any], v: Optional[float], f: Fmt) -> str:
     """A parameter's value in its own unit and currency."""
     return fmt_val(p.get("kind") or "number", v, f, p.get("currency"))
@@ -551,7 +559,9 @@ def _g_assumptions(res, model, f) -> str:
         lines.append(f"| {p['label']} | {val} | {_cred(p, f)} | {why or '—'} |")
     srcs = model.get("sources") or []
     if srcs:
-        lines += ["", f"**{f.t('检索来源', 'Sources')}**", ""] + [f"{s['n']}. [{s['title'] or s['url']}]({s['url']})" for s in srcs]
+        lines += ["", f"**{f.t('检索来源', 'Sources')}**", ""] + [
+            f"{s['n']}. [{_link_text(s['title']) or s['url']}]({s['url'].replace(' ', '%20').replace(')', '%29')})"
+            for s in srcs]
     else:
         lines += ["", f.t("本次没有拿到联网检索结果，标 🟡 的假设都是模型估计，请按自己的判断核对。",
                           "No web search results this run; every 🟡 assumption is a model estimate.")]
