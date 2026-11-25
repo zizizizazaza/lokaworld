@@ -2746,7 +2746,7 @@ export function createStudio(onExit, onProfile) {
     const S5 = SIM.step5_distill_the_insights;
     const headline = isReal
       ? (isPersonal()
-        ? `10,000 simulated lives · ${(state.realReport.sections || []).length} sections`
+        ? `${personalLives()} simulated lives · ${(state.realReport.sections || []).length} sections`
         : `${agentTotalNow()} agents · ${totalRoundsNow()} rounds · ${(state.realReport.sections || []).length} sections`)
       : S5.stat_strip.slice(0, 3).map((s) => `${s.label} ${s.value}`).join(' · ');
     const row = document.createElement('div');
@@ -3157,6 +3157,15 @@ export function createStudio(onExit, onProfile) {
   // The user picks the simulation kind explicitly — the backend never guesses
   // it (guessing is how a personal question came back as a macro simulation).
   function isPersonal() { return state.simKind === 'personal'; }
+  // lives actually simulated (several independently built models are pooled)
+  function personalLives() {
+    const d = (LIVE.personal || {}).decision || {};
+    return (d.sims_total || 10000).toLocaleString();
+  }
+  function personalModels() {
+    const e = ((LIVE.personal || {}).decision || {}).ensemble;
+    return e && e.n > 1 ? ` across ${e.n} independently built models` : '';
+  }
   function setSimKind(kind) {
     state.simKind = kind === 'personal' ? 'personal' : 'economic';
     STAGES = isPersonal() ? PERSONAL_STAGES : ECON_STAGES;
@@ -4534,7 +4543,7 @@ export function createStudio(onExit, onProfile) {
     el.classList.remove(`${NS}-running`); // run done → restore the composer
     renderWork();
     bubble('sys', isPersonal()
-      ? 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.'
+      ? `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The report is open on the right — the step-by-step numbers are in the <strong>Run</strong> tab.`
       : `Ran <strong>${agentTotalNow()} agents</strong> across ${totalRoundsNow()} rounds. The report is open on the right — their debates are in the <strong>Discussion</strong> tab.`);
     recordReport();             // drop the report card into the conversation, right after the summary
   }
@@ -6163,8 +6172,8 @@ export function createStudio(onExit, onProfile) {
         bubble('sys', 'Restored this decision simulation — everything below is the saved record of the run.');
         if (state.scenario) bubble('user', _esc(state.scenario));
         bubble('sys', ag
-          ? `${LIVE.agents.length} agents played the decision out round by round, then <strong>10,000 parallel lives</strong> were simulated for each option and what-if. Step-by-step numbers: <strong>Run</strong> · the agents: <strong>Agents</strong> · what they said: <strong>Discussion</strong>.`
-          : 'Simulated <strong>10,000 parallel lives</strong> for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.');
+          ? `${LIVE.agents.length} agents played the decision out round by round, then <strong>${personalLives()} parallel lives</strong>${personalModels()} were simulated for each option and what-if. Step-by-step numbers: <strong>Run</strong> · the agents: <strong>Agents</strong> · what they said: <strong>Discussion</strong>.`
+          : `Simulated <strong>${personalLives()} parallel lives</strong>${personalModels()} for the decision and each what-if. The step-by-step numbers are in the <strong>Run</strong> tab.`);
         recordReport();
         await replayChatHistory(pid);
         if (!sessionAlive(tok)) return;

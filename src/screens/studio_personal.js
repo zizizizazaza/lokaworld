@@ -497,7 +497,8 @@ export function personalFromBundle(decision) {
       params[k] = { ...v, before: v.value_before_agents };
     });
     assumptions = { template: 'generic', params, sources: (a.sources || []).length,
-      horizon_months: a.model.horizon_months, events: a.model.events || [] };
+      horizon_months: a.model.horizon_months, events: a.model.events || [],
+      models: 1 + ((a.model.members || []).length) };
   } else if (a) {
     const params = {};
     Object.entries(a.params || {}).forEach(([k, v]) => { params[k] = { ...v, before: v.value_before_agents }; });
@@ -513,7 +514,9 @@ export function personalFromBundle(decision) {
   if (r.template === 'generic') {
     dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
-      flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })) };
+      flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })),
+      sims_total: r.sims_total || r.sims,
+      ensemble: r.ensemble ? { n: r.ensemble.n, agree: r.ensemble.agree, stable: r.ensemble.stable } : undefined };
   } else if (r.headline) {
     const h = r.headline;
     dec = { template: 'repeat_attempt', p_success: h.p_success_mc, runway_months: r.runway_months, ev_try: h.ev_try, ev_job: h.ev_job,
