@@ -175,3 +175,15 @@ def test_a_table_sent_as_a_title_becomes_the_host():
     intake = {"summary": "离婚", "lang": "zh", "options": [], "inputs": []}
     sources, text = dm.gather_evidence("q", intake, search, lambda s, u: '{"queries": ["离婚率"]}')
     assert sources[0]["title"] == "nbs.example" and "<" not in text and "3.09" in sources[0]["excerpt"]
+
+
+def test_quoted_wan_figures_link_and_own_range_ends_do_not():
+    sources = [{"n": 1, "title": "港八大就业", "url": "https://a", "excerpt": "授课型硕士毕业年薪48万，失业率1.8%"},
+               {"n": 2, "title": "房贷", "url": "https://b", "excerpt": "公积金利率2.6%，二套利率3.5%"}]
+    raw = [{"id": "hk_pay", "kind": "money", "value": 30000, "low": 20000, "high": 42000,
+            "rationale": "授课硕士起薪约48万港币，折人民币月薪约2-4.2万"},
+           {"id": "cash_return", "kind": "ratio", "value": 0.02, "low": 0.01, "high": 0.035,
+            "rationale": "稳健理财年化约1%-3.5%"}]
+    p = dm._clean_params(raw, [], sources)
+    assert p["hk_pay"]["citations"] == [1]
+    assert p["cash_return"]["source_kind"] == "model_estimate"

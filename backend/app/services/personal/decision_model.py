@@ -623,7 +623,8 @@ _KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0)
                 "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6)}
 
 
-_NUM_TOKEN = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|％|个百分点|percent)?")
+_NUM_TOKEN = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|％|个百分点|percent|万|萬|亿|億)?")
+_SCALE = {"万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8}
 
 
 def _numbers(text: str) -> List[float]:
@@ -631,13 +632,15 @@ def _numbers(text: str) -> List[float]:
 
 
 def _tokens(text: str) -> List[Tuple[float, bool]]:
-    """Numbers in text with whether each is a percentage: (3.05, True)."""
+    """Numbers in text with whether each is a percentage: (3.05, True);
+    61万 → (610000, False)."""
     out = []
-    for t, pct in _NUM_TOKEN.findall(text or ""):
+    for t, unit in _NUM_TOKEN.findall(text or ""):
         try:
-            out.append((round(float(t.replace(",", "")), 4), bool(pct)))
+            x = float(t.replace(",", "")) * _SCALE.get(unit, 1)
         except ValueError:
-            pass
+            continue
+        out.append((round(x, 4), unit not in ("", *_SCALE)))
     return out
 
 
@@ -690,7 +693,12 @@ def match_sources(kind: str, values, rationale: str, sources: List[Dict[str, Any
         unverifiable = {int(s["n"]) for s in sources if "excerpt" not in s}     # older sources: trust the claim
         return [n for n in claimed
                 if n in unverifiable or (n in by_n and loose & {x for x, _ in by_n[n]})][:3]
-    strong = {t for t in value | rat if _distinctive(t[0]) and _sig_digits(t[0]) >= 3}
+    # the value itself needs 3+ significant digits; a number the rationale
+    # quotes from a result (1.8%, 61万) needs 2+ — 0.8% or 5000 alone never link
+    # a rationale number equal to the param's own range end ("1%-3.5%") is the
+    # model restating its range, not a quote: it only counts as one of two
+    strong = ({t for t in value if _distinctive(t[0]) and _sig_digits(t[0]) >= 3}
+              | {t for t in rat - lo_hi if _distinctive(t[0]) and _sig_digits(t[0]) >= 2})
     weak = {t for t in rat if _distinctive(t[0])}
     hits = [n for n, toks in by_n.items() if strong & toks or len(weak & toks) >= 2]
     return hits[:3]
