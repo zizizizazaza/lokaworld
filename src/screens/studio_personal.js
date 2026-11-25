@@ -394,7 +394,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       return `<tr><td>${esc(label)}</td><td>${esc(val)}</td><td class="${NS}-pr-src">${esc(startup
         ? (v.source_kind === 'web' ? '🟢 sourced' : v.source_kind === 'default' ? '⚪ default' : '🟡 estimate') : credTag(v))}</td></tr>`;
     }).join('');
-    assm = `${!startup && A.events ? `<p>${esc(`${Object.keys(A.params).length} parameters · ${A.events.length} uncertain events · ${A.horizon_months} months ahead`)}</p>` : ''}
+    assm = `${!startup && A.events ? `<p>${esc(`${Object.keys(A.params).length} parameters · ${A.events.length} uncertain events · ${A.horizon_months} months ahead${A.models > 1 ? ` · main of ${A.models} independent models` : ''}`)}</p>` : ''}
       <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>
       ${A.sources ? '' : `<p class="${NS}-pr-note">No web sources this run — 🟡 values are model estimates.</p>`}`;
   }
@@ -437,10 +437,14 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     const fl = (D.flips || []).find((x) => x.flip_at != null);
     const pb = D.p_best || {};
     const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
-    const verdict = most && most !== D.best
+    const E = D.ensemble;
+    const verdict = (E && !E.stable
+      ? `⚠ Not stable: ${E.agree} of ${E.n} independently built models favour <b>${esc(lbl[D.best] || '')}</b>. `
+      : '') + (most && most !== D.best
       ? `Nearly a tie: <b>${esc(lbl[D.best] || '')}</b> has the higher average score, <b>${esc(lbl[most] || '')}</b> wins more lives.`
-      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead.`;
-    dec = `<p>Best overall in each share of the 10,000 lives:</p>${bars}
+      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead${E && E.stable ? ` — all ${E.n} independently built models agree` : ''}.`);
+    const nLives = (D.sims_total || 10000).toLocaleString();
+    dec = `<p>Best overall in each share of the ${esc(nLives)} lives${E ? ` (${E.n} models pooled)` : ''}:</p>${bars}
       <p>${verdict}${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur, fl.currency))}.` : ' No single assumption reverses it within its range.'}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
   } else if (D) {

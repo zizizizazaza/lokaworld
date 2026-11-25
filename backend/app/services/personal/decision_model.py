@@ -1602,12 +1602,32 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
             from . import code_builder as cb
         except ImportError:
             import code_builder as cb  # type: ignore
-        try:
-            m = cb.build_code_model(question, intake, world_brief, ev_text, sources, complete_fn)
+        k = ensemble_size()
+        built: List[Dict[str, Any]] = []
+        errors: List[str] = []
+        if k == 1:
+            try:
+                built.append(cb.build_code_model(question, intake, world_brief, ev_text, sources, complete_fn))
+            except cb.CodeBuildError as e:
+                errors.append(str(e))
+        else:
+            # independent builds from the same evidence: how the model is set
+            # up is itself uncertain, and one build's guesses must not decide
+            from concurrent.futures import ThreadPoolExecutor
+
+            def one(_):
+                try:
+                    return cb.build_code_model(question, intake, world_brief, ev_text, sources, complete_fn)
+                except cb.CodeBuildError as e:
+                    errors.append(str(e))
+                    return None
+            with ThreadPoolExecutor(max_workers=k) as pool:
+                built = [m for m in pool.map(one, range(k)) if m is not None]
+        if built:
+            m = pick_primary(built)
             m["searched"] = search_fn is not None
             return m
-        except cb.CodeBuildError as e:
-            code_fallback = str(e)[:300]
+        code_fallback = (errors[0] if errors else "no model")[:300]
     # Every model that validates is a candidate, scored by the code checks;
     # the best one wins (a later round can make a model worse).
     cands: List[Dict[str, Any]] = []          # {"model", "soft", "problems", "changes", "stage"}
@@ -1732,6 +1752,45 @@ def gather_evidence(question: str, intake: Dict[str, Any], search_fn, complete_f
             sources.append({"n": n, "title": title[:160], "url": url, "query": q, "excerpt": excerpt})
             lines.append(f"[{n}] ({q}) {title[:160]} — {url}\n    {excerpt}")
     return sources, "\n".join(lines)
+
+
+def ensemble_size() -> int:
+    """Independent model builds per run (LOKA_PERSONAL_ENSEMBLE, default 3).
+    One build's guesses (a salary, which risks to model) flipped the
+    conclusion between runs of the same question; several builds pooled make
+    the structure's uncertainty part of the result."""
+    import os
+    try:
+        return max(1, min(5, int(os.environ.get("LOKA_PERSONAL_ENSEMBLE", "3"))))
+    except ValueError:
+        return 3
+
+
+def pick_primary(models: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The member the agents, flip points and breakdowns run on: one whose own
+    winner is the pooled winner (a quick pre-run), fewest problems shown to
+    the reader, then closest to the pooled share. The others ride along in
+    model["members"] and are pooled by the engine."""
+    if len(models) == 1:
+        return models[0]
+    try:
+        from . import generic_engine as ge
+    except ImportError:
+        import generic_engine as ge  # type: ignore
+    # net worth after 84 and after 96 months cannot be pooled: one horizon
+    # for all (the median; the code reads life.months, so it follows)
+    hs = sorted(m["horizon_months"] for m in models)
+    for m in models:
+        m["horizon_months"] = hs[len(hs) // 2]
+    pre = ge.ensemble_preview(models, sims=800)
+    order = sorted(range(len(models)), key=lambda i: (
+        pre["member_best"][i] != pre["best"], len(models[i].get("open_problem_items") or []),
+        abs(pre["member_share"][i] - pre["share"]), i))
+    primary = models[order[0]]
+    primary["members"] = [models[i] for i in order[1:]]
+    for m in primary["members"]:
+        m.pop("sources", None)                 # shared with the primary
+    return primary
 
 
 def use_code_model() -> bool:

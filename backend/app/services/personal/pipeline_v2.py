@@ -172,6 +172,18 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
                 p["value_before_agents"] = p["value"]
                 p["value"] = c["after"]
                 p["agent_adjusted"] = True
+            # the other ensemble members: the same number moves by the same
+            # share of its own range (each member set its own range)
+            span = c["high"] - c["low"]
+            if span <= 0:
+                continue
+            frac = (c["after"] - c["before"]) / span
+            for m in assm_info["model"].get("members") or []:
+                q = m["params"].get(pid)
+                if q and q["high"] > q["low"]:
+                    q["value_before_agents"] = q["value"]
+                    q["value"] = max(q["low"], min(q["high"], q["value"] + frac * (q["high"] - q["low"])))
+                    q["agent_adjusted"] = True
     assm_info["agent_calibrated"] = True
     return rec
 

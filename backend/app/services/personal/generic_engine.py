@@ -616,19 +616,65 @@ def _budget(model: Dict[str, Any], lives: List[Dict[str, Any]], sims: int) -> Di
     return {**tier, "ops_per_life": round(ops)}
 
 
+def _pooled(model: Dict[str, Any], sims_list: List[Dict[str, Any]], consts) -> Dict[str, Any]:
+    """One summary over every member's lives (same options and dimensions):
+    each member weighs the same. Event rates belong to the first (primary)
+    member — other members name their events differently."""
+    pooled = {"lives": [l for s in sims_list for l in s["lives"]], "options": sims_list[0]["options"]}
+    summ = _summarise(model, pooled, consts)
+    own = _summarise(model, sims_list[0], consts)
+    for o in summ["per_option"]:
+        summ["per_option"][o]["event_rates"] = own["per_option"][o]["event_rates"]
+    return summ
+
+
+def ensemble_preview(models: List[Dict[str, Any]], sims: int = 800, seed: int = DEFAULT_SEED) -> Dict[str, Any]:
+    """Quick pooled run of independently built models → the pooled winner and
+    each member's own winner and share (used to pick the primary)."""
+    runs = [_simulate(m, sims, seed) for m in models]
+    consts = _norm_consts(models[0], [l for r in runs for l in r["lives"]])
+    own = [_summarise(m, r, consts) for m, r in zip(models, runs)]
+    pooled = _pooled(models[0], runs, consts)
+    best = pooled["best"]
+    return {"best": best, "share": pooled["per_option"][best]["p_best"],
+            "member_best": [s["best"] for s in own],
+            "member_share": [s["per_option"][best]["p_best"] for s in own]}
+
+
+def _ensemble_record(models, own, pooled) -> Dict[str, Any]:
+    mid = next((d["id"] for d in models[0]["dimensions"] if d["kind"] == "money"), None)
+    members = []
+    for i, (m, s) in enumerate(zip(models, own)):
+        members.append({"primary": i == 0, "best": s["best"],
+                        "p_best": {o: s["per_option"][o]["p_best"] for o in s["per_option"]},
+                        "money_p50": ({o: s["per_option"][o]["dims"][mid]["p50"] for o in s["per_option"]}
+                                      if mid else None),
+                        "params": len(m["params"]), "events": len(m.get("events") or [])})
+    agree = sum(1 for x in members if x["best"] == pooled["best"])
+    return {"n": len(models), "members": members, "agree": agree, "stable": agree == len(models)}
+
+
 def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DEFAULT_SEED,
               variants: Optional[List[Dict[str, Any]]] = None, with_flips: bool = True,
               cancel_check=None) -> Dict[str, Any]:
-    base = _simulate(model, sims, seed, cancel_check=cancel_check)
-    consts = _norm_consts(model, base["lives"])
-    summ = _summarise(model, base, consts)
+    """One model, or an ensemble: model["members"] are other independently
+    built models of the same question. The headline (winner, shares,
+    distributions, what-ifs) pools every member's lives; flip points and the
+    money / event breakdowns are the primary model's."""
+    models = [model] + list(model.get("members") or [])
+    runs = [_simulate(m, sims, seed, cancel_check=cancel_check) for m in models]
+    base = runs[0]
+    consts = _norm_consts(model, [l for r in runs for l in r["lives"]])
+    summ = _pooled(model, runs, consts) if len(models) > 1 else _summarise(model, base, consts)
     res: Dict[str, Any] = {
-        "template": "generic", "sims": sims, "seed": seed,
+        "template": "generic", "sims": sims, "seed": seed, "sims_total": sims * len(models),
         "horizon_months": model["horizon_months"], "currency": model.get("currency"),
         "options": model["options"], "dimensions": model["dimensions"],
         "norm": {k: list(v) for k, v in consts.items()},
         **summ,
     }
+    if len(models) > 1:
+        res["ensemble"] = _ensemble_record(models, [_summarise(m, r, consts) for m, r in zip(models, runs)], summ)
     mid = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
     res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get(mid) or {}).get("mean"),
                               "money_mean_analytic": analytic_money(model, o["id"])}
@@ -652,8 +698,16 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
         change = {k: float(x) for k, x in (v.get("change") or {}).items() if k in model["params"]}
         if not change:
             continue
-        sim = _simulate(model, budget["variant"], seed, fixed=change, cancel_check=cancel_check)
-        s = _summarise(model, sim, consts)
+        nv = budget["variant"]
+        sims_v = []
+        for m, r in zip(models, runs):
+            # the what-if in every member that has that number; a member
+            # without it keeps its own lives (same seed: the first nv lives
+            # of the base run are the lives an nv-run would draw)
+            ch = {k: x for k, x in change.items() if k in m["params"]}
+            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check) if ch
+                          else {"lives": r["lives"][:nv], "options": r["options"]})
+        s = _pooled(model, sims_v, consts) if len(models) > 1 else _summarise(model, sims_v[0], consts)
         var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change, "auto": bool(v.get("auto")),
                         "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
                         "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],

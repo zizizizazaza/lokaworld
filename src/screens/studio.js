@@ -1351,11 +1351,14 @@ export function createStudio(onExit, onProfile) {
           const lbl = Object.fromEntries((d.options || []).map((o) => [o.id, o.label]));
           const pb = d.p_best || {};
           const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
+          const E = d.ensemble;
+          const head = `✓ Simulated ${(d.sims_total || 10000).toLocaleString()} parallel lives${E ? ` across ${E.n} independently built models` : ''}`;
+          const agree = E ? (E.stable ? ` All ${E.n} models agree.` : ` ⚠ Not stable: only ${E.agree} of ${E.n} models agree.`) : '';
           bubble('sys', most && most !== d.best
-            ? `✓ Simulated 10,000 parallel lives — nearly a tie: <strong>${_esc(lbl[d.best] || '')}</strong> has the higher average score, `
-              + `<strong>${_esc(lbl[most] || '')}</strong> is better in <strong>${fmtPct(pb[most])}</strong> of them. Writing the report…`
-            : `✓ Simulated 10,000 parallel lives — <strong>${_esc(lbl[d.best] || '')}</strong> comes out ahead in `
-              + `<strong>${fmtPct(pb[d.best])}</strong> of them. Writing the report…`);
+            ? `${head} — nearly a tie: <strong>${_esc(lbl[d.best] || '')}</strong> has the higher average score, `
+              + `<strong>${_esc(lbl[most] || '')}</strong> is better in <strong>${fmtPct(pb[most])}</strong> of them.${agree} Writing the report…`
+            : `${head} — <strong>${_esc(lbl[d.best] || '')}</strong> comes out ahead in `
+              + `<strong>${fmtPct(pb[d.best])}</strong> of them.${agree} Writing the report…`);
         } else {
           bubble('sys', `✓ Simulated 10,000 parallel lives — the next attempt works in <strong>${fmtPct(d.p_success)}</strong> of them. Writing the report…`);
         }

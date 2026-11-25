@@ -272,7 +272,35 @@ def _first_flip(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return next((x for x in res.get("flips") or [] if x.get("flip_at") is not None), None)
 
 
+def _ensemble_note(res: Dict[str, Any], f: Fmt) -> Tuple[str, str]:
+    """(prefix, suffix) about the independently built models: all agreeing is
+    said after the conclusion; a split is said BEFORE it, as the headline."""
+    ens = res.get("ensemble")
+    if not ens or ens.get("n", 1) < 2:
+        return "", ""
+    ol = _olbl(res)
+    n, agree, best = ens["n"], ens["agree"], res["best"]
+    if ens.get("stable"):
+        return "", f.t(f"{n} 个独立搭建的模型都得出这个结论。", f" All {n} independently built models reach this conclusion.")
+    others: Dict[str, int] = {}
+    for m in ens["members"]:
+        if m["best"] != best:
+            others[m["best"]] = others.get(m["best"], 0) + 1
+    rest_zh = "，".join(f"{k} 个认为「{ol[o]}」更好" for o, k in others.items())
+    rest_en = ", ".join(f"{k} favour \"{ol[o]}\"" for o, k in others.items())
+    return (f.t(f"⚠ 结论不稳定：{n} 个独立搭建的模型里，{agree} 个认为「{ol[best]}」更好，{rest_zh}——"
+                f"结果取决于怎么估计和建模，下面是把 {n} 个模型合在一起的结果。",
+                f"⚠ The conclusion is not stable: of {n} independently built models, {agree} favour \"{ol[best]}\", "
+                f"{rest_en} — it depends on how the situation is estimated and modelled; below is all {n} pooled. "),
+            "")
+
+
 def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
+    pre, post = _ensemble_note(res, f)
+    return pre + _conclusion_core(res, model, f, unstable=bool(pre)) + post
+
+
+def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstable: bool = False) -> str:
     ol = _olbl(res)
     best, run = res["best"], res.get("runner_up")
     pb = res["per_option"][best]["p_best"]
@@ -295,7 +323,7 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
             s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {pval(p, p['value'], f)}）。",
                      f" The assumption that tips it most is \"{fl['label']}\" (assumed {pval(p, p['value'], f)}).")
         return s
-    close = pb < 0.55
+    close = pb < 0.55 or unstable
     s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
              f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out slightly ahead, but it is "
              f"close: it is the overall best in only {f.pct(pb)} of simulated lives.")
@@ -321,6 +349,26 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
     return s
 
 
+def _ens_method_zh(res: Dict[str, Any]) -> str:
+    ens = res.get("ensemble")
+    if not ens or ens.get("n", 1) < 2:
+        return ""
+    return (f"同一批检索结果，AI 独立搭了 {ens['n']} 个模型，每个模型各自模拟、合并成 {res.get('sims_total', 0):,} 遍；"
+            f"结论、各项分布和「如果……会怎样」来自合并结果，翻转点、钱的构成、事件概率和参数表来自主模型"
+            f"（自己的结论与合并结论一致、问题最少的那个），agent 的调整按比例同步到其他模型。每个模型：")
+
+
+def _ens_method_en(res: Dict[str, Any]) -> str:
+    ens = res.get("ensemble")
+    if not ens or ens.get("n", 1) < 2:
+        return ""
+    return (f"From the same search results AI built {ens['n']} models independently, each simulated and then pooled "
+            f"({res.get('sims_total', 0):,} lives): the conclusion, the distributions and the what-ifs are pooled; flip "
+            f"points, the money breakdown, event rates and the parameter table are the main model's (the one that "
+            f"agrees with the pooled result with the fewest problems); agent adjustments carry over to the other "
+            f"models in proportion. Each model: ")
+
+
 def _subjective_share(model: Dict[str, Any]) -> float:
     tw = sum(d["weight"] for d in model["dimensions"]) or 1
     return sum(d["weight"] for d in model["dimensions"] if d["kind"] == "score") / tw
@@ -341,6 +389,21 @@ def _g_conclusion(res, model, f, framing: str) -> str:
         lines.append(f"- **{dlabel(d, f)}**（{f.t('权重', 'weight')} {d['weight']}）：" + sep.join(parts)
                      + f.t(f"。「{win['label']}」在这一项上胜出的比例 {f.pct(wp)}。",
                            f". \"{win['label']}\" is ahead on this in {f.pct(wp)} of lives."))
+    ens = res.get("ensemble")
+    if ens and ens.get("n", 1) > 1:
+        heads = " | ".join(f.t(f"「{o['label']}」最优占比", f"\"{o['label']}\" best in") for o in res["options"])
+        lines += ["", f.t(f"同一批检索结果，AI 独立搭了 {ens['n']} 个模型（各自估计数字、决定考虑哪些风险），"
+                          f"各模拟 {res['sims']:,} 遍：",
+                          f"From the same search results, AI built {ens['n']} models independently (each with its own "
+                          f"estimates and choice of risks), {res['sims']:,} lives each:"),
+                  "", f"| {f.t('模型', 'Model')} | {f.t('更好的选项', 'Better option')} | {heads} |",
+                  "|" + "---|" * (2 + len(res["options"]))]
+        for i, m in enumerate(ens["members"]):
+            name = f.t("主模型", "Main model") if m.get("primary") else f.t(f"模型 {i + 1}", f"Model {i + 1}")
+            cells = " | ".join(f.pct(m["p_best"].get(o["id"], 0.0)) for o in res["options"])
+            lines.append(f"| {name} | {ol[m['best']]} | {cells} |")
+        pooled = " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"])
+        lines.append(f"| **{f.t('合并', 'Pooled')}** | **{ol[res['best']]}** | {pooled} |")
     if framing:
         lines += ["", framing]
     if model.get("thin"):
@@ -465,9 +528,10 @@ def _g_flips(res, model, f) -> str:
     b = ol[res["best"]]
     lines.append(f.t(
         f"把每个假设单独从下限调到上限（其余照常随机），看「{b}」比「{ol[run]}」更好的人生占比怎么变。"
-        f"占比跌破 50%，结论就反过来了。",
+        f"占比跌破 50%，结论就反过来了。" + ("（在主模型上扫描。）" if res.get("ensemble") else ""),
         f"Each assumption is moved from its low to its high end on its own (everything else still random), to see how "
-        f"the share of lives where \"{b}\" beats \"{ol[run]}\" changes. Below 50%, the conclusion reverses."))
+        f"the share of lives where \"{b}\" beats \"{ol[run]}\" changes. Below 50%, the conclusion reverses."
+        + (" (Swept on the main model.)" if res.get("ensemble") else "")))
     has_share = all("share_low" in x for x in res["flips"])
     lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('当前', 'Assumed')} | {f.t('合理区间', 'Range')} | "
                   + (f"{f.t(f'取下限时「{b}」更好的占比', f'At low: {b} better in')} | "
@@ -603,6 +667,7 @@ def _g_assumptions(res, model, f) -> str:
         ledger_en += (f"Amounts in other currencies are listed as stated and converted into {f.cur} for net worth at an "
                       f"exchange rate drawn from its range (assumed {rates_en}), so currency risk is in the results. ")
     lines += ["", f"### {f.t('方法', 'Method')}", "", f.t(
+        _ens_method_zh(res) +
         f"蒙特卡洛 {res['sims']:,} 遍（随机种子 {res['seed']}）。每个不确定的参数按三角分布在区间里抽取（众数是给定值）；"
         f"每个事件按它的概率决定是否发生、在时间窗里均匀决定何时发生；放弃并转向的事件让这条路从那个月起改用另一选项的基线。"
         f"每一遍人生在每个 0–10 评分上再加一个个人差异（标准差 1 分）——同一条路，不同的人感受不同。"
@@ -612,6 +677,7 @@ def _g_assumptions(res, model, f) -> str:
            f"（参数不起作用、收入越高净资产反而越低、支出越高净资产反而越高、重复计算、结果从不变化等），发现问题就让 AI 修正后重测。"
            if model.get("code") else
            f"模型先由 AI 起草，代码校验后再按清单自检一轮（每个选项的收支是否建全、资产是否计入、是否漏掉不确定性）。"),
+        _ens_method_en(res) +
         f"Monte Carlo, {res['sims']:,} lives (seed {res['seed']}). Each uncertain parameter is drawn from a triangular "
         f"distribution on its range (mode = the assumed value); each event happens with its probability, at a uniform "
         f"time in its window; a give-up event moves the path onto the other option's baseline from that month. Each "

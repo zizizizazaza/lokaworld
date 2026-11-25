@@ -2876,7 +2876,8 @@ def _assumptions_event(info: Dict[str, Any]) -> Dict[str, Any]:
         m = info["model"]
         ev.update({"horizon_months": m["horizon_months"],
                    "events": [{"id": e["id"], "label": e["label"], "option": e["option"]} for e in m["events"]],
-                   "options": m["options"], "dimensions": m["dimensions"]})
+                   "options": m["options"], "dimensions": m["dimensions"],
+                   "models": 1 + len(m.get("members") or [])})
     return ev
 
 
@@ -2896,8 +2897,10 @@ def handle_decision_assumptions(ctx: NodeContext, node: WorkflowNode) -> None:
     ctx.emit_event("assumptions_ready", _assumptions_event(info))
     if generic:
         m = info["model"]
+        k = 1 + len(m.get("members") or [])
         ctx.emit(node.id, 100, f"Decision model ready · {len(m['params'])} parameters, "
-                               f"{len(m['events'])} events, {m['horizon_months']} months")
+                               f"{len(m['events'])} events, {m['horizon_months']} months"
+                               + (f" · {k} independent models" if k > 1 else ""))
     else:
         n_model = sum(1 for v in info["params"].values() if v.get("source_kind") != "default")
         ctx.emit(node.id, 100, f"Assumptions ready · {n_model}/{len(info['params'])} set for this case, "
@@ -2956,8 +2959,10 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
                       for x in (res.get("flips") or [])[:3]],
             "variants": [{"key": v.get("key"), "label": v.get("label"), "best": v.get("best")}
                          for v in res.get("variants") or []],
+            "sims_total": res.get("sims_total") or res["sims"],
+            **({"ensemble": {k: res["ensemble"][k] for k in ("n", "agree", "stable")}} if res.get("ensemble") else {}),
         })
-        ctx.emit(node.id, 100, f"Simulated {res['sims']:,} lives")
+        ctx.emit(node.id, 100, f"Simulated {res.get('sims_total') or res['sims']:,} lives")
         return
     h = res["headline"]
     ctx.emit_event("decision_ready", {
