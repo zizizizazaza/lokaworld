@@ -358,20 +358,19 @@ def _ens_method_zh(res: Dict[str, Any]) -> str:
     ens = res.get("ensemble")
     if not ens or ens.get("n", 1) < 2:
         return ""
-    return (f"同一批检索结果，AI 独立搭了 {ens['n']} 个模型，每个模型各自模拟、合并成 {res.get('sims_total', 0):,} 遍；"
-            f"结论、各项分布和「如果……会怎样」来自合并结果，翻转点、钱的构成、事件概率和参数表来自主模型"
-            f"（自己的结论与合并结论一致、问题最少的那个），agent 的调整按比例同步到其他模型。每个模型：")
+    return (f"AI 基于相同资料独立搭了 {ens['n']} 个模型，共模拟 {res.get('sims_total', 0):,} 遍。"
+            "总结果汇总所有模型，子问题汇总能按同一口径作答的模型。"
+            "附录通常用主模型展示逐项灵敏度、钱的构成、事件概率和参数。Agent 的调整按比例同步到其他模型。")
 
 
 def _ens_method_en(res: Dict[str, Any]) -> str:
     ens = res.get("ensemble")
     if not ens or ens.get("n", 1) < 2:
         return ""
-    return (f"From the same search results AI built {ens['n']} models independently, each simulated and then pooled "
-            f"({res.get('sims_total', 0):,} lives): the conclusion, the distributions and the what-ifs are pooled; flip "
-            f"points, the money breakdown, event rates and the parameter table are the main model's (the one that "
-            f"agrees with the pooled result with the fewest problems); agent adjustments carry over to the other "
-            f"models in proportion. Each model: ")
+    return (f"AI independently built {ens['n']} models from the same information and simulated "
+            f"{res.get('sims_total', 0):,} lives. The overall result pools all models. Each subquestion uses models "
+            "that can answer it on the same terms. The appendix uses the main model for one-at-a-time sensitivity, "
+            "money breakdowns, event rates and assumptions. Agent adjustments carry over to other models in proportion.")
 
 
 def _subjective_share(model: Dict[str, Any]) -> float:
@@ -431,7 +430,12 @@ def _answer_text(answer, res, model, f) -> str:
                        f"{ol[o]} has a median of {mid} (10th–90th percentile {lo}–{hi})")
             if 0 < v.get("share", 1) < 1:
                 pct = f.pct(v["share"])
-                part += f.t(f"，占该选项情景的 {pct} 有该指标", f", among the {pct} of its lives with a value")
+                part += f.t(f"，在提供该指标的模型中，{pct} 的该选项情景有数值",
+                            f", with a value in {pct} of the option's lives in the models that report it")
+            option_models = v.get("models")
+            if option_models and option_models != n:
+                part += f.t(f"，来自 {total} 个模型中的 {option_models} 个",
+                            f", using {option_models} of {total} models for this option")
             parts.append(part + stop)
             detail = (answer.get("funding_breakdown") or {}).get(o)
             if detail:
@@ -448,7 +452,7 @@ def _answer_text(answer, res, model, f) -> str:
         return lead + f.t("", " ").join(parts) + coverage + method
     if how == "threshold":
         points = answer.get("points") or []
-        param = model["params"].get(answer.get("param"))
+        param = answer.get("sweep_param") or model["params"].get(answer.get("param"))
         if len(points) < 2 or not param:
             return missing
         count_basis = answer.get("count_basis")
@@ -456,7 +460,11 @@ def _answer_text(answer, res, model, f) -> str:
 
         def tested_value(point):
             x = point["x"]
-            return f.nth(int(x) + (count_basis == "previous")) if count_basis else pval(param, x, f)
+            if count_basis:
+                return f.nth(int(x) + (count_basis == "previous"))
+            if answer.get("axis_unit") == "days":
+                return f.t(f"{x:g} 天", f"{x:g} days")
+            return pval(param, x, f)
 
         low, high = (tested_value(pt) for pt in (points[0], points[-1]))
         changes = [(a, b) for a, b in zip(points, points[1:]) if a["best"] != b["best"]]
@@ -483,9 +491,14 @@ def _answer_text(answer, res, model, f) -> str:
         parts = [f"{ol[o]} {f.pct(base[o])} → {f.pct(new[o])}" for o in ol if o in base and o in new]
         lead = f.t(f"改动后「{best}」的平均综合得分最高。", f"After the change, \"{best}\" has the highest average overall score. ")
         changed = answer.get("models_changed")
-        detail = (f.t(f"这一改动应用到 {total} 个模型中的 {changed} 个，其余沿用原情形。",
-                      f" The change applies in {changed} of the {total} models. The others keep their original assumptions.")
-                  if changed and changed < total else "")
+        detail = ""
+        if changed and changed < total:
+            if answer.get("matched_baseline"):
+                detail = f.t(f"前后结果都来自 {total} 个模型中实际应用了改动的 {changed} 个。",
+                             f" Both results use the same {changed} of {total} models that applied the change.")
+            else:
+                detail = f.t(f"这一改动应用到 {total} 个模型中的 {changed} 个，其余沿用原情形。",
+                             f" The change applies in {changed} of the {total} models. The others keep their original assumptions.")
         return lead + f.t("各选项综合占优的比例为 ", "Share of lives where each option is best: ") + sep.join(parts) + stop + detail
     why = _inline(answer.get("why")) if how == "cannot" else ""
     return missing + f.t("", " ") + why if why else missing
@@ -682,7 +695,11 @@ def _g_variants(res, model, f) -> str:
     lines = [f"## 6. {f.t('改一个输入，结果怎么变', 'Change one input')}", ""]
     if not vs:
         return "\n".join(lines + [f.t("（本次没有设置对比项。）", "(No what-ifs requested.)")])
-    lines.append(f.t("同一个人、同一组随机数，只改一个条件，所以差别完全来自这个条件。",
+    paired = any(v.get("base_shares") for v in vs)
+    lines.append(f.t("每个反事实在同一批参与模型、同一组情景中比较改动前后的结果。",
+                     "Each what-if compares before and after using the same participating models and simulated lives.")
+                 if paired else
+                 f.t("同一个人、同一组随机数，只改一个条件，所以差别完全来自这个条件。",
                      "Same person, same random draws, one input changed — every difference comes from that input."))
     if res.get("variants_auto"):
         lines += ["", f.t("题目里没有指定要对比什么，系统挑了对结果影响最大的两个数字，各往不利于当前结论的方向改一档"
@@ -692,17 +709,42 @@ def _g_variants(res, model, f) -> str:
     lines += ["", f"| {f.t('情形', 'Case')} | {f.t('改了什么', 'Change')} | {f.t('综合更好', 'Comes out ahead')} | "
                   + " | ".join(f"{f.t('综合最优比例', 'Best in')}·{o['label']}" for o in res["options"]) + " |",
               "|---|---|---|" + "---|" * len(res["options"])]
-    lines.append(f"| {f.t('原始情形', 'As given')} | — | {ol[res['best']]} | "
-                 + " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
+    base = {o: res["per_option"][o]["p_best"] for o in ol}
+    total = (res.get("ensemble") or {}).get("n", 1)
+    if not paired:
+        lines.append(f"| {f.t('原始情形', 'As given')} | — | {ol[res['best']]} | "
+                     + " | ".join(f.pct(base[o]) for o in ol) + " |")
+    reversals = []
     for v in vs:
+        params = v.get("change_params") or model["params"]
         ch = ("；" if f.zh else "; ").join(
-            f"{model['params'][k]['label']} → {pval(model['params'][k], x, f)}" for k, x in v["change"].items())
-        lines.append(f"| {v['label']} | {ch} | {ol[v['best']]} | "
-                     + " | ".join(f.pct(v["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
-        if v["best"] != res["best"]:
-            lines += ["", f.t(f"**{v['label']}**：结论反过来了，「{ol[v['best']]}」变成更好的选择。",
-                              f"**{v['label']}**: the conclusion reverses — \"{ol[v['best']]}\" comes out ahead.")]
-    lines += ["", _exhibit({"type": "comparison",
+            f"{params[k]['label']} → {pval(params[k], x, f)}" for k, x in v["change"].items() if k in params)
+        label = v["label"]
+        n = v.get("models_changed")
+        if paired and n and n < total:
+            label += f.t(f"（{n}/{total} 个模型）", f" ({n}/{total} models)")
+        before = v.get("base_shares") or base
+        cells = [f.pct(v["per_option"][o]["p_best"]) for o in ol]
+        if paired:
+            cells = [f"{f.pct(before[o])} → {cell}" for o, cell in zip(ol, cells)]
+        lines.append(f"| {label} | {ch or '—'} | {ol[v['best']]} | " + " | ".join(cells) + " |")
+        if v["best"] != v.get("base_best", res["best"]):
+            reversals += ["", f.t(f"「{v['label']}」情形下，「{ol[v['best']]}」变成更好的选择。",
+                                  f"Under \"{v['label']}\", \"{ol[v['best']]}\" comes out ahead.")]
+    lines.extend(reversals)
+    if paired:
+        o = res["best"]
+        lines += ["", _exhibit({"type": "grouped_bars",
+                                "title": f.t(f"「{ol[o]}」在各反事实中综合占优的比例", f"Share of lives where \"{ol[o]}\" is best"),
+                                "unit": "%", "categories": [v["label"] for v in vs],
+                                "series": [
+                                    {"name": f.t("改动前", "Before"), "data": [
+                                        round((v.get("base_shares") or base)[o] * 100, 1) for v in vs]},
+                                    {"name": f.t("改动后", "After"), "data": [
+                                        round(v["per_option"][o]["p_best"] * 100, 1) for v in vs]},
+                                ]})]
+    else:
+        lines += ["", _exhibit({"type": "comparison",
                             "title": f.t(f"「{ol[res['best']]}」综合最优的比例", f"Share of lives where \"{ol[res['best']]}\" is best"),
                             "unit": "%", "series": [{"label": f.t("原始情形", "As given"), "value": round(res["per_option"][res["best"]]["p_best"] * 100, 1), "primary": True}]
                             + [{"label": v["label"], "value": round(v["per_option"][res["best"]]["p_best"] * 100, 1)} for v in vs]})]

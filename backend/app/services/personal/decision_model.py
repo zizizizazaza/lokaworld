@@ -32,6 +32,7 @@ Nothing here decides anything; the engine counts and the report explains.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -86,6 +87,76 @@ _ANSWER_REQUEST_PATTERNS = {
     "spending": re.compile(r"(?:总支出|总共花费|总共花|一共花)\s*多少|\bhow much\s+(?:will it cost in total|will i spend in total)\b", re.I),
     "new_borrowing": re.compile(r"(?:要借|需借|需要借|新增借款)\s*多少|\bhow much\s+(?:will|would|do)\s+i\s+(?:need to\s+)?borrow\b", re.I),
 }
+ANSWER_REQUEST_KINDS = (
+    "ordinal_threshold", "count_threshold", "savings_used", "spending",
+    "new_borrowing", "income_forgone", "threshold", "what_if", "metric", "event",
+)
+_INCOME_FORGONE_RE = re.compile(
+    r"(?:少拿|少赚|少领|放弃|损失)[^，,。？?\n]{0,10}(?:工资|薪水|年薪|月薪|收入|薪酬)"
+    r"|机会成本"
+    r"|\b(?:forgone|lost|missed)\s+(?:pay|salary|wages?|income)\b"
+    r"|\b(?:pay|salary|wages?|income)\s+forgone\b"
+    r"|\bgive up\b[^.!?]{0,25}\b(?:pay|salary|wages?|income)\b"
+    r"|\bopportunity cost\b", re.I)
+_EXTRA_SAVINGS_RE = re.compile(
+    r"(?:多存|多攒|省下|攒下|多赚|结余)[^，,。？?\n]{0,10}多少"
+    r"|\bhow much\s+(?:more\s+)?(?:can|will|would)\s+i\s+save\b"
+    r"|\bextra\s+savings\b", re.I)
+_INCREMENTAL_COST_RE = re.compile(
+    r"多花|额外花|多出|多付|额外支出|额外开销|\b(?:extra|additional)\s+(?:cost|spend|spending|expense)\b", re.I)
+_GENERAL_THRESHOLD_RE = re.compile(
+    r"(?:涨到|跌到|降到|高到|低到|达到|超过|高于|低于|满|到)\s*多少"
+    r"|多少\s*(?:[元块万天时年钱%％]|港币|美元|人民币|小时|个月|月租|月薪|年薪|工资|次数)?\s*(?:时|以后|之后|以上|以下|起|才|就|该|合适|划算)"
+    r"|(?:出差|通勤|工作|花|干|等)?\s*几\s*(?:天|小时|个月|年)\s*(?:时|以后|之后|以上|以下|起|才|就|该)"
+    r"|\b(?:at what|from what|above what|below what)\b"
+    r"|\bhow many days\b[^.!?]{0,60}\b(?:before|until)\b", re.I)
+_SPENDING_WORDS_RE = re.compile(r"支出|花费|花掉|花多少|总花|一共花|开销|成本|费用|\b(?:spend|spending|cost|outlay|expense)\b", re.I)
+_SALARY_WORDS_RE = re.compile(r"工资|月薪|年薪|薪水|收入|\b(?:salary|wages?|income|pay)\b", re.I)
+_SAVINGS_USE_WORDS_RE = re.compile(r"存款|储蓄|本金|\bsavings\b", re.I)
+_SAVINGS_DRAW_WORDS_RE = re.compile(r"动用|花掉|烧掉|用掉|消耗|耗掉|扣掉|掏|\b(?:use|spend|burn|draw)\b", re.I)
+_BORROW_WORDS_RE = re.compile(r"借|贷款|负债|\b(?:borrow|loan|debt)\b", re.I)
+_AMOUNT_REQUEST_RE = re.compile(
+    r"多少|多大|几[元万亿]|算一下|计算|估算|想知道|请给|列出"
+    r"|\b(?:how much|what is|what would|what will|calculate|estimate|quantify|show me)\b", re.I)
+
+
+def _normalize_request_kind(kind: Any, quote: str) -> Optional[str]:
+    """Guard LLM-tagged answer_requests against misclassified salary/threshold questions."""
+    if not isinstance(kind, str) or kind not in ANSWER_REQUEST_KINDS:
+        return None
+    if _ANSWER_REQUEST_PATTERNS["ordinal_threshold"].search(quote):
+        return "ordinal_threshold"
+    if kind in ("ordinal_threshold", "count_threshold") or _GENERAL_THRESHOLD_RE.search(quote):
+        return "threshold"
+    if _INCOME_FORGONE_RE.search(quote) and not _ANSWER_REQUEST_PATTERNS["savings_used"].search(quote):
+        return "income_forgone"
+    if _EXTRA_SAVINGS_RE.search(quote):
+        return "metric"
+    if kind == "spending":
+        if _INCREMENTAL_COST_RE.search(quote):
+            return "metric"
+        if not _SPENDING_WORDS_RE.search(quote) or (
+                _SALARY_WORDS_RE.search(quote)
+                and not re.search(r"总支出|总花费|现金支出|total\s+(?:cash\s+)?(?:spending|cost)", quote, re.I)):
+            return "metric"
+        return "spending"
+    if kind == "savings_used":
+        return "savings_used" if (_SAVINGS_USE_WORDS_RE.search(quote) and _SAVINGS_DRAW_WORDS_RE.search(quote)) else "metric"
+    if kind == "new_borrowing":
+        return "new_borrowing" if _BORROW_WORDS_RE.search(quote) else "metric"
+    return kind
+
+
+def _clause_span(question: str, start: int, end: int, *, allow_comma: bool = False) -> Tuple[int, int]:
+    sep = "。！？!?\n;；、" if allow_comma else "，,、。！？!?\n;；"
+    s = max(question.rfind(c, 0, start) for c in sep) + 1
+    e = min((question.find(c, end) for c in sep if c in question[end:]), default=len(question))
+    if allow_comma:
+        # When one sentence joins two separate subquestions by comma, trim the earlier one.
+        comma = max(question.rfind(c, s, start) for c in "，,")
+        if comma >= s and re.search(r"多少|几", question[s:comma]):
+            s = comma + 1
+    return s, e
 
 
 def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[str, str]]:
@@ -103,30 +174,52 @@ def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[st
                 end = min((question.find(c, end) for c in sep if c in question[end:]), default=len(question))
                 if kind == "count_threshold" and _ANSWER_REQUEST_PATTERNS["ordinal_threshold"].search(question[start:end]):
                     continue
-            found.append((start, end, kind, question[start:end].strip()))
+            found.append((start, end, "threshold" if kind == "count_threshold" else kind, question[start:end].strip()))
+    for match in _INCOME_FORGONE_RE.finditer(question):
+        s, e = _clause_span(question, *match.span())
+        if any(k in ("savings_used", "spending") and a < e and s < b for a, b, k, _ in found):
+            continue
+        if not any(k == "income_forgone" and a < e and s < b for a, b, k, _ in found):
+            found.append((s, e, "income_forgone", question[s:e].strip()))
+    for match in _EXTRA_SAVINGS_RE.finditer(question):
+        s, e = _clause_span(question, *match.span())
+        if any(a < e and s < b for a, b, _, _ in found):
+            continue
+        found.append((s, e, "metric", question[s:e].strip()))
+    for match in _GENERAL_THRESHOLD_RE.finditer(question):
+        s, e = _clause_span(question, *match.span(), allow_comma=True)
+        if any(k in ("ordinal_threshold", "count_threshold", "threshold") and a < e and s < b for a, b, k, _ in found):
+            continue
+        found.append((s, e, "threshold", question[s:e].strip()))
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
             continue
-        kind, quote = item.get("kind"), _text(item.get("q"), 200)
+        quote = _text(item.get("q"), 200)
+        kind = _normalize_request_kind(item.get("kind"), quote)
         ix = question.find(quote) if quote else -1
-        if not isinstance(kind, str) or kind not in _ANSWER_REQUEST_PATTERNS or ix < 0:
+        if not kind or ix < 0:
             continue
-        if kind == "count_threshold" and any(k == "ordinal_threshold" and a < ix + len(quote) and ix < b
-                                             for a, b, k, _ in found):
+        q_end = ix + len(quote)
+        if kind in ("spending", "savings_used", "new_borrowing"):
+            s, e = _clause_span(question, ix, q_end)
+            if not _AMOUNT_REQUEST_RE.search(question[s:e]):
+                continue
+        if kind in ("count_threshold", "threshold") and any(
+                k in ("ordinal_threshold", "count_threshold") and a < q_end and ix < b for a, b, k, _ in found):
             continue
         duration = item.get("duration_input")
         if isinstance(duration, str) and duration in durations:
-            duration_hints.append((kind, ix, ix + len(quote), duration))
-        if not any(k == kind and a < ix + len(quote) and ix < b for a, b, k, _ in found):
-            found.append((ix, ix + len(quote), kind, quote))
+            duration_hints.append((kind, ix, q_end, duration))
+        if not any(k == kind and a < q_end and ix < b for a, b, k, _ in found):
+            found.append((ix, q_end, kind, quote))
     results = []
     seen = set()
     for start, end, kind, quote in sorted(found):
-        if (kind, quote) in seen:
+        if not quote or (kind, quote) in seen:
             continue
         seen.add((kind, quote))
         r = {"id": f"req{len(results) + 1}", "kind": kind, "q": quote[:200]}
-        if kind in ("spending", "savings_used", "new_borrowing"):
+        if kind in ("spending", "savings_used", "new_borrowing", "income_forgone"):
             duration = next((pid for k, a, b, pid in duration_hints if k == kind and a < end and start < b), None)
             if not duration and len(durations) == 1:
                 prior = re.split(r"[。！？!?;；\n]", question[:start])[-1]
@@ -135,7 +228,7 @@ def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[st
             if duration:
                 r["duration_input"] = duration
         results.append(r)
-        if len(results) == 8:
+        if len(results) == 10:
             break
     return results
 
@@ -212,7 +305,7 @@ def _intake_sys(lang: str) -> str:
         '                   "better": "higher" | "lower"} ],\n'
         '  "variants": [ {"label": "what-if the question asks for", "change": {"<input id>": <new value>}} ],\n'
         '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
-        '"ordinal_threshold|count_threshold|savings_used|spending|new_borrowing", '
+        '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|event", '
         '"duration_input": "<input id, only if the money question is bounded by this stated activity duration>"}]\n'
         "}\n"
         "RULES:\n"
@@ -225,9 +318,13 @@ def _intake_sys(lang: str) -> str:
         "If the question names only one course of action, add the implicit "
         "alternative (\"keep things as they are\"). Empty list only if there is truly "
         "no choice in the text.\n"
-        "- inputs: copy every number the text states (stated=true), converting units "
+        "- inputs: copy every number the text states as a baseline fact (stated=true), converting units "
         "('4 万美元' = 40000, '月薪 2 万' = 20000 with unit money_per_month, '$40k' = 40000). "
-        "NEVER invent a value: for up to 4 IMPORTANT numbers the text does not give, "
+        "NEVER put an unknown threshold/output question to solve (e.g. '月租涨到多少时搬回去更合适', '一年多存多少') "
+        "as an input! And if a number appears ONLY inside a hypothetical what-if ('如果留港月薪仅 2 万港币', "
+        "'if rent rose to $3k'), it is NOT a baseline fact — put that baseline variable in inputs with "
+        "value=null and stated=false, and put the hypothetical value ONLY in variants. "
+        "NEVER invent a value: for up to 4 IMPORTANT baseline numbers the text does not give, "
         "add an entry with value null and stated=false. Percent values are 0-100.\n"
         "- unit must match the label: a label that says per year (年薪, 一年生活费, annual fee) is "
         "money_per_year, per month (月薪, 每月房租) is money_per_month, a one-off amount (学费 total, a price, "
@@ -247,11 +344,14 @@ def _intake_sys(lang: str) -> str:
         "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
         "- variants: only what-ifs the question explicitly asks for, as changes to "
         "input ids.\n"
-        "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold for "
-        "'from which attempt onward' and count_threshold for a quantity or number of occurrences that "
-        "would change the decision. Distinguish consumption of existing savings, total cash spending, "
-        "and new borrowing. Copy the relevant words exactly and keep these separate. When asked what is spent "
-        "during a particular activity, link its stated duration via duration_input when available.\n"
+        "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold ONLY for "
+        "'from which attempt onward' (第几次), threshold for any other tipping-point threshold (rent, travel "
+        "days, salary, etc.), income_forgone for forgone salary/pay, what_if for explicit hypotheticals, "
+        "metric for other asked amounts (extra savings, incremental cost), and event for the chance of a named outcome. "
+        "Strictly distinguish consumption of "
+        "existing savings (savings_used), total cash spending (spending), new borrowing (new_borrowing), and "
+        "forgone pay (income_forgone). Copy the relevant words exactly and keep these separate. When asked what "
+        "is spent during a particular activity, link its stated duration via duration_input when available.\n"
         "- horizon_years: ONLY if the text says how far ahead to compare outcomes (\"over "
         "the next 10 years\", \"比较 5 年后\"). The length of a program, a course, a lease or an "
         "attempt (\"a two-year MBA\", \"18 months on the product\") is NOT the horizon — "
@@ -266,10 +366,20 @@ _UNIT_TO_KIND = {"money": "money", "money_per_month": "money", "money_per_year":
                  "count": "count", "score": "score", "number": "number"}
 
 
+_QUESTION_INPUT_RE = re.compile(
+    r"多少|第\s*几\s*次|几\s*(?:天|次|小时|个月|年)\s*(?:以|时|之|起|才|就|该|合适|划算)"
+    r"|何时|什么时候|是否|会不会|更合适|更划算|不值得|该停|[？?]"
+    r"|\b(?:at what|from what|how much|how many|whether)\b", re.I)
+_UNKNOWN_OUTPUT_LABEL_RE = re.compile(r"临界|门槛|阈值|\b(?:threshold|break[- ]?even)\b", re.I)
+
+
 def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
     out, seen = [], set()
     for i, it in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(it, dict):
+            continue
+        label = _text(it.get("label") or it.get("id") or f"input_{i + 1}", 60)
+        if _QUESTION_INPUT_RE.search(label) or (it.get("value") is None and _UNKNOWN_OUTPUT_LABEL_RE.search(label)):
             continue
         iid = _sid(it.get("id") or it.get("label"), f"input_{i + 1}")
         if iid in seen:
@@ -284,7 +394,7 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
             unit = "ratio"
         seen.add(iid)
         rec = {"id": iid,
-               "label": _text(it.get("label") or iid, 60),
+               "label": label or iid,
                "value": val,
                "unit": unit if unit != "percent" else "ratio",
                "stated": bool(it.get("stated")) and val is not None}
@@ -293,6 +403,43 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
             rec["currency"] = cur
         out.append(rec)
     return out[:14]
+
+
+_HYPOTHETICAL_RE = re.compile(r"如果|假如|假设|倘若|若是|\b(?:if|suppose|assuming)\b", re.I)
+_INPUT_NUMBER_RE = re.compile(
+    r"(?<![\d.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|％|percent\b|万|萬|亿|億|[kKmM]\b)?", re.I)
+
+
+def _unlock_what_if_inputs(inputs: List[Dict[str, Any]], variants: List[Dict[str, Any]],
+                           question: str) -> None:
+    """Release a hypothetical value only when the original text supports doing so."""
+    vvals: Dict[str, List[float]] = {}
+    for v in variants:
+        for k, val in (v.get("change") or {}).items():
+            if val is not None:
+                vvals.setdefault(k, []).append(float(val))
+    if not vvals:
+        return
+    hypothetical, factual = set(), set()
+    for clause in re.split(r"[，、。！？!?;；\n]|(?<!\d),|,(?!\d)", question or ""):
+        condition = _HYPOTHETICAL_RE.search(clause)
+        for m in _INPUT_NUMBER_RE.finditer(clause):
+            suffix = (m.group(2) or "").lower()
+            multiplier = {"万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8, "k": 1000, "m": 1e6}.get(suffix, 1)
+            value = float(m.group(1).replace(",", "")) * multiplier
+            mentioned = hypothetical if condition and m.start() > condition.start() else factual
+            mentioned.add(value)
+            if suffix in ("%", "％", "percent"):
+                mentioned.add(value / 100)
+    for inp in inputs:
+        if inp.get("value") is None or inp.get("confirmed"):
+            continue
+        targets = vvals.get(inp["id"]) or []
+        cur = float(inp["value"])
+        if (cur in hypothetical and cur not in factual
+                and any(abs(cur - t) <= 1e-9 * max(1.0, abs(t)) for t in targets)):
+            inp["value"] = None
+            inp["stated"] = False
 
 
 def _own_currency(inputs: List[Dict[str, Any]], main: str) -> List[Dict[str, Any]]:
@@ -330,6 +477,9 @@ _PER_YEAR = re.compile(r"每年|年薪|年费|年收入|年均|一年(?!制)|全
 
 
 def _unit_from_label(label: str, unit: str) -> str:
+    if unit == "number" and re.search(r"天数|次数|个数|次|天|\b(?:days?|times?|attempts?|trips?)\b", label or "", re.I):
+        if not re.search(r"小时|分钟|hour|min|月|年|元|万|美元|港币|%|比例|率", label or "", re.I):
+            return "count"
     if unit not in ("money", "money_per_month", "money_per_year"):
         return unit
     m, y = bool(_PER_MONTH.search(label or "")), bool(_PER_YEAR.search(label or ""))
@@ -495,6 +645,8 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
 
     main = norm_currency(obj.get("currency"), "USD")
     inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang), main)
+    variants = _clean_variants(obj.get("variants"), inputs, lang)
+    _unlock_what_if_inputs(inputs, variants, question)
     hy = _num(obj.get("horizon_years"))
     base.update({
         "currency": main,
@@ -502,7 +654,7 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         "options": _clean_options(obj.get("options"), lang),
         "inputs": inputs,
         "dimensions": _clean_dims(obj.get("dimensions"), lang),
-        "variants": _clean_variants(obj.get("variants"), inputs, lang),
+        "variants": variants,
         "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs),
         "missing": [],
         "thin": is_thin(question, inputs),
@@ -536,14 +688,18 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         src = next((x for x in card.get("inputs") or [] if isinstance(x, dict)
                     and _sid(x.get("id") or x.get("label"), "") == i["id"]), {})
         i["stated"] = i["value"] is not None and (bool(src.get("stated")) or bool(src.get("confirmed", True)))
+        if src.get("confirmed") is True and i["value"] is not None:
+            i["confirmed"] = True
         inputs.append(i)
+    variants = _clean_variants(card.get("variants"), inputs, lang)
+    _unlock_what_if_inputs(inputs, variants, question)
     hy = _num(card.get("horizon_years"))
     out.update({
         "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
         "options": _clean_options(card.get("options"), lang),
         "inputs": inputs,
         "dimensions": _clean_dims(card.get("dimensions"), lang),
-        "variants": _clean_variants(card.get("variants"), inputs, lang),
+        "variants": variants,
         "answer_requests": answer_requests(question, card.get("answer_requests"), inputs),
         "thin": is_thin(question, inputs),
     })
@@ -890,6 +1046,9 @@ def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str
             kind = "money"
         if inp.get("value") is not None and inp.get("stated"):
             v = float(inp["value"])
+            prev = params.get(inp["id"]) or {}
+            if kind == "number" and prev.get("kind") == "count" and float(v).is_integer():
+                kind = "count"
             params[inp["id"]] = {"id": inp["id"], "label": inp["label"], "kind": kind,
                                  "value": v, "low": v, "high": v, "source_kind": "user",
                                  "citations": [], "rationale": "", "unit": inp.get("unit")}
@@ -1693,6 +1852,12 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
         if built:
             m = pick_primary(built)
             m["searched"] = search_fn is not None
+            if errors:
+                logging.getLogger(__name__).warning(
+                    "personal ensemble built %d/%d code models; failures: %s",
+                    len(built), k, "; ".join(e[:200] for e in errors),
+                )
+                m["ensemble_errors"] = [e[:300] for e in errors]
             return m
         code_fallback = (errors[0] if errors else "no model")[:300]
     # Every model that validates is a candidate, scored by the code checks;

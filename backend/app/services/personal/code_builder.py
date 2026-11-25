@@ -22,7 +22,9 @@ JSON schema builder.
 
 from __future__ import annotations
 
+import ast
 import json
+import math
 import math
 import random
 import re
@@ -123,18 +125,24 @@ def _sys(lang: str) -> str:
         "option look good to be encouraging. When a search result states a number you use (a price, a rate, a "
         "salary, a probability), set the param's value/range from it and its source to \"[n]\"; a source is "
         "cited only for a number that result actually contains.\n"
-        "- Answer what is asked: list in \"answers\" every question the person asks (the main decision is a "
-        "\"compare\"), and build the model so each can be answered — a what-if changes params that really drive "
-        "the result (\"had one small success before\" needs a param the success odds depend on; \"twice the "
-        "savings\" needs savings to matter, e.g. a longer runway); \"from which attempt / price / age on\" is a "
-        "threshold over a param the result depends on; amounts asked for are separate metrics returned by path(). "
-        "Name what each metric actually measures, in the main currency for money. Spending, savings withdrawn, "
-        "new borrowing and pay forgone are different amounts. Keep separate answers when the user asks for several. Past "
-        "experience, base rates and history the person states should shape the probabilities.\n"
+        "- Answer what is asked: list in \"answers\" ONLY the main decision (\"compare\") and the subquestions "
+        "or what-ifs EXPLICITLY asked in the Question (matching TYPED REQUESTS). NEVER invent extra spending, "
+        "savings, or probability questions that the person did not ask. Build the model so each asked question "
+        "can be answered — a what-if changes params that really drive the result (\"had one small success before\" "
+        "needs a param the success odds depend on; \"twice the savings\" needs savings to matter, e.g. a longer "
+        "runway); \"from which attempt / price / days / salary on\" is a threshold over a param the result depends "
+        "on; amounts asked for are separate metrics returned by path(). Name what each metric actually measures, "
+        "in the main currency for money. Spending, savings withdrawn, new borrowing, extra savings and pay forgone "
+        "are different amounts. Only use led.funding(\"spending\", ...) when the person asks for total cash "
+        "outflows of an activity (it sums ALL ledger cash outflows in [start, end]); NEVER use led.funding for "
+        "forgone salary, extra savings, or an incremental item cost — compute those as plain numeric metrics "
+        "without \"funding\". Past experience, base rates and history the person states should shape the probabilities.\n"
         "- Respect each typed request id. Ordinal/count thresholds sweep a used kind=count parameter with whole "
         "bounds spanning at most 30 steps. For ordinal_threshold, use count_basis=previous for how many attempts "
         "already happened, or ordinal for the number of the attempt being simulated. Do not substitute a success "
-        "probability. Bind typed cash questions to the named led.funding kind and use the actual activity's dates. "
+        "probability. General threshold requests (rent, travel days, salary, etc.) sweep whichever used numeric "
+        "parameter the question asks about, with explicit low < high. Bind typed cash questions (spending, "
+        "savings_used, new_borrowing) to the named led.funding kind and use the actual activity's dates. "
         "A duration_input bounds the window to that activity, and a path that does not take part must omit that metric. "
         "Use the SAME end value for activity spending and led.funding: if you have a branch that ends the activity "
         "at stop and starts a different path then, pass stop, even if the planned duration is longer.\n"
@@ -164,14 +172,16 @@ def _review_sys(lang: str) -> str:
         "4. Scores plausible for THIS person, ranges admit doubt, direction respected.\n"
         "5. A result identical in the 10th and 90th percentile means an uncertainty is missing.\n"
         "6. Keep the person's stated numbers exactly; keep option and dimension ids.\n"
-        "7. Keep an answer for every explicit subquestion and requested what-if. Do not add questions "
+        "7. Keep an answer for every explicit subquestion and requested what-if. Do NOT add questions or metrics "
         "the person did not ask. A threshold must vary the quantity they asked about; if the model cannot "
         "identify that threshold, keep the question with how=cannot and explain why. Verify each metric's "
-        "label against its formula, including whether it measures spending, savings drawn down, or income forgone.\n"
-        "8. Preserve typed request ids and their exact quantity. A count sweep needs integer bounds, "
-        "a kind=count parameter, and count_basis=previous or ordinal on ordinal requests. Typed cash "
-        "metrics must use the corresponding ledger funding kind, bounded to the actual period. Check whether the "
-        "code uses the actual stop time or quietly reports cash flows after switching to another path.\n"
+        "label against its formula, including whether it measures total spending, savings drawn down, extra savings, "
+        "or income forgone (never use led.funding for forgone income or extra savings).\n"
+        "8. Preserve typed request ids and their exact quantity. Ordinal sweeps need integer bounds, "
+        "a kind=count parameter, and count_basis=previous or ordinal; general thresholds sweep the named numeric "
+        "parameter with low < high. Typed cash metrics (spending, savings_used, new_borrowing) must use the "
+        "corresponding ledger funding kind, bounded to the actual period. Check whether the code uses the actual "
+        "stop time or quietly reports cash flows after switching to another path.\n"
         f"Before the blocks, one line per fix starting with \"- \". Labels in {language}.\n\n"
         f"THE TOOLKIT:\n{mc.TOOLKIT_DOC}"
     )
@@ -281,8 +291,10 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     # what-ifs the model mapped onto its own numbers replace the intake's guesses
     # (the intake only knows the card's inputs: "one small success before" is
     # not "one failure fewer")
-    wif = [{"key": f"ask{i + 1}", "label": a["label"], "change": a["change"], "asked": True}
+    wif = [{"key": a.get("request") or f"ask{i + 1}", "label": a["label"], "change": a["change"], "asked": True,
+            **({"request": a["request"]} if a.get("request") else {})}
            for i, a in enumerate(answers) if a["how"] == "what_if"]
+    has_requested_what_if = any(a.get("request_kind") == "what_if" for a in answers)
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
@@ -292,7 +304,7 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
              "funding_metrics": {k: v for k, v in funding_metrics.items() if v},
              "funding_durations": funding_durations,
              "answer_issues": answer_issues,
-             "variants": wif or intake.get("variants") or []}
+             "variants": wif if wif or has_requested_what_if else intake.get("variants") or []}
     if errors:
         return None, errors
     errors += trial(model)
@@ -300,6 +312,17 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
 
 
 ANSWER_HOWS = ("compare", "event", "metric", "threshold", "what_if", "cannot")
+
+
+def _answer_request(answer, requests):
+    if answer["how"] == "compare":
+        return None
+    named = next((r for r in requests if r["id"] == answer.get("request")), None)
+    if named:
+        return named
+    q = " ".join(answer["q"].split())
+    matches = [r for r in requests if q and (q in r["q"] or r["q"] in q)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
@@ -329,6 +352,11 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
                 continue
             rec["event"] = ev
         elif how == "metric":
+            funding = a.get("funding")
+            if funding in mc.FUNDING_KINDS:
+                req = _answer_request(rec, intake.get("answer_requests") or [])
+                if not req:
+                    continue
             mid = dm._sid(a.get("metric"), "")
             if not mid or mid in {d["id"] for d in intake["dimensions"]}:
                 errors.append(f"answer \"{q}\": a metric needs its own id (not a dimension id)")
@@ -336,8 +364,8 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
             unit = str(a.get("unit") or "number").lower()
             rec.update(metric=mid, label=dm._text(a.get("label") or mid, 60),
                        unit=unit if unit in ("money", "months", "count", "number", "prob") else "number")
-            if a.get("funding") in mc.FUNDING_KINDS:
-                rec.update(funding=a["funding"], unit="money")
+            if funding in mc.FUNDING_KINDS:
+                rec.update(funding=funding, unit="money")
         elif how == "threshold":
             pid = str(a.get("param") or "")
             lo, hi = dm._num(a.get("low")), dm._num(a.get("high"))
@@ -374,6 +402,23 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
     return out, errors
 
 
+def _threshold_axis(quote: str, param: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Check the quantity when the question names a clear unit and variable."""
+    name = f"{param.get('id', '').replace('_', ' ')} {param.get('label', '')}"
+    kind = param.get("kind")
+    rent = r"月租|房租|租金|\brent(?:al)?\b"
+    rate = r"涨幅|增幅|增长率|涨率|\b(?:growth|inflation|increase rate)\b|%"
+    rent_question = rf"(?:{rent})[^,，。?？]{{0,12}}(?:涨到|升到|降到|多少|多高)|(?:at what|how high)[^,?.]{{0,20}}(?:{rent})"
+    if re.search(rent_question, quote, re.I) and not re.search(rate, quote, re.I):
+        return kind == "money" and bool(re.search(rent, name, re.I)) and not re.search(rate, name, re.I), None
+    travel = r"出差|\b(?:travel|business trip)\b"
+    days = r"天|\bdays?\b"
+    if re.search(travel, quote, re.I) and re.search(days, quote, re.I):
+        return (kind in ("count", "number") and bool(re.search(travel, name, re.I))
+                and bool(re.search(days, name, re.I))), "days"
+    return True, None
+
+
 def bind_answer_requests(answers, params, intake):
     """Bind known questions to their actual quantity before scores go to the report."""
     requests = intake.get("answer_requests") or []
@@ -381,52 +426,79 @@ def bind_answer_requests(answers, params, intake):
     bound = {}
     free = []
     for a in answers:
-        named = next((r for r in requests if r["id"] == a.get("request")), None)
-        if named is None and a["how"] != "compare":
-            kinds = {r["kind"] for r in dm.answer_requests(a["q"])}
-            same = [r for r in requests if r["kind"] in kinds or r["q"] == a["q"]]
-            named = same[0] if len(same) == 1 else None
+        named = _answer_request(a, requests)
         if named:
-            bound.setdefault(named["id"], a)
+            previous = bound.get(named["id"])
+            if previous is None or (previous["how"] == "cannot" and a["how"] != "cannot"):
+                bound[named["id"]] = a
         else:
             free.append(a)
+
+    free = [{k: v for k, v in a.items() if k != "request"} for a in free if not a.get("funding")]
 
     results = []
     issues = []
     for r in requests:
         a = bound.get(r["id"]) or {}
         kind = r["kind"]
+        if kind == "count_threshold":
+            kind = "threshold"
         duration = r.get("duration_input")
+        axis_unit = None
         if kind in mc.FUNDING_KINDS:
             valid = a.get("how") == "metric" and a.get("funding") == kind and (not duration or duration in params)
             requirement = f'answer with led.funding("{kind}", start, actual_end) from the money ledger'
             if duration:
                 requirement += f", bounded by the stated activity duration '{duration}'"
-        else:
+        elif kind == "ordinal_threshold":
             basis = a.get("count_basis")
-            lo, hi = a.get("low"), a.get("high")
+            lo, hi = dm._num(a.get("low")), dm._num(a.get("high"))
             p = params.get(a.get("param"), {})
-            if kind == "ordinal_threshold" and re.search(
-                    r"此前|之前|过往|已尝试|以前|\b(?:prior|previous|past)\b",
-                    f"{p.get('id', '').replace('_', ' ')} {p.get('label', '')}", re.I):
+            if re.search(r"此前|之前|过往|已尝试|以前|\b(?:prior|previous|past)\b",
+                         f"{p.get('id', '').replace('_', ' ')} {p.get('label', '')}", re.I):
                 basis = "previous"
                 a = {**a, "count_basis": basis}
-            valid = (a.get("how") == "threshold" and params[a["param"]]["kind"] == "count"
-                     and float(lo).is_integer() and float(hi).is_integer() and hi - lo <= 30
-                     and lo >= (1 if basis == "ordinal" else 0)
-                     and (kind != "ordinal_threshold" or basis in ("previous", "ordinal")))
-            requirement = "sweep the requested count, using kind=count and integer bounds"
-            if kind == "ordinal_threshold":
-                requirement += "; declare count_basis as previous or ordinal"
+            valid = (a.get("how") == "threshold" and p.get("kind") == "count" and lo is not None and hi is not None
+                     and lo.is_integer() and hi.is_integer() and 0 < hi - lo <= 30
+                     and lo >= (1 if basis == "ordinal" else 0) and basis in ("previous", "ordinal"))
+            requirement = "sweep the requested count with kind=count, integer bounds and count_basis=previous or ordinal"
+        elif kind == "threshold":
+            lo, hi = dm._num(a.get("low")), dm._num(a.get("high"))
+            p = params.get(a.get("param"), {})
+            axis_valid, axis_unit = _threshold_axis(r["q"], p)
+            integer = axis_unit == "days" or p.get("kind") == "count"
+            valid = (a.get("how") == "threshold" and p and p.get("used")
+                     and lo is not None and hi is not None and hi > lo and axis_valid
+                     and (not integer or math.ceil(lo) < math.floor(hi)))
+            requirement = "sweep the quantity named in the question, in its own unit, with low < high"
+        elif kind == "income_forgone":
+            valid = a.get("how") == "metric" and a.get("unit") == "money" and not a.get("funding")
+            requirement = "compute forgone income as a numeric metric (unit='money') without led.funding"
+        elif kind == "metric":
+            valid = a.get("how") == "metric" and not a.get("funding")
+            requirement = "compute the requested quantity as a numeric metric returned by path()"
+        elif kind == "what_if":
+            valid = a.get("how") == "what_if" and bool(a.get("change"))
+            requirement = "answer the requested what-if with how=what_if changing declared used parameter(s)"
+        elif kind == "event":
+            valid = a.get("how") == "event"
+            requirement = "count the specifically requested event"
+        else:
+            valid = a.get("how") not in (None, "cannot")
+            requirement = "answer the requested question directly"
         if valid:
             answer = {**a, "q": r["q"], "request": r["id"], "request_kind": kind}
             if duration:
                 answer["duration_input"] = duration
+            if axis_unit:
+                answer["axis_unit"] = axis_unit
+            if kind == "threshold":
+                answer.pop("count_basis", None)
             results.append(answer)
             continue
         why = a.get("why") if a.get("how") == "cannot" else None
         why = why or dm._lang_lbl(lang, "模型未能按题目要求的口径计算。", "The model did not compute the requested quantity.")
-        results.append({"q": r["q"], "how": "cannot", "request": r["id"], "why": why})
+        results.append({"q": r["q"], "how": "cannot", "request": r["id"], "request_kind": kind, "why": why})
         issues.append({"code": "answer_binding", "label": r["q"],
                        "msg": f"request {r['id']} ({r['q']}): {requirement}, or explicitly explain why it cannot be answered"})
     # Keep a model's original order for free answers; always make room for
@@ -447,14 +519,23 @@ def trial(model: Dict[str, Any]) -> List[str]:
     if missing:
         return [f"path() never returns the metric(s) {', '.join(missing)} that \"answers\" relies on — "
                 f"return them next to the dimensions, e.g. {{\"money\": led, \"{missing[0]}\": value}}"]
+    probes = {}
     for pid, p in model["params"].items():
         if not p.get("used") or p["high"] <= p["low"]:
             continue
         for x in (p["low"], p["high"]):
-            try:
-                ge._simulate(model, 30, 13, fixed={pid: x})
-            except mc.CodeModelError as e:
-                return [f"the code fails when {pid} = {x:g}: {e}"]
+            probes[((pid, x),)] = f"{pid} = {x:g}"
+    for a in model.get("answers") or []:
+        if a["how"] == "threshold":
+            for x in (a["low"], a["high"]):
+                probes[((a["param"], x),)] = f"{a['param']} = {x:g}"
+        elif a["how"] == "what_if":
+            probes.setdefault(tuple(sorted(a["change"].items())), f"running the what-if {a['change']}")
+    for fixed, description in probes.items():
+        try:
+            ge._simulate(model, 30, 13, fixed=dict(fixed))
+        except mc.CodeModelError as e:
+            return [f"the code fails when {description}: {e}"]
     return []
 
 
@@ -564,6 +645,120 @@ def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
     return bad
 
 
+def _cost_added_positively(code: str, pid: str) -> bool:
+    """True when `pid` appears with a positive sign in a ledger cash/monthly flow."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return True
+
+    def signed_reads(node, alias: Dict[str, Dict[str, set]], sign: int = 1) -> Dict[str, set]:
+        out: Dict[str, set] = {}
+
+        def add(k: str, s: int) -> None:
+            out.setdefault(k, set()).add(s)
+
+        def walk(n, sgn: int):
+            if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+                walk(n.operand, -sgn)
+                return
+            if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.UAdd):
+                walk(n.operand, sgn)
+                return
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Sub):
+                walk(n.left, sgn)
+                walk(n.right, -sgn)
+                return
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+                walk(n.left, sgn)
+                walk(n.right, sgn)
+                return
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mult):
+                walk(n.left, sgn)
+                walk(n.right, sgn)
+                return
+            if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Div, ast.FloorDiv)):
+                walk(n.left, sgn)
+                return
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "p"
+                    and n.args and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+                add(n.args[0].value, sgn)
+                return
+            if isinstance(n, ast.Name) and n.id in alias:
+                for p, sgns in alias[n.id].items():
+                    for ps in sgns:
+                        add(p, sgn * ps)
+                return
+            for c in ast.iter_child_nodes(n):
+                walk(c, sgn)
+
+        walk(node, sign)
+        return out
+
+    alias: Dict[str, Dict[str, set]] = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            reads = signed_reads(n.value, alias)
+            if reads:
+                alias[n.targets[0].id] = reads
+    for n in ast.walk(tree):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in ("cash", "monthly")):
+            amount = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "amount"), None)
+            if amount is not None and 1 in signed_reads(amount, alias).get(pid, set()):
+                return True
+    return False
+
+
+def _earlier_income_explains_gain(model, money, option, pid, lo, hi) -> bool:
+    """Prove the exception with paired ledgers, only for a cost that appears to raise net worth."""
+    fn = ge.compiled(model)
+    rngs = [random.Random(17), random.Random(17)]
+    witnessed = False
+    for _ in range(24):
+        ledgers = []
+        for rng, value in zip(rngs, (lo, hi)):
+            draws, events = ge._draw_life(model, rng, {pid: value})
+            life = mc.Life(draws, int(events["__seed__"][1]), model["horizon_months"], option, fx=model.get("fx_links"))
+            try:
+                ledger = fn(life, option).get(money)
+            except Exception:
+                return False
+            if not isinstance(ledger, mc.Ledger):
+                return False
+            ledgers.append(ledger)
+        before, after = ledgers
+        if after.net() <= before.net() + 1e-6 * max(1, abs(before.net())):
+            continue
+        if before.a != after.a or before.d != after.d:
+            return False
+        old_flows, new_flows = list(before.flows), list(after.flows)
+        for flow in before.flows:
+            if flow in new_flows:
+                old_flows.remove(flow)
+                new_flows.remove(flow)
+        credits_before = [flow for flow in old_flows if flow[1] > 0]
+        credits_after = [flow for flow in new_flows if flow[1] > 0]
+        if len(credits_before) != 1 or len(credits_after) != 1:
+            return False
+        job_lo, job_hi = credits_before[0], credits_after[0]
+        if (job_lo[0] != "S" or job_hi[0] != "S" or job_lo[1] != job_hi[1]
+                or job_lo[3:] != job_hi[3:] or job_hi[2] >= job_lo[2]):
+            return False
+        moved_by = job_lo[2] - job_hi[2]
+        debits_before = [flow for flow in old_flows if flow[1] < 0]
+        debits_after = [flow for flow in new_flows if flow[1] < 0]
+        if len(debits_before) != 1 or len(debits_after) != 1:
+            return False
+        cost_lo, cost_hi = debits_before[0], debits_after[0]
+        if not (cost_lo[0] == cost_hi[0] == "S" and cost_hi[1] < cost_lo[1] < 0
+                and cost_lo[2] == cost_hi[2] and cost_hi[3] <= job_hi[2]
+                and abs(cost_lo[3] - cost_hi[3] - moved_by) < 1e-6):
+            return False
+        witnessed = True
+    return witnessed
+
+
 def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = list(model.get("answer_issues") or [])
 
@@ -609,18 +804,45 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
             probe_cache[key] = _means(model, fixed)
         return probe_cache[key]
 
+    extra_probes: Dict[str, List[Tuple[float, float]]] = {}
+    scenarios: Dict[str, List[Dict[str, float]]] = {}
+    for a in model.get("answers") or []:
+        if a["how"] == "threshold":
+            lo, hi = float(a["low"]), float(a["high"])
+            mid = (lo + hi) / 2
+            if P[a["param"]]["kind"] == "count" or a.get("axis_unit") == "days":
+                mid = round(mid)
+            extra_probes.setdefault(a["param"], []).extend([(lo, hi), (lo, mid)])
+        elif a["how"] == "what_if":
+            for k in a["change"]:
+                scenarios.setdefault(k, []).append(a["change"])
+    uses_stopping = bool(re.search(r"\.(runway|cash_at)\s*\(", model["code"]))
+
     # one probe per parameter: move it and see what moves
     for pid, p in P.items():
         if not p.get("used"):
             continue
         lo, hi = (p["low"], p["high"]) if p["high"] > p["low"] else (p["value"] * 0.8, p["value"] * 1.2)
+        if lo == hi and pid in extra_probes:
+            x0, x1 = extra_probes[pid][0]
+            lo, hi = min(x0, x1), max(x0, x1)
         if lo == hi:
             continue
         a, b = means({pid: lo}), means({pid: hi})
         moved = any(abs(b[o][d] - a[o][d]) > 1e-9 * max(1.0, abs(a[o][d])) for o in a for d in a[o])
+        if not moved and pid in extra_probes:
+            for x0, x1 in extra_probes[pid]:
+                x_lo, x_hi = min(x0, x1), max(x0, x1)
+                pa, pb = means({pid: x_lo}), means({pid: x_hi})
+                if any(abs(pb[o][d] - pa[o][d]) > 1e-9 * max(1.0, abs(pa[o][d])) for o in pa for d in pa[o]):
+                    lo, hi, a, b = x_lo, x_hi, pa, pb
+                    moved = True
+                    break
         if not moved:
-            add("no_effect", p["label"], f"\"{p['label']}\" ({pid}) changes nothing when moved from {lo:g} to "
-                f"{hi:g} — it is read but never affects a result")
+            if not any(_moved(means({**change, pid: lo}), means(change))
+                       or _moved(means({**change, pid: hi}), means(change)) for change in scenarios.get(pid, [])):
+                add("no_effect", p["label"], f"\"{p['label']}\" ({pid}) changes nothing when moved from {lo:g} to "
+                    f"{hi:g} — it is read but never affects a result")
             continue
         if not money:
             continue
@@ -642,8 +864,10 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                     f"net worth on option {o} — it is subtracted somewhere")
                 break
             if p.get("role") == "cost" and dm_ > tol:
-                add("cost_raises_money", p["label"], f"raising the cost \"{p['label']}\" ({pid}) RAISES net "
-                    f"worth on option {o} — it is added instead of subtracted")
+                if (not uses_stopping or _cost_added_positively(model["code"], pid)
+                        or not _earlier_income_explains_gain(model, money, o, pid, lo, hi)):
+                    add("cost_raises_money", p["label"], f"raising the cost \"{p['label']}\" ({pid}) RAISES net "
+                        f"worth on option {o} — check the sign of the payment and what changes on this path")
                 break
             if p.get("per") == "month" and p.get("role") in ("income", "cost") and abs(dx) > 0:
                 ratio = abs(dm_) / (abs(dx) * H)
@@ -665,13 +889,18 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
     # the answers: a what-if or a threshold that moves nothing answers nothing
     for a in model.get("answers") or []:
         if a["how"] == "what_if":
-            if not _moved(means(), means(a["change"])):
+            unchanged_user_input = all(P[k].get("source_kind") == "user" and P[k]["value"] == v
+                                       for k, v in a["change"].items())
+            if not unchanged_user_input and not _moved(means(), means(a["change"])):
                 add("what_if_no_effect", a["label"], f"the what-if \"{a['label']}\" ({a['change']}) changes no "
                     f"result — the question \"{a['q']}\" gets no answer; make those numbers drive the paths", a["q"])
         elif a["how"] == "threshold":
             pid, lo, hi = a["param"], a["low"], a["high"]
             lo_m, hi_m = means({pid: lo}), means({pid: hi})
-            if not _moved(lo_m, hi_m) and not _moved(lo_m, means({pid: (lo + hi) / 2})):
+            mid = (lo + hi) / 2
+            if P[pid]["kind"] == "count" or a.get("axis_unit") == "days":
+                mid = round(mid)
+            if not _moved(lo_m, hi_m) and not _moved(lo_m, means({pid: mid})):
                 add("threshold_no_effect", P[a["param"]]["label"], f"\"{a['q']}\" is answered by sweeping "
                     f"{a['param']} from {a['low']:g} to {a['high']:g}, but that changes no result — the outcome "
                     f"must depend on it", a["q"])

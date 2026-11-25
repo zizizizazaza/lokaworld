@@ -147,6 +147,175 @@ def test_typed_requests_cannot_be_replaced_by_probability_and_raw_spending():
     assert [a["how"] for a in result["answers"] if a.get("request")] == ["cannot", "cannot"]
 
 
+def test_card_keeps_facts_and_user_edits_out_of_the_what_if():
+    question = "要不要去香港读书？如果留港月薪只有 2 万港币，结果会怎样？"
+    obj = {**intake(), "inputs": [
+        {"id": "salary", "label": "留港月薪", "unit": "money_per_month", "value": 20000, "stated": True},
+        {"id": "flip", "label": "月租涨到多少更合适", "unit": "money", "value": 7000},
+    ], "variants": [{"label": "低薪", "change": {"salary": 20000}}]}
+    card = dm.analyze(question, lambda *_: json.dumps(obj))
+    salary, = card["inputs"]
+    assert salary["id"] == "salary" and salary["value"] is None and not salary["stated"]
+    assert card["variants"][0]["change"] == {"salary": 20000}
+    fact = dm.normalize_card(obj, "现在留港月薪就是 20,000 港币。" + question)
+    assert fact["inputs"][0]["value"] == 20000 and fact["inputs"][0]["stated"]
+    obj["inputs"][0]["confirmed"] = True
+    edited = dm.normalize_card(obj, question)
+    assert edited["inputs"][0]["value"] == 20000 and edited["inputs"][0]["confirmed"]
+
+
+def test_income_and_extra_savings_keep_their_metric_and_funding_requires_a_request():
+    question = "我的每月总支出是 15000 元。继续试还是接工作？少拿多少工资？每年能多攒多少？"
+    requests = dm.answer_requests(question, [
+        {"q": "我的每月总支出是 15000 元", "kind": "spending"},
+        {"q": "少拿多少工资", "kind": "spending"},
+        {"q": "每年能多攒多少", "kind": "savings_used"},
+    ])
+    assert [r["kind"] for r in requests] == ["income_forgone", "metric"]
+    proposed = [
+        {"q": requests[0]["q"], "request": "req1", "how": "metric", "unit": "money", "funding": "spending"},
+        {"q": requests[1]["q"], "request": "req2", "how": "metric", "unit": "money"},
+        {"q": "五年总支出是多少", "how": "metric", "funding": "spending"},
+        {"q": "用了多少存款", "how": "metric", "funding": "savings_used"},
+    ]
+    answers, issues = cb.bind_answer_requests(proposed, {}, {"answer_requests": requests})
+    assert [a["how"] for a in answers] == ["cannot", "metric"]
+    assert [i["label"] for i in issues] == [requests[0]["q"]]
+
+
+def test_rent_threshold_accepts_a_price_range_and_rejects_a_probability():
+    question = "在北京租房还是搬回家？月租涨到多少时搬回家更合适？"
+    requests = dm.answer_requests(question)
+    assert requests[0]["kind"] == "threshold"
+    obj, code, _ = cb.parse_reply(reply())
+    card = {**intake(), "answer_requests": requests}
+    obj["answers"] = [{"q": requests[0]["q"], "request": "req1", "how": "threshold",
+                       "param": "rent", "low": 3000, "high": 10000}]
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors and model["answers"][-1]["how"] == "threshold"
+    obj["answers"][0].update(param="p_loss", low=0.05, high=0.3)
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors and model["answers"][-1]["how"] == "cannot"
+
+
+def test_midpoint_probe_keeps_a_fixed_business_trip_days_input_in_the_sweep():
+    question = "养狗还是不养？出差多少天以后不适合养狗？"
+    requests = dm.answer_requests(question)
+    card = {**intake(), "answer_requests": requests,
+            "inputs": [{"id": "trip_days", "label": "出差天数", "value": 8, "unit": "number", "stated": True}]}
+    obj = {"params": [{"id": "trip_days", "label": "出差天数", "kind": "count", "value": 8}],
+           "answers": [{"q": requests[0]["q"], "request": "req1", "how": "threshold",
+                        "param": "trip_days", "low": 0, "high": 60}]}
+    code = """
+def path(life, option):
+    led = life.ledger()
+    days = life.p("trip_days")
+    led.cash(1000 if option == "o1" else 500)
+    return {"money": led, "stress": 8 if option == "o1" and days == 30 else 4}
+"""
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors and model["params"]["trip_days"]["kind"] == "count"
+    assert model["answers"][-1]["axis_unit"] == "days"
+    items = cb.check_items(model, card)
+    assert not {"no_effect", "threshold_no_effect"} & {i["code"] for i in items}
+    cb.tidy(model, items)
+    result = ge.run_model(model, sims=40, with_flips=False)
+    assert [p["x"] for p in result["answers"][-1]["points"]] == list(range(0, 61, 10))
+
+
+def test_member_answers_align_by_request_and_use_the_same_what_if_cohort():
+    card = {**intake(), "inputs": [], "dimensions": intake()["dimensions"][:1],
+            "variants": [{"key": "intake_guess", "label": "朋友帮忙", "change": {"cost_help": 500}}],
+            "answer_requests": [{"id": "req1", "q": "如果朋友能帮忙会怎样？", "kind": "what_if"},
+                                {"id": "req2", "q": "一年能多攒多少？", "kind": "metric"}]}
+    scenario, savings = card["answer_requests"]
+
+    def make_model(pid, mid, advantage, metric_option, answer):
+        obj = {"params": [{"id": pid, "label": "朋友帮忙节省的开销", "kind": "money", "value": 0}],
+               "answers": [
+                   {"q": scenario["q"], "request": "req1", "how": "what_if", "label": "朋友帮忙",
+                    "change": {pid: 500}},
+                   {"q": savings["q"], "request": "req2", "how": "metric", "unit": "money",
+                    "label": "一年多攒的钱", "metric": mid},
+               ] if answer else []}
+        code = f"""
+def path(life, option):
+    led = life.ledger()
+    led.cash({advantage} + life.p("{pid}") if option == "o1" else 200)
+    if option == "{metric_option}":
+        return {{"money": led, "{mid}": {advantage}}}
+    return {{"money": led}}
+"""
+        model, errors = cb.assemble(obj, code, card, [])
+        assert not errors
+        return model
+
+    primary = make_model("cost_help", "saved", 700, "o1", False)
+    primary["members"] = [
+        make_model("friend_care", "extra_cash", 0, "o2", True),
+        make_model("boarding_rate", "more_saved", 100, "o1", True),
+    ]
+    result = ge.run_model(primary, sims=40, with_flips=False)
+    answers = {a["request"]: a for a in result["answers"] if "request" in a}
+    assert [v["key"] for v in result["variants"]] == ["req1"]
+    assert result["per_option"]["o1"]["p_best"] == 1 / 3
+    assert answers["req1"]["base_shares"] == {"o1": 0.0, "o2": 1.0}
+    assert answers["req1"]["shares"] == {"o1": 1.0, "o2": 0.0}
+    assert answers["req1"]["models_changed"] == 2 and answers["req1"]["matched_baseline"]
+    values = answers["req2"]["values"]
+    assert answers["req2"]["models"] == 2
+    assert {o: (v["p50"], v["share"], v["models"]) for o, v in values.items()} == {
+        "o1": (100, 1.0, 1), "o2": (0, 1.0, 1),
+    }
+
+
+def test_cost_check_accepts_earlier_paid_work_and_keeps_flagging_positive_costs():
+    card = {**intake(), "inputs": []}
+    obj = {"params": [{"id": "burn", "label": "月支出", "kind": "money", "role": "cost",
+                       "per": "month", "value": 1600, "low": 800, "high": 2400}]}
+    code = """
+def path(life, option):
+    led = life.ledger()
+    led.savings(12000)
+    if option == "o1":
+        burn = life.p("burn")
+        shortfall = led.runway(burn, 0, 30)
+        stop = 30 if shortfall is None else max(0, shortfall - 1)
+        led.monthly(-burn, 0, stop)
+        led.monthly(20000, stop)
+    else:
+        led.monthly(20000)
+    return {"money": led, "stress": 4}
+"""
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors
+    assert cb._earlier_income_explains_gain(model, "money", "o1", "burn", 800, 2400)
+    assert "cost_raises_money" not in {i["code"] for i in cb.check_items(model, card)}
+    bad_code = code.replace("led.monthly(-burn, 0, stop)", "led.monthly(amount=burn)")
+    bad_model, errors = cb.assemble(obj, bad_code, card, [])
+    assert not errors
+    assert "cost_raises_money" in {i["code"] for i in cb.check_items(bad_model, card)}
+
+
+def test_partial_ensemble_records_failed_builds(monkeypatch, caplog):
+    model, errors = cb.assemble(*cb.parse_reply(reply())[:2], intake(), [])
+    assert not errors
+    outcomes = iter([model, None, None])
+
+    def build_member(*_):
+        member = next(outcomes)
+        if member is None:
+            raise cb.CodeBuildError("invalid generated parameter")
+        return member
+
+    monkeypatch.setattr(dm, "use_code_model", lambda: True)
+    monkeypatch.setattr(dm, "ensemble_size", lambda: 3)
+    monkeypatch.setattr(cb, "build_code_model", build_member)
+    built = dm.build_model("买房还是租房", intake(), complete_fn=lambda *_: "")
+    assert built["ensemble_errors"] == ["invalid generated parameter"] * 2
+    assert "built 1/3 code models" in caplog.text
+
+
 def test_ordinal_threshold_and_funding_are_computed_for_the_requested_period():
     from report_v2 import Fmt, _answer_text
 

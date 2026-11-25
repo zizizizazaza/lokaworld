@@ -3431,6 +3431,7 @@ export function createStudio(onExit, onProfile) {
       const i = inputOf(inp.dataset.in);
       if (!i) return;
       i.value = inputParsed(i, inp.value);
+      i.confirmed = i.value != null;
       syncBlocking();
     }));
     const cur = askSlot.querySelector('input[data-cur]');

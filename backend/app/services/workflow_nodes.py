@@ -2866,6 +2866,8 @@ def handle_self_world_building(ctx: NodeContext, node: WorkflowNode) -> None:
 def _assumptions_event(info: Dict[str, Any]) -> Dict[str, Any]:
     params = {}
     for k, v in (info.get("params") or {}).items():
+        if v.get("no_effect"):
+            continue
         params[k] = {"value": v.get("value"), "low": v.get("low"), "high": v.get("high"),
                      "source_kind": v.get("source_kind"), "label": v.get("label"), "kind": v.get("kind"),
                      "before": v.get("value_before_agents"), "agent_adjusted": bool(v.get("agent_adjusted")),

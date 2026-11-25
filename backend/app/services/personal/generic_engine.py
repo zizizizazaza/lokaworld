@@ -652,13 +652,98 @@ def _ensemble_record(models, own, pooled) -> Dict[str, Any]:
     return {"n": len(models), "members": members, "agree": agree, "stable": agree == len(models)}
 
 
+def _same_request(left, right) -> bool:
+    return bool(left.get("request")) and (
+        left["request"], left.get("request_kind"), left.get("q")
+    ) == (
+        right.get("request"), right.get("request_kind"), right.get("q")
+    )
+
+
+def _member_answer(model, answer, how):
+    return next((a for a in model.get("answers") or []
+                 if a.get("how") == how and _same_request(answer, a)), None)
+
+
+def _selected_answers(models):
+    """Keep one answer per original question, taking a member's answer if needed."""
+    selected = [(0, a) for a in models[0].get("answers") or []]
+    for i, m in enumerate(models[1:], 1):
+        for a in m.get("answers") or []:
+            if not a.get("request"):
+                continue
+            slot = next((j for j, (_, old) in enumerate(selected) if _same_request(a, old)), None)
+            if slot is None:
+                selected.append((i, a))
+            elif selected[slot][1]["how"] == "cannot" and a["how"] != "cannot":
+                selected[slot] = (i, a)
+    return selected
+
+
+def _run_variants(models, runs, res, consts, answers, variants, with_flips, cancel_check):
+    primary = models[0]
+    seed = res["seed"]
+    selected = {a["request"]: (i, a) for i, a in answers if a["how"] == "what_if" and a.get("request")}
+    vlist = list(variants if variants is not None else primary.get("variants") or [])
+    if variants is None:
+        listed = {v.get("request") for v in vlist}
+        vlist.extend({"key": req, "request": req, "label": a["label"], "change": a["change"]}
+                     for req, (_, a) in selected.items() if req not in listed)
+        if not vlist and with_flips and res["runner_up"] and not any(
+                a.get("request_kind") == "what_if" for _, a in answers):
+            vlist = auto_variants(primary, consts, res["best"], res["runner_up"], seed=seed, n=res["budget"]["probe"])
+            res["variants_auto"] = bool(vlist)
+
+    nv = res["budget"]["variant"]
+    out = []
+    for v in vlist:
+        request = selected.get(v.get("request")) if variants is None else None
+        if v.get("request") and variants is None and request is None:
+            continue
+        owner, original = request or (0, None)
+        sims_v, baseline = [], []
+        change = original["change"] if original else v.get("change") or {}
+        for m, r in zip(models, runs):
+            candidate = _member_answer(m, original, "what_if") if original else None
+            if original and candidate is None:
+                continue
+            changes = candidate["change"] if candidate else change
+            ch = {k: float(x) for k, x in changes.items()
+                  if k in m["params"] and not m["params"][k].get("no_effect")}
+            if not ch or (candidate and len(ch) != len(changes)):
+                continue
+            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check))
+            baseline.extend(r["lives"][:nv])
+        if not sims_v:
+            continue
+        opts = sims_v[0]["options"]
+        lives_v = [l for s in sims_v for l in s["lives"]]
+        s = _summarise(primary, {"lives": lives_v, "options": opts}, consts)
+        before = (res if len(baseline) == res["sims_total"] else
+                  _summarise(primary, {"lives": baseline, "options": opts}, consts))
+        params = models[owner]["params"]
+        shown_change = {k: x for k, x in change.items() if k in params}
+        out.append({"key": v.get("key"), "label": v.get("label"), "change": shown_change,
+                    "change_params": {k: params[k] for k in shown_change}, "auto": bool(v.get("auto")),
+                    "request": v.get("request"), "models_changed": len(sims_v),
+                    "base_best": before["best"],
+                    "base_shares": {o: before["per_option"][o]["p_best"] for o in opts},
+                    "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
+                    "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],
+                                       "p_best": s["per_option"][o]["p_best"],
+                                       "dims": {d: {k: s["per_option"][o]["dims"][d][k]
+                                                    for k in ("mean", "p10", "p50", "p90", "p_best")}
+                                                for d in s["per_option"][o]["dims"]}}
+                                   for o in opts}})
+    return out
+
+
 def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DEFAULT_SEED,
               variants: Optional[List[Dict[str, Any]]] = None, with_flips: bool = True,
               cancel_check=None) -> Dict[str, Any]:
     """One model, or an ensemble: model["members"] are other independently
-    built models of the same question. The headline (winner, shares,
-    distributions, what-ifs) pools every member's lives; flip points and the
-    money / event breakdowns are the primary model's."""
+    built models of the same question. The headline pools every member's
+    lives. A requested result pools the members that can answer it."""
     models = [model] + list(model.get("members") or [])
     runs = [_simulate(m, sims, seed, cancel_check=cancel_check, collect_funding=True) for m in models]
     base = runs[0]
@@ -687,36 +772,10 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
                                    sims=budget["sweep"], screen_sims=budget["screen"], cancel_check=cancel_check)
     else:
         res["flips"] = []
-    var_out = []
-    vlist = variants if variants is not None else (model.get("variants") or [])
-    if variants is None and not vlist and with_flips and summ["runner_up"]:
-        vlist = auto_variants(model, consts, summ["best"], summ["runner_up"], seed=seed, n=budget["probe"])
-        res["variants_auto"] = bool(vlist)
-    for v in vlist:
-        change = {k: float(x) for k, x in (v.get("change") or {}).items() if k in model["params"]}
-        if not change:
-            continue
-        nv = budget["variant"]
-        sims_v = []
-        for m, r in zip(models, runs):
-            # the what-if in every member that has that number; a member
-            # without it keeps its own lives (same seed: the first nv lives
-            # of the base run are the lives an nv-run would draw)
-            ch = {k: x for k, x in change.items() if k in m["params"]}
-            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check) if ch
-                          else {"lives": r["lives"][:nv], "options": r["options"]})
-        s = _pooled(model, sims_v, consts) if len(models) > 1 else _summarise(model, sims_v[0], consts)
-        var_out.append({"key": v.get("key"), "label": v.get("label"), "change": change, "auto": bool(v.get("auto")),
-                        "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
-                        "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],
-                                           "p_best": s["per_option"][o]["p_best"],
-                                           "dims": {d: {k: s["per_option"][o]["dims"][d][k]
-                                                        for k in ("mean", "p10", "p50", "p90", "p_best")}
-                                                    for d in s["per_option"][o]["dims"]}}
-                                       for o in s["per_option"]}})
-    res["variants"] = var_out
-    if model.get("answers"):
-        res["answers"] = _answers(models, runs, consts, res, budget, seed, cancel_check)
+    answers = _selected_answers(models)
+    res["variants"] = _run_variants(models, runs, res, consts, answers, variants, with_flips, cancel_check)
+    if answers:
+        res["answers"] = _answers(models, runs, consts, res, answers, budget, seed, cancel_check)
     return res
 
 
@@ -724,100 +783,143 @@ def _has_event(m: Dict[str, Any], ev: str) -> bool:
     return any(e["id"] == ev for e in m.get("events") or [])
 
 
-def _answers(models, runs, consts, res, budget, seed, cancel_check=None) -> List[Dict[str, Any]]:
-    """Each question the primary model said it answers → its computed answer.
-    Pools every member that has the same event / metric / param."""
+def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None) -> List[Dict[str, Any]]:
+    """Compute each question with the members that have a compatible answer."""
     primary = models[0]
     opts = [o["id"] for o in primary["options"]]
     out = []
-    for a in primary.get("answers") or []:
+    for owner, a in answers:
         r = dict(a)
         if a["how"] == "compare":
             r["best"] = res["best"]
             r["shares"] = {o: res["per_option"][o]["p_best"] for o in opts}
         elif a["how"] == "event":
             ev = a["event"]
-            if any(e["id"].startswith(ev + ":") for e in primary.get("events") or []):
+            if any(e["id"].startswith(ev + ":") for e in models[owner].get("events") or []):
                 r["how"] = "cannot"
                 r["why"] = ("模型未指定互斥事件的具体结果。" if primary.get("lang") == "zh"
                             else "The model did not specify which exclusive outcome to count.")
             else:
-                matching = [run for m, run in zip(models, runs) if _has_event(m, ev)]
-                lives = [l for run in matching for l in run["lives"]]
+                matching = []
+                for m, run in zip(models, runs):
+                    other = _member_answer(m, a, "event") if a.get("request") else a
+                    if other and _has_event(m, other["event"]) and not any(
+                            e["id"].startswith(other["event"] + ":") for e in m.get("events") or []):
+                        matching.append((run, other["event"]))
+                total = sum(len(run["lives"]) for run, _ in matching)
                 r["models"] = len(matching)
-                r["applies_to"] = [o for o in opts if any(ev in l[o].get("_hits", {}) for l in lives)]
-                r["rate"] = {o: sum(l[o].get("_hits", {}).get(ev) is not None for l in lives) / len(lives)
-                             for o in opts} if lives else {}
+                r["applies_to"] = [o for o in opts if any(key in l[o].get("_hits", {})
+                                   for run, key in matching for l in run["lives"])]
+                r["rate"] = {o: sum(l[o].get("_hits", {}).get(key) is not None
+                                   for run, key in matching for l in run["lives"]) / total
+                             for o in opts} if total else {}
         elif a["how"] == "metric":
             mid = a["metric"]
             funding = a.get("funding")
             matching = []
             for m, run in zip(models, runs):
                 key = mid
-                if funding and a.get("request"):
-                    key = next((other["metric"] for other in m.get("answers") or []
-                                if other.get("request") == a["request"] and other.get("funding") == funding), None)
+                if a.get("request"):
+                    other = _member_answer(m, a, "metric")
+                    if not other or any(other.get(field) != a.get(field)
+                                        for field in ("unit", "funding", "duration_input")):
+                        continue
+                    key = other["metric"]
                 if key in (m.get("metrics") or []) and (m.get("funding_metrics") or {}).get(key) == funding:
                     matching.append((run, key))
-            total = sum(len(run["lives"]) for run, _ in matching)
-            r["models"] = len(matching)
             per = {}
             breakdown = {}
+            contributing_runs = set()
             for o in opts:
-                rows = [(l[o], key) for run, key in matching for l in run["lives"]
-                        if key in (l[o].get("_metrics") or {})]
+                rows = []
+                eligible = 0
+                count = 0
+                for run, key in matching:
+                    present = [(l[o], key) for l in run["lives"] if key in (l[o].get("_metrics") or {})]
+                    if present:
+                        rows.extend(present)
+                        eligible += len(run["lives"])
+                        count += 1
+                        contributing_runs.add(id(run))
                 xs = sorted(row["_metrics"][key] for row, key in rows)
                 if xs:
                     per[o] = {"mean": sum(xs) / len(xs), "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
-                              "p90": _pct(xs, 0.9), "share": len(xs) / total}
+                              "p90": _pct(xs, 0.9), "share": len(xs) / eligible, "models": count}
                 if funding == "savings_used" and rows:
                     details = [row["_funding"][key] for row, key in rows]
                     breakdown[o] = {k: _pct(sorted(x[k] for x in details), 0.5) for k in ("spending", "new_borrowing")}
             r["values"] = per
+            r["models"] = len(contributing_runs)
             if breakdown:
                 r["funding_breakdown"] = breakdown
         elif a["how"] == "threshold":
-            r.update(_threshold(models, consts, a, budget, seed, cancel_check))
+            r.update(_threshold(models, consts, a, budget, seed, cancel_check, owner=owner))
         elif a["how"] == "what_if":
-            v = next((v for v in res.get("variants") or [] if v.get("change") == a["change"]), None)
+            v = next((v for v in res.get("variants") or [] if
+                      (v.get("request") == a["request"] if a.get("request") else v.get("change") == a["change"])), None)
+            if v is None:
+                v = next((v for v in res.get("variants") or [] if not v.get("request")
+                          and v.get("change") == a["change"]), None)
             if v:
                 r["variant"] = v["key"]
                 r["best"] = v["best"]
                 r["shares"] = {o: v["per_option"][o]["p_best"] for o in opts}
-                r["base_shares"] = {o: res["per_option"][o]["p_best"] for o in opts}
-                r["models_changed"] = sum(any(k in m["params"] for k in a["change"]) for m in models)
+                r["base_shares"] = v["base_shares"]
+                r["models_changed"] = v["models_changed"]
+                r["matched_baseline"] = True
         out.append(r)
     return out
 
 
-def _threshold(models, consts, a, budget, seed, cancel_check=None) -> Dict[str, Any]:
+def _threshold_units(answer, param, currency):
+    if answer.get("axis_unit") == "days":
+        return ("days",)
+    if answer.get("request_kind") == "ordinal_threshold":
+        return ("ordinal",)
+    return (param["kind"], (param.get("currency") or currency) if param["kind"] in ("money", "fx") else None,
+            param.get("per") or "none")
+
+
+def _threshold(models, consts, a, budget, seed, cancel_check=None, owner=0) -> Dict[str, Any]:
     """Sweep one param over [low, high] in every member that has it: the
     winner at each point and where it changes."""
     pid, lo, hi = a["param"], float(a["low"]), float(a["high"])
-    kind = models[0]["params"][pid]["kind"]
-    if a.get("request_kind") in ("ordinal_threshold", "count_threshold"):
-        xs = list(range(int(lo), int(hi) + 1))
-    elif kind in ("count", "months", "years") and hi - lo <= 12 and float(lo).is_integer():
-        xs = [lo + i for i in range(int(hi - lo) + 1)]           # "from which attempt on": whole numbers
-    else:
-        xs = [lo + (hi - lo) * i / (SWEEP_POINTS - 1) for i in range(SWEEP_POINTS)]
+    param = models[owner]["params"][pid]
+    kind = param["kind"]
+    units = _threshold_units(a, param, models[owner].get("currency"))
+    ordinal = a.get("request_kind") == "ordinal_threshold"
+    integer = ordinal or kind == "count" or a.get("axis_unit") == "days"
     ms = []
-    for m in models:
+    for i in [owner, *(i for i in range(len(models)) if i != owner)]:
+        m = models[i]
         key, offset = pid, 0
-        if a.get("request_kind") in ("ordinal_threshold", "count_threshold"):
-            other = next((x for x in m.get("answers") or []
-                          if x.get("request") == a["request"] and x.get("request_kind") == a["request_kind"]
-                          and x["how"] == "threshold"), None)
-            if other is None:
+        if a.get("request"):
+            other = _member_answer(m, a, "threshold")
+            if not other:
                 continue
             key = other["param"]
+            p = m["params"].get(key)
+            if not p or p.get("no_effect") or units != _threshold_units(other, p, m.get("currency")):
+                continue
             offset = int(a.get("count_basis") == "previous") - int(other.get("count_basis") == "previous")
-            if lo + offset < other["low"] or hi + offset > other["high"]:
+            if other["low"] - offset > lo or other["high"] - offset < hi:
                 continue
         if key in m["params"] and not m["params"][key].get("no_effect"):
             ms.append((m, key, offset))
     if not ms:
         return {"points": [], "switch": None, "models": 0}
+    if integer:
+        left, right = math.ceil(lo), math.floor(hi)
+        if left >= right:
+            return {"points": [], "switch": None, "models": 0}
+        if ordinal or right - left < SWEEP_POINTS:
+            xs = list(range(left, right + 1))
+        else:
+            xs = [left + round((right - left) * i / (SWEEP_POINTS - 1)) for i in range(SWEEP_POINTS)]
+    elif not a.get("request") and kind in ("months", "years") and hi - lo <= 12 and lo.is_integer():
+        xs = [lo + i for i in range(int(hi - lo) + 1)]
+    else:
+        xs = [lo + (hi - lo) * i / (SWEEP_POINTS - 1) for i in range(SWEEP_POINTS)]
     n = max(200, budget["sweep"] // max(1, len(ms)))
     pts = []
     for x in xs:
@@ -844,4 +946,4 @@ def _threshold(models, consts, a, budget, seed, cancel_check=None) -> Dict[str, 
             switch = {"at": at, "from": b0, "to": b1, "between": [p0["x"], p1["x"]]}
             break
     return {"points": [{k: v for k, v in pt.items() if k != "util"} for pt in pts], "switch": switch,
-            "models": len(ms)}
+            "models": len(ms), "sweep_param": {k: param[k] for k in ("kind", "label", "currency", "per") if k in param}}
