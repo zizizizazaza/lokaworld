@@ -19,7 +19,7 @@ import json
 import sys
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -44,27 +44,46 @@ SEARCH = False
 
 
 def one(case, out_dir: Path, sims: int):
-    t0 = time.time()
+    t0 = time.perf_counter()
     rec = {"key": case["key"], "cat": case.get("cat"), "q": case["q"]}
+    elapsed = rec["phase_secs"] = {}
+    request_secs = []
     try:
         card = dm.analyze(case["q"], v1.make_complete_fn(1800, 0.1))
+        start = time.perf_counter()
+        elapsed["intake"] = round(start - t0, 2)
         if card.get("kind") == "safety":
             rec.update(status="safety")
             return rec
         intake = p2.resolve_intake(case["q"], card)
         rec["template"] = intake["template"]
         if intake["template"] != "generic":
-            rec.update(status="startup_template", secs=round(time.time() - t0, 1))
+            rec.update(status="startup_template", secs=round(time.perf_counter() - t0, 1))
             return rec
-        model = dm.build_model(case["q"], intake, None, v1.make_complete_fn(6000, 0.2),
+        complete = v1.make_complete_fn(6000, 0.2)
+
+        def timed_complete(system, user):
+            t = time.perf_counter()
+            try:
+                return complete(system, user)
+            finally:
+                request_secs.append(time.perf_counter() - t)
+
+        model = dm.build_model(case["q"], intake, None, timed_complete if complete else None,
                                v1.make_search_fn() if SEARCH else None)
+        elapsed["build"] = round(time.perf_counter() - start, 2)
+        rec["build_requests"] = {"count": len(request_secs),
+                                 "combined_secs": round(sum(request_secs), 2),
+                                 "max_secs": round(max(request_secs, default=0), 2)}
         rec["sources"] = len(model.get("sources") or [])
         rec["cited_params"] = sum(1 for p in model["params"].values() if p.get("source_kind") == "web")
         rec["kind"] = "code" if model.get("code") else "json"
         rec["fallback"] = model.get("code_fallback")
         rec["trace"] = model.get("build_trace")
         rec["open"] = [i.get("code") for i in model.get("open_problem_items") or []]
+        start = time.perf_counter()
         res = ge.run_model(model, sims=sims)
+        elapsed["engine"] = round(time.perf_counter() - start, 2)
         ol = {o["id"]: o["label"] for o in res["options"]}
         mid = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
         rec["result"] = {ol[o]: {"p_best": round(po["p_best"], 3),
@@ -73,23 +92,25 @@ def one(case, out_dir: Path, sims: int):
                                  **({"parts": {k: round(v) for k, v in po["money_parts"].items()}}
                                     if po.get("money_parts") else {})}
                          for o, po in res["per_option"].items()}
+        start = time.perf_counter()
         rep = rv.build_any_report(case["q"], intake, {"summary": "", "nodes": [], "edges": []},
                                   {"template": "generic", "model": model, "params": model["params"]},
                                   None, res, complete_fn=None, use_llm=False)
         rec["lint"] = [i["code"] for i in rl.lint_report(rep["markdown"], model, intake.get("lang") or "en",
                                                          renderer=_da.md_body_to_html)]
+        elapsed["report"] = round(time.perf_counter() - start, 2)
         rec["status"] = "ok"
         (out_dir / f"{case['key']}.model.json").write_text(json.dumps(model, ensure_ascii=False, indent=1), encoding="utf-8")
     except Exception as e:  # noqa: BLE001
         rec.update(status="error", error=f"{type(e).__name__}: {e}", tb=traceback.format_exc()[-1500:])
-    rec["secs"] = round(time.time() - t0, 1)
+    rec["secs"] = round(time.perf_counter() - t0, 1)
     return rec
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only")
-    ap.add_argument("--parallel", type=int, default=4)
+    ap.add_argument("--parallel", type=int, default=2)
     ap.add_argument("--sims", type=int, default=3000)
     ap.add_argument("--search", action="store_true", help="web search (DeepSeek Search API, then Exa, then Tavily)")
     a = ap.parse_args()
@@ -104,7 +125,9 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     results = []
     with ThreadPoolExecutor(max_workers=a.parallel) as pool:
-        for rec in pool.map(lambda c: one(c, out_dir, a.sims), cases):
+        futures = [pool.submit(one, c, out_dir, a.sims) for c in cases]
+        for future in as_completed(futures):
+            rec = future.result()
             results.append(rec)
             (out_dir / f"{rec['key']}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
             best = ""

@@ -133,7 +133,6 @@ def _intake_sys(lang: str) -> str:
         "{\n"
         '  "kind": "decision" | "safety",\n'
         '  "safety_category": null | "self_harm" | "medical_emergency" | "violence" | "legal_emergency",\n'
-        '  "template": "repeat_attempt" | "generic",\n'
         '  "summary": "one sentence restating the decision",\n'
         '  "currency": "USD" | "CNY" | ...,   // the person\'s MAIN currency: where they live and keep their savings\n'
         '  "horizon_years": int | null,\n'
@@ -152,9 +151,6 @@ def _intake_sys(lang: str) -> str:
         "(arrested, served, a court date this week). An ordinary choice that touches "
         "health, money or law (which treatment plan, whether to sue a landlord, which "
         "insurance) is a normal \"decision\".\n"
-        "- template = \"repeat_attempt\" when the choice is: make one more attempt at a "
-        "risky venture (startup, business, creative career) after earlier attempts, "
-        "versus a salaried job / offer. Everything else is \"generic\".\n"
         "- options: the 2-4 choices the person is weighing, as they would name them. "
         "If the question names only one course of action, add the implicit "
         "alternative (\"keep things as they are\"). Empty list only if there is truly "
@@ -418,20 +414,9 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
                 "safety_category": cat if cat in SAFETY_CATEGORIES else None,
                 "message": safety_message(lang, cat), "summary": _text(obj.get("summary"), 300)}
 
-    template = str(obj.get("template") or "generic").lower()
-    if template not in TEMPLATES:
-        template = "generic"
     summary = _text(obj.get("summary") or question, 300)
-    base = {"kind": "decision", "lang": lang, "template": template, "summary": summary,
+    base = {"kind": "decision", "lang": lang, "template": "generic", "summary": summary,
             "sim": dict(DEFAULT_SIM), "model_failed": not bool(obj)}
-
-    if template == "repeat_attempt":
-        prof = pf.extract_profile(question, complete_fn)
-        card = startup_card(prof)
-        base.update(card)
-        base["profile"] = prof          # kept for older clients
-        base["missing"] = [i["id"] for i in card["inputs"] if i.get("required") and i.get("value") is None]
-        return base
 
     main = norm_currency(obj.get("currency"), "USD")
     inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang), main)
@@ -461,17 +446,14 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
     """Coerce what the card sent back (or analyze() output) into the shape the
     run uses. Validates again — the card is user input."""
     lang = card.get("lang") or pf.detect_lang(question)
-    template = card.get("template") if card.get("template") in TEMPLATES else "generic"
-    out = {"kind": "decision", "lang": lang, "template": template,
+    if card.get("template") == "repeat_attempt" and not card.get("inputs"):
+        profile = card.get("profile_info") or card
+        legacy = startup_card(pf.normalize({**profile, "lang": lang}, question))
+        card = {**card, **legacy}
+    out = {"kind": "decision", "lang": lang, "template": "generic",
            "summary": _text(card.get("summary") or question, 300),
            "sim": clamp_sim(card.get("sim")),
            "currency": norm_currency(card.get("currency"), "USD")}
-    if template == "repeat_attempt":
-        prof_info = pf.normalize(startup_profile_from_card(card) if card.get("inputs")
-                                 else (card.get("profile_info") or card), question)
-        out["profile_info"] = prof_info
-        out.update(startup_card(prof_info))
-        return out
     inputs = []
     for i in _own_currency(_clean_inputs(card.get("inputs"), lang), out["currency"]):
         # user-confirmed values on the card count as stated
@@ -1444,6 +1426,12 @@ PROBLEM_TEXT = {
     "income_lowers_money": ("收入「{label}」越高，净资产反而越低", "A higher income \"{label}\" lowers net worth"),
     "cost_raises_money": ("支出「{label}」越高，净资产反而越高", "A higher cost \"{label}\" raises net worth"),
     "counted_twice": ("「{label}」被重复计算了", "\"{label}\" is counted more than once"),
+    "what_if_no_effect": ("你问的「{label}」在模型里没有起作用，这个问题没能回答",
+                          "Your what-if \"{label}\" has no effect in the model, so it is not answered"),
+    "threshold_no_effect": ("你问的「{label}」到什么程度会改变结论，模型里它不影响结果，这个问题没能回答",
+                            "You asked from which \"{label}\" the answer changes, but it does not affect the result in the model"),
+    "cash_negative": ("「{label}」这条路上钱会花光（现金变成负数），模型没有处理钱花光之后怎么办",
+                      "On \"{label}\" the money runs out (cash below zero) and the model does not say what happens then"),
     "wrong_unit": ("「{label}」的单位用错了：它是按年或一次性的金额，却被当成每月的金额",
                    "\"{label}\" is a yearly or one-off amount but is used as a monthly one"),
     "options_identical": ("所有选项的结果完全一样", "Every option gives the same result"),

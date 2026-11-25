@@ -315,21 +315,24 @@ def compiled(model: Dict[str, Any]):
     return fn
 
 
-def _code_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
-                  ev: Dict[str, Tuple[bool, float]]) -> Dict[str, Any]:
+def _code_runner(model: Dict[str, Any]):
     try:
         from . import model_code as mc
     except ImportError:
         import model_code as mc  # type: ignore
-    r = mc.run_path(compiled(model), model, oid, draws, int(ev["__seed__"][1]))
-    for d in model["dimensions"]:
-        if d["kind"] == "score":
-            r[d["id"]] = max(0.0, min(10.0, r[d["id"]] + draws.get(f"~{oid}~{d['id']}", 0.0)))
-    hits = r.pop("_hits")
-    r["_hits"] = hits
-    r["events"] = [k for k, t in hits.items() if t is not None]
-    r["switched"], r["t_switch"] = None, None
-    return r
+    fn = compiled(model)
+    scores = [d["id"] for d in model["dimensions"] if d["kind"] == "score"]
+    noise_keys = {o["id"]: [(d, f"~{o['id']}~{d}") for d in scores] for o in model["options"]}
+
+    def outcome(model, oid, draws, ev):
+        r = mc.run_path(fn, model, oid, draws, int(ev["__seed__"][1]))
+        for d, key in noise_keys[oid]:
+            r[d] = max(0.0, min(10.0, r[d] + draws[key]))
+        r["events"] = [k for k, t in r["_hits"].items() if t is not None]
+        r["switched"], r["t_switch"] = None, None
+        return r
+
+    return outcome
 
 
 def _simulate(model: Dict[str, Any], sims: int, seed: int,
@@ -337,13 +340,13 @@ def _simulate(model: Dict[str, Any], sims: int, seed: int,
               cancel_check=None) -> Dict[str, Any]:
     rng = random.Random(seed)
     opts = [o["id"] for o in model["options"]]
+    outcome = _code_runner(model) if model.get("code") else _option_outcome
     lives = []
     for i in range(sims):
         if cancel_check and i % 2000 == 0:
             cancel_check()
         draws, ev = _draw_life(model, rng, fixed)
-        row = {o: (_code_outcome(model, o, draws, ev) if model.get("code") else _option_outcome(model, o, draws, ev))
-               for o in opts}
+        row = {o: outcome(model, o, draws, ev) for o in opts}
         if keep:
             row["_draws"] = draws
             row["_ev"] = ev
@@ -434,12 +437,6 @@ def _gap_between(model, sim, consts, a: str, b: str) -> float:
     return sum(_utility(model, l[a], consts) - _utility(model, l[b], consts) for l in sim["lives"]) / n
 
 
-def _share_better(model, sim, consts, a: str, b: str) -> float:
-    """Share of lives in which option a beats option b overall."""
-    n = len(sim["lives"])
-    return sum(1 for l in sim["lives"] if _utility(model, l[a], consts) > _utility(model, l[b], consts)) / n
-
-
 def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                 sims: int = SWEEP_SIMS, seed: int = DEFAULT_SEED, points: int = SWEEP_POINTS,
                 max_full: int = 8, screen_sims: int = 600, cancel_check=None) -> List[Dict[str, Any]]:
@@ -462,8 +459,9 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
         gaps, shares = [], []
         for x in xs:
             sim = _simulate(model, sims, seed, fixed={pid: x}, cancel_check=cancel_check)
-            gaps.append(_gap_between(model, sim, consts, best, runner))
-            shares.append(_share_better(model, sim, consts, best, runner))
+            diffs = [_utility(model, l[best], consts) - _utility(model, l[runner], consts) for l in sim["lives"]]
+            gaps.append(sum(diffs) / len(diffs))
+            shares.append(sum(d > 0 for d in diffs) / len(diffs))
         flip_at, direction = None, None
         for i in range(1, len(xs)):
             g0, g1 = gaps[i - 1], gaps[i]
@@ -717,4 +715,96 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
                                                     for d in s["per_option"][o]["dims"]}}
                                        for o in s["per_option"]}})
     res["variants"] = var_out
+    if model.get("answers"):
+        res["answers"] = _answers(models, runs, consts, res, budget, seed, cancel_check)
     return res
+
+
+def _has_event(m: Dict[str, Any], ev: str) -> bool:
+    return any(e["id"] == ev for e in m.get("events") or [])
+
+
+def _answers(models, runs, consts, res, budget, seed, cancel_check=None) -> List[Dict[str, Any]]:
+    """Each question the primary model said it answers → its computed answer.
+    Pools every member that has the same event / metric / param."""
+    primary = models[0]
+    opts = [o["id"] for o in primary["options"]]
+    out = []
+    for a in primary.get("answers") or []:
+        r = dict(a)
+        if a["how"] == "compare":
+            r["best"] = res["best"]
+            r["shares"] = {o: res["per_option"][o]["p_best"] for o in opts}
+        elif a["how"] == "event":
+            ev = a["event"]
+            if any(e["id"].startswith(ev + ":") for e in primary.get("events") or []):
+                r["how"] = "cannot"
+                r["why"] = ("模型未指定互斥事件的具体结果。" if primary.get("lang") == "zh"
+                            else "The model did not specify which exclusive outcome to count.")
+            else:
+                lives = [l for m, run in zip(models, runs) if _has_event(m, ev) for l in run["lives"]]
+                r["rate"] = {o: sum(l[o].get("_hits", {}).get(ev) is not None for l in lives) / len(lives)
+                             for o in opts} if lives else {}
+        elif a["how"] == "metric":
+            mid = a["metric"]
+            lives = [l for m, run in zip(models, runs) if mid in (m.get("metrics") or []) for l in run["lives"]]
+            per = {}
+            for o in opts:
+                xs = sorted(l[o]["_metrics"][mid] for l in lives if mid in (l[o].get("_metrics") or {}))
+                if xs:
+                    per[o] = {"mean": sum(xs) / len(xs), "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
+                              "p90": _pct(xs, 0.9), "share": len(xs) / max(1, len(lives))}
+            r["values"] = per
+        elif a["how"] == "threshold":
+            r.update(_threshold(models, consts, a, budget, seed, cancel_check))
+        elif a["how"] == "what_if":
+            v = next((v for v in res.get("variants") or [] if v.get("change") == a["change"]), None)
+            if v:
+                r["variant"] = v["key"]
+                r["best"] = v["best"]
+                r["shares"] = {o: v["per_option"][o]["p_best"] for o in opts}
+                r["base_shares"] = {o: res["per_option"][o]["p_best"] for o in opts}
+                r["models_changed"] = sum(any(k in m["params"] for k in a["change"]) for m in models)
+        out.append(r)
+    return out
+
+
+def _threshold(models, consts, a, budget, seed, cancel_check=None) -> Dict[str, Any]:
+    """Sweep one param over [low, high] in every member that has it: the
+    winner at each point and where it changes."""
+    pid, lo, hi = a["param"], float(a["low"]), float(a["high"])
+    kind = models[0]["params"][pid]["kind"]
+    if kind in ("count", "months", "years") and hi - lo <= 12 and float(lo).is_integer():
+        xs = [lo + i for i in range(int(hi - lo) + 1)]           # "from which attempt on": whole numbers
+    else:
+        xs = [lo + (hi - lo) * i / (SWEEP_POINTS - 1) for i in range(SWEEP_POINTS)]
+    ms = [m for m in models if pid in m["params"] and not m["params"][pid].get("no_effect")]
+    if not ms:
+        return {"points": [], "switch": None, "models": 0}
+    n = max(200, budget["sweep"] // max(1, len(ms)))
+    pts = []
+    for x in xs:
+        util = {o["id"]: 0.0 for o in ms[0]["options"]}
+        wins = dict.fromkeys(util, 0)
+        total = n * len(ms)
+        for m in ms:
+            sim = _simulate(m, n, seed, fixed={pid: x}, cancel_check=cancel_check)
+            for life in sim["lives"]:
+                scores = {o: _utility(ms[0], life[o], consts) for o in util}
+                wins[max(scores, key=scores.get)] += 1
+                for o, score in scores.items():
+                    util[o] += score
+        pts.append({"x": x, "best": max(util, key=util.get),
+                    "shares": {o: wins[o] / total for o in wins},
+                    "util": {o: util[o] / total for o in util}})
+    switch = None
+    for p0, p1 in zip(pts, pts[1:]):
+        if p0["best"] != p1["best"]:
+            b0, b1 = p0["best"], p1["best"]
+            g0 = p0["util"][b0] - p0["util"][b1]
+            g1 = p1["util"][b0] - p1["util"][b1]
+            at = p0["x"] + (p1["x"] - p0["x"]) * (g0 / (g0 - g1) if g0 != g1 else 0.5)
+            switch = {"at": at, "from": b0, "to": b1, "between": [p0["x"], p1["x"]]}
+            break
+    return {"points": [{k: v for k, v in pt.items() if k != "util"} for pt in pts], "switch": switch,
+            "models": len(ms)}

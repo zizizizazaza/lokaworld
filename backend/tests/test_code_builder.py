@@ -23,7 +23,7 @@ def intake():
 
 
 PARAMS = [
-    {"id": "savings", "label": "存款", "kind": "money", "role": "asset", "per": "once", "value": 800000},
+    {"id": "savings", "label": "存款", "kind": "money", "role": "asset", "per": "once", "value": 1000000},
     {"id": "salary", "label": "月薪", "kind": "money", "role": "income", "per": "month", "value": 25000},
     {"id": "rent", "label": "月租", "kind": "money", "role": "cost", "per": "month", "value": 5000},
     {"id": "price", "label": "房价", "kind": "money", "role": "asset", "per": "once", "value": 3000000},
@@ -86,6 +86,45 @@ def test_a_good_model_passes_every_behaviour_test():
     assert codes(m) == set()
     r = ge.run_model(m, sims=800, with_flips=False, variants=[])
     assert r["per_option"]["o1"]["money_parts"]["debts"] > 1_500_000
+
+
+def test_cash_check_distinguishes_a_bridge_loan_from_a_purchase_loan():
+    params = [{**p, "value": 800000} if p["id"] == "savings" else p for p in PARAMS]
+    assert "cash_negative" in codes(_model(GOOD, params=params))
+    bridge = GOOD.replace('        s = life.p("s_buy")',
+                          '        led.loan("过桥贷", 200000, 0.04, term=60, cash=True)\n'
+                          '        s = life.p("s_buy")')
+    assert "cash_negative" not in codes(_model(bridge, params=params))
+
+
+def test_report_answers_preserve_a_question_whose_what_if_has_no_effect():
+    obj, code, _ = cb.parse_reply(reply())
+    obj["answers"] = [{"q": "改了存款又怎样？", "how": "what_if", "label": "更多存款",
+                       "change": {"savings": 1100000}}]
+    code = code.replace('led.cash(life.p("savings"))', 'unused_savings = life.p("savings")')
+    m, errs = cb.assemble(obj, code, intake(), [])
+    assert not errs
+    items = cb.check_items(m, intake())
+    cb.tidy(m, items)
+    res = ge.run_model(m, sims=300, with_flips=False)
+    assert res["answers"][1]["how"] == "cannot"
+    assert res["answers"][1]["q"] == "改了存款又怎样？"
+    assert res["variants"] == []
+
+
+def test_event_answer_requires_a_specific_pick_outcome():
+    obj, code, _ = cb.parse_reply(reply())
+    code = code.replace('    return {"money": led',
+                        '    outcome = life.pick("job", {"found": 0.2, "missing": 0.8})\n'
+                        '    return {"money": led')
+    obj["answers"] = [{"q": "找到工作的概率？", "how": "event", "event": "job"}]
+    model, errors = cb.assemble(obj, code, intake(), [])
+    assert model is None and "job:found" in errors[0]
+    obj["answers"][0]["event"] = "job:found"
+    model, errors = cb.assemble(obj, code, intake(), [])
+    assert not errors
+    results = ge.run_model(model, sims=300, with_flips=False)
+    assert 0.1 < results["answers"][1]["rate"]["o1"] < 0.3
 
 
 def test_code_that_fails_is_sent_back_with_the_error_and_fixed():
@@ -188,7 +227,8 @@ def test_existing_debt_must_be_on_the_ledger_and_math_is_available():
 
 
 def test_no_effect_params_are_tidied_not_reported():
-    m = _model(GOOD.replace('    led.cash(life.p("savings"))\n', '    x = life.p("savings")\n'))
+    m = _model(GOOD.replace('    led.cash(life.p("savings"))\n',
+                            '    x = life.p("savings")\n    led.cash(1000000)\n'))
     items = cb.check_items(m, intake())
     assert "no_effect" in {i["code"] for i in items} and cb.reader_items(items) == []
     cb.tidy(m, items)

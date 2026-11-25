@@ -247,69 +247,6 @@ def stub_llm(monkeypatch):
     monkeypatch.setattr(p2, "run_any_engine", lambda *a, **k: real(*a, **{**k, "sims": 2000}))
 
 
-def test_handlers_run_end_to_end(tmp_path, stub_llm, monkeypatch):
-    # decision_report's own LLM default is replaced by the handler's complete_fn
-    ctx, events = _ctx(tmp_path)          # no card → the question is analyzed
-    dag = plan_personal_dag(Q)
-    for node in dag.nodes:
-        wn.dispatch_node(ctx, node)
-
-    for f in (pp.F_PROFILE, pp.F_WORLD, pp.F_ASSUMPTIONS, pp.F_DECISION, "00_decision_intake.json",
-              "07_life_agents.json", "05c_report.md", "05b_report.json"):
-        assert (tmp_path / f).exists(), f
-    types_ = [t for t, _ in events]
-    order = ["personal_profile", "self_world_built", "assumptions_ready", "agents_total",
-             "agent_spawned", "round_action", "round_progress", "agents_done", "decision_ready", "report_ready"]
-    assert [t for t in order if t in types_] == order
-    assert [t for t in types_ if t in ("personal_profile", "self_world_built", "assumptions_ready",
-                                      "agents_done", "decision_ready", "report_ready")] ==         ["personal_profile", "self_world_built", "assumptions_ready", "agents_done", "decision_ready", "report_ready"]
-    rec = json.loads((tmp_path / "07_life_agents.json").read_text(encoding="utf-8"))
-    assert rec["stats"]["calls"] > 0 and rec["stats"]["failed"] == 0
-    # the investor mostly invests → the base success rate moved up, inside its range
-    cal = rec["calibration"]["base_success_rate"]
-    assert cal["before"] < cal["after"] <= cal["high"]
-    res = json.loads((tmp_path / pp.F_DECISION).read_text(encoding="utf-8"))
-    # estimated (4500, range 3500-6000), then pushed down by the protagonist's
-    # "keep pushing" choice — inside the range, and still flagged as filled
-    assert 3500 <= res["profile"]["monthly_burn"] < 4500
-    assert res["filled_profile"] == {"monthly_burn": res["profile"]["monthly_burn"]}
-    md = (tmp_path / "05c_report.md").read_text(encoding="utf-8")
-    assert "9999" not in md                                 # invented number cut
-    assert "个月" in md
-    assert md.count("[[exhibit]]") >= 4
-    assert "Agent 推演" in md and "天使投资人" in md
-    assert ctx.report_markdown == md
-
-    # the frontend payload keeps every exhibit (Chinese labels included)
-    from app.services import data_adapter
-    payload = data_adapter.build_report_payload(report_md=md, requirement=Q,
-                                                report_json={"outline": {"title": "t"}})
-    n_ex = sum(s["body"].count('class="inline-exhibit"') for s in payload["sections"])
-    assert n_ex == md.count("[[exhibit]]")
-    assert len(payload["sections"]) == 9
-
-
-def test_handler_stops_on_missing_required_fields(tmp_path, stub_llm):
-    ctx, _ = _ctx(tmp_path, profile={"profile": {"age": 38}})
-    node = plan_personal_dag(Q).nodes[0]
-    with pytest.raises(pp.MissingProfileError) as e:
-        wn.dispatch_node(ctx, node)
-    assert "savings" in str(e.value)
-
-
-def test_confirmed_profile_card_wins_over_extraction(tmp_path, stub_llm):
-    card = {"profile": {"age": 50, "prior_failures": 1, "savings": 300000, "monthly_burn": 5000,
-                        "offer_salary": 200000, "attempt_months": 12},
-            "provided": ["age", "prior_failures", "savings", "monthly_burn", "offer_salary",
-                         "attempt_months"]}
-    ctx, _ = _ctx(tmp_path, profile=card)
-    wn.dispatch_node(ctx, plan_personal_dag(Q).nodes[0])
-    info = json.loads((tmp_path / pp.F_PROFILE).read_text(encoding="utf-8"))
-    assert info["profile"]["age"] == 50 and info["missing"] == []
-
-
-# ──────────────────────────────────────────────────────────────── API ──
-
 def _stub_db_if_old_sqlalchemy():
     """Hosts with SQLAlchemy < 2 cannot import app.db (DeclarativeBase). The
     endpoints tested here never touch the DB (no eager_run), so stand-ins are
@@ -390,8 +327,18 @@ def test_api_analyze_personal(client):
     r = client.post("/api/workflow/analyze-personal", json={"question": Q})
     assert r.status_code == 200
     d = r.get_json()["data"]
-    assert d["kind"] == "decision" and d["template"] == "repeat_attempt"
-    sav = next(i for i in d["inputs"] if i["id"] == "savings")
-    assert sav["value"] == 40000 and sav["required"]
-    burn = next(i for i in d["inputs"] if i["id"] == "monthly_burn")
-    assert burn["value"] is None and burn["estimate_if_empty"] and d["missing"] == []
+    # one flow for every personal question: the startup question is generic too
+    # (the old "repeat_attempt" branch is retired; the stub still says so)
+    assert d["kind"] == "decision" and d["template"] == "generic"
+    assert [o["label"] for o in d["options"]] == ["做第5个", "接工作"] and d["missing"] == []
+
+
+def test_legacy_profile_keeps_confirmed_numbers_in_generic_intake():
+    from app.services.personal import pipeline_v2
+
+    card = {"profile": {"age": 50, "prior_failures": 1, "savings": 300000, "offer_salary": 200000},
+            "options": [{"key": "try", "label": "做产品"}, {"key": "job", "label": "接工作"}]}
+    intake = pipeline_v2.resolve_intake(Q, card)
+    assert intake["template"] == "generic"
+    assert [o["label"] for o in intake["options"]] == ["做产品", "接工作"]
+    assert {i["id"]: i["value"] for i in intake["inputs"]}["savings"] == 300000

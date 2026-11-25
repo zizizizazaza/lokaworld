@@ -99,6 +99,9 @@ class Ledger:
         self.c0 = self.a0 = self.d0 = 0.0
         self.ops = 0                      # toolkit calls: a deterministic measure of cost
         self.items: List[Dict[str, Any]] = []
+        # cash flows in time order of recording: ("L", amount, month) or
+        # ("S", per_month, start, end, growth_log) — for the balance at any month
+        self.flows: List[tuple] = []
 
     # flows
     def cash(self, amount, at=0):
@@ -111,6 +114,7 @@ class Ledger:
             at = _num(at, "at")
         if at <= self.H:
             self.c += amount * (math.exp(self.lg * (self.H - (at if at > 0 else 0.0))) if self.lg else 1.0)
+            self.flows.append(("L", amount, at if at > 0 else 0.0))
             if at <= 0:
                 self.c0 += amount
         return self
@@ -128,9 +132,11 @@ class Ledger:
             return self
         if not g:
             self.c += _flow(self.lg, self.H, A, a, b)
+            self.flows.append(("S", A, a, b, 0.0))
             return self
         # value at H of A·(1+g)^((t−a)/12) paid continuously over [a, b]
         gam = math.log1p(max(-0.95, g)) / 12.0
+        self.flows.append(("S", A, a, b, gam))
         k = gam - self.lg
         scale = A * math.exp(self.lg * self.H - gam * a)
         self.c += scale * ((math.exp(k * b) - math.exp(k * a)) / k if abs(k) > 1e-12 else (b - a))
@@ -169,6 +175,7 @@ class Ledger:
         if b <= a or not A:
             return self
         self.c -= _flow(self.lg, self.H, A, a, b)
+        self.flows.append(("S", -A, a, b, 0.0))
         gf = math.log1p(max(-0.95, _num(growth, "growth"))) / 12.0
         v = _flow(gf, self.H, A, a, b)
         self.a += v
@@ -190,8 +197,11 @@ class Ledger:
             raise CodeModelError(f"loan '{label}' needs a payment or a term")
         pay, paid, bal = loan_schedule(P, max(0.0, _num(rate, "rate")), pay, n, self.H - at)
         self.c -= _flow(self.lg, self.H, pay, at, at + paid)
+        if paid > 0:
+            self.flows.append(("S", -pay, at, at + paid, 0.0))
         if cash:
             self.c += P * _fv(self.lg, self.H, at)
+            self.flows.append(("L", P, at))
         self.d += bal
         if at <= 0:
             self.d0 += P
@@ -209,6 +219,69 @@ class Ledger:
         if price - down > 0:
             self.loan(f"{label}·loan", price - down, rate, payment, term, at)
         return self
+
+    # cash over time
+    def _cash_at(self, t: float) -> float:
+        lg, v = self.lg, 0.0
+        for f in self.flows:
+            if f[0] == "L":
+                if f[2] <= t:
+                    v += f[1] * (math.exp(lg * (t - f[2])) if lg else 1.0)
+            else:
+                _, A, a, b, gam = f
+                hi = min(b, t)
+                if hi > a:
+                    if not lg and not gam:
+                        v += A * (hi - a)
+                        continue
+                    k = gam - lg
+                    if abs(k) < 1e-12:
+                        v += A * math.exp(lg * t - gam * a) * math.exp(k * a) * (hi - a)
+                    else:
+                        v += A * math.exp(lg * t - gam * a) * (math.exp(k * hi) - math.exp(k * a)) / k
+        return v
+
+    def cash_at(self, month):
+        """Cash in hand at `month` from everything recorded so far (it can be
+        negative: the money has run out)."""
+        self.ops += 1 + len(self.flows) // 8
+        return self._cash_at(min(self.H, max(0.0, _num(month, "month"))))
+
+    def runway(self, spend, start=0, end=None):
+        """If `spend` more per month left the cash from `start` on, the first
+        month the cash would run out (be below 0) — or None if it lasts until
+        `end` (default: the horizon). Use it BEFORE recording that spending:
+        out = led.runway(burn, 0, 18); stop = 18 if out is None else out."""
+        S = _num(spend, "spend")
+        a = max(0.0, _num(start, "start"))
+        b = self.H if end is None else min(self.H, _num(end, "end"))
+        lg = self.lg
+        t = a
+        while t <= b + 1e-9:
+            self.ops += 1 + len(self.flows) // 8
+            spent = S * ((math.exp(lg * (t - a)) - 1.0) / lg if lg else (t - a))
+            if self._cash_at(t) - spent < 0:
+                return t
+            t += 1.0
+        return None
+
+    def cash_shortfall(self) -> float:
+        """Lowest material shortfall observed at checks three months apart."""
+        tolerance = max(1.0, 0.1 * abs(self.c0))
+        previous = self.c0
+        low = 0.0
+        for month in range(3, int(self.H) + 1, 3):
+            current = self.c if month == self.H else self._cash_at(month)
+            if max(previous, current) < -tolerance:
+                low = min(low, previous, current)
+            previous = current
+        if self.H % 3 and self.H >= 3:
+            # Check the final full three-month window when the horizon does
+            # not land on the regular sampling grid.
+            previous = self._cash_at(self.H - 3)
+            if max(previous, self.c) < -tolerance:
+                low = min(low, previous, self.c)
+        return low
 
     def net(self) -> float:
         return self.c + self.a - self.d
@@ -300,7 +373,7 @@ class Life:
 
 LIFE_METHODS = {"p", "event", "pick", "uniform", "ledger"}
 LIFE_ATTRS = {"months", "option"}
-LEDGER_METHODS = {"cash", "monthly", "invest", "invest_monthly", "asset", "loan", "buy", "net", "parts"}
+LEDGER_METHODS = {"cash", "monthly", "invest", "invest_monthly", "asset", "loan", "buy", "net", "parts", "cash_at", "runway"}
 def _math(fn, name):
     def f(*a):
         try:
@@ -444,8 +517,9 @@ def compile_path(code: str) -> Tuple[Callable, Dict[str, List[str]]]:
 # ─────────────────────────────────────────────────────────── one outcome ──
 
 def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, float],
-             seed: int) -> Dict[str, Any]:
-    """One option in one life → {dim: value, "_parts": {...}, "_hits": {...}}."""
+             seed: int, probe: bool = False) -> Dict[str, Any]:
+    """One option in one life → {dim: value, "_parts": {...}, "_hits": {...},
+    "_metrics": {...}}. probe=True also checks for a persistent cash shortfall."""
     life = Life(draws, seed, model["horizon_months"], oid, fx=model.get("fx_links"))
     try:
         out = fn(life, oid)
@@ -468,11 +542,25 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
             v = v.net()
         v = _num(v, f"dimension '{d['id']}'")
         res[d["id"]] = v
+    money_led = out.get(first_money) if first_money and isinstance(out.get(first_money), Ledger) else None
     if first_money and "_parts" not in res:
         led = life._ledgers[-1] if life._ledgers else None
         if led is not None and abs(led.net() - res[first_money]) < 1e-6 * max(1.0, abs(res[first_money])):
             res["_parts"] = led.parts()
             res["_open"] = led.opening()
+            money_led = led
+    # numbers the model computes to answer the person's questions ("savings
+    # burned", "months until the money runs out"): declared in "answers"
+    mets = {}
+    for mid in model.get("metrics") or []:
+        if mid in out and mid not in res:
+            v = out[mid]
+            v = v.net() if isinstance(v, Ledger) else v
+            if v is not None:
+                mets[mid] = _num(v, f"metric '{mid}'")
+    res["_metrics"] = mets
+    if probe and money_led is not None:
+        res["_cash_shortfall"] = money_led.cash_shortfall()
     res["_hits"] = life._hits
     res["_ops"] = sum(l.ops for l in life._ledgers) + len(life._hits)
     return res
@@ -518,6 +606,19 @@ remaining term (cash=False: that money was spent long ago); paying part of it of
 and a loan with the smaller balance (keep the payment → it ends sooner, or keep the term → a lower payment).
 Paying a loan faster = ONE loan with a bigger payment (normal + extra). Each debt appears once per path.
 Never write loan or annuity formulas by hand — the ledger does them.
+led.cash_at(month)             # cash in hand at that month from everything recorded so far (< 0 = run out)
+led.runway(spend, start=0, end=None)
+                               # with `spend` more leaving each month from `start`, the month the cash runs
+                               # out — or None. Ask BEFORE recording that spending, then act on it:
+                               #   out = led.runway(burn, 0, 18)
+                               #   stop = 18 if out is None else max(0, out - 1)
+                               #   led.monthly(-burn, 0, stop)
+Money runs out in real life: a path that lives off savings must say what happens then (stop and take a
+job, borrow with led.loan(..., cash=True), cut costs). A bridge loan must put cash into the ledger and leave
+enough to cover the shortfall and scheduled payments. A loan paid directly to a seller cannot fund living costs.
+Extra numbers that answer the person's questions (savings burned, salary forgone, months until the money
+runs out) are returned next to the dimensions: return {"money": led, ..., "savings_burned": x}; declare
+each in "answers" as a metric. A metric that does not apply to a path is simply left out of that dict.
 Return the ledger itself for a money dimension. Score dimensions: return the typical 0-10
 level on this path in this life (the engine adds person-to-person variation and clips 0-10).
 Allowed: if / for over range() / arithmetic / min max abs round log exp sqrt. No imports, no other functions,

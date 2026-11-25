@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -66,8 +67,19 @@ def _sys(lang: str) -> str:
         '               "currency": "HKD",              // money only, and only when NOT the main currency\n'
         '               "value": number, "low": number, "high": number,\n'
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
-        '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ]\n'
+        '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ],\n'
         "                              // for life.pick declare each outcome as \"key:name\"\n"
+        '  "answers": [               // EVERY question the person asks, in their words, and how the model answers it\n'
+        '    {"q": "...", "how": "compare"},                          // which option is better overall\n'
+        '    {"q": "...", "how": "event", "event": "<exact event id or pick key:outcome>"},\n'
+        '    {"q": "...", "how": "metric", "metric": "<id>", "label": "...", "unit": "money|months|count|number"},\n'
+        '                              // a number path() computes and returns next to the dimensions\n'
+        '    {"q": "...", "how": "threshold", "param": "<param id>", "low": number, "high": number},\n'
+        '                              // "from which X on is the other option better": X is swept over [low, high]\n'
+        '    {"q": "...", "how": "what_if", "label": "...", "change": {"<param id>": number}},\n'
+        '                              // "what if ...": the same lives with those numbers changed\n'
+        '    {"q": "...", "how": "cannot", "why": "..."}              // only when the model truly cannot answer\n'
+        "  ]\n"
         "}\n"
         "```\n"
         "```python\n"
@@ -108,6 +120,12 @@ def _sys(lang: str) -> str:
         "option look good to be encouraging. When a search result states a number you use (a price, a rate, a "
         "salary, a probability), set the param's value/range from it and its source to \"[n]\"; a source is "
         "cited only for a number that result actually contains.\n"
+        "- Answer what is asked: list in \"answers\" every question the person asks (the main decision is a "
+        "\"compare\"), and build the model so each can be answered — a what-if changes params that really drive "
+        "the result (\"had one small success before\" needs a param the success odds depend on; \"twice the "
+        "savings\" needs savings to matter, e.g. a longer runway); \"from which attempt / price / age on\" is a "
+        "threshold over a param the result depends on; amounts asked for are metrics returned by path(). Past "
+        "experience, base rates and history the person states should shape the probabilities.\n"
         "- Currencies: every amount keeps the currency it is stated in (by the person or by a search "
         "result) — never convert by hand. A money param in another currency than the main one sets its "
         "\"currency\", and each such currency needs ONE exchange-rate param {\"id\": \"fx_hkd\", \"kind\": "
@@ -130,10 +148,13 @@ def _review_sys(lang: str) -> str:
         "declaration if the role was wrong). A param that changes nothing is either missing from the code "
         "or not needed.\n"
         "3. Events: realistic probabilities and timing; follow-ups only after their trigger; exclusive "
-        "outcomes as one life.pick; nothing certain disguised as an event.\n"
+        "outcomes as one life.pick. For a probability about a specific outcome, answer with key:outcome.\n"
         "4. Scores plausible for THIS person, ranges admit doubt, direction respected.\n"
         "5. A result identical in the 10th and 90th percentile means an uncertainty is missing.\n"
         "6. Keep the person's stated numbers exactly; keep option and dimension ids.\n"
+        "7. Keep an answer for every explicit subquestion and requested what-if. Do not add questions "
+        "the person did not ask. A threshold must vary the quantity they asked about; if the model cannot "
+        "identify that threshold, keep the question with how=cannot and explain why.\n"
         f"Before the blocks, one line per fix starting with \"- \". Labels in {language}.\n\n"
         f"THE TOOLKIT:\n{mc.TOOLKIT_DOC}"
     )
@@ -225,25 +246,108 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
               if k in used["params"] or k in input_ids or k in links.values()}
     for k, v in params.items():
         v["used"] = k in used["params"] or k in links.values()
+    answers, ans_errors = clean_answers(obj.get("answers"), params, {e["id"] for e in events}, intake)
+    errors += ans_errors
+    # what-ifs the model mapped onto its own numbers replace the intake's guesses
+    # (the intake only knows the card's inputs: "one small success before" is
+    # not "one failure fewer")
+    wif = [{"key": f"ask{i + 1}", "label": a["label"], "change": a["change"], "asked": True}
+           for i, a in enumerate(answers) if a["how"] == "what_if"]
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
              "params": params, "events": events, "code": code, "fx_links": links,
              "shared": {}, "baseline": {o["id"]: {} for o in intake["options"]}, "holdings": [],
-             "variants": intake.get("variants") or []}
+             "answers": answers, "metrics": [a["metric"] for a in answers if a["how"] == "metric"],
+             "variants": wif or intake.get("variants") or []}
     if errors:
         return None, errors
     errors += trial(model)
     return (None, errors) if errors else (model, [])
 
 
+ANSWER_HOWS = ("compare", "event", "metric", "threshold", "what_if", "cannot")
+
+
+def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
+                  intake: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The model's plan for answering each question → (answers, exact errors).
+    A reference to something the model does not have is an error to fix."""
+    out: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict):
+            continue
+        how = str(a.get("how") or "").lower()
+        q = dm._text(a.get("q"), 200)
+        if how not in ANSWER_HOWS or not q:
+            continue
+        rec: Dict[str, Any] = {"q": q, "how": how}
+        if how == "event":
+            ev = str(a.get("event") or "")
+            outcomes = sorted(e for e in events if e.startswith(ev + ":"))
+            if outcomes:
+                errors.append(f"answer \"{q}\": choose the exact outcome for '{ev}': {', '.join(outcomes)}")
+                continue
+            if ev not in events:
+                errors.append(f"answer \"{q}\": event '{ev}' is not used in the code (life.event / life.pick key)")
+                continue
+            rec["event"] = ev
+        elif how == "metric":
+            mid = dm._sid(a.get("metric"), "")
+            if not mid or mid in {d["id"] for d in intake["dimensions"]}:
+                errors.append(f"answer \"{q}\": a metric needs its own id (not a dimension id)")
+                continue
+            unit = str(a.get("unit") or "number").lower()
+            rec.update(metric=mid, label=dm._text(a.get("label") or mid, 60),
+                       unit=unit if unit in ("money", "months", "count", "number", "prob") else "number")
+        elif how == "threshold":
+            pid = str(a.get("param") or "")
+            lo, hi = dm._num(a.get("low")), dm._num(a.get("high"))
+            if not params.get(pid, {}).get("used"):
+                errors.append(f"answer \"{q}\": threshold param '{pid}' is not a declared param used by the code")
+                continue
+            p = params[pid]
+            lo = p["low"] if lo is None else lo
+            hi = p["high"] if hi is None else hi
+            if hi <= lo:
+                errors.append(f"answer \"{q}\": threshold range for '{pid}' is empty — give low < high")
+                continue
+            rec.update(param=pid, low=lo, high=hi)
+        elif how == "what_if":
+            ch = a.get("change") if isinstance(a.get("change"), dict) else {}
+            change = {}
+            for k, v in ch.items():
+                x = dm._num(v)
+                if params.get(k, {}).get("used") and x is not None:
+                    change[k] = x
+                else:
+                    errors.append(f"answer \"{q}\": what-if changes '{k}', which is not a declared param used by the code")
+            if not change:
+                errors.append(f"answer \"{q}\": what-if needs at least one parameter to change")
+                continue
+            rec.update(change=change, label=dm._text(a.get("label") or q, 60))
+        elif how == "cannot":
+            rec["why"] = dm._text(a.get("why"), 200)
+        out.append(rec)
+    if not any(a["how"] == "compare" for a in out):
+        out.insert(0, {"q": intake.get("summary") or "", "how": "compare"})
+    return out[:10], errors
+
+
 def trial(model: Dict[str, Any]) -> List[str]:
     """Run every option in a few hundred lives, then with each parameter at
     its low and high end. → exact error messages (empty = it runs)."""
     try:
-        ge._simulate(model, TRIAL_LIVES, 11)
+        sim = ge._simulate(model, TRIAL_LIVES, 11)
     except mc.CodeModelError as e:
         return [f"the code fails when run: {e}"]
+    # every metric an answer relies on is returned by some path in some life
+    seen = {k for l in sim["lives"] for o in sim["options"] for k in (l[o].get("_metrics") or {})}
+    missing = [m for m in model.get("metrics") or [] if m not in seen]
+    if missing:
+        return [f"path() never returns the metric(s) {', '.join(missing)} that \"answers\" relies on — "
+                f"return them next to the dimensions, e.g. {{\"money\": led, \"{missing[0]}\": value}}"]
     for pid, p in model["params"].items():
         if not p.get("used") or p["high"] <= p["low"]:
             continue
@@ -261,6 +365,30 @@ def _means(model, fixed=None, lives=PROBE_LIVES) -> Dict[str, Dict[str, float]]:
     sim = ge._simulate(model, lives, 17, fixed=fixed)
     return {o: {d["id"]: sum(l[o][d["id"]] for l in sim["lives"]) / len(sim["lives"]) for d in model["dimensions"]}
             for o in sim["options"]}
+
+
+def _moved(a: Dict[str, Dict[str, float]], b: Dict[str, Dict[str, float]]) -> bool:
+    return any(abs(b[o][d] - a[o][d]) > 1e-6 * max(1.0, abs(a[o][d])) for o in a for d in a[o])
+
+
+def _cash_runs_out(model: Dict[str, Any], lives: int = 150) -> List[Tuple[str, float, float]]:
+    """Options with a material cash shortfall lasting at least three months
+    in a quarter of lives or more → [(option, share, typical shortfall)]."""
+    rng = random.Random(23)
+    fn = ge.compiled(model)
+    opts = [o["id"] for o in model["options"]]
+    lows: Dict[str, List[float]] = {o: [] for o in opts}
+    for _ in range(lives):
+        draws, ev = ge._draw_life(model, rng)
+        for o in opts:
+            r = mc.run_path(fn, model, o, draws, int(ev["__seed__"][1]), probe=True)
+            lows[o].append(r.get("_cash_shortfall", 0.0))
+    out = []
+    for o, xs in lows.items():
+        neg = sorted(x for x in xs if x < 0)
+        if xs and len(neg) / len(xs) >= 0.25:
+            out.append((o, len(neg) / len(xs), neg[len(neg) // 2]))
+    return out
 
 
 def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -340,8 +468,11 @@ def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
 def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
 
-    def add(code, label, msg):
-        out.append({"code": code, "label": label, "msg": msg})
+    def add(code, label, msg, question=None):
+        item = {"code": code, "label": label, "msg": msg}
+        if question:
+            item["question"] = question
+        out.append(item)
 
     P = model["params"]
     money = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
@@ -371,7 +502,14 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                else "led.cash / led.invest / led.buy it once (or spread it: amount / months)")
         add("wrong_unit", p["label"], f"\"{p['label']}\" ({pid}) is {unit}, but led.monthly charges it every "
             f"month as it is — {use}")
-    base = _means(model)
+    probe_cache = {}
+
+    def means(fixed=None):
+        key = tuple(sorted((fixed or {}).items()))
+        if key not in probe_cache:
+            probe_cache[key] = _means(model, fixed)
+        return probe_cache[key]
+
     # one probe per parameter: move it and see what moves
     for pid, p in P.items():
         if not p.get("used"):
@@ -379,7 +517,7 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
         lo, hi = (p["low"], p["high"]) if p["high"] > p["low"] else (p["value"] * 0.8, p["value"] * 1.2)
         if lo == hi:
             continue
-        a, b = _means(model, {pid: lo}), _means(model, {pid: hi})
+        a, b = means({pid: lo}), means({pid: hi})
         moved = any(abs(b[o][d] - a[o][d]) > 1e-9 * max(1.0, abs(a[o][d])) for o in a for d in a[o])
         if not moved:
             add("no_effect", p["label"], f"\"{p['label']}\" ({pid}) changes nothing when moved from {lo:g} to "
@@ -425,6 +563,25 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                         f"worth on option {o} {ratio:.0f}x as much as that — it is used as a monthly amount; "
                         f"divide it by 12 in led.monthly, or led.cash it once a year")
                     break
+    # the answers: a what-if or a threshold that moves nothing answers nothing
+    for a in model.get("answers") or []:
+        if a["how"] == "what_if":
+            if not _moved(means(), means(a["change"])):
+                add("what_if_no_effect", a["label"], f"the what-if \"{a['label']}\" ({a['change']}) changes no "
+                    f"result — the question \"{a['q']}\" gets no answer; make those numbers drive the paths", a["q"])
+        elif a["how"] == "threshold":
+            pid, lo, hi = a["param"], a["low"], a["high"]
+            lo_m, hi_m = means({pid: lo}), means({pid: hi})
+            if not _moved(lo_m, hi_m) and not _moved(lo_m, means({pid: (lo + hi) / 2})):
+                add("threshold_no_effect", P[a["param"]]["label"], f"\"{a['q']}\" is answered by sweeping "
+                    f"{a['param']} from {a['low']:g} to {a['high']:g}, but that changes no result — the outcome "
+                    f"must depend on it", a["q"])
+    if money:
+        for o, share, low in _cash_runs_out(model):
+            label = next((x["label"] for x in model["options"] if x["id"] == o), o)
+            add("cash_negative", label, f"on option {o} cash is materially negative for at least three months "
+                f"in {share:.0%} of lives (typically down to {low:,.0f}), including any cash borrowed; model what "
+                f"happens then (led.runway → stop / take a job / cut costs, or borrow with led.loan(..., cash=True))")
     # results that never vary / options that never differ / raw scores out of range
     sim = ge._simulate(model, PROBE_LIVES, 19)
     lives = sim["lives"]
@@ -438,9 +595,11 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
     # variation on scores)
     opts = [o["id"] for o in model["options"]]
     fn = ge.compiled(model)
+    rng = random.Random(23)
     raws = []
-    for l in ge._simulate(model, 100, 23, keep=True)["lives"]:
-        raws.append({o: mc.run_path(fn, model, o, l["_draws"], int(l["_ev"]["__seed__"][1])) for o in opts})
+    for _ in range(100):
+        draws, ev = ge._draw_life(model, rng)
+        raws.append({o: mc.run_path(fn, model, o, draws, int(ev["__seed__"][1])) for o in opts})
     dims = [d["id"] for d in model["dimensions"]]
     if len(opts) > 1 and all(r[opts[0]][d] == r[o][d] for r in raws for o in opts[1:] for d in dims):
         add("options_identical", "", "every option gives exactly the same results — the code never "
@@ -497,6 +656,16 @@ def tidy(model: Dict[str, Any], items: List[Dict[str, str]]) -> None:
     for e in model["events"]:
         if not e.get("declared") and e["label"] == e["id"]:
             e["label"] = e["id"].replace(":", " · ").replace("_", " ")
+    unanswered = {i["question"]: i for i in items if i.get("question")}
+    for a in model.get("answers") or []:
+        if a["q"] in unanswered:
+            a["how"] = "cannot"
+            a["why"] = dm.problem_text(unanswered[a["q"]], model.get("lang") or "en")
+    model["variants"] = [
+        v for v in model.get("variants") or []
+        if not any(a["q"] in unanswered and a.get("change") == v.get("change")
+                   for a in model.get("answers") or [])
+    ]
 
 
 def problem_text(item: Dict[str, str], lang: str) -> str:
@@ -520,7 +689,8 @@ def speed_hint(model: Dict[str, Any]) -> Optional[str]:
 
 
 def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
-    r = ge.run_model(model, sims=600, with_flips=False, variants=[])
+    sim = ge._simulate(model, 600, ge.DEFAULT_SEED)
+    r = ge._summarise(model, sim, ge._norm_consts(model, sim["lives"]))
     out = {}
     for o in model["options"]:
         po = r["per_option"][o["id"]]
@@ -541,7 +711,8 @@ def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
             "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "currency", "value", "low", "high", "rationale")
                         if k != "currency" or p.get(k)}
                        for p in model["params"].values()],
-            "events": [{"id": e["id"], "label": e["label"]} for e in model["events"]]}
+            "events": [{"id": e["id"], "label": e["label"]} for e in model["events"]],
+            "answers": model.get("answers") or []}
 
 
 def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str,
@@ -576,16 +747,8 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
                      + "\n\nIt could not be used:\n- " + "\n- ".join(errs[:6])
                      + "\nFix exactly these and write both blocks again.")
             continue
-        c = add(m, [], f"draft {attempt + 1}")
-        hint = speed_hint(m)
-        if not c["items"] and not hint:
-            break
-        found = [i["msg"] for i in c["items"][:8]] + ([hint] if hint else [])
-        convo = (user + "\n\nYour previous reply:\n" + (reply or "")[:6000]
-                 + "\n\nAutomatic tests found:\n- " + "\n- ".join(found)
-                 + "\nFix these and write both blocks again.")
-        if attempt >= 1:
-            break
+        add(m, [], f"draft {attempt + 1}")
+        break
     if not cands:
         raise CodeBuildError("the model code never ran: " + "; ".join(last_err[:4]))
 
