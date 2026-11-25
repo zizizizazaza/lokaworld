@@ -581,7 +581,8 @@ def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
                         agree = sum(1 for x in xs if x["choice"] == top["choice"])
                         who = role_name.get(rid, top["name"])
                         if len(xs) > 1:
-                            who = f"{who}（{agree}/{len(xs)}）"
+                            cjk = any("一" <= ch <= "鿿" for ch in who)
+                            who = f"{who}（{agree}/{len(xs)}）" if cjk else f"{who} ({agree}/{len(xs)})"
                         a["drivers"].append({"agent": who, "storyline": s["label"], "round": rd["label"],
                                              "choice": top["choice_label"], "say": top["say"],
                                              "push": round(w * sig, 4)})

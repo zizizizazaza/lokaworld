@@ -174,11 +174,11 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
     lines += ["", f"| {f.t('角色', 'Role')} | {f.t('人数', 'Agents')} | {f.t('权重', 'Influence')} | "
                   f"{f.t('可选动作', 'Possible actions')} |", "|---|---|---|---|"]
     prot = rec.get("protagonist") or {}
-    lines.append(f"| {prot.get('name', '')}（{f.t('本人', 'the person')}） | 1 | 5 | "
+    lines.append(f"| {prot.get('name', '')}{f.t('（本人）', ' (the person)')} | 1 | 5 | "
                  f"{sep.join(c['label'] for c in prot.get('choices') or [])} |")
     for r in rec.get("roles") or []:
         kind = f.t(kind_zh.get(r.get("kind"), r.get("kind", "")), r.get("kind", ""))
-        lines.append(f"| {r['name']}（{kind}） | {r.get('members', 1)} | {r.get('influence', 3)} | "
+        lines.append(f"| {r['name']}{f.t(f'（{kind}）', f' ({kind})')} | {r.get('members', 1)} | {r.get('influence', 3)} | "
                      f"{sep.join(c['label'] for c in r.get('choices') or [])} |")
     if any((r.get("members") or 1) > 1 for r in rec.get("roles") or []):
         lines += ["", f.t("同一角色里的多个 agent 各有不同背景、各自做决定；算对假设的影响时，一个角色只按它的权重算一份，"
@@ -208,7 +208,7 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
                     counts[x["choice_label"]] = counts.get(x["choice_label"], 0) + 1
                 split = " · ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
                 voice = next((x for x in xs[ri % len(xs):] + xs if x.get("say")), None)
-                lines.append(f"  - {g['name']}（{len(xs)} {f.t('人', 'agents')}：{split}）"
+                lines.append(f"  - {g['name']}" + f.t(f"（{len(xs)} 人：{split}）", f" ({len(xs)} agents: {split})")
                              + (f"——{voice['name']}：{voice['say']}" if voice and f.zh else
                                 f" — {voice['name']}: {voice['say']}" if voice else ""))
             # individuals: three per round, rotating, so each one is heard over the rounds
@@ -245,20 +245,25 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
                              max(1e-9, kv[1]["high"] - kv[1]["low"])):
             seen_drv, drv_items = set(), []
             for d in c.get("drivers") or []:
-                key = (d["agent"].split("（")[0], d["choice"])
+                key = (re.split(r"（| \(", d["agent"])[0], d["choice"])
                 if key not in seen_drv:
                     seen_drv.add(key)
-                    drv_items.append(f"{d['agent']}·{d['choice']}")
-            drv = "；".join(drv_items[:3])
+                    who = d["agent"] if f.zh else re.sub(r"（(\d+/\d+)）", r" (\1)", d["agent"])   # older records
+                    drv_items.append(f"{who}·{d['choice']}")
+            drv = f.t("；", "; ").join(drv_items[:3])
             lean = c.get("signal", 0.0)
             lean_s = (f.t("往上", "up") if lean > 0 else f.t("往下", "down")) + f" {abs(lean) * 100:.0f}%" \
                 if abs(lean) >= 0.005 else f.t("相互抵消", "balanced")
             conf = c.get("confidence")
             rng = (param_range(pid, c["low"], c["high"]) if param_range
                    else f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])}")
-            lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} → {param_fmt(pid, c['after'])}"
+            b_s, a_s = param_fmt(pid, c["before"]), param_fmt(pid, c["after"])
+            # a move too small to show at display precision: "6.0/10 → 6.0/10" read as a glitch
+            moved = f"{b_s} → {a_s}" if b_s != a_s else f.t(f"{b_s}（几乎没变）", f"{b_s} (barely moved)")
+            lines.append(f"| {c['label']} | {moved}"
                          f"{f.t(f'（{rng}）', f' ({rng})')} | {lean_s} | "
-                         f"{'—' if conf is None else f'{conf * 100:.0f}%'}（{c.get('n', 0)}） | {drv or '—'} |")
+                         f"{'—' if conf is None else f'{conf * 100:.0f}%'}{f.t('（', ' (')}{c.get('n', 0)}{f.t('）', ')')} | "
+                         f"{drv or '—'} |")
     return "\n".join(lines)
 
 
@@ -386,7 +391,7 @@ def _g_conclusion(res, model, f, framing: str) -> str:
         win = max(res["options"], key=lambda o: res["per_option"][o["id"]]["dims"][d["id"]]["p_best"])
         wp = res["per_option"][win["id"]]["dims"][d["id"]]["p_best"]
         sep = "；" if f.zh else "; "
-        lines.append(f"- **{dlabel(d, f)}**（{f.t('权重', 'weight')} {d['weight']}）：" + sep.join(parts)
+        lines.append(f"- **{dlabel(d, f)}**" + f.t(f"（权重 {d['weight']}）：", f" (weight {d['weight']}): ") + sep.join(parts)
                      + f.t(f"。「{win['label']}」在这一项上胜出的比例 {f.pct(wp)}。",
                            f". \"{win['label']}\" is ahead on this in {f.pct(wp)} of lives."))
     ens = res.get("ensemble")
@@ -440,7 +445,8 @@ def _g_outcomes(res, model, f) -> str:
         cells = []
         for o in res["options"]:
             x = res["per_option"][o["id"]]["dims"][d["id"]]
-            cells.append(f"{fmt_dim(d, x['p50'], f)}（{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}）"
+            cells.append(f"{fmt_dim(d, x['p50'], f)}" + f.t(f"（{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}）",
+                                                          f" ({fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)})")
                          if f.zh else
                          f"{fmt_dim(d, x['p50'], f)} ({fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)})")
         lines.append(f"| {dlabel(d, f)} | " + " | ".join(cells) + " |")

@@ -136,3 +136,12 @@ def test_world_section_drops_echoed_parameter_ids():
              "key_variables": ["MBA毕业后薪资（post_mba_salary）", "Income (monthly_income)"], "risks": []}
     sec = dr._sec_world(world, rv.Fmt("zh", "CNY"), "")
     assert "post_mba_salary" not in sec and "monthly_salary" not in sec and "MBA毕业后薪资" in sec
+
+
+def test_english_report_with_chinese_punctuation_is_flagged():
+    import report_lint as rl
+    md = "## 1. Conclusion\n\n- **Net worth**（weight 4）：median $1M.\n"
+    codes = [i["code"] for i in rl.lint_report(md, None, "en", render=False)]
+    assert "mixed_punctuation" in codes
+    md_ok = "## 1. Conclusion\n\n- **Net worth** (weight 4): median $1M.\n"
+    assert "mixed_punctuation" not in [i["code"] for i in rl.lint_report(md_ok, None, "en", render=False)]

@@ -210,6 +210,13 @@ def lint_report(md: str, model: Optional[Dict[str, Any]] = None, lang: str = "zh
             issues.append(_issue("raw_html", name, f"raw HTML {m.group(0)!r} — the renderer escapes it"))
         for m in _TEMPLATE_RE.finditer(prose):
             issues.append(_issue("template_left", name, f"unfilled placeholder {m.group(0)}"))
+        if lang == "en":
+            # Chinese punctuation next to English text: a template that wrote
+            # "Net worth（weight 4）：" into English reports
+            m = re.search(r"[A-Za-z0-9][（）：；「」]|[（）：；「」][A-Za-z0-9 ]", prose)
+            if m:
+                ctx = prose[max(0, m.start() - 20): m.end() + 20].replace("\n", " ")
+                issues.append(_issue("mixed_punctuation", name, f"Chinese punctuation in English text: …{ctx}…"))
         for pid in ids:
             if re.search(rf"(?<![A-Za-z0-9_]){re.escape(pid)}(?![A-Za-z0-9_])", prose):
                 issues.append(_issue("id_leak", name, f"internal id '{pid}' shown to the reader"))

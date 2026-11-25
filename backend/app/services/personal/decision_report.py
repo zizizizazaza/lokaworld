@@ -449,6 +449,12 @@ _PROFILE_LABEL = {
 }
 
 
+def _link_text(title: str) -> str:
+    """A web page's title as link text: markdown characters out, one line."""
+    t = re.sub(r"[*_`\[\]<>|#]+", " ", str(title or ""))
+    return re.sub(r"\s+", " ", t).strip()[:140]
+
+
 def _fmt_param(name: str, v: Optional[float], f: Fmt) -> str:
     if v is None:
         return "—"
@@ -504,12 +510,12 @@ def _sec_assumptions(res, profile_info, assm_info, f) -> str:
                      f"{(meta.get('rationale') or '').replace('|', '/')} |")
     regimes = res["assumptions"].get("market_regimes") or []
     if regimes:
-        lines += ["", f.t("市场冷热：", "Market regimes: ") + "；".join(
+        lines += ["", f.t("市场冷热：", "Market regimes: ") + f.t("；", "; ").join(
             f.t(f"{r[0]} 概率 {f.pct(r[1])}、成功率 ×{r[2]:g}", f"{r[0]} {f.pct(r[1])} (success ×{r[2]:g})")
             for r in regimes)]
     if sources:
         lines += ["", f"**{f.t('检索来源', 'Sources')}**", ""]
-        lines += [f"{s['n']}. [{s['title'] or s['url']}]({s['url']})" for s in sources]
+        lines += [f"{s['n']}. [{_link_text(s['title']) or s['url']}]({s['url']})" for s in sources]
     else:
         lines += ["", f.t("本次没有拿到联网检索结果，所有假设均为模型估计，请按自己的判断核对。",
                           "No web search results were available for this run; every assumption is a model "

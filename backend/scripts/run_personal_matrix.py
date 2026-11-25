@@ -19,12 +19,15 @@ ROOT = HERE.parents[1]
 OUT = ROOT / "backend" / "uploads" / "personal_cases" / "matrix"
 
 
+SEARCH = False
+
+
 def run(case):
     out = OUT / case["key"]
     out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    p = subprocess.run([sys.executable, str(HERE / "run_personal_case_v2.py"), "--no-search",
-                        "--question", case["q"], "--out", str(out)],
+    p = subprocess.run([sys.executable, str(HERE / "run_personal_case_v2.py")] + ([] if SEARCH else ["--no-search"])
+                       + ["--question", case["q"], "--out", str(out)],
                        capture_output=True, text=True, encoding="utf-8", env=env, timeout=1200)
     (out / "run.log").write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
     return case["key"], p.returncode, p.stdout.strip().splitlines()[-1:] + p.stderr.strip().splitlines()[-2:]
@@ -34,7 +37,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only")
     ap.add_argument("--parallel", type=int, default=4)
+    ap.add_argument("--search", action="store_true", help="web search, as in production")
     a = ap.parse_args()
+    global SEARCH
+    SEARCH = a.search
     cases = json.loads((HERE / "personal_matrix.json").read_text(encoding="utf-8"))
     if a.only:
         keep = set(a.only.split(","))
