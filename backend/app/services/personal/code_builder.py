@@ -69,7 +69,7 @@ def _sys(lang: str) -> str:
         '               "currency": "HKD",              // money only, and only when NOT the main currency\n'
         '               "value": number, "low": number, "high": number,\n'
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
-        '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ],\n'
+        '  "events": [ {"id": "<life.event key or exact life.pick key:outcome>", "label": "reader-facing event name"} ],\n'
         "                              // for life.pick declare each outcome as \"key:name\"\n"
         '  "answers": [               // EVERY question the person asks, in their words, and how the model answers it\n'
         '                              // include "request": "<id>" on answers to the typed requests below\n'
@@ -992,9 +992,11 @@ def tidy(model: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
         if pid in model["params"]:
             model["params"][pid]["used"] = False
             model["params"][pid]["no_effect"] = True
+    labels = {e["id"]: e["label"] for e in model["events"]}
+    lang = model.get("lang") or "en"
     for e in model["events"]:
-        if not e.get("declared") and e["label"] == e["id"]:
-            e["label"] = e["id"].replace(":", " · ").replace("_", " ")
+        e["label"] = ge._event_display_label(e["id"], labels, lang) or dm._lang_lbl(
+            lang, "未命名的模拟事件", "Unnamed simulated event")
     unanswered = {i["question"]: i for i in items if i.get("question")}
     for a in model.get("answers") or []:
         if a["q"] in unanswered:

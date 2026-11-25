@@ -276,27 +276,15 @@ def _first_flip(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return next((x for x in res.get("flips") or [] if x.get("flip_at") is not None), None)
 
 
-def _ensemble_note(res: Dict[str, Any], f: Fmt) -> Tuple[str, str]:
-    """(prefix, suffix) about the independently built models: all agreeing is
-    said after the conclusion; a split is said BEFORE it, as the headline."""
+def _ensemble_note(res: Dict[str, Any], f: Fmt) -> str:
     ens = res.get("ensemble")
     if not ens or ens.get("n", 1) < 2:
-        return "", ""
-    ol = _olbl(res)
-    n, agree, best = ens["n"], ens["agree"], res["best"]
+        return ""
     if ens.get("stable"):
-        return "", f.t(f"{n} 个独立搭建的模型都得出这个结论。", f" All {n} independently built models reach this conclusion.")
-    others: Dict[str, int] = {}
-    for m in ens["members"]:
-        if m["best"] != best:
-            others[m["best"]] = others.get(m["best"], 0) + 1
-    rest_zh = "，".join(f"{k} 个认为「{ol[o]}」更好" for o, k in others.items())
-    rest_en = ", ".join(f"{k} favour \"{ol[o]}\"" for o, k in others.items())
-    return (f.t(f"⚠ 结论不稳定：{n} 个独立搭建的模型里，{agree} 个认为「{ol[best]}」更好，{rest_zh}——"
-                f"结果取决于怎么估计和建模，下面是把 {n} 个模型合在一起的结果。",
-                f"⚠ The conclusion is not stable: of {n} independently built models, {agree} favour \"{ol[best]}\", "
-                f"{rest_en} — it depends on how the situation is estimated and modelled; below is all {n} pooled. "),
-            "")
+        n = ens["n"]
+        return f.t(f"{n} 个独立搭建的模型都得出这个结论。", f" All {n} independently built models reach this conclusion.")
+    return f.t("不同建模假设下，领先方案有变化，各模型结果见附录。",
+               " The leading option varies across modeling assumptions. See the appendix for each model's results.")
 
 
 def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
@@ -308,8 +296,7 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
         return f.t(f"暂定结果中，「{label}」的平均综合得分最高，在 {share} 的模拟情景里综合占优。",
                    f"In the provisional results, \"{label}\" has the highest average overall score "
                    f"and comes out ahead in {share} of simulated lives. ") + cash
-    pre, post = _ensemble_note(res, f)
-    return pre + _conclusion_core(res, model, f, unstable=bool(pre)) + post
+    return _conclusion_core(res, model, f) + _ensemble_note(res, f)
 
 
 def _cash_limit(res, model, f) -> str:
@@ -332,7 +319,7 @@ def _cash_limit(res, model, f) -> str:
         "net worth, and overall comparison once the cash shortfall has been addressed.")
 
 
-def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstable: bool = False) -> str:
+def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
     ol = _olbl(res)
     best, run = res["best"], res.get("runner_up")
     pb = res["per_option"][best]["p_best"]
@@ -355,7 +342,7 @@ def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstabl
             s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {pval(p, p['value'], f)}）。",
                      f" The assumption that tips it most is \"{fl['label']}\" (assumed {pval(p, p['value'], f)}).")
         return s
-    close = pb < 0.55 or unstable
+    close = pb < 0.55
     s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
              f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out slightly ahead, but it is "
              f"close: it is the overall best in only {f.pct(pb)} of simulated lives.")
@@ -376,8 +363,12 @@ def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstabl
             f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {pval(p, fl['flip_at'], f)} "
             f"(assumed {pval(p, p['value'], f)}, range {prange(p, f, '–')}), \"{ol[run]}\" wins instead.")
     elif res.get("flips"):
-        s += f.t("在逐项扫描的范围内，没有发现结论翻转。",
-                 " None of the one-at-a-time sweeps found a reversal in the tested range.")
+        if (res.get("ensemble") or {}).get("n", 1) > 1:
+            s += f.t("在主模型逐项扫描的范围内，没有发现结论翻转。",
+                     " The main model's one-at-a-time sweeps found no reversal in the tested ranges.")
+        else:
+            s += f.t("在逐项扫描的范围内，没有发现结论翻转。",
+                     " None of the one-at-a-time sweeps found a reversal in the tested range.")
     return s
 
 

@@ -178,6 +178,21 @@ def test_full_run_with_flips_variants_and_storylines():
     assert all(ev["label"] in ("失业", "再就业奖金", "好结果", "差结果") for p in picks for ev in p["timeline"])
 
 
+@pytest.mark.parametrize(("outcome", "label"), [("yes", "毕业后留港"), ("no", "毕业后未留港")])
+def test_storyline_names_dynamic_branches_for_readers(outcome, label):
+    code = f'''
+def path(life, option):
+    stay_choices = {{"{outcome}": 1}}
+    life.pick("stay_hk", stay_choices, 12)
+    life.event("another_internal_key", 1, 1, 1)
+    return {{"net_worth": life.ledger(), "stress": 5}}
+'''
+    m = code_model(code=code)
+    m.update(lang="zh", events=[{"id": "stay_hk", "label": "毕业去向"}])
+    story, = ge.prepare_storylines(m, 1, sims=10)
+    assert [e["label"] for e in story["timeline"]] == [label]
+
+
 def test_model_bugs_surface_as_code_model_errors():
     m = code_model(code="def path(life, option):\n    return {'net_worth': life.p('nope'), 'stress': 1}")
     with pytest.raises(mc.CodeModelError, match="unknown parameter"):

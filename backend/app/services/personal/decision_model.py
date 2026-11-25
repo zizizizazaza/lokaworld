@@ -67,8 +67,9 @@ MAX_OPTIONS = 4
 MAX_DIMS = 4
 MAX_EVENTS = 12
 MAX_PARAMS = 30
-DEFAULT_SIM = {"agents": 50, "rounds": 6, "storylines": 3}
-SIM_BOUNDS = {"agents": (5, 200), "rounds": (3, 8), "storylines": (1, 4)}
+DEFAULT_SIM = {"agents": 50, "rounds": 6, "storylines": 3, "models": 3}
+SIM_BOUNDS = {"agents": (5, 200), "rounds": (3, 8), "storylines": (1, 4), "models": (1, 10)}
+MAX_PARALLEL_MODEL_BUILDS = 5
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _ID_RE = re.compile(r"[^a-z0-9_]+")
@@ -312,7 +313,7 @@ def _lang_lbl(lang: str, zh: str, en: str) -> str:
 
 
 def clamp_sim(sim: Any) -> Dict[str, int]:
-    out = dict(DEFAULT_SIM)
+    out = {**DEFAULT_SIM, "models": ensemble_size()}
     if isinstance(sim, dict):
         for k, (lo, hi) in SIM_BOUNDS.items():
             x = _num(sim.get(k))
@@ -1871,7 +1872,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
             from . import code_builder as cb
         except ImportError:
             import code_builder as cb  # type: ignore
-        k = ensemble_size()
+        k = clamp_sim(intake.get("sim"))["models"]
         built: List[Dict[str, Any]] = []
         errors: List[str] = []
         if k == 1:
@@ -1890,7 +1891,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
                 except cb.CodeBuildError as e:
                     errors.append(str(e))
                     return None
-            with ThreadPoolExecutor(max_workers=k) as pool:
+            with ThreadPoolExecutor(max_workers=min(k, MAX_PARALLEL_MODEL_BUILDS)) as pool:
                 built = [m for m in pool.map(one, range(k)) if m is not None]
         if built:
             m = pick_primary(built)
@@ -2040,9 +2041,11 @@ def ensemble_size() -> int:
     the structure's uncertainty part of the result."""
     import os
     try:
-        return max(1, min(5, int(os.environ.get("LOKA_PERSONAL_ENSEMBLE", "3"))))
+        lo, hi = SIM_BOUNDS["models"]
+        default = DEFAULT_SIM["models"]
+        return max(lo, min(hi, int(os.environ.get("LOKA_PERSONAL_ENSEMBLE", str(default)))))
     except ValueError:
-        return 3
+        return DEFAULT_SIM["models"]
 
 
 def pick_primary(models: List[Dict[str, Any]]) -> Dict[str, Any]:

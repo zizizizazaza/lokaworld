@@ -34,8 +34,22 @@ def test_ensemble_size_from_env(monkeypatch):
     assert dm.ensemble_size() == 3
     monkeypatch.setenv("LOKA_PERSONAL_ENSEMBLE", "1")
     assert dm.ensemble_size() == 1
-    monkeypatch.setenv("LOKA_PERSONAL_ENSEMBLE", "9")
-    assert dm.ensemble_size() == 5
+    monkeypatch.setenv("LOKA_PERSONAL_ENSEMBLE", "20")
+    assert dm.ensemble_size() == 10
+
+
+def test_decision_card_model_count_reaches_builder(monkeypatch):
+    monkeypatch.setenv("LOKA_PERSONAL_ENSEMBLE", "5")
+    card = {**tcb.intake(), "sim": {"models": 10, "storylines": 2}}
+    intake = p2.resolve_intake("买房还是租房？", card)
+    assert intake["sim"]["models"] == 10 and intake["sim"]["storylines"] == 2
+    monkeypatch.setattr(dm, "use_code_model", lambda: True)
+    monkeypatch.setattr(cb, "build_code_model", lambda *a: {})
+    monkeypatch.setattr(dm, "pick_primary", lambda members: {"built_count": len(members)})
+    model = dm.build_model("买房还是租房？", intake, complete_fn=lambda *_: "")
+    assert model["built_count"] == 10
+    assert dm.clamp_sim({"models": 20})["models"] == 10
+    assert dm.clamp_sim({"models": 0})["models"] == 1
 
 
 def test_primary_agrees_with_the_pool_and_horizons_are_shared():
@@ -67,8 +81,8 @@ def test_report_says_when_models_split():
            "ensemble": {"n": 3, "agree": 2, "stable": False,
                         "members": [{"best": "o1"}, {"best": "o1"}, {"best": "o2"}]}}
     s = rv.conclusion_generic(res, {"params": {}}, f)
-    assert s.startswith("⚠ 结论不稳定：3 个独立搭建的模型里，2 个认为「买房」更好，1 个认为「租房」更好")
-    assert "略好，但两条路很接近" in s
+    assert "58.0%" in s and "不同建模假设下，领先方案有变化，各模型结果见附录。" in s
+    assert "⚠" not in s and "很接近" not in s
     res["ensemble"].update(agree=3, stable=True, members=[{"best": "o1"}] * 3)
     res["per_option"]["o1"]["p_best"] = 0.7
     s = rv.conclusion_generic(res, {"params": {}}, f)

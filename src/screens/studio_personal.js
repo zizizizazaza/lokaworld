@@ -9,7 +9,7 @@
 //        {kind: 'decision'|'safety', template: 'repeat_attempt'|'generic', lang, summary,
 //         options[{id,label}], inputs[{id,label,value,unit,stated,required?}],
 //         dimensions[{id,label,kind:'money'|'score',weight,better}], variants[{key,label,change}],
-//         currency, horizon_years, sim{agents,rounds,storylines}, message (safety)}
+//         currency, horizon_years, sim{agents,rounds,storylines,models}, message (safety)}
 //   POST /api/workflow/plan {sim_kind:'personal', personal_profile: <the card>}
 //   timeline: personal_profile, self_world_built, assumptions_ready, agents_total,
 //             agent_spawned, round_progress, round_action, agents_done,
@@ -25,7 +25,7 @@ export const PERSONAL_STAGES = [
   { slug: 'world', name: 'Map Their World', out: 'People, organisations and markets around the decision' },
   { slug: 'assume', name: 'Build the Model', out: 'Every assumption with a range and a source' },
   { slug: 'simulate', name: 'Agents Play It Out', out: 'The person and the people around them, round by round' },
-  { slug: 'lives', name: 'Simulate Parallel Lives', out: '10,000 lives per option and per what-if' },
+  { slug: 'lives', name: 'Simulate Parallel Lives', out: 'Simulate each model and combine the results' },
   { slug: 'distill', name: 'Write the Decision', out: 'Conditional conclusion, what reverses it, what-ifs' },
 ];
 
@@ -56,8 +56,8 @@ export const PROFILE_FIELDS = [
 ];
 const V1_REQUIRED = ['prior_failures', 'savings', 'offer_salary', 'attempt_months'];
 const CJK = /[一-鿿]/;
-const SIM_BOUNDS = { agents: [5, 200], rounds: [3, 8], storylines: [1, 4] };
-const SIM_DEFAULT = { agents: 50, rounds: 6, storylines: 3 };
+const SIM_BOUNDS = { agents: [5, 200], rounds: [3, 8], storylines: [1, 4], models: [1, 10] };
+const SIM_DEFAULT = { agents: 50, rounds: 6, storylines: 3, models: 3 };
 
 // A v1 profile-info object (bare startup profile) → the v2 card shape.
 function cardFromV1(info) {
@@ -218,6 +218,9 @@ function credTag(p) {
 // calls), plus ~1.5 min for reading, the model, casting and the report.
 export function simEstimate(sim) {
   const a = +sim.agents || 50, r = +sim.rounds || 6, s = +sim.storylines || 3;
+  if (+sim.models > SIM_DEFAULT.models) {
+    return `≈ ${a * r * s} agent turns · extra model builds may take longer`;
+  }
   const calls = (Math.ceil(Math.max(0, a - 9) / 12) + 8) * s;     // ~8 roles, the big ones split
   const perRound = Math.ceil(calls / 16) * 4 + 8;      // measured: 200 agents ≈ 20 s a round
   const secs = r * perRound + 90;
@@ -318,7 +321,8 @@ export function personalCardHtml(card, NS, esc) {
         ${varAdder}
       </div>
       <div class="${NS}-pf-simset">
-        <div class="${NS}-pf-sub">Agents</div>
+        <div class="${NS}-pf-sub">Simulation settings</div>
+        ${!startup ? simField('models', 'Decision models') : ''}
         ${simField('agents', 'Agents (the person + people around them)')}
         ${simField('rounds', 'Rounds per storyline')}
         ${simField('storylines', 'Storylines (lives played out)')}
@@ -439,14 +443,16 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     const pb = D.p_best || {};
     const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
     const E = D.ensemble;
-    const verdict = (E && !E.stable
-      ? `⚠ Not stable: ${E.agree} of ${E.n} independently built models favour <b>${esc(lbl[D.best] || '')}</b>. `
-      : '') + (most && most !== D.best
+    const verdict = (most && most !== D.best
       ? `Nearly a tie: <b>${esc(lbl[D.best] || '')}</b> has the higher average score, <b>${esc(lbl[most] || '')}</b> wins more lives.`
-      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead${E && E.stable ? ` — all ${E.n} independently built models agree` : ''}.`);
+      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead${E && E.stable ? ` — all ${E.n} independently built models agree` : ''}.`)
+      + (E && !E.stable ? ' The leading option varies across models.' : '');
+    const sweep = fl
+      ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur, fl.currency))}.`
+      : (D.flips || []).length ? ` ${E ? 'The main model’s sweeps' : 'The sweeps'} found no reversal in the tested ranges.` : '';
     const nLives = (D.sims_total || 10000).toLocaleString();
     dec = `<p>Best overall in each share of the ${esc(nLives)} lives${E ? ` (${E.n} models pooled)` : ''}:</p>${bars}
-      <p>${verdict}${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur, fl.currency))}.` : ' No single assumption reverses it within its range.'}</p>
+      <p>${verdict}${sweep}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
   } else if (D) {
     const mix = D.outcome_mix || {};

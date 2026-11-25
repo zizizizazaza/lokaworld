@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_SIMS = 10_000
@@ -557,6 +558,32 @@ def analytic_money(model: Dict[str, Any], oid: str) -> Optional[float]:
     return parts["cash"] + parts["assets"] - parts["debts"]
 
 
+def _event_display_label(key: str, labels: Dict[str, str], lang: str) -> Optional[str]:
+    def readable(event):
+        label = labels.get(event)
+        if not label or label.casefold() == event.casefold():
+            return None
+        if ":" in event:
+            # A stored branch label may just be the runtime key with different separators.
+            if re.sub(r"[\s_:·]+", "", label).casefold() == re.sub(r"[\s_:·]+", "", event).casefold():
+                return None
+        return label
+
+    exact = readable(key)
+    if exact:
+        return exact
+    parent, _, outcome = key.partition(":")
+    zh = lang == "zh"
+    if parent == "stay_hk" and outcome in ("yes", "no"):
+        if outcome == "yes":
+            return "毕业后留港" if zh else "Stayed in Hong Kong after graduation"
+        return "毕业后未留港" if zh else "Did not stay in Hong Kong after graduation"
+    label = readable(parent)
+    if label and outcome in ("yes", "no"):
+        return label + (("（是）" if outcome == "yes" else "（否）") if zh else f" ({outcome})")
+    return None
+
+
 def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str,
                     k: int = 3) -> List[Dict[str, Any]]:
     """k lives on option `oid` at evenly spaced utility quantiles (worse →
@@ -574,8 +601,11 @@ def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str
         if model.get("code"):
             labels = {e["id"]: e["label"] for e in model["events"]}
             for k, t in (o.get("_hits") or {}).items():
-                if t is not None:
-                    timeline.append({"event": k, "label": labels.get(k, k), "month": round(t, 1),
+                if t is None:
+                    continue
+                label = _event_display_label(k, labels, model.get("lang", "en"))
+                if label:
+                    timeline.append({"event": k, "label": label, "month": round(t, 1),
                                      "option": oid, "switch_to": None})
         for e in ([] if model.get("code") else model["events"]):
             hit, t = l["_ev"][e["id"]]

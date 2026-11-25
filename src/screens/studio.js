@@ -1353,7 +1353,7 @@ export function createStudio(onExit, onProfile) {
           const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
           const E = d.ensemble;
           const head = `✓ Simulated ${(d.sims_total || 10000).toLocaleString()} parallel lives${E ? ` across ${E.n} independently built models` : ''}`;
-          const agree = E ? (E.stable ? ` All ${E.n} models agree.` : ` ⚠ Not stable: only ${E.agree} of ${E.n} models agree.`) : '';
+          const agree = E ? (E.stable ? ` All ${E.n} models agree.` : ' The leading option varies across models.') : '';
           bubble('sys', most && most !== d.best
             ? `${head} — nearly a tie: <strong>${_esc(lbl[d.best] || '')}</strong> has the higher average score, `
               + `<strong>${_esc(lbl[most] || '')}</strong> is better in <strong>${fmtPct(pb[most])}</strong> of them.${agree} Writing the report…`
