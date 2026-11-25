@@ -133,7 +133,8 @@ def _renumber(md: str) -> str:
 
 # ────────────────────────────────────────────────────────── agent section ──
 
-def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float], str]) -> str:
+def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float], str],
+                   param_range: Optional[Callable[[str, float, float], str]] = None) -> str:
     """Who the agents were, what happened in each storyline, and how their
     choices moved the parameters."""
     if not rec:
@@ -245,7 +246,8 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
             lean_s = (f.t("往上", "up") if lean > 0 else f.t("往下", "down")) + f" {abs(lean) * 100:.0f}%" \
                 if abs(lean) >= 0.005 else f.t("相互抵消", "balanced")
             conf = c.get("confidence")
-            rng = f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])}"
+            rng = (param_range(pid, c["low"], c["high"]) if param_range
+                   else f"{param_fmt(pid, c['low'])} – {param_fmt(pid, c['high'])}")
             lines.append(f"| {c['label']} | {param_fmt(pid, c['before'])} → {param_fmt(pid, c['after'])}"
                          f"{f.t(f'（{rng}）', f' ({rng})')} | {lean_s} | "
                          f"{'—' if conf is None else f'{conf * 100:.0f}%'}（{c.get('n', 0)}） | {drv or '—'} |")
@@ -737,13 +739,16 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         p = model["params"].get(pid) or {}
         return pval(p, v, f)
 
+    def prng(pid, lo, hi):
+        return prange({**(model["params"].get(pid) or {}), "low": lo, "high": hi}, f)
+
     title = f.t("个人决策推演：", "Personal decision: ") + " vs ".join(o["label"] for o in res["options"])
     parts = [
         _g_conclusion(res, model, f, nar["framing"]),
         _g_outcomes(res, model, f),
         _g_costs(res, model, f),
         _g_flips(res, model, f),
-        agents_section(agents_rec, f, pfmt) if agents_rec else "",
+        agents_section(agents_rec, f, pfmt, prng) if agents_rec else "",
         _g_variants(res, model, f),
         dr._sec_world(world, f, nar["world_note"]),
         _g_assumptions(res, model, f),
