@@ -613,7 +613,10 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     assert "（越低越好）" in md and "Agent 推演" in md and "🟢 你给的" in md
     from app.services import data_adapter
     payload = data_adapter.build_report_payload(report_md=md, requirement=Q, report_json={"outline": {"title": "t"}})
-    assert [s["title"] for s in payload["sections"]] == ["结论", "两条路怎么走", "哪些条件会改变判断"]
+    assert [s["title"] for s in payload["sections"]] == [
+        "结论", "两条路怎么走", "哪些条件会改变判断", "做决定前，先核实什么",
+    ]
+    assert "故事线里的关键转折" in payload["sections"][1]["body"]
     appendix = payload["sections"][-1]["body"].split('<details class="report-appendix"><summary>附录</summary>')[1]
     assert "Agent 推演" in appendix and "参数" in appendix and "</details>" in appendix
     from app.services import report_pdf
@@ -647,3 +650,42 @@ def test_computed_answers_are_rendered_in_the_first_section():
                      "20.0% 与 40.0% 之间", "60.0% → 70.0%", "这次只模拟了题目指定的期限。"):
         assert expected in conclusion
     assert "p_good_job" not in conclusion and "report-appendix" not in conclusion
+
+
+def test_story_turns_use_one_recorded_event_or_choice_per_storyline():
+    from app.services.personal import report_v2 as rv
+
+    storylines = [
+        {"label": "故事线 A", "path": "开店", "log": [
+            {"label": "开业", "facts": ["选择了「开店」", "租约签妥"]},
+            {"label": "试营", "facts": ["第 4 个月：钱不够，转向「工作」"],
+             "decision": {"choice_label": "去找工作"}},
+        ]},
+        {"label": "故事线 B", "log": [
+            {"label": "试营", "facts": [], "decision": {"choice_label": "继续"}},
+            {"label": "复盘", "facts": [], "decision": {"choice_label": "缩减开销"}},
+        ]},
+        {"label": "故事线 C", "log": [
+            {"label": "开始", "facts": ["选择了「工作」"], "decision": {"choice_label": "先观望", "ok": False}},
+        ]},
+    ]
+    text = rv._story_turns({"storylines": storylines}, mba_model(), rv.Fmt("zh"))
+    assert text.count("\n- ") == 3
+    assert "第 4 个月：钱不够，转向「工作」" in text and "去找工作" in text
+    assert "复盘，当事人改为「缩减开销」" in text and "没有可摘出的事件或行动变化" in text
+    assert "租约签妥" not in text and "先观望" not in text
+
+
+def test_cash_gap_in_member_models_qualifies_the_headline_and_next_checks():
+    from app.services import data_adapter
+    from app.services.personal import report_v2 as rv
+
+    m = mba_model(variants=[])
+    m["members"] = [mba_model(open_problem_items=[{"code": "cash_negative", "option": "o1"}]),
+                    mba_model(open_problem_items=[{"code": "cash_negative", "label": "MBA"}])]
+    r = ge.run_model(m, sims=60, with_flips=False, variants=[])
+    report = rv.build_generic_report(Q, _intake(), {}, {"model": m}, None, r, use_llm=False)
+    sections = data_adapter.md_to_sections(report["markdown"])
+    assert "暂定结果" in sections[0]["body"] and "合并了 3 个模型" in sections[0]["body"]
+    assert "「MBA」有 2 个模型" in sections[0]["body"] and "期末净资产和综合比较" in sections[0]["body"]
+    assert "资金见底后的安排" in sections[3]["body"] and "核实哪笔开支可以停" in sections[3]["body"]

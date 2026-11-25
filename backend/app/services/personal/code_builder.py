@@ -182,6 +182,11 @@ def _review_sys(lang: str) -> str:
         "parameter with low < high. Typed cash metrics (spending, savings_used, new_borrowing) must use the "
         "corresponding ledger funding kind, bounded to the actual period. Check whether the code uses the actual "
         "stop time or quietly reports cash flows after switching to another path.\n"
+        "9. Treat an unresolved cash shortfall as a path error. Before committing a payment the person cannot "
+        "cover, model a feasible decision: reduce or defer costs, stop the activity, switch to paid work with its "
+        "realistic income timing, or borrow with explicit availability and repayment. End the old expenses when "
+        "they stop and use that end for funding and pay-forgone metrics. A warning, a negative balance carried "
+        "forward, or a fictitious cash credit does not resolve the shortfall.\n"
         f"Before the blocks, one line per fix starting with \"- \". Labels in {language}.\n\n"
         f"THE TOOLKIT:\n{mc.TOOLKIT_DOC}"
     )
@@ -320,8 +325,12 @@ def _answer_request(answer, requests):
     named = next((r for r in requests if r["id"] == answer.get("request")), None)
     if named:
         return named
-    q = " ".join(answer["q"].split())
-    matches = [r for r in requests if q and (q in r["q"] or r["q"] in q)]
+    q = "".join(answer["q"].casefold().split())
+    matches = []
+    for r in requests:
+        quote = "".join(r["q"].casefold().split())
+        if q and quote and (q in quote or quote in q):
+            matches.append(r)
     return matches[0] if len(matches) == 1 else None
 
 
@@ -571,7 +580,7 @@ def _cash_runs_out(model: Dict[str, Any], lives: int = 150) -> List[Tuple[str, f
     return out
 
 
-def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
+def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Behaviour tests on a model that runs → [{code, label, msg}]."""
     try:
         return _check_items(model, intake)
@@ -759,11 +768,11 @@ def _earlier_income_explains_gain(model, money, option, pid, lo, hi) -> bool:
     return witnessed
 
 
-def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, str]]:
-    out: List[Dict[str, str]] = list(model.get("answer_issues") or [])
+def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = list(model.get("answer_issues") or [])
 
-    def add(code, label, msg, question=None):
-        item = {"code": code, "label": label, "msg": msg}
+    def add(code, label, msg, question=None, **details):
+        item = {"code": code, "label": label, "msg": msg, **details}
         if question:
             item["question"] = question
         out.append(item)
@@ -909,7 +918,9 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
             label = next((x["label"] for x in model["options"] if x["id"] == o), o)
             add("cash_negative", label, f"on option {o} cash is materially negative for at least three months "
                 f"in {share:.0%} of lives (typically down to {low:,.0f}), including any cash borrowed; model what "
-                f"happens then (led.runway → stop / take a job / cut costs, or borrow with led.loan(..., cash=True))")
+                f"happens before cash runs out (led.runway → stop / take a job / cut costs, or explicitly model "
+                f"available credit and repayment with led.loan(..., cash=True))",
+                option=o, share=share, typical_shortfall=low)
     # results that never vary / options that never differ / raw scores out of range
     sim = ge._simulate(model, PROBE_LIVES, 19)
     lives = sim["lives"]
@@ -968,11 +979,11 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
 SILENT = {"no_effect", "event_undeclared"}
 
 
-def reader_items(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
+def reader_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [i for i in items if i["code"] not in SILENT]
 
 
-def tidy(model: Dict[str, Any], items: List[Dict[str, str]]) -> None:
+def tidy(model: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
     """Parameters that change nothing leave the tables and the sweeps (the
     code still reads them); undeclared event keys get a readable label."""
     no_eff = {re.search(r"\((\w+)\)", i["msg"]).group(1) for i in items
@@ -1045,7 +1056,8 @@ def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str,
                      sources: List[Dict[str, Any]], complete_fn: CompleteFn) -> Dict[str, Any]:
-    intake = {**intake, "answer_requests": dm.answer_requests(question, intake.get("answer_requests"), intake.get("inputs"))}
+    intake = {**intake, "answer_requests": dm.answer_requests(
+        question, intake.get("answer_requests"), intake.get("inputs"), intake.get("variants"))}
     lang = intake.get("lang") or "en"
     user = _user(question, intake, world_brief, ev_text)
     cands: List[Dict[str, Any]] = []
@@ -1083,8 +1095,9 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
 
     # 2) review the best candidate (≤ 2 rounds), with the test findings; a
     #    reviewed version that does not run gets its error back once
-    def score(c):          # what a reader would be told about counts first
-        return (len(reader_items(c["items"])), len(c["items"]))
+    def score(c):
+        shown = reader_items(c["items"])
+        return (sum(i["code"] == "cash_negative" for i in shown), len(shown), len(c["items"]))
 
     cur = min(cands, key=score)
     retry_err: List[str] = []
@@ -1122,7 +1135,8 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
             retry_err = errs[:4]
             continue
         retry_err = []
-        cur = add(m, cur["changes"] + changes, f"review {i + 1}")
+        add(m, cur["changes"] + changes, f"review {i + 1}")
+        cur = min(reversed(cands), key=score)
         if not cur["items"]:
             break
     win = min(reversed(cands), key=score)

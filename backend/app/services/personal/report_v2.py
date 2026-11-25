@@ -5,10 +5,9 @@ report_v2.py — reports for any personal decision, with the agent layer.
 * repeat_attempt template: the v1 startup report (decision_report) plus the
   agent section, renumbered
 
-Numbers first, words second: every figure is formatted here from engine or
-agent output; the LLM writes framing and the storyline narratives only, and
-its text is checked against the numbers this module printed (same audit as
-decision_report).
+Figures come from the engine and agent records. The narrative call supplies
+framing, storyline prose and ways to check existing assumptions. Its numbers
+are audited against the provided facts.
 """
 
 from __future__ import annotations
@@ -301,8 +300,36 @@ def _ensemble_note(res: Dict[str, Any], f: Fmt) -> Tuple[str, str]:
 
 
 def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
+    cash = _cash_limit(res, model, f)
+    if cash:
+        best = res["best"]
+        label = _olbl(res)[best]
+        share = f.pct(res["per_option"][best]["p_best"])
+        return f.t(f"暂定结果中，「{label}」的平均综合得分最高，在 {share} 的模拟情景里综合占优。",
+                   f"In the provisional results, \"{label}\" has the highest average overall score "
+                   f"and comes out ahead in {share} of simulated lives. ") + cash
     pre, post = _ensemble_note(res, f)
     return pre + _conclusion_core(res, model, f, unstable=bool(pre)) + post
+
+
+def _cash_limit(res, model, f) -> str:
+    options = _olbl(res)
+    members = [model, *(model.get("members") or [])]
+    counts = dict.fromkeys(options, 0)
+    for member in members:
+        issues = [i for i in member.get("open_problem_items") or [] if i["code"] == "cash_negative"]
+        for key, label in options.items():
+            if any((i.get("option") == key or i.get("label") == label) for i in issues):
+                counts[key] += 1
+    if not any(counts.values()):
+        return ""
+    details = [f.t(f"「{options[o]}」有 {n} 个模型未交代资金耗尽后怎么办",
+                   f"{n} models for \"{options[o]}\" leave the cash shortfall unresolved")
+               for o, n in counts.items() if n]
+    return f.t(
+        f"本次合并了 {len(members)} 个模型，{'，'.join(details)}。相关的资金用量、期末净资产和综合比较需在补齐资金安排后重算。",
+        f"The results pool {len(members)} models. {'. '.join(details)}. Recalculate the affected funding, "
+        "net worth, and overall comparison once the cash shortfall has been addressed.")
 
 
 def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstable: bool = False) -> str:
@@ -642,6 +669,174 @@ def _g_costs(res, model, f) -> str:
     return "\n".join(lines)
 
 
+def _story_turns(rec, model, f) -> str:
+    stories = (rec or {}).get("storylines") or []
+    if not stories:
+        return ""
+    lines = [f"### {f.t('故事线里的关键转折', 'Turning points in the storylines')}", "",
+             f.t("以下是故事线中实际记录的模拟事件和当事人的选择。", "These events and choices come from the recorded storylines."), ""]
+    money = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
+    for s in stories:
+        events = []
+        decisions = []
+        for rd in s.get("log") or []:
+            decision = rd.get("decision") or {}
+            choice = decision.get("choice_label") if decision.get("ok") is not False else None
+            changed = bool(choice and decisions and choice != decisions[-1][1])
+            if choice:
+                decisions.append((rd["label"], choice, changed))
+            for fact in rd.get("facts") or []:
+                if fact.startswith(("选择了", 'chose "')):
+                    continue
+                switched = "转向「" in fact or "switched to" in fact
+                events.append((switched, changed, fact, choice))
+        if events:
+            _, _, event, choice = max(events, key=lambda row: row[:2])
+            detail = _inline(event).rstrip("。.")
+            detail += f.t("。", ".")
+            if choice:
+                choice = _inline(choice)
+                detail += f.t(f"当事人当轮选择「{choice}」。", f' The person chose "{choice}" in that round.')
+        elif decisions:
+            stage, choice, changed = next((d for d in decisions if d[2]), decisions[0])
+            stage, choice = _inline(stage), _inline(choice)
+            detail = (f.t(f"{stage}，当事人改为「{choice}」。", f'At {stage}, the person changed course to "{choice}".')
+                      if changed else
+                      f.t(f"{stage}，当事人选择「{choice}」。", f'At {stage}, the person chose "{choice}".'))
+        else:
+            detail = f.t("已记录的轮次没有可摘出的事件或行动变化。",
+                         "The recorded rounds contain no event or change of action to highlight.")
+        path = f.t(f"（{_inline(s['path'])}）", f" ({_inline(s['path'])})") if s.get("path") else ""
+        end = (s.get("outcome") or {}).get(money)
+        if end is not None:
+            detail += f.t(f"这条样本期末的净资产为 {f.money(end)}。",
+                          f" This life ends with net worth of {f.money(end)}.")
+        lines.append(f"- **{_inline(s['label'])}{path}** {detail}")
+    return "\n".join(lines)
+
+
+def _verification_action(param, f: Fmt) -> str:
+    kind, role = param.get("kind"), param.get("role")
+    if kind == "money" and role == "income":
+        return f.t("用目标岗位的书面薪资区间或录用条件核实这项收入。",
+                   "Verify this income against the written pay range or offer for the role.")
+    if kind == "money" and role == "asset":
+        return f.t("对照实际账户余额或可兑现的价值，核实真正可动用的金额。",
+                   "Check the account balance or realizable value to confirm how much is actually available.")
+    if kind == "money":
+        return f.t("找实际报价或账单，核对金额和付款时点。",
+                   "Check a written quote or bill for the amount and payment date.")
+    if kind in ("prob", "ratio"):
+        return f.t("找与本题条件相近的实际记录，核对这一比例的合理区间。",
+                   "Check comparable real cases for the range this rate can plausibly take.")
+    if kind == "score":
+        return f.t("先试一段时间或对照亲身经历，重新评估这项感受。",
+                   "Try it on a small scale or compare it with past experience, then reassess this rating.")
+    return f.t("查实际安排或按近期记录核算，再用核实后的数值复算。",
+               "Check the actual schedule or recent records and rerun with the confirmed figure.")
+
+
+def _decision_checks(res, model, f) -> List[Dict[str, str]]:
+    """Pick real quantities with consequences before drafting how to verify them."""
+    checks = []
+    seen = set()
+    params = model["params"]
+    options = _olbl(res)
+
+    def add(label, evidence, action):
+        checks.append({"key": str(len(checks) + 1), "label": label, "evidence": evidence, "action": action})
+
+    if _cash_limit(res, model, f):
+        add(f.t("资金见底后的安排", "The plan if cash runs out"),
+            f.t("有模型在资金见底后仍按原路径继续支出。", "Some models keep spending after running out of cash."),
+            f.t("核实哪笔开支可以停、收入何时能接上，或能否按明确条件借到钱，再复算受影响的方案。",
+                "Confirm which expenses can stop, when income could resume, or what credit is available. Rerun the affected option."))
+    else:
+        for kind in ("savings_used", "spending"):
+            amounts = [(o, v["p50"]) for a in res.get("answers") or [] if a.get("funding") == kind
+                       for o, v in (a.get("values") or {}).items() if v.get("p50") is not None and v["p50"] > 0]
+            if not amounts:
+                continue
+            o, value = max(amounts, key=lambda x: x[1])
+            amount = f.money(value)
+            cost = f.t(f"模拟中，「{options[o]}」动用原有存款的中位数为 {amount}。",
+                       f'The median original savings used for "{options[o]}" is {amount}.') if kind == "savings_used" else f.t(
+                          f"模拟中，「{options[o]}」现金支出的中位数为 {amount}。",
+                          f'The median cash spending for "{options[o]}" is {amount}.')
+            add(f.t("可用现金和预算", "Budget and cash on hand"), cost,
+                f.t("把已知账单和还没拿到的报价分开列出，核对付款时点和剩余现金能撑多久。",
+                    "Separate confirmed bills from estimated costs, then check when payment is due and how long the remaining cash lasts."))
+            break
+
+    for v in res.get("variants") or []:
+        if len(checks) >= 3:
+            break
+        if v.get("auto"):
+            continue
+        change_params = v.get("change_params") or params
+        for pid, value in (v.get("change") or {}).items():
+            if pid in seen or pid not in change_params or len(checks) >= 3:
+                continue
+            p = change_params[pid]
+            seen.add(pid)
+            label = p.get("label") or v["label"]
+            amount = pval(p, value, f)
+            add(label, f.t(f"报告试算了「{v['label']}」，将这项设为 {amount}。",
+                           f'The scenario "{v["label"]}" tests this at {amount}.'),
+                _verification_action(p, f))
+
+    for a in res.get("answers") or []:
+        if len(checks) >= 3:
+            break
+        if a.get("how") != "threshold" or a.get("request_kind") != "threshold" or len(a.get("points") or []) < 2:
+            continue
+        pid = a["param"]
+        p = a.get("sweep_param") or params.get(pid)
+        if p and pid not in seen:
+            seen.add(pid)
+            add(p["label"], _answer_text(a, res, model, f), _verification_action(p, f))
+
+    flips = {x["param"]: x for x in res.get("flips") or []}
+    for pid in dict.fromkeys([*flips, *params]):
+        if len(checks) >= 3:
+            break
+        p = params.get(pid)
+        if not p or pid in seen or p.get("no_effect") or p.get("used") is False or p["high"] <= p["low"]:
+            continue
+        if p.get("source_kind") == "user":
+            continue
+        label = p["label"] if p["label"] != pid else pid.replace("_", " ")
+        val = pval(p, p["value"], f)
+        region = prange(p, f)
+        fl = flips.get(pid) or {}
+        if fl.get("flip_at") is not None:
+            at = pval(p, fl["flip_at"], f)
+            direction = _shown_up(p, fl["flip_direction"])
+            evidence = f.t(f"当前采用 {val}。逐项扫描中，这项{'高于' if direction else '低于'} {at} 时，领先选项会改变。",
+                           f"The current assumption is {val}. In the sensitivity sweep, the leading option "
+                           f"changes {'above' if direction else 'below'} {at}.")
+        else:
+            evidence = f.t(f"当前采用 {val}，估计区间为 {region}。",
+                           f"The current assumption is {val}, with an estimated range of {region}.")
+        add(label, evidence, _verification_action(p, f))
+    if not checks:
+        add(f.t("比较标准", "Decision priorities"),
+            f.t("当前结果按建模时确认的比较标准和权重计算。", "The result uses the criteria and weights from setup."),
+            f.t("再确认最重要的一项标准。若你的优先顺序变了，用新的权重复算。",
+                "Confirm what matters most to you. If your priorities have changed, rerun with the updated weights."))
+    return checks
+
+
+def _g_before_deciding(checks, actions, f) -> str:
+    lines = [f"## 4. {f.t('做决定前，先核实什么', 'What to verify before deciding')}", ""]
+    for x in checks:
+        action = _inline(actions.get(x["key"]) or x["action"])
+        lines.append(f"- **{_inline(x['label'])}** {_inline(x['evidence'])}{f.t('', ' ')}{action}")
+    lines += ["", f.t("核实后的条件超出报告采用的区间，或落入翻转区间时，用新资料重跑。",
+                      "Rerun with the new information if a confirmed value falls outside the assumed range or enters a reversal range.")]
+    return "\n".join(lines)
+
+
 def short_label(text: str, n: int = 9) -> str:
     """Chart axis labels: long Chinese parameter names overlap under the bars."""
     t = str(text or "")
@@ -864,20 +1059,23 @@ def _nar_sys(lang: str) -> str:
     return (
         "You write short prose for a personal decision report. All numbers are already "
         "computed and given in FACTS. HARD RULE: only use numbers that appear verbatim in "
-        "FACTS; never compute or invent a figure. Do not give advice — describe what the "
-        "simulation shows.\n"
+        "FACTS; never compute or invent a figure. Describe what the simulation shows. "
+        "For decision_checks, describe only how to verify the named uncertainty using a concrete "
+        "real-world check. Do not make a recommendation, introduce another option, or add numbers "
+        "to these verification steps. Use the corresponding check keys, or return {} when absent.\n"
         "Return ONLY this JSON object:\n"
         "{\n"
         '  "framing": "2-3 sentences: what drives the conclusion",\n'
         '  "stories": {"<storyline key>": "3-4 sentences, second person, retelling that storyline from its rounds and what the people said"},\n'
-        '  "world_note": "1-2 sentences on which people/organisations matter most and why"\n'
+        '  "world_note": "1-2 sentences on which people/organisations matter most and why",\n'
+        '  "checks": {"<decision check key>": "one short sentence on exactly what to ask, measure, or look up"}\n'
         "}\n"
         f"Write in {language}. No prose outside the JSON."
     )
 
 
 def _narrative(facts: Dict[str, Any], lang: str, complete_fn: Optional[CompleteFn]) -> Dict[str, Any]:
-    out = {"framing": "", "stories": {}, "world_note": "", "audit": {"retried": False, "stripped": []}}
+    out = {"framing": "", "stories": {}, "world_note": "", "checks": {}, "audit": {"retried": False, "stripped": []}}
     if complete_fn is None:
         return out
     blob = json.dumps(facts, ensure_ascii=False)
@@ -892,8 +1090,8 @@ def _narrative(facts: Dict[str, Any], lang: str, complete_fn: Optional[CompleteF
             obj = None
         if not isinstance(obj, dict):
             continue
-        texts = [str(obj.get("framing") or ""), str(obj.get("world_note") or "")] + \
-            [str(v or "") for v in (obj.get("stories") or {}).values()]
+        stories = obj.get("stories") if isinstance(obj.get("stories"), dict) else {}
+        texts = [str(obj.get("framing") or ""), str(obj.get("world_note") or "")] + [str(v or "") for v in stories.values()]
         bad = sorted({b for t in texts for b in dr._bad_numbers(t, allowed)})
         if not bad or attempt == 1:
             break
@@ -914,6 +1112,13 @@ def _narrative(facts: Dict[str, Any], lang: str, complete_fn: Optional[CompleteF
     out["world_note"] = _clean(obj.get("world_note"))
     st = obj.get("stories") if isinstance(obj.get("stories"), dict) else {}
     out["stories"] = {str(k): _clean(v) for k, v in st.items()}
+    checks = obj.get("checks")
+    if isinstance(checks, dict):
+        for c in facts.get("decision_checks") or []:
+            key = c["key"]
+            text = checks.get(key)
+            if isinstance(text, str) and len(text) <= 220 and not dr._numbers(text):
+                out["checks"][key] = text.strip()
     return out
 
 
@@ -957,6 +1162,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
     f = Fmt(lang, model.get("currency") or "USD")
     ol = _olbl(res)
     concl = conclusion_generic(res, model, f)
+    checks = _decision_checks(res, model, f)
     facts = {
         "decision": intake.get("summary"), "conclusion": concl,
         "options": {o["label"]: {dlabel(d, f): {"median": fmt_dim(d, res["per_option"][o["id"]]["dims"][d["id"]]["p50"], f),
@@ -964,6 +1170,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
                                  for d in model["dimensions"]} for o in res["options"]},
         "overall_best_share": {ol[o]: f.pct(res["per_option"][o]["p_best"]) for o in ol},
         "storylines": _story_digest(agents_rec),
+        "decision_checks": [{k: c[k] for k in ("key", "label", "evidence")} for c in checks],
         "world": {"summary": world.get("summary"),
                   "nodes": [f"{n['name']}: {n.get('role', '')}" for n in world.get("nodes", [])]},
     }
@@ -997,8 +1204,10 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         _g_conclusion(res, model, f),
         _g_outcomes(res, model, f),
         _subsection(_g_costs(res, model, f)),
+        _story_turns(agents_rec, model, f),
         f"## 3. {f.t('哪些条件会改变判断', 'What could change the decision')}",
         *conditions,
+        _g_before_deciding(checks, nar["checks"], f),
         *appendix,
     ]
     md = fix_md(dr.protect_cjk_quotes(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n"))

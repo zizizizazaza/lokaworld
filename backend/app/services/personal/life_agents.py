@@ -645,7 +645,7 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
         "roles": [{k: r[k] for k in ("id", "name", "kind", "collective", "influence", "persona", "choices")}
                   | {"members": len(r["members"])} for r in cast["roles"]],
         "roster": roster,
-        "storylines": [{k: s.get(k) for k in ("key", "label", "premise", "weight", "outcome", "log")}
+        "storylines": [{k: s.get(k) for k in ("key", "label", "premise", "path", "weight", "outcome", "log")}
                        for s in storylines],
         "calibration": cal, "actions": rr["actions"], "stats": rr["stats"],
     }

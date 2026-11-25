@@ -91,11 +91,24 @@ def test_a_good_model_passes_every_behaviour_test():
 
 def test_cash_check_distinguishes_a_bridge_loan_from_a_purchase_loan():
     params = [{**p, "value": 800000} if p["id"] == "savings" else p for p in PARAMS]
-    assert "cash_negative" in codes(_model(GOOD, params=params))
+    issues = cb.check_items(_model(GOOD, params=params), intake())
+    shortfall, = [i for i in issues if i["code"] == "cash_negative"]
+    assert shortfall["option"] == "o1" and shortfall["share"] >= 0.25
+    assert shortfall["typical_shortfall"] < 0
     bridge = GOOD.replace('        s = life.p("s_buy")',
                           '        led.loan("过桥贷", 200000, 0.04, term=60, cash=True)\n'
                           '        s = life.p("s_buy")')
     assert "cash_negative" not in codes(_model(bridge, params=params))
+
+
+def test_review_prefers_resolving_the_cash_shortfall_even_with_more_minor_findings(monkeypatch):
+    unresolved = {"code": "cash_negative", "label": "买房", "option": "o1", "msg": "cash runs out"}
+    minor = {"code": "money_fixed", "label": "买房", "msg": "less variation"}
+    before, after = reply(), reply(GOOD + "\n# resolved cash shortfall")
+    monkeypatch.setattr(cb, "check_items", lambda m, _: [minor, minor] if "# resolved" in m["code"] else [unresolved])
+    model, calls = build([before, after])
+    assert "# resolved" in model["code"] and len(calls) <= 3
+    assert all(i["code"] != "cash_negative" for i in model["open_problem_items"])
 
 
 def test_report_answers_preserve_a_question_whose_what_if_has_no_effect():
@@ -187,6 +200,9 @@ def test_rent_threshold_accepts_a_price_range_and_rejects_a_probability():
     question = "在北京租房还是搬回家？月租涨到多少时搬回家更合适？"
     requests = dm.answer_requests(question)
     assert requests[0]["kind"] == "threshold"
+    metric_question = question + "如果搬回家，一年大约能多存多少钱？"
+    extra = dm.answer_requests(metric_question, variants=[{"label": "如果搬回家", "change": {"rent": 0}}])
+    assert [r["kind"] for r in extra] == ["threshold", "metric"]
     obj, code, _ = cb.parse_reply(reply())
     card = {**intake(), "answer_requests": requests}
     obj["answers"] = [{"q": requests[0]["q"], "request": "req1", "how": "threshold",
@@ -267,6 +283,49 @@ def path(life, option):
     assert {o: (v["p50"], v["share"], v["models"]) for o, v in values.items()} == {
         "o1": (100, 1.0, 1), "o2": (0, 1.0, 1),
     }
+
+
+def test_both_startup_what_ifs_keep_ids_and_use_each_members_parameters():
+    question = ("主角：38 岁，做过 4 个产品都没做起来，存款还剩 4 万美元，手上有一份年薪 15 万的录用通知。人是虚构的。"
+                "岔路：再花 18 个月做第 5 个，还是接下这份工作。模拟算两样东西：前 4 次都没成的人，第 5 次做成的那几遍占多少；"
+                "每多试一次要付出什么：存款烧掉多少，少拿多少工资。结论写成条件：在这些假设下，试到第几次以后，继续的收益低于接工作。"
+                "片尾改一个输入：同一个人，前面有过一次小成功，或者存款多一倍，结果怎么变。")
+    card = {**intake(), "dimensions": intake()["dimensions"][:1],
+            "inputs": [
+                {"id": "prior_attempts", "label": "已尝试次数", "unit": "count", "value": 4, "stated": True},
+                {"id": "savings", "label": "存款", "unit": "money", "value": 40000, "stated": True},
+            ],
+            "variants": [{"label": "前面有过一次小成功", "change": {"prior_attempts": 3}},
+                         {"label": "存款多一倍", "change": {"savings": 80000}}]}
+    card = dm.normalize_card(card, question)
+    requests = [a for a in card["answer_requests"] if a["kind"] == "what_if"]
+    assert [a["q"] for a in requests] == ["前面有过一次小成功", "存款多一倍"]
+    assert requests == [a for a in dm.answer_requests(question) if a["kind"] == "what_if"]
+    merged = [{"q": "前面有过一次小成功，或者存款多一倍，结果怎么变", "kind": "what_if"}]
+    assert requests == [a for a in dm.answer_requests(question, merged, card["inputs"], card["variants"])
+                        if a["kind"] == "what_if"]
+
+    models = []
+    for i in range(3):
+        success, savings = f"success_{i}", f"cash_{i}"
+        obj = {"params": [{"id": pid, "kind": "number", "value": 0} for pid in (success, savings)],
+               "answers": [{"q": f"如果{req['q']}，结果怎么变", "how": "what_if", "change": {pid: 1}}
+                           for req, pid in zip(requests, (success, savings))]}
+        code = f'''
+def path(life, option):
+    led = life.ledger()
+    led.cash(1000 + 900 * life.p("{success}") + 750 * life.p("{savings}") if option == "o1" else 1500)
+    return {{"money": led}}
+'''
+        model, errors = cb.assemble(obj, code, card, [])
+        assert not errors
+        models.append(model)
+    models[0]["members"] = models[1:]
+    result = ge.run_model(models[0], sims=30, with_flips=False)
+    variants = [a for a in result["answers"] if a["how"] == "what_if"]
+    assert [a["request"] for a in variants] == [a["id"] for a in requests]
+    assert all(a["models_changed"] == 3 and a["base_shares"]["o1"] == 0 and a["shares"]["o1"] == 1
+               for a in variants)
 
 
 def test_cost_check_accepts_earlier_paid_work_and_keeps_flagging_positive_costs():

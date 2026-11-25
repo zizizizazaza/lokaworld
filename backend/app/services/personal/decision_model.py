@@ -159,12 +159,49 @@ def _clause_span(question: str, start: int, end: int, *, allow_comma: bool = Fal
     return s, e
 
 
-def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[str, str]]:
+_WHAT_IF_CONTEXT_RE = re.compile(
+    r"改[^。！？!?]{0,8}(?:输入|条件)|(?:结果|结论)[^。！？!?]{0,12}(?:变|怎样|如何)|会怎么样?"
+    r"|\b(?:what if|what changes|how would|would .{0,32} change)\b", re.I)
+_WHAT_IF_ALTERNATIVES_RE = re.compile(
+    r"([^，,。！？!?；;：:\n]+)[，,]\s*(?:又或者|或者|或是)\s*([^，,。！？!?；;\n]+)[，,]"
+    r"\s*(?=(?:结果|结论)[^。！？!?]{0,12}(?:变|怎样|如何))")
+
+
+def _variant_request_spans(question: str, variants) -> List[Tuple[int, int, str, str]]:
+    """Recover separate scenarios from exact card quotes or an explicit list."""
+    found = []
+    for variant in variants or []:
+        for phrase in (variant.get("q"), variant.get("label")):
+            words = re.sub(r"\s+", "", phrase or "").strip("。！？!?")
+            if len(words) < 3:
+                continue
+            match = re.search(r"\s*".join(map(re.escape, words)), question, re.I)
+            if not match:
+                continue
+            s, e = _clause_span(question, *match.span(), allow_comma=True)
+            context = question[s:e]
+            if _GENERAL_THRESHOLD_RE.search(context):
+                continue
+            amount_question = _EXTRA_SAVINGS_RE.search(context) or _INCOME_FORGONE_RE.search(context) or any(
+                _ANSWER_REQUEST_PATTERNS[k].search(context) for k in ("savings_used", "spending", "new_borrowing"))
+            if _WHAT_IF_CONTEXT_RE.search(context) or (_HYPOTHETICAL_RE.search(context) and not amount_question):
+                found.append((*match.span(), "what_if", match.group()))
+                break
+    for match in _WHAT_IF_ALTERNATIVES_RE.finditer(question):
+        for group in (1, 2):
+            start, end = match.span(group)
+            if not any(start < b and a < end for a, b, _, _ in found):
+                found.append((start, end, "what_if", match[group].strip()))
+    return found
+
+
+def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) -> List[Dict[str, str]]:
     """Preserve typed requests from intake. Recover explicit wording on old cards."""
     found = []
     duration_hints = []
     durations = {i["id"]: i for i in inputs or [] if i.get("unit") in ("months", "years") and i.get("stated")}
     question = question or ""
+    variant_requests = _variant_request_spans(question, variants)
     for kind, pattern in _ANSWER_REQUEST_PATTERNS.items():
         for match in pattern.finditer(question):
             start, end = match.span()
@@ -200,6 +237,8 @@ def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[st
         if not kind or ix < 0:
             continue
         q_end = ix + len(quote)
+        if kind == "what_if" and any(ix < b and a < q_end for a, b, _, _ in variant_requests):
+            continue
         if kind in ("spending", "savings_used", "new_borrowing"):
             s, e = _clause_span(question, ix, q_end)
             if not _AMOUNT_REQUEST_RE.search(question[s:e]):
@@ -214,7 +253,7 @@ def answer_requests(question: str, raw: Any = None, inputs=None) -> List[Dict[st
             found.append((ix, q_end, kind, quote))
     results = []
     seen = set()
-    for start, end, kind, quote in sorted(found):
+    for start, end, kind, quote in sorted(found + variant_requests):
         if not quote or (kind, quote) in seen:
             continue
         seen.add((kind, quote))
@@ -303,7 +342,8 @@ def _intake_sys(lang: str) -> str:
         '               "stated": true | false} ],\n'
         '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
         '                   "better": "higher" | "lower"} ],\n'
-        '  "variants": [ {"label": "what-if the question asks for", "change": {"<input id>": <new value>}} ],\n'
+        '  "variants": [ {"label": "short name", "q": "exact quote of the changed condition", '
+        '"change": {"<input id>": <new value>}} ],\n'
         '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
         '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|event", '
         '"duration_input": "<input id, only if the money question is bounded by this stated activity duration>"}]\n'
@@ -342,8 +382,9 @@ def _intake_sys(lang: str) -> str:
         "never when (\"净财富\", not \"一年后净财富\" — the span is the simulation's horizon). Prefer labels where "
         "higher is better (\"financial security\", not \"financial pressure\"); if a "
         "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
-        "- variants: only what-ifs the question explicitly asks for, as changes to "
-        "input ids.\n"
+        "- variants: only what-ifs the question explicitly asks for, as changes to input ids. "
+        "Make a separate variant and what_if answer_request for each separately requested change, even "
+        "when the person lists several alternatives in one sentence. Copy the words naming each condition.\n"
         "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold ONLY for "
         "'from which attempt onward' (第几次), threshold for any other tipping-point threshold (rent, travel "
         "days, salary, etc.), income_forgone for forgone salary/pay, what_if for explicit hypotheticals, "
@@ -544,6 +585,7 @@ def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[D
         if clean:
             out.append({"key": _sid(v.get("key"), f"v{i + 1}"),
                         "label": _text(v.get("label"), 60) or _lang_lbl(lang, f"对比 {i + 1}", f"Variant {i + 1}"),
+                        **({"q": _text(v["q"], 200)} if isinstance(v.get("q"), str) else {}),
                         "change": clean})
     return out[:4]
 
@@ -655,7 +697,7 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         "inputs": inputs,
         "dimensions": _clean_dims(obj.get("dimensions"), lang),
         "variants": variants,
-        "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs),
+        "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs, variants),
         "missing": [],
         "thin": is_thin(question, inputs),
     })
@@ -700,7 +742,7 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         "inputs": inputs,
         "dimensions": _clean_dims(card.get("dimensions"), lang),
         "variants": variants,
-        "answer_requests": answer_requests(question, card.get("answer_requests"), inputs),
+        "answer_requests": answer_requests(question, card.get("answer_requests"), inputs, variants),
         "thin": is_thin(question, inputs),
     })
     return out
@@ -1798,7 +1840,8 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     could not build is worse than a clear failure."""
     lang = intake.get("lang") or "en"
     intake = monthly_intake(intake)          # the engine runs per month
-    intake["answer_requests"] = answer_requests(question, intake.get("answer_requests"), intake["inputs"])
+    intake["answer_requests"] = answer_requests(
+        question, intake.get("answer_requests"), intake["inputs"], intake.get("variants"))
     if complete_fn is None:
         from ..llm_adapter import complete as _c  # type: ignore
         complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=6000)  # noqa: E731
@@ -1916,7 +1959,8 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     model["validation_notes"] = win["problems"]
     if intake["answer_requests"]:
         why = _lang_lbl(lang, "备用模型未能按要求计算这项指标。", "The fallback model could not compute the requested quantity.")
-        model["answers"] = [{"q": r["q"], "how": "cannot", "why": why} for r in intake["answer_requests"]]
+        model["answers"] = [{"q": r["q"], "how": "cannot", "why": why,
+                             "request": r["id"], "request_kind": r["kind"]} for r in intake["answer_requests"]]
     if code_fallback:
         model["code_fallback"] = code_fallback
     return model
@@ -2002,10 +2046,8 @@ def ensemble_size() -> int:
 
 
 def pick_primary(models: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """The member the agents, flip points and breakdowns run on: one whose own
-    winner is the pooled winner (a quick pre-run), fewest problems shown to
-    the reader, then closest to the pooled share. The others ride along in
-    model["members"] and are pooled by the engine."""
+    """Choose the member for stories and breakdowns. Prefer a feasible cash
+    path, then agreement with the pooled winner and fewer open problems."""
     if len(models) == 1:
         return models[0]
     try:
@@ -2019,6 +2061,7 @@ def pick_primary(models: List[Dict[str, Any]]) -> Dict[str, Any]:
         m["horizon_months"] = hs[len(hs) // 2]
     pre = ge.ensemble_preview(models, sims=800)
     order = sorted(range(len(models)), key=lambda i: (
+        sum(x["code"] == "cash_negative" for x in models[i].get("open_problem_items") or []),
         pre["member_best"][i] != pre["best"], len(models[i].get("open_problem_items") or []),
         abs(pre["member_share"][i] - pre["share"]), i))
     primary = models[order[0]]

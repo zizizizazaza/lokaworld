@@ -7081,6 +7081,7 @@ export function createStudio(onExit, onProfile) {
   // template, rendered with its structured section bodies.
   function renderRealReport() {
     const r = state.realReport;
+    const showHeaderSummary = !isPersonal() || !r.sections?.some((s) => s.body);
     const sections = (r.sections || []).map((s) => `
       <div class="${NS}-rr-sec">
         <div class="${NS}-rr-sec-hd"><span class="${NS}-rr-num">${_esc(String(s.num || ''))}</span>
@@ -7093,19 +7094,16 @@ export function createStudio(onExit, onProfile) {
     // was dropped: it degraded to a lone "Project ID: …" line, and the
     // Evidence & Sources section below covers real sources properly.)
 
-    // The backend often sends one sentence as BOTH `subtitle` and `abstract`,
-    // which put the identical paragraph on screen twice in the first viewport
-    // — once as the quiet grey lens line, once as a badged quote block. When
-    // they agree, keep the lens line (right hierarchy for a report header)
-    // and drop the redundant abstract.
-    const abstractIsDup = _saysTheSame(_plainText(r.subtitle), _plainText(r.abstract));
+    // Personal reports already open with the conclusion in the article body.
+    const showAbstract = showHeaderSummary && r.abstract
+      && !_saysTheSame(_plainText(r.subtitle), _plainText(r.abstract));
     work.innerHTML = workHeaderHtml() + `
       <div class="${NS}-rpt ${NS}-rr">
         <div class="${NS}-rr-inner">
         <div class="${NS}-rpt-head">
           <div>
             <h2>${_esc(r.title || 'Analysis report')}</h2>
-            <p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}</p>
+            ${showHeaderSummary ? `<p class="${NS}-rpt-lens">${_esc(r.subtitle || `${(r.sections || []).length} sections`)}</p>` : ''}
           </div>
         </div>
         <div class="${NS}-rr-actions">
@@ -7114,7 +7112,7 @@ export function createStudio(onExit, onProfile) {
             <span>Share</span>
           </button>
         </div>
-        ${r.abstract && !abstractIsDup ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
+        ${showAbstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
         </div>
       </div>
