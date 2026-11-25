@@ -226,8 +226,9 @@ class Life:
     """What the model code sees: this life's parameter draws and luck."""
 
     def __init__(self, draws: Dict[str, float], seed: int, months: float, option: str,
-                 known_params: Optional[set] = None):
+                 known_params: Optional[set] = None, fx: Optional[Dict[str, str]] = None):
         self._draws = draws
+        self._fx = fx or {}             # money param in another currency → its exchange-rate param
         self._seed = seed
         self.months = float(months)
         self.option = option
@@ -239,6 +240,9 @@ class Life:
         """A parameter's value in this life."""
         if pid not in self._draws:
             raise CodeModelError(f"unknown parameter '{pid}'")
+        fx = self._fx.get(pid)
+        if fx:                          # stated in another currency: in the ledger's currency at this life's rate
+            return self._draws[pid] * self._draws[fx]
         return self._draws[pid]
 
     def event(self, key, prob, start=0, end=None):
@@ -442,7 +446,7 @@ def compile_path(code: str) -> Tuple[Callable, Dict[str, List[str]]]:
 def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, float],
              seed: int) -> Dict[str, Any]:
     """One option in one life → {dim: value, "_parts": {...}, "_hits": {...}}."""
-    life = Life(draws, seed, model["horizon_months"], oid)
+    life = Life(draws, seed, model["horizon_months"], oid, fx=model.get("fx_links"))
     try:
         out = fn(life, oid)
     except CodeModelError:
@@ -479,7 +483,9 @@ def path(life, option):        # option is the option id ("o1", "o2", …)
     ...
     return {"<dimension id>": <number or a ledger>, ...}   # one value per dimension
 
-life.p("param_id")             # this life's value of a declared parameter
+life.p("param_id")             # this life's value of a declared parameter. A money param declared in
+                               # another currency comes back ALREADY CONVERTED into the main currency at
+                               # this life's exchange rate — never multiply by a rate, never use fx params
 life.months                    # the horizon in months
 life.event("key", prob, start=0, end=None)
                                # does it happen (probability prob) and when (uniform in [start, end] months)?
@@ -517,3 +523,28 @@ level on this path in this life (the engine adds person-to-person variation and 
 Allowed: if / for over range() / arithmetic / min max abs round log exp sqrt. No imports, no other functions,
 no while loops.
 """
+
+
+def fx_links(params: Dict[str, Dict[str, Any]], base: str,
+             only: Optional[set] = None) -> Tuple[Dict[str, str], List[str]]:
+    """Money params stated in another currency → the fx param that converts
+    them into the ledger's currency (`base`). `only` = the params that take
+    part (used by the code, or the person's inputs). → (links, problems)."""
+    rate = {}
+    for pid, p in params.items():
+        if p.get("kind") == "fx" and p.get("currency"):
+            rate.setdefault(p["currency"], pid)
+    links, problems = {}, []
+    for pid, p in params.items():
+        cur = p.get("currency")
+        if p.get("kind") != "money" or not cur or cur == base or (only is not None and pid not in only):
+            continue
+        if cur in rate:
+            links[pid] = rate[cur]
+        else:
+            problems.append(f"'{pid}' is in {cur}: declare an exchange-rate param {{\"id\": \"fx_{cur.lower()}\", "
+                            f"\"kind\": \"fx\", \"currency\": \"{cur}\", \"value\": <{base} per 1 {cur}>, \"low\": .., \"high\": ..}}")
+    for pid, p in params.items():
+        if p.get("kind") == "fx" and not p.get("currency"):
+            problems.append(f"exchange-rate param '{pid}' needs \"currency\" (the currency it converts from)")
+    return links, problems

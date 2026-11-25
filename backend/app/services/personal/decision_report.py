@@ -25,6 +25,16 @@ _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 # ───────────────────────────────────────────────────────────── formatting ──
 
+# How an amount reads in each currency. Chinese uses the name after the number
+# (3 万港币); English a symbol where it is unambiguous, else the code (HK$ is
+# common enough to keep).
+CUR_ZH = {"USD": "美元", "CNY": "元", "RMB": "元", "HKD": "港币", "EUR": "欧元", "GBP": "英镑", "JPY": "日元",
+          "SGD": "新加坡元", "AUD": "澳元", "CAD": "加元", "KRW": "韩元", "TWD": "新台币", "MOP": "澳门元",
+          "THB": "泰铢", "CHF": "瑞士法郎", "AED": "迪拉姆", "MYR": "林吉特", "NZD": "新西兰元"}
+CUR_SYM = {"USD": "$", "CNY": "¥", "RMB": "¥", "EUR": "€", "GBP": "£", "HKD": "HK$", "JPY": "JP¥",
+           "SGD": "S$", "AUD": "A$", "CAD": "C$"}
+
+
 class Fmt:
     def __init__(self, lang: str, currency: str = "USD"):
         self.zh = lang == "zh"
@@ -39,7 +49,7 @@ class Fmt:
         neg = "-" if x < 0 else ""
         a = abs(x)
         if self.zh:
-            unit = {"USD": "美元", "CNY": "元", "RMB": "元"}.get(self.cur, self.cur)
+            unit = CUR_ZH.get(self.cur, " " + self.cur)
             if a >= 1e8:
                 s = f"{a / 1e8:.2f}".rstrip("0").rstrip(".") + " 亿"
             elif a >= 1e4:
@@ -47,7 +57,7 @@ class Fmt:
             else:
                 s = f"{a:,.0f} "
             return f"{neg}{s}{unit}"
-        sym = {"USD": "$", "CNY": "¥", "RMB": "¥", "EUR": "€", "GBP": "£"}.get(self.cur)
+        sym = CUR_SYM.get(self.cur)
         if a >= 1e6:
             s = f"{a / 1e6:.2f}".rstrip("0").rstrip(".") + "M"
         else:
@@ -61,7 +71,7 @@ class Fmt:
     @property
     def money_axis_unit(self) -> str:
         if self.zh:
-            return {"USD": "万美元", "CNY": "万元"}.get(self.cur, f"万 {self.cur}")
+            return "万" + CUR_ZH.get(self.cur, " " + self.cur).strip()
         return {"USD": "$K"}.get(self.cur, f"K {self.cur}")
 
     def pct(self, p: Optional[float]) -> str:

@@ -170,7 +170,8 @@ def cast_roles(question: str, summary: str, lang: str, world: Dict[str, Any],
     movable = {k for k, p in params.items() if p["high"] > p["low"]}
     if complete_fn is not None:
         ptab = [{"id": k, "label": p["label"], "value": p["value"], "low": p["low"], "high": p["high"],
-                 "movable": k in movable} for k, p in params.items()]
+                 "movable": k in movable, **({"currency": p["currency"]} if p.get("currency") else {})}
+                for k, p in params.items()]
         user = (f"Decision: {summary or question}\n\nQuestion:\n{question}\n\n"
                 f"Options: {json.dumps([o.get('label') for o in options], ensure_ascii=False)}\n\n"
                 f"World nodes:\n{json.dumps([{k: n.get(k) for k in ('id', 'name', 'kind', 'role', 'influence')} for n in world.get('nodes') or []], ensure_ascii=False)}\n\n"

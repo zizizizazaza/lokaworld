@@ -43,7 +43,23 @@ except ImportError:  # standalone
 CompleteFn = Callable[[str, str], str]
 
 TEMPLATES = ("repeat_attempt", "generic")
-PARAM_KINDS = ("money", "prob", "months", "years", "score", "ratio", "count", "number")
+PARAM_KINDS = ("money", "prob", "months", "years", "score", "ratio", "count", "number", "fx")
+
+# Currency names the LLM writes → ISO codes. Amounts keep the currency they
+# were stated in; only the net-worth ledger converts (see model_code fx).
+_CUR_NAMES = {"港币": "HKD", "港元": "HKD", "港幣": "HKD", "美元": "USD", "美金": "USD", "人民币": "CNY",
+              "元": "CNY", "RMB": "CNY", "欧元": "EUR", "英镑": "GBP", "日元": "JPY", "新加坡元": "SGD",
+              "新币": "SGD", "澳元": "AUD", "加元": "CAD", "韩元": "KRW", "台币": "TWD", "新台币": "TWD",
+              "澳门元": "MOP", "泰铢": "THB", "瑞士法郎": "CHF", "迪拉姆": "AED"}
+
+
+def norm_currency(v: Any, default: Optional[str] = None) -> Optional[str]:
+    s = str(v or "").strip()
+    if not s:
+        return default
+    s = _CUR_NAMES.get(s, s).upper()
+    s = _CUR_NAMES.get(s, s)
+    return s if re.fullmatch(r"[A-Z]{3}", s) else default
 DIM_KINDS = ("money", "score")
 SAFETY_CATEGORIES = ("self_harm", "medical_emergency", "violence", "legal_emergency")
 MAX_OPTIONS = 4
@@ -119,11 +135,12 @@ def _intake_sys(lang: str) -> str:
         '  "safety_category": null | "self_harm" | "medical_emergency" | "violence" | "legal_emergency",\n'
         '  "template": "repeat_attempt" | "generic",\n'
         '  "summary": "one sentence restating the decision",\n'
-        '  "currency": "USD" | "CNY" | ...,\n'
+        '  "currency": "USD" | "CNY" | ...,   // the person\'s MAIN currency: where they live and keep their savings\n'
         '  "horizon_years": int | null,\n'
         '  "options": [ {"label": "short label of one choice"} ],\n'
         '  "inputs": [ {"id": "snake_case", "label": "...", "value": number | null,\n'
         '               "unit": "money" | "money_per_month" | "money_per_year" | "months" | "years" | "percent" | "count" | "score" | "number",\n'
+        '               "currency": null | "HKD" | ...,   // money only: the currency the amount is stated in, when not the main one\n'
         '               "stated": true | false} ],\n'
         '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
         '                   "better": "higher" | "lower"} ],\n'
@@ -146,6 +163,9 @@ def _intake_sys(lang: str) -> str:
         "('4 万美元' = 40000, '月薪 2 万' = 20000 with unit money_per_month, '$40k' = 40000). "
         "NEVER invent a value: for up to 4 IMPORTANT numbers the text does not give, "
         "add an entry with value null and stated=false. Percent values are 0-100.\n"
+        "- An amount stated in another currency than the main one ('学费 20 万港币', 'a $3k/month offer "
+        "in New York' for someone in Shanghai) keeps its number and gets that input's currency — NEVER "
+        "convert it.\n"
         "- dimensions: what the outcome should be judged on for THIS person, 1-4 of "
         "them. Whenever the text gives money numbers (savings, income, prices, costs) "
         "or the choice clearly moves money, include exactly ONE kind \"money\" dimension "
@@ -187,12 +207,24 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
             val = val / 100.0 if val > 1 else val
             unit = "ratio"
         seen.add(iid)
-        out.append({"id": iid,
-                    "label": _text(it.get("label") or iid, 60),
-                    "value": val,
-                    "unit": unit if unit != "percent" else "ratio",
-                    "stated": bool(it.get("stated")) and val is not None})
+        rec = {"id": iid,
+               "label": _text(it.get("label") or iid, 60),
+               "value": val,
+               "unit": unit if unit != "percent" else "ratio",
+               "stated": bool(it.get("stated")) and val is not None}
+        cur = norm_currency(it.get("currency")) if unit.startswith("money") else None
+        if cur:
+            rec["currency"] = cur
+        out.append(rec)
     return out[:14]
+
+
+def _own_currency(inputs: List[Dict[str, Any]], main: str) -> List[Dict[str, Any]]:
+    """An input in the main currency carries no currency of its own."""
+    for i in inputs:
+        if i.get("currency") == main:
+            i.pop("currency")
+    return inputs
 
 
 def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
@@ -359,10 +391,11 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         base["missing"] = [i["id"] for i in card["inputs"] if i.get("required") and i.get("value") is None]
         return base
 
-    inputs = _clean_inputs(obj.get("inputs"), lang)
+    main = norm_currency(obj.get("currency"), "USD")
+    inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang), main)
     hy = _num(obj.get("horizon_years"))
     base.update({
-        "currency": (_text(obj.get("currency"), 8) or "USD").upper(),
+        "currency": main,
         "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
         "options": _clean_options(obj.get("options"), lang),
         "inputs": inputs,
@@ -390,7 +423,7 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
     out = {"kind": "decision", "lang": lang, "template": template,
            "summary": _text(card.get("summary") or question, 300),
            "sim": clamp_sim(card.get("sim")),
-           "currency": (_text(card.get("currency"), 8) or "USD").upper()}
+           "currency": norm_currency(card.get("currency"), "USD")}
     if template == "repeat_attempt":
         prof_info = pf.normalize(startup_profile_from_card(card) if card.get("inputs")
                                  else (card.get("profile_info") or card), question)
@@ -398,7 +431,7 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         out.update(startup_card(prof_info))
         return out
     inputs = []
-    for i in _clean_inputs(card.get("inputs"), lang):
+    for i in _own_currency(_clean_inputs(card.get("inputs"), lang), out["currency"]):
         # user-confirmed values on the card count as stated
         src = next((x for x in card.get("inputs") or [] if isinstance(x, dict)
                     and _sid(x.get("id") or x.get("label"), "") == i["id"]), {})
@@ -427,7 +460,8 @@ def _model_sys(lang: str) -> str:
         "Return ONLY this JSON object:\n"
         "{\n"
         '  "horizon_months": int,                // 12-120: long enough to see the CONSEQUENCES, not just the decision period\n'
-        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number",\n'
+        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number|fx",\n'
+        '               "currency": "HKD",   // money only, and only when NOT the main currency\n'
         '               "value": number, "low": number, "high": number,\n'
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
         '  "shared": {"upfront": "<ref>", "monthly": "<ref>"},   // money that is the SAME under every option\n'
@@ -513,6 +547,10 @@ def _model_sys(lang: str) -> str:
         "higher level means a worse outcome (e.g. more stress).\n"
         "- Ground every number in the question, the world and common knowledge; do "
         "not make one option look good to be encouraging.\n"
+        "- Currencies: every amount keeps the currency it is stated in; never convert by hand. A money "
+        "param in another currency sets \"currency\", and each such currency needs ONE exchange-rate param "
+        "{\"id\": \"fx_hkd\", \"kind\": \"fx\", \"currency\": \"HKD\", \"value\": <main-currency units per 1 HKD>, "
+        "\"low\", \"high\"}; amounts are converted automatically — never reference fx params.\n"
         f"- Write labels and rationale in {language}.\n"
         "No prose."
     )
@@ -620,7 +658,7 @@ def _merge_ref(a: Any, b: Any) -> Any:
 
 
 _KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0),
-                "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6)}
+                "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6), "fx": (1e-6, 1e6)}
 
 
 _NUM_TOKEN = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|％|个百分点|percent|万|萬|亿|億)?")
@@ -660,6 +698,8 @@ def _forms(kind: str, v: Any) -> set:
     if v is None:
         return set()
     v = abs(float(v))
+    if kind == "fx":
+        return {(round(v, 4), False)}
     if kind in ("prob", "ratio") or v < 1:
         return {(round(v * 100, 4), True)}
     return {(round(v, 4), False)}
@@ -704,7 +744,11 @@ def match_sources(kind: str, values, rationale: str, sources: List[Dict[str, Any
     return hits[:3]
 
 
-def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str, Any]],
+                  base: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """base = the model's main currency. A money param stated in another
+    currency keeps it ("currency": "HKD"); an fx param says how much of the
+    main currency one unit of its currency buys."""
     params: Dict[str, Dict[str, Any]] = {}
     for i, p in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(p, dict):
@@ -733,6 +777,9 @@ def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str
                        "value": val, "low": lo, "high": hi,
                        "source_kind": "web" if cites else "model_estimate", "citations": cites,
                        "rationale": _text(p.get("rationale"), 200)}
+        cur = norm_currency(p.get("currency")) if kind in ("money", "fx") else None
+        if cur and cur != base:
+            params[pid]["currency"] = cur
         if len(params) >= MAX_PARAMS:
             break
     # stated inputs are facts; unstated ones keep the model's estimate (labelled)
@@ -745,6 +792,8 @@ def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str
             params[inp["id"]] = {"id": inp["id"], "label": inp["label"], "kind": kind,
                                  "value": v, "low": v, "high": v, "source_kind": "user",
                                  "citations": [], "rationale": "", "unit": inp.get("unit")}
+            if inp.get("currency") and inp["currency"] != base:
+                params[inp["id"]]["currency"] = inp["currency"]
         elif inp["id"] in params:
             params[inp["id"]]["source_kind"] = params[inp["id"]].get("source_kind") or "model_estimate"
             params[inp["id"]]["estimated_input"] = True
@@ -764,7 +813,7 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
     dims = intake["dimensions"]
     opt_ids = {o["id"] for o in options}
     dim_by = {d["id"]: d for d in dims}
-    params = _clean_params(obj.get("params"), intake.get("inputs") or [], sources)
+    params = _clean_params(obj.get("params"), intake.get("inputs") or [], sources, intake.get("currency"))
 
     hm = _num(obj.get("horizon_months"))
     user_horizon = bool(intake.get("horizon_years"))
@@ -924,11 +973,18 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
     if isinstance(cash_return, str):
         used.add(cash_return)
     input_ids = {i["id"] for i in intake.get("inputs") or []}
-    params = {k: v for k, v in params.items() if k in used or k in input_ids}
+    try:
+        from . import model_code as _mc
+    except ImportError:
+        import model_code as _mc  # type: ignore
+    links, fx_problems = _mc.fx_links(params, intake.get("currency") or "USD", set(used) | input_ids)
+    problems += fx_problems
+    params = {k: v for k, v in params.items() if k in used or k in input_ids or k in links.values()}
     for k, v in params.items():
-        v["used"] = k in used
+        v["used"] = k in used or k in links.values()
 
     model = {"template": "generic", "lang": intake.get("lang"), "currency": intake.get("currency") or "USD",
+             "fx_links": links,
              "summary": intake.get("summary"), "horizon_months": horizon,
              "options": options, "dimensions": dims, "params": params,
              "shared": shared, "baseline": baseline, "events": events,

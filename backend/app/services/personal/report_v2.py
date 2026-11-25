@@ -30,11 +30,15 @@ _exhibit = dr._exhibit
 
 # ───────────────────────────────────────────────────────────── formatting ──
 
-def fmt_val(kind: str, v: Optional[float], f: Fmt) -> str:
+def fmt_val(kind: str, v: Optional[float], f: Fmt, cur: Optional[str] = None) -> str:
+    """cur = the param's own currency when it is not the report's (money:
+    the amount in that currency; fx: how much of the report's one unit buys)."""
     if v is None or (isinstance(v, float) and not math.isfinite(v)):
         return "—"
     if kind == "money":
-        return f.money(v)
+        return Fmt("zh" if f.zh else "en", cur).money(v) if cur and cur != f.cur else f.money(v)
+    if kind == "fx":
+        return _fx_text(cur, v, None, f)
     if kind == "prob":
         return f.pct(v)
     if kind == "ratio":
@@ -48,6 +52,44 @@ def fmt_val(kind: str, v: Optional[float], f: Fmt) -> str:
         return f"{v:.1f}/10"
     a = abs(v)
     return f"{v:,.0f}" if a >= 100 else (f"{v:.2f}".rstrip("0").rstrip(".") if a < 10 else f"{v:.1f}")
+
+
+def _fx_text(cur: Optional[str], v: float, hi: Optional[float], f: Fmt) -> str:
+    """An exchange rate as people quote it: 1 港币 = 0.92 元, or the other
+    way round when one unit is worth little (1 USD = 149 JPY, not 0.0067).
+    hi given → a range: 1 港币 = 0.88–0.96 元."""
+    def name(c):
+        return dr.CUR_ZH.get(c, c or "?").strip() if f.zh else (c or "?")
+    frm, to = name(cur), name(f.cur)
+    lo = v
+    if v > 0 and v < 0.1:                                   # quote the inverse
+        frm, to = to, frm
+        lo, hi = 1.0 / v, (1.0 / hi if hi else None)
+        if hi is not None:
+            lo, hi = min(lo, hi), max(lo, hi)
+    num = f"{lo:.4g}" if hi is None else f"{lo:.4g}–{hi:.4g}"
+    return f"1 {frm} = {num} {to}"
+
+
+def pval(p: Dict[str, Any], v: Optional[float], f: Fmt) -> str:
+    """A parameter's value in its own unit and currency."""
+    return fmt_val(p.get("kind") or "number", v, f, p.get("currency"))
+
+
+def _shown_up(p: Dict[str, Any], direction: str) -> bool:
+    """Whether "above" reads as above once displayed: an exchange rate quoted
+    the other way round (1 USD = 149 JPY) turns above into below."""
+    up = direction == "above"
+    if p.get("kind") == "fx" and 0 < (p.get("value") or 0) < 0.1:
+        up = not up
+    return up
+
+
+def prange(p: Dict[str, Any], f: Fmt, sep: str = " – ") -> str:
+    """A parameter's range; an exchange rate is written once (1 港币 = 0.88–0.96 元)."""
+    if p.get("kind") == "fx" and p.get("low") is not None and p.get("high") is not None:
+        return _fx_text(p.get("currency"), p["low"], p["high"], f)
+    return f"{pval(p, p['low'], f)}{sep}{pval(p, p['high'], f)}"
 
 
 def fmt_dim(dim: Dict[str, Any], v: Optional[float], f: Fmt) -> str:
@@ -240,8 +282,8 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
         fl = _first_flip(res)
         if fl:
             p = model["params"][fl["param"]]
-            s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {fmt_val(p['kind'], p['value'], f)}）。",
-                     f" The assumption that tips it most is \"{fl['label']}\" (assumed {fmt_val(p['kind'], p['value'], f)}).")
+            s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {pval(p, p['value'], f)}）。",
+                     f" The assumption that tips it most is \"{fl['label']}\" (assumed {pval(p, p['value'], f)}).")
         return s
     close = pb < 0.55
     s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
@@ -254,15 +296,15 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
     fl = _first_flip(res)
     if fl:
         p = model["params"][fl["param"]]
-        dir_zh = "高于" if fl["flip_direction"] == "above" else "低于"
-        dir_en = "above" if fl["flip_direction"] == "above" else "below"
+        up = _shown_up(p, fl["flip_direction"])
+        dir_zh = "高于" if up else "低于"
+        dir_en = "above" if up else "below"
         s += f.t(
-            f"这个结论最容易被「{fl['label']}」推翻：它{dir_zh} {fmt_val(p['kind'], fl['flip_at'], f)} 时"
-            f"（当前假设 {fmt_val(p['kind'], p['value'], f)}，合理区间 {fmt_val(p['kind'], p['low'], f)}–{fmt_val(p['kind'], p['high'], f)}），"
+            f"这个结论最容易被「{fl['label']}」推翻：它{dir_zh} {pval(p, fl['flip_at'], f)} 时"
+            f"（当前假设 {pval(p, p['value'], f)}，合理区间 {prange(p, f, '–')}），"
             f"「{ol[run]}」会更好。",
-            f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {fmt_val(p['kind'], fl['flip_at'], f)} "
-            f"(assumed {fmt_val(p['kind'], p['value'], f)}, range {fmt_val(p['kind'], p['low'], f)}–"
-            f"{fmt_val(p['kind'], p['high'], f)}), \"{ol[run]}\" wins instead.")
+            f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {pval(p, fl['flip_at'], f)} "
+            f"(assumed {pval(p, p['value'], f)}, range {prange(p, f, '–')}), \"{ol[run]}\" wins instead.")
     else:
         s += f.t("每个假设在合理区间内单独变动，结论都不会翻转。",
                  " No single assumption, moved across its plausible range, reverses the conclusion.")
@@ -427,11 +469,12 @@ def _g_flips(res, model, f) -> str:
         k = p["kind"]
         flip = "—"
         if x.get("flip_at") is not None:
-            flip = f.t(f"{'高于' if x['flip_direction'] == 'above' else '低于'} {fmt_val(k, x['flip_at'], f)} 时「{ol[run]}」更好",
-                       f"{x['flip_direction']} {fmt_val(k, x['flip_at'], f)} → \"{ol[run]}\"")
+            up = _shown_up(p, x["flip_direction"])
+            flip = f.t(f"{'高于' if up else '低于'} {pval(p, x['flip_at'], f)} 时「{ol[run]}」更好",
+                       f"{'above' if up else 'below'} {pval(p, x['flip_at'], f)} → \"{ol[run]}\"")
         ends = (f"{f.pct(x['share_low'])} | {f.pct(x['share_high'])}" if has_share
                 else f"{x['gap_low']:+.2f} | {x['gap_high']:+.2f}")
-        lines.append(f"| {x['label']} | {fmt_val(k, p['value'], f)} | {fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)} | "
+        lines.append(f"| {x['label']} | {pval(p, p['value'], f)} | {prange(p, f)} | "
                      f"{ends} | {flip} |")
     top = res["flips"][:6]
     if has_share:
@@ -464,7 +507,7 @@ def _g_variants(res, model, f) -> str:
                  + " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
     for v in vs:
         ch = ("；" if f.zh else "; ").join(
-            f"{model['params'][k]['label']} → {fmt_val(model['params'][k]['kind'], x, f)}" for k, x in v["change"].items())
+            f"{model['params'][k]['label']} → {pval(model['params'][k], x, f)}" for k, x in v["change"].items())
         lines.append(f"| {v['label']} | {ch} | {ol[v['best']]} | "
                      + " | ".join(f.pct(v["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
         if v["best"] != res["best"]:
@@ -493,12 +536,12 @@ def _g_assumptions(res, model, f) -> str:
         if p.get("no_effect"):
             continue                  # tested: moving it changes no result
         k = p["kind"]
-        val = fmt_val(k, p["value"], f)
-        before = fmt_val(k, p.get("value_before_agents"), f) if p.get("agent_adjusted") else None
+        val = pval(p, p["value"], f)
+        before = pval(p, p.get("value_before_agents"), f) if p.get("agent_adjusted") else None
         if before and before != val:          # only when the move shows at display precision
             val = f"{val}" + f.t(f"（agent 前 {before}）", f" (before agents {before})")
         if p["high"] > p["low"]:
-            rng = f"{fmt_val(k, p['low'], f)} – {fmt_val(k, p['high'], f)}"
+            rng = prange(p, f)
             val += f.t(f"（{rng}）", f" ({rng})")       # data_adapter escapes raw HTML, so no <br>
         why = (p.get("rationale") or "").replace("|", "/")
         if p.get("estimated_input"):
@@ -538,6 +581,15 @@ def _g_assumptions(res, model, f) -> str:
     ledger_en = ("Money is net worth at the horizon: cash + assets held − debts owed. Cash includes every flow, "
                  "compounding at the return on money kept from the month it lands; assets grow or lose value yearly; "
                  "loan payments and the balance left are computed from principal, rate and payment. ") if ledger else ""
+    fx_ids = sorted(set((model.get("fx_links") or {}).values()))
+    if fx_ids and ledger:
+        rates = "、".join(f"{pval(model['params'][k], model['params'][k]['value'], f)}" for k in fx_ids)
+        rates_en = ", ".join(f"{pval(model['params'][k], model['params'][k]['value'], f)}" for k in fx_ids)
+        main = {"CNY": "人民币", "RMB": "人民币"}.get(f.cur) or dr.CUR_ZH.get(f.cur, f.cur).strip()
+        ledger_zh += (f"其他币种的金额按原币种列出，计入净资产时折算成{main}：汇率（当前假设 {rates}）也在它的区间里抽取，"
+                      f"所以汇率变动的风险已算在结果里。")
+        ledger_en += (f"Amounts in other currencies are listed as stated and converted into {f.cur} for net worth at an "
+                      f"exchange rate drawn from its range (assumed {rates_en}), so currency risk is in the results. ")
     lines += ["", f"### {f.t('方法', 'Method')}", "", f.t(
         f"蒙特卡洛 {res['sims']:,} 遍（随机种子 {res['seed']}）。每个不确定的参数按三角分布在区间里抽取（众数是给定值）；"
         f"每个事件按它的概率决定是否发生、在时间窗里均匀决定何时发生；放弃并转向的事件让这条路从那个月起改用另一选项的基线。"
@@ -683,7 +735,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
 
     def pfmt(pid, v):
         p = model["params"].get(pid) or {}
-        return fmt_val(p.get("kind") or "number", v, f)
+        return pval(p, v, f)
 
     title = f.t("个人决策推演：", "Personal decision: ") + " vs ".join(o["label"] for o in res["options"])
     parts = [

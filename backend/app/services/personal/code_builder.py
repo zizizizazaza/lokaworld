@@ -60,9 +60,10 @@ def _sys(lang: str) -> str:
         "```json\n"
         "{\n"
         '  "horizon_months": int,     // 12-120: long enough to see the CONSEQUENCES, not just the transition\n'
-        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number",\n'
+        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number|fx",\n'
         '               "role": "income|cost|asset|debt|rate|probability|score|time|other",\n'
         '               "per": "month|once|year|none",   // for money: is it an amount per month or a one-off?\n'
+        '               "currency": "HKD",              // money only, and only when NOT the main currency\n'
         '               "value": number, "low": number, "high": number,\n'
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
         '  "events": [ {"id": "<the key used in life.event / life.pick>", "label": "..."} ]\n'
@@ -104,6 +105,11 @@ def _sys(lang: str) -> str:
         "option look good to be encouraging. When a search result states a number you use (a price, a rate, a "
         "salary, a probability), set the param's value/range from it and its source to \"[n]\"; a source is "
         "cited only for a number that result actually contains.\n"
+        "- Currencies: every amount keeps the currency it is stated in (by the person or by a search "
+        "result) — never convert by hand. A money param in another currency than the main one sets its "
+        "\"currency\", and each such currency needs ONE exchange-rate param {\"id\": \"fx_hkd\", \"kind\": "
+        "\"fx\", \"currency\": \"HKD\", \"value\": <main-currency units per 1 HKD>, \"low\", \"high\"} with "
+        "an honest range. life.p() returns such amounts already converted; the code never uses fx params.\n"
         f"- Labels and rationale in {language}. Ids and code in English.\n"
     )
 
@@ -135,7 +141,7 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             f"OPTIONS (use these ids as `option`):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
             f"DIMENSIONS (return one value per id):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
             f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
-            f"Currency: {intake.get('currency') or 'USD'}\n"
+            f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
             f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
             f"Person-centred world:\n{world_brief}\n\n"
             + (f"Search results:\n{ev_text}\n\n" if ev_text else
@@ -178,7 +184,8 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     except mc.CodeModelError as e:
         return None, [f"code rejected: {e}"]
     raw_params = obj.get("params") or []
-    params = dm._clean_params(raw_params, intake.get("inputs") or [], sources)
+    base = intake.get("currency") or "USD"
+    params = dm._clean_params(raw_params, intake.get("inputs") or [], sources, base)
     by_id = {str(p.get("id")): p for p in raw_params if isinstance(p, dict)}
     for pid, p in params.items():
         rp = by_id.get(pid) or {}
@@ -203,13 +210,20 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     events = [{"id": k, "label": labels.get(k, k), "option": "all", "declared": k in labels}
               for k in used["events"]]
     input_ids = {i["id"] for i in intake.get("inputs") or []}
-    params = {k: v for k, v in params.items() if k in used["params"] or k in input_ids}
+    fx_used = [k for k in used["params"] if params.get(k, {}).get("kind") == "fx"]
+    if fx_used:
+        errors.append("the code uses exchange-rate params (" + ", ".join(fx_used) + "): life.p() already "
+                      "converts amounts in other currencies — remove the conversion from the code")
+    links, fx_problems = mc.fx_links(params, base, set(used["params"]) | input_ids)
+    errors += fx_problems
+    params = {k: v for k, v in params.items()
+              if k in used["params"] or k in input_ids or k in links.values()}
     for k, v in params.items():
-        v["used"] = k in used["params"]
+        v["used"] = k in used["params"] or k in links.values()
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
-             "params": params, "events": events, "code": code,
+             "params": params, "events": events, "code": code, "fx_links": links,
              "shared": {}, "baseline": {o["id"]: {} for o in intake["options"]}, "holdings": [],
              "variants": intake.get("variants") or []}
     if errors:
@@ -296,6 +310,9 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
         if not money:
             continue
         dx = hi - lo
+        fx = (model.get("fx_links") or {}).get(pid)
+        if fx:                              # moves net worth in the main currency
+            dx *= P[fx]["value"]
         # A wrong sign moves net worth by about the amount itself (rent added
         # instead of subtracted: +rent × months). Financing terms move it only
         # by an interest difference (a bigger down payment means a smaller
@@ -432,7 +449,8 @@ def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
 
 def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
     return {"horizon_months": model["horizon_months"],
-            "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "value", "low", "high", "rationale")}
+            "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "currency", "value", "low", "high", "rationale")
+                        if k != "currency" or p.get(k)}
                        for p in model["params"].values()],
             "events": [{"id": e["id"], "label": e["label"]} for e in model["events"]]}
 

@@ -82,6 +82,12 @@ def _draw_life(model: Dict[str, Any], rng: random.Random,
         # came out identical because they shifted the stream the same way)
         x = _tri(rng, p["low"], p["value"], p["high"])
         draws[pid] = fixed[pid] if fixed and pid in fixed else x
+    if not model.get("code"):
+        # JSON models read draws directly: amounts in another currency are
+        # converted here (code models convert in life.p, so draws stay native)
+        for pid, fx in (model.get("fx_links") or {}).items():
+            if pid in draws and fx in draws:
+                draws[pid] *= draws[fx]
     ev = {}
     if model.get("code"):
         # code models draw their luck from a per-life seed (model_code.Life)
@@ -470,7 +476,7 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                     "gap_low": gaps[0], "gap_high": gaps[-1], "swing": abs(gaps[-1] - gaps[0]),
                     "share_low": shares[0], "share_high": shares[-1],
                     "flip_at": flip_at, "flip_direction": direction,
-                    "source_kind": p.get("source_kind")})
+                    "source_kind": p.get("source_kind"), "currency": p.get("currency")})
     out.sort(key=lambda r: (r["flip_at"] is None, -r["swing"]))
     return out
 

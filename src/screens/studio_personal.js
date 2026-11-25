@@ -153,10 +153,11 @@ export function variantPresets(card) {
 }
 
 // ── formatting ────────────────────────────────────────────────────────────
+const CUR_SYM = { USD: '$', CNY: '¥', RMB: '¥', EUR: '€', GBP: '£', HKD: 'HK$', JPY: 'JP¥', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
 export function fmtMoney(x, currency = 'USD') {
   if (x == null || !Number.isFinite(+x)) return '—';
   const v = +x;
-  const sym = { USD: '$', CNY: '¥', RMB: '¥', EUR: '€', GBP: '£' }[String(currency).toUpperCase()];
+  const sym = CUR_SYM[String(currency).toUpperCase()];
   const a = Math.abs(v);
   const s = a >= 1e6 ? `${(a / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`
     : a >= 1e4 ? `${Math.round(a / 1e3)}k` : Math.round(a).toLocaleString();
@@ -174,10 +175,12 @@ function fmtNum(v) {
   const a = Math.abs(+v);
   return a >= 100 ? Math.round(+v).toLocaleString() : String(+(+v).toFixed(a < 10 ? 2 : 1));
 }
-// Generic parameter value by kind (decision_model PARAM_KINDS).
-export function fmtParam(kind, v, cur) {
+// Generic parameter value by kind (decision_model PARAM_KINDS). `own` = the
+// param's own currency when it is not the run's (an amount stated in HKD).
+export function fmtParam(kind, v, cur, own) {
   if (v == null || !Number.isFinite(+v)) return '—';
-  if (kind === 'money') return fmtMoney(v, cur);
+  if (kind === 'money') return fmtMoney(v, own || cur);
+  if (kind === 'fx') return `1 ${own || '?'} = ${+(+v).toPrecision(4)} ${cur}`;
   if (kind === 'prob') return fmtPct(v);
   if (kind === 'ratio') return Math.abs(v) <= 1.5 ? fmtPct(v) : fmtNum(v);
   if (kind === 'months') return fmtMonths(v);
@@ -232,7 +235,7 @@ export function personalCardHtml(card, NS, esc) {
   const field = (i) => {
     const miss = i.required && (i.value == null || i.value === '');
     const note = i.required ? '' : (i.value == null || i.value === '') ? 'estimated if empty' : '';
-    const unit = unitLabel(i.unit, cur);
+    const unit = unitLabel(i.unit, i.currency || cur);
     return `
       <label class="${NS}-pf-field${miss ? ' is-missing' : ''}" data-k="${esc(i.id)}">
         <span>${esc(i.label)}${note ? ` <em>${esc(note)}</em>` : ''}</span>
@@ -253,7 +256,7 @@ export function personalCardHtml(card, NS, esc) {
   const varLabel = (v) => {
     const ch = Object.entries(v.change || {}).map(([k, val]) => {
       const i = inputById[k];
-      const shown = i && /^money/.test(i.unit) ? fmtMoney(val, cur) : i && i.unit === 'ratio' ? fmtPct(val) : val;
+      const shown = i && /^money/.test(i.unit) ? fmtMoney(val, i.currency || cur) : i && i.unit === 'ratio' ? fmtPct(val) : val;
       return `${i ? i.label : k} → ${shown}`;
     }).join(', ');
     return `<b>${esc(v.label || v.key)}</b><small>${esc(ch)}</small>`;
@@ -365,7 +368,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   let dec0 = '';
   if (card) {
     const opts = card.options.filter((o) => o.label).map((o) => `<span class="${NS}-pr-chip k-organization">${esc(o.label)}</span>`).join(`<span class="${NS}-pr-vs">vs</span>`);
-    const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
+    const rows = card.inputs.filter((i) => i.value != null && i.value !== '').map((i) => `<div><span>${esc(i.label)}</span><b>${esc(/^money/.test(i.unit) ? fmtMoney(i.value, i.currency || cur) : i.unit === 'ratio' ? fmtPct(i.value) : `${i.value}${unitLabel(i.unit, cur) && !/^money/.test(i.unit) ? ` ${unitLabel(i.unit, cur)}` : ''}`)}</b></div>`).join('');
     const est = card.inputs.filter((i) => i.value == null || i.value === '').map((i) => i.label);
     dec0 = `<div class="${NS}-pr-chips">${opts}</div>
       ${rows ? `<div class="${NS}-pr-kv">${rows}</div>` : ''}
@@ -386,7 +389,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
   if (A && A.params) {
     const rows = Object.entries(A.params).map(([k, v]) => {
       const label = startup ? (ASSUMPTION_LABELS[k] || k) : (v.label || k);
-      const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(v.kind, x, cur));
+      const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(v.kind, x, cur, v.currency));
       const val = v.agent_adjusted && v.before != null ? `${f(v.before)} → ${f(v.value)}` : f(v.value);
       return `<tr><td>${esc(label)}</td><td>${esc(val)}</td><td class="${NS}-pr-src">${esc(startup
         ? (v.source_kind === 'web' ? '🟢 sourced' : v.source_kind === 'default' ? '⚪ default' : '🟡 estimate') : credTag(v))}</td></tr>`;
@@ -412,7 +415,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
           - Math.abs(a[1].after - a[1].before) / Math.max(1e-9, a[1].high - a[1].low))
         .map(([k, c]) => {
           const p = (A && A.params && A.params[k]) || {};
-          const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(p.kind, x, cur));
+          const f = (x) => (startup ? fmtAssumption(k, x, cur) : fmtParam(p.kind, x, cur, p.currency));
           // a move too small to show at display precision is not shown at all
           return f(c.before) === f(c.after) ? ''
             : `<tr><td>${esc(c.label || k)}</td><td>${esc(`${f(c.before)} → ${f(c.after)}`)}</td></tr>`;
@@ -438,7 +441,7 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       ? `Nearly a tie: <b>${esc(lbl[D.best] || '')}</b> has the higher average score, <b>${esc(lbl[most] || '')}</b> wins more lives.`
       : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead.`;
     dec = `<p>Best overall in each share of the 10,000 lives:</p>${bars}
-      <p>${verdict}${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur))}.` : ' No single assumption reverses it within its range.'}</p>
+      <p>${verdict}${fl ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur, fl.currency))}.` : ' No single assumption reverses it within its range.'}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
   } else if (D) {
     const mix = D.outcome_mix || {};

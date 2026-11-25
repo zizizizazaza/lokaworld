@@ -2868,7 +2868,8 @@ def _assumptions_event(info: Dict[str, Any]) -> Dict[str, Any]:
     for k, v in (info.get("params") or {}).items():
         params[k] = {"value": v.get("value"), "low": v.get("low"), "high": v.get("high"),
                      "source_kind": v.get("source_kind"), "label": v.get("label"), "kind": v.get("kind"),
-                     "before": v.get("value_before_agents"), "agent_adjusted": bool(v.get("agent_adjusted"))}
+                     "before": v.get("value_before_agents"), "agent_adjusted": bool(v.get("agent_adjusted")),
+                     **({"currency": v["currency"]} if v.get("currency") else {})}
     ev = {"template": info.get("template"), "params": params,
           "filled_profile": info.get("filled_profile"), "sources": len(info.get("sources") or [])}
     if info.get("template") == "generic":
