@@ -11,6 +11,7 @@ shelling out to the Node CLI to pre-bake src/data/*.js.
 from __future__ import annotations
 
 import re
+from html import escape
 from typing import Any, Dict, List, Optional
 
 
@@ -798,7 +799,7 @@ def md_body_to_html(md: str) -> str:
     return html
 
 
-def md_to_sections(md: str) -> List[Dict]:
+def md_to_sections(md: str, *, collapse_personal_appendix: bool = True) -> List[Dict]:
     """Split the markdown report into sections. Each section exposes the
     rendered HTML body and the list of chart IDs that appear inside it
     (so the frontend can pre-load the data it needs)."""
@@ -806,6 +807,7 @@ def md_to_sections(md: str) -> List[Dict]:
         return []
     sections = []
     splits = re.split(r"^## ", md, flags=re.MULTILINE)[1:]
+    personal = md.startswith(("# 个人决策推演：", "# Personal decision:"))
     for i, block in enumerate(splits):
         heading = block.split("\n", 1)[0].strip()
         body_md = "\n".join(block.split("\n")[1:]).strip()
@@ -821,10 +823,19 @@ def md_to_sections(md: str) -> List[Dict]:
             m2.group(1).lower()
             for m2 in re.finditer(r"\[\[chart:([a-zA-Z_]+)\]\]", body_md)
         ]
+        body = md_body_to_html(body_md)
+        appendix = personal and heading in ("附录", "Appendix") and i == len(splits) - 1 and bool(sections)
+        if collapse_personal_appendix and appendix:
+            sections[-1]["body"] += (
+                f'<details class="report-appendix"><summary>{escape(heading)}</summary>\n'
+                f'{body}</details>\n'
+            )
+            sections[-1]["charts"].extend(charts_in_body)
+            continue
         sections.append({
-            "num": num,
+            "num": "" if appendix else num,
             "title": title,
-            "body": md_body_to_html(body_md),
+            "body": body,
             "charts": charts_in_body,
         })
     return sections
@@ -860,7 +871,8 @@ def extract_risks(md: str) -> List[str]:
 
 def build_report_payload(*, report_md: str, requirement: str = "",
                         meta: Optional[Dict] = None,
-                        report_json: Optional[Dict] = None) -> Dict:
+                        report_json: Optional[Dict] = None,
+                        collapse_personal_appendix: bool = True) -> Dict:
     """Assemble the frontend-ready report payload.
 
     If `report_json` (parsed 05b_report.json) is provided and contains an
@@ -876,7 +888,7 @@ def build_report_payload(*, report_md: str, requirement: str = "",
     """
     from datetime import datetime
     report_md = _dedupe_chart_tokens(report_md or "")
-    sections = md_to_sections(report_md)
+    sections = md_to_sections(report_md, collapse_personal_appendix=collapse_personal_appendix)
 
     # Merge outline metadata (role, expected_charts) into the parsed sections
     outline_sections = []

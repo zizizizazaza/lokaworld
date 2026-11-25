@@ -140,6 +140,7 @@ def _build_html(project_dir: Path) -> Optional[str]:
         requirement=requirement,
         meta={"project_id": project_dir.name},
         report_json=report_json,
+        collapse_personal_appendix=False,
     )
 
     def _clean(html: str) -> str:
@@ -150,7 +151,7 @@ def _build_html(project_dir: Path) -> Optional[str]:
     sections_html = "".join(
         f"""
         <section>
-          <h2><span class="num">{i + 1}</span>{_esc(s.get("title") or "")}
+          <h2>{f'<span class="num">{i + 1}</span>' if s.get("num") != "" else ''}{_esc(s.get("title") or "")}
             {f'<span class="role">{_esc(s["role"])}</span>' if s.get("role") else ''}
           </h2>
           <div class="body">{_clean(s.get("body") or "")}</div>

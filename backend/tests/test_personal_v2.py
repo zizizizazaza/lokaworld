@@ -613,6 +613,37 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     assert "（越低越好）" in md and "Agent 推演" in md and "🟢 你给的" in md
     from app.services import data_adapter
     payload = data_adapter.build_report_payload(report_md=md, requirement=Q, report_json={"outline": {"title": "t"}})
-    assert len(payload["sections"]) == 8
+    assert [s["title"] for s in payload["sections"]] == ["结论", "两条路怎么走", "哪些条件会改变判断"]
+    appendix = payload["sections"][-1]["body"].split('<details class="report-appendix"><summary>附录</summary>')[1]
+    assert "Agent 推演" in appendix and "参数" in appendix and "</details>" in appendix
+    from app.services import report_pdf
+    print_html = report_pdf._build_html(tmp_path)
+    assert "Agent 推演" in print_html and "<details" not in print_html
     n_ex = sum(s["body"].count('class="inline-exhibit"') for s in payload["sections"])
     assert n_ex == md.count("[[exhibit]]") >= 4
+
+
+def test_computed_answers_are_rendered_in_the_first_section():
+    from app.services.personal import report_v2 as rv
+
+    m = mba_model()
+    m["params"]["p_good_job"]["label"] = "找到好工作的概率"
+    r = ge.run_model(m, sims=100, with_flips=False, variants=[])
+    r["answers"] = [
+        {"q": "继续工作还是去读书？", "how": "compare"},
+        {"q": "新工作能找到吗？", "how": "event", "rate": {"o1": 0.0, "o2": 0.25}, "applies_to": ["o2"]},
+        {"q": "少拿多少工资？", "how": "metric", "label": "放弃的工资", "unit": "money",
+         "values": {"o2": {"p10": 200000, "p50": 225000, "p90": 250000}}},
+        {"q": "从哪个概率起会翻转？", "how": "threshold", "param": "p_good_job",
+         "points": [{"x": 0.2, "best": "o1"}, {"x": 0.4, "best": "o2"}]},
+        {"q": "如果存款翻倍？", "how": "what_if", "best": "o1",
+         "base_shares": {"o1": 0.6, "o2": 0.4}, "shares": {"o1": 0.7, "o2": 0.3}},
+        {"q": "三十年后呢？", "how": "cannot", "why": "这次只模拟了题目指定的期限。"},
+    ]
+    from app.services import data_adapter
+    report = rv.build_generic_report(Q, _intake(), {}, {"model": m}, None, r, use_llm=False)
+    conclusion = data_adapter.md_to_sections(report["markdown"])[0]["body"]
+    for expected in ("继续工作还是去读书？", "25.0%", "少拿多少工资？", "放弃的工资", "22.5 万元",
+                     "20.0% 与 40.0% 之间", "60.0% → 70.0%", "这次只模拟了题目指定的期限。"):
+        assert expected in conclusion
+    assert "p_good_job" not in conclusion and "report-appendix" not in conclusion

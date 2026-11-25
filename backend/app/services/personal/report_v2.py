@@ -348,9 +348,9 @@ def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt, unstabl
             f"「{ol[run]}」会更好。",
             f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {pval(p, fl['flip_at'], f)} "
             f"(assumed {pval(p, p['value'], f)}, range {prange(p, f, '–')}), \"{ol[run]}\" wins instead.")
-    else:
-        s += f.t("每个假设在合理区间内单独变动，结论都不会翻转。",
-                 " No single assumption, moved across its plausible range, reverses the conclusion.")
+    elif res.get("flips"):
+        s += f.t("在逐项扫描的范围内，没有发现结论翻转。",
+                 " None of the one-at-a-time sweeps found a reversal in the tested range.")
     return s
 
 
@@ -379,25 +379,119 @@ def _subjective_share(model: Dict[str, Any]) -> float:
     return sum(d["weight"] for d in model["dimensions"] if d["kind"] == "score") / tw
 
 
-def _g_conclusion(res, model, f, framing: str) -> str:
+def _inline(text: Any) -> str:
+    """Model-authored question or explanation, confined to one Markdown line."""
+    return re.sub(r"([\\`*_\[\]<>])", r"\\\1", " ".join(str(text or "").split()))
+
+
+def _answer_text(answer, res, model, f) -> str:
     ol = _olbl(res)
-    lines = [f"## 1. {f.t('结论', 'Conclusion')}", "", f"**{conclusion_generic(res, model, f)}**", ""]
-    for d in model["dimensions"]:
+    how = answer.get("how")
+    sep = f.t("，", ", ")
+    stop = f.t("。", ".")
+    missing = f.t("本次没有得出这个问题的答案。", "This run did not answer this question.")
+    total = (res.get("ensemble") or {}).get("n", 1)
+    n = answer.get("models")
+    coverage = (f.t(f"这项结果来自 {total} 个模型中的 {n} 个。", f" This uses {n} of the {total} models.")
+                if n and n < total else "")
+    if how == "compare":
+        return conclusion_generic(res, model, f)
+    if how == "event":
+        rates = answer.get("rate") or {}
+        applies = answer.get("applies_to")
+        if applies is None:  # older result records did not distinguish a checked event from a missing one
+            applies = [o for o in ol if rates.get(o)] or list(rates)
+        values = [f"{ol[o]} {f.pct(rates[o])}" for o in applies if o in ol and o in rates]
+        return sep.join(values) + stop + coverage if values else missing
+    if how == "metric":
+        values = answer.get("values") or {}
+        label = _inline(answer.get("label"))
+        unit = answer.get("unit") or "number"
         parts = []
-        for o in res["options"]:
-            x = res["per_option"][o["id"]]["dims"][d["id"]]
-            parts.append(f.t(f"「{o['label']}」中位数 {fmt_dim(d, x['p50'], f)}（10%–90%：{fmt_dim(d, x['p10'], f)}–{fmt_dim(d, x['p90'], f)}）",
-                             f"\"{o['label']}\" median {fmt_dim(d, x['p50'], f)} (10–90%: {fmt_dim(d, x['p10'], f)}–{fmt_dim(d, x['p90'], f)})"))
-        win = max(res["options"], key=lambda o: res["per_option"][o["id"]]["dims"][d["id"]]["p_best"])
-        wp = res["per_option"][win["id"]]["dims"][d["id"]]["p_best"]
-        sep = "；" if f.zh else "; "
-        lines.append(f"- **{dlabel(d, f)}**" + f.t(f"（权重 {d['weight']}）：", f" (weight {d['weight']}): ") + sep.join(parts)
-                     + f.t(f"。「{win['label']}」在这一项上胜出的比例 {f.pct(wp)}。",
-                           f". \"{win['label']}\" is ahead on this in {f.pct(wp)} of lives."))
+        for o in ol:
+            v = values.get(o) or {}
+            if v.get("p50") is None:
+                continue
+            mid, lo, hi = (fmt_val(unit, v.get(k), f) for k in ("p50", "p10", "p90"))
+            part = f.t(f"{ol[o]}的中位数为 {mid}（第 10–90 百分位为 {lo}–{hi}）",
+                       f"{ol[o]} has a median of {mid} (10th–90th percentile {lo}–{hi})")
+            if 0 < v.get("share", 1) < 1:
+                pct = f.pct(v["share"])
+                part += f.t(f"，占该选项情景的 {pct} 有该指标", f", among the {pct} of its lives with a value")
+            parts.append(part + stop)
+        if not parts:
+            return missing
+        lead = f.t(f"本次计算的指标是「{label}」。", f"Measured as {label}. ") if label else ""
+        return lead + f.t("", " ").join(parts) + coverage
+    if how == "threshold":
+        points = answer.get("points") or []
+        param = model["params"].get(answer.get("param"))
+        if len(points) < 2 or not param:
+            return missing
+        label = param["label"]
+        low, high = (pval(param, pt["x"], f) for pt in (points[0], points[-1]))
+        changes = [(a, b) for a, b in zip(points, points[1:]) if a["best"] != b["best"]]
+        if not changes:
+            best = ol[points[0]["best"]]
+            return f.t(f"把「{label}」设为 {low} 到 {high} 之间的 {len(points)} 个测试值时，"
+                       f"「{best}」的平均综合得分一直领先。翻转点未在测试范围内出现。",
+                       f"\"{best}\" has the highest average overall score at all {len(points)} tested values for "
+                       f"{label}, from {low} to {high}. The sweep found no reversal in that range.") + coverage
+        a, b = changes[0]
+        left, right = pval(param, a["x"], f), pval(param, b["x"], f)
+        text = f.t(f"扫描「{label}」时，第一次换成另一选项领先发生在 {left} 与 {right} 之间。"
+                   f"两个测试点分别由「{ol[a['best']]}」和「{ol[b['best']]}」领先。",
+                   f"The first lead change in the sweep of {label} is between {left} and {right}. "
+                   f"\"{ol[a['best']]}\" leads at the first point and \"{ol[b['best']]}\" at the second.")
+        if len(changes) > 1:
+            text += f.t(f"整个区间共出现 {len(changes)} 次领先变化。", f" The sweep found {len(changes)} lead changes.")
+        return text + coverage
+    if how == "what_if":
+        base, new = answer.get("base_shares") or {}, answer.get("shares") or {}
+        best = ol.get(answer.get("best"))
+        if not best or not base or not new:
+            return missing
+        parts = [f"{ol[o]} {f.pct(base[o])} → {f.pct(new[o])}" for o in ol if o in base and o in new]
+        lead = f.t(f"改动后「{best}」的平均综合得分最高。", f"After the change, \"{best}\" has the highest average overall score. ")
+        changed = answer.get("models_changed")
+        detail = (f.t(f"这一改动应用到 {total} 个模型中的 {changed} 个，其余沿用原情形。",
+                      f" The change applies in {changed} of the {total} models. The others keep their original assumptions.")
+                  if changed and changed < total else "")
+        return lead + f.t("各选项综合占优的比例为 ", "Share of lives where each option is best: ") + sep.join(parts) + stop + detail
+    why = _inline(answer.get("why")) if how == "cannot" else ""
+    return missing + f.t("", " ") + why if why else missing
+
+
+def _g_conclusion(res, model, f) -> str:
+    answers = [a for a in res.get("answers") or [] if a.get("q")]
+    main = next((a for a in answers if a.get("how") == "compare"), None)
+    lines = [f"## 1. {f.t('结论', 'Conclusion')}", ""]
+    if main:
+        lines += [f"**{_inline(main['q'])}**", ""]
+    lines += [conclusion_generic(res, model, f)]
+    for answer in answers:
+        if answer is not main:
+            lines += ["", f"- **{_inline(answer['q'])}**  ", f"  {_answer_text(answer, res, model, f)}"]
+    if model.get("open_problem_items") or model.get("open_problems"):
+        lines += ["", f.t("> ⚠ 模型自检后仍有待核对的问题，详见附录。",
+                          "> ⚠ The model check left open issues. See the appendix.")]
+    if model.get("thin"):
+        lines += ["", f.t("> ⚠ 题目提供的个人信息较少，许多输入采用模型估计。",
+                          "> ⚠ The question gives few personal details, so many inputs are model estimates.")]
+    if _subjective_share(model) >= 0.5:
+        lines += ["", f.t("> ⚠ 综合结果主要依赖 0–10 主观评分，适合比较方向。",
+                          "> ⚠ The overall result rests mostly on subjective 0–10 scores. Use it to compare directions.")]
+    return "\n".join(lines)
+
+
+def _g_ensemble(res, f) -> str:
+    ol = _olbl(res)
+    lines = []
     ens = res.get("ensemble")
     if ens and ens.get("n", 1) > 1:
         heads = " | ".join(f.t(f"「{o['label']}」最优占比", f"\"{o['label']}\" best in") for o in res["options"])
-        lines += ["", f.t(f"同一批检索结果，AI 独立搭了 {ens['n']} 个模型（各自估计数字、决定考虑哪些风险），"
+        lines += [f"### {f.t('各模型的结果', 'Results by model')}", "",
+                  f.t(f"同一批检索结果，AI 独立搭了 {ens['n']} 个模型（各自估计数字、决定考虑哪些风险），"
                           f"各模拟 {res['sims']:,} 遍：",
                           f"From the same search results, AI built {ens['n']} models independently (each with its own "
                           f"estimates and choice of risks), {res['sims']:,} lives each:"),
@@ -409,31 +503,18 @@ def _g_conclusion(res, model, f, framing: str) -> str:
             lines.append(f"| {name} | {ol[m['best']]} | {cells} |")
         pooled = " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"])
         lines.append(f"| **{f.t('合并', 'Pooled')}** | **{ol[res['best']]}** | {pooled} |")
-    if framing:
-        lines += ["", framing]
-    if model.get("thin"):
-        lines += ["", f.t("> ⚠ 题目几乎没有给出这个人的具体情况，模型的每个数字都是按一般人估计的——这个结论说的是「一般情况下」，"
-                          "不是你的情况。补充收入、存款、原因和顾虑后再跑，结论才会是关于你的。",
-                          "> ⚠ The question says almost nothing about this person, so every number in the model is a "
-                          "general estimate — this is the answer for a typical case, not yours. Add income, savings, "
-                          "reasons and worries and run again for an answer about you.")]
-    if _subjective_share(model) >= 0.5:
-        lines += ["", f.t("> ⚠ 这道题的结果主要来自主观评分（0–10 分），适合比较两条路的方向和相对高低，不适合当作精确预测。",
-                          "> ⚠ This result rests mostly on subjective 0–10 scores: read it for direction and relative "
-                          "size, not as a precise forecast.")]
-    lines += ["", f.t("> 这是在明确假设下的模拟，不是预测；所有假设和来源见最后一节，改任何一个都会改变结论。",
-                      "> A simulation under stated assumptions, not a forecast; every assumption and its source is in "
-                      "the last section, and changing any of them changes the conclusion.")]
     return "\n".join(lines)
 
 
 def _g_outcomes(res, model, f) -> str:
-    lines = [f"## 2. {f.t('每条路的结果分布', 'How each option turns out')}", ""]
+    zh_title = "两条路怎么走" if len(res["options"]) == 2 else "各选项怎么走"
+    lines = [f"## 2. {f.t(zh_title, 'How the options play out')}", ""]
     H = res["horizon_months"]
+    n = res.get("sims_total") or res["sims"]
     lines.append(f.t(
-        f"同一个人放进 {res['sims']:,} 遍平行人生，每一遍把所有不确定的假设在合理区间里各抽一次，并抽出哪些事会发生、何时发生，"
+        f"共模拟 {n:,} 遍平行人生，每一遍把所有不确定的假设在合理区间里各抽一次，并抽出哪些事会发生、何时发生，"
         f"每个选项都用同一组随机数，所以差别只来自选项本身。看的是 {fmt_val('months', H, f)} 后的结果。",
-        f"The person is put into {res['sims']:,} parallel lives; each life draws every uncertain assumption within its "
+        f"Across {n:,} simulated lives, each life draws every uncertain assumption within its "
         f"range and which events happen and when. Every option uses the same draws, so differences come from the "
         f"options alone. Outcomes are measured after {fmt_val('months', H, f)}."))
     # Rows = dimensions, columns = options: the old one-row-per-option layout had
@@ -533,10 +614,10 @@ def _g_flips(res, model, f) -> str:
         return "\n".join(lines + [f.t("（只有一个选项，或没有可变动的假设。）", "(Only one option, or nothing uncertain to vary.)")])
     b = ol[res["best"]]
     lines.append(f.t(
-        f"把每个假设单独从下限调到上限（其余照常随机），看「{b}」比「{ol[run]}」更好的人生占比怎么变。"
-        f"占比跌破 50%，结论就反过来了。" + ("（在主模型上扫描。）" if res.get("ensemble") else ""),
-        f"Each assumption is moved from its low to its high end on its own (everything else still random), to see how "
-        f"the share of lives where \"{b}\" beats \"{ol[run]}\" changes. Below 50%, the conclusion reverses."
+        f"逐项把假设从下限调到上限（其余照常随机），记录「{b}」比「{ol[run]}」更好的人生占比。"
+        f"翻转点按两者的平均综合得分判断。" + ("（在主模型上扫描。）" if res.get("ensemble") else ""),
+        f"Selected assumptions are moved from low to high one at a time, with everything else still random. "
+        f"The table tracks how often \"{b}\" beats \"{ol[run]}\". Reversals are based on their average overall scores."
         + (" (Swept on the main model.)" if res.get("ensemble") else "")))
     has_share = all("share_low" in x for x in res["flips"])
     lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('当前', 'Assumed')} | {f.t('合理区间', 'Range')} | "
@@ -560,7 +641,6 @@ def _g_flips(res, model, f) -> str:
     if has_share:
         lines += ["", _exhibit({"type": "grouped_bars",
                                 "title": f.t(f"「{b}」更好的人生占比：假设取下限 vs 上限", f"Lives where \"{b}\" is better: assumption at low vs high"),
-                                "subtitle": f.t("低于 50% 表示结论反过来", "Below 50% the conclusion reverses"),
                                 "unit": "%", "categories": [short_label(x["label"]) for x in top],
                                 "series": [{"name": f.t("取下限", "At low"), "data": [round(x["share_low"] * 100, 1) for x in top]},
                                            {"name": f.t("取上限", "At high"), "data": [round(x["share_high"] * 100, 1) for x in top]}]})]
@@ -792,6 +872,10 @@ def _llm(complete_fn, use_llm):
         return None
 
 
+def _subsection(md: str) -> str:
+    return re.sub(r"^(#{2,5}) (?:\d+\. )?", r"\1# ", md, flags=re.M)
+
+
 def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str, Any],
                          assm_info: Dict[str, Any], agents_rec: Optional[Dict[str, Any]],
                          res: Dict[str, Any], complete_fn: Optional[CompleteFn] = None,
@@ -825,17 +909,28 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         return prange({**(model["params"].get(pid) or {}), "low": lo, "high": hi}, f)
 
     title = f.t("个人决策推演：", "Personal decision: ") + " vs ".join(o["label"] for o in res["options"])
-    parts = [
-        _g_conclusion(res, model, f, nar["framing"]),
-        _g_outcomes(res, model, f),
-        _g_costs(res, model, f),
-        _g_flips(res, model, f),
-        agents_section(agents_rec, f, pfmt, prng) if agents_rec else "",
-        _g_variants(res, model, f),
-        dr._sec_world(world, f, nar["world_note"]),
-        _g_assumptions(res, model, f),
+    conditions = [_subsection(_g_flips(res, model, f))] if res.get("flips") else []
+    if res.get("variants"):
+        conditions.append(_subsection(_g_variants(res, model, f)))
+    if not conditions:
+        conditions.append(f.t("本节没有补充的条件扫描或反事实结果。",
+                              "There are no additional sensitivity or what-if results."))
+    appendix = [
+        f"## {f.t('附录', 'Appendix')}",
+        _g_ensemble(res, f),
+        _subsection(agents_section(agents_rec, f, pfmt, prng)) if agents_rec else "",
+        _subsection(dr._sec_world(world, f, nar["world_note"])),
+        _subsection(_g_assumptions(res, model, f)),
     ]
-    md = fix_md(dr.protect_cjk_quotes(_renumber(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n")))
+    parts = [
+        _g_conclusion(res, model, f),
+        _g_outcomes(res, model, f),
+        _subsection(_g_costs(res, model, f)),
+        f"## 3. {f.t('哪些条件会改变判断', 'What could change the decision')}",
+        *conditions,
+        *appendix,
+    ]
+    md = fix_md(dr.protect_cjk_quotes(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n"))
     return {"title": title, "summary": concl, "markdown": md, "narrative_audit": nar["audit"]}
 
 

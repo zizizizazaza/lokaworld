@@ -1747,6 +1747,7 @@ export function createReport() {
     // Hidden clone so we can strip on-screen-only chrome without
     // disturbing the live document the user is reading.
     const clone = doc.cloneNode(true);
+    clone.querySelectorAll('details.report-appendix').forEach(appendix => { appendix.open = true; });
     clone.querySelectorAll(
       '.report-doc__actions, .report-doc__empty, .report-fab-stack'
     ).forEach(n => n.remove());

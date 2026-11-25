@@ -26,6 +26,7 @@ export async function downloadElementAsPdf({
   // Hidden clone so we can strip on-screen-only chrome without disturbing
   // the live document the user is reading.
   const clone = sourceEl.cloneNode(true);
+  clone.querySelectorAll('details.report-appendix').forEach(appendix => { appendix.open = true; });
   if (stripSelectors.length) {
     clone.querySelectorAll(stripSelectors.join(',')).forEach((n) => n.remove());
   }

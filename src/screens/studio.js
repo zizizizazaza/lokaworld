@@ -7607,6 +7607,7 @@ const _SANITIZE_ALLOWED_TAGS = new Set([
   'p', 'br', 'strong', 'b', 'em', 'i', 'u', 'code', 'pre', 'span', 'div',
   'ul', 'ol', 'li', 'blockquote', 'a', 'table', 'thead', 'tbody', 'tr',
   'th', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'sup', 'sub',
+  'details', 'summary',
 ]);
 // Attributes kept per tag. `style`/`class` are cosmetic-only and safe to keep
 // (CSP blocks any expression()-style vector); href is re-validated below. Any
@@ -8797,6 +8798,8 @@ function _injectStyles() {
   .st-rr-body{font-size:1rem; line-height:1.75; color:var(--st-ink);}
   .st-rr-body h1,.st-rr-body h2,.st-rr-body h3,.st-rr-body h4{font-family:'Source Serif 4',Georgia,serif; line-height:1.3; margin:1.3rem 0 .55rem;}
   .st-rr-body h1{font-size:1.28rem;} .st-rr-body h2{font-size:1.16rem;} .st-rr-body h3{font-size:1.06rem;}
+  .st-rr-body .report-appendix{margin-top:1.5rem; border-top:1px solid var(--st-line); padding-top:.9rem;}
+  .st-rr-body .report-appendix > summary{cursor:pointer; font-weight:600;}
   .st-rr-body p{margin:0 0 .8rem;}
   .st-rr-body ul,.st-rr-body ol{margin:0 0 .8rem 1.2rem; padding:0;}
   .st-rr-body li{margin-bottom:.35rem;}

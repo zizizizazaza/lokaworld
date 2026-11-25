@@ -742,12 +742,17 @@ def _answers(models, runs, consts, res, budget, seed, cancel_check=None) -> List
                 r["why"] = ("模型未指定互斥事件的具体结果。" if primary.get("lang") == "zh"
                             else "The model did not specify which exclusive outcome to count.")
             else:
-                lives = [l for m, run in zip(models, runs) if _has_event(m, ev) for l in run["lives"]]
+                matching = [run for m, run in zip(models, runs) if _has_event(m, ev)]
+                lives = [l for run in matching for l in run["lives"]]
+                r["models"] = len(matching)
+                r["applies_to"] = [o for o in opts if any(ev in l[o].get("_hits", {}) for l in lives)]
                 r["rate"] = {o: sum(l[o].get("_hits", {}).get(ev) is not None for l in lives) / len(lives)
                              for o in opts} if lives else {}
         elif a["how"] == "metric":
             mid = a["metric"]
-            lives = [l for m, run in zip(models, runs) if mid in (m.get("metrics") or []) for l in run["lives"]]
+            matching = [run for m, run in zip(models, runs) if mid in (m.get("metrics") or [])]
+            lives = [l for run in matching for l in run["lives"]]
+            r["models"] = len(matching)
             per = {}
             for o in opts:
                 xs = sorted(l[o]["_metrics"][mid] for l in lives if mid in (l[o].get("_metrics") or {}))
