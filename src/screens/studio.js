@@ -23,7 +23,7 @@ import {
   fetchRunTimeline, cancelWorkflowRun,
 } from '../lib/workflow_client.js';
 import {
-  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_CSS, emptyPersonal, personalBlocking,
+  PERSONAL_STAGES, PERSONAL_EXAMPLE, PERSONAL_EXAMPLES, PERSONAL_EXAMPLE_CARDS, PERSONAL_CSS, emptyPersonal, personalBlocking,
   personalPayload, variantPresets, personalCardHtml, personalRunHtml, personalFromBundle,
   normalizeCard, inputParsed, simEstimate, fmtPct, fmtMoney, fmtParam,
 } from './studio_personal.js';
@@ -2244,8 +2244,18 @@ export function createStudio(onExit, onProfile) {
         <span>${_esc(p.label)}</span>
       </button>`).join('');
     const active = personal ? null : HOME_PILLS.find((p) => p.id === homePill);
-    const egList = personal ? PERSONAL_EXAMPLES : (active ? active.egs : []);
-    const egs = egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '';
+    const egList = personal ? [] : (active ? active.egs : []);
+    const egs = personal
+      ? `<div class="${NS}-peg-grid">${PERSONAL_EXAMPLE_CARDS.map((c) => `
+          <button type="button" class="${NS}-peg" data-eg="${_esc(c.prompt)}">
+            <div class="${NS}-peg-top">
+              <span class="${NS}-peg-tag">${_esc(c.tag)}</span>
+              <span class="${NS}-peg-arrow">↗</span>
+            </div>
+            <div class="${NS}-peg-title">${_esc(c.title)}</div>
+            <div class="${NS}-peg-sum">${_esc(c.summary)}</div>
+          </button>`).join('')}</div>`
+      : (egList.length ? `<div class="${NS}-egs">${egList.map((e) => `<button type="button" class="${NS}-eg" data-eg="${_esc(e)}"><span>${_esc(e)}</span><i>→</i></button>`).join('')}</div>` : '');
     const placeholder = personal
       ? 'Describe the person, their numbers, and the choice they face…'
       : 'Describe a scenario, policy, or event…';
@@ -7264,6 +7274,18 @@ export function createStudio(onExit, onProfile) {
           });
         }
       };
+      const videoBtn = actionsRow.querySelector('[data-act="video"]');
+      let videoWatcher = null;
+      if (videoBtn && pid) {
+        import('../components/video_modal.js').then(({ watchVideoButton }) => {
+          videoWatcher = watchVideoButton({
+            btn: videoBtn,
+            projectId: pid,
+            projectTitle: (r && r.title) || 'Loka Analysis Report',
+            readonly: isShareMode(),
+          });
+        }).catch(() => {});
+      }
       actionsRow.addEventListener('click', async (e) => {
         const btn = e.target.closest(`.${NS}-rr-abtn`);
         if (!btn || btn.disabled) return;
@@ -7282,11 +7304,13 @@ export function createStudio(onExit, onProfile) {
             onDownloadPdf: () => runPdfDownload(title),
           });
         } else if (act === 'video') {
-          const { openVideoModal } = await import('../components/video_modal.js');
+          const { openVideoModal, applyVideoButtonState } = await import('../components/video_modal.js');
           openVideoModal({
             projectId: pid,
             projectTitle: title,
             readonly: isShareMode(),
+            onStatusChange: (data) => applyVideoButtonState(videoBtn, data),
+            onCloseWhileRunning: () => { if (videoWatcher) videoWatcher.triggerPoll(); },
           });
         }
       });
@@ -8900,6 +8924,29 @@ function _injectStyles() {
   .st-rr-abtn:disabled:hover{border-color:var(--st-line); color:var(--st-ink);}
   .st-rr-abtn--primary:disabled:hover{color:#fff;}
   .st-rr-abtn.is-copied{border-color:var(--st-ok); color:var(--st-ok);}
+  .st-rr-abtn.is-running{background:rgba(37,99,235,.08); border-color:rgba(37,99,235,.42); color:var(--st-accent);}
+  .st-rr-abtn.is-ready{background:rgba(16,185,129,.10); border-color:rgba(16,185,129,.45); color:#047857;}
+  .st-rr-abtn.is-ready:hover{background:rgba(16,185,129,.16); border-color:#059669; color:#065F46;}
+  .st-rr-abtn.is-error{background:rgba(239,68,68,.07); border-color:rgba(239,68,68,.40); color:#B91C1C;}
+  @keyframes st-spin{to{transform:rotate(360deg);}}
+  .st-spin{animation:st-spin .9s linear infinite;}
+  /* Personal decision home example cards */
+  .st-peg-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; width:100%; margin:18px 0 26px;}
+  .st-peg{display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:7px;
+    background:#fff; border:1px solid rgba(15,23,42,.09); border-radius:14px; padding:15px 16px;
+    cursor:pointer; font:inherit; color:var(--st-ink);
+    box-shadow:0 2px 8px rgba(15,23,42,.03);
+    transition:transform .16s ease, border-color .16s ease, box-shadow .16s ease;}
+  .st-peg:hover{transform:translateY(-2px); border-color:rgba(37,99,235,.42);
+    box-shadow:0 10px 24px rgba(15,23,42,.08);}
+  .st-peg-top{display:flex; align-items:center; justify-content:space-between; width:100%; gap:8px;}
+  .st-peg-tag{font-size:11px; font-weight:700; letter-spacing:.03em; color:#1D4ED8;
+    background:rgba(37,99,235,.08); padding:3px 9px; border-radius:999px;}
+  .st-peg-arrow{font-size:13px; color:#94A3B8; transition:transform .16s ease, color .16s ease;}
+  .st-peg:hover .st-peg-arrow{color:#1D4ED8; transform:translate(2px,-2px);}
+  .st-peg-title{font-size:14.5px; font-weight:700; line-height:1.3; color:#0F172A;}
+  .st-peg-sum{font-size:12.5px; line-height:1.48; color:#64748B;}
+  @media (max-width:760px){ .st-peg-grid{grid-template-columns:1fr;} }
   /* Jump to top/bottom FABs — bottom-left of the work panel, ported from the
      #report page. Hidden until useful; pure opacity/transform transitions. */
   .st-rr-fabs{position:absolute; right:16px; bottom:16px; display:flex; flex-direction:column; gap:6px; z-index:5;}

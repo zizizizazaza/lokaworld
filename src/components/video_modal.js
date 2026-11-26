@@ -111,11 +111,110 @@ function _injectStyles() {
     }
     .${NS}__btn--primary:hover { background: #1E40AF; }
     .${NS}__btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .${NS}-toast {
+      position: fixed; right: 22px; bottom: 22px; z-index: 9998;
+      display: flex; align-items: center; gap: 10px;
+      background: #0F172A; color: #F8FAFC;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 999px; padding: 10px 18px;
+      font-family: "Inter Tight", "Inter", -apple-system, sans-serif;
+      font-size: 13.5px; font-weight: 600; cursor: pointer;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35);
+      animation: ${NS}-pop 200ms cubic-bezier(.2,.8,.2,1);
+    }
+    .${NS}-toast:hover { background: #1E293B; }
+    .${NS}-toast-dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #10B981; box-shadow: 0 0 10px rgba(16, 185, 129, 0.9);
+    }
   `;
   document.head.appendChild(style);
 }
 
-export function openVideoModal({ projectId, projectTitle = '', readonly = false }) {
+const _ICON_VIDEO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>';
+const _ICON_SPIN = '<svg class="st-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
+const _ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
+export function applyVideoButtonState(btn, data) {
+  if (!btn || !btn.isConnected) return;
+  const st = data?.status || 'idle';
+  btn.classList.remove('is-running', 'is-ready', 'is-error');
+  if (st === 'queued' || st === 'running') {
+    const pct = Math.max(1, Math.min(99, Math.round(data?.progress || 5)));
+    btn.classList.add('is-running');
+    btn.innerHTML = `${_ICON_SPIN}<span>Video · ${pct}%</span>`;
+    btn.title = data?.stage || 'Rendering explainer video in background...';
+  } else if (st === 'done') {
+    btn.classList.add('is-ready');
+    btn.innerHTML = `${_ICON_PLAY}<span>Watch Video</span>`;
+    btn.title = 'Explainer video ready — click to watch or download';
+  } else if (st === 'error') {
+    btn.classList.add('is-error');
+    btn.innerHTML = `${_ICON_VIDEO}<span>Video · Retry</span>`;
+    btn.title = data?.error || 'Video generation failed — click to retry';
+  } else {
+    btn.innerHTML = `${_ICON_VIDEO}<span>Video</span>`;
+    btn.title = 'Generate a narrated explainer video from this report';
+  }
+}
+
+function _showReadyToast(onClick) {
+  _injectStyles();
+  const prev = document.querySelector(`.${NS}-toast`);
+  if (prev) prev.remove();
+  const t = document.createElement('button');
+  t.type = 'button';
+  t.className = `${NS}-toast`;
+  t.innerHTML = `<span class="${NS}-toast-dot"></span><span>Explainer video ready — Click to watch</span>`;
+  t.addEventListener('click', () => { t.remove(); if (onClick) onClick(); });
+  document.body.appendChild(t);
+  setTimeout(() => { if (t.isConnected) t.remove(); }, 10000);
+}
+
+export function watchVideoButton({ btn, projectId, projectTitle = '', readonly = false }) {
+  if (!btn || !projectId) return { triggerPoll: () => {} };
+  let timer = null;
+  let wasRunning = false;
+  const req = (path) => (readonly ? fetch(withShareToken(path)) : authFetch(path));
+
+  async function check() {
+    if (!btn.isConnected) return;
+    try {
+      const res = await req(`/api/project/${encodeURIComponent(projectId)}/report/video/status`);
+      const json = await res.json().catch(() => ({}));
+      const data = json?.data || {};
+      if (!btn.isConnected) return;
+      applyVideoButtonState(btn, data);
+      if (data.status === 'queued' || data.status === 'running') {
+        wasRunning = true;
+        timer = setTimeout(check, 2500);
+      } else if (data.status === 'done' && wasRunning) {
+        wasRunning = false;
+        // Only pop toast when the modal is NOT already open
+        if (!document.querySelector(`.${NS}`)) {
+          _showReadyToast(() => openVideoModal({
+            projectId,
+            projectTitle,
+            readonly,
+            onStatusChange: (d) => applyVideoButtonState(btn, d),
+            onCloseWhileRunning: () => { wasRunning = true; check(); },
+          }));
+        }
+      }
+    } catch (_) { /* silent background poll */ }
+  }
+
+  check();
+  return {
+    triggerPoll: () => {
+      if (timer) clearTimeout(timer);
+      wasRunning = true;
+      check();
+    },
+  };
+}
+
+export function openVideoModal({ projectId, projectTitle = '', readonly = false, onStatusChange = null, onCloseWhileRunning = null }) {
   _injectStyles();
   const prev = document.querySelector(`.${NS}`);
   if (prev) prev.remove();
@@ -123,6 +222,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false 
   let closed = false;
   let pollTimer = null;
   let blobUrl = '';
+  let lastStatus = 'idle';
 
   const overlay = document.createElement('div');
   overlay.className = NS;
@@ -156,6 +256,9 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false 
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    if ((lastStatus === 'queued' || lastStatus === 'running') && onCloseWhileRunning) {
+      onCloseWhileRunning();
+    }
   }
   function onKey(e) { if (e.key === 'Escape') close(); }
   document.addEventListener('keydown', onKey);
@@ -227,6 +330,8 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false 
       const json = await res.json().catch(() => ({}));
       const data = json?.data || {};
       if (closed) return;
+      lastStatus = data.status || 'idle';
+      if (onStatusChange) onStatusChange(data);
       if (data.status === 'done') {
         await renderDone(data);
         return;
@@ -266,6 +371,8 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false 
         return;
       }
       const data = json.data || {};
+      lastStatus = data.status || 'queued';
+      if (onStatusChange) onStatusChange(data);
       if (data.status === 'done') {
         await renderDone(data);
         return;

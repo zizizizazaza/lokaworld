@@ -43,6 +43,27 @@ export const PERSONAL_EXAMPLES = [
     + "Do I move with them, stay and try long distance for a year, or ask them to turn it down?",
 ];
 
+export const PERSONAL_EXAMPLE_CARDS = [
+  {
+    tag: 'Startup vs Job',
+    title: '5th product or $150k offer?',
+    summary: '38yo · 4 past misses · $40k saved · 18-month runway vs stable $150k/yr salary.',
+    prompt: PERSONAL_EXAMPLES[0],
+  },
+  {
+    tag: 'MBA vs Promotion',
+    title: 'Two-year MBA or stay?',
+    summary: '29yo PM · $9k/mo · $150k saved · $200k tuition & living vs long-term ceiling.',
+    prompt: PERSONAL_EXAMPLES[1],
+  },
+  {
+    tag: 'Life & Relocation',
+    title: 'Move with partner or stay?',
+    summary: '6 years together · love current job · relocate, try 1-yr long distance, or decline.',
+    prompt: PERSONAL_EXAMPLES[2],
+  },
+];
+
 // v1 compatibility: the startup profile fields (old cards / restored v1 runs).
 export const PROFILE_FIELDS = [
   { k: 'age', label: 'Age', unit: 'years' },
