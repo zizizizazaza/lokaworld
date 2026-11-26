@@ -647,10 +647,12 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     from app.services import data_adapter
     payload = data_adapter.build_report_payload(report_md=md, requirement=Q, report_json={"outline": {"title": "t"}})
     assert [s["title"] for s in payload["sections"]] == [
-        "结论", "各方案差在哪", "哪些条件会改变判断", "做决定前，先核实什么",
+        "结论", "各方案差在哪", "关键风险与情景变化", "推演中的现实摩擦", "做决定前，先核实什么",
     ]
     assert "故事线里的关键转折" not in payload["sections"][1]["body"]
-    assert all('class="inline-exhibit"' not in s["body"] for s in payload["sections"][:3])
+    assert 'class="inline-exhibit"' in payload["sections"][1]["body"]
+    assert 'class="inline-exhibit"' not in payload["sections"][0]["body"]
+    assert 'class="inline-exhibit"' not in payload["sections"][2]["body"]
     assert "向商学院就业办确认可参加哪些校招和实习" in payload["sections"][-1]["body"]
     appendix = payload["sections"][-1]["body"].split('<details class="report-appendix"><summary>附录</summary>')[1]
     assert "Agent 推演" in appendix and "故事线里的关键转折" in appendix and "参数" in appendix and "</details>" in appendix
@@ -720,8 +722,9 @@ def test_report_answers_the_cost_question_without_substituting_a_leaderboard():
     assert "哪个方案整体更好" not in conclusion and "5,795" not in conclusion
     assert "6,992" not in conclusion and "没有按所问的指标给出结果" in conclusion
     assert sections[1]["title"] == "这次比较用了哪些条件"
-    assert "期末净资产" in sections[3]["body"].split("<details")[1]
-    assert "先补算缺失的结果" in sections[3]["body"].split("<details")[0]
+    assert sections[-1]["title"] == "做决定前，先核实什么"
+    assert "期末净资产" in sections[-1]["body"].split("<details")[1]
+    assert "先补算缺失的结果" in sections[-1]["body"].split("<details")[0]
 
 
 def test_report_flags_a_payment_scenario_that_reuses_the_baseline_amount():
@@ -778,4 +781,135 @@ def test_cash_gap_in_member_models_qualifies_the_headline_and_next_checks():
     assert "暂定结果" in sections[0]["body"] and "合并了 3 个模型" in sections[0]["body"]
     assert "「MBA」有 2 个模型" in sections[0]["body"] and "期末净资产和综合比较" in sections[0]["body"]
     assert "典型缺口约 19 万元–21.5 万元" in sections[0]["body"]
-    assert "资金见底后的安排" in sections[3]["body"] and "核实哪笔开支可以停" in sections[3]["body"]
+    assert "资金见底后的安排" in sections[-1]["body"] and "核实哪笔开支可以停" in sections[-1]["body"]
+
+
+def test_spending_request_binds_without_funding_when_no_money_ledger_or_with_duration():
+    from app.services.personal import code_builder as cb
+
+    intake = {
+        "lang": "zh",
+        "options": [{"id": "o1", "label": "现在领养狗"}, {"id": "o2", "label": "这6个月先不养狗"}],
+        "dimensions": [{"id": "cost_6m", "label": "6个月总花费", "kind": "measure", "unit": "money",
+                        "better": "lower", "fixed": True, "measure_kind": "spending"}],
+        "inputs": [{"id": "months", "label": "观察期", "unit": "months", "value": 6, "stated": True}],
+        "answer_requests": [
+            {"id": "req1", "kind": "spending", "q": "两个方案6个月内各花多少钱？", "duration_input": "months"},
+        ],
+    }
+    params = {"months": {"id": "months", "kind": "months", "used": True, "value": 6, "low": 6, "high": 6}}
+    cleaned, errs = cb.clean_answers([
+        {"request": "req1", "q": "两个方案6个月内各花多少钱？", "how": "metric",
+         "metric": "cost_6m", "unit": "money", "funding": "spending"},
+    ], params, set(), intake)
+    assert not errs
+    bound, issues = cb.bind_answer_requests(cleaned, params, intake)
+    assert not issues
+    req1 = next(a for a in bound if a.get("request") == "req1")
+    assert req1["how"] == "metric" and req1["metric"] == "cost_6m"
+
+
+def test_scoped_spending_deduplicates_redundant_what_if_request():
+    question = "两个方案6个月内各花多少钱？如果方案A还需要请人照护4个月，每月另外450元，方案A在这个情景的6个月总花费是多少？"
+    variants = [{"key": "care", "label": "方案A请人照护4个月", "q": "如果方案A还需要请人照护4个月，每月另外450元",
+                 "change": {"care_months": 4}, "confirmed": True}]
+    options = [{"id": "o1", "label": "方案A：现在领养狗"}, {"id": "o2", "label": "方案B：这6个月先不养狗"}]
+    raw = [
+        {"q": "两个方案6个月内各花多少钱", "kind": "spending"},
+        {"q": "方案A在这个情景的6个月总花费是多少", "kind": "spending"},
+    ]
+    reqs = dm.answer_requests(question, raw=raw, variants=variants, options=options)
+    kinds = [r["kind"] for r in reqs]
+    assert "what_if" not in kinds
+    assert kinds == ["spending", "spending"]
+    assert reqs[1].get("variant_key") == "care"
+
+
+def test_hybrid_decision_keeps_headline_outcomes_and_checks():
+    from app.services.data_adapter import md_to_sections
+    from app.services.personal import report_v2 as rv
+
+    m = mba_model()
+    r = ge.run_model(m, sims=60, with_flips=True)
+    r["answers"] = [
+        {"q": "该辞职读MBA还是继续工作？", "how": "compare"},
+        {"q": "两年少拿多少工资？", "how": "metric", "request": "req1", "request_kind": "income_forgone",
+         "label": "放弃的工资", "unit": "money", "values": {"o1": {"p10": 180000, "p50": 200000, "p90": 220000}}},
+        {"q": "如果奖学金减免一半呢？", "how": "what_if", "request": "req2", "request_kind": "what_if",
+         "best": "o1", "base_shares": {"o1": 0.45, "o2": 0.55}, "shares": {"o1": 0.65, "o2": 0.35}},
+    ]
+    report = rv.build_generic_report(Q, _intake(), {}, {"model": m}, None, r, use_llm=False)
+    sections = md_to_sections(report["markdown"])
+    assert sections[0]["title"] == "结论"
+    assert "该辞职读MBA还是继续工作？" in sections[0]["body"]
+    assert "20 万元" in sections[0]["body"]
+    assert "改动后「MBA」" in sections[0]["body"]
+    assert "没有按所问的指标给出结果" not in sections[0]["body"]
+    assert sections[1]["title"] == "各方案差在哪"
+    assert 'class="inline-exhibit"' in sections[1]["body"]
+    assert sections[-1]["title"] == "做决定前，先核实什么"
+    assert "先补算缺失的结果" not in sections[-1]["body"]
+
+
+def test_pure_cost_report_with_measure_dimension_shows_comparison_chart_and_checks():
+    from app.services.data_adapter import md_to_sections
+    from app.services.personal import code_builder as cb
+    from app.services.personal import report_v2 as rv
+
+    question = "两个方案6个月内各花多少钱？"
+    card = {
+        "currency": "CNY",
+        "options": [{"label": "现在领养狗"}, {"label": "这6个月先不养狗"}],
+        "dimensions": [{"id": "cost_6m", "label": "6个月总花费", "kind": "measure", "unit": "money",
+                        "better": "lower", "fixed": True, "measure_kind": "spending"}],
+        "inputs": [
+            {"id": "adopt_fee", "label": "领养一次性费用", "value": 1200, "unit": "money", "stated": True},
+            {"id": "monthly_cost", "label": "每月固定养狗费用", "value": 600, "unit": "money_per_month", "stated": True},
+        ],
+        "answer_requests": [{"kind": "spending", "q": "两个方案6个月内各花多少钱"}],
+    }
+    intake = dm.normalize_card(card, question)
+    obj = {
+        "horizon_months": 6,
+        "params": [
+            {"id": "adopt_fee", "label": "领养一次性费用", "kind": "money", "role": "cost", "per": "once", "value": 1200, "low": 1200, "high": 1200},
+            {"id": "monthly_cost", "label": "每月固定养狗费用", "kind": "money", "role": "cost", "per": "month", "value": 600, "low": 600, "high": 600},
+        ],
+        "answers": [
+            {"request": "req1", "q": "两个方案6个月内各花多少钱", "how": "metric", "metric": "cost_6m", "unit": "money"},
+        ],
+    }
+    code = """def path(life, option):
+    if option == "o1":
+        return {"cost_6m": life.p("adopt_fee") + life.p("monthly_cost") * 6}
+    return {"cost_6m": 0}
+"""
+    model, errs = cb.assemble(obj, code, intake, [])
+    assert not errs
+    res = ge.run_model(model, sims=30, with_flips=False)
+    report = rv.build_generic_report(question, intake, {}, {"model": model}, None, res, use_llm=False)
+    sections = md_to_sections(report["markdown"])
+    assert "4,800 元" in sections[0]["body"]
+    assert sections[1]["title"] == "各方案差在哪"
+    assert 'class="inline-exhibit"' in sections[1]["body"]
+    assert "领养一次性费用" in sections[1]["body"]
+    assert [s["title"] for s in sections] == ["结论", "各方案差在哪", "做决定前，先核实什么"]
+    assert "题目指定的情景已在结论中逐项列出" not in report["markdown"]
+
+
+def test_additive_what_if_input_defaults_to_zero_in_baseline():
+    question = "方案A现在领养狗，一次性1200元，每月600元；方案B先不养。如果方案A还需要请人照护4个月，每月另外450元，总花费是多少？"
+    card = {
+        "kind": "decision", "currency": "CNY",
+        "options": [{"label": "现在领养狗"}, {"label": "先不养狗"}],
+        "dimensions": [{"id": "cost", "label": "6个月总花费", "kind": "measure", "unit": "money", "better": "lower"}],
+        "inputs": [
+            {"id": "adopt_fee", "label": "领养一次性费用", "value": 1200, "unit": "money", "stated": True},
+            {"id": "care_months", "label": "请人照护月数", "value": 4, "unit": "months", "stated": True},
+        ],
+        "variants": [{"key": "v1", "label": "方案A增加4个月照护",
+                      "q": "如果方案A还需要请人照护4个月，每月另外450元", "change": {"care_months": 4}}],
+    }
+    intake = dm.normalize_card(card, question)
+    care = next(i for i in intake["inputs"] if i["id"] == "care_months")
+    assert care["value"] == 0.0 and care["stated"] is True

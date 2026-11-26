@@ -436,7 +436,7 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
         per[o] = {"dims": dd, "utility_mean": sum(utils[o]) / n, "p_best": best_count[o] / n,
                   "switch_rate": sum(1 for l in lives if l[o]["switched"]) / n,
                   "event_rates": ev_rate}
-        if lives and "_parts" in lives[0][o]:
+        if lives and all("_parts" in l[o] for l in lives):
             # what the money at the horizon is made of (means add up to the mean)
             per[o]["money_parts"] = {k: sum(l[o]["_parts"][k] for l in lives) / n
                                      for k in ("cash", "assets", "debts")}

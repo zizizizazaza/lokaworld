@@ -746,6 +746,28 @@ def _asks_for_numbers(answers):
     ) or str(a.get("request_kind", "")).startswith("cash_") for a in answers)
 
 
+def _norm_q(text):
+    return re.sub(r"\s+", "", str(text or "")).casefold().strip("。？?！!")
+
+
+def _is_hybrid_decision(res, model, answers):
+    """True when the user asks a broader trade-off decision alongside numeric subquestions."""
+    if res.get("fixed_cash_schedule"):
+        return False
+    if any(a.get("request_kind") in ("threshold", "ordinal_threshold", "risks", "event") for a in answers):
+        return True
+    numeric_qs = {_norm_q(a.get("q")) for a in answers if _asks_for_numbers([a])}
+    generic_qs = {_norm_q("哪个方案整体更好？"), _norm_q("Which option is better overall?")}
+    has_distinct_compare = any(
+        a.get("how") == "compare" and a.get("q")
+        and _norm_q(a.get("q")) not in generic_qs
+        and _norm_q(a.get("q")) not in numeric_qs
+        for a in res.get("answers") or []
+    )
+    has_non_money_dim = any(d.get("kind") == "score" for d in model.get("dimensions") or [])
+    return has_distinct_compare and has_non_money_dim
+
+
 def _unchanged_scenario(variant, model):
     change = variant.get("change") or {}
     params = variant.get("change_params") or model["params"]
@@ -772,10 +794,14 @@ def _reader_answer(answer, res, model, f, *, focused=False):
     return _answer_text(answer, res, model, f, brief=bool(answer.get("request")))
 
 
-def _g_conclusion(res, model, f, *, answers, headline, focused) -> str:
+def _g_conclusion(res, model, f, *, answers, headline, focused, framing="") -> str:
     lines = [f"## 1. {f.t('结论', 'Conclusion')}", ""]
     if (res.get("comparison") or {}).get("mode") == "unverified":
         return "\n".join(lines + [headline])
+    if framing:
+        lines.append(_inline(framing))
+        if not focused or answers:
+            lines.append("")
     if not focused:
         main = next((a for a in res.get("answers") or [] if a.get("q") and a.get("how") == "compare"), None)
         if main and main.get("q") not in ("哪个方案整体更好？", "Which option is better overall?"):
@@ -813,7 +839,27 @@ def _g_ensemble(res, f) -> str:
     return "\n".join(lines)
 
 
-def _g_outcomes(res, model, f, *, details=True) -> str:
+def _dim_exhibit(d, res, f):
+    conv = f.money_axis if d["kind"] == "money" else (lambda v: round(v, 2))
+    unit = {"money": f.money_axis_unit, "score": "/10"}.get(d["kind"], d.get("unit"))
+    if d["kind"] == "measure" and unit == "money":
+        unit = f.cur
+    lower = d.get("better") == "lower"
+    order = ((("p90", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p10", "好的 10%", "Best 10%"))
+             if lower else
+             (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p90", "好的 10%", "Best 10%")))
+    if d.get("fixed"):
+        order = (("p50", "按题设计算", "Calculated from stated inputs"),)
+    return _exhibit({
+        "type": "grouped_bars",
+        "title": dlabel(d, f),
+        "unit": unit,
+        "categories": [short_label(o["label"], 10) for o in res["options"]],
+        "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
+                   for k, n_zh, n_en in order]})
+
+
+def _g_outcomes(res, model, f, *, details=True, include_chart=False) -> str:
     lines = [f"## 2. {f.t('各方案差在哪', 'How the options compare')}", ""]
     H = res["horizon_months"]
     if res.get("fixed_cash_schedule"):
@@ -852,30 +898,17 @@ def _g_outcomes(res, model, f, *, details=True) -> str:
             cells.append(cell)
         lines.append(f"| {dlabel(d, f)} | " + " | ".join(cells) + " |")
     if not details:
+        if include_chart and dims:
+            primary = (next((d for d in dims if d["kind"] == "measure"), None)
+                       or next((d for d in dims if d["kind"] == "money"), None)
+                       or dims[0])
+            lines += ["", _dim_exhibit(primary, res, f)]
         return "\n".join(lines)
     if not res.get("comparison"):
         lines.append(f"| {f.t('综合最优的比例', 'Best overall')} | " +
                      " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
     for d in dims:
-        conv = f.money_axis if d["kind"] == "money" else (lambda v: round(v, 2))
-        unit = {"money": f.money_axis_unit, "score": "/10"}.get(d["kind"], d.get("unit"))
-        if d["kind"] == "measure" and unit == "money":
-            unit = f.cur
-        # "Worst / best 10%" depend on the direction: for a lower-is-better
-        # dimension (pressure, risk) the low end p10 is the GOOD tail.
-        lower = d.get("better") == "lower"
-        order = ((("p90", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p10", "好的 10%", "Best 10%"))
-                 if lower else
-                 (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p90", "好的 10%", "Best 10%")))
-        if d.get("fixed"):
-            order = (("p50", "按题设计算", "Calculated from stated inputs"),)
-        lines += ["", _exhibit({
-            "type": "grouped_bars",
-            "title": dlabel(d, f),
-             "unit": unit,
-            "categories": [short_label(o["label"], 10) for o in res["options"]],
-            "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
-                       for k, n_zh, n_en in order]})]
+        lines += ["", _dim_exhibit(d, res, f)]
     if not res.get("comparison"):
         lines += ["", _exhibit({"type": "comparison", "title": f.t("综合最优的比例", "Share of lives where each option is best"),
                                  "unit": "%", "series": [{"label": o["label"], "value": round(res["per_option"][o["id"]]["p_best"] * 100, 1),
@@ -1116,25 +1149,76 @@ def _g_before_deciding(checks, actions, f) -> str:
     return "\n".join(lines)
 
 
-def _g_input_basis(model, f):
-    lines = [f"## 2. {f.t('这次比较用了哪些条件', 'Inputs behind the comparison')}", ""]
+def _g_input_basis_lines(model, f):
     provided = [p for p in model["params"].values()
                 if p.get("source_kind") == "user" and p.get("used") is not False and p.get("value") is not None]
-    if not provided:
-        return "\n".join(lines + [f.t("这次计算采用的数值和假设见附录。",
-                                      "The appendix lists the values and assumptions used in this run.")])
+    out = []
     for p in provided[:6]:
         if p["kind"] == "money":
             amount_f = Fmt("zh" if f.zh else "en", p.get("currency") or f.cur)
             value = fmt_measure("money", p["value"], amount_f)
         else:
             value = pval(p, p["value"], f)
-        lines.append(f"- **{_inline(p['label'])}** {value}")
-    return "\n".join(lines)
+        out.append(f"- **{_inline(p['label'])}** {value}")
+    return out
+
+
+def _g_input_basis(model, f):
+    lines = [f"## 2. {f.t('这次比较用了哪些条件', 'Inputs behind the comparison')}", ""]
+    items = _g_input_basis_lines(model, f)
+    if not items:
+        return "\n".join(lines + [f.t("这次计算采用的数值和假设见附录。",
+                                      "The appendix lists the values and assumptions used in this run.")])
+    return "\n".join(lines + items)
 
 
 def _g_readable_conditions(res, model, f, answers, focused):
-    lines = [f"## 3. {f.t('哪些条件会改变判断', 'What could change the decision')}", ""]
+    lines = [f"## 3. {f.t('关键风险与情景变化', 'Key risks and what could change the decision')}", ""]
+    ol = _olbl(res)
+    if not res.get("fixed_cash_schedule"):
+        # Surface top declared events with non-trivial probability (avoiding raw keys)
+        ev_labels = {e["id"]: e["label"] for e in model.get("events") or []
+                     if e.get("declared") is not False and e.get("label")}
+        risk_rows = []
+        for o in res.get("options") or []:
+            rates = (res.get("per_option") or {}).get(o["id"], {}).get("event_rates") or {}
+            for eid, rate in rates.items():
+                if eid in ev_labels and 0.05 <= rate < 0.995:
+                    risk_rows.append((rate, o["label"], ev_labels[eid]))
+        risk_rows.sort(key=lambda row: row[0], reverse=True)
+        seen_ev = set()
+        for rate, opt_lbl, ev_lbl in risk_rows:
+            if (opt_lbl, ev_lbl) in seen_ev:
+                continue
+            seen_ev.add((opt_lbl, ev_lbl))
+            lines.append(f.t(
+                f"- **关键事件：{_inline(ev_lbl)}** 模拟中「{_inline(opt_lbl)}」发生的概率约为 {f.pct(rate)}。",
+                f'- **Key event: {_inline(ev_lbl)}** Occurs in about {f.pct(rate)} of simulated lives under "{_inline(opt_lbl)}".',
+            ))
+            if len(seen_ev) >= 2:
+                break
+        # Surface downside tail (worst 10%) for the primary uncertain money/measure dimension
+        if not focused:
+            invalid = (res.get("comparison") or {}).get("invalid_dimensions") or []
+            primary = next((d for d in model.get("dimensions") or []
+                            if d["id"] not in invalid and d["kind"] in ("money", "measure") and not d.get("fixed")), None)
+            if primary:
+                tail_key = "p90" if primary.get("better") == "lower" else "p10"
+                parts = []
+                spread = False
+                for o in res.get("options") or []:
+                    st = (res.get("per_option") or {}).get(o["id"], {}).get("dims", {}).get(primary["id"])
+                    if st and st.get("p10") != st.get("p90"):
+                        spread = True
+                    if st and st.get(tail_key) is not None:
+                        parts.append(f.t(f"「{o['label']}」为 {fmt_dim(primary, st[tail_key], f)}",
+                                         f'"{o["label"]}" {fmt_dim(primary, st[tail_key], f)}'))
+                if spread and parts:
+                    sep = "，" if f.zh else "; "
+                    lines.append(f.t(
+                        f"- **最差 10% 情景下的{dlabel(primary, f)}** {sep.join(parts)}。",
+                        f"- **Worst 10% outcome ({dlabel(primary, f)})** {sep.join(parts)}.",
+                    ))
     mentioned = {key for a in answers for key in (a.get("variant"), a.get("variant_key")) if key}
     already_covered = False
     for v in res.get("variants") or []:
@@ -1153,14 +1237,15 @@ def _g_readable_conditions(res, model, f, answers, focused):
         elif v.get("cash_overview"):
             detail = _cash_overview_text(v["cash_overview"], res, f)
         elif not focused and v.get("best"):
-            best = _inline(_olbl(res)[v["best"]])
+            best = _inline(ol[v["best"]])
             detail = f.t(f"改动后，按本次比较标准，「{best}」领先。",
                          f'Under the comparison criteria, "{best}" leads after the change.')
         else:
             detail = f.t("这次试算没有算出所问的结果。", "This trial did not calculate the requested outcome.")
         lines.append(f"- **{label}** {detail}")
-    if not focused and res.get("runner_up"):
-        option = _inline(_olbl(res)[res["runner_up"]])
+    has_measure_dim = any(d.get("kind") == "measure" for d in model.get("dimensions") or [])
+    if (not focused or has_measure_dim) and not res.get("fixed_cash_schedule") and res.get("runner_up"):
+        option = _inline(ol[res["runner_up"]])
         for flip in [x for x in res.get("flips") or [] if x.get("flip_at") is not None][:3]:
             p = model["params"].get(flip["param"])
             if not p:
@@ -1171,14 +1256,64 @@ def _g_readable_conditions(res, model, f, answers, focused):
             lines.append(f.t(f"- 「{label}」{'高于' if up else '低于'}约 {at} 时，试算中「{option}」领先。",
                              f'- When {label} is {"above" if up else "below"} about {at}, "{option}" leads in the trial.'))
     if len(lines) == 2:
-        if already_covered:
-            lines.append(f.t("题目指定的情景已在结论中逐项列出。", "The conclusion addresses each scenario from the question."))
-        elif res.get("flips") and not focused:
+        if res.get("flips") and not focused:
             lines.append(f.t("在这次试过的区间里，各方案的领先关系没有改变。",
                              "The leading option did not change within the tested ranges."))
+        elif already_covered:
+            return ""
         else:
-            lines.append(f.t("这次没有得到可用于判断的额外情景结果。",
-                             "This run did not produce additional scenario results that could change the decision."))
+            return ""
+    return "\n".join(lines)
+
+
+def _trim_sentences(text: str, max_chars: int = 160) -> str:
+    t = _inline(text)
+    if len(t) <= max_chars:
+        return t
+    parts = re.split(r"(?<=[。！？.!?])\s*", t)
+    acc = ""
+    for p in parts:
+        if not p:
+            continue
+        cand = (acc + (" " if acc and not acc.endswith(("。", "！", "？")) else "") + p).strip()
+        if len(cand) <= max_chars or not acc:
+            acc = cand
+        else:
+            break
+    return acc if len(acc) <= max_chars + 20 else acc[:max_chars - 1].rstrip("，,；; ") + "…"
+
+
+def _g_agent_insights(rec, model, f, world_note: str = "") -> str:
+    """Concise main-body summary of the real-world friction surfaced by agents."""
+    if model.get("fixed_cash_schedule") or not rec:
+        return ""
+    stories = rec.get("storylines") or []
+    if not stories:
+        return ""
+    lines = [f"## 4. {f.t('推演中的现实摩擦', 'Real-world friction from the simulation')}", ""]
+    if world_note:
+        lines += [_inline(world_note), ""]
+    bullets = []
+    for s in stories[:3]:
+        path = f.t(f"（{_inline(s['path'])}）", f" ({_inline(s['path'])})") if s.get("path") else ""
+        nar_text = _trim_sentences(s.get("narrative") or "", 160)
+        if nar_text:
+            bullets.append(f"- **{_inline(s['label'])}{path}** {nar_text}")
+            continue
+        # Fallback to first recorded turning point or decision when no LLM narrative
+        detail = ""
+        for rd in s.get("log") or []:
+            decision = rd.get("decision") or {}
+            choice = decision.get("choice_label") if decision.get("ok") is not False else None
+            if choice:
+                detail = f.t(f"{_inline(rd['label'])}，当事人选择「{_inline(choice)}」。",
+                             f'At {_inline(rd["label"])}, the person chose "{_inline(choice)}".')
+                break
+        if detail:
+            bullets.append(f"- **{_inline(s['label'])}{path}** {detail}")
+    if not bullets:
+        return ""
+    lines.extend(bullets)
     return "\n".join(lines)
 
 
@@ -1443,7 +1578,7 @@ def _nar_sys(lang: str) -> str:
         "to these verification steps. Use the corresponding check keys, or return {} when absent.\n"
         "Return ONLY this JSON object:\n"
         "{\n"
-        '  "framing": "2-3 sentences: what drives the conclusion",\n'
+        '  "framing": "2-3 concise sentences explaining the core trade-off behind the conclusion in plain language (what each option gains or risks)",\n'
         '  "stories": {"<storyline key>": "3-4 sentences, second person, retelling that storyline from its rounds and what the people said"},\n'
         '  "world_note": "1-2 sentences on which people/organisations matter most and why",\n'
         '  "checks": {"<decision check key>": "one short sentence on exactly what to ask, measure, or look up"}\n'
@@ -1540,22 +1675,23 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
     f = Fmt(lang, model.get("currency") or "USD")
     ol = _olbl(res)
     answers = _reader_answers(res)
-    focused = _asks_for_numbers(answers)
+    focused = _asks_for_numbers(answers) and not _is_hybrid_decision(res, model, answers)
     unverified = (res.get("comparison") or {}).get("mode") == "unverified"
+    checks = _decision_checks(res, model, f, agents_rec)
     if focused:
         main = next(a for a in answers if _asks_for_numbers([a]))
         concl = conclusion_generic(res, model, f) if unverified else _reader_answer(main, res, model, f, focused=True)
         missing = unverified or any(a.get("how") == "cannot" or
                       (_asks_for_numbers([a]) and (not a.get("values") or _unchanged_scenario(
                           _answer_variant(a, res) or {}, model))) for a in answers)
-        checks = ([{"key": "1", "label": f.t("先补算缺失的结果", "Calculate the missing results"),
-                    "evidence": "", "role": False,
-                    "action": f.t("按题目给定的期间和条件重新核算，再用同一口径比较各方案。",
-                                  "Use the period and conditions in the question, then compare the options on the same basis.")}]
-                  if missing else [])
+        if missing:
+            checks = [{"key": "0", "label": f.t("先补算缺失的结果", "Calculate the missing results"),
+                       "evidence": "", "role": False,
+                       "action": f.t("按题目给定的期间和条件重新核算，再用同一口径比较各方案。",
+                                     "Use the period and conditions in the question, then compare the options on the same basis.")},
+                      *checks[:3]]
     else:
         concl = conclusion_generic(res, model, f)
-        checks = _decision_checks(res, model, f, agents_rec)
     facts = {
         "decision": intake.get("summary"), "conclusion": concl,
         "options": {o["label"]: {dlabel(d, f): {"median": fmt_dim(d, res["per_option"][o["id"]]["dims"][d["id"]]["p50"], f),
@@ -1595,14 +1731,28 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         _subsection(dr._sec_world(world, f, nar["world_note"])),
         _subsection(_g_assumptions(res, model, f)),
     ]
+    invalid_dims = (res.get("comparison") or {}).get("invalid_dimensions") or []
+    valid_dims = [d for d in model["dimensions"] if d["id"] not in invalid_dims]
+    has_direct_comparison = not unverified and (
+        bool(res.get("fixed_cash_schedule")) or any(d.get("kind") == "measure" for d in valid_dims)
+    )
+    if focused and not has_direct_comparison:
+        sec2 = _g_input_basis(model, f)
+    else:
+        sec2 = _g_outcomes(res, model, f, details=False, include_chart=True)
+        if focused:
+            basis_items = _g_input_basis_lines(model, f)
+            if basis_items:
+                sec2 += "\n\n" + f.t("**本次比较使用的条件：**", "**Inputs used:**") + "\n\n" + "\n".join(basis_items)
     parts = [
-        _g_conclusion(res, model, f, answers=answers, headline=concl, focused=focused),
-        _g_input_basis(model, f) if focused else _g_outcomes(res, model, f, details=False),
+        _g_conclusion(res, model, f, answers=answers, headline=concl, focused=focused, framing=nar["framing"]),
+        sec2,
         _g_readable_conditions(res, model, f, answers, focused),
-        _g_before_deciding(checks, {} if focused else nar["checks"], f),
+        _g_agent_insights(agents_rec, model, f, world_note=nar["world_note"]),
+        _g_before_deciding(checks, nar["checks"], f),
         *appendix,
     ]
-    md = fix_md(dr.protect_cjk_quotes(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n"))
+    md = fix_md(dr.protect_cjk_quotes(_renumber(f"# {title}\n\n" + "\n\n".join(p for p in parts if p) + "\n")))
     return {"title": title, "summary": concl, "markdown": md, "narrative_audit": nar["audit"]}
 
 

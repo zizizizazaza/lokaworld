@@ -470,6 +470,8 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
                     continue
             mid = dm._sid(a.get("metric"), "")
             dim = next((d for d in intake["dimensions"] if d["id"] == mid), None)
+            if dim and dim["kind"] == "measure" and dim.get("unit") == "money" and funding == "spending":
+                funding = None
             if not mid or (dim and (dim["kind"] != "measure" or funding)):
                 errors.append(f"answer \"{q}\": a metric needs its own id (not a dimension id)")
                 continue
@@ -575,12 +577,16 @@ def bind_answer_requests(answers, params, intake):
         duration = r.get("duration_input")
         axis_unit = None
         if kind in mc.FUNDING_KINDS:
-            dim = next((d for d in intake["dimensions"] if d["id"] == a.get("metric")), {})
-            if kind == "spending" and not duration and dim.get("measure_kind") == kind:
-                valid = a.get("how") == "metric" and not a.get("funding")
+            dims = intake.get("dimensions") or []
+            dim = next((d for d in dims if d["id"] == a.get("metric")), {})
+            has_money_ledger = any(d.get("kind") == "money" for d in dims)
+            duration_ok = not duration or duration in params
+            if kind == "spending" and (dim.get("measure_kind") == kind or (not has_money_ledger and a.get("unit") == "money")):
+                valid = a.get("how") == "metric" and not a.get("funding") and duration_ok
+                requirement = "compute total spending as a numeric metric (unit='money') returned by path()"
             else:
-                valid = a.get("how") == "metric" and a.get("funding") == kind and (not duration or duration in params)
-            requirement = f'answer with led.funding("{kind}", start, actual_end) from the money ledger'
+                valid = a.get("how") == "metric" and a.get("funding") == kind and duration_ok
+                requirement = f'answer with led.funding("{kind}", start, actual_end) from the money ledger'
             if duration:
                 requirement += f", bounded by the stated activity duration '{duration}'"
         elif kind == "ordinal_threshold":
@@ -1305,6 +1311,7 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
     def score(c):
         shown = reader_items(c["items"])
         return (sum(i["code"] == "confirmed_condition" for i in shown),
+                sum(i["code"] == "answer_binding" for i in shown),
                 sum(i["code"] == "cash_negative" for i in shown), len(shown), len(c["items"]))
 
     cur = min(cands, key=score)

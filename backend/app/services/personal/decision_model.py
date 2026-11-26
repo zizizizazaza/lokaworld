@@ -328,6 +328,19 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None, 
         results.append(r)
         if len(results) == 10:
             break
+    scoped_keys = {r["variant_key"] for r in results if r["kind"] != "what_if" and r.get("variant_key")}
+    if scoped_keys:
+        scoped_terms = [re.sub(r"\s+", "", term).casefold() for v in variants or [] if v.get("key") in scoped_keys
+                        for term in (v.get("q"), v.get("label")) if term]
+        filtered = []
+        for r in results:
+            if r["kind"] == "what_if":
+                condensed = re.sub(r"\s+", "", r.get("q") or "").casefold()
+                if r.get("variant_key") in scoped_keys or any(
+                        term in condensed or condensed in term for term in scoped_terms):
+                    continue
+            filtered.append(r)
+        results = [{**r, "id": f"req{i + 1}"} for i, r in enumerate(filtered)]
     return results
 
 
@@ -592,14 +605,26 @@ _INPUT_NUMBER_RE = re.compile(
     r"(?<![\d.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|％|percent\b|万|萬|亿|億|[kKmM]\b)?", re.I)
 
 
+_ADDITIVE_HYPOTHETICAL_RE = re.compile(
+    r"还需要|还需|额外|另外|另需|再请|再花|新增|增加|补贴|减免|奖学金"
+    r"|\b(?:additional|extra|also need|bonus|scholarship|waiver|grant)\b",
+    re.I,
+)
+
+
 def _unlock_what_if_inputs(inputs: List[Dict[str, Any]], variants: List[Dict[str, Any]],
                            question: str) -> None:
     """Release a hypothetical value only when the original text supports doing so."""
     vvals: Dict[str, List[float]] = {}
+    additive_ids: set = set()
     for v in variants:
+        v_text = f"{v.get('q') or ''} {v.get('label') or ''}"
+        is_additive = bool(_ADDITIVE_HYPOTHETICAL_RE.search(v_text))
         for k, val in (v.get("change") or {}).items():
             if val is not None:
                 vvals.setdefault(k, []).append(float(val))
+                if is_additive:
+                    additive_ids.add(k)
     if not vvals:
         return
     hypothetical, factual = set(), set()
@@ -613,6 +638,7 @@ def _unlock_what_if_inputs(inputs: List[Dict[str, Any]], variants: List[Dict[str
             mentioned.add(value)
             if suffix in ("%", "％", "percent"):
                 mentioned.add(value / 100)
+    additive_units = ("money", "money_per_month", "money_per_year", "months", "days", "weeks", "years", "count", "number")
     for inp in inputs:
         if inp.get("value") is None or inp.get("confirmed"):
             continue
@@ -620,8 +646,12 @@ def _unlock_what_if_inputs(inputs: List[Dict[str, Any]], variants: List[Dict[str
         cur = float(inp["value"])
         if (cur in hypothetical and cur not in factual
                 and any(abs(cur - t) <= 1e-9 * max(1.0, abs(t)) for t in targets)):
-            inp["value"] = None
-            inp["stated"] = False
+            if inp["id"] in additive_ids and inp.get("unit") in additive_units:
+                inp["value"] = 0.0
+                inp["stated"] = True
+            else:
+                inp["value"] = None
+                inp["stated"] = False
 
 
 def _own_currency(inputs: List[Dict[str, Any]], main: str) -> List[Dict[str, Any]]:
