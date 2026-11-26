@@ -131,6 +131,7 @@ export function personalPayload(card) {
     inputs: c.inputs.map((i) => ({ ...i, value: num(i.value), stated: num(i.value) != null })),
     dimensions: c.dimensions,
     answer_requests: c.answer_requests || [],
+    shared_conditions: c.shared_conditions || [],
     variants: (c.variants || []).filter((v) => v && (Object.keys(v.change || {}).length || v.pending_share != null))
       .map((v) => ({ ...v, confirmed: Object.keys(v.change || {}).length > 0 })),
     sim,
@@ -186,14 +187,15 @@ export function fmtParam(kind, v, cur, own) {
   if (kind === 'prob') return fmtPct(v);
   if (kind === 'ratio') return Math.abs(v) <= 1.5 ? fmtPct(v) : fmtNum(v);
   if (kind === 'months') return fmtMonths(v);
-  if (kind === 'years') return `${fmtNum(v)} yr`;
+  const durationUnit = {days: 'days', weeks: 'weeks', years: 'yr'}[kind];
+  if (durationUnit) return `${fmtNum(v)} ${durationUnit}`;
   if (kind === 'score') return `${(+v).toFixed(1)}/10`;
   return fmtNum(v);
 }
 function unitLabel(unit, cur) {
   return {
     money: cur, money_per_month: `${cur}/mo`, money_per_year: `${cur}/yr`, months: 'months',
-    years: 'years', ratio: '%', percent: '%', score: '/10', count: '', number: '',
+    years: 'years', days: 'days', weeks: 'weeks', ratio: '%', percent: '%', score: '/10', count: '', number: '',
   }[unit] ?? '';
 }
 // Ratios are edited as percents.
@@ -262,7 +264,8 @@ export function personalCardHtml(card, NS, esc) {
     const ch = Object.entries(v.change || {}).map(([k, val]) => {
       const i = inputById[k];
       const shown = i && /^money/.test(i.unit) ? fmtMoney(val, i.currency || cur) : i && i.unit === 'ratio' ? fmtPct(val) : val;
-      return `${i ? i.label : k} → ${shown}`;
+      const duration = i && ['days', 'weeks', 'months', 'years'].includes(i.unit) ? ` ${unitLabel(i.unit, cur)}` : '';
+      return `${i ? i.label : k} → ${shown}${duration}`;
     }).join(', ');
     const description = v.pending_share != null
       ? (c.lang === 'zh' ? '建模时确定具体参数' : 'Input to be set during modeling')
@@ -313,6 +316,10 @@ export function personalCardHtml(card, NS, esc) {
         <label class="${NS}-pf-field ${NS}-pf-cur"><span>Currency</span>
           <span class="${NS}-pf-in"><input type="text" maxlength="8" data-cur value="${esc(cur)}"></span></label>
       </div>
+      ${(c.shared_conditions || []).length ? `
+        <div class="${NS}-pf-sub">${c.lang === 'zh' ? '按题目确认的条件' : 'Conditions from your question'}</div>
+        ${[...new Set(c.shared_conditions.map((condition) => condition.q))].map((q) =>
+          `<p class="${NS}-pf-none">${esc(q)}</p>`).join('')}` : ''}
       <div class="${NS}-pf-dims">
         <div class="${NS}-pf-sub">What matters · weight 1–5</div>
         ${c.dimensions.map(dimRow).join('')}

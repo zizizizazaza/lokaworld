@@ -63,10 +63,11 @@ def _sys(lang: str) -> str:
         "```json\n"
         "{\n"
         '  "horizon_months": int,     // 12-120: long enough to see the CONSEQUENCES, not just the transition\n'
-        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|months|score|ratio|count|number|fx",\n'
+        '  "params": [ {"id": "snake_case", "label": "...", "kind": "money|prob|days|weeks|months|years|score|ratio|count|number|fx",\n'
         '               "role": "income|cost|asset|debt|rate|probability|score|time|other",\n'
         '               "per": "month|once|year|none",   // for money: is it an amount per month or a one-off?\n'
         '               "currency": "HKD",              // money only, and only when NOT the main currency\n'
+        '               "condition_subject": "<exact subject from SHARED CONDITIONS, when relevant>",\n'
         '               "value": number, "low": number, "high": number,\n'
         '               "source": "[n] or \\"model estimate\\"", "rationale": "one short sentence"} ],\n'
         '  "events": [ {"id": "<life.event key or exact life.pick key:outcome>", "label": "reader-facing event name"} ],\n'
@@ -206,9 +207,14 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             f"OPTIONS (use these ids as `option`):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
             f"DIMENSIONS (return one value per id):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
             f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+            f"SHARED CONDITIONS (quoted from the person):\n{json.dumps(intake.get('shared_conditions') or [], ensure_ascii=False)}\n\n"
             f"TYPED REQUESTS (include request=id on each answer):\n{json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
             "For confirmed_change, use those exact input ids in path() and those exact target values. "
             "For pending_share, change only a distinct ratio or probability for the share being covered.\n\n"
+            "Apply the same amounts and timing to every option for each shared condition. A shared cost may be "
+            "omitted from every path if its amount is unspecified and the question does not ask for an absolute total. "
+            "Never add an option-specific amount for it based on research. Use the person's duration "
+            "in its own unit; convert days to months with /30, weeks with *7/30 and years with *12 for ledger times.\n\n"
             f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
             f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
             f"Person-centred world:\n{world_brief}\n\n"
@@ -255,8 +261,12 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     base = intake.get("currency") or "USD"
     params = dm._clean_params(raw_params, intake.get("inputs") or [], sources, base)
     by_id = {str(p.get("id")): p for p in raw_params if isinstance(p, dict)}
+    subjects = {c["subject"] for c in intake.get("shared_conditions") or []}
     for pid, p in params.items():
         rp = by_id.get(pid) or {}
+        subject = rp.get("condition_subject")
+        if isinstance(subject, str) and subject in subjects:
+            p["condition_subject"] = subject
         role = str(rp.get("role") or "").lower()
         p["role"] = role if role in ROLES else "other"
         per = str(rp.get("per") or "").lower()
@@ -462,7 +472,7 @@ def _threshold_axis(quote: str, param: Dict[str, Any]) -> Tuple[bool, Optional[s
     travel = r"出差|\b(?:travel|business trip)\b"
     days = r"天|\bdays?\b"
     if re.search(travel, quote, re.I) and re.search(days, quote, re.I):
-        return (kind in ("count", "number") and bool(re.search(travel, name, re.I))
+        return (kind in ("count", "number", "days") and bool(re.search(travel, name, re.I))
                 and bool(re.search(days, name, re.I))), "days"
     return True, None
 
@@ -538,6 +548,8 @@ def bind_answer_requests(answers, params, intake):
             if r.get("confirmed_change"):
                 valid = valid and change == r["confirmed_change"] and all(
                     (inputs[k].get("unit") != "ratio" or params[k]["kind"] in ("ratio", "prob"))
+                    and (inputs[k].get("unit") not in dm._DURATION_SCALE
+                         or inputs[k]["unit"] == params[k]["kind"])
                     and inputs[k].get("currency") == params[k].get("currency")
                     for k in change)
                 requirement = f"use exactly the confirmed inputs, units, and targets {r['confirmed_change']} in the what-if and its paths"
@@ -567,6 +579,9 @@ def bind_answer_requests(answers, params, intake):
             results.append(answer)
             continue
         why = a.get("why") if a.get("how") == "cannot" else None
+        if kind == "what_if" and r.get("confirmed_change") and not why:
+            why = dm._lang_lbl(lang, "未能按确认的条件、数值和单位完成试算。",
+                               "The model could not run the confirmed change in its stated units.")
         why = why or dm._lang_lbl(lang, "模型未能按题目要求的口径计算。", "The model did not compute the requested quantity.")
         results.append({"q": r["q"], "how": "cannot", "request": r["id"], "request_kind": kind, "why": why})
         issues.append({"code": "answer_binding", "label": r["q"],
@@ -661,7 +676,7 @@ def check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str,
 _MONTHLY_CALLS = {"monthly", "invest_monthly"}
 
 
-def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
+def monthly_misuse(code: str, per: Dict[str, str], duration_units=None) -> List[str]:
     """Params declared per year / one-off that go into led.monthly(...) as a
     monthly amount: a yearly living cost charged every month is 12x too much.
     A yearly amount must be divided; a one-off amount may also be a unit
@@ -710,8 +725,23 @@ def monthly_misuse(code: str, per: Dict[str, str]) -> List[str]:
             ids = reads(n.value)
             if ids:
                 alias[n.targets[0].id] = ids
+    time_slots = {"cash": ("amount", "at"), "monthly": ("amount", "start", "end"),
+                  "event": ("key", "prob", "start", "end"), "pick": ("key", "outcomes", "at"),
+                  "funding": ("kind", "start", "end"), "asset": ("label", "value", "growth", "at"),
+                  "loan": ("label", "principal", "rate", "payment", "term", "at"),
+                  "cash_at": ("at",)}
+    timings = {"start", "end", "at", "term"}
+    duration_units = duration_units or {}
     bad: List[str] = []
     for n in ast.walk(tree):
+        if duration_units and isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            slots = time_slots.get(n.func.attr, ())
+            timed = [value for name, value in zip(slots, n.args) if name in timings]
+            timed.extend(arg.value for arg in n.keywords if slots and arg.arg in timings)
+            for value in timed:
+                for pid, form in reads(value).items():
+                    if form == "bare" and pid in duration_units and pid not in bad:
+                        bad.append(pid)
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MONTHLY_CALLS
                 and n.args):
             amount = n.args[1] if n.func.attr == "invest_monthly" and len(n.args) > 1 else n.args[0]
@@ -848,6 +878,8 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
     P = model["params"]
     money = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
     H = float(model["horizon_months"])
+    shared = intake.get("shared_conditions") or []
+    input_by_id = {i["id"]: i for i in intake.get("inputs") or []}
     for i in intake.get("inputs") or []:
         if i["id"] not in P or not P[i["id"]].get("used"):
             if i.get("unit") in ("money", "money_per_month", "money_per_year", "ratio"):
@@ -865,13 +897,23 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
                     f"(an existing debt is led.loan(..., at=0) with its balance and remaining term)")
                 break
     per = {pid: p.get("per") for pid, p in P.items() if p.get("kind") == "money"}
-    misused = monthly_misuse(model["code"], per)
+    duration_units = {i["id"]: i["unit"] for i in input_by_id.values() if i["unit"] in ("days", "weeks", "years")}
+    misused = monthly_misuse(model["code"], per, duration_units)
     for pid in misused:
         p = P[pid]
+        if pid in duration_units:
+            fixes = {"days": "divide by 30", "weeks": "multiply by 7/30", "years": "multiply by 12"}
+            message = (f"\"{p['label']}\" ({pid}) is in {duration_units[pid]}, but ledger and event times are in months. "
+                       f"{fixes[duration_units[pid]].capitalize()} before passing the time to those methods.")
+            affected = [a["q"] for a in model.get("answers") or [] if pid in (a.get("change") or {})]
+            for q in affected or [None]:
+                add("confirmed_condition", p["label"], message, q)
+            continue
         unit = "a YEARLY amount" if p["per"] == "year" else "a ONE-OFF amount"
         use = ("divide it by 12 inside led.monthly" if p["per"] == "year"
                else "led.cash / led.invest / led.buy it once (or spread it: amount / months)")
-        add("wrong_unit", p["label"], f"\"{p['label']}\" ({pid}) is {unit}, but led.monthly charges it every "
+        issue = "confirmed_condition" if input_by_id.get(pid, {}).get("frequency") == "once" else "wrong_unit"
+        add(issue, p["label"], f"\"{p['label']}\" ({pid}) is {unit}, but led.monthly charges it every "
             f"month as it is — {use}")
     probe_cache = {}
 
@@ -924,6 +966,19 @@ def _check_items(model: Dict[str, Any], intake: Dict[str, Any]) -> List[Dict[str
         if not money:
             continue
         dx = hi - lo
+        if p["kind"] == "money" and shared:
+            names = f"{p['label']} {pid.replace('_', ' ')}".casefold()
+            relative = re.search(r"差[额價价]|额外|溢价|\b(?:difference|differential|surcharge|extra)\b", names)
+            deltas = [b[o][money] - a[o][money] for o in a]
+            for condition in shared:
+                if condition["subject"] != p.get("condition_subject") and condition["subject"].casefold() not in names:
+                    continue
+                equal_effect = max(deltas) - min(deltas) <= max(0.1, max(abs(x) for x in deltas) * 0.01)
+                if not equal_effect or relative and (p["low"] or p["high"]):
+                    add("confirmed_condition", condition["q"],
+                        f"the person said \"{condition['q']}\". Apply {condition['subject']} equally to every "
+                        f"option; {p['label']} ({pid}) introduces an option-specific difference")
+                    break
         fx = (model.get("fx_links") or {}).get(pid)
         if fx:                              # moves net worth in the main currency
             dx *= P[fx]["value"]
@@ -1112,8 +1167,9 @@ def _diagnostics(model: Dict[str, Any]) -> Dict[str, Any]:
 
 def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
     return {"horizon_months": model["horizon_months"],
-            "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "currency", "value", "low", "high", "rationale")
-                        if k != "currency" or p.get(k)}
+            "params": [{k: p.get(k) for k in ("id", "label", "kind", "role", "per", "currency", "condition_subject",
+                                             "value", "low", "high", "rationale")
+                        if k not in ("currency", "condition_subject") or p.get(k)}
                        for p in model["params"].values()],
             "events": [{"id": e["id"], "label": e["label"]} for e in model["events"]],
             "answers": model.get("answers") or []}
@@ -1162,7 +1218,8 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
     #    reviewed version that does not run gets its error back once
     def score(c):
         shown = reader_items(c["items"])
-        return (sum(i["code"] == "cash_negative" for i in shown), len(shown), len(c["items"]))
+        return (sum(i["code"] == "confirmed_condition" for i in shown),
+                sum(i["code"] == "cash_negative" for i in shown), len(shown), len(c["items"]))
 
     cur = min(cands, key=score)
     retry_err: List[str] = []
@@ -1181,6 +1238,7 @@ def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev
                  + f"OPTIONS: {json.dumps(intake['options'], ensure_ascii=False)}\n"
                  f"DIMENSIONS: {json.dumps(intake['dimensions'], ensure_ascii=False)}\n"
                  f"INPUTS: {json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
+                 f"SHARED CONDITIONS: {json.dumps(intake.get('shared_conditions') or [], ensure_ascii=False)}\n\n"
                  f"TYPED REQUESTS: {json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
                  f"DECLARATIONS:\n```json\n{json.dumps(_decl(cur['model']), ensure_ascii=False)}\n```\n"
                  f"CODE:\n```python\n{cur['model']['code']}\n```\n\n"

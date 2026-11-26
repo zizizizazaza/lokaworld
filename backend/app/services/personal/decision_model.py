@@ -44,7 +44,7 @@ except ImportError:  # standalone
 CompleteFn = Callable[[str, str], str]
 
 TEMPLATES = ("repeat_attempt", "generic")
-PARAM_KINDS = ("money", "prob", "months", "years", "score", "ratio", "count", "number", "fx")
+PARAM_KINDS = ("money", "prob", "days", "weeks", "months", "years", "score", "ratio", "count", "number", "fx")
 
 # Currency names the LLM writes → ISO codes. Amounts keep the currency they
 # were stated in; only the net-worth ledger converts (see model_code fx).
@@ -375,9 +375,11 @@ def _intake_sys(lang: str) -> str:
         '  "horizon_years": int | null,\n'
         '  "options": [ {"label": "short label of one choice"} ],\n'
         '  "inputs": [ {"id": "snake_case", "label": "...", "value": number | null,\n'
-        '               "unit": "money" | "money_per_month" | "money_per_year" | "months" | "years" | "percent" | "ratio" | "count" | "score" | "number",\n'
+        '               "unit": "money" | "money_per_month" | "money_per_year" | "days" | "weeks" | "months" | "years" | "percent" | "ratio" | "count" | "score" | "number",\n'
         '               "currency": null | "HKD" | ...,   // money only: the currency the amount is stated in, when not the main one\n'
-        '               "stated": true | false} ],\n'
+        '               "stated": true | false, "q": "exact phrase giving this number, if stated"} ],\n'
+        '  "shared_conditions": [{"q": "exact quote saying the options use the same assumption", '
+        '"subject": "short exact name of the quantity in that quote"}],\n'
         '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
         '                   "better": "higher" | "lower"} ],\n'
         '  "variants": [ {"label": "short name", "q": "exact quote of the changed condition", '
@@ -404,6 +406,9 @@ def _intake_sys(lang: str) -> str:
         "value=null and stated=false, and put the hypothetical value ONLY in variants. "
         "NEVER invent a value: for up to 4 IMPORTANT baseline numbers the text does not give, "
         "add an entry with value null and stated=false. Percent values are 0-100.\n"
+        "- Copy the stated duration and its unit together (30 days is value 30, unit days). Keep the "
+        "exact quote, including the unit. Extract explicit equal-treatment rules as shared_conditions, "
+        "one per subject, including when the shared amount is unspecified.\n"
         "- unit must match the label: a label that says per year (年薪, 一年生活费, annual fee) is "
         "money_per_year, per month (月薪, 每月房租) is money_per_month, a one-off amount (学费 total, a price, "
         "savings) is money. Estimated inputs too — the person may fill them in, in the unit the label says.\n"
@@ -444,8 +449,23 @@ def _intake_sys(lang: str) -> str:
     )
 
 
+_DURATION_SCALE = {"days": 1, "weeks": 7, "months": 30, "years": 360}
+_DURATION_RE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*[- ]?(个?月|个?星期|个?周|天|年|days?\b|weeks?\b|months?\b|years?\b)", re.I)
+_DURATION_UNITS = {
+    "天": "days", "周": "weeks", "星期": "weeks", "月": "months", "年": "years",
+    "day": "days", "week": "weeks", "month": "months", "year": "years",
+}
+_EQUAL_OPTIONS_RE = re.compile(r"两(?:边|个选项|种方案|条路|者|辆车)|各选项|各方案|"
+                               r"\b(?:both|all)\b[^，,。.!?]{0,18}\b(?:options?|plans?|paths?|cars?|sides?|scenarios?)\b", re.I)
+_EQUAL_TREATMENT_RE = re.compile(r"按(?:一样|相同|同样)|保持一致|相同|一样|无差别|"
+                                 r"\b(?:same|equal|identical|no difference)\b", re.I)
+_SHARED_SUBJECT_RE = re.compile(
+    r"两(?:边|个选项|种方案|条路|者|辆车)的(?P<subjects>[^，,。！？!?；;\n]{1,30}?)"
+    r"(?:都|先|可以|就|暂时|暂)*(?:按一样|按相同|按同样|一样|相同|保持一致)(?:算|处理)?")
+_ONE_TIME_RE = re.compile(r"一次性|\bone[- ](?:off|time)\b|\b(?:pay|paid|received?)\s+once\b", re.I)
 _UNIT_TO_KIND = {"money": "money", "money_per_month": "money", "money_per_year": "money",
-                 "months": "months", "years": "years", "percent": "ratio", "ratio": "ratio",
+                 **{unit: unit for unit in _DURATION_SCALE}, "percent": "ratio", "ratio": "ratio",
                  "count": "count", "score": "score", "number": "number"}
 
 
@@ -456,7 +476,26 @@ _QUESTION_INPUT_RE = re.compile(
 _UNKNOWN_OUTPUT_LABEL_RE = re.compile(r"临界|门槛|阈值|\b(?:threshold|break[- ]?even)\b", re.I)
 
 
-def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
+def _duration_values(phrase: str) -> set:
+    return {(float(m[1]), _DURATION_UNITS[m[2].lower().removeprefix("个").removesuffix("s")])
+            for m in _DURATION_RE.finditer(phrase)}
+
+
+def _shared_conditions(raw: Any, question: str) -> List[Dict[str, str]]:
+    pairs = [(item.get("q"), item.get("subject")) for item in (raw if isinstance(raw, list) else [])
+             if isinstance(item, dict)]
+    for m in _SHARED_SUBJECT_RE.finditer(question):
+        pairs.extend((m[0], subject.strip()) for subject in re.split(r"和|及|与|、", m["subjects"]))
+    out = {}
+    for quote, subject in pairs:
+        quote, subject = _text(quote, 200), _text(subject, 60)
+        if (subject and quote and subject.casefold() in quote.casefold() and quote in question
+                and _EQUAL_OPTIONS_RE.search(quote) and _EQUAL_TREATMENT_RE.search(quote)):
+            out.setdefault(subject.casefold(), {"q": quote, "subject": subject})
+    return list(out.values())[:8]
+
+
+def _clean_inputs(raw: Any, lang: str, question: str = "") -> List[Dict[str, Any]]:
     out, seen = [], set()
     for i, it in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(it, dict):
@@ -472,6 +511,16 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
             unit = "number"
         unit = _unit_from_label(str(it.get("label") or ""), unit)
         val = _num(it.get("value"))
+        quote = _text(it.get("q"), 200)
+        quote = quote if quote and quote in question else ""
+        if not it.get("confirmed") and (unit in _DURATION_SCALE or quote and unit in ("number", "count")):
+            durations = _duration_values(quote or question)
+            matches = {(number, source_unit) for number, source_unit in durations if number == val}
+            if quote and not matches and len(durations) == 1 and unit in _DURATION_SCALE and val is not None:
+                matches = {(number, source_unit) for number, source_unit in durations
+                           if val * _DURATION_SCALE[unit] == number * _DURATION_SCALE[source_unit]}
+            if len(matches) == 1:
+                val, unit = next(iter(matches))
         if val is not None and unit == "percent":
             val = val / 100.0 if val > 1 else val
             unit = "ratio"
@@ -481,6 +530,10 @@ def _clean_inputs(raw: Any, lang: str) -> List[Dict[str, Any]]:
                "value": val,
                "unit": unit if unit != "percent" else "ratio",
                "stated": bool(it.get("stated")) and val is not None}
+        if quote:
+            rec["q"] = quote
+        if rec["stated"] and unit.startswith("money") and _ONE_TIME_RE.search(quote or label):
+            rec.update(unit="money", frequency="once")
         cur = norm_currency(it.get("currency")) if unit.startswith("money") else None
         if cur:
             rec["currency"] = cur
@@ -619,7 +672,7 @@ _SHARED_FRACTION_RE = re.compile(
     r"[^，,。！？!?]{0,24}?(?P<fraction>一半|半数|\bhalf\b|\d+(?:\.\d+)?\s*(?:[%％]|percent\b))", re.I)
 
 
-def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
+def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str, question: str = "") -> List[Dict[str, Any]]:
     by_id = {i["id"]: i for i in inputs}
     out = []
     for i, v in enumerate(raw if isinstance(raw, list) else []):
@@ -631,6 +684,13 @@ def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[D
         clean = {k: _num(x) for k, x in ch.items() if k in by_id and _num(x) is not None}
         quote = _text(v.get("q"), 200)
         label = _text(v.get("label"), 60)
+        if len(clean) == 1 and quote and quote in question and not v.get("confirmed"):
+            key = next(iter(clean))
+            unit = by_id[key]["unit"]
+            durations = _duration_values(quote)
+            if unit in _DURATION_SCALE and len(durations) == 1:
+                number, source_unit = next(iter(durations))
+                clean[key] = number * _DURATION_SCALE[source_unit] / _DURATION_SCALE[unit]
         share = _SHARED_FRACTION_RE.search(quote or label)
         pending = None
         if share:
@@ -749,8 +809,8 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
             "sim": dict(DEFAULT_SIM), "model_failed": not bool(obj)}
 
     main = norm_currency(obj.get("currency"), "USD")
-    inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang), main)
-    variants = _clean_variants(obj.get("variants"), inputs, lang)
+    inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang, question), main)
+    variants = _clean_variants(obj.get("variants"), inputs, lang, question)
     _unlock_what_if_inputs(inputs, variants, question)
     hy = _num(obj.get("horizon_years"))
     base.update({
@@ -758,6 +818,7 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
         "options": _clean_options(obj.get("options"), lang),
         "inputs": inputs,
+        "shared_conditions": _shared_conditions(obj.get("shared_conditions"), question),
         "dimensions": _clean_dims(obj.get("dimensions"), lang),
         "variants": variants,
         "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs, variants),
@@ -788,7 +849,7 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
            "sim": clamp_sim(card.get("sim")),
            "currency": norm_currency(card.get("currency"), "USD")}
     inputs = []
-    for i in _own_currency(_clean_inputs(card.get("inputs"), lang), out["currency"]):
+    for i in _own_currency(_clean_inputs(card.get("inputs"), lang, question), out["currency"]):
         # user-confirmed values on the card count as stated
         src = next((x for x in card.get("inputs") or [] if isinstance(x, dict)
                     and _sid(x.get("id") or x.get("label"), "") == i["id"]), {})
@@ -796,13 +857,14 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         if src.get("confirmed") is True and i["value"] is not None:
             i["confirmed"] = True
         inputs.append(i)
-    variants = _clean_variants(card.get("variants"), inputs, lang)
+    variants = _clean_variants(card.get("variants"), inputs, lang, question)
     _unlock_what_if_inputs(inputs, variants, question)
     hy = _num(card.get("horizon_years"))
     out.update({
         "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
         "options": _clean_options(card.get("options"), lang),
         "inputs": inputs,
+        "shared_conditions": _shared_conditions(card.get("shared_conditions"), question),
         "dimensions": _clean_dims(card.get("dimensions"), lang),
         "variants": variants,
         "answer_requests": answer_requests(question, card.get("answer_requests"), inputs, variants),
@@ -1020,7 +1082,8 @@ def _merge_ref(a: Any, b: Any) -> Any:
 
 
 _KIND_BOUNDS = {"prob": (0.0, 1.0), "score": (0.0, 10.0), "ratio": (-10.0, 10.0),
-                "months": (0.0, 600.0), "years": (0.0, 60.0), "count": (0.0, 1e6), "fx": (1e-6, 1e6)}
+                "days": (0.0, 18000.0), "weeks": (0.0, 2600.0), "months": (0.0, 600.0),
+                "years": (0.0, 60.0), "count": (0.0, 1e6), "fx": (1e-6, 1e6)}
 
 
 _NUM_TOKEN = re.compile(r"(?<![\d.])(\d[\d,]*(?:\.\d+)?)\s*(%|％|个百分点|percent|万|萬|亿|億)?")
@@ -1163,6 +1226,8 @@ def _clean_params(raw: Any, inputs: List[Dict[str, Any]], sources: List[Dict[str
             params[inp["id"]]["source_kind"] = params[inp["id"]].get("source_kind") or "model_estimate"
             params[inp["id"]]["estimated_input"] = True
             params[inp["id"]]["unit"] = inp.get("unit")
+            if kind in _DURATION_SCALE:
+                params[inp["id"]]["kind"] = kind
     return params
 
 
@@ -1737,6 +1802,8 @@ def soft_checks(model: Dict[str, Any], intake: Dict[str, Any]) -> List[str]:
 
 
 PROBLEM_TEXT = {
+    "confirmed_condition": ("模型没有遵守已确认的条件「{label}」",
+                            "The model did not apply the confirmed condition \"{label}\""),
     "unused_input": ("你给的「{label}」没有被模型用上", "Your number \"{label}\" is not used by the model"),
     "cost_as_income": ("「{label}」像是一笔支出，却被算成了收入", "\"{label}\" looks like a cost but is counted as income"),
     "income_subtracted": ("「{label}」这笔收入被错误地扣除了", "The income \"{label}\" is wrongly subtracted"),
@@ -1956,6 +2023,14 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
             with ThreadPoolExecutor(max_workers=min(k, MAX_PARALLEL_MODEL_BUILDS)) as pool:
                 built = [m for m in pool.map(one, range(k)) if m is not None]
         if built:
+            # A confirmed condition belongs to every contributing model. When
+            # none satisfy it, keep the diagnostic report instead of silently
+            # picking a different premise.
+            eligible = [m for m in built if not any(i["code"] == "confirmed_condition"
+                                                    for i in m.get("open_problem_items") or [])]
+            if eligible and len(eligible) < len(built):
+                errors.extend(["confirmed user conditions were not met"] * (len(built) - len(eligible)))
+                built = eligible
             m = pick_primary(built)
             m["searched"] = search_fn is not None
             if errors:

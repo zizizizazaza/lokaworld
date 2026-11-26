@@ -274,6 +274,81 @@ def path(life, option):
     assert scenario["change"] == {"care_share": 0.5} and scenario["label"] == "朋友分担照护"
 
 
+def test_confirmed_duration_retains_days_and_rejects_using_them_as_months():
+    question = "要不要签长约？可提前30天通知终止。如果提前通知期改成90天，结论会变吗？"
+    condition = "提前通知期改成90天"
+    raw = {**intake(), "horizon_years": 1,
+           "inputs": [{"id": "notice", "label": "提前通知期", "value": 30, "unit": "months", "stated": True}],
+           "variants": [{"key": "v1", "q": condition, "label": "通知期改为90天", "change": {"notice": 3}}]}
+    card = dm.normalize_card(raw, question)
+    assert card["inputs"][0]["unit"] == "days"
+    assert card["inputs"][0]["value"] == 30
+    assert card["variants"][0]["change"] == {"notice": 90}
+    card["variants"][0]["confirmed"] = True
+    card = dm.normalize_card(card, question)
+    req, = card["answer_requests"]
+    assert req["confirmed_change"] == {"notice": 90}
+    obj = {"answers": [{"q": req["q"], "request": req["id"], "how": "what_if", "change": {"notice": 90}}]}
+    code = '''
+def path(life, option):
+    led = life.ledger()
+    duration = life.p("notice")
+    if option == "o1":
+        led.monthly(1000, end=duration)
+    return {"money": led, "stress": 4}
+'''
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors
+    assert "confirmed_condition" in {i["code"] for i in cb.check_items(model, card)}
+    model, errors = cb.assemble(obj, code.replace("end=duration", "end=duration / 30"), card, [])
+    assert not errors
+    assert "confirmed_condition" not in {i["code"] for i in cb.check_items(model, card)}
+    result = ge.run_model(model, sims=20, with_flips=False)
+    assert result["variants"][0]["change_params"]["notice"]["kind"] == "days"
+    assert result["variants"][0]["per_option"]["o1"]["dims"]["money"]["p50"] == 3000
+
+
+def test_shared_cost_condition_catches_option_specific_charge():
+    question = "继续开旧车还是换车？两辆车的停车和保险先按一样。"
+    card = dm.normalize_card(intake(), question)
+    assert [item["subject"] for item in card["shared_conditions"]] == ["停车", "保险"]
+    obj = {"params": [{"id": "insurance_fee", "label": "保险费", "kind": "money", "value": 200}]}
+    code = '''
+def path(life, option):
+    led = life.ledger()
+    if option == "o1":
+        led.monthly(-life.p("insurance_fee"))
+    return {"money": led, "stress": 4}
+'''
+    mismatch, errors = cb.assemble(obj, code, card, [])
+    assert not errors
+    assert any(i["code"] == "confirmed_condition" and i["label"] == "两辆车的停车和保险先按一样"
+               for i in cb.check_items(mismatch, card))
+    fixed = code.replace('    if option == "o1":\n        ', '    ')
+    aligned, errors = cb.assemble(obj, fixed, card, [])
+    assert not errors
+    assert "confirmed_condition" not in {i["code"] for i in cb.check_items(aligned, card)}
+
+
+def test_one_off_amount_preserves_frequency_from_the_question():
+    question = "要不要换岗位？新岗位入职奖金一次性发20000元。"
+    raw = {**intake(), "inputs": [{"id": "bonus", "label": "入职奖金", "value": 20000,
+                                  "unit": "money_per_month", "stated": True, "q": "入职奖金一次性发20000元"}]}
+    card = dm.normalize_card(raw, question)
+    assert card["inputs"][0]["unit"] == "money" and card["inputs"][0]["frequency"] == "once"
+    code = '''
+def path(life, option):
+    led = life.ledger()
+    if option == "o1":
+        led.monthly(life.p("bonus"))
+    return {"money": led, "stress": 4}
+'''
+    model, errors = cb.assemble({}, code, card, [])
+    assert not errors
+    assert any(i["code"] == "confirmed_condition" and i["label"] == "入职奖金"
+               for i in cb.check_items(model, card))
+
+
 def test_typed_requests_cannot_be_replaced_by_probability_and_raw_spending():
     question = "下一次继续做还是停下？存款烧掉多少？试到第几次以后应该停？"
     card = {**intake(), "answer_requests": dm.answer_requests(question)}

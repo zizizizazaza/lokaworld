@@ -823,8 +823,18 @@ def md_to_sections(md: str, *, collapse_personal_appendix: bool = True) -> List[
             m2.group(1).lower()
             for m2 in re.finditer(r"\[\[chart:([a-zA-Z_]+)\]\]", body_md)
         ]
-        body = md_body_to_html(body_md)
         appendix = personal and heading in ("附录", "Appendix") and i == len(splits) - 1 and bool(sections)
+        details = (re.search(r"^#### (查看计算细节|Calculation details)\s*$", body_md, re.M)
+                   if appendix and collapse_personal_appendix else None)
+        if details:
+            body = (
+                md_body_to_html(body_md[:details.start()].strip())
+                + f'<details class="report-calculation"><summary>{escape(details[1])}</summary>\n'
+                + md_body_to_html(body_md[details.end():].strip())
+                + '</details>\n'
+            )
+        else:
+            body = md_body_to_html(body_md)
         if collapse_personal_appendix and appendix:
             sections[-1]["body"] += (
                 f'<details class="report-appendix"><summary>{escape(heading)}</summary>\n'

@@ -46,9 +46,10 @@ def fmt_val(kind: str, v: Optional[float], f: Fmt, cur: Optional[str] = None) ->
         return f.pct(v) if abs(v) <= 1.5 else f"{v:g}"
     if kind == "months":
         return f.months(v)
-    if kind == "years":
+    if kind in ("days", "weeks", "years"):
         s = f"{v:.1f}".rstrip("0").rstrip(".")
-        return f.t(f"{s} 年", f"{s} years")
+        unit = {"days": "天", "weeks": "周", "years": "年"}[kind]
+        return f.t(f"{s} {unit}", f"{s} {kind[:-1] if v == 1 else kind}")
     if kind == "score":
         return f"{v:.1f}/10"
     a = abs(v)
@@ -290,6 +291,11 @@ def _ensemble_note(res: Dict[str, Any], f: Fmt) -> str:
 
 
 def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
+    unmet = [i for i in model.get("open_problem_items") or [] if i["code"] == "confirmed_condition"]
+    if unmet:
+        labels = f.t("、", ", ").join(_inline(i["label"]) for i in unmet)
+        return f.t(f"本次模拟没有满足已确认的条件「{labels}」，因此无法给出可靠的选项建议。",
+                   f"This run did not meet the confirmed conditions ({labels}), so it could not give a reliable recommendation.")
     cash = _cash_limit(res, model, f)
     if cash:
         best = res["best"]
@@ -372,25 +378,6 @@ def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
             s += f.t("在逐项扫描的范围内，没有发现结论翻转。",
                      " None of the one-at-a-time sweeps found a reversal in the tested range.")
     return s
-
-
-def _ens_method_zh(res: Dict[str, Any]) -> str:
-    ens = res.get("ensemble")
-    if not ens or ens.get("n", 1) < 2:
-        return ""
-    return (f"AI 基于相同资料独立搭了 {ens['n']} 个模型，共模拟 {res.get('sims_total', 0):,} 遍。"
-            "总结果汇总所有模型，子问题汇总能按同一口径作答的模型。"
-            "附录通常用主模型展示逐项灵敏度、钱的构成、事件概率和参数。Agent 的调整按比例同步到其他模型。")
-
-
-def _ens_method_en(res: Dict[str, Any]) -> str:
-    ens = res.get("ensemble")
-    if not ens or ens.get("n", 1) < 2:
-        return ""
-    return (f"AI independently built {ens['n']} models from the same information and simulated "
-            f"{res.get('sims_total', 0):,} lives. The overall result pools all models. Each subquestion uses models "
-            "that can answer it on the same terms. The appendix uses the main model for one-at-a-time sensitivity, "
-            "money breakdowns, event rates and assumptions. Agent adjustments carry over to other models in proportion.")
 
 
 def _subjective_share(model: Dict[str, Any]) -> float:
@@ -571,7 +558,8 @@ def _g_conclusion(res, model, f) -> str:
     for answer in answers:
         if answer is not main:
             lines += ["", f"- **{_inline(answer['q'])}**  ", f"  {_answer_text(answer, res, model, f)}"]
-    if model.get("open_problem_items") or model.get("open_problems"):
+    items = model.get("open_problem_items") or []
+    if any(not i.get("question") for i in items) or (not items and model.get("open_problems")):
         lines += ["", f.t("> ⚠ 模型自检后仍有待核对的问题，详见附录。",
                           "> ⚠ The model check left open issues. See the appendix.")]
     if model.get("thin"):
@@ -1022,19 +1010,16 @@ def _g_assumptions(res, model, f) -> str:
         from .decision_model import problem_text
     except ImportError:
         from decision_model import problem_text  # type: ignore
-    n_fix = len(model.get("review_changes") or [])
-    if n_fix:
-        lines += ["", f.t(f"模型搭好后按检查清单自检了一轮，修正了 {n_fix} 处建模问题（如收支漏算、重复计算）。",
-                          f"After it was built, the model was checked against a checklist and {n_fix} modelling "
-                          f"problems were fixed (missing or double-counted income and costs).")]
-    items = model.get("open_problem_items") or []
+    answered_here = {a["q"] for a in res.get("answers") or [] if a.get("q")}
+    all_items = model.get("open_problem_items") or []
+    items = [i for i in all_items if i.get("question") not in answered_here]
     if items:
         lang = "zh" if f.zh else "en"
         lines += ["", f"### {f.t('⚠ 自检后仍未修好的问题', '⚠ Problems left after the check')}", "",
                   f.t("下面这些问题自动修正没能解决，涉及它们的结论请谨慎看待：",
                       "Automatic fixing did not resolve these; treat the conclusions they touch with care:")]
         lines += [f"- {problem_text(i, lang)}" for i in items]
-    elif model.get("open_problems"):
+    elif not all_items and model.get("open_problems"):
         lines += ["", f.t(f"⚠ 自检后仍有 {len(model['open_problems'])} 处建模问题没有修好，相关结论请谨慎看待。",
                           f"⚠ {len(model['open_problems'])} modelling problems were left after the check; treat the "
                           f"related conclusions with care.")]
@@ -1055,32 +1040,27 @@ def _g_assumptions(res, model, f) -> str:
                       f"所以汇率变动的风险已算在结果里。")
         ledger_en += (f"Amounts in other currencies are listed as stated and converted into {f.cur} for net worth at an "
                       f"exchange rate drawn from its range (assumed {rates_en}), so currency risk is in the results. ")
-    lines += ["", f"### {f.t('方法', 'Method')}", "", f.t(
-        _ens_method_zh(res) +
-        f"蒙特卡洛 {res['sims']:,} 遍（随机种子 {res['seed']}）。每个不确定的参数按三角分布在区间里抽取（众数是给定值）；"
-        f"每个事件按它的概率决定是否发生、在时间窗里均匀决定何时发生；放弃并转向的事件让这条路从那个月起改用另一选项的基线。"
-        f"每一遍人生在每个 0–10 评分上再加一个个人差异（标准差 1 分）——同一条路，不同的人感受不同。"
-        f"{ledger_zh}"
-        f"综合比较把每个维度在全部人生里标准化后按权重相加。翻转点：逐个参数扫过区间、其余照常随机，找领先变成落后的位置。"
-        + (f"模型由 AI 写成一段模拟代码，只能调用经过测试的记账和随机工具；代码先在受限环境里试跑，再逐个参数做行为测试"
-           f"（参数不起作用、收入越高净资产反而越低、支出越高净资产反而越高、重复计算、结果从不变化等），发现问题就让 AI 修正后重测。"
-           if model.get("code") else
-           f"模型先由 AI 起草，代码校验后再按清单自检一轮（每个选项的收支是否建全、资产是否计入、是否漏掉不确定性）。"),
-        _ens_method_en(res) +
-        f"Monte Carlo, {res['sims']:,} lives (seed {res['seed']}). Each uncertain parameter is drawn from a triangular "
-        f"distribution on its range (mode = the assumed value); each event happens with its probability, at a uniform "
-        f"time in its window; a give-up event moves the path onto the other option's baseline from that month. Each "
-        f"life also gets its own offset on every 0–10 score (sd 1 point) — people experience the same path "
-        f"differently. {ledger_en}"
-        f"The overall comparison standardises each dimension across all lives and adds them by weight. "
-        f"Flip points: each parameter is swept across its range with everything else random, to find where the lead "
-        f"changes sign. "
-        + ("The model is written by AI as simulation code that may only call a tested ledger and luck toolkit; "
-           "it is trial-run in a restricted sandbox, then every parameter is probed (no effect, income lowering "
-           "net worth, cost raising it, double counting, results that never vary) and the AI fixes what the tests "
-           "find." if model.get("code") else
-           "The model is drafted by AI, validated by code, then reviewed once against a checklist "
-           "(every option's own income and costs, assets counted, no missing uncertainty)."))]
+    n = (res.get("ensemble") or {}).get("n", 1)
+    sims = res["sims"]
+    total = res.get("sims_total") or n * sims
+    count = f.t(f"本次使用 {n} 套模型，每套模拟 {sims:,} 条情景，共 {total:,} 条。",
+                f"This run used {n} {'model' if n == 1 else 'models'} with {sims:,} scenarios per model and {total:,} in total. ")
+    lines += ["", f"### {f.t('结果怎么算的', 'How the results were calculated')}", "",
+              count + f.t(
+                  "每套模型在同一批情景中比较各选项，并按你选择的指标与权重评分。"
+                  "「综合占优比例」表示该选项在模拟里得分最高的比例。部分子问题使用的模型数见对应答案。",
+                  "Each model compares the options on the same scenarios, using the chosen criteria and weights. "
+                  "An option's overall share is the proportion of scenarios where it scores highest. "
+                  "Model coverage for individual questions is shown alongside each answer."),
+              "", f"### {f.t('查看计算细节', 'Calculation details')}", "",
+              f.t(f"随机种子为 {res['seed']}。不确定参数按各自的三角分布抽样，事件按设定概率发生。"
+                  f"0–10 评分加入标准差为 1 分的个人差异。综合比较将各指标标准化后按权重相加。"
+                  f"翻转点是在主模型中逐项改变参数时，平均综合得分领先选项发生变化的位置。{ledger_zh}",
+                  f"The random seed is {res['seed']}. Uncertain parameters are drawn from triangular distributions and "
+                  f"events occur according to their assigned probabilities. Each 0–10 score includes individual variation "
+                  f"with a standard deviation of one point. Overall scores add the standardized criteria using their weights. "
+                  f"Sensitivity scans vary one parameter at a time in the main model to find where the leading option changes. "
+                  f"{ledger_en}")]
     if chk:
         lines += ["", f.t("核对：", "Check: ") + ("；" if f.zh else "; ").join(
             f.t(f"「{o['label']}」钱的平均值 模拟 {f.money(c['money_mean_mc'])} / 公式 {f.money(c['money_mean_analytic'])}",

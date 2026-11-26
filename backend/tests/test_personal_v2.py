@@ -558,6 +558,21 @@ def test_run_summary_keeps_the_threshold_parameters_currency(tmp_path, monkeypat
     assert events["decision_ready"]["flips"][0]["currency"] == "HKD"
 
 
+def test_method_explains_counts_and_collapses_calculation_details():
+    from app.services.data_adapter import md_to_sections
+    from app.services.personal import report_v2 as rv
+
+    model = mba_model()
+    model["review_changes"] = ["internal correction"]
+    res = ge.run_model({**model, "members": [mba_model(), mba_model()]}, sims=100, with_flips=False, variants=[])
+    body = rv._subsection(rv._g_assumptions(res, model, rv.Fmt("zh", "CNY")))
+    assert "3 套模型，每套模拟 100 条情景，共 300 条" in body
+    assert "内部" not in body and "修正了" not in body and "受限环境" not in body
+    sections = md_to_sections(f"# 个人决策推演：测试\n\n## 1. 结论\n\n结果\n\n## 附录\n\n{body}")
+    assert len(sections) == 1
+    assert '<details class="report-calculation"><summary>查看计算细节</summary>' in sections[0]["body"]
+
+
 WORLD = json.dumps({"summary": "MBA 岔路", "nodes": [
     {"id": "self", "name": "我", "kind": "self", "role": "", "influence": 5},
     {"id": "school", "name": "商学院", "kind": "organization", "role": "", "influence": 4},
