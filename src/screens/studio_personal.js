@@ -132,6 +132,7 @@ export function personalPayload(card) {
     dimensions: c.dimensions,
     answer_requests: c.answer_requests || [],
     shared_conditions: c.shared_conditions || [],
+    ...(c.cash_plan ? { cash_plan: c.cash_plan } : {}),
     variants: (c.variants || []).filter((v) => v && (Object.keys(v.change || {}).length || v.pending_share != null))
       .map((v) => ({ ...v, confirmed: Object.keys(v.change || {}).length > 0 })),
     sim,
@@ -466,6 +467,9 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     dec = `<p>Best overall in each share of the ${esc(nLives)} lives${E ? ` (${E.n} models pooled)` : ''}:</p>${bars}
       <p>${verdict}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
+    if (D.fixed_cash_schedule) {
+      dec = `<p>Calculated from the confirmed cash flows. <b>${esc(lbl[D.best] || '')}</b> has the highest net scheduled balance.</p>`;
+    }
   } else if (D) {
     const mix = D.outcome_mix || {};
     const stop = D.stop_after;
@@ -534,7 +538,7 @@ export function personalFromBundle(decision) {
     dec = { template: 'generic', best: r.best, runner_up: r.runner_up, options: r.options,
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
       flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })),
-      sims_total: r.sims_total || r.sims,
+      sims_total: r.sims_total || r.sims, fixed_cash_schedule: Boolean(r.fixed_cash_schedule),
       ensemble: r.ensemble ? { n: r.ensemble.n, agree: r.ensemble.agree, stable: r.ensemble.stable } : undefined };
   } else if (r.headline) {
     const h = r.headline;

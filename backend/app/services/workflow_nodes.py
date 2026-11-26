@@ -2953,7 +2953,8 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
 
     intake = _personal_artifact(ctx, "intake", p2.F_INTAKE)
     info = _personal_artifact(ctx, "assumptions", pp.F_ASSUMPTIONS)
-    ctx.emit(node.id, 10, "Simulating 10,000 parallel lives")
+    fixed = (info.get("model") or {}).get("fixed_cash_schedule")
+    ctx.emit(node.id, 10, "Calculating confirmed cash flows" if fixed else "Simulating parallel lives")
     res = p2.run_any_engine(intake, info, cancel_check=ctx.check_cancel)
     ctx.save(pp.F_DECISION, res)
     ctx.artifacts["decision"] = res
@@ -2967,9 +2968,11 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "variants": [{"key": v.get("key"), "label": v.get("label"), "best": v.get("best")}
                          for v in res.get("variants") or []],
             "sims_total": res.get("sims_total") or res["sims"],
+            **({"fixed_cash_schedule": True} if fixed else {}),
             **({"ensemble": {k: res["ensemble"][k] for k in ("n", "agree", "stable")}} if res.get("ensemble") else {}),
         })
-        ctx.emit(node.id, 100, f"Simulated {res.get('sims_total') or res['sims']:,} lives")
+        ctx.emit(node.id, 100, "Confirmed cash flows calculated" if fixed else
+                 f"Simulated {res.get('sims_total') or res['sims']:,} lives")
         return
     h = res["headline"]
     ctx.emit_event("decision_ready", {

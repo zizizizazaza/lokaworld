@@ -310,6 +310,41 @@ class Ledger:
                 low = min(low, previous, self.c)
         return low
 
+    def cash_status(self, months):
+        """Settle recorded obligations at flow dates and month ends.
+
+        Unpaid amounts stay outstanding until later cash covers them. A later
+        receipt can clear the balance without undoing a missed payment.
+        """
+        finish = max(months)
+        dates = set(months) | set(range(int(finish) + 1))
+        dates.update(t for flow in self.flows for t in (flow[2:3] if flow[0] == "L" else flow[2:4]) if t <= finish)
+        # Use the booked balance only to recover this interval's net cash flow.
+        # Outstanding obligations do not earn or pay the account's cash return.
+        cash = owed = previous_book = previous_time = 0.0
+        lowest_cash = math.inf
+        zero_month = first_missed = None
+        result = {}
+        for t in sorted(dates):
+            book = self._cash_at(t)
+            growth = math.exp(self.lg * (t - previous_time))
+            available = (cash - previous_book) * growth + book - owed
+            if abs(available) < 1e-7:
+                available = 0.0
+            cash, owed = max(0.0, available), max(0.0, -available)
+            lowest_cash = min(lowest_cash, cash)
+            if owed > 0 and first_missed is None:
+                first_missed = math.ceil(t)
+            if not cash and float(t).is_integer() and zero_month is None:
+                zero_month = int(t)
+            if t in months:
+                result[str(t)] = {"cash_zero_month": zero_month, "cash_first_missed": first_missed,
+                                  "cash_unpaid": round(owed, 2), "cash_can_pay": first_missed is None,
+                                  "cash_min": round(lowest_cash, 2),
+                                  "cash_end": round(cash, 2)}
+            previous_time, previous_book = t, book
+        return result
+
     def funding(self, kind, start=0, end=None):
         """A metric request. The engine evaluates it after all flows are written."""
         if kind not in FUNDING_KINDS:
@@ -406,13 +441,15 @@ class Life:
     """What the model code sees: this life's parameter draws and luck."""
 
     def __init__(self, draws: Dict[str, float], seed: int, months: float, option: str,
-                 known_params: Optional[set] = None, fx: Optional[Dict[str, str]] = None):
+                 known_params: Optional[set] = None, fx: Optional[Dict[str, str]] = None,
+                 zero_cash_return: bool = False):
         self._draws = draws
         self._fx = fx or {}             # money param in another currency → its exchange-rate param
         self._seed = seed
         self.months = float(months)
         self.option = option
         self._known = known_params
+        self._zero_cash_return = zero_cash_return
         self._hits: Dict[str, Optional[float]] = {}     # event key → month (None = checked, did not happen)
         self._ledgers: List[Ledger] = []
 
@@ -471,7 +508,7 @@ class Life:
         return lo + _mix(self._seed, _salt(str(key) + "@u")) * (hi - lo)
 
     def ledger(self, cash_return=0.0):
-        led = Ledger(self.months, cash_return)
+        led = Ledger(self.months, 0.0 if self._zero_cash_return else cash_return)
         self._ledgers.append(led)
         return led
 
@@ -632,7 +669,8 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
              seed: int, probe: bool = False, collect_funding: bool = True) -> Dict[str, Any]:
     """One option in one life → {dim: value, "_parts": {...}, "_hits": {...},
     "_metrics": {...}}. probe=True also checks for a persistent cash shortfall."""
-    life = Life(draws, seed, model["horizon_months"], oid, fx=model.get("fx_links"))
+    life = Life(draws, seed, model["horizon_months"], oid, fx=model.get("fx_links"),
+                zero_cash_return=bool(model.get("zero_cash_return")))
     try:
         out = fn(life, oid)
     except CodeModelError:
@@ -699,6 +737,13 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
         res["_funding"] = funding_details
     if probe and money_led is not None:
         res["_cash_shortfall"] = money_led.cash_shortfall()
+    if collect_funding and money_led is not None:
+        horizon = model["horizon_months"]
+        cash_months = {a.get("month", horizon) for a in model.get("answers") or []
+                       if a["how"] == "cash" and oid in a.get("options", (oid,))}
+        cash_months = {int(m) for m in cash_months if 0 <= m <= horizon}
+        if cash_months:
+            res["_cash"] = money_led.cash_status(cash_months)
     res["_hits"] = life._hits
     res["_ops"] = sum(l.ops for l in life._ledgers) + len(life._hits)
     return res

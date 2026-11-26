@@ -37,8 +37,9 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 try:
-    from . import person_profile as pf
+    from . import cash_flow, person_profile as pf
 except ImportError:  # standalone
+    import cash_flow  # type: ignore
     import person_profile as pf  # type: ignore
 
 CompleteFn = Callable[[str, str], str]
@@ -214,12 +215,18 @@ def _variant_request_spans(question: str, variants, *, include_alternatives=True
     return found
 
 
-def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) -> List[Dict[str, Any]]:
+def answer_requests(question: str, raw: Any = None, inputs=None, variants=None, options=None) -> List[Dict[str, Any]]:
     """Preserve typed requests from intake. Recover explicit wording on old cards."""
     found = []
     duration_hints = []
     durations = {i["id"]: i for i in inputs or [] if i.get("unit") in ("months", "years") and i.get("stated")}
     question = question or ""
+    raw = raw if isinstance(raw, list) else []
+    cash = cash_flow.extract_requests(question, raw, options or [], variants or [])
+    cash_scopes = {(a, b, kind): scope for a, b, kind, _, scope in cash}
+    linked_cash = {scope["variant_key"] for scope in cash_scopes.values() if scope.get("variant_key")}
+    cash_variant_terms = [re.sub(r"\s+", "", term).casefold() for v in variants or [] if v.get("key") in linked_cash
+                          for term in (v.get("q"), v.get("label")) if term]
     variant_requests = _variant_request_spans(question, variants)
     for kind, pattern in _ANSWER_REQUEST_PATTERNS.items():
         for match in pattern.finditer(question):
@@ -251,7 +258,7 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) 
         if any(k in ("ordinal_threshold", "count_threshold", "threshold") and a < e and s < b for a, b, k, _ in found):
             continue
         found.append((s, e, "threshold", question[s:e].strip()))
-    for item in raw if isinstance(raw, list) else []:
+    for item in raw:
         if not isinstance(item, dict):
             continue
         quote = _text(item.get("q"), 200)
@@ -278,11 +285,20 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) 
             found.append((ix, q_end, kind, quote))
     results = []
     seen = set()
-    for start, end, kind, quote in sorted(found + variant_requests):
-        if not quote or (kind, quote) in seen:
+    for start, end, kind, quote in sorted(found + variant_requests + [row[:4] for row in cash]):
+        if kind not in cash_flow.CASH_KINDS and any(a < end and start < b for a, b, _, _, _ in cash):
             continue
-        seen.add((kind, quote))
-        r = {"id": f"req{len(results) + 1}", "kind": kind, "q": quote[:200]}
+        if kind == "what_if":
+            condensed = re.sub(r"\s+", "", quote).casefold()
+            if any(term in condensed or condensed in term for term in cash_variant_terms):
+                continue
+        scope = cash_scopes.get((start, end, kind), {})
+        request_key = (kind, quote, tuple(scope.get("options", ())), scope.get("variant_key"),
+                       scope.get("month"), scope.get("scenario_missing"))
+        if not quote or request_key in seen:
+            continue
+        seen.add(request_key)
+        r = {"id": f"req{len(results) + 1}", "kind": kind, "q": quote[:200], **scope}
         if kind == "what_if":
             for variant in variants or []:
                 spans = _variant_request_spans(question, [variant], include_alternatives=False)
@@ -384,8 +400,14 @@ def _intake_sys(lang: str) -> str:
         '                   "better": "higher" | "lower"} ],\n'
         '  "variants": [ {"label": "short name", "q": "exact quote of the changed condition", '
         '"change": {"<input id>": <new value>}} ],\n'
+        '  "cash_plan": null | {"opening_input": "<input id>", "complete_q": "exact quote excluding all other flows", '
+        '"zero_return_q": "exact quote excluding interest/returns", "paths": {"o1": ['
+        '{"input": "<input id>", "direction": "in|out", "timing": "monthly|spread|once", '
+        '"month": 0, "q": "exact quote for this cash flow and its timing"}], "o2": []}},\n'
         '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
-        '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|money_difference|event|risks", '
+        '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|money_difference|event|risks|'
+        'cash_zero_month|cash_first_missed|cash_unpaid|cash_can_pay|cash_min|cash_end", '
+        '"option": "<o1 etc if there is one target>", "variant_key": "<v1 etc for a scenario-specific cash question>", '
         '"duration_input": "<input id, only if the money question is bounded by this stated activity duration>"}]\n'
         "}\n"
         "RULES:\n"
@@ -431,11 +453,22 @@ def _intake_sys(lang: str) -> str:
         "If the what-if introduces a new quantity, add an unset input for it. Keep the underlying activity fixed "
         "when only a fraction of it is covered or shared. For example, 'someone covers half of the travel days' "
         "adds a coverage fraction with unit=ratio and a what-if value of 0.5; leave the travel days alone.\n"
+        "- cash_plan: fill only for an explicitly closed, fixed cash-only budget with zero interest, when the "
+        "question supplies all amounts and every flow covers the entire comparison window or is a dated single payment. "
+        "Keys in paths are o1, o2 etc in option order. Include an empty list for a path with no flows. "
+        "A total explicitly spread evenly over the whole window uses timing=spread and its total input. "
+        "Do not add a second monthly estimate. A one-off discount in a what-if is an inflow at the specified date "
+        "on the affected option only; its baseline is zero. Copy the quote and include the zero-valued input. "
+        "Use null cash_plan for uncertain budgets, mid-window changes to recurring flows, assets, debts or missing facts.\n"
         "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold ONLY for "
         "'from which attempt onward' (第几次), threshold for any other tipping-point threshold (rent, travel "
         "days, salary, etc.), income_forgone for forgone salary/pay, what_if for explicit hypotheticals, "
         "money_difference for how much more an option saves over the comparison horizon, metric for other asked amounts, "
         "event for the chance of a named outcome, and risks for a question asking which risks could occur. "
+        "Cash questions have separate kinds: cash_zero_month (when cash first reaches zero), cash_first_missed "
+        "(when a payment first cannot be made in full), cash_unpaid (cash still owed), cash_can_pay "
+        "(can every scheduled payment be made on time), cash_min (lowest cash balance), cash_end (cash balance at the asked date). "
+        "These are ledger observations. Give each distinct question its own entry, including questions inside a what-if. "
         "Strictly distinguish consumption of "
         "existing savings (savings_used), total cash spending (spending), new borrowing (new_borrowing), and "
         "forgone pay (income_forgone). Copy the relevant words exactly and keep these separate. When asked what "
@@ -821,10 +854,11 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
         "shared_conditions": _shared_conditions(obj.get("shared_conditions"), question),
         "dimensions": _clean_dims(obj.get("dimensions"), lang),
         "variants": variants,
-        "answer_requests": answer_requests(question, obj.get("answer_requests"), inputs, variants),
         "missing": [],
         "thin": is_thin(question, inputs),
     })
+    base["answer_requests"] = answer_requests(question, obj.get("answer_requests"), inputs, variants, base["options"])
+    _keep_cash_plan(base, obj.get("cash_plan"), question)
     return base
 
 
@@ -867,10 +901,23 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         "shared_conditions": _shared_conditions(card.get("shared_conditions"), question),
         "dimensions": _clean_dims(card.get("dimensions"), lang),
         "variants": variants,
-        "answer_requests": answer_requests(question, card.get("answer_requests"), inputs, variants),
         "thin": is_thin(question, inputs),
     })
+    out["answer_requests"] = answer_requests(question, card.get("answer_requests"), inputs, variants, out["options"])
+    _keep_cash_plan(out, card.get("cash_plan"), question)
     return out
+
+
+def _keep_cash_plan(card, raw, question):
+    if cash_flow.zero_return_confirmed(question):
+        card["zero_cash_return"] = True
+    months = cash_flow.requested_months(question)
+    if card.get("horizon_years"):
+        months = card["horizon_years"] * 12
+    plan = cash_flow.normalize_plan(raw, question, card["inputs"], card["options"], months,
+                                    card["variants"], card["currency"])
+    if plan and len(card["dimensions"]) == 1 and card["dimensions"][0]["kind"] == "money":
+        card.update(cash_plan=plan, cash_plan_months=months)
 
 
 # ────────────────────────────────────────────────────── generic model build ──
@@ -1971,7 +2018,15 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
     lang = intake.get("lang") or "en"
     intake = monthly_intake(intake)          # the engine runs per month
     intake["answer_requests"] = answer_requests(
-        question, intake.get("answer_requests"), intake["inputs"], intake.get("variants"))
+        question, intake.get("answer_requests"), intake["inputs"], intake.get("variants"), intake["options"])
+    if intake.get("cash_plan"):
+        try:
+            from . import code_builder as cb
+        except ImportError:
+            import code_builder as cb  # type: ignore
+        model = cb.build_cash_schedule(intake)
+        if model is not None:
+            return model
     if complete_fn is None:
         from ..llm_adapter import complete as _c  # type: ignore
         complete_fn = lambda s, u: _c(s, u, temperature=0.2, max_tokens=6000)  # noqa: E731
@@ -2099,6 +2154,8 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
         why = _lang_lbl(lang, "备用模型未能按要求计算这项指标。", "The fallback model could not compute the requested quantity.")
         model["answers"] = [{"q": r["q"], "how": "cannot", "why": why,
                              "request": r["id"], "request_kind": r["kind"]} for r in intake["answer_requests"]]
+    if intake.get("zero_cash_return"):
+        model["zero_cash_return"] = True
     if code_fallback:
         model["code_fallback"] = code_fallback
     return model

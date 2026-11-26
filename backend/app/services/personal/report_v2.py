@@ -296,6 +296,10 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
         labels = f.t("、", ", ").join(_inline(i["label"]) for i in unmet)
         return f.t(f"本次模拟没有满足已确认的条件「{labels}」，因此无法给出可靠的选项建议。",
                    f"This run did not meet the confirmed conditions ({labels}), so it could not give a reliable recommendation.")
+    if res.get("fixed_cash_schedule"):
+        best = _olbl(res)[res["best"]]
+        return f.t(f"按已确认的收支和比较期，「{best}」的期末收支净额最高。",
+                   f'With the confirmed cash flows and horizon, "{best}" has the highest net scheduled balance.')
     cash = _cash_limit(res, model, f)
     if cash:
         best = res["best"]
@@ -399,6 +403,61 @@ def _money_difference_text(answer, res, f) -> str:
                f"({option} minus {against}) is {mid} (10th–90th percentile {lo}–{hi}).")
 
 
+def _cash_answer_text(answer, res, f):
+    values = answer.get("values") or {}
+    if not values:
+        if answer.get("scenario_missing") or answer.get("variant_key"):
+            return f.t("本次未能用指定的改动条件算出这项现金结果。",
+                       "This run could not calculate this cash outcome under the requested change.")
+        return f.t("本次没有得到这项现金账本结果。", "This run did not produce the requested cash-ledger result.")
+    kind = answer["request_kind"]
+    month = answer["month"]
+    labels = _olbl(res)
+    parts = []
+    for oid, stat in values.items():
+        option = _inline(labels[oid])
+        if kind == "cash_can_pay":
+            prob = stat["probability"]
+            if prob == 1:
+                result = f.t(f"能按时付清截至第 {month} 月的全部应付款。",
+                             f"can make every scheduled payment through month {month} on time.")
+            elif prob == 0:
+                result = f.t(f"无法按时付清截至第 {month} 月的全部应付款。",
+                             f"cannot make every scheduled payment through month {month} on time.")
+            else:
+                result = f.t(f"在 {f.pct(prob)} 的情景中能按时付清截至第 {month} 月的全部应付款。",
+                             f"can make every scheduled payment through month {month} on time in {f.pct(prob)} of scenarios.")
+        elif "p50" not in stat:
+            result = f.t(f"截至第 {month} 月，未出现这项现金事件。", f"did not encounter the requested cash event through month {month}.")
+        else:
+            is_time = kind in ("cash_zero_month", "cash_first_missed")
+            fmt = (lambda x: f.t(f"第 {x:g} 个月", f"month {x:g}")) if is_time else f.money
+            mid = fmt(stat["p50"])
+            if not stat.get("exact"):
+                lo, hi = fmt(stat["p10"]), fmt(stat["p90"])
+                mid = f.t(f"{mid}（中位数，第 10–90 百分位为 {lo}–{hi}）", f"{mid} (median, 10th–90th percentile {lo}–{hi})")
+            if kind == "cash_zero_month":
+                result = f.t(f"首次月末现金为零出现在 {mid}。", f"first has no cash left at the end of {mid}.")
+            elif kind == "cash_first_missed":
+                result = f.t(f"{mid} 首次无法足额付款。", f"first cannot make a scheduled payment in full in {mid}.")
+            elif kind == "cash_unpaid":
+                result = f.t(f"截至第 {month} 月末，待付缺口为 {mid}。", f"has {mid} in outstanding scheduled payments at month {month}.")
+            elif kind == "cash_min":
+                result = f.t(f"截至第 {month} 月末，现金最低为 {mid}。", f"has a minimum cash balance of {mid} through month {month}.")
+            else:
+                result = f.t(f"第 {month} 月末现金为 {mid}。", f"has {mid} in cash at month {month}.")
+        count = stat.get("models")
+        total = (res.get("ensemble") or {}).get("n", 1)
+        if count and count < total:
+            result += f.t(f"由 {total} 个模型中的 {count} 个算出。", f" Uses {count} of {total} models.")
+        if 0 < stat["share"] < 1:
+            result += f.t(f"该事件出现于 {f.pct(stat['share'])} 的情景。", f" This event occurs in {f.pct(stat['share'])} of scenarios.")
+        parts.append(f.t(f"「{option}」{result}", f'"{option}" {result}'))
+    scenario = _inline(answer.get("scenario_label"))
+    lead = f.t(f"在「{scenario}」情景中，", f'Under "{scenario}", ') if scenario else ""
+    return lead + f.t("", " ").join(parts)
+
+
 def _answer_text(answer, res, model, f) -> str:
     ol = _olbl(res)
     how = answer.get("how")
@@ -409,6 +468,8 @@ def _answer_text(answer, res, model, f) -> str:
     n = answer.get("models")
     coverage = (f.t(f"这项结果来自 {total} 个模型中的 {n} 个。", f" This uses {n} of the {total} models.")
                 if n and n < total else "")
+    if how == "cash":
+        return _cash_answer_text(answer, res, f)
     if how == "compare":
         return conclusion_generic(res, model, f)
     if how == "event":
@@ -536,7 +597,18 @@ def _answer_text(answer, res, model, f) -> str:
             else:
                 detail = f.t(f"这一改动应用到 {total} 个模型中的 {changed} 个，其余沿用原情形。",
                              f" The change applies in {changed} of the {total} models. The others keep their original assumptions.")
-        return lead + f.t("各选项综合占优的比例为 ", "Share of lives where each option is best: ") + sep.join(parts) + stop + detail
+        before, after = answer.get("base_medians") or {}, answer.get("medians") or {}
+        dims = model.get("dimensions") or []
+        dim = next((d for d in dims if d["kind"] == "money"), max(dims, key=lambda d: d["weight"], default=None))
+        outcomes = []
+        if dim:
+            for o, label in ol.items():
+                pair = (before.get(o, {}).get(dim["id"]), after.get(o, {}).get(dim["id"]))
+                if None not in pair:
+                    outcomes.append(f"{label} {fmt_dim(dim, pair[0], f)} → {fmt_dim(dim, pair[1], f)}")
+        measured = (f.t(f"{dlabel(dim, f)}的中位数变化为 ", f" Median {dlabel(dim, f)} changes: ")
+                    + sep.join(outcomes) + stop) if outcomes else ""
+        return measured + lead + f.t("各选项综合占优的比例为 ", "Share of lives where each option is best: ") + sep.join(parts) + stop + detail
     why = _inline(answer.get("why")) if how == "cannot" else ""
     return missing + f.t("", " ") + why if why else missing
 
@@ -590,6 +662,13 @@ def _g_outcomes(res, model, f) -> str:
     zh_title = "两条路怎么走" if len(res["options"]) == 2 else "各选项怎么走"
     lines = [f"## 2. {f.t(zh_title, 'How the options play out')}", ""]
     H = res["horizon_months"]
+    if res.get("fixed_cash_schedule"):
+        money = model["dimensions"][0]["id"]
+        lines += [f.t(f"按确认的收支计算到第 {H} 月。收支净额包含已排定的应付款，支付能力和实际现金见上方答案。",
+                      f"The confirmed schedule is calculated through month {H}. Scheduled balances include all dues; see cash answers above."),
+                  "", f"| {f.t('选项', 'Option')} | {f.t('期末收支净额', 'Net scheduled balance')} |", "|---|---|"]
+        lines.extend(f"| {o['label']} | {f.money(res['per_option'][o['id']]['dims'][money]['p50'])} |" for o in res["options"])
+        return "\n".join(lines)
     n = res.get("sims_total") or res["sims"]
     lines.append(f.t(
         f"共模拟 {n:,} 遍平行人生，每一遍把所有不确定的假设在合理区间里各抽一次，并抽出哪些事会发生、何时发生，"
@@ -635,6 +714,8 @@ def _g_outcomes(res, model, f) -> str:
 
 
 def _g_costs(res, model, f) -> str:
+    if res.get("fixed_cash_schedule"):
+        return ""
     ol = _olbl(res)
     lines = [f"## 3. {f.t('每条路要付出什么、会遇到什么', 'What each option costs and risks')}", ""]
     money = next((d for d in model["dimensions"] if d["kind"] == "money"), None)
@@ -727,8 +808,11 @@ def _story_turns(rec, model, f) -> str:
         path = f.t(f"（{_inline(s['path'])}）", f" ({_inline(s['path'])})") if s.get("path") else ""
         end = (s.get("outcome") or {}).get(money)
         if end is not None:
-            detail += f.t(f"这条样本期末的净资产为 {f.money(end)}。",
-                          f" This life ends with net worth of {f.money(end)}.")
+            detail += (f.t(f"这条路径的期末收支净额为 {f.money(end)}。",
+                           f" This path ends with a net scheduled balance of {f.money(end)}.")
+                       if model.get("fixed_cash_schedule") else
+                       f.t(f"这条样本期末的净资产为 {f.money(end)}。",
+                           f" This life ends with net worth of {f.money(end)}."))
         lines.append(f"- **{_inline(s['label'])}{path}** {detail}")
     return "\n".join(lines)
 
@@ -930,6 +1014,15 @@ def _g_variants(res, model, f) -> str:
     lines = [f"## 6. {f.t('改一个输入，结果怎么变', 'Change one input')}", ""]
     if not vs:
         return "\n".join(lines + [f.t("（本次没有设置对比项。）", "(No what-ifs requested.)")])
+    if res.get("fixed_cash_schedule"):
+        lines += [f.t("按同一份固定收支表试算，支付和期末现金结果见结论。",
+                      "Each change uses the same fixed schedule. Payment and ending cash results are in the conclusion."), "",
+                  f"| {f.t('情形', 'Case')} | {f.t('改了什么', 'Change')} |", "|---|---|"]
+        for v in vs:
+            params = v.get("change_params") or model["params"]
+            change = " · ".join(f"{params[k]['label']} → {pval(params[k], x, f)}" for k, x in v["change"].items())
+            lines.append(f"| {v['label']} | {change} |")
+        return "\n".join(lines)
     paired = any(v.get("base_shares") for v in vs)
     lines.append(f.t("每个反事实在同一批参与模型、同一组情景中比较改动前后的结果。",
                      "Each what-if compares before and after using the same participating models and simulated lives.")
@@ -1038,6 +1131,12 @@ def _g_assumptions(res, model, f) -> str:
         lines += ["", f.t(f"⚠ 自检后仍有 {len(model['open_problems'])} 处建模问题没有修好，相关结论请谨慎看待。",
                           f"⚠ {len(model['open_problems'])} modelling problems were left after the check; treat the "
                           f"related conclusions with care.")]
+    if res.get("fixed_cash_schedule"):
+        lines += ["", f"### {f.t('结果怎么算的', 'How the results were calculated')}", "",
+                  f.t("按固定起始现金、均摊或一次性应付款和每月收支计算。利息与投资收益为零，改动情景只替换确认的输入。",
+                      "The ledger applies fixed opening cash, spread or dated obligations, and monthly cash flows. "
+                      "Interest and investment returns are zero. What-ifs replace only their specified inputs.")]
+        return "\n".join(lines)
     chk = [(o, res["check"][o["id"]]) for o in res["options"] if res["check"][o["id"]].get("money_mean_analytic") is not None
            and res["check"][o["id"]].get("money_mean_mc") is not None]
     ledger = bool(model.get("holdings") or model.get("cash_return") or model.get("code"))
@@ -1070,11 +1169,11 @@ def _g_assumptions(res, model, f) -> str:
               "", f"### {f.t('查看计算细节', 'Calculation details')}", "",
               f.t(f"随机种子为 {res['seed']}。不确定参数按各自的三角分布抽样，事件按设定概率发生。"
                   f"0–10 评分加入标准差为 1 分的个人差异。综合比较将各指标标准化后按权重相加。"
-                  f"翻转点是在主模型中逐项改变参数时，平均综合得分领先选项发生变化的位置。{ledger_zh}",
+                  f"翻转点按试算表注明的模型和范围计算。{ledger_zh}",
                   f"The random seed is {res['seed']}. Uncertain parameters are drawn from triangular distributions and "
                   f"events occur according to their assigned probabilities. Each 0–10 score includes individual variation "
                   f"with a standard deviation of one point. Overall scores add the standardized criteria using their weights. "
-                  f"Sensitivity scans vary one parameter at a time in the main model to find where the leading option changes. "
+                  f"Sensitivity scans use the models and ranges listed in the results. "
                   f"{ledger_en}")]
     if chk:
         lines += ["", f.t("核对：", "Check: ") + ("；" if f.zh else "; ").join(

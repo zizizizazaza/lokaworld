@@ -145,6 +145,10 @@ def _sys(lang: str) -> str:
         "outflows of an activity (it sums ALL ledger cash outflows in [start, end]); NEVER use led.funding for "
         "forgone salary, extra savings, or an incremental item cost — compute those as plain numeric metrics "
         "without \"funding\". Past experience, base rates and history the person states should shape the probabilities.\n"
+        "- The engine answers typed cash_zero_month, cash_first_missed, cash_unpaid, cash_can_pay, cash_min and cash_end directly "
+        "from the money ledger. Keep confirmed scheduled payments on the ledger through the requested date so the "
+        "engine can distinguish a shortfall from having completed all payments. Do not add a threshold or duplicate "
+        "what_if answer for any of these. In ZERO CASH RETURN cases do not propose an estimated return.\n"
         "- Respect each typed request id. Ordinal/count thresholds sweep a used kind=count parameter with whole "
         "bounds spanning at most 30 steps. For ordinal_threshold, use count_basis=previous for how many attempts "
         "already happened, or ordinal for the number of the attempt being simulated. Do not substitute a success "
@@ -217,6 +221,9 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             "in its own unit; convert days to months with /30, weeks with *7/30 and years with *12 for ledger times.\n\n"
             f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
             f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
+            + ("ZERO CASH RETURN: every option uses led = life.ledger() with no cash interest.\n\n"
+               if intake.get("zero_cash_return") else "")
+            +
             f"Person-centred world:\n{world_brief}\n\n"
             + (f"Search results:\n{ev_text}\n\n" if ev_text else
                "No web search results — every source is \"model estimate\".\n\n")
@@ -282,7 +289,7 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     hm = dm._num(obj.get("horizon_months"))
     if intake.get("horizon_years"):
         hm = intake["horizon_years"] * 12
-    horizon = int(max(12, min(120, round(hm)))) if hm else 60
+    horizon = intake.get("cash_plan_months") or (int(max(12, min(120, round(hm)))) if hm else 60)
     labels = {}
     for e in obj.get("events") or []:
         if isinstance(e, dict) and e.get("id"):
@@ -328,7 +335,9 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
            for i, a in enumerate(answers) if a["how"] == "what_if"]
     has_requested_what_if = any(a.get("request_kind") == "what_if" for a in answers)
     linked = {r.get("variant_key") for r in intake.get("answer_requests") or []}
-    card_variants = [v for v in intake.get("variants") or [] if v.get("confirmed") and v["key"] not in linked]
+    cash_variants = {a.get("variant_key") for a in answers if a["how"] == "cash"}
+    card_variants = [v for v in intake.get("variants") or []
+                     if (v.get("confirmed") and v["key"] not in linked or v["key"] in cash_variants)]
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
@@ -338,11 +347,32 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
              "funding_metrics": {k: v for k, v in funding_metrics.items() if v},
              "funding_durations": funding_durations,
              "answer_issues": answer_issues,
-             "variants": wif + card_variants if wif or has_requested_what_if else intake.get("variants") or []}
+              "variants": wif + card_variants if wif or has_requested_what_if else intake.get("variants") or []}
+    if intake.get("zero_cash_return"):
+        model["zero_cash_return"] = True
     if errors:
         return None, errors
     errors += trial(model)
     return (None, errors) if errors else (model, [])
+
+
+def build_cash_schedule(intake):
+    """Run a complete cash-only case from stated flows without redrafting them."""
+    requests = intake.get("answer_requests") or []
+    if not requests or any(r["kind"] not in dm.cash_flow.CASH_KINDS for r in requests):
+        return None
+    plan = intake["cash_plan"]
+    inputs = {i["id"]: i for i in intake["inputs"]}
+    used = {row["input"] for rows in plan["paths"].values() for row in rows}
+    used.add(plan["opening_input"])
+    fixed = [{**inputs[pid], "value": 0, "stated": True} if inputs[pid]["value"] is None else inputs[pid]
+             for pid in inputs if pid in used]
+    horizon = intake["cash_plan_months"]
+    model, _ = assemble({"horizon_months": horizon}, dm.cash_flow.render_schedule(plan, intake["dimensions"][0]["id"]),
+                        {**intake, "inputs": fixed}, [])
+    if model is not None:
+        model["fixed_cash_schedule"] = True
+    return model
 
 
 ANSWER_HOWS = ("compare", "event", "risks", "metric", "money_difference", "threshold", "what_if", "cannot")
@@ -379,6 +409,9 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
         rec: Dict[str, Any] = {"q": q, "how": how}
         if isinstance(a.get("request"), str):
             rec["request"] = a["request"]
+        request = _answer_request(rec, intake.get("answer_requests") or [])
+        if request and request["kind"] in dm.cash_flow.CASH_KINDS:
+            continue
         if how in ("event", "risks"):
             ids = [a.get("event")] if how == "event" else a.get("events")
             if not isinstance(ids, list):
@@ -412,8 +445,7 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
         elif how == "metric":
             funding = a.get("funding")
             if funding in mc.FUNDING_KINDS:
-                req = _answer_request(rec, intake.get("answer_requests") or [])
-                if not req:
+                if not request:
                     continue
             mid = dm._sid(a.get("metric"), "")
             if not mid or mid in {d["id"] for d in intake["dimensions"]}:
@@ -493,14 +525,27 @@ def bind_answer_requests(answers, params, intake):
         else:
             free.append(a)
 
+    cash_requests = [r for r in requests if r["kind"] in dm.cash_flow.CASH_KINDS]
+    cash_variant_keys = {r.get("variant_key") for r in cash_requests}
+    cash_changes = [v["change"] for v in intake.get("variants") or [] if v["key"] in cash_variant_keys]
     free = [{k: v for k, v in a.items() if k != "request"} for a in free
-            if not a.get("funding") and a["how"] not in ("risks", "money_difference")]
+            if not a.get("funding") and a["how"] not in ("risks", "money_difference")
+            and not any(r["q"] in a["q"] or a["q"] in r["q"] for r in cash_requests if a["how"] != "compare")
+            and not (a["how"] == "what_if" and a["change"] in cash_changes)]
 
     results = []
     issues = []
     for r in requests:
         a = bound.get(r["id"]) or {}
         kind = r["kind"]
+        if kind in dm.cash_flow.CASH_KINDS:
+            if any(d["kind"] == "money" for d in intake.get("dimensions") or []):
+                results.append({**r, "how": "cash", "request": r["id"], "request_kind": kind})
+            else:
+                results.append({"q": r["q"], "how": "cannot", "request": r["id"], "request_kind": kind,
+                                "why": dm._lang_lbl(lang, "这道题没有可用于计算的现金账本。",
+                                                   "This decision has no cash ledger to answer the question.")})
+            continue
         if kind == "count_threshold":
             kind = "threshold"
         duration = r.get("duration_input")

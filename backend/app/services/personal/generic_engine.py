@@ -134,6 +134,8 @@ def _draw_life(model: Dict[str, Any], rng: random.Random,
 
 def _growth(model: Dict[str, Any], draws: Dict[str, float]) -> float:
     """Monthly log growth of cash (0 = cash earns nothing)."""
+    if model.get("zero_cash_return"):
+        return 0.0
     r = _val(model.get("cash_return"), draws) if model.get("cash_return") is not None else 0.0
     return math.log1p(max(-0.95, min(1.0, r))) / 12.0
 
@@ -638,6 +640,9 @@ def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str
 def prepare_storylines(model: Dict[str, Any], k: int = 3, *, sims: int = 2000,
                        seed: int = DEFAULT_SEED, option: Optional[str] = None) -> List[Dict[str, Any]]:
     """Give each option a representative path before adding more paths."""
+    if model.get("fixed_cash_schedule"):
+        sims = 1
+        k = min(k, 1 if option else len(model["options"]))
     sim = _simulate(model, sims, seed, keep=True)
     consts = _norm_consts(model, sim["lives"])
     if k <= 0:
@@ -733,6 +738,50 @@ def _selected_answers(models):
     return selected
 
 
+def _merge_variants(variants):
+    by_change = {}
+    for v in variants:
+        change = tuple(sorted((v.get("change") or {}).items()))
+        identity = change or (v.get("key"), v.get("request"))
+        item = by_change.setdefault(identity, {**v, "keys": [], "requests": []})
+        for field in ("key", "request"):
+            if v.get(field) and v[field] not in item[field + "s"]:
+                item[field + "s"].append(v[field])
+        if v.get("confirmed") and not item.get("confirmed"):
+            item["confirmed"] = True
+            item["label"] = v["label"]
+    return list(by_change.values())
+
+
+def _cash_answer(answer, runs, horizon):
+    month = answer.get("month", horizon)
+    kind = answer["request_kind"]
+    opts = answer.get("options") or []
+    per = {}
+    contributing_runs = set()
+    for oid in opts:
+        observations = []
+        count = 0
+        for run in runs:
+            rows = [life[oid].get("_cash", {}).get(str(month)) for life in run["lives"]]
+            rows = [row[kind] for row in rows if row is not None]
+            if rows:
+                observations.extend(rows)
+                contributing_runs.add(id(run))
+                count += 1
+        if not observations:
+            continue
+        xs = sorted(x for x in observations if x is not None)
+        values = {"models": count, "share": len(xs) / len(observations)}
+        if kind == "cash_can_pay":
+            values["probability"] = sum(xs) / len(xs)
+        elif xs:
+            values.update(p10=_pct(xs, 0.1), p50=_pct(xs, 0.5), p90=_pct(xs, 0.9),
+                          exact=xs[0] == xs[-1])
+        per[oid] = values
+    return {"values": per, "models": len(contributing_runs), "month": month}
+
+
 def _run_variants(models, runs, res, consts, answers, variants, with_flips, cancel_check):
     primary = models[0]
     seed = res["seed"]
@@ -742,20 +791,24 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
         listed = {v.get("request") for v in vlist}
         vlist.extend({"key": req, "request": req, "label": a["label"], "change": a["change"]}
                      for req, (_, a) in selected.items() if req not in listed)
-        if not vlist and with_flips and res["runner_up"] and not any(
+        if not vlist and with_flips and res["runner_up"] and not primary.get("fixed_cash_schedule") and not any(
                 a.get("request_kind") == "what_if" for _, a in answers):
             vlist = auto_variants(primary, consts, res["best"], res["runner_up"], seed=seed, n=res["budget"]["probe"])
             res["variants_auto"] = bool(vlist)
 
     nv = res["budget"]["variant"]
     out = []
-    for v in vlist:
-        request = selected.get(v.get("request")) if variants is None else None
-        if v.get("request") and variants is None and request is None:
+    for v in _merge_variants(vlist):
+        request = next((selected[k] for k in v["requests"] if k in selected), None) if variants is None else None
+        if v["requests"] and variants is None and request is None and not v.get("confirmed"):
             continue
         owner, original = request or (0, None)
+        if v.get("confirmed"):
+            owner, original = 0, None
         sims_v, baseline = [], []
         change = original["change"] if original else v.get("change") or {}
+        cash = {a["request"]: a for _, a in answers if a["how"] == "cash"
+                and a.get("variant_key") in v["keys"] and not a.get("scenario_missing")}
         for m, r in zip(models, runs):
             candidate = _member_answer(m, original, "what_if") if original else None
             if original and candidate is None:
@@ -767,7 +820,7 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
                   and (not v.get("confirmed") or m["params"][k].get("used", True))}
             if not ch or ((candidate or v.get("confirmed")) and len(ch) != len(changes)):
                 continue
-            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check))
+            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check, collect_funding=bool(cash)))
             baseline.extend(r["lives"][:nv])
         if not sims_v:
             continue
@@ -780,9 +833,14 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
         shown_change = {k: x for k, x in change.items() if k in params}
         out.append({"key": v.get("key"), "label": v.get("label"), "change": shown_change,
                     "change_params": {k: params[k] for k in shown_change}, "auto": bool(v.get("auto")),
-                    "request": v.get("request"), "models_changed": len(sims_v),
+                    "request": v.get("request"), "requests": v["requests"], "keys": v["keys"],
+                    "models_changed": len(sims_v),
+                    **({"cash_answers": {k: _cash_answer(a, sims_v, res["horizon_months"]) for k, a in cash.items()}}
+                       if cash else {}),
                     "base_best": before["best"],
                     "base_shares": {o: before["per_option"][o]["p_best"] for o in opts},
+                    "base_medians": {o: {d: stats["p50"] for d, stats in before["per_option"][o]["dims"].items()}
+                                     for o in opts},
                     "best": s["best"], "runner_up": s["runner_up"], "gap": s["gap"],
                     "per_option": {o: {"utility_mean": s["per_option"][o]["utility_mean"],
                                        "p_best": s["per_option"][o]["p_best"],
@@ -799,6 +857,8 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     """One model, or an ensemble: model["members"] are other independently
     built models of the same question. The headline pools every member's
     lives. A requested result pools the members that can answer it."""
+    if model.get("fixed_cash_schedule"):
+        sims = 1
     models = [model] + list(model.get("members") or [])
     runs = [_simulate(m, sims, seed, cancel_check=cancel_check, collect_funding=True) for m in models]
     base = runs[0]
@@ -809,6 +869,7 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
         "horizon_months": model["horizon_months"], "currency": model.get("currency"),
         "options": model["options"], "dimensions": model["dimensions"],
         "norm": {k: list(v) for k, v in consts.items()},
+        **({"fixed_cash_schedule": True} if model.get("fixed_cash_schedule") else {}),
         **summ,
     }
     if len(models) > 1:
@@ -939,9 +1000,17 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
                 r["funding_breakdown"] = breakdown
         elif a["how"] == "threshold":
             r.update(_threshold(models, consts, a, budget, seed, cancel_check, owner=owner))
+        elif a["how"] == "cash":
+            if not a.get("scenario_missing"):
+                if a.get("variant_key"):
+                    v = next((v for v in res.get("variants") or [] if a["variant_key"] in v["keys"]), None)
+                    if v:
+                        r.update(v.get("cash_answers", {}).get(a["request"], {}), scenario_label=v["label"])
+                else:
+                    r.update(_cash_answer(a, runs, res["horizon_months"]))
         elif a["how"] == "what_if":
             v = next((v for v in res.get("variants") or [] if
-                      (v.get("request") == a["request"] if a.get("request") else v.get("change") == a["change"])), None)
+                      (a["request"] in v["requests"] if a.get("request") else v.get("change") == a["change"])), None)
             if v is None:
                 v = next((v for v in res.get("variants") or [] if not v.get("request")
                           and v.get("change") == a["change"]), None)
@@ -952,6 +1021,9 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
                 r["base_shares"] = v["base_shares"]
                 r["models_changed"] = v["models_changed"]
                 r["matched_baseline"] = True
+                r["base_medians"] = v["base_medians"]
+                r["medians"] = {o: {d: stats["p50"] for d, stats in v["per_option"][o]["dims"].items()}
+                                for o in opts}
         out.append(r)
     return out
 
