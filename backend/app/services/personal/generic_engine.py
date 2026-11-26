@@ -733,8 +733,9 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
                 continue
             changes = candidate["change"] if candidate else change
             ch = {k: float(x) for k, x in changes.items()
-                  if k in m["params"] and not m["params"][k].get("no_effect")}
-            if not ch or (candidate and len(ch) != len(changes)):
+                  if k in m["params"] and not m["params"][k].get("no_effect")
+                  and (not v.get("confirmed") or m["params"][k].get("used", True))}
+            if not ch or ((candidate or v.get("confirmed")) and len(ch) != len(changes)):
                 continue
             sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check))
             baseline.extend(r["lives"][:nv])
@@ -819,6 +820,8 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
             r["shares"] = {o: res["per_option"][o]["p_best"] for o in opts}
         elif a["how"] == "event":
             ev = a["event"]
+            label = next((e["label"] for e in models[owner].get("events") or [] if e["id"] == ev), None)
+            r["event_label"] = event_display_label(ev, label)
             if any(e["id"].startswith(ev + ":") for e in models[owner].get("events") or []):
                 r["how"] = "cannot"
                 r["why"] = ("模型未指定互斥事件的具体结果。" if primary.get("lang") == "zh"
@@ -837,6 +840,34 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
                 r["rate"] = {o: sum(l[o].get("_hits", {}).get(key) is not None
                                    for run, key in matching for l in run["lives"]) / total
                              for o in opts} if total else {}
+        elif a["how"] == "risks":
+            labels = {e["id"]: event_display_label(e["id"], e["label"]) for e in models[owner].get("events") or []}
+            r["risks"] = []
+            for key in a["events"]:
+                if not labels.get(key):
+                    continue
+                rates = {}
+                for o in opts:
+                    if owner == 0:
+                        ev_rates = res["per_option"][o]["event_rates"]
+                        if key in ev_rates:
+                            rates[o] = ev_rates[key]
+                    else:
+                        hits = [l[o].get("_hits", {}) for l in runs[owner]["lives"]]
+                        if any(key in h for h in hits):
+                            rates[o] = sum(h.get(key) is not None for h in hits) / len(hits)
+                if rates:
+                    r["risks"].append({"label": labels[key], "rate": rates})
+            r["models"] = 1
+        elif a["how"] == "money_difference":
+            mid = next((d["id"] for d in primary["dimensions"] if d["kind"] == "money"), None)
+            option, against = a["option"], a["against"]
+            matching = [run for model, run in zip(models, runs)
+                        if model["horizon_months"] == res["horizon_months"]]
+            values = sorted(l[option][mid] - l[against][mid] for run in matching for l in run["lives"]) if mid else []
+            if values:
+                r["values"] = {f"p{p}": _pct(values, p / 100) for p in (10, 50, 90)}
+                r["models"] = len(matching)
         elif a["how"] == "metric":
             mid = a["metric"]
             funding = a.get("funding")

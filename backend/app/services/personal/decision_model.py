@@ -90,7 +90,7 @@ _ANSWER_REQUEST_PATTERNS = {
 }
 ANSWER_REQUEST_KINDS = (
     "ordinal_threshold", "count_threshold", "savings_used", "spending",
-    "new_borrowing", "income_forgone", "threshold", "what_if", "metric", "event",
+    "new_borrowing", "income_forgone", "threshold", "what_if", "metric", "money_difference", "event", "risks",
 )
 _INCOME_FORGONE_RE = re.compile(
     r"(?:少拿|少赚|少领|放弃|损失)[^，,。？?\n]{0,10}(?:工资|薪水|年薪|月薪|收入|薪酬)"
@@ -103,6 +103,15 @@ _EXTRA_SAVINGS_RE = re.compile(
     r"(?:多存|多攒|省下|攒下|多赚|结余)[^，,。？?\n]{0,10}多少"
     r"|\bhow much\s+(?:more\s+)?(?:can|will|would)\s+i\s+save\b"
     r"|\bextra\s+savings\b", re.I)
+_SAVINGS_DIFFERENCE_RE = re.compile(
+    r"(?:多存|多攒)[^，,。？?\n]{0,10}多少"
+    r"|\bhow much more\b[^.!?]{0,40}\bsav(?:e|ings)\b|\bextra savings\b", re.I)
+_SAVINGS_PERIOD_RE = re.compile(
+    r"每[年月周]|[零一二两三四五六七八九十\d]+\s*(?:个?月|年|周)|\b(?:annual(?:ly)?|monthly|per|years?|months?|weeks?)\b",
+    re.I)
+_RISK_LIST_RE = re.compile(
+    r"(?:哪些|哪几[个种类]|什么)\s*(?:样的|主要)?\s*风险|风险\s*(?:有哪些|是什么)"
+    r"|\b(?:what are|which|what)\s+(?:(?:the|main|major|key|are|my|potential)\s+)*risks\b", re.I)
 _INCREMENTAL_COST_RE = re.compile(
     r"多花|额外花|多出|多付|额外支出|额外开销|\b(?:extra|additional)\s+(?:cost|spend|spending|expense)\b", re.I)
 _GENERAL_THRESHOLD_RE = re.compile(
@@ -131,8 +140,10 @@ def _normalize_request_kind(kind: Any, quote: str) -> Optional[str]:
         return "threshold"
     if _INCOME_FORGONE_RE.search(quote) and not _ANSWER_REQUEST_PATTERNS["savings_used"].search(quote):
         return "income_forgone"
-    if _EXTRA_SAVINGS_RE.search(quote):
-        return "metric"
+    if _EXTRA_SAVINGS_RE.search(quote) or kind == "money_difference":
+        return _savings_request_kind(quote)
+    if _RISK_LIST_RE.search(quote):
+        return "risks"
     if kind == "spending":
         if _INCREMENTAL_COST_RE.search(quote):
             return "metric"
@@ -146,6 +157,12 @@ def _normalize_request_kind(kind: Any, quote: str) -> Optional[str]:
     if kind == "new_borrowing":
         return "new_borrowing" if _BORROW_WORDS_RE.search(quote) else "metric"
     return kind
+
+
+def _savings_request_kind(quote: str) -> str:
+    if _SAVINGS_DIFFERENCE_RE.search(quote) and not _SAVINGS_PERIOD_RE.search(quote):
+        return "money_difference"
+    return "metric"
 
 
 def _clause_span(question: str, start: int, end: int, *, allow_comma: bool = False) -> Tuple[int, int]:
@@ -168,7 +185,7 @@ _WHAT_IF_ALTERNATIVES_RE = re.compile(
     r"\s*(?=(?:结果|结论)[^。！？!?]{0,12}(?:变|怎样|如何))")
 
 
-def _variant_request_spans(question: str, variants) -> List[Tuple[int, int, str, str]]:
+def _variant_request_spans(question: str, variants, *, include_alternatives=True) -> List[Tuple[int, int, str, str]]:
     """Recover separate scenarios from exact card quotes or an explicit list."""
     found = []
     for variant in variants or []:
@@ -188,15 +205,16 @@ def _variant_request_spans(question: str, variants) -> List[Tuple[int, int, str,
             if _WHAT_IF_CONTEXT_RE.search(context) or (_HYPOTHETICAL_RE.search(context) and not amount_question):
                 found.append((*match.span(), "what_if", match.group()))
                 break
-    for match in _WHAT_IF_ALTERNATIVES_RE.finditer(question):
-        for group in (1, 2):
-            start, end = match.span(group)
-            if not any(start < b and a < end for a, b, _, _ in found):
-                found.append((start, end, "what_if", match[group].strip()))
+    if include_alternatives:
+        for match in _WHAT_IF_ALTERNATIVES_RE.finditer(question):
+            for group in (1, 2):
+                start, end = match.span(group)
+                if not any(start < b and a < end for a, b, _, _ in found):
+                    found.append((start, end, "what_if", match[group].strip()))
     return found
 
 
-def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) -> List[Dict[str, str]]:
+def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) -> List[Dict[str, Any]]:
     """Preserve typed requests from intake. Recover explicit wording on old cards."""
     found = []
     duration_hints = []
@@ -223,7 +241,11 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) 
         s, e = _clause_span(question, *match.span())
         if any(a < e and s < b for a, b, _, _ in found):
             continue
-        found.append((s, e, "metric", question[s:e].strip()))
+        quote = question[s:e].strip()
+        found.append((s, e, _savings_request_kind(quote), quote))
+    for match in _RISK_LIST_RE.finditer(question):
+        s, e = _clause_span(question, *match.span())
+        found.append((s, e, "risks", question[s:e].strip()))
     for match in _GENERAL_THRESHOLD_RE.finditer(question):
         s, e = _clause_span(question, *match.span(), allow_comma=True)
         if any(k in ("ordinal_threshold", "count_threshold", "threshold") and a < e and s < b for a, b, k, _ in found):
@@ -239,6 +261,8 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) 
             continue
         q_end = ix + len(quote)
         if kind == "what_if" and any(ix < b and a < q_end for a, b, _, _ in variant_requests):
+            continue
+        if kind == "event" and any(k == "risks" and ix < b and a < q_end for a, b, k, _ in found):
             continue
         if kind in ("spending", "savings_used", "new_borrowing"):
             s, e = _clause_span(question, ix, q_end)
@@ -259,6 +283,19 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None) 
             continue
         seen.add((kind, quote))
         r = {"id": f"req{len(results) + 1}", "kind": kind, "q": quote[:200]}
+        if kind == "what_if":
+            for variant in variants or []:
+                spans = _variant_request_spans(question, [variant], include_alternatives=False)
+                if not any(a == start and b == end for a, b, _, _ in spans):
+                    continue
+                if variant.get("confirmed") and variant.get("change"):
+                    r["confirmed_change"] = variant["change"]
+                    r["variant_key"] = variant["key"]
+                    r["variant_label"] = variant["label"]
+                    break
+                if variant.get("pending_share") is not None:
+                    r["pending_share"] = variant["pending_share"]
+                    break
         if kind in ("spending", "savings_used", "new_borrowing", "income_forgone"):
             duration = next((pid for k, a, b, pid in duration_hints if k == kind and a < end and start < b), None)
             if not duration and len(durations) == 1:
@@ -338,7 +375,7 @@ def _intake_sys(lang: str) -> str:
         '  "horizon_years": int | null,\n'
         '  "options": [ {"label": "short label of one choice"} ],\n'
         '  "inputs": [ {"id": "snake_case", "label": "...", "value": number | null,\n'
-        '               "unit": "money" | "money_per_month" | "money_per_year" | "months" | "years" | "percent" | "count" | "score" | "number",\n'
+        '               "unit": "money" | "money_per_month" | "money_per_year" | "months" | "years" | "percent" | "ratio" | "count" | "score" | "number",\n'
         '               "currency": null | "HKD" | ...,   // money only: the currency the amount is stated in, when not the main one\n'
         '               "stated": true | false} ],\n'
         '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
@@ -346,7 +383,7 @@ def _intake_sys(lang: str) -> str:
         '  "variants": [ {"label": "short name", "q": "exact quote of the changed condition", '
         '"change": {"<input id>": <new value>}} ],\n'
         '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
-        '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|event", '
+        '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|money_difference|event|risks", '
         '"duration_input": "<input id, only if the money question is bounded by this stated activity duration>"}]\n'
         "}\n"
         "RULES:\n"
@@ -386,10 +423,14 @@ def _intake_sys(lang: str) -> str:
         "- variants: only what-ifs the question explicitly asks for, as changes to input ids. "
         "Make a separate variant and what_if answer_request for each separately requested change, even "
         "when the person lists several alternatives in one sentence. Copy the words naming each condition.\n"
+        "If the what-if introduces a new quantity, add an unset input for it. Keep the underlying activity fixed "
+        "when only a fraction of it is covered or shared. For example, 'someone covers half of the travel days' "
+        "adds a coverage fraction with unit=ratio and a what-if value of 0.5; leave the travel days alone.\n"
         "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold ONLY for "
         "'from which attempt onward' (第几次), threshold for any other tipping-point threshold (rent, travel "
         "days, salary, etc.), income_forgone for forgone salary/pay, what_if for explicit hypotheticals, "
-        "metric for other asked amounts (extra savings, incremental cost), and event for the chance of a named outcome. "
+        "money_difference for how much more an option saves over the comparison horizon, metric for other asked amounts, "
+        "event for the chance of a named outcome, and risks for a question asking which risks could occur. "
         "Strictly distinguish consumption of "
         "existing savings (savings_used), total cash spending (spending), new borrowing (new_borrowing), and "
         "forgone pay (income_forgone). Copy the relevant words exactly and keep these separate. When asked what "
@@ -404,7 +445,7 @@ def _intake_sys(lang: str) -> str:
 
 
 _UNIT_TO_KIND = {"money": "money", "money_per_month": "money", "money_per_year": "money",
-                 "months": "months", "years": "years", "percent": "ratio",
+                 "months": "months", "years": "years", "percent": "ratio", "ratio": "ratio",
                  "count": "count", "score": "score", "number": "number"}
 
 
@@ -573,8 +614,13 @@ def _clean_options(raw: Any, lang: str) -> List[Dict[str, Any]]:
     return out[:MAX_OPTIONS]
 
 
+_SHARED_FRACTION_RE = re.compile(
+    r"(?:分担|照顾|照护|承担|覆盖|报销|补贴|代付|\b(?:cover|share|handle|take care of|reimburse|pay for)\w*\b)"
+    r"[^，,。！？!?]{0,24}?(?P<fraction>一半|半数|\bhalf\b|\d+(?:\.\d+)?\s*(?:[%％]|percent\b))", re.I)
+
+
 def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[Dict[str, Any]]:
-    ids = {i["id"] for i in inputs}
+    by_id = {i["id"]: i for i in inputs}
     out = []
     for i, v in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(v, dict):
@@ -582,11 +628,27 @@ def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str) -> List[D
         ch = v.get("change") if isinstance(v.get("change"), dict) else v.get("profile")
         if not isinstance(ch, dict):
             continue
-        clean = {k: _num(x) for k, x in ch.items() if k in ids and _num(x) is not None}
-        if clean:
+        clean = {k: _num(x) for k, x in ch.items() if k in by_id and _num(x) is not None}
+        quote = _text(v.get("q"), 200)
+        label = _text(v.get("label"), 60)
+        share = _SHARED_FRACTION_RE.search(quote or label)
+        pending = None
+        if share:
+            fraction = share["fraction"].lower()
+            percent = re.match(r"\d+(?:\.\d+)?", fraction)
+            target = min(1.0, float(percent[0]) / 100) if percent else 0.5
+            ratios = [k for k in clean if by_id[k]["unit"] == "ratio"]
+            if len(clean) == len(ratios) == 1:
+                clean[ratios[0]] = target
+            else:
+                clean = {}
+                pending = target
+        if clean or pending is not None:
             out.append({"key": _sid(v.get("key"), f"v{i + 1}"),
-                        "label": _text(v.get("label"), 60) or _lang_lbl(lang, f"对比 {i + 1}", f"Variant {i + 1}"),
-                        **({"q": _text(v["q"], 200)} if isinstance(v.get("q"), str) else {}),
+                        "label": label or _lang_lbl(lang, f"对比 {i + 1}", f"Variant {i + 1}"),
+                        **({"q": quote} if quote else {}),
+                        **({"confirmed": True} if clean and v.get("confirmed") is True else {}),
+                        **({"pending_share": pending} if pending is not None else {}),
                         "change": clean})
     return out[:4]
 

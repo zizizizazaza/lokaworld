@@ -75,6 +75,9 @@ def _sys(lang: str) -> str:
         '                              // include "request": "<id>" on answers to the typed requests below\n'
         '    {"q": "...", "how": "compare"},                          // which option is better overall\n'
         '    {"q": "...", "how": "event", "event": "<exact event id or pick key:outcome>"},\n'
+        '    {"q": "...", "how": "risks", "events": ["<exact id>", "..."]},  // relevant adverse outcomes\n'
+        '    {"q": "...", "how": "money_difference", "option": "o1", "against": "o2"},\n'
+        '                              // compare the options at the agreed horizon; the engine uses the money ledgers\n'
         '    {"q": "...", "how": "metric", "metric": "<id>", "label": "...", "unit": "money|months|count|number",\n'
         '     "funding": "spending|savings_used|new_borrowing" },       // funding only for led.funding metrics\n'
         '                              // a number path() computes and returns next to the dimensions\n'
@@ -203,7 +206,9 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             f"OPTIONS (use these ids as `option`):\n{json.dumps(intake['options'], ensure_ascii=False)}\n\n"
             f"DIMENSIONS (return one value per id):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
             f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
-        f"TYPED REQUESTS (include request=id on each answer):\n{json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
+            f"TYPED REQUESTS (include request=id on each answer):\n{json.dumps(intake.get('answer_requests') or [], ensure_ascii=False)}\n\n"
+            "For confirmed_change, use those exact input ids in path() and those exact target values. "
+            "For pending_share, change only a distinct ratio or probability for the share being covered.\n\n"
             f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
             f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
             f"Person-centred world:\n{world_brief}\n\n"
@@ -312,6 +317,8 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
             **({"request": a["request"]} if a.get("request") else {})}
            for i, a in enumerate(answers) if a["how"] == "what_if"]
     has_requested_what_if = any(a.get("request_kind") == "what_if" for a in answers)
+    linked = {r.get("variant_key") for r in intake.get("answer_requests") or []}
+    card_variants = [v for v in intake.get("variants") or [] if v.get("confirmed") and v["key"] not in linked]
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
@@ -321,14 +328,14 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
              "funding_metrics": {k: v for k, v in funding_metrics.items() if v},
              "funding_durations": funding_durations,
              "answer_issues": answer_issues,
-             "variants": wif if wif or has_requested_what_if else intake.get("variants") or []}
+             "variants": wif + card_variants if wif or has_requested_what_if else intake.get("variants") or []}
     if errors:
         return None, errors
     errors += trial(model)
     return (None, errors) if errors else (model, [])
 
 
-ANSWER_HOWS = ("compare", "event", "metric", "threshold", "what_if", "cannot")
+ANSWER_HOWS = ("compare", "event", "risks", "metric", "money_difference", "threshold", "what_if", "cannot")
 
 
 def _answer_request(answer, requests):
@@ -362,19 +369,36 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
         rec: Dict[str, Any] = {"q": q, "how": how}
         if isinstance(a.get("request"), str):
             rec["request"] = a["request"]
-        if how == "event":
-            ev = str(a.get("event") or "")
-            outcomes = sorted(e for e in events if e.startswith(ev + ":"))
-            if outcomes:
-                errors.append(f"answer \"{q}\": choose the exact outcome for '{ev}': {', '.join(outcomes)}")
+        if how in ("event", "risks"):
+            ids = [a.get("event")] if how == "event" else a.get("events")
+            if not isinstance(ids, list):
                 continue
-            if ev in pick_groups:
-                errors.append(f"answer \"{q}\": declare and choose the exact outcome as '{ev}:<outcome>'")
+            valid_ids = []
+            for ev in dict.fromkeys(i for i in ids if isinstance(i, str) and i):
+                outcomes = sorted(e for e in events if e.startswith(ev + ":"))
+                if outcomes:
+                    errors.append(f"answer \"{q}\": choose the exact outcome for '{ev}': {', '.join(outcomes)}")
+                elif ev in pick_groups:
+                    errors.append(f"answer \"{q}\": declare and choose the exact outcome as '{ev}:<outcome>'")
+                elif ev not in events:
+                    errors.append(f"answer \"{q}\": event '{ev}' is not used in the code (life.event / life.pick key)")
+                else:
+                    valid_ids.append(ev)
+            if not valid_ids:
                 continue
-            if ev not in events:
-                errors.append(f"answer \"{q}\": event '{ev}' is not used in the code (life.event / life.pick key)")
+            if how == "event":
+                rec["event"] = valid_ids[0]
+            else:
+                rec["events"] = valid_ids[:5]
+        elif how == "money_difference":
+            options = [o["id"] for o in intake["options"]]
+            option, against = a.get("option"), a.get("against")
+            if against is None and len(options) == 2 and option in options:
+                against = next(o for o in options if o != option)
+            if option not in options or against not in options or option == against:
+                errors.append(f"answer \"{q}\": choose the option being compared and a distinct reference option")
                 continue
-            rec["event"] = ev
+            rec.update(option=option, against=against)
         elif how == "metric":
             funding = a.get("funding")
             if funding in mc.FUNDING_KINDS:
@@ -447,6 +471,7 @@ def bind_answer_requests(answers, params, intake):
     """Bind known questions to their actual quantity before scores go to the report."""
     requests = intake.get("answer_requests") or []
     lang = intake.get("lang") or "en"
+    inputs = {i["id"]: i for i in intake.get("inputs") or []}
     bound = {}
     free = []
     for a in answers:
@@ -458,7 +483,8 @@ def bind_answer_requests(answers, params, intake):
         else:
             free.append(a)
 
-    free = [{k: v for k, v in a.items() if k != "request"} for a in free if not a.get("funding")]
+    free = [{k: v for k, v in a.items() if k != "request"} for a in free
+            if not a.get("funding") and a["how"] not in ("risks", "money_difference")]
 
     results = []
     issues = []
@@ -501,12 +527,30 @@ def bind_answer_requests(answers, params, intake):
         elif kind == "metric":
             valid = a.get("how") == "metric" and not a.get("funding")
             requirement = "compute the requested quantity as a numeric metric returned by path()"
+        elif kind == "money_difference":
+            valid = a.get("how") == "money_difference" and any(
+                d["kind"] == "money" for d in intake.get("dimensions") or [])
+            requirement = "use how=money_difference with option and against; the engine subtracts their end-of-horizon money ledgers"
         elif kind == "what_if":
-            valid = a.get("how") == "what_if" and bool(a.get("change"))
+            change = a.get("change") or {}
+            valid = a.get("how") == "what_if" and bool(change)
             requirement = "answer the requested what-if with how=what_if changing declared used parameter(s)"
+            if r.get("confirmed_change"):
+                valid = valid and change == r["confirmed_change"] and all(
+                    (inputs[k].get("unit") != "ratio" or params[k]["kind"] in ("ratio", "prob"))
+                    and inputs[k].get("currency") == params[k].get("currency")
+                    for k in change)
+                requirement = f"use exactly the confirmed inputs, units, and targets {r['confirmed_change']} in the what-if and its paths"
+            elif r.get("pending_share") is not None:
+                valid = valid and len(change) == 1 and all(
+                    x == r["pending_share"] and params[k]["kind"] in ("ratio", "prob") for k, x in change.items())
+                requirement = f"change only the modeled coverage share to {r['pending_share']:g} using a ratio or probability"
         elif kind == "event":
             valid = a.get("how") == "event"
             requirement = "count the specifically requested event"
+        elif kind == "risks":
+            valid = a.get("how") == "risks" and bool(a.get("events"))
+            requirement = "use how=risks and list the relevant adverse events, with a readable label for each"
         else:
             valid = a.get("how") not in (None, "cannot")
             requirement = "answer the requested question directly"
@@ -518,6 +562,8 @@ def bind_answer_requests(answers, params, intake):
                 answer["axis_unit"] = axis_unit
             if kind == "threshold":
                 answer.pop("count_basis", None)
+            if kind == "what_if" and r.get("variant_label"):
+                answer["label"] = r["variant_label"]
             results.append(answer)
             continue
         why = a.get("why") if a.get("how") == "cannot" else None

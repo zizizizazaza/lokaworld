@@ -131,7 +131,8 @@ export function personalPayload(card) {
     inputs: c.inputs.map((i) => ({ ...i, value: num(i.value), stated: num(i.value) != null })),
     dimensions: c.dimensions,
     answer_requests: c.answer_requests || [],
-    variants: (c.variants || []).filter((v) => v && v.change && Object.keys(v.change).length),
+    variants: (c.variants || []).filter((v) => v && (Object.keys(v.change || {}).length || v.pending_share != null))
+      .map((v) => ({ ...v, confirmed: Object.keys(v.change || {}).length > 0 })),
     sim,
   };
 }
@@ -263,7 +264,10 @@ export function personalCardHtml(card, NS, esc) {
       const shown = i && /^money/.test(i.unit) ? fmtMoney(val, i.currency || cur) : i && i.unit === 'ratio' ? fmtPct(val) : val;
       return `${i ? i.label : k} → ${shown}`;
     }).join(', ');
-    return `<b>${esc(v.label || v.key)}</b><small>${esc(ch)}</small>`;
+    const description = v.pending_share != null
+      ? (c.lang === 'zh' ? '建模时确定具体参数' : 'Input to be set during modeling')
+      : ch;
+    return `<b>${esc(v.label || v.key)}</b><small>${esc(description)}</small>`;
   };
   const presets = variantPresets(c);
   const numeric = c.inputs.filter((i) => i.id !== 'horizon_years');

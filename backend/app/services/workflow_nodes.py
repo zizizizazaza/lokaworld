@@ -2957,7 +2957,7 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "template": "generic", "best": res["best"], "runner_up": res.get("runner_up"),
             "options": res["options"],
             "p_best": {o: res["per_option"][o]["p_best"] for o in res["per_option"]},
-            "flips": [{k: x.get(k) for k in ("param", "label", "kind", "value", "flip_at", "flip_direction")}
+            "flips": [{k: x.get(k) for k in ("param", "label", "kind", "currency", "value", "flip_at", "flip_direction")}
                       for x in (res.get("flips") or [])[:3]],
             "variants": [{"key": v.get("key"), "label": v.get("label"), "best": v.get("best")}
                          for v in res.get("variants") or []],

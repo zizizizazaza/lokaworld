@@ -403,6 +403,22 @@ def _inline(text: Any) -> str:
     return re.sub(r"([\\`*_\[\]<>])", r"\\\1", " ".join(str(text or "").split()))
 
 
+def _money_difference_text(answer, res, f) -> str:
+    values = answer.get("values") or {}
+    if not all(values.get(k) is not None for k in ("p10", "p50", "p90")):
+        return ""
+    labels = _olbl(res)
+    option, against = labels.get(answer.get("option")), labels.get(answer.get("against"))
+    if not option or not against:
+        return ""
+    periods = res["horizon_months"]
+    lo, mid, hi = (f.money(values[k]) for k in ("p10", "p50", "p90"))
+    return f.t(f"第 {periods} 个月末，逐条模拟比较「{option}」减去「{against}」的净财富，"
+               f"差额的中位数为 {mid}（第 10–90 百分位为 {lo}–{hi}）。",
+               f"At month {periods}, the median of the per-life net worth differences "
+               f"({option} minus {against}) is {mid} (10th–90th percentile {lo}–{hi}).")
+
+
 def _answer_text(answer, res, model, f) -> str:
     ol = _olbl(res)
     how = answer.get("how")
@@ -421,7 +437,28 @@ def _answer_text(answer, res, model, f) -> str:
         if applies is None:  # older result records did not distinguish a checked event from a missing one
             applies = [o for o in ol if rates.get(o)] or list(rates)
         values = [f"{ol[o]} {f.pct(rates[o])}" for o in applies if o in ol and o in rates]
-        return sep.join(values) + stop + coverage if values else missing
+        event = answer.get("event") or ""
+        label = answer.get("event_label") or next(
+            (e.get("label") for e in model.get("events") or [] if e["id"] == event), None)
+        label = ge.event_display_label(event, label)
+        if values and label:
+            named = _inline(label)
+            lead = f.t(f"「{named}」在各相关选项中的发生比例为 ", f"Share of lives with \"{named}\" by option: ")
+            return lead + sep.join(values) + stop + coverage
+        if values and not event:  # Old result records sometimes only saved the question and rates.
+            return sep.join(values) + stop + coverage
+        return missing
+    if how == "risks":
+        risks = []
+        for event in answer.get("risks") or []:
+            rates = event["rate"]
+            values = [f"{ol[o]} {f.pct(rates[o])}" for o in ol if o in rates]
+            if values:
+                risks.append(f"{_inline(event['label'])}{f.t('（', ' (')}{sep.join(values)}{f.t('）', ')')}")
+        return sep.join(risks) + stop + coverage if risks else missing
+    if how == "money_difference":
+        difference = _money_difference_text(answer, res, f)
+        return difference + coverage if difference else missing
     if how == "metric":
         values = answer.get("values") or {}
         label = _inline(answer.get("label"))
@@ -620,7 +657,10 @@ def _g_costs(res, model, f) -> str:
     ol = _olbl(res)
     lines = [f"## 3. {f.t('每条路要付出什么、会遇到什么', 'What each option costs and risks')}", ""]
     money = next((d for d in model["dimensions"] if d["kind"] == "money"), None)
-    if money and res.get("runner_up"):
+    comparison = next((a for a in res.get("answers") or [] if a.get("how") == "money_difference" and a.get("values")), None)
+    if comparison:
+        lines += [_answer_text(comparison, res, model, f), ""]
+    elif money and res.get("runner_up"):
         b, r = res["best"], res["runner_up"]
         mid = money["id"]
         diff = res["per_option"][b]["dims"][mid]["mean"] - res["per_option"][r]["dims"][mid]["mean"]

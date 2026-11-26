@@ -174,6 +174,106 @@ def test_runtime_pick_outcomes_without_labels_are_sent_to_review():
     assert "portfolio_route" not in labels
 
 
+def test_risk_answers_include_readable_events_and_use_the_report_table_rates():
+    from report_v2 import Fmt, _answer_text, _g_costs
+
+    question = "现在养狗还是先不养？主要会遇到哪些风险？"
+    requests = dm.answer_requests(question, [{"q": "主要会遇到哪些风险", "kind": "event"}])
+    assert [r["kind"] for r in requests] == ["risks"]
+    obj = {
+        "events": [{"id": "job_loss", "label": "失业"},
+                   {"id": "unexpected_expense", "label": "遇到大额医疗支出"}],
+        "params": PARAMS,
+        "answers": [{"request": "req1", "q": requests[0]["q"], "how": "risks",
+                     "events": ["job_loss", "unexpected_expense"]}],
+    }
+    code = GOOD.replace('    return {"money": led', '    life.event("unexpected_expense", 0.3, 10, 50)\n'
+                                                    '    return {"money": led')
+    model, errors = cb.assemble(obj, code, {**intake(), "answer_requests": requests}, [])
+    assert not errors
+    result = ge.run_model(model, sims=100, with_flips=False, variants=[])
+    risk = next(a for a in result["answers"] if a["how"] == "risks")
+    assert risk["risks"][0]["rate"]["o1"] == result["per_option"]["o1"]["event_rates"]["job_loss"]
+    f = Fmt("zh", "CNY")
+    chapter_one = _answer_text(risk, result, model, f)
+    chapter_two = _g_costs(result, model, f)
+    assert all(name in chapter_one and name in chapter_two for name in ("失业", "遇到大额医疗支出"))
+    assert "unexpected_expense" not in chapter_one
+    specific = _answer_text({"how": "event", "event": "job_loss", "rate": {"o1": 0.3}}, result, model, f)
+    assert "失业" in specific and "30" in specific
+
+
+def test_extra_savings_uses_paired_simulation_results_in_both_chapters():
+    from report_v2 import Fmt, _answer_text, _g_costs
+
+    card = {**intake(), "dimensions": intake()["dimensions"][:1]}
+    card["options"] = [{"id": "o1", "label": "搬回家"}, {"id": "o2", "label": "继续租房"}]
+    card["answer_requests"] = dm.answer_requests("未来5年该租房还是搬回家？搬回家能多存多少钱？")
+    req, = card["answer_requests"]
+    assert req["kind"] == "money_difference"
+    obj = {"events": [{"id": f"job:{k}", "label": label} for k, label in
+                      (("strong", "收入大幅增加"), ("weak", "收入小幅增加"), ("flat", "收入持平"))],
+           "answers": [{"q": req["q"], "request": req["id"], "how": "money_difference", "option": "o1"}]}
+    code = '''
+def path(life, option):
+    led = life.ledger()
+    outcome = life.pick("job", {"strong": 0.34, "weak": 0.33, "flat": 0.33})
+    if outcome == "strong":
+        led.cash(1000 if option == "o1" else 50)
+    elif outcome == "weak":
+        led.cash(100 if option == "o1" else 0)
+    else:
+        led.cash(10 if option == "o1" else 15)
+    return {"money": led}
+'''
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors
+    result = ge.run_model(model, sims=300, with_flips=False, variants=[])
+    answer = next(a for a in result["answers"] if a["how"] == "money_difference")
+    assert answer["values"] == {"p10": -5, "p50": 100, "p90": 950}
+    marginal = result["per_option"]
+    assert marginal["o1"]["dims"]["money"]["p50"] - marginal["o2"]["dims"]["money"]["p50"] == 85
+    f = Fmt("zh", "CNY")
+    sentence = _answer_text(answer, result, model, f)
+    assert "中位数为 100" in sentence and sentence in _g_costs(result, model, f)
+
+
+def test_confirmed_coverage_fraction_cannot_be_replaced_with_fewer_days():
+    question = "要不要养狗？每个月出差8天。如果有朋友能替我照顾一半出差日，结论会变吗？"
+    condition = "有朋友能替我照顾一半出差日"
+    raw = {**intake(), "inputs": [
+        {"id": "travel_days", "label": "每月出差天数", "unit": "count", "value": 8, "stated": True},
+        {"id": "care_share", "label": "朋友分担照护比例", "unit": "ratio", "value": None},
+    ], "variants": [{"key": "v1", "label": "朋友分担照护", "q": condition, "change": {"travel_days": 4},
+                      "confirmed": True}]}
+    unresolved = dm.normalize_card(raw, question)
+    assert unresolved["variants"][0]["change"] == {}
+    assert unresolved["answer_requests"][0]["pending_share"] == 0.5
+    raw["variants"][0]["change"] = {"care_share": 0.5}
+    card = dm.normalize_card(raw, question)
+    assert card["inputs"][0]["value"] == 8
+    req, = card["answer_requests"]
+    assert req["confirmed_change"] == {"care_share": 0.5}
+    obj = {"params": [{"id": "care_share", "kind": "ratio", "value": 0}],
+           "answers": [{"request": req["id"], "q": req["q"], "how": "what_if", "change": {"travel_days": 4}}]}
+    code = '''
+def path(life, option):
+    led = life.ledger()
+    if option == "o1":
+        led.monthly(-life.p("travel_days") * (1 - life.p("care_share")) * 50)
+    return {"money": led, "stress": 3}
+'''
+    for intake_card in (unresolved, card):
+        model, errors = cb.assemble(obj, code, intake_card, [])
+        assert not errors and model["answers"][-1]["how"] == "cannot"
+    obj["answers"][0]["change"] = {"care_share": 0.5}
+    model, errors = cb.assemble(obj, code, card, [])
+    assert not errors and model["answers"][-1]["how"] == "what_if"
+    result = ge.run_model(model, sims=40, with_flips=False)
+    scenario, = result["variants"]
+    assert scenario["change"] == {"care_share": 0.5} and scenario["label"] == "朋友分担照护"
+
+
 def test_typed_requests_cannot_be_replaced_by_probability_and_raw_spending():
     question = "下一次继续做还是停下？存款烧掉多少？试到第几次以后应该停？"
     card = {**intake(), "answer_requests": dm.answer_requests(question)}

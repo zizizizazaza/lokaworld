@@ -545,6 +545,19 @@ def test_generic_card_needs_two_options():
 
 # ──────────────────────────────────────────── generic run through handlers ──
 
+def test_run_summary_keeps_the_threshold_parameters_currency(tmp_path, monkeypatch):
+    summary = {"best": "o1", "options": [], "sims": 10,
+               "per_option": {"o1": {"p_best": 1}},
+               "flips": [{"param": "salary", "kind": "money", "currency": "HKD", "flip_at": 35000}]}
+    events = {}
+    ctx = wn.NodeContext(run_dir=tmp_path, requirement="q", backend_url="http://x", agent_count=5, max_rounds=1)
+    ctx.artifacts.update(intake={"template": "generic"}, assumptions={})
+    ctx.emit_event_cb = lambda name, data, _node=None: events.update({name: data})
+    monkeypatch.setattr(p2, "run_any_engine", lambda *args, **kwargs: summary)
+    wn.handle_decision_engine(ctx, types.SimpleNamespace(id="decision_engine"))
+    assert events["decision_ready"]["flips"][0]["currency"] == "HKD"
+
+
 WORLD = json.dumps({"summary": "MBA 岔路", "nodes": [
     {"id": "self", "name": "我", "kind": "self", "role": "", "influence": 5},
     {"id": "school", "name": "商学院", "kind": "organization", "role": "", "influence": 4},
