@@ -7120,6 +7120,10 @@ export function createStudio(onExit, onProfile) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             <span>Share</span>
           </button>
+          <button type="button" class="${NS}-rr-abtn" data-act="video" title="Generate a narrated explainer video from this report">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+            <span>Video</span>
+          </button>
         </div>
         ${showAbstract ? `<div class="${NS}-rr-abstract">${_sanitizeHtml(r.abstract)}</div>` : ''}
         ${sections}
@@ -7276,6 +7280,13 @@ export function createStudio(onExit, onProfile) {
             readonly: isShareMode(),
             shareUrl: isShareMode() ? window.location.href : '',
             onDownloadPdf: () => runPdfDownload(title),
+          });
+        } else if (act === 'video') {
+          const { openVideoModal } = await import('../components/video_modal.js');
+          openVideoModal({
+            projectId: pid,
+            projectTitle: title,
+            readonly: isShareMode(),
           });
         }
       });

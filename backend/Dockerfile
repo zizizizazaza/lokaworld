@@ -11,6 +11,7 @@ FROM python:3.11-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
+    ffmpeg \
     git \
     libpango-1.0-0 \
     libpangocairo-1.0-0 \
@@ -39,7 +40,8 @@ RUN pip install --no-cache-dir \
         torch \
  && pip install --no-cache-dir \
         -i https://pypi.tuna.tsinghua.edu.cn/simple \
-        -r /app/backend/requirements.txt
+        -r /app/backend/requirements.txt \
+ && python -m playwright install --with-deps chromium
 
 # Copy the rest of the backend + the project-root locales/ folder that
 # backend/app/utils/locale.py loads at import time.

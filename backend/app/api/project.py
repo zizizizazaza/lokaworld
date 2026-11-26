@@ -1056,6 +1056,71 @@ def project_report_pdf(project_id: str):
                      download_name=report_pdf_filename(d))
 
 
+@project_bp.route('/<project_id>/report/video', methods=['POST'])
+def project_report_video_start(project_id: str):
+    """Kick off (or return cached/running) async explainer video generation."""
+    from ..utils.auth import _verify_or_401
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id)
+    if not (d / "05c_report.md").exists():
+        return jsonify({"success": False, "error": "no report yet"}), 404
+    body = request.get_json(silent=True) or {}
+    force = bool(body.get("force")) or request.args.get("force") == "1"
+    from ..services.report_video import start_video_job
+    state = start_video_job(project_id, d, force=force)
+    if state.get("status") == "error" and state.get("stage") == "Unavailable":
+        return jsonify({"success": False, "data": state, "error": state.get("error")}), 503
+    return jsonify({"success": True, "data": state})
+
+
+@project_bp.route('/<project_id>/report/video/status', methods=['GET'])
+def project_report_video_status(project_id: str):
+    """Poll explainer video generation progress / availability."""
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    d = _project_dir(project_id)
+    if not (d / "05c_report.md").exists():
+        return jsonify({"success": False, "error": "no report yet"}), 404
+    from ..services.report_video import get_video_status
+    return jsonify({"success": True, "data": get_video_status(project_id, d)})
+
+
+@project_bp.route('/<project_id>/report.mp4', methods=['GET'])
+def project_report_video_file(project_id: str):
+    """Stream or download the generated explainer video (05e_report.mp4)."""
+    share_pid = _accept_share_or_login()
+    if share_pid:
+        if share_pid != project_id:
+            return jsonify({"success": False, "error": "share token does not match this project"}), 403
+    else:
+        from ..utils.auth import _verify_or_401
+        guard = _verify_or_401()
+        if guard is not None:
+            return guard
+    d = _project_dir(project_id)
+    from ..services.report_video import VIDEO_FILENAME, report_video_filename
+    mp4 = d / VIDEO_FILENAME
+    if not mp4.exists():
+        return jsonify({"success": False, "error": "video not generated yet"}), 404
+    download = request.args.get("download") == "1"
+    return send_file(
+        mp4,
+        mimetype='video/mp4',
+        as_attachment=download,
+        download_name=report_video_filename(d),
+        conditional=True,
+    )
+
+
 # ── Ask-the-model chat history ──────────────────────────────────────────
 # The post-report Q&A used to live only in the page's memory and vanished
 # on refresh. It persists next to the project's other artifacts as
