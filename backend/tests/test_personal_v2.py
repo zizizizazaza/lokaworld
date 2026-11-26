@@ -647,12 +647,13 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     from app.services import data_adapter
     payload = data_adapter.build_report_payload(report_md=md, requirement=Q, report_json={"outline": {"title": "t"}})
     assert [s["title"] for s in payload["sections"]] == [
-        "结论", "两条路怎么走", "哪些条件会改变判断", "做决定前，先核实什么",
+        "结论", "各方案差在哪", "哪些条件会改变判断", "做决定前，先核实什么",
     ]
-    assert "故事线里的关键转折" in payload["sections"][1]["body"]
+    assert "故事线里的关键转折" not in payload["sections"][1]["body"]
+    assert all('class="inline-exhibit"' not in s["body"] for s in payload["sections"][:3])
     assert "向商学院就业办确认可参加哪些校招和实习" in payload["sections"][-1]["body"]
     appendix = payload["sections"][-1]["body"].split('<details class="report-appendix"><summary>附录</summary>')[1]
-    assert "Agent 推演" in appendix and "参数" in appendix and "</details>" in appendix
+    assert "Agent 推演" in appendix and "故事线里的关键转折" in appendix and "参数" in appendix and "</details>" in appendix
     from app.services import report_pdf
     print_html = report_pdf._build_html(tmp_path)
     assert "Agent 推演" in print_html and "<details" not in print_html
@@ -684,6 +685,58 @@ def test_computed_answers_are_rendered_in_the_first_section():
                      "20.0% 与 40.0% 之间", "60.0% → 70.0%", "这次只模拟了题目指定的期限。"):
         assert expected in conclusion
     assert "p_good_job" not in conclusion and "report-appendix" not in conclusion
+
+
+def test_report_answers_the_cost_question_without_substituting_a_leaderboard():
+    from app.services.data_adapter import md_to_sections
+    from app.services.personal import report_v2 as rv
+
+    question = "两个方案6个月内各花多少钱？"
+    scenario_question = "加四个月照护后总花费是多少？"
+    quote = "如果额外请四个月照护"
+    model = mba_model(variants=[], open_problem_items=[{
+        "code": "cash_negative", "option": "o1", "typical_shortfall": -5795,
+    }])
+    model["dimensions"][0]["label"] = "6个月总花费"
+    result = ge.run_model(model, sims=20, with_flips=False, variants=[])
+    result["answers"] = [
+        {"q": "哪个方案整体更好？", "how": "compare"},
+        {"q": question, "how": "compare"},
+        {"q": scenario_question, "how": "compare"},
+        {"q": question.rstrip("？"), "how": "cannot", "request": "req1",
+         "request_kind": "spending", "why": "本次没有算出两个方案的6个月支出。"},
+        {"q": question, "how": "cannot", "request_kind": "spending"},
+        {"q": quote, "how": "what_if", "request": "req2", "request_kind": "what_if",
+         "best": "o2", "base_shares": {"o1": 0, "o2": 1}, "shares": {"o1": 0, "o2": 1},
+         "base_medians": {"o1": {"money": -5723}}, "medians": {"o1": {"money": -6992}}},
+        {"q": scenario_question, "how": "cannot", "request": "req3", "request_kind": "spending"},
+    ]
+    report = rv.build_generic_report(question + quote + scenario_question, _intake(), {},
+                                     {"model": model}, None, result, use_llm=False)
+    sections = md_to_sections(report["markdown"])
+    conclusion = sections[0]["body"]
+    assert conclusion.count(question.rstrip("？")) == conclusion.count(scenario_question) == 1
+    assert "本次没有算出两个方案的6个月支出。" == report["summary"]
+    assert "哪个方案整体更好" not in conclusion and "5,795" not in conclusion
+    assert "6,992" not in conclusion and "没有按所问的指标给出结果" in conclusion
+    assert sections[1]["title"] == "这次比较用了哪些条件"
+    assert "期末净资产" in sections[3]["body"].split("<details")[1]
+    assert "先补算缺失的结果" in sections[3]["body"].split("<details")[0]
+
+
+def test_report_flags_a_payment_scenario_that_reuses_the_baseline_amount():
+    from app.services.personal import report_v2 as rv
+
+    model = {"params": {"payment": {"value": 20000, "source_kind": "user"}}}
+    result = {
+        "variants": [{"key": "v1", "keys": ["early"], "change": {"payment": 20000}}],
+        "answers": [{"q": "提前到账能否付完", "how": "cash", "request": "req1",
+                     "request_kind": "cash_can_pay", "variant_key": "early",
+                     "values": {"o1": {"probability": 0}}}],
+    }
+    answers = rv._reader_answers(result)
+    report = rv._g_conclusion(result, model, rv.Fmt("zh"), answers=answers, headline="", focused=True)
+    assert "试算沿用了原条件" in report and "无法按时付清" not in report
 
 
 def test_story_turns_use_one_recorded_event_or_choice_per_storyline():
