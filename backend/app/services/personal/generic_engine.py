@@ -20,9 +20,8 @@ For each option and each dimension the engine records:
 Options are compared per dimension and on a weighted composite (each
 dimension standardised over all lives and options, weighted by the user's
 weights). Then:
-  flips    — for each uncertain parameter, sweep it across its range and find
-             the value at which the leading option changes (the conditional
-             conclusion: "if X is above v, B wins")
+  flips    — sweep an uncertain parameter and find where the two compared
+             options' average scores cross, recording the participating models
   variants — the same person with one input changed
   check    — closed-form expected money per option when no switch events are
              involved, to show the simulation adds up
@@ -438,6 +437,16 @@ def _gap_between(model, sim, consts, a: str, b: str) -> float:
     return sum(_utility(model, l[a], consts) - _utility(model, l[b], consts) for l in sim["lives"]) / n
 
 
+def _shared_parameter(primary, member, pid):
+    p, q = primary["params"][pid], member["params"].get(pid)
+    if not q or not q.get("used") or q.get("no_effect") or q["high"] <= q["low"]:
+        return False
+    # Model-generated IDs alone do not establish that two inputs mean the same thing.
+    return (p["label"].strip().casefold() == q["label"].strip().casefold()
+            and _threshold_units({}, p, primary.get("currency"))
+            == _threshold_units({}, q, member.get("currency")))
+
+
 def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                 sims: int = SWEEP_SIMS, seed: int = DEFAULT_SEED, points: int = SWEEP_POINTS,
                 max_full: int = 8, screen_sims: int = 600, cancel_check=None) -> List[Dict[str, Any]]:
@@ -446,23 +455,34 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
 
     Two passes to bound the cost: every parameter at its two ends with a
     small sample, then a full sweep for the ones that move the gap most."""
-    cands = [(pid, p) for pid, p in model["params"].items()
-             if p.get("used") and p["high"] > p["low"]]
+    members = model.get("members") or []
+
+    def measure(cohort, pid, x, budget):
+        n = max(1, budget // len(cohort))
+        diffs = []
+        for m in cohort:
+            sim = _simulate(m, n, seed, fixed={pid: x}, cancel_check=cancel_check)
+            diffs.extend(_utility(model, life[best], consts) - _utility(model, life[runner], consts)
+                         for life in sim["lives"])
+        return sum(diffs) / len(diffs), sum(d > 0 for d in diffs) / len(diffs)
+
     screen = []
-    for pid, p in cands:
-        g = [_gap_between(model, _simulate(model, screen_sims, seed, fixed={pid: x}, cancel_check=cancel_check),
-                          consts, best, runner) for x in (p["low"], p["high"])]
-        screen.append((abs(g[1] - g[0]), pid, p))
+    for pid, p in model["params"].items():
+        if not p.get("used") or p.get("no_effect") or p["high"] <= p["low"]:
+            continue
+        cohort, lo, hi = [model], p["low"], p["high"]
+        if members and all(_shared_parameter(model, m, pid) for m in members):
+            common_lo = max(lo, *(m["params"][pid]["low"] for m in members))
+            common_hi = min(hi, *(m["params"][pid]["high"] for m in members))
+            if common_lo < common_hi:
+                cohort, lo, hi = [model, *members], common_lo, common_hi
+        g0, g1 = (measure(cohort, pid, x, screen_sims)[0] for x in (lo, hi))
+        screen.append((abs(g1 - g0), pid, p, cohort, lo, hi))
     screen.sort(key=lambda t: -t[0])
     out = []
-    for _, pid, p in screen[:max_full]:
-        xs = [p["low"] + (p["high"] - p["low"]) * i / (points - 1) for i in range(points)]
-        gaps, shares = [], []
-        for x in xs:
-            sim = _simulate(model, sims, seed, fixed={pid: x}, cancel_check=cancel_check)
-            diffs = [_utility(model, l[best], consts) - _utility(model, l[runner], consts) for l in sim["lives"]]
-            gaps.append(sum(diffs) / len(diffs))
-            shares.append(sum(d > 0 for d in diffs) / len(diffs))
+    for _, pid, p, cohort, lo, hi in screen[:max_full]:
+        xs = [lo + (hi - lo) * i / (points - 1) for i in range(points)]
+        gaps, shares = zip(*(measure(cohort, pid, x, sims) for x in xs))
         flip_at, direction = None, None
         for i in range(1, len(xs)):
             g0, g1 = gaps[i - 1], gaps[i]
@@ -471,7 +491,7 @@ def flip_points(model: Dict[str, Any], consts, best: str, runner: str, *,
                 direction = "above" if g1 < g0 else "below"
                 break
         out.append({"param": pid, "label": p["label"], "kind": p["kind"],
-                    "value": p["value"], "low": p["low"], "high": p["high"],
+                    "value": p["value"], "low": lo, "high": hi, "models": len(cohort),
                     "gap_low": gaps[0], "gap_high": gaps[-1], "swing": abs(gaps[-1] - gaps[0]),
                     "share_low": shares[0], "share_high": shares[-1],
                     "flip_at": flip_at, "flip_direction": direction,
@@ -617,11 +637,20 @@ def pick_storylines(model: Dict[str, Any], sim: Dict[str, Any], consts, oid: str
 
 def prepare_storylines(model: Dict[str, Any], k: int = 3, *, sims: int = 2000,
                        seed: int = DEFAULT_SEED, option: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Quick pre-run on the drafted model → k representative lives on the
-    first option (the change the person is considering), for the agents."""
+    """Give each option a representative path before adding more paths."""
     sim = _simulate(model, sims, seed, keep=True)
     consts = _norm_consts(model, sim["lives"])
-    return pick_storylines(model, sim, consts, option or model["options"][0]["id"], k)
+    if k <= 0:
+        return []
+    if option or len(model["options"]) == 1:
+        return pick_storylines(model, sim, consts, option or model["options"][0]["id"], k)
+    opts = [o["id"] for o in model["options"][:k]]
+    picks = [pick_storylines(model, sim, consts, oid, 1)[0] for oid in opts]
+    if k > len(opts):
+        extras = pick_storylines(model, sim, consts, opts[0], k - len(opts) + 1)
+        extra_picks = sorted(extras, key=lambda p: abs(p["quantile"] - 0.5), reverse=True)
+        picks.extend(extra_picks[:k - len(opts)])
+    return picks
 
 
 def _budget(model: Dict[str, Any], lives: List[Dict[str, Any]], sims: int) -> Dict[str, int]:
@@ -734,6 +763,7 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
             changes = candidate["change"] if candidate else change
             ch = {k: float(x) for k, x in changes.items()
                   if k in m["params"] and not m["params"][k].get("no_effect")
+                  and (not v.get("auto") or m is primary or _shared_parameter(primary, m, k))
                   and (not v.get("confirmed") or m["params"][k].get("used", True))}
             if not ch or ((candidate or v.get("confirmed")) and len(ch) != len(changes)):
                 continue

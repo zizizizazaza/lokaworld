@@ -468,13 +468,13 @@ def test_problem_text_reads_without_ids():
     assert dm.problem_text(item, "zh") == "你给的「月租」没有被模型用上"
 
 
-def test_conclusion_says_tie_when_average_and_majority_disagree():
+def test_conclusion_distinguishes_average_from_frequency_of_winning():
     from app.services.personal import report_v2 as rv
     res = {"options": [{"id": "o1", "label": "读MBA"}, {"id": "o2", "label": "继续工作"}], "best": "o2",
            "runner_up": "o1", "flips": [],
            "per_option": {"o1": {"p_best": 0.522}, "o2": {"p_best": 0.478}}}
     s = rv.conclusion_generic(res, {"params": {}}, rv.Fmt("zh", "CNY"))
-    assert "几乎打平" in s and "「读MBA」在 52.2%" in s
+    assert "「继续工作」平均综合得分最高" in s and "「读MBA」领先的次数最多，占 52.2%" in s
 
 
 def test_members_get_distinct_names_and_fallbacks():
@@ -585,7 +585,8 @@ CAST = json.dumps({
                 "choices": [{"id": "promote", "label": "给升职", "effects": {"p_job": -0.5}},
                             {"id": "wait", "label": "观望", "effects": {}}]},
                {"id": "school", "name": "商学院就业办", "kind": "organization", "persona": "",
-                "choices": [{"id": "help", "label": "推荐", "effects": {"p_job": 1}}]}]}, ensure_ascii=False)
+                "choices": [{"id": "help", "label": "推荐", "effects": {"p_job": 1},
+                             "verify": "向商学院就业办确认可参加哪些校招和实习。"}]}]}, ensure_ascii=False)
 
 
 def _members_answer(user, probs, say):
@@ -636,7 +637,11 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
     assert res["template"] == "generic" and res["best"] in ("o1", "o2")
     assm = json.loads((tmp_path / "02_decision_assumptions.json").read_text(encoding="utf-8"))
     p_job = assm["model"]["params"]["p_job"]
-    assert p_job["agent_adjusted"] and p_job["value"] >= p_job["value_before_agents"]
+    assert not p_job.get("agent_adjusted")
+    roles = json.loads((tmp_path / "07_life_agents.json").read_text(encoding="utf-8"))
+    assert roles["exploration"] and roles["calibration"] == {}
+    assert len({s["path"] for s in roles["storylines"]}) == 2
+    assert roles["verification"][0]["check"] == "向商学院就业办确认可参加哪些校招和实习。"
     md = (tmp_path / "05c_report.md").read_text(encoding="utf-8")
     assert "（越低越好）" in md and "Agent 推演" in md and "🟢 你给的" in md
     from app.services import data_adapter
@@ -645,6 +650,7 @@ def test_generic_run_through_handlers(tmp_path, monkeypatch):
         "结论", "两条路怎么走", "哪些条件会改变判断", "做决定前，先核实什么",
     ]
     assert "故事线里的关键转折" in payload["sections"][1]["body"]
+    assert "向商学院就业办确认可参加哪些校招和实习" in payload["sections"][-1]["body"]
     appendix = payload["sections"][-1]["body"].split('<details class="report-appendix"><summary>附录</summary>')[1]
     assert "Agent 推演" in appendix and "参数" in appendix and "</details>" in appendix
     from app.services import report_pdf
@@ -709,11 +715,14 @@ def test_cash_gap_in_member_models_qualifies_the_headline_and_next_checks():
     from app.services.personal import report_v2 as rv
 
     m = mba_model(variants=[])
-    m["members"] = [mba_model(open_problem_items=[{"code": "cash_negative", "option": "o1"}]),
-                    mba_model(open_problem_items=[{"code": "cash_negative", "label": "MBA"}])]
+    m["members"] = [mba_model(open_problem_items=[{"code": "cash_negative", "option": "o1",
+                                                   "typical_shortfall": -190_000}]),
+                    mba_model(open_problem_items=[{"code": "cash_negative", "label": "MBA",
+                                                   "typical_shortfall": -215_000}])]
     r = ge.run_model(m, sims=60, with_flips=False, variants=[])
     report = rv.build_generic_report(Q, _intake(), {}, {"model": m}, None, r, use_llm=False)
     sections = data_adapter.md_to_sections(report["markdown"])
     assert "暂定结果" in sections[0]["body"] and "合并了 3 个模型" in sections[0]["body"]
     assert "「MBA」有 2 个模型" in sections[0]["body"] and "期末净资产和综合比较" in sections[0]["body"]
+    assert "典型缺口约 19 万元–21.5 万元" in sections[0]["body"]
     assert "资金见底后的安排" in sections[3]["body"] and "核实哪笔开支可以停" in sections[3]["body"]

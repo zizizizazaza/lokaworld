@@ -86,8 +86,22 @@ def _t(lang: str, zh: str, en: str) -> str:
 
 # ─────────────────────────────────────────────────────────────────── cast ──
 
-def _cast_sys(lang: str) -> str:
+def _cast_sys(lang: str, explore: bool = False) -> str:
     language = "Simplified Chinese" if lang == "zh" else "English"
+    action_fields = (', "verify": "one real-world question for the user to ask, or empty"'
+                     if explore else ', "effects": {"<param id>": -1..1}')
+    action_rules = (
+        "- Include choices that expose a real decision branch this role can control. For a "
+        "consequential choice, verify names who to ask and what concrete condition to confirm "
+        "before relying on it, e.g. Ask your manager whether an early release can be agreed in writing. "
+        "Use an empty verify string for neutral actions. Treat confirmed facts and requirements "
+        "as fixed. Use no invented figures, personal facts, or predictions.\n"
+        if explore else
+        "- effects: which PARAMETERS (ids from the list given) the choice pushes up (+) "
+        "or down (-) if this role does it, -1..1 (1 = strong push). Only parameters this "
+        "role really influences. A parameter with low == high is a fixed fact and cannot "
+        "be pushed — never use it.\n"
+    )
     return (
         "You cast the AGENTS of a simulation of one person's decision. The world "
         "around the person is given. Define the ROLES whose behaviour will most "
@@ -96,13 +110,13 @@ def _cast_sys(lang: str) -> str:
         "Return ONLY this JSON object:\n"
         "{\n"
         '  "protagonist": {"name": "short role name for the person", "persona": "2 sentences",\n'
-        '                  "choices": [ {"id": "snake_case", "label": "...", "effects": {"<param id>": -1..1}} ]},\n'
+        '                  "choices": [ {"id": "snake_case", "label": "..."' + action_fields + '} ]},\n'
         '  "roles": [ {"id": "snake_case", "name": "role name, e.g. Spouse / Recruiters / Target customers (SMB owners)",\n'
         '              "node": "<world node id it stands for>", "kind": "person|organization|market|channel",\n'
         '              "collective": true | false,   // true = a group of many different people (recruiters, customers, colleagues, classmates, the market)\n'
         '              "influence": 1-5,             // how much this role can change the outcome\n'
         '              "persona": "2 sentences: who they are, what they want",\n'
-        '              "choices": [ {"id": "snake_case", "label": "...", "effects": {"<param id>": -1..1}} ]} ]\n'
+        '              "choices": [ {"id": "snake_case", "label": "..."' + action_fields + '} ]} ]\n'
         "}\n"
         "RULES:\n"
         "- 5-12 roles (not counting the protagonist). Individuals (a spouse, a parent, "
@@ -111,22 +125,19 @@ def _cast_sys(lang: str) -> str:
         "collective=true.\n"
         "- 2-4 choices per role, things this role would actually do in a few months "
         "(invest / pass / ask for more traction; support / push back; renew the offer / "
-        "withdraw it …). At least one neutral choice with empty effects.\n"
-        "- effects: which PARAMETERS (ids from the list given) the choice pushes up (+) "
-        "or down (-) if this role does it, -1..1 (1 = strong push). Only parameters this "
-        "role really influences. A parameter with low == high is a fixed fact and cannot "
-        "be pushed — never use it.\n"
+        "withdraw it …). Include a neutral choice.\n"
+        + action_rules +
         "- Protagonist choices: in each storyline the person is ALREADY on one of the "
         "options; the choices are how they act on that path each round (push harder, "
         "cut costs, ask for help, network, consider giving up …) — NOT which option to "
-        "pick. Effects on parameters the person controls.\n"
+        "pick.\n"
         "- No real names of private people; role names only.\n"
         f"- Write names, personas and labels in {language}.\n"
         "No prose."
     )
 
 
-def _clean_choices(raw: Any, movable: set, lang: str) -> List[Dict[str, Any]]:
+def _clean_choices(raw: Any, movable: set, lang: str, explore: bool = False) -> List[Dict[str, Any]]:
     out, seen = [], set()
     for i, c in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(c, dict):
@@ -140,8 +151,13 @@ def _clean_choices(raw: Any, movable: set, lang: str) -> List[Dict[str, Any]]:
             x = _f(v)
             if k in movable and x is not None and x != 0:
                 eff[k] = max(-1.0, min(1.0, x))
-        out.append({"id": cid, "label": str(c.get("label") or cid)[:60], "effects": eff})
-    if not any(not c["effects"] for c in out):
+        choice = {"id": cid, "label": str(c.get("label") or cid)[:60], "effects": eff}
+        if explore and isinstance(c.get("verify"), str):
+            verify = " ".join(c["verify"].split())
+            if 0 < len(verify) <= 160 and not any(ch.isdecimal() for ch in verify):
+                choice["verify"] = verify
+        out.append(choice)
+    if not any(not c["effects"] and not c.get("verify") for c in out):
         out.append({"id": "wait", "label": _t(lang, "先观望", "Wait and see"), "effects": {}})
     return out[:5]
 
@@ -166,11 +182,12 @@ def _fallback_cast(world: Dict[str, Any], lang: str) -> Dict[str, Any]:
 
 def cast_roles(question: str, summary: str, lang: str, world: Dict[str, Any],
                options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
-               complete_fn: Optional[CompleteFn]) -> Dict[str, Any]:
-    movable = {k for k, p in params.items() if p["high"] > p["low"]}
+               complete_fn: Optional[CompleteFn], *, explore: bool = False) -> Dict[str, Any]:
+    movable = set() if explore else {k for k, p in params.items() if p["high"] > p["low"]}
     if complete_fn is not None:
         ptab = [{"id": k, "label": p["label"], "value": p["value"], "low": p["low"], "high": p["high"],
-                 "movable": k in movable, **({"currency": p["currency"]} if p.get("currency") else {})}
+                 "source": p.get("source_kind"), "movable": k in movable,
+                 **({"currency": p["currency"]} if p.get("currency") else {})}
                 for k, p in params.items()]
         user = (f"Decision: {summary or question}\n\nQuestion:\n{question}\n\n"
                 f"Options: {json.dumps([o.get('label') for o in options], ensure_ascii=False)}\n\n"
@@ -179,7 +196,7 @@ def cast_roles(question: str, summary: str, lang: str, world: Dict[str, Any],
                 "Output the JSON object.")
         for _ in range(2):
             try:
-                obj = _parse(complete_fn(_cast_sys(lang), user))
+                obj = _parse(complete_fn(_cast_sys(lang, explore), user))
             except Exception:  # noqa: BLE001
                 obj = None
             raw_roles = (obj or {}).get("roles") or (obj or {}).get("agents")
@@ -201,13 +218,13 @@ def cast_roles(question: str, summary: str, lang: str, world: Dict[str, Any],
                               "collective": bool(a.get("collective")),
                               "influence": int(max(1, min(5, round(infl)))) if infl is not None else 3,
                               "persona": str(a.get("persona") or "")[:300],
-                              "choices": _clean_choices(a.get("choices"), movable, lang)})
+                              "choices": _clean_choices(a.get("choices"), movable, lang, explore)})
             if len(roles) < 2:
                 continue
             pr = obj.get("protagonist") if isinstance(obj.get("protagonist"), dict) else {}
             protagonist = {"name": str(pr.get("name") or _t(lang, "当事人", "The person"))[:40],
                            "persona": str(pr.get("persona") or "")[:300],
-                           "choices": _clean_choices(pr.get("choices"), movable, lang)}
+                           "choices": _clean_choices(pr.get("choices"), movable, lang, explore)}
             return {"protagonist": protagonist, "roles": roles[:12], "fallback": False}
     return _fallback_cast(world, lang)
 
@@ -285,8 +302,8 @@ def expand_members(role: Dict[str, Any], n: int, lang: str,
 def build_cast(question: str, summary: str, lang: str, world: Dict[str, Any],
                options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
                n_agents: int, cast_fn: Optional[CompleteFn],
-               member_fn: Optional[CompleteFn]) -> Dict[str, Any]:
-    cast = cast_roles(question, summary, lang, world, options, params, cast_fn)
+               member_fn: Optional[CompleteFn], *, explore: bool = False) -> Dict[str, Any]:
+    cast = cast_roles(question, summary, lang, world, options, params, cast_fn, explore=explore)
     alloc = allocate(cast["roles"], max(1, n_agents - 1))
     cast["roles"] = [r for r in cast["roles"] if r["id"] in alloc]
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -347,7 +364,7 @@ def _choose(raw: Optional[Dict[str, Any]], choices: List[Dict[str, Any]]) -> Dic
     tot = sum(probs.values())
     probs = {k: v / tot for k, v in probs.items()}
     if choice is None:
-        neutral = next((c["id"] for c in choices if not c["effects"]), ids[0])
+        neutral = next((c["id"] for c in choices if not c["effects"] and not c.get("verify")), ids[0])
         choice = neutral
     say = str((raw or {}).get("say") or "").strip().replace("\n", " ")[:160]
     return {"choice": choice, "probs": probs, "say": say, "ok": raw is not None}
@@ -604,11 +621,26 @@ def calibrate(params: Dict[str, Dict[str, Any]], cast: Dict[str, Any],
 
 # ─────────────────────────────────────────────────────────────── driver ──
 
+def _verification_checks(cast, storylines):
+    choices = {(r["id"], c["id"]): (r, c) for r in cast["roles"] for c in r["choices"] if c.get("verify")}
+    checks = []
+    seen = set()
+    for s in storylines:
+        for stage in s["log"]:
+            for response in stage["responses"]:
+                r, c = choices.get((response["role_id"], response["choice"]), ({}, {}))
+                check = c.get("verify")
+                if response["ok"] and check and check.casefold() not in seen:
+                    seen.add(check.casefold())
+                    checks.append({"role": r["name"], "choice": c["label"], "path": s.get("path"), "check": check})
+    return checks[:2]
+
+
 def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
                options: List[Dict[str, Any]], params: Dict[str, Dict[str, Any]],
                storylines: List[Dict[str, Any]], sim_cfg: Dict[str, int],
                complete_fn: Optional[CompleteFn] = None, *,
-               emit: Optional[EmitFn] = None, cancel_check=None) -> Dict[str, Any]:
+               emit: Optional[EmitFn] = None, cancel_check=None, explore: bool = False) -> Dict[str, Any]:
     if complete_fn is None:
         try:
             from ..llm_adapter import complete as _c  # type: ignore
@@ -618,7 +650,8 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
             complete_fn = cast_fn = None
     else:
         cast_fn = complete_fn
-    cast = build_cast(question, summary, lang, world, options, params, sim_cfg["agents"], cast_fn, cast_fn)
+    cast = build_cast(question, summary, lang, world, options, params, sim_cfg["agents"], cast_fn, cast_fn,
+                      explore=explore)
     self_label = _t(lang, "本人", "The person")
     roster = [{"id": "protagonist", "name": cast["protagonist"]["name"], "type": "Protagonist",
                "department": self_label, "persona": cast["protagonist"]["persona"],
@@ -638,7 +671,7 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
         for x in roster:
             emit("agent_spawned", x)
     rr = run_rounds(question, summary, lang, cast, storylines, complete_fn, emit=emit, cancel_check=cancel_check)
-    cal = calibrate(params, cast, storylines)
+    cal = {} if explore else calibrate(params, cast, storylines)
     return {
         "config": dict(sim_cfg), "cast_fallback": bool(cast.get("fallback")),
         "protagonist": cast["protagonist"],
@@ -648,6 +681,7 @@ def run_agents(question: str, summary: str, lang: str, world: Dict[str, Any],
         "storylines": [{k: s.get(k) for k in ("key", "label", "premise", "path", "weight", "outcome", "log")}
                        for s in storylines],
         "calibration": cal, "actions": rr["actions"], "stats": rr["stats"],
+        **({"exploration": True, "verification": _verification_checks(cast, storylines)} if explore else {}),
     }
 
 
@@ -667,13 +701,13 @@ def generic_storylines(model: Dict[str, Any], picks: List[Dict[str, Any]], n_rou
     """Engine lives (generic_engine.pick_storylines) → rounds of facts."""
     lang = model.get("lang") or "en"
     opt_lbl = {o["id"]: o["label"] for o in model["options"]}
-    names = {0: _t(lang, "偏差的一遍", "a rough run"), 1: _t(lang, "中间的一遍", "a middling run"),
-             2: _t(lang, "偏好的一遍", "a good run")}
-    if len(picks) == 1:
-        names = {0: _t(lang, "中间的一遍", "a middling run")}
     H = float(model["horizon_months"])
     out = []
     for j, pk in enumerate(picks):
+        q = pk["quantile"]
+        premise = (_t(lang, "较不利的情景", "a rough run") if q < 0.5 else
+                   _t(lang, "较有利的情景", "a good run") if q > 0.5 else
+                   _t(lang, "居中的情景", "a middling run"))
         rounds = []
         for i, (a, b) in enumerate(_round_windows(H, n_rounds)):
             facts = []
@@ -689,8 +723,8 @@ def generic_storylines(model: Dict[str, Any], picks: List[Dict[str, Any]], n_rou
                         facts.append(_t(lang, f"第 {m} 个月：{ev['label']}", f"month {m}: {ev['label']}"))
             rounds.append({"label": _mlabel(lang, a, b, i), "facts": facts})
         key = "ABCD"[j] if j < 4 else str(j + 1)
-        label = _t(lang, f"故事线 {key}（{names.get(j, '')}）", f"Storyline {key} ({names.get(j, '')})")
-        out.append({"key": key, "label": label, "premise": names.get(j, ""), "weight": 1.0,
+        label = _t(lang, f"故事线 {key}（{premise}）", f"Storyline {key} ({premise})")
+        out.append({"key": key, "label": label, "premise": premise, "weight": 1.0,
                     "path": opt_lbl.get(pk["option"], ""), "rounds": rounds, "outcome": pk.get("outcome")})
     return out
 

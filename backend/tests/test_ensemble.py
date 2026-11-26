@@ -82,23 +82,52 @@ def test_report_says_when_models_split():
                         "members": [{"best": "o1"}, {"best": "o1"}, {"best": "o2"}]}}
     s = rv.conclusion_generic(res, {"params": {}}, f)
     assert "58.0%" in s and "不同建模假设下，领先方案有变化，各模型结果见附录。" in s
-    assert "⚠" not in s and "很接近" not in s
+    assert "平均综合得分最高" in s
     res["ensemble"].update(agree=3, stable=True, members=[{"best": "o1"}] * 3)
     res["per_option"]["o1"]["p_best"] = 0.7
     s = rv.conclusion_generic(res, {"params": {}}, f)
-    assert s.endswith("3 个独立搭建的模型都得出这个结论。") and "整体更好" in s
+    assert s.endswith("3 个独立搭建的模型都得出这个结论。") and "70.0%" in s
 
 
-def test_agent_moves_carry_to_other_members_in_proportion(monkeypatch):
+def test_generic_role_play_does_not_change_any_models_parameters(monkeypatch):
     a, b = member(), member()
     b["params"]["rate"].update(low=0.02, high=0.06, value=0.04)
     a["members"] = [b]
     info = {"template": "generic", "model": a, "params": a["params"]}
     cal = {"rate": {"label": "房贷利率", "before": 0.035, "after": 0.0405, "low": 0.03, "high": 0.045, "signal": 0.5}}
-    monkeypatch.setattr(p2.la, "run_agents", lambda *x, **k: {"calibration": cal})
+    def run_agents(*args, explore, **kwargs):
+        assert explore
+        return {"calibration": cal}
+
+    monkeypatch.setattr(p2.la, "run_agents", run_agents)
     monkeypatch.setattr(p2.ge, "prepare_storylines", lambda m, n: [])
     monkeypatch.setattr(p2.la, "generic_storylines", lambda m, picks, r: [])
     intake = {**tcb.intake(), "template": "generic", "sim": {"agents": 5, "rounds": 3, "storylines": 1}}
+    original = copy.deepcopy(info)
     p2.run_agent_layer("q", intake, {"nodes": []}, info, None)
-    assert a["params"]["rate"]["value"] == 0.0405
-    assert abs(b["params"]["rate"]["value"] - (0.04 + 0.0055 / 0.015 * 0.04)) < 1e-9     # same share of its own range
+    assert info == original
+
+
+def test_sweeps_pool_only_matching_dimensions_and_ranges():
+    a, b = member(7.0), member(6.5)
+    a["members"] = [b]
+    b["params"]["rate"]["label"] = "投资收益率"  # same key but a different quantity
+    result = ge.run_model(a, sims=20, variants=[])
+    sweeps = {x["param"]: x for x in result["flips"]}
+    stress = sweeps["s_buy"]
+    assert stress["models"] == 2
+    assert (stress["low"], stress["high"]) == (5.5, 8.0)
+    assert sweeps["rate"]["models"] == 1
+
+
+def test_legacy_primary_threshold_is_scoped_outside_pooled_headline():
+    model = member()
+    r = ge.run_model(model, sims=100, with_flips=False, variants=[])
+    r["ensemble"] = {"n": 3, "stable": False}
+    p = model["params"]["rate"]
+    r["flips"] = [{"param": "rate", "label": p["label"], "flip_at": 0.03,
+                   "flip_direction": "above", "gap_low": 0.1, "gap_high": -0.1}]
+    f = rv.Fmt("zh", "CNY")
+    assert "3.0%" not in rv.conclusion_generic(r, model, f)
+    assert "主模型" in rv._g_flips(r, model, f)
+    assert "3.0%" in rv._g_flips(r, model, f)

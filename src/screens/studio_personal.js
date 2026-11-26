@@ -439,6 +439,11 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
       cal = rows ? `<p class="${NS}-pr-note">How their choices moved the assumptions (always inside the plausible range):</p>
           <table class="${NS}-pr-tbl"><tbody>${rows}</tbody></table>`
         : `<p class="${NS}-pr-note">The agents' choices balanced out — no assumption moved noticeably.</p>`;
+      if (G.exploration) {
+        const checks = (G.verification || []).map((item) => `<li>${esc(item.check)}</li>`).join('');
+        cal = checks ? `<p class="${NS}-pr-note">Conditions to verify:</p><ul>${checks}</ul>`
+          : `<p class="${NS}-pr-note">Role-play complete. See the storylines in the Discussion tab.</p>`;
+      }
       if (G.failed && G.calls && G.failed / G.calls > 0.2) cal += `<p class="${NS}-pr-note">⚠ ${G.failed} of ${G.calls} agent turns returned nothing usable.</p>`;
     }
     ag = `${head}${cal}<p class="${NS}-pr-note">Who they are: <b>Agents</b> tab · what they said and did: <b>Discussion</b> tab.</p>`;
@@ -450,20 +455,16 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     const lbl = Object.fromEntries((D.options || []).map((o) => [o.id, o.label]));
     const bars = (D.options || []).map((o) => `<div class="${NS}-pr-opt${o.id === D.best ? ' is-best' : ''}">
         <span>${esc(o.label)}</span><i style="width:${(((D.p_best || {})[o.id] || 0) * 100).toFixed(1)}%"></i><b>${esc(fmtPct((D.p_best || {})[o.id]))}</b></div>`).join('');
-    const fl = (D.flips || []).find((x) => x.flip_at != null);
     const pb = D.p_best || {};
     const most = Object.keys(pb).sort((a, b) => pb[b] - pb[a])[0];
     const E = D.ensemble;
     const verdict = (most && most !== D.best
-      ? `Nearly a tie: <b>${esc(lbl[D.best] || '')}</b> has the higher average score, <b>${esc(lbl[most] || '')}</b> wins more lives.`
-      : `<b>${esc(lbl[D.best] || '')}</b> comes out ahead${E && E.stable ? ` — all ${E.n} independently built models agree` : ''}.`)
+      ? `<b>${esc(lbl[D.best] || '')}</b> has the highest average score. <b>${esc(lbl[most] || '')}</b> leads most often.`
+      : `<b>${esc(lbl[D.best] || '')}</b> has the highest average score${E && E.stable ? ` — all ${E.n} models agree` : ''}.`)
       + (E && !E.stable ? ' The leading option varies across models.' : '');
-    const sweep = fl
-      ? ` It reverses if <b>${esc(fl.label)}</b> is ${esc(fl.flip_direction)} ${esc(fmtParam(fl.kind, fl.flip_at, cur, fl.currency))}.`
-      : (D.flips || []).length ? ` ${E ? 'The main model’s sweeps' : 'The sweeps'} found no reversal in the tested ranges.` : '';
     const nLives = (D.sims_total || 10000).toLocaleString();
     dec = `<p>Best overall in each share of the ${esc(nLives)} lives${E ? ` (${E.n} models pooled)` : ''}:</p>${bars}
-      <p>${verdict}${sweep}</p>
+      <p>${verdict}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
   } else if (D) {
     const mix = D.outcome_mix || {};
@@ -526,7 +527,7 @@ export function personalFromBundle(decision) {
   const agents = ag ? {
     done: true, agents: (ag.roster || []).length, storylines: (ag.storylines || []).length,
     rounds: (ag.config || {}).rounds, calls: (ag.stats || {}).calls, failed: (ag.stats || {}).failed,
-    calibration: ag.calibration || {},
+    calibration: ag.calibration || {}, exploration: Boolean(ag.exploration), verification: ag.verification || [],
   } : {};
   let dec = null;
   if (r.template === 'generic') {

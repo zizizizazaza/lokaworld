@@ -4,7 +4,7 @@ pipeline_v2.py — any personal question, with the agent layer.
     intake   = resolve_intake(question, card)                  # decision_model card
     world    = self_world.build_self_world(question, world_profile(intake), fn)
     assm     = build_inputs(question, intake, world, fn, search_fn)
-    agents   = run_agent_layer(question, intake, world, assm, fn)   # calibrates assm in place
+    agents   = run_agent_layer(question, intake, world, assm, fn)
     results  = run_any_engine(intake, assm)
     report   = report_v2.build_any_report(question, intake, world, assm, agents, results, fn)
 
@@ -139,9 +139,7 @@ def _apply_startup_calibration(assm_info: Dict[str, Any], cal: Dict[str, Any]) -
 def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any],
                     assm_info: Dict[str, Any], complete_fn: Optional[CompleteFn] = None, *,
                     emit=None, cancel_check=None) -> Dict[str, Any]:
-    """Storylines from a quick engine pre-run, agents over them, then the
-    calibration is applied to assm_info IN PLACE (values only, inside the
-    ranges). Returns the agent record (saved as F_AGENTS)."""
+    """Explore decisions along sample paths; retain calibration for the startup template."""
     cfg = intake.get("sim") or dict(dm.DEFAULT_SIM)
     lang = intake["lang"]
     if intake["template"] == "repeat_attempt":
@@ -157,34 +155,14 @@ def run_agent_layer(question: str, intake: Dict[str, Any], world: Dict[str, Any]
         model = assm_info["model"]
         picks = ge.prepare_storylines(model, cfg["storylines"])
         stories = la.generic_storylines(model, picks, cfg["rounds"])
-        # agents only move numbers that matter (a no-effect param is tested out)
         table = {k: v for k, v in model["params"].items() if not v.get("no_effect")}
         options = model["options"]
     rec = la.run_agents(question, intake.get("summary") or question, lang, world, options, table,
-                        stories, cfg, complete_fn, emit=emit, cancel_check=cancel_check)
-    cal = rec["calibration"]
+                        stories, cfg, complete_fn, emit=emit, cancel_check=cancel_check,
+                        explore=intake["template"] != "repeat_attempt")
     if intake["template"] == "repeat_attempt":
-        _apply_startup_calibration(assm_info, cal)
-    else:
-        for pid, c in cal.items():
-            p = assm_info["model"]["params"].get(pid)
-            if p:
-                p["value_before_agents"] = p["value"]
-                p["value"] = c["after"]
-                p["agent_adjusted"] = True
-            # the other ensemble members: the same number moves by the same
-            # share of its own range (each member set its own range)
-            span = c["high"] - c["low"]
-            if span <= 0:
-                continue
-            frac = (c["after"] - c["before"]) / span
-            for m in assm_info["model"].get("members") or []:
-                q = m["params"].get(pid)
-                if q and q["high"] > q["low"]:
-                    q["value_before_agents"] = q["value"]
-                    q["value"] = max(q["low"], min(q["high"], q["value"] + frac * (q["high"] - q["low"])))
-                    q["agent_adjusted"] = True
-    assm_info["agent_calibrated"] = True
+        _apply_startup_calibration(assm_info, rec["calibration"])
+        assm_info["agent_calibrated"] = True
     return rec
 
 

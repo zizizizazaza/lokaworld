@@ -1314,8 +1314,12 @@ export function createStudio(onExit, onProfile) {
       case 'agents_done': {
         LIVE.personal.agents = { ...(LIVE.personal.agents || {}), ...d, done: true };
         const moved = Object.values(d.calibration || {}).filter((c) => Math.abs(c.after - c.before) > 1e-9).length;
+        const checks = (d.verification || []).length;
+        const result = d.exploration
+          ? `${checks} condition${checks === 1 ? '' : 's'} to verify`
+          : `${moved} assumption${moved === 1 ? '' : 's'} adjusted`;
         bubble('sys', `✓ ${d.agents} agents played ${d.rounds} rounds in ${d.storylines} storylines (${d.calls} model calls)`
-          + ` — their choices moved ${moved} assumption${moved === 1 ? '' : 's'}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
+          + ` · ${result}. See the <strong>Agents</strong> and <strong>Discussion</strong> tabs.`);
         bumpPersonal(4);
         break;
       }

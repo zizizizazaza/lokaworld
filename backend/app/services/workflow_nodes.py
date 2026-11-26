@@ -2928,7 +2928,8 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
     rec = p2.run_agent_layer(ctx.requirement, intake, world, info, _agent_llm(),
                              emit=emit, cancel_check=ctx.check_cancel)
     ctx.save(p2.F_AGENTS, rec)
-    ctx.save(pp.F_ASSUMPTIONS, info)          # now agent-calibrated
+    if info.get("agent_calibrated"):
+        ctx.save(pp.F_ASSUMPTIONS, info)
     ctx.artifacts["life_agents"] = rec
     ctx.artifacts["assumptions"] = info
     ctx.emit_event("agents_done", {
@@ -2937,9 +2938,13 @@ def handle_life_agents(ctx: NodeContext, node: WorkflowNode) -> None:
         "failed": rec["stats"]["failed"], "cast_fallback": rec.get("cast_fallback"),
         "calibration": {k: {kk: c[kk] for kk in ("label", "before", "after", "low", "high", "signal")}
                         for k, c in (rec.get("calibration") or {}).items()},
+        "exploration": bool(rec.get("exploration")),
+        "verification": rec.get("verification") or [],
     })
+    action_count = (f"{len(rec.get('verification') or [])} checks to verify" if rec.get("exploration") else
+                    f"{len(rec.get('calibration') or {})} assumptions moved")
     ctx.emit(node.id, 100, f"Agents done · {rec['stats']['calls']} turns, "
-                           f"{len(rec.get('calibration') or {})} assumptions moved")
+                            f"{action_count}")
 
 
 def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:

@@ -152,16 +152,17 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
     cfg = rec.get("config") or {}
     stats = rec.get("stats") or {}
     roster = rec.get("roster") or []
+    exploration = rec.get("exploration")
     lines = [f"## 9. {f.t('Agent 推演：身边的人会怎么做', 'Agent simulation: what the people around them do')}", ""]
     n_roles = len(rec.get("roles") or [])
     lines.append(f.t(
         f"{len(roster)} 个 agent（当事人 + {n_roles} 类身边的人和机构，共 {max(0, len(roster) - 1)} 个）在 {len(rec.get('storylines') or [])} 条故事线里"
-        f"各走了 {cfg.get('rounds', '?')} 轮，共 {stats.get('calls', 0)} 次模型调用。每条故事线是模拟里抽出的一遍真实人生，"
-        f"agent 只知道当轮之前发生的事。每个 agent 每一轮从事先定好的几个动作里选一个，并给出每个动作的可能性。",
+        f"各走了 {cfg.get('rounds', '?')} 轮，共 {stats.get('calls', 0)} 次模型调用。每条故事线是模拟抽出的一个情景，"
+        f"角色根据当轮已发生的事选择行动。",
         f"{len(roster)} agents (the person + {max(0, len(roster) - 1)} people and organisations in {n_roles} roles) played "
         f"{cfg.get('rounds', '?')} rounds in each of {len(rec.get('storylines') or [])} storylines — {stats.get('calls', 0)} "
         f"model calls. Each storyline is one life drawn from the simulation; agents only know what has happened so "
-        f"far. Every round each agent picks one of a fixed set of actions and says how likely each one is."))
+        f"far. Every round each agent picks one of a fixed set of actions."))
     miss = stats.get("members_missing", 0)
     turns = max(1, (len(roster) - 1) * cfg.get("rounds", 1) * max(1, len(rec.get("storylines") or [])))
     if (stats.get("calls") and stats.get("failed", 0) / max(1, stats["calls"]) > 0.2) or miss / turns > 0.2:
@@ -182,7 +183,7 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
         kind = f.t(kind_zh.get(r.get("kind"), r.get("kind", "")), r.get("kind", ""))
         lines.append(f"| {r['name']}{f.t(f'（{kind}）', f' ({kind})')} | {r.get('members', 1)} | {r.get('influence', 3)} | "
                      f"{sep.join(c['label'] for c in r.get('choices') or [])} |")
-    if any((r.get("members") or 1) > 1 for r in rec.get("roles") or []):
+    if not exploration and any((r.get("members") or 1) > 1 for r in rec.get("roles") or []):
         lines += ["", f.t("同一角色里的多个 agent 各有不同背景、各自做决定；算对假设的影响时，一个角色只按它的权重算一份，"
                           "不会因为人数多就压过别的角色。",
                           "Agents within a role have their own backgrounds and decide for themselves; when the "
@@ -224,6 +225,11 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
             if d:
                 lines.append(f"  - **{d['name']}**〔{d['choice_label']}〕{d.get('say', '')}")
 
+    if exploration:
+        lines += ["", f.t("角色行动用来提示值得核实的条件，数值模拟按报告列出的输入计算。",
+                          "Role actions suggest conditions to verify. The numerical simulation uses the inputs listed in the report.")]
+        return "\n".join(lines)
+
     cal = rec.get("calibration") or {}
     lines += ["", f"### {f.t('agent 的选择如何改变了假设', 'How the agents moved the assumptions')}", ""]
     if not cal:
@@ -232,16 +238,14 @@ def agents_section(rec: Dict[str, Any], f: Fmt, param_fmt: Callable[[str, float]
     else:
         lines.append(f.t(
             "每个动作事先声明会把哪些假设往上或往下推；按 agent 实际选的动作计算。同一角色内取平均，角色之间按影响力加权，"
-            "人多的角色不会因此多占分量。表态的 agent 越多、轮次和故事线越多，证据越充分，假设就越往 agent 的集体倾向移动"
-            "（「证据充分度」一列），但不会超出合理区间。agent 说的话本身不改变任何数字。",
+            "表态次数越多，模拟中的调节权重越高。表中的权重由模拟规则计算，表示这次推演把假设往哪个方向调整了多少。",
             "Each action declares in advance which assumptions it pushes up or down, and the action an agent actually "
             "chose is what counts. Members of a role are averaged and roles weighted by influence, so headcount buys "
             "no extra say. The more agent decisions bear on an assumption (more agents, rounds, storylines), the further "
-            "it moves toward their collective lean (the Evidence column) — never outside the plausible range. What "
-            "agents say changes no number."))
+            "it moves toward their collective lean. The adjustment weight is computed by the simulation rule."))
         # before → after and the range share one column (7 columns overflowed the panel)
         lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('agent 前 → 后（合理区间）', 'Before → after (range)')} | "
-                      f"{f.t('集体倾向', 'Lean')} | {f.t('证据充分度', 'Evidence')} | "
+                      f"{f.t('集体倾向', 'Lean')} | {f.t('调节权重', 'Adjustment weight')} | "
                       f"{f.t('主要推动', 'Main drivers')} |", "|---|---|---|---|---|"]
         for pid, c in sorted(cal.items(), key=lambda kv: -abs(kv[1]["after"] - kv[1]["before"]) /
                              max(1e-9, kv[1]["high"] - kv[1]["low"])):
@@ -275,10 +279,6 @@ def _olbl(res: Dict[str, Any]) -> Dict[str, str]:
     return {o["id"]: o["label"] for o in res["options"]}
 
 
-def _first_flip(res: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    return next((x for x in res.get("flips") or [] if x.get("flip_at") is not None), None)
-
-
 def _ensemble_note(res: Dict[str, Any], f: Fmt) -> str:
     ens = res.get("ensemble")
     if not ens or ens.get("n", 1) < 2:
@@ -300,10 +300,8 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
     if cash:
         best = res["best"]
         label = _olbl(res)[best]
-        share = f.pct(res["per_option"][best]["p_best"])
-        return f.t(f"暂定结果中，「{label}」的平均综合得分最高，在 {share} 的模拟情景里综合占优。",
-                   f"In the provisional results, \"{label}\" has the highest average overall score "
-                   f"and comes out ahead in {share} of simulated lives. ") + cash
+        return cash + f.t(f"暂定结果中，「{label}」的平均综合得分最高。",
+                          f' In the provisional results, "{label}" has the highest average overall score.')
     return _conclusion_core(res, model, f) + _ensemble_note(res, f)
 
 
@@ -311,16 +309,29 @@ def _cash_limit(res, model, f) -> str:
     options = _olbl(res)
     members = [model, *(model.get("members") or [])]
     counts = dict.fromkeys(options, 0)
+    gaps = {o: [] for o in options}
     for member in members:
         issues = [i for i in member.get("open_problem_items") or [] if i["code"] == "cash_negative"]
         for key, label in options.items():
-            if any((i.get("option") == key or i.get("label") == label) for i in issues):
+            issue = next((i for i in issues if i.get("option") == key or i.get("label") == label), None)
+            if issue:
                 counts[key] += 1
+                if issue.get("typical_shortfall") is not None:
+                    gaps[key].append(abs(issue["typical_shortfall"]))
     if not any(counts.values()):
         return ""
-    details = [f.t(f"「{options[o]}」有 {n} 个模型未交代资金耗尽后怎么办",
-                   f"{n} models for \"{options[o]}\" leave the cash shortfall unresolved")
-               for o, n in counts.items() if n]
+    details = []
+    for o, n in counts.items():
+        if not n:
+            continue
+        text = f.t(f"「{options[o]}」有 {n} 个模型未交代资金耗尽后怎么办",
+                   f'{n} models for "{options[o]}" leave the cash shortfall unresolved')
+        if gaps[o]:
+            lo, hi = f.money(min(gaps[o])), f.money(max(gaps[o]))
+            amount = lo if lo == hi else f"{lo}–{hi}"
+            text += f.t(f"（出现持续缺口的情景里，典型缺口约 {amount}）",
+                        f" (a typical persistent shortfall of about {amount})")
+        details.append(text)
     return f.t(
         f"本次合并了 {len(members)} 个模型，{'，'.join(details)}。相关的资金用量、期末净资产和综合比较需在补齐资金安排后重算。",
         f"The results pool {len(members)} models. {'. '.join(details)}. Recalculate the affected funding, "
@@ -333,50 +344,32 @@ def _conclusion_core(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> str:
     pb = res["per_option"][best]["p_best"]
     if run is None:
         return f.t(f"只有一个选项「{ol[best]}」。", f"There is only one option, \"{ol[best]}\".")
-    # the option with the higher average weighted score need not be the one
-    # that wins most often (a risky path wins more lives but by less, or the
-    # reverse) — then it is a near tie, and the sentence has to say both
+    dims = model.get("dimensions") or []
+    if dims and all(d["kind"] == "score" for d in dims):
+        names = f.t("、", ", ").join(dlabel(d, f) for d in dims)
+        return f.t(f"按目前对{names}的主观估计，「{ol[best]}」平均得分最高。先核实下文会影响选择的条件，再决定如何取舍。",
+                   f'With the current estimates for {names}, "{ol[best]}" has the highest average score. '
+                   "Verify the conditions below before deciding how to weigh those trade-offs.")
+
+    # Frequency of winning and average score can rank the options differently.
     most = max(res["options"], key=lambda o: res["per_option"][o["id"]]["p_best"])["id"]
     if most != best:
         pm = res["per_option"][most]["p_best"]
-        s = f.t(f"在这些假设下，两条路几乎打平：「{ol[best]}」的平均综合得分略高，但「{ol[most]}」在 {f.pct(pm)} 的平行人生里更好"
-                f"——它赢的次数多，但赢得少、输的时候输得多。",
-                f"Under these assumptions the options are nearly tied: \"{ol[best]}\" has the slightly higher average "
-                f"score, but \"{ol[most]}\" is better in {f.pct(pm)} of simulated lives — it wins more often, by less, "
-                f"and loses by more.")
-        fl = _first_flip(res)
-        if fl:
-            p = model["params"][fl["param"]]
-            s += f.t(f"最能左右结果的是「{fl['label']}」（当前假设 {pval(p, p['value'], f)}）。",
-                     f" The assumption that tips it most is \"{fl['label']}\" (assumed {pval(p, p['value'], f)}).")
-        return s
-    close = pb < 0.55
-    s = (f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」略好，但两条路很接近：它只在 {f.pct(pb)} 的平行人生里是综合最优。",
-             f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out slightly ahead, but it is "
-             f"close: it is the overall best in only {f.pct(pb)} of simulated lives.")
-         if close else
-         f.t(f"在这些假设下，按设定的看重程度，「{ol[best]}」整体更好：在 {f.pct(pb)} 的平行人生里它是综合最优的选择。",
-             f"Under these assumptions and the stated priorities, \"{ol[best]}\" comes out ahead: it is the overall "
-             f"best choice in {f.pct(pb)} of simulated lives."))
-    fl = _first_flip(res)
-    if fl:
-        p = model["params"][fl["param"]]
-        up = _shown_up(p, fl["flip_direction"])
-        dir_zh = "高于" if up else "低于"
-        dir_en = "above" if up else "below"
-        s += f.t(
-            f"这个结论最容易被「{fl['label']}」推翻：它{dir_zh} {pval(p, fl['flip_at'], f)} 时"
-            f"（当前假设 {pval(p, p['value'], f)}，合理区间 {prange(p, f, '–')}），"
-            f"「{ol[run]}」会更好。",
-            f" The conclusion is most sensitive to \"{fl['label']}\": {dir_en} {pval(p, fl['flip_at'], f)} "
-            f"(assumed {pval(p, p['value'], f)}, range {prange(p, f, '–')}), \"{ol[run]}\" wins instead.")
-    elif res.get("flips"):
-        if (res.get("ensemble") or {}).get("n", 1) > 1:
-            s += f.t("在主模型逐项扫描的范围内，没有发现结论翻转。",
-                     " The main model's one-at-a-time sweeps found no reversal in the tested ranges.")
-        else:
-            s += f.t("在逐项扫描的范围内，没有发现结论翻转。",
-                     " None of the one-at-a-time sweeps found a reversal in the tested range.")
+        s = f.t(f"按当前假设和权重，「{ol[best]}」平均综合得分最高。「{ol[most]}」领先的次数最多，占 {f.pct(pm)} 的模拟情景。",
+                f'With the current assumptions and weights, "{ol[best]}" has the highest average score. '
+                f'"{ol[most]}" leads most often, in {f.pct(pm)} of simulated scenarios.')
+    else:
+        s = f.t(f"按当前假设和权重，「{ol[best]}」平均综合得分最高，在 {f.pct(pb)} 的模拟情景中领先。",
+                f'With the current assumptions and weights, "{ol[best]}" has the highest average score '
+                f'and leads in {f.pct(pb)} of simulated scenarios.')
+    money = next((d for d in dims if d["kind"] == "money"), None)
+    if money:
+        med = {o: res["per_option"][o].get("dims", {}).get(money["id"], {}).get("p50") for o in (best, run)}
+        if None not in med.values():
+            a, b = (fmt_dim(money, med[o], f) for o in (best, run))
+            label = dlabel(money, f)
+            s += f.t(f"期末{label}的中位数，「{ol[best]}」为 {a}，「{ol[run]}」为 {b}。",
+                     f' At the end of the simulated period, median {label.lower()} is {a} for "{ol[best]}" and {b} for "{ol[run]}".')
     return s
 
 
@@ -565,7 +558,7 @@ def _g_conclusion(res, model, f) -> str:
     if model.get("thin"):
         lines += ["", f.t("> ⚠ 题目提供的个人信息较少，许多输入采用模型估计。",
                           "> ⚠ The question gives few personal details, so many inputs are model estimates.")]
-    if _subjective_share(model) >= 0.5:
+    if 0.5 <= _subjective_share(model) < 1.0:
         lines += ["", f.t("> ⚠ 综合结果主要依赖 0–10 主观评分，适合比较方向。",
                           "> ⚠ The overall result rests mostly on subjective 0–10 scores. Use it to compare directions.")]
     return "\n".join(lines)
@@ -761,15 +754,16 @@ def _verification_action(param, f: Fmt) -> str:
                "Check the actual schedule or recent records and rerun with the confirmed figure.")
 
 
-def _decision_checks(res, model, f) -> List[Dict[str, str]]:
+def _decision_checks(res, model, f, agents_rec=None) -> List[Dict[str, str]]:
     """Pick real quantities with consequences before drafting how to verify them."""
     checks = []
     seen = set()
     params = model["params"]
     options = _olbl(res)
 
-    def add(label, evidence, action):
-        checks.append({"key": str(len(checks) + 1), "label": label, "evidence": evidence, "action": action})
+    def add(label, evidence, action, *, role=False):
+        checks.append({"key": str(len(checks) + 1), "label": label, "evidence": evidence,
+                       "action": action, "role": role})
 
     if _cash_limit(res, model, f):
         add(f.t("资金见底后的安排", "The plan if cash runs out"),
@@ -821,6 +815,18 @@ def _decision_checks(res, model, f) -> List[Dict[str, str]]:
             seen.add(pid)
             add(p["label"], _answer_text(a, res, model, f), _verification_action(p, f))
 
+    for item in (agents_rec or {}).get("verification") or []:
+        if len(checks) >= 3:
+            break
+        role, choice = item["role"], item["choice"]
+        evidence = f.t(f"在角色推演中，{role}选择了「{choice}」。",
+                       f'In the role-play, {role} chose "{choice}".')
+        if item.get("path"):
+            path = item["path"]
+            evidence = f.t(f"在「{path}」的角色推演中，{role}选择了「{choice}」。",
+                           f'In the role-play for "{path}", {role} chose "{choice}".')
+        add(role, evidence, item["check"], role=True)
+
     flips = {x["param"]: x for x in res.get("flips") or []}
     for pid in dict.fromkeys([*flips, *params]):
         if len(checks) >= 3:
@@ -834,12 +840,12 @@ def _decision_checks(res, model, f) -> List[Dict[str, str]]:
         val = pval(p, p["value"], f)
         region = prange(p, f)
         fl = flips.get(pid) or {}
-        if fl.get("flip_at") is not None:
+        if fl.get("flip_at") is not None and res.get("runner_up"):
             at = pval(p, fl["flip_at"], f)
-            direction = _shown_up(p, fl["flip_direction"])
-            evidence = f.t(f"当前采用 {val}。逐项扫描中，这项{'高于' if direction else '低于'} {at} 时，领先选项会改变。",
-                           f"The current assumption is {val}. In the sensitivity sweep, the leading option "
-                           f"changes {'above' if direction else 'below'} {at}.")
+            scope = _sweep_scope(res, fl, f)
+            a, b = (options[res[k]] for k in ("best", "runner_up"))
+            evidence = f.t(f"{scope}固定这项数值试算时，「{a}」与「{b}」的平均得分在约 {at} 处交叉。",
+                           f'Fixing this input in {scope}, the average scores for "{a}" and "{b}" cross near {at}.')
         else:
             evidence = f.t(f"当前采用 {val}，估计区间为 {region}。",
                            f"The current assumption is {val}, with an estimated range of {region}.")
@@ -876,37 +882,46 @@ def _g_flips(res, model, f) -> str:
         return "\n".join(lines + [f.t("（只有一个选项，或没有可变动的假设。）", "(Only one option, or nothing uncertain to vary.)")])
     b = ol[res["best"]]
     lines.append(f.t(
-        f"逐项把假设从下限调到上限（其余照常随机），记录「{b}」比「{ol[run]}」更好的人生占比。"
-        f"翻转点按两者的平均综合得分判断。" + ("（在主模型上扫描。）" if res.get("ensemble") else ""),
-        f"Selected assumptions are moved from low to high one at a time, with everything else still random. "
-        f"The table tracks how often \"{b}\" beats \"{ol[run]}\". Reversals are based on their average overall scores."
-        + (" (Swept on the main model.)" if res.get("ensemble") else "")))
+        f"每次把一个条件固定在指定值，其余仍按各自区间抽样。表里只比较「{b}」和「{ol[run]}」。"
+        "翻转点是两者平均综合得分交叉的位置。",
+        f'Each sweep holds one input at a fixed value while sampling the others as usual. The table compares "{b}" '
+        f'with "{ol[run]}". The crossover is where their average overall scores swap order.'))
     has_share = all("share_low" in x for x in res["flips"])
-    lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('当前', 'Assumed')} | {f.t('合理区间', 'Range')} | "
+    lines += ["", f"| {f.t('假设', 'Assumption')} | {f.t('计算范围', 'Models used')} | {f.t('试算区间', 'Tested range')} | "
                   + (f"{f.t(f'取下限时「{b}」更好的占比', f'At low: {b} better in')} | "
                      f"{f.t(f'取上限时「{b}」更好的占比', f'At high: {b} better in')} | " if has_share else
                      f"{f.t('取下限时的领先', 'Lead at low')} | {f.t('取上限时的领先', 'Lead at high')} | ")
                   + f"{f.t('翻转点', 'Flips at')} |", "|---|---|---|---|---|---|"]
     for x in res["flips"][:8]:
         p = model["params"][x["param"]]
-        k = p["kind"]
+        tested = {**p, "low": x.get("low", p["low"]), "high": x.get("high", p["high"])}
         flip = "—"
         if x.get("flip_at") is not None:
             up = _shown_up(p, x["flip_direction"])
-            flip = f.t(f"{'高于' if up else '低于'} {pval(p, x['flip_at'], f)} 时「{ol[run]}」更好",
-                       f"{'above' if up else 'below'} {pval(p, x['flip_at'], f)} → \"{ol[run]}\"")
+            flip = f.t(f"{'高于' if up else '低于'}约 {pval(p, x['flip_at'], f)} 时，「{ol[run]}」平均得分较高",
+                       f"{'Above' if up else 'Below'} about {pval(p, x['flip_at'], f)}, \"{ol[run]}\" scores higher on average")
         ends = (f"{f.pct(x['share_low'])} | {f.pct(x['share_high'])}" if has_share
                 else f"{x['gap_low']:+.2f} | {x['gap_high']:+.2f}")
-        lines.append(f"| {x['label']} | {pval(p, p['value'], f)} | {prange(p, f)} | "
+        lines.append(f"| {x['label']} | {_sweep_scope(res, x, f)} | {prange(tested, f)} | "
                      f"{ends} | {flip} |")
     top = res["flips"][:6]
-    if has_share:
+    if has_share and len({x.get("models", 1) for x in top}) == 1:
         lines += ["", _exhibit({"type": "grouped_bars",
-                                "title": f.t(f"「{b}」更好的人生占比：假设取下限 vs 上限", f"Lives where \"{b}\" is better: assumption at low vs high"),
+                                "title": f.t(f"「{b}」领先的情景占比 · {_sweep_scope(res, top[0], f)}",
+                                             f'Scenarios where "{b}" leads · {_sweep_scope(res, top[0], f)}'),
                                 "unit": "%", "categories": [short_label(x["label"]) for x in top],
                                 "series": [{"name": f.t("取下限", "At low"), "data": [round(x["share_low"] * 100, 1) for x in top]},
                                            {"name": f.t("取上限", "At high"), "data": [round(x["share_high"] * 100, 1) for x in top]}]})]
     return "\n".join(lines)
+
+
+def _sweep_scope(res, flip, f) -> str:
+    n = flip.get("models", 1)
+    if n > 1:
+        return f.t(f"合并 {n} 个模型", f"{n} pooled models")
+    if (res.get("ensemble") or {}).get("n", 1) > 1:
+        return f.t("主模型", "the main model")
+    return f.t("本次模型", "the model")
 
 
 def _g_variants(res, model, f) -> str:
@@ -956,7 +971,7 @@ def _g_variants(res, model, f) -> str:
         o = res["best"]
         lines += ["", _exhibit({"type": "grouped_bars",
                                 "title": f.t(f"「{ol[o]}」在各反事实中综合占优的比例", f"Share of lives where \"{ol[o]}\" is best"),
-                                "unit": "%", "categories": [v["label"] for v in vs],
+                                "unit": "%", "categories": [short_label(v["label"]) for v in vs],
                                 "series": [
                                     {"name": f.t("改动前", "Before"), "data": [
                                         round((v.get("base_shares") or base)[o] * 100, 1) for v in vs]},
@@ -1179,7 +1194,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
     f = Fmt(lang, model.get("currency") or "USD")
     ol = _olbl(res)
     concl = conclusion_generic(res, model, f)
-    checks = _decision_checks(res, model, f)
+    checks = _decision_checks(res, model, f, agents_rec)
     facts = {
         "decision": intake.get("summary"), "conclusion": concl,
         "options": {o["label"]: {dlabel(d, f): {"median": fmt_dim(d, res["per_option"][o["id"]]["dims"][d["id"]]["p50"], f),
@@ -1187,7 +1202,7 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
                                  for d in model["dimensions"]} for o in res["options"]},
         "overall_best_share": {ol[o]: f.pct(res["per_option"][o]["p_best"]) for o in ol},
         "storylines": _story_digest(agents_rec),
-        "decision_checks": [{k: c[k] for k in ("key", "label", "evidence")} for c in checks],
+        "decision_checks": [{k: c[k] for k in ("key", "label", "evidence")} for c in checks if not c["role"]],
         "world": {"summary": world.get("summary"),
                   "nodes": [f"{n['name']}: {n.get('role', '')}" for n in world.get("nodes", [])]},
     }
