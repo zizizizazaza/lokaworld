@@ -211,3 +211,97 @@ def test_a_noncash_what_if_exposes_the_outcome_even_if_the_winner_stays_the_same
     assert answer["best"] == result["best"] == "o1"
     assert answer["medians"]["o2"]["quality"] > answer["base_medians"]["o2"]["quality"]
     assert "生活便利的中位数变化" in rv._answer_text(answer, result, model, rv.Fmt("zh"))
+
+
+def test_code_model_keeps_cash_option_scope():
+    question = "方案A第6个月末现金有多少？两个方案都不计利息。比较未来6个月。"
+    card = {
+        "options": [{"label": "接单"}, {"label": "不接单"}],
+        "dimensions": [{"id": "money", "label": "净财富", "kind": "money"}],
+    }
+    intake = dm.normalize_card(card, question)
+    reply = """```json
+{"params": []}
+```
+```python
+def path(life, option):
+    led = life.ledger()
+    led.savings(10000)
+    if option == "o1":
+        led.cash(5000, at=6)
+    return {"money": led}
+```"""
+    model = cb.build_code_model(question, intake, "", "", [], lambda *_: reply)
+    result = ge.run_model(model, sims=10, with_flips=False)
+    answer = next(a for a in result["answers"] if a["how"] == "cash")
+    assert model["horizon_months"] == 6
+    assert answer["options"] == ["o1"]
+    assert {o: stats["p50"] for o, stats in answer["values"].items()} == {"o1": 15000}
+
+
+def _freelance_setup():
+    facts = (
+        "比较未来6个月。我手头有10000元现金。方案A接单，第1个月末需付设备款15000元，"
+        "客户在第3个月末支付20000元，允许先欠后补。方案B不接单。两个方案都不计利息或其他收支。"
+    )
+    quote = "如果客户改在第1个月初支付"
+    card = {
+        "currency": "CNY", "horizon_years": 1,
+        "options": [{"label": "接单"}, {"label": "不接单"}],
+        "dimensions": [{"id": "money", "label": "期末余额", "kind": "money"}],
+        "inputs": [
+            {"id": "opening", "label": "起始现金", "unit": "money", "value": 10000,
+             "stated": True, "q": "我手头有10000元现金"},
+            {"id": "gear", "label": "设备款", "unit": "money", "value": 15000,
+             "stated": True, "q": "设备款15000元"},
+            {"id": "fee", "label": "客户款", "unit": "money", "value": 20000,
+             "stated": True, "q": "支付20000元"},
+            {"id": "paid_at", "label": "客户到账时间", "unit": "months", "value": 3,
+             "stated": True, "q": "第3个月末"},
+        ],
+        "cash_plan": {
+            "opening_input": "opening", "complete_q": "不计利息或其他收支", "zero_return_q": "不计利息",
+            "paths": {
+                "o1": [
+                    {"input": "gear", "direction": "out", "timing": "once", "month": 1,
+                     "q": "方案A接单，第1个月末需付设备款15000元"},
+                    {"input": "fee", "direction": "in", "timing": "once", "month": 3,
+                     "at_input": "paid_at", "q": "客户在第3个月末支付20000元"},
+                ],
+                "o2": [],
+            },
+        },
+    }
+    return facts, quote, card
+
+
+def test_open_ended_cash_budget_reports_first_gap_and_end_balance():
+    facts, _, card = _freelance_setup()
+    question = facts + "我该怎么选？"
+    intake = dm.analyze(question, lambda *_: json.dumps(card))
+    info = p2.build_inputs(question, p2.resolve_intake(question, intake), {}, None)
+    result = p2.run_any_engine(intake, info, sims=100)
+    assert result["fixed_cash_schedule"] and result["horizon_months"] == 6
+    assert result["cash_overview"]["cash_first_gap"]["values"]["o1"]["p50"] == 5000
+    assert result["cash_overview"]["cash_first_missed"]["values"]["o1"]["p50"] == 1
+    assert {o: s["p50"] for o, s in result["cash_overview"]["cash_end"]["values"].items()} == {
+        "o1": 15000, "o2": 10000}
+    report = rv.build_any_report(question, intake, {}, info, None, result, use_llm=False)
+    assert "第 1 个月首次无法足额付款，当时缺 5,000 元" in report["summary"]
+    assert "多留 5,000 元现金" in report["summary"]
+
+
+def test_payment_date_scenario_can_avoid_a_shortfall_without_changing_ending_cash():
+    facts, quote, card = _freelance_setup()
+    question = facts + "方案A第几个月首次欠付，当时差多少钱？" + quote + "，方案A能否付完？"
+    card["variants"] = [{"key": "early", "label": "提前到账", "q": quote, "change": {"paid_at": 1}}]
+    intake = dm.analyze(question, lambda *_: json.dumps(card))
+    assert intake["variants"][0]["change"] == {"paid_at": 0}
+    intake["variants"][0]["confirmed"] = True
+    model = cb.build_cash_schedule(p2.resolve_intake(question, intake))
+    result = ge.run_model(model)
+    gap, pay = (next(a for a in result["answers"] if a.get("request_kind") == kind)
+                for kind in ("cash_unpaid", "cash_can_pay"))
+    assert gap["at_first_miss"] and gap["values"]["o1"]["p50"] == 5000
+    assert pay["variant_key"] == "early" and pay["values"]["o1"]["probability"] == 1
+    assert result["variants"][0]["cash_overview"]["cash_end"]["values"]["o1"]["p50"] == 15000

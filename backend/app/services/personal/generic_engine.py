@@ -269,11 +269,12 @@ def _option_outcome(model: Dict[str, Any], oid: str, draws: Dict[str, float],
             path = sw_to if t_sw is not None else oid
             src = base[path]
             lvl = _val((src.get(did) or {}).get("level"), draws) + draws.get(f"~{path}~{did}", 0.0)
-            for e, t in active:
-                for ef in e["effects"]:
-                    if ef["dimension"] == did:
-                        lvl += _val(ef.get("shift"), draws)
-            out[did] = max(0.0, min(10.0, lvl))
+            if not d.get("fixed"):
+                for e, t in active:
+                    for ef in e["effects"]:
+                        if ef["dimension"] == did:
+                            lvl += _val(ef.get("shift"), draws)
+            out[did] = max(0.0, min(10.0, lvl)) if d["kind"] == "score" else lvl
     return out
 
 
@@ -372,6 +373,9 @@ def _norm_consts(model: Dict[str, Any], lives: List[Dict[str, Any]]) -> Dict[str
 
 
 def _utility(model: Dict[str, Any], out: Dict[str, Any], consts: Dict[str, Tuple[float, float]]) -> float:
+    if model.get("comparison_mode") == "priority":
+        primary = next(d for d in model["dimensions"] if d.get("priority_q"))
+        return out[primary["id"]] * (-1 if primary.get("better") == "lower" else 1)
     tw = sum(d["weight"] for d in model["dimensions"]) or 1
     u = 0.0
     for d in model["dimensions"]:
@@ -394,7 +398,13 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
         us = {o: _utility(model, l[o], consts) for o in opts}
         for o in opts:
             utils[o].append(us[o])
-        best_count[max(opts, key=lambda o: us[o])] += 1
+        if model.get("comparison_mode") in ("priority", "measure") or model.get("fixed_cash_schedule"):
+            top = max(us.values())
+            leaders = [o for o in opts if math.isclose(us[o], top, rel_tol=1e-9, abs_tol=1e-9)]
+            for o in leaders:
+                best_count[o] += 1.0 / len(leaders)
+        else:
+            best_count[max(opts, key=lambda o: us[o])] += 1
         for d in model["dimensions"]:
             did = d["id"]
             pick = min if d.get("better") == "lower" else max
@@ -409,6 +419,8 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
             dd[d["id"]] = {"mean": sum(xs) / n, "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
                            "p90": _pct(xs, 0.9), "p_best": dim_win[d["id"]][o] / n,
                            "hist": _hist(xs)}
+            if d.get("fixed"):
+                dd[d["id"]]["constant"] = math.isclose(xs[0], xs[-1], rel_tol=1e-9, abs_tol=1e-9)
         ev_rate = {}
         if model.get("code"):
             # code: an event "belongs" to an option when that path checks it
@@ -432,6 +444,31 @@ def _summarise(model: Dict[str, Any], sim: Dict[str, Any],
     return {"per_option": per, "ranking": ranked, "best": ranked[0],
             "runner_up": ranked[1] if len(ranked) > 1 else None,
             "gap": per[ranked[0]]["utility_mean"] - (per[ranked[1]]["utility_mean"] if len(ranked) > 1 else 0.0)}
+
+
+def _comparison(model, summary):
+    mode = model.get("comparison_mode", "weighted")
+    if any(i["code"] == "confirmed_condition" for i in model.get("open_problem_items") or []):
+        return {"mode": "unverified", "criteria": []}
+    invalid = [d["id"] for d in model["dimensions"] if d.get("fixed") and any(
+        not row["dims"][d["id"]]["constant"] for row in summary["per_option"].values())]
+    if mode == "weighted" and not invalid:
+        return None
+    if mode == "weighted":
+        mode = "criteria"
+    criteria = []
+    for d in model["dimensions"]:
+        if mode == "priority" and not d.get("priority_q"):
+            continue
+        if d["id"] in invalid:
+            criteria.append({"dimension": d, "status": "inconsistent"})
+            continue
+        stats = {o: row["dims"][d["id"]] for o, row in summary["per_option"].items()}
+        values = {o: s["mean"] for o, s in stats.items()}
+        best = (min if d.get("better") == "lower" else max)(values.values())
+        leaders = [o for o, value in values.items() if math.isclose(value, best, rel_tol=1e-9, abs_tol=1e-9)]
+        criteria.append({"dimension": d, "values": values, "leaders": leaders, "exact": bool(d.get("fixed"))})
+    return {"mode": mode, "criteria": criteria, "invalid_dimensions": invalid}
 
 
 def _gap_between(model, sim, consts, a: str, b: str) -> float:
@@ -755,7 +792,7 @@ def _merge_variants(variants):
 
 def _cash_answer(answer, runs, horizon):
     month = answer.get("month", horizon)
-    kind = answer["request_kind"]
+    kind = "cash_first_gap" if answer.get("at_first_miss") else answer["request_kind"]
     opts = answer.get("options") or []
     per = {}
     contributing_runs = set()
@@ -782,6 +819,14 @@ def _cash_answer(answer, runs, horizon):
     return {"values": per, "models": len(contributing_runs), "month": month}
 
 
+def _cash_overview(model, runs):
+    if not model.get("cash_overview"):
+        return {}
+    return {kind: _cash_answer({"request_kind": kind, "options": [o["id"] for o in model["options"]]},
+                               runs, model["horizon_months"]) for kind in
+            ("cash_end", "cash_first_missed", "cash_first_gap")}
+
+
 def _run_variants(models, runs, res, consts, answers, variants, with_flips, cancel_check):
     primary = models[0]
     seed = res["seed"]
@@ -805,10 +850,12 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
         owner, original = request or (0, None)
         if v.get("confirmed"):
             owner, original = 0, None
-        sims_v, baseline = [], []
+        sims_v, variant_models, baseline = [], [], []
         change = original["change"] if original else v.get("change") or {}
         cash = {a["request"]: a for _, a in answers if a["how"] == "cash"
                 and a.get("variant_key") in v["keys"] and not a.get("scenario_missing")}
+        metrics = {a["request"]: a for _, a in answers if a["how"] == "metric"
+                   and a.get("variant_key") in v["keys"] and not a.get("scenario_missing")}
         for m, r in zip(models, runs):
             candidate = _member_answer(m, original, "what_if") if original else None
             if original and candidate is None:
@@ -820,7 +867,9 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
                   and (not v.get("confirmed") or m["params"][k].get("used", True))}
             if not ch or ((candidate or v.get("confirmed")) and len(ch) != len(changes)):
                 continue
-            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check, collect_funding=bool(cash)))
+            sims_v.append(_simulate(m, nv, seed, fixed=ch, cancel_check=cancel_check,
+                                    collect_funding=bool(cash or metrics or primary.get("cash_overview"))))
+            variant_models.append(m)
             baseline.extend(r["lives"][:nv])
         if not sims_v:
             continue
@@ -835,6 +884,9 @@ def _run_variants(models, runs, res, consts, answers, variants, with_flips, canc
                     "change_params": {k: params[k] for k in shown_change}, "auto": bool(v.get("auto")),
                     "request": v.get("request"), "requests": v["requests"], "keys": v["keys"],
                     "models_changed": len(sims_v),
+                     "comparison": _comparison(primary, s),
+                     "cash_overview": _cash_overview(primary, sims_v),
+                     "metric_answers": {k: _metric_answer(a, variant_models, sims_v, opts) for k, a in metrics.items()},
                     **({"cash_answers": {k: _cash_answer(a, sims_v, res["horizon_months"]) for k, a in cash.items()}}
                        if cash else {}),
                     "base_best": before["best"],
@@ -874,6 +926,8 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     }
     if len(models) > 1:
         res["ensemble"] = _ensemble_record(models, [_summarise(m, r, consts) for m, r in zip(models, runs)], summ)
+    res["comparison"] = _comparison(model, summ)
+    res["cash_overview"] = _cash_overview(model, runs)
     mid = next((d["id"] for d in model["dimensions"] if d["kind"] == "money"), None)
     res["check"] = {o["id"]: {"money_mean_mc": (summ["per_option"][o["id"]]["dims"].get(mid) or {}).get("mean"),
                               "money_mean_analytic": analytic_money(model, o["id"])}
@@ -883,6 +937,8 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
     # same model always gets the same numbers on any machine.
     budget = _budget(model, base["lives"], sims)
     res["budget"] = budget
+    comparison = res["comparison"] or {}
+    with_flips = with_flips and comparison.get("mode") not in ("criteria", "unverified") and not comparison.get("invalid_dimensions")
     if with_flips and summ["runner_up"]:
         res["flips"] = flip_points(model, consts, summ["best"], summ["runner_up"], seed=seed,
                                    sims=budget["sweep"], screen_sims=budget["screen"], cancel_check=cancel_check)
@@ -897,6 +953,51 @@ def run_model(model: Dict[str, Any], *, sims: int = DEFAULT_SIMS, seed: int = DE
 
 def _has_event(m: Dict[str, Any], ev: str) -> bool:
     return any(e["id"] == ev for e in m.get("events") or [])
+
+
+def _metric_answer(a, models, runs, opts):
+    mid = a["metric"]
+    funding = a.get("funding")
+    matching = []
+    for m, run in zip(models, runs):
+        key = mid
+        if a.get("request"):
+            other = _member_answer(m, a, "metric")
+            if not other or any(other.get(field) != a.get(field)
+                                for field in ("unit", "funding", "duration_input")):
+                continue
+            key = other["metric"]
+        if key in (m.get("metrics") or []) and (m.get("funding_metrics") or {}).get(key) == funding:
+            matching.append((run, key))
+    per = {}
+    breakdown = {}
+    contributing_runs = set()
+    for o in a.get("options") or opts:
+        rows = []
+        eligible = 0
+        count = 0
+        for run, key in matching:
+            present = [(l[o], key) for l in run["lives"] if key in (l[o].get("_metrics") or {})]
+            if present:
+                rows.extend(present)
+                eligible += len(run["lives"])
+                count += 1
+                contributing_runs.add(id(run))
+        xs = sorted(row["_metrics"][key] for row, key in rows)
+        if xs:
+            exact = math.isclose(xs[0], xs[-1], rel_tol=1e-9, abs_tol=1e-9)
+            if a.get("fixed") and not exact:
+                return {"values": {}, "models": len(contributing_runs), "status": "inconsistent"}
+            per[o] = {"mean": sum(xs) / len(xs), "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
+                      "p90": _pct(xs, 0.9), "share": len(xs) / eligible, "models": count,
+                      "exact": exact}
+        if funding == "savings_used" and rows:
+            details = [row["_funding"][key] for row, key in rows]
+            breakdown[o] = {k: _pct(sorted(x[k] for x in details), 0.5) for k in ("spending", "new_borrowing")}
+    result = {"values": per, "models": len(contributing_runs)}
+    if breakdown:
+        result["funding_breakdown"] = breakdown
+    return result
 
 
 def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None) -> List[Dict[str, Any]]:
@@ -960,46 +1061,21 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
                 r["values"] = {f"p{p}": _pct(values, p / 100) for p in (10, 50, 90)}
                 r["models"] = len(matching)
         elif a["how"] == "metric":
-            mid = a["metric"]
-            funding = a.get("funding")
-            matching = []
-            for m, run in zip(models, runs):
-                key = mid
-                if a.get("request"):
-                    other = _member_answer(m, a, "metric")
-                    if not other or any(other.get(field) != a.get(field)
-                                        for field in ("unit", "funding", "duration_input")):
-                        continue
-                    key = other["metric"]
-                if key in (m.get("metrics") or []) and (m.get("funding_metrics") or {}).get(key) == funding:
-                    matching.append((run, key))
-            per = {}
-            breakdown = {}
-            contributing_runs = set()
-            for o in opts:
-                rows = []
-                eligible = 0
-                count = 0
-                for run, key in matching:
-                    present = [(l[o], key) for l in run["lives"] if key in (l[o].get("_metrics") or {})]
-                    if present:
-                        rows.extend(present)
-                        eligible += len(run["lives"])
-                        count += 1
-                        contributing_runs.add(id(run))
-                xs = sorted(row["_metrics"][key] for row, key in rows)
-                if xs:
-                    per[o] = {"mean": sum(xs) / len(xs), "p10": _pct(xs, 0.1), "p50": _pct(xs, 0.5),
-                              "p90": _pct(xs, 0.9), "share": len(xs) / eligible, "models": count}
-                if funding == "savings_used" and rows:
-                    details = [row["_funding"][key] for row, key in rows]
-                    breakdown[o] = {k: _pct(sorted(x[k] for x in details), 0.5) for k in ("spending", "new_borrowing")}
-            r["values"] = per
-            r["models"] = len(contributing_runs)
-            if breakdown:
-                r["funding_breakdown"] = breakdown
+            if not a.get("scenario_missing"):
+                if a.get("variant_key"):
+                    v = next((v for v in res.get("variants") or [] if a["variant_key"] in v["keys"]), None)
+                    if v:
+                        r.update(v.get("metric_answers", {}).get(a["request"], {}), scenario_label=v["label"])
+                else:
+                    r.update(_metric_answer(a, models, runs, opts))
         elif a["how"] == "threshold":
-            r.update(_threshold(models, consts, a, budget, seed, cancel_check, owner=owner))
+            comparison = res.get("comparison") or {}
+            if comparison.get("mode") == "criteria" or comparison.get("invalid_dimensions"):
+                r.update(how="cannot", why=("要计算选择反转的临界值，需先明确以哪项指标判断，或确认各项权重。"
+                                             if primary.get("lang") == "zh" else
+                                             "A decision threshold requires a comparison criterion or confirmed weights."))
+            else:
+                r.update(_threshold(models, consts, a, budget, seed, cancel_check, owner=owner))
         elif a["how"] == "cash":
             if not a.get("scenario_missing"):
                 if a.get("variant_key"):
@@ -1022,6 +1098,8 @@ def _answers(models, runs, consts, res, answers, budget, seed, cancel_check=None
                 r["models_changed"] = v["models_changed"]
                 r["matched_baseline"] = True
                 r["base_medians"] = v["base_medians"]
+                r["comparison"] = v.get("comparison")
+                r["cash_overview"] = v.get("cash_overview")
                 r["medians"] = {o: {d: stats["p50"] for d, stats in v["per_option"][o]["dims"].items()}
                                 for o in opts}
         out.append(r)

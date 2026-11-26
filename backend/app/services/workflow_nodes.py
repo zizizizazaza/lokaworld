@@ -2968,6 +2968,8 @@ def handle_decision_engine(ctx: NodeContext, node: WorkflowNode) -> None:
             "variants": [{"key": v.get("key"), "label": v.get("label"), "best": v.get("best")}
                          for v in res.get("variants") or []],
             "sims_total": res.get("sims_total") or res["sims"],
+            "comparison": res.get("comparison"),
+            "cash_overview": res.get("cash_overview"),
             **({"fixed_cash_schedule": True} if fixed else {}),
             **({"ensemble": {k: res["ensemble"][k] for k in ("n", "agree", "stable")}} if res.get("ensemble") else {}),
         })

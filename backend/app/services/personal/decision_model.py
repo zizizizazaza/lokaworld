@@ -62,7 +62,7 @@ def norm_currency(v: Any, default: Optional[str] = None) -> Optional[str]:
     s = _CUR_NAMES.get(s, s).upper()
     s = _CUR_NAMES.get(s, s)
     return s if re.fullmatch(r"[A-Z]{3}", s) else default
-DIM_KINDS = ("money", "score")
+DIM_KINDS = ("money", "score", "measure")
 SAFETY_CATEGORIES = ("self_harm", "medical_emergency", "violence", "legal_emergency")
 MAX_OPTIONS = 4
 MAX_DIMS = 4
@@ -293,8 +293,13 @@ def answer_requests(question: str, raw: Any = None, inputs=None, variants=None, 
             if any(term in condensed or condensed in term for term in cash_variant_terms):
                 continue
         scope = cash_scopes.get((start, end, kind), {})
+        if kind in ("metric", "income_forgone", "spending", "savings_used", "new_borrowing"):
+            scope = cash_flow.scenario_scope(question, start, end, variants or [])
+            targets = cash_flow.explicit_options(quote, options or [])
+            if targets:
+                scope["options"] = targets
         request_key = (kind, quote, tuple(scope.get("options", ())), scope.get("variant_key"),
-                       scope.get("month"), scope.get("scenario_missing"))
+                       scope.get("month"), scope.get("scenario_missing"), scope.get("at_first_miss"))
         if not quote or request_key in seen:
             continue
         seen.add(request_key)
@@ -396,14 +401,17 @@ def _intake_sys(lang: str) -> str:
         '               "stated": true | false, "q": "exact phrase giving this number, if stated"} ],\n'
         '  "shared_conditions": [{"q": "exact quote saying the options use the same assumption", '
         '"subject": "short exact name of the quantity in that quote"}],\n'
-        '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score", "weight": 1-5,\n'
-        '                   "better": "higher" | "lower"} ],\n'
+        '  "dimensions": [ {"id": "snake_case", "label": "...", "kind": "money" | "score" | "measure", "weight": 1-5,\n'
+        '                   "better": "higher" | "lower", "unit": "original unit for measure",\n'
+        '                   "fixed": true | false, "measure_kind": "spending only for total out-of-pocket expenses",\n'
+        '                   "priority_q": "exact quote explicitly making this the sole decision goal"} ],\n'
         '  "variants": [ {"label": "short name", "q": "exact quote of the changed condition", '
         '"change": {"<input id>": <new value>}} ],\n'
         '  "cash_plan": null | {"opening_input": "<input id>", "complete_q": "exact quote excluding all other flows", '
         '"zero_return_q": "exact quote excluding interest/returns", "paths": {"o1": ['
         '{"input": "<input id>", "direction": "in|out", "timing": "monthly|spread|once", '
-        '"month": 0, "q": "exact quote for this cash flow and its timing"}], "o2": []}},\n'
+        '"month": 0, "at_input": "optional date input id for a timed what-if", '
+        '"q": "exact quote for this cash flow and its timing"}], "o2": []}},\n'
         '  "answer_requests": [{"q": "exact quote of the explicit subquestion", "kind": '
         '"ordinal_threshold|savings_used|spending|new_borrowing|income_forgone|threshold|what_if|metric|money_difference|event|risks|'
         'cash_zero_month|cash_first_missed|cash_unpaid|cash_can_pay|cash_min|cash_end", '
@@ -437,16 +445,18 @@ def _intake_sys(lang: str) -> str:
         "- An amount stated in another currency than the main one ('学费 20 万港币', 'a $3k/month offer "
         "in New York' for someone in Shanghai) keeps its number and gets that input's currency — NEVER "
         "convert it.\n"
-        "- dimensions: what the outcome should be judged on for THIS person, 1-4 of "
-        "them. Whenever the text gives money numbers (savings, income, prices, costs) "
-        "or the choice clearly moves money, include exactly ONE kind \"money\" dimension "
-        "(net worth at the horizon) — do not replace it by a \"financial security\" score; "
-        "without money in the question, use none. Use kind \"score\" (0-10) for things like "
-        "wellbeing, relationship, health, career growth, regret. Weights 1-5 reflect "
-        "what the text says the person cares about (default 3). A dimension label names WHAT is judged, "
-        "never when (\"净财富\", not \"一年后净财富\" — the span is the simulation's horizon). Prefer labels where "
-        "higher is better (\"financial security\", not \"financial pressure\"); if a "
-        "score is naturally a bad thing (stress, regret, risk), set better=\"lower\".\n"
+        "- dimensions: capture the outcomes relevant to this person's choice, even when they simply ask what to do. "
+        "Use kind=measure for a directly measurable comparison such as travel minutes per week, days on site, "
+        "total out-of-pocket cost or total pay. Give its original unit (use 'money' for a currency amount) "
+        "and direction (cost or elapsed time is lower). Set fixed=true when the given inputs and rules fully determine "
+        "this outcome. Never turn a measurable quantity into a 0–10 score. Use kind=money for end net worth "
+        "or a cash budget with starting savings and scheduled flows. An explicit cost-only comparison uses "
+        "a lower-is-better money measure, with no additional net wealth criterion. "
+        "Use kind=score (0–10) for subjective outcomes grounded in the question, such as wellbeing or regret. "
+        "If all supplied trade-offs are measurable, do not add speculative scores. Keep meaningful separate "
+        "criteria when they can disagree. Only set priority_q when the person explicitly limits the comparison "
+        "to a single criterion, and omit unrelated criteria in that case. If the question asks only about a "
+        "fully specified cash budget, use only the money ledger as the criterion.\n"
         "- variants: only what-ifs the question explicitly asks for, as changes to input ids. "
         "Make a separate variant and what_if answer_request for each separately requested change, even "
         "when the person lists several alternatives in one sentence. Copy the words naming each condition.\n"
@@ -459,6 +469,9 @@ def _intake_sys(lang: str) -> str:
         "A total explicitly spread evenly over the whole window uses timing=spread and its total input. "
         "Do not add a second monthly estimate. A one-off discount in a what-if is an inflow at the specified date "
         "on the affected option only; its baseline is zero. Copy the quote and include the zero-valued input. "
+        "If a what-if moves a single payment date, define a distinct months input and set that row's at_input to its id. "
+        "Copy the date phrase. End of month N uses elapsed month N and start uses N minus one. "
+        "Change this date input only if the payment amount stays the same. "
         "Use null cash_plan for uncertain budgets, mid-window changes to recurring flows, assets, debts or missing facts.\n"
         "- answer_requests: extract only explicit questions of these types. Use ordinal_threshold ONLY for "
         "'from which attempt onward' (第几次), threshold for any other tipping-point threshold (rent, travel "
@@ -659,7 +672,7 @@ def _unit_from_label(label: str, unit: str) -> str:
     return unit
 
 
-def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
+def _clean_dims(raw: Any, lang: str, question: str = "") -> List[Dict[str, Any]]:
     out, seen, has_money = [], set(), False
     for i, d in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(d, dict):
@@ -680,15 +693,42 @@ def _clean_dims(raw: Any, lang: str) -> List[Dict[str, Any]]:
             continue
         seen.add(did)
         w = _num(d.get("weight"))
-        better = "lower" if kind == "score" and str(d.get("better") or "").lower() in ("lower", "less", "low", "down") \
+        better = "lower" if kind != "money" and str(d.get("better") or "").lower() in ("lower", "less", "low", "down") \
             else "higher"
-        out.append({"id": did, "label": _timeless(_text(d.get("label") or did, 40)) or did, "kind": kind,
-                    "weight": int(max(1, min(5, round(w)))) if w is not None else 3,
-                    "better": better})
+        label = _text(d.get("label") or did, 40) or did
+        dim = {"id": did, "label": label if kind == "measure" else _timeless(label) or did, "kind": kind,
+               "weight": int(max(1, min(5, round(w)))) if w is not None else 3, "better": better}
+        if kind == "measure":
+            dim.update(unit=_text(d.get("unit"), 24) or "number", fixed=d.get("fixed") is True)
+            if dim["unit"] == "money" and d.get("measure_kind") == "spending":
+                dim["measure_kind"] = "spending"
+        priority = _text(d.get("priority_q"), 120)
+        if priority and priority in question and re.search(
+                r"只(?:看|比较|关心|考虑|在意|按)|唯一|\b(?:only|solely|sole criterion)\b", priority, re.I):
+            dim["priority_q"] = priority
+        out.append(dim)
     if not out:
         out = [{"id": "wellbeing", "label": _lang_lbl(lang, "整体满意度", "Overall wellbeing"),
                 "kind": "score", "weight": 3, "better": "higher"}]
     return out[:MAX_DIMS]
+
+
+def comparison_mode(intake):
+    dims = intake["dimensions"]
+    if intake.get("weights_confirmed") is True or (
+            intake.get("weights_confirmed") is None and all(d["kind"] != "measure" for d in dims)):
+        return "weighted"
+    if len([d for d in dims if d.get("priority_q")]) == 1:
+        return "priority"
+    if len(dims) > 1:
+        return "criteria"
+    return "measure" if dims[0]["kind"] == "measure" else "weighted"
+
+
+def horizon_label(intake):
+    if intake.get("comparison_months"):
+        return f"{intake['comparison_months']} months"
+    return f"{intake['horizon_years']} years" if intake.get("horizon_years") else "choose one"
 
 
 def _clean_options(raw: Any, lang: str) -> List[Dict[str, Any]]:
@@ -721,7 +761,11 @@ def _clean_variants(raw: Any, inputs: List[Dict[str, Any]], lang: str, question:
             key = next(iter(clean))
             unit = by_id[key]["unit"]
             durations = _duration_values(quote)
-            if unit in _DURATION_SCALE and len(durations) == 1:
+            base_date = cash_flow.payment_month(by_id[key].get("q")) if unit == "months" else None
+            changed_date = cash_flow.payment_month(quote) if base_date is not None else None
+            if changed_date is not None:
+                clean[key] = changed_date
+            elif unit in _DURATION_SCALE and len(durations) == 1:
                 number, source_unit = next(iter(durations))
                 clean[key] = number * _DURATION_SCALE[source_unit] / _DURATION_SCALE[unit]
         share = _SHARED_FRACTION_RE.search(quote or label)
@@ -839,20 +883,20 @@ def analyze(question: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str
 
     summary = _text(obj.get("summary") or question, 300)
     base = {"kind": "decision", "lang": lang, "template": "generic", "summary": summary,
-            "sim": dict(DEFAULT_SIM), "model_failed": not bool(obj)}
+            "sim": dict(DEFAULT_SIM), "model_failed": not bool(obj), "weights_confirmed": False}
 
     main = norm_currency(obj.get("currency"), "USD")
     inputs = _own_currency(_clean_inputs(obj.get("inputs"), lang, question), main)
     variants = _clean_variants(obj.get("variants"), inputs, lang, question)
     _unlock_what_if_inputs(inputs, variants, question)
-    hy = _num(obj.get("horizon_years"))
+    hy = None if cash_flow.requested_months(question) else _num(obj.get("horizon_years"))
     base.update({
         "currency": main,
         "horizon_years": int(max(1, min(30, round(hy)))) if hy else None,
         "options": _clean_options(obj.get("options"), lang),
         "inputs": inputs,
         "shared_conditions": _shared_conditions(obj.get("shared_conditions"), question),
-        "dimensions": _clean_dims(obj.get("dimensions"), lang),
+        "dimensions": _clean_dims(obj.get("dimensions"), lang, question),
         "variants": variants,
         "missing": [],
         "thin": is_thin(question, inputs),
@@ -899,7 +943,8 @@ def normalize_card(card: Dict[str, Any], question: str) -> Dict[str, Any]:
         "options": _clean_options(card.get("options"), lang),
         "inputs": inputs,
         "shared_conditions": _shared_conditions(card.get("shared_conditions"), question),
-        "dimensions": _clean_dims(card.get("dimensions"), lang),
+        "dimensions": _clean_dims(card.get("dimensions"), lang, question),
+        "weights_confirmed": card.get("weights_confirmed") if isinstance(card.get("weights_confirmed"), bool) else None,
         "variants": variants,
         "thin": is_thin(question, inputs),
     })
@@ -914,6 +959,8 @@ def _keep_cash_plan(card, raw, question):
     months = cash_flow.requested_months(question)
     if card.get("horizon_years"):
         months = card["horizon_years"] * 12
+    elif months:
+        card["comparison_months"] = months
     plan = cash_flow.normalize_plan(raw, question, card["inputs"], card["options"], months,
                                     card["variants"], card["currency"])
     if plan and len(card["dimensions"]) == 1 and card["dimensions"][0]["kind"] == "money":
@@ -1293,10 +1340,10 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
     params = _clean_params(obj.get("params"), intake.get("inputs") or [], sources, intake.get("currency"))
 
     hm = _num(obj.get("horizon_months"))
-    user_horizon = bool(intake.get("horizon_years"))
-    if user_horizon:
+    user_horizon = bool(intake.get("comparison_months") or intake.get("horizon_years"))
+    if intake.get("horizon_years"):
         hm = intake["horizon_years"] * 12
-    horizon = int(max(12, min(120, round(hm)))) if hm else 60
+    horizon = intake.get("comparison_months") or (int(max(12, min(120, round(hm)))) if hm else 60)
     if not user_horizon:
         # the payoff comes after the transition: look at least 3 years past the
         # latest event start, or events at the edge never count
@@ -1323,6 +1370,9 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
                 entry = {k: _merge_ref(prev.get(k), entry.get(k)) for k in ("monthly", "upfront")}
         else:
             entry = {"level": _ref(b.get("level"), params)}
+            if dim_by[d].get("fixed") and any(params[k]["low"] != params[k]["high"]
+                                             for k in ref_pids(entry["level"])):
+                problems.append(f"missing baseline: fixed measure {d} uses a variable input")
         baseline[o][d] = entry
     for o in opt_ids:
         for d, dm in dim_by.items():
@@ -1393,7 +1443,7 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
                        "group": group or None})
         if len(events) >= MAX_EVENTS:
             break
-    if not events:
+    if not events and not all(d["kind"] == "measure" and d.get("fixed") for d in dims):
         problems.append("no usable events")
     # "X happens with p" + "not-X happens with 1-p" drawn independently leaves
     # lives where both or neither happen (no job at all after the degree):
@@ -1464,6 +1514,7 @@ def validate_model(obj: Dict[str, Any], intake: Dict[str, Any],
              "fx_links": links,
              "summary": intake.get("summary"), "horizon_months": horizon,
              "options": options, "dimensions": dims, "params": params,
+             "comparison_mode": comparison_mode(intake),
              "shared": shared, "baseline": baseline, "events": events,
              "holdings": holdings, "cash_return": cash_return,
              "holding_problems": [p for p in problems if p.startswith("holding ")],
@@ -2042,7 +2093,7 @@ def build_model(question: str, intake: Dict[str, Any], world: Optional[Dict[str,
             f"DIMENSIONS (use these ids):\n{json.dumps(intake['dimensions'], ensure_ascii=False)}\n\n"
             f"INPUTS (the person's numbers):\n{json.dumps(intake.get('inputs') or [], ensure_ascii=False)}\n\n"
             f"Currency: {intake.get('currency') or 'USD'}\n"
-            f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
+            f"Horizon: {horizon_label(intake)}\n\n"
             f"Person-centred world:\n{world_brief}\n\n"
             + (f"Search results:\n{ev_text}\n\n" if ev_text else
                "No web search results — every source is \"model estimate\".\n\n")

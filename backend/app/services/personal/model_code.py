@@ -323,7 +323,7 @@ class Ledger:
         # Outstanding obligations do not earn or pay the account's cash return.
         cash = owed = previous_book = previous_time = 0.0
         lowest_cash = math.inf
-        zero_month = first_missed = None
+        zero_month = first_missed = first_gap = None
         result = {}
         for t in sorted(dates):
             book = self._cash_at(t)
@@ -335,10 +335,12 @@ class Ledger:
             lowest_cash = min(lowest_cash, cash)
             if owed > 0 and first_missed is None:
                 first_missed = math.ceil(t)
+                first_gap = round(owed, 2)
             if not cash and float(t).is_integer() and zero_month is None:
                 zero_month = int(t)
             if t in months:
                 result[str(t)] = {"cash_zero_month": zero_month, "cash_first_missed": first_missed,
+                                  "cash_first_gap": first_gap,
                                   "cash_unpaid": round(owed, 2), "cash_can_pay": first_missed is None,
                                   "cash_min": round(lowest_cash, 2),
                                   "cash_end": round(cash, 2)}
@@ -686,6 +688,8 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
             raise CodeModelError(f"path() did not return dimension '{d['id']}' for option {oid}")
         v = out[d["id"]]
         if isinstance(v, Ledger):
+            if d["kind"] == "measure":
+                raise CodeModelError(f"dimension '{d['id']}' must return a numeric value in its own unit")
             if d["id"] == first_money:
                 res["_parts"] = v.parts()
                 res["_open"] = v.opening()
@@ -705,8 +709,11 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
     funding_cache = {}
     funding_details = {}
     funding = model.get("funding_metrics") or {}
+    measures = {d["id"] for d in model["dimensions"] if d["kind"] == "measure"}
     for mid in model.get("metrics") or []:
-        if mid in out and mid not in res:
+        if mid in measures:
+            mets[mid] = res[mid]
+        elif mid in out and mid not in res:
             v = out[mid]
             kind = funding.get(mid)
             if v is not None and kind:
@@ -741,6 +748,8 @@ def run_path(fn: Callable, model: Dict[str, Any], oid: str, draws: Dict[str, flo
         horizon = model["horizon_months"]
         cash_months = {a.get("month", horizon) for a in model.get("answers") or []
                        if a["how"] == "cash" and oid in a.get("options", (oid,))}
+        if model.get("cash_overview") and money_led._savings_recorded:
+            cash_months.add(horizon)
         cash_months = {int(m) for m in cash_months if 0 <= m <= horizon}
         if cash_months:
             res["_cash"] = money_led.cash_status(cash_months)

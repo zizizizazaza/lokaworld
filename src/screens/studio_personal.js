@@ -8,7 +8,7 @@
 //   POST /api/workflow/analyze-personal  → the decision card
 //        {kind: 'decision'|'safety', template: 'repeat_attempt'|'generic', lang, summary,
 //         options[{id,label}], inputs[{id,label,value,unit,stated,required?}],
-//         dimensions[{id,label,kind:'money'|'score',weight,better}], variants[{key,label,change}],
+//         dimensions[{id,label,kind:'money'|'score'|'measure',weight,better}], variants[{key,label,change}],
 //         currency, horizon_years, sim{agents,rounds,storylines,models}, message (safety)}
 //   POST /api/workflow/plan {sim_kind:'personal', personal_profile: <the card>}
 //   timeline: personal_profile, self_world_built, assumptions_ready, agents_total,
@@ -130,6 +130,7 @@ export function personalPayload(card) {
     options: opts,
     inputs: c.inputs.map((i) => ({ ...i, value: num(i.value), stated: num(i.value) != null })),
     dimensions: c.dimensions,
+    weights_confirmed: Boolean(c.weights_confirmed),
     answer_requests: c.answer_requests || [],
     shared_conditions: c.shared_conditions || [],
     ...(c.cash_plan ? { cash_plan: c.cash_plan } : {}),
@@ -256,9 +257,9 @@ export function personalCardHtml(card, NS, esc) {
   };
   const dimRow = (d, i) => `
     <div class="${NS}-pf-dim">
-      <div><b>${esc(d.label)}</b><small>${d.kind === 'money' ? 'money' : '0–10 score'}${d.kind === 'score'
+      <div><b>${esc(d.label)}</b><small>${esc(d.kind === 'money' ? 'money' : d.kind === 'measure' ? d.unit : '0–10 score')}${d.kind !== 'money'
         ? ` · <button type="button" data-dimdir="${i}" class="${NS}-pf-dir">${d.better === 'lower' ? '↓ lower is better' : '↑ higher is better'}</button>` : ''}</small></div>
-      <label><span>weight</span><select data-dimw="${i}">${[1, 2, 3, 4, 5].map((w) => `<option value="${w}"${+d.weight === w ? ' selected' : ''}>${w}</option>`).join('')}</select></label>
+      ${c.weights_confirmed && c.dimensions.length > 1 ? `<label><span>weight</span><select data-dimw="${i}">${[1, 2, 3, 4, 5].map((w) => `<option value="${w}"${+d.weight === w ? ' selected' : ''}>${w}</option>`).join('')}</select></label>` : ''}
     </div>`;
   const inputById = Object.fromEntries(c.inputs.map((i) => [i.id, i]));
   const varLabel = (v) => {
@@ -313,7 +314,9 @@ export function personalCardHtml(card, NS, esc) {
         : `<p class="${NS}-pf-none">No numbers in the question — the run estimates what it needs and labels it.</p>`}
       <div class="${NS}-pf-grid">
         ${!startup ? `<label class="${NS}-pf-field"><span>Compare over <em>chosen by the model if empty</em></span>
-          <span class="${NS}-pf-in"><input type="number" min="1" max="30" step="1" data-horizon value="${esc(c.horizon_years == null ? '' : String(c.horizon_years))}"><i>years</i></span></label>` : ''}
+          <span class="${NS}-pf-in">${c.comparison_months && !c.horizon_years
+            ? `<input type="number" value="${esc(c.comparison_months)}" readonly><i>months</i>`
+            : `<input type="number" min="1" max="30" step="1" data-horizon value="${esc(c.horizon_years == null ? '' : String(c.horizon_years))}"><i>years</i>`}</span></label>` : ''}
         <label class="${NS}-pf-field ${NS}-pf-cur"><span>Currency</span>
           <span class="${NS}-pf-in"><input type="text" maxlength="8" data-cur value="${esc(cur)}"></span></label>
       </div>
@@ -322,7 +325,9 @@ export function personalCardHtml(card, NS, esc) {
         ${[...new Set(c.shared_conditions.map((condition) => condition.q))].map((q) =>
           `<p class="${NS}-pf-none">${esc(q)}</p>`).join('')}` : ''}
       <div class="${NS}-pf-dims">
-        <div class="${NS}-pf-sub">What matters · weight 1–5</div>
+        <div class="${NS}-pf-sub">What matters</div>
+        ${!startup && c.dimensions.length > 1 ? `<label class="${NS}-pf-none"><input type="checkbox" data-use-dim-weights${c.weights_confirmed ? ' checked' : ''}>
+          ${c.lang === 'zh' ? '按我的权重综合比较' : 'Compare using my weights'}</label>` : ''}
         ${c.dimensions.map(dimRow).join('')}
       </div>
       <div class="${NS}-pf-vars">
@@ -467,7 +472,30 @@ export function personalRunHtml(P, stageIdx, phase, NS, esc) {
     dec = `<p>Best overall in each share of the ${esc(nLives)} lives${E ? ` (${E.n} models pooled)` : ''}:</p>${bars}
       <p>${verdict}</p>
       ${(D.variants || []).length ? `<div class="${NS}-pr-kv">${D.variants.map((v) => `<div><span>${esc(v.label || v.key)}</span><b>${esc(lbl[v.best] || '')}</b></div>`).join('')}</div>` : ''}`;
-    if (D.fixed_cash_schedule) {
+    const compare = D.comparison;
+    const ending = D.cash_overview?.cash_end?.values;
+    const missed = D.cash_overview?.cash_first_missed?.values;
+    const gaps = D.cash_overview?.cash_first_gap?.values;
+    if (compare?.mode === 'unverified') {
+      dec = '<p>The confirmed conditions could not be applied. See the report for details.</p>';
+    } else if (compare?.criteria?.length) {
+      const number = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+      dec = compare.criteria.map(({ dimension: d, values, leaders, exact, status }) => {
+        if (status === 'inconsistent') return `<p><b>${esc(d.label)}</b> · Models disagree on the fixed calculation.</p>`;
+        const value = (n) => d.kind === 'money' || d.unit === 'money' ? fmtMoney(n, cur)
+          : [number(n), d.kind === 'score' ? '/10' : d.unit === 'number' ? '' : d.unit].filter(Boolean).join(' ');
+        return `<p><b>${esc(d.label)}</b>${exact ? '' : ' (simulated average)'}</p><div class="${NS}-pr-kv">
+          ${Object.entries(values).map(([o, n]) => `<div><span>${esc(lbl[o])}</span><b>${esc(value(n))}${leaders.includes(o) ? ' · leads' : ''}</b></div>`).join('')}</div>`;
+      }).join('');
+    } else if (ending && Object.keys(ending).length) {
+      const month = D.cash_overview.cash_end.month;
+      dec = `<p>Cash at month ${esc(month)}</p><div class="${NS}-pr-kv">${Object.entries(ending).map(([o, s]) => {
+        const t = missed?.[o], gap = gaps?.[o];
+        return `<div><span>${esc(lbl[o])}</span><b>${s.exact ? '' : 'median '}${esc(fmtMoney(s.p50, cur))}</b></div>
+          ${t?.p50 != null && gap?.p50 != null ? `<div><span>First shortfall${t.share === 1 ? '' : ` (${esc(fmtPct(t.share))} of lives)`}</span>
+            <b>${t.exact && gap.exact ? '' : 'median '}${esc(fmtMoney(gap.p50, cur))} in month ${esc(t.p50)}</b></div>` : ''}`;
+      }).join('')}</div>`;
+    } else if (D.fixed_cash_schedule) {
       dec = `<p>Calculated from the confirmed cash flows. <b>${esc(lbl[D.best] || '')}</b> has the highest net scheduled balance.</p>`;
     }
   } else if (D) {
@@ -539,6 +567,7 @@ export function personalFromBundle(decision) {
       p_best: Object.fromEntries(Object.entries(r.per_option || {}).map(([o, v]) => [o, v.p_best])),
       flips: (r.flips || []).slice(0, 3), variants: (r.variants || []).map((v) => ({ key: v.key, label: v.label, best: v.best })),
       sims_total: r.sims_total || r.sims, fixed_cash_schedule: Boolean(r.fixed_cash_schedule),
+      comparison: r.comparison, cash_overview: r.cash_overview,
       ensemble: r.ensemble ? { n: r.ensemble.n, agree: r.ensemble.agree, stable: r.ensemble.stable } : undefined };
   } else if (r.headline) {
     const h = r.headline;

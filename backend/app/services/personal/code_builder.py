@@ -103,6 +103,10 @@ def _sys(lang: str) -> str:
         "Probabilities are 0-1, rates are yearly ratios (0.035), money is per month where it recurs.\n"
         "- The person's stated numbers (INPUTS with stated=true) are facts: declare them with their id, "
         "value=low=high=the stated value, and use them. INPUTS with value null must be estimated.\n"
+        "- A stated fixed amount or duration keeps its value in every life. Do not multiply it by a random "
+        "factor or cut off a scheduled payment, expense or salary unless the question says it changes or stops. "
+        "Keep scheduled obligations on the ledger if there is a shortfall. A timing what-if must change a date "
+        "used by the flow, not merely set its amount to the same value.\n"
         "- Money = net worth at the horizon. Start with the savings (led.cash), add every income and "
         "subtract every cost on EVERY path with led.monthly — the same income on every path where it "
         "continues, each path's own costs (rent vs mortgage, tuition, childcare). Money kept is invested: "
@@ -127,6 +131,11 @@ def _sys(lang: str) -> str:
         "- Score dimensions: return a 0-10 level for this path in this life, from score params (ranges of at "
         "least ±1.5) shifted by what happened (events). Respect each dimension's better direction: for "
         "better=\"lower\" a higher level is worse.\n"
+        "- Measure dimensions: use the raw numeric quantity in its stated unit over the stated period. "
+        "Use the same value for a metric answer measuring this quantity by referencing the dimension ID. "
+        "A fixed measure is a calculation from the stated facts. Never normalize, invert, clip or randomize it. "
+        "For example, weekly minutes are round-trip minutes times office days and a cost comparison returns "
+        "the actual cost as a positive amount with direction lower. Do not substitute net wealth for cost.\n"
         "- Horizon: the payoff of most life choices comes AFTER the transition; career, education, housing "
         "and family decisions usually need 60-120 months.\n"
         "- Ground every number in the question, the search results and common knowledge; do not make one "
@@ -220,7 +229,7 @@ def _user(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str)
             "Never add an option-specific amount for it based on research. Use the person's duration "
             "in its own unit; convert days to months with /30, weeks with *7/30 and years with *12 for ledger times.\n\n"
             f"Main currency (net worth is counted in it): {intake.get('currency') or 'USD'}\n"
-            f"Horizon: {str(intake['horizon_years']) + ' years' if intake.get('horizon_years') else 'choose one'}\n\n"
+             f"Horizon: {dm.horizon_label(intake)}\n\n"
             + ("ZERO CASH RETURN: every option uses led = life.ledger() with no cash interest.\n\n"
                if intake.get("zero_cash_return") else "")
             +
@@ -289,7 +298,7 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     hm = dm._num(obj.get("horizon_months"))
     if intake.get("horizon_years"):
         hm = intake["horizon_years"] * 12
-    horizon = intake.get("cash_plan_months") or (int(max(12, min(120, round(hm)))) if hm else 60)
+    horizon = intake.get("comparison_months") or (int(max(12, min(120, round(hm)))) if hm else 60)
     labels = {}
     for e in obj.get("events") or []:
         if isinstance(e, dict) and e.get("id"):
@@ -331,16 +340,19 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
     # (the intake only knows the card's inputs: "one small success before" is
     # not "one failure fewer")
     wif = [{"key": a.get("request") or f"ask{i + 1}", "label": a["label"], "change": a["change"], "asked": True,
-            **({"request": a["request"]} if a.get("request") else {})}
+            **({"request": a["request"]} if a.get("request") else {}),
+            **({"key": a["variant_key"]} if a.get("variant_key") else {})}
            for i, a in enumerate(answers) if a["how"] == "what_if"]
     has_requested_what_if = any(a.get("request_kind") == "what_if" for a in answers)
     linked = {r.get("variant_key") for r in intake.get("answer_requests") or []}
-    cash_variants = {a.get("variant_key") for a in answers if a["how"] == "cash"}
+    scoped_variants = {a.get("variant_key") for a in answers if a["how"] in ("cash", "metric")}
     card_variants = [v for v in intake.get("variants") or []
-                     if (v.get("confirmed") and v["key"] not in linked or v["key"] in cash_variants)]
+                     if (v.get("confirmed") and v["key"] not in linked or v["key"] in scoped_variants)]
     model = {"template": "generic", "kind": "code", "lang": intake.get("lang"),
              "currency": intake.get("currency") or "USD", "summary": intake.get("summary"),
-             "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
+              "horizon_months": horizon, "options": intake["options"], "dimensions": intake["dimensions"],
+              "comparison_mode": dm.comparison_mode(intake),
+              "cash_overview": dm.cash_flow.has_opening_cash(intake.get("inputs") or []),
              "params": params, "events": events, "code": code, "fx_links": links,
              "shared": {}, "baseline": {o["id"]: {} for o in intake["options"]}, "holdings": [],
              "answers": answers, "metrics": list(dict.fromkeys(a["metric"] for a in answers if a["how"] == "metric")),
@@ -359,19 +371,28 @@ def assemble(obj: Dict[str, Any], code: str, intake: Dict[str, Any],
 def build_cash_schedule(intake):
     """Run a complete cash-only case from stated flows without redrafting them."""
     requests = intake.get("answer_requests") or []
-    if not requests or any(r["kind"] not in dm.cash_flow.CASH_KINDS for r in requests):
-        return None
     plan = intake["cash_plan"]
     inputs = {i["id"]: i for i in intake["inputs"]}
     used = {row["input"] for rows in plan["paths"].values() for row in rows}
+    used.update(row["at_input"] for rows in plan["paths"].values() for row in rows if row.get("at_input"))
     used.add(plan["opening_input"])
+    variants = []
+    for r in requests:
+        if r["kind"] in dm.cash_flow.CASH_KINDS:
+            continue
+        if r["kind"] != "what_if" or not r.get("confirmed_change") or not r["confirmed_change"].keys() <= used:
+            return None
+        variants.append({"q": r["q"], "request": r["id"], "how": "what_if",
+                         "label": r["variant_label"], "change": r["confirmed_change"]})
     fixed = [{**inputs[pid], "value": 0, "stated": True} if inputs[pid]["value"] is None else inputs[pid]
              for pid in inputs if pid in used]
     horizon = intake["cash_plan_months"]
-    model, _ = assemble({"horizon_months": horizon}, dm.cash_flow.render_schedule(plan, intake["dimensions"][0]["id"]),
+    model, _ = assemble({"horizon_months": horizon, "answers": variants},
+                        dm.cash_flow.render_schedule(plan, intake["dimensions"][0]["id"]),
                         {**intake, "inputs": fixed}, [])
     if model is not None:
         model["fixed_cash_schedule"] = True
+        model["cash_overview"] = True
     return model
 
 
@@ -448,12 +469,15 @@ def clean_answers(raw: Any, params: Dict[str, Dict[str, Any]], events: set,
                 if not request:
                     continue
             mid = dm._sid(a.get("metric"), "")
-            if not mid or mid in {d["id"] for d in intake["dimensions"]}:
+            dim = next((d for d in intake["dimensions"] if d["id"] == mid), None)
+            if not mid or (dim and (dim["kind"] != "measure" or funding)):
                 errors.append(f"answer \"{q}\": a metric needs its own id (not a dimension id)")
                 continue
-            unit = str(a.get("unit") or "number").lower()
-            rec.update(metric=mid, label=dm._text(a.get("label") or mid, 60),
-                       unit=unit if unit in ("money", "months", "count", "number", "prob") else "number")
+            unit = dm._text(a.get("unit"), 24) or "number"
+            rec.update(metric=mid, label=dim["label"] if dim else dm._text(a.get("label") or mid, 60),
+                       unit=dim["unit"] if dim else unit)
+            if dim and dim.get("fixed"):
+                rec["fixed"] = True
             if funding in mc.FUNDING_KINDS:
                 rec.update(funding=funding, unit="money")
         elif how == "threshold":
@@ -551,7 +575,11 @@ def bind_answer_requests(answers, params, intake):
         duration = r.get("duration_input")
         axis_unit = None
         if kind in mc.FUNDING_KINDS:
-            valid = a.get("how") == "metric" and a.get("funding") == kind and (not duration or duration in params)
+            dim = next((d for d in intake["dimensions"] if d["id"] == a.get("metric")), {})
+            if kind == "spending" and not duration and dim.get("measure_kind") == kind:
+                valid = a.get("how") == "metric" and not a.get("funding")
+            else:
+                valid = a.get("how") == "metric" and a.get("funding") == kind and (not duration or duration in params)
             requirement = f'answer with led.funding("{kind}", start, actual_end) from the money ledger'
             if duration:
                 requirement += f", bounded by the stated activity duration '{duration}'"
@@ -612,7 +640,8 @@ def bind_answer_requests(answers, params, intake):
             valid = a.get("how") not in (None, "cannot")
             requirement = "answer the requested question directly"
         if valid:
-            answer = {**a, "q": r["q"], "request": r["id"], "request_kind": kind}
+            answer = {**a, "q": r["q"], "request": r["id"], "request_kind": kind,
+                      **{k: r[k] for k in ("options", "variant_key", "scenario_missing") if k in r}}
             if duration:
                 answer["duration_input"] = duration
             if axis_unit:
@@ -646,9 +675,17 @@ def trial(model: Dict[str, Any]) -> List[str]:
         sim = ge._simulate(model, TRIAL_LIVES, 11, collect_funding=True)
     except mc.CodeModelError as e:
         return [f"the code fails when run: {e}"]
-    # every metric an answer relies on is returned by some path in some life
+    for d in model["dimensions"]:
+        if d.get("fixed") and any(
+                any(not math.isclose(life[oid][d["id"]], sim["lives"][0][oid][d["id"]], rel_tol=1e-9, abs_tol=1e-9)
+                    for life in sim["lives"]) for oid in sim["options"]):
+            return [f"fixed measure '{d['id']}' varies across lives. Compute it from the stated amounts and rules only."]
+    # A scenario-only metric may have no value in the baseline paths.
+    answers = model.get("answers") or []
+    baseline_metrics = {a["metric"] for a in answers if a["how"] == "metric"
+                        and not a.get("variant_key") and not a.get("scenario_missing")}
     seen = {k for l in sim["lives"] for o in sim["options"] for k in (l[o].get("_metrics") or {})}
-    missing = [m for m in model.get("metrics") or [] if m not in seen]
+    missing = sorted(baseline_metrics - seen)
     if missing:
         return [f"path() never returns the metric(s) {', '.join(missing)} that \"answers\" relies on — "
                 f"return them next to the dimensions, e.g. {{\"money\": led, \"{missing[0]}\": value}}"]
@@ -659,12 +696,16 @@ def trial(model: Dict[str, Any]) -> List[str]:
             continue
         for x in (p["low"], p["high"]):
             probes[((pid, x),)] = f"{pid} = {x:g}"
-    for a in model.get("answers") or []:
+    for a in answers:
         if a["how"] == "threshold":
             for x in (a["low"], a["high"]):
                 probes[((a["param"], x),)] = f"{a['param']} = {x:g}"
         elif a["how"] == "what_if":
             probes.setdefault(tuple(sorted(a["change"].items())), f"running the what-if {a['change']}")
+    scoped = {a["variant_key"] for a in answers if a["how"] in ("metric", "cash") and a.get("variant_key")}
+    for v in model.get("variants") or []:
+        if v.get("key") in scoped and v["change"].keys() <= model["params"].keys():
+            probes.setdefault(tuple(sorted(v["change"].items())), f"running scenario {v['label']}")
     for fixed, description in probes.items():
         try:
             observed_events.update(event_keys(ge._simulate(model, 30, 13, fixed=dict(fixed))))
@@ -1223,7 +1264,7 @@ def _decl(model: Dict[str, Any]) -> Dict[str, Any]:
 def build_code_model(question: str, intake: Dict[str, Any], world_brief: str, ev_text: str,
                      sources: List[Dict[str, Any]], complete_fn: CompleteFn) -> Dict[str, Any]:
     intake = {**intake, "answer_requests": dm.answer_requests(
-        question, intake.get("answer_requests"), intake.get("inputs"), intake.get("variants"))}
+        question, intake.get("answer_requests"), intake.get("inputs"), intake.get("variants"), intake.get("options"))}
     lang = intake.get("lang") or "en"
     user = _user(question, intake, world_brief, ev_text)
     cands: List[Dict[str, Any]] = []

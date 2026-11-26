@@ -5,7 +5,7 @@ import re
 
 _PATTERNS = {
     "cash_zero_month": r"(?:现金|存款|储蓄|资金|余额)[^，。？?]{0,12}(?:为零|归零|见底|用完|撑(?:多久|几个月))|(?:cash|savings|balance)\s+(?:hits? zero|runs? out|last)",
-    "cash_first_missed": r"无法(?:足额)?支付|付不[起出]|第一次[^，。？?]{0,8}(?:欠付|断供)|(?:first|when)[^,.?!]{0,30}(?:miss a payment|cannot pay|can.t pay)",
+    "cash_first_missed": r"无法(?:足额)?支付|付不[起出]|(?:第一次|首次)[^，。？?]{0,8}(?:欠付|断供)|(?:first|when)[^,.?!]{0,30}(?:miss a payment|cannot pay|can.t pay)",
     "cash_unpaid": r"缺口(?:有|是)?多少|(?:还|共|总共)?差多少钱|(?:how (?:big|much)[^,.?!]{0,24}shortfall|how much[^,.?!]{0,16}short)",
     "cash_can_pay": r"能(?:否|不能)[^，。？?]{0,12}(?:付完|付清|支付完|撑完)|(?:can|could)\s+[^,.?!]{0,25}(?:cover all (?:costs|payments)|pay (?:for|all)|afford the full)",
     "cash_min": r"(?:现金|存款|余额)[^，。？?]{0,8}(?:最低|最少)[^，。？?]{0,8}多少|\b(?:minimum|lowest)\s+(?:cash|cash balance|liquid savings)\b",
@@ -15,6 +15,8 @@ CASH_KINDS = tuple(_PATTERNS)
 _CASH_PATTERNS = {kind: re.compile(pattern, re.I) for kind, pattern in _PATTERNS.items()}
 _ASK_WHEN = re.compile(r"几月|几个月|哪[一几]?[个月期]|何时|什么时候|多久|(?:when|what month|how (?:long|many months))", re.I)
 _MONTH = re.compile(r"第\s*(\d+)\s*个?月(?:末|月底)?|\bmonth\s+(\d+)\b", re.I)
+_PAYMENT_MONTH = re.compile(
+    r"第\s*(\d+)\s*个?月\s*(初|月初|末|月底)|\b(start|beginning|end) of month\s+(\d+)\b", re.I)
 _OPTION = re.compile(r"(?:方案|选项)\s*([A-D1-4])|(?:option|plan)\s*([A-D1-4])\b", re.I)
 _CLAUSES = re.compile(r"[^，,、。！？!?；;\n]+")
 _SENTENCES = re.compile(r"[^。！？!?；;\n]+")
@@ -26,12 +28,22 @@ _ZERO_RETURN = re.compile(r"(?:不计|不考虑|没有|无|为零|为0)[^。！�
                           r"\b(?:no|zero|ignore|exclude)\b[^.!?]{0,25}\b(?:interest|returns?)\b", re.I)
 _EVEN = re.compile(r"均匀|平均|等额|\b(?:evenly|equal(?:ly)?|spread)\b", re.I)
 _MONTHS = re.compile(r"(?:比较|对比|只看|观察|考察)\s*(?:未来|接下来|今后)?\s*(\d+)\s*个?月|"
-                     r"\b(?:compare|over|for)\s+(?:the next\s+)?(\d+)\s+months?\b", re.I)
+                     r"\b(?:compare|over)\s+(?:the next\s+)?(\d+)\s+months?\b|"
+                     r"\bfor the next\s+(\d+)\s+months?\b", re.I)
+_AT_FIRST_MISS = re.compile(r"当时|那时|那一刻|首次(?:欠付|付不起)|\b(?:at that point|at the first missed payment)\b", re.I)
 
 
 def requested_months(question):
     match = _MONTHS.search(question)
-    return min(360, int(match[1] or match[2])) if match else None
+    months = int(next(x for x in match.groups() if x)) if match else 0
+    return months if 1 <= months <= 360 else None
+
+
+def payment_month(quote):
+    """Convert a stated beginning/end of a numbered month to a ledger date."""
+    dates = {int(m[1] or m[4]) - (str(m[2] or m[3]).lower() in ("初", "月初", "start", "beginning"))
+             for m in _PAYMENT_MONTH.finditer(quote or "")}
+    return next(iter(dates)) if len(dates) == 1 else None
 
 
 def zero_return_confirmed(question):
@@ -41,9 +53,41 @@ def zero_return_confirmed(question):
                and not _HYPOTHETICAL.search(s.group()) for s in _SENTENCES.finditer(question))
 
 
+def has_opening_cash(inputs):
+    savings = re.compile(r"存款|储蓄|现金|\b(?:cash|savings|liquid funds)\b", re.I)
+    opening = re.compile(r"当前|起始|起初|现有|目前|手头|手里|手上|我有|一开始|\b(?:opening|initial|starting|have|currently)\b", re.I)
+    return any(i.get("unit") == "money" and i.get("stated") and i.get("q") and savings.search(i["q"])
+               and opening.search(i["q"]) for i in inputs)
+
+
 def _option_id(match):
     token = (match[1] or match[2]).upper()
     return f"o{ord(token) - ord('A') + 1}" if token.isalpha() else f"o{token}"
+
+
+def explicit_options(quote, options):
+    mentions = {_option_id(m) for m in _OPTION.finditer(quote)}
+    return [o["id"] for o in options if o["id"] in mentions or
+            (len(o["label"]) >= 2 and re.search(
+                re.escape(o["label"]) if re.search(r"[\u3400-\u9fff]", o["label"]) else rf"\b{re.escape(o['label'])}\b",
+                quote, re.I))]
+
+
+def scenario_scope(question, start, end, variants):
+    """Scope a request to the condition established earlier in the same sentence."""
+    sentence = next((s for s in _SENTENCES.finditer(question) if s.start() <= start < s.end()), None)
+    if sentence is None:
+        return {}
+    context = question[sentence.start():end]
+    keys = {v["key"] for v in variants if v.get("key") and any(
+        term and len(term) >= 3 and term.casefold().strip("。！？!?") in context.casefold()
+        for term in (v.get("q"), v.get("label")))}
+    if len(keys) == 1:
+        return {"variant_key": next(iter(keys))}
+    if keys or (_HYPOTHETICAL.search(context) and re.search(
+            r"改|提前|延后|再试算|\b(?:instead|earlier|later|change|what if)\b", context, re.I)):
+        return {"scenario_missing": True}
+    return {}
 
 
 def extract_requests(question, raw, options, variants):
@@ -73,7 +117,7 @@ def extract_requests(question, raw, options, variants):
             if kind == "cash_unpaid" and "差多少钱" in quote:
                 sentence = next(s.group() for s in _SENTENCES.finditer(question)
                                 if s.start() <= span.start() < s.end())
-                if not re.search(r"现金|余额|付不起|无法支付|缺口", sentence) or re.search(r"相比|相差|比[^，。]{1,12}差", quote):
+                if not re.search(r"现金|余额|付不起|无法支付|缺口|欠付", sentence) or re.search(r"相比|相差|比[^，。]{1,12}差", quote):
                     continue
             if kind in ("cash_zero_month", "cash_first_missed") and not _ASK_WHEN.search(quote):
                 continue
@@ -128,6 +172,8 @@ def extract_requests(question, raw, options, variants):
         month = _MONTH.search(quote)
         if month and kind == "cash_end":
             scope["month"] = int(month[1] or month[2])
+        if kind == "cash_unpaid" and _AT_FIRST_MISS.search(quote):
+            scope["at_first_miss"] = True
         found.append((start, end, kind, quote, scope))
     return found
 
@@ -194,9 +240,16 @@ def normalize_plan(raw, question, inputs, options, months, variants, currency):
                 return None
             if inp.get("value") is not None and inp["value"] < 0:
                 return None
+            at_input = row.get("at_input")
+            if at_input is not None:
+                at = by_id.get(at_input) if isinstance(at_input, str) else None
+                if (timing != "once" or not at or at["unit"] != "months" or not at.get("stated")
+                        or at["value"] != month or payment_month(quote) != month):
+                    return None
             used.add(pid)
             out.append({"input": pid, "timing": timing, "direction": direction, "q": quote,
-                        **({"month": month} if month is not None else {})})
+                        **({"month": month} if month is not None else {}),
+                        **({"at_input": at_input} if at_input else {})})
         covered.update(used)
         cleaned[oid] = out
     if any(i["id"] not in covered for i in inputs if i["unit"].startswith("money") and i.get("stated")):
@@ -221,7 +274,8 @@ def render_schedule(plan, dimension):
             if row["direction"] == "out":
                 amount = "-" + amount
             if row["timing"] == "once":
-                lines.append(f"        led.cash({amount}, at={row['month']})")
+                at = f"life.p({row['at_input']!r})" if row.get("at_input") else row["month"]
+                lines.append(f"        led.cash({amount}, at={at})")
             else:
                 if row["timing"] == "spread":
                     amount += " / life.months"

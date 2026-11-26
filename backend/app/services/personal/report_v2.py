@@ -103,7 +103,24 @@ def prange(p: Dict[str, Any], f: Fmt, sep: str = " – ") -> str:
 
 
 def fmt_dim(dim: Dict[str, Any], v: Optional[float], f: Fmt) -> str:
+    if dim["kind"] == "measure":
+        return fmt_measure(dim.get("unit") or "number", v, f)
     return f.money(v) if dim["kind"] == "money" else (f"{v:.1f}/10" if v is not None else "—")
+
+
+def fmt_measure(unit, value, f):
+    native = ("prob", "ratio", "score", "months", "days", "weeks", "years")
+    if unit in native or value is None or not math.isfinite(value):
+        return fmt_val(unit, value, f)
+    number = f"{value:,.2f}".rstrip("0").rstrip(".")
+    if unit == "money":
+        if f.zh:
+            return f"{number} {dr.CUR_ZH.get(f.cur, f.cur).strip()}"
+        symbol = dr.CUR_SYM.get(f.cur)
+        return f"{symbol}{number}" if symbol else f"{number} {f.cur}"
+    if unit in ("number", "count"):
+        return number
+    return f"{number} {_inline(unit)}"
 
 
 def dlabel(d: Dict[str, Any], f: Fmt) -> str:
@@ -297,16 +314,89 @@ def conclusion_generic(res: Dict[str, Any], model: Dict[str, Any], f: Fmt) -> st
         return f.t(f"本次模拟没有满足已确认的条件「{labels}」，因此无法给出可靠的选项建议。",
                    f"This run did not meet the confirmed conditions ({labels}), so it could not give a reliable recommendation.")
     if res.get("fixed_cash_schedule"):
+        overview = _cash_overview_text(res.get("cash_overview") or {}, res, f)
+        if overview:
+            return overview
         best = _olbl(res)[res["best"]]
         return f.t(f"按已确认的收支和比较期，「{best}」的期末收支净额最高。",
                    f'With the confirmed cash flows and horizon, "{best}" has the highest net scheduled balance.')
     cash = _cash_limit(res, model, f)
+    overview = _cash_overview_text(res.get("cash_overview") or {}, res, f)
+    comparison = res.get("comparison")
+    if comparison and comparison["criteria"]:
+        return f.t("", " ").join(filter(None, [_comparison_text(comparison, res, f), overview or cash]))
+    if overview and len(model["dimensions"]) == 1 and model["dimensions"][0]["kind"] == "money":
+        return overview
     if cash:
         best = res["best"]
         label = _olbl(res)[best]
         return cash + f.t(f"暂定结果中，「{label}」的平均综合得分最高。",
                           f' In the provisional results, "{label}" has the highest average overall score.')
-    return _conclusion_core(res, model, f) + _ensemble_note(res, f)
+    return f.t("", " ").join(filter(None, [_conclusion_core(res, model, f) + _ensemble_note(res, f), overview]))
+
+
+def _comparison_text(comparison, res, f):
+    labels = _olbl(res)
+    sep = f.t("、", ", ")
+    parts = []
+    for c in comparison["criteria"]:
+        d = c["dimension"]
+        label = _inline(d["label"])
+        if c.get("status") == "inconsistent":
+            parts.append(f.t(f"各模型对「{label}」的固定数值计算不一致，暂时无法比较。",
+                             f"The models disagree on the fixed calculation for {label}."))
+            continue
+        figures = sep.join(f"「{_inline(labels[o])}」{fmt_dim(d, value, f)}" if f.zh else
+                           f'"{_inline(labels[o])}" {fmt_dim(d, value, f)}' for o, value in c["values"].items())
+        leaders = sep.join(f"「{_inline(labels[o])}」" if f.zh else f'"{_inline(labels[o])}"' for o in c["leaders"])
+        lead = (f.t(f"{leaders}并列领先", f"{leaders} tie for the lead") if len(c["leaders"]) > 1 else
+                f.t(f"{leaders}领先", f"{leaders} leads"))
+        basis = "" if c["exact"] else f.t("按模拟平均值，", "On simulated averages, ")
+        if d["kind"] == "score":
+            label += f.t("（主观估计）", " (subjective estimate)")
+        parts.append(f.t(f"{label}方面，{basis}{lead}。{figures}。", f"For {label}, {basis}{lead}. {figures}."))
+    if comparison["mode"] == "criteria":
+        parts.append(f.t("各项指标需要按你的偏好取舍。", "Use your priorities to weigh the separate outcomes."))
+    return f.t("", " ").join(parts)
+
+
+def _cash_overview_text(overview, res, f):
+    ending = (overview.get("cash_end") or {}).get("values") or {}
+    missed = (overview.get("cash_first_missed") or {}).get("values") or {}
+    gaps = (overview.get("cash_first_gap") or {}).get("values") or {}
+    if not ending:
+        return ""
+    month = overview["cash_end"]["month"]
+    parts = []
+    for o, label in _olbl(res).items():
+        end, timing, gap = ending.get(o), missed.get(o, {}), gaps.get(o, {})
+        if not end:
+            continue
+        cash = fmt_measure("money", end["p50"], f)
+        prefix = "" if end["exact"] else f.t("中位数为 ", "has a median of ")
+        prefix_en = "has " if end["exact"] else prefix
+        line = f.t(f"「{_inline(label)}」第 {month} 月末现金{prefix} {cash}。",
+                   f'"{_inline(label)}" {prefix_en}{cash} in cash at month {month}.')
+        if timing.get("p50") is not None and gap.get("p50") is not None:
+            t, amount = timing["p50"], fmt_measure("money", gap["p50"], f)
+            if end["exact"] and timing["share"] == 1 and timing["exact"] and gap["exact"]:
+                line += f.t(f"第 {t:g} 个月首次无法足额付款，当时缺 {amount}。",
+                            f" Its first missed payment is in month {t:g}, with a shortfall of {amount}.")
+            else:
+                rate = f.pct(timing["share"])
+                line += f.t(f"{rate} 的模拟出现付款缺口。发生缺口时，首次发生月份的中位数为第 {t:g} 月，当时缺口中位数为 {amount}。",
+                            f" {rate} of simulated lives have a payment shortfall. Among those lives, the first shortfall "
+                            f"is in month {t:g} at the median, with a median gap of {amount}.")
+        parts.append(line)
+    same_cohort = all(s["models"] == (res.get("ensemble") or {}).get("n", 1) for s in ending.values())
+    if len(ending) == 2 and same_cohort and all(s["exact"] for s in ending.values()):
+        low, high = sorted(ending, key=lambda o: ending[o]["p50"])
+        delta = ending[high]["p50"] - ending[low]["p50"]
+        if delta > 0.005:
+            amount = fmt_measure("money", delta, f)
+            parts.append(f.t(f"期末「{_inline(_olbl(res)[high])}」多留 {amount}现金。",
+                             f'"{_inline(_olbl(res)[high])}" ends with {amount} more cash.'))
+    return f.t("", " ").join(parts)
 
 
 def _cash_limit(res, model, f) -> str:
@@ -440,6 +530,8 @@ def _cash_answer_text(answer, res, f):
                 result = f.t(f"首次月末现金为零出现在 {mid}。", f"first has no cash left at the end of {mid}.")
             elif kind == "cash_first_missed":
                 result = f.t(f"{mid} 首次无法足额付款。", f"first cannot make a scheduled payment in full in {mid}.")
+            elif kind == "cash_unpaid" and answer.get("at_first_miss"):
+                result = f.t(f"首次无法足额付款时，缺口为 {mid}。", f"has a shortfall of {mid} at the first missed payment.")
             elif kind == "cash_unpaid":
                 result = f.t(f"截至第 {month} 月末，待付缺口为 {mid}。", f"has {mid} in outstanding scheduled payments at month {month}.")
             elif kind == "cash_min":
@@ -511,11 +603,15 @@ def _answer_text(answer, res, model, f) -> str:
         }
         label = funding_labels.get(funding, label)
         unit = answer.get("unit") or "number"
+        measure = any(d["id"] == answer.get("metric") and d["kind"] == "measure"
+                      for d in model.get("dimensions") or [])
 
         def metric_value(value):
             if funding and f.zh and value is not None and 1e4 <= abs(value) < 1e8:
                 amount = f"{value / 1e4:.2f}".rstrip("0").rstrip(".")
                 return f"{amount} 万{dr.CUR_ZH.get(f.cur, ' ' + f.cur)}"
+            if measure or unit not in ("money", "months", "count", "number", "prob"):
+                return fmt_measure(unit, value, f)
             return fmt_val(unit, value, f)
 
         parts = []
@@ -524,8 +620,11 @@ def _answer_text(answer, res, model, f) -> str:
             if v.get("p50") is None:
                 continue
             mid, lo, hi = (metric_value(v.get(k)) for k in ("p50", "p10", "p90"))
-            part = f.t(f"{ol[o]}的中位数为 {mid}（第 10–90 百分位为 {lo}–{hi}）",
-                       f"{ol[o]} has a median of {mid} (10th–90th percentile {lo}–{hi})")
+            if v.get("exact"):
+                part = f.t(f"{ol[o]}为 {mid}", f"{ol[o]} comes to {mid}")
+            else:
+                part = f.t(f"{ol[o]}的中位数为 {mid}（第 10–90 百分位为 {lo}–{hi}）",
+                           f"{ol[o]} has a median of {mid} (10th–90th percentile {lo}–{hi})")
             if 0 < v.get("share", 1) < 1:
                 pct = f.pct(v["share"])
                 part += f.t(f"，在提供该指标的模型中，{pct} 的该选项情景有数值",
@@ -541,8 +640,15 @@ def _answer_text(answer, res, model, f) -> str:
                 parts.append(f.t(f"同一期间，现金总支出中位数为 {spend}，新增借款本金中位数为 {debt}。",
                                  f"In the same period, median cash payments are {spend} and median new principal borrowed is {debt}."))
         if not parts:
+            if answer.get("status") == "inconsistent":
+                return f.t("各模型对这个固定指标的计算不一致。", "The models disagree on this fixed calculation.")
+            if answer.get("scenario_missing") or answer.get("variant_key"):
+                return f.t("本次未能按指定的情景计算该指标。", "This run could not compute the metric for the requested scenario.")
             return missing
         lead = f.t(f"本次计算的指标是「{label}」。", f"Measured as {label}. ") if label else ""
+        if answer.get("scenario_label"):
+            scenario = _inline(answer["scenario_label"])
+            lead = f.t(f"在「{scenario}」情景中。", f'Under "{scenario}". ') + lead
         method = (f.t("按月和现金流变动时点归集，先用期间其他现金收入，再用原有存款和借款。按名义现金流计算，投资划拨单列。",
                       " Cash payments are allocated by month and flow date, using other receipts first, then original savings "
                       "and loan proceeds. The calculation uses nominal flows and tracks investment transfers separately.")
@@ -586,6 +692,10 @@ def _answer_text(answer, res, model, f) -> str:
         best = ol.get(answer.get("best"))
         if not best or not base or not new:
             return missing
+        if res.get("fixed_cash_schedule"):
+            return _cash_overview_text(answer.get("cash_overview") or {}, res, f) or missing
+        if answer.get("comparison") and answer["comparison"]["criteria"]:
+            return _comparison_text(answer["comparison"], res, f)
         parts = [f"{ol[o]} {f.pct(base[o])} → {f.pct(new[o])}" for o in ol if o in base and o in new]
         lead = f.t(f"改动后「{best}」的平均综合得分最高。", f"After the change, \"{best}\" has the highest average overall score. ")
         changed = answer.get("models_changed")
@@ -640,6 +750,9 @@ def _g_ensemble(res, f) -> str:
     ol = _olbl(res)
     lines = []
     ens = res.get("ensemble")
+    if ens and res.get("comparison"):
+        return f.t(f"本次汇总了 {ens['n']} 个独立模型的结果，各模型模拟 {res['sims']:,} 遍。",
+                   f"The comparison pools {ens['n']} independently built models with {res['sims']:,} lives each.")
     if ens and ens.get("n", 1) > 1:
         heads = " | ".join(f.t(f"「{o['label']}」最优占比", f"\"{o['label']}\" best in") for o in res["options"])
         lines += [f"### {f.t('各模型的结果', 'Results by model')}", "",
@@ -676,40 +789,52 @@ def _g_outcomes(res, model, f) -> str:
         f"Across {n:,} simulated lives, each life draws every uncertain assumption within its "
         f"range and which events happen and when. Every option uses the same draws, so differences come from the "
         f"options alone. Outcomes are measured after {fmt_val('months', H, f)}."))
+    invalid = (res.get("comparison") or {}).get("invalid_dimensions") or []
+    dims = [d for d in model["dimensions"] if d["id"] not in invalid]
+    if not dims:
+        return "\n".join(lines + ["", f.t("本次模型尚未给出一致的可比数值。", "The models did not return comparable values.")])
     # Rows = dimensions, columns = options: the old one-row-per-option layout had
     # 2 columns per dimension (8–10 columns) and overflowed a narrow report panel.
     lines += ["", f.t("每格是中位数，括号里是 10%–90% 的区间。", "Each cell is the median; brackets give the 10%–90% range.")]
     hdr = f"| {f.t('看什么', 'Measure')} | " + " | ".join(o["label"] for o in res["options"]) + " |"
     lines += ["", hdr, "|" + "---|" * (len(res["options"]) + 1)]
-    for d in model["dimensions"]:
+    for d in dims:
         cells = []
         for o in res["options"]:
             x = res["per_option"][o["id"]]["dims"][d["id"]]
-            cells.append(f"{fmt_dim(d, x['p50'], f)}" + f.t(f"（{fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)}）",
-                                                          f" ({fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)})")
-                         if f.zh else
-                         f"{fmt_dim(d, x['p50'], f)} ({fmt_dim(d, x['p10'], f)} – {fmt_dim(d, x['p90'], f)})")
+            cell = fmt_dim(d, x["p50"], f)
+            if not d.get("fixed") or x["p10"] != x["p90"]:
+                lo, hi = fmt_dim(d, x["p10"], f), fmt_dim(d, x["p90"], f)
+                cell += f.t(f"（{lo} – {hi}）", f" ({lo} – {hi})")
+            cells.append(cell)
         lines.append(f"| {dlabel(d, f)} | " + " | ".join(cells) + " |")
-    lines.append(f"| {f.t('综合最优的比例', 'Best overall')} | " +
-                 " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
-    for d in model["dimensions"]:
-        conv = (lambda v: f.money_axis(v)) if d["kind"] == "money" else (lambda v: round(v, 1))
+    if not res.get("comparison"):
+        lines.append(f"| {f.t('综合最优的比例', 'Best overall')} | " +
+                     " | ".join(f.pct(res["per_option"][o["id"]]["p_best"]) for o in res["options"]) + " |")
+    for d in dims:
+        conv = f.money_axis if d["kind"] == "money" else (lambda v: round(v, 2))
+        unit = {"money": f.money_axis_unit, "score": "/10"}.get(d["kind"], d.get("unit"))
+        if d["kind"] == "measure" and unit == "money":
+            unit = f.cur
         # "Worst / best 10%" depend on the direction: for a lower-is-better
         # dimension (pressure, risk) the low end p10 is the GOOD tail.
         lower = d.get("better") == "lower"
         order = ((("p90", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p10", "好的 10%", "Best 10%"))
                  if lower else
                  (("p10", "差的 10%", "Worst 10%"), ("p50", "中位数", "Median"), ("p90", "好的 10%", "Best 10%")))
+        if d.get("fixed"):
+            order = (("p50", "按题设计算", "Calculated from stated inputs"),)
         lines += ["", _exhibit({
             "type": "grouped_bars",
             "title": dlabel(d, f),
-            "unit": f.money_axis_unit if d["kind"] == "money" else "/10",
+             "unit": unit,
             "categories": [short_label(o["label"], 10) for o in res["options"]],
             "series": [{"name": f.t(n_zh, n_en), "data": [conv(res["per_option"][o["id"]]["dims"][d["id"]][k]) for o in res["options"]]}
                        for k, n_zh, n_en in order]})]
-    lines += ["", _exhibit({"type": "comparison", "title": f.t("综合最优的比例", "Share of lives where each option is best"),
-                            "unit": "%", "series": [{"label": o["label"], "value": round(res["per_option"][o["id"]]["p_best"] * 100, 1),
-                                                     "primary": o["id"] == res["best"]} for o in res["options"]]})]
+    if not res.get("comparison"):
+        lines += ["", _exhibit({"type": "comparison", "title": f.t("综合最优的比例", "Share of lives where each option is best"),
+                                 "unit": "%", "series": [{"label": o["label"], "value": round(res["per_option"][o["id"]]["p_best"] * 100, 1),
+                                                          "primary": o["id"] == res["best"]} for o in res["options"]]})]
     return "\n".join(lines)
 
 
@@ -722,7 +847,7 @@ def _g_costs(res, model, f) -> str:
     comparison = next((a for a in res.get("answers") or [] if a.get("how") == "money_difference" and a.get("values")), None)
     if comparison:
         lines += [_answer_text(comparison, res, model, f), ""]
-    elif money and res.get("runner_up"):
+    elif money and res.get("runner_up") and not res.get("comparison"):
         b, r = res["best"], res["runner_up"]
         mid = money["id"]
         diff = res["per_option"][b]["dims"][mid]["mean"] - res["per_option"][r]["dims"][mid]["mean"]
@@ -1023,6 +1148,13 @@ def _g_variants(res, model, f) -> str:
             change = " · ".join(f"{params[k]['label']} → {pval(params[k], x, f)}" for k, x in v["change"].items())
             lines.append(f"| {v['label']} | {change} |")
         return "\n".join(lines)
+    if res.get("comparison"):
+        for v in vs:
+            if v.get("comparison") and v["comparison"]["criteria"]:
+                lines += [f"### {_inline(v['label'])}", "", _comparison_text(v["comparison"], res, f), ""]
+        if len(lines) == 2:
+            lines.append(f.t("本次没有得到可比较的情景结果。", "This run did not produce comparable scenario results."))
+        return "\n".join(lines).strip()
     paired = any(v.get("base_shares") for v in vs)
     lines.append(f.t("每个反事实在同一批参与模型、同一组情景中比较改动前后的结果。",
                      "Each what-if compares before and after using the same participating models and simulated lives.")
@@ -1086,7 +1218,10 @@ def _g_assumptions(res, model, f) -> str:
     lines += ["", f"### {f.t('看重什么', 'What the outcome is judged on')}", "",
               f"| {f.t('维度', 'Dimension')} | {f.t('类型', 'Kind')} | {f.t('权重', 'Weight')} |", "|---|---|---|"]
     for d in model["dimensions"]:
-        lines.append(f"| {dlabel(d, f)} | {f.t('钱', 'money') if d['kind'] == 'money' else f.t('0–10 评分', '0–10 score')} | {d['weight']} |")
+        kind = {"money": f.t("钱", "money"), "score": f.t("0–10 评分", "0–10 score"),
+                "measure": _inline(d.get("unit") or f.t("原始数值", "raw units"))}[d["kind"]]
+        weight = d["weight"] if not res.get("comparison") else "—"
+        lines.append(f"| {dlabel(d, f)} | {kind} | {weight} |")
     lines += ["", f"### {f.t('参数', 'Parameters')}", "",
               # value and range share a column: five columns squeezed "🟢 你给的" onto two lines
               f"| {f.t('参数', 'Parameter')} | {f.t('取值（合理区间）', 'Value (range)')} | {f.t('可信度', 'Credibility')} | {f.t('理由', 'Why')} |",
@@ -1159,20 +1294,27 @@ def _g_assumptions(res, model, f) -> str:
     total = res.get("sims_total") or n * sims
     count = f.t(f"本次使用 {n} 套模型，每套模拟 {sims:,} 条情景，共 {total:,} 条。",
                 f"This run used {n} {'model' if n == 1 else 'models'} with {sims:,} scenarios per model and {total:,} in total. ")
+    compare = res.get("comparison")
+    if compare:
+        method = f.t("各选项使用同一批情景。客观指标按原始单位计算，主观指标仍用评分表示。",
+                     "The options use the same scenarios. Measurable outcomes use their original units, and subjective criteria use scores. ")
+        weights = ""
+    else:
+        method = f.t("每套模型在同一批情景中比较各选项，并按你选择的指标与权重评分。"
+                     "「综合占优比例」表示该选项在模拟里得分最高的比例。部分子问题使用的模型数见对应答案。",
+                     "Each model compares the options on the same scenarios, using the chosen criteria and weights. "
+                     "An option's overall share is the proportion of scenarios where it scores highest. "
+                     "Model coverage for individual questions is shown alongside each answer.")
+        weights = f.t("综合比较将各指标标准化后按权重相加。", "Overall scores add the standardized criteria using their weights. ")
     lines += ["", f"### {f.t('结果怎么算的', 'How the results were calculated')}", "",
-              count + f.t(
-                  "每套模型在同一批情景中比较各选项，并按你选择的指标与权重评分。"
-                  "「综合占优比例」表示该选项在模拟里得分最高的比例。部分子问题使用的模型数见对应答案。",
-                  "Each model compares the options on the same scenarios, using the chosen criteria and weights. "
-                  "An option's overall share is the proportion of scenarios where it scores highest. "
-                  "Model coverage for individual questions is shown alongside each answer."),
+              count + method,
               "", f"### {f.t('查看计算细节', 'Calculation details')}", "",
               f.t(f"随机种子为 {res['seed']}。不确定参数按各自的三角分布抽样，事件按设定概率发生。"
-                  f"0–10 评分加入标准差为 1 分的个人差异。综合比较将各指标标准化后按权重相加。"
+                  f"0–10 评分加入标准差为 1 分的个人差异。{weights}"
                   f"翻转点按试算表注明的模型和范围计算。{ledger_zh}",
                   f"The random seed is {res['seed']}. Uncertain parameters are drawn from triangular distributions and "
                   f"events occur according to their assigned probabilities. Each 0–10 score includes individual variation "
-                  f"with a standard deviation of one point. Overall scores add the standardized criteria using their weights. "
+                  f"with a standard deviation of one point. {weights}"
                   f"Sensitivity scans use the models and ranges listed in the results. "
                   f"{ledger_en}")]
     if chk:
@@ -1298,8 +1440,11 @@ def build_generic_report(question: str, intake: Dict[str, Any], world: Dict[str,
         "decision": intake.get("summary"), "conclusion": concl,
         "options": {o["label"]: {dlabel(d, f): {"median": fmt_dim(d, res["per_option"][o["id"]]["dims"][d["id"]]["p50"], f),
                                               "best_share": f.pct(res["per_option"][o["id"]]["dims"][d["id"]]["p_best"])}
-                                 for d in model["dimensions"]} for o in res["options"]},
-        "overall_best_share": {ol[o]: f.pct(res["per_option"][o]["p_best"]) for o in ol},
+                                  for d in model["dimensions"] if d["id"] not in (
+                                      (res.get("comparison") or {}).get("invalid_dimensions") or [])}
+                    for o in res["options"]},
+        **({"overall_best_share": {ol[o]: f.pct(res["per_option"][o]["p_best"]) for o in ol}}
+           if not res.get("comparison") else {}),
         "storylines": _story_digest(agents_rec),
         "decision_checks": [{k: c[k] for k in ("key", "label", "evidence")} for c in checks if not c["role"]],
         "world": {"summary": world.get("summary"),

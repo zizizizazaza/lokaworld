@@ -3456,6 +3456,11 @@ export function createStudio(onExit, onProfile) {
       P.options.push({ id: `o${P.options.length + 1}`, label: '' });
       showReviewForm();
     });
+    const useWeights = askSlot.querySelector('[data-use-dim-weights]');
+    if (useWeights) useWeights.addEventListener('change', () => {
+      P.weights_confirmed = useWeights.checked;
+      showReviewForm();
+    });
     askSlot.querySelectorAll('select[data-dimw]').forEach((s) => s.addEventListener('change', () => {
       P.dimensions[+s.dataset.dimw].weight = +s.value;
     }));
