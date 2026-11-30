@@ -1066,11 +1066,26 @@ def project_report_video_script(project_id: str):
     d = _project_dir(project_id)
     if not (d / "05c_report.md").exists():
         return jsonify({"success": False, "error": "no report yet"}), 404
-    from ..services.report_video import ensure_script, load_saved_script, save_script
+    from ..services.report_video import (
+        ensure_script, load_saved_script, rewrite_script, save_script,
+    )
     if request.method == 'GET':
         saved = load_saved_script(d)
         return jsonify({"success": True, "data": saved})
     body = request.get_json(silent=True) or {}
+    instruction = str(body.get("instruction") or "").strip()
+    tone = str(body.get("tone") or "").strip()
+    if body.get("action") == "rewrite" or instruction or tone:
+        try:
+            sb = rewrite_script(
+                d,
+                instruction=instruction,
+                tone=tone,
+                storyboard=body.get("storyboard") if isinstance(body.get("storyboard"), dict) else None,
+            )
+            return jsonify({"success": True, "data": sb})
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)[:300]}), 500
     if isinstance(body.get("storyboard"), dict):
         try:
             saved = save_script(d, body["storyboard"])

@@ -250,6 +250,7 @@ def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
             "在行动前先看清未来" if detected_lang == "zh" else "Test every decision before you commit"
         )).strip()[:48],
         "lang": detected_lang,
+        "tone": str(obj.get("tone") or "rational").strip()[:24],
         "target_duration_s": TARGET_DURATION_S,
         "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
@@ -373,6 +374,109 @@ def ensure_script(project_dir: Path, *, force: bool = False,
         raise FileNotFoundError("05c_report.md not found")
     sb = generate_storyboard(report_path.read_text(encoding="utf-8"), complete_fn=complete_fn)
     return save_script(project_dir, sb)
+
+
+TONE_PROMPTS: Dict[str, Dict[str, str]] = {
+    "rational": {
+        "zh": "理性客观、克制冷静，像高端商业分析栏目的解说口吻，重点用数据讲清楚权衡。",
+        "en": "Calm, analytical, and balanced—like a top financial journalism explainer focused on clear trade-offs.",
+    },
+    "sharp": {
+        "zh": "犀利直接、有观点、有冲击力，开头一针见血点破误区，句式短促有力，但仍严格忠于报告数据。",
+        "en": "Sharp, punchy, and opinionated—hook with a bold insight and crisp short sentences while staying 100% faithful to the data.",
+    },
+    "story": {
+        "zh": "自然口语化、像朋友面对面聊天或短视频博主讲故事，亲切好懂，避免书面官腔。",
+        "en": "Warm, conversational storytelling—easy to follow like a thoughtful creator explaining a tough choice to a friend.",
+    },
+    "risk": {
+        "zh": "重点强调下行风险、最坏情况、隐性成本和容易踩坑的地方，提醒观众先守住底线再看收益。",
+        "en": "Emphasize downside risk, worst-case scenarios, hidden costs, and what could break the plan before chasing upside.",
+    },
+}
+
+
+def rewrite_storyboard(
+    report_md: str,
+    storyboard: Dict[str, Any],
+    *,
+    instruction: str = "",
+    tone: str = "",
+    complete_fn: Optional[CompleteFn] = None,
+) -> Dict[str, Any]:
+    """Rewrite an existing storyboard according to a tone preset and/or user instruction."""
+    core_md, exhibits, title = _clean_report_for_script(report_md)
+    lang = storyboard.get("lang") or _detect_lang(core_md or title)
+    tone_key = str(tone or storyboard.get("tone") or "rational").strip().lower()
+    if tone_key not in TONE_PROMPTS:
+        tone_key = "rational"
+    tone_desc = TONE_PROMPTS[tone_key]["zh" if lang == "zh" else "en"]
+    instr = str(instruction or "").strip()[:500]
+
+    if complete_fn is None:
+        try:
+            from .llm_adapter import complete as _c
+            complete_fn = lambda s, u: _c(s, u, temperature=0.45, max_tokens=2800)  # noqa: E731
+        except Exception:
+            complete_fn = None
+
+    if complete_fn is not None:
+        sys_prompt = _storyboard_sys(lang) + (
+            "\n\nRewrite rules:\n"
+            "- Keep all numbers strictly grounded in the original report.\n"
+            "- Apply the requested tone and user rewrite instruction across the narration and on-screen copy.\n"
+            "- Keep 6-7 scenes (~90s total) and keep the final scene as `outro`."
+        )
+        user_prompt = (
+            f"REPORT TITLE: {title}\n\n"
+            f"TARGET TONE ({tone_key}): {tone_desc}\n"
+            + (f"USER REWRITE INSTRUCTION: {instr}\n" if instr else "")
+            + "\nCURRENT STORYBOARD JSON:\n"
+            + json.dumps(storyboard, ensure_ascii=False)
+            + "\n\nORIGINAL REPORT REFERENCE (all numbers must stay accurate to this):\n"
+            + core_md[:4500]
+        )
+        if exhibits:
+            user_prompt += "\n\nCHART DATA:\n" + json.dumps(exhibits[:3], ensure_ascii=False)
+        try:
+            raw = complete_fn(sys_prompt, user_prompt)
+            m = _JSON_RE.search(raw or "")
+            if m:
+                parsed = json.loads(m.group(0))
+                parsed["tone"] = tone_key
+                sb = sanitize_storyboard(parsed, title, lang)
+                if sb and len(sb["scenes"]) >= 3:
+                    return sb
+        except Exception as e:
+            logger.warning(f"report_video: rewrite LLM failed, keeping previous storyboard: {e}")
+
+    fallback = sanitize_storyboard({**storyboard, "tone": tone_key}, title, lang)
+    return fallback or _fallback_storyboard(core_md, title, lang)
+
+
+def rewrite_script(
+    project_dir: Path,
+    *,
+    instruction: str = "",
+    tone: str = "",
+    storyboard: Optional[Dict[str, Any]] = None,
+    complete_fn: Optional[CompleteFn] = None,
+) -> Dict[str, Any]:
+    report_path = project_dir / "05c_report.md"
+    if not report_path.exists():
+        raise FileNotFoundError("05c_report.md not found")
+    report_md = report_path.read_text(encoding="utf-8")
+    base = sanitize_storyboard(storyboard) if isinstance(storyboard, dict) else None
+    if base is None:
+        base = load_saved_script(project_dir) or generate_storyboard(report_md, complete_fn=complete_fn)
+    rewritten = rewrite_storyboard(
+        report_md,
+        base,
+        instruction=instruction,
+        tone=tone,
+        complete_fn=complete_fn,
+    )
+    return save_script(project_dir, rewritten)
 
 
 # ────────────────────────────────────────────────────────── edge-tts audio ──

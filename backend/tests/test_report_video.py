@@ -108,3 +108,41 @@ def test_generate_storyboard_falls_back_cleanly_on_invalid_llm_output():
     assert sb["lang"] == "zh"
     assert len(sb["scenes"]) >= 4
     assert sb["scenes"][-1]["type"] == "outro"
+
+
+def test_rewrite_script_applies_tone_and_instruction(tmp_path):
+    (tmp_path / "05c_report.md").write_text(SAMPLE_MD, encoding="utf-8")
+    seen = {}
+
+    def fake_complete(sys_p, user_p):
+        seen["sys"] = sys_p
+        seen["user"] = user_p
+        return json.dumps({
+            "title": "辞职读MBA vs 继续工作",
+            "brand": "Loka World",
+            "slogan": "在行动前先看清未来",
+            "scenes": [
+                {"chapter": "直接开炮", "type": "arrow", "badge": "模型模拟",
+                 "left": "辞职读研", "right": "43.2万缺口", "sub": "两年无薪的真实代价",
+                 "narration": "别急着辞职读MBA，先算清楚直接少拿的四十三点二万工资。"},
+                {"chapter": "硬账对比", "type": "hero_stat", "badge": "核心结论",
+                 "kicker": "两年直接放弃的工资", "stat": "43.2万", "sub": "还没算学费开销",
+                 "narration": "继续工作净资产一百七十二点三万，辞职读研只有一百零五点八万。"},
+                {"chapter": "结语", "type": "outro", "badge": "Loka World",
+                 "brand": "Loka World", "slogan": "在行动前先看清未来",
+                 "narration": "先看清数字再拍板，这里是 Loka World。"},
+            ],
+        }, ensure_ascii=False)
+
+    rewritten = rv.rewrite_script(
+        tmp_path,
+        tone="sharp",
+        instruction="开头更有冲击力一点",
+        complete_fn=fake_complete,
+    )
+    assert rewritten["tone"] == "sharp"
+    assert "开头更有冲击力一点" in seen["user"]
+    assert "TARGET TONE (sharp)" in seen["user"]
+    assert rewritten["scenes"][0]["chapter"] == "直接开炮"
+    reloaded = rv.load_saved_script(tmp_path)
+    assert reloaded["tone"] == "sharp"

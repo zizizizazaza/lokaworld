@@ -1,28 +1,38 @@
 // Two-step explainer-video modal for the Report header.
 //
-// Step 1 (Script):
-//   - Owner opens modal when idle → POST /api/project/<id>/report/video/script (~3-5s)
-//   - Renders an editable scene-by-scene storyboard (~1:30 target) where the user can
-//     tweak chapter labels, scene types, on-screen headlines/numbers, and narration.
+// Step 1 (Doc-style Script):
+//   - Owner opens modal when idle -> POST /api/project/<id>/report/video/script
+//   - Shows a calm, consumer-friendly reading/editing view: mini 16:9 black-gold
+//     thumbnail on the left + directly editable voiceover paragraph on the right.
+//   - Tone chips & a natural-language "AI Rewrite" bar let users restyle the
+//     script in one click; per-scene visual controls stay tucked behind an
+//     optional "Adjust visual" drawer.
 // Step 2 (Render & Play):
-//   - Click "Generate Video →" → POST /api/project/<id>/report/video with the edited
-//     storyboard JSON, polls /report/video/status every 2s, and plays/downloads MP4.
-//   - Closing the modal while rendering continues in the background and keeps the
-//     report header button updated with live percentage + ready toast.
+//   - Click "Generate Video" -> POST /api/project/<id>/report/video with the
+//     edited storyboard JSON, polls /report/video/status every 2s, plays MP4.
+//   - Closing the modal while rendering continues in the background and keeps
+//     the report header button updated with live percentage + ready toast.
 
 import { authFetch } from '../lib/api.js';
 import { withShareToken } from '../lib/share_mode.js';
 
 const NS = 'loka-video-modal';
 
-const SCENE_TYPE_LABELS = {
-  arrow: 'Arrow (因果箭头)',
-  hero_stat: 'Hero Stat (巨型数字)',
-  compare: 'Compare (双方案对比)',
-  icon_card: 'Icon Card (信息横卡)',
-  quote: 'Quote (两行金句)',
-  outro: 'Outro (品牌收尾)',
-};
+const TONES = [
+  { id: 'rational', zh: '理性客观', en: 'Balanced' },
+  { id: 'sharp',    zh: '犀利直接', en: 'Sharp' },
+  { id: 'story',    zh: '故事口语', en: 'Storytelling' },
+  { id: 'risk',     zh: '强调风险', en: 'Risk-first' },
+];
+
+const SCENE_TYPES = [
+  { id: 'arrow',     zh: '对比箭头', en: 'Arrow' },
+  { id: 'hero_stat', zh: '大数字',   en: 'Big Stat' },
+  { id: 'compare',   zh: '双方案',   en: 'Compare' },
+  { id: 'icon_card', zh: '信息卡',   en: 'Card' },
+  { id: 'quote',     zh: '金句',     en: 'Quote' },
+  { id: 'outro',     zh: '片尾',     en: 'Outro' },
+];
 
 function _esc(s) {
   return String(s == null ? '' : s)
@@ -48,6 +58,90 @@ function _fmtMinSec(sec) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function _autoGrow(ta) {
+  if (!ta) return;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.max(42, ta.scrollHeight)}px`;
+}
+
+function _renderMiniFrame(sc) {
+  const t = sc.type || 'quote';
+  if (t === 'arrow') {
+    return `
+      <div class="${NS}__mf-cards">
+        <span>${_esc((sc.left || 'A').slice(0, 7))}</span>
+        <b>&rarr;</b>
+        <span class="g">${_esc((sc.right || 'B').slice(0, 7))}</span>
+      </div>`;
+  }
+  if (t === 'hero_stat') {
+    return `
+      <div class="${NS}__mf-k">${_esc((sc.kicker || sc.chapter || '').slice(0, 12))}</div>
+      <div class="${NS}__mf-v">${_esc((sc.stat || '—').slice(0, 10))}</div>`;
+  }
+  if (t === 'compare') {
+    const L = sc.left || {}, R = sc.right || {};
+    return `
+      <div class="${NS}__mf-cards">
+        <span>${_esc((L.value || L.label || 'A').slice(0, 7))}</span>
+        <b>vs</b>
+        <span class="g">${_esc((R.value || R.label || 'B').slice(0, 7))}</span>
+      </div>`;
+  }
+  if (t === 'icon_card') {
+    return `
+      <div class="${NS}__mf-k">${_esc((sc.title || sc.chapter || '').slice(0, 12))}</div>
+      <div class="${NS}__mf-v ${NS}__mf-v--sm">${_esc((sc.keyword || sc.badge || '重点').slice(0, 8))}</div>`;
+  }
+  if (t === 'outro') {
+    return `
+      <div class="${NS}__mf-v ${NS}__mf-v--sm" style="color:#fff">${_esc((sc.brand || 'Loka World').slice(0, 14))}</div>
+      <div class="${NS}__mf-k" style="color:#f5b041">${_esc((sc.slogan || '').slice(0, 12))}</div>`;
+  }
+  return `
+    <div class="${NS}__mf-q">${_esc((sc.line1 || sc.chapter || '').slice(0, 14))}</div>
+    <div class="${NS}__mf-k" style="color:#f5b041">${_esc((sc.line2 || '').slice(0, 14))}</div>`;
+}
+
+function _drawerFieldsHtml(sc, zh) {
+  const t = sc.type || 'quote';
+  const f = (label, key, val, wide = false) => `
+    <label class="${NS}__df ${wide ? `${NS}__df--wide` : ''}">
+      <span>${_esc(label)}</span>
+      <input class="${NS}__df-inp" data-k="${key}" value="${_esc(val)}" />
+    </label>`;
+
+  let fields = f(zh ? '章节标题' : 'Chapter', 'chapter', sc.chapter || '');
+  if (t === 'arrow') {
+    fields += f(zh ? '左卡片' : 'Left card', 'left', sc.left || '');
+    fields += f(zh ? '右卡片' : 'Right card', 'right', sc.right || '');
+    fields += f(zh ? '底部说明' : 'Subtitle', 'sub', sc.sub || '', true);
+  } else if (t === 'hero_stat') {
+    fields += f(zh ? '上方小标' : 'Kicker', 'kicker', sc.kicker || '');
+    fields += f(zh ? '金色大数字' : 'Big stat', 'stat', sc.stat || '');
+    fields += f(zh ? '补充说明' : 'Subtitle', 'sub', sc.sub || '', true);
+  } else if (t === 'compare') {
+    const L = sc.left || {}, R = sc.right || {};
+    fields += f(zh ? '对比标题' : 'Headline', 'title', sc.title || '', true);
+    fields += f(zh ? '方案A名称' : 'Option A', 'left.label', L.label || '');
+    fields += f(zh ? '方案A数值' : 'Value A', 'left.value', L.value || '');
+    fields += f(zh ? '方案B名称' : 'Option B', 'right.label', R.label || '');
+    fields += f(zh ? '方案B数值' : 'Value B', 'right.value', R.value || '');
+  } else if (t === 'icon_card') {
+    fields += f(zh ? '卡片标题' : 'Card title', 'title', sc.title || '');
+    fields += f(zh ? '右侧金色结论' : 'Right callout', 'keyword', sc.keyword || '');
+    fields += f(zh ? '卡片说明' : 'Card subtitle', 'sub', sc.sub || '', true);
+  } else if (t === 'outro') {
+    fields += f(zh ? '品牌名' : 'Brand', 'brand', sc.brand || 'Loka World');
+    fields += f(zh ? '金色标语' : 'Slogan', 'slogan', sc.slogan || '');
+  } else {
+    fields += f(zh ? '第一行主句' : 'Line 1', 'line1', sc.line1 || '');
+    fields += f(zh ? '第二行金句' : 'Line 2', 'line2', sc.line2 || '');
+    fields += f(zh ? '高亮词（可选）' : 'Highlight word', 'highlight', sc.highlight || '', true);
+  }
+  return fields;
+}
+
 function _injectStyles() {
   if (document.getElementById(NS + '-style')) return;
   const style = document.createElement('style');
@@ -62,26 +156,34 @@ function _injectStyles() {
       position: fixed; inset: 0; z-index: 9999;
       display: flex; align-items: center; justify-content: center;
       padding: 18px;
-      background: rgba(12, 17, 29, 0.58);
+      background: rgba(12, 17, 29, 0.56);
       backdrop-filter: blur(6px);
       animation: ${NS}-fade 160ms ease-out;
     }
     .${NS}__card {
-      width: 100%; max-width: 780px; max-height: 90vh;
+      width: 100%; max-width: 760px; max-height: 90vh;
       display: flex; flex-direction: column;
-      background: #FAF9F6; color: #111827;
+      background: #FFFFFF; color: #0F172A;
       border-radius: 18px;
       border: 1px solid rgba(15, 23, 42, 0.10);
-      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28);
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.26);
       padding: 22px 24px;
       animation: ${NS}-pop 190ms cubic-bezier(.2,.8,.2,1);
-      font-family: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
     .${NS}__head {
       display: flex; align-items: flex-start; justify-content: space-between;
       gap: 12px; margin-bottom: 14px; flex: none;
     }
-    .${NS}__title { margin: 0; font-size: 19px; font-weight: 700; color: #0F172A; }
+    .${NS}__head-right {
+      display: flex; align-items: center; gap: 8px; flex: none;
+    }
+    .${NS}__pill {
+      font-size: 12px; font-weight: 500; color: #64748B;
+      background: #F1F5F9; padding: 4px 11px; border-radius: 999px;
+      white-space: nowrap;
+    }
+    .${NS}__title { margin: 0; font-size: 18px; font-weight: 700; color: #0F172A; letter-spacing: -0.01em; }
     .${NS}__sub { margin: 3px 0 0; font-size: 12.5px; color: #64748B; }
     .${NS}__close {
       border: none; background: transparent; cursor: pointer;
@@ -118,67 +220,183 @@ function _injectStyles() {
       border-radius: 12px; padding: 14px 16px;
       font-size: 13.5px; line-height: 1.5;
     }
-    .${NS}__toolbar {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; margin-bottom: 12px; flex-wrap: wrap;
-      padding: 10px 14px; border-radius: 12px;
-      background: #F1EFEA; border: 1px solid rgba(15, 23, 42, 0.07);
+
+    /* Tone chips bar */
+    .${NS}__tones {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      margin-bottom: 14px;
     }
-    .${NS}__dur { font-size: 13px; font-weight: 600; color: #0F172A; }
-    .${NS}__dur small { font-weight: 500; color: #64748B; margin-left: 6px; }
-    .${NS}__scenes { display: flex; flex-direction: column; gap: 10px; }
-    .${NS}__sc {
-      background: #FFFFFF; border: 1px solid rgba(15, 23, 42, 0.10);
-      border-radius: 12px; padding: 12px 14px;
+    .${NS}__tone-lbl {
+      font-size: 12px; font-weight: 500; color: #64748B; margin-right: 2px;
     }
-    .${NS}__sc-top {
-      display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;
+    .${NS}__tone {
+      border: 1px solid rgba(15, 23, 42, 0.13);
+      background: #FFFFFF; color: #334155;
+      border-radius: 999px; padding: 5px 13px;
+      font-size: 12.5px; font-weight: 500; cursor: pointer;
+      transition: all 140ms ease;
     }
-    .${NS}__sc-num {
-      font-size: 11px; font-weight: 700; color: #B45309;
-      background: #FEF3C7; padding: 2px 8px; border-radius: 999px;
+    .${NS}__tone:hover { border-color: #2563EB; color: #1D4ED8; }
+    .${NS}__tone.is-active {
+      background: #2563EB; border-color: #2563EB; color: #FFFFFF; font-weight: 600;
     }
-    .${NS}__inp, .${NS}__sel, .${NS}__ta {
-      font: inherit; font-size: 13px; color: #0F172A;
-      background: #FAF9F6; border: 1px solid rgba(15, 23, 42, 0.14);
-      border-radius: 8px; padding: 6px 9px;
+    .${NS}__tone:disabled { opacity: 0.55; cursor: wait; }
+    .${NS}__busy-note {
+      font-size: 12px; color: #2563EB; font-weight: 500; margin-left: auto;
     }
-    .${NS}__inp:focus, .${NS}__sel:focus, .${NS}__ta:focus {
-      outline: none; border-color: #1D4ED8; background: #FFFFFF;
+
+    /* Doc-style scene list */
+    .${NS}__list { display: flex; flex-direction: column; gap: 10px; }
+    .${NS}__row {
+      display: grid; grid-template-columns: 112px 1fr; gap: 14px;
+      padding: 12px 14px; border-radius: 13px;
+      border: 1px solid rgba(15, 23, 42, 0.09);
+      background: #FAFAFB; align-items: start;
+      transition: border-color 140ms ease, background 140ms ease;
     }
-    .${NS}__ta {
-      width: 100%; resize: vertical; min-height: 54px; line-height: 1.45;
-      margin-top: 6px;
+    .${NS}__row:focus-within {
+      border-color: rgba(37, 99, 235, 0.35);
+      background: #FFFFFF;
     }
-    .${NS}__sc-grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 4px;
+    @media (max-width: 560px) {
+      .${NS}__row { grid-template-columns: 1fr; }
     }
-    .${NS}__sc-del {
-      margin-left: auto; border: none; background: transparent;
-      color: #94A3B8; font-size: 12px; cursor: pointer; padding: 2px 6px;
+    .${NS}__mf {
+      width: 112px; aspect-ratio: 16 / 9; border-radius: 8px;
+      background: radial-gradient(circle at 50% 40%, #261C10 0%, #0E0B08 82%);
+      border: 1px solid rgba(245, 176, 65, 0.28);
+      color: #FFFFFF; padding: 6px; text-align: center;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      overflow: hidden; margin-top: 2px;
     }
-    .${NS}__sc-del:hover { color: #DC2626; }
-    .${NS}__sc-foot {
-      display: flex; justify-content: space-between; margin-top: 4px;
-      font-size: 11.5px; color: #64748B;
+    .${NS}__mf-k {
+      font-size: 8px; color: rgba(255, 255, 255, 0.62); line-height: 1.25;
+      max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    .${NS}__mf-v {
+      font-size: 15px; font-weight: 800; color: #F5B041; line-height: 1.15;
+      max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .${NS}__mf-v--sm { font-size: 12px; }
+    .${NS}__mf-q {
+      font-size: 9px; font-weight: 700; color: #FFFFFF; line-height: 1.25;
+      max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .${NS}__mf-cards {
+      display: flex; align-items: center; gap: 3px; font-size: 8px; font-weight: 700;
+      max-width: 100%;
+    }
+    .${NS}__mf-cards span {
+      padding: 2px 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.11);
+      max-width: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .${NS}__mf-cards span.g { color: #F5B041; background: rgba(245, 176, 65, 0.18); }
+    .${NS}__mf-cards b { color: #F5B041; font-size: 8px; }
+
+    .${NS}__rbody { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .${NS}__rtop {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .${NS}__rtitle { font-size: 12.5px; font-weight: 700; color: #0F172A; }
+    .${NS}__rtitle span { font-weight: 400; color: #94A3B8; margin-left: 6px; font-size: 12px; }
+    .${NS}__tweak {
+      border: none; background: transparent; cursor: pointer; padding: 0;
+      font-size: 12px; color: #64748B; text-decoration: underline; text-underline-offset: 2px;
+    }
+    .${NS}__tweak:hover { color: #1D4ED8; }
+    .${NS}__narr {
+      width: 100%; border: none; background: transparent; color: #1E293B;
+      font: inherit; font-size: 13.5px; line-height: 1.55;
+      resize: none; outline: none; padding: 3px 0; overflow: hidden;
+    }
+    .${NS}__narr:focus {
+      background: #FFFFFF; border-radius: 7px; padding: 5px 8px;
+      box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.45);
+    }
+
+    /* Optional collapsible visual drawer */
+    .${NS}__drawer {
+      margin-top: 8px; padding-top: 10px;
+      border-top: 1px dashed rgba(15, 23, 42, 0.12);
+      display: none; flex-direction: column; gap: 8px;
+    }
+    .${NS}__drawer.is-open { display: flex; }
+    .${NS}__tpls { display: flex; gap: 5px; flex-wrap: wrap; }
+    .${NS}__tpl {
+      border: 1px solid rgba(15, 23, 42, 0.13);
+      background: #FFFFFF; color: #475569;
+      border-radius: 7px; padding: 3px 9px; font-size: 11.5px; cursor: pointer;
+    }
+    .${NS}__tpl.is-active {
+      border-color: #D97706; background: #FEF3C7; color: #92400E; font-weight: 600;
+    }
+    .${NS}__df-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .${NS}__df {
+      display: flex; flex-direction: column; gap: 3px;
+      font-size: 11px; color: #64748B; font-weight: 500;
+    }
+    .${NS}__df--wide { grid-column: 1 / -1; }
+    .${NS}__df-inp {
+      font: inherit; font-size: 12.5px; color: #0F172A;
+      background: #FFFFFF; border: 1px solid rgba(15, 23, 42, 0.14);
+      border-radius: 7px; padding: 5px 8px;
+    }
+    .${NS}__df-inp:focus { outline: none; border-color: #2563EB; }
+    .${NS}__del {
+      align-self: flex-end; border: none; background: transparent;
+      color: #94A3B8; font-size: 11.5px; cursor: pointer; padding: 2px 4px;
+    }
+    .${NS}__del:hover { color: #DC2626; }
+
+    .${NS}__add-row {
+      margin-top: 10px; text-align: center;
+    }
+    .${NS}__add-btn {
+      border: 1px dashed rgba(15, 23, 42, 0.18); background: transparent;
+      color: #64748B; border-radius: 999px; padding: 5px 14px;
+      font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .${NS}__add-btn:hover { border-color: #2563EB; color: #1D4ED8; background: #EFF6FF; }
+
+    /* Footer */
     .${NS}__foot {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; margin-top: 14px; padding-top: 12px;
+      gap: 10px; margin-top: 14px; padding-top: 14px;
       border-top: 1px solid rgba(15, 23, 42, 0.08);
       flex-wrap: wrap; flex: none;
     }
+    .${NS}__ask {
+      flex: 1; min-width: 240px;
+      display: flex; align-items: center; gap: 6px;
+      background: #F8FAFC; border: 1px solid rgba(15, 23, 42, 0.13);
+      border-radius: 999px; padding: 5px 6px 5px 14px;
+    }
+    .${NS}__ask:focus-within { border-color: #2563EB; background: #FFFFFF; }
+    .${NS}__ask input {
+      flex: 1; border: none; background: transparent; outline: none;
+      font: inherit; font-size: 12.5px; color: #0F172A; min-width: 0;
+    }
+    .${NS}__ask-btn {
+      border: none; background: #E2E8F0; color: #0F172A;
+      border-radius: 999px; padding: 6px 12px;
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .${NS}__ask-btn:hover { background: #CBD5E1; }
+    .${NS}__ask-btn:disabled { opacity: 0.55; cursor: wait; }
+
     .${NS}__btns { display: flex; gap: 9px; flex-wrap: wrap; }
     .${NS}__btn {
       border: 1px solid rgba(15, 23, 42, 0.14);
       background: #FFFFFF; color: #0F172A;
-      border-radius: 999px; padding: 8px 16px;
+      border-radius: 999px; padding: 9px 18px;
       font-size: 13.5px; font-weight: 600; cursor: pointer;
       display: inline-flex; align-items: center; gap: 6px;
     }
     .${NS}__btn:hover { background: #F1F5F9; }
-    .${NS}__btn--primary { background: #1D4ED8; border-color: #1D4ED8; color: #FFFFFF; }
-    .${NS}__btn--primary:hover { background: #1E40AF; }
+    .${NS}__btn--primary { background: #2563EB; border-color: #2563EB; color: #FFFFFF; }
+    .${NS}__btn--primary:hover { background: #1D4ED8; }
     .${NS}__btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .${NS}-toast {
       position: fixed; right: 22px; bottom: 22px; z-index: 9998;
@@ -282,58 +500,6 @@ export function watchVideoButton({ btn, projectId, projectTitle = '', readonly =
   };
 }
 
-function _sceneVisualInputs(sc) {
-  const t = sc.type || 'quote';
-  if (t === 'arrow') {
-    return `
-      <div class="${NS}__sc-grid">
-        <input class="${NS}__inp" data-k="left" value="${_esc(sc.left)}" placeholder="Left box (e.g. 坚持)" />
-        <input class="${NS}__inp" data-k="right" value="${_esc(sc.right)}" placeholder="Right box (e.g. 有钱)" />
-      </div>
-      <input class="${NS}__inp" style="width:100%" data-k="sub" value="${_esc(sc.sub)}" placeholder="Subtitle below arrow" />`;
-  }
-  if (t === 'hero_stat') {
-    return `
-      <div class="${NS}__sc-grid">
-        <input class="${NS}__inp" data-k="kicker" value="${_esc(sc.kicker)}" placeholder="Top italic kicker" />
-        <input class="${NS}__inp" data-k="stat" value="${_esc(sc.stat)}" placeholder="Giant stat (e.g. 43.2万)" />
-      </div>
-      <input class="${NS}__inp" style="width:100%" data-k="sub" value="${_esc(sc.sub)}" placeholder="One-line explanation" />`;
-  }
-  if (t === 'compare') {
-    const L = sc.left || {}, R = sc.right || {};
-    return `
-      <input class="${NS}__inp" style="width:100%;margin-bottom:6px" data-k="title" value="${_esc(sc.title)}" placeholder="Comparison headline" />
-      <div class="${NS}__sc-grid">
-        <input class="${NS}__inp" data-k="left.label" value="${_esc(L.label)}" placeholder="Option A label" />
-        <input class="${NS}__inp" data-k="left.value" value="${_esc(L.value)}" placeholder="Option A value" />
-        <input class="${NS}__inp" data-k="right.label" value="${_esc(R.label)}" placeholder="Option B label" />
-        <input class="${NS}__inp" data-k="right.value" value="${_esc(R.value)}" placeholder="Option B value" />
-      </div>`;
-  }
-  if (t === 'icon_card') {
-    return `
-      <div class="${NS}__sc-grid">
-        <input class="${NS}__inp" data-k="title" value="${_esc(sc.title)}" placeholder="Card title" />
-        <input class="${NS}__inp" data-k="keyword" value="${_esc(sc.keyword)}" placeholder="Right gold keyword" />
-      </div>
-      <input class="${NS}__inp" style="width:100%" data-k="sub" value="${_esc(sc.sub)}" placeholder="Card subtitle" />`;
-  }
-  if (t === 'outro') {
-    return `
-      <div class="${NS}__sc-grid">
-        <input class="${NS}__inp" data-k="brand" value="${_esc(sc.brand)}" placeholder="Brand name" />
-        <input class="${NS}__inp" data-k="slogan" value="${_esc(sc.slogan)}" placeholder="Gold slogan" />
-      </div>`;
-  }
-  return `
-    <div class="${NS}__sc-grid">
-      <input class="${NS}__inp" data-k="line1" value="${_esc(sc.line1)}" placeholder="Headline line 1" />
-      <input class="${NS}__inp" data-k="line2" value="${_esc(sc.line2)}" placeholder="Headline line 2" />
-    </div>
-    <input class="${NS}__inp" style="width:100%" data-k="highlight" value="${_esc(sc.highlight)}" placeholder="Gold highlight phrase in line 2" />`;
-}
-
 export function openVideoModal({ projectId, projectTitle = '', readonly = false, onStatusChange = null, onCloseWhileRunning = null }) {
   _injectStyles();
   const prev = document.querySelector(`.${NS}`);
@@ -344,6 +510,8 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
   let blobUrl = '';
   let lastStatus = 'idle';
   let currentScript = null;
+  let rewriting = false;
+  const openDrawers = new Set();
 
   const overlay = document.createElement('div');
   overlay.className = NS;
@@ -353,23 +521,25 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     <div class="${NS}__card">
       <div class="${NS}__head">
         <div>
-          <h2 class="${NS}__title">Report Explainer Video</h2>
-          <p class="${NS}__sub">${_esc(projectTitle || '16:9 black-gold editorial video · ~1:30 fixed voice')}</p>
+          <h2 class="${NS}__title" data-role="head-title">Report Explainer Video</h2>
+          <p class="${NS}__sub" data-role="head-sub">${_esc(projectTitle || '16:9 black-gold editorial video · ~1:30')}</p>
         </div>
-        <button type="button" class="${NS}__close" aria-label="Close">&times;</button>
+        <div class="${NS}__head-right">
+          <span class="${NS}__pill" data-role="head-pill" style="display:none"></span>
+          <button type="button" class="${NS}__close" aria-label="Close">&times;</button>
+        </div>
       </div>
       <div class="${NS}__body"></div>
-      <div class="${NS}__foot">
-        <span class="${NS}__meta" data-role="foot-meta"></span>
-        <div class="${NS}__btns" data-role="foot-btns"></div>
-      </div>
+      <div class="${NS}__foot" data-role="foot"></div>
     </div>
   `;
   document.body.appendChild(overlay);
 
+  const headTitle = overlay.querySelector('[data-role="head-title"]');
+  const headSub = overlay.querySelector('[data-role="head-sub"]');
+  const headPill = overlay.querySelector('[data-role="head-pill"]');
   const bodyEl = overlay.querySelector(`.${NS}__body`);
-  const footMeta = overlay.querySelector('[data-role="foot-meta"]');
-  const footBtns = overlay.querySelector('[data-role="foot-btns"]');
+  const footEl = overlay.querySelector('[data-role="foot"]');
 
   function close() {
     closed = true;
@@ -390,7 +560,14 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     ? fetch(withShareToken(path), opts)
     : authFetch(path, opts));
 
+  function setDefaultHeader() {
+    headTitle.textContent = 'Report Explainer Video';
+    headSub.textContent = projectTitle || '16:9 black-gold editorial video · ~1:30';
+    headPill.style.display = 'none';
+  }
+
   function renderProgress(pct, stage, note) {
+    setDefaultHeader();
     bodyEl.innerHTML = `
       <div class="${NS}__stage">
         <div style="font-size:15px;font-weight:600;">${_esc(stage || 'Preparing...')}</div>
@@ -398,129 +575,242 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         <div class="${NS}__meta">${Math.round(pct || 0)}% · ${_esc(note || '16:9 black-gold 720p MP4 (~1:30)')}</div>
       </div>
     `;
-    footMeta.textContent = 'You can close this window — rendering continues in the background.';
-    footBtns.innerHTML = '';
+    footEl.innerHTML = `<span class="${NS}__meta">You can close this window — rendering continues in the background.</span>`;
   }
 
   function renderError(msg, retryFn) {
+    setDefaultHeader();
     bodyEl.innerHTML = `<div class="${NS}__err">${_esc(msg || 'Video generation failed.')}</div>`;
-    footMeta.textContent = '';
-    footBtns.innerHTML = readonly ? '' : `
-      <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="retry">Retry</button>
+    footEl.innerHTML = readonly ? '' : `
+      <span></span>
+      <div class="${NS}__btns">
+        <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="retry">Retry</button>
+      </div>
     `;
-    const retry = footBtns.querySelector('[data-act="retry"]');
+    const retry = footEl.querySelector('[data-act="retry"]');
     if (retry) retry.addEventListener('click', () => (retryFn ? retryFn() : loadScript(false)));
   }
 
-  function updateDurationBanner() {
+  function updateDurationPill() {
     if (!currentScript) return;
     const lang = currentScript.lang || 'zh';
+    const zh = lang === 'zh';
     const total = (currentScript.scenes || []).reduce((sum, sc) => sum + _estSceneSec(sc.narration, lang), 0);
-    const el = bodyEl.querySelector('[data-role="dur-banner"]');
-    if (el) {
-      el.innerHTML = `${currentScript.scenes.length} scenes · Est. ${_fmtMinSec(total)} <small>(Target ~01:30 · fixed voice)</small>`;
+    headPill.style.display = '';
+    headPill.textContent = zh
+      ? `约 ${_fmtMinSec(total)} · 横屏黑金`
+      : `~${_fmtMinSec(total)} · 16:9`;
+  }
+
+  async function doRewrite({ tone = '', instruction = '' }) {
+    if (closed || rewriting || !currentScript) return;
+    const zh = (currentScript.lang || 'zh') === 'zh';
+    rewriting = true;
+    renderScriptEditor(currentScript, zh ? 'AI 正在按你的要求改写脚本…' : 'AI is rewriting the script...');
+    try {
+      const res = await authFetch(`/api/project/${encodeURIComponent(projectId)}/report/video/script`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'rewrite',
+          tone: tone || currentScript.tone || 'rational',
+          instruction,
+          storyboard: currentScript,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (closed) return;
+      rewriting = false;
+      if (!res.ok || !json.success || !json.data) {
+        renderScriptEditor(currentScript, json.error || (zh ? '改写失败，请重试' : 'Rewrite failed'));
+        return;
+      }
+      openDrawers.clear();
+      renderScriptEditor(json.data);
+    } catch (e) {
+      if (!closed) {
+        rewriting = false;
+        renderScriptEditor(currentScript, `${zh ? '改写失败：' : 'Rewrite error: '}${e.message || e}`);
+      }
     }
   }
 
-  function renderScriptEditor(sb) {
+  function renderScriptEditor(sb, statusMsg = '') {
     currentScript = JSON.parse(JSON.stringify(sb));
     const lang = currentScript.lang || 'zh';
+    const zh = lang === 'zh';
+    const activeTone = currentScript.tone || 'rational';
 
-    const draw = () => {
-      const cardsHtml = currentScript.scenes.map((sc, i) => {
-        const opts = Object.entries(SCENE_TYPE_LABELS)
-          .map(([k, lbl]) => `<option value="${k}" ${sc.type === k ? 'selected' : ''}>${_esc(lbl)}</option>`)
-          .join('');
-        const sec = Math.round(_estSceneSec(sc.narration, lang));
-        return `
-          <div class="${NS}__sc" data-idx="${i}">
-            <div class="${NS}__sc-top">
-              <span class="${NS}__sc-num">Scene ${i + 1}</span>
-              <input class="${NS}__inp" style="width:130px" data-k="chapter" value="${_esc(sc.chapter)}" placeholder="Chapter tab" />
-              <select class="${NS}__sel" data-k="type">${opts}</select>
-              <input class="${NS}__inp" style="width:110px" data-k="badge" value="${_esc(sc.badge)}" placeholder="Badge" />
-              ${currentScript.scenes.length > 2 ? `<button type="button" class="${NS}__sc-del" data-del="${i}">Remove</button>` : ''}
+    headTitle.textContent = zh ? '生成解说视频' : 'Generate Explainer Video';
+    headSub.textContent = zh
+      ? '像看文章一样扫一眼口播稿，想改哪句直接点文字修改，满意就直接生成'
+      : 'Scan the voiceover like a short note — click any sentence to edit, then generate.';
+    updateDurationPill();
+
+    const tonesHtml = TONES.map((t) => `
+      <button type="button" class="${NS}__tone ${activeTone === t.id ? 'is-active' : ''}" data-tone="${t.id}" ${rewriting ? 'disabled' : ''}>
+        ${_esc(zh ? t.zh : t.en)}
+      </button>`).join('');
+
+    const rowsHtml = currentScript.scenes.map((sc, i) => {
+      const sec = Math.round(_estSceneSec(sc.narration, lang));
+      const isOpen = openDrawers.has(i);
+      const tplBtns = SCENE_TYPES.map((tp) => `
+        <button type="button" class="${NS}__tpl ${sc.type === tp.id ? 'is-active' : ''}" data-set-type="${tp.id}">
+          ${_esc(zh ? tp.zh : tp.en)}
+        </button>`).join('');
+
+      return `
+        <div class="${NS}__row" data-idx="${i}">
+          <div class="${NS}__mf" data-role="mf">${_renderMiniFrame(sc)}</div>
+          <div class="${NS}__rbody">
+            <div class="${NS}__rtop">
+              <div class="${NS}__rtitle">
+                ${i + 1}. <span data-role="ch-lbl" style="color:inherit;font-weight:700;margin-left:0">${_esc(sc.chapter || (zh ? `第${i + 1}幕` : `Part ${i + 1}`))}</span>
+                <span data-role="sc-sec">~${sec}${zh ? '秒' : 's'}</span>
+              </div>
+              <button type="button" class="${NS}__tweak" data-toggle="${i}">
+                ${isOpen ? (zh ? '收起' : 'Hide') : (zh ? '微调画面' : 'Adjust visual')}
+              </button>
             </div>
-            ${_sceneVisualInputs(sc)}
-            <textarea class="${NS}__ta" data-k="narration" placeholder="Voiceover script...">${_esc(sc.narration)}</textarea>
-            <div class="${NS}__sc-foot">
-              <span>Voiceover narration</span>
-              <span data-role="sc-sec">~${sec}s</span>
+            <textarea class="${NS}__narr" rows="2" data-k="narration" placeholder="${zh ? '输入口播配音文案…' : 'Voiceover narration...'}">${_esc(sc.narration)}</textarea>
+            <div class="${NS}__drawer ${isOpen ? 'is-open' : ''}">
+              <div class="${NS}__tpls">${tplBtns}</div>
+              <div class="${NS}__df-grid">${_drawerFieldsHtml(sc, zh)}</div>
+              ${currentScript.scenes.length > 2 ? `<button type="button" class="${NS}__del" data-del="${i}">${zh ? '删除这一幕' : 'Remove scene'}</button>` : ''}
             </div>
-          </div>`;
-      }).join('');
+          </div>
+        </div>`;
+    }).join('');
 
-      bodyEl.innerHTML = `
-        <div class="${NS}__toolbar">
-          <div class="${NS}__dur" data-role="dur-banner"></div>
-          <button type="button" class="${NS}__btn" style="padding:5px 12px;font-size:12px" data-act="add-scene">+ Add Scene</button>
-        </div>
-        <div class="${NS}__scenes">${cardsHtml}</div>
-      `;
-      updateDurationBanner();
+    bodyEl.innerHTML = `
+      <div class="${NS}__tones">
+        <span class="${NS}__tone-lbl">${zh ? '口吻风格' : 'Tone'}</span>
+        ${tonesHtml}
+        ${statusMsg ? `<span class="${NS}__busy-note">${_esc(statusMsg)}</span>` : ''}
+      </div>
+      <div class="${NS}__list">${rowsHtml}</div>
+      <div class="${NS}__add-row">
+        <button type="button" class="${NS}__add-btn" data-act="add-scene">${zh ? '+ 添加一幕' : '+ Add scene'}</button>
+      </div>
+    `;
 
-      bodyEl.querySelector('[data-act="add-scene"]').addEventListener('click', () => {
-        const insertAt = Math.max(0, currentScript.scenes.length - 1);
-        currentScript.scenes.splice(insertAt, 0, {
-          chapter: lang === 'zh' ? '补充要点' : 'Key Point',
-          type: 'quote',
-          badge: lang === 'zh' ? '模型模拟' : 'Simulation',
-          line1: lang === 'zh' ? '在这里写主标题' : 'Main takeaway line',
-          line2: lang === 'zh' ? '在这里写高亮关键词' : 'Key supporting insight',
-          highlight: '',
-          narration: lang === 'zh' ? '请输入这一幕的口播配音文案。' : 'Enter the narration for this scene.',
-        });
-        draw();
+    footEl.innerHTML = `
+      <div class="${NS}__ask">
+        <input type="text" data-role="ai-instr" placeholder="${zh ? '想整体改什么？直接说，比如：开头更有冲击力一点…' : 'Ask AI to adjust anything, e.g. make the opening punchier...'}" ${rewriting ? 'disabled' : ''} />
+        <button type="button" class="${NS}__ask-btn" data-act="ai-rewrite" ${rewriting ? 'disabled' : ''}>${zh ? 'AI 帮我改' : 'AI Rewrite'}</button>
+      </div>
+      <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="render" ${rewriting ? 'disabled' : ''}>
+        ${zh ? '生成视频' : 'Generate Video'}
+      </button>
+    `;
+
+    // Auto-size all narration textareas to fit their content cleanly
+    bodyEl.querySelectorAll(`.${NS}__narr`).forEach(_autoGrow);
+
+    // Tone chips -> AI rewrite in selected tone
+    bodyEl.querySelectorAll('[data-tone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tone = btn.dataset.tone;
+        if (tone) doRewrite({ tone });
       });
+    });
 
-      bodyEl.querySelectorAll(`.${NS}__sc`).forEach((card) => {
-        const idx = Number(card.dataset.idx);
-        card.addEventListener('input', (e) => {
-          const k = e.target.dataset.k;
-          if (!k) return;
-          const val = e.target.value;
-          const sc = currentScript.scenes[idx];
-          if (k.includes('.')) {
-            const [p, c] = k.split('.');
-            sc[p] = { ...(sc[p] || {}), [c]: val };
-          } else {
-            sc[k] = val;
-          }
-          if (k === 'narration') {
-            const secEl = card.querySelector('[data-role="sc-sec"]');
-            if (secEl) secEl.textContent = `~${Math.round(_estSceneSec(val, lang))}s`;
-            updateDurationBanner();
-          }
+    // Add scene
+    bodyEl.querySelector('[data-act="add-scene"]').addEventListener('click', () => {
+      const insertAt = Math.max(0, currentScript.scenes.length - 1);
+      currentScript.scenes.splice(insertAt, 0, {
+        chapter: zh ? '补充要点' : 'Key Point',
+        type: 'quote',
+        badge: zh ? '模型模拟' : 'Simulation',
+        line1: zh ? '在这里写主标题' : 'Main takeaway line',
+        line2: zh ? '在这里写高亮关键词' : 'Key supporting insight',
+        highlight: '',
+        narration: zh ? '请输入这一幕的口播配音文案。' : 'Enter the narration for this scene.',
+      });
+      openDrawers.add(insertAt);
+      renderScriptEditor(currentScript);
+    });
+
+    // Per-row bindings
+    bodyEl.querySelectorAll(`.${NS}__row`).forEach((row) => {
+      const idx = Number(row.dataset.idx);
+      const toggleBtn = row.querySelector('[data-toggle]');
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', () => {
+          if (openDrawers.has(idx)) openDrawers.delete(idx);
+          else openDrawers.add(idx);
+          renderScriptEditor(currentScript);
         });
-        card.addEventListener('change', (e) => {
-          if (e.target.dataset.k === 'type') {
-            currentScript.scenes[idx].type = e.target.value;
-            draw();
-          }
+      }
+      row.querySelectorAll('[data-set-type]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentScript.scenes[idx].type = btn.dataset.setType;
+          renderScriptEditor(currentScript);
         });
-        const del = card.querySelector('[data-del]');
-        if (del) {
-          del.addEventListener('click', () => {
-            currentScript.scenes.splice(idx, 1);
-            draw();
-          });
+      });
+      const del = row.querySelector('[data-del]');
+      if (del) {
+        del.addEventListener('click', () => {
+          currentScript.scenes.splice(idx, 1);
+          openDrawers.delete(idx);
+          renderScriptEditor(currentScript);
+        });
+      }
+      row.addEventListener('input', (e) => {
+        const k = e.target.dataset.k;
+        if (!k) return;
+        const val = e.target.value;
+        const sc = currentScript.scenes[idx];
+        if (k.includes('.')) {
+          const [p, c] = k.split('.');
+          sc[p] = { ...(sc[p] || {}), [c]: val };
+        } else {
+          sc[k] = val;
+        }
+        if (k === 'narration') {
+          _autoGrow(e.target);
+          const secEl = row.querySelector('[data-role="sc-sec"]');
+          if (secEl) secEl.textContent = `~${Math.round(_estSceneSec(val, lang))}${zh ? '秒' : 's'}`;
+          updateDurationPill();
+        } else {
+          if (k === 'chapter') {
+            const chEl = row.querySelector('[data-role="ch-lbl"]');
+            if (chEl) chEl.textContent = val || (zh ? `第${idx + 1}幕` : `Part ${idx + 1}`);
+          }
+          const mf = row.querySelector('[data-role="mf"]');
+          if (mf) mf.innerHTML = _renderMiniFrame(sc);
         }
       });
-    };
+    });
 
-    draw();
-    footMeta.textContent = 'Step 1 of 2 · Review or edit the script, then render video.';
-    footBtns.innerHTML = `
-      <button type="button" class="${NS}__btn" data-act="regen-script">Regenerate Script</button>
-      <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="render">Generate Video &rarr;</button>
-    `;
-    footBtns.querySelector('[data-act="regen-script"]').addEventListener('click', () => loadScript(true));
-    footBtns.querySelector('[data-act="render"]').addEventListener('click', () => kickOffRender(currentScript));
+    // Bottom AI rewrite + Generate Video
+    const instrInput = footEl.querySelector('[data-role="ai-instr"]');
+    const rewriteBtn = footEl.querySelector('[data-act="ai-rewrite"]');
+    const triggerRewrite = () => {
+      const txt = (instrInput?.value || '').trim();
+      if (!txt) {
+        instrInput?.focus();
+        return;
+      }
+      doRewrite({ instruction: txt });
+    };
+    if (rewriteBtn) rewriteBtn.addEventListener('click', triggerRewrite);
+    if (instrInput) {
+      instrInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          triggerRewrite();
+        }
+      });
+    }
+    const renderBtn = footEl.querySelector('[data-act="render"]');
+    if (renderBtn) renderBtn.addEventListener('click', () => kickOffRender(currentScript));
   }
 
   async function loadScript(force) {
     if (closed) return;
-    renderProgress(18, force ? 'Regenerating video script (~1:30)...' : 'Generating editable video script...', 'Typically takes 3–6 seconds');
+    renderProgress(18, force ? 'Regenerating video script (~1:30)...' : 'Writing editable video script...', 'Typically takes 3–6 seconds');
     try {
       const res = await authFetch(`/api/project/${encodeURIComponent(projectId)}/report/video/script`, {
         method: 'POST',
@@ -548,15 +838,19 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       if (closed) return;
       if (blobUrl) URL.revokeObjectURL(blobUrl);
       blobUrl = URL.createObjectURL(blob);
+      setDefaultHeader();
       bodyEl.innerHTML = `<video class="${NS}__video" controls playsinline src="${blobUrl}"></video>`;
       const dur = meta?.duration_s ? _fmtMinSec(meta.duration_s) : '';
       const mb = meta?.size_bytes ? `${(meta.size_bytes / 1048576).toFixed(1)} MB` : '';
-      footMeta.textContent = [dur, mb, meta?.scenes ? `${meta.scenes} scenes` : ''].filter(Boolean).join(' · ');
-      footBtns.innerHTML = `
-        ${readonly ? '' : `<button type="button" class="${NS}__btn" data-act="edit-script">Edit Script</button>`}
-        <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="dl">Download MP4</button>
+      const metaText = [dur, mb, meta?.scenes ? `${meta.scenes} scenes` : ''].filter(Boolean).join(' · ');
+      footEl.innerHTML = `
+        <span class="${NS}__meta">${_esc(metaText)}</span>
+        <div class="${NS}__btns">
+          ${readonly ? '' : `<button type="button" class="${NS}__btn" data-act="edit-script">Edit Script</button>`}
+          <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="dl">Download MP4</button>
+        </div>
       `;
-      footBtns.querySelector('[data-act="dl"]').addEventListener('click', () => {
+      footEl.querySelector('[data-act="dl"]').addEventListener('click', () => {
         const a = document.createElement('a');
         a.href = blobUrl;
         a.download = `${(projectTitle.replace(/[\\/:*?"<>|]+/g, '').slice(0, 80)) || 'Loka Report'}.mp4`;
@@ -564,7 +858,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         a.click();
         a.remove();
       });
-      const editBtn = footBtns.querySelector('[data-act="edit-script"]');
+      const editBtn = footEl.querySelector('[data-act="edit-script"]');
       if (editBtn) editBtn.addEventListener('click', () => loadScript(false));
     } catch (e) {
       if (!closed) renderError(`Could not load video file: ${e.message || e}`);
