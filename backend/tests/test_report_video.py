@@ -1,4 +1,4 @@
-"""Unit tests for the 3D studio-lit voiceover-driven report explainer video pipeline."""
+"""Unit tests for the two-step black-gold report explainer video pipeline."""
 
 import importlib.util
 import json
@@ -34,9 +34,10 @@ SAMPLE_MD = """# 个人决策推演：辞职读MBA vs 继续工作争取升职
 """
 
 
-def test_default_voices_match_configured_zh_and_en():
+def test_default_voices_and_target_duration():
     assert rv.DEFAULT_VOICES["zh"][0] == "zh-CN-XiaoxiaoNeural"
     assert rv.DEFAULT_VOICES["en"][0] == "en-US-ChristopherNeural"
+    assert rv.TARGET_DURATION_S == 90.0
 
 
 def test_clean_report_strips_appendix_and_extracts_title():
@@ -47,49 +48,63 @@ def test_clean_report_strips_appendix_and_extracts_title():
     assert exhibits == []
 
 
-def test_generate_storyboard_parses_3d_scene_types_and_builds_html():
+def test_script_crud_and_black_gold_html(tmp_path):
+    (tmp_path / "05c_report.md").write_text(SAMPLE_MD, encoding="utf-8")
     fake_json = json.dumps({
         "title": "辞职读MBA vs 继续工作",
+        "brand": "Loka World",
+        "slogan": "在行动前先看清未来",
         "scenes": [
-            {"type": "cover", "kicker": "LOKA WORLD", "title": "辞职读MBA值不值？",
-             "subtitle": "两年放弃 43.2 万工资的真实账本", "watermark": "?",
-             "narration": "二十九岁拿到MBA录取，该辞职去读还是留下来工作？"},
-            {"type": "vs", "kicker": "核心对决", "title": "拿着哪个更划算？",
-             "left": {"label": "辞职读MBA", "value": "105.8万", "sub": "期末净资产"},
-             "right": {"label": "继续工作", "value": "172.3万", "sub": "期末净资产", "win": True},
-             "narration": "从期末净资产看，继续工作是一百七十二点三万，辞职读MBA是一百零五点八万。"},
-            {"type": "columns", "kicker": "关键数据", "title": "核心数字拆解",
-             "items": [{"label": "放弃工资", "value": 43.2, "display": "43.2万", "tone": "amber"},
-                       {"label": "读MBA净资产", "value": 105.8, "display": "105.8万", "tone": "purple"},
-                       {"label": "工作净资产", "value": 172.3, "display": "172.3万", "tone": "teal"}],
-             "narration": "拆开看，两年少拿四十三点二万工资，七年后净资产差距达到六十六点五万。"},
-            {"type": "gauge", "kicker": "关键概率", "title": "模拟胜率",
-             "percent": 75, "label": "继续工作领先比例", "caption": "在75%的模拟情景中继续工作净资产更高",
-             "narration": "模拟中继续工作在百分之七十五的情景下净资产更高。"},
-            {"type": "checklist", "kicker": "行动建议", "title": "做决定前先核实",
-             "items": [{"title": "核实奖学金金额", "sub": "确认是否能拿到10万减免", "status": "ok"},
-                       {"title": "确认家庭现金流底线", "sub": "两年无薪期备用金是否充足", "status": "warn"}],
-             "narration": "做决定前，先核实奖学金和家庭备用金。"},
+            {"chapter": "核心冲突", "type": "arrow", "badge": "模型模拟",
+             "left": "辞职读研", "right": "机会成本", "sub": "两年无薪读MBA到底值不值",
+             "narration": "二十九岁拿到全日制MBA录取，辞职去读还是留下来争取升职？我们用模拟把真实账本摊开。"},
+            {"chapter": "关键数字", "type": "hero_stat", "badge": "核心结论",
+             "kicker": "两年直接放弃的工资", "stat": "43.2万", "sub": "这还没算35万学费和生活费",
+             "narration": "第一笔硬账是工资损失：两年全职读书直接放弃四十三点二万元工资，还不算三十五万学费和生活费。"},
+            {"chapter": "方案对比", "type": "compare", "badge": "模型模拟",
+             "title": "7年后期末净资产中位数",
+             "left": {"label": "辞职读MBA", "value": "105.8万", "sub": "模拟中位数", "win": False},
+             "right": {"label": "继续工作", "value": "172.3万", "sub": "模拟中位数", "win": True},
+             "narration": "拉长到七年来看，继续工作净资产中位数是一百七十二点三万元，辞职读MBA是一百零五点八万元。"},
+            {"chapter": "现实摩擦", "type": "icon_card", "badge": "现实摩擦",
+             "icon": "shield", "title": "资金见底与家庭分担", "sub": "存款25万覆盖不了35万总开销", "keyword": "先留底线",
+             "narration": "更重要的是现金流底线，现有存款二十五万覆盖不了总开销，必须提前和伴侣对齐家庭支出分担。"},
+            {"chapter": "核实清单", "type": "quote", "badge": "行动建议",
+             "line1": "做决定前先核实奖学金", "line2": "把不确定变成可验证的数字", "highlight": "可验证的数字",
+             "narration": "拍板之前，先确认能否拿到十万元奖学金，再核对备用金能撑多久。"},
+            {"chapter": "结语", "type": "outro", "badge": "Loka World",
+             "brand": "Loka World", "slogan": "在行动前先看清未来",
+             "disclaimer": "本片模拟数据由模型推断，非现实统计；不构成任何建议",
+             "narration": "这里是 Loka World，在行动前先看清未来。"},
         ],
     }, ensure_ascii=False)
-    sb = rv.generate_storyboard(SAMPLE_MD, complete_fn=lambda s, u: fake_json)
-    assert sb["lang"] == "zh"
-    assert [s["type"] for s in sb["scenes"]] == ["cover", "vs", "columns", "gauge", "checklist"]
+
+    sb = rv.ensure_script(tmp_path, force=True, complete_fn=lambda s, u: fake_json)
+    assert [s["type"] for s in sb["scenes"]] == ["arrow", "hero_stat", "compare", "icon_card", "quote", "outro"]
+    assert sb["estimated_duration_s"] > 30
+
+    # User edits scene 1 narration and saves
+    sb["scenes"][0]["narration"] = "修改后的开场白。"
+    saved = rv.save_script(tmp_path, sb)
+    assert saved["scenes"][0]["narration"] == "修改后的开场白。"
+    reloaded = rv.load_saved_script(tmp_path)
+    assert reloaded["scenes"][0]["narration"] == "修改后的开场白。"
+
     t = 0.0
-    for sc in sb["scenes"]:
+    for sc in reloaded["scenes"]:
         sc["start_s"] = t
-        sc["duration_s"] = 4.0
-        sc["end_s"] = t + 4.0
-        sc["audio_s"] = 3.5
-        sc["captions"] = rv._build_caption_chunks(sc["narration"], [], 3.5, "zh")
-        t += 4.0
-    html_doc = rv.build_player_html(sb, t)
+        sc["duration_s"] = 15.0
+        sc["end_s"] = t + 15.0
+        sc["audio_s"] = 14.0
+        sc["captions"] = rv._build_caption_chunks(sc["narration"], [], 14.0, "zh")
+        t += 15.0
+    html_doc = rv.build_player_html(reloaded, t)
     assert "window.__seek" in html_doc
-    assert "vs-stage" in html_doc and "col-stage" in html_doc and "gauge-stage" in html_doc
+    assert "ch-rail" in html_doc and "43.2万" in html_doc and "可验证的数字" in html_doc
 
 
 def test_generate_storyboard_falls_back_cleanly_on_invalid_llm_output():
     sb = rv.generate_storyboard(SAMPLE_MD, complete_fn=lambda s, u: "not valid json")
     assert sb["lang"] == "zh"
-    assert len(sb["scenes"]) >= 2
-    assert all(sc["narration"] for sc in sb["scenes"])
+    assert len(sb["scenes"]) >= 4
+    assert sb["scenes"][-1]["type"] == "outro"

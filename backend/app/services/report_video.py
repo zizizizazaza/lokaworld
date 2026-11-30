@@ -1,23 +1,30 @@
 """
-report_video.py — Voiceover-driven 3D studio-lit explainer video generator for Loka reports.
+report_video.py — Two-step script-editable, voiceover-driven black-gold explainer
+video generator for Loka reports (16:9 1280x720, target ~1:30).
 
-Visual system inspired by HeyChengC/wallstreet-explainer (MIT):
-  - Volumetric dark-slate studio lighting + subtle noise grain
-  - 3D perspective tilted cards, glossy bevels, deep cast shadows
-  - 6 rich visual scene templates:
-      1. cover     — 3D tilted display title + giant translucent watermark
-      2. vs        — 3D tilted dual-card showdown with metallic VS badge
-      3. columns   — 3D beveled rising columns with floating top values
-      4. chain     — 3D stacked domino/logic cards with numbered badges & stats
-      5. gauge     — 3D glowing donut ring for key probability / share
-      6. checklist — 3D glass status pills for takeaways & next checks
+Workflow:
+  Step 1 (Script):
+    DeepSeek generates a 6-7 scene (~90s) structured storyboard JSON saved to
+    05e_report_script.json. Users can inspect and edit every chapter label,
+    headline, visual payload, and voiceover line in the frontend modal.
+  Step 2 (Render):
+    Using the confirmed/edited storyboard JSON, edge-tts synthesizes fixed-voice
+    audio (zh-CN-XiaoxiaoNeural / en-US-ChristopherNeural), ffprobe measures
+    exact durations, padding gently aligns total runtime near 1:30, and
+    Playwright Chromium renders 1280x720 @ 24fps piped into FFmpeg → 05e_report.mp4.
 
-Voiceover-driven timing:
-  - DeepSeek turns 05c_report.md into 5-6 structured JSON scenes (auto zh/en).
-  - edge-tts synthesizes per-scene MP3s (zh-CN-XiaoxiaoNeural / en-US-ChristopherNeural)
-    and ffprobe measures exact durations so voiceover drives scene pacing & captions.
-  - Playwright Chromium renders 1280x720 @ 24fps via deterministic window.__seek(t)
-    piped straight into FFmpeg → 05e_report.mp4.
+Visual template (horizontal 16:9 black-gold editorial style):
+  - Top brand bar + golden chapter-progress navigation bar across all scenes
+  - Warm obsidian cinematic backdrop + serif/sans high-contrast white & amber-gold
+  - 6 focused scene types:
+      1. arrow     — [Left concept] ──→ [Right outcome] frosted glass cards + gold arrow
+      2. icon_card — Wide frosted card: gold line icon + title/sub + big gold keyword
+      3. hero_stat — Centered giant amber-gold number/percentage + italic top kicker
+      4. compare   — Side-by-side black-gold option cards with winning gold highlight
+      5. quote     — Two-line bold serif punchline with amber-gold highlighted phrase
+      6. outro     — Brand signature + gold divider + slogan + AI disclaimer
+  - Bottom-left subtle source badge (e.g. "• 模型模拟")
+  - Clean single-language frameless cinema subtitles synced to edge-tts
 """
 
 from __future__ import annotations
@@ -38,18 +45,22 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+SCRIPT_FILENAME = "05e_report_script.json"
 VIDEO_FILENAME = "05e_report.mp4"
 META_FILENAME = "05e_report_video.json"
 
 VIDEO_WIDTH = 1280
 VIDEO_HEIGHT = 720
 VIDEO_FPS = 24
-SCENE_PAD_S = 0.55
+TARGET_DURATION_S = 90.0
+DEFAULT_SCENE_PAD_S = 0.60
 
 DEFAULT_VOICES = {
     "zh": ["zh-CN-XiaoxiaoNeural", "zh-CN-YunyangNeural"],
     "en": ["en-US-ChristopherNeural", "en-US-AndrewNeural"],
 }
+
+SCENE_TYPES = ("arrow", "icon_card", "hero_stat", "compare", "quote", "outro")
 
 _RENDER_SEM = threading.Semaphore(1)
 _JOBS_LOCK = threading.Lock()
@@ -84,7 +95,6 @@ def _detect_lang(text: str) -> str:
 
 
 def _clean_report_for_script(md: str) -> Tuple[str, List[Dict[str, Any]], str]:
-    """Return (core_markdown_without_appendix, exhibits, title)."""
     title_m = re.match(r"^#\s+(.+)$", md.strip(), re.M)
     title = title_m.group(1).strip() if title_m else "Loka Analysis Report"
     core = re.split(r"^##\s+(?:附录|Appendix)\b", md, maxsplit=1, flags=re.M)[0]
@@ -95,7 +105,22 @@ def _clean_report_for_script(md: str) -> Tuple[str, List[Dict[str, Any]], str]:
         except Exception:
             pass
     core = _EXHIBIT_RE.sub("", core).strip()
-    return core[:6500], exhibits, title
+    return core[:7000], exhibits, title
+
+
+def estimate_duration_s(scenes: List[Dict[str, Any]], lang: str) -> float:
+    """Quick client/server duration estimate (targets ~90s)."""
+    total = 0.0
+    for sc in scenes or []:
+        txt = str(sc.get("narration") or "").strip()
+        if lang == "zh":
+            chars = len(re.sub(r"\s+", "", txt))
+            dur = max(3.5, chars / 4.35 + DEFAULT_SCENE_PAD_S)
+        else:
+            words = len(txt.split())
+            dur = max(3.5, words / 2.55 + DEFAULT_SCENE_PAD_S)
+        total += dur
+    return round(total, 1)
 
 
 # ───────────────────────────────────────────────────────────── storyboard ──
@@ -103,150 +128,130 @@ def _clean_report_for_script(md: str) -> Tuple[str, List[Dict[str, Any]], str]:
 def _storyboard_sys(lang: str) -> str:
     if lang == "zh":
         return (
-            "你是一位华尔街财经短视频编导（小Lin说 / 3D信息图风格）。把模拟报告改编成 "
-            "45-65 秒、节奏紧凑、数据精准的 5-6 幕解说分镜脚本。\n\n"
-            "严格规则：\n"
-            "1. 只能使用报告中真实存在的数字和结论，严禁编造任何数字，也严禁照抄下方示例里的数字（如 75、105.8 等）。\n"
-            "2. 每幕口播（narration）26-50 字，口语化、有钩子、像财经短片解说。\n"
-            "3. 尽量丰富场景类型，优先用 vs（双方案对决）、columns（3D柱状图）、chain（逻辑链/风险链）、checklist（核查药丸卡）；只有当报告中明确给出了百分比/概率时才使用 gauge（圆环仪表），否则不要用 gauge。\n"
-            "4. 只返回严格合法的 JSON，不要任何多余文字。\n\n"
-            "JSON 格式：\n"
+            "你是一位顶级财经/决策解读短视频编导（黑金电影质感、节奏沉稳克制、每幕一个记忆点）。\n"
+            "请把下面的模拟报告改编成一条 **约 1 分 30 秒（90 秒）** 的 6–7 幕解说脚本。\n\n"
+            "严格要求：\n"
+            "1. **只用报告里的真实数字和结论**，严禁编造任何数字，也严禁照抄示例数字。\n"
+            "2. **总口播字数严格控制在 350–410 个汉字**（共 6–7 幕，每幕 narration 约 48–68 字，最后一幕 outro 约 25–40 字），确保按正常语速刚好约 1 分 30 秒。\n"
+            "3. 每幕必须有一个简短的顶部章节标签 `chapter`（3–5 个汉字，如：核心矛盾、关键数字、方案对比、下行风险、现实摩擦、核实清单、结语），用于顶部金色进度导航条。\n"
+            "4. 画面类型丰富搭配，从以下 6 种中选择（每幕必须合法，最后一幕必须是 outro）：\n"
+            "   - `arrow`：因果/核心冲突双框箭头，字段 `left`、`right`（各<=8字）、`sub`（简短副标题）\n"
+            "   - `hero_stat`：居中巨型金色数字，字段 `kicker`（顶部斜体小标<=14字）、`stat`（巨型数字如 43.2万 或 38.3%）、`sub`（下方一句解读<=28字）\n"
+            "   - `compare`：左右双方案黑金对比卡，字段 `title`、`left`:{label,value,sub,win}、`right`:{label,value,sub,win}\n"
+            "   - `icon_card`：居中宽幅磨砂信息卡，字段 `icon`（coins|shield|users|chart|clock|target）、`title`（<=14字）、`sub`（<=32字）、`keyword`（右侧大号金字<=8字）\n"
+            "   - `quote`：两行震撼金句大字，字段 `line1`（<=14字）、`line2`（<=16字）、`highlight`（line2中要染金的关键词）\n"
+            "   - `outro`：品牌结尾幕，字段 `brand`（Loka World）、`slogan`（<=14字）、`disclaimer`（简短免责声明）\n"
+            "5. 每幕可带 `badge`（左下角小角标，如「模型模拟」「核心结论」「现实摩擦」）。\n"
+            "6. 只输出严格合法的 JSON，不要任何多余文字。\n\n"
+            "JSON 结构：\n"
             "{\n"
-            '  "title": "短标题（<=18字）",\n'
-            '  "scenes": [\n'
-            '    {"type": "cover", "kicker": "LOKA WORLD · 决策推演", "title": "吸睛主标题（<=16字）", "subtitle": "一句话悬念", "watermark": "?", "narration": "开场口播"},\n'
-            '    {"type": "vs", "kicker": "核心对决", "title": "拿着哪个更划算？", "left": {"label": "方案A", "value": "105.8万", "sub": "期末净资产"}, "right": {"label": "方案B", "value": "172.3万", "sub": "期末净资产", "win": true}, "narration": "口播"},\n'
-            '    {"type": "columns", "kicker": "关键数据", "title": "核心数字拆解", "items": [{"label": "项1", "value": 43.2, "display": "43.2万", "tone": "amber"}, {"label": "项2", "value": 105.8, "display": "105.8万", "tone": "purple"}, {"label": "项3", "value": 172.3, "display": "172.3万", "tone": "teal"}], "narration": "口播"},\n'
-            '    {"type": "chain", "kicker": "一环扣一环", "title": "不能忽视的风险与摩擦", "items": [{"title": "标题", "sub": "简短说明", "stat": "43.2万", "highlight": false}], "narration": "口播"},\n'
-            '    {"type": "gauge", "kicker": "关键概率", "title": "模拟胜率/概率", "percent": 75, "label": "核心指标说明", "caption": "一句话解读", "narration": "口播"},\n'
-            '    {"type": "checklist", "kicker": "行动清单", "title": "做决定前，先核实这3件事", "items": [{"title": "核实项1", "sub": "具体怎么查", "status": "ok|warn"}], "narration": "结尾口播"}\n'
-            "  ]\n"
-            "}\n"
-            "注意：columns 2-4项，chain 2-3项，checklist 2-3项；必须包含 cover 开头和 checklist 结尾。"
+            '  "title": "视频主标题（<=22字）",\n'
+            '  "brand": "Loka World",\n'
+            '  "slogan": "在行动前先看清未来",\n'
+            '  "scenes": [ { "chapter": "...", "type": "...", "badge": "模型模拟", "narration": "...", ... } ]\n'
+            "}"
         )
     return (
-        "You are a Wall Street 3D motion-graphics explainer producer. Turn the report into a tight "
-        "45-65 second narrated storyboard (5-6 scenes).\n\n"
+        "You are a senior documentary-style explainer video producer (black-gold editorial aesthetic).\n"
+        "Turn the simulation report into a **~1:30 (90-second)** narrated script of 6–7 scenes.\n\n"
         "STRICT RULES:\n"
-        "1. Use ONLY numbers and facts from the report. Never invent figures or copy example numbers from this schema.\n"
-        "2. Keep each narration punchy (20-36 English words, spoken documentary style).\n"
-        "3. Vary scene types: cover, vs (head-to-head), columns (3D vertical bars), chain (stacked logic/risk steps), checklist (final takeaways). Only use gauge when the report explicitly states a percentage/probability.\n"
-        "4. Return ONLY valid JSON:\n"
-        "{\n"
-        '  "title": "Short title",\n'
-        '  "scenes": [\n'
-        '    {"type": "cover", "kicker": "LOKA WORLD · BRIEF", "title": "Punchy Title", "subtitle": "Hook line", "watermark": "?", "narration": "..."},\n'
-        '    {"type": "vs", "kicker": "HEAD TO HEAD", "title": "Which path wins?", "left": {"label": "Option A", "value": "$1.06M", "sub": "Net worth"}, "right": {"label": "Option B", "value": "$1.72M", "sub": "Net worth", "win": true}, "narration": "..."},\n'
-        '    {"type": "columns", "kicker": "THE NUMBERS", "title": "Key comparison", "items": [{"label": "A", "value": 100, "display": "$100k", "tone": "purple"}, {"label": "B", "value": 180, "display": "$180k", "tone": "teal"}], "narration": "..."},\n'
-        '    {"type": "chain", "kicker": "KEY RISKS", "title": "What could shift the call", "items": [{"title": "Risk 1", "sub": "Short note", "stat": "23%", "highlight": true}], "narration": "..."},\n'
-        '    {"type": "checklist", "kicker": "BEFORE DECIDING", "title": "3 things to verify first", "items": [{"title": "Check 1", "sub": "How to verify", "status": "ok"}], "narration": "..."}\n'
-        "  ]\n"
-        "}\n"
+        "1. Use ONLY real numbers and facts from the report. Never invent numbers or copy examples.\n"
+        "2. Keep total narration to **205–240 English words** across 6–7 scenes (30–42 words per scene; 15–25 words for the final outro) so spoken runtime lands cleanly near 1:30.\n"
+        "3. Every scene needs a short top-nav `chapter` label (2–3 words) for the golden chapter bar.\n"
+        "4. Vary scene types from these 6 (final scene MUST be `outro`):\n"
+        "   - `arrow`: `left`, `right`, `sub`\n"
+        "   - `hero_stat`: `kicker`, `stat`, `sub`\n"
+        "   - `compare`: `title`, `left`:{label,value,sub,win}, `right`:{label,value,sub,win}\n"
+        "   - `icon_card`: `icon` (coins|shield|users|chart|clock|target), `title`, `sub`, `keyword`\n"
+        "   - `quote`: `line1`, `line2`, `highlight` (substring of line2 to color gold)\n"
+        "   - `outro`: `brand`, `slogan`, `disclaimer`\n"
+        "5. Include `badge` (e.g. \"Simulation\", \"Key Verdict\", \"Risk\").\n"
+        "6. Return ONLY valid JSON: {\"title\": \"...\", \"brand\": \"Loka World\", \"slogan\": \"...\", \"scenes\": [...]}"
     )
 
 
-def _sanitize_storyboard(obj: Any, fallback_title: str, lang: str) -> Optional[Dict[str, Any]]:
+def sanitize_storyboard(obj: Any, fallback_title: str = "Loka Analysis Report",
+                        lang: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if not isinstance(obj, dict) or not isinstance(obj.get("scenes"), list):
         return None
-    valid_types = {"cover", "vs", "columns", "chain", "gauge", "checklist"}
+    detected_lang = lang or obj.get("lang") or _detect_lang(
+        str(obj.get("title") or "") + " " + " ".join(str(s.get("narration") or "") for s in obj["scenes"] if isinstance(s, dict))
+    )
+    icons = {"coins", "shield", "users", "chart", "clock", "target"}
     scenes: List[Dict[str, Any]] = []
-    for raw in obj["scenes"][:7]:
+    for idx, raw in enumerate(obj["scenes"][:9]):
         if not isinstance(raw, dict):
             continue
         stype = str(raw.get("type") or "").strip().lower()
+        if stype not in SCENE_TYPES:
+            stype = "quote"
         narration = re.sub(r"\s+", " ", str(raw.get("narration") or "")).strip()
-        if stype not in valid_types or not narration:
+        if not narration:
             continue
+        chapter = str(raw.get("chapter") or f"第{idx + 1}幕" if detected_lang == "zh" else f"Part {idx + 1}").strip()[:14]
+        badge = str(raw.get("badge") or ("模型模拟" if detected_lang == "zh" else "Simulation")).strip()[:16]
         sc: Dict[str, Any] = {
+            "chapter": chapter,
             "type": stype,
-            "kicker": str(raw.get("kicker") or "").strip()[:48],
-            "title": str(raw.get("title") or fallback_title).strip()[:64],
-            "narration": narration[:320],
+            "badge": badge,
+            "narration": narration[:380],
         }
-        if stype == "cover":
-            sc["subtitle"] = str(raw.get("subtitle") or "").strip()[:110]
-            wm = str(raw.get("watermark") or "?").strip()[:4]
-            sc["watermark"] = wm or "?"
-        elif stype == "vs":
-            left, right = raw.get("left"), raw.get("right")
-            if not isinstance(left, dict) or not isinstance(right, dict):
-                continue
+        if stype == "arrow":
+            sc["left"] = str(raw.get("left") or raw.get("title") or "方案 A").strip()[:22]
+            sc["right"] = str(raw.get("right") or "结果").strip()[:22]
+            sc["sub"] = str(raw.get("sub") or "").strip()[:70]
+        elif stype == "hero_stat":
+            sc["kicker"] = str(raw.get("kicker") or chapter).strip()[:32]
+            sc["stat"] = str(raw.get("stat") or "—").strip()[:22]
+            sc["sub"] = str(raw.get("sub") or "").strip()[:76]
+        elif stype == "compare":
+            L = raw.get("left") if isinstance(raw.get("left"), dict) else {}
+            R = raw.get("right") if isinstance(raw.get("right"), dict) else {}
+            sc["title"] = str(raw.get("title") or chapter).strip()[:48]
             sc["left"] = {
-                "label": str(left.get("label") or "A").strip()[:28],
-                "value": str(left.get("value") or "—").strip()[:24],
-                "sub": str(left.get("sub") or "").strip()[:40],
-                "win": bool(left.get("win")),
+                "label": str(L.get("label") or "A").strip()[:26],
+                "value": str(L.get("value") or "—").strip()[:22],
+                "sub": str(L.get("sub") or "").strip()[:48],
+                "win": bool(L.get("win")),
             }
             sc["right"] = {
-                "label": str(right.get("label") or "B").strip()[:28],
-                "value": str(right.get("value") or "—").strip()[:24],
-                "sub": str(right.get("sub") or "").strip()[:40],
-                "win": bool(right.get("win")),
+                "label": str(R.get("label") or "B").strip()[:26],
+                "value": str(R.get("value") or "—").strip()[:22],
+                "sub": str(R.get("sub") or "").strip()[:48],
+                "win": bool(R.get("win")),
             }
-        elif stype == "columns":
-            items = []
-            tones = ("purple", "teal", "amber", "blue")
-            for i, it in enumerate((raw.get("items") or [])[:4]):
-                if isinstance(it, dict) and it.get("label"):
-                    try:
-                        val = float(it.get("value"))
-                        if not math.isfinite(val):
-                            val = 0.0
-                    except (TypeError, ValueError):
-                        val = 0.0
-                    tone = it.get("tone") if it.get("tone") in tones else tones[i % len(tones)]
-                    items.append({
-                        "label": str(it.get("label") or "").strip()[:24],
-                        "value": val,
-                        "display": str(it.get("display") or f"{val:g}").strip()[:22],
-                        "tone": tone,
-                    })
-            if len(items) < 2:
-                continue
-            sc["items"] = items
-        elif stype == "chain":
-            items = []
-            for it in (raw.get("items") or [])[:3]:
-                if isinstance(it, dict) and (it.get("title") or it.get("text")):
-                    items.append({
-                        "title": str(it.get("title") or it.get("text") or "").strip()[:44],
-                        "sub": str(it.get("sub") or "").strip()[:60],
-                        "stat": str(it.get("stat") or "").strip()[:22],
-                        "highlight": bool(it.get("highlight")),
-                    })
-            if not items:
-                continue
-            sc["items"] = items
-        elif stype == "gauge":
-            try:
-                pct = float(raw.get("percent", 50))
-                if not math.isfinite(pct):
-                    pct = 50.0
-            except (TypeError, ValueError):
-                pct = 50.0
-            sc["percent"] = max(0.0, min(100.0, pct))
-            sc["label"] = str(raw.get("label") or "").strip()[:40]
-            sc["caption"] = str(raw.get("caption") or "").strip()[:80]
-        elif stype == "checklist":
-            items = []
-            for it in (raw.get("items") or [])[:3]:
-                if isinstance(it, dict) and (it.get("title") or it.get("text")):
-                    items.append({
-                        "title": str(it.get("title") or it.get("text") or "").strip()[:44],
-                        "sub": str(it.get("sub") or "").strip()[:68],
-                        "status": "warn" if it.get("status") == "warn" else "ok",
-                    })
-                elif isinstance(it, str) and it.strip():
-                    items.append({"title": it.strip()[:44], "sub": "", "status": "ok"})
-            if not items:
-                continue
-            sc["items"] = items
+        elif stype == "icon_card":
+            ic = str(raw.get("icon") or "chart").strip().lower()
+            sc["icon"] = ic if ic in icons else "chart"
+            sc["title"] = str(raw.get("title") or chapter).strip()[:32]
+            sc["sub"] = str(raw.get("sub") or "").strip()[:76]
+            sc["keyword"] = str(raw.get("keyword") or "").strip()[:16]
+        elif stype == "quote":
+            sc["line1"] = str(raw.get("line1") or raw.get("title") or chapter).strip()[:36]
+            sc["line2"] = str(raw.get("line2") or "").strip()[:40]
+            sc["highlight"] = str(raw.get("highlight") or "").strip()[:20]
+        elif stype == "outro":
+            sc["brand"] = str(raw.get("brand") or obj.get("brand") or "Loka World").strip()[:30]
+            sc["slogan"] = str(raw.get("slogan") or obj.get("slogan") or (
+                "在行动前先看清未来" if detected_lang == "zh" else "Test every decision before you commit"
+            )).strip()[:48]
+            sc["disclaimer"] = str(raw.get("disclaimer") or (
+                "本片模拟数据由模型推断，非现实统计；内容由AI辅助生成，不构成任何建议"
+                if detected_lang == "zh"
+                else "Simulated outcomes are model-based estimates, not financial or legal advice."
+            )).strip()[:100]
         scenes.append(sc)
-    if len(scenes) < 2:
+    if not scenes:
         return None
     return {
         "title": str(obj.get("title") or fallback_title).strip()[:60],
-        "lang": lang,
+        "brand": str(obj.get("brand") or "Loka World").strip()[:30],
+        "slogan": str(obj.get("slogan") or (
+            "在行动前先看清未来" if detected_lang == "zh" else "Test every decision before you commit"
+        )).strip()[:48],
+        "lang": detected_lang,
+        "target_duration_s": TARGET_DURATION_S,
+        "estimated_duration_s": estimate_duration_s(scenes, detected_lang),
         "scenes": scenes,
     }
 
@@ -254,43 +259,59 @@ def _sanitize_storyboard(obj: Any, fallback_title: str, lang: str) -> Optional[D
 def _fallback_storyboard(report_md: str, title: str, lang: str) -> Dict[str, Any]:
     sections = re.split(r"^##\s+", report_md, flags=re.M)[1:]
     bullets: List[str] = []
-    for sec in sections[:4]:
+    for sec in sections[:5]:
         for line in sec.splitlines()[1:]:
             t = re.sub(r"[*_`#>|]", "", line).strip("-• ").strip()
             if len(t) >= 10:
-                bullets.append(t[:72])
-            if len(bullets) >= 6:
+                bullets.append(t[:80])
+            if len(bullets) >= 8:
                 break
-    b1 = bullets[0] if bullets else title
-    b2 = bullets[1] if len(bullets) > 1 else b1
-    acts = bullets[2:5] or [b1]
+    b = lambda i, d="": bullets[i] if i < len(bullets) else d  # noqa: E731
     if lang == "zh":
         scenes = [
-            {"type": "cover", "kicker": "LOKA WORLD · 决策推演", "title": title[:22],
-             "subtitle": "多智能体与蒙特卡洛推演核心解读", "watermark": "?",
-             "narration": f"欢迎收看本篇推演解读：{title}。我们用模拟结果帮你看清关键取舍。"},
-            {"type": "chain", "kicker": "核心发现", "title": "这次推演最关键的结论",
-             "items": [{"title": b1[:36], "sub": "", "stat": "01", "highlight": False},
-                       {"title": b2[:36], "sub": "", "stat": "02", "highlight": True}],
-             "narration": f"先看核心发现：{b1}。同时，{b2}。"},
-            {"type": "checklist", "kicker": "行动清单", "title": "做决定前，先核实这几件事",
-             "items": [{"title": a[:36], "sub": "", "status": "ok"} for a in acts[:3]],
-             "narration": "在做最终决定前，建议重点核实屏幕上的这几项关键条件。感谢观看。"},
+            {"chapter": "核心问题", "type": "arrow", "badge": "模型模拟",
+             "left": "直觉判断", "right": "推演验证", "sub": title[:34],
+             "narration": f"面对{title}，靠直觉做决定往往容易忽略长期代价。我们用多智能体和上万次模拟，把每条路的真实账本摊开来看。"},
+            {"chapter": "核心结论", "type": "icon_card", "badge": "核心结论",
+             "icon": "chart", "title": "模拟给出的首要发现", "sub": b(0, title)[:50], "keyword": "先看底线",
+             "narration": f"先看最核心的发现：{b(0, title)}。这决定了两个方案最本质的取舍方向。"},
+            {"chapter": "关键对比", "type": "icon_card", "badge": "模型模拟",
+             "icon": "coins", "title": "方案之间的真实差距", "sub": b(1, b(0, title))[:50], "keyword": "量化差距",
+             "narration": f"进一步拆开看：{b(1, b(0, title))}。把隐性成本算进去之后，差距会比表面上更清楚。"},
+            {"chapter": "风险与摩擦", "type": "icon_card", "badge": "现实摩擦",
+             "icon": "shield", "title": "不能忽视的下行压力", "sub": b(2, "极端情景下的现金流与现实阻力")[:50], "keyword": "防清零",
+             "narration": f"在多轮推演里，真正容易打翻原计划的往往不是平均值，而是最坏情景下的风险：{b(2, '需要提前预留安全垫')}。"},
+            {"chapter": "行动清单", "type": "quote", "badge": "行动建议",
+             "line1": "做决定前先核实关键假设", "line2": "把不确定变成可验证的数字", "highlight": "可验证的数字",
+             "narration": f"所以在拍板之前，建议优先核实：{b(3, '最关键的金额、时间和外部承诺')}。把关键变量落到实处再行动。"},
+            {"chapter": "结语", "type": "outro", "badge": "Loka World",
+             "brand": "Loka World", "slogan": "在行动前先看清未来",
+             "disclaimer": "本片模拟数据由模型推断，非现实统计；内容由AI辅助生成，不构成任何建议",
+             "narration": "世界从不奖励盲目冲动，只奖励清醒的判断力。这里是 Loka World，在行动前先看清未来。"},
         ]
     else:
         scenes = [
-            {"type": "cover", "kicker": "LOKA WORLD · BRIEF", "title": title[:36],
-             "subtitle": "Key takeaways from multi-agent simulation", "watermark": "?",
-             "narration": f"Here is the executive briefing for {title}."},
-            {"type": "chain", "kicker": "KEY FINDINGS", "title": "What the simulation shows",
-             "items": [{"title": b1[:42], "sub": "", "stat": "01", "highlight": False},
-                       {"title": b2[:42], "sub": "", "stat": "02", "highlight": True}],
-             "narration": f"First, {b1}. In addition, {b2}."},
-            {"type": "checklist", "kicker": "NEXT STEPS", "title": "Verify before deciding",
-             "items": [{"title": a[:42], "sub": "", "status": "ok"} for a in acts[:3]],
-             "narration": "Before making your final call, verify these key conditions first."},
+            {"chapter": "The Choice", "type": "arrow", "badge": "Simulation",
+             "left": "Intuition", "right": "Simulation", "sub": title[:48],
+             "narration": f"When facing {title}, intuition alone hides long-term trade-offs. We ran thousands of simulated lives to see how each path actually plays out."},
+            {"chapter": "Key Verdict", "type": "icon_card", "badge": "Key Verdict",
+             "icon": "chart", "title": "Primary finding", "sub": b(0, title)[:60], "keyword": "Trade-off",
+             "narration": f"Start with the core result: {b(0, title)}. That frames the real choice ahead."},
+            {"chapter": "Comparison", "type": "icon_card", "badge": "Simulation",
+             "icon": "coins", "title": "How the paths diverge", "sub": b(1, b(0, title))[:60], "keyword": "The Gap",
+             "narration": f"Looking closer at the numbers: {b(1, b(0, title))}. Once hidden costs are included, the gap becomes much clearer."},
+            {"chapter": "Downside", "type": "icon_card", "badge": "Risk",
+             "icon": "shield", "title": "What could break the plan", "sub": b(2, "Tail risk and real-world friction")[:60], "keyword": "Tail Risk",
+             "narration": f"What reverses decisions is rarely the median—it is the downside tail: {b(2, 'build a real buffer before committing')}."},
+            {"chapter": "Verify First", "type": "quote", "badge": "Next Steps",
+             "line1": "Verify the key assumptions first", "line2": "Turn guesswork into real numbers", "highlight": "real numbers",
+             "narration": f"Before you commit, verify the highest-leverage assumptions: {b(3, 'confirm actual quotes, timelines, and commitments')}."},
+            {"chapter": "Closing", "type": "outro", "badge": "Loka World",
+             "brand": "Loka World", "slogan": "Test every decision before you commit",
+             "disclaimer": "Simulated outcomes are model-based estimates, not financial or legal advice.",
+             "narration": "Good decisions come from seeing the mechanics before you commit. This is Loka World."},
         ]
-    return {"title": title[:60], "lang": lang, "scenes": scenes}
+    return sanitize_storyboard({"title": title[:60], "scenes": scenes}, title, lang)
 
 
 def generate_storyboard(report_md: str, complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
@@ -299,7 +320,7 @@ def generate_storyboard(report_md: str, complete_fn: Optional[CompleteFn] = None
     if complete_fn is None:
         try:
             from .llm_adapter import complete as _c
-            complete_fn = lambda s, u: _c(s, u, temperature=0.35, max_tokens=2400)  # noqa: E731
+            complete_fn = lambda s, u: _c(s, u, temperature=0.35, max_tokens=2800)  # noqa: E731
         except Exception:
             complete_fn = None
     if complete_fn is not None:
@@ -311,12 +332,47 @@ def generate_storyboard(report_md: str, complete_fn: Optional[CompleteFn] = None
             m = _JSON_RE.search(raw or "")
             if m:
                 parsed = json.loads(m.group(0))
-                sb = _sanitize_storyboard(parsed, title, lang)
-                if sb:
+                sb = sanitize_storyboard(parsed, title, lang)
+                if sb and len(sb["scenes"]) >= 3:
                     return sb
         except Exception as e:
             logger.warning(f"report_video: storyboard LLM failed, using fallback: {e}")
     return _fallback_storyboard(core_md, title, lang)
+
+
+def load_saved_script(project_dir: Path) -> Optional[Dict[str, Any]]:
+    p = project_dir / SCRIPT_FILENAME
+    if not p.exists():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return sanitize_storyboard(data)
+    except Exception:
+        return None
+
+
+def save_script(project_dir: Path, storyboard: Dict[str, Any]) -> Dict[str, Any]:
+    clean = sanitize_storyboard(storyboard)
+    if not clean:
+        raise ValueError("Invalid storyboard: at least one scene with narration is required")
+    (project_dir / SCRIPT_FILENAME).write_text(
+        json.dumps(clean, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return clean
+
+
+def ensure_script(project_dir: Path, *, force: bool = False,
+                  complete_fn: Optional[CompleteFn] = None) -> Dict[str, Any]:
+    if not force:
+        saved = load_saved_script(project_dir)
+        if saved:
+            return saved
+    report_path = project_dir / "05c_report.md"
+    if not report_path.exists():
+        raise FileNotFoundError("05c_report.md not found")
+    sb = generate_storyboard(report_path.read_text(encoding="utf-8"), complete_fn=complete_fn)
+    return save_script(project_dir, sb)
 
 
 # ────────────────────────────────────────────────────────── edge-tts audio ──
@@ -358,7 +414,7 @@ def _build_caption_chunks(text: str, cues: List[Dict[str, Any]], audio_dur: floa
     if not parts:
         return [{"start": 0.0, "end": round(audio_dur, 3), "text": text}]
     merged: List[str] = []
-    limit = 22 if lang == "zh" else 54
+    limit = 22 if lang == "zh" else 56
     for p in parts:
         if merged and len(merged[-1]) + len(p) <= limit:
             merged[-1] += ("" if lang == "zh" else " ") + p
@@ -374,13 +430,18 @@ def _build_caption_chunks(text: str, cues: List[Dict[str, Any]], audio_dur: floa
     return out
 
 
-def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path,
-                     voice: Optional[str] = None) -> Tuple[Path, float]:
+def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path) -> Tuple[Path, float]:
+    """Fixed-voice edge-tts synthesis with gentle padding toward TARGET_DURATION_S (90s)."""
     lang = storyboard.get("lang") or "zh"
     voices = list(DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"]))
-    if voice:
-        voices = [voice] + [v for v in voices if v != voice]
-    rate = "+5%" if lang == "zh" else "+2%"
+    # Pick a slightly brisker rate if user wrote a long script so it still stays near ~1:30
+    est = estimate_duration_s(storyboard["scenes"], lang)
+    if est > 102:
+        rate = "+12%" if lang == "zh" else "+10%"
+    elif est > 94:
+        rate = "+8%" if lang == "zh" else "+6%"
+    else:
+        rate = "+3%" if lang == "zh" else "+1%"
 
     async def _run_all():
         results = []
@@ -407,11 +468,17 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path,
     finally:
         loop.close()
 
+    raw_durs = [_probe_duration(mp3) for mp3, _ in scene_files]
+    raw_sum = sum(raw_durs)
+    n_scenes = max(1, len(raw_durs))
+    # Gently adjust inter-scene breathing room (0.35s .. 1.8s) to land close to 1:30
+    desired_pad = (TARGET_DURATION_S - raw_sum) / n_scenes
+    pad_s = max(0.35, min(1.80, desired_pad))
+
     padded_wavs: List[Path] = []
     t_cursor = 0.0
-    for idx, (sc, (mp3, cues)) in enumerate(zip(storyboard["scenes"], scene_files)):
-        audio_dur = _probe_duration(mp3)
-        scene_dur = round(max(2.6, audio_dur + SCENE_PAD_S), 3)
+    for idx, (sc, (mp3, cues), audio_dur) in enumerate(zip(storyboard["scenes"], scene_files, raw_durs)):
+        scene_dur = round(max(2.6, audio_dur + pad_s), 3)
         sc["start_s"] = round(t_cursor, 3)
         sc["duration_s"] = scene_dur
         sc["end_s"] = round(t_cursor + scene_dur, 3)
@@ -442,12 +509,14 @@ def synthesize_audio(storyboard: Dict[str, Any], work_dir: Path,
     return master_wav, round(t_cursor, 3)
 
 
-# ──────────────────────────────────────── 3D Studio-Lit HTML/CSS Templates ──
+# ─────────────────────────────────── Black-Gold Editorial 16:9 Template ──
 
 def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> str:
-    """1280x720 3D perspective studio-lit stage inspired by wallstreet-explainer."""
+    """1280x720 black-gold editorial template with golden chapter progress bar."""
     payload_json = json.dumps({
         "title": storyboard["title"],
+        "brand": storyboard.get("brand") or "Loka World",
+        "slogan": storyboard.get("slogan") or "",
         "lang": storyboard.get("lang") or "zh",
         "totalDuration": total_duration_s,
         "scenes": storyboard["scenes"],
@@ -463,9 +532,9 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
     width: {VIDEO_WIDTH}px;
     height: {VIDEO_HEIGHT}px;
     overflow: hidden;
-    background: #101320;
-    color: #F4F6FB;
-    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Inter", -apple-system, sans-serif;
+    background: #0B0A09;
+    color: #F5F2EB;
+    font-family: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, "Noto Sans CJK SC", "Microsoft YaHei", serif;
     -webkit-font-smoothing: antialiased;
   }}
   .stage {{
@@ -473,573 +542,519 @@ def build_player_html(storyboard: Dict[str, Any], total_duration_s: float) -> st
     width: {VIDEO_WIDTH}px;
     height: {VIDEO_HEIGHT}px;
     background:
-      radial-gradient(880px 520px at 50% 8%, rgba(129, 140, 248, 0.24), transparent 64%),
-      radial-gradient(620px 420px at 84% 78%, rgba(45, 212, 191, 0.14), transparent 66%),
-      radial-gradient(560px 380px at 14% 72%, rgba(251, 146, 60, 0.10), transparent 66%),
-      linear-gradient(168deg, #1A1F35 0%, #121626 52%, #0B0E1A 100%);
-    padding: 44px 72px 104px 72px;
+      radial-gradient(760px 440px at 50% 48%, rgba(245, 176, 65, 0.13), transparent 68%),
+      radial-gradient(640px 380px at 18% 82%, rgba(180, 120, 40, 0.08), transparent 65%),
+      linear-gradient(180deg, #0D0C0B 0%, #151311 48%, #090807 100%);
+    padding: 30px 64px 96px 64px;
     display: flex;
     flex-direction: column;
-    perspective: 1150px;
   }}
-  /* Subtle studio light beam + vignette */
-  .beam {{
+  .vignette {{
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(125deg, rgba(255,255,255,0.05) 0%, transparent 32%, rgba(255,255,255,0.025) 56%, transparent 78%),
-      radial-gradient(ellipse at center, transparent 58%, rgba(4, 6, 14, 0.62) 100%);
+    background: radial-gradient(ellipse at center, transparent 52%, rgba(0, 0, 0, 0.72) 100%);
     pointer-events: none;
   }}
-  .progress-rail {{
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 4px;
-    background: rgba(255,255,255,0.09);
-    z-index: 20;
-  }}
-  .progress-fill {{
-    height: 100%;
-    width: 0%;
-    background: linear-gradient(90deg, #818CF8, #38BDF8, #34D399);
-    box-shadow: 0 0 12px rgba(129,140,248,0.8);
-  }}
-  .topbar {{
+
+  /* ── Top Brand + Golden Chapter Navigation Bar ── */
+  .header {{
     position: relative;
-    z-index: 5;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+    z-index: 10;
     margin-bottom: 18px;
   }}
-  .kicker-pill {{
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.10em;
-    color: #A5B4FC;
-    text-transform: uppercase;
+  .brand-row {{
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 14px;
   }}
-  .counter {{
+  .brand-left {{
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }}
+  .brand-name {{
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #F5F2EB;
+  }}
+  .brand-slogan {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    color: #D4A152;
+    letter-spacing: 0.06em;
+  }}
+  .brand-time {{
+    font-family: "Inter", "Noto Sans CJK SC", monospace;
+    font-size: 13px;
+    color: rgba(245, 242, 235, 0.45);
+    font-variant-numeric: tabular-nums;
+  }}
+  .chapters {{
+    display: flex;
+    gap: 10px;
+    width: 100%;
+  }}
+  .ch-item {{
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }}
+  .ch-label {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: 14px;
     font-weight: 700;
-    letter-spacing: 0.14em;
-    color: rgba(226,232,240,0.55);
+    color: rgba(245, 242, 235, 0.42);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }}
-  .scene-title {{
-    position: relative;
-    z-index: 5;
-    font-size: 38px;
-    font-weight: 900;
-    letter-spacing: -0.02em;
-    color: #FFFFFF;
-    text-shadow: 0 6px 24px rgba(0,0,0,0.45);
-    margin-bottom: 24px;
+  .ch-item.is-done .ch-label {{ color: rgba(245, 242, 235, 0.74); }}
+  .ch-item.is-active .ch-label {{ color: #F5B041; }}
+  .ch-rail {{
+    height: 3px;
+    width: 100%;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 2px;
+    overflow: hidden;
   }}
-  .body {{
+  .ch-fill {{
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #D98E26, #F8C466);
+    box-shadow: 0 0 8px rgba(245, 176, 65, 0.65);
+  }}
+
+  /* ── Main Center Canvas ── */
+  .canvas {{
     position: relative;
     z-index: 5;
     flex: 1;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    transform-style: preserve-3d;
-  }}
-
-  /* ── 1. COVER (3D tilted bold display + giant watermark) ── */
-  .cover-wrap {{
-    position: relative;
-    width: 100%;
-    height: 100%;
-    display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    text-align: center;
-  }}
-  .cover-wm {{
-    position: absolute;
-    font-size: 380px;
-    font-weight: 900;
-    line-height: 1;
-    color: rgba(129, 140, 248, 0.16);
-    transform: rotate(10deg) translate(160px, -10px);
-    filter: drop-shadow(0 24px 50px rgba(0,0,0,0.55));
-    user-select: none;
-  }}
-  .cover-title {{
-    position: relative;
-    font-size: 66px;
-    font-weight: 900;
-    line-height: 1.15;
-    letter-spacing: -0.025em;
-    max-width: 980px;
-    background: linear-gradient(180deg, #FFFFFF 15%, #C7D2FE 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 14px 28px rgba(0,0,0,0.72));
-    transform: rotate(-2.2deg);
-    margin-bottom: 24px;
-  }}
-  .cover-sub {{
-    position: relative;
-    font-size: 22px;
-    font-weight: 600;
-    color: #E2E8F0;
-    background: rgba(15, 20, 38, 0.62);
-    border: 1px solid rgba(165, 180, 252, 0.28);
-    border-radius: 999px;
-    padding: 10px 28px;
-    box-shadow: 0 14px 32px rgba(0,0,0,0.45);
   }}
 
-  /* ── 2. VS (3D tilted dual cards + metallic VS orb) ── */
-  .vs-stage {{
-    position: relative;
-    width: 100%;
-    max-width: 980px;
+  /* 1. ARROW: [Left] ──→ [Right] */
+  .arrow-row {{
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 36px;
-    perspective: 1100px;
+    margin-bottom: 24px;
   }}
-  .vs-card {{
-    flex: 1;
-    min-height: 310px;
-    border-radius: 26px;
-    padding: 36px 34px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
+  .glass-box {{
+    min-width: 280px;
+    padding: 30px 44px;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(245, 242, 235, 0.16);
+    box-shadow: 0 24px 54px rgba(0, 0, 0, 0.55);
     text-align: center;
-    border-top: 2px solid rgba(255,255,255,0.28);
-    border-left: 1.5px solid rgba(255,255,255,0.14);
-    box-shadow: 0 32px 64px rgba(0,0,0,0.62), inset 0 1px 0 rgba(255,255,255,0.18);
-  }}
-  .vs-card.left {{
-    background: linear-gradient(155deg, #2A2E3F 0%, #161822 100%);
-    transform: rotateY(12deg) rotateZ(-2.2deg);
-  }}
-  .vs-card.right {{
-    background: linear-gradient(155deg, #5B63B7 0%, #31377A 100%);
-    transform: rotateY(-12deg) rotateZ(2.2deg);
-  }}
-  .vs-card.is-win {{
-    background: linear-gradient(155deg, #6366F1 0%, #3730A3 55%, #1E1B4B 100%);
-    box-shadow: 0 32px 72px rgba(79, 70, 229, 0.45), 0 0 0 1.5px rgba(165,180,252,0.45);
-  }}
-  .vs-label {{
-    font-size: 24px;
-    font-weight: 800;
-    color: rgba(255,255,255,0.88);
-    margin-bottom: 14px;
-  }}
-  .vs-val {{
-    font-size: 62px;
+    font-size: 52px;
     font-weight: 900;
+    color: #FFFFFF;
+    letter-spacing: 0.02em;
+  }}
+  .glass-box.gold {{
+    border-color: rgba(245, 176, 65, 0.45);
+    color: #F5B041;
+    background: rgba(245, 176, 65, 0.08);
+  }}
+  .arrow-svg {{
+    width: 150px;
+    height: 44px;
+    filter: drop-shadow(0 0 12px rgba(245, 176, 65, 0.55));
+  }}
+  .scene-sub {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 21px;
+    color: rgba(245, 242, 235, 0.78);
+    text-align: center;
+    max-width: 860px;
+    line-height: 1.45;
+  }}
+
+  /* 2. HERO STAT: Giant amber-gold number */
+  .stat-wrap {{
+    text-align: center;
+  }}
+  .stat-kicker {{
+    font-size: 28px;
+    font-style: italic;
+    font-weight: 700;
+    color: #E2B366;
+    margin-bottom: 10px;
+    letter-spacing: 0.04em;
+  }}
+  .stat-mega {{
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
+    font-size: 132px;
+    font-weight: 900;
+    line-height: 1.05;
     letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
-    color: #FFFFFF;
-    text-shadow: 0 8px 20px rgba(0,0,0,0.45);
-    margin-bottom: 12px;
-  }}
-  .vs-sub {{
-    font-size: 16px;
-    font-weight: 600;
-    color: rgba(226,232,240,0.78);
-  }}
-  .vs-badge {{
-    position: absolute;
-    z-index: 10;
-    width: 78px;
-    height: 78px;
-    border-radius: 50%;
-    background: radial-gradient(circle at 32% 28%, #FFFFFF 0%, #94A3B8 48%, #334155 100%);
-    color: #0F172A;
-    font-size: 28px;
-    font-weight: 900;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 14px 36px rgba(0,0,0,0.7), 0 0 0 4px rgba(255,255,255,0.16);
+    background: linear-gradient(180deg, #FDE3A7 0%, #F5B041 55%, #C77E1A 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 16px 36px rgba(245, 176, 65, 0.28));
+    margin-bottom: 18px;
   }}
 
-  /* ── 3. COLUMNS (3D beveled vertical rising bars) ── */
-  .col-stage {{
-    width: 100%;
-    max-width: 960px;
-    height: 360px;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 44px;
-    padding: 36px 40px 26px;
-    border-bottom: 2px solid rgba(165, 180, 252, 0.22);
-    transform: rotateX(4deg) rotateZ(-0.8deg);
-  }}
-  .col-item {{
-    flex: 1;
-    max-width: 190px;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-  }}
-  .col-val {{
-    font-size: 26px;
-    font-weight: 900;
-    font-variant-numeric: tabular-nums;
-    color: #FFFFFF;
-    text-shadow: 0 4px 14px rgba(0,0,0,0.55);
-    margin-bottom: 10px;
-    white-space: nowrap;
-  }}
-  .col-bar {{
-    width: 100%;
-    min-height: 24px;
-    border-radius: 14px 14px 4px 4px;
-    border-top: 2px solid rgba(255,255,255,0.45);
-    border-left: 1.5px solid rgba(255,255,255,0.22);
-    box-shadow: 12px 24px 40px rgba(0,0,0,0.55), inset -10px 0 18px rgba(0,0,0,0.22);
-  }}
-  .col-bar.t-purple {{ background: linear-gradient(135deg, #A5B4FC 0%, #6366F1 48%, #3730A3 100%); }}
-  .col-bar.t-teal   {{ background: linear-gradient(135deg, #6EE7B7 0%, #14B8A6 48%, #0F766E 100%); }}
-  .col-bar.t-amber  {{ background: linear-gradient(135deg, #FDE68A 0%, #F59E0B 48%, #B45309 100%); }}
-  .col-bar.t-blue   {{ background: linear-gradient(135deg, #93C5FD 0%, #3B82F6 48%, #1D4ED8 100%); }}
-  .col-lbl {{
-    margin-top: 14px;
-    font-size: 17px;
-    font-weight: 700;
-    color: #CBD5E1;
-    text-align: center;
-  }}
-
-  /* ── 4. CHAIN (3D stacked domino cards) ── */
-  .chain-stage {{
+  /* 3. ICON CARD: Wide frosted glass card with icon + title/sub + gold keyword */
+  .icard {{
     width: 100%;
     max-width: 920px;
     display: flex;
-    flex-direction: column;
-    gap: 20px;
-    transform: rotateY(-5deg) rotateZ(-1.2deg);
-  }}
-  .chain-card {{
-    display: flex;
     align-items: center;
-    gap: 22px;
-    padding: 22px 28px;
-    border-radius: 18px;
-    background: linear-gradient(135deg, rgba(45, 53, 84, 0.90) 0%, rgba(22, 27, 45, 0.94) 100%);
-    border-top: 1.5px solid rgba(255,255,255,0.26);
-    border-left: 1.5px solid rgba(255,255,255,0.14);
-    box-shadow: 0 22px 44px rgba(0,0,0,0.58);
+    gap: 32px;
+    padding: 38px 44px;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(245, 242, 235, 0.16);
+    box-shadow: 0 28px 60px rgba(0, 0, 0, 0.58);
   }}
-  .chain-card.is-hi {{
-    background: linear-gradient(135deg, rgba(180, 115, 58, 0.88) 0%, rgba(92, 52, 26, 0.94) 100%);
-    border-top-color: rgba(253, 224, 71, 0.55);
-  }}
-  .chain-num {{
-    flex: 0 0 46px;
-    height: 46px;
-    border-radius: 12px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.24), rgba(255,255,255,0.06));
-    border: 1px solid rgba(255,255,255,0.25);
+  .icard-ico {{
+    flex: 0 0 84px;
+    height: 84px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(245, 176, 65, 0.55);
+    background: rgba(245, 176, 65, 0.09);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 22px;
+    color: #F5B041;
+  }}
+  .icard-ico svg {{ width: 38px; height: 38px; }}
+  .icard-mid {{ flex: 1; }}
+  .icard-t {{
+    font-size: 38px;
     font-weight: 900;
     color: #FFFFFF;
+    margin-bottom: 10px;
+    line-height: 1.25;
   }}
-  .chain-mid {{ flex: 1; }}
-  .chain-t {{ font-size: 23px; font-weight: 800; color: #FFFFFF; margin-bottom: 4px; }}
-  .chain-s {{ font-size: 15px; color: rgba(226,232,240,0.78); }}
-  .chain-stat {{
-    font-size: 32px;
+  .icard-s {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 20px;
+    line-height: 1.5;
+    color: rgba(245, 242, 235, 0.72);
+  }}
+  .icard-kw {{
+    flex: 0 0 auto;
+    font-size: 54px;
     font-weight: 900;
-    font-variant-numeric: tabular-nums;
-    color: #FDE68A;
-    text-shadow: 0 4px 12px rgba(0,0,0,0.45);
+    color: #F5B041;
+    letter-spacing: 0.02em;
+    text-shadow: 0 6px 24px rgba(245, 176, 65, 0.28);
+    padding-left: 12px;
   }}
 
-  /* ── 5. GAUGE (3D glowing donut ring) ── */
-  .gauge-stage {{
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 56px;
-    width: 100%;
-    max-width: 960px;
-  }}
-  .gauge-ring {{
-    position: relative;
-    width: 280px;
-    height: 280px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    filter: drop-shadow(0 24px 44px rgba(0,0,0,0.65));
-  }}
-  .gauge-center {{
-    position: absolute;
+  /* 4. COMPARE: Dual black-gold option cards */
+  .cmp-title {{
+    font-size: 34px;
+    font-weight: 900;
+    color: #F5F2EB;
+    margin-bottom: 28px;
     text-align: center;
   }}
-  .gauge-pct {{
+  .cmp-grid {{
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px;
+  }}
+  .cmp-card {{
+    padding: 36px 34px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(245, 242, 235, 0.14);
+    box-shadow: 0 24px 52px rgba(0, 0, 0, 0.55);
+    text-align: center;
+  }}
+  .cmp-card.is-win {{
+    background: linear-gradient(180deg, rgba(245, 176, 65, 0.14) 0%, rgba(245, 176, 65, 0.04) 100%);
+    border-color: rgba(245, 176, 65, 0.55);
+  }}
+  .cmp-lbl {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 21px;
+    font-weight: 700;
+    color: rgba(245, 242, 235, 0.80);
+    margin-bottom: 16px;
+  }}
+  .cmp-val {{
+    font-family: "Inter", "Noto Sans CJK SC", sans-serif;
     font-size: 62px;
     font-weight: 900;
     font-variant-numeric: tabular-nums;
     color: #FFFFFF;
-    line-height: 1;
+    margin-bottom: 12px;
   }}
-  .gauge-sub {{
-    margin-top: 8px;
-    font-size: 15px;
-    font-weight: 700;
-    color: #FDE68A;
-  }}
-  .gauge-info {{
-    max-width: 460px;
-  }}
-  .gauge-cap {{
-    font-size: 26px;
-    font-weight: 800;
-    line-height: 1.4;
-    color: #F8FAFC;
+  .cmp-card.is-win .cmp-val {{ color: #F5B041; }}
+  .cmp-sub {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 17px;
+    color: rgba(245, 242, 235, 0.65);
   }}
 
-  /* ── 6. CHECKLIST (3D glass verdict pills) ── */
-  .chk-stage {{
-    width: 100%;
-    max-width: 920px;
+  /* 5. QUOTE: Two-line bold serif punchline */
+  .quote-wrap {{
+    text-align: center;
+    max-width: 1020px;
+  }}
+  .quote-line {{
+    font-size: 58px;
+    font-weight: 900;
+    line-height: 1.38;
+    color: #FFFFFF;
+    letter-spacing: 0.02em;
+    text-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
+  }}
+  .quote-gold {{ color: #F5B041; }}
+
+  /* 6. OUTRO: Brand + gold line + slogan + disclaimer */
+  .outro-wrap {{
+    text-align: center;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    transform: rotateY(4deg) rotateZ(-0.8deg);
-  }}
-  .chk-card {{
-    display: flex;
     align-items: center;
-    gap: 20px;
-    padding: 20px 28px;
-    border-radius: 18px;
-    background: linear-gradient(135deg, rgba(38, 46, 74, 0.90) 0%, rgba(19, 23, 39, 0.95) 100%);
-    border-top: 1.5px solid rgba(255,255,255,0.24);
-    border-left: 1.5px solid rgba(255,255,255,0.12);
-    box-shadow: 0 20px 42px rgba(0,0,0,0.56);
   }}
-  .chk-dot {{
-    flex: 0 0 38px;
-    height: 38px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
+  .outro-brand {{
+    font-size: 66px;
     font-weight: 900;
-    color: #06281E;
-    background: radial-gradient(circle at 30% 30%, #A7F3D0, #10B981);
-    box-shadow: 0 0 20px rgba(16, 185, 129, 0.65);
+    color: #FFFFFF;
+    letter-spacing: 0.03em;
+    margin-bottom: 18px;
   }}
-  .chk-dot.warn {{
-    color: #422006;
-    background: radial-gradient(circle at 30% 30%, #FDE68A, #F59E0B);
-    box-shadow: 0 0 20px rgba(245, 158, 11, 0.65);
+  .outro-line {{
+    width: 240px;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #F5B041, transparent);
+    margin-bottom: 22px;
   }}
-  .chk-t {{ font-size: 22px; font-weight: 800; color: #FFFFFF; margin-bottom: 3px; }}
-  .chk-s {{ font-size: 15px; color: #CBD5E1; }}
+  .outro-slogan {{
+    font-size: 38px;
+    font-weight: 800;
+    color: #F5B041;
+    letter-spacing: 0.04em;
+    margin-bottom: 42px;
+  }}
+  .outro-disc {{
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    color: rgba(245, 242, 235, 0.45);
+    letter-spacing: 0.02em;
+  }}
 
-  /* ── Cinema subtitle bar ── */
+  /* ── Bottom-left source badge (matches • 作者模拟) ── */
+  .src-badge {{
+    position: absolute;
+    left: 64px;
+    bottom: 92px;
+    z-index: 12;
+    font-family: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    color: #E2B366;
+    padding: 5px 12px;
+    border-radius: 6px;
+    background: rgba(15, 13, 10, 0.72);
+    border: 1px solid rgba(245, 176, 65, 0.32);
+  }}
+
+  /* ── Bottom single-language frameless cinema subtitle ── */
   .caption-bar {{
     position: absolute;
-    left: 64px; right: 64px; bottom: 26px;
+    left: 64px;
+    right: 64px;
+    bottom: 28px;
     z-index: 15;
     text-align: center;
   }}
   .caption-text {{
-    display: inline-block;
-    padding: 8px 22px;
-    border-radius: 10px;
-    background: rgba(8, 11, 20, 0.72);
-    border: 1px solid rgba(255,255,255,0.12);
-    font-size: 22px;
-    font-weight: 700;
+    font-family: "Noto Serif CJK SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", serif;
+    font-size: 28px;
+    font-weight: 800;
     line-height: 1.35;
     color: #FFFFFF;
-    text-shadow: 0 2px 8px rgba(0,0,0,0.85);
-    box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+    text-shadow: 0 3px 14px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.95);
+    letter-spacing: 0.02em;
   }}
 </style>
 </head>
 <body>
   <div class="stage">
-    <div class="progress-rail"><div class="progress-fill" id="prog"></div></div>
-    <div class="beam"></div>
-    <div class="topbar">
-      <div class="kicker-pill" id="kicker">LOKA WORLD</div>
-      <div class="counter" id="counter">01 / 01</div>
+    <div class="vignette"></div>
+    <div class="header">
+      <div class="brand-row">
+        <div class="brand-left">
+          <span class="brand-name" id="brandName">Loka World</span>
+          <span class="brand-slogan" id="brandSlogan"></span>
+        </div>
+        <div class="brand-time" id="timeCode">00:00 / 01:30</div>
+      </div>
+      <div class="chapters" id="chapters"></div>
     </div>
-    <div class="scene-title" id="stitle"></div>
-    <div class="body" id="body"></div>
+    <div class="canvas" id="canvas"></div>
+    <div class="src-badge" id="srcBadge"></div>
     <div class="caption-bar"><span class="caption-text" id="caption"></span></div>
   </div>
 <script>
 const DATA = {payload_json};
-const kickerEl = document.getElementById('kicker');
-const counterEl = document.getElementById('counter');
-const titleEl = document.getElementById('stitle');
-const bodyEl = document.getElementById('body');
+const brandNameEl = document.getElementById('brandName');
+const brandSloganEl = document.getElementById('brandSlogan');
+const timeCodeEl = document.getElementById('timeCode');
+const chaptersEl = document.getElementById('chapters');
+const canvasEl = document.getElementById('canvas');
+const srcBadgeEl = document.getElementById('srcBadge');
 const captionEl = document.getElementById('caption');
-const progEl = document.getElementById('prog');
 let lastIdx = -1;
+
+const ICONS = {{
+  coins: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+  target: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+}};
 
 function esc(s) {{
   return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+function fmtTime(sec) {{
+  const s = Math.max(0, Math.floor(sec));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 }}
 function easeOut(x) {{
   const t = Math.max(0, Math.min(1, x));
   return 1 - Math.pow(1 - t, 3);
 }}
 
+brandNameEl.textContent = DATA.brand || 'Loka World';
+brandSloganEl.textContent = DATA.slogan ? '— ' + DATA.slogan : '';
+chaptersEl.innerHTML = DATA.scenes.map((sc, i) => `
+  <div class="ch-item" data-i="${{i}}">
+    <div class="ch-label">${{esc(sc.chapter || ('0' + (i + 1)))}}</div>
+    <div class="ch-rail"><div class="ch-fill"></div></div>
+  </div>`).join('');
+
 function renderScene(sc) {{
-  kickerEl.textContent = sc.kicker || 'LOKA WORLD';
-  if (sc.type === 'cover') {{
-    titleEl.style.display = 'none';
-    bodyEl.innerHTML = `
-      <div class="cover-wrap">
-        <div class="cover-wm anim" data-d="0">${{esc(sc.watermark || '?')}}</div>
-        <div class="cover-title anim" data-d="0.06">${{esc(sc.title)}}</div>
-        ${{sc.subtitle ? `<div class="cover-sub anim" data-d="0.18">${{esc(sc.subtitle)}}</div>` : ''}}
-      </div>`;
-  }} else if (sc.type === 'vs') {{
-    titleEl.style.display = 'block';
-    titleEl.textContent = sc.title || '';
+  srcBadgeEl.textContent = sc.badge ? '• ' + sc.badge : '';
+  srcBadgeEl.style.display = (sc.badge && sc.type !== 'outro') ? 'block' : 'none';
+
+  if (sc.type === 'arrow') {{
+    canvasEl.innerHTML = `
+      <div class="arrow-row">
+        <div class="glass-box anim" data-d="0.04">${{esc(sc.left)}}</div>
+        <svg class="arrow-svg anim" data-d="0.18" viewBox="0 0 150 44" fill="none">
+          <line x1="6" y1="22" x2="132" y2="22" stroke="#F5B041" stroke-width="5" stroke-linecap="round"/>
+          <polyline points="116,8 136,22 116,36" stroke="#F5B041" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="glass-box gold anim" data-d="0.28">${{esc(sc.right)}}</div>
+      </div>
+      ${{sc.sub ? `<div class="scene-sub anim" data-d="0.38">${{esc(sc.sub)}}</div>` : ''}}
+    `;
+  }} else if (sc.type === 'hero_stat') {{
+    canvasEl.innerHTML = `
+      <div class="stat-wrap">
+        <div class="stat-kicker anim" data-d="0.04">${{esc(sc.kicker)}}</div>
+        <div class="stat-mega anim" data-d="0.12">${{esc(sc.stat)}}</div>
+        ${{sc.sub ? `<div class="scene-sub anim" data-d="0.26">${{esc(sc.sub)}}</div>` : ''}}
+      </div>
+    `;
+  }} else if (sc.type === 'icon_card') {{
+    const ico = ICONS[sc.icon] || ICONS.chart;
+    canvasEl.innerHTML = `
+      <div class="icard anim" data-d="0.06">
+        <div class="icard-ico">${{ico}}</div>
+        <div class="icard-mid">
+          <div class="icard-t">${{esc(sc.title)}}</div>
+          ${{sc.sub ? `<div class="icard-s">${{esc(sc.sub)}}</div>` : ''}}
+        </div>
+        ${{sc.keyword ? `<div class="icard-kw anim" data-d="0.24">${{esc(sc.keyword)}}</div>` : ''}}
+      </div>
+    `;
+  }} else if (sc.type === 'compare') {{
     const L = sc.left || {{}}, R = sc.right || {{}};
-    bodyEl.innerHTML = `
-      <div class="vs-stage">
-        <div class="vs-card left ${{L.win ? 'is-win' : ''}} anim" data-d="0.08">
-          <div class="vs-label">${{esc(L.label)}}</div>
-          <div class="vs-val">${{esc(L.value)}}</div>
-          <div class="vs-sub">${{esc(L.sub)}}</div>
+    canvasEl.innerHTML = `
+      ${{sc.title ? `<div class="cmp-title anim" data-d="0.04">${{esc(sc.title)}}</div>` : ''}}
+      <div class="cmp-grid">
+        <div class="cmp-card ${{L.win ? 'is-win' : ''}} anim" data-d="0.12">
+          <div class="cmp-lbl">${{esc(L.label)}}</div>
+          <div class="cmp-val">${{esc(L.value)}}</div>
+          <div class="cmp-sub">${{esc(L.sub)}}</div>
         </div>
-        <div class="vs-badge anim" data-d="0.22">VS</div>
-        <div class="vs-card right ${{R.win ? 'is-win' : ''}} anim" data-d="0.14">
-          <div class="vs-label">${{esc(R.label)}}</div>
-          <div class="vs-val">${{esc(R.value)}}</div>
-          <div class="vs-sub">${{esc(R.sub)}}</div>
+        <div class="cmp-card ${{R.win ? 'is-win' : ''}} anim" data-d="0.22">
+          <div class="cmp-lbl">${{esc(R.label)}}</div>
+          <div class="cmp-val">${{esc(R.value)}}</div>
+          <div class="cmp-sub">${{esc(R.sub)}}</div>
         </div>
-      </div>`;
-  }} else if (sc.type === 'columns') {{
-    titleEl.style.display = 'block';
-    titleEl.textContent = sc.title || '';
-    const items = sc.items || [];
-    const maxV = Math.max(1e-9, ...items.map(it => Math.abs(Number(it.value) || 0)));
-    const cols = items.map((it, i) => {{
-      const h = Math.max(18, Math.round((Math.abs(Number(it.value) || 0) / maxV) * 230));
-      return `
-        <div class="col-item anim" data-d="${{(0.08 + i * 0.10).toFixed(2)}}">
-          <div class="col-val">${{esc(it.display)}}</div>
-          <div class="col-bar t-${{esc(it.tone || 'purple')}}" data-h="${{h}}" data-d="${{(0.12 + i * 0.10).toFixed(2)}}" style="height:20px"></div>
-          <div class="col-lbl">${{esc(it.label)}}</div>
-        </div>`;
-    }}).join('');
-    bodyEl.innerHTML = `<div class="col-stage">${{cols}}</div>`;
-  }} else if (sc.type === 'chain') {{
-    titleEl.style.display = 'block';
-    titleEl.textContent = sc.title || '';
-    const rows = (sc.items || []).map((it, i) => `
-      <div class="chain-card ${{it.highlight ? 'is-hi' : ''}} anim" data-d="${{(0.08 + i * 0.12).toFixed(2)}}">
-        <div class="chain-num">${{i + 1}}</div>
-        <div class="chain-mid">
-          <div class="chain-t">${{esc(it.title)}}</div>
-          ${{it.sub ? `<div class="chain-s">${{esc(it.sub)}}</div>` : ''}}
-        </div>
-        ${{it.stat ? `<div class="chain-stat">${{esc(it.stat)}}</div>` : ''}}
-      </div>`).join('');
-    bodyEl.innerHTML = `<div class="chain-stage">${{rows}}</div>`;
-  }} else if (sc.type === 'gauge') {{
-    titleEl.style.display = 'block';
-    titleEl.textContent = sc.title || '';
-    const pct = Math.max(0, Math.min(100, Number(sc.percent) || 0));
-    const C = 2 * Math.PI * 108;
-    bodyEl.innerHTML = `
-      <div class="gauge-stage">
-        <div class="gauge-ring anim" data-d="0.06">
-          <svg width="280" height="280" viewBox="0 0 280 280">
-            <defs>
-              <linearGradient id="gGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#FDE68A"/>
-                <stop offset="55%" stop-color="#F59E0B"/>
-                <stop offset="100%" stop-color="#EA580C"/>
-              </linearGradient>
-            </defs>
-            <circle cx="140" cy="140" r="108" fill="rgba(15,20,38,0.65)" stroke="rgba(148,163,184,0.22)" stroke-width="26"/>
-            <circle id="gArc" cx="140" cy="140" r="108" fill="none" stroke="url(#gGrad)" stroke-width="26" stroke-linecap="round"
-                    stroke-dasharray="${{C.toFixed(1)}}" stroke-dashoffset="${{C.toFixed(1)}}"
-                    data-c="${{C.toFixed(1)}}" data-pct="${{pct}}" transform="rotate(-90 140 140)"/>
-          </svg>
-          <div class="gauge-center">
-            <div class="gauge-pct" id="gNum">0%</div>
-            <div class="gauge-sub">${{esc(sc.label)}}</div>
-          </div>
-        </div>
-        ${{sc.caption ? `<div class="gauge-info anim" data-d="0.22"><div class="gauge-cap">${{esc(sc.caption)}}</div></div>` : ''}}
-      </div>`;
-  }} else if (sc.type === 'checklist') {{
-    titleEl.style.display = 'block';
-    titleEl.textContent = sc.title || '';
-    const rows = (sc.items || []).map((it, i) => `
-      <div class="chk-card anim" data-d="${{(0.08 + i * 0.12).toFixed(2)}}">
-        <div class="chk-dot ${{it.status === 'warn' ? 'warn' : ''}}">${{it.status === 'warn' ? '!' : '✓'}}</div>
-        <div>
-          <div class="chk-t">${{esc(it.title)}}</div>
-          ${{it.sub ? `<div class="chk-s">${{esc(it.sub)}}</div>` : ''}}
-        </div>
-      </div>`).join('');
-    bodyEl.innerHTML = `<div class="chk-stage">${{rows}}</div>`;
+      </div>
+    `;
+  }} else if (sc.type === 'quote') {{
+    let l2 = esc(sc.line2 || '');
+    const hl = esc(sc.highlight || '');
+    if (hl && l2.includes(hl)) {{
+      l2 = l2.replace(hl, `<span class="quote-gold">${{hl}}</span>`);
+    }}
+    canvasEl.innerHTML = `
+      <div class="quote-wrap">
+        <div class="quote-line anim" data-d="0.06">${{esc(sc.line1)}}</div>
+        ${{l2 ? `<div class="quote-line anim" data-d="0.20">${{l2}}</div>` : ''}}
+      </div>
+    `;
+  }} else if (sc.type === 'outro') {{
+    canvasEl.innerHTML = `
+      <div class="outro-wrap">
+        <div class="outro-brand anim" data-d="0.06">${{esc(sc.brand || DATA.brand)}}</div>
+        <div class="outro-line anim" data-d="0.16"></div>
+        <div class="outro-slogan anim" data-d="0.22">${{esc(sc.slogan || DATA.slogan)}}</div>
+        ${{sc.disclaimer ? `<div class="outro-disc anim" data-d="0.34">${{esc(sc.disclaimer)}}</div>` : ''}}
+      </div>
+    `;
   }}
 }}
 
 window.__seek = function(tSec) {{
   const total = Math.max(0.1, DATA.totalDuration || 1);
   const clamped = Math.max(0, Math.min(total - 0.001, tSec));
-  progEl.style.width = ((clamped / total) * 100).toFixed(2) + '%';
+  timeCodeEl.textContent = fmtTime(clamped) + ' / ' + fmtTime(total);
 
   let idx = DATA.scenes.length - 1;
   for (let i = 0; i < DATA.scenes.length; i++) {{
     if (clamped < DATA.scenes[i].end_s) {{ idx = i; break; }}
   }}
   const sc = DATA.scenes[idx];
+  const localT = Math.max(0, clamped - sc.start_s);
+  const localPct = Math.max(0, Math.min(100, (localT / Math.max(0.1, sc.duration_s)) * 100));
+
+  chaptersEl.querySelectorAll('.ch-item').forEach((el, i) => {{
+    el.classList.toggle('is-done', i < idx);
+    el.classList.toggle('is-active', i === idx);
+    const fill = el.querySelector('.ch-fill');
+    if (fill) fill.style.width = (i < idx ? 100 : (i === idx ? localPct : 0)).toFixed(1) + '%';
+  }});
+
   if (idx !== lastIdx) {{
     lastIdx = idx;
-    counterEl.textContent = String(idx + 1).padStart(2, '0') + ' / ' + String(DATA.scenes.length).padStart(2, '0');
     renderScene(sc);
   }}
-  const localT = Math.max(0, clamped - sc.start_s);
-  const fadeOut = Math.max(0, Math.min(1, (sc.duration_s - localT) / 0.25));
-  titleEl.style.opacity = (easeOut(localT / 0.35) * fadeOut).toFixed(3);
 
-  bodyEl.querySelectorAll('.anim').forEach(el => {{
+  const fadeOut = Math.max(0, Math.min(1, (sc.duration_s - localT) / 0.25));
+  canvasEl.querySelectorAll('.anim').forEach(el => {{
     const d = parseFloat(el.dataset.d || '0');
     const p = easeOut((localT - d) / 0.45);
     el.style.opacity = (p * fadeOut).toFixed(3);
+    el.style.transform = `translateY(${{((1 - p) * 18).toFixed(1)}}px)`;
   }});
-  bodyEl.querySelectorAll('.col-bar').forEach(el => {{
-    const d = parseFloat(el.dataset.d || '0');
-    const h = parseFloat(el.dataset.h || '60');
-    const p = easeOut((localT - d) / 0.65);
-    el.style.height = Math.max(16, h * p).toFixed(1) + 'px';
-  }});
-  const arc = document.getElementById('gArc');
-  if (arc) {{
-    const C = parseFloat(arc.dataset.c);
-    const pct = parseFloat(arc.dataset.pct);
-    const p = easeOut((localT - 0.10) / 0.85);
-    arc.setAttribute('stroke-dashoffset', (C * (1 - (pct / 100) * p)).toFixed(1));
-    const num = document.getElementById('gNum');
-    if (num) num.textContent = Math.round(pct * p) + '%';
-  }}
 
   const caps = sc.captions || [];
   let capText = '';
@@ -1053,7 +1068,6 @@ window.__seek = function(tSec) {{
     capText = caps[caps.length - 1].text;
   }}
   captionEl.textContent = capText;
-  captionEl.style.display = capText ? 'inline-block' : 'none';
 }};
 window.__seek(0);
 </script>
@@ -1093,12 +1107,12 @@ def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
                 jpg = page.screenshot(type="jpeg", quality=92)
                 proc.stdin.write(jpg)
                 if progress_cb and (frame % VIDEO_FPS == 0 or frame == total_frames - 1):
-                    pct = 38 + int(56 * (frame + 1) / total_frames)
+                    pct = 30 + int(65 * (frame + 1) / total_frames)
                     progress_cb(pct, f"Rendering frames ({frame + 1}/{total_frames})")
             browser.close()
         proc.stdin.close()
         stderr = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
-        rc = proc.wait(timeout=180)
+        rc = proc.wait(timeout=240)
         if rc != 0:
             raise RuntimeError(f"ffmpeg exited with {rc}: {stderr[:400]}")
         tmp_mp4.replace(out_mp4)
@@ -1115,12 +1129,12 @@ def render_video_mp4(html_path: Path, audio_wav: Path, total_duration_s: float,
 # ───────────────────────────────────────────────────────── public runner ──
 
 def generate_report_video(project_dir: Path, *, force: bool = False,
-                          voice: Optional[str] = None,
+                          storyboard: Optional[Dict[str, Any]] = None,
                           complete_fn: Optional[CompleteFn] = None,
                           progress_cb: Optional[ProgressFn] = None) -> Dict[str, Any]:
     out_mp4 = project_dir / VIDEO_FILENAME
     meta_path = project_dir / META_FILENAME
-    if out_mp4.exists() and not force and meta_path.exists():
+    if out_mp4.exists() and not force and storyboard is None and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if meta.get("status") == "done":
@@ -1128,31 +1142,28 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         except Exception:
             pass
 
-    report_path = project_dir / "05c_report.md"
-    if not report_path.exists():
-        raise FileNotFoundError("05c_report.md not found")
-
     ok, err = check_dependencies()
     if not ok:
         raise RuntimeError(err)
 
-    report_md = report_path.read_text(encoding="utf-8")
     t0 = time.time()
-
-    if progress_cb:
-        progress_cb(10, "Writing video storyboard...")
-    storyboard = generate_storyboard(report_md, complete_fn=complete_fn)
+    if storyboard is not None:
+        sb = save_script(project_dir, storyboard)
+    else:
+        if progress_cb:
+            progress_cb(8, "Preparing video script...")
+        sb = ensure_script(project_dir, force=False, complete_fn=complete_fn)
 
     with tempfile.TemporaryDirectory(prefix="loka_vid_") as tmp:
         work = Path(tmp)
         if progress_cb:
-            progress_cb(22, "Synthesizing voiceover (edge-tts)...")
-        master_wav, total_dur = synthesize_audio(storyboard, work, voice=voice)
+            progress_cb(16, "Synthesizing voiceover (edge-tts)...")
+        master_wav, total_dur = synthesize_audio(sb, work)
 
         if progress_cb:
-            progress_cb(35, "Building 3D visual scenes...")
+            progress_cb(28, "Building black-gold editorial deck...")
         html_path = work / "deck.html"
-        html_path.write_text(build_player_html(storyboard, total_dur), encoding="utf-8")
+        html_path.write_text(build_player_html(sb, total_dur), encoding="utf-8")
 
         render_video_mp4(html_path, master_wav, total_dur, out_mp4, progress_cb=progress_cb)
 
@@ -1160,10 +1171,10 @@ def generate_report_video(project_dir: Path, *, force: bool = False,
         "status": "done",
         "progress": 100,
         "stage": "Ready",
-        "title": storyboard["title"],
-        "lang": storyboard.get("lang") or "zh",
+        "title": sb["title"],
+        "lang": sb.get("lang") or "zh",
         "duration_s": total_dur,
-        "scenes": len(storyboard["scenes"]),
+        "scenes": len(sb["scenes"]),
         "size_bytes": out_mp4.stat().st_size,
         "elapsed_s": round(time.time() - t0, 1),
         "generated_at": int(time.time()),
@@ -1193,24 +1204,31 @@ def get_video_status(project_id: str, project_dir: Path) -> Dict[str, Any]:
         return job
     out_mp4 = project_dir / VIDEO_FILENAME
     meta_path = project_dir / META_FILENAME
+    has_script = (project_dir / SCRIPT_FILENAME).exists()
     if out_mp4.exists() and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if meta.get("status") == "done":
-                return meta
+                return {**meta, "has_script": has_script}
         except Exception:
             pass
     if job:
-        return job
+        return {**job, "has_script": has_script}
     ok, err = check_dependencies()
-    return {"status": "idle", "progress": 0, "stage": "", "available": ok, **({"error": err} if not ok else {})}
+    return {"status": "idle", "progress": 0, "stage": "", "has_script": has_script,
+            "available": ok, **({"error": err} if not ok else {})}
 
 
 def start_video_job(project_id: str, project_dir: Path, *, force: bool = False,
-                    voice: Optional[str] = None) -> Dict[str, Any]:
+                    storyboard: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     ok, err = check_dependencies()
     if not ok:
         return {"status": "error", "progress": 0, "stage": "Unavailable", "error": err}
+
+    if storyboard is not None:
+        # Validate & persist user's edited script immediately before queueing
+        storyboard = save_script(project_dir, storyboard)
+        force = True
 
     if not force:
         cur = get_video_status(project_id, project_dir)
@@ -1233,12 +1251,12 @@ def start_video_job(project_id: str, project_dir: Path, *, force: bool = False,
 
     def _worker():
         with _RENDER_SEM:
-            _update(6, "Starting video pipeline...")
+            _update(6, "Starting video render...")
             try:
                 meta = generate_report_video(
                     project_dir,
                     force=force,
-                    voice=voice,
+                    storyboard=storyboard,
                     progress_cb=lambda pct, st: _update(pct, st),
                 )
                 _update(100, "Ready", status="done", extra=meta)

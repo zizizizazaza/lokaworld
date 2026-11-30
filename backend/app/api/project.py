@@ -1056,9 +1056,38 @@ def project_report_pdf(project_id: str):
                      download_name=report_pdf_filename(d))
 
 
+@project_bp.route('/<project_id>/report/video/script', methods=['GET', 'POST'])
+def project_report_video_script(project_id: str):
+    """Step 1: generate, read, or save an editable storyboard script (~1:30)."""
+    from ..utils.auth import _verify_or_401
+    guard = _verify_or_401()
+    if guard is not None:
+        return guard
+    d = _project_dir(project_id)
+    if not (d / "05c_report.md").exists():
+        return jsonify({"success": False, "error": "no report yet"}), 404
+    from ..services.report_video import ensure_script, load_saved_script, save_script
+    if request.method == 'GET':
+        saved = load_saved_script(d)
+        return jsonify({"success": True, "data": saved})
+    body = request.get_json(silent=True) or {}
+    if isinstance(body.get("storyboard"), dict):
+        try:
+            saved = save_script(d, body["storyboard"])
+            return jsonify({"success": True, "data": saved})
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+    force = bool(body.get("force")) or request.args.get("force") == "1"
+    try:
+        sb = ensure_script(d, force=force)
+        return jsonify({"success": True, "data": sb})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)[:300]}), 500
+
+
 @project_bp.route('/<project_id>/report/video', methods=['POST'])
 def project_report_video_start(project_id: str):
-    """Kick off (or return cached/running) async explainer video generation."""
+    """Step 2: kick off (or return cached/running) async explainer video render from script."""
     from ..utils.auth import _verify_or_401
     guard = _verify_or_401()
     if guard is not None:
@@ -1068,8 +1097,12 @@ def project_report_video_start(project_id: str):
         return jsonify({"success": False, "error": "no report yet"}), 404
     body = request.get_json(silent=True) or {}
     force = bool(body.get("force")) or request.args.get("force") == "1"
+    storyboard = body.get("storyboard") if isinstance(body.get("storyboard"), dict) else None
     from ..services.report_video import start_video_job
-    state = start_video_job(project_id, d, force=force)
+    try:
+        state = start_video_job(project_id, d, force=force, storyboard=storyboard)
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
     if state.get("status") == "error" and state.get("stage") == "Unavailable":
         return jsonify({"success": False, "data": state, "error": state.get("error")}), 503
     return jsonify({"success": True, "data": state})
