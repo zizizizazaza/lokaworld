@@ -305,13 +305,22 @@ function _injectStyles() {
     }
     .${NS}__tweak:hover { color: #1D4ED8; }
     .${NS}__narr {
-      width: 100%; border: none; background: transparent; color: #1E293B;
+      width: 100%; border: 1px solid rgba(15, 23, 42, 0.11);
+      background: #FFFFFF; color: #1E293B;
+      border-radius: 8px; padding: 7px 10px; margin-top: 2px;
       font: inherit; font-size: 13.5px; line-height: 1.55;
-      resize: none; outline: none; padding: 3px 0; overflow: hidden;
+      resize: none; outline: none; overflow: hidden;
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .${NS}__narr:hover {
+      border-color: rgba(37, 99, 235, 0.45);
     }
     .${NS}__narr:focus {
-      background: #FFFFFF; border-radius: 7px; padding: 5px 8px;
-      box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.45);
+      border-color: #2563EB;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+    }
+    .${NS}__narr-lbl {
+      font-size: 11px; color: #94A3B8; font-weight: 500; margin-top: 2px;
     }
 
     /* Optional collapsible visual drawer */
@@ -678,6 +687,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
                 ${isOpen ? (zh ? '收起' : 'Hide') : (zh ? '微调画面' : 'Adjust visual')}
               </button>
             </div>
+            <div class="${NS}__narr-lbl">${zh ? '口播文案（配音与字幕，直接点击可改）' : 'Voiceover & subtitle (click to edit)'}</div>
             <textarea class="${NS}__narr" rows="2" data-k="narration" placeholder="${zh ? '输入口播配音文案…' : 'Voiceover narration...'}">${_esc(sc.narration)}</textarea>
             <div class="${NS}__drawer ${isOpen ? 'is-open' : ''}">
               <div class="${NS}__tpls">${tplBtns}</div>
