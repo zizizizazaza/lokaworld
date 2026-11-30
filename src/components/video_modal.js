@@ -384,6 +384,8 @@ function _injectStyles() {
       font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
     }
     .${NS}__ask-btn:hover { background: #CBD5E1; }
+    .${NS}__ask-btn.is-ready { background: #DBEAFE; color: #1D4ED8; }
+    .${NS}__ask-btn.is-ready:hover { background: #BFDBFE; }
     .${NS}__ask-btn:disabled { opacity: 0.55; cursor: wait; }
 
     .${NS}__btns { display: flex; gap: 9px; flex-wrap: wrap; }
@@ -510,6 +512,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
   let blobUrl = '';
   let lastStatus = 'idle';
   let currentScript = null;
+  let selectedTone = '';
   let rewriting = false;
   const openDrawers = new Set();
 
@@ -626,6 +629,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         return;
       }
       openDrawers.clear();
+      selectedTone = json.data.tone || tone || 'rational';
       renderScriptEditor(json.data);
     } catch (e) {
       if (!closed) {
@@ -639,7 +643,8 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     currentScript = JSON.parse(JSON.stringify(sb));
     const lang = currentScript.lang || 'zh';
     const zh = lang === 'zh';
-    const activeTone = currentScript.tone || 'rational';
+    const appliedTone = currentScript.tone || 'rational';
+    if (!selectedTone) selectedTone = appliedTone;
 
     headTitle.textContent = zh ? '生成解说视频' : 'Generate Explainer Video';
     headSub.textContent = zh
@@ -648,7 +653,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     updateDurationPill();
 
     const tonesHtml = TONES.map((t) => `
-      <button type="button" class="${NS}__tone ${activeTone === t.id ? 'is-active' : ''}" data-tone="${t.id}" ${rewriting ? 'disabled' : ''}>
+      <button type="button" class="${NS}__tone ${selectedTone === t.id ? 'is-active' : ''}" data-tone="${t.id}" ${rewriting ? 'disabled' : ''}>
         ${_esc(zh ? t.zh : t.en)}
       </button>`).join('');
 
@@ -695,10 +700,11 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
       </div>
     `;
 
+    const toneChanged = selectedTone !== appliedTone;
     footEl.innerHTML = `
       <div class="${NS}__ask">
         <input type="text" data-role="ai-instr" placeholder="${zh ? '想整体改什么？直接说，比如：开头更有冲击力一点…' : 'Ask AI to adjust anything, e.g. make the opening punchier...'}" ${rewriting ? 'disabled' : ''} />
-        <button type="button" class="${NS}__ask-btn" data-act="ai-rewrite" ${rewriting ? 'disabled' : ''}>${zh ? 'AI 帮我改' : 'AI Rewrite'}</button>
+        <button type="button" class="${NS}__ask-btn ${toneChanged ? 'is-ready' : ''}" data-act="ai-rewrite" ${rewriting ? 'disabled' : ''}>${zh ? 'AI 帮我改' : 'AI Rewrite'}</button>
       </div>
       <button type="button" class="${NS}__btn ${NS}__btn--primary" data-act="render" ${rewriting ? 'disabled' : ''}>
         ${zh ? '生成视频' : 'Generate Video'}
@@ -708,11 +714,24 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     // Auto-size all narration textareas to fit their content cleanly
     bodyEl.querySelectorAll(`.${NS}__narr`).forEach(_autoGrow);
 
-    // Tone chips -> AI rewrite in selected tone
+    const instrInput = footEl.querySelector('[data-role="ai-instr"]');
+    const rewriteBtn = footEl.querySelector('[data-act="ai-rewrite"]');
+    const syncRewriteReady = () => {
+      if (!rewriteBtn) return;
+      const hasChange = selectedTone !== appliedTone || Boolean((instrInput?.value || '').trim());
+      rewriteBtn.classList.toggle('is-ready', hasChange);
+    };
+
+    // Tone chips -> select only (no immediate LLM call; applied when user clicks AI Rewrite)
     bodyEl.querySelectorAll('[data-tone]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tone = btn.dataset.tone;
-        if (tone) doRewrite({ tone });
+        if (!tone || rewriting) return;
+        selectedTone = tone;
+        bodyEl.querySelectorAll('[data-tone]').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.tone === selectedTone);
+        });
+        syncRewriteReady();
       });
     });
 
@@ -785,18 +804,17 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
     });
 
     // Bottom AI rewrite + Generate Video
-    const instrInput = footEl.querySelector('[data-role="ai-instr"]');
-    const rewriteBtn = footEl.querySelector('[data-act="ai-rewrite"]');
     const triggerRewrite = () => {
       const txt = (instrInput?.value || '').trim();
-      if (!txt) {
+      if (!txt && selectedTone === appliedTone) {
         instrInput?.focus();
         return;
       }
-      doRewrite({ instruction: txt });
+      doRewrite({ tone: selectedTone, instruction: txt });
     };
     if (rewriteBtn) rewriteBtn.addEventListener('click', triggerRewrite);
     if (instrInput) {
+      instrInput.addEventListener('input', syncRewriteReady);
       instrInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
@@ -823,6 +841,7 @@ export function openVideoModal({ projectId, projectTitle = '', readonly = false,
         renderError(json.error || `Failed to generate script (HTTP ${res.status})`, () => loadScript(force));
         return;
       }
+      selectedTone = json.data.tone || 'rational';
       renderScriptEditor(json.data);
     } catch (e) {
       if (!closed) renderError(`Could not generate script: ${e.message || e}`, () => loadScript(force));
